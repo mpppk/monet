@@ -6010,3 +6010,41 @@ test("引き継いだ履歴の区切りに、分岐点のメッセージが最�
   await expect(branches.trigger).toContainText("会話Eの質問");
   await expect(divider).toHaveText("ここまで「元の会話」から引き継いだ履歴");
 });
+
+test("閉じた回答は要約を幅いっぱいに出し、分岐のアイコンはその下に出す", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await newChat(page);
+  await send(page, "一つ目の質問");
+  await idle(page);
+  await send(page, "二つ目の質問");
+  await idle(page);
+  const toggle = main.locator(
+    'button[aria-controls^="answer-"][aria-expanded="false"]',
+  );
+  const question = main.getByText("一つ目の質問", { exact: true });
+  const branch = main
+    .getByRole("button", { name: "ここから分岐", exact: true })
+    .first();
+  await expect(toggle).toHaveCount(1);
+  await expect(branch).toBeVisible();
+  const [toggleBox, branchBox, answerBox] = await Promise.all([
+    toggle.boundingBox(),
+    branch.boundingBox(),
+    main.locator("[data-assistant-message]").last().boundingBox(),
+  ]);
+  if (toggleBox === null || branchBox === null || answerBox === null) {
+    throw new Error("要素の位置を取れませんでした");
+  }
+  // 分岐のアイコンは要約の下（左ではない）
+  expect(branchBox.y).toBeGreaterThanOrEqual(
+    toggleBox.y + toggleBox.height - 1,
+  );
+  expect(branchBox.x).toBeGreaterThanOrEqual(toggleBox.x - 1);
+  // 要約は回答と同じ幅いっぱい
+  expect(Math.round(toggleBox.x)).toBe(Math.round(answerBox.x));
+  expect(Math.round(toggleBox.width)).toBe(Math.round(answerBox.width));
+  await expect(question).toBeVisible();
+});
