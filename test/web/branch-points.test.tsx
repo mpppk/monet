@@ -6,6 +6,7 @@ import { BranchFromHere } from "../../src/web/components/branch-menu.tsx";
 import {
   type BranchPoint,
   branchPointsOf,
+  forkOriginOf,
   snippetOf,
 } from "../../src/web/lib/branch-points.ts";
 
@@ -209,5 +210,35 @@ describe("BranchFromHere（#242, #287）", () => {
 
   test("起点が無ければ出さない", () => {
     expect(renderToString(<BranchFromHere {...props} points={[]} />)).toBe("");
+  });
+});
+
+describe("forkOriginOf（#292）", () => {
+  const chat = (
+    id: string,
+    parentId: string | null,
+    inheritedCount: number,
+  ): ChatDto => ({ ...chatDto(id, id), parentId, inheritedCount });
+  // 元の会話 R: [q1, A, q2, a2]。B は A から（2 件を引き継ぐ）: [q1, A, qB, aB]
+  const root = chat("R", null, 0);
+  const b = chat("B", "R", 2);
+  const branches = [root, b];
+
+  test("親で新しく作られた回答から分岐したなら、親を返す", () => {
+    expect(forkOriginOf(chat("D", "B", 4), branches)?.id).toBe("B");
+  });
+
+  test("親に引き継いだ回答から分岐したなら、その回答が作られた会話までたどる", () => {
+    expect(forkOriginOf(chat("C", "B", 2), branches)?.id).toBe("R");
+    // 複数段: D（B の aB から）に引き継いだ A から分岐
+    const d = chat("D", "B", 4);
+    expect(forkOriginOf(chat("E", "D", 2), [...branches, d])?.id).toBe("R");
+    // D に引き継いだ aB から分岐したなら B
+    expect(forkOriginOf(chat("F", "D", 4), [...branches, d])?.id).toBe("B");
+  });
+
+  test("元の会話・分岐元が見つからない会話は undefined", () => {
+    expect(forkOriginOf(root, branches)).toBeUndefined();
+    expect(forkOriginOf(chat("X", "missing", 2), branches)).toBeUndefined();
   });
 });

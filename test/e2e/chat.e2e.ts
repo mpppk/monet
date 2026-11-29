@@ -5952,3 +5952,61 @@ test("コマンドパレットで、選択中の会話の回答だけを一括�
   await expectEnabled(true, false);
   await search.press("Escape");
 });
+
+test("引き継いだ履歴の区切りに、分岐点のメッセージが最初に作られた会話を出す（#292）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const branches = branchMenu(page);
+  const divider = main.getByText(/から引き継いだ履歴/);
+  const answers = main.locator("[data-assistant-message]");
+  const branchAt = (answer: Locator) =>
+    answer.getByRole("button", { name: "ここから分岐", exact: true });
+
+  await newChat(page);
+  await send(page, "回答Aの質問");
+  await idle(page);
+  await send(page, "元の続き");
+  await idle(page);
+
+  // 元の会話の回答 A から分岐して、会話 B を作る
+  await main.getByRole("button", { name: "回答を開く" }).click();
+  await startBranch(page, branchAt(answers.first()));
+  await send(page, "会話Bの質問");
+  await idle(page);
+  await expect(branches.trigger).toContainText("会話Bの質問");
+  await expect(divider).toHaveText("ここまで「元の会話」から引き継いだ履歴");
+
+  // 会話 B に引き継いだ回答 A から分岐した会話 C は、回答 A を作った元の会話を出す
+  await main.getByRole("button", { name: "回答を開く" }).first().click();
+  await startBranch(page, branchAt(answers.first()));
+  await send(page, "会話Cの質問");
+  await idle(page);
+  await expect(branches.trigger).toContainText("会話Cの質問");
+  await expect(divider).toHaveText("ここまで「元の会話」から引き継いだ履歴");
+  // 開き直しても同じ
+  await page.reload();
+  await expect(divider).toHaveText("ここまで「元の会話」から引き継いだ履歴");
+  // 会話名を押すと、その会話を開く
+  await divider.getByRole("button", { name: "元の会話" }).click();
+  await expect(branches.trigger).toContainText("元の会話");
+  await expect(main.getByText("了解: 元の続き")).toBeVisible();
+
+  // 会話 B で新しく作られた回答から分岐すると、会話 B を出す
+  await branches.select("会話Bの質問（元の会話 から分岐）");
+  await expect(main.getByText("了解: 会話Bの質問")).toBeVisible();
+  await startBranch(page, branchAt(answers.last()));
+  await send(page, "会話Dの質問");
+  await idle(page);
+  await expect(branches.trigger).toContainText("会話Dの質問");
+  await expect(divider).toHaveText("ここまで「会話Bの質問」から引き継いだ履歴");
+
+  // 複数段: 会話 D に引き継いだ回答 A から分岐しても、元の会話を出す
+  await main.getByRole("button", { name: "回答を開く" }).first().click();
+  await startBranch(page, branchAt(answers.first()));
+  await send(page, "会話Eの質問");
+  await idle(page);
+  await expect(branches.trigger).toContainText("会話Eの質問");
+  await expect(divider).toHaveText("ここまで「元の会話」から引き継いだ履歴");
+});

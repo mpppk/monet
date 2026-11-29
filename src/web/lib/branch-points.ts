@@ -65,3 +65,29 @@ export const branchPointsOf = (
         ...(tail ? { onContinue: options.tail?.onContinue } : {}),
       };
     });
+
+/**
+ * 分岐点のメッセージが最初に作られた会話（#292）。引き継いだ履歴の区切りに出す。
+ * 分岐した会話は分岐元の先頭から分岐点までを同じ順に写すので、分岐点は親の `inheritedCount - 1` 番目にある。
+ * それが親の引き継いだ履歴の中なら、さらにその分岐元をたどる。分岐元が見つからなければ undefined。
+ */
+export const forkOriginOf = (
+  chat: Pick<ChatDto, "parentId" | "inheritedCount">,
+  branches: readonly ChatDto[],
+): ChatDto | undefined => {
+  const byId = new Map(branches.map((branch) => [branch.id, branch]));
+  let origin = chat.parentId === null ? undefined : byId.get(chat.parentId);
+  const seen = new Set<string>();
+  while (
+    origin !== undefined &&
+    origin.parentId !== null &&
+    chat.inheritedCount <= origin.inheritedCount &&
+    !seen.has(origin.id)
+  ) {
+    seen.add(origin.id);
+    const parent = byId.get(origin.parentId);
+    if (parent === undefined) break;
+    origin = parent;
+  }
+  return origin;
+};
