@@ -4585,6 +4585,8 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "スレッドを検索",
     "タスク一覧",
     "新しいタスク",
+    "すべての回答を展開",
+    "すべての回答を折りたたむ",
   ]);
   await search.press("Escape");
   await expect(palette).toHaveCount(0);
@@ -5801,4 +5803,152 @@ test("新規スレッドで会話に使う AI を選び、使えない AI は理
   await send(page, "Claude で質問");
   await idle(page);
   await expect(main.locator("[data-agent]")).toHaveCount(0);
+});
+
+test("コマンドパレットで、選択中の会話の回答だけを一括で展開・折りたたみできる（#285）", async ({
+  page,
+}) => {
+  await open(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const expandAll = palette.getByRole("option", { name: "すべての回答を展開" });
+  const collapseAll = palette.getByRole("option", {
+    name: "すべての回答を折りたたむ",
+  });
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const sides = page.getByRole("complementary", { name: "サイドチャット" });
+  const openPalette = async () => {
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(palette).toBeVisible();
+  };
+  /** パレットの操作が有効か（無効なら aria-disabled）。 */
+  const expectEnabled = async (expand: boolean, collapse: boolean) => {
+    for (const [option, enabled] of [
+      [expandAll, expand],
+      [collapseAll, collapse],
+    ] as const) {
+      if (enabled) await expect(option).not.toHaveAttribute("aria-disabled");
+      else await expect(option).toHaveAttribute("aria-disabled", "true");
+    }
+  };
+
+  // 会話を開いていなければ、どちらも実行できない
+  await openPalette();
+  await expectEnabled(false, false);
+  // 無効な操作は押しても実行しない（Playwright は無効な要素を待つので、強制的に押す）
+  await expandAll.click({ force: true });
+  await expect(palette).toBeVisible();
+  await search.press("Escape");
+
+  await newChat(page);
+  await send(page, "一つ目の質問");
+  await idle(page);
+  await send(page, "二つ目の質問");
+  await idle(page);
+  await send(page, "三つ目の質問");
+  await idle(page);
+  const mainExpanded = main.locator(
+    'button[aria-controls^="answer-"][aria-expanded="true"]',
+  );
+  const mainCollapsed = main.locator(
+    'button[aria-controls^="answer-"][aria-expanded="false"]',
+  );
+  // 最新の回答だけ開いている（開閉が混在）ので、両方とも実行できる
+  await expect(mainExpanded).toHaveCount(1);
+  await openPalette();
+  await expectEnabled(true, true);
+  await search.fill("すべての回答を展開");
+  await search.press("Enter");
+  await expect(palette).toHaveCount(0);
+  await expect(mainExpanded).toHaveCount(3);
+  await expect(main.getByText("了解: 一つ目の質問")).toBeVisible();
+
+  // すべて開いていれば、展開はグレーアウトし、キーボードでもクリックでも実行しない
+  await openPalette();
+  await expectEnabled(false, true);
+  await search.fill("すべての回答を展開");
+  await search.press("Enter");
+  await expect(palette).toBeVisible();
+  // 無効な操作は押しても実行しない（Playwright は無効な要素を待つので、強制的に押す）
+  await expandAll.click({ force: true });
+  await expect(palette).toBeVisible();
+  await search.fill("");
+  await collapseAll.click();
+  await expect(palette).toHaveCount(0);
+  await expect(mainCollapsed).toHaveCount(3);
+  // 折りたたんでも質問は読める
+  await expect(main.getByText("二つ目の質問", { exact: true })).toBeVisible();
+  await expect(main.getByText("了解: 二つ目の質問")).toBeHidden();
+  await openPalette();
+  await expectEnabled(true, false);
+  await search.press("Escape");
+
+  // サイドチャットを開く
+  const turnsIn = (scope: Locator) =>
+    scope.locator('button[aria-controls^="answer-"]');
+  await mainCollapsed.first().click();
+  await selectAnswerParagraph(main.locator("[data-assistant-message]").first());
+  await askSelectionIn(main);
+  const firstSide = sides.first();
+  const firstInput = firstSide.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await firstInput.fill("サイドの一つ目");
+  await firstInput.press("Enter");
+  await expect(turnsIn(firstSide)).toHaveCount(1);
+  await expect(
+    firstSide.getByRole("button", { name: "送信", exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  await firstInput.fill("サイドの二つ目");
+  await firstInput.press("Enter");
+  await expect(turnsIn(firstSide)).toHaveCount(2);
+  await expect(
+    firstSide.getByRole("button", { name: "送信", exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  const expandedIn = (scope: Locator) =>
+    scope.locator('button[aria-controls^="answer-"][aria-expanded="true"]');
+  const collapsedIn = (scope: Locator) =>
+    scope.locator('button[aria-controls^="answer-"][aria-expanded="false"]');
+  const mainOpenBefore = await expandedIn(main).count();
+
+  // サイドチャットをクリックして選ぶと、その会話だけを開閉する
+  await firstSide.getByText("サイドの二つ目", { exact: true }).first().click();
+  await expect(collapsedIn(firstSide)).toHaveCount(1);
+  await openPalette();
+  await expectEnabled(true, true);
+  await search.fill("すべての回答を展開");
+  await search.press("Enter");
+  await expect(collapsedIn(firstSide)).toHaveCount(0);
+  await expect(expandedIn(main)).toHaveCount(mainOpenBefore);
+  await openPalette();
+  await expectEnabled(false, true);
+  await search.fill("すべての回答を折りたたむ");
+  await search.press("Enter");
+  await expect(expandedIn(firstSide)).toHaveCount(0);
+  await expect(expandedIn(main)).toHaveCount(mainOpenBefore);
+
+  // キーボードフォーカスでメインに移ると、メインが対象になる。サイドチャットは変わらない
+  await main.getByRole("button", { name: "回答を閉じる" }).first().focus();
+  await openPalette();
+  await expectEnabled(true, true);
+  await collapseAll.click();
+  await expect(expandedIn(main)).toHaveCount(0);
+  await expect(collapsedIn(firstSide)).toHaveCount(2);
+
+  // サイドチャットの入力欄にフォーカスすると、サイドチャットが対象になる
+  await firstInput.focus();
+  await openPalette();
+  await expectEnabled(true, false);
+  await expandAll.click();
+  await expect(collapsedIn(firstSide)).toHaveCount(0);
+  await expect(expandedIn(main)).toHaveCount(0);
+
+  // サイドチャットを閉じると、メインに戻る
+  await firstSide
+    .getByRole("button", { name: "サイドチャットを閉じる" })
+    .click();
+  await openPalette();
+  await expectEnabled(true, false);
+  await search.press("Escape");
 });

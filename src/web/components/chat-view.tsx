@@ -20,6 +20,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -47,6 +48,11 @@ import {
 } from "../../wiki/term-matcher.ts";
 import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
 import { AgentsContext } from "../lib/agents.ts";
+import {
+  type AnswerToggleTarget,
+  activateAnswerToggle,
+  registerAnswerToggle,
+} from "../lib/answer-toggle.ts";
 import { branchPointsOf, snippetOf } from "../lib/branch-points.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import { OrpcChatTransport, type SendSettings } from "../lib/chat-transport.ts";
@@ -151,7 +157,18 @@ const useAnswerDisclosure = (latestId: string | undefined) => {
       return { ...current, overrides };
     });
   }, []);
-  return { isOpen, setOpen };
+  /** まとめて開く／閉じる（コマンドパレットの一括開閉。#285）。 */
+  const setMany = useCallback((ids: readonly string[], open: boolean) => {
+    setDisclosure((current) => {
+      const overrides = new Map(current.overrides);
+      for (const id of ids) {
+        if (open === (id === current.latestId)) overrides.delete(id);
+        else overrides.set(id, open);
+      }
+      return { ...current, overrides };
+    });
+  }, []);
+  return { isOpen, setOpen, setMany };
 };
 
 /** ユーザー発話。生成中でなければ編集できる（それより後ろの会話は消える）。 */
@@ -1083,7 +1100,9 @@ export const ChatView = ({
     : turns.findLast((turn) =>
         turn.answers.some((m) => m.role === "assistant"),
       );
-  const { isOpen, setOpen } = useAnswerDisclosure(latestTurn?.question?.id);
+  const { isOpen, setOpen, setMany } = useAnswerDisclosure(
+    latestTurn?.question?.id,
+  );
 
   /** サーバが予約を送ったら、保存された会話を読み直して生成の続きを受け取る。 */
   const syncing = useRef(false);
@@ -1316,6 +1335,35 @@ export const ChatView = ({
   const visibleCount = branchIndex < 0 ? messages.length : branchIndex + 1;
   const branchOrigin = branchIndex < 0 ? undefined : messages[branchIndex];
   const firstVisible = side ? chat.inheritedCount : 0;
+  /** 表示しているターンのうち、回答を開閉できるもの（質問の ID）。 */
+  const toggleableIds = turns
+    .filter(({ start }) => start >= firstVisible && start < visibleCount)
+    .flatMap((turn) => {
+      const { question } = turn;
+      if (question === undefined) return [];
+      const shown = Math.min(
+        turn.answers.length,
+        visibleCount - turn.start - 1,
+      );
+      return shown > 0 || (busy && turn === latestTurn) ? [question.id] : [];
+    });
+  // コマンドパレットの「すべての回答を展開／折りたたむ」の対象として登録する（#285）
+  const answerToggleKey = useId();
+  const answerToggle = useRef<AnswerToggleTarget>({
+    total: 0,
+    openCount: 0,
+    setAll: () => {},
+  });
+  answerToggle.current = {
+    total: toggleableIds.length,
+    openCount: toggleableIds.filter(isOpen).length,
+    setAll: (open) => setMany(toggleableIds, open),
+  };
+  useEffect(
+    () =>
+      registerAnswerToggle(answerToggleKey, !side, () => answerToggle.current),
+    [answerToggleKey, side],
+  );
 
   // 検索結果から開いた発言へ移動し、しばらく強調する
   const [highlighted, setHighlighted] = useState<typeof focusMessage>();
@@ -2063,7 +2111,13 @@ export const ChatView = ({
           }}
         />
       )}
-      <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* クリックやフォーカスで移った会話を、コマンドパレットの操作の対象にする（#285） */}
+      <div
+        ref={root}
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        onPointerDownCapture={() => activateAnswerToggle(answerToggleKey)}
+        onFocusCapture={() => activateAnswerToggle(answerToggleKey)}
+      >
         {/* biome-ignore lint/a11y/noStaticElementInteractions: 下線を押すとサイドチャットを開く。キーボードでは「この回答から分岐」から開ける */}
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: 同上 */}
         <div

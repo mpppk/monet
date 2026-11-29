@@ -1,4 +1,6 @@
 import {
+  ChevronsDownUp,
+  ChevronsUpDown,
   FolderPlus,
   LayoutList,
   MessageSquarePlus,
@@ -24,6 +26,11 @@ import { TaskOverview } from "./components/task-overview.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { WikiView } from "./components/wiki-view.tsx";
 import { AgentsContext } from "./lib/agents.ts";
+import {
+  type AnswerToggleTarget,
+  answerToggleAvailability,
+  currentAnswerToggle,
+} from "./lib/answer-toggle.ts";
 import {
   ChatDefaultsContext,
   useChatDefaultsState,
@@ -171,7 +178,21 @@ export const App = ({ api }: { api: ApiClient }) => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleSidebar]);
   // コマンドパレット（#243）。⌘K（Ctrl+K）で開閉する。入力欄にフォーカスがあっても開く
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // 開いた時点で、回答の一括開閉の対象にする会話を決める（#285）
+  const [palette, setPalette] = useState<{
+    open: boolean;
+    answers?: AnswerToggleTarget | undefined;
+  }>({ open: false });
+  const setPaletteOpen = useCallback(
+    (open: boolean) =>
+      setPalette((prev) =>
+        open
+          ? { open: true, answers: currentAnswerToggle() }
+          : { ...prev, open },
+      ),
+    [],
+  );
+  const paletteOpen = palette.open;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -182,7 +203,11 @@ export const App = ({ api }: { api: ApiClient }) => {
         event.key.toLowerCase() === "k"
       ) {
         event.preventDefault();
-        setPaletteOpen((open) => !open);
+        setPalette((prev) =>
+          prev.open
+            ? { ...prev, open: false }
+            : { open: true, answers: currentAnswerToggle() },
+        );
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -479,6 +504,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     });
   }, [focusComposerOf, shownChatId]);
 
+  /** 回答の一括開閉（#285）。パレットを開いた時点の対象の会話で、できる操作だけを有効にする。 */
+  const answerToggles = answerToggleAvailability(palette.answers);
   /** コマンドパレットの操作（#243）。どれも画面にある同じ操作と同じ処理を使う。 */
   const commands: CommandItem[] = [
     {
@@ -522,6 +549,30 @@ export const App = ({ api }: { api: ApiClient }) => {
       keywords: ["タスク", "新規", "作成", "new", "task"],
       icon: <FolderPlus />,
       run: () => requestSidebar("createTask"),
+    },
+    {
+      id: "expand-answers",
+      label: "すべての回答を展開",
+      keywords: ["回答", "展開", "開く", "すべて", "一括", "expand", "answers"],
+      icon: <ChevronsUpDown />,
+      disabled: !answerToggles.expand,
+      run: () => palette.answers?.setAll(true),
+    },
+    {
+      id: "collapse-answers",
+      label: "すべての回答を折りたたむ",
+      keywords: [
+        "回答",
+        "折りたたむ",
+        "閉じる",
+        "すべて",
+        "一括",
+        "collapse",
+        "answers",
+      ],
+      icon: <ChevronsDownUp />,
+      disabled: !answerToggles.collapse,
+      run: () => palette.answers?.setAll(false),
     },
   ];
 
