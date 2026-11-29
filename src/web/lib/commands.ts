@@ -6,6 +6,8 @@ export type PaletteCommand = {
   keywords: readonly string[];
   /** 右端に出すショートカット。 */
   shortcut?: string;
+  /** 今は実行できない（グレーアウトし、キーボード・クリック・タップで実行しない）。 */
+  disabled?: boolean;
   run: () => void;
 };
 

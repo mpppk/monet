@@ -54,6 +54,7 @@ export const CommandPalette = ({
   }, [current]);
 
   const run = (command: CommandItem) => {
+    if (command.disabled === true) return;
     pending.current = command;
     onOpenChange(false);
   };
@@ -148,9 +149,12 @@ export const CommandPalette = ({
                 role="option"
                 data-command-id={command.id}
                 aria-selected={command === current}
+                aria-disabled={command.disabled === true ? true : undefined}
                 className={cn(
                   "flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm",
                   command === current && "bg-accent text-accent-foreground",
+                  command.disabled === true &&
+                    "cursor-not-allowed text-muted-foreground opacity-50",
                 )}
                 onPointerMove={() => setActive(matched.indexOf(command))}
                 onClick={() => run(command)}
