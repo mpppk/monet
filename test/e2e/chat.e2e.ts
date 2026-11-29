@@ -1807,7 +1807,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await addFilterRule(filter, "タスクの進捗", "進行中");
   await addFilterRule(filter, "タスクの進捗", "保留");
   await expect(filterButton).toHaveAccessibleName(
-    "フィルタ（タスクの進捗 = 進行中 または タスクの進捗 = 保留）",
+    "フィルタ（適用中: タスクの進捗 = 進行中 または タスクの進捗 = 保留）",
   );
   // Escape で閉じる
   await page.keyboard.press("Escape");
@@ -4999,7 +4999,14 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
     tree.locator("li:not(:has(li))").filter({ hasText: name });
   const filterButton = page.getByRole("button", { name: /^フィルタ/ });
   const filter = page.getByRole("dialog", { name: "絞り込み" });
-  const summary = page.getByTestId("filter-summary");
+  // 適用中の条件・保存した絞り込みの名前は、ボタンの名前で分かる（#286）
+  const summary = {
+    expect: (text: string | undefined) =>
+      expect(filterButton).toHaveAccessibleName(
+        text === undefined ? "フィルタ" : `フィルタ（適用中: ${text}）`,
+      ),
+  };
+  const dot = filterButton.getByTestId("filter-dot");
   const saved = filter.getByRole("combobox", { name: "保存した絞り込み" });
 
   // 以前の進捗の絞り込みを引き継ぐ
@@ -5011,10 +5018,25 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
     );
   });
   await page.reload();
-  await expect(summary).toHaveText("タスクの進捗 = 保留");
+  await summary.expect("タスクの進捗 = 保留");
+  // フィルタは検索・設定と同じアイコン列に、同じ大きさのアイコンだけで出す（#286）
+  const search = page.getByRole("button", { name: "スレッドを検索" });
+  const [filterBox, searchBox] = await Promise.all([
+    filterButton.boundingBox(),
+    search.boundingBox(),
+  ]);
+  expect(filterBox?.y).toBe(searchBox?.y);
+  expect(filterBox?.height).toBe(searchBox?.height);
+  expect(filterBox?.width).toBe(searchBox?.width);
+  await expect(filterButton).not.toContainText("フィルタ");
+  // 条件を適用している間は、パネルを閉じていてもドットを出す
+  await expect(dot).toBeVisible();
   await filterButton.click();
+  await expect(dot).toBeVisible();
   await filter.getByRole("button", { name: "条件なしに戻す" }).click();
+  await expect(dot).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(dot).toHaveCount(0);
 
   // 開発: 既読のスレッドと、生成中→未読になるスレッド。別件: 既読のスレッド
   await createTask(page, "開発");
@@ -5049,7 +5071,7 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   await expect(
     group.getByRole("combobox", { name: "グループの組み合わせ" }),
   ).toHaveValue("or");
-  await expect(summary).toHaveText(
+  await summary.expect(
     "環境 = 開発 かつ （スレッドの状態 = 回答生成中 または スレッドの状態 = 回答完了・未読）",
   );
   // 生成中のスレッドだけが、親のタスクと環境とともに出る
@@ -5065,8 +5087,10 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
     .getByRole("textbox", { name: "絞り込みの名前" })
     .fill("開発の未読・生成中");
   await filter.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(summary).toHaveText("開発の未読・生成中");
+  await summary.expect("開発の未読・生成中");
   await page.keyboard.press("Escape");
+  // 保存した絞り込みを適用している間もドットを出す
+  await expect(dot).toBeVisible();
 
   // 回答が終わると未読として出続け、開いて既読になると消える
   await expect(thread("ゆっくり未読にする")).toBeVisible();
@@ -5092,7 +5116,7 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   await filterButton.click();
   await saved.selectOption({ label: "条件なし" });
   await page.keyboard.press("Escape");
-  await expect(summary).toHaveCount(0);
+  await summary.expect(undefined);
   const other = thread("別件の質問");
   await other.hover();
   await other
@@ -5119,9 +5143,9 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   // 保存した絞り込みを選ぶだけで切り替え、条件なしに戻せる
   await filterButton.click();
   await saved.selectOption({ label: "開発の未読・生成中" });
-  await expect(summary).toHaveText("開発の未読・生成中");
+  await summary.expect("開発の未読・生成中");
   await saved.selectOption({ label: "条件なし" });
-  await expect(summary).toHaveCount(0);
+  await summary.expect(undefined);
   await expect(thread("別件の質問")).toBeVisible();
   await expect(thread("読んだ質問")).toBeVisible();
   // 復元したスレッドは、所属と履歴を保つ
@@ -5138,19 +5162,19 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
     "スレッドのアーカイブ",
     "アーカイブされていない",
   );
-  await expect(summary).toHaveText("アーカイブ済み（変更あり）");
+  await summary.expect("アーカイブ済み（変更あり）");
   await filter.getByRole("button", { name: "上書き保存" }).click();
-  await expect(summary).toHaveText("アーカイブ済み");
+  await summary.expect("アーカイブ済み");
   await filter.getByRole("button", { name: "名前を変更" }).click();
   await filter
     .getByRole("textbox", { name: "絞り込みの新しい名前" })
     .fill("アーカイブなし");
   await filter.getByRole("button", { name: "変更", exact: true }).click();
-  await expect(summary).toHaveText("アーカイブなし");
+  await summary.expect("アーカイブなし");
 
   // 再読み込みしても、保存した絞り込みと最後に適用した条件を戻す
   await page.reload();
-  await expect(summary).toHaveText("アーカイブなし");
+  await summary.expect("アーカイブなし");
   await filterButton.click();
   await expect(saved.locator("option")).toHaveText([
     "条件なし",
@@ -5162,9 +5186,7 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
     "条件なし",
     "開発の未読・生成中",
   ]);
-  await expect(summary).toHaveText(
-    "スレッドのアーカイブ = アーカイブされていない",
-  );
+  await summary.expect("スレッドのアーカイブ = アーカイブされていない");
 });
 
 test("入力欄のプレースホルダーは狭い画面のメイン・サイドチャットでも 1 行に収まり、キー操作は説明と送信ボタンから分かる（#260）", async ({

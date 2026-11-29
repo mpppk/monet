@@ -790,7 +790,7 @@ export const Sidebar = ({
       className="flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground [&[hidden]]:hidden"
       style={width === undefined ? undefined : { width }}
     >
-      <div className="flex items-center p-2">
+      <div className="relative flex items-center p-2">
         <div className="flex items-center">
           <Button
             variant="ghost"
@@ -857,6 +857,11 @@ export const Sidebar = ({
           >
             <Search />
           </Button>
+          <ThreadFilterPanel
+            state={filterState}
+            environments={environments}
+            onChange={changeFilter}
+          />
           <DropdownMenu
             label="設定"
             icon={<Settings />}
@@ -893,140 +898,129 @@ export const Sidebar = ({
           />
         </nav>
       ) : (
-        <>
-          <ThreadFilterPanel
-            state={filterState}
-            environments={environments}
-            onChange={changeFilter}
-          />
-          <nav
-            className="flex-1 overflow-y-auto px-2 pb-2"
-            aria-label="スレッド一覧"
-          >
-            <ul className="flex flex-col gap-0.5">
-              {!groupByEnvironment &&
-                visibleTasks.map((item) => renderTask(item, 0))}
-              {groupByEnvironment &&
-                environments.map((environment) => {
-                  const key = `env:${environment.id}`;
-                  const open = isExpanded(expanded, key);
-                  // 環境の Wiki は、アーカイブしたタスクしか無い環境でも開ける
-                  const first =
-                    activeTasks.find(
-                      (p) => p.environmentId === environment.id,
-                    ) ?? tasks.find((p) => p.environmentId === environment.id);
-                  const members = visibleTasks.filter(
-                    (p) => p.environmentId === environment.id,
-                  );
-                  // 絞り込み中は、当てはまるタスクの無い環境を出さない
-                  if (filtering && members.length === 0) {
-                    return null;
-                  }
-                  return (
-                    <li
-                      key={environment.id}
-                      data-environment-id={environment.id}
-                    >
-                      <TreeRow
-                        level={0}
-                        expanded={open}
-                        onToggle={() => toggle(key)}
-                        icon={<Boxes />}
-                        label={environment.name}
-                        selected={openWikiEnvironmentId === environment.id}
-                        actions={
-                          <>
-                            {first !== undefined &&
-                              environment.wikiId !== null && (
-                                <RowAction
-                                  label={`環境「${environment.name}」の Wiki を開く`}
-                                  onClick={() => onOpenWiki(first.id)}
-                                >
-                                  <BookOpen className="size-3.5" />
-                                </RowAction>
-                              )}
-                            <RowAction
-                              label={`環境「${environment.name}」に新しいタスク`}
-                              onClick={() =>
-                                setTaskDialog({
-                                  kind: "create",
-                                  environmentId: environment.id,
-                                })
-                              }
-                            >
-                              <FolderPlus className="size-3.5" />
-                            </RowAction>
-                            <DropdownMenu
-                              label={`環境「${environment.name}」のメニュー`}
-                              triggerClassName="size-6"
-                              icon={<Settings className="size-3.5" />}
-                              items={[
-                                {
-                                  label: "環境の設定",
-                                  icon: <SlidersHorizontal />,
-                                  onSelect: () =>
-                                    setEnvironmentDialog({
-                                      kind: "settings",
-                                      environmentId: environment.id,
-                                    }),
-                                },
-                                {
-                                  label: "環境を削除",
-                                  icon: <Trash2 />,
-                                  onSelect: () =>
-                                    setEnvironmentDialog({
-                                      kind: "delete",
-                                      environmentId: environment.id,
-                                    }),
-                                  variant: "destructive",
-                                },
-                              ]}
-                            />
-                          </>
-                        }
-                      />
-                      {open &&
-                        (members.length === 0 ? (
-                          <p
-                            className="py-1 text-muted-foreground text-xs"
-                            style={{ paddingLeft: threadIndent(1, 0.5) }}
+        <nav
+          className="flex-1 overflow-y-auto px-2 pb-2"
+          aria-label="スレッド一覧"
+        >
+          <ul className="flex flex-col gap-0.5">
+            {!groupByEnvironment &&
+              visibleTasks.map((item) => renderTask(item, 0))}
+            {groupByEnvironment &&
+              environments.map((environment) => {
+                const key = `env:${environment.id}`;
+                const open = isExpanded(expanded, key);
+                // 環境の Wiki は、アーカイブしたタスクしか無い環境でも開ける
+                const first =
+                  activeTasks.find((p) => p.environmentId === environment.id) ??
+                  tasks.find((p) => p.environmentId === environment.id);
+                const members = visibleTasks.filter(
+                  (p) => p.environmentId === environment.id,
+                );
+                // 絞り込み中は、当てはまるタスクの無い環境を出さない
+                if (filtering && members.length === 0) {
+                  return null;
+                }
+                return (
+                  <li key={environment.id} data-environment-id={environment.id}>
+                    <TreeRow
+                      level={0}
+                      expanded={open}
+                      onToggle={() => toggle(key)}
+                      icon={<Boxes />}
+                      label={environment.name}
+                      selected={openWikiEnvironmentId === environment.id}
+                      actions={
+                        <>
+                          {first !== undefined &&
+                            environment.wikiId !== null && (
+                              <RowAction
+                                label={`環境「${environment.name}」の Wiki を開く`}
+                                onClick={() => onOpenWiki(first.id)}
+                              >
+                                <BookOpen className="size-3.5" />
+                              </RowAction>
+                            )}
+                          <RowAction
+                            label={`環境「${environment.name}」に新しいタスク`}
+                            onClick={() =>
+                              setTaskDialog({
+                                kind: "create",
+                                environmentId: environment.id,
+                              })
+                            }
                           >
-                            まだタスクがありません。
-                          </p>
-                        ) : (
-                          <ul className="flex flex-col gap-0.5">
-                            {members.map((member) => renderTask(member, 1))}
-                          </ul>
-                        ))}
-                    </li>
-                  );
-                })}
-              {groupByEnvironment &&
-                orphans.map((orphan) => renderTask(orphan, 0))}
-              {(!filtering || unassignedThreads.length > 0) && (
-                <li data-unassigned>
-                  <TreeRow
-                    level={0}
-                    expanded={unassignedOpen}
-                    onToggle={() => toggle("unassigned")}
-                    icon={<MessagesSquare />}
-                    label="未所属のスレッド"
-                    actions={
-                      <RowAction
-                        label="未所属に新しいスレッド"
-                        onClick={() => onNewInTask(null)}
-                      >
-                        <MessageSquarePlus className="size-3.5" />
-                      </RowAction>
-                    }
-                  />
-                  {unassignedOpen &&
-                    renderThreads(unassignedThreads, 1, undefined)}
-                </li>
-              )}
-            </ul>
-          </nav>
-        </>
+                            <FolderPlus className="size-3.5" />
+                          </RowAction>
+                          <DropdownMenu
+                            label={`環境「${environment.name}」のメニュー`}
+                            triggerClassName="size-6"
+                            icon={<Settings className="size-3.5" />}
+                            items={[
+                              {
+                                label: "環境の設定",
+                                icon: <SlidersHorizontal />,
+                                onSelect: () =>
+                                  setEnvironmentDialog({
+                                    kind: "settings",
+                                    environmentId: environment.id,
+                                  }),
+                              },
+                              {
+                                label: "環境を削除",
+                                icon: <Trash2 />,
+                                onSelect: () =>
+                                  setEnvironmentDialog({
+                                    kind: "delete",
+                                    environmentId: environment.id,
+                                  }),
+                                variant: "destructive",
+                              },
+                            ]}
+                          />
+                        </>
+                      }
+                    />
+                    {open &&
+                      (members.length === 0 ? (
+                        <p
+                          className="py-1 text-muted-foreground text-xs"
+                          style={{ paddingLeft: threadIndent(1, 0.5) }}
+                        >
+                          まだタスクがありません。
+                        </p>
+                      ) : (
+                        <ul className="flex flex-col gap-0.5">
+                          {members.map((member) => renderTask(member, 1))}
+                        </ul>
+                      ))}
+                  </li>
+                );
+              })}
+            {groupByEnvironment &&
+              orphans.map((orphan) => renderTask(orphan, 0))}
+            {(!filtering || unassignedThreads.length > 0) && (
+              <li data-unassigned>
+                <TreeRow
+                  level={0}
+                  expanded={unassignedOpen}
+                  onToggle={() => toggle("unassigned")}
+                  icon={<MessagesSquare />}
+                  label="未所属のスレッド"
+                  actions={
+                    <RowAction
+                      label="未所属に新しいスレッド"
+                      onClick={() => onNewInTask(null)}
+                    >
+                      <MessageSquarePlus className="size-3.5" />
+                    </RowAction>
+                  }
+                />
+                {unassignedOpen &&
+                  renderThreads(unassignedThreads, 1, undefined)}
+              </li>
+            )}
+          </ul>
+        </nav>
       )}
       <TaskDialogs
         dialog={taskDialog}
