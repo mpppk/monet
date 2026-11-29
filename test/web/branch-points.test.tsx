@@ -99,6 +99,22 @@ describe("branchPointsOf（#242）", () => {
     expect(point?.onCreate).toBeUndefined();
   });
 
+  test("会話の末尾の回答は、分岐元の位置が分からなくても続きを書く起点にする（#287）", () => {
+    let continued = 0;
+    const points = branchPointsOf(
+      [answer("a1", "途中", false), answer("a2", "末尾", false)],
+      {
+        forksOf: () => [],
+        onCreate: () => {},
+        tail: { messageId: "a2", onContinue: () => continued++ },
+      },
+    );
+    expect(points.map((p) => p.messageId)).toEqual(["a2"]);
+    expect(points[0]?.onCreate).toBeUndefined();
+    points[0]?.onContinue?.();
+    expect(continued).toBe(1);
+  });
+
   test("書き出しは長ければ省略し、本文が無ければ空", () => {
     expect(snippetOf(answer("a", "あいうえおかきくけこ"), 5)).toBe(
       "「あいうえお…」",
@@ -107,7 +123,7 @@ describe("branchPointsOf（#242）", () => {
   });
 });
 
-describe("BranchFromHere（#242）", () => {
+describe("BranchFromHere（#242, #287）", () => {
   const props = {
     current: chatDto("root", "元の会話"),
     branches: [],
@@ -115,41 +131,83 @@ describe("BranchFromHere（#242）", () => {
     disabled: false,
     onSelect: () => {},
   };
-  const point = (forks: ChatDto[], creatable = true): BranchPoint => ({
+  const point = (
+    forks: ChatDto[],
+    creatable = true,
+    tail = false,
+  ): BranchPoint => ({
     messageId: "a",
     label: "回答 1",
     forks,
     onCreate: creatable ? () => {} : undefined,
+    ...(tail ? { onContinue: () => {} } : {}),
   });
 
-  test("分岐が無ければ、メニューを挟まない「ここから分岐」（アイコンだけ。#266）", () => {
+  test("途中の回答で分岐が無ければ、メニューを挟まない「ここから分岐」（アイコンだけで件数は出さない）", () => {
     const html = renderToString(
       <BranchFromHere {...props} points={[point([])]} />,
     );
     expect(html).toContain('aria-label="ここから分岐"');
     expect(html).not.toContain("aria-haspopup");
-    // ボタンの中に文字は出さない
     expect(html).not.toMatch(/>ここから分岐</);
+    expect(html).not.toMatch(/>0</);
   });
 
-  test("分岐があれば、メニューを開く（件数や補助アイコンは出さない。#266）", () => {
+  test("分岐があれば、メニューを開くアイコンの隣に件数を出す", () => {
     const html = renderToString(
       <BranchFromHere
         {...props}
         points={[point([chatDto("b1", "x"), chatDto("b2", "y")])]}
       />,
     );
-    expect(html).toContain("ここから分岐");
+    expect(html).toContain('aria-label="ここから分岐"');
     expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('data-fork-count="2"');
     expect(html).not.toMatch(/>ここから分岐</);
     expect(html).not.toContain("lucide-chevron-down");
-    expect(html).not.toMatch(/>2</);
+    expect(html).toMatch(/>2</);
   });
 
-  test("分岐も無く新しく作れもしなければ出さない", () => {
-    expect(
-      renderToString(<BranchFromHere {...props} points={[point([], false)]} />),
-    ).toBe("");
+  test("閉じたターンでは、複数の回答の分岐の合計を出す", () => {
+    const html = renderToString(
+      <BranchFromHere
+        {...props}
+        points={[
+          point([chatDto("b1", "x")]),
+          {
+            ...point([chatDto("b2", "y"), chatDto("b3", "z")]),
+            messageId: "c",
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('data-fork-count="3"');
+    expect(html).toMatch(/>3</);
+  });
+
+  test("会話の末尾の回答は、分岐が無くてもメニューを開く（続きを書くか、新しい分岐を作る）", () => {
+    const html = renderToString(
+      <BranchFromHere {...props} points={[point([], true, true)]} />,
+    );
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).toContain('data-fork-count="0"');
+    expect(html).not.toMatch(/>0</);
+  });
+
+  test("生成中で新しく作れなければ、押せないアイコンにする", () => {
+    const html = renderToString(
+      <BranchFromHere
+        {...props}
+        points={[point([], false)]}
+        createBlocker="生成中です"
+      />,
+    );
+    expect(html).toContain('aria-label="ここから分岐"');
+    expect(html).toContain("disabled");
+    expect(html).toContain('title="生成中です"');
+  });
+
+  test("起点が無ければ出さない", () => {
+    expect(renderToString(<BranchFromHere {...props} points={[]} />)).toBe("");
   });
 });

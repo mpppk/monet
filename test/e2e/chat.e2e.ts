@@ -1937,7 +1937,10 @@ test("回答から分岐し、同じスレッドの中で会話を切り替え�
   const list = page.getByRole("navigation", { name: "スレッド一覧" });
   const main = page.getByRole("main");
   const branchSelect = branchMenu(page);
-  const branchButtons = main.getByRole("button", { name: "メッセージを追加" });
+  const branchButtons = main.getByRole("button", {
+    name: "ここから分岐",
+    exact: true,
+  });
 
   await newChat(page);
   await send(page, "分岐の設計案は？");
@@ -2076,7 +2079,7 @@ const startBranch = async (page: Page, button: Locator) => {
   await button.click();
   if (hasMenu) {
     await page
-      .getByRole("dialog", { name: "この回答から分岐した会話" })
+      .getByRole("dialog", { name: "ここから分岐" })
       .getByRole("button", { name: /新しい分岐を作成$/ })
       .first()
       .click();
@@ -2094,7 +2097,7 @@ test("分岐点の回答から、そこで分岐した会話を開け、引き�
     .getByRole("button", { name: "ここから分岐", exact: true })
     .and(main.locator('[data-fork-count]:not([data-fork-count="0"])'));
   const forkPopup = page.getByRole("dialog", {
-    name: "この回答から分岐した会話",
+    name: "ここから分岐",
   });
   const side = page.getByRole("complementary", { name: "サイドチャット" });
 
@@ -2108,7 +2111,10 @@ test("分岐点の回答から、そこで分岐した会話を開け、引き�
 
   // 最初の回答から分岐する
   await main.getByRole("button", { name: "回答を開く" }).click();
-  await main.getByRole("button", { name: "メッセージを追加" }).first().click();
+  await main
+    .getByRole("button", { name: "ここから分岐", exact: true })
+    .first()
+    .click();
   await send(page, "別案だと？");
   await idle(page);
   await expect(branches.trigger).toContainText("別案だと？");
@@ -2121,7 +2127,8 @@ test("分岐点の回答から、そこで分岐した会話を開け、引き�
   // 分岐点の回答（閉じていても）から、そこで分岐した会話が分かり、開ける
   await expect(forkButton).toHaveCount(1);
   await expect(forkButton).toHaveAttribute("data-fork-count", "1");
-  await expect(forkButton).toHaveText("");
+  // 分岐の数をアイコンの隣に出す（#287）
+  await expect(forkButton).toHaveText("1");
   await forkButton.click();
   await expect(
     forkPopup.getByRole("button", { name: "別案だと？（元の会話 から分岐）" }),
@@ -2157,7 +2164,7 @@ test("「ここから分岐」で新しい分岐を作り、分岐があれば�
   const origin = main.getByTestId("branch-origin");
   const lastAnswer = main.locator("[data-assistant-message]").last();
   const forkPopup = page.getByRole("dialog", {
-    name: "この回答から分岐した会話",
+    name: "ここから分岐",
   });
 
   await newChat(page);
@@ -2169,9 +2176,9 @@ test("「ここから分岐」で新しい分岐を作り、分岐があれば�
   const headBadge = main.getByText("HEAD", { exact: true });
   await expect(headBadge).toHaveCount(0);
 
-  // 閉じた回答の「メッセージを追加」から、新しい分岐を作り始め、入力欄に移る。起点が分かる（#272）
+  // 閉じた回答の「ここから分岐」から、新しい分岐を作り始め、入力欄に移る。起点が分かる（#272, #287）
   await main
-    .getByRole("button", { name: "メッセージを追加", exact: true })
+    .getByRole("button", { name: "ここから分岐", exact: true })
     .first()
     .click();
   await expect(notice).toBeVisible();
@@ -2186,8 +2193,11 @@ test("「ここから分岐」で新しい分岐を作り、分岐があれば�
   await expect(main.getByText("了解: 末尾の質問")).toBeVisible();
   await expect(branches.trigger).toHaveCount(0);
 
-  // 会話の末尾の回答からも新しい分岐を作れる
-  await lastAnswer.getByRole("button", { name: "ここから分岐" }).click();
+  // 会話の末尾の回答からも、メニューから新しい分岐を作れる（#287）
+  await startBranch(
+    page,
+    lastAnswer.getByRole("button", { name: "ここから分岐" }),
+  );
   await expect(notice).toBeVisible();
   await expect(origin).toContainText("了解: 末尾の質問");
   await expect(main.locator("[data-branch-origin]")).toHaveCount(1);
@@ -2263,7 +2273,7 @@ test("回答の選択範囲を引用して質問すると、引用付きの会�
   });
   await mainInput.fill("メインの続き");
   // 末尾の回答からも新しい分岐を作り始められる（#242）。取り消すとこの会話に戻り、入力は残る
-  await main.getByRole("button", { name: "ここから分岐" }).click();
+  await startBranch(page, main.getByRole("button", { name: "ここから分岐" }));
   await expect(
     main.getByText("この回答の続きとして分岐します。"),
   ).toBeVisible();
@@ -2605,7 +2615,7 @@ test("メインの現在地を維持したまま、入力欄から分岐に送�
   await main.getByRole("button", { name: "回答を開く" }).first().click();
   await startBranch(
     page,
-    main.getByRole("button", { name: "メッセージを追加" }).first(),
+    main.getByRole("button", { name: "ここから分岐", exact: true }).first(),
   );
   const headNotice = main.getByText("この回答の続きとして分岐します。");
   await expect(headNotice).toBeVisible();
@@ -2855,7 +2865,7 @@ test("保存済みの会話をサイドで開き直し、メインの HEAD を�
   await main.getByRole("button", { name: "回答を開く" }).click();
   await startBranch(
     page,
-    main.getByRole("button", { name: "メッセージを追加" }).first(),
+    main.getByRole("button", { name: "ここから分岐", exact: true }).first(),
   );
   await mainInput.fill("メインで編集中の下書き");
 
@@ -2956,7 +2966,7 @@ test("過去の回答をサイドで質問し、狭い画面でもメインの H
   const rootUrl = page.url();
   await startBranch(
     page,
-    main.getByRole("button", { name: "メッセージを追加" }).first(),
+    main.getByRole("button", { name: "ここから分岐", exact: true }).first(),
   );
   await selectAnswerParagraph(main.locator("[data-assistant-message]").first());
   await askSelectionIn(main);
@@ -4062,7 +4072,10 @@ test("サイドチャットの引用からメインの引用元へ移れ、メ�
 
   // 引用元より前から分岐した会話をメインで開いていると、引用元の会話を開けるよう知らせる
   await main.getByRole("button", { name: "回答を開く" }).first().click();
-  await main.getByRole("button", { name: "メッセージを追加" }).first().click();
+  await main
+    .getByRole("button", { name: "ここから分岐", exact: true })
+    .first()
+    .click();
   await send(page, "別の流れ");
   await idle(page);
   await expect(branches.trigger).toContainText("別の流れ");
@@ -4691,11 +4704,13 @@ test("会話を Claude Desktop で開き、Desktop で足した発言がある�
 
   // 別の分岐には案内を出さない。分岐を切り替えると、その会話のセッションで確かめ直す
   await mainInput.fill("");
-  await main
-    .locator("[data-assistant-message]")
-    .last()
-    .getByRole("button", { name: "ここから分岐" })
-    .click();
+  await startBranch(
+    page,
+    main
+      .locator("[data-assistant-message]")
+      .last()
+      .getByRole("button", { name: "ここから分岐" }),
+  );
   await send(page, "分岐の質問");
   await expect(main.getByText("了解: 分岐の質問")).toBeVisible();
   await idle(page);
@@ -4789,7 +4804,10 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
 
   // 分岐を切り替えると、その会話の値に切り替わる
   await main.getByRole("button", { name: "回答を開く" }).first().click();
-  await main.getByRole("button", { name: "メッセージを追加" }).first().click();
+  await main
+    .getByRole("button", { name: "ここから分岐", exact: true })
+    .first()
+    .click();
   await send(page, "分岐で質問");
   await expect(main.getByText("了解: 分岐で質問")).toBeVisible();
   await idle(page);
@@ -5652,13 +5670,20 @@ test("入力欄は読むために開いた会話では閉じておき、「メ�
   await expect(box).toHaveValue("書きかけ");
   await main.getByRole("button", { name: "入力欄を閉じる" }).click();
 
-  // 末尾の回答の「メッセージを追加」は、この会話の続きを書く（アイコンだけ）
+  // 末尾の回答の「ここから分岐」は、メニューからこの会話の続きを書ける（アイコンだけ。#287）
   const lastAnswer = main.locator("[data-assistant-message]").last();
-  const addToLast = lastAnswer.getByRole("button", {
-    name: "メッセージを追加",
-  });
-  await expect(addToLast).toHaveText("");
-  await addToLast.click();
+  const branchLast = lastAnswer.getByRole("button", { name: "ここから分岐" });
+  await expect(branchLast).toHaveText("");
+  await expect(
+    main.locator("[data-assistant-message]").getByRole("button", {
+      name: "メッセージを追加",
+    }),
+  ).toHaveCount(0);
+  await branchLast.click();
+  await page
+    .getByRole("dialog", { name: "ここから分岐" })
+    .getByRole("button", { name: "この会話の続きを書く" })
+    .click();
   await expect(box).toBeFocused();
   await expect(box).toHaveValue("書きかけ");
   await expect(notice).toHaveCount(0);
@@ -5668,11 +5693,11 @@ test("入力欄は読むために開いた会話では閉じておき、「メ�
   await idle(page);
   await expect(branchMenu(page).trigger).toHaveCount(0);
 
-  // 途中の回答の「メッセージを追加」は、その回答を起点に新しい分岐として書く。取り消せる
+  // 途中の回答の「ここから分岐」は、その回答を起点に新しい分岐として書く。取り消せる
   await page.reload();
   await expect(composer).toBeHidden();
   await main
-    .getByRole("button", { name: "メッセージを追加", exact: true })
+    .getByRole("button", { name: "ここから分岐", exact: true })
     .first()
     .click();
   await expect(notice).toBeVisible();
@@ -5683,7 +5708,7 @@ test("入力欄は読むために開いた会話では閉じておき、「メ�
   await main.getByRole("button", { name: "取り消す" }).click();
   await expect(notice).toHaveCount(0);
   await main
-    .getByRole("button", { name: "メッセージを追加", exact: true })
+    .getByRole("button", { name: "ここから分岐", exact: true })
     .first()
     .click();
   await box.fill("途中から分岐");
@@ -5702,7 +5727,7 @@ test("入力欄は読むために開いた会話では閉じておき、「メ�
     .click();
   await expect(
     page
-      .getByRole("dialog", { name: "この回答から分岐した会話" })
+      .getByRole("dialog", { name: "ここから分岐" })
       .getByRole("button", { name: "途中から分岐（元の会話 から分岐）" }),
   ).toBeVisible();
 });
