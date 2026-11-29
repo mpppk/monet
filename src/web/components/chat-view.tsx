@@ -1554,65 +1554,50 @@ export const ChatView = ({
   const startBranch = (messageId: string) => {
     setBranchError(undefined);
     setBranchFrom(messageId);
+    openComposer();
   };
   const createBlocker = busy
-    ? "生成中は新しい分岐を作れません。生成が終わってから作ってください。"
-    : branchFrom !== undefined
-      ? "分岐の起点を選んでいます。取り消してから選び直してください。"
-      : undefined;
+    ? "生成中は途中の回答から分岐できません。生成が終わってから選んでください。"
+    : undefined;
+  /** この会話の続きを書く（末尾の回答から。#272）。分岐の起点を選んでいたら取り消す。 */
+  const continueChat = () => {
+    if (branchFrom !== undefined) cancelBranch();
+    openComposer();
+  };
   /**
-   * 回答の「ここから分岐」（#242）。閉じたターンの見出しでは、そのターンの回答をまとめて渡す。
-   * 分岐できる回答（分岐元の位置が分かる回答）と、すでに分岐した会話のある回答を起点にする。
+   * 回答の「ここから分岐」（#242, #287）。閉じたターンの見出しでは、そのターンの回答をまとめて渡す。
+   * 分岐できる回答（分岐元の位置が分かる回答）と、すでに分岐した会話のある回答、会話の末尾の回答を起点にする。
+   * サイドチャットでは分岐を作らないので、末尾の回答に「メッセージを追加」だけを出す。
    */
   const branchControl = (answers: readonly ChatUIMessage[]) => {
-    const add = addMessageControl(answers);
-    if (side) return add;
     const tailId = messages.at(-1)?.id;
-    // 既存の分岐を開く操作と、末尾の回答から明示的に新しい分岐を作る操作は、別のメニューに出す（#272）。
-    // 途中の回答から新しい分岐を作るのは「メッセージを追加」で足りる
+    if (side) return addMessageControl(answers, tailId);
     const points = branchPointsOf(answers, {
       forksOf: (id) => forksOf([id]),
       onCreate: createBlocker === undefined ? startBranch : undefined,
-    }).filter((point) => point.forks.length > 0 || point.messageId === tailId);
-    const branch =
-      points.length === 0 ? undefined : (
-        <BranchFromHere
-          points={points}
-          createBlocker={createBlocker}
-          current={chat}
-          branches={branches}
-          unread={unreadChatIds}
-          disabled={branchFrom !== undefined}
-          onSelect={(id) => onSelectBranch?.(id)}
-          onOpenSide={onOpenSideBranch}
-        />
-      );
-    return add === undefined && branch === undefined ? undefined : (
-      <>
-        {add}
-        {branch}
-      </>
+      ...(tailId === undefined
+        ? {}
+        : { tail: { messageId: tailId, onContinue: continueChat } }),
+    });
+    return points.length === 0 ? undefined : (
+      <BranchFromHere
+        points={points}
+        createBlocker={createBlocker}
+        current={chat}
+        branches={branches}
+        unread={unreadChatIds}
+        disabled={branchFrom !== undefined}
+        onSelect={(id) => onSelectBranch?.(id)}
+        onOpenSide={onOpenSideBranch}
+      />
     );
   };
-  /**
-   * 回答の「メッセージを追加」（#272）。入力欄を開いてフォーカスする。会話の末尾の回答なら続きを送り、
-   * 途中の回答ならその回答を起点にして、送るときに新しい分岐を作る（「起点の回答」の案内を出す）。
-   */
-  const addMessageControl = (answers: readonly ChatUIMessage[]) => {
-    const answer = answers.findLast((message) => message.role === "assistant");
-    if (answer === undefined) return undefined;
-    const tail = messages.at(-1)?.id === answer.id;
-    // サイドチャットでは分岐を作らないので、末尾の回答だけに出す
-    if (side && !tail) return undefined;
-    const branchable =
-      answer.metadata?.claudeCode?.lastAssistantUuid !== undefined;
-    const blocker = tail
-      ? undefined
-      : busy
-        ? "生成中は途中の回答から分岐できません。生成が終わってから選んでください。"
-        : !branchable
-          ? "この回答からは分岐できません。"
-          : undefined;
+  /** サイドチャットの末尾の回答の「メッセージを追加」（#272）。入力欄を開いてフォーカスする。 */
+  const addMessageControl = (
+    answers: readonly ChatUIMessage[],
+    tailId: string | undefined,
+  ) => {
+    if (!answers.some((message) => message.id === tailId)) return undefined;
     return (
       <Button
         type="button"
@@ -1620,24 +1605,8 @@ export const ChatView = ({
         size="icon"
         className="size-7 text-muted-foreground"
         aria-label="メッセージを追加"
-        data-add-message={tail ? "continue" : "branch"}
-        title={
-          blocker ??
-          (tail
-            ? "メッセージを追加（この会話の続きを書く）"
-            : "メッセージを追加（この回答を起点に、新しい分岐として書く）")
-        }
-        disabled={blocker !== undefined}
-        onClick={() => {
-          if (tail) {
-            if (branchFrom !== undefined) cancelBranch();
-            openComposer();
-          } else {
-            setBranchError(undefined);
-            setBranchFrom(answer.id);
-            openComposer();
-          }
-        }}
+        title="メッセージを追加（この会話の続きを書く）"
+        onClick={openComposer}
       >
         <MessageSquarePlus aria-hidden className="size-3.5" />
       </Button>

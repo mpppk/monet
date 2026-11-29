@@ -2,6 +2,7 @@ import {
   ChevronDown,
   GitBranch,
   Loader2,
+  MessageSquarePlus,
   PanelRight,
   Plus,
 } from "lucide-react";
@@ -345,9 +346,10 @@ export const BranchMenu = (props: MenuProps) => {
 };
 
 /**
- * 回答の「ここから分岐」（#242）。新しい分岐を作る操作と、その回答から分岐した会話（#235）をまとめる。
- * ボタンは分岐のアイコンだけを出す（#266）。
- * 分岐が無ければ押すとすぐに新しい分岐を作り始め、あればメニューから既存の分岐を開くか、新しく作るかを選ぶ。
+ * 回答の「ここから分岐」（#242）。新しい分岐を作る操作と、その回答から分岐した会話（#235）、
+ * 会話の末尾ならこの会話の続きを書く操作（#287）を、分岐のアイコン 1 つにまとめる。
+ * 既存の分岐があれば、アイコンの隣に件数を出す（#287）。
+ * 途中の回答で分岐が無ければ押すとすぐに新しい分岐を作り始め、それ以外はメニューから選ぶ。
  * 閉じたターンの見出しのように複数の回答をまとめて出すときは、メニューを回答ごとに分ける。
  */
 export const BranchFromHere = ({
@@ -359,29 +361,53 @@ export const BranchFromHere = ({
   /** 新しい分岐を作れない理由（生成中など）。 */
   createBlocker?: string | undefined;
 }) => {
+  if (points.length === 0) return null;
   const forks = points.flatMap((point) => point.forks);
-  const creatable = points.filter((point) => point.onCreate !== undefined);
   const [only] = points;
-  if (forks.length === 0 && creatable.length === 0) return null;
-  // 分岐の操作はアイコンだけにする（読み上げ名は「ここから分岐」。#266）
-  const buttonClass = "size-7 text-muted-foreground";
-  // 分岐がまだ無い回答 1 つだけなら、メニューを挟まずに新しい分岐を作り始める
-  if (forks.length === 0 && points.length === 1 && only?.onCreate) {
+  const buttonClass = cn(
+    "h-7 text-muted-foreground",
+    forks.length > 0 ? "gap-0.5 px-1.5" : "w-7 px-0",
+  );
+  const icon = (
+    <>
+      <GitBranch aria-hidden className="size-3.5" />
+      {forks.length > 0 && (
+        <span aria-hidden className="text-xs tabular-nums">
+          {forks.length}
+        </span>
+      )}
+    </>
+  );
+  // 途中の回答 1 つだけで分岐がまだ無ければ、メニューを挟まずに新しい分岐を作り始める
+  if (
+    forks.length === 0 &&
+    points.length === 1 &&
+    only !== undefined &&
+    only.onContinue === undefined
+  ) {
     return (
       <Button
         type="button"
         variant="ghost"
-        size="icon"
+        size="sm"
         className={buttonClass}
         aria-label="ここから分岐"
-        title="ここから分岐（この回答の続きとして、新しい会話を作る）"
+        title={
+          only.onCreate === undefined
+            ? (createBlocker ?? "この回答からは分岐できません。")
+            : "ここから分岐（この回答を起点に、新しい分岐として書く）"
+        }
+        data-fork-count={0}
+        disabled={only.onCreate === undefined}
         onClick={only.onCreate}
       >
-        <GitBranch aria-hidden className="size-3.5" />
+        {icon}
       </Button>
     );
   }
   const several = points.length > 1;
+  const actionClass =
+    "flex items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
   return (
     <BranchPopover
       {...props}
@@ -390,32 +416,52 @@ export const BranchFromHere = ({
         ...(several ? { heading: point.label } : {}),
         chats: point.forks,
         action: (close: () => void) => (
-          <button
-            type="button"
-            data-branch-action
-            className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={point.onCreate === undefined}
-            title={
-              point.onCreate === undefined
-                ? (createBlocker ?? "この回答からは分岐できません。")
-                : "この回答の続きとして、新しい会話を作る"
-            }
-            aria-label={
-              several
-                ? `${point.label}から新しい分岐を作成`
-                : "新しい分岐を作成"
-            }
-            onClick={() => {
-              close();
-              point.onCreate?.();
-            }}
-          >
-            <Plus aria-hidden className="size-3.5 text-muted-foreground" />
-            新しい分岐を作成
-          </button>
+          <>
+            {point.onContinue !== undefined && (
+              <button
+                type="button"
+                data-branch-action
+                className={actionClass}
+                title="入力欄を開いて、この会話にメッセージを追加する"
+                onClick={() => {
+                  close();
+                  point.onContinue?.();
+                }}
+              >
+                <MessageSquarePlus
+                  aria-hidden
+                  className="size-3.5 text-muted-foreground"
+                />
+                この会話の続きを書く
+              </button>
+            )}
+            <button
+              type="button"
+              data-branch-action
+              className={actionClass}
+              disabled={point.onCreate === undefined}
+              title={
+                point.onCreate === undefined
+                  ? (createBlocker ?? "この回答からは分岐できません。")
+                  : "この回答の続きとして、新しい会話を作る"
+              }
+              aria-label={
+                several
+                  ? `${point.label}から新しい分岐を作成`
+                  : "新しい分岐を作成"
+              }
+              onClick={() => {
+                close();
+                point.onCreate?.();
+              }}
+            >
+              <Plus aria-hidden className="size-3.5 text-muted-foreground" />
+              新しい分岐を作成
+            </button>
+          </>
         ),
       }))}
-      label="この回答から分岐した会話"
+      label="ここから分岐"
       listLabel="この回答から分岐した会話"
       align="left"
       trigger={({ ref, open, popupId, toggle }) => (
@@ -423,13 +469,13 @@ export const BranchFromHere = ({
           ref={ref}
           type="button"
           variant="ghost"
-          size="icon"
+          size="sm"
           className={buttonClass}
           aria-label="ここから分岐"
           title={
             forks.length === 0
-              ? "ここから分岐（分岐を作る回答を選ぶ）"
-              : `ここから分岐（この回答から分岐した会話 ${forks.length} 件を開くか、新しい分岐を作る）`
+              ? "ここから分岐（この会話の続きを書くか、新しい分岐を作る）"
+              : `ここから分岐（この回答から分岐した会話 ${forks.length} 件を開くか、新しく書く）`
           }
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -437,7 +483,7 @@ export const BranchFromHere = ({
           data-fork-count={forks.length}
           onClick={toggle}
         >
-          <GitBranch aria-hidden className="size-3.5" />
+          {icon}
         </Button>
       )}
     />
