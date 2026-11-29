@@ -2225,9 +2225,7 @@ export const ChatView = ({
                     className="flex flex-col gap-3"
                   >
                     {question !== undefined && renderMessage(question, start)}
-                    <div className="flex items-center justify-end gap-2 empty:hidden">
-                      {/* 閉じている回答からも分岐を作り、そこから分岐した会話を開ける（#235、#242） */}
-                      {!open && branchControl(answers)}
+                    <div className="flex flex-col gap-1 empty:hidden">
                       {question !== undefined && hasAnswer && (
                         <Button
                           type="button"
@@ -2235,8 +2233,9 @@ export const ChatView = ({
                           size="sm"
                           className={cn(
                             "self-end text-muted-foreground",
-                            summary !== undefined &&
-                              "h-auto min-w-0 flex-1 justify-start whitespace-normal py-1.5 text-left font-normal",
+                            // 閉じている回答は、要約（無ければ「回答を開く」）を幅いっぱいに出す
+                            !open &&
+                              "h-auto min-w-0 self-stretch justify-start whitespace-normal py-1.5 text-left font-normal",
                           )}
                           aria-expanded={open}
                           aria-controls={answerId}
@@ -2262,6 +2261,12 @@ export const ChatView = ({
                             "回答を開く"
                           )}
                         </Button>
+                      )}
+                      {/* 閉じている回答からも分岐を作り、そこから分岐した会話を開ける（#235、#242）。要約の下に出す */}
+                      {!open && (
+                        <div className="flex items-center empty:hidden">
+                          {branchControl(answers)}
+                        </div>
                       )}
                     </div>
                     {hasAnswer && (
