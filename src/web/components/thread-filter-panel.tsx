@@ -278,7 +278,8 @@ const NameForm = ({
 };
 
 /**
- * 左ペインの絞り込み（#256）。「フィルタ」ボタンから開き、条件を AND／OR で組み合わせる。
+ * 左ペインの絞り込み（#256）。左ペイン上部のアイコン列の「フィルタ」から開き（#286）、条件を AND／OR で組み合わせる。
+ * 条件を適用している間は、アイコンにドットを重ねる。
  * 条件は変えたその場で一覧に効き、名前を付けて複数保存して切り替えられる。
  * 保存済みの絞り込みの条件は、上書き保存・新規保存を選んだときだけ書き換える。
  */
@@ -351,7 +352,7 @@ export const ThreadFilterPanel = ({
     }
   };
 
-  const label = name === undefined ? "フィルタ" : `フィルタ（${name}）`;
+  const label = name === undefined ? "フィルタ" : `フィルタ（適用中: ${name}）`;
   let actions: ReactNode;
   if (naming === "save") {
     actions = (
@@ -459,39 +460,37 @@ export const ThreadFilterPanel = ({
   }
 
   return (
-    <div ref={rootRef} className="relative px-2 pb-2">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <Button
-          ref={triggerRef}
-          variant={empty ? "ghost" : "secondary"}
-          size="sm"
-          className="h-7 shrink-0 gap-1.5 px-2 text-xs"
-          aria-label={label}
-          title={label}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-controls={open ? panelId : undefined}
-          onClick={() => (open ? close(false) : setOpen(true))}
-        >
-          <Filter />
-          フィルタ
-        </Button>
-        {name !== undefined && (
+    // パネルは左ペイン上部のアイコン列（relative）の下に出す
+    <div ref={rootRef}>
+      <Button
+        ref={triggerRef}
+        variant={open ? "secondary" : "ghost"}
+        size="icon"
+        className="relative"
+        aria-label={label}
+        title={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        data-filter-active={empty ? undefined : ""}
+        onClick={() => (open ? close(false) : setOpen(true))}
+      >
+        <Filter />
+        {!empty && (
+          // 条件を適用している間は、アイコンに小さなドットを重ねる（#286）
           <span
-            className="min-w-0 truncate text-muted-foreground text-xs"
-            title={summary}
-            data-testid="filter-summary"
-          >
-            {name}
-          </span>
+            aria-hidden
+            data-testid="filter-dot"
+            className="absolute top-1.5 right-1.5 size-2 rounded-full bg-sky-500 ring-2 ring-sidebar"
+          />
         )}
-      </div>
+      </Button>
       {open && (
         <div
           id={panelId}
           role="dialog"
           aria-label="絞り込み"
-          className="absolute top-full left-2 z-50 mt-1 flex w-[min(24rem,calc(100vw-1rem))] flex-col gap-2 rounded-md border bg-background p-2 shadow-md"
+          className="absolute top-full left-2 z-50 flex w-[min(24rem,calc(100vw-1rem))] flex-col gap-2 rounded-md border bg-background p-2 shadow-md"
         >
           <label className="flex items-center gap-1.5 text-xs">
             <span className="shrink-0 text-muted-foreground">
@@ -509,6 +508,9 @@ export const ThreadFilterPanel = ({
                 </option>
               ))}
             </select>
+            {modified && (
+              <span className="shrink-0 text-muted-foreground">変更あり</span>
+            )}
           </label>
           {!empty && (
             <Button
