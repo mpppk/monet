@@ -53,7 +53,11 @@ import {
   activateAnswerToggle,
   registerAnswerToggle,
 } from "../lib/answer-toggle.ts";
-import { branchPointsOf, snippetOf } from "../lib/branch-points.ts";
+import {
+  branchPointsOf,
+  forkOriginOf,
+  snippetOf,
+} from "../lib/branch-points.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import { OrpcChatTransport, type SendSettings } from "../lib/chat-transport.ts";
 import {
@@ -619,6 +623,7 @@ const InheritedDivider = ({
   parent,
   onOpen,
 }: {
+  /** 分岐点のメッセージが最初に作られた会話（#292）。 */
   parent: ChatDto | undefined;
   /** 分岐元の会話を開く。HEAD を動かしている間などで開けなければ undefined。 */
   onOpen: ((chatId: string) => void) | undefined;
@@ -1665,7 +1670,7 @@ export const ChatView = ({
     <Fragment key={message.id}>
       {!side && chat.inheritedCount > 0 && index === chat.inheritedCount && (
         <InheritedDivider
-          parent={branches.find((b) => b.id === chat.parentId)}
+          parent={forkOriginOf(chat, branches)}
           onOpen={
             branchFrom === undefined && onSelectBranch !== undefined
               ? onSelectBranch
