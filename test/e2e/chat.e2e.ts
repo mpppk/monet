@@ -1969,11 +1969,12 @@ test("回答から分岐し、同じスレッドの中で会話を切り替え�
     "非同期だと？（元の会話 から分岐）",
   ]);
   await branchSelect.open();
+  // 補足の説明文は出さない（#288）
   await expect(
     branchSelect.popup.getByText(
       "ファイルへの変更はスレッド内のすべての会話で共有",
     ),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await branchSelect.close();
   // サイドバーの会話は 1 つのまま
   await expect(

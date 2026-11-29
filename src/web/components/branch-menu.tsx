@@ -62,8 +62,6 @@ const BranchPopover = ({
   current,
   unread,
   disabled,
-  note,
-  footer,
   align,
   onSelect,
   onOpenSide,
@@ -87,8 +85,6 @@ const BranchPopover = ({
   unread: ReadonlySet<string>;
   /** HEAD を前の回答に移している間は切り替えない（状態は見られ、サイドでは開ける）。 */
   disabled: boolean;
-  note?: ReactNode;
-  footer?: ReactNode;
   align: "left" | "right";
   onSelect: (chatId: string) => void;
   onOpenSide?: ((chatId: string) => void) | undefined;
@@ -157,13 +153,6 @@ const BranchPopover = ({
           )}
           onKeyDown={onKeyDown}
         >
-          {note}
-          {disabled && (
-            <p className="px-2 pt-1 text-muted-foreground text-xs">
-              HEAD
-              を前の回答に移している間は、会話を切り替えられません（サイドでは開けます）。
-            </p>
-          )}
           <div
             ref={list}
             className="flex max-h-[60vh] flex-col gap-1 overflow-y-auto"
@@ -259,7 +248,6 @@ const BranchPopover = ({
               </div>
             ))}
           </div>
-          {footer}
         </div>
       )}
     </div>
@@ -309,11 +297,6 @@ export const BranchMenu = (props: MenuProps) => {
       label="会話"
       listLabel="スレッドの会話"
       align="right"
-      footer={
-        <p className="border-t px-2 pt-1.5 pb-1 text-muted-foreground text-xs">
-          履歴は会話ごとに分かれますが、ファイルへの変更はスレッド内のすべての会話で共有されます。
-        </p>
-      }
       trigger={({ ref, open, popupId, toggle }) => (
         <Button
           ref={ref}
