@@ -795,7 +795,11 @@ export const App = ({ api }: { api: ApiClient }) => {
                 tasks={tasks ?? []}
                 onOpen={(id) => navigate(pathForTask(id))}
                 onMove={async (id, status) => {
-                  await api.tasks.updateProgress({ id, status });
+                  await api.tasks.updateProgress({
+                    id,
+                    status,
+                    source: "kanban",
+                  });
                   await refreshTasks();
                 }}
                 onOpenView={openTaskListView}
@@ -879,6 +883,11 @@ export const App = ({ api }: { api: ApiClient }) => {
           claude={status?.claude}
           theme={theme}
           onThemeChange={setTheme}
+          api={api}
+          onOpenChat={(chatId) => {
+            setSettingsOpen(false);
+            select(chatId);
+          }}
         />
       </AgentsContext.Provider>
     </ChatDefaultsContext.Provider>

@@ -248,6 +248,7 @@ export const createChatService = (deps: {
    */
   taskTools?: (scope: {
     taskId: string;
+    chatId: string;
   }) => Record<string, McpServerConfig> | undefined;
   /** タスクの会話で、質問に関係する Wiki ページを参照資料にする。 */
   wikiContext?: WikiContextBuilder;
@@ -371,7 +372,10 @@ export const createChatService = (deps: {
                     batchId: wikiBatchId,
                     question: params.question,
                   }),
-                  deps.taskTools?.({ taskId: params.taskId }),
+                  deps.taskTools?.({
+                    taskId: params.taskId,
+                    chatId: params.chatId,
+                  }),
                 ].filter((server) => server !== undefined);
           const mcpServers =
             servers.length === 0 ? undefined : Object.assign({}, ...servers);

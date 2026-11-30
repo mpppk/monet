@@ -25,6 +25,7 @@ import {
 } from "../db/task-repository.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { taskLinkInput, taskName, taskProgressFields } from "./inputs.ts";
+import type { TaskUpdateOrigin } from "./task-events.ts";
 import { TASK_MCP_SERVER_NAME } from "./tool-names.ts";
 
 /** ツールの入力が使えないとき。message はそのまま Claude に返す。 */
@@ -111,7 +112,12 @@ const changeLines = (before: TaskRow, after: TaskRow): string[] => {
   return lines;
 };
 
-export const createTaskToolHandlers = (deps: Deps, taskId: string) => {
+export const createTaskToolHandlers = (
+  deps: Deps,
+  taskId: string,
+  /** 更新の出どころ（タスクの更新イベントに載せる。#313）。既定は会話のツール。 */
+  origin: TaskUpdateOrigin = { source: "chat" },
+) => {
   const { tasks } = deps;
 
   /** 会話のタスクに属するリンク。ほかのタスクのリンクは見つからないものとして扱う。 */
@@ -187,17 +193,21 @@ export const createTaskToolHandlers = (deps: Deps, taskId: string) => {
             progress.nextAction !== undefined;
           return Result.pipe(
             changesProgress
-              ? tasks.updateProgress(taskId, {
-                  ...(progress.status === undefined
-                    ? {}
-                    : { status: progress.status }),
-                  ...(progress.progressNote === undefined
-                    ? {}
-                    : { progressNote: progress.progressNote }),
-                  ...(progress.nextAction === undefined
-                    ? {}
-                    : { nextAction: progress.nextAction }),
-                })
+              ? tasks.updateProgress(
+                  taskId,
+                  {
+                    ...(progress.status === undefined
+                      ? {}
+                      : { status: progress.status }),
+                    ...(progress.progressNote === undefined
+                      ? {}
+                      : { progressNote: progress.progressNote }),
+                    ...(progress.nextAction === undefined
+                      ? {}
+                      : { nextAction: progress.nextAction }),
+                  },
+                  origin,
+                )
               : Result.succeed(renamed),
             Result.map((after) => {
               const lines = changeLines(before, after);
@@ -353,9 +363,16 @@ export const createTaskMcpServer = (
 /** タスクの会話に渡す MCP サーバ（生成のたびに作る）。 */
 export const createTaskToolServers =
   (deps: Deps) =>
-  (scope: { taskId: string }): Record<string, McpServerConfig> => ({
+  (scope: {
+    taskId: string;
+    /** 会話の id（その会話のツールからの更新として、タスクの更新イベントに載せる。#313）。 */
+    chatId?: string;
+  }): Record<string, McpServerConfig> => ({
     [TASK_MCP_SERVER_NAME]: createTaskMcpServer(
-      createTaskToolHandlers(deps, scope.taskId),
+      createTaskToolHandlers(deps, scope.taskId, {
+        source: "chat",
+        chatId: scope.chatId,
+      }),
     ),
   });
 

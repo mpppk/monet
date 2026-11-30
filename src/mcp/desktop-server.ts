@@ -13,6 +13,7 @@ import * as z from "zod";
 import { createEnvironmentRepository } from "../db/environment-repository.ts";
 import { openDatabase } from "../db/index.ts";
 import { resolveDbPath } from "../db/path.ts";
+import { createQueueRepository } from "../db/queue-repository.ts";
 import { TASK_STATUSES } from "../db/schema.ts";
 import {
   createTaskRepository,
@@ -24,6 +25,11 @@ import {
   DirectoryNotFoundError,
   RelativeDirectoryError,
 } from "../environment/directories.ts";
+import {
+  chatIsGenerating,
+  createTaskEventPublisher,
+  createTaskEventSettingsRepository,
+} from "../task/task-events.ts";
 import { TaskToolInputError } from "../task/tools.ts";
 import { version } from "../version.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
@@ -330,7 +336,14 @@ export const runDesktopMcpServer = async (
   if (Result.isFailure(opened)) return opened;
   const { db, sqlite } = opened.value;
   const server = createDesktopMcpServer({
-    tasks: createTaskRepository(db),
+    // タスクの更新イベント（#313）は、monet のサーバが送るよう、タスク管理スレッドの予約に積む
+    tasks: createTaskRepository(db, {
+      onProgressSaved: createTaskEventPublisher({
+        settings: createTaskEventSettingsRepository(db).get,
+        queue: createQueueRepository(db),
+        isGenerating: chatIsGenerating(db),
+      }),
+    }),
     environments: createEnvironmentRepository(db),
     wiki: createWikiRepository(db),
   });

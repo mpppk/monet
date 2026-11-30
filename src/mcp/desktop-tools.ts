@@ -271,7 +271,9 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
           ),
           Result.bind("updated", () =>
             changesFields
-              ? createTaskToolHandlers(deps, task.id).updateTask(fields)
+              ? createTaskToolHandlers(deps, task.id, {
+                  source: "mcp",
+                }).updateTask(fields)
               : Result.succeed(undefined),
           ),
           Result.bind("moved", ({ environment }) =>

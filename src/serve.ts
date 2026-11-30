@@ -64,6 +64,13 @@ import { closePwaOnExit, trackPwaWindow } from "./server/pwa-window.ts";
 import { openBrowser, PortInUseError, startServer } from "./server/server.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
+import {
+  chatIsGenerating,
+  createTaskEventPublisher,
+  createTaskEventService,
+  createTaskEventSettingsRepository,
+  startTaskEventDelivery,
+} from "./task/task-events.ts";
 import { createTaskToolServers } from "./task/tools.ts";
 import { version } from "./version.ts";
 import index from "./web/index.html";
@@ -110,13 +117,23 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
     openDatabase(resolveDbPath()),
     Result.andThen(({ db }) => {
       const chats = createChatRepository(db);
-      const tasks = createTaskRepository(db);
+      const queue = createQueueRepository(db);
+      // タスクの更新イベント（#313）。積んだらすぐ送る（送る仕組みは下で作る）
+      const taskEventSettings = createTaskEventSettingsRepository(db);
+      let dispatchTaskEvents: ((chatId: string) => void) | undefined;
+      const tasks = createTaskRepository(db, {
+        onProgressSaved: createTaskEventPublisher({
+          settings: taskEventSettings.get,
+          queue,
+          isGenerating: chatIsGenerating(db),
+          onQueued: (chatId) => dispatchTaskEvents?.(chatId),
+        }),
+      });
       const environments = createEnvironmentRepository(db);
       // 移行で作った、会話の無かった環境は、起動したディレクトリを使う
       environments.fillEmptyDirectories(process.cwd());
       const wiki = createWikiRepository(db);
       const wikiHistory = createWikiHistoryRepository(db);
-      const queue = createQueueRepository(db);
       const rateLimits = createRateLimitRepository(db);
       const onRateLimit = (info: SDKRateLimitInfo) => {
         rateLimits.save(normalizeRateLimit(info, Date.now()));
@@ -325,6 +342,19 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         registry,
         chatService,
       });
+      const dispatcher = queueDispatcher;
+      dispatchTaskEvents = (chatId) => dispatcher.dispatch(chatId);
+      startTaskEventDelivery({
+        settings: taskEventSettings.get,
+        queue,
+        dispatch: dispatchTaskEvents,
+      });
+      const taskEvents = createTaskEventService({
+        settings: taskEventSettings,
+        chats,
+        cwd: process.cwd(),
+        onEnabled: dispatchTaskEvents,
+      });
       const start = (port: number) =>
         startServer({
           port,
@@ -343,6 +373,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             rateLimits,
             preferences,
             goalRuns: goalRunService,
+            taskEvents,
             wikiHistory,
             chatService,
             approvals,

@@ -54,6 +54,10 @@ import type { DirectoryPicker } from "./environment/directory-picker.ts";
 import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
 import { taskLinkInput, taskName, taskProgressFields } from "./task/inputs.ts";
+import {
+  SKILL_NAME_PATTERN,
+  type TaskEventService,
+} from "./task/task-events.ts";
 import { version } from "./version.ts";
 import type { WikiPageGenerator } from "./wiki/page-generation.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
@@ -87,6 +91,8 @@ export type RouterContext = {
   pickDirectory: DirectoryPicker;
   /** タスクのゴールの実行（#198）。 */
   goalRuns: GoalRuns;
+  /** タスクの更新イベントを送るタスク管理スレッドの設定（#313）。 */
+  taskEvents: TaskEventService;
   /** Claude Code のセッションとの照合と、Claude Desktop で開く操作（#244）。 */
   sessionSync: SessionSync;
 };
@@ -710,20 +716,26 @@ export const router = {
         z.object({
           id: z.string().min(1),
           ...taskProgressFields,
+          /** どの画面から変えたか（タスクの更新イベントに載せる。#313）。既定はタスク画面。 */
+          source: z.enum(["task_screen", "kanban"]).optional(),
         }),
       )
       .handler(async ({ context, input }) =>
         toTaskDto(
           await unwrapForOrpc(
-            context.tasks.updateProgress(input.id, {
-              ...(input.status === undefined ? {} : { status: input.status }),
-              ...(input.progressNote === undefined
-                ? {}
-                : { progressNote: input.progressNote }),
-              ...(input.nextAction === undefined
-                ? {}
-                : { nextAction: input.nextAction }),
-            }),
+            context.tasks.updateProgress(
+              input.id,
+              {
+                ...(input.status === undefined ? {} : { status: input.status }),
+                ...(input.progressNote === undefined
+                  ? {}
+                  : { progressNote: input.progressNote }),
+                ...(input.nextAction === undefined
+                  ? {}
+                  : { nextAction: input.nextAction }),
+              },
+              { source: input.source ?? "task_screen" },
+            ),
             ERROR_CODES,
           ),
         ),
@@ -1445,6 +1457,25 @@ export const router = {
       );
       return { id: input.id };
     }),
+  },
+  /** タスクの更新イベントを送るタスク管理スレッド（#313）。 */
+  taskEvents: {
+    get: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.taskEvents.get(), ERROR_CODES),
+    ),
+    update: base
+      .input(
+        z.object({
+          enabled: z.boolean().optional(),
+          skill: z
+            .union([z.literal(""), z.string().trim().regex(SKILL_NAME_PATTERN)])
+            .nullable()
+            .optional(),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(context.taskEvents.update(input), ERROR_CODES),
+      ),
   },
   preferences: {
     /** 新規スレッドの初期値にする、最後に選んだモデルと effort（#164）。まだ無ければ null。 */
