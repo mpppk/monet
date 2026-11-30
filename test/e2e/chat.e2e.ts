@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { version } from "../../src/version.ts";
 
 const TOKEN = "e2e-token";
 
@@ -4407,6 +4408,7 @@ test("左上の「設定」→「一般」で Claude Code の情報とテーマ�
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
   const general = page.getByRole("dialog", { name: "一般" });
+  await expect(general).toContainText(`monet バージョン${version}`);
   await expect(general).toContainText("バージョン0.0.0-e2e");
   await expect(general).toContainText("契約プランE2E");
   await general.getByRole("radio", { name: "ダーク" }).check();
