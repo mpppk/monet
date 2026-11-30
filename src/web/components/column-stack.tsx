@@ -158,13 +158,14 @@ export const ColumnStack = ({
 }) => {
   const container = useRef<HTMLDivElement>(null);
   const containerWidth = useElementWidth(container);
-  const sidePanel = useSidePanelWidth(containerWidth);
   const refs = useRef(new Map<string, HTMLElement>());
   const visible = new Set(
     columns
       .filter((column) => column.position !== undefined)
       .map((column) => column.key),
   );
+  // 2 つ以上開いていれば、カラムは領域の半分まで（開いた元と隣り合って収まる。#298）
+  const sidePanel = useSidePanelWidth(containerWidth, visible.size);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const open = visible.size > 0;
