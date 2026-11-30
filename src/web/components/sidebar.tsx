@@ -605,6 +605,8 @@ export const Sidebar = ({
   };
   const filter = filterState.current;
   const filtering = !isEmptyFilter(filter);
+  /** 「未所属のスレッド」の行を出すか（#362）。 */
+  const showUnassigned = filterState.showUnassigned;
   /** スレッドの状態で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
   const threadFiltering =
     fieldsOf(filter).has("threadState") || fieldsOf(filter).has("archived");
@@ -679,7 +681,7 @@ export const Sidebar = ({
   useEffect(() => {
     const keys =
       taskId === null
-        ? selectedId === undefined
+        ? selectedId === undefined || !showUnassigned
           ? []
           : ["unassigned"]
         : [
@@ -695,7 +697,7 @@ export const Sidebar = ({
       saveExpanded(next);
       return next;
     });
-  }, [taskId, environmentOfTask, selectedId]);
+  }, [taskId, environmentOfTask, selectedId, showUnassigned]);
 
   /** 絞り込みに当てはまるスレッド（スレッドの行を単位にする）。 */
   const subjectOf = (group: ChatGroup): FilterSubject => {
@@ -1172,7 +1174,8 @@ export const Sidebar = ({
               })}
             {groupByEnvironment &&
               orphans.map((orphan) => renderTask(orphan, 0))}
-            {(!filtering || unassignedThreads.length > 0) && (
+            {/* 「未所属のスレッドを表示」をオフにしていれば、条件にかかわらず行ごと外す（#362） */}
+            {showUnassigned && (!filtering || unassignedThreads.length > 0) && (
               <li data-unassigned>
                 <TreeRow
                   level={0}

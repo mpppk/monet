@@ -10,10 +10,12 @@ import {
   type FilterGroup,
   type FilterRule,
   type FilterState,
+  isDefaultFilterState,
   isEmptyFilter,
   isFilterGroupItem,
   newRule,
-  sameFilter,
+  sameFilterState,
+  UNASSIGNED_HIDDEN_LABEL,
   updateIn,
   valueOptions,
 } from "../lib/thread-filter.ts";
@@ -299,16 +301,21 @@ export const ThreadFilterPanel = ({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const applied = state.saved.find((item) => item.id === state.appliedId);
-  const modified =
-    applied !== undefined &&
-    (applied.sort !== state.sort || !sameFilter(applied.filter, state.current));
+  const modified = applied !== undefined && !sameFilterState(applied, state);
   const noConditions = isEmptyFilter(state.current);
   const defaultSort = state.sort === "default";
-  const empty = noConditions && defaultSort;
-  const summary = describeFilter(state.current, environments);
+  // 未所属のスレッドを隠している間も、フィルタが効いている扱いにする（#362）
+  const empty = isDefaultFilterState(state);
+  const conditions = describeFilter(state.current, environments);
+  const summary = state.showUnassigned
+    ? conditions
+    : noConditions
+      ? UNASSIGNED_HIDDEN_LABEL
+      : `${conditions}、${UNASSIGNED_HIDDEN_LABEL}`;
   const activeSummary = [
-    ...(noConditions ? [] : [summary]),
+    ...(noConditions ? [] : [conditions]),
     ...(defaultSort ? [] : [TASK_SORT_LABELS[state.sort]]),
+    ...(state.showUnassigned ? [] : [UNASSIGNED_HIDDEN_LABEL]),
   ].join("、");
   const name =
     applied === undefined
@@ -355,6 +362,7 @@ export const ThreadFilterPanel = ({
         ...state,
         current: emptyFilter(),
         sort: "default",
+        showUnassigned: true,
         appliedId: undefined,
       });
       return;
@@ -365,6 +373,7 @@ export const ThreadFilterPanel = ({
         ...state,
         current: saved.filter,
         sort: saved.sort,
+        showUnassigned: saved.showUnassigned ?? true,
         appliedId: saved.id,
       });
     }
@@ -385,7 +394,13 @@ export const ThreadFilterPanel = ({
             ...state,
             saved: [
               ...state.saved,
-              { id, name: newName, filter: state.current, sort: state.sort },
+              {
+                id,
+                name: newName,
+                filter: state.current,
+                sort: state.sort,
+                showUnassigned: state.showUnassigned,
+              },
             ],
             appliedId: id,
           });
@@ -426,7 +441,12 @@ export const ThreadFilterPanel = ({
                 ...state,
                 saved: state.saved.map((item) =>
                   item.id === applied.id
-                    ? { ...item, filter: state.current, sort: state.sort }
+                    ? {
+                        ...item,
+                        filter: state.current,
+                        sort: state.sort,
+                        showUnassigned: state.showUnassigned,
+                      }
                     : item,
                 ),
               })
@@ -546,7 +566,18 @@ export const ThreadFilterPanel = ({
               ))}
             </select>
           </label>
-          {!noConditions && (
+          <label className="flex items-center gap-1.5 text-xs">
+            <input
+              type="checkbox"
+              className="size-3.5 accent-primary"
+              checked={state.showUnassigned}
+              onChange={(event) =>
+                onChange({ ...state, showUnassigned: event.target.checked })
+              }
+            />
+            未所属のスレッドを表示
+          </label>
+          {!empty && (
             <Button
               type="button"
               variant="ghost"
@@ -555,7 +586,9 @@ export const ThreadFilterPanel = ({
               onClick={() => apply("")}
             >
               <X className="size-3.5" />
-              {defaultSort ? "条件なしに戻す" : "条件と並び順をリセット"}
+              {defaultSort && state.showUnassigned
+                ? "条件なしに戻す"
+                : "条件と表示の設定をリセット"}
             </Button>
           )}
           <GroupEditor
@@ -565,7 +598,7 @@ export const ThreadFilterPanel = ({
             onChange={setCurrent}
           />
           <p className="text-muted-foreground text-xs">
-            {noConditions
+            {noConditions && state.showUnassigned
               ? "条件を追加すると、左ペインのスレッドを絞り込みます。アーカイブしたスレッドは、アーカイブの条件を指定したときに出ます。"
               : summary}
           </p>
