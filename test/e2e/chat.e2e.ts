@@ -802,6 +802,67 @@ test("タスク管理スレッドを有効にすると、タスクの更新イ�
   await expect(questions).toHaveCount(3);
 });
 
+test("ゴールの実行による状態の変化も、タスク管理スレッドに届く（#313）", async ({
+  page,
+}) => {
+  await open(page);
+  await page
+    .getByRole("complementary", { name: "サイドバー" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  await page.getByRole("menuitem", { name: "一般" }).click();
+  const general = page.getByRole("dialog", { name: "一般" });
+  const toggle = general.getByRole("checkbox", {
+    name: "タスクの更新イベントを送る",
+  });
+  await toggle.check();
+  await expect(
+    general.getByRole("button", { name: "スレッドを開く" }),
+  ).toBeVisible();
+  await general.getByRole("button", { name: "閉じる" }).click();
+
+  await createTask(page, "ゴールのイベント");
+  await page
+    .getByRole("textbox", { name: "ゴール" })
+    .fill("テストがすべて通る");
+  await expectProgressSaved(page);
+  const panel = page.getByRole("region", { name: "ゴールの実行" });
+  await panel.getByRole("button", { name: "実行" }).click();
+  await expect(
+    page.getByText("ゴールに向けた作業が終わりました。"),
+  ).toBeVisible();
+  await idle(page);
+  await openTask(page, "ゴールのイベント");
+  await expect(page.getByRole("combobox", { name: "状態" })).toHaveValue(
+    "done",
+  );
+
+  await page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .getByText("タスク管理スレッド")
+    .click();
+  const questions = page.locator("[data-user-message]");
+  // ゴール（タスク画面）→ 進行中（ゴールの実行）→ 完了（ゴールの実行）が、このタスクのイベントとして届く
+  // （E2E のサーバは DB を共有するので、同じスレッドにほかのテストのイベントも並ぶ）
+  const ofTask = questions.filter({ hasText: "ゴールのイベント" });
+  await expect(ofTask).toHaveCount(3, { timeout: 15_000 });
+  await idle(page);
+  await expect(ofTask.nth(0)).toContainText('"source": "task_screen"');
+  await expect(ofTask.nth(1)).toContainText('"source": "goal_run"');
+  await expect(ofTask.nth(1)).toContainText('"after": "in_progress"');
+  await expect(ofTask.nth(2)).toContainText('"source": "goal_run"');
+  await expect(ofTask.nth(2)).toContainText('"after": "done"');
+
+  // 後のテストに影響しないよう止める（E2E のサーバは DB を共有する）
+  await page
+    .getByRole("complementary", { name: "サイドバー" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  await page.getByRole("menuitem", { name: "一般" }).click();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
+});
+
 test("何も送っていないスレッドは開いている間だけ出て、＋で使い回す", async ({
   page,
 }) => {
