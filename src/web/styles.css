@@ -191,7 +191,8 @@
  * 引用して質問した会話が生成中の範囲（#359）。下線の色を明滅させ、背景を光らせる。
  * ::highlight() では animation が効かないので、生成中の下線がある要素（data-quote-generating。
  * quote-highlight.ts）で登録したカスタムプロパティを動かし、ハイライトから参照する。
- * Bun の CSS バンドラは @keyframes の中の color-mix() を落とすので（#165）、色は外で作っておく。
+ * Bun の CSS バンドラは @keyframes の中の color-mix() を落とし（#165）、同じ規則に var() を含む
+ * color-mix() が複数あると 2 つ目から元の色に置き換えるので、色は透明度付きの値で :root に置く。
  */
 @property --quote-generating-line {
   syntax: "<color>";
@@ -205,23 +206,23 @@
   initial-value: transparent;
 }
 
+:root {
+  /* violet-500（--side-quote-line）の透明度違い */
+  --quote-generating-line-faint: oklch(0.606 0.25 292.717 / 0.25);
+  --quote-generating-glow-strong: oklch(0.606 0.25 292.717 / 0.28);
+  --quote-generating-glow-faint: oklch(0.606 0.25 292.717 / 0.04);
+  --quote-generating-glow-still: oklch(0.606 0.25 292.717 / 0.18);
+}
+
+.dark {
+  /* violet-400 */
+  --quote-generating-line-faint: oklch(0.702 0.183 293.541 / 0.25);
+  --quote-generating-glow-strong: oklch(0.702 0.183 293.541 / 0.3);
+  --quote-generating-glow-faint: oklch(0.702 0.183 293.541 / 0.05);
+  --quote-generating-glow-still: oklch(0.702 0.183 293.541 / 0.2);
+}
+
 [data-quote-generating] {
-  --quote-generating-line-strong: var(--side-quote-line);
-  --quote-generating-line-faint: color-mix(
-    in oklab,
-    var(--side-quote-line) 25%,
-    transparent
-  );
-  --quote-generating-glow-strong: color-mix(
-    in oklab,
-    var(--side-quote-line) 30%,
-    transparent
-  );
-  --quote-generating-glow-faint: color-mix(
-    in oklab,
-    var(--side-quote-line) 4%,
-    transparent
-  );
   animation: monet-quote-generating 1.4s ease-in-out infinite;
 }
 
@@ -232,7 +233,7 @@
     --quote-generating-glow: var(--quote-generating-glow-faint);
   }
   50% {
-    --quote-generating-line: var(--quote-generating-line-strong);
+    --quote-generating-line: var(--side-quote-line);
     --quote-generating-glow: var(--quote-generating-glow-strong);
   }
 }
@@ -251,11 +252,7 @@
   [data-quote-generating] {
     animation: none;
     --quote-generating-line: var(--side-quote-line);
-    --quote-generating-glow: color-mix(
-      in oklab,
-      var(--side-quote-line) 18%,
-      transparent
-    );
+    --quote-generating-glow: var(--quote-generating-glow-still);
   }
 }
 

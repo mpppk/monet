@@ -4968,17 +4968,26 @@ test("サイドチャットで質問した範囲は、生成中にペインを�
   expect(
     await generating.evaluate((el) => getComputedStyle(el).animationName),
   ).toBe("monet-quote-generating");
+  // 背景は本文が読めるよう半透明（CSS のバンドルで不透明な色に置き換わっていない）
+  const glowAlpha = () =>
+    generating.evaluate((el) => {
+      const color = getComputedStyle(el).getPropertyValue(
+        "--quote-generating-glow",
+      );
+      const alpha =
+        /\/\s*([\d.]+)\)\s*$/.exec(color) ??
+        /rgba\([^)]*,\s*([\d.]+)\)/.exec(color);
+      return alpha === null ? 1 : Number(alpha[1]);
+    });
+  expect(await glowAlpha()).toBeLessThan(0.5);
   // 動きを減らす設定では、明滅させずに背景を塗る
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(
-    await generating.evaluate((el) => ({
-      animation: getComputedStyle(el).animationName,
-      glow: getComputedStyle(el).getPropertyValue("--quote-generating-glow"),
-    })),
-  ).toEqual({
-    animation: "none",
-    glow: expect.not.stringMatching(/^(transparent|rgba\(0, 0, 0, 0\))$/),
-  });
+    await generating.evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe("none");
+  const still = await glowAlpha();
+  expect(still).toBeGreaterThan(0.1);
+  expect(still).toBeLessThan(0.5);
   await page.emulateMedia({ reducedMotion: null });
 
   // 生成中の下線でも、ポインターでプレビューし、押してサイドチャットを開き直せる
