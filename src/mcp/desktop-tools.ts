@@ -18,18 +18,30 @@ import {
 } from "../db/environment-repository.ts";
 import type { TaskRow, TaskStatus } from "../db/schema.ts";
 import {
+  TaskLinkNotFoundError,
   TaskNotFoundError,
   type TaskRepository,
+  TaskWithoutWikiError,
 } from "../db/task-repository.ts";
 import type { WikiRepository } from "../db/wiki-repository.ts";
 import {
   type DirectoryError,
+  DirectoryNotFoundError,
   normalizeDirectories,
+  RelativeDirectoryError,
 } from "../environment/directories.ts";
 import { taskLinkInput, taskName, taskProgressFields } from "../task/inputs.ts";
-import { createTaskToolHandlers, type TaskToolError } from "../task/tools.ts";
+import {
+  createTaskToolHandlers,
+  type TaskToolError,
+  TaskToolInputError,
+} from "../task/tools.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
-import { createWikiToolHandlers, type WikiToolError } from "../wiki/tools.ts";
+import {
+  createWikiToolHandlers,
+  type WikiToolError,
+  WikiToolInputError,
+} from "../wiki/tools.ts";
 
 /** ツールの入力が使えないとき。message はそのまま Claude に返す。 */
 export class DesktopToolInputError extends ErrorFactory({
@@ -64,6 +76,91 @@ const fail = (reason: string) =>
 
 /** create_task で一度に追加できる関連リンクの数（#309）。 */
 export const MAX_CREATE_LINKS = 20;
+
+/** create_tasks・update_tasks で一度に扱えるタスクの数（#310）。 */
+export const MAX_BATCH_TASKS = 50;
+
+/** ツールのエラーを、Claude に返す文にする。 */
+export const desktopToolErrorText = (error: DesktopToolError): string => {
+  if (
+    error instanceof DesktopToolInputError ||
+    error instanceof WikiToolInputError ||
+    error instanceof TaskToolInputError ||
+    error instanceof DirectoryNotFoundError ||
+    error instanceof RelativeDirectoryError ||
+    error instanceof TaskWithoutWikiError
+  ) {
+    return error.message;
+  }
+  if (error instanceof TaskLinkNotFoundError) {
+    return "関連リンクが見つかりません。get_task で id を確かめてください。";
+  }
+  return `monet のデータを読み書きできませんでした: ${error.message}`;
+};
+
+type CreateTaskInput = {
+  name: string;
+  environment_id?: string | undefined;
+  directory?: string | undefined;
+  /** 不正なコードは、要素ごとの失敗として返す（create_tasks で 1 件の誤りが全体を止めないように）。 */
+  status?: string | undefined;
+  progress_note?: string | undefined;
+  goal?: string | undefined;
+  links?: readonly { url: string; label?: string | undefined }[] | undefined;
+};
+
+type UpdateTaskInput = {
+  task_id?: string | undefined;
+  name?: string | undefined;
+  status?: string | undefined;
+  progress_note?: string | undefined;
+  goal?: string | undefined;
+  environment_id?: string | undefined;
+};
+
+const TASK_STATUS_CODES = Object.entries(TASK_STATUS_LABELS)
+  .map(([code, label]) => `${code}=${label}`)
+  .join(", ");
+
+/** 要素ごとの結果を、件数の見出しと 1 行ずつの成否にまとめる（#310）。 */
+const batchText = (
+  verb: string,
+  outcomes: readonly (
+    | { ok: true; taskId: string; detail: string }
+    | { ok: false; taskId: string | undefined; reason: string }
+  )[],
+): Result.Result<string, DesktopToolInputError> => {
+  const succeeded = outcomes.filter((outcome) => outcome.ok).length;
+  const failed = outcomes.length - succeeded;
+  const oneLine = (text: string) =>
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "")
+      .join(" / ");
+  const text = [
+    `${outcomes.length} 件中 ${succeeded} 件を${verb}しました${failed > 0 ? `（失敗 ${failed} 件。失敗した要素は${verb}していません）` : ""}。`,
+    ...outcomes.map((outcome, index) =>
+      outcome.ok
+        ? `- [${index}] 成功（task_id: ${outcome.taskId}）: ${oneLine(outcome.detail)}`
+        : `- [${index}] 失敗${outcome.taskId === undefined ? "" : `（task_id: ${outcome.taskId}）`}: ${oneLine(outcome.reason)}`,
+    ),
+  ].join("\n");
+  return succeeded === 0 ? fail(text) : Result.succeed(text);
+};
+
+/** 一度に扱う件数を確かめる。上限を超えたら何もしない。 */
+const checkBatchSize = (
+  tool: string,
+  count: number,
+): Result.Result<void, DesktopToolInputError> =>
+  count === 0
+    ? fail(`${tool} の tasks が空です。1 件以上指定してください。`)
+    : count > MAX_BATCH_TASKS
+      ? fail(
+          `${tool} で一度に扱えるタスクは ${MAX_BATCH_TASKS} 件までです（${count} 件が指定されました）。何も変更していません。分けて呼び出してください。`,
+        )
+      : Result.succeed();
 
 /** タスクの選び方。対象が分からないときのエラーに添える。 */
 const HOW_TO_PICK_TASK =
@@ -174,6 +271,167 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
   ): Result.Result<T, DesktopToolError> =>
     Result.pipe(taskOf(taskId), Result.andThen(fn));
 
+  /** タスクを 1 件作る。作る前にすべての値を確かめ、不正な値があれば何も作らない（#309）。 */
+  const createOne = (
+    input: CreateTaskInput,
+  ): Result.Result<TaskRow, DesktopToolError> => {
+    const problems: string[] = [];
+    const check = <T>(
+      field: string,
+      parsed:
+        | { success: true; data: T }
+        | { success: false; error: z.ZodError },
+    ): T | undefined => {
+      if (parsed.success) return parsed.data;
+      problems.push(
+        `${field}: ${parsed.error.issues[0]?.message ?? "不正な値です。"}`,
+      );
+      return undefined;
+    };
+    const name = check("name", taskName.safeParse(input.name));
+    const status = check(
+      "status",
+      taskProgressFields.status.safeParse(input.status),
+    );
+    const progressNote = check(
+      "progress_note",
+      taskProgressFields.progressNote.safeParse(input.progress_note),
+    );
+    const goal = check(
+      "goal",
+      taskProgressFields.nextAction.safeParse(input.goal),
+    );
+    if ((input.links?.length ?? 0) > MAX_CREATE_LINKS) {
+      problems.push(
+        `links: 一度に追加できる関連リンクは ${MAX_CREATE_LINKS} 件までです。`,
+      );
+    }
+    const links = (input.links ?? []).flatMap((link, i) => {
+      const parsed = check(`links[${i}]`, taskLinkInput.safeParse(link));
+      return parsed === undefined ? [] : [parsed];
+    });
+    if (input.environment_id !== undefined && input.directory !== undefined) {
+      problems.push(
+        "environment_id と directory は同時に指定できません。既存の環境に入れるなら environment_id、新しい環境を作るなら directory（省略可）を指定してください。",
+      );
+    }
+    if (problems.length > 0 || name === undefined) {
+      return fail(
+        [
+          "タスクは作成していません。次の値を直してください。",
+          ...problems,
+        ].join("\n"),
+      );
+    }
+    const extra = {
+      progress: { status, progressNote, nextAction: goal },
+      links,
+    };
+    const created =
+      input.environment_id === undefined
+        ? Result.pipe(
+            // monet のタスク作成画面と同じく、タスクと同じ名前の環境と Wiki を新しく作る
+            normalizeDirectories([
+              input.directory ?? deps.defaultDirectory ?? homedir(),
+            ]),
+            Result.andThen((directories) =>
+              tasks.createTask({ name, directories, ...extra }),
+            ),
+          )
+        : Result.pipe(
+            environmentOf(input.environment_id),
+            Result.andThen((environment) =>
+              tasks.createTask({
+                name,
+                environmentId: environment.id,
+                ...extra,
+              }),
+            ),
+          );
+    return created;
+  };
+
+  const createAndDescribe = (input: CreateTaskInput) => {
+    const links = input.links?.length ?? 0;
+    return Result.pipe(
+      createOne(input),
+      Result.andThen(describeTask),
+      Result.map((text) =>
+        [
+          "タスクを作成しました。",
+          links > 0
+            ? `関連リンクを ${links} 件追加しました（id は下の関連リンクの一覧にあります）。`
+            : undefined,
+          text,
+        ]
+          .filter((line) => line !== undefined)
+          .join("\n"),
+      ),
+    );
+  };
+
+  /** タスクを 1 件更新する。指定した項目だけを変える。 */
+  const updateOne = (
+    input: UpdateTaskInput,
+  ): Result.Result<string, DesktopToolError> =>
+    withTask(input.task_id, (task) => {
+      const { task_id: _, environment_id, status: rawStatus, ...rest } = input;
+      const status = taskProgressFields.status.safeParse(rawStatus);
+      if (!status.success) {
+        return fail(
+          `status: ${status.error.issues[0]?.message ?? "不正な値です。"}（${TASK_STATUS_CODES}）`,
+        );
+      }
+      const fields = { ...rest, status: status.data };
+      const changesFields = Object.values(fields).some(
+        (value) => value !== undefined,
+      );
+      if (!changesFields && environment_id === undefined) {
+        return fail(
+          "変える項目がありません。name・status・progress_note・goal・environment_id のうち、変えるものだけを指定してください。",
+        );
+      }
+      return Result.pipe(
+        Result.do(),
+        // 先に環境を確かめ、見つからなければ何も変えない
+        Result.bind("environment", () =>
+          environment_id === undefined || environment_id === task.environmentId
+            ? Result.succeed(undefined)
+            : environmentOf(environment_id),
+        ),
+        Result.bind("updated", () =>
+          changesFields
+            ? createTaskToolHandlers(deps, task.id).updateTask(fields)
+            : Result.succeed(undefined),
+        ),
+        Result.bind("moved", ({ environment }) =>
+          environment === undefined
+            ? Result.succeed(undefined)
+            : Result.pipe(
+                tasks.setEnvironment(task.id, environment.id),
+                Result.andThen(() => environments.listEnvironments()),
+                Result.map((list) => {
+                  const summary = list.find((e) => e.id === environment.id);
+                  return summary !== undefined && summary.wikiName === null
+                    ? `環境を「${environment.name}」に移しました。この環境は Wiki を使っていません。`
+                    : `環境を「${environment.name}」に移しました。参照する Wiki は「${summary?.wikiName ?? "（不明）"}」になります。`;
+                }),
+              ),
+        ),
+        Result.map(({ updated, moved, environment }) =>
+          [
+            updated,
+            moved,
+            environment_id !== undefined && environment === undefined
+              ? "環境はすでに指定のものです。"
+              : undefined,
+          ]
+            .filter((line) => line !== undefined)
+            .join("\n"),
+        ),
+      );
+    });
+
   return {
     listTasks: (input: {
       query?: string | undefined;
@@ -260,167 +518,68 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, describeTask),
 
-    createTask: (input: {
-      name: string;
-      environment_id?: string | undefined;
-      directory?: string | undefined;
-      status?: TaskStatus | undefined;
-      progress_note?: string | undefined;
-      goal?: string | undefined;
-      links?:
-        | readonly { url: string; label?: string | undefined }[]
-        | undefined;
-    }): Result.Result<string, DesktopToolError> => {
-      // 作る前にすべての値を確かめ、不正な値があれば何も作らない（#309）
-      const problems: string[] = [];
-      const check = <T>(
-        field: string,
-        parsed:
-          | { success: true; data: T }
-          | { success: false; error: z.ZodError },
-      ): T | undefined => {
-        if (parsed.success) return parsed.data;
-        problems.push(
-          `${field}: ${parsed.error.issues[0]?.message ?? "不正な値です。"}`,
-        );
-        return undefined;
-      };
-      const name = check("name", taskName.safeParse(input.name));
-      const status = check(
-        "status",
-        taskProgressFields.status.safeParse(input.status),
-      );
-      const progressNote = check(
-        "progress_note",
-        taskProgressFields.progressNote.safeParse(input.progress_note),
-      );
-      const goal = check(
-        "goal",
-        taskProgressFields.nextAction.safeParse(input.goal),
-      );
-      if ((input.links?.length ?? 0) > MAX_CREATE_LINKS) {
-        problems.push(
-          `links: 一度に追加できる関連リンクは ${MAX_CREATE_LINKS} 件までです。`,
-        );
-      }
-      const links = (input.links ?? []).flatMap((link, i) => {
-        const parsed = check(`links[${i}]`, taskLinkInput.safeParse(link));
-        return parsed === undefined ? [] : [parsed];
-      });
-      if (input.environment_id !== undefined && input.directory !== undefined) {
-        problems.push(
-          "environment_id と directory は同時に指定できません。既存の環境に入れるなら environment_id、新しい環境を作るなら directory（省略可）を指定してください。",
-        );
-      }
-      if (problems.length > 0 || name === undefined) {
-        return fail(
-          [
-            "タスクは作成していません。次の値を直してください。",
-            ...problems,
-          ].join("\n"),
-        );
-      }
-      const extra = {
-        progress: { status, progressNote, nextAction: goal },
-        links,
-      };
-      const created =
-        input.environment_id === undefined
-          ? Result.pipe(
-              // monet のタスク作成画面と同じく、タスクと同じ名前の環境と Wiki を新しく作る
-              normalizeDirectories([
-                input.directory ?? deps.defaultDirectory ?? homedir(),
-              ]),
-              Result.andThen((directories) =>
-                tasks.createTask({ name, directories, ...extra }),
-              ),
-            )
-          : Result.pipe(
-              environmentOf(input.environment_id),
-              Result.andThen((environment) =>
-                tasks.createTask({
-                  name,
-                  environmentId: environment.id,
-                  ...extra,
-                }),
-              ),
-            );
-      return Result.pipe(
-        created,
-        Result.andThen(describeTask),
-        Result.map((text) =>
-          [
-            "タスクを作成しました。",
-            links.length > 0
-              ? `関連リンクを ${links.length} 件追加しました（id は下の関連リンクの一覧にあります）。`
-              : undefined,
-            text,
-          ]
-            .filter((line) => line !== undefined)
-            .join("\n"),
-        ),
-      );
-    },
+    createTask: (
+      input: CreateTaskInput,
+    ): Result.Result<string, DesktopToolError> => createAndDescribe(input),
 
-    updateTask: (input: {
-      task_id?: string | undefined;
-      name?: string | undefined;
-      status?: TaskStatus | undefined;
-      progress_note?: string | undefined;
-      goal?: string | undefined;
-      environment_id?: string | undefined;
+    /** 複数のタスクを作る。1 件の失敗で、ほかの要素の処理は止めない（#310）。 */
+    createTasks: (input: {
+      tasks: readonly CreateTaskInput[];
     }): Result.Result<string, DesktopToolError> =>
-      withTask(input.task_id, (task) => {
-        const { task_id: _, environment_id, ...fields } = input;
-        const changesFields = Object.values(fields).some(
-          (value) => value !== undefined,
-        );
-        if (!changesFields && environment_id === undefined) {
-          return fail(
-            "変える項目がありません。name・status・progress_note・goal・environment_id のうち、変えるものだけを指定してください。",
-          );
-        }
-        return Result.pipe(
-          Result.do(),
-          // 先に環境を確かめ、見つからなければ何も変えない
-          Result.bind("environment", () =>
-            environment_id === undefined ||
-            environment_id === task.environmentId
-              ? Result.succeed(undefined)
-              : environmentOf(environment_id),
+      Result.pipe(
+        checkBatchSize("create_tasks", input.tasks.length),
+        Result.andThen(() =>
+          batchText(
+            "作成",
+            input.tasks.map((item) => {
+              const created = createOne(item);
+              return Result.isSuccess(created)
+                ? {
+                    ok: true as const,
+                    taskId: created.value.id,
+                    detail: `「${created.value.name}」${(item.links?.length ?? 0) > 0 ? `（関連リンク ${item.links?.length} 件）` : ""}`,
+                  }
+                : {
+                    ok: false as const,
+                    taskId: undefined,
+                    reason: desktopToolErrorText(created.error),
+                  };
+            }),
           ),
-          Result.bind("updated", () =>
-            changesFields
-              ? createTaskToolHandlers(deps, task.id).updateTask(fields)
-              : Result.succeed(undefined),
+        ),
+      ),
+
+    updateTask: (
+      input: UpdateTaskInput,
+    ): Result.Result<string, DesktopToolError> => updateOne(input),
+
+    /** 複数のタスクを更新する。1 件の失敗で、ほかの要素の処理は止めない（#310）。 */
+    updateTasks: (input: {
+      tasks: readonly UpdateTaskInput[];
+    }): Result.Result<string, DesktopToolError> =>
+      Result.pipe(
+        checkBatchSize("update_tasks", input.tasks.length),
+        Result.andThen(() =>
+          batchText(
+            "更新",
+            input.tasks.map((item) => {
+              const updated = updateOne(item);
+              const taskId = item.task_id?.trim() || undefined;
+              return Result.isSuccess(updated)
+                ? {
+                    ok: true as const,
+                    taskId: taskId ?? "",
+                    detail: updated.value,
+                  }
+                : {
+                    ok: false as const,
+                    taskId,
+                    reason: desktopToolErrorText(updated.error),
+                  };
+            }),
           ),
-          Result.bind("moved", ({ environment }) =>
-            environment === undefined
-              ? Result.succeed(undefined)
-              : Result.pipe(
-                  tasks.setEnvironment(task.id, environment.id),
-                  Result.andThen(() => environments.listEnvironments()),
-                  Result.map((list) => {
-                    const summary = list.find((e) => e.id === environment.id);
-                    return summary !== undefined && summary.wikiName === null
-                      ? `環境を「${environment.name}」に移しました。この環境は Wiki を使っていません。`
-                      : `環境を「${environment.name}」に移しました。参照する Wiki は「${summary?.wikiName ?? "（不明）"}」になります。`;
-                  }),
-                ),
-          ),
-          Result.map(({ updated, moved, environment }) =>
-            [
-              updated,
-              moved,
-              environment_id !== undefined && environment === undefined
-                ? "環境はすでに指定のものです。"
-                : undefined,
-            ]
-              .filter((line) => line !== undefined)
-              .join("\n"),
-          ),
-        );
-      }),
+        ),
+      ),
 
     addLink: (input: {
       task_id?: string | undefined;
