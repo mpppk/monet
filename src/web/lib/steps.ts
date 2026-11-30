@@ -43,3 +43,64 @@ export const describeSteps = (names: readonly string[]): string => {
   for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
   return [...counts].map(([name, count]) => `${name} ${count}`).join("・");
 };
+
+/** 最終回答の判定に使うパーツの形（UIMessage のパーツ）。 */
+type AnswerPart = {
+  type: string;
+  text?: string;
+  state?: string;
+  providerMetadata?: unknown;
+  data?: unknown;
+};
+
+/** 本文のパーツが、プロバイダーの区別で途中のコメントか最終回答か（Codex の phase。#300）。 */
+export const phaseOfPart = (
+  part: AnswerPart,
+): "commentary" | "final_answer" | undefined => {
+  if (part.type !== "text") return undefined;
+  const codex = (part.providerMetadata as { codex?: { phase?: unknown } })
+    ?.codex;
+  return codex?.phase === "commentary" || codex?.phase === "final_answer"
+    ? codex.phase
+    : undefined;
+};
+
+const isBody = (part: AnswerPart) =>
+  part.type === "text" && (part.text ?? "").trim() !== "";
+const isTool = (part: AnswerPart) =>
+  part.type === "dynamic-tool" || part.type.startsWith("tool-");
+/** 作業の経過として畳む中身（本文・ツール・思考・承認の結果）か。 */
+const isWork = (part: AnswerPart) =>
+  isBody(part) ||
+  isTool(part) ||
+  (part.type === "reasoning" && (part.text ?? "").trim() !== "") ||
+  part.type === "data-approval";
+
+/**
+ * 回答のうち最終回答が始まるパーツの位置（#300）。その前（途中のコメントとツールの実行）を
+ * 「作業の経過」として畳む。畳まないなら undefined。
+ *
+ * - 正常に終わった回答だけが対象（生成中・中断・エラーは undefined。そこまでの出力をそのまま出す）
+ * - プロバイダーが本文に途中のコメントか最終回答かを付けていれば（Codex の phase）、それに従う
+ * - そうでなければ、最後のツールの実行のあとに続く本文のブロックをすべて最終回答とする。
+ *   ツールの実行が無い・ツールの実行のあとに本文が無いときは畳まない
+ *   （1 つの本文のブロックに途中のコメントと結論が混ざっていても、ブロックは分けない）
+ */
+export const finalAnswerStart = (
+  parts: readonly AnswerPart[],
+  completed: boolean,
+): number | undefined => {
+  if (!completed) return undefined;
+  const hasWorkBefore = (index: number) =>
+    parts.slice(0, index).some((part) => isWork(part));
+  if (parts.some((part) => phaseOfPart(part) !== undefined)) {
+    const start = parts.findIndex(
+      (part) => isBody(part) && phaseOfPart(part) === "final_answer",
+    );
+    return start >= 0 && hasWorkBefore(start) ? start : undefined;
+  }
+  const lastTool = parts.findLastIndex(isTool);
+  if (lastTool < 0) return undefined;
+  const start = parts.findIndex((part, i) => i > lastTool && isBody(part));
+  return start >= 0 ? start : undefined;
+};

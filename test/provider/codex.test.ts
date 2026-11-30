@@ -266,6 +266,58 @@ describe("Codex の LanguageModel（#265）", () => {
     });
   });
 
+  test("本文が途中のコメントか最終回答か（phase）を、本文の providerMetadata に入れる（#300）", async () => {
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "thread/start") return { thread: { id: "th" } };
+      if (message.method === "turn/start") {
+        setTimeout(() => {
+          const message = (id: string, text: string, phase?: string) => {
+            send({
+              method: "item/agentMessage/delta",
+              params: { threadId: "th", itemId: id, delta: text },
+            });
+            send({
+              method: "item/completed",
+              params: {
+                threadId: "th",
+                item: {
+                  type: "agentMessage",
+                  id,
+                  text,
+                  ...(phase === undefined ? {} : { phase }),
+                },
+              },
+            });
+          };
+          message("m1", "資料を確認します", "commentary");
+          message("m2", "結論です", "final_answer");
+          message("m3", "区別なし");
+          send({
+            method: "turn/completed",
+            params: {
+              threadId: "th",
+              turn: { id: "t", status: "completed", error: null },
+            },
+          });
+        }, 0);
+        return { turn: { id: "t" } };
+      }
+      return undefined;
+    });
+    const parts = await collect(
+      createCodex({ spawn: server.spawn })("default"),
+    );
+    expect(
+      parts
+        .filter((p) => p.type === "text-end")
+        .map((p) => p.providerMetadata ?? null),
+    ).toEqual([
+      { codex: { phase: "commentary" } },
+      { codex: { phase: "final_answer" } },
+      null,
+    ]);
+  });
+
   test("失敗したターンはエラーとして流す", async () => {
     const server = fakeAppServer((message, send) => {
       if (message.method === "thread/start") return { thread: { id: "th" } };

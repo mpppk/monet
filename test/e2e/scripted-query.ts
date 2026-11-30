@@ -271,6 +271,32 @@ export const createScriptedQuery = (): QueryFunction => {
           ? wikiToolCall("create_page", { title, body })
           : wikiToolCall("update_page", { id: existing, body });
         yield* textMessage([`Wiki の「${title}」に書きました。`], 0);
+      } else if (text.includes("作業の経過")) {
+        // 途中のコメント → ツールの実行 → 最終回答（#300）。
+        // 「ツールで終わる」なら最終回答を出さず、「ゆっくり」なら最終回答をゆっくり流す（停止の確認用）
+        yield* textMessage(["資料を確認します。"], 0);
+        yield* fakeToolCall(
+          "Read",
+          { file_path: "/e2e/docs/spec.md" },
+          "仕様: 認可はロールで決める。",
+        );
+        if (!text.includes("ツールで終わる")) {
+          yield* textMessage(["続けて設定も見ます。"], 0);
+          yield* fakeToolCall(
+            "Grep",
+            { pattern: "role" },
+            "config/roles.yml:3: role: admin",
+          );
+          if (text.includes("ゆっくり")) {
+            yield* textMessage(
+              Array.from({ length: 40 }, (_, i) => `結論の ${i + 1} 行目\n`),
+              150,
+            );
+          } else {
+            yield* textMessage(["## 結論\n\n認可はロールで決めます。"], 0);
+            yield* textMessage(["補足: 管理者のロールは admin です。"], 0);
+          }
+        }
       } else if (text.includes("出典を付けて")) {
         // 実機の WebSearch・Slack・Cosense の結果の形（docs/spikes/citations.md）
         yield* fakeToolCall(

@@ -98,6 +98,8 @@ export type ChatMessageMetadata = {
     totalTokens: number | undefined;
   };
   aborted?: boolean;
+  /** エラーで終わった（作業の経過を畳まない。#300）。 */
+  failed?: boolean;
   /** このターンで参照資料として渡した Wiki ページ（引用をリンクにするのに使う）。 */
   wiki?: Omit<WikiContext, "text" | "taskId"> & {
     taskId?: string;
@@ -490,6 +492,7 @@ export const createChatService = (deps: {
           const metadata = {
             ...responseMessage.metadata,
             ...(isAborted ? { aborted: true } : {}),
+            ...(failed ? { failed: true } : {}),
             ...(citations.sources.length > 0 ? { citations } : {}),
           };
           if (responseMessage.parts.length > 0) {
