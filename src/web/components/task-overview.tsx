@@ -4,7 +4,7 @@ import type { ChatDto, TaskDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { TaskLinks } from "./task-links.tsx";
-import { TaskProgress } from "./task-progress.tsx";
+import { TaskDescription, TaskProgress } from "./task-progress.tsx";
 import { Button } from "./ui/button.tsx";
 
 /** タスク画面（`/t/<id>`）。スレッド・Wiki への入口と関連リンク。 */
@@ -51,6 +51,13 @@ export const TaskOverview = ({
           )}
         </div>
       </header>
+
+      <TaskDescription
+        key={task.id}
+        api={api}
+        task={task}
+        onChanged={onChanged}
+      />
 
       <TaskProgress
         api={api}

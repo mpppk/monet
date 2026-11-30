@@ -248,6 +248,7 @@ export type TaskDto = Pick<
   TaskRow,
   | "id"
   | "name"
+  | "description"
   | "autoTerms"
   | "status"
   | "progressNote"
@@ -267,6 +268,7 @@ export type TaskDto = Pick<
 const toTaskDto = (row: TaskRow): TaskDto => ({
   id: row.id,
   name: row.name,
+  description: row.description,
   environmentId: row.environmentId,
   wikiId: wikiIdOf(row),
   autoTerms: row.autoTerms,
@@ -715,6 +717,16 @@ export const router = {
         toTaskDto(
           await unwrapForOrpc(
             context.tasks.renameTask(input.id, input.name),
+            ERROR_CODES,
+          ),
+        ),
+      ),
+    updateDescription: base
+      .input(z.object({ id: z.string().min(1), description: z.string() }))
+      .handler(async ({ context, input }) =>
+        toTaskDto(
+          await unwrapForOrpc(
+            context.tasks.updateDescription(input.id, input.description),
             ERROR_CODES,
           ),
         ),
