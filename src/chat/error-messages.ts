@@ -1,3 +1,4 @@
+import { CopilotError } from "../provider/copilot/client.ts";
 import {
   ClaudeCodeApiError,
   ClaudeCodeExecutionError,
@@ -7,6 +8,9 @@ import {
 
 /** 生成中のエラーを、UI に出す日本語のメッセージにする。 */
 export const toUserErrorMessage = (error: unknown): string => {
+  if (error instanceof CopilotError) {
+    return `GitHub Copilot の実行に失敗しました（${error.message}）。モデルやログインの状態を確認してください。`;
+  }
   if (error instanceof ClaudeCodeNotFoundError) {
     return "Claude Code（claude コマンド）が見つかりません。インストールしてから monet を起動し直してください。";
   }
