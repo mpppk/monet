@@ -3,12 +3,71 @@ import { eq } from "drizzle-orm";
 import type { ChatDefaults } from "../chat/chat-defaults.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
-import { appState } from "./schema.ts";
+import { appState, tasks } from "./schema.ts";
 
 const CHAT_DEFAULTS_KEY = "chat_defaults";
+const PINNED_TASKS_KEY = "pinned_tasks";
+
+/** サイドバーでの並び順。先頭が直近にピン留めしたタスク。 */
+const readPinnedTaskIds = (db: Pick<Db, "select">): string[] => {
+  const value = db
+    .select({ value: appState.value })
+    .from(appState)
+    .where(eq(appState.key, PINNED_TASKS_KEY))
+    .get()?.value;
+  return Array.isArray(value)
+    ? value.filter((id): id is string => typeof id === "string")
+    : [];
+};
 
 /** アプリ全体の設定。サーバを再起動しても引き継ぐよう app_state に保存する。 */
 export const createPreferencesRepository = (db: Db) => ({
+  pinnedTaskIds: (): Result.Result<string[], DatabaseError> =>
+    Result.try({
+      try: () => readPinnedTaskIds(db),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  setTaskPinned: (
+    taskId: string,
+    pinned: boolean,
+  ): Result.Result<string[], DatabaseError> =>
+    Result.try({
+      try: () =>
+        db.transaction(
+          (tx) => {
+            // 別タブから同時に保存しても、それまでのピン留めを保持する。
+            const existing = new Set(
+              tx
+                .select({ id: tasks.id })
+                .from(tasks)
+                .all()
+                .map(({ id }) => id),
+            );
+            const current = readPinnedTaskIds(tx).filter((id) =>
+              existing.has(id),
+            );
+            if (!existing.has(taskId) || pinned === current.includes(taskId)) {
+              return current;
+            }
+            const value = pinned
+              ? [taskId, ...current]
+              : current.filter((id) => id !== taskId);
+            const updatedAt = new Date();
+            tx.insert(appState)
+              .values({ key: PINNED_TASKS_KEY, value, updatedAt })
+              .onConflictDoUpdate({
+                target: appState.key,
+                set: { value, updatedAt },
+              })
+              .run();
+            return value;
+          },
+          { behavior: "immediate" },
+        ),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
   /** 最後に選んだモデルと effort（#164）。まだ選んでいなければ null。 */
   chatDefaults: (): Result.Result<ChatDefaults | null, DatabaseError> =>
     Result.try({

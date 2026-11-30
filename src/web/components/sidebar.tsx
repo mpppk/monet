@@ -17,6 +17,8 @@ import {
   MessagesSquare,
   PackagePlus,
   Pencil,
+  Pin,
+  PinOff,
   Search,
   Settings,
   SlidersHorizontal,
@@ -453,6 +455,8 @@ export const Sidebar = ({
   width,
   chats,
   tasks,
+  pinnedTaskIds,
+  onSetTaskPinned,
   environments,
   wikis,
   defaultDirectory,
@@ -495,6 +499,8 @@ export const Sidebar = ({
   chats: ChatDto[];
   /** すべてのタスク。アーカイブしたタスク（#241）は一覧に出さない。 */
   tasks: TaskDto[];
+  pinnedTaskIds: readonly string[] | undefined;
+  onSetTaskPinned: (taskId: string, pinned: boolean) => Promise<void>;
   /** 環境。サイドバーでは環境 → タスク → スレッドの順に入れ子にする。 */
   environments: EnvironmentDto[];
   /** Wiki（環境の設定で選ぶ）。 */
@@ -556,6 +562,19 @@ export const Sidebar = ({
   request?: SidebarRequest | undefined;
 }) => {
   const [deleting, setDeleting] = useState<ChatDto>();
+  const [savingPin, setSavingPin] = useState(false);
+  const [pinError, setPinError] = useState<string>();
+  const changePin = async (task: TaskDto, pinned: boolean) => {
+    setPinError(undefined);
+    setSavingPin(true);
+    try {
+      await onSetTaskPinned(task.id, pinned);
+    } catch {
+      setPinError(`「${task.name}」のピン留めを変更できませんでした。`);
+    } finally {
+      setSavingPin(false);
+    }
+  };
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
   const search = useSearch(query, onSearch);
@@ -695,6 +714,14 @@ export const Sidebar = ({
       }),
   );
 
+  const pinnedIds = new Set(pinnedTaskIds);
+  const visibleById = new Map(visibleTasks.map((task) => [task.id, task]));
+  const pinnedTasks = [...pinnedIds].flatMap((id) => {
+    const task = visibleById.get(id);
+    return task === undefined ? [] : [task];
+  });
+  const unpinnedTasks = visibleTasks.filter((task) => !pinnedIds.has(task.id));
+
   // 表示するスレッドが無かったタスクに最初のスレッドが加わったら、その一覧を開く（#312）。
   // スレッドが 0 件のタスクは開閉しないので、守るべき開閉の状態が無い
   const threadCountKey = JSON.stringify(
@@ -769,7 +796,18 @@ export const Sidebar = ({
       threads.some((group) =>
         group.branches.some((chat) => chat.status === "running"),
       );
+    const pinned = pinnedIds.has(item.id);
     const badges = [
+      ...(pinned
+        ? [
+            <Pin
+              key="pinned"
+              role="img"
+              aria-label="ピン留め中"
+              className="size-3 shrink-0 text-muted-foreground"
+            />,
+          ]
+        : []),
       ...(runningWhileCollapsed
         ? [<ChatStatusBadge key="running" status="running" />]
         : []),
@@ -788,6 +826,7 @@ export const Sidebar = ({
       <li
         key={item.id}
         data-task-id={item.id}
+        data-task-pinned={pinned || undefined}
         {...(runningWhileCollapsed ? { "data-running": "" } : {})}
       >
         <TreeRow
@@ -820,6 +859,12 @@ export const Sidebar = ({
                 triggerClassName="size-6"
                 icon={<Settings className="size-3.5" />}
                 items={[
+                  {
+                    label: pinned ? "ピン留めを解除" : "ピン留め",
+                    icon: pinned ? <PinOff /> : <Pin />,
+                    disabled: savingPin || pinnedTaskIds === undefined,
+                    onSelect: () => void changePin(item, !pinned),
+                  },
                   {
                     label: "既存のスレッドを追加",
                     icon: <ListPlus />,
@@ -864,7 +909,7 @@ export const Sidebar = ({
   const openWikiEnvironmentId = tasks.find(
     (p) => p.id === openWikiTaskId,
   )?.environmentId;
-  const orphans = visibleTasks.filter(
+  const orphans = unpinnedTasks.filter(
     (p) =>
       !environments.some((environment) => environment.id === p.environmentId),
   );
@@ -993,9 +1038,15 @@ export const Sidebar = ({
           className="flex-1 overflow-y-auto px-2 pb-2"
           aria-label="スレッド一覧"
         >
+          {pinError !== undefined && (
+            <p role="alert" className="py-1 text-destructive text-xs">
+              {pinError}
+            </p>
+          )}
           <ul className="flex flex-col gap-0.5">
+            {pinnedTasks.map((item) => renderTask(item, 0))}
             {!groupByEnvironment &&
-              visibleTasks.map((item) => renderTask(item, 0))}
+              unpinnedTasks.map((item) => renderTask(item, 0))}
             {groupByEnvironment &&
               environments.map((environment) => {
                 const key = `env:${environment.id}`;
@@ -1081,7 +1132,9 @@ export const Sidebar = ({
                         </p>
                       ) : (
                         <ul className="flex flex-col gap-0.5">
-                          {members.map((member) => renderTask(member, 1))}
+                          {members
+                            .filter((member) => !pinnedIds.has(member.id))
+                            .map((member) => renderTask(member, 1))}
                         </ul>
                       ))}
                   </li>

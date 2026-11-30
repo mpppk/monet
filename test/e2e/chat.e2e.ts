@@ -773,6 +773,56 @@ test("タスクの概要の「新しいスレッド」で開いた会話は、�
   await expect(box).toBeFocused();
 });
 
+test("ピン留めしたタスクはフィルタとアーカイブの条件を保って左ペインの上部に移る（#318）", async ({
+  page,
+}) => {
+  await open(page);
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const pins = tree.locator(":scope > ul > li[data-task-pinned]");
+  const first = "先にピン留めするタスク";
+  const second = "後からピン留めするタスク";
+  await createTask(page, first);
+  await page
+    .getByRole("combobox", { name: "状態", exact: true })
+    .selectOption({ label: "進行中" });
+  await expectProgressSaved(page);
+  await createTask(page, second);
+  await openTaskMenu(page, first, "ピン留め");
+  await expect(pins).toContainText([first]);
+  await openTaskMenu(page, second, "ピン留め");
+  await expect(pins).toContainText([second, first]);
+  await expect(taskItem(page, second)).toHaveCount(1);
+  await expect(
+    taskItem(page, second).getByRole("img", { name: "ピン留め中" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
+  await expect(pins).toContainText([second, first]);
+  await page.reload();
+  await expect(pins).toContainText([second, first]);
+
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await addFilterRule(filter, "タスクの進捗", "進行中");
+  await page.keyboard.press("Escape");
+  await expect(pins).toContainText([first]);
+  await expect(taskItem(page, second)).toHaveCount(0);
+  await openTaskMenu(page, first, "ピン留めを解除");
+  await expect(pins).toHaveCount(0);
+  await expect(taskItem(page, first)).toHaveCount(1);
+
+  await openTaskMenu(page, first, "ピン留め");
+  await expect(pins).toContainText([first]);
+  await openTaskMenu(page, first, "アーカイブ");
+  await expect(taskItem(page, first)).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  await filter.getByRole("button", { name: "条件を削除" }).click();
+  await page.keyboard.press("Escape");
+  await openTaskMenu(page, second, "ピン留めを解除");
+  await expect(pins).toHaveCount(0);
+});
+
 for (const grouped of [true, false]) {
   test(`左ペインのタスク名でタスクの概要を開き、左の矢印でスレッド一覧を開閉する（#312、${grouped ? "環境ごと" : "フラット"}）`, async ({
     page,
