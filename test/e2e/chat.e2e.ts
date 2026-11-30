@@ -331,7 +331,6 @@ test("monet の画面がアクティブな間は承認待ちを通知せず、�
 
 test("回答の中のタスク名を、そのタスクへのリンク（破線の下線）にする（#363）", async ({
   page,
-  context,
 }) => {
   await open(page);
   await createTask(page, "リンク先のタスク");
@@ -353,14 +352,30 @@ test("回答の中のタスク名を、そのタスクへのリンク（破線�
   await expect(answer).toContainText("消したタスクは 消えたタスク です。");
   await expect(answer.locator("code")).toContainText("(task:");
 
-  // 修飾キー付きのクリックは、ブラウザに任せて新しいタブで開く
-  const opened = context.waitForEvent("page");
-  await link.click({ modifiers: ["ControlOrMeta"] });
-  const tab = await opened;
-  await tab.waitForLoadState();
-  expect(new URL(tab.url()).pathname).toBe(taskUrl);
-  await tab.close();
-  await expect(page).toHaveURL(/\/c\/.+/);
+  // 修飾キー付きのクリック（新しいタブで開く）は、アプリで移らずにブラウザに任せる。
+  // 新しいタブが開くかはブラウザ（ヘッドレスの環境）次第なので、既定の動作を止めていないことを確かめる
+  for (const modifier of ["ctrlKey", "metaKey", "shiftKey"] as const) {
+    const prevented = await link.evaluate((element, key) => {
+      let result = false;
+      const record = (event: Event) => {
+        result = event.defaultPrevented;
+        // 実際には移らない（テストのページを保つ）
+        event.preventDefault();
+      };
+      window.addEventListener("click", record, { once: true });
+      element.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          [key]: true,
+        }),
+      );
+      return result;
+    }, modifier);
+    expect(prevented).toBe(false);
+    await expect(page).toHaveURL(/\/c\/.+/);
+  }
 
   // 押すと、アプリの中でそのタスクの画面に移る
   await link.click();
