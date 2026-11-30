@@ -5543,6 +5543,107 @@ test("macOS では Ctrl+B を入力欄に渡し、⌘B でサイドバーを開�
   await expect(sidebar).toBeHidden();
 });
 
+for (const width of [1440, 1280, 1100]) {
+  test(`右側のペインを広げていても、サイドチャットから開いたノートはサイドチャットの隣に並ぶ（#298、幅 ${width}）`, async ({
+    page,
+  }) => {
+    // 右側のペインを最大まで広げて保存してある
+    await page.addInitScript(() =>
+      localStorage.setItem("monet.sidePanelWidth", "5000"),
+    );
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    const name = `広げた幅 ${width}`;
+    await createTask(page, name);
+    await openWiki(page, name);
+    await page.getByRole("button", { name: "新しいノート" }).click();
+    await page.getByRole("textbox", { name: "ノートのタイトル" }).fill("認可");
+    await page
+      .getByRole("textbox", { name: "本文（Markdown）" })
+      .fill("権限を決める仕組み。");
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "認可" })).toBeVisible();
+    await openTask(page, name);
+    await newChat(page);
+    await send(page, "認可 の方式を比べて");
+    await idle(page);
+
+    const main = page.getByRole("region", { name: "メインのチャット" });
+    const stack = page.locator("[data-column-stack]");
+    const columns = stack.locator(":scope > [data-column]");
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    const sideInput = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    const notes = page.getByRole("complementary", { name: "ノート" });
+    /** カラムの左右の端（横スクロールの見えている範囲と比べる）。 */
+    const edges = (column: Locator) =>
+      column.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const area = element.parentElement?.getBoundingClientRect();
+        return {
+          left: Math.round(box.left),
+          right: Math.round(box.right),
+          areaLeft: Math.round(area?.left ?? 0),
+          areaRight: Math.round(area?.right ?? 0),
+          areaWidth: Math.round(area?.width ?? 0),
+        };
+      });
+    const inView = async (column: Locator) => {
+      const box = await edges(column);
+      return box.left >= box.areaLeft - 1 && box.right <= box.areaRight + 1;
+    };
+
+    await selectLastAnswerParagraph(page);
+    await askSelectionIn(main);
+    await sideInput.fill("認可 とは");
+    await sideInput.press("Enter");
+    const sideTerm = side.locator(
+      "[data-assistant-message] button[data-wiki-term]",
+      {
+        hasText: "認可",
+      },
+    );
+    await expect(sideTerm.last()).toBeVisible({ timeout: 15_000 });
+    // 1 つだけ開いているときは、広げた幅（メインの最小幅を残すところまで）で出す
+    const wide = await edges(columns.nth(1));
+    expect(wide.right - wide.left).toBeGreaterThan(wide.areaWidth / 2);
+    await sideInput.fill("サイドの下書き");
+
+    await sideTerm.last().click();
+    await expect(notes.getByRole("heading", { name: "認可" })).toBeVisible();
+    // メイン・サイドチャット・ノートの 3 列で、ノートはサイドチャットのすぐ右に並び、
+    // どちらも見えている範囲に収まる（サイドチャットがノートに入れ替わったように見えない）
+    await expect(columns).toHaveCount(3);
+    await expect.poll(() => inView(columns.nth(2))).toBe(true);
+    await expect.poll(() => inView(columns.nth(1))).toBe(true);
+    const sideBox = await edges(columns.nth(1));
+    const noteBox = await edges(columns.nth(2));
+    expect(Math.abs(noteBox.left - sideBox.right)).toBeLessThanOrEqual(1);
+    expect(sideBox.right - sideBox.left).toBeLessThanOrEqual(
+      sideBox.areaWidth / 2 + 1,
+    );
+    await expect(
+      side
+        .getByRole("heading", { level: 2 })
+        .or(side.locator("header"))
+        .first(),
+    ).toBeInViewport();
+    await expect(sideInput).toHaveValue("サイドの下書き");
+
+    // ノートを閉じると、サイドチャットは広げた幅に戻り、続けて読める
+    await notes.getByRole("button", { name: "ノートを閉じる" }).click();
+    await expect(columns).toHaveCount(2);
+    await expect
+      .poll(async () => {
+        const box = await edges(columns.nth(1));
+        return box.right - box.left;
+      })
+      .toBe(wide.right - wide.left);
+    await expect(sideInput).toHaveValue("サイドの下書き");
+  });
+}
+
 test("開いているカラムの起点を、元のカラムの中でカラムと同じ番号で強調する（#267）", async ({
   page,
 }) => {

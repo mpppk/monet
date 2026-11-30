@@ -20,29 +20,44 @@ export const SIDE_BY_SIDE_MIN_VIEWPORT = 1024;
 
 const STORAGE_KEY = "monet.sidePanelWidth";
 
-/** 並べる領域の幅に対して選べる範囲。領域が狭くても、右側のペインは最小幅を保つ。 */
+/**
+ * 並べる領域の幅に対して選べる範囲。領域が狭くても、右側のペインは最小幅を保つ。
+ *
+ * 右側のカラムを 2 つ以上開いているとき（columns >= 2）は、領域の半分までにする（#298）。
+ * カラムは開いた元のすぐ右に並ぶので、サイドチャットからノートを開いても、
+ * 元のサイドチャットと開いたノートが隣り合って画面に収まる（幅を広げていても隠れない）。
+ */
 export const sidePanelWidthRange = (
   containerWidth: number,
-): { min: number; max: number } => ({
-  min: MIN_SIDE_PANEL_WIDTH,
-  max: Math.max(
-    MIN_SIDE_PANEL_WIDTH,
-    Math.floor(containerWidth - MIN_MAIN_WIDTH),
-  ),
-});
+  columns = 1,
+): { min: number; max: number } => {
+  const max = Math.floor(containerWidth - MIN_MAIN_WIDTH);
+  return {
+    min: MIN_SIDE_PANEL_WIDTH,
+    max: Math.max(
+      MIN_SIDE_PANEL_WIDTH,
+      columns >= 2 ? Math.min(max, Math.floor(containerWidth / 2)) : max,
+    ),
+  };
+};
 
 export const clampSidePanelWidth = (
   width: number,
   containerWidth: number,
+  columns = 1,
 ): number => {
-  const { min, max } = sidePanelWidthRange(containerWidth);
+  const { min, max } = sidePanelWidthRange(containerWidth, columns);
   return Math.round(Math.min(max, Math.max(min, width)));
 };
 
-/** 表示する幅。保存していなければ既定の幅を使い、どちらも並べる領域に収める。 */
+/**
+ * 表示する幅。保存していなければ既定の幅を使い、どちらも並べる領域に収める。
+ * columns は開いている右側のカラムの数（2 つ以上なら領域の半分まで。#298）。
+ */
 export const resolveSidePanelWidth = (
   saved: number | undefined,
   containerWidth: number,
+  columns = 1,
 ): number =>
   clampSidePanelWidth(
     saved ??
@@ -51,6 +66,7 @@ export const resolveSidePanelWidth = (
         containerWidth * DEFAULT_SIDE_PANEL_RATIO,
       ),
     containerWidth,
+    columns,
   );
 
 export const loadSidePanelWidth = (): number | undefined => {
@@ -119,15 +135,16 @@ export const useReservedMainWidth = (): number =>
   useSyncExternalStore(subscribe, reservedWidth);
 
 /**
- * 右側のペインの幅の状態。containerWidth はメインと右側のペインを並べる領域の幅。
- * ドラッグ中は resize、確定時は commit を呼ぶ。
+ * 右側のペインの幅の状態。containerWidth はメインと右側のペインを並べる領域の幅、
+ * columns は開いている右側のカラムの数（#298）。ドラッグ中は resize、確定時は commit を呼ぶ。
+ * 保存した幅はそのまま覚えておくので、カラムを 1 つに戻すと広げていた幅に戻る。
  */
-export const useSidePanelWidth = (containerWidth: number) => {
+export const useSidePanelWidth = (containerWidth: number, columns = 1) => {
   const [saved, setSaved] = useState(loadSidePanelWidth);
-  const width = resolveSidePanelWidth(saved, containerWidth);
+  const width = resolveSidePanelWidth(saved, containerWidth, columns);
   return {
     width,
-    ...sidePanelWidthRange(containerWidth),
+    ...sidePanelWidthRange(containerWidth, columns),
     resize: setSaved,
     commit: saveSidePanelWidth,
   };
