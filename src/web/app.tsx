@@ -896,6 +896,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         <GeneralSettingsDialog
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
+          version={status?.version}
           claude={status?.claude}
           theme={theme}
           onThemeChange={setTheme}
