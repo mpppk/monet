@@ -2682,6 +2682,36 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await expect(taskRow(page, "整理A")).toBeVisible();
 });
 
+test("タスクの説明を自動保存し、開き直しても改行を保持する（#324）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "公開手順の整理");
+  const description = page.getByRole("textbox", { name: "説明", exact: true });
+  const saved = page
+    .getByRole("main")
+    .getByText("保存しました", { exact: true });
+  await expect(description).toHaveValue("");
+
+  const original =
+    "公開前にステージングで確認する。\n\n対象: タスク画面とカンバン";
+  await description.fill(original);
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(description).toHaveValue(original);
+
+  const edited = `${original}\n対象外: 通知の送信`;
+  await description.fill(edited);
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(description).toHaveValue(edited);
+
+  await description.fill("");
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(description).toHaveValue("");
+});
+
 test("優先度を自動保存し、カンバンで状態を変更しても保持する（#316）", async ({
   page,
 }) => {

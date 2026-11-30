@@ -53,6 +53,10 @@ import taskPriority from "./migrations/0023_task_priority.sql" with {
   type: "text",
 };
 
+import taskDescription from "./migrations/0024_task_description.sql" with {
+  type: "text",
+};
+
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
  * SQL はバイナリに埋め込む（実行時に drizzle-kit は使わない）。
@@ -82,6 +86,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0021_chat_agent", sql: chatAgent },
   { name: "0022_task_due_date", sql: taskDueDate },
   { name: "0023_task_priority", sql: taskPriority },
+  { name: "0024_task_description", sql: taskDescription },
 ];
 
 /**

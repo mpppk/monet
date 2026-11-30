@@ -99,6 +99,7 @@ export const tasks = sqliteTable(
   {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
+    description: text("description").notNull().default(""),
     /**
      * 所属する環境。既存の行に後から足した列なので DB では null を許すが、アプリは必ず設定する。
      */

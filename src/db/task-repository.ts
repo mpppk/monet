@@ -287,6 +287,22 @@ export const createTaskRepository = (
       Result.andThen((row) => requireTask(row, taskId)),
     ),
 
+  updateDescription: (
+    taskId: string,
+    description: string,
+  ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
+    Result.pipe(
+      run(() =>
+        db
+          .update(tasks)
+          .set({ description, updatedAt: new Date() })
+          .where(eq(tasks.id, taskId))
+          .returning()
+          .get(),
+      ),
+      Result.andThen((row) => requireTask(row, taskId)),
+    ),
+
   /**
    * タスクをアーカイブする・復元する（#241）。進捗の状態・環境・ゴールなどは変えず、
    * アーカイブした日時だけを付け外しする。すでにその状態なら日時も変えない。

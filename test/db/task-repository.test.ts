@@ -112,6 +112,7 @@ describe("migration 0011_tasks", () => {
       "0021_chat_agent",
       "0022_task_due_date",
       "0023_task_priority",
+      "0024_task_description",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({
@@ -119,6 +120,7 @@ describe("migration 0011_tasks", () => {
       wikiId: "p1",
       dueDate: null,
       priority: null,
+      description: "",
     });
     expect(unwrap(createChatRepository(db).getChat("c1")).chat.taskId).toBe(
       "p1",

@@ -1,5 +1,5 @@
 import { ClipboardList, Play, Square } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { GoalRunState, TaskStatus } from "../../db/schema.ts";
 import type { GoalRunDto, TaskDto } from "../../router.ts";
 import {
@@ -64,6 +64,72 @@ const SaveStatus = ({
     >
       {state === "saving" ? "保存中…" : state === "saved" ? "保存しました" : ""}
     </span>
+  );
+};
+
+/** タスクの背景や作業範囲を保存する。本文の空行や改行もそのまま保存する。 */
+export const TaskDescription = ({
+  api,
+  task,
+  onChanged,
+}: {
+  api: ApiClient;
+  task: TaskDto;
+  onChanged: () => Promise<void>;
+}) => {
+  const id = useId();
+  const [description, setDescription] = useState(task.description);
+  const [saveState, setSaveState] = useState<AutosaveState>("idle");
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
+  const [saver] = useState(() =>
+    createAutosaver<{ description: string }, never>({
+      initial: { description: task.description },
+      save: async ({ description }) => {
+        const saved = await api.tasks.updateDescription({
+          id: task.id,
+          description: description ?? "",
+        });
+        void onChangedRef.current().catch(() => {});
+        return { description: saved.description };
+      },
+      onState: setSaveState,
+    }),
+  );
+
+  useEffect(() => {
+    if (saver.sync({ description: task.description }).includes("description")) {
+      setDescription(task.description);
+    }
+  }, [saver, task.description]);
+  useEffect(
+    () => () => {
+      if (saver.hasChanges()) void saver.flush();
+      else saver.cancel();
+    },
+    [saver],
+  );
+
+  return (
+    <div className="flex flex-col gap-2">
+      <label htmlFor={id} className="font-semibold">
+        説明
+      </label>
+      <textarea
+        id={id}
+        className="min-h-20 resize-y rounded-md border bg-background px-3 py-2 text-sm"
+        placeholder="タスクの背景や作業範囲"
+        value={description}
+        onChange={(event) => {
+          setDescription(event.target.value);
+          saver.set("description", event.target.value);
+        }}
+        onBlur={() => void saver.flush()}
+      />
+      {saveState !== "idle" && (
+        <SaveStatus state={saveState} onRetry={() => void saver.flush()} />
+      )}
+    </div>
   );
 };
 
