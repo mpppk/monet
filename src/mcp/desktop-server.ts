@@ -24,6 +24,7 @@ import {
   DirectoryNotFoundError,
   RelativeDirectoryError,
 } from "../environment/directories.ts";
+import { MAX_TASK_NAME_LENGTH } from "../task/inputs.ts";
 import { TaskToolInputError } from "../task/tools.ts";
 import { version } from "../version.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
@@ -33,6 +34,7 @@ import {
   type DesktopToolDeps,
   type DesktopToolError,
   DesktopToolInputError,
+  MAX_CREATE_LINKS,
 } from "./desktop-tools.ts";
 
 /** MCP サーバの名前（Claude Desktop の設定のキーにも使う）。 */
@@ -94,6 +96,9 @@ const taskId = z
   .optional()
   .describe("対象のタスクの id（list_tasks で確かめる）");
 
+/** 状態のコード（不正なコードは、ツールの入力の検証でどの項目かを示して弾く）。 */
+const statusSchema = z.enum(TASK_STATUSES);
+
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
 const WRITE = {
   readOnlyHint: false,
@@ -149,9 +154,11 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "タスクを作成",
       description:
-        "monet にタスクを作る。environment_id を指定するとその環境に入れ、指定しなければタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。",
+        "monet にタスクを作る。environment_id を指定するとその環境に入れ、指定しなければタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。状態・進捗メモ・ゴール・関連リンクも一緒に指定できる（省略した項目は初期値）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
       inputSchema: {
-        name: z.string().describe("タスクの名前"),
+        name: z
+          .string()
+          .describe(`タスクの名前（${MAX_TASK_NAME_LENGTH} 文字まで）`),
         environment_id: z
           .string()
           .optional()
@@ -162,6 +169,22 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
           .describe(
             "新しい環境の作業ディレクトリ（絶対パス。environment_id と同時には指定しない）",
           ),
+        status: statusSchema
+          .optional()
+          .describe(
+            `最初の状態（省略すると not_started）。${TASK_STATUSES.map((s) => `${s}=${TASK_STATUS_LABELS[s]}`).join(", ")}`,
+          ),
+        progress_note: z.string().optional().describe("最初の進捗メモ"),
+        goal: z.string().optional().describe("ゴール（達成の条件）"),
+        links: z
+          .array(
+            z.object({
+              url: z.string().describe("http / https の URL"),
+              label: z.string().optional().describe("表示名（任意）"),
+            }),
+          )
+          .optional()
+          .describe(`関連リンク（${MAX_CREATE_LINKS} 件まで）`),
       },
       annotations: WRITE,
     },
@@ -175,9 +198,11 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
         "タスクの名前・状態・進捗メモ・ゴール・所属の環境を更新する。指定した項目だけを変える。環境を変えると、参照する Wiki も移った環境のものになる。",
       inputSchema: {
         task_id: taskId,
-        name: z.string().optional().describe("タスクの名前"),
-        status: z
-          .enum(TASK_STATUSES)
+        name: z
+          .string()
+          .optional()
+          .describe(`タスクの名前（${MAX_TASK_NAME_LENGTH} 文字まで）`),
+        status: statusSchema
           .optional()
           .describe(
             `状態。${TASK_STATUSES.map((s) => `${s}=${TASK_STATUS_LABELS[s]}`).join(", ")}`,
