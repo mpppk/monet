@@ -40,6 +40,7 @@ import type {
   WikiDto,
 } from "../../router.ts";
 import { type ChatGroup, groupChats } from "../lib/groups.ts";
+import { sortTasks } from "../lib/task-sort.ts";
 import {
   type FilterState,
   type FilterSubject,
@@ -707,22 +708,28 @@ export const Sidebar = ({
    * 出すタスク。当てはまるスレッドがあるタスクと、環境・進捗だけで絞り込んでいるときは条件に合うタスク。
    * 絞り込んでいなければ、すべて。
    */
-  const visibleTasks = activeTasks.filter(
-    (item) =>
-      !filtering ||
-      threadsOf(item.id).length > 0 ||
-      showsTaskWithoutThreads(filter, {
-        environmentId: item.environmentId,
-        taskStatus: item.status,
-      }),
+  const visibleTasks = sortTasks(
+    activeTasks.filter(
+      (item) =>
+        !filtering ||
+        threadsOf(item.id).length > 0 ||
+        showsTaskWithoutThreads(filter, {
+          environmentId: item.environmentId,
+          taskStatus: item.status,
+        }),
+    ),
+    filterState.sort,
   );
 
   const pinnedIds = new Set(pinnedTaskIds);
   const visibleById = new Map(visibleTasks.map((task) => [task.id, task]));
-  const pinnedTasks = [...pinnedIds].flatMap((id) => {
-    const task = visibleById.get(id);
-    return task === undefined ? [] : [task];
-  });
+  const pinnedTasks = sortTasks(
+    [...pinnedIds].flatMap((id) => {
+      const task = visibleById.get(id);
+      return task === undefined ? [] : [task];
+    }),
+    filterState.sort,
+  );
   const unpinnedTasks = visibleTasks.filter((task) => !pinnedIds.has(task.id));
 
   // 表示するスレッドが無かったタスクに最初のスレッドが加わったら、その一覧を開く（#312）。

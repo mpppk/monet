@@ -261,6 +261,7 @@ export type TaskDto = Pick<
   | "progressUpdatedAt"
   | "archivedAt"
   | "createdAt"
+  | "updatedAt"
 > & {
   /** 所属する環境。 */
   environmentId: string | null;
@@ -283,6 +284,7 @@ const toTaskDto = (row: TaskRow): TaskDto => ({
   progressUpdatedAt: row.progressUpdatedAt,
   archivedAt: row.archivedAt,
   createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
 });
 
 /** クライアントに返す環境。 */

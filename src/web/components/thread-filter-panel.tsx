@@ -1,5 +1,6 @@
 import { Filter, Plus, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { TASK_SORT_LABELS, taskSortOf } from "../lib/task-sort.ts";
 import {
   describeFilter,
   emptyFilter,
@@ -299,14 +300,21 @@ export const ThreadFilterPanel = ({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const applied = state.saved.find((item) => item.id === state.appliedId);
   const modified =
-    applied !== undefined && !sameFilter(applied.filter, state.current);
-  const empty = isEmptyFilter(state.current);
+    applied !== undefined &&
+    (applied.sort !== state.sort || !sameFilter(applied.filter, state.current));
+  const noConditions = isEmptyFilter(state.current);
+  const defaultSort = state.sort === "default";
+  const empty = noConditions && defaultSort;
   const summary = describeFilter(state.current, environments);
+  const activeSummary = [
+    ...(noConditions ? [] : [summary]),
+    ...(defaultSort ? [] : [TASK_SORT_LABELS[state.sort]]),
+  ].join("、");
   const name =
     applied === undefined
       ? empty
         ? undefined
-        : summary
+        : activeSummary
       : `${applied.name}${modified ? "（変更あり）" : ""}`;
 
   const close = (restoreFocus: boolean) => {
@@ -343,12 +351,22 @@ export const ThreadFilterPanel = ({
   const setCurrent = (current: FilterGroup) => onChange({ ...state, current });
   const apply = (id: string) => {
     if (id === "") {
-      onChange({ ...state, current: emptyFilter(), appliedId: undefined });
+      onChange({
+        ...state,
+        current: emptyFilter(),
+        sort: "default",
+        appliedId: undefined,
+      });
       return;
     }
     const saved = state.saved.find((item) => item.id === id);
     if (saved !== undefined) {
-      onChange({ ...state, current: saved.filter, appliedId: saved.id });
+      onChange({
+        ...state,
+        current: saved.filter,
+        sort: saved.sort,
+        appliedId: saved.id,
+      });
     }
   };
 
@@ -367,7 +385,7 @@ export const ThreadFilterPanel = ({
             ...state,
             saved: [
               ...state.saved,
-              { id, name: newName, filter: state.current },
+              { id, name: newName, filter: state.current, sort: state.sort },
             ],
             appliedId: id,
           });
@@ -408,7 +426,7 @@ export const ThreadFilterPanel = ({
                 ...state,
                 saved: state.saved.map((item) =>
                   item.id === applied.id
-                    ? { ...item, filter: state.current }
+                    ? { ...item, filter: state.current, sort: state.sort }
                     : item,
                 ),
               })
@@ -512,7 +530,23 @@ export const ThreadFilterPanel = ({
               <span className="shrink-0 text-muted-foreground">変更あり</span>
             )}
           </label>
-          {!empty && (
+          <label className="flex items-center gap-1.5 text-xs">
+            <span className="shrink-0 text-muted-foreground">並び順</span>
+            <select
+              className={cn(SELECT_CLASS, "flex-1")}
+              value={state.sort}
+              onChange={(event) =>
+                onChange({ ...state, sort: taskSortOf(event.target.value) })
+              }
+            >
+              {Object.entries(TASK_SORT_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!noConditions && (
             <Button
               type="button"
               variant="ghost"
@@ -521,7 +555,7 @@ export const ThreadFilterPanel = ({
               onClick={() => apply("")}
             >
               <X className="size-3.5" />
-              条件なしに戻す
+              {defaultSort ? "条件なしに戻す" : "条件と並び順をリセット"}
             </Button>
           )}
           <GroupEditor
@@ -531,7 +565,7 @@ export const ThreadFilterPanel = ({
             onChange={setCurrent}
           />
           <p className="text-muted-foreground text-xs">
-            {empty
+            {noConditions
               ? "条件を追加すると、左ペインのスレッドを絞り込みます。アーカイブしたスレッドは、アーカイブの条件を指定したときに出ます。"
               : summary}
           </p>

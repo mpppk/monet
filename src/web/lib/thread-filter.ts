@@ -5,6 +5,7 @@
  * あとから条件の編集にライブラリを使っても、保存した条件をそのまま読めるようにする。
  */
 import type { TaskStatus } from "../../db/schema.ts";
+import { type TaskSort, taskSortOf } from "./task-sort.ts";
 import { TASK_STATUS_LABELS, TASK_STATUS_ORDER } from "./task-status.ts";
 
 export type FilterField =
@@ -252,12 +253,19 @@ export const describeFilter = (
 };
 
 /** 保存した絞り込み。 */
-export type SavedFilter = { id: string; name: string; filter: FilterGroup };
+export type SavedFilter = {
+  id: string;
+  name: string;
+  filter: FilterGroup;
+  sort: TaskSort;
+};
 
 /** ブラウザに保存する絞り込みの状態。 */
 export type FilterState = {
   /** 適用中の条件。 */
   current: FilterGroup;
+  /** 左ペインのタスクの並び順。 */
+  sort: TaskSort;
   /** 適用中の条件を読み込んだ保存済みの絞り込み（無ければ undefined）。 */
   appliedId: string | undefined;
   saved: SavedFilter[];
@@ -325,15 +333,18 @@ export const parseFilterState = (
     const parsed = JSON.parse(raw ?? "null") as Partial<FilterState> | null;
     if (parsed !== null && isFilterGroup(parsed.current)) {
       const saved = Array.isArray(parsed.saved)
-        ? parsed.saved.filter(
-            (item): item is SavedFilter =>
-              typeof item?.id === "string" &&
-              typeof item.name === "string" &&
-              isFilterGroup(item.filter),
-          )
+        ? parsed.saved
+            .filter(
+              (item) =>
+                typeof item?.id === "string" &&
+                typeof item.name === "string" &&
+                isFilterGroup(item.filter),
+            )
+            .map((item) => ({ ...item, sort: taskSortOf(item.sort) }))
         : [];
       return {
         current: parsed.current,
+        sort: taskSortOf(parsed.sort),
         appliedId: saved.some((item) => item.id === parsed.appliedId)
           ? parsed.appliedId
           : undefined,
@@ -345,6 +356,7 @@ export const parseFilterState = (
   }
   return {
     current: fromLegacyStatuses(parseLegacyStatuses(legacyStatuses)),
+    sort: "default",
     appliedId: undefined,
     saved: [],
   };
@@ -357,7 +369,12 @@ export const loadFilterState = (): FilterState => {
       localStorage.getItem(LEGACY_STATUS_KEY),
     );
   } catch {
-    return { current: emptyFilter(), appliedId: undefined, saved: [] };
+    return {
+      current: emptyFilter(),
+      sort: "default",
+      appliedId: undefined,
+      saved: [],
+    };
   }
 };
 

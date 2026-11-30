@@ -182,8 +182,40 @@ describe("絞り込みの条件（#256）", () => {
       JSON.stringify(["done"]),
     );
     expect(restored.appliedId).toBe("s");
+    expect(restored.sort).toBe("default");
+    expect(restored.saved[0]?.sort).toBe("default");
     expect(sameFilter(restored.current, devActive)).toBe(true);
     expect(parseFilterState("{broken", null).current.rules).toEqual([]);
+  });
+
+  test("適用中・保存済みの並び順を復元し、不明な値は既定の順に戻す（#340）", () => {
+    const restored = parseFilterState(
+      JSON.stringify({
+        current: devActive,
+        sort: "due_nearest",
+        appliedId: "known",
+        saved: [
+          {
+            id: "known",
+            name: "期限",
+            filter: devActive,
+            sort: "priority_lowest",
+          },
+          {
+            id: "unknown",
+            name: "以前の設定",
+            filter: devActive,
+            sort: "invalid",
+          },
+        ],
+      }),
+      null,
+    );
+    expect(restored.sort).toBe("due_nearest");
+    expect(restored.saved.map((item) => item.sort)).toEqual([
+      "priority_lowest",
+      "default",
+    ]);
   });
 
   test("条件を id で書き換え・取り除く", () => {
