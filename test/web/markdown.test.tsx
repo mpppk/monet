@@ -202,5 +202,9 @@ describe("リンク先のサービスのアイコン（#275）", () => {
     expect(html).toMatch(
       /<a[^>]*>(?:(?!<\/a>).)*data-link-service="cosense"[^>]*aria-hidden="true"|<a[^>]*>(?:(?!<\/a>).)*aria-hidden="true"[^>]*data-link-service="cosense"/,
     );
+    // Cosense は公式アイコン（プレスキットの PNG）を、代替テキストなしの画像で出す（#297）
+    expect(html).toMatch(
+      /data-link-service="cosense"[^>]*><img src="data:image\/png;base64,[^"]+" alt=""/,
+    );
   });
 });
