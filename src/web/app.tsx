@@ -1,6 +1,7 @@
 import {
   ChevronsDownUp,
   ChevronsUpDown,
+  FileText,
   FolderPlus,
   LayoutList,
   MessageSquarePlus,
@@ -757,9 +758,24 @@ export const App = ({ api }: { api: ApiClient }) => {
               >
                 {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
               </Button>
-              <span className="min-w-0 flex-1 truncate font-medium text-sm">
-                {headerTitle}
-              </span>
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <span className="truncate font-medium text-sm">
+                  {headerTitle}
+                </span>
+                {selectedId !== undefined && task !== undefined && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-muted-foreground"
+                    title={`「${task.name}」のタスク概要を開く`}
+                    aria-label={`「${task.name}」のタスク概要を開く`}
+                    onClick={() => navigate(pathForTask(task.id))}
+                  >
+                    <FileText aria-hidden />
+                  </Button>
+                )}
+              </div>
               <div className="flex shrink-0 items-center gap-2">
                 {/* 開いている画面の操作（Wiki の概要と操作ボタンなど。#213） */}
                 <div
