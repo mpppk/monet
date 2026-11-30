@@ -805,6 +805,17 @@ export const ChatWorkspace = ({
                     label: labelOf(sibling),
                   })),
                   onSwitch: stack.switchTo,
+                  graph: {
+                    items: stack.graph.map(({ node, depth, onPath }) => ({
+                      key: node.key,
+                      parentKey:
+                        node.parent === MAIN_COLUMN ? undefined : node.parent,
+                      depth,
+                      onPath,
+                      label: labelOf(node),
+                    })),
+                    onSelect: stack.switchToPath,
+                  },
                 }
               : undefined,
         };

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, GitBranch } from "lucide-react";
+import { Check, ChevronDown, GitBranch, Network } from "lucide-react";
 import {
   type CSSProperties,
   Fragment,
@@ -22,6 +22,7 @@ import {
 } from "../lib/side-panel-width.ts";
 import { cn } from "../lib/utils.ts";
 import { PaneResizer } from "./pane-resizer.tsx";
+import { PathGraphDialog, type PathGraphItem } from "./path-graph.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
 /** 狭い画面（メインとカラムを 1 列ずつ表示する、Tailwind の lg 未満）か。 */
@@ -61,6 +62,12 @@ export type ColumnPaths = {
   /** 同じカラムから開いたカラム（開いた順）。 */
   options: readonly { key: string; label: string }[];
   onSwitch: (key: string) => void;
+  /** 経路のグラフ（#351）。あれば、切り替えのメニューに「グラフで表示」を出す。 */
+  graph?: {
+    items: readonly PathGraphItem[];
+    /** そのカラムまでの経路に切り替えて、そのカラムまでスクロールする。 */
+    onSelect: (key: string) => void;
+  };
 };
 
 /** カラムの上に出す、経路の切り替え（#254）。同じカラムから別のものを開いていると出る。 */
@@ -72,6 +79,8 @@ const PathSwitcher = ({
   current: string;
 }) => {
   const index = paths.options.findIndex((option) => option.key === current);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const { graph } = paths;
   return (
     <div
       data-path-switcher
@@ -86,13 +95,34 @@ const PathSwitcher = ({
         label="別の経路に切り替える"
         icon={<ChevronDown className="size-3.5" />}
         triggerClassName="size-6"
-        items={paths.options.map((option, i) => ({
-          label: `${i + 1}. ${option.label}`,
-          icon: option.key === current ? <Check /> : <span />,
-          disabled: option.key === current,
-          onSelect: () => paths.onSwitch(option.key),
-        }))}
+        items={[
+          ...paths.options.map((option, i) => ({
+            label: `${i + 1}. ${option.label}`,
+            icon: option.key === current ? <Check /> : <span />,
+            disabled: option.key === current,
+            onSelect: () => paths.onSwitch(option.key),
+          })),
+          ...(graph === undefined
+            ? []
+            : [
+                {
+                  label: "グラフで表示",
+                  icon: <Network />,
+                  separatorBefore: true,
+                  onSelect: () => setGraphOpen(true),
+                },
+              ]),
+        ]}
       />
+      {graph !== undefined && (
+        <PathGraphDialog
+          open={graphOpen}
+          onOpenChange={setGraphOpen}
+          items={graph.items}
+          current={current}
+          onSelect={graph.onSelect}
+        />
+      )}
     </div>
   );
 };

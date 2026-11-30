@@ -251,6 +251,60 @@ export const switchColumn = <T>(
   return stamp({ ...tree, active: { ...tree.active, [node.parent]: key } });
 };
 
+/**
+ * key のカラムまでの経路に切り替える（#351）。メインから key までの各カラムで、表示する子を
+ * その経路のものにする。key より先は、以前表示していた子（active）をそのままたどるので、続きも戻る。
+ */
+export const switchToPath = <T>(
+  tree: ColumnTree<T>,
+  key: string,
+): ColumnTree<T> => {
+  const byKey = new Map(tree.nodes.map((node) => [node.key, node]));
+  if (!byKey.has(key)) return tree;
+  const active = { ...tree.active };
+  for (
+    let node = byKey.get(key);
+    node !== undefined;
+    node = byKey.get(node.parent)
+  ) {
+    active[node.parent] = node.key;
+  }
+  return stamp({ ...tree, active });
+};
+
+/** 経路のグラフの 1 つのノード（#351）。上から順（メインから深さ優先、開いた順）に並べる。 */
+export type PathGraphNode<T> = {
+  node: ColumnNode<T>;
+  /** メインからの深さ（メインのすぐ右が 1）。 */
+  depth: number;
+  /** 表示している経路にあるか。 */
+  onPath: boolean;
+};
+
+/**
+ * 経路のグラフ（#351）。表示している経路と、隠している別の経路のカラムを、メインを根とする木として返す。
+ * 経路に登録しない一時表示の末端のノート（#342）と、経路をたどらずに右端に足したカラム
+ * （セッション詳細など）は含めない。
+ */
+export const pathGraph = <T>(tree: ColumnTree<T>): PathGraphNode<T>[] => {
+  const onPath = new Set(pathOf(tree).map((node) => node.key));
+  const parents = new Set(tree.nodes.map((node) => node.parent));
+  const included = tree.nodes.filter(
+    (node) =>
+      !node.auxiliary && !(node.transient === true && !parents.has(node.key)),
+  );
+  const result: PathGraphNode<T>[] = [];
+  const visit = (parent: string, depth: number) => {
+    for (const node of included) {
+      if (node.parent !== parent) continue;
+      result.push({ node, depth, onPath: onPath.has(node.key) });
+      visit(node.key, depth + 1);
+    }
+  };
+  visit(MAIN_COLUMN, 1);
+  return result;
+};
+
 /** 同じ元から開いたカラム（key を含む。開いた順）。 */
 export const siblingsOf = <T>(
   tree: ColumnTree<T>,
@@ -344,6 +398,15 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
     [show, update],
   );
 
+  /** key のカラムまでの経路に切り替えて、そのカラムまでスクロールする（#351）。 */
+  const switchToPathOf = useCallback(
+    (key: string) => {
+      update(switchToPath(current.current, key));
+      show(key, false);
+    },
+    [show, update],
+  );
+
   const closeWhere = useCallback(
     (predicate: (column: ColumnNode<T>) => boolean) => {
       let next = current.current;
@@ -396,6 +459,9 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
     open,
     close,
     switchTo,
+    switchToPath: switchToPathOf,
+    /** 経路のグラフ（#351）。 */
+    graph: pathGraph(tree),
     closeWhere,
     addIdentity,
     clear,
