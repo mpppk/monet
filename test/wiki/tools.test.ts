@@ -185,8 +185,10 @@ describe("Wiki のツール（Claude が Wiki を読み書きする）", () => {
   test("読むツールは承認なしで使え、書くツールは承認を求める", async () => {
     const broker = createApprovalBroker();
     const emitted: unknown[] = [];
-    const canUseTool = broker.createCanUseTool("chat-1", (chunk) =>
-      emitted.push(chunk),
+    const canUseTool = broker.createCanUseTool(
+      "chat-1",
+      (chunk) => emitted.push(chunk),
+      { cwd: "/work", additionalDirectories: [] },
     );
     const context = {
       signal: new AbortController().signal,
