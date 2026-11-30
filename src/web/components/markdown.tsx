@@ -2,6 +2,7 @@ import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
 import { math } from "@streamdown/math";
 import { mermaid } from "@streamdown/mermaid";
+import { ImageIcon } from "lucide-react";
 import { type ComponentProps, useMemo, useRef } from "react";
 import remarkBreaks from "remark-breaks";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../../chat/citations.ts";
 import { pageIdFromHref } from "../../wiki/citations.ts";
 import type { TermMatch } from "../../wiki/term-matcher.ts";
+import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
 import { rehypeCosenseLinks } from "../lib/rehype-cosense-links.ts";
 import { isPendingTermId, rehypeWikiTerms } from "../lib/rehype-wiki-terms.ts";
@@ -72,6 +74,46 @@ const TermSpan = ({
 const DefaultLink = defaultComponents.a as (
   props: ComponentProps<"a">,
 ) => React.ReactNode;
+
+const DefaultImage = defaultComponents.img as (
+  props: ComponentProps<"img">,
+) => React.ReactNode;
+
+/**
+ * 本文の画像。外部の URL は自動で読み込まず、リンクとして表示する。
+ * 読み込むだけで URL（クエリに載せた内容）が外部のサーバに届くので、プロンプトインジェクションで
+ * 読ませたファイルの中身を、承認なしで外に送れてしまう（WebFetch は承認を求めている）。
+ * 埋め込みの画像（data:）と、ストリーミング中の書きかけの画像（streamdown:）はそのまま表示する。
+ */
+const SafeImage = ({
+  node: _node,
+  ...props
+}: ComponentProps<"img"> & { node?: unknown }) => {
+  const src = typeof props.src === "string" ? props.src : undefined;
+  if (src !== undefined && isInlineImageSrc(src)) {
+    return <DefaultImage {...props} />;
+  }
+  const label = props.alt?.trim() || "画像";
+  if (src === undefined || !/^https?:\/\//i.test(src)) {
+    return <span className="text-muted-foreground">[{label}]</span>;
+  }
+  return (
+    <a
+      href={src}
+      target="_blank"
+      rel="noreferrer"
+      title={`外部の画像は自動で読み込みません。クリックすると新しいタブで開きます: ${src}`}
+      data-external-image=""
+      className="inline-flex items-center gap-1 text-muted-foreground underline"
+    >
+      <ImageIcon className="size-4 shrink-0" aria-hidden />
+      {label}
+    </a>
+  );
+};
+
+/** `<picture>` の `<source srcset>` も外部の画像を読み込むので描画しない（中の `<img>` が代わりに出る）。 */
+const NoSource = () => null;
 
 /**
  * チャットのメッセージ本文。GFM・コードハイライト・KaTeX・Mermaid・CJK の強調に対応し、
@@ -173,6 +215,8 @@ export const Markdown = ({
           </a>
         );
       },
+      img: SafeImage,
+      source: NoSource,
       ...(hasTerms ? { span: TermSpan } : {}),
     };
   }, [cosenseLinks, hasTerms]);

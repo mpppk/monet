@@ -6,11 +6,17 @@ import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { TASK_READ_TOOL_NAMES } from "../task/tool-names.ts";
 import { WIKI_READ_TOOL_NAMES } from "../wiki/tool-names.ts";
+import {
+  isReadInWorkspace,
+  PATH_READ_TOOLS,
+  type Workspace,
+} from "./read-scope.ts";
 
 /**
  * Claude Code が自動で許可しない読み取り系のうち、monet が承認なしで許可するツール。
  * WebFetch は URL 経由で情報を外に送れるので含めない（docs/spikes/permissions.md）。
  * Wiki とタスクのツールは読むものだけ許可し、書き換えるものは承認を求める。
+ * Read・Glob・Grep は、会話のディレクトリの中を読むときだけ許可する（`~/.ssh` などは承認を求める）。
  */
 export const AUTO_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   "Read",
@@ -102,11 +108,27 @@ export const createApprovalBroker = (
   };
 
   return {
-    /** 会話ごとの canUseTool を作る。emit は ChatRunner のストリームにチャンクを書く関数。 */
+    /**
+     * 会話ごとの canUseTool を作る。emit は ChatRunner のストリームにチャンクを書く関数。
+     * workspace は会話が扱えるディレクトリ。Read・Glob・Grep は、この外を読むときに承認を求める。
+     */
     createCanUseTool:
-      (chatId: string, emit: (chunk: ApprovalChunk) => void): CanUseTool =>
+      (
+        chatId: string,
+        emit: (chunk: ApprovalChunk) => void,
+        workspace: Workspace,
+      ): CanUseTool =>
       (toolName, input, context) => {
-        if (AUTO_ALLOWED_TOOLS.has(toolName)) {
+        if (
+          AUTO_ALLOWED_TOOLS.has(toolName) &&
+          (!PATH_READ_TOOLS.has(toolName) ||
+            isReadInWorkspace({
+              toolName,
+              input,
+              blockedPath: context.blockedPath,
+              workspace,
+            }))
+        ) {
           return Promise.resolve({ behavior: "allow", updatedInput: input });
         }
         if (context.signal.aborted) {

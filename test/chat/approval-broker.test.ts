@@ -20,17 +20,49 @@ const setup = () => {
     onPendingChange: (chatId, count) => changes.push([chatId, count]),
   });
   const chunks: ApprovalChunk[] = [];
-  const canUseTool = broker.createCanUseTool("c1", (c) => chunks.push(c));
+  const canUseTool = broker.createCanUseTool("c1", (c) => chunks.push(c), {
+    cwd: "/work",
+    additionalDirectories: ["/docs"],
+  });
   return { broker, chunks, changes, canUseTool };
 };
 
 describe("ApprovalBroker", () => {
-  test("読み取り系のツールは承認なしで許可する", async () => {
+  test("会話のディレクトリの中を読むツールは承認なしで許可する", async () => {
     const { canUseTool, chunks } = setup();
     expect(
-      await canUseTool("Read", { file_path: "/a" }, context() as never),
-    ).toEqual({ behavior: "allow", updatedInput: { file_path: "/a" } });
+      await canUseTool("Read", { file_path: "/work/a" }, context() as never),
+    ).toEqual({ behavior: "allow", updatedInput: { file_path: "/work/a" } });
+    expect(
+      await canUseTool(
+        "Grep",
+        { pattern: "x", path: "/docs/notes" },
+        context() as never,
+      ),
+    ).toMatchObject({ behavior: "allow" });
+    expect(
+      await canUseTool("WebSearch", { query: "x" }, context() as never),
+    ).toMatchObject({ behavior: "allow" });
     expect(chunks).toEqual([]);
+  });
+
+  test("会話のディレクトリの外を読むときは承認を求める", () => {
+    const { canUseTool, broker } = setup();
+    void canUseTool(
+      "Read",
+      { file_path: "/home/u/.ssh/id_ed25519" },
+      context() as never,
+    );
+    void canUseTool("Glob", { pattern: "/etc/**" }, context() as never);
+    void canUseTool("Grep", { pattern: "x", path: "/work" }, {
+      ...context(),
+      blockedPath: "/home/u/.aws/credentials",
+    } as never);
+    expect(broker.pendingFor("c1").map((p) => p.toolName)).toEqual([
+      "Read",
+      "Glob",
+      "Grep",
+    ]);
   });
 
   test("WebFetch は自動で許可しない", async () => {
