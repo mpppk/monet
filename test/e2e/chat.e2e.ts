@@ -850,6 +850,55 @@ for (const grouped of [true, false]) {
   });
 }
 
+test("スレッド一覧を畳んだタスクは、生成中のスレッドがあればタスクの行に生成中を出す（#323）", async ({
+  page,
+}) => {
+  await open(page);
+  const name = "畳んだタスク";
+  await createTask(page, name);
+  const item = taskItem(page, name);
+  const row = item.locator(":scope > div.group");
+  const chevron = item.getByRole("button", {
+    name: `「${name}」のスレッド一覧`,
+  });
+  const thread = item.locator("li").filter({ hasText: "ゆっくり数えて" });
+  const chat = page.getByRole("region", { name: "メインのチャット" });
+
+  await newChat(page);
+  await send(page, "ゆっくり数えて");
+  await expect(chat).toContainText("2");
+
+  for (const grouped of [true, false]) {
+    const groupToggle = page.getByRole("button", {
+      name: "環境ごとにまとめる",
+    });
+    if ((await groupToggle.getAttribute("aria-pressed")) !== String(grouped)) {
+      await groupToggle.click();
+    }
+    // 開いている間は、スレッドの行にだけ出す
+    await expect(chevron).toHaveAttribute("aria-expanded", "true");
+    await expect(thread.getByLabel("生成中", { exact: true })).toBeVisible();
+    await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(0);
+    // 畳むと、タスクの行に 1 つだけ出す
+    await chevron.click();
+    await expect(thread).toHaveCount(0);
+    await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(1);
+    // 開き直すと、タスクの行からは消え、スレッドの行で分かる
+    await chevron.click();
+    await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(0);
+    await expect(thread.getByLabel("生成中", { exact: true })).toBeVisible();
+  }
+
+  // 畳んだまま生成が終わる（停止する）と、タスクの行から消える
+  await chevron.click();
+  await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "停止" }).click();
+  await idle(page);
+  await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(0);
+  await chevron.click();
+  await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
+});
+
 test("タスクでスレッドをまとめ、既存のスレッドを追加できる", async ({
   page,
 }) => {
