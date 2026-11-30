@@ -415,7 +415,8 @@ export const ChatWorkspace = ({
     request: BranchRequest,
     from: string,
     origin?: ColumnOrigin | null,
-  ) => open([`chat:${request.id}`], { kind: "branch", request }, from, origin);
+  ) =>
+    open([`chat:${request.id}`], { kind: "branch", request }, from, { origin });
   const closeColumn = (key: string) => {
     const column = columns.find((item) => item.key === key);
     close(key);
@@ -522,7 +523,12 @@ export const ChatWorkspace = ({
    * 用語・引用の Wiki ノートを、from のカラムのすぐ右に開く（今の経路で開いていればそのカラムに移る）。
    */
   const openWikiPane = useCallback(
-    (taskId: string, pageId: string, from: string) => {
+    (
+      taskId: string,
+      pageId: string,
+      from: string,
+      options?: { transient?: boolean },
+    ) => {
       const active = document.activeElement;
       open(
         [`page:${pageId}`],
@@ -536,6 +542,7 @@ export const ChatWorkspace = ({
               : null,
         },
         from,
+        options,
       );
     },
     [open],
@@ -685,7 +692,7 @@ export const ChatWorkspace = ({
             onClose={() => closeColumn(column.key)}
             onActivity={onActivity}
             onOpenWikiPane={(taskId, pageId) =>
-              openWikiPane(taskId, pageId, column.key)
+              openWikiPane(taskId, pageId, column.key, { transient: true })
             }
             {...(props.onOpenWikiPage === undefined
               ? {}
@@ -732,14 +739,16 @@ export const ChatWorkspace = ({
               }
               sideQuoteOrigins={sideQuoteOrigins}
               onOpenWikiPane={(taskId, pageId) =>
-                openWikiPane(taskId, pageId, MAIN_COLUMN)
+                openWikiPane(taskId, pageId, MAIN_COLUMN, { transient: true })
               }
               showRateLimit
               detailsOpen={detailsKey !== undefined}
               onToggleDetails={() =>
                 detailsKey === undefined
                   ? // たどる対象ではないので、今の経路の右端に足す（#254）
-                    open(["details"], { kind: "details" }, "end", null)
+                    open(["details"], { kind: "details" }, "end", {
+                      origin: null,
+                    })
                   : closeColumn(detailsKey)
               }
               quoteFocus={quoteFocus}

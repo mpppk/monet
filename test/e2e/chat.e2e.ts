@@ -1561,21 +1561,15 @@ test("回答中の用語・引用をクリックすると、右側のペイン�
   await expect(page).toHaveURL(chatUrl);
   await expectNoteScroll();
 
-  // 別の用語をクリックすると、メインのすぐ右に開き、前のノートは別の経路として隠す（#254）。
-  // Escape で閉じると用語にフォーカスが戻り、前のノートの経路が出る
+  // 別の用語をクリックすると、子のないノートは同じ位置で入れ替わる（#342）。
   await model.click();
   await expect(pane).toHaveCount(1);
   await expect(pane.getByRole("heading", { name: "認可モデル" })).toBeVisible();
-  await expect(page.locator("[data-path-switcher]")).toContainText(
-    "経路 2 / 2",
-  );
+  await expect(page.locator("[data-path-switcher]")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(pane.getByRole("heading", { name: "関係タプル" })).toBeVisible();
+  await expect(pane).toHaveCount(0);
   await expect(model).toBeFocused();
   await expect(mainInput).toHaveValue("書きかけの質問");
-  await pane.getByRole("button", { name: "ノートを閉じる" }).click();
-  await expect(pane).toHaveCount(0);
-  await expect(tuple).toBeFocused();
 
   // キーボード: Enter で開いてペインにフォーカスが移り、閉じるボタンで戻る
   await tuple.focus();
