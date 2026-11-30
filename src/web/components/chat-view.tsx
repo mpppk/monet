@@ -70,6 +70,10 @@ import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import {
+  createQuoteHighlighter,
+  isGeneratingStatus,
+} from "../lib/quote-highlight.ts";
 import { findQuoteRange, wholeAnswerRange } from "../lib/quote-range.ts";
 import { pendingTermId } from "../lib/rehype-wiki-terms.ts";
 import { pathForWiki } from "../lib/route.ts";
@@ -105,6 +109,11 @@ import {
   OpenInDesktopButton,
   UnimportedNotice,
 } from "./session-sync.tsx";
+import {
+  lineRectAt,
+  quoteAtPoint,
+  SideQuotePreview,
+} from "./side-quote-preview.tsx";
 import { StepGroup, WorkProcess } from "./step-group.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
@@ -908,57 +917,12 @@ export type ChatViewProps = {
 
 /** 引用元を示すときのハイライト（CSS Custom Highlight API の名前。#239）。 */
 const QUOTE_FOCUS_HIGHLIGHT = "monet-quote-focus";
-/** サイドチャットで質問した箇所の下線。 */
-const SIDE_QUOTE_HIGHLIGHT = "monet-side-quote";
 
 type ForkPointDto = Awaited<
   ReturnType<ApiClient["chats"]["forkPoints"]>
 >[number];
 
 const NO_UNREAD: ReadonlySet<string> = new Set();
-
-/**
- * 紫の破線にポインターを重ねたときの、そのサイドチャットで最初に送った質問のプレビュー（#266）。
- * 破線の行の下（画面の下端に近ければ上）に出す。押すと破線のクリックでサイドチャットを開く。
- */
-const SideQuotePreview = ({
-  chatId,
-  question,
-  left,
-  top,
-  bottom,
-}: {
-  chatId: string;
-  question: string;
-  left: number;
-  top: number;
-  bottom: number;
-}) => {
-  const below = bottom + 160 < window.innerHeight;
-  const width = Math.min(352, window.innerWidth - 16);
-  return createPortal(
-    <div
-      role="tooltip"
-      data-side-quote-preview={chatId}
-      className="pointer-events-none fixed z-50 flex flex-col gap-1 rounded-md border bg-popover px-3 py-2 text-popover-foreground text-sm shadow-lg"
-      style={{
-        left: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
-        width,
-        ...(below
-          ? { top: bottom + 6 }
-          : { bottom: window.innerHeight - top + 6 }),
-      }}
-    >
-      <span className="text-muted-foreground text-xs">
-        サイドで質問した内容（押すと開きます）
-      </span>
-      <span className="line-clamp-4 whitespace-pre-wrap break-words">
-        {question === "" ? "（質問の本文はありません）" : question}
-      </span>
-    </div>,
-    document.body,
-  );
-};
 
 /** 入力欄にフォーカスする。フォーカスできたか（閉じていて隠れているとできない）を返す。 */
 const focusComposerIn = (area: { current: HTMLElement | null }): boolean => {
@@ -1829,9 +1793,12 @@ export const ChatView = ({
   );
   /** 分岐点を読み終えたか（引用元を探すのに使う）。 */
   const forkPointsReady = side || forkState?.chatId === chat.id;
-  // 会話が 1 つだけのスレッドには分岐点が無いので取らない
+  // 会話が 1 つだけのスレッドには分岐点が無いので取らない。分岐した会話の状態が変わったら
+  // （サイドチャットで送った・生成が終わった）取り直し、送った直後から引用の下線を引く（#359）
   const branchKey =
-    branches.length < 2 ? "" : branches.map((branch) => branch.id).join(",");
+    branches.length < 2
+      ? ""
+      : branches.map((branch) => `${branch.id}:${branch.status}`).join(",");
   const historyKey = `${messages.length}:${busy}`;
   useEffect(() => {
     if (side || historyKey === "") return;
@@ -1977,6 +1944,11 @@ export const ChatView = ({
   );
   // 開いているサイドチャットの起点の破線は、カラムと同じ色で強調する（#267）
   const originKey = JSON.stringify(sideQuoteOrigins ?? []);
+  // 引用して分岐した会話が生成中なら、その範囲は生成中の下線にする（#359）
+  const generatingKey = branches
+    .filter((branch) => isGeneratingStatus(branch.status))
+    .map((branch) => branch.id)
+    .join(",");
   useEffect(() => {
     const container = transcript.current;
     if (side || container === null || !("highlights" in CSS)) return;
@@ -1996,6 +1968,8 @@ export const ChatView = ({
       range?: QuoteRange;
       question: string;
     }[];
+    const generating = new Set(generatingKey.split(","));
+    const highlighter = createQuoteHighlighter(container);
     let frame = 0;
     const update = () => {
       frame = 0;
@@ -2009,14 +1983,12 @@ export const ChatView = ({
           ? []
           : [{ range, chatId: quote.chatId, question: quote.question }];
       });
-      if (sideQuotes.current.length === 0) {
-        CSS.highlights.delete(SIDE_QUOTE_HIGHLIGHT);
-      } else {
-        CSS.highlights.set(
-          SIDE_QUOTE_HIGHLIGHT,
-          new Highlight(...sideQuotes.current.map(({ range }) => range)),
-        );
-      }
+      highlighter.set(
+        sideQuotes.current.map(({ range, chatId }) => ({
+          range,
+          generating: generating.has(chatId),
+        })),
+      );
       clearOrigins();
       for (const { chatId, color } of origins) {
         const ranges = sideQuotes.current
@@ -2045,28 +2017,14 @@ export const ChatView = ({
       observer.disconnect();
       cancelAnimationFrame(frame);
       sideQuotes.current = [];
-      CSS.highlights.delete(SIDE_QUOTE_HIGHLIGHT);
+      highlighter.clear();
       clearOrigins();
       setHoveredSideQuote(undefined);
     };
-  }, [side, quoteKey, originKey]);
+  }, [side, quoteKey, originKey, generatingKey]);
   /** 画面上の位置にある、サイドで質問した箇所。 */
-  const sideQuoteAt = (x: number, y: number) => {
-    if (sideQuotes.current.length === 0) return undefined;
-    const caret = document.caretPositionFromPoint?.(x, y);
-    const node =
-      caret?.offsetNode ?? document.caretRangeFromPoint?.(x, y)?.startContainer;
-    const offset =
-      caret?.offset ?? document.caretRangeFromPoint?.(x, y)?.startOffset ?? 0;
-    if (node == null) return undefined;
-    return sideQuotes.current.find(({ range }) => {
-      try {
-        return range.isPointInRange(node, offset);
-      } catch {
-        return false;
-      }
-    });
-  };
+  const sideQuoteAt = (x: number, y: number) =>
+    quoteAtPoint(sideQuotes.current, x, y);
 
   // 表示中の会話を Claude Desktop で開き、外で足された発言を知らせる（#244）
   const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
@@ -2213,22 +2171,10 @@ export const ChatView = ({
               return;
             }
             if (hoveredSideQuote?.chatId === quote.chatId) return;
-            // 破線が複数行に渡るときは、ポインターの下の行に添える
-            const rects = [...quote.range.getClientRects()];
-            const rect =
-              rects.find(
-                (r) =>
-                  event.clientY >= r.top &&
-                  event.clientY <= r.bottom &&
-                  event.clientX >= r.left &&
-                  event.clientX <= r.right,
-              ) ?? quote.range.getBoundingClientRect();
             setHoveredSideQuote({
               chatId: quote.chatId,
               question: quote.question,
-              left: rect.left,
-              top: rect.top,
-              bottom: rect.bottom,
+              ...lineRectAt(quote.range, event.clientX, event.clientY),
             });
           }}
           onMouseLeave={() => setHoveredSideQuote(undefined)}

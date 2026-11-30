@@ -592,6 +592,12 @@ export const WikiView = ({
           onOpenChat={onOpenChat}
           selectionActions={selectionActions(page.id)}
           terms={noteTerms}
+          quoteMarks={{
+            api,
+            taskId,
+            revision: qaRevision,
+            onOpen: () => ask(page.id),
+          }}
         />
         {historyPanel(page.id)}
         <PageQaList

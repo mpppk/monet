@@ -16,6 +16,7 @@ import { cn } from "../lib/utils.ts";
 import { useNoteTermMatcher } from "../lib/wiki-terms.ts";
 import { Markdown } from "./markdown.tsx";
 import { NoteOutline } from "./note-outline.tsx";
+import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
@@ -166,6 +167,10 @@ export const WikiSelectionArea = ({
                     onAsk({
                       text: selection.text,
                       sourcePage: { id: page.id, title: page.title },
+                      // ノートの本文なら、本文の中の位置も残して下線を引く（#359）
+                      ...(qa || selection.range === undefined
+                        ? {}
+                        : { range: selection.range }),
                     });
                     window.getSelection()?.removeAllRanges();
                   },
@@ -271,6 +276,7 @@ export const WikiPageContent = ({
   compact = false,
   selectionActions,
   terms,
+  quoteMarks,
 }: {
   page: WikiPageDto;
   /** 自動作成の元になった会話を開く。無ければ「元の回答を開く」を出さない。 */
@@ -281,8 +287,11 @@ export const WikiPageContent = ({
   selectionActions?: WikiSelectionActions | undefined;
   /** 本文の用語から、説明とノートを開けるようにする（#210）。 */
   terms?: WikiNoteTerms | undefined;
+  /** 本文の、引用して質問した範囲に下線を引く（#359）。 */
+  quoteMarks?: NoteQuoteMarks | undefined;
 }) => {
   const body = useRef<HTMLDivElement>(null);
+  const marks = useNoteQuoteMarks(quoteMarks, page.id, body, page.body);
   return (
     <>
       <h2 className={cn("font-bold", compact ? "text-xl" : "text-2xl")}>
@@ -314,7 +323,14 @@ export const WikiPageContent = ({
       {page.body.trim() === "" ? (
         <p className="text-muted-foreground text-sm">本文はまだありません。</p>
       ) : (
-        <div ref={body}>
+        // 引用して質問した範囲の下線を押すと、ノートについての会話を開く（#359）。
+        // キーボードでは「このノートについて質問」から開ける
+        <div
+          ref={body}
+          className={cn(marks.hovering && "cursor-pointer")}
+          {...marks.handlers}
+        >
+          {marks.preview}
           <WikiPageBody page={page} actions={selectionActions} terms={terms} />
         </div>
       )}
@@ -516,6 +532,15 @@ export const WikiPane = ({
                 onOpenPage,
               }}
               terms={terms}
+              quoteMarks={{
+                api,
+                taskId,
+                revision,
+                onOpen:
+                  onAskNote === undefined
+                    ? undefined
+                    : () => onAskNote(state.page.title),
+              }}
             />
           )}
         </div>
