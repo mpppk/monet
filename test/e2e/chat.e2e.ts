@@ -4803,6 +4803,85 @@ test("ノートの変更履歴・差分・復元、元に戻す / やり直す�
   await expect(body).toHaveText("あとからの編集");
 });
 
+test("左ペインの検索で、タスク名とノートのタイトル・本文も探し、結果から開ける（#365）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "決済 API のべき等トークン");
+  const taskPath = new URL(page.url()).pathname;
+  await createTask(page, "旧 API のべき等トークンの廃止");
+  await openTaskMenu(page, "旧 API のべき等トークンの廃止", "アーカイブ");
+  await openWiki(page, "決済 API のべき等トークン");
+  for (const [title, body] of [
+    ["べき等トークンキー", "同じリクエストを見分けるための値。"],
+    [
+      "再送の方針",
+      "タイムアウトしたら、同じべき等トークンキーを付けて再送する。",
+    ],
+  ] as const) {
+    await page.getByRole("button", { name: "新しいノート" }).click();
+    await page.getByRole("textbox", { name: "ノートのタイトル" }).fill(title);
+    await page.getByRole("textbox", { name: "本文（Markdown）" }).fill(body);
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: title, level: 2 }),
+    ).toBeVisible();
+  }
+  await newChat(page);
+  await send(page, "べき等トークンについて");
+  await idle(page);
+
+  const box = page.getByRole("searchbox", { name: "検索" });
+  const results = page.getByRole("navigation", { name: "検索結果" });
+  const section = (name: string) =>
+    results.getByRole("region", { name: new RegExp(`^${name}（`) });
+  await page.getByRole("button", { name: "検索", exact: true }).click();
+  await box.fill("べき等トークン");
+  // 見出しはタスク → ノート → スレッドの順
+  await expect(results.getByRole("heading")).toHaveText([
+    "タスク（2）",
+    "ノート（2）",
+    "スレッド（1）",
+  ]);
+  // タスク: 一致箇所を強調し、アーカイブ済みは印を付ける
+  const tasks = section("タスク").getByRole("listitem");
+  await expect(tasks).toHaveCount(2);
+  await expect(
+    tasks.locator("mark", { hasText: "べき等トークン" }),
+  ).toHaveCount(2);
+  await expect(
+    tasks.filter({ hasText: "旧 API のべき等トークンの廃止" }),
+  ).toContainText("アーカイブ済み");
+  await expect(
+    tasks.filter({ hasText: "決済 API のべき等トークン" }),
+  ).toContainText("未着手");
+  // ノート: タイトルの一致を先に、本文の一致は抜粋を出す
+  const notes = section("ノート").getByRole("listitem");
+  await expect(notes.first()).toContainText("べき等トークンキー");
+  await expect(notes.nth(1)).toContainText("再送の方針");
+  await expect(notes.nth(1).locator("mark")).toHaveText("べき等トークン");
+  await expect(notes.nth(1)).toContainText(
+    "同じべき等トークンキーを付けて再送する",
+  );
+
+  // ノートを押すと、その Wiki を参照するタスクの Wiki 画面で開く
+  await notes.nth(1).getByRole("button").click();
+  await expect(page).toHaveURL(new RegExp(`^.*${taskPath}/wiki/[^/]+$`));
+  await expect(
+    page.getByRole("heading", { name: "再送の方針", level: 2 }),
+  ).toBeVisible();
+
+  // 結果を開いても検索は開いたまま。タスクを押すと、そのタスクの画面を開く
+  await expect(box).toHaveValue("べき等トークン");
+  await section("タスク")
+    .getByRole("button", { name: /決済 API のべき等トークン/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`${taskPath}$`));
+  await expect(
+    page.getByRole("heading", { name: "決済 API のべき等トークン", level: 1 }),
+  ).toBeVisible();
+});
+
 test("スレッドをタイトルと本文で検索し、一致した発言へ移動できる", async ({
   page,
 }) => {
@@ -4819,10 +4898,10 @@ test("スレッドをタイトルと本文で検索し、一致した発言へ�
   await idle(page);
 
   // 検索はアイコンだけで、押すと入力欄が広がる
-  const box = page.getByRole("searchbox", { name: "スレッドを検索" });
-  const results = page.getByRole("navigation", { name: "スレッドの検索結果" });
+  const box = page.getByRole("searchbox", { name: "検索" });
+  const results = page.getByRole("navigation", { name: "検索結果" });
   await expect(box).toBeHidden();
-  await page.getByRole("button", { name: "スレッドを検索" }).click();
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   await expect(box).toBeFocused();
   await box.fill("小器官");
   // ユーザー発言と、それを繰り返す回答
@@ -4859,7 +4938,7 @@ test("スレッドをタイトルと本文で検索し、一致した発言へ�
   ).toBeVisible();
   await expect(box).toBeHidden();
   await expect(
-    page.getByRole("button", { name: "スレッドを検索" }),
+    page.getByRole("button", { name: "検索", exact: true }),
   ).toBeFocused();
 });
 
@@ -5826,7 +5905,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await expect(search).toBeFocused();
   await expect(options).toHaveText([
     "新しいスレッド",
-    "スレッドを検索",
+    "スレッド・タスク・ノートを検索",
     "タスク一覧",
     "新しいタスク",
     "すべての回答を展開",
@@ -5842,11 +5921,17 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await expect(sidebar).toBeHidden();
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("タスク");
-  await expect(options).toHaveText(["タスク一覧", "新しいタスク"]);
+  await expect(options).toHaveText([
+    "スレッド・タスク・ノートを検索",
+    "タスク一覧",
+    "新しいタスク",
+  ]);
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
   await search.press("ArrowDown");
-  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await search.press("ArrowDown");
+  await expect(options.nth(2)).toHaveAttribute("aria-selected", "true");
   await search.press("ArrowUp");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
   await search.press("Enter");
   await expect(palette).toHaveCount(0);
   await expect(page).toHaveURL(/\/tasks$/);
@@ -5860,7 +5945,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await taskName.press("Escape");
   await expect(taskName).toHaveCount(0);
 
-  // 「スレッドを検索」は左ペインを開いて検索欄に移る
+  // 「スレッド・タスク・ノートを検索」は左ペインを開いて検索欄に移る
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("けんさく");
   await expect(palette.getByRole("status")).toContainText(
@@ -5869,9 +5954,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await search.fill("検索");
   await search.press("Enter");
   await expect(sidebar).toBeVisible();
-  await expect(
-    sidebar.getByRole("searchbox", { name: "スレッドを検索" }),
-  ).toBeFocused();
+  await expect(sidebar.getByRole("searchbox", { name: "検索" })).toBeFocused();
   await page.keyboard.press("Escape");
 
   // Wiki からも開け、候補のクリックでも実行できる。「新しいスレッド」は入力欄に移る
@@ -6283,7 +6366,7 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   await page.reload();
   await summary.expect("タスクの進捗 = 保留");
   // フィルタは検索・設定と同じアイコン列に、同じ大きさのアイコンだけで出す（#286）
-  const search = page.getByRole("button", { name: "スレッドを検索" });
+  const search = page.getByRole("button", { name: "検索", exact: true });
   const [filterBox, searchBox] = await Promise.all([
     filterButton.boundingBox(),
     search.boundingBox(),
