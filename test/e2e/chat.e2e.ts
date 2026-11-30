@@ -4915,6 +4915,62 @@ test("Wiki の個別ページで質問し、リロードやページ削除のあ
   );
 });
 
+test("サイドパネルの Wiki ノートから質問し、Wiki 本画面で履歴を開ける（#346）", async ({
+  page,
+}) => {
+  await open(page);
+  await page.setViewportSize({ width: 1560, height: 900 });
+  await createTask(page, "運用手順");
+  await openWiki(page, "運用手順");
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  const title = "復旧手順";
+  await page.getByRole("textbox", { name: "ノートのタイトル" }).fill(title);
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill("復旧前にバックアップの日時を確認する。");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+
+  await openTask(page, "運用手順");
+  await newChat(page);
+  await send(page, "復旧手順 を教えて");
+  await idle(page);
+  await page
+    .locator("button[data-wiki-term]")
+    .filter({ hasText: title })
+    .last()
+    .click();
+
+  const note = page.getByRole("complementary", { name: "ノート" });
+  const ask = note.getByRole("button", { name: "このノートについて質問" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const composer = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await ask.click();
+  await expect(composer).toBeFocused();
+  await expect(note).toBeVisible();
+
+  const question = "復旧前に何を確認しますか？";
+  await composer.fill(question);
+  await composer.press("Enter");
+  await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
+    `出典 1: Wiki「${title}」`,
+  );
+  await expect(side.getByText(question, { exact: true })).toBeVisible();
+  await ask.click();
+  await expect(composer).toBeFocused();
+  await expect(side).toHaveCount(1);
+
+  await note.getByRole("button", { name: "Wiki で開く" }).click();
+  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await expect(composer).toBeFocused();
+  await expect(side.getByText(question, { exact: true })).toBeVisible();
+  await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
+    `出典 1: Wiki「${title}」`,
+  );
+});
+
 test("Wiki ページの本文の選択範囲から、ページを作ったり引用して質問したりできる", async ({
   page,
 }) => {

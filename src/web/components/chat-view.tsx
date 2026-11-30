@@ -868,6 +868,8 @@ export type ChatViewProps = {
    */
   onOpenWikiPane?: (taskId: string, pageId: string) => void;
   side?: boolean;
+  /** 値が変わったら入力欄を開いてフォーカスする。 */
+  composerFocusRequest?: number | undefined;
   onAskSelection?: (quote: AnswerQuote, settings: SendSettings) => void;
   /**
    * 次に送るメッセージに添える引用（Wiki ページの本文から選んだ部分など）。
@@ -983,6 +985,7 @@ export const ChatView = ({
   focusMessage,
   onWikiPageCreated,
   side = false,
+  composerFocusRequest,
   onAskSelection,
   pendingQuote,
   onClearQuote,
@@ -1233,6 +1236,9 @@ export const ChatView = ({
   };
   const openComposerRef = useRef(openComposer);
   openComposerRef.current = openComposer;
+  useEffect(() => {
+    if (composerFocusRequest !== undefined) openComposerRef.current();
+  }, [composerFocusRequest]);
   const cancelBranch = () => {
     setBranchFrom(undefined);
     setBranchError(undefined);
