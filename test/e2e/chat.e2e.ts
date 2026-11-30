@@ -4923,6 +4923,89 @@ const highlightTexts = (page: Page, name: string) =>
     name,
   );
 
+/** 引用した範囲の下線（範囲の文字）の中心の座標。下線を押す・ポインターを重ねるのに使う。 */
+const highlightPoint = (page: Page, name: string) =>
+  page.evaluate((highlight) => {
+    const range = [...(CSS.highlights.get(highlight) ?? [])][0] as Range;
+    range.startContainer.parentElement?.scrollIntoView({ block: "center" });
+    const rect = range.getClientRects()[0];
+    if (rect === undefined) throw new Error("no rect");
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }, name);
+
+test("サイドチャットで質問した範囲は、生成中にペインを閉じても生成中の下線を出し、終わると通常の下線に戻る（#359）", async ({
+  page,
+}) => {
+  await open(page);
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await newChat(page);
+  await send(page, "引用元を探す質問");
+  await idle(page);
+
+  await selectAnswerText(
+    page.locator("[data-assistant-message]").last(),
+    "探す質問",
+  );
+  await askSelectionIn(page);
+  await sideInput.fill("ゆっくり説明して");
+  await sideInput.press("Enter");
+  // 送った直後から、生成中の下線を引く
+  await expect
+    .poll(() => highlightTexts(page, "monet-side-quote-generating"))
+    .toEqual(["探す質問"]);
+  expect(await highlightTexts(page, "monet-side-quote")).toEqual([]);
+  // 生成中にペインを閉じても残る
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+  await expect(side).toHaveCount(0);
+  expect(await highlightTexts(page, "monet-side-quote-generating")).toEqual([
+    "探す質問",
+  ]);
+  const generating = page.locator("[data-quote-generating]");
+  await expect(generating).toHaveCount(1);
+  expect(
+    await generating.evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe("monet-quote-generating");
+  // 背景は本文が読めるよう半透明（CSS のバンドルで不透明な色に置き換わっていない）
+  const glowAlpha = () =>
+    generating.evaluate((el) => {
+      const color = getComputedStyle(el).getPropertyValue(
+        "--quote-generating-glow",
+      );
+      const alpha =
+        /\/\s*([\d.]+)\)\s*$/.exec(color) ??
+        /rgba\([^)]*,\s*([\d.]+)\)/.exec(color);
+      return alpha === null ? 1 : Number(alpha[1]);
+    });
+  expect(await glowAlpha()).toBeLessThan(0.5);
+  // 動きを減らす設定では、明滅させずに背景を塗る
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(
+    await generating.evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe("none");
+  const still = await glowAlpha();
+  expect(still).toBeGreaterThan(0.1);
+  expect(still).toBeLessThan(0.5);
+  await page.emulateMedia({ reducedMotion: null });
+
+  // 生成中の下線でも、ポインターでプレビューし、押してサイドチャットを開き直せる
+  const point = await highlightPoint(page, "monet-side-quote-generating");
+  await page.mouse.move(point.x, point.y);
+  await expect(page.getByRole("tooltip")).toContainText("ゆっくり説明して");
+  await page.mouse.click(point.x, point.y);
+  await expect(side).toHaveCount(1);
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+
+  // 生成が終わると、通常の紫の破線に戻る
+  await expect
+    .poll(() => highlightTexts(page, "monet-side-quote"), { timeout: 15_000 })
+    .toEqual(["探す質問"]);
+  expect(await highlightTexts(page, "monet-side-quote-generating")).toEqual([]);
+  await expect(generating).toHaveCount(0);
+});
+
 test("サイドチャットの引用からメインの引用元へ移れ、メインの回答の引用した箇所からサイドチャットを開ける（#239）", async ({
   page,
 }) => {
@@ -5028,40 +5111,47 @@ test("サイドチャットの引用からメインの引用元へ移れ、メ�
     .toEqual(["探す質問"]);
 });
 
-/** 回答の中の text と一致する文字だけを選ぶ。用語の下線などで要素が分かれていても選べる。 */
-const selectAnswerText = (answer: Locator, text: string) =>
-  answer.evaluate((root, target) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const nodes: { node: Node; start: number }[] = [];
-    let all = "";
-    for (
-      let node = walker.nextNode();
-      node !== null;
-      node = walker.nextNode()
-    ) {
-      nodes.push({ node, start: all.length });
-      all += node.textContent ?? "";
-    }
-    const at = all.indexOf(target);
-    if (at < 0) throw new Error(`text not found: ${target}`);
-    const locate = (offset: number, end: boolean) => {
-      const found = nodes.findLast(({ node, start }) =>
-        end
-          ? start < offset && offset <= start + (node.textContent?.length ?? 0)
-          : start <= offset,
-      );
-      if (found === undefined) throw new Error(`text not found: ${target}`);
-      return { node: found.node, offset: offset - found.start };
-    };
-    const from = locate(at, false);
-    const to = locate(at + target.length, true);
-    const range = document.createRange();
-    range.setStart(from.node, from.offset);
-    range.setEnd(to.node, to.offset);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  }, text);
+/**
+ * 回答の中の text と一致する文字だけを選ぶ。用語の下線などで要素が分かれていても選べる。
+ * last なら、最後に出てくるものを選ぶ。
+ */
+const selectAnswerText = (answer: Locator, text: string, last = false) =>
+  answer.evaluate(
+    (root, [target, fromEnd]) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const nodes: { node: Node; start: number }[] = [];
+      let all = "";
+      for (
+        let node = walker.nextNode();
+        node !== null;
+        node = walker.nextNode()
+      ) {
+        nodes.push({ node, start: all.length });
+        all += node.textContent ?? "";
+      }
+      const at = fromEnd ? all.lastIndexOf(target) : all.indexOf(target);
+      if (at < 0) throw new Error(`text not found: ${target}`);
+      const locate = (offset: number, end: boolean) => {
+        const found = nodes.findLast(({ node, start }) =>
+          end
+            ? start < offset &&
+              offset <= start + (node.textContent?.length ?? 0)
+            : start <= offset,
+        );
+        if (found === undefined) throw new Error(`text not found: ${target}`);
+        return { node: found.node, offset: offset - found.start };
+      };
+      const from = locate(at, false);
+      const to = locate(at + target.length, true);
+      const range = document.createRange();
+      range.setStart(from.node, from.offset);
+      range.setEnd(to.node, to.offset);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    },
+    [text, last] as const,
+  );
 
 test("回答の選択範囲から AI で Wiki のページを作り、チャットに留まったまま用語として表示する", async ({
   page,
@@ -5357,6 +5447,129 @@ test("Wiki ページの本文の選択範囲から、ページを作ったり引
   await expect(composer).toBeFocused();
   await side.getByRole("button", { name: "引用を外す" }).click();
   await expect(side.locator("blockquote")).toHaveCount(1);
+});
+
+test("ノートの本文を引用して質問した範囲に、生成中の下線と通常の下線を引く（Wiki 画面・サイドパネル。#359）", async ({
+  page,
+}) => {
+  await open(page);
+  await page.setViewportSize({ width: 1560, height: 900 });
+  await createTask(page, "引用の下線");
+  await openWiki(page, "引用の下線");
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page
+    .getByRole("textbox", { name: "ノートのタイトル" })
+    .fill("決済 API");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill(
+      "決済 API は冪等性キーを受け取る。\n\n再送しても二重に課金しない。冪等性キーは 24 時間保持する。",
+    );
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "決済 API" })).toBeVisible();
+  const popup = page.getByRole("toolbar", { name: "選択範囲の操作" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const composer = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const closeSide = side.getByRole("button", {
+    name: "サイドチャットを閉じる",
+  });
+  const generating = page.locator(
+    "[data-wiki-page-body][data-quote-generating]",
+  );
+
+  // Wiki 画面: 送った直後から生成中の下線を引き、サイドチャットを閉じても残る
+  await selectAnswerText(
+    page.locator("[data-wiki-page-body]"),
+    "二重に課金しない",
+  );
+  await popup.getByRole("button", { name: "質問" }).click();
+  await composer.fill("ゆっくり説明して");
+  await composer.press("Enter");
+  await expect
+    .poll(() => highlightTexts(page, "monet-side-quote-generating"))
+    .toEqual(["二重に課金しない"]);
+  await closeSide.click();
+  await expect(side).toHaveCount(0);
+  expect(await highlightTexts(page, "monet-side-quote-generating")).toEqual([
+    "二重に課金しない",
+  ]);
+  await expect(generating).toHaveCount(1);
+  expect(
+    await generating.evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe("monet-quote-generating");
+  // 生成中でも、ポインターで質問をプレビューし、押してサイドチャットを開き直せる
+  let point = await highlightPoint(page, "monet-side-quote-generating");
+  await page.mouse.move(point.x, point.y);
+  await expect(page.getByRole("tooltip")).toContainText("ゆっくり説明して");
+  await page.mouse.click(point.x, point.y);
+  await expect(
+    side.getByText("ゆっくり説明して", { exact: true }),
+  ).toBeVisible();
+  await closeSide.click();
+  // 生成が終わると、通常の下線に戻る
+  await expect
+    .poll(() => highlightTexts(page, "monet-side-quote"), { timeout: 15_000 })
+    .toEqual(["二重に課金しない"]);
+  expect(await highlightTexts(page, "monet-side-quote-generating")).toEqual([]);
+  await expect(generating).toHaveCount(0);
+
+  // サイドパネル: チャットの用語から開いたノートにも、引用した範囲の下線を引く
+  await openTask(page, "引用の下線");
+  await newChat(page);
+  await send(page, "決済 API を教えて");
+  await idle(page);
+  await page
+    .locator("[data-assistant-message] button[data-wiki-term]", {
+      hasText: "決済 API",
+    })
+    .last()
+    .click();
+  const note = page.getByRole("complementary", { name: "ノート" });
+  const noteBody = note.locator("[data-wiki-page-body]");
+  await expect(noteBody).toBeVisible();
+  await expect
+    .poll(() => highlightTexts(page, "monet-side-quote"))
+    .toEqual(["二重に課金しない"]);
+  // パネルで別の範囲を引用して質問すると、その範囲だけ生成中の下線にする。
+  // 同じ語句が 2 か所にあっても、選んだ方（2 段落目）に引く
+  await selectAnswerText(noteBody, "冪等性キー", true);
+  await note
+    .getByRole("toolbar", { name: "選択範囲の操作" })
+    .getByRole("button", { name: "質問" })
+    .click();
+  await composer.fill("ゆっくり教えて");
+  await composer.press("Enter");
+  await expect
+    .poll(() => highlightTexts(page, "monet-side-quote-generating"))
+    .toEqual(["冪等性キー"]);
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          [
+            ...(CSS.highlights.get("monet-side-quote-generating") ?? []),
+          ][0] as Range
+        ).startContainer.textContent,
+    ),
+  ).toContain("24 時間");
+  expect(await highlightTexts(page, "monet-side-quote")).toEqual([
+    "二重に課金しない",
+  ]);
+  await closeSide.click();
+  await expect(side).toHaveCount(0);
+  point = await highlightPoint(page, "monet-side-quote-generating");
+  await page.mouse.move(point.x, point.y);
+  await expect(page.getByRole("tooltip")).toContainText("ゆっくり教えて");
+  await page.mouse.click(point.x, point.y);
+  await expect(side.getByText("ゆっくり教えて", { exact: true })).toBeVisible();
+  await expect
+    .poll(async () => (await highlightTexts(page, "monet-side-quote")).sort(), {
+      timeout: 15_000,
+    })
+    .toEqual(["二重に課金しない", "冪等性キー"].sort());
+  expect(await highlightTexts(page, "monet-side-quote-generating")).toEqual([]);
 });
 
 test("環境のタスクは Wiki を共有し、サイドバーで環境ごとにまとまる", async ({

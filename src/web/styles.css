@@ -187,6 +187,75 @@
   text-underline-offset: 3px;
 }
 
+/*
+ * 引用して質問した会話が生成中の範囲（#359）。下線の色を明滅させ、背景を光らせる。
+ * ::highlight() では animation が効かないので、生成中の下線がある要素（data-quote-generating。
+ * quote-highlight.ts）で登録したカスタムプロパティを動かし、ハイライトから参照する。
+ * Bun の CSS バンドラは @keyframes の中の color-mix() を落とし（#165）、同じ規則に var() を含む
+ * color-mix() が複数あると 2 つ目から元の色に置き換えるので、色は透明度付きの値で :root に置く。
+ */
+@property --quote-generating-line {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --quote-generating-glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+:root {
+  /* violet-500（--side-quote-line）の透明度違い */
+  --quote-generating-line-faint: oklch(0.606 0.25 292.717 / 0.25);
+  --quote-generating-glow-strong: oklch(0.606 0.25 292.717 / 0.28);
+  --quote-generating-glow-faint: oklch(0.606 0.25 292.717 / 0.04);
+  --quote-generating-glow-still: oklch(0.606 0.25 292.717 / 0.18);
+}
+
+.dark {
+  /* violet-400 */
+  --quote-generating-line-faint: oklch(0.702 0.183 293.541 / 0.25);
+  --quote-generating-glow-strong: oklch(0.702 0.183 293.541 / 0.3);
+  --quote-generating-glow-faint: oklch(0.702 0.183 293.541 / 0.05);
+  --quote-generating-glow-still: oklch(0.702 0.183 293.541 / 0.2);
+}
+
+[data-quote-generating] {
+  animation: monet-quote-generating 1.4s ease-in-out infinite;
+}
+
+@keyframes monet-quote-generating {
+  0%,
+  100% {
+    --quote-generating-line: var(--quote-generating-line-faint);
+    --quote-generating-glow: var(--quote-generating-glow-faint);
+  }
+  50% {
+    --quote-generating-line: var(--side-quote-line);
+    --quote-generating-glow: var(--quote-generating-glow-strong);
+  }
+}
+
+::highlight(monet-side-quote-generating) {
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: var(--quote-generating-line);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  background-color: var(--quote-generating-glow);
+}
+
+/* 動きを減らす設定では明滅させず、背景を塗ったままにして生成中だとわかるようにする */
+@media (prefers-reduced-motion: reduce) {
+  [data-quote-generating] {
+    animation: none;
+    --quote-generating-line: var(--side-quote-line);
+    --quote-generating-glow: var(--quote-generating-glow-still);
+  }
+}
+
 /* サイドチャットの引用から引用元を示すときの、一時的なハイライト */
 ::highlight(monet-quote-focus) {
   background-color: var(--quote-focus);

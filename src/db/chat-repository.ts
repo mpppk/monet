@@ -5,6 +5,7 @@ import {
   type AnswerQuote,
   isWikiPageQuote,
   type QuoteRange,
+  questionTextOf,
   quotesOf,
 } from "../chat/quote.ts";
 import type { Db } from "./index.ts";
@@ -51,20 +52,6 @@ export type ForkPoint = {
     question: string;
   }[];
 };
-
-/** 質問の本文（テキストのパートだけをつなぐ。引用や画像は含めない）。 */
-const questionTextOf = (parts: readonly unknown[]): string =>
-  parts
-    .flatMap((part) =>
-      typeof part === "object" &&
-      part !== null &&
-      (part as { type?: unknown }).type === "text" &&
-      typeof (part as { text?: unknown }).text === "string"
-        ? [(part as { text: string }).text]
-        : [],
-    )
-    .join("\n")
-    .trim();
 
 const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });

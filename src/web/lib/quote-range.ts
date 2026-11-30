@@ -3,6 +3,7 @@
  *
  * 本文は、回答の要素の中の `[data-answer-text]`（テキストのパーツ）の文字を順につないだもの。
  * 思考やツールの実行（開閉できる）は含めないので、開け閉めしても位置は変わらない。
+ * ノートの本文（`[data-wiki-page-body]`）も同じ要領で、その中の文字すべてを本文とする（#359）。
  */
 import type { QuoteRange } from "../../chat/quote.ts";
 
@@ -71,14 +72,17 @@ export const locateQuote = (
     : { start, end: last + 1 };
 };
 
-/** 回答の要素の中の、本文のテキストノード（文書の順）。 */
+/** 本文とみなす要素（回答のテキストのパーツと、ノートの本文）。 */
+const TEXT_ROOTS = "[data-answer-text], [data-wiki-page-body]";
+
+/** 回答（またはノートの本文）の要素の中の、本文のテキストノード（文書の順）。 */
 export const answerTextNodes = (root: Element): Text[] => {
   const nodes: Text[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     if (
       node instanceof Text &&
-      node.parentElement?.closest("[data-answer-text]") != null
+      node.parentElement?.closest(TEXT_ROOTS) != null
     ) {
       nodes.push(node);
     }
