@@ -746,6 +746,33 @@ test("何も送っていないスレッドは開いている間だけ出て、�
   expect(page.url()).not.toBe(blank);
 });
 
+test("タスクの概要の「新しいスレッド」で開いた会話は、入力欄にフォーカスする（#326）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "概要から始める");
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  const start = page
+    .getByRole("main")
+    .getByRole("button", { name: "新しいスレッド", exact: true });
+
+  // クリックで開くと、入力欄を選び直さずにそのまま書ける
+  await start.click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(box).toBeFocused();
+  await page.keyboard.type("概要から最初の質問");
+  await expect(box).toHaveValue("概要から最初の質問");
+  await page.keyboard.press("Enter");
+  await idle(page);
+
+  // キーボードで押しても同じ
+  await openTask(page, "概要から始める");
+  await start.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(box).toBeFocused();
+});
+
 for (const grouped of [true, false]) {
   test(`左ペインのタスク名でタスクの概要を開き、左の矢印でスレッド一覧を開閉する（#312、${grouped ? "環境ごと" : "フラット"}）`, async ({
     page,
