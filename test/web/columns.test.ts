@@ -18,13 +18,19 @@ const open = (
   tree: ColumnTree<Value>,
   key: string,
   from: string,
-  options: { identities?: string[]; main?: string[]; max?: number } = {},
+  options: {
+    identities?: string[];
+    main?: string[];
+    max?: number;
+    transient?: boolean;
+  } = {},
 ) =>
   openColumn(tree, {
     key,
     identities: options.identities ?? [`page:${key}`],
     value: { label: key },
     from,
+    transient: options.transient,
     ...(options.main === undefined ? {} : { mainIdentities: options.main }),
     ...(options.max === undefined ? {} : { max: options.max }),
   });
@@ -47,6 +53,46 @@ describe("カラムの経路（#254）", () => {
     expect(siblingsOf(tree, "C").map((node) => node.key)).toEqual(["A", "C"]);
     // 別の経路に切り替えると、A → B がそのまま戻る
     expect(keys(switchColumn(tree, "A"))).toEqual(["A", "B"]);
+  });
+
+  test("同じ会話から順に開いた末端のノートを経路に残さない（#342）", () => {
+    let tree = emptyTree<Value>();
+    for (const key of ["A", "B", "C"]) {
+      tree = open(tree, key, MAIN_COLUMN, { transient: true }).tree;
+      expect(keys(tree)).toEqual([key]);
+      expect(siblingsOf(tree, key).map((node) => node.key)).toEqual([key]);
+    }
+    expect(tree.nodes).toHaveLength(1);
+  });
+
+  test("子カラムのある経路には切り替えて戻れ、切り替え前の葉は残さない（#342）", () => {
+    const parent = open(emptyTree<Value>(), "A", MAIN_COLUMN, {
+      transient: true,
+    }).tree;
+    const withChild = open(parent, "B", "A").tree;
+    const switched = open(withChild, "C", MAIN_COLUMN, {
+      transient: true,
+    }).tree;
+    expect(keys(switched)).toEqual(["C"]);
+    expect(siblingsOf(switched, "C").map((node) => node.key)).toEqual([
+      "A",
+      "C",
+    ]);
+    const restored = switchColumn(switched, "A");
+    expect(keys(restored)).toEqual(["A", "B"]);
+    expect(restored.nodes.map((node) => node.key)).toEqual(["A", "B"]);
+  });
+
+  test("右端にセッション詳細を足しただけならノートを経路に残さない（#342）", () => {
+    const parent = open(emptyTree<Value>(), "A", MAIN_COLUMN, {
+      transient: true,
+    }).tree;
+    const withDetails = open(parent, "details", "end").tree;
+    const switched = open(withDetails, "B", MAIN_COLUMN, {
+      transient: true,
+    }).tree;
+    expect(keys(switched)).toEqual(["B"]);
+    expect(switched.nodes.map((node) => node.key)).toEqual(["B"]);
   });
 
   test("途中のカラムから開くと、その右だけを入れ替える", () => {
