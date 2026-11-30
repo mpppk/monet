@@ -4,6 +4,7 @@
  */
 import * as z from "zod";
 import { TASK_STATUSES } from "../db/schema.ts";
+import { TASK_PRIORITIES } from "./priority.ts";
 
 /** タスクの名前の上限（文字数）。 */
 export const MAX_TASK_NAME_LENGTH = 100;
@@ -23,6 +24,8 @@ export const taskProgressFields = {
   /** ゴール（達成の条件）。Claude Code の `/goal` の条件の上限にそろえる（#198）。 */
   nextAction: z.string().trim().max(4000).optional(),
 };
+
+export const taskPriority = z.enum(TASK_PRIORITIES);
 
 export const taskUpdateFields = {
   ...taskProgressFields,

@@ -6,6 +6,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { TASK_PRIORITIES } from "../task/priority.ts";
 
 /** 会話のコンテキストの使用量（#245）。getContextUsage({ detail: "summary" }) の答えから、表示に使う部分。 */
 export type ContextUsage = {
@@ -122,6 +123,8 @@ export const tasks = sqliteTable(
     nextAction: text("next_action").notNull().default(""),
     /** 完了期限。時刻を持たない YYYY-MM-DD の日付（#305）。 */
     dueDate: text("due_date"),
+    /** 優先度（#316）。未設定は null。 */
+    priority: text("priority", { enum: TASK_PRIORITIES }),
     /** 状態・進捗メモ・ゴールを最後に変えた日時。まだ変えていなければ null。 */
     progressUpdatedAt: integer("progress_updated_at", { mode: "timestamp_ms" }),
     /**

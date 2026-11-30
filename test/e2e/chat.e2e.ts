@@ -2357,6 +2357,39 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await expect(taskRow(page, "整理A")).toBeVisible();
 });
 
+test("優先度を自動保存し、カンバンで状態を変更しても保持する（#316）", async ({
+  page,
+}) => {
+  await open(page);
+  const name = "リリース確認";
+  await createTask(page, name);
+  const priority = page.getByRole("combobox", { name: "優先度" });
+  await expect(priority).toHaveValue("");
+  await priority.selectOption("high");
+  await expectProgressSaved(page);
+
+  const kanban = page.getByRole("button", { name: "タスク一覧" });
+  await kanban.click();
+  await expect(card(page, name)).toContainText("優先度: 高");
+  await card(page, name).dragTo(column(page, "進行中"));
+  await expect(column(page, "進行中")).toContainText(name);
+  await page.reload();
+  await expect(column(page, "進行中")).toContainText("優先度: 高");
+
+  await card(page, name).getByRole("button", { name, exact: true }).click();
+  await expect(priority).toHaveValue("high");
+  await priority.selectOption("low");
+  await expectProgressSaved(page);
+  await kanban.click();
+  await expect(card(page, name)).toContainText("優先度: 低");
+
+  await card(page, name).getByRole("button", { name, exact: true }).click();
+  await priority.selectOption("");
+  await expectProgressSaved(page);
+  await kanban.click();
+  await expect(card(page, name)).not.toContainText("優先度");
+});
+
 test("カンバンの保存に失敗したら元の列に戻し、左パネルは進捗で絞り込める（#195）", async ({
   page,
 }) => {

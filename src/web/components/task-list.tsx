@@ -2,6 +2,7 @@ import { Archive, ArchiveRestore } from "lucide-react";
 import { useState } from "react";
 import type { TaskStatus } from "../../db/schema.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
+import { TASK_PRIORITY_LABELS } from "../../task/priority.ts";
 import {
   formatDateTime,
   TASK_STATUS_CLASSES,
@@ -212,6 +213,11 @@ export const TaskList = ({
                               </>
                             )}
                           </p>
+                          {task.priority !== null && (
+                            <span className="text-muted-foreground text-xs">
+                              優先度: {TASK_PRIORITY_LABELS[task.priority]}
+                            </span>
+                          )}
                           {task.dueDate !== null && (
                             <span className="text-muted-foreground text-xs">
                               完了期限:{" "}
