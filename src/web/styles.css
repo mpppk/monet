@@ -194,7 +194,7 @@
 
 /*
  * 開いているカラムの起点（#267）。元のカラムの中で、カラムを開いた用語・ボタン・引用範囲を
- * カラムと同じ番号・色で強調する（番号・色は column-origin.ts と合わせる）。
+ * カラムと同じ色で強調する（色は column-origin.ts と合わせる。番号は出さない。#299）。
  */
 :root {
   --column-origin-1: oklch(0.769 0.188 70.08); /* amber-500 */
@@ -239,8 +239,7 @@
   --origin-color: var(--column-origin-6);
 }
 
-[data-column-origin-bar],
-[data-column-origin-badge] {
+[data-column-origin-bar] {
   background-color: var(--origin-color);
 }
 
@@ -248,24 +247,6 @@
   border-radius: 0.25rem;
   background-color: color-mix(in oklab, var(--origin-color) 20%, transparent);
   box-shadow: 0 0 0 2px var(--origin-color);
-}
-
-[data-column-origin]::after {
-  content: attr(data-column-origin);
-  display: inline-block;
-  min-width: 0.875rem;
-  margin-left: 0.125rem;
-  padding: 0 0.125rem;
-  border-radius: 9999px;
-  background-color: var(--origin-color);
-  color: white;
-  font-size: 9px;
-  font-weight: 500;
-  line-height: 0.875rem;
-  text-align: center;
-  text-decoration: none;
-  vertical-align: super;
-  font-variant-numeric: tabular-nums;
 }
 
 ::highlight(monet-origin-range-1),

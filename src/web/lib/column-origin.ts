@@ -8,7 +8,7 @@ export type ColumnOrigin =
   | { kind: "range"; range: Range }
   | { kind: "sideQuote"; chatId: string };
 
-/** 起点の色の数（カラムの番号ごとに順に使う）。styles.css の --column-origin-* と合わせる。 */
+/** 起点の色の数（カラムの位置ごとに順に使う）。styles.css の --column-origin-* と合わせる。 */
 export const ORIGIN_COLORS = 6;
 
 /** 表示している経路での位置（0 がメインのすぐ右）から、起点の色の番号（1 始まり）。 */
@@ -89,23 +89,19 @@ export const quoteHighlightName = (color: number) =>
   `monet-origin-quote-${color}`;
 
 /**
- * 起点を強調する。要素には data-column-origin（番号）と色を付け、選択範囲はハイライトで引く。
+ * 起点を強調する。要素には data-column-origin とカラムの色を付け、選択範囲はハイライトで引く。
+ * 番号は付けない（#299。カラムは開いた箇所のすぐ右に並ぶので、色で対応が分かる）。
  * 返した関数で外す。
  */
 export const paintOrigins = (
-  origins: readonly {
-    origin: ColumnOrigin;
-    /** カラムの番号（1 始まり。起点に添えて、どのカラムかを見分ける）。 */
-    number: number;
-    color: number;
-  }[],
+  origins: readonly { origin: ColumnOrigin; color: number }[],
 ): (() => void) => {
   const painted: HTMLElement[] = [];
   const ranges = new Map<number, Range[]>();
-  for (const { origin, number, color } of origins) {
+  for (const { origin, color } of origins) {
     if (origin.kind === "element") {
       if (!origin.element.isConnected) continue;
-      origin.element.dataset.columnOrigin = String(number);
+      origin.element.dataset.columnOrigin = "";
       origin.element.dataset.columnOriginColor = String(color);
       painted.push(origin.element);
     } else if (origin.kind === "range") {

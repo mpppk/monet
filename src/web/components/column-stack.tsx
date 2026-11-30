@@ -98,26 +98,15 @@ const PathSwitcher = ({
 };
 
 /**
- * カラムの番号と色（#267）。元のカラムの中の起点にも同じ番号と色を付けるので、
- * 複数のカラムを開いていても、どの起点がどのカラムかを見分けられる。
+ * カラムの色（#267）。元のカラムの中の起点にも同じ色を付けるので、
+ * 複数のカラムを開いていても、どの起点がどのカラムかを見分けられる（番号は出さない。#299）。
  */
 const OriginMarker = ({ position }: { position: number }) => (
-  <>
-    <span
-      aria-hidden
-      data-column-origin-bar={originColorOf(position)}
-      className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5"
-    />
-    <span
-      data-column-origin-badge={position + 1}
-      data-column-origin-color={originColorOf(position)}
-      title={`このカラムを開いた箇所には、元のカラムで「${position + 1}」の印が付いています`}
-      className="pointer-events-auto absolute top-1 left-0.5 z-10 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 font-medium text-[9px] text-white tabular-nums leading-none"
-    >
-      <span className="sr-only">起点の番号 </span>
-      {position + 1}
-    </span>
-  </>
+  <span
+    aria-hidden
+    data-column-origin-bar={originColorOf(position)}
+    className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5"
+  />
 );
 
 /** 見出しを一時的に強調する（すでに開いているカラムを開き直したとき）。 */
@@ -155,7 +144,7 @@ export const ColumnStack = ({
     node: ReactNode;
     position: number | undefined;
     paths?: ColumnPaths | undefined;
-    /** 開いた起点（#267）。表示している間、元のカラムの中で強調し、カラムにも同じ番号と色を付ける。 */
+    /** 開いた起点（#267）。表示している間、元のカラムの中で強調し、カラムにも同じ色を付ける。 */
     origin?: ColumnOrigin | undefined;
   }[];
   /** スクロールして見せるカラム。 */
@@ -226,7 +215,6 @@ export const ColumnStack = ({
           : [
               {
                 origin: column.origin,
-                number: column.position + 1,
                 color: originColorOf(column.position),
               },
             ],
