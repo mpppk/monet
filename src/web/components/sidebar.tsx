@@ -856,13 +856,13 @@ export const Sidebar = ({
       ...(runningWhileCollapsed
         ? [<ChatStatusBadge key="running" status="running" />]
         : []),
-      // タグ（#361）。行が狭いので 2 つまで
+      // タグ（#361）。行が狭いので 1 つだけ出し、残りは「+N」にまとめる
       ...(item.tags.length > 0
         ? [
             <TagChips
               key="tags"
               tags={item.tags}
-              max={2}
+              max={1}
               className="shrink-0 flex-nowrap"
             />,
           ]

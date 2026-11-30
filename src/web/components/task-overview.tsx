@@ -63,8 +63,9 @@ export const TaskOverview = ({
         onManageTags={onManageTags}
       />
 
+      {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
       <TaskDescription
-        key={task.id}
+        key={`description:${task.id}`}
         api={api}
         task={task}
         onChanged={onChanged}
@@ -77,7 +78,7 @@ export const TaskOverview = ({
         onOpenChat={onOpenChat}
       />
 
-      <TaskLinks key={task.id} api={api} taskId={task.id} />
+      <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
 
       <section aria-labelledby="task-threads" className="flex flex-col gap-3">
         <h2

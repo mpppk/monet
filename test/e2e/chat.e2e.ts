@@ -420,6 +420,8 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
   await createTask(page, "検索の性能改善");
   await expect(tags).toContainText("性能改善", { timeout: 15_000 });
   await createTask(page, "タグ検証の雑務");
+  // タスクを切り替えても、説明の欄は 1 つだけ（兄弟の key が重なっていた不具合）
+  await expect(page.getByRole("textbox", { name: "説明" })).toHaveCount(1);
   await page.waitForTimeout(1500);
   await expect(
     page.getByText("タグはありません。", { exact: true }),
