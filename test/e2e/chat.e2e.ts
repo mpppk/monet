@@ -725,7 +725,11 @@ test("何も送っていないスレッドは開いている間だけ出て、�
   await expect(item.getByText("新しいスレッド", { exact: true })).toHaveCount(
     0,
   );
-  await expect(item.getByText("まだスレッドがありません。")).toBeVisible();
+  // 表示するスレッドが無いタスクは、矢印を出さず空の一覧も開かない（#312）
+  await expect(
+    item.getByRole("button", { name: "「下書き置き場」のスレッド一覧" }),
+  ).toHaveCount(0);
+  await expect(item.getByText("まだスレッドがありません。")).toHaveCount(0);
 
   // ＋を押すと、同じ空のスレッドを開く
   await newChat(page);
@@ -742,6 +746,83 @@ test("何も送っていないスレッドは開いている間だけ出て、�
   expect(page.url()).not.toBe(blank);
 });
 
+for (const grouped of [true, false]) {
+  test(`左ペインのタスク名でタスクの概要を開き、左の矢印でスレッド一覧を開閉する（#312、${grouped ? "環境ごと" : "フラット"}）`, async ({
+    page,
+  }) => {
+    await open(page);
+    const name = grouped ? "名前で開く" : "名前で開く（フラット）";
+    await createTask(page, name);
+    if (!grouped) {
+      const groupToggle = page.getByRole("button", {
+        name: "環境ごとにまとめる",
+      });
+      if ((await groupToggle.getAttribute("aria-pressed")) !== "false") {
+        await groupToggle.click();
+      }
+    }
+    const item = taskItem(page, name);
+    const nameButton = item.locator(
+      ":scope > div.group > button:not([aria-expanded])",
+    );
+    const chevron = item.getByRole("button", {
+      name: `「${name}」のスレッド一覧`,
+    });
+    const threads = item
+      .locator("li")
+      .filter({ hasText: "名前で開くスレッド" });
+    await expect(nameButton).toHaveText(name);
+
+    // スレッドが 0 件のタスクには矢印を出さない。名前から概要を開ける
+    await expect(chevron).toHaveCount(0);
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await expect(page).toHaveURL(/\/tasks$/);
+    await nameButton.click();
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+    const overview = page.url();
+
+    // 最初のスレッドを追加すると矢印が出る
+    await newChat(page);
+    await send(page, "名前で開くスレッド");
+    await idle(page);
+    await expect(chevron).toHaveCount(1);
+    await expect(chevron).toHaveAttribute("aria-expanded", "true");
+    await expect(threads).toHaveCount(1);
+
+    // 矢印で開閉しても、表示中の画面（タスク一覧）はそのまま
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await expect(page).toHaveURL(/\/tasks$/);
+    await chevron.click();
+    await expect(chevron).toHaveAttribute("aria-expanded", "false");
+    await expect(threads).toHaveCount(0);
+    await expect(page).toHaveURL(/\/tasks$/);
+
+    // 名前（キーボード）で概要を開いても、閉じた一覧は閉じたまま
+    await nameButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(overview);
+    await expect(chevron).toHaveAttribute("aria-expanded", "false");
+    await expect(threads).toHaveCount(0);
+
+    // 矢印もキーボードで開閉でき、開いた一覧は概要を開き直しても開いたまま
+    await chevron.focus();
+    await page.keyboard.press("Enter");
+    await expect(chevron).toHaveAttribute("aria-expanded", "true");
+    await expect(threads).toHaveCount(1);
+    await expect(page).toHaveURL(overview);
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await nameButton.click();
+    await expect(page).toHaveURL(overview);
+    await expect(threads).toHaveCount(1);
+
+    // 行の右のアイコンからも同じ概要を開ける
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await openTask(page, name);
+    await expect(page).toHaveURL(overview);
+  });
+}
+
 test("タスクでスレッドをまとめ、既存のスレッドを追加できる", async ({
   page,
 }) => {
@@ -757,7 +838,9 @@ test("タスクでスレッドをまとめ、既存のスレッドを追加で�
   // タスクを 2 つ作り、それぞれにスレッドを作る
   await createTask(page, "認可基盤");
   const auth = taskItem(page, "認可基盤");
-  await expect(auth.getByText("まだスレッドがありません。")).toBeVisible();
+  await expect(
+    auth.getByRole("button", { name: "「認可基盤」のスレッド一覧" }),
+  ).toHaveCount(0);
   await newChat(page);
   await send(page, "認可の会話");
   await idle(page);
@@ -4524,7 +4607,7 @@ test("環境のタスクは Wiki を共有し、サイドバーで環境ごと�
   await open(page);
   const taskNames = (environment: string) =>
     environmentItem(page, environment).locator(
-      "li div.group > button[aria-expanded]",
+      "li[data-task-id] > div.group > button:not([aria-expanded])",
     );
 
   // 1 つ目は新しい環境で作り、Wiki にページを書く
