@@ -255,6 +255,88 @@ test("承認カードで許可・拒否でき、承認待ちがタブタイト�
   await expect(page.getByText("今回はやめて")).toBeVisible();
 });
 
+test("正常に終わった回答は作業の経過を畳み、最終回答を出す。中断やツールで終わった回答は畳まない（#300）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const chat = page.getByRole("region", { name: "メインのチャット" });
+  const answer = chat.locator("[data-assistant-message]").last();
+  const work = answer.locator("[data-work-process]");
+  const toggle = work.getByRole("button", { name: /^作業の経過/ });
+
+  // 途中のコメント → ツール → 途中のコメント → ツール → 2 ブロックの最終回答
+  await send(page, "作業の経過を見せて");
+  await idle(page);
+  await expect(work).toHaveCount(1);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toContainText("コメント 2・Read 1・Grep 1");
+  // 最終回答の全ブロックが出ていて、途中のコメントとツールは隠れている
+  await expect(answer.getByRole("heading", { name: "結論" })).toBeVisible();
+  await expect(
+    answer.getByText("補足: 管理者のロールは admin です。"),
+  ).toBeVisible();
+  await expect(answer.getByText("資料を確認します。")).toBeHidden();
+  await expect(answer.getByText("続けて設定も見ます。")).toBeHidden();
+  // 開くと、途中のコメントとツールの実行を確かめられる
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(answer.getByText("資料を確認します。")).toBeVisible();
+  await expect(answer.getByText("続けて設定も見ます。")).toBeVisible();
+  await expect(work).toContainText("Read");
+  await expect(work).toContainText("Grep");
+  // 最終回答は作業の経過のあとに出す
+  expect(
+    await answer.evaluate((root) => {
+      const process = root.querySelector("[data-work-process]");
+      const heading = [...root.querySelectorAll("h2")].find(
+        (h) => h.textContent === "結論",
+      );
+      return (
+        process !== null &&
+        heading !== undefined &&
+        (process.compareDocumentPosition(heading) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0
+      );
+    }),
+  ).toBe(true);
+
+  // 開き直しても同じ基準で畳む
+  await page.reload();
+  await expect(work).toHaveCount(1);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(answer.getByRole("heading", { name: "結論" })).toBeVisible();
+  await expect(answer.getByText("資料を確認します。")).toBeHidden();
+
+  // ツールの実行が無い回答は、本文全体をそのまま出す
+  await send(page, "ふつうの質問");
+  await idle(page);
+  await expect(answer.getByText("了解: ふつうの質問")).toBeVisible();
+  await expect(work).toHaveCount(0);
+
+  // ツールの実行のあとに本文が無いときは畳まず、そこまでの出力を出す
+  await send(page, "作業の経過（ツールで終わる）");
+  await idle(page);
+  await expect(work).toHaveCount(0);
+  await expect(answer.getByText("資料を確認します。")).toBeVisible();
+  await expect(answer).toContainText("Read");
+
+  // 生成中は途中のコメントとツールを出し、停止したら畳まない（開き直しても）
+  await send(page, "作業の経過をゆっくり");
+  await expect(answer.getByText("資料を確認します。")).toBeVisible();
+  await expect(answer).toContainText("結論の 2 行目");
+  await expect(work).toHaveCount(0);
+  await chat.getByRole("button", { name: "停止" }).click();
+  await idle(page);
+  await expect(work).toHaveCount(0);
+  await expect(answer.getByText("資料を確認します。")).toBeVisible();
+  await page.reload();
+  await expect(answer).toContainText("結論の 2 行目");
+  await expect(work).toHaveCount(0);
+  await expect(answer.getByText("資料を確認します。")).toBeVisible();
+});
+
 test("停止・再生成・編集", async ({ page }) => {
   await open(page);
   await newChat(page);

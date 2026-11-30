@@ -45,6 +45,17 @@ export type CodexProviderSettings = {
 
 type Item = { type: string; id: string } & Record<string, unknown>;
 
+/**
+ * Codex の本文（agentMessage）の種類。途中のコメント（commentary）か最終回答（final_answer）か（#300）。
+ * 本文のパーツの `providerMetadata.codex.phase` に入れ、画面で作業の経過と最終回答を分けるのに使う。
+ */
+export type AgentMessagePhase = "commentary" | "final_answer";
+
+const phaseOf = (item: Item): AgentMessagePhase | undefined =>
+  item.phase === "commentary" || item.phase === "final_answer"
+    ? item.phase
+    : undefined;
+
 /** Codex の effort。AI SDK の reasoning から変換する。 */
 const toCodexEffort = (
   reasoning: LanguageModelV4CallOptions["reasoning"],
@@ -214,11 +225,18 @@ export class CodexLanguageModel implements LanguageModelV4 {
         const started = new Set<string>();
         let failed = false;
 
-        const close = (id: string) => {
+        const close = (id: string, phase?: AgentMessagePhase) => {
           const kind = open.get(id);
           if (kind === undefined) return;
           open.delete(id);
-          enqueue({ type: kind === "text" ? "text-end" : "reasoning-end", id });
+          enqueue({
+            type: kind === "text" ? "text-end" : "reasoning-end",
+            id,
+            // 途中のコメントか最終回答か（#300）。本文のパーツの providerMetadata に残る
+            ...(phase === undefined
+              ? {}
+              : { providerMetadata: { codex: { phase } } }),
+          });
         };
         const delta = (
           id: string,
@@ -286,7 +304,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
                 if (!open.has(item.id) && typeof item.text === "string") {
                   if (item.text !== "") delta(item.id, "text", item.text);
                 }
-                close(item.id);
+                close(item.id, phaseOf(item));
                 return;
               }
               if (item.type === "reasoning") {

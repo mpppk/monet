@@ -73,7 +73,7 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { findQuoteRange, wholeAnswerRange } from "../lib/quote-range.ts";
 import { pendingTermId } from "../lib/rehype-wiki-terms.ts";
 import { pathForWiki } from "../lib/route.ts";
-import { describeSteps, groupSteps } from "../lib/steps.ts";
+import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
 import { cn } from "../lib/utils.ts";
@@ -105,7 +105,7 @@ import {
   OpenInDesktopButton,
   UnimportedNotice,
 } from "./session-sync.tsx";
-import { StepGroup } from "./step-group.tsx";
+import { StepGroup, WorkProcess } from "./step-group.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
@@ -276,9 +276,12 @@ const MessageView = ({
   branch,
   wikiUndo,
   locateQuote,
+  interrupted = false,
 }: {
   message: ChatUIMessage;
   streaming: boolean;
+  /** 中断・エラーで終わった（作業の経過を畳まない。#300）。 */
+  interrupted?: boolean;
   /** 生成中でなく、編集・再生成ができるか。 */
   canAct: boolean;
   isLast: boolean;
@@ -374,62 +377,98 @@ const MessageView = ({
     }
   };
   // 思考・ツールの実行が続くところは、1 つの「手順」にまとめて開閉できるようにする
-  const segments = groupSteps(
+  const isStepPart = (part: (typeof message.parts)[number]) =>
+    part.type === "dynamic-tool" ||
+    (part.type === "reasoning" &&
+      (part.text.trim() !== "" || (streaming && part.state === "streaming")));
+  const isSkippedPart = (part: (typeof message.parts)[number]) =>
+    part.type === "step-start" ||
+    (part.type === "reasoning" &&
+      part.text.trim() === "" &&
+      !(streaming && part.state === "streaming"));
+  /** パーツ（offset から）を、手順のまとまりにして描く。live なら最後のまとまりを開いておく。 */
+  const renderSegments = (
+    parts: typeof message.parts,
+    offset: number,
+    live: boolean,
+  ) => {
+    const segments = groupSteps(parts, isStepPart, isSkippedPart);
+    return segments.map((segment, s) => {
+      if (segment.kind === "single") {
+        return renderPart(segment.part, segment.index + offset);
+      }
+      const tools = segment.items.flatMap(({ part }) =>
+        part.type === "dynamic-tool" ? [part] : [],
+      );
+      const running = tools.some(
+        (tool) =>
+          tool.state !== "output-available" && tool.state !== "output-error",
+      );
+      const failed = tools.some(
+        (tool) => tool.state === "output-error" && !isDenied(tool),
+      );
+      return (
+        <StepGroup
+          key={`steps-${(segment.items[0]?.index ?? s) + offset}`}
+          count={segment.items.length}
+          breakdown={describeSteps(
+            segment.items.map(({ part }) =>
+              part.type === "dynamic-tool" ? part.toolName : "思考",
+            ),
+          )}
+          live={live && s === segments.length - 1}
+          status={
+            running ? (
+              <Loader2
+                className="size-3.5 shrink-0 animate-spin"
+                aria-label="実行中"
+              />
+            ) : failed ? (
+              <X
+                className="size-3.5 shrink-0 text-destructive"
+                aria-label="エラーあり"
+              />
+            ) : undefined
+          }
+        >
+          {segment.items.map(({ part, index }) =>
+            renderPart(part, index + offset),
+          )}
+        </StepGroup>
+      );
+    });
+  };
+  // 正常に終わった回答は、途中のコメントとツールの実行を「作業の経過」に畳み、最終回答を出す（#300）
+  const finalStart = finalAnswerStart(
     message.parts,
-    (part) =>
-      part.type === "dynamic-tool" ||
-      (part.type === "reasoning" &&
-        (part.text.trim() !== "" || (streaming && part.state === "streaming"))),
-    (part) =>
-      part.type === "step-start" ||
-      (part.type === "reasoning" &&
-        part.text.trim() === "" &&
-        !(streaming && part.state === "streaming")),
+    !streaming && !interrupted && message.metadata?.aborted !== true,
   );
+  const work =
+    finalStart === undefined ? [] : message.parts.slice(0, finalStart);
   return (
     <div className="flex flex-col gap-2" data-assistant-message={message.id}>
-      {segments.map((segment, s) => {
-        if (segment.kind === "single") {
-          return renderPart(segment.part, segment.index);
-        }
-        const tools = segment.items.flatMap(({ part }) =>
-          part.type === "dynamic-tool" ? [part] : [],
-        );
-        const running = tools.some(
-          (tool) =>
-            tool.state !== "output-available" && tool.state !== "output-error",
-        );
-        const failed = tools.some(
-          (tool) => tool.state === "output-error" && !isDenied(tool),
-        );
-        return (
-          <StepGroup
-            key={`steps-${segment.items[0]?.index ?? s}`}
-            count={segment.items.length}
+      {finalStart === undefined ? (
+        renderSegments(message.parts, 0, streaming)
+      ) : (
+        <>
+          <WorkProcess
             breakdown={describeSteps(
-              segment.items.map(({ part }) =>
-                part.type === "dynamic-tool" ? part.toolName : "思考",
+              work.flatMap((part) =>
+                part.type === "text" && part.text.trim() !== ""
+                  ? ["コメント"]
+                  : part.type === "dynamic-tool"
+                    ? [part.toolName]
+                    : part.type === "reasoning" && part.text.trim() !== ""
+                      ? ["思考"]
+                      : [],
               ),
             )}
-            live={streaming && s === segments.length - 1}
-            status={
-              running ? (
-                <Loader2
-                  className="size-3.5 shrink-0 animate-spin"
-                  aria-label="実行中"
-                />
-              ) : failed ? (
-                <X
-                  className="size-3.5 shrink-0 text-destructive"
-                  aria-label="エラーあり"
-                />
-              ) : undefined
-            }
           >
-            {segment.items.map(({ part, index }) => renderPart(part, index))}
-          </StepGroup>
-        );
-      })}
+            {renderSegments(work, 0, false)}
+          </WorkProcess>
+          {renderSegments(message.parts.slice(finalStart), finalStart, false)}
+        </>
+      )}
       {!streaming && cited.length > 0 && wikiLinks !== undefined && (
         <nav
           aria-label="参照した Wiki"
@@ -1036,6 +1075,10 @@ export const ChatView = ({
     () => new OrpcChatTransport(api, () => settingsRef.current),
     [api],
   );
+  /** この画面で中断・エラーで終わった回答（#300）。 */
+  const [interrupted, setInterrupted] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const {
     messages,
     sendMessage,
@@ -1053,6 +1096,10 @@ export const ChatView = ({
     resume: true,
     onFinish: ({ message, isAbort, isError }) => {
       onActivity?.();
+      // 中断・エラーで終わった回答は、作業の経過を畳まない（#300。保存後は metadata で分かる）
+      if ((isAbort || isError) && message.role === "assistant") {
+        setInterrupted((current) => new Set(current).add(message.id));
+      }
       // 回答のあとに要約が作られるので、届くまで取り直す
       if (!isAbort && !isError && message.role === "assistant") {
         waitForSummary(message.id);
@@ -1578,6 +1625,11 @@ export const ChatView = ({
   }, [quote]);
 
   const onStop = async () => {
+    // 止めた回答は、作業の経過を畳まない（#300）。サーバ側で止めると、購読はふつうに終わるため
+    const last = messages.at(-1);
+    if (busy && last?.role === "assistant") {
+      setInterrupted((current) => new Set(current).add(last.id));
+    }
     // サーバ側の生成を止めてから、購読を切る
     await api.chat.stop({ chatId: chat.id });
     await stop();
@@ -1704,6 +1756,11 @@ export const ChatView = ({
                 },
               })}
           streaming={busy && index === messages.length - 1}
+          interrupted={
+            interrupted.has(message.id) ||
+            message.metadata?.failed === true ||
+            (error !== undefined && !busy && index === messages.length - 1)
+          }
           canAct={!busy && branchFrom === undefined}
           isLast={index === messages.length - 1}
           {...(() => {
