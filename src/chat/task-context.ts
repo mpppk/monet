@@ -9,7 +9,7 @@ import type { TaskRepository } from "../db/task-repository.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 
 export type TaskContextSource = {
-  task: Pick<TaskRow, "name" | "status" | "progressNote" | "nextAction">;
+  task: Pick<TaskRow, "id" | "name" | "status" | "progressNote" | "nextAction">;
   links: Pick<TaskLinkRow, "url" | "label">[];
   environment?: { name: string; description: string };
 };
@@ -46,6 +46,8 @@ export const buildTaskContextText = ({
     "",
     `<${TAG}>`,
     `タスク名: ${line(task.name)}`,
+    // 回答でこのタスクに触れるとき、タスクへのリンク（task:<ID>）にできるように渡す（#363）
+    `タスク ID: ${line(task.id)}`,
     `状態: ${TASK_STATUS_LABELS[task.status]}`,
     "進捗メモ:",
     block(task.progressNote),

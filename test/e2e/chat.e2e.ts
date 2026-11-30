@@ -329,6 +329,47 @@ test("monet の画面がアクティブな間は承認待ちを通知せず、�
   await other.close();
 });
 
+test("回答の中のタスク名を、そのタスクへのリンク（破線の下線）にする（#363）", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await createTask(page, "リンク先のタスク");
+  const taskUrl = new URL(page.url()).pathname;
+  await newChat(page);
+  await send(page, "タスクへのリンクを書いて");
+  await idle(page);
+  const answer = page.locator("[data-assistant-message]").last();
+  const link = answer.locator("a[data-task-link]");
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveText("リンク先のタスク");
+  // 新しいタブでも開けるよう、href はタスクの画面のパス
+  await expect(link).toHaveAttribute("href", taskUrl);
+  // ほかの下線（点線）と見分けられる破線の下線
+  expect(
+    await link.evaluate((el) => getComputedStyle(el).textDecorationStyle),
+  ).toBe("dashed");
+  // 存在しないタスクはリンクにせず文字だけ、コードの中は書き換えない
+  await expect(answer).toContainText("消したタスクは 消えたタスク です。");
+  await expect(answer.locator("code")).toContainText("(task:");
+
+  // 修飾キー付きのクリックは、ブラウザに任せて新しいタブで開く
+  const opened = context.waitForEvent("page");
+  await link.click({ modifiers: ["ControlOrMeta"] });
+  const tab = await opened;
+  await tab.waitForLoadState();
+  expect(new URL(tab.url()).pathname).toBe(taskUrl);
+  await tab.close();
+  await expect(page).toHaveURL(/\/c\/.+/);
+
+  // 押すと、アプリの中でそのタスクの画面に移る
+  await link.click();
+  await expect(page).toHaveURL(taskUrl);
+  await expect(
+    page.getByRole("heading", { name: "リンク先のタスク", level: 1 }),
+  ).toBeVisible();
+});
+
 test("正常に終わった回答は作業の経過を畳み、最終回答を出す。中断やツールで終わった回答は畳まない（#300）", async ({
   page,
 }) => {

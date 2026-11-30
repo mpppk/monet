@@ -24,6 +24,7 @@ import {
   type ClaudeCodeProviderMetadata,
   PROVIDER_NAME,
 } from "../provider/index.ts";
+import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
 import {
   type WikiContext,
@@ -401,8 +402,9 @@ export const createChatService = (deps: {
               agent: params.agent ?? "claude-code",
               canUseTool,
               ...(mcpServers === undefined ? {} : { mcpServers }),
-              // 根拠にした資料を、本文の該当箇所に出典として付けてもらう（#258）
-              appendSystemPrompt: CITATION_INSTRUCTIONS,
+              // 根拠にした資料を、本文の該当箇所に出典として付けてもらう（#258）。
+              // タスクに触れるときは、そのタスクへのリンクにしてもらう（#363）
+              appendSystemPrompt: `${CITATION_INSTRUCTIONS}\n${TASK_LINK_INSTRUCTIONS}`,
               // 最後に取れた使用量を会話ごとに残し、開き直しても見られるようにする（#245）
               onContextUsage: (usage) => {
                 chats.setContextUsage(

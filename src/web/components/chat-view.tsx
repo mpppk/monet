@@ -40,6 +40,7 @@ import {
 } from "../../chat/quote.ts";
 import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto } from "../../router.ts";
+import { linkTaskMentions } from "../../task/task-links.ts";
 import { citedPageIds } from "../../wiki/citations.ts";
 import {
   createTermMatcher,
@@ -78,6 +79,7 @@ import { findQuoteRange, wholeAnswerRange } from "../lib/quote-range.ts";
 import { pendingTermId } from "../lib/rehype-wiki-terms.ts";
 import { pathForWiki } from "../lib/route.ts";
 import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
+import { TaskLinksContext } from "../lib/task-links.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
 import { cn } from "../lib/utils.ts";
@@ -314,6 +316,8 @@ const MessageView = ({
   /** 発話の引用の引用元を示す動き。示せない引用では undefined（#239）。 */
   locateQuote?: (quote: AnswerQuote) => (() => void) | undefined;
 }) => {
+  // 回答の中のタスクへのリンク（#363）
+  const taskLinks = useContext(TaskLinksContext);
   if (message.role === "user") {
     return (
       <UserMessage
@@ -352,13 +356,17 @@ const MessageView = ({
         return (
           <div key={i} data-answer-text>
             <Markdown
-              text={linkCitations(part.text, citations)}
+              text={linkTaskMentions(
+                linkCitations(part.text, citations),
+                taskLinks?.known ?? NO_TASKS,
+              )}
               {...(citations.sources.length === 0
                 ? {}
                 : { citations: citations.sources })}
               streaming={streaming}
               cosenseLinks
               {...(wikiLinks === undefined ? {} : { wikiLinks })}
+              taskLinks={taskLinks}
               {...(termMatcher === undefined ? {} : { termMatcher })}
             />
           </div>
@@ -923,6 +931,7 @@ type ForkPointDto = Awaited<
 >[number];
 
 const NO_UNREAD: ReadonlySet<string> = new Set();
+const NO_TASKS: ReadonlySet<string> = new Set();
 
 /** 入力欄にフォーカスする。フォーカスできたか（閉じていて隠れているとできない）を返す。 */
 const focusComposerIn = (area: { current: HTMLElement | null }): boolean => {

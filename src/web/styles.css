@@ -256,6 +256,38 @@
   }
 }
 
+/*
+ * 回答の中のタスクへのリンク（#363）。ほかの下線（用語ノートは sky の点線、Wiki の引用は primary の点線、
+ * サイドチャットで質問した箇所は紫の破線）と見分けられるよう、emerald の破線にする。
+ */
+:root {
+  --task-link-line: oklch(0.596 0.145 163.225); /* emerald-600 */
+}
+
+.dark {
+  --task-link-line: oklch(0.765 0.177 163.223); /* emerald-400 */
+}
+
+.task-link {
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: var(--task-link-line);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  border-radius: 2px;
+}
+
+.task-link:hover {
+  color: var(--task-link-line);
+  text-decoration-thickness: 2.5px;
+}
+
+.task-link:focus-visible {
+  outline: 2px solid var(--task-link-line);
+  outline-offset: 2px;
+}
+
 /* サイドチャットの引用から引用元を示すときの、一時的なハイライト */
 ::highlight(monet-quote-focus) {
   background-color: var(--quote-focus);
