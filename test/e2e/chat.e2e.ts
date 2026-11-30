@@ -5644,7 +5644,7 @@ for (const width of [1440, 1280, 1100]) {
   });
 }
 
-test("開いているカラムの起点を、元のカラムの中でカラムと同じ番号で強調する（#267）", async ({
+test("開いているカラムの起点を、元のカラムの中でカラムと同じ色で強調し、番号は出さない（#267・#299）", async ({
   page,
 }) => {
   await open(page);
@@ -5672,48 +5672,69 @@ test("開いているカラムの起点を、元のカラムの中でカラム�
   });
   const pane = page.getByRole("complementary", { name: "ノート" });
   const origins = page.locator("[data-column-origin]");
+  const bars = page.locator("[data-column-origin-bar]");
+  const colorOf = (locator: Locator) =>
+    locator.getAttribute("data-column-origin-color");
+  // 番号は出さない（#299）。カラム上部の色付きラインと、起点の同じ色で対応を示す
+  const expectNoNumbers = async () => {
+    await expect(page.locator("[data-column-origin-badge]")).toHaveCount(0);
+    // 起点にも番号を添えない（属性は空で、::after に数字を出さない）
+    expect(
+      await origins.evaluateAll((elements) =>
+        elements.flatMap((element) => {
+          const after = getComputedStyle(element, "::after").content;
+          const value = element.getAttribute("data-column-origin");
+          return after === "none" && value === "" ? [] : [`${value}:${after}`];
+        }),
+      ),
+    ).toEqual([]);
+  };
   await expect(tuples).toHaveCount(2);
 
-  // 2 つ目の用語から開くと、押した方だけを強調し、カラムにも同じ番号を付ける
+  // 2 つ目の用語から開くと、押した方だけを強調し、カラムにも同じ色のラインを付ける
   await tuples.nth(1).locator("button[data-wiki-term]").click();
   await expect(pane.getByRole("heading", { name: "関係タプル" })).toBeVisible();
   await expect(origins).toHaveCount(1);
-  await expect(tuples.nth(1)).toHaveAttribute("data-column-origin", "1");
+  await expect(tuples.nth(1)).toHaveAttribute("data-column-origin", "");
   await expect(tuples.nth(0)).not.toHaveAttribute("data-column-origin");
-  await expect(page.locator("[data-column-origin-badge]")).toHaveText([
-    "起点の番号 1",
-  ]);
+  await expect(bars).toHaveCount(1);
+  expect(await colorOf(tuples.nth(1))).toBe(
+    await bars.first().getAttribute("data-column-origin-bar"),
+  );
+  await expectNoNumbers();
 
-  // 別の箇所から同じノートを開くと、そのカラムに移り、今押した箇所に印を移す
+  // 別の箇所から同じノートを開くと、そのカラムに移り、今押した箇所を同じ色で強調する
   await tuples.nth(0).locator("button[data-wiki-term]").click();
   await expect(pane).toHaveCount(1);
-  await expect(tuples.nth(0)).toHaveAttribute("data-column-origin", "1");
+  await expect(tuples.nth(0)).toHaveAttribute("data-column-origin", "");
   await expect(tuples.nth(1)).not.toHaveAttribute("data-column-origin");
+  expect(await colorOf(tuples.nth(0))).toBe(
+    await bars.first().getAttribute("data-column-origin-bar"),
+  );
 
-  // ノートの中の用語から開くと、そのノートの中の起点に 2 番目の印を付ける
+  // ノートの中の用語から開くと、そのノートの中の起点を 2 つ目のカラムの色で強調する
   const paneTerm = pane.locator("[data-origin-anchor]", {
     has: page.locator("button[data-wiki-term]", { hasText: "認可モデル" }),
   });
   await paneTerm.locator("button[data-wiki-term]").click();
   await expect(pane).toHaveCount(2);
-  await expect(paneTerm).toHaveAttribute("data-column-origin", "2");
-  await expect(tuples.nth(0)).toHaveAttribute("data-column-origin", "1");
-  await expect(page.locator("[data-column-origin-badge]")).toHaveText([
-    "起点の番号 1",
-    "起点の番号 2",
-  ]);
-  // 色もカラムごとに分ける
-  const colorOf = (locator: Locator) =>
-    locator.getAttribute("data-column-origin-color");
+  await expect(paneTerm).toHaveAttribute("data-column-origin", "");
+  await expect(tuples.nth(0)).toHaveAttribute("data-column-origin", "");
+  await expect(bars).toHaveCount(2);
+  // 色はカラムごとに分ける
   expect(await colorOf(paneTerm)).not.toBe(await colorOf(tuples.nth(0)));
+  expect(await colorOf(paneTerm)).toBe(
+    await bars.nth(1).getAttribute("data-column-origin-bar"),
+  );
+  await expectNoNumbers();
 
   // カラムを閉じると、その起点の強調を外す
   await pane.last().getByRole("button", { name: "ノートを閉じる" }).click();
   await expect(paneTerm).not.toHaveAttribute("data-column-origin");
-  await expect(tuples.nth(0)).toHaveAttribute("data-column-origin", "1");
+  await expect(tuples.nth(0)).toHaveAttribute("data-column-origin", "");
   await pane.getByRole("button", { name: "ノートを閉じる" }).click();
   await expect(origins).toHaveCount(0);
-  await expect(page.locator("[data-column-origin-badge]")).toHaveCount(0);
+  await expect(bars).toHaveCount(0);
 
   // 紫の破線からサイドチャットを開くと、その破線をカラムと同じ色で強調する
   const side = page.getByRole("complementary", { name: "サイドチャット" });
