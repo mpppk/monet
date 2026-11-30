@@ -50,6 +50,12 @@ import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
 import { startServer } from "../../src/server/server.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
+import {
+  chatIsGenerating,
+  createTaskEventPublisher,
+  createTaskEventService,
+  createTaskEventSettingsRepository,
+} from "../../src/task/task-events.ts";
 import { createTaskToolServers } from "../../src/task/tools.ts";
 import index from "../../src/web/index.html";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
@@ -84,7 +90,17 @@ const NO_AUTH = process.env.E2E_NO_AUTH === "1";
 const opened = openDatabase(":memory:");
 if (Result.isFailure(opened)) throw opened.error;
 const chats = createChatRepository(opened.value.db);
-const tasks = createTaskRepository(opened.value.db);
+// タスクの更新イベント（#313）
+const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
+let dispatchTaskEvents: ((chatId: string) => void) | undefined;
+const tasks = createTaskRepository(opened.value.db, {
+  onProgressSaved: createTaskEventPublisher({
+    settings: taskEventSettings.get,
+    queue: createQueueRepository(opened.value.db),
+    isGenerating: chatIsGenerating(opened.value.db),
+    onQueued: (chatId) => dispatchTaskEvents?.(chatId),
+  }),
+});
 const environments = createEnvironmentRepository(opened.value.db);
 const wiki = createWikiRepository(opened.value.db);
 const wikiHistory = createWikiHistoryRepository(opened.value.db);
@@ -199,6 +215,13 @@ const chatService = createChatService({
   onWikiChatCreated: (chat) => wikiThreadTitler.track(chat),
 });
 queueDispatcher = createQueueDispatcher({ queue, registry, chatService });
+dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
+const taskEvents = createTaskEventService({
+  settings: taskEventSettings,
+  chats,
+  cwd: "/e2e",
+  onEnabled: (chatId) => dispatchTaskEvents?.(chatId),
+});
 const preferences = createPreferencesRepository(opened.value.db);
 goalRuns = createGoalRuns({
   tasks,
@@ -263,6 +286,7 @@ const started = startServer({
     rateLimits,
     preferences,
     goalRuns: goalRunService,
+    taskEvents,
     wikiHistory,
     chatService,
     approvals,

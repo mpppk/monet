@@ -6,12 +6,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Result } from "@praha/byethrow";
+import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
+import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import { createDesktopMcpServer } from "../../src/mcp/desktop-server.ts";
+import {
+  createTaskEventService,
+  createTaskEventSettingsRepository,
+} from "../../src/task/task-events.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) throw result.error;
@@ -339,6 +345,49 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
     } finally {
       await client.close();
       running.sqlite.close();
+    }
+  }, 20_000);
+});
+
+describe("タスクの更新イベント（#313）", () => {
+  test("`monet mcp` からの更新も、タスク管理スレッドの予約に積む", async () => {
+    const dir = tempDir();
+    const dbPath = path.join(dir, "db.sqlite");
+    const { db, sqlite } = unwrap(openDatabase(dbPath));
+    const tasks = createTaskRepository(db);
+    const queue = createQueueRepository(db);
+    const task = unwrap(
+      tasks.createTask({ name: "外から変える", directories: [dir] }),
+    );
+    const settings = createTaskEventService({
+      settings: createTaskEventSettingsRepository(db),
+      chats: createChatRepository(db),
+      cwd: dir,
+    });
+    const chatId = unwrap(settings.update({ enabled: true })).chatId ?? "";
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(import.meta.dir, "../../src/binary.ts"), "mcp"],
+      env: { ...process.env, MONET_DB: dbPath } as Record<string, string>,
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "test", version: "1.0.0" });
+    await client.connect(transport);
+    try {
+      const updated = (await client.callTool({
+        name: "update_task",
+        arguments: { task_id: task.id, status: "in_progress" },
+      })) as CallResult;
+      expect(updated.isError).toBeFalsy();
+      const items = unwrap(queue.list(chatId));
+      expect(items).toHaveLength(1);
+      const text = (items[0]?.parts[0] as { text?: string } | undefined)?.text;
+      expect(text).toContain('"source": "mcp"');
+      expect(text).toContain('"after": "in_progress"');
+    } finally {
+      await client.close();
+      sqlite.close();
     }
   }, 20_000);
 });

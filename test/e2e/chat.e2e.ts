@@ -708,6 +708,160 @@ const card = (page: Page, name: string) =>
     .locator("[data-task-card]")
     .filter({ has: page.getByRole("button", { name, exact: true }) });
 
+test("タスク管理スレッドを有効にすると、タスクの更新イベントが専用のスレッドに順に届く（#313）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "イベント元");
+  const openGeneral = async () => {
+    await page
+      .getByRole("complementary", { name: "サイドバー" })
+      .getByRole("button", { name: "設定" })
+      .click();
+    await page.getByRole("menuitem", { name: "一般" }).click();
+    return page.getByRole("dialog", { name: "一般" });
+  };
+  let general = await openGeneral();
+  const section = general.getByRole("region", { name: "タスク管理スレッド" });
+  const toggle = section.getByRole("checkbox", {
+    name: "タスクの更新イベントを送る",
+  });
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  await expect(
+    section.getByRole("button", { name: "スレッドを開く" }),
+  ).toBeVisible();
+  await general.getByRole("button", { name: "閉じる" }).click();
+  // 専用のスレッドが未所属に 1 本できる
+  const unassigned = unassignedItem(page);
+  await expect(unassigned.getByText("タスク管理スレッド")).toHaveCount(1);
+
+  // カンバンで状態を変える → タスク画面でゴールを変える（自動保存）
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await card(page, "イベント元").dragTo(column(page, "進行中"));
+  await expect(column(page, "進行中")).toContainText("イベント元");
+  await openTask(page, "イベント元");
+  await page.getByRole("textbox", { name: "ゴール" }).fill("同期が終わる");
+  await expectProgressSaved(page);
+
+  // スレッドを開くと、2 つのイベントが順に送られ、それぞれ回答がある
+  general = await openGeneral();
+  await section.getByRole("button", { name: "スレッドを開く" }).click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  const questions = page.locator("[data-user-message]");
+  await expect(questions).toHaveCount(2, { timeout: 15_000 });
+  await idle(page);
+  await expect(questions.nth(0)).toContainText("[monet:task-event]");
+  await expect(questions.nth(0)).toContainText('"source": "kanban"');
+  await expect(questions.nth(0)).toContainText('"before": "not_started"');
+  await expect(questions.nth(0)).toContainText('"after": "in_progress"');
+  await expect(questions.nth(1)).toContainText('"source": "task_screen"');
+  await expect(questions.nth(1)).toContainText('"after": "同期が終わる"');
+  await expect(page.locator("[data-assistant-message]")).toHaveCount(2);
+
+  // スキルを指定すると、/<スキル名> で呼び出す
+  general = await openGeneral();
+  const skill = section.getByRole("textbox", {
+    name: "呼び出すスキル（任意）",
+  });
+  await skill.fill("task-sync");
+  await skill.press("Enter");
+  await expect(skill).toHaveValue("task-sync");
+  await general.getByRole("button", { name: "閉じる" }).click();
+  await openTask(page, "イベント元");
+  await page
+    .getByRole("combobox", { name: "状態" })
+    .selectOption({ label: "完了" });
+  await page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .getByText("タスク管理スレッド")
+    .click();
+  await expect(questions).toHaveCount(3, { timeout: 15_000 });
+  await expect(questions.nth(2)).toContainText("/task-sync");
+  await idle(page);
+
+  // 無効にすると送らない
+  general = await openGeneral();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
+  await general.getByRole("button", { name: "閉じる" }).click();
+  await openTask(page, "イベント元");
+  await page
+    .getByRole("combobox", { name: "状態" })
+    .selectOption({ label: "保留" });
+  await expect(page.getByRole("combobox", { name: "状態" })).toHaveValue(
+    "on_hold",
+  );
+  await page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .getByText("タスク管理スレッド")
+    .click();
+  await idle(page);
+  await expect(questions).toHaveCount(3);
+});
+
+test("ゴールの実行による状態の変化も、タスク管理スレッドに届く（#313）", async ({
+  page,
+}) => {
+  await open(page);
+  await page
+    .getByRole("complementary", { name: "サイドバー" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  await page.getByRole("menuitem", { name: "一般" }).click();
+  const general = page.getByRole("dialog", { name: "一般" });
+  const toggle = general.getByRole("checkbox", {
+    name: "タスクの更新イベントを送る",
+  });
+  await toggle.check();
+  await expect(
+    general.getByRole("button", { name: "スレッドを開く" }),
+  ).toBeVisible();
+  await general.getByRole("button", { name: "閉じる" }).click();
+
+  await createTask(page, "ゴールのイベント");
+  await page
+    .getByRole("textbox", { name: "ゴール" })
+    .fill("テストがすべて通る");
+  await expectProgressSaved(page);
+  const panel = page.getByRole("region", { name: "ゴールの実行" });
+  await panel.getByRole("button", { name: "実行" }).click();
+  await expect(
+    page.getByText("ゴールに向けた作業が終わりました。"),
+  ).toBeVisible();
+  await idle(page);
+  await openTask(page, "ゴールのイベント");
+  await expect(page.getByRole("combobox", { name: "状態" })).toHaveValue(
+    "done",
+  );
+
+  await page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .getByText("タスク管理スレッド")
+    .click();
+  const questions = page.locator("[data-user-message]");
+  // ゴール（タスク画面）→ 進行中（ゴールの実行）→ 完了（ゴールの実行）が、このタスクのイベントとして届く
+  // （E2E のサーバは DB を共有するので、同じスレッドにほかのテストのイベントも並ぶ）
+  const ofTask = questions.filter({ hasText: "ゴールのイベント" });
+  await expect(ofTask).toHaveCount(3, { timeout: 15_000 });
+  await idle(page);
+  await expect(ofTask.nth(0)).toContainText('"source": "task_screen"');
+  await expect(ofTask.nth(1)).toContainText('"source": "goal_run"');
+  await expect(ofTask.nth(1)).toContainText('"after": "in_progress"');
+  await expect(ofTask.nth(2)).toContainText('"source": "goal_run"');
+  await expect(ofTask.nth(2)).toContainText('"after": "done"');
+
+  // 後のテストに影響しないよう止める（E2E のサーバは DB を共有する）
+  await page
+    .getByRole("complementary", { name: "サイドバー" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  await page.getByRole("menuitem", { name: "一般" }).click();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
+});
+
 test("何も送っていないスレッドは開いている間だけ出て、＋で使い回す", async ({
   page,
 }) => {

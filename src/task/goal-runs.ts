@@ -96,9 +96,11 @@ export const createGoalRuns = (deps: Deps) => {
   const transition = (run: GoalRunRow, state: GoalRunState, reason: string) => {
     const updated = deps.goalRuns.setState(run.id, state, reason);
     if (Result.isFailure(updated)) return onError(updated.error);
-    const task = deps.tasks.updateProgress(run.taskId, {
-      status: TASK_STATUS_OF[state],
-    });
+    const task = deps.tasks.updateProgress(
+      run.taskId,
+      { status: TASK_STATUS_OF[state] },
+      { source: "goal_run" },
+    );
     if (Result.isFailure(task)) onError(task.error);
   };
 
@@ -149,9 +151,11 @@ export const createGoalRuns = (deps: Deps) => {
         goal,
       });
       if (Result.isFailure(run)) return run;
-      const progressed = deps.tasks.updateProgress(taskId, {
-        status: "in_progress",
-      });
+      const progressed = deps.tasks.updateProgress(
+        taskId,
+        { status: "in_progress" },
+        { source: "goal_run" },
+      );
       if (Result.isFailure(progressed)) onError(progressed.error);
       const sent = deps.chatService.send({
         chatId: chat.value.id,

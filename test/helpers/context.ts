@@ -31,6 +31,12 @@ import {
 import type { RouterContext } from "../../src/router.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
+import {
+  chatIsGenerating,
+  createTaskEventPublisher,
+  createTaskEventService,
+  createTaskEventSettingsRepository,
+} from "../../src/task/task-events.ts";
 import { createTaskToolServers } from "../../src/task/tools.ts";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
 import {
@@ -98,7 +104,17 @@ export const createTestContext = (
     throw opened.error;
   }
   const chats = createChatRepository(opened.value.db);
-  const tasks = createTaskRepository(opened.value.db);
+  // タスクの更新イベント（#313）
+  const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
+  let dispatchTaskEvents: ((chatId: string) => void) | undefined;
+  const tasks = createTaskRepository(opened.value.db, {
+    onProgressSaved: createTaskEventPublisher({
+      settings: taskEventSettings.get,
+      queue: createQueueRepository(opened.value.db),
+      isGenerating: chatIsGenerating(opened.value.db),
+      onQueued: (chatId) => dispatchTaskEvents?.(chatId),
+    }),
+  });
   const environments = createEnvironmentRepository(opened.value.db);
   const wiki = createWikiRepository(opened.value.db);
   const wikiHistory = createWikiHistoryRepository(opened.value.db);
@@ -199,6 +215,13 @@ export const createTestContext = (
         }),
   });
   queueDispatcher = createQueueDispatcher({ queue, registry, chatService });
+  dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
+  const taskEvents = createTaskEventService({
+    settings: taskEventSettings,
+    chats,
+    cwd: "/work",
+    onEnabled: (chatId) => dispatchTaskEvents?.(chatId),
+  });
   const preferences = createPreferencesRepository(opened.value.db);
   goalRuns = createGoalRuns({
     tasks,
@@ -243,6 +266,7 @@ export const createTestContext = (
     rateLimits,
     preferences,
     goalRuns: goalRunService,
+    taskEvents,
     wikiHistory,
     chatService,
     approvals,

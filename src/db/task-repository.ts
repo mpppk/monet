@@ -1,6 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { asc, count, eq } from "drizzle-orm";
+import type { TaskUpdateOrigin } from "../task/task-events.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import {
   EnvironmentNotFoundError,
@@ -74,7 +75,20 @@ const requireTask = (
     : Result.succeed(row);
 
 /** タスクの永続化。会話の所属は chats.task_id に持つ。 */
-export const createTaskRepository = (db: Db) => ({
+export const createTaskRepository = (
+  db: Db,
+  options: {
+    /**
+     * 進捗を保存したあとに呼ぶ（タスクの更新イベント。#313）。保存の前後のタスクと、更新の出どころを渡す。
+     * 例外を投げても保存は取り消さない。
+     */
+    onProgressSaved?: (
+      before: TaskRow,
+      after: TaskRow,
+      origin: TaskUpdateOrigin,
+    ) => void;
+  } = {},
+) => ({
   /**
    * タスクを作る。environmentId があればその環境に入れ、無ければタスクと同じ名前の環境
    * （directories のディレクトリと、新しい Wiki）を作って入れる。
@@ -337,11 +351,18 @@ export const createTaskRepository = (db: Db) => ({
       progressNote?: string;
       nextAction?: string;
     },
+    /** 更新の出どころ（タスクの更新イベントに載せる。#313）。 */
+    origin: TaskUpdateOrigin = { source: "task_screen" },
   ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() => {
         const now = new Date();
-        return db
+        const before = db
+          .select()
+          .from(tasks)
+          .where(eq(tasks.id, taskId))
+          .get();
+        const after = db
           .update(tasks)
           .set({
             ...(progress.status === undefined
@@ -359,8 +380,23 @@ export const createTaskRepository = (db: Db) => ({
           .where(eq(tasks.id, taskId))
           .returning()
           .get();
+        return { before, after };
       }),
-      Result.andThen((row) => requireTask(row, taskId)),
+      Result.andThen(({ before, after }) =>
+        Result.pipe(
+          requireTask(after, taskId),
+          Result.inspect((saved) => {
+            if (before === undefined || options.onProgressSaved === undefined) {
+              return;
+            }
+            try {
+              options.onProgressSaved(before, saved, origin);
+            } catch (error) {
+              console.warn("タスクの更新を知らせられませんでした:", error);
+            }
+          }),
+        ),
+      ),
     ),
 
   /** タスクの関連リンク（登録した順）。 */

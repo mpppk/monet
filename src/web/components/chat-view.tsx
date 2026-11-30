@@ -228,7 +228,10 @@ const UserMessage = ({
   }
 
   return (
-    <div className="group flex items-start justify-end gap-1">
+    <div
+      className="group flex items-start justify-end gap-1"
+      data-user-message={message.id}
+    >
       {canEdit && (
         <Button
           variant="ghost"
