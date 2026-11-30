@@ -79,6 +79,59 @@ describe("tasks", () => {
   });
 });
 
+describe("タスクのスヌーズ（#325）", () => {
+  const original = new Date("2030-06-01T00:00:00Z");
+  const later = new Date("2030-06-01T01:00:00Z");
+
+  test("設定時は保留になり、最後の予約だけを期限後に一度適用する", () => {
+    const task = unwrap(tasks.createTask({ name: "設定を確認" }));
+    expect(
+      unwrap(
+        tasks.setSnooze(task.id, {
+          until: original,
+          target: "done",
+        }),
+      ),
+    ).toMatchObject({
+      status: "on_hold",
+      snoozedUntil: original,
+      snoozeTarget: "done",
+    });
+    unwrap(tasks.setSnooze(task.id, { until: later, target: "needs_review" }));
+    expect(unwrap(tasks.applyExpiredSnoozes(original))).toEqual([]);
+    expect(unwrap(tasks.applyExpiredSnoozes(later))).toMatchObject([
+      {
+        id: task.id,
+        status: "needs_review",
+        snoozedUntil: null,
+        snoozeTarget: null,
+      },
+    ]);
+    expect(unwrap(tasks.applyExpiredSnoozes(later))).toEqual([]);
+  });
+
+  test("予約解除で状態を保持し、保留から変更すると古い予約は発動しない", () => {
+    const task = unwrap(tasks.createTask({ name: "解除を確認" }));
+    unwrap(tasks.setSnooze(task.id, { until: original, target: "done" }));
+    expect(unwrap(tasks.setSnooze(task.id, null))).toMatchObject({
+      status: "on_hold",
+      snoozedUntil: null,
+      snoozeTarget: null,
+    });
+    expect(unwrap(tasks.applyExpiredSnoozes(original))).toEqual([]);
+    unwrap(tasks.setSnooze(task.id, { until: original, target: "done" }));
+    unwrap(tasks.updateProgress(task.id, { progressNote: "変更前" }));
+    expect(unwrap(tasks.getTask(task.id)).snoozedUntil).toEqual(original);
+    unwrap(tasks.updateProgress(task.id, { status: "in_progress" }));
+    expect(unwrap(tasks.applyExpiredSnoozes(original))).toEqual([]);
+    expect(unwrap(tasks.getTask(task.id))).toMatchObject({
+      status: "in_progress",
+      snoozedUntil: null,
+      snoozeTarget: null,
+    });
+  });
+});
+
 describe("migration 0011_tasks", () => {
   test("プロジェクト・会話の所属・関連リンクは、タスクとしてそのまま残る", () => {
     const sqlite = new Database(":memory:");
@@ -113,6 +166,7 @@ describe("migration 0011_tasks", () => {
       "0022_task_due_date",
       "0023_task_priority",
       "0024_task_description",
+      "0025_task_snooze",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({

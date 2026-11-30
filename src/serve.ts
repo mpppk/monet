@@ -67,6 +67,7 @@ import { closePwaOnExit, trackPwaWindow } from "./server/pwa-window.ts";
 import { openBrowser, PortInUseError, startServer } from "./server/server.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
+import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
   chatIsGenerating,
   createTaskEventPublisher,
@@ -364,8 +365,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         cwd: process.cwd(),
         onEnabled: dispatchTaskEvents,
       });
-      const start = (port: number) =>
-        startServer({
+      const start = (port: number) => {
+        const started = startServer({
           port,
           token: config.requireToken ? generateToken() : null,
           router,
@@ -401,6 +402,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             }),
           },
         });
+        if (Result.isSuccess(started)) startSnoozeExpiry(tasks);
+        return started;
+      };
       const port = installedPwa?.port ?? config.port;
       const started = start(port);
       // 自動で見つけた PWA のポートが使用中なら、PWA は使わずに空いているポートで起動する

@@ -57,6 +57,10 @@ import taskDescription from "./migrations/0024_task_description.sql" with {
   type: "text",
 };
 
+import taskSnooze from "./migrations/0025_task_snooze.sql" with {
+  type: "text",
+};
+
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
  * SQL はバイナリに埋め込む（実行時に drizzle-kit は使わない）。
@@ -87,6 +91,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0022_task_due_date", sql: taskDueDate },
   { name: "0023_task_priority", sql: taskPriority },
   { name: "0024_task_description", sql: taskDescription },
+  { name: "0025_task_snooze", sql: taskSnooze },
 ];
 
 /**
