@@ -4,7 +4,6 @@ import type { TaskStatus } from "../../db/schema.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import {
   formatDateTime,
-  isTaskStatus,
   TASK_STATUS_CLASSES,
   TASK_STATUS_LABELS,
   TASK_STATUS_ORDER,
@@ -47,7 +46,8 @@ const TaskListHeader = ({
 
 /**
  * タスク一覧（`/tasks`）。進捗の状態ごとの列に並べるカンバン（#195）。
- * カードを別の列へドラッグ＆ドロップするか、カードの「状態」で選ぶと、その状態を保存する。
+ * カードを別の列へドラッグ＆ドロップすると、その状態を保存する。ドラッグできない環境
+ * （キーボード・タッチ）では、カードからタスクの概要を開き、そこの「状態」で変える（#317）。
  * 保存に失敗したら元の列に戻し、理由を出す。アーカイブしたタスク（#241）は出さない。
  */
 export const TaskList = ({
@@ -212,27 +212,9 @@ export const TaskList = ({
                               </>
                             )}
                           </p>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-muted-foreground text-xs">
-                              最終更新: {formatDateTime(task.progressUpdatedAt)}
-                            </span>
-                            {/* ドラッグできない環境（キーボード・タッチ）でも状態を変えられるようにする */}
-                            <select
-                              className="h-6 rounded-sm border bg-background px-1 text-xs"
-                              aria-label={`「${task.name}」の状態`}
-                              value={statusOf(task)}
-                              onChange={(event) => {
-                                const next = event.target.value;
-                                if (isTaskStatus(next)) move(task, next);
-                              }}
-                            >
-                              {TASK_STATUS_ORDER.map((option) => (
-                                <option key={option} value={option}>
-                                  {TASK_STATUS_LABELS[option]}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+                          <span className="text-muted-foreground text-xs">
+                            最終更新: {formatDateTime(task.progressUpdatedAt)}
+                          </span>
                         </li>
                       ))}
                     </ul>

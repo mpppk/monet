@@ -2025,11 +2025,32 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await expect(column(page, "完了")).not.toContainText("カンバンC");
   await page.unroute("**/tasks/updateProgress**");
 
-  // キーボードでもカードの「状態」から移せる。左パネルにも反映する
-  await page
-    .getByRole("combobox", { name: "「カンバンC」の状態" })
-    .selectOption({ label: "進行中" });
-  await expect(column(page, "進行中")).toContainText("カンバンC");
+  // カードには状態のドロップダウンを出さない（#317）
+  await expect(card(page, "カンバンC").getByRole("combobox")).toHaveCount(0);
+  await expect(page.locator("[data-task-card] select")).toHaveCount(0);
+
+  // ドラッグ＆ドロップで移すと保存し、再読み込みしても移動先の列に出る
+  await card(page, "カンバンA").dragTo(column(page, "保留"));
+  await expect(column(page, "保留")).toContainText("カンバンA");
+  await page.reload();
+  await expect(column(page, "保留")).toContainText("カンバンA");
+  await expect(column(page, "進行中")).not.toContainText("カンバンA");
+
+  // キーボードでは、カードからタスクの概要を開き、そこの「状態」で変える。カンバンと左パネルにも反映する
+  const changeStatusFromCard = async (label: string) => {
+    await card(page, "カンバンC")
+      .getByRole("button", { name: "カンバンC", exact: true })
+      .focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+    await page
+      .getByRole("combobox", { name: "状態", exact: true })
+      .selectOption({ label });
+    await expectProgressSaved(page);
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await expect(column(page, label)).toContainText("カンバンC");
+  };
+  await changeStatusFromCard("進行中");
 
   // 左パネルの「フィルタ」から、「進行中」か「保留」のタスクだけを出す（#208、#256）
   const filterButton = page.getByRole("button", { name: /^フィルタ/ });
@@ -2052,9 +2073,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await expect(taskRow(page, "カンバンB")).toBeVisible();
   await expect(taskRow(page, "カンバンC")).toBeVisible();
   // 状態を変えると、表示対象も変わる
-  await page
-    .getByRole("combobox", { name: "「カンバンC」の状態" })
-    .selectOption({ label: "完了" });
+  await changeStatusFromCard("完了");
   await expect(taskRow(page, "カンバンC")).toHaveCount(0);
   // カンバンは全状態の列を出す
   await expect(column(page, "完了")).toContainText("カンバンC");
