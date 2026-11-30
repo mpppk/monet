@@ -1,0 +1,402 @@
+import type {
+  LanguageModelV4,
+  LanguageModelV4CallOptions,
+  LanguageModelV4GenerateResult,
+  LanguageModelV4StreamPart,
+  LanguageModelV4StreamResult,
+  SharedV4Warning,
+} from "@ai-sdk/provider";
+import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
+import {
+  type CopilotSession,
+  createAttributedPermissionResult,
+  type PermissionHandler,
+  type PermissionRequest,
+  type SessionOptionsBase,
+} from "@microsoft/copilot-sdk";
+import { Result } from "@praha/byethrow";
+import { readCallOptions } from "../call-options.ts";
+import { collectStream } from "../collect-stream.ts";
+import { extractLatestUserPrompt } from "../convert-prompt.ts";
+import { CopilotError, type CreateCopilotClient } from "./client.ts";
+
+type CopilotSettings = {
+  createClient: CreateCopilotClient;
+  canUseTool?: CanUseTool | undefined;
+  appendSystemPrompt?: string | undefined;
+};
+
+type StreamPart = LanguageModelV4StreamPart;
+
+const permissionTool = (
+  request: PermissionRequest,
+): { name: string; input: Record<string, unknown> } => {
+  switch (request.kind) {
+    case "shell":
+      return {
+        name: "Bash",
+        input: { ...request, command: request.fullCommandText },
+      };
+    case "write":
+      return {
+        name: "Edit",
+        input: { ...request, file_path: request.fileName },
+      };
+    case "url":
+      return { name: "WebFetch", input: { ...request } };
+    default:
+      return { name: `Copilot (${request.kind})`, input: { ...request } };
+  }
+};
+
+const onPermissionRequest =
+  (
+    signal: AbortSignal,
+    canUseTool: CanUseTool | undefined,
+  ): PermissionHandler =>
+  async (request) => {
+    if (signal.aborted || canUseTool === undefined) {
+      return { kind: "user-not-available" };
+    }
+    const { name, input } = permissionTool(request);
+    const requestId = crypto.randomUUID();
+    const result = await canUseTool(name, input, {
+      signal,
+      requestId,
+      toolUseID:
+        "toolCallId" in request ? (request.toolCallId ?? requestId) : requestId,
+      ...("intention" in request ? { description: request.intention } : {}),
+    });
+    if (signal.aborted || result === null)
+      return { kind: "user-not-available" };
+    return createAttributedPermissionResult(
+      result.behavior === "allow"
+        ? { kind: "approve-once", approvedInteractively: true }
+        : { kind: "reject", feedback: result.message },
+      {
+        source: "human_response",
+        responseCapability: "interactive",
+        surface: "sdk",
+        outcome: "prompted_user",
+      },
+    );
+  };
+
+const toolNameOf = (name: string): string => {
+  switch (name) {
+    case "bash":
+    case "powershell":
+      return "Bash";
+    case "view":
+      return "Read";
+    case "edit":
+    case "str_replace_editor":
+      return "Edit";
+    case "create":
+      return "Write";
+    default:
+      return name;
+  }
+};
+
+/** Copilot のセッションイベントを Monet が使う AI SDK のストリームに変換する。 */
+const streamEvents = (
+  session: CopilotSession,
+  emit: (part: StreamPart) => void,
+) => {
+  const open = new Map<string, "text" | "reasoning">();
+  const tools = new Map<string, string>();
+  let inputTokens: number | undefined;
+  let outputTokens: number | undefined;
+  let cacheRead: number | undefined;
+  let cacheWrite: number | undefined;
+
+  const append = (kind: "text" | "reasoning", id: string, delta: string) => {
+    if (delta === "") return;
+    if (!open.has(id)) {
+      open.set(id, kind);
+      emit({ type: kind === "text" ? "text-start" : "reasoning-start", id });
+    }
+    emit({
+      type: kind === "text" ? "text-delta" : "reasoning-delta",
+      id,
+      delta,
+    });
+  };
+
+  const close = (id: string) => {
+    const kind = open.get(id);
+    if (kind === undefined) return;
+    open.delete(id);
+    emit({ type: kind === "text" ? "text-end" : "reasoning-end", id });
+  };
+
+  const unsubscribe = session.on((event) => {
+    // サブエージェントの文章は親の回答に混ぜない。
+    if (event.agentId) return;
+    switch (event.type) {
+      case "assistant.message_delta":
+        append("text", event.data.messageId, event.data.deltaContent);
+        break;
+      case "assistant.message":
+        if (!open.has(event.data.messageId)) {
+          append("text", event.data.messageId, event.data.content);
+        }
+        close(event.data.messageId);
+        break;
+      case "assistant.reasoning_delta":
+        append("reasoning", event.data.reasoningId, event.data.deltaContent);
+        break;
+      case "assistant.reasoning":
+        if (!open.has(event.data.reasoningId)) {
+          append("reasoning", event.data.reasoningId, event.data.content);
+        }
+        close(event.data.reasoningId);
+        break;
+      case "tool.execution_start": {
+        const { toolCallId, toolName, arguments: input } = event.data;
+        const name = toolNameOf(toolName);
+        tools.set(toolCallId, name);
+        emit({
+          type: "tool-call",
+          toolCallId,
+          toolName: name,
+          input: JSON.stringify(input ?? {}),
+          dynamic: true,
+          providerExecuted: true,
+        });
+        break;
+      }
+      case "tool.execution_complete": {
+        const { toolCallId, result, success, error } = event.data;
+        const name = tools.get(toolCallId);
+        if (name === undefined) break;
+        tools.delete(toolCallId);
+        emit({
+          type: "tool-result",
+          toolCallId,
+          toolName: name,
+          result:
+            result?.detailedContent ?? result?.content ?? error?.message ?? "",
+          isError: !success,
+          dynamic: true,
+        });
+        break;
+      }
+      case "assistant.usage": {
+        const usage = event.data;
+        if (usage.inputTokens !== undefined)
+          inputTokens = (inputTokens ?? 0) + usage.inputTokens;
+        if (usage.outputTokens !== undefined)
+          outputTokens = (outputTokens ?? 0) + usage.outputTokens;
+        if (usage.cacheReadTokens !== undefined)
+          cacheRead = (cacheRead ?? 0) + usage.cacheReadTokens;
+        if (usage.cacheWriteTokens !== undefined)
+          cacheWrite = (cacheWrite ?? 0) + usage.cacheWriteTokens;
+        break;
+      }
+    }
+  });
+  return {
+    finish: () => {
+      for (const id of open.keys()) close(id);
+      emit({
+        type: "finish",
+        finishReason: { unified: "stop", raw: undefined },
+        usage: {
+          inputTokens: {
+            total: inputTokens,
+            noCache:
+              inputTokens === undefined
+                ? undefined
+                : inputTokens - (cacheRead ?? 0) - (cacheWrite ?? 0),
+            cacheRead,
+            cacheWrite,
+          },
+          outputTokens: {
+            total: outputTokens,
+            text: undefined,
+            reasoning: undefined,
+          },
+        },
+      });
+    },
+    unsubscribe,
+  };
+};
+
+const reasoningEffort = (
+  reasoning: LanguageModelV4CallOptions["reasoning"],
+) => {
+  switch (reasoning) {
+    case undefined:
+    case "none":
+    case "provider-default":
+      return undefined;
+    default:
+      return reasoning;
+  }
+};
+
+export class CopilotLanguageModel implements LanguageModelV4 {
+  readonly specificationVersion = "v4";
+  readonly provider = "copilot";
+  readonly supportedUrls: Record<string, RegExp[]> = {};
+
+  constructor(
+    readonly modelId: string,
+    private readonly settings: CopilotSettings,
+  ) {}
+
+  async doGenerate(
+    options: LanguageModelV4CallOptions,
+  ): Promise<LanguageModelV4GenerateResult> {
+    const { stream, request } = await this.doStream(options);
+    const collected = await collectStream(stream);
+    if (collected.hasError) throw collected.error;
+    return {
+      content: collected.content,
+      finishReason: collected.finishReason,
+      usage: collected.usage,
+      providerMetadata: collected.providerMetadata,
+      request,
+      response: collected.response,
+      warnings: collected.warnings,
+    };
+  }
+
+  async doStream(
+    options: LanguageModelV4CallOptions,
+  ): Promise<LanguageModelV4StreamResult> {
+    const prompt = extractLatestUserPrompt(options.prompt);
+    if (Result.isFailure(prompt)) throw prompt.error;
+    const call = readCallOptions(options);
+    const warnings: SharedV4Warning[] = [...prompt.value.warnings];
+    if (prompt.value.images.length > 0) {
+      warnings.push({
+        type: "unsupported",
+        feature: "images",
+        details: "Monet は GitHub Copilot への画像送信に対応していません。",
+      });
+    }
+    const text = [call.context, prompt.value.text]
+      .filter((part) => part !== undefined && part !== "")
+      .join("\n\n");
+    const cancelled = new AbortController();
+    const signal = AbortSignal.any(
+      options.abortSignal === undefined
+        ? [cancelled.signal]
+        : [cancelled.signal, options.abortSignal],
+    );
+    const stream = new ReadableStream<StreamPart>({
+      start: (controller) => {
+        controller.enqueue({ type: "stream-start", warnings });
+        const emit = (part: StreamPart) => {
+          if (!signal.aborted) controller.enqueue(part);
+        };
+        void this.runTurn({ call, text, options, signal, emit })
+          .catch((error: unknown) => emit({ type: "error", error }))
+          .finally(() => {
+            if (!cancelled.signal.aborted) controller.close();
+          });
+      },
+      cancel: () => cancelled.abort(),
+    });
+    return { stream, request: { body: { model: this.modelId } } };
+  }
+
+  private async runTurn({
+    call,
+    text,
+    options,
+    signal,
+    emit,
+  }: {
+    call: ReturnType<typeof readCallOptions>;
+    text: string;
+    options: LanguageModelV4CallOptions;
+    signal: AbortSignal;
+    emit: (part: StreamPart) => void;
+  }): Promise<void> {
+    if (signal.aborted) return;
+    const client = this.settings.createClient();
+    let session: CopilotSession | undefined;
+    let events: ReturnType<typeof streamEvents> | undefined;
+    const stop = () => {
+      if (session === undefined) void client.forceStop().catch(() => {});
+      else void session.abort().catch(() => client.forceStop().catch(() => {}));
+    };
+    signal.addEventListener("abort", stop, { once: true });
+
+    try {
+      await client.start();
+      signal.throwIfAborted();
+      const reasoning = reasoningEffort(options.reasoning);
+      const config: SessionOptionsBase = {
+        clientName: "monet",
+        ...(this.modelId === "default" ? {} : { model: this.modelId }),
+        ...(reasoning === undefined
+          ? {}
+          : { inference: { reasoningEffort: reasoning } }),
+        ...(call.cwd === undefined ? {} : { workingDirectory: call.cwd }),
+        ...(call.additionalDirectories === undefined
+          ? {}
+          : {
+              filesystem: { additionalDirectories: call.additionalDirectories },
+            }),
+        ...(this.settings.appendSystemPrompt === undefined
+          ? {}
+          : {
+              systemMessage: {
+                mode: "append",
+                content: this.settings.appendSystemPrompt,
+              },
+            }),
+        events: { streaming: true, includeSubAgentStreamingEvents: false },
+        permissions: {
+          mode: "manual",
+          onRequest: onPermissionRequest(signal, this.settings.canUseTool),
+        },
+      };
+      session =
+        call.sessionId === undefined
+          ? await client.createSession({ ...config, name: "Monet" })
+          : await client.resumeSession(call.sessionId, config);
+      signal.throwIfAborted();
+      if (session.permissionModeResult?.mode !== "manual") {
+        throw new CopilotError({
+          detail:
+            "Copilot のツール承認を手動に設定できませんでした。Copilot CLI のバージョンと権限設定を確認してください。",
+        });
+      }
+      if (options.includeRawChunks === true) {
+        emit({
+          type: "raw",
+          rawValue: {
+            type: "system",
+            subtype: "init",
+            session_id: session.sessionId,
+          },
+        });
+      }
+      events = streamEvents(session, emit);
+      await session.sendAndWait({ prompt: text }, 60 * 60 * 1000);
+      events.finish();
+    } catch (cause) {
+      emit({
+        type: "error",
+        error:
+          cause instanceof CopilotError
+            ? cause
+            : new CopilotError({
+                detail: cause instanceof Error ? cause.message : String(cause),
+                cause,
+              }),
+      });
+    } finally {
+      signal.removeEventListener("abort", stop);
+      events?.unsubscribe();
+      await client.stop().catch(() => client.forceStop().catch(() => {}));
+    }
+  }
+}

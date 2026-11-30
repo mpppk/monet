@@ -80,6 +80,12 @@ monet mcp        # Claude Desktop 向けの MCP サーバ（stdio）を起動す
 monet --help
 ```
 
+### GitHub Copilot で会話する
+
+最新の [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli/install-copilot-cli) をインストールして、ターミナルで `copilot` を起動し、`/login` でログインします。Monet を起動し直し、新しいスレッドの入力欄の「AI」で「GitHub Copilot」を選びます。最初の送信前にモデルと推論の設定を選べます。
+
+会話を開き直すと、同じ Copilot セッションから続けられます。タスク内の会話では所属する環境の作業ディレクトリとタスクの情報を使います。CLI が求めたツールの承認は Monet の画面で許可・拒否できます。
+
 | 環境変数 | 説明 |
 | --- | --- |
 | `MONET_PORT` | 待ち受けるポート（既定: 空いているポート） |

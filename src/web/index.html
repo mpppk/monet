@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="no-referrer" />
+    <!-- 回答やノートに書かれた外部の画像を読み込ませて、URL 経由で情報を外に送らせないようにする -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="img-src 'self' data: blob:"
+    />
     <title>monet</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="stylesheet" href="./styles.css" />

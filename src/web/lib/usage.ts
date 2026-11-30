@@ -3,7 +3,7 @@ import type { ChatUIMessage } from "../../chat/chat-service.ts";
 export type UsageSummary = {
   inputTokens: number;
   outputTokens: number;
-  costUsd: number;
+  costUsd: number | undefined;
   durationMs: number;
 };
 
@@ -21,7 +21,7 @@ export const usageOf = (message: ChatUIMessage): UsageSummary | undefined => {
   return {
     inputTokens: usage?.inputTokens ?? 0,
     outputTokens: usage?.outputTokens ?? 0,
-    costUsd: claudeCode?.costUsd ?? 0,
+    costUsd: claudeCode?.costUsd,
     durationMs: claudeCode?.durationMs ?? 0,
   };
 };
@@ -36,17 +36,20 @@ export const totalUsage = (messages: readonly ChatUIMessage[]): UsageSummary =>
         : {
             inputTokens: total.inputTokens + usage.inputTokens,
             outputTokens: total.outputTokens + usage.outputTokens,
-            costUsd: total.costUsd + usage.costUsd,
+            costUsd:
+              total.costUsd === undefined && usage.costUsd === undefined
+                ? undefined
+                : (total.costUsd ?? 0) + (usage.costUsd ?? 0),
             durationMs: total.durationMs + usage.durationMs,
           };
     },
-    { inputTokens: 0, outputTokens: 0, costUsd: 0, durationMs: 0 },
+    { inputTokens: 0, outputTokens: 0, costUsd: undefined, durationMs: 0 },
   );
 
 /** 例: 「$0.0012・2.1 秒」。入出力トークン数は表示しない（#184）。 */
 export const formatUsage = (usage: UsageSummary): string =>
   [
-    `$${usage.costUsd.toFixed(4)}`,
+    ...(usage.costUsd === undefined ? [] : [`$${usage.costUsd.toFixed(4)}`]),
     ...(usage.durationMs > 0
       ? [`${(usage.durationMs / 1000).toFixed(1)} 秒`]
       : []),

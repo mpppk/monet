@@ -358,6 +358,10 @@ export const createChatService = (deps: {
           const canUseTool = approvals.createCanUseTool(
             params.chatId,
             (chunk) => writer.write(chunk),
+            {
+              cwd: params.cwd,
+              additionalDirectories: params.additionalDirectories,
+            },
           );
           // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
           const servers =

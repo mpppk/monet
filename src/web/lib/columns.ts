@@ -30,6 +30,10 @@ export type ColumnNode<T> = Column<T> & {
   parent: string;
   /** 最後に表示した順（大きいほど新しい）。隠した経路を捨てる順に使う。 */
   shownAt: number;
+  /** 子のない間は、同じ元の別のカラムに切り替えたときに取り除く。 */
+  transient?: boolean | undefined;
+  /** セッション詳細など、経路をたどる操作以外で右端に足したカラム。 */
+  auxiliary?: boolean | undefined;
   /** 開いた起点（元のカラムの中で強調する。#267）。分からなければ undefined。 */
   origin?: ColumnOrigin | undefined;
 };
@@ -80,19 +84,6 @@ const subtreeOf = <T>(
   return keys;
 };
 
-/** 表示している経路のカラムに、表示した時刻を付ける。 */
-const stamp = <T>(tree: ColumnTree<T>): ColumnTree<T> => {
-  const clock = tree.clock + 1;
-  const shown = new Set(pathOf(tree).map((node) => node.key));
-  return {
-    ...tree,
-    clock,
-    nodes: tree.nodes.map((node) =>
-      shown.has(node.key) ? { ...node, shownAt: clock } : node,
-    ),
-  };
-};
-
 /** カラムとその子孫を取り除く。表示していたなら、同じ元から開いた別の経路（最後に表示したもの）に切り替える。 */
 const removeSubtree = <T>(tree: ColumnTree<T>, key: string): ColumnTree<T> => {
   const target = tree.nodes.find((node) => node.key === key);
@@ -111,6 +102,35 @@ const removeSubtree = <T>(tree: ColumnTree<T>, key: string): ColumnTree<T> => {
     if (fallback !== undefined) active[target.parent] = fallback.key;
   }
   return { ...tree, nodes, active };
+};
+
+/** 表示した時刻を付け、切り替え前の一時的な葉を取り除く。 */
+const stamp = <T>(tree: ColumnTree<T>): ColumnTree<T> => {
+  const parents = new Set(tree.nodes.map((node) => node.parent));
+  const continued = new Set(
+    tree.nodes
+      .filter((node) => !node.auxiliary || parents.has(node.key))
+      .map((node) => node.parent),
+  );
+  let current = tree;
+  for (const node of tree.nodes) {
+    if (
+      node.transient &&
+      !continued.has(node.key) &&
+      current.active[node.parent] !== node.key
+    ) {
+      current = removeSubtree(current, node.key);
+    }
+  }
+  const clock = current.clock + 1;
+  const shown = new Set(pathOf(current).map((node) => node.key));
+  return {
+    ...current,
+    clock,
+    nodes: current.nodes.map((node) =>
+      shown.has(node.key) ? { ...node, shownAt: clock } : node,
+    ),
+  };
 };
 
 /** 隠した経路を、最後に表示したのが古いものから捨てて、カラムの数を上限に収める。 */
@@ -165,6 +185,7 @@ export const openColumn = <T>(
     from: string | "end";
     mainIdentities?: readonly string[];
     max?: number;
+    transient?: boolean | undefined;
     origin?: ColumnOrigin | undefined;
   },
 ): OpenResult<T> => {
@@ -198,6 +219,8 @@ export const openColumn = <T>(
     identities: input.identities,
     parent,
     shownAt: tree.clock,
+    transient: input.transient,
+    auxiliary: input.from === "end",
     origin: input.origin,
   } as ColumnNode<T>;
   const opened = stamp({
@@ -287,7 +310,7 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
       identities: readonly string[],
       value: T,
       from: string | "end",
-      origin?: ColumnOrigin | null,
+      options?: { origin?: ColumnOrigin | null; transient?: boolean },
     ): string => {
       const result = openColumn(current.current, {
         key: crypto.randomUUID(),
@@ -295,7 +318,11 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
         value,
         from,
         mainIdentities: mainRef.current,
-        origin: origin === null ? undefined : (origin ?? captureOrigin()),
+        transient: options?.transient,
+        origin:
+          options?.origin === null
+            ? undefined
+            : (options?.origin ?? captureOrigin()),
       });
       update(result.tree);
       show(result.key, result.kind === "existing");

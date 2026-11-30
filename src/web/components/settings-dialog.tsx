@@ -41,18 +41,20 @@ const ClaudeInfo = ({ claude }: { claude: ClaudeStatus | undefined }) => {
 };
 
 /**
- * 設定の「一般」（#170）。Claude Code のバージョン・契約プランと、テーマの切り替え。
+ * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
  */
 export const GeneralSettingsDialog = ({
   open,
   onClose,
+  version,
   claude,
   theme,
   onThemeChange,
 }: {
   open: boolean;
   onClose: () => void;
+  version: string | undefined;
   claude: ClaudeStatus | undefined;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
@@ -65,6 +67,10 @@ export const GeneralSettingsDialog = ({
     title="一般"
     description="monet 全体の設定です。"
   >
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 text-sm">
+      <dt className="text-muted-foreground">monet バージョン</dt>
+      <dd>{version ?? "確認中…"}</dd>
+    </dl>
     <section aria-label="Claude Code" className="grid gap-2 text-sm">
       <h3 className="font-medium">Claude Code</h3>
       <ClaudeInfo claude={claude} />
