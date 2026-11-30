@@ -578,6 +578,7 @@ describe("list_tasks・get_task の JSON（#308）", () => {
           name: "同期するタスク",
           status: "in_progress",
           archived: false,
+          due_date: null,
           environment: {
             environment_id: task.environmentId,
             name: environment?.name,
@@ -598,6 +599,7 @@ describe("list_tasks・get_task の JSON（#308）", () => {
       name: "同期するタスク",
       status: "in_progress",
       archived: false,
+      due_date: null,
       environment: {
         environment_id: task.environmentId,
         name: environment?.name,
@@ -616,6 +618,58 @@ describe("list_tasks・get_task の JSON（#308）", () => {
     );
     expect((await call("list_tasks", { format: "xml" })).isError).toBe(true);
   });
+});
+
+test("MCP で完了期限を設定・変更・解除できる（#305）", async () => {
+  const repos = reposOf(":memory:");
+  const { call } = await connect(repos, tempDir());
+  const taskId = idOf(
+    (
+      await call("create_task", {
+        name: "期限つきのタスク",
+        due_date: "2028-02-29",
+      })
+    ).text,
+    "task_id",
+  );
+  const detail = async () =>
+    JSON.parse(
+      (
+        await call("get_task", {
+          task_id: taskId,
+          format: "json",
+        })
+      ).text,
+    );
+
+  expect((await call("list_tasks")).text).toContain("完了期限: 2028-02-29");
+  expect((await detail()).due_date).toBe("2028-02-29");
+  expect(
+    (
+      await call("update_task", {
+        task_id: taskId,
+        name: "変えてはいけない名前",
+        due_date: "2027-02-29",
+      })
+    ).isError,
+  ).toBe(true);
+  expect(await detail()).toMatchObject({
+    name: "期限つきのタスク",
+    due_date: "2028-02-29",
+  });
+
+  const batch = await call("update_tasks", {
+    tasks: [
+      { task_id: taskId, due_date: "2028-02-30" },
+      { task_id: taskId, due_date: "2028-03-01" },
+    ],
+  });
+  expect(batch.text).toContain("2 件中 1 件を更新しました");
+  expect((await detail()).due_date).toBe("2028-03-01");
+  await call("update_task", { task_id: taskId, status: "done" });
+  expect((await detail()).due_date).toBe("2028-03-01");
+  await call("update_task", { task_id: taskId, due_date: null });
+  expect((await detail()).due_date).toBeNull();
 });
 
 describe("create_tasks・update_tasks で複数のタスクを一度に扱う（#310）", () => {

@@ -221,6 +221,7 @@ describe("migration 0012_environments", () => {
       "0019_chat_context_usage",
       "0020_chat_archive",
       "0021_chat_agent",
+      "0022_task_due_date",
     ]);
     const db = drizzle(sqlite, { schema });
     const repo = createEnvironmentRepository(db);
@@ -331,6 +332,7 @@ describe("Wiki を使わない環境（#232）", () => {
       "0019_chat_context_usage",
       "0020_chat_archive",
       "0021_chat_agent",
+      "0022_task_due_date",
     ]);
     expect(
       sqlite.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get(),

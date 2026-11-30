@@ -120,6 +120,8 @@ export const tasks = sqliteTable(
     progressNote: text("progress_note").notNull().default(""),
     /** ゴール（任意）。 */
     nextAction: text("next_action").notNull().default(""),
+    /** 完了期限。時刻を持たない YYYY-MM-DD の日付（#305）。 */
+    dueDate: text("due_date"),
     /** 状態・進捗メモ・ゴールを最後に変えた日時。まだ変えていなければ null。 */
     progressUpdatedAt: integer("progress_updated_at", { mode: "timestamp_ms" }),
     /**

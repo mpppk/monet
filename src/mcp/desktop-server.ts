@@ -17,7 +17,11 @@ import { createQueueRepository } from "../db/queue-repository.ts";
 import { TASK_STATUSES } from "../db/schema.ts";
 import { createTaskRepository } from "../db/task-repository.ts";
 import { createWikiRepository } from "../db/wiki-repository.ts";
-import { MAX_TASK_NAME_LENGTH } from "../task/inputs.ts";
+import {
+  MAX_TASK_NAME_LENGTH,
+  taskDueDate,
+  taskUpdateFields,
+} from "../task/inputs.ts";
 import {
   chatIsGenerating,
   createTaskEventPublisher,
@@ -50,6 +54,7 @@ export const DESKTOP_TOOL_INSTRUCTIONS = [
   "- 依頼の対象のタスクやノートが曖昧なとき（候補が複数ある・名前が一致しないなど）は、候補を利用者に示して確認してから書き込む。推測で書き込まない。",
   "- Wiki は、そのタスクが参照するものを使う。編集の前に read_page で最新の本文を読む。一部の書き換えは edit_page、全体は update_page、新しいノートは create_page。",
   "- タスクの作成では、既存の環境に入れるなら list_environments で environment_id を確かめる。指定しなければ、タスクと同じ名前の環境と Wiki を新しく作る。",
+  "- 完了期限（due_date）は YYYY-MM-DD。update_task で解除するときは null を指定する。",
   `- 多くのタスクを作る・更新するときは create_tasks・update_tasks で ${MAX_BATCH_TASKS} 件ずつまとめる。結果の要素ごとの成否を確かめ、失敗した要素は理由を直して呼び直す。`,
   "- update_task では、利用者が変えるように求めた項目だけを指定する（指定しなかった項目は変わらない）。environment_id を変えると、参照する Wiki も移った環境のものになる。",
   `- 状態は ${TASK_STATUSES.map((s) => `${s}（${TASK_STATUS_LABELS[s]}）`).join("・")} のどれか。`,
@@ -110,6 +115,7 @@ const createTaskFields = {
     .describe(`最初の状態（省略すると not_started）。${STATUS_CODES}`),
   progress_note: z.string().optional().describe("最初の進捗メモ"),
   goal: z.string().optional().describe("ゴール（達成の条件）"),
+  due_date: taskDueDate.optional().describe("完了期限（YYYY-MM-DD）"),
   links: z
     .array(
       z.object({
@@ -131,6 +137,9 @@ const updateTaskFields = {
   status: statusSchema.optional().describe(`状態。${STATUS_CODES}`),
   progress_note: z.string().optional().describe("進捗メモ全体（置き換える）"),
   goal: z.string().optional().describe("ゴール（置き換える）"),
+  due_date: taskUpdateFields.dueDate.describe(
+    "完了期限（YYYY-MM-DD、null で解除）",
+  ),
   environment_id: z
     .string()
     .optional()
@@ -166,7 +175,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "タスクの一覧",
       description:
-        "monet のタスク（名前・task_id・状態・環境）を返す。query（タスク名か環境名の部分一致）・status（状態）・environment_id（環境）で絞り込める。指定した条件をすべて満たすタスクだけを返す。",
+        "monet のタスク（名前・task_id・状態・完了期限・環境）を返す。query（タスク名か環境名の部分一致）・status（状態）・environment_id（環境）で絞り込める。指定した条件をすべて満たすタスクだけを返す。",
       inputSchema: {
         query: z.string().optional().describe("絞り込む文字列（部分一致）"),
         status: z
@@ -203,7 +212,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "タスクの情報",
       description:
-        "タスクの名前・状態・進捗メモ・ゴール・関連リンク（id・表示名・URL）と、所属の環境・参照する Wiki を返す。",
+        "タスクの名前・状態・進捗メモ・ゴール・完了期限・関連リンク（id・表示名・URL）と、所属の環境・参照する Wiki を返す。",
       inputSchema: { task_id: taskId, format: formatSchema },
       annotations: READ_ONLY,
     },
@@ -214,7 +223,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "タスクを作成",
       description:
-        "monet にタスクを作る。environment_id を指定するとその環境に入れ、指定しなければタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。状態・進捗メモ・ゴール・関連リンクも一緒に指定できる（省略した項目は初期値）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
+        "monet にタスクを作る。environment_id を指定するとその環境に入れ、指定しなければタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。状態・進捗メモ・ゴール・完了期限・関連リンクも一緒に指定できる（省略した項目は初期値）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
       inputSchema: createTaskFields,
       annotations: WRITE,
     },
@@ -225,7 +234,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "タスクを編集",
       description:
-        "タスクの名前・状態・進捗メモ・ゴール・所属の環境を更新する。指定した項目だけを変える。環境を変えると、参照する Wiki も移った環境のものになる。",
+        "タスクの名前・状態・進捗メモ・ゴール・完了期限・所属の環境を更新する。指定した項目だけを変える。環境を変えると、参照する Wiki も移った環境のものになる。",
       inputSchema: updateTaskFields,
       annotations: WRITE,
     },
@@ -238,7 +247,13 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
       description: `複数のタスクを 1 回で作る（${MAX_BATCH_TASKS} 件まで。超えたら何も作らずにエラーを返す）。各要素は create_task と同じ項目。要素ごとに処理し、1 件が失敗してもほかの要素は作る（失敗した要素は作らない）。結果に、要素ごとの成否と task_id、失敗した理由を返す。外部のタスク管理との同期など、多くのタスクを作るときに使う。`,
       inputSchema: {
         tasks: z
-          .array(z.object({ ...createTaskFields, status: batchStatus }))
+          .array(
+            z.object({
+              ...createTaskFields,
+              status: batchStatus,
+              due_date: z.string().optional(),
+            }),
+          )
           .describe(`作るタスク（${MAX_BATCH_TASKS} 件まで）`),
       },
       annotations: WRITE,
@@ -252,7 +267,13 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
       description: `複数のタスクを 1 回で更新する（${MAX_BATCH_TASKS} 件まで。超えたら何も変えずにエラーを返す）。各要素は task_id と、update_task と同じ項目（指定した項目だけを変える）。要素ごとに処理し、1 件が失敗してもほかの要素は更新する。結果に、要素ごとの成否と task_id、失敗した理由を返す。`,
       inputSchema: {
         tasks: z
-          .array(z.object({ ...updateTaskFields, status: batchStatus }))
+          .array(
+            z.object({
+              ...updateTaskFields,
+              status: batchStatus,
+              due_date: z.string().nullable().optional(),
+            }),
+          )
           .describe(`更新するタスク（${MAX_BATCH_TASKS} 件まで）`),
       },
       annotations: WRITE,

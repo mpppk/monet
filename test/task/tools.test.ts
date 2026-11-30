@@ -82,6 +82,23 @@ describe("タスクのツール（#187）", () => {
     });
   });
 
+  test("会話のタスクの完了期限だけを更新し、日付をそのまま返す（#305）", () => {
+    const { tasks, task, other, handlers } = setup();
+    expect(unwrap(handlers.getTask())).toContain("完了期限: （なし）");
+    expect(reason(handlers.updateTask({ due_date: "2027-02-29" }))).toContain(
+      "YYYY-MM-DD",
+    );
+    expect(unwrap(handlers.updateTask({ due_date: "2028-02-29" }))).toContain(
+      "完了期限: （なし） → 2028-02-29",
+    );
+    expect(unwrap(handlers.getTask())).toContain("完了期限: 2028-02-29");
+    expect(unwrap(tasks.getTask(task.id)).progressUpdatedAt).toBeNull();
+    expect(unwrap(tasks.getTask(other.id)).dueDate).toBeNull();
+    expect(unwrap(handlers.updateTask({ due_date: null }))).toContain(
+      "完了期限: 2028-02-29 → （なし）",
+    );
+  });
+
   test("関連リンクを追加・編集し、一覧と id を読める", () => {
     const { tasks, task, handlers } = setup();
     expect(

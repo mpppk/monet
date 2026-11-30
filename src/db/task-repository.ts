@@ -105,6 +105,7 @@ export const createTaskRepository = (
       progressNote?: string | undefined;
       nextAction?: string | undefined;
     };
+    dueDate?: string | undefined;
     /** 最初の関連リンク（#309）。タスクと同じトランザクションで作る。 */
     links?: readonly { url: string; label: string | null }[];
   }): Result.Result<TaskRow, EnvironmentNotFoundError | DatabaseError> =>
@@ -145,6 +146,7 @@ export const createTaskRepository = (
               ...(progress.nextAction === undefined
                 ? {}
                 : { nextAction: progress.nextAction }),
+              dueDate: input.dueDate ?? null,
               ...(hasProgress ? { progressUpdatedAt: now } : {}),
               createdAt: now,
               updatedAt: now,
@@ -341,8 +343,8 @@ export const createTaskRepository = (
     ),
 
   /**
-   * 進捗（状態・進捗メモ・ゴール）を更新する。指定した項目だけを変え、
-   * 進捗の最終更新日時を今にする。会話の送信など、ほかの操作では変わらない。
+   * 進捗と完了期限のうち、指定した項目だけを更新する。
+   * 進捗の最終更新日時と更新イベントは、状態・進捗メモ・ゴールの更新に限る。
    */
   updateProgress: (
     taskId: string,
@@ -350,6 +352,7 @@ export const createTaskRepository = (
       status?: TaskStatus;
       progressNote?: string;
       nextAction?: string;
+      dueDate?: string | null;
     },
     /** 更新の出どころ（タスクの更新イベントに載せる。#313）。 */
     origin: TaskUpdateOrigin = { source: "task_screen" },
@@ -357,11 +360,14 @@ export const createTaskRepository = (
     Result.pipe(
       run(() => {
         const now = new Date();
-        const before = db
-          .select()
-          .from(tasks)
-          .where(eq(tasks.id, taskId))
-          .get();
+        const updatesProgress =
+          progress.dueDate === undefined ||
+          progress.status !== undefined ||
+          progress.progressNote !== undefined ||
+          progress.nextAction !== undefined;
+        const before = updatesProgress
+          ? db.select().from(tasks).where(eq(tasks.id, taskId)).get()
+          : undefined;
         const after = db
           .update(tasks)
           .set({
@@ -374,7 +380,10 @@ export const createTaskRepository = (
             ...(progress.nextAction === undefined
               ? {}
               : { nextAction: progress.nextAction }),
-            progressUpdatedAt: now,
+            ...(progress.dueDate === undefined
+              ? {}
+              : { dueDate: progress.dueDate }),
+            ...(updatesProgress ? { progressUpdatedAt: now } : {}),
             updatedAt: now,
           })
           .where(eq(tasks.id, taskId))

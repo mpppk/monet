@@ -10,12 +10,23 @@ export const MAX_TASK_NAME_LENGTH = 100;
 
 export const taskName = z.string().trim().min(1).max(MAX_TASK_NAME_LENGTH);
 
+const DATE_ERROR = "実在する日付を YYYY-MM-DD 形式で指定してください。";
+
+export const taskDueDate = z.iso
+  .date({ error: DATE_ERROR })
+  .refine((date) => !date.startsWith("0000-"), DATE_ERROR);
+
 /** 進捗の項目。指定した項目だけを変える。 */
 export const taskProgressFields = {
   status: z.enum(TASK_STATUSES).optional(),
   progressNote: z.string().max(20_000).optional(),
   /** ゴール（達成の条件）。Claude Code の `/goal` の条件の上限にそろえる（#198）。 */
   nextAction: z.string().trim().max(4000).optional(),
+};
+
+export const taskUpdateFields = {
+  ...taskProgressFields,
+  dueDate: taskDueDate.nullable().optional(),
 };
 
 /** 関連リンクの入力。URL は http / https だけ。表示名は空なら null（URL を表示する）。 */

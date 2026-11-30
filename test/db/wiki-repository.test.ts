@@ -182,6 +182,7 @@ test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持
     "0019_chat_context_usage",
     "0020_chat_archive",
     "0021_chat_agent",
+    "0022_task_due_date",
   ]);
   const db = drizzle(sqlite, { schema });
   const repoTasks = createTaskRepository(db);

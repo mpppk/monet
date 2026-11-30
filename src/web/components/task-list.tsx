@@ -212,6 +212,14 @@ export const TaskList = ({
                               </>
                             )}
                           </p>
+                          {task.dueDate !== null && (
+                            <span className="text-muted-foreground text-xs">
+                              完了期限:{" "}
+                              <time dateTime={task.dueDate}>
+                                {task.dueDate}
+                              </time>
+                            </span>
+                          )}
                           <span className="text-muted-foreground text-xs">
                             最終更新: {formatDateTime(task.progressUpdatedAt)}
                           </span>
