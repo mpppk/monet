@@ -9,6 +9,7 @@
 import { homedir } from "node:os";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
+import type * as z from "zod";
 import type { DatabaseError } from "../db/chat-repository.ts";
 import {
   EnvironmentNotFoundError,
@@ -25,7 +26,7 @@ import {
   type DirectoryError,
   normalizeDirectories,
 } from "../environment/directories.ts";
-import { taskName } from "../task/inputs.ts";
+import { taskLinkInput, taskName, taskProgressFields } from "../task/inputs.ts";
 import { createTaskToolHandlers, type TaskToolError } from "../task/tools.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { createWikiToolHandlers, type WikiToolError } from "../wiki/tools.ts";
@@ -60,6 +61,9 @@ export type DesktopToolDeps = {
 
 const fail = (reason: string) =>
   Result.fail(new DesktopToolInputError({ reason }));
+
+/** create_task で一度に追加できる関連リンクの数（#309）。 */
+export const MAX_CREATE_LINKS = 20;
 
 /** タスクの選び方。対象が分からないときのエラーに添える。 */
 const HOW_TO_PICK_TASK =
@@ -260,18 +264,66 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       name: string;
       environment_id?: string | undefined;
       directory?: string | undefined;
+      status?: TaskStatus | undefined;
+      progress_note?: string | undefined;
+      goal?: string | undefined;
+      links?:
+        | readonly { url: string; label?: string | undefined }[]
+        | undefined;
     }): Result.Result<string, DesktopToolError> => {
-      const name = taskName.safeParse(input.name);
-      if (!name.success) {
-        return fail(
-          `name: ${name.error.issues[0]?.message ?? "不正な値です。"}`,
+      // 作る前にすべての値を確かめ、不正な値があれば何も作らない（#309）
+      const problems: string[] = [];
+      const check = <T>(
+        field: string,
+        parsed:
+          | { success: true; data: T }
+          | { success: false; error: z.ZodError },
+      ): T | undefined => {
+        if (parsed.success) return parsed.data;
+        problems.push(
+          `${field}: ${parsed.error.issues[0]?.message ?? "不正な値です。"}`,
+        );
+        return undefined;
+      };
+      const name = check("name", taskName.safeParse(input.name));
+      const status = check(
+        "status",
+        taskProgressFields.status.safeParse(input.status),
+      );
+      const progressNote = check(
+        "progress_note",
+        taskProgressFields.progressNote.safeParse(input.progress_note),
+      );
+      const goal = check(
+        "goal",
+        taskProgressFields.nextAction.safeParse(input.goal),
+      );
+      if ((input.links?.length ?? 0) > MAX_CREATE_LINKS) {
+        problems.push(
+          `links: 一度に追加できる関連リンクは ${MAX_CREATE_LINKS} 件までです。`,
         );
       }
+      const links = (input.links ?? []).flatMap((link, i) => {
+        const parsed = check(`links[${i}]`, taskLinkInput.safeParse(link));
+        return parsed === undefined ? [] : [parsed];
+      });
       if (input.environment_id !== undefined && input.directory !== undefined) {
-        return fail(
+        problems.push(
           "environment_id と directory は同時に指定できません。既存の環境に入れるなら environment_id、新しい環境を作るなら directory（省略可）を指定してください。",
         );
       }
+      if (problems.length > 0 || name === undefined) {
+        return fail(
+          [
+            "タスクは作成していません。次の値を直してください。",
+            ...problems,
+          ].join("\n"),
+        );
+      }
+      const extra = {
+        progress: { status, progressNote, nextAction: goal },
+        links,
+      };
       const created =
         input.environment_id === undefined
           ? Result.pipe(
@@ -280,22 +332,33 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
                 input.directory ?? deps.defaultDirectory ?? homedir(),
               ]),
               Result.andThen((directories) =>
-                tasks.createTask({ name: name.data, directories }),
+                tasks.createTask({ name, directories, ...extra }),
               ),
             )
           : Result.pipe(
               environmentOf(input.environment_id),
               Result.andThen((environment) =>
                 tasks.createTask({
-                  name: name.data,
+                  name,
                   environmentId: environment.id,
+                  ...extra,
                 }),
               ),
             );
       return Result.pipe(
         created,
         Result.andThen(describeTask),
-        Result.map((text) => `タスクを作成しました。\n${text}`),
+        Result.map((text) =>
+          [
+            "タスクを作成しました。",
+            links.length > 0
+              ? `関連リンクを ${links.length} 件追加しました（id は下の関連リンクの一覧にあります）。`
+              : undefined,
+            text,
+          ]
+            .filter((line) => line !== undefined)
+            .join("\n"),
+        ),
       );
     },
 

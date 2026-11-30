@@ -5,7 +5,10 @@
 import * as z from "zod";
 import { TASK_STATUSES } from "../db/schema.ts";
 
-export const taskName = z.string().trim().min(1).max(100);
+/** タスクの名前の上限（文字数）。 */
+export const MAX_TASK_NAME_LENGTH = 100;
+
+export const taskName = z.string().trim().min(1).max(MAX_TASK_NAME_LENGTH);
 
 /** 進捗の項目。指定した項目だけを変える。 */
 export const taskProgressFields = {

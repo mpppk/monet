@@ -341,6 +341,102 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
   }, 20_000);
 });
 
+describe("create_task で進捗と関連リンクも指定する（#309）", () => {
+  test("1 回の呼び出しで、状態・進捗メモ・ゴール・関連リンクを持つタスクを作る", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const created = await call("create_task", {
+      name: "外部の同期",
+      status: "in_progress",
+      progress_note: "初回の同期を始めた",
+      goal: "  すべてのタスクが monet にある  ",
+      links: [
+        { url: "https://example.com/board", label: "ボード" },
+        { url: "https://example.com/doc" },
+      ],
+    });
+    expect(created.isError).toBe(false);
+    const taskId = idOf(created.text, "task_id");
+    expect(created.text).toContain("関連リンクを 2 件追加しました");
+    const task = unwrap(repos.tasks.getTask(taskId));
+    expect(task).toMatchObject({
+      status: "in_progress",
+      progressNote: "初回の同期を始めた",
+      nextAction: "すべてのタスクが monet にある",
+    });
+    expect(task.progressUpdatedAt).not.toBeNull();
+    const links = unwrap(repos.tasks.listLinks(taskId));
+    expect(links.map((link) => [link.url, link.label])).toEqual([
+      ["https://example.com/board", "ボード"],
+      ["https://example.com/doc", null],
+    ]);
+    // 結果に、追加した関連リンクの id を返す
+    for (const link of links) expect(created.text).toContain(link.id);
+  });
+
+  test("不正な値があれば、タスクも環境も作らず、どの値が不正かを返す", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const counts = () => ({
+      tasks: unwrap(repos.tasks.listTasks()).length,
+      environments: unwrap(repos.environments.listEnvironments()).length,
+    });
+    const before = counts();
+    const invalid = await call("create_task", {
+      name: "あ".repeat(101),
+      goal: "g",
+      links: [
+        { url: "https://example.com/ok" },
+        { url: "ftp://example.com/file" },
+      ],
+    });
+    expect(invalid.isError).toBe(true);
+    expect(invalid.text).toContain("タスクは作成していません");
+    expect(invalid.text).toContain("name:");
+    expect(invalid.text).toContain("links[1]");
+    expect(invalid.text).not.toContain("links[0]");
+    expect(counts()).toEqual(before);
+
+    const badStatus = await call("create_task", {
+      name: "状態が不正",
+      status: "finished",
+    });
+    expect(badStatus.isError).toBe(true);
+    expect(badStatus.text).toContain("status");
+    expect(counts()).toEqual(before);
+
+    const tooMany = await call("create_task", {
+      name: "リンクが多すぎる",
+      links: Array.from({ length: 21 }, (_, i) => ({
+        url: `https://example.com/${i}`,
+      })),
+    });
+    expect(tooMany.isError).toBe(true);
+    expect(tooMany.text).toContain("20 件まで");
+    expect(counts()).toEqual(before);
+  });
+
+  test("新しい項目を指定しなければ、今までどおり初期値で作る", async () => {
+    const repos = reposOf(":memory:");
+    const { call, client } = await connect(repos, tempDir());
+    const created = await call("create_task", { name: "ふつうのタスク" });
+    const task = unwrap(repos.tasks.getTask(idOf(created.text, "task_id")));
+    expect(task).toMatchObject({
+      status: "not_started",
+      progressNote: "",
+      nextAction: "",
+      progressUpdatedAt: null,
+    });
+    expect(unwrap(repos.tasks.listLinks(task.id))).toEqual([]);
+    // ツールの説明に、名前の上限を書く
+    const { tools } = await client.listTools();
+    for (const name of ["create_task", "update_task"]) {
+      const tool = tools.find((t) => t.name === name);
+      expect(JSON.stringify(tool?.inputSchema)).toContain("100 文字まで");
+    }
+  });
+});
+
 describe("list_tasks の絞り込み（#311）", () => {
   test("状態・環境・query を組み合わせて絞り込み、先頭に件数を書く", async () => {
     const repos = reposOf(":memory:");
