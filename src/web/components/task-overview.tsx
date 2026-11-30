@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
+import { TaskTags } from "./tags.tsx";
 import { TaskLinks } from "./task-links.tsx";
 import { TaskDescription, TaskProgress } from "./task-progress.tsx";
 import { Button } from "./ui/button.tsx";
@@ -17,7 +18,10 @@ export const TaskOverview = ({
   onNewChat,
   onChanged,
   onRestore,
+  onManageTags,
 }: {
+  /** タグの管理（設定の「タグ」）を開く（#361）。 */
+  onManageTags?: (() => void) | undefined;
   api: ApiClient;
   task: TaskDto;
   /** 進捗を保存したあと、タスクを取り直す。 */
@@ -51,6 +55,13 @@ export const TaskOverview = ({
           )}
         </div>
       </header>
+
+      <TaskTags
+        api={api}
+        task={task}
+        onChanged={onChanged}
+        onManageTags={onManageTags}
+      />
 
       <TaskDescription
         key={task.id}

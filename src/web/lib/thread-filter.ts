@@ -11,6 +11,7 @@ import { TASK_STATUS_LABELS, TASK_STATUS_ORDER } from "./task-status.ts";
 export type FilterField =
   | "environment"
   | "taskStatus"
+  | "tag"
   | "threadState"
   | "archived";
 export type FilterOperator = "=" | "!=";
@@ -31,6 +32,11 @@ export type FilterGroup = {
 
 /** 環境が無い（未所属・環境の無いタスク）ことを表す値。 */
 export const NO_ENVIRONMENT = "none";
+/** タグが無い（未所属・タグの無いタスク）ことを表す値（#361）。 */
+export const NO_TAG = "none";
+
+/** 条件の値に使うタグ（#361）。 */
+export type FilterTag = { id: string; title: string };
 
 /** スレッドの状態。生成中（承認待ちを含む）・正常に回答が終わって未読・既読。 */
 export type ThreadState = "running" | "unread" | "read";
@@ -54,20 +60,23 @@ export const ARCHIVE_LABELS: Record<(typeof ARCHIVE_VALUES)[number], string> = {
 export const FIELD_LABELS: Record<FilterField, string> = {
   environment: "環境",
   taskStatus: "タスクの進捗",
+  tag: "タグ",
   threadState: "スレッドの状態",
   archived: "スレッドのアーカイブ",
 };
 export const FIELDS: readonly FilterField[] = [
   "environment",
   "taskStatus",
+  "tag",
   "threadState",
   "archived",
 ];
 
-/** 条件の値の選択肢。環境は Monet に登録済みのものと「環境なし」。 */
+/** 条件の値の選択肢。環境は Monet に登録済みのものと「環境なし」、タグは各タグと「タグなし」。 */
 export const valueOptions = (
   field: FilterField,
   environments: readonly { id: string; name: string }[],
+  tags: readonly FilterTag[] = [],
 ): { value: string; label: string }[] => {
   switch (field) {
     case "environment":
@@ -83,6 +92,11 @@ export const valueOptions = (
         value: status,
         label: TASK_STATUS_LABELS[status],
       }));
+    case "tag":
+      return [
+        ...tags.map((tag) => ({ value: tag.id, label: tag.title })),
+        { value: NO_TAG, label: "タグなし" },
+      ];
     case "threadState":
       return THREAD_STATES.map((state) => ({
         value: state,
@@ -107,11 +121,12 @@ export const emptyFilter = (): FilterGroup => ({
 export const newRule = (
   field: FilterField,
   environments: readonly { id: string; name: string }[],
+  tags: readonly FilterTag[] = [],
 ): FilterRule => ({
   id: newId(),
   field,
   operator: "=",
-  value: valueOptions(field, environments)[0]?.value ?? "",
+  value: valueOptions(field, environments, tags)[0]?.value ?? "",
 });
 
 const isGroup = (item: FilterRule | FilterGroup): item is FilterGroup =>
@@ -123,6 +138,8 @@ export type FilterSubject = {
   environmentId: string | null;
   /** 所属タスクの進捗（未所属は null）。 */
   taskStatus: TaskStatus | null;
+  /** 所属タスクのタグ（未所属・無ければ空。#361）。 */
+  tagIds?: readonly string[] | undefined;
   /** スレッドの状態。どれにも当たらない（エラー・まだ回答が無い）ときや、タスクだけのときは null。 */
   threadState: ThreadState | null;
   /** スレッドがアーカイブ済みか。タスクだけのときは false。 */
@@ -130,6 +147,13 @@ export type FilterSubject = {
 };
 
 const matchesRule = (rule: FilterRule, subject: FilterSubject): boolean => {
+  // タグは複数持てるので、持っているか（= ）・持っていないか（≠）で比べる
+  if (rule.field === "tag") {
+    const tagIds = subject.tagIds ?? [];
+    const has =
+      rule.value === NO_TAG ? tagIds.length === 0 : tagIds.includes(rule.value);
+    return rule.operator === "=" ? has : !has;
+  }
   const actual = (() => {
     switch (rule.field) {
       case "environment":
@@ -192,7 +216,7 @@ export const showsThread = (
  */
 export const showsTaskWithoutThreads = (
   group: FilterGroup,
-  subject: Pick<FilterSubject, "environmentId" | "taskStatus">,
+  subject: Pick<FilterSubject, "environmentId" | "taskStatus" | "tagIds">,
 ): boolean => {
   const fields = fieldsOf(group);
   if (fields.has("threadState") || fields.has("archived")) return false;
@@ -236,13 +260,14 @@ export const describeFilter = (
   group: FilterGroup,
   environments: readonly { id: string; name: string }[],
   nested = false,
+  tags: readonly FilterTag[] = [],
 ): string => {
   const parts = group.rules
     .filter((item) => !(isGroup(item) && isEmptyFilter(item)))
     .map((item) => {
-      if (isGroup(item)) return describeFilter(item, environments, true);
+      if (isGroup(item)) return describeFilter(item, environments, true, tags);
       const label =
-        valueOptions(item.field, environments).find(
+        valueOptions(item.field, environments, tags).find(
           (option) => option.value === item.value,
         )?.label ?? "（不明）";
       return `${FIELD_LABELS[item.field]} ${item.operator === "=" ? "=" : "≠"} ${label}`;
@@ -251,6 +276,21 @@ export const describeFilter = (
   const text = parts.join(group.combinator === "and" ? " かつ " : " または ");
   return nested && parts.length > 1 ? `（${text}）` : text;
 };
+
+/** 左ペインのタスクのまとめ方（#361）。 */
+export type SidebarGrouping = "none" | "environment" | "tag";
+export const SIDEBAR_GROUPINGS: readonly SidebarGrouping[] = [
+  "none",
+  "environment",
+  "tag",
+];
+export const SIDEBAR_GROUPING_LABELS: Record<SidebarGrouping, string> = {
+  none: "まとめない",
+  environment: "環境ごと",
+  tag: "タグごと",
+};
+export const isSidebarGrouping = (value: string): value is SidebarGrouping =>
+  (SIDEBAR_GROUPINGS as readonly string[]).includes(value);
 
 /** 「未所属のスレッドを表示」をオフにしているときの、条件の説明（#362）。 */
 export const UNASSIGNED_HIDDEN_LABEL = "未所属のスレッドを表示しない";

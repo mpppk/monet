@@ -291,6 +291,37 @@ describe("絞り込みの条件（#256）", () => {
     expect(isDefaultFilterState({ ...plain, sort: "due_nearest" })).toBe(false);
   });
 
+  test("タグで絞り込む。複数のタグを持つタスクはどれかが当てはまれば出し、「タグなし」はタグの無いタスクと未所属（#361）", () => {
+    const byTag = (value: string, operator: "=" | "!=" = "=") => ({
+      id: "root",
+      combinator: "and" as const,
+      rules: [rule("tag", value, operator)],
+    });
+    const tagged = subject({ tagIds: ["research", "docs"] });
+    const plain = subject({ tagIds: [] });
+    const unassigned = subject({ environmentId: null, taskStatus: null });
+    expect(matchesFilter(byTag("research"), tagged)).toBe(true);
+    expect(matchesFilter(byTag("bug"), tagged)).toBe(false);
+    expect(matchesFilter(byTag("research", "!="), tagged)).toBe(false);
+    expect(matchesFilter(byTag("bug", "!="), tagged)).toBe(true);
+    expect(matchesFilter(byTag("none"), plain)).toBe(true);
+    expect(matchesFilter(byTag("none"), unassigned)).toBe(true);
+    expect(matchesFilter(byTag("none"), tagged)).toBe(false);
+    expect(
+      showsTaskWithoutThreads(byTag("docs"), {
+        environmentId: "dev",
+        taskStatus: "in_progress",
+        tagIds: ["docs"],
+      }),
+    ).toBe(true);
+    expect(
+      describeFilter(byTag("research"), environments, false, [
+        { id: "research", title: "調査" },
+      ]),
+    ).toBe("タグ = 調査");
+    expect(describeFilter(byTag("none"), environments)).toBe("タグ = タグなし");
+  });
+
   test("条件を id で書き換え・取り除く", () => {
     const changed = updateIn(devActive, "g", (item) =>
       "rules" in item ? { ...item, combinator: "and" } : item,
