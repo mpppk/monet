@@ -1447,6 +1447,23 @@ export const router = {
     }),
   },
   preferences: {
+    /** サイドバーのピン留め。直近にピン留めしたタスクから返す（#318）。 */
+    pinnedTaskIds: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.pinnedTaskIds(), ERROR_CODES),
+    ),
+    setTaskPinned: base
+      .input(z.object({ id: z.string().min(1), pinned: z.boolean() }))
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          Result.pipe(
+            context.tasks.getTask(input.id),
+            Result.andThen(() =>
+              context.preferences.setTaskPinned(input.id, input.pinned),
+            ),
+          ),
+          ERROR_CODES,
+        ),
+      ),
     /** 新規スレッドの初期値にする、最後に選んだモデルと effort（#164）。まだ無ければ null。 */
     chatDefaults: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.chatDefaults(), ERROR_CODES),

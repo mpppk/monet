@@ -228,6 +228,22 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
   const [chats, setChats] = useState<ChatDto[]>([]);
   const [tasks, setTasks] = useState<TaskDto[]>();
+  const [pinnedTaskIds, setPinnedTaskIds] = useState<string[]>();
+  useEffect(() => {
+    let cancelled = false;
+    void api.preferences
+      .pinnedTaskIds()
+      .then((ids) => {
+        if (!cancelled) setPinnedTaskIds(ids);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+  const setTaskPinned = async (id: string, pinned: boolean) => {
+    setPinnedTaskIds(await api.preferences.setTaskPinned({ id, pinned }));
+  };
   const [path, setPath] = useState(() => window.location.pathname);
   const selectedId = chatIdFromPath(path);
   const wikiRoute = wikiFromPath(path);
@@ -668,6 +684,8 @@ export const App = ({ api }: { api: ApiClient }) => {
             width={sidebarWidth}
             chats={listedChats(chats, selectedId)}
             tasks={tasks ?? []}
+            pinnedTaskIds={pinnedTaskIds}
+            onSetTaskPinned={setTaskPinned}
             environments={environments}
             wikis={wikis}
             defaultDirectory={status?.cwd}
