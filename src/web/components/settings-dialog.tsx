@@ -162,12 +162,13 @@ const TaskEventsSection = ({
 };
 
 /**
- * 設定の「一般」（#170）。Claude Code のバージョン・契約プランと、テーマの切り替え、タスク管理スレッド（#313）。
+ * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。タスク管理スレッド（#313）も設定する。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
  */
 export const GeneralSettingsDialog = ({
   open,
   onClose,
+  version,
   claude,
   theme,
   onThemeChange,
@@ -176,6 +177,7 @@ export const GeneralSettingsDialog = ({
 }: {
   open: boolean;
   onClose: () => void;
+  version: string | undefined;
   claude: ClaudeStatus | undefined;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
@@ -191,6 +193,10 @@ export const GeneralSettingsDialog = ({
     title="一般"
     description="monet 全体の設定です。"
   >
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 text-sm">
+      <dt className="text-muted-foreground">monet バージョン</dt>
+      <dd>{version ?? "確認中…"}</dd>
+    </dl>
     <section aria-label="Claude Code" className="grid gap-2 text-sm">
       <h3 className="font-medium">Claude Code</h3>
       <ClaudeInfo claude={claude} />

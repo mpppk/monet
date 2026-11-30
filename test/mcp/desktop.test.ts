@@ -82,6 +82,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
         "add_link",
         "create_page",
         "create_task",
+        "create_tasks",
         "edit_page",
         "get_task",
         "list_environments",
@@ -91,6 +92,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
         "update_link",
         "update_page",
         "update_task",
+        "update_tasks",
       ].sort(),
     );
     const readOnly = tools
@@ -388,4 +390,301 @@ describe("タスクの更新イベント（#313）", () => {
       sqlite.close();
     }
   }, 20_000);
+});
+
+describe("create_task で進捗と関連リンクも指定する（#309）", () => {
+  test("1 回の呼び出しで、状態・進捗メモ・ゴール・関連リンクを持つタスクを作る", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const created = await call("create_task", {
+      name: "外部の同期",
+      status: "in_progress",
+      progress_note: "初回の同期を始めた",
+      goal: "  すべてのタスクが monet にある  ",
+      links: [
+        { url: "https://example.com/board", label: "ボード" },
+        { url: "https://example.com/doc" },
+      ],
+    });
+    expect(created.isError).toBe(false);
+    const taskId = idOf(created.text, "task_id");
+    expect(created.text).toContain("関連リンクを 2 件追加しました");
+    const task = unwrap(repos.tasks.getTask(taskId));
+    expect(task).toMatchObject({
+      status: "in_progress",
+      progressNote: "初回の同期を始めた",
+      nextAction: "すべてのタスクが monet にある",
+    });
+    expect(task.progressUpdatedAt).not.toBeNull();
+    const links = unwrap(repos.tasks.listLinks(taskId));
+    expect(links.map((link) => [link.url, link.label])).toEqual([
+      ["https://example.com/board", "ボード"],
+      ["https://example.com/doc", null],
+    ]);
+    // 結果に、追加した関連リンクの id を返す
+    for (const link of links) expect(created.text).toContain(link.id);
+  });
+
+  test("不正な値があれば、タスクも環境も作らず、どの値が不正かを返す", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const counts = () => ({
+      tasks: unwrap(repos.tasks.listTasks()).length,
+      environments: unwrap(repos.environments.listEnvironments()).length,
+    });
+    const before = counts();
+    const invalid = await call("create_task", {
+      name: "あ".repeat(101),
+      goal: "g",
+      links: [
+        { url: "https://example.com/ok" },
+        { url: "ftp://example.com/file" },
+      ],
+    });
+    expect(invalid.isError).toBe(true);
+    expect(invalid.text).toContain("タスクは作成していません");
+    expect(invalid.text).toContain("name:");
+    expect(invalid.text).toContain("links[1]");
+    expect(invalid.text).not.toContain("links[0]");
+    expect(counts()).toEqual(before);
+
+    const badStatus = await call("create_task", {
+      name: "状態が不正",
+      status: "finished",
+    });
+    expect(badStatus.isError).toBe(true);
+    expect(badStatus.text).toContain("status");
+    expect(counts()).toEqual(before);
+
+    const tooMany = await call("create_task", {
+      name: "リンクが多すぎる",
+      links: Array.from({ length: 21 }, (_, i) => ({
+        url: `https://example.com/${i}`,
+      })),
+    });
+    expect(tooMany.isError).toBe(true);
+    expect(tooMany.text).toContain("20 件まで");
+    expect(counts()).toEqual(before);
+  });
+
+  test("新しい項目を指定しなければ、今までどおり初期値で作る", async () => {
+    const repos = reposOf(":memory:");
+    const { call, client } = await connect(repos, tempDir());
+    const created = await call("create_task", { name: "ふつうのタスク" });
+    const task = unwrap(repos.tasks.getTask(idOf(created.text, "task_id")));
+    expect(task).toMatchObject({
+      status: "not_started",
+      progressNote: "",
+      nextAction: "",
+      progressUpdatedAt: null,
+    });
+    expect(unwrap(repos.tasks.listLinks(task.id))).toEqual([]);
+    // ツールの説明に、名前の上限を書く
+    const { tools } = await client.listTools();
+    for (const name of ["create_task", "update_task"]) {
+      const tool = tools.find((t) => t.name === name);
+      expect(JSON.stringify(tool?.inputSchema)).toContain("100 文字まで");
+    }
+  });
+});
+
+describe("list_tasks の絞り込み（#311）", () => {
+  test("状態・環境・query を組み合わせて絞り込み、先頭に件数を書く", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const create = async (args: Record<string, unknown>) =>
+      idOf((await call("create_task", args)).text, "task_id");
+    const a = await create({ name: "台帳を作る" });
+    const environmentId = unwrap(repos.tasks.getTask(a)).environmentId;
+    const b = await create({
+      name: "委託先の確認",
+      environment_id: environmentId,
+    });
+    const c = await create({ name: "別環境のタスク" });
+    const d = await create({
+      name: "終わったタスク",
+      environment_id: environmentId,
+    });
+    await call("update_task", { task_id: b, status: "in_progress" });
+    await call("update_task", { task_id: c, status: "on_hold" });
+    await call("update_task", { task_id: d, status: "done" });
+
+    // 絞り込みなしは全件
+    const all = await call("list_tasks");
+    expect(all.text.split("\n")[0]).toBe("タスク（4 件）:");
+
+    // 完了以外の 4 つの状態
+    const open = await call("list_tasks", {
+      status: ["not_started", "in_progress", "needs_review", "on_hold"],
+    });
+    expect(open.isError).toBe(false);
+    expect(open.text.split("\n")[0]).toMatch(/^タスク（3 件。状態: /);
+    expect(open.text).not.toContain(`task_id: ${d}`);
+    for (const id of [a, b, c]) expect(open.text).toContain(`task_id: ${id}`);
+
+    // 環境
+    const inEnvironment = await call("list_tasks", {
+      environment_id: environmentId,
+    });
+    expect(inEnvironment.text.split("\n")[0]).toMatch(/^タスク（3 件。環境: /);
+    expect(inEnvironment.text).not.toContain(`task_id: ${c}`);
+
+    // すべての条件を満たすものだけ
+    const both = await call("list_tasks", {
+      environment_id: environmentId,
+      status: ["not_started", "in_progress"],
+      query: "委託",
+    });
+    expect(both.text.split("\n")).toHaveLength(2);
+    expect(both.text).toContain(`task_id: ${b}`);
+
+    // 一致しない・存在しない環境・存在しない状態
+    expect(
+      (await call("list_tasks", { status: ["needs_review"] })).text,
+    ).toContain("条件に一致するタスクはありません");
+    const missing = await call("list_tasks", { environment_id: "missing" });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain("list_environments");
+    expect((await call("list_tasks", { status: ["unknown"] })).isError).toBe(
+      true,
+    );
+  });
+});
+
+describe("create_tasks・update_tasks で複数のタスクを一度に扱う（#310）", () => {
+  test("複数のタスクを 1 回で作り、要素ごとの task_id を返す。失敗した要素だけを作らない", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const existing = await call("create_task", { name: "既存の環境" });
+    const environmentId = idOf(existing.text, "environment_id");
+
+    const result = await call("create_tasks", {
+      tasks: [
+        {
+          name: "同期A",
+          status: "in_progress",
+          progress_note: "取り込み済み",
+          links: [{ url: "https://example.com/a", label: "A" }],
+        },
+        { name: "あ".repeat(101) },
+        { name: "同期C", environment_id: environmentId, goal: "テストが通る" },
+        { name: "状態が不正", status: "finished" },
+        { name: "環境が無い", environment_id: "missing" },
+      ],
+    });
+    expect(result.isError).toBe(false);
+    const lines = result.text.split("\n");
+    expect(lines[0]).toBe(
+      "5 件中 2 件を作成しました（失敗 3 件。失敗した要素は作成していません）。",
+    );
+    expect(lines[1]).toMatch(/^- \[0\] 成功（task_id: [\w-]+）: 「同期A」/);
+    expect(lines[2]).toMatch(/^- \[1\] 失敗: .*name:/);
+    expect(lines[3]).toMatch(/^- \[2\] 成功（task_id: [\w-]+）: 「同期C」/);
+    expect(lines[4]).toMatch(/^- \[3\] 失敗: .*status/);
+    expect(lines[5]).toContain("- [4] 失敗: ");
+    expect(lines[5]).toContain("環境が見つかりません");
+
+    const a = unwrap(repos.tasks.getTask(idOf(lines[1] ?? "", "task_id")));
+    expect(a).toMatchObject({
+      name: "同期A",
+      status: "in_progress",
+      progressNote: "取り込み済み",
+    });
+    expect(unwrap(repos.tasks.listLinks(a.id))).toHaveLength(1);
+    const c = unwrap(repos.tasks.getTask(idOf(lines[3] ?? "", "task_id")));
+    expect(c).toMatchObject({ environmentId, nextAction: "テストが通る" });
+    expect(
+      unwrap(repos.tasks.listTasks())
+        .map((task) => task.name)
+        .sort(),
+    ).toEqual(["同期A", "同期C", "既存の環境"].sort());
+  });
+
+  test("複数のタスクの状態・進捗メモなどを 1 回で更新し、失敗した要素と理由を返す", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const created = await call("create_tasks", {
+      tasks: [{ name: "更新A" }, { name: "更新B" }],
+    });
+    const [a = "", b = ""] = [
+      ...created.text.matchAll(/task_id: ([\w-]+)/g),
+    ].map((m) => m[1]);
+
+    const result = await call("update_tasks", {
+      tasks: [
+        { task_id: a, status: "done", progress_note: "終わった" },
+        { task_id: "missing", status: "done" },
+        { task_id: b, goal: "レビューを通す", status: "needs_review" },
+        { task_id: b, status: "later" },
+        { task_id: a },
+        { status: "done" },
+      ],
+    });
+    expect(result.isError).toBe(false);
+    const lines = result.text.split("\n");
+    expect(lines[0]).toBe(
+      "6 件中 2 件を更新しました（失敗 4 件。失敗した要素は更新していません）。",
+    );
+    expect(lines[1]).toContain(`- [0] 成功（task_id: ${a}）`);
+    expect(lines[2]).toContain(
+      "- [1] 失敗（task_id: missing）: タスクが見つかりません",
+    );
+    expect(lines[3]).toContain(`- [2] 成功（task_id: ${b}）`);
+    expect(lines[4]).toContain(`- [3] 失敗（task_id: ${b}）: status:`);
+    expect(lines[5]).toContain("- [4] 失敗");
+    expect(lines[5]).toContain("変える項目がありません");
+    expect(lines[6]).toContain("- [5] 失敗: 対象のタスクが指定されていません");
+
+    expect(unwrap(repos.tasks.getTask(a))).toMatchObject({
+      status: "done",
+      progressNote: "終わった",
+    });
+    // 失敗した要素（[3]）は、成功した [2] の変更を上書きしない
+    expect(unwrap(repos.tasks.getTask(b))).toMatchObject({
+      status: "needs_review",
+      nextAction: "レビューを通す",
+    });
+  });
+
+  test(`上限（50 件）を超えたり空だったりしたら、何もせずにエラーを返す`, async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const tooMany = await call("create_tasks", {
+      tasks: Array.from({ length: 51 }, (_, i) => ({ name: `多すぎる${i}` })),
+    });
+    expect(tooMany.isError).toBe(true);
+    expect(tooMany.text).toContain("50 件まで");
+    expect(unwrap(repos.tasks.listTasks())).toEqual([]);
+
+    const fifty = await call("create_tasks", {
+      tasks: Array.from({ length: 50 }, (_, i) => ({ name: `ちょうど${i}` })),
+    });
+    expect(fifty.isError).toBe(false);
+    expect(fifty.text).toContain("50 件中 50 件を作成しました。");
+    const ids = unwrap(repos.tasks.listTasks()).map((task) => task.id);
+
+    const tooManyUpdates = await call("update_tasks", {
+      tasks: [...ids, ids[0]].map((task_id) => ({ task_id, status: "done" })),
+    });
+    expect(tooManyUpdates.isError).toBe(true);
+    expect(tooManyUpdates.text).toContain("何も変更していません");
+    expect(
+      unwrap(repos.tasks.listTasks()).every(
+        (task) => task.status === "not_started",
+      ),
+    ).toBe(true);
+
+    for (const name of ["create_tasks", "update_tasks"]) {
+      const empty = await call(name, { tasks: [] });
+      expect(empty.isError).toBe(true);
+      expect(empty.text).toContain("1 件以上");
+    }
+
+    // すべての要素が失敗したら、エラーとして返す
+    const allFailed = await call("update_tasks", {
+      tasks: [{ task_id: "missing", status: "done" }],
+    });
+    expect(allFailed.isError).toBe(true);
+    expect(allFailed.text).toContain("1 件中 0 件を更新しました");
+  });
 });

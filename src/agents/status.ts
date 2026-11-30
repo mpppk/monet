@@ -3,6 +3,7 @@
  * 起動時に 1 回だけ調べ、選択画面と送信時に、使えない理由と設定の手順を出す。
  */
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { Model as CopilotModel } from "@microsoft/copilot-sdk";
 import { Result } from "@praha/byethrow";
 import type { AgentId } from "../db/schema.ts";
 import {
@@ -11,6 +12,10 @@ import {
   type SpawnAppServer,
   spawnCodexAppServer,
 } from "../provider/codex/app-server.ts";
+import {
+  type CreateCopilotClient,
+  createCopilotClient,
+} from "../provider/copilot/client.ts";
 
 /** UI に返す、AI の状態。 */
 export type AgentStatus =
@@ -143,22 +148,72 @@ export const probeCodex = async (deps: {
   }
 };
 
-/** GitHub Copilot を調べる。接続はまだ実装していないので、見つかっても使えない理由を返す。 */
-export const probeCopilot = (deps: {
-  which: () => string | null;
-}): AgentStatus =>
-  deps.which() === null
-    ? {
-        state: "unavailable",
-        reason: "GitHub Copilot CLI（`copilot`）が見つかりません。",
-        setup: COPILOT_INSTALL,
-      }
-    : {
-        state: "unavailable",
-        reason:
-          "この版の Monet は、GitHub Copilot との会話にまだ対応していません。",
-        setup: ["Monet の更新を待つ"],
+const COPILOT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+export const copilotModelInfos = (
+  models: readonly CopilotModel[],
+): ModelInfo[] =>
+  models
+    .filter((model) => model.policy?.state !== "disabled")
+    .map((model) => {
+      const efforts = COPILOT_EFFORTS.filter((effort) =>
+        model.supportedReasoningEfforts?.includes(effort),
+      );
+      return {
+        value: model.id,
+        displayName: model.name,
+        description: model.vendor ?? "",
+        supportsEffort: efforts.length > 0,
+        supportedEffortLevels: efforts,
       };
+    });
+
+/** GitHub Copilot CLI のインストール・ログイン・利用できるモデルを調べる。 */
+export const probeCopilot = async (deps: {
+  which: () => string | null;
+  createClient?: CreateCopilotClient;
+}): Promise<AgentStatus> => {
+  const path = deps.which();
+  if (path === null) {
+    return {
+      state: "unavailable",
+      reason: "GitHub Copilot CLI（`copilot`）が見つかりません。",
+      setup: COPILOT_INSTALL,
+    };
+  }
+
+  const client = deps.createClient?.() ?? createCopilotClient(path);
+  try {
+    await client.start();
+    if (!(await client.getAuthStatus()).isAuthenticated) {
+      return {
+        state: "unavailable",
+        reason: "GitHub Copilot にログインしていません。",
+        setup: COPILOT_INSTALL.slice(1),
+      };
+    }
+    const models = copilotModelInfos(await client.listModels());
+    return models.length === 0
+      ? {
+          state: "unavailable",
+          reason: "GitHub Copilot で使えるモデルがありません。",
+          setup: ["GitHub Copilot のプランとモデルの利用設定を確認する"],
+        }
+      : { state: "ready", models };
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    return {
+      state: "unavailable",
+      reason: `GitHub Copilot CLI に接続できませんでした（${detail}）。`,
+      setup: [
+        "GitHub Copilot CLI を最新版に更新する（例: `copilot update`）",
+        ...COPILOT_INSTALL.slice(1),
+      ],
+    };
+  } finally {
+    await client.stop().catch(() => client.forceStop().catch(() => {}));
+  }
+};
 
 /** 起動時に 1 回だけ調べ、結果を保持する。 */
 export const createAgentStatuses = (probes: {

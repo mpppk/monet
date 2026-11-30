@@ -47,6 +47,8 @@ import { createDirectoryPicker } from "./environment/directory-picker.ts";
 import { CliExit } from "./errors/index.ts";
 import { spawnCodexAppServer } from "./provider/codex/app-server.ts";
 import { createCodex } from "./provider/codex/codex-language-model.ts";
+import { createCopilotClient } from "./provider/copilot/client.ts";
+import { CopilotLanguageModel } from "./provider/copilot/copilot-language-model.ts";
 import { createClaudeCode } from "./provider/index.ts";
 import { router } from "./router.ts";
 import type { RuntimeConfig } from "./runtime-config.ts";
@@ -157,11 +159,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       );
       // Claude Code 以外の AI（#265）。起動時に 1 回だけ、使えるかを調べる
       const codexPath = Bun.which("codex");
+      const copilotPath = Bun.which("copilot");
       const agents = createAgentStatuses({
         codex: () =>
           probeCodex({ which: () => codexPath, clientVersion: version }),
-        copilot: async () =>
-          probeCopilot({ which: () => Bun.which("copilot") }),
+        copilot: () => probeCopilot({ which: () => copilotPath }),
       });
       const providerSettings = {
         cwd: process.cwd(),
@@ -290,9 +292,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             })(modelId);
           }
           if (agent === "copilot") {
-            throw new Error(
-              "この版の Monet は、GitHub Copilot との会話にまだ対応していません。",
-            );
+            return new CopilotLanguageModel(modelId, {
+              createClient: () => createCopilotClient(copilotPath ?? "copilot"),
+              canUseTool: options.canUseTool,
+              appendSystemPrompt: options.appendSystemPrompt,
+            });
           }
           return createClaudeCode({ ...providerSettings, ...options })(modelId);
         },

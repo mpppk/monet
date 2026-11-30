@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { version } from "../../src/version.ts";
 
 const TOKEN = "e2e-token";
 
@@ -881,7 +882,11 @@ test("何も送っていないスレッドは開いている間だけ出て、�
   await expect(item.getByText("新しいスレッド", { exact: true })).toHaveCount(
     0,
   );
-  await expect(item.getByText("まだスレッドがありません。")).toBeVisible();
+  // 表示するスレッドが無いタスクは、矢印を出さず空の一覧も開かない（#312）
+  await expect(
+    item.getByRole("button", { name: "「下書き置き場」のスレッド一覧" }),
+  ).toHaveCount(0);
+  await expect(item.getByText("まだスレッドがありません。")).toHaveCount(0);
 
   // ＋を押すと、同じ空のスレッドを開く
   await newChat(page);
@@ -896,6 +901,224 @@ test("何も送っていないスレッドは開いている間だけ出て、�
   await expect(item.getByText("残るスレッド")).toBeVisible();
   await newChat(page);
   expect(page.url()).not.toBe(blank);
+});
+
+test("タスクの概要の「新しいスレッド」で開いた会話は、入力欄にフォーカスする（#326）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "概要から始める");
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  const start = page
+    .getByRole("main")
+    .getByRole("button", { name: "新しいスレッド", exact: true });
+
+  // クリックで開くと、入力欄を選び直さずにそのまま書ける
+  await start.click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(box).toBeFocused();
+  await page.keyboard.type("概要から最初の質問");
+  await expect(box).toHaveValue("概要から最初の質問");
+  await page.keyboard.press("Enter");
+  await idle(page);
+
+  // キーボードで押しても同じ
+  await openTask(page, "概要から始める");
+  await start.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(box).toBeFocused();
+});
+
+test("ピン留めしたタスクはフィルタとアーカイブの条件を保って左ペインの上部に移る（#318）", async ({
+  page,
+}) => {
+  await open(page);
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const pins = tree.locator(":scope > ul > li[data-task-pinned]");
+  const first = "先にピン留めするタスク";
+  const second = "後からピン留めするタスク";
+  await createTask(page, first);
+  const firstUrl = page.url();
+  await page
+    .getByRole("combobox", { name: "状態", exact: true })
+    .selectOption({ label: "進行中" });
+  await expectProgressSaved(page);
+  await createTask(page, second);
+  await openTaskMenu(page, first, "ピン留め");
+  await expect(pins).toContainText([first]);
+  await openTaskMenu(page, second, "ピン留め");
+  await expect(pins).toContainText([second, first]);
+  await expect(taskItem(page, second)).toHaveCount(1);
+  await expect(
+    taskItem(page, second).getByRole("img", { name: "ピン留め中" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
+  await expect(pins).toContainText([second, first]);
+  await page.reload();
+  await expect(pins).toContainText([second, first]);
+
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await addFilterRule(filter, "タスクの進捗", "進行中");
+  await page.keyboard.press("Escape");
+  await expect(pins).toContainText([first]);
+  await expect(taskItem(page, second)).toHaveCount(0);
+  await openTaskMenu(page, first, "ピン留めを解除");
+  await expect(pins).toHaveCount(0);
+  await expect(taskItem(page, first)).toHaveCount(1);
+
+  await openTaskMenu(page, first, "ピン留め");
+  await expect(pins).toContainText([first]);
+  await openTaskMenu(page, first, "アーカイブ");
+  await expect(taskItem(page, first)).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  await filter.getByRole("button", { name: "条件を削除" }).click();
+  await page.keyboard.press("Escape");
+  await openTaskMenu(page, second, "ピン留めを解除");
+  await expect(pins).toHaveCount(0);
+
+  await page.goto(firstUrl);
+  await page
+    .getByRole("region", { name: "アーカイブ済み" })
+    .getByRole("button", { name: "復元", exact: true })
+    .click();
+  await expect(pins).toContainText([first]);
+  await openTaskMenu(page, first, "ピン留めを解除");
+  await expect(pins).toHaveCount(0);
+  for (const name of [first, second]) {
+    await openTaskMenu(page, name, "タスクを削除");
+    await page.getByRole("button", { name: "削除", exact: true }).click();
+    await expect(taskItem(page, name)).toHaveCount(0);
+  }
+});
+
+for (const grouped of [true, false]) {
+  test(`左ペインのタスク名でタスクの概要を開き、左の矢印でスレッド一覧を開閉する（#312、${grouped ? "環境ごと" : "フラット"}）`, async ({
+    page,
+  }) => {
+    await open(page);
+    const name = grouped ? "名前で開く" : "名前で開く（フラット）";
+    await createTask(page, name);
+    if (!grouped) {
+      const groupToggle = page.getByRole("button", {
+        name: "環境ごとにまとめる",
+      });
+      if ((await groupToggle.getAttribute("aria-pressed")) !== "false") {
+        await groupToggle.click();
+      }
+    }
+    const item = taskItem(page, name);
+    const nameButton = item.locator(
+      ":scope > div.group > button:not([aria-expanded])",
+    );
+    const chevron = item.getByRole("button", {
+      name: `「${name}」のスレッド一覧`,
+    });
+    const threads = item
+      .locator("li")
+      .filter({ hasText: "名前で開くスレッド" });
+    await expect(nameButton).toHaveText(name);
+
+    // スレッドが 0 件のタスクには矢印を出さない。名前から概要を開ける
+    await expect(chevron).toHaveCount(0);
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await expect(page).toHaveURL(/\/tasks$/);
+    await nameButton.click();
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+    const overview = page.url();
+
+    // 最初のスレッドを追加すると矢印が出る
+    await newChat(page);
+    await send(page, "名前で開くスレッド");
+    await idle(page);
+    await expect(chevron).toHaveCount(1);
+    await expect(chevron).toHaveAttribute("aria-expanded", "true");
+    await expect(threads).toHaveCount(1);
+
+    // 矢印で開閉しても、表示中の画面（タスク一覧）はそのまま
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await expect(page).toHaveURL(/\/tasks$/);
+    await chevron.click();
+    await expect(chevron).toHaveAttribute("aria-expanded", "false");
+    await expect(threads).toHaveCount(0);
+    await expect(page).toHaveURL(/\/tasks$/);
+
+    // 名前（キーボード）で概要を開いても、閉じた一覧は閉じたまま
+    await nameButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(overview);
+    await expect(chevron).toHaveAttribute("aria-expanded", "false");
+    await expect(threads).toHaveCount(0);
+
+    // 矢印もキーボードで開閉でき、開いた一覧は概要を開き直しても開いたまま
+    await chevron.focus();
+    await page.keyboard.press("Enter");
+    await expect(chevron).toHaveAttribute("aria-expanded", "true");
+    await expect(threads).toHaveCount(1);
+    await expect(page).toHaveURL(overview);
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await nameButton.click();
+    await expect(page).toHaveURL(overview);
+    await expect(threads).toHaveCount(1);
+
+    // 行の右のアイコンからも同じ概要を開ける
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await openTask(page, name);
+    await expect(page).toHaveURL(overview);
+  });
+}
+
+test("スレッド一覧を畳んだタスクは、生成中のスレッドがあればタスクの行に生成中を出す（#323）", async ({
+  page,
+}) => {
+  await open(page);
+  const name = "畳んだタスク";
+  await createTask(page, name);
+  const item = taskItem(page, name);
+  const row = item.locator(":scope > div.group");
+  const chevron = item.getByRole("button", {
+    name: `「${name}」のスレッド一覧`,
+  });
+  const thread = item.locator("li").filter({ hasText: "ゆっくり数えて" });
+  const chat = page.getByRole("region", { name: "メインのチャット" });
+
+  await newChat(page);
+  await send(page, "ゆっくり数えて");
+  await expect(chat).toContainText("2");
+
+  for (const grouped of [true, false]) {
+    const groupToggle = page.getByRole("button", {
+      name: "環境ごとにまとめる",
+    });
+    if ((await groupToggle.getAttribute("aria-pressed")) !== String(grouped)) {
+      await groupToggle.click();
+    }
+    // 開いている間は、スレッドの行にだけ出す
+    await expect(chevron).toHaveAttribute("aria-expanded", "true");
+    await expect(thread.getByLabel("生成中", { exact: true })).toBeVisible();
+    await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(0);
+    // 畳むと、タスクの行に 1 つだけ出す
+    await chevron.click();
+    await expect(thread).toHaveCount(0);
+    await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(1);
+    // 開き直すと、タスクの行からは消え、スレッドの行で分かる
+    await chevron.click();
+    await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(0);
+    await expect(thread.getByLabel("生成中", { exact: true })).toBeVisible();
+  }
+
+  // 畳んだまま生成が終わる（停止する）と、タスクの行から消える
+  await chevron.click();
+  await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "停止" }).click();
+  await idle(page);
+  await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(0);
+  await chevron.click();
+  await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
 });
 
 test("タスクでスレッドをまとめ、既存のスレッドを追加できる", async ({
@@ -913,7 +1136,9 @@ test("タスクでスレッドをまとめ、既存のスレッドを追加で�
   // タスクを 2 つ作り、それぞれにスレッドを作る
   await createTask(page, "認可基盤");
   const auth = taskItem(page, "認可基盤");
-  await expect(auth.getByText("まだスレッドがありません。")).toBeVisible();
+  await expect(
+    auth.getByRole("button", { name: "「認可基盤」のスレッド一覧" }),
+  ).toHaveCount(0);
   await newChat(page);
   await send(page, "認可の会話");
   await idle(page);
@@ -1492,21 +1717,15 @@ test("回答中の用語・引用をクリックすると、右側のペイン�
   await expect(page).toHaveURL(chatUrl);
   await expectNoteScroll();
 
-  // 別の用語をクリックすると、メインのすぐ右に開き、前のノートは別の経路として隠す（#254）。
-  // Escape で閉じると用語にフォーカスが戻り、前のノートの経路が出る
+  // 別の用語をクリックすると、子のないノートは同じ位置で入れ替わる（#342）。
   await model.click();
   await expect(pane).toHaveCount(1);
   await expect(pane.getByRole("heading", { name: "認可モデル" })).toBeVisible();
-  await expect(page.locator("[data-path-switcher]")).toContainText(
-    "経路 2 / 2",
-  );
+  await expect(page.locator("[data-path-switcher]")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(pane.getByRole("heading", { name: "関係タプル" })).toBeVisible();
+  await expect(pane).toHaveCount(0);
   await expect(model).toBeFocused();
   await expect(mainInput).toHaveValue("書きかけの質問");
-  await pane.getByRole("button", { name: "ノートを閉じる" }).click();
-  await expect(pane).toHaveCount(0);
-  await expect(tuple).toBeFocused();
 
   // キーボード: Enter で開いてペインにフォーカスが移り、閉じるボタンで戻る
   await tuple.focus();
@@ -1637,6 +1856,81 @@ test("タスクに関連リンクを登録し、開き、編集・削除でき�
   await expect(page.getByText("よく開く URL を登録できます")).toBeVisible();
   await openTask(page, "リンクの検証");
   await expect(links.getByRole("link")).toHaveCount(1);
+});
+
+test("関連リンクは URL よりタイトルに幅を優先し、収まらなければ URL を隠す（#322）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "リンクの幅");
+  const links = page.getByRole("list", { name: "関連リンク" });
+  const add = async (url: string, label = "") => {
+    await page.getByRole("textbox", { name: "URL" }).last().fill(url);
+    await page
+      .getByRole("textbox", { name: "表示名（任意）" })
+      .last()
+      .fill(label);
+    await page.getByRole("button", { name: "追加", exact: true }).click();
+  };
+  const longUrl = `https://github.com/example/authz/tree/main/docs/${"design-notes/".repeat(8)}README.md`;
+  const shortTitle = "認可基盤のリポジトリ";
+  const longTitle = `認可基盤の設計メモ（${"権限モデル・ポリシー評価・監査ログ・".repeat(4)}）`;
+  const untitledUrl = `https://example.com/${"very-long-path/".repeat(12)}`;
+  await add(longUrl, shortTitle);
+  await add(longUrl, longTitle);
+  await add(untitledUrl);
+  await expect(links.getByRole("link")).toHaveCount(3);
+
+  const linkOf = (name: string) =>
+    links.getByRole("link", { name: new RegExp(`^${name}`) });
+  /** 要素が 1 行目に見えているか（折り返した URL は 1 行分の高さで隠れる）。 */
+  const shownInRow = (locator: Locator) =>
+    locator.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const row = (el.parentElement as HTMLElement).getBoundingClientRect();
+      return box.width > 0 && box.top < row.bottom - 1;
+    });
+  const truncated = (locator: Locator) =>
+    locator.evaluate((el) => el.scrollWidth > el.clientWidth);
+  const width = (locator: Locator) =>
+    locator.evaluate((el) => el.getBoundingClientRect().width);
+
+  for (const viewport of [1280, 800]) {
+    await page.setViewportSize({ width: viewport, height: 900 });
+    // 収まるタイトルは省略せずに出し、残りの幅に URL を省略して出す
+    const short = linkOf(shortTitle);
+    await expect
+      .poll(() => truncated(short.locator("[data-link-title]")))
+      .toBe(false);
+    expect(await shownInRow(short.locator("[data-link-url]"))).toBe(true);
+    expect(await truncated(short.locator("[data-link-url]"))).toBe(true);
+
+    // 収まらないタイトルは URL に押されず、URL を隠して幅いっぱいまで出す
+    const long = linkOf("認可基盤の設計メモ");
+    await expect
+      .poll(() => shownInRow(long.locator("[data-link-url]")))
+      .toBe(false);
+    expect(await truncated(long.locator("[data-link-title]"))).toBe(true);
+    // アイコンと間隔のほかは、すべてタイトルが使う
+    expect(
+      (await width(long)) - (await width(long.locator("[data-link-title]"))),
+    ).toBeLessThan(32);
+
+    // タイトル付き・タイトルなしのどちらも開け、編集・削除の操作が出る
+    for (const link of [short, long, linkOf(untitledUrl)]) {
+      const popup = page.waitForEvent("popup");
+      await link.click();
+      await (await popup).close();
+    }
+    for (const name of [shortTitle, longTitle, untitledUrl]) {
+      await expect(
+        page.getByRole("button", { name: `「${name}」を編集` }),
+      ).toBeAttached();
+      await expect(
+        page.getByRole("button", { name: `「${name}」を削除` }),
+      ).toBeAttached();
+    }
+  }
 });
 
 test("タスク内のスレッドでは、保存したタスクの情報が Claude に届く（#186）", async ({
@@ -2098,11 +2392,32 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await expect(column(page, "完了")).not.toContainText("カンバンC");
   await page.unroute("**/tasks/updateProgress**");
 
-  // キーボードでもカードの「状態」から移せる。左パネルにも反映する
-  await page
-    .getByRole("combobox", { name: "「カンバンC」の状態" })
-    .selectOption({ label: "進行中" });
-  await expect(column(page, "進行中")).toContainText("カンバンC");
+  // カードには状態のドロップダウンを出さない（#317）
+  await expect(card(page, "カンバンC").getByRole("combobox")).toHaveCount(0);
+  await expect(page.locator("[data-task-card] select")).toHaveCount(0);
+
+  // ドラッグ＆ドロップで移すと保存し、再読み込みしても移動先の列に出る
+  await card(page, "カンバンA").dragTo(column(page, "保留"));
+  await expect(column(page, "保留")).toContainText("カンバンA");
+  await page.reload();
+  await expect(column(page, "保留")).toContainText("カンバンA");
+  await expect(column(page, "進行中")).not.toContainText("カンバンA");
+
+  // キーボードでは、カードからタスクの概要を開き、そこの「状態」で変える。カンバンと左パネルにも反映する
+  const changeStatusFromCard = async (label: string) => {
+    await card(page, "カンバンC")
+      .getByRole("button", { name: "カンバンC", exact: true })
+      .focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+    await page
+      .getByRole("combobox", { name: "状態", exact: true })
+      .selectOption({ label });
+    await expectProgressSaved(page);
+    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await expect(column(page, label)).toContainText("カンバンC");
+  };
+  await changeStatusFromCard("進行中");
 
   // 左パネルの「フィルタ」から、「進行中」か「保留」のタスクだけを出す（#208、#256）
   const filterButton = page.getByRole("button", { name: /^フィルタ/ });
@@ -2125,9 +2440,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await expect(taskRow(page, "カンバンB")).toBeVisible();
   await expect(taskRow(page, "カンバンC")).toBeVisible();
   // 状態を変えると、表示対象も変わる
-  await page
-    .getByRole("combobox", { name: "「カンバンC」の状態" })
-    .selectOption({ label: "完了" });
+  await changeStatusFromCard("完了");
   await expect(taskRow(page, "カンバンC")).toHaveCount(0);
   // カンバンは全状態の列を出す
   await expect(column(page, "完了")).toContainText("カンバンC");
@@ -4245,6 +4558,7 @@ test("左上の「設定」→「一般」で Claude Code の情報とテーマ�
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
   const general = page.getByRole("dialog", { name: "一般" });
+  await expect(general).toContainText(`monet バージョン${version}`);
   await expect(general).toContainText("バージョン0.0.0-e2e");
   await expect(general).toContainText("契約プランE2E");
   await general.getByRole("radio", { name: "ダーク" }).check();
@@ -4680,7 +4994,7 @@ test("環境のタスクは Wiki を共有し、サイドバーで環境ごと�
   await open(page);
   const taskNames = (environment: string) =>
     environmentItem(page, environment).locator(
-      "li div.group > button[aria-expanded]",
+      "li[data-task-id] > div.group > button:not([aria-expanded])",
     );
 
   // 1 つ目は新しい環境で作り、Wiki にページを書く

@@ -501,9 +501,9 @@ const MessageView = ({
       <div className="flex items-center gap-2">
         {usage !== undefined && (
           <p className="text-muted-foreground text-xs">
-            {message.metadata?.model !== undefined &&
-              `${message.metadata.model}・`}
-            {formatUsage(usage)}
+            {[message.metadata?.model, formatUsage(usage)]
+              .filter(Boolean)
+              .join("・")}
             {message.metadata?.aborted === true && "・中断"}
           </p>
         )}
@@ -540,7 +540,7 @@ const folderName = (cwd: string): string =>
 
 const UsageTotal = ({ messages }: { messages: ChatUIMessage[] }) => {
   const total = totalUsage(messages);
-  if (total.costUsd === 0 && total.durationMs === 0) {
+  if ((total.costUsd ?? 0) === 0 && total.durationMs === 0) {
     return null;
   }
   return (
@@ -2068,7 +2068,12 @@ export const ChatView = ({
     busy ||
     liveChat.status === "running" ||
     liveChat.status === "awaiting_approval";
-  const sessionSync = useSessionSync(api, side ? undefined : chat.id, chatBusy);
+  const usesClaudeCode = agent === "claude-code";
+  const sessionSync = useSessionSync(
+    api,
+    side || !usesClaudeCode ? undefined : chat.id,
+    chatBusy,
+  );
   /** Claude Desktop で開いた結果。開いた会話のときだけ出す。 */
   const [desktopResult, setDesktopResult] = useState<{
     chatId: string;
@@ -2119,14 +2124,16 @@ export const ChatView = ({
     headerSlot != null &&
     createPortal(
       <>
-        <OpenInDesktopButton
-          blocker={desktopBlocker}
-          opening={openingDesktop}
-          onOpen={() => void openInDesktop()}
-          onBlocked={(reason) =>
-            setDesktopNotice({ kind: "error", text: reason })
-          }
-        />
+        {usesClaudeCode && (
+          <OpenInDesktopButton
+            blocker={desktopBlocker}
+            opening={openingDesktop}
+            onOpen={() => void openInDesktop()}
+            onBlocked={(reason) =>
+              setDesktopNotice({ kind: "error", text: reason })
+            }
+          />
+        )}
         {onToggleDetails !== undefined && (
           <Button
             type="button"

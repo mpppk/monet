@@ -139,6 +139,7 @@ const tail = (text: string): string =>
 
 /**
  * claudePath の `claude --desktop --resume <id>` を会話の作業ディレクトリで実行する。
+ * `--desktop` は stdin・stdout が端末でないと「非対話」として断るので、疑似端末（PTY）で動かす。
  * 失敗したら（見つからない・対応していない・Desktop が無いなど）、出力から理由を返す。
  */
 export const createDesktopLauncher =
@@ -158,13 +159,19 @@ export const createDesktopLauncher =
         }),
       );
     }
+    let output = "";
+    const decoder = new TextDecoder();
     const spawned = Result.try({
       try: () =>
         Bun.spawn([claudePath, "--desktop", "--resume", sessionId], {
           cwd,
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
+          terminal: {
+            cols: 200,
+            rows: 24,
+            data: (_terminal, chunk) => {
+              output += decoder.decode(chunk, { stream: true });
+            },
+          },
         }),
       catch: (cause) =>
         new DesktopLaunchError({
@@ -174,6 +181,8 @@ export const createDesktopLauncher =
     });
     if (Result.isFailure(spawned)) return spawned;
     const proc = spawned.value;
+    // 終わったら疑似端末を閉じる（先に閉じると、動いている claude に SIGHUP が届く）
+    void proc.exited.then(() => proc.terminal?.close());
     const timer = new Promise<"timeout">((resolve) =>
       setTimeout(() => resolve("timeout"), LAUNCH_WAIT_MS),
     );
@@ -183,15 +192,10 @@ export const createDesktopLauncher =
       return Result.succeed(undefined);
     }
     if (exited === 0) return Result.succeed(undefined);
-    const [stderr, stdout] = await Promise.all([
-      new Response(proc.stderr).text(),
-      new Response(proc.stdout).text(),
-    ]);
     return Result.fail(
       new DesktopLaunchError({
         reason:
-          tail(stderr) ||
-          tail(stdout) ||
+          tail(Bun.stripANSI(output).replaceAll("\r", "")) ||
           `claude が終了コード ${exited} で終了しました。Claude Desktop と、それに対応する Claude Code が入っているか確かめてください。`,
       }),
     );

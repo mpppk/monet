@@ -99,6 +99,14 @@ export const createTaskRepository = (
     environmentId?: string;
     /** 環境を新しく作るときのディレクトリ。 */
     directories?: string[];
+    /** 最初の進捗（指定した項目だけ。#309）。指定があれば進捗の最終更新日時も今にする。 */
+    progress?: {
+      status?: TaskStatus | undefined;
+      progressNote?: string | undefined;
+      nextAction?: string | undefined;
+    };
+    /** 最初の関連リンク（#309）。タスクと同じトランザクションで作る。 */
+    links?: readonly { url: string; label: string | null }[];
   }): Result.Result<TaskRow, EnvironmentNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() =>
@@ -117,18 +125,45 @@ export const createTaskRepository = (
                   .where(eq(environments.id, input.environmentId))
                   .get();
           if (environment === undefined) return undefined;
-          return tx
+          const progress = input.progress ?? {};
+          const hasProgress = Object.values(progress).some(
+            (value) => value !== undefined,
+          );
+          const task = tx
             .insert(tasks)
             .values({
               id: input.id ?? crypto.randomUUID(),
               name: input.name,
               environmentId: environment.id,
               wikiId: environment.wikiId,
+              ...(progress.status === undefined
+                ? {}
+                : { status: progress.status }),
+              ...(progress.progressNote === undefined
+                ? {}
+                : { progressNote: progress.progressNote }),
+              ...(progress.nextAction === undefined
+                ? {}
+                : { nextAction: progress.nextAction }),
+              ...(hasProgress ? { progressUpdatedAt: now } : {}),
               createdAt: now,
               updatedAt: now,
             })
             .returning()
             .get();
+          for (const link of input.links ?? []) {
+            tx.insert(taskLinks)
+              .values({
+                id: crypto.randomUUID(),
+                taskId: task.id,
+                url: link.url,
+                label: link.label,
+                createdAt: now,
+                updatedAt: now,
+              })
+              .run();
+          }
+          return task;
         }),
       ),
       Result.andThen((row) =>

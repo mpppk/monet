@@ -1,6 +1,7 @@
 import {
   ChevronsDownUp,
   ChevronsUpDown,
+  FileText,
   FolderPlus,
   LayoutList,
   MessageSquarePlus,
@@ -224,10 +225,26 @@ export const App = ({ api }: { api: ApiClient }) => {
       environmentId,
       nonce: (prev?.nonce ?? 0) + 1,
     }));
-  /** 開いたらメインの入力欄にフォーカスする会話（コマンドパレットの「新しいスレッド」）。 */
+  /** 開いたらメインの入力欄にフォーカスする会話（コマンドパレット・タスク概要の「新しいスレッド」）。 */
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
   const [chats, setChats] = useState<ChatDto[]>([]);
   const [tasks, setTasks] = useState<TaskDto[]>();
+  const [pinnedTaskIds, setPinnedTaskIds] = useState<string[]>();
+  useEffect(() => {
+    let cancelled = false;
+    void api.preferences
+      .pinnedTaskIds()
+      .then((ids) => {
+        if (!cancelled) setPinnedTaskIds(ids);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+  const setTaskPinned = async (id: string, pinned: boolean) => {
+    setPinnedTaskIds(await api.preferences.setTaskPinned({ id, pinned }));
+  };
   const [path, setPath] = useState(() => window.location.pathname);
   const selectedId = chatIdFromPath(path);
   const wikiRoute = wikiFromPath(path);
@@ -487,7 +504,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     return chat.id;
   };
 
-  // コマンドパレットの「新しいスレッド」で開いた会話は、表示できたら入力欄に移る
+  // コマンドパレット・タスク概要の「新しいスレッド」で開いた会話は、表示できたら入力欄に移る
   const shownChatId =
     current?.chat.id === chatViewId && !showWiki ? chatViewId : undefined;
   useEffect(() => {
@@ -668,6 +685,8 @@ export const App = ({ api }: { api: ApiClient }) => {
             width={sidebarWidth}
             chats={listedChats(chats, selectedId)}
             tasks={tasks ?? []}
+            pinnedTaskIds={pinnedTaskIds}
+            onSetTaskPinned={setTaskPinned}
             environments={environments}
             wikis={wikis}
             defaultDirectory={status?.cwd}
@@ -739,9 +758,24 @@ export const App = ({ api }: { api: ApiClient }) => {
               >
                 {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
               </Button>
-              <span className="min-w-0 flex-1 truncate font-medium text-sm">
-                {headerTitle}
-              </span>
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <span className="truncate font-medium text-sm">
+                  {headerTitle}
+                </span>
+                {selectedId !== undefined && task !== undefined && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-muted-foreground"
+                    title={`「${task.name}」のタスク概要を開く`}
+                    aria-label={`「${task.name}」のタスク概要を開く`}
+                    onClick={() => navigate(pathForTask(task.id))}
+                  >
+                    <FileText aria-hidden />
+                  </Button>
+                )}
+              </div>
               <div className="flex shrink-0 items-center gap-2">
                 {/* 開いている画面の操作（Wiki の概要と操作ボタンなど。#213） */}
                 <div
@@ -856,7 +890,9 @@ export const App = ({ api }: { api: ApiClient }) => {
                   .map((group) => group.primary)}
                 onOpenChat={select}
                 onOpenWiki={() => navigate(pathForWiki(task.id))}
-                onNewChat={() => void newChat(task.id)}
+                onNewChat={() => {
+                  void newChat(task.id).then(setFocusComposerOf);
+                }}
                 onChanged={refreshTasks}
                 onRestore={() => setTaskArchived(task.id, false)}
               />
@@ -880,6 +916,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         <GeneralSettingsDialog
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
+          version={status?.version}
           claude={status?.claude}
           theme={theme}
           onThemeChange={setTheme}

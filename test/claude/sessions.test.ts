@@ -134,9 +134,11 @@ describe("createDesktopLauncher（#244）", () => {
     return { dir, path };
   };
 
-  test("作業ディレクトリで claude --desktop --resume <id> を実行する", async () => {
+  test("作業ディレクトリで claude --desktop --resume <id> を端末として実行する", async () => {
+    // --desktop は stdin・stdout が端末でないと断る
     const { dir, path } = script(
-      `pwd > "${"$"}0.cwd"; echo "$@" > "${"$"}0.args"`,
+      `test -t 0 && test -t 1 || { echo "not a tty" >&2; exit 1; }
+pwd > "${"$"}0.cwd"; echo "$@" > "${"$"}0.args"`,
     );
     const result = await createDesktopLauncher(path)({
       sessionId: "s-1",

@@ -115,7 +115,7 @@ export const createSessionSync = (deps: {
       const found = deps.chats.getChat(chatId);
       if (Result.isFailure(found)) return found;
       const { chat, messages } = found.value;
-      if (chat.sessionId === null)
+      if (chat.agent !== "claude-code" || chat.sessionId === null)
         return Result.succeed({ state: "no_session" });
       if (isBusy(chat)) return Result.succeed({ state: "busy" });
       try {
@@ -144,7 +144,7 @@ export const createSessionSync = (deps: {
       const found = deps.chats.getChat(chatId);
       if (Result.isFailure(found)) return found;
       const { chat } = found.value;
-      if (chat.sessionId === null) {
+      if (chat.agent !== "claude-code" || chat.sessionId === null) {
         return Result.fail(new ChatSessionMissingError());
       }
       if (isBusy(chat)) return Result.fail(new ChatBusyError());
