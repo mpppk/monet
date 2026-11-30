@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
+import { TaskTags } from "./tags.tsx";
 import { TaskLinks } from "./task-links.tsx";
 import { TaskDescription, TaskProgress } from "./task-progress.tsx";
 import { Button } from "./ui/button.tsx";
@@ -17,7 +18,10 @@ export const TaskOverview = ({
   onNewChat,
   onChanged,
   onRestore,
+  onManageTags,
 }: {
+  /** タグの管理（設定の「タグ」）を開く（#361）。 */
+  onManageTags?: (() => void) | undefined;
   api: ApiClient;
   task: TaskDto;
   /** 進捗を保存したあと、タスクを取り直す。 */
@@ -52,8 +56,16 @@ export const TaskOverview = ({
         </div>
       </header>
 
+      <TaskTags
+        api={api}
+        task={task}
+        onChanged={onChanged}
+        onManageTags={onManageTags}
+      />
+
+      {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
       <TaskDescription
-        key={task.id}
+        key={`description:${task.id}`}
         api={api}
         task={task}
         onChanged={onChanged}
@@ -66,7 +78,7 @@ export const TaskOverview = ({
         onOpenChat={onOpenChat}
       />
 
-      <TaskLinks key={task.id} api={api} taskId={task.id} />
+      <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
 
       <section aria-labelledby="task-threads" className="flex flex-col gap-3">
         <h2

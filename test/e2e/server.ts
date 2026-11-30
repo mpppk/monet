@@ -43,6 +43,7 @@ import { createPreferencesRepository } from "../../src/db/preferences-repository
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import { createSearchRepository } from "../../src/db/search-repository.ts";
+import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
@@ -50,6 +51,12 @@ import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
 import { createPresence } from "../../src/server/presence.ts";
 import { startServer } from "../../src/server/server.ts";
+import {
+  createAutoTagger,
+  environmentOfTask,
+  TAG_ASSIGNMENT_MODEL,
+  TAG_ASSIGNMENT_SETTINGS,
+} from "../../src/task/auto-tags.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import {
   chatIsGenerating,
@@ -227,6 +234,24 @@ const taskEvents = createTaskEventService({
   onEnabled: (chatId) => dispatchTaskEvents?.(chatId),
 });
 const preferences = createPreferencesRepository(opened.value.db);
+// タグの自動割り当て（#361）。モックの Claude は、タスク名に含まれるタイトルのタグを選ぶ
+const tagRepository = createTagRepository(opened.value.db);
+const tagModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...TAG_ASSIGNMENT_SETTINGS,
+})(TAG_ASSIGNMENT_MODEL);
+const autoTag = createAutoTagger({
+  tasks,
+  tags: tagRepository,
+  environmentOf: (taskId) => environmentOfTask(tasks, environments, taskId),
+  enabled: () => {
+    const enabled = preferences.autoTags();
+    return Result.isSuccess(enabled) && enabled.value;
+  },
+  assign: async (prompt) =>
+    (await generateText({ model: tagModel, prompt })).text,
+});
 goalRuns = createGoalRuns({
   tasks,
   chats,
@@ -289,6 +314,8 @@ const started = startServer({
     search: createSearchRepository(opened.value.db),
     rateLimits,
     preferences,
+    tags: tagRepository,
+    onTaskCreated: (taskId) => void autoTag(taskId),
     goalRuns: goalRunService,
     taskEvents,
     presence,

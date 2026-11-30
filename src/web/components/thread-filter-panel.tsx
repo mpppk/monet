@@ -1,5 +1,13 @@
 import { Filter, Plus, Trash2, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { TagsContext } from "../lib/tags.ts";
 import { TASK_SORT_LABELS, taskSortOf } from "../lib/task-sort.ts";
 import {
   describeFilter,
@@ -13,7 +21,11 @@ import {
   isDefaultFilterState,
   isEmptyFilter,
   isFilterGroupItem,
+  isSidebarGrouping,
   newRule,
+  SIDEBAR_GROUPING_LABELS,
+  SIDEBAR_GROUPINGS,
+  type SidebarGrouping,
   sameFilterState,
   UNASSIGNED_HIDDEN_LABEL,
   updateIn,
@@ -38,64 +50,67 @@ const RuleEditor = ({
   environments: Environments;
   onChange: (rule: FilterRule) => void;
   onRemove: () => void;
-}) => (
-  <li
-    data-filter-rule
-    className="flex flex-wrap items-center gap-1 rounded-md border bg-background p-1"
-  >
-    <select
-      aria-label="項目"
-      className={cn(SELECT_CLASS, "flex-1")}
-      value={rule.field}
-      onChange={(event) => {
-        const field = event.target.value as FilterField;
-        onChange({ ...newRule(field, environments), id: rule.id });
-      }}
+}) => {
+  const { tags } = useContext(TagsContext);
+  return (
+    <li
+      data-filter-rule
+      className="flex flex-wrap items-center gap-1 rounded-md border bg-background p-1"
     >
-      {FIELDS.map((field) => (
-        <option key={field} value={field}>
-          {FIELD_LABELS[field]}
-        </option>
-      ))}
-    </select>
-    <select
-      aria-label="比較"
-      className={SELECT_CLASS}
-      value={rule.operator}
-      onChange={(event) =>
-        onChange({
-          ...rule,
-          operator: event.target.value === "!=" ? "!=" : "=",
-        })
-      }
-    >
-      <option value="=">=</option>
-      <option value="!=">≠</option>
-    </select>
-    <select
-      aria-label="値"
-      className={cn(SELECT_CLASS, "flex-1")}
-      value={rule.value}
-      onChange={(event) => onChange({ ...rule, value: event.target.value })}
-    >
-      {valueOptions(rule.field, environments).map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      className="size-7 shrink-0"
-      aria-label="条件を削除"
-      onClick={onRemove}
-    >
-      <X className="size-3.5" />
-    </Button>
-  </li>
-);
+      <select
+        aria-label="項目"
+        className={cn(SELECT_CLASS, "flex-1")}
+        value={rule.field}
+        onChange={(event) => {
+          const field = event.target.value as FilterField;
+          onChange({ ...newRule(field, environments, tags), id: rule.id });
+        }}
+      >
+        {FIELDS.map((field) => (
+          <option key={field} value={field}>
+            {FIELD_LABELS[field]}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="比較"
+        className={SELECT_CLASS}
+        value={rule.operator}
+        onChange={(event) =>
+          onChange({
+            ...rule,
+            operator: event.target.value === "!=" ? "!=" : "=",
+          })
+        }
+      >
+        <option value="=">=</option>
+        <option value="!=">≠</option>
+      </select>
+      <select
+        aria-label="値"
+        className={cn(SELECT_CLASS, "flex-1")}
+        value={rule.value}
+        onChange={(event) => onChange({ ...rule, value: event.target.value })}
+      >
+        {valueOptions(rule.field, environments, tags).map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="size-7 shrink-0"
+        aria-label="条件を削除"
+        onClick={onRemove}
+      >
+        <X className="size-3.5" />
+      </Button>
+    </li>
+  );
+};
 
 /**
  * 条件のグループ。AND（すべてに一致）・OR（いずれかに一致）を選び、条件と、
@@ -114,6 +129,7 @@ const GroupEditor = ({
   onChange: (group: FilterGroup) => void;
   onRemove?: () => void;
 }) => {
+  const { tags } = useContext(TagsContext);
   const replace = (id: string, next: FilterRule | FilterGroup | undefined) =>
     onChange(updateIn(group, id, () => next));
   return (
@@ -186,7 +202,10 @@ const GroupEditor = ({
           onClick={() =>
             onChange({
               ...group,
-              rules: [...group.rules, newRule("environment", environments)],
+              rules: [
+                ...group.rules,
+                newRule("environment", environments, tags),
+              ],
             })
           }
         >
@@ -207,7 +226,7 @@ const GroupEditor = ({
                   {
                     ...emptyFilter(),
                     combinator: "or",
-                    rules: [newRule("threadState", environments)],
+                    rules: [newRule("threadState", environments, tags)],
                   },
                 ],
               })
@@ -290,11 +309,17 @@ export const ThreadFilterPanel = ({
   state,
   environments,
   onChange,
+  grouping,
+  onGroupingChange,
 }: {
   state: FilterState;
   environments: Environments;
   onChange: (state: FilterState) => void;
+  /** 左ペインのタスクのまとめ方（#361）。絞り込みとは別に、ブラウザに覚える。 */
+  grouping?: SidebarGrouping | undefined;
+  onGroupingChange?: ((grouping: SidebarGrouping) => void) | undefined;
 }) => {
+  const { tags } = useContext(TagsContext);
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState<"save" | "rename">();
   const panelId = useId();
@@ -306,7 +331,7 @@ export const ThreadFilterPanel = ({
   const defaultSort = state.sort === "default";
   // 未所属のスレッドを隠している間も、フィルタが効いている扱いにする（#362）
   const empty = isDefaultFilterState(state);
-  const conditions = describeFilter(state.current, environments);
+  const conditions = describeFilter(state.current, environments, false, tags);
   const summary = state.showUnassigned
     ? conditions
     : noConditions
@@ -566,6 +591,26 @@ export const ThreadFilterPanel = ({
               ))}
             </select>
           </label>
+          {grouping !== undefined && onGroupingChange !== undefined && (
+            <label className="flex items-center gap-1.5 text-xs">
+              <span className="shrink-0 text-muted-foreground">まとめ方</span>
+              <select
+                className={cn(SELECT_CLASS, "flex-1")}
+                value={grouping}
+                onChange={(event) => {
+                  if (isSidebarGrouping(event.target.value)) {
+                    onGroupingChange(event.target.value);
+                  }
+                }}
+              >
+                {SIDEBAR_GROUPINGS.map((value) => (
+                  <option key={value} value={value}>
+                    {SIDEBAR_GROUPING_LABELS[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="flex items-center gap-1.5 text-xs">
             <input
               type="checkbox"

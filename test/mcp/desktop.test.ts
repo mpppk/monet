@@ -10,6 +10,7 @@ import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
+import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
@@ -32,6 +33,7 @@ const reposOf = (dbPath: string) => {
     environments: createEnvironmentRepository(db),
     wiki: createWikiRepository(db),
     history: createWikiHistoryRepository(db),
+    tags: createTagRepository(db),
   };
 };
 
@@ -606,6 +608,7 @@ describe("list_tasks・get_task の JSON（#308）", () => {
       },
       progress_note: "メモ",
       goal: "ゴール",
+      tags: [],
       links: [{ id: link?.id, label: "A", url: "https://example.com/a" }],
       wiki: { wiki_id: task.wikiId, name: environment?.wikiName },
     });
@@ -618,6 +621,64 @@ describe("list_tasks・get_task の JSON（#308）", () => {
     );
     expect((await call("list_tasks", { format: "xml" })).isError).toBe(true);
   });
+});
+
+test("MCP でタグを付けてタスクを作り、タグを置き換え・外せる。無いタグは何も変えずにエラーにする（#361）", async () => {
+  const repos = reposOf(":memory:");
+  const { call } = await connect(repos, tempDir());
+  const research = unwrap(repos.tags.createTag({ title: "調査" }));
+  unwrap(repos.tags.createTag({ title: "ドキュメント" }));
+
+  const missing = await call("create_task", {
+    name: "認可方式の比較",
+    tags: ["調査", "存在しない"],
+  });
+  expect(missing.isError).toBe(true);
+  expect(missing.text).toContain("「存在しない」というタグはありません");
+  expect(missing.text).toContain("使えるタグ: ドキュメント、調査");
+  expect(unwrap(repos.tasks.listTasks())).toHaveLength(0);
+
+  const created = await call("create_task", {
+    name: "認可方式の比較",
+    tags: ["調査"],
+  });
+  expect(created.isError).toBe(false);
+  expect(created.text).toContain("タグ: 調査");
+  const task = unwrap(repos.tasks.listTasks())[0];
+  if (task === undefined) throw new Error("no task");
+  expect(unwrap(repos.tags.tagsOfTask(task.id))).toEqual([
+    { id: research.id, title: "調査", origin: "user" },
+  ]);
+
+  // 自動で付いたタグは印を付けて読める
+  unwrap(repos.tags.setTaskTags(task.id, []));
+  const docs = unwrap(repos.tags.listTags()).find(
+    (tag) => tag.title === "ドキュメント",
+  );
+  unwrap(repos.tags.setTaskTags(task.id, [docs?.id ?? ""], "auto"));
+  expect((await call("get_task", { task_id: task.id })).text).toContain(
+    "タグ: ドキュメント（自動）",
+  );
+
+  const updated = await call("update_task", {
+    task_id: task.id,
+    tags: ["調査", "ドキュメント"],
+  });
+  expect(updated.text).toContain("タグ: ドキュメント（自動）、調査");
+  const json = JSON.parse(
+    (await call("get_task", { task_id: task.id, format: "json" })).text,
+  ) as { tags: unknown };
+  expect(json.tags).toEqual([
+    { title: "ドキュメント", origin: "auto" },
+    { title: "調査", origin: "user" },
+  ]);
+  expect(
+    (await call("update_task", { task_id: task.id, tags: ["無い"] })).isError,
+  ).toBe(true);
+  expect(unwrap(repos.tags.tagsOfTask(task.id))).toHaveLength(2);
+  expect(
+    (await call("update_task", { task_id: task.id, tags: [] })).text,
+  ).toContain("タグ: （なし）");
 });
 
 test("MCP で完了期限を設定・変更・解除できる（#305）", async () => {

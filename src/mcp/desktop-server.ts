@@ -15,6 +15,7 @@ import { openDatabase } from "../db/index.ts";
 import { resolveDbPath } from "../db/path.ts";
 import { createQueueRepository } from "../db/queue-repository.ts";
 import { TASK_STATUSES } from "../db/schema.ts";
+import { createTagRepository } from "../db/tag-repository.ts";
 import { createTaskRepository } from "../db/task-repository.ts";
 import { createWikiRepository } from "../db/wiki-repository.ts";
 import {
@@ -125,6 +126,13 @@ const createTaskFields = {
     )
     .optional()
     .describe(`関連リンク（${MAX_CREATE_LINKS} 件まで）`),
+  tags: z
+    .array(z.string())
+    .max(20)
+    .optional()
+    .describe(
+      "付けるタグのタイトル（monet にあるタグだけ。get_task で付いているタグを確かめられる）。指定すると、タグの自動割り当てはしない",
+    ),
 };
 
 /** update_task の項目（update_tasks の各要素にも使う）。 */
@@ -144,6 +152,13 @@ const updateTaskFields = {
     .string()
     .optional()
     .describe("移す先の環境の id（list_environments で確かめる）"),
+  tags: z
+    .array(z.string())
+    .max(20)
+    .optional()
+    .describe(
+      "タグのタイトル（置き換える。空の配列ですべて外す。monet にあるタグだけ）",
+    ),
 };
 
 /**
@@ -424,6 +439,7 @@ export const runDesktopMcpServer = async (
     }),
     environments: createEnvironmentRepository(db),
     wiki: createWikiRepository(db),
+    tags: createTagRepository(db),
   });
   const transport = options.transport ?? new StdioServerTransport();
   const closed = new Promise<void>((resolve) => {

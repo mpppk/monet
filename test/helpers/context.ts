@@ -21,6 +21,7 @@ import { createPreferencesRepository } from "../../src/db/preferences-repository
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import { createSearchRepository } from "../../src/db/search-repository.ts";
+import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
@@ -30,6 +31,10 @@ import {
 } from "../../src/provider/index.ts";
 import type { RouterContext } from "../../src/router.ts";
 import { createPresence } from "../../src/server/presence.ts";
+import {
+  createAutoTagger,
+  environmentOfTask,
+} from "../../src/task/auto-tags.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
 import {
@@ -77,6 +82,8 @@ export const createTestContext = (
   options: {
     query?: QueryFunction;
     maxConcurrent?: number;
+    /** タグの自動割り当てのモデル呼び出し。指定するとタスクの作成後に割り当てる（#361）。 */
+    assignTags?: (prompt: string) => Promise<string>;
     /** 用語抽出のモデル呼び出し。指定すると回答後に用語ページを作る（#80）。 */
     extract?: (prompt: string) => Promise<string>;
     /** 回答の要約のモデル呼び出し。指定すると回答後に要約を作る。 */
@@ -230,6 +237,24 @@ export const createTestContext = (
     onEnabled: (chatId) => dispatchTaskEvents?.(chatId),
   });
   const preferences = createPreferencesRepository(opened.value.db);
+  const tags = createTagRepository(opened.value.db);
+  /** タスクの作成後に走ったタグの自動割り当て（テストで完了を待つ。#361）。 */
+  const autoTagJobs: Promise<string[]>[] = [];
+  const { assignTags } = options;
+  const autoTag =
+    assignTags === undefined
+      ? undefined
+      : createAutoTagger({
+          tasks,
+          tags,
+          environmentOf: (taskId) =>
+            environmentOfTask(tasks, environments, taskId),
+          enabled: () => {
+            const enabled = preferences.autoTags();
+            return Result.isSuccess(enabled) && enabled.value;
+          },
+          assign: assignTags,
+        });
   goalRuns = createGoalRuns({
     tasks,
     chats,
@@ -272,6 +297,14 @@ export const createTestContext = (
     search: createSearchRepository(opened.value.db),
     rateLimits,
     preferences,
+    tags,
+    ...(autoTag === undefined
+      ? {}
+      : {
+          onTaskCreated: (taskId: string) => {
+            autoTagJobs.push(autoTag(taskId));
+          },
+        }),
     goalRuns: goalRunService,
     taskEvents,
     presence,
@@ -315,6 +348,8 @@ export const createTestContext = (
     rateLimits,
     termJobs,
     summaryJobs,
+    tags,
+    autoTagJobs,
     registry,
     chatService,
     approvals,

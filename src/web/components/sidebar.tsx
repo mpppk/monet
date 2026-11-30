@@ -22,12 +22,14 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
 import {
   type FormEvent,
   type ReactNode,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -40,13 +42,16 @@ import type {
   WikiDto,
 } from "../../router.ts";
 import { type ChatGroup, groupChats } from "../lib/groups.ts";
+import { TagsContext } from "../lib/tags.ts";
 import { sortTasks } from "../lib/task-sort.ts";
 import {
   type FilterState,
   type FilterSubject,
   fieldsOf,
   isEmptyFilter,
+  isSidebarGrouping,
   loadFilterState,
+  type SidebarGrouping,
   saveFilterState,
   showsTaskWithoutThreads,
   showsThread,
@@ -65,6 +70,7 @@ import {
   SearchResults,
   useSearch,
 } from "./search-results.tsx";
+import { TagChips } from "./tags.tsx";
 import {
   AddThreadsDialog,
   type TaskDialog,
@@ -285,21 +291,30 @@ const saveExpanded = (expanded: Expanded) => {
   }
 };
 
-// 改名前（#188）のキーのまま使い、ブラウザに保存した値を引き継ぐ
-const GROUP_KEY = "cc-manabu.sidebarGroupByEnvironment";
+// 改名前（#188）の、環境ごとにまとめるか（"1" / "0"）の保存先
+const LEGACY_GROUP_KEY = "cc-manabu.sidebarGroupByEnvironment";
+/** まとめ方（#361）の保存先。 */
+const GROUPING_KEY = "monet.sidebarGrouping";
 
-/** タスクを環境ごとにまとめるか（ブラウザに覚える。既定はまとめる）。 */
-const loadGroupByEnvironment = (): boolean => {
+/**
+ * タスクのまとめ方（ブラウザに覚える。既定は環境ごと）。まだ選んでいなければ、
+ * 以前の「環境ごとにまとめる」のオン・オフを読み替えて引き継ぐ。
+ */
+const loadGrouping = (): SidebarGrouping => {
   try {
-    return localStorage.getItem(GROUP_KEY) !== "0";
+    const saved = localStorage.getItem(GROUPING_KEY);
+    if (saved !== null && isSidebarGrouping(saved)) return saved;
+    return localStorage.getItem(LEGACY_GROUP_KEY) === "0"
+      ? "none"
+      : "environment";
   } catch {
-    return true;
+    return "environment";
   }
 };
 
-const saveGroupByEnvironment = (value: boolean) => {
+const saveGrouping = (value: SidebarGrouping) => {
   try {
-    localStorage.setItem(GROUP_KEY, value ? "1" : "0");
+    localStorage.setItem(GROUPING_KEY, value);
   } catch {
     // 覚えられなくても切り替えはできる
   }
@@ -490,6 +505,7 @@ export const Sidebar = ({
   onSetTaskEnvironment,
   onOpenTaskList,
   onOpenGeneralSettings,
+  onOpenTagSettings,
   onSearch,
   onOpenSearchHit,
   request,
@@ -562,6 +578,8 @@ export const Sidebar = ({
     environmentId: string,
   ) => Promise<void>;
   onOpenTaskList: () => void;
+  /** 設定の「タグ」を開く（#361）。 */
+  onOpenTagSettings: () => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
   /** スレッド・タスク・ノートを検索する（#115, #365）。 */
@@ -591,9 +609,14 @@ export const Sidebar = ({
   const searching = query.trim() !== "";
   const search = useSearch(query, onSearch);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [groupByEnvironment, setGroupByEnvironment] = useState(
-    loadGroupByEnvironment,
-  );
+  const [grouping, setGroupingState] = useState(loadGrouping);
+  const setGrouping = (next: SidebarGrouping) => {
+    setGroupingState(next);
+    saveGrouping(next);
+  };
+  const groupByEnvironment = grouping === "environment";
+  const { tags: tagGroups } = useContext(TagsContext);
+  const groupByTag = grouping === "tag";
   /**
    * 絞り込み（#256）。環境・タスクの進捗・スレッドの状態・アーカイブを AND／OR で組み合わせる。
    * 以前の進捗の絞り込み（#195）は、そのどれかに当てはまる条件として引き継ぐ。
@@ -705,6 +728,7 @@ export const Sidebar = ({
     return {
       environmentId: owner?.environmentId ?? null,
       taskStatus: owner?.status ?? null,
+      tagIds: owner?.tags.map((tag) => tag.id) ?? [],
       threadState: threadStateOf(group.branches, unreadChatIds),
       archived: group.branches.some((chat) => chat.archivedAt !== null),
     };
@@ -726,6 +750,7 @@ export const Sidebar = ({
         showsTaskWithoutThreads(filter, {
           environmentId: item.environmentId,
           taskStatus: item.status,
+          tagIds: item.tags.map((tag) => tag.id),
         }),
     ),
     filterState.sort,
@@ -830,6 +855,17 @@ export const Sidebar = ({
         : []),
       ...(runningWhileCollapsed
         ? [<ChatStatusBadge key="running" status="running" />]
+        : []),
+      // タグ（#361）。行が狭いので 1 つだけ出し、残りは「+N」にまとめる
+      ...(item.tags.length > 0
+        ? [
+            <TagChips
+              key="tags"
+              tags={item.tags}
+              max={1}
+              className="shrink-0 flex-nowrap"
+            />,
+          ]
         : []),
       ...(item.status === "done"
         ? [
@@ -988,10 +1024,9 @@ export const Sidebar = ({
                 : "環境ごとにまとめる（オフ）"
             }
             aria-pressed={groupByEnvironment}
-            onClick={() => {
-              setGroupByEnvironment(!groupByEnvironment);
-              saveGroupByEnvironment(!groupByEnvironment);
-            }}
+            onClick={() =>
+              setGrouping(groupByEnvironment ? "none" : "environment")
+            }
           >
             <FolderTree />
           </Button>
@@ -1017,6 +1052,8 @@ export const Sidebar = ({
             state={filterState}
             environments={environments}
             onChange={changeFilter}
+            grouping={grouping}
+            onGroupingChange={setGrouping}
           />
           <DropdownMenu
             label="設定"
@@ -1027,6 +1064,11 @@ export const Sidebar = ({
                 label: "一般",
                 icon: <SlidersHorizontal />,
                 onSelect: onOpenGeneralSettings,
+              },
+              {
+                label: "タグ",
+                icon: <Tag />,
+                onSelect: onOpenTagSettings,
               },
             ]}
           />
@@ -1068,8 +1110,46 @@ export const Sidebar = ({
           )}
           <ul className="flex flex-col gap-0.5">
             {pinnedTasks.map((item) => renderTask(item, 0))}
-            {!groupByEnvironment &&
+            {grouping === "none" &&
               unpinnedTasks.map((item) => renderTask(item, 0))}
+            {/* タグごと（#361）。複数のタグを持つタスクはそれぞれの下に、タグの無いタスクは「タグなし」に出す */}
+            {groupByTag &&
+              [
+                ...tagGroups.map((tag) => ({
+                  key: `tag:${tag.id}`,
+                  label: tag.title,
+                  members: unpinnedTasks.filter((task) =>
+                    task.tags.some((item) => item.id === tag.id),
+                  ),
+                })),
+                {
+                  key: "tag:none",
+                  label: "タグなし",
+                  members: unpinnedTasks.filter(
+                    (task) => task.tags.length === 0,
+                  ),
+                },
+              ]
+                .filter((group) => group.members.length > 0)
+                .map((group) => {
+                  const open = isExpanded(expanded, group.key);
+                  return (
+                    <li key={group.key} data-tag-group={group.label}>
+                      <TreeRow
+                        level={0}
+                        expanded={open}
+                        onToggle={() => toggle(group.key)}
+                        icon={<Tag />}
+                        label={group.label}
+                      />
+                      {open && (
+                        <ul className="flex flex-col gap-0.5">
+                          {group.members.map((member) => renderTask(member, 1))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
             {groupByEnvironment &&
               environments.map((environment) => {
                 const key = `env:${environment.id}`;

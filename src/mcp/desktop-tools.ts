@@ -17,6 +17,11 @@ import {
   type EnvironmentSummary,
 } from "../db/environment-repository.ts";
 import type { TaskRow, TaskStatus } from "../db/schema.ts";
+import type {
+  TagNotFoundError,
+  TagRepository,
+  TaskTag,
+} from "../db/tag-repository.ts";
 import {
   TaskLinkNotFoundError,
   TaskNotFoundError,
@@ -61,7 +66,9 @@ export type DesktopToolError =
   | DirectoryError
   | EnvironmentNotFoundError
   | WikiToolError
-  | TaskToolError;
+  | TaskToolError
+  | TagNotFoundError
+  | TaskNotFoundError;
 
 export type DesktopToolDeps = {
   tasks: TaskRepository;
@@ -73,6 +80,8 @@ export type DesktopToolDeps = {
     WikiRepository,
     "listPages" | "getPage" | "createPage" | "updatePage"
   >;
+  /** タグ（#361）。 */
+  tags: Pick<TagRepository, "listTags" | "tagsOfTask" | "setTaskTags">;
   /** 新しい環境の作業ディレクトリの既定（利用者のホームディレクトリ）。 */
   defaultDirectory?: string;
 };
@@ -98,6 +107,12 @@ export const desktopToolErrorText = (error: DesktopToolError): string => {
   ) {
     return error.message;
   }
+  if (error instanceof TaskNotFoundError) {
+    return `タスクが見つかりません（task_id: ${error.taskId}）。${HOW_TO_PICK_TASK}`;
+  }
+  if (error.name === "TagNotFoundError") {
+    return "タグが見つかりません。get_task で付いているタグを確かめてください。";
+  }
   if (error instanceof TaskLinkNotFoundError) {
     return "関連リンクが見つかりません。get_task で id を確かめてください。";
   }
@@ -114,6 +129,8 @@ type CreateTaskInput = {
   goal?: string | undefined;
   due_date?: string | undefined;
   links?: readonly { url: string; label?: string | undefined }[] | undefined;
+  /** 付けるタグのタイトル（#361）。指定すると自動割り当てはしない。 */
+  tags?: readonly string[] | undefined;
 };
 
 type UpdateTaskInput = {
@@ -124,7 +141,19 @@ type UpdateTaskInput = {
   goal?: string | undefined;
   due_date?: string | null | undefined;
   environment_id?: string | undefined;
+  /** タグのタイトル（置き換える。空の配列ですべて外す。#361）。 */
+  tags?: readonly string[] | undefined;
 };
+
+/** タグのタイトルの並び（自動で付いたものには印を付ける）。 */
+const tagsText = (tags: readonly TaskTag[]): string =>
+  tags.length === 0
+    ? "（なし）"
+    : tags
+        .map((tag) =>
+          tag.origin === "auto" ? `${tag.title}（自動）` : tag.title,
+        )
+        .join("、");
 
 const TASK_STATUS_CODES = Object.entries(TASK_STATUS_LABELS)
   .map(([code, label]) => `${code}=${label}`)
@@ -228,6 +257,31 @@ const conditionsText = (
 export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
   const { tasks, environments } = deps;
 
+  /** タグのタイトルを id にする（#361）。無いタイトルがあれば、使えるタグを添えたエラーにする。 */
+  const tagIdsOf = (
+    titles: readonly string[],
+  ): Result.Result<string[], DesktopToolInputError | DatabaseError> =>
+    Result.pipe(
+      deps.tags.listTags(),
+      Result.andThen((list) => {
+        const byTitle = new Map(list.map((tag) => [tag.title, tag.id]));
+        const missing = titles.filter((title) => !byTitle.has(title.trim()));
+        const ids: string[] = [
+          ...new Set(titles.map((title) => byTitle.get(title.trim()) ?? "")),
+        ];
+        return missing.length === 0
+          ? Result.succeed(ids)
+          : fail(
+              `tags: ${missing.map((title) => `「${title}」`).join("")}というタグはありません。使えるタグ: ${list.map((tag) => tag.title).join("、") || "（まだありません。monet の設定の「タグ」で作れます）"}`,
+            );
+      }),
+    );
+
+  const tagsOf = (taskId: string): TaskTag[] => {
+    const list = deps.tags.tagsOfTask(taskId);
+    return Result.isSuccess(list) ? list.value : [];
+  };
+
   const environmentNames = () =>
     Result.pipe(
       environments.listEnvironments(),
@@ -282,6 +336,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
         return [
           `task_id: ${task.id}`,
           text,
+          `タグ: ${tagsText(tagsOf(task.id))}`,
           `環境: ${environment === undefined ? "（不明）" : `${environment.name}（environment_id: ${environment.id}）`}`,
           wikiIdOf(task) === null
             ? "Wiki: （このタスクは Wiki を使っていません）"
@@ -303,6 +358,10 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
           ...taskJson(task, environment),
           progress_note: task.progressNote,
           goal: task.nextAction,
+          tags: tagsOf(task.id).map((tag) => ({
+            title: tag.title,
+            origin: tag.origin,
+          })),
           links: links.map((link) => ({
             id: link.id,
             label: link.label,
@@ -379,6 +438,10 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
         "environment_id と directory は同時に指定できません。既存の環境に入れるなら environment_id、新しい環境を作るなら directory（省略可）を指定してください。",
       );
     }
+    const tagIds = input.tags === undefined ? undefined : tagIdsOf(input.tags);
+    if (tagIds !== undefined && Result.isFailure(tagIds)) {
+      problems.push(desktopToolErrorText(tagIds.error));
+    }
     if (problems.length > 0 || name === undefined) {
       return fail(
         [
@@ -413,7 +476,18 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
               }),
             ),
           );
-    return created;
+    // 指定したタグは利用者が付けたものとして記録する。タグがあれば、monet のサーバは自動割り当てをしない
+    return tagIds === undefined || Result.isFailure(tagIds)
+      ? created
+      : Result.pipe(
+          created,
+          Result.andThen((task) =>
+            Result.pipe(
+              deps.tags.setTaskTags(task.id, tagIds.value, "user"),
+              Result.map(() => task),
+            ),
+          ),
+        );
   };
 
   const createAndDescribe = (input: CreateTaskInput) => {
@@ -440,7 +514,13 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     input: UpdateTaskInput,
   ): Result.Result<string, DesktopToolError> =>
     withTask(input.task_id, (task) => {
-      const { task_id: _, environment_id, status: rawStatus, ...rest } = input;
+      const {
+        task_id: _,
+        environment_id,
+        status: rawStatus,
+        tags: tagTitles,
+        ...rest
+      } = input;
       const status = taskProgressFields.status.safeParse(rawStatus);
       if (!status.success) {
         return fail(
@@ -451,13 +531,23 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       const changesFields = Object.values(fields).some(
         (value) => value !== undefined,
       );
-      if (!changesFields && environment_id === undefined) {
+      if (
+        !changesFields &&
+        environment_id === undefined &&
+        tagTitles === undefined
+      ) {
         return fail(
-          "変える項目がありません。name・status・progress_note・goal・due_date・environment_id のうち、変えるものだけを指定してください。",
+          "変える項目がありません。name・status・progress_note・goal・due_date・environment_id・tags のうち、変えるものだけを指定してください。",
         );
       }
       return Result.pipe(
         Result.do(),
+        // 先にタグを確かめ、無いタイトルがあれば何も変えない（#361）
+        Result.bind("tagIds", () =>
+          tagTitles === undefined
+            ? Result.succeed(undefined)
+            : tagIdsOf(tagTitles),
+        ),
         // 先に環境を確かめ、見つからなければ何も変えない
         Result.bind("environment", () =>
           environment_id === undefined || environment_id === task.environmentId
@@ -488,10 +578,19 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
                 }),
               ),
         ),
-        Result.map(({ updated, moved, environment }) =>
+        Result.bind("tagged", ({ tagIds }) =>
+          tagIds === undefined
+            ? Result.succeed(undefined)
+            : Result.pipe(
+                deps.tags.setTaskTags(task.id, tagIds, "user"),
+                Result.map((tags) => `タグ: ${tagsText(tags)}`),
+              ),
+        ),
+        Result.map(({ updated, moved, environment, tagged }) =>
           [
             updated,
             moved,
+            tagged,
             environment_id !== undefined && environment === undefined
               ? "環境はすでに指定のものです。"
               : undefined,

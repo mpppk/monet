@@ -1,15 +1,18 @@
 import { Archive, ArchiveRestore } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { TaskStatus } from "../../db/schema.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import { TASK_PRIORITY_LABELS } from "../../task/priority.ts";
+import { TagsContext } from "../lib/tags.ts";
 import {
   formatDateTime,
   TASK_STATUS_CLASSES,
   TASK_STATUS_LABELS,
   TASK_STATUS_ORDER,
 } from "../lib/task-status.ts";
+import { NO_TAG } from "../lib/thread-filter.ts";
 import { cn } from "../lib/utils.ts";
+import { TagChips } from "./tags.tsx";
 import { Button } from "./ui/button.tsx";
 
 const DRAG_TYPE = "application/x-monet-task";
@@ -65,7 +68,26 @@ export const TaskList = ({
   /** 通常の一覧・アーカイブ済みの一覧を開く。 */
   onOpenView: (view: "active" | "archived") => void;
 }) => {
-  const tasks = allTasks.filter((task) => task.archivedAt === null);
+  const { tags } = useContext(TagsContext);
+  // タグで絞り込む（#361）。URL の ?tag= に残し、再読み込み・共有しても同じ絞り込みで開く
+  const [tagFilter, setTagFilterState] = useState(
+    () => new URLSearchParams(window.location.search).get("tag") ?? "",
+  );
+  const setTagFilter = (value: string) => {
+    setTagFilterState(value);
+    const url = new URL(window.location.href);
+    if (value === "") url.searchParams.delete("tag");
+    else url.searchParams.set("tag", value);
+    window.history.replaceState(window.history.state, "", url);
+  };
+  const tasks = allTasks.filter(
+    (task) =>
+      task.archivedAt === null &&
+      (tagFilter === "" ||
+        (tagFilter === NO_TAG
+          ? task.tags.length === 0
+          : task.tags.some((tag) => tag.id === tagFilter))),
+  );
   /** 保存中の移動。保存が終わるまで、移動先の列に出しておく。 */
   const [moving, setMoving] = useState<Record<string, TaskStatus>>({});
   const [error, setError] = useState<string>();
@@ -97,9 +119,29 @@ export const TaskList = ({
       <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
         <TaskListHeader
           view="active"
-          archivedCount={allTasks.length - tasks.length}
+          archivedCount={
+            allTasks.filter((task) => task.archivedAt !== null).length
+          }
           onOpenView={onOpenView}
         />
+        {tags.length > 0 && (
+          <label className="flex items-center gap-2 self-start text-sm">
+            <span className="text-muted-foreground">タグ</span>
+            <select
+              className="h-8 rounded-md border bg-background px-2 text-sm"
+              value={tagFilter}
+              onChange={(event) => setTagFilter(event.target.value)}
+            >
+              <option value="">すべて</option>
+              {tags.map((tag) => (
+                <option key={tag.id} value={tag.id}>
+                  {tag.title}
+                </option>
+              ))}
+              <option value={NO_TAG}>タグなし</option>
+            </select>
+          </label>
+        )}
         {error !== undefined && (
           <p role="alert" className="text-destructive text-sm">
             {error}
@@ -107,7 +149,9 @@ export const TaskList = ({
         )}
         {tasks.length === 0 && (
           <p className="text-muted-foreground text-sm">
-            まだタスクがありません。サイドバーから作成できます。
+            {tagFilter === ""
+              ? "まだタスクがありません。サイドバーから作成できます。"
+              : "このタグのタスクはありません。"}
           </p>
         )}
         <div className="overflow-x-auto pb-2">
@@ -199,6 +243,7 @@ export const TaskList = ({
                           >
                             {task.name}
                           </button>
+                          <TagChips tags={task.tags} />
                           <p className="whitespace-pre-wrap break-words text-xs">
                             {task.nextAction === "" ? (
                               <span className="text-muted-foreground">

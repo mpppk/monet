@@ -331,7 +331,6 @@ test("monet の画面がアクティブな間は承認待ちを通知せず、�
 
 test("回答の中のタスク名を、そのタスクへのリンク（破線の下線）にする（#363）", async ({
   page,
-  context,
 }) => {
   await open(page);
   await createTask(page, "リンク先のタスク");
@@ -353,14 +352,30 @@ test("回答の中のタスク名を、そのタスクへのリンク（破線�
   await expect(answer).toContainText("消したタスクは 消えたタスク です。");
   await expect(answer.locator("code")).toContainText("(task:");
 
-  // 修飾キー付きのクリックは、ブラウザに任せて新しいタブで開く
-  const opened = context.waitForEvent("page");
-  await link.click({ modifiers: ["ControlOrMeta"] });
-  const tab = await opened;
-  await tab.waitForLoadState();
-  expect(new URL(tab.url()).pathname).toBe(taskUrl);
-  await tab.close();
-  await expect(page).toHaveURL(/\/c\/.+/);
+  // 修飾キー付きのクリック（新しいタブで開く）は、アプリで移らずにブラウザに任せる。
+  // 新しいタブが開くかはブラウザ（ヘッドレスの環境）次第なので、既定の動作を止めていないことを確かめる
+  for (const modifier of ["ctrlKey", "metaKey", "shiftKey"] as const) {
+    const prevented = await link.evaluate((element, key) => {
+      let result = false;
+      const record = (event: Event) => {
+        result = event.defaultPrevented;
+        // 実際には移らない（テストのページを保つ）
+        event.preventDefault();
+      };
+      window.addEventListener("click", record, { once: true });
+      element.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          [key]: true,
+        }),
+      );
+      return result;
+    }, modifier);
+    expect(prevented).toBe(false);
+    await expect(page).toHaveURL(/\/c\/.+/);
+  }
 
   // 押すと、アプリの中でそのタスクの画面に移る
   await link.click();
@@ -368,6 +383,140 @@ test("回答の中のタスク名を、そのタスクへのリンク（破線�
   await expect(
     page.getByRole("heading", { name: "リンク先のタスク", level: 1 }),
   ).toBeVisible();
+});
+
+test("タグを作ってタスクに自動・手動で割り当て、左ペインで絞り込み・まとめ、カンバンで絞り込める（#361）", async ({
+  page,
+}) => {
+  await open(page);
+  const sidebar = page.getByRole("complementary", { name: "サイドバー" });
+  const openTags = async () => {
+    await sidebar.getByRole("button", { name: "設定" }).click();
+    await page.getByRole("menuitem", { name: "タグ" }).click();
+    return page.getByRole("dialog", { name: "タグ" });
+  };
+
+  // 設定の「タグ」で作る。同じタイトルは作れない
+  let dialog = await openTags();
+  await expect(
+    dialog.getByRole("checkbox", {
+      name: "タスクを作ったときに、合うタグを AI で自動で割り当てる",
+    }),
+  ).toBeChecked();
+  for (const [title, description] of [
+    ["障害調査", "障害の原因を調べるタスク"],
+    ["性能改善", "速くするタスク"],
+  ] as const) {
+    await dialog
+      .getByRole("textbox", { name: "新しいタグのタイトル" })
+      .fill(title);
+    await dialog
+      .getByRole("textbox", { name: "新しいタグの説明" })
+      .fill(description);
+    await dialog.getByRole("button", { name: "追加" }).click();
+    await expect(
+      dialog.getByRole("textbox", { name: `タグ「${title}」のタイトル` }),
+    ).toBeVisible();
+  }
+  await dialog
+    .getByRole("textbox", { name: "新しいタグのタイトル" })
+    .fill("障害調査");
+  await dialog.getByRole("button", { name: "追加" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "同じタイトルのタグがすでにあります。",
+  );
+  await dialog.getByRole("button", { name: "閉じる" }).last().click();
+
+  // タスクを作ると、合うタグが自動で付く（作成は待たない）。合うタグが無ければ付かない
+  await createTask(page, "ログインの障害調査");
+  const tags = page.getByRole("list", { name: "付いているタグ" });
+  await expect(tags).toContainText("障害調査", { timeout: 15_000 });
+  await expect(tags.getByLabel("自動")).toHaveCount(1);
+  await createTask(page, "検索の性能改善");
+  await expect(tags).toContainText("性能改善", { timeout: 15_000 });
+  await createTask(page, "タグ検証の雑務");
+  // タスクを切り替えても、説明の欄は 1 つだけ（兄弟の key が重なっていた不具合）
+  await expect(page.getByRole("textbox", { name: "説明" })).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  await expect(
+    page.getByText("タグはありません。", { exact: true }),
+  ).toBeVisible();
+
+  // タスク詳細で手で付ける（自動の印は付かない）
+  await page.getByRole("button", { name: "タグを編集" }).click();
+  await page.getByRole("checkbox", { name: "障害調査" }).check();
+  await expect(tags).toContainText("障害調査");
+  await expect(tags.getByLabel("自動")).toHaveCount(0);
+
+  // 左ペインの行にタグを出す
+  await expect(taskRow(page, "ログインの障害調査").first()).toContainText(
+    "障害調査",
+  );
+
+  // 左ペインをタグで絞り込む
+  const filterButton = page.getByRole("button", { name: /^フィルタ/ });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await filterButton.click();
+  await addFilterRule(filter, "タグ", "障害調査");
+  await expect(filterButton).toHaveAccessibleName(
+    "フィルタ（適用中: タグ = 障害調査）",
+  );
+  await expect(taskRow(page, "ログインの障害調査")).toHaveCount(1);
+  await expect(taskRow(page, "タグ検証の雑務")).toHaveCount(1);
+  await expect(taskRow(page, "検索の性能改善")).toHaveCount(0);
+  await filter.getByRole("button", { name: "条件なしに戻す" }).click();
+
+  // タグごとにまとめる。複数のタグを持つタスクはそれぞれのタグの下に出す
+  await filter
+    .getByRole("combobox", { name: "まとめ方" })
+    .selectOption({ label: "タグごと" });
+  await page.keyboard.press("Escape");
+  const group = (title: string) =>
+    page.locator(`li[data-tag-group="${title}"]`);
+  await expect(group("障害調査")).toContainText("ログインの障害調査");
+  await expect(group("障害調査")).toContainText("タグ検証の雑務");
+  await expect(group("性能改善")).toContainText("検索の性能改善");
+  await expect(group("性能改善")).not.toContainText("ログインの障害調査");
+  await page.reload();
+  await expect(group("性能改善")).toContainText("検索の性能改善");
+  await filterButton.click();
+  await filter
+    .getByRole("combobox", { name: "まとめ方" })
+    .selectOption({ label: "環境ごと" });
+  await page.keyboard.press("Escape");
+  await expect(group("性能改善")).toHaveCount(0);
+
+  // カンバンをタグで絞り込み、URL に残す
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(card(page, "検索の性能改善")).toContainText("性能改善");
+  await page
+    .getByRole("combobox", { name: "タグ" })
+    .selectOption({ label: "障害調査" });
+  await expect(page).toHaveURL(/\/tasks\?tag=/);
+  await expect(card(page, "ログインの障害調査")).toBeVisible();
+  await expect(card(page, "検索の性能改善")).toHaveCount(0);
+  await page.reload();
+  await expect(card(page, "ログインの障害調査")).toBeVisible();
+  await expect(card(page, "検索の性能改善")).toHaveCount(0);
+  await page
+    .getByRole("combobox", { name: "タグ" })
+    .selectOption({ label: "すべて" });
+
+  // タグを消すと、すべてのタスクから外れる（後のテストに残さない）
+  dialog = await openTags();
+  for (const title of ["障害調査", "性能改善"]) {
+    await dialog
+      .getByRole("button", { name: `タグ「${title}」を削除` })
+      .click();
+    await dialog.getByRole("button", { name: "削除する" }).click();
+    await expect(
+      dialog.getByRole("textbox", { name: `タグ「${title}」のタイトル` }),
+    ).toHaveCount(0);
+  }
+  await dialog.getByRole("button", { name: "閉じる" }).last().click();
+  await expect(
+    card(page, "検索の性能改善").locator("[data-task-tags]"),
+  ).toHaveCount(0);
 });
 
 test("正常に終わった回答は作業の経過を畳み、最終回答を出す。中断やツールで終わった回答は畳まない（#300）", async ({

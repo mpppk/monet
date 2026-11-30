@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -474,6 +475,54 @@ export const taskLinks = sqliteTable(
   },
   (table) => [index("task_links_task_id_idx").on(table.taskId)],
 );
+
+/**
+ * タグ（#361）。環境をまたいで共有する、タスクを横断的に分類する印。
+ * 説明は、どんなタスクに付けるタグかを書く（自動割り当ての判断材料になる）。
+ */
+export const tags = sqliteTable(
+  "tags",
+  {
+    id: text("id").primaryKey(),
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+  },
+  (table) => [uniqueIndex("tags_title_idx").on(table.title)],
+);
+
+export type TagRow = typeof tags.$inferSelect;
+
+export const TAG_ORIGINS = ["user", "auto"] as const;
+export type TagOrigin = (typeof TAG_ORIGINS)[number];
+
+/** タスクに割り当てたタグ（#361）。出どころ（利用者が付けた・自動で付いた）を区別して記録する。 */
+export const taskTags = sqliteTable(
+  "task_tags",
+  {
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+    origin: text("origin", { enum: TAG_ORIGINS }).notNull().default("user"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.taskId, table.tagId] }),
+    index("task_tags_tag_id_idx").on(table.tagId),
+  ],
+);
+
+export type TaskTagRow = typeof taskTags.$inferSelect;
 
 export const QUEUE_STATUSES = ["pending", "sending", "held"] as const;
 export type QueueStatus = (typeof QUEUE_STATUSES)[number];
