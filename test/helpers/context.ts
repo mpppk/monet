@@ -169,12 +169,16 @@ export const createTestContext = (
     registry,
     approvals,
     // Codex の会話も、差し替えた query() で答える（AI ごとの違いは provider のテストで確かめる）
-    languageModel: (modelId, { canUseTool, mcpServers, onContextUsage }) =>
+    languageModel: (
+      modelId,
+      { canUseTool, mcpServers, onContextUsage, appendSystemPrompt },
+    ) =>
       createClaudeCode({
         cwd: "/work",
         query,
         canUseTool,
         onRateLimit,
+        ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
         ...(mcpServers === undefined ? {} : { mcpServers }),
         // 入力を開けておく形になるので、使うテストだけで有効にする（#245）
         ...(options.contextUsage === true && onContextUsage !== undefined

@@ -16,12 +16,14 @@ import {
   type CitationSource,
   citationNumberFromHref,
 } from "../../chat/citations.ts";
+import { taskIdFromHref } from "../../task/task-links.ts";
 import { pageIdFromHref } from "../../wiki/citations.ts";
 import type { TermMatch } from "../../wiki/term-matcher.ts";
 import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
 import { rehypeCosenseLinks } from "../lib/rehype-cosense-links.ts";
 import { isPendingTermId, rehypeWikiTerms } from "../lib/rehype-wiki-terms.ts";
+import type { TaskLinks } from "../lib/task-links.ts";
 import { CitationBadge } from "./citation-badge.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
 import { WikiTerm } from "./wiki-term.tsx";
@@ -121,12 +123,14 @@ const NoSource = () => null;
  *
  * - wikiLinks: 回答の Wiki 引用（#79）を画面内のリンクにする
  * - termMatcher: 本文の用語を Wiki の用語ページに結び付ける（#81）。コード・数式・リンクの中は対象外
+ * - taskLinks: 回答のタスクへのリンク（`#task-<id>`。#363）を、タスクの画面へのリンクにする
  */
 export const Markdown = ({
   text,
   streaming = false,
   cosenseLinks = false,
   wikiLinks,
+  taskLinks,
   termMatcher,
   citations,
 }: {
@@ -134,6 +138,7 @@ export const Markdown = ({
   streaming?: boolean;
   cosenseLinks?: boolean;
   wikiLinks?: WikiLinks;
+  taskLinks?: TaskLinks | undefined;
   termMatcher?: (text: string) => TermMatch[];
   /** 本文の出典（`#cite-<n>` のリンクをバッジにする。#258）。 */
   citations?: readonly CitationSource[] | undefined;
@@ -144,6 +149,8 @@ export const Markdown = ({
   linksRef.current = wikiLinks;
   const citationsRef = useRef(citations);
   citationsRef.current = citations;
+  const taskLinksRef = useRef(taskLinks);
+  taskLinksRef.current = taskLinks;
   const hasTerms = termMatcher !== undefined;
   const components = useMemo<Components>(() => {
     return {
@@ -186,6 +193,34 @@ export const Markdown = ({
               wikiHref={linksRef.current?.href}
               onOpenWiki={(pageId) => linksRef.current?.onOpen(pageId)}
             />
+          );
+        }
+        const taskId = taskIdFromHref(props.href);
+        if (taskId !== undefined) {
+          const tasks = taskLinksRef.current;
+          if (tasks === undefined) return props.children;
+          return (
+            <a
+              href={tasks.href(taskId)}
+              data-task-link={taskId}
+              className="task-link"
+              onClick={(event) => {
+                // 修飾キー付きのクリック（新しいタブ・ウィンドウ）はブラウザに任せる
+                if (
+                  event.button !== 0 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                ) {
+                  return;
+                }
+                event.preventDefault();
+                taskLinksRef.current?.onOpen(taskId);
+              }}
+            >
+              {props.children}
+            </a>
           );
         }
         const pageId = pageIdFromHref(props.href);

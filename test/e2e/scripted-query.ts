@@ -22,6 +22,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  * - 選択範囲からのページ生成（<wiki-page-generation>）: 1 秒待ってから「<語句> は…」の本文を返す。
  *   語句に「失敗」を含むと空の本文を返す（生成の失敗）
  * - Wiki の参照資料付き: 「参照: [タイトル](wiki:ID)…」と、渡していないページへの偽の引用を返す
+ * - 「タスクへのリンク」を含む: 参照情報のタスクへのリンク（`[名前](task:<ID>)`）と、存在しない
+ *   タスクへのリンク、コードの中の書き方の例を返す（#363）
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -396,6 +398,17 @@ export const createScriptedQuery = (): QueryFunction => {
         const answer = /<answer>\n([\s\S]*?)\n<\/answer>/.exec(text)?.[1] ?? "";
         // 回答の文言を繰り返すと、画面上で回答の本文と区別できなくなるので文字数だけ使う
         yield* textMessage([`要約（${[...answer].length} 文字の回答）`], 0);
+      } else if (text.includes("タスクへのリンク")) {
+        const name = /^タスク名: (.*)$/m.exec(taskContext)?.[1] ?? "";
+        const id = /^タスク ID: (.*)$/m.exec(taskContext)?.[1] ?? "";
+        yield* textMessage(
+          [
+            `このスレッドのタスクは [${name}](task:${id}) です。`,
+            "\n\n消したタスクは [消えたタスク](task:missing-task) です。",
+            `\n\n書き方の例: \`[名前](task:${id})\``,
+          ],
+          0,
+        );
       } else if (text.includes("タスクの情報を教えて")) {
         yield* textMessage(
           [taskContext === "" ? "タスクの情報はありません" : taskContext],

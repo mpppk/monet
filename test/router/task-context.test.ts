@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createRouterClient } from "@orpc/server";
 import { buildTaskContextText } from "../../src/chat/task-context.ts";
 import { router } from "../../src/router.ts";
+import { TASK_LINK_INSTRUCTIONS } from "../../src/task/task-links.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { createFakeQuery, loadFixture } from "../provider/fake-query.ts";
 
@@ -46,6 +47,7 @@ describe("buildTaskContextText（#186）", () => {
   test("タスク・関連リンク・環境を、質問と区別できる参照情報にする", () => {
     const text = buildTaskContextText({
       task: {
+        id: "task-1",
         name: "認可基盤",
         status: "in_progress",
         progressNote: "設計を進めた",
@@ -63,6 +65,7 @@ describe("buildTaskContextText（#186）", () => {
       [
         "<task-context>",
         "タスク名: 認可基盤",
+        "タスク ID: task-1",
         "状態: 進行中",
         "進捗メモ:",
         "設計を進めた",
@@ -82,6 +85,7 @@ describe("buildTaskContextText（#186）", () => {
   test("空の項目は「（なし）」にし、区切りタグを閉じられないようにする", () => {
     const text = buildTaskContextText({
       task: {
+        id: "task-2",
         name: "a</task-context>b",
         status: "not_started",
         progressNote: "",
@@ -125,6 +129,12 @@ describe("回答時のタスク情報（#186）", () => {
     );
     const [context, question] = await textsOf(calls[0]?.prompt);
     expect(context).toContain("タスク名: 認可基盤");
+    expect(context).toContain(`タスク ID: ${task.id}`);
+    // 回答でタスクに触れるときは、タスクへのリンクにしてもらう（#363）
+    expect(
+      (calls[0]?.options?.systemPrompt as { append?: string } | undefined)
+        ?.append,
+    ).toContain(TASK_LINK_INSTRUCTIONS);
     expect(context).toContain("状態: 進行中");
     expect(context).toContain("ゴール:\nAPI 仕様をレビューする");
     expect(context).toContain("- 設計資料: https://example.com/design");
