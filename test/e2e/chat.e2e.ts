@@ -739,9 +739,7 @@ test("タスク管理スレッドを有効にすると、タスクの更新イ�
 
   // カンバンで状態を変える → タスク画面でゴールを変える（自動保存）
   await page.getByRole("button", { name: "タスク一覧" }).click();
-  await page
-    .getByRole("combobox", { name: "「イベント元」の状態" })
-    .selectOption({ label: "進行中" });
+  await card(page, "イベント元").dragTo(column(page, "進行中"));
   await expect(column(page, "進行中")).toContainText("イベント元");
   await openTask(page, "イベント元");
   await page.getByRole("textbox", { name: "ゴール" }).fill("同期が終わる");
