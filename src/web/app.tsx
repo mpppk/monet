@@ -324,6 +324,18 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   useEffect(() => {
     void refreshTasks();
+    // 外部の MCP サーバーが保存したタスクの変更も表示中の画面に反映する。
+    const refreshVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshTasks().catch(() => {});
+      }
+    };
+    const timer = setInterval(refreshVisible, 5_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [refreshTasks]);
 
   /**

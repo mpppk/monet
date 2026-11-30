@@ -25,7 +25,11 @@ export const TaskStatusBadge = ({ status }: { status: TaskStatus }) => (
   </span>
 );
 
-type ProgressFields = { progressNote: string; nextAction: string };
+type ProgressFields = {
+  progressNote: string;
+  nextAction: string;
+  dueDate: string;
+};
 
 /** 自動保存の状態の表示（#301）。 */
 const SaveStatus = ({
@@ -75,25 +79,32 @@ export const TaskProgress = ({
 }) => {
   const [note, setNote] = useState(task.progressNote);
   const [next, setNext] = useState(task.nextAction);
+  const [dueDate, setDueDate] = useState(task.dueDate ?? "");
   const [saveState, setSaveState] = useState<AutosaveState>("idle");
   const [statusError, setStatusError] = useState<string>();
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const [saver] = useState(() =>
     createAutosaver<ProgressFields, { status: TaskStatus }>({
-      initial: { progressNote: task.progressNote, nextAction: task.nextAction },
+      initial: {
+        progressNote: task.progressNote,
+        nextAction: task.nextAction,
+        dueDate: task.dueDate ?? "",
+      },
       // ゴールは前後の空白を取り除いて保存する（taskProgressFields）
       normalize: (key, value) => (key === "nextAction" ? value.trim() : value),
-      save: async (changes, extra) => {
+      save: async ({ dueDate, ...changes }, extra) => {
         const saved = await api.tasks.updateProgress({
           id: task.id,
           ...changes,
+          ...(dueDate === undefined ? {} : { dueDate: dueDate || null }),
           ...extra,
         });
         void onChangedRef.current().catch(() => {});
         return {
           progressNote: saved.progressNote,
           nextAction: saved.nextAction,
+          dueDate: saved.dueDate ?? "",
         };
       },
       onState: setSaveState,
@@ -104,10 +115,12 @@ export const TaskProgress = ({
     const adopted = saver.sync({
       progressNote: task.progressNote,
       nextAction: task.nextAction,
+      dueDate: task.dueDate ?? "",
     });
     if (adopted.includes("progressNote")) setNote(task.progressNote);
     if (adopted.includes("nextAction")) setNext(task.nextAction);
-  }, [saver, task.progressNote, task.nextAction]);
+    if (adopted.includes("dueDate")) setDueDate(task.dueDate ?? "");
+  }, [saver, task.progressNote, task.nextAction, task.dueDate]);
   // 画面を移るとき（タスクを閉じる・別の画面に移る）は、待っている変更をすぐ保存する
   useEffect(
     () => () => {
@@ -116,6 +129,12 @@ export const TaskProgress = ({
     },
     [saver],
   );
+
+  const changeDueDate = (value: string) => {
+    setDueDate(value);
+    saver.set("dueDate", value);
+    void saver.flush();
+  };
 
   const changeStatus = async (status: TaskStatus) => {
     setStatusError(undefined);
@@ -164,6 +183,32 @@ export const TaskProgress = ({
           </span>
         )}
       </label>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <label className="flex items-center gap-3">
+          <span className="w-24 shrink-0 text-muted-foreground">完了期限</span>
+          <input
+            type="date"
+            min="0001-01-01"
+            max="9999-12-31"
+            className="rounded-md border bg-background px-2 py-1.5 [color-scheme:light] dark:[color-scheme:dark]"
+            value={dueDate}
+            onChange={(event) => {
+              if (event.target.validity.valid)
+                changeDueDate(event.target.value);
+            }}
+          />
+        </label>
+        {dueDate !== "" && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => changeDueDate("")}
+          >
+            期限を解除
+          </Button>
+        )}
+      </div>
       <div className="flex flex-col gap-3">
         <label className="flex items-start gap-3 text-sm">
           <span className="mt-2 w-24 shrink-0 text-muted-foreground">

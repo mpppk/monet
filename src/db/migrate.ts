@@ -46,6 +46,9 @@ import chatArchive from "./migrations/0020_chat_archive.sql" with {
   type: "text",
 };
 import chatAgent from "./migrations/0021_chat_agent.sql" with { type: "text" };
+import taskDueDate from "./migrations/0022_task_due_date.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -74,6 +77,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0019_chat_context_usage", sql: chatContextUsage },
   { name: "0020_chat_archive", sql: chatArchive },
   { name: "0021_chat_agent", sql: chatAgent },
+  { name: "0022_task_due_date", sql: taskDueDate },
 ];
 
 /**

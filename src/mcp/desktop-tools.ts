@@ -30,7 +30,12 @@ import {
   normalizeDirectories,
   RelativeDirectoryError,
 } from "../environment/directories.ts";
-import { taskLinkInput, taskName, taskProgressFields } from "../task/inputs.ts";
+import {
+  taskDueDate,
+  taskLinkInput,
+  taskName,
+  taskProgressFields,
+} from "../task/inputs.ts";
 import {
   createTaskToolHandlers,
   type TaskToolError,
@@ -106,6 +111,7 @@ type CreateTaskInput = {
   status?: string | undefined;
   progress_note?: string | undefined;
   goal?: string | undefined;
+  due_date?: string | undefined;
   links?: readonly { url: string; label?: string | undefined }[] | undefined;
 };
 
@@ -115,6 +121,7 @@ type UpdateTaskInput = {
   status?: string | undefined;
   progress_note?: string | undefined;
   goal?: string | undefined;
+  due_date?: string | null | undefined;
   environment_id?: string | undefined;
 };
 
@@ -170,7 +177,7 @@ const statusText = (status: TaskStatus) =>
   `${TASK_STATUS_LABELS[status]}（${status}）`;
 
 const taskLine = (task: TaskRow, environmentName: string | undefined) =>
-  `- ${task.name}（task_id: ${task.id}、状態: ${statusText(task.status)}${task.archivedAt === null ? "" : "、アーカイブ済み"}、環境: ${environmentName ?? "（不明）"}）`;
+  `- ${task.name}（task_id: ${task.id}、状態: ${statusText(task.status)}${task.archivedAt === null ? "" : "、アーカイブ済み"}、完了期限: ${task.dueDate ?? "（なし）"}、環境: ${environmentName ?? "（不明）"}）`;
 
 const environmentLine = (environment: EnvironmentSummary) =>
   `- ${environment.name}（environment_id: ${environment.id}、Wiki: ${environment.wikiName ?? "（使わない）"}、タスク ${environment.taskCount} 件、ディレクトリ: ${environment.directories.join(", ") || "（なし）"}）`;
@@ -187,6 +194,7 @@ const taskJson = (
   name: task.name,
   status: task.status,
   archived: task.archivedAt !== null,
+  due_date: task.dueDate,
   environment:
     environment === undefined
       ? null
@@ -346,6 +354,10 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       "goal",
       taskProgressFields.nextAction.safeParse(input.goal),
     );
+    const dueDate = check(
+      "due_date",
+      taskDueDate.optional().safeParse(input.due_date),
+    );
     if ((input.links?.length ?? 0) > MAX_CREATE_LINKS) {
       problems.push(
         `links: 一度に追加できる関連リンクは ${MAX_CREATE_LINKS} 件までです。`,
@@ -370,6 +382,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     }
     const extra = {
       progress: { status, progressNote, nextAction: goal },
+      dueDate,
       links,
     };
     const created =
@@ -433,7 +446,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       );
       if (!changesFields && environment_id === undefined) {
         return fail(
-          "変える項目がありません。name・status・progress_note・goal・environment_id のうち、変えるものだけを指定してください。",
+          "変える項目がありません。name・status・progress_note・goal・due_date・environment_id のうち、変えるものだけを指定してください。",
         );
       }
       return Result.pipe(

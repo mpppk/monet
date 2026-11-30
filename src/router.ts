@@ -53,7 +53,7 @@ import { normalizeDirectories } from "./environment/directories.ts";
 import type { DirectoryPicker } from "./environment/directory-picker.ts";
 import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
-import { taskLinkInput, taskName, taskProgressFields } from "./task/inputs.ts";
+import { taskLinkInput, taskName, taskUpdateFields } from "./task/inputs.ts";
 import {
   SKILL_NAME_PATTERN,
   type TaskEventService,
@@ -247,6 +247,7 @@ export type TaskDto = Pick<
   | "status"
   | "progressNote"
   | "nextAction"
+  | "dueDate"
   | "progressUpdatedAt"
   | "archivedAt"
   | "createdAt"
@@ -266,6 +267,7 @@ const toTaskDto = (row: TaskRow): TaskDto => ({
   status: row.status,
   progressNote: row.progressNote,
   nextAction: row.nextAction,
+  dueDate: row.dueDate,
   progressUpdatedAt: row.progressUpdatedAt,
   archivedAt: row.archivedAt,
   createdAt: row.createdAt,
@@ -710,12 +712,12 @@ export const router = {
           ),
         ),
       ),
-    /** 進捗（状態・進捗メモ・ゴール）を更新する。指定した項目だけを変える。 */
+    /** 進捗と完了期限のうち、指定した項目だけを更新する。 */
     updateProgress: base
       .input(
         z.object({
           id: z.string().min(1),
-          ...taskProgressFields,
+          ...taskUpdateFields,
           /** どの画面から変えたか（タスクの更新イベントに載せる。#313）。既定はタスク画面。 */
           source: z.enum(["task_screen", "kanban"]).optional(),
         }),
@@ -733,6 +735,9 @@ export const router = {
                 ...(input.nextAction === undefined
                   ? {}
                   : { nextAction: input.nextAction }),
+                ...(input.dueDate === undefined
+                  ? {}
+                  : { dueDate: input.dueDate }),
               },
               { source: input.source ?? "task_screen" },
             ),
