@@ -1593,6 +1593,81 @@ test("タスクに関連リンクを登録し、開き、編集・削除でき�
   await expect(links.getByRole("link")).toHaveCount(1);
 });
 
+test("関連リンクは URL よりタイトルに幅を優先し、収まらなければ URL を隠す（#322）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "リンクの幅");
+  const links = page.getByRole("list", { name: "関連リンク" });
+  const add = async (url: string, label = "") => {
+    await page.getByRole("textbox", { name: "URL" }).last().fill(url);
+    await page
+      .getByRole("textbox", { name: "表示名（任意）" })
+      .last()
+      .fill(label);
+    await page.getByRole("button", { name: "追加", exact: true }).click();
+  };
+  const longUrl = `https://github.com/example/authz/tree/main/docs/${"design-notes/".repeat(8)}README.md`;
+  const shortTitle = "認可基盤のリポジトリ";
+  const longTitle = `認可基盤の設計メモ（${"権限モデル・ポリシー評価・監査ログ・".repeat(4)}）`;
+  const untitledUrl = `https://example.com/${"very-long-path/".repeat(12)}`;
+  await add(longUrl, shortTitle);
+  await add(longUrl, longTitle);
+  await add(untitledUrl);
+  await expect(links.getByRole("link")).toHaveCount(3);
+
+  const linkOf = (name: string) =>
+    links.getByRole("link", { name: new RegExp(`^${name}`) });
+  /** 要素が 1 行目に見えているか（折り返した URL は 1 行分の高さで隠れる）。 */
+  const shownInRow = (locator: Locator) =>
+    locator.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const row = (el.parentElement as HTMLElement).getBoundingClientRect();
+      return box.width > 0 && box.top < row.bottom - 1;
+    });
+  const truncated = (locator: Locator) =>
+    locator.evaluate((el) => el.scrollWidth > el.clientWidth);
+  const width = (locator: Locator) =>
+    locator.evaluate((el) => el.getBoundingClientRect().width);
+
+  for (const viewport of [1280, 800]) {
+    await page.setViewportSize({ width: viewport, height: 900 });
+    // 収まるタイトルは省略せずに出し、残りの幅に URL を省略して出す
+    const short = linkOf(shortTitle);
+    await expect
+      .poll(() => truncated(short.locator("[data-link-title]")))
+      .toBe(false);
+    expect(await shownInRow(short.locator("[data-link-url]"))).toBe(true);
+    expect(await truncated(short.locator("[data-link-url]"))).toBe(true);
+
+    // 収まらないタイトルは URL に押されず、URL を隠して幅いっぱいまで出す
+    const long = linkOf("認可基盤の設計メモ");
+    await expect
+      .poll(() => shownInRow(long.locator("[data-link-url]")))
+      .toBe(false);
+    expect(await truncated(long.locator("[data-link-title]"))).toBe(true);
+    // アイコンと間隔のほかは、すべてタイトルが使う
+    expect(
+      (await width(long)) - (await width(long.locator("[data-link-title]"))),
+    ).toBeLessThan(32);
+
+    // タイトル付き・タイトルなしのどちらも開け、編集・削除の操作が出る
+    for (const link of [short, long, linkOf(untitledUrl)]) {
+      const popup = page.waitForEvent("popup");
+      await link.click();
+      await (await popup).close();
+    }
+    for (const name of [shortTitle, longTitle, untitledUrl]) {
+      await expect(
+        page.getByRole("button", { name: `「${name}」を編集` }),
+      ).toBeAttached();
+      await expect(
+        page.getByRole("button", { name: `「${name}」を削除` }),
+      ).toBeAttached();
+    }
+  }
+});
+
 test("タスク内のスレッドでは、保存したタスクの情報が Claude に届く（#186）", async ({
   page,
 }) => {

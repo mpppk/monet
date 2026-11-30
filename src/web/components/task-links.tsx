@@ -142,17 +142,34 @@ export const TaskLinks = ({
                   href={link.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  title={
+                    link.label === null
+                      ? link.url
+                      : `${link.label}\n${link.url}`
+                  }
                   className="flex min-w-0 flex-1 items-center gap-2"
                 >
                   <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate font-medium text-primary underline-offset-2 hover:underline">
-                    {link.label ?? link.url}
-                  </span>
-                  {link.label !== null && (
-                    <span className="truncate text-muted-foreground text-xs">
-                      {link.url}
+                  {/*
+                   * タイトルに幅を優先して割り当てる（#322）。URL は残りの幅に出し、
+                   * 最小幅すら残らなければ 2 行目に折り返して、1 行分の高さで隠す。
+                   */}
+                  <span className="flex h-6 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden">
+                    <span
+                      data-link-title
+                      className="max-w-full truncate font-medium text-primary leading-6 underline-offset-2 hover:underline"
+                    >
+                      {link.label ?? link.url}
                     </span>
-                  )}
+                    {link.label !== null && (
+                      <span
+                        data-link-url
+                        className="min-w-24 flex-1 truncate text-muted-foreground text-xs"
+                      >
+                        {link.url}
+                      </span>
+                    )}
+                  </span>
                 </a>
                 <Button
                   variant="ghost"
