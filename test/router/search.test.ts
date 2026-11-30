@@ -56,6 +56,8 @@ describe("会話の検索（#115）", () => {
     expect(await client.search.query({ q: "見つからない語" })).toEqual({
       titles: [],
       messages: [],
+      tasks: [],
+      pages: [],
     });
   });
 
@@ -100,5 +102,56 @@ describe("makeSnippet", () => {
     expect(snippet.match).toBe("検索語");
     expect(snippet.before).toBe(`…${"あ".repeat(39)} `);
     expect(snippet.after).toBe(` ${"い".repeat(39)}…`);
+  });
+});
+
+describe("タスクとノートの検索（#365）", () => {
+  test("タスク名を部分一致で探す。英字の大文字・小文字は区別せず、アーカイブ済みも出す", async () => {
+    const client = setup();
+    const api = await client.tasks.create({ name: "決済 API の冪等性" });
+    const archived = await client.tasks.create({ name: "旧 API の廃止" });
+    await client.tasks.setArchived({ id: archived.id, archived: true });
+    await client.tasks.create({ name: "認可基盤" });
+
+    const { tasks } = await client.search.query({ q: "api" });
+    expect(
+      tasks.map((t) => [t.name, t.archived, t.environmentId !== null]).sort(),
+    ).toEqual([
+      ["旧 API の廃止", true, true],
+      ["決済 API の冪等性", false, true],
+    ]);
+    expect(tasks.find((t) => t.taskId === api.id)?.status).toBe("not_started");
+  });
+
+  test("ノートのタイトル・別名・本文を探し、タイトル・別名の一致を先に並べる。本文の一致には抜粋を付ける", async () => {
+    const client = setup();
+    const task = await client.tasks.create({ name: "認可" });
+    const create = (title: string, aliases: string[], body: string) =>
+      client.wiki.create({ taskId: task.id, title, aliases, body });
+    const byBody = await create(
+      "設計メモ",
+      [],
+      "ロールと関係タプルの組み合わせで判断する。",
+    );
+    const byAlias = await create("ReBAC", ["関係ベースのアクセス制御"], "");
+    const byTitle = await create("関係タプル", [], "主体と資源をつなぐ組。");
+
+    const { pages } = await client.search.query({ q: "関係" });
+    expect(pages.map((p) => [p.pageId, p.matchedIn])).toEqual([
+      [byTitle.id, "title"],
+      [byAlias.id, "alias"],
+      [byBody.id, "body"],
+    ]);
+    expect(pages[1]?.alias).toBe("関係ベースのアクセス制御");
+    expect(pages[2]?.snippet).toEqual({
+      before: "ロールと",
+      match: "関係",
+      after: "タプルの組み合わせで判断する。",
+    });
+    expect(pages.every((p) => p.wikiId === task.wikiId)).toBe(true);
+    // 英字の大文字・小文字は区別しない
+    expect(
+      (await client.search.query({ q: "rebac" })).pages.map((p) => p.pageId),
+    ).toEqual([byAlias.id]);
   });
 });

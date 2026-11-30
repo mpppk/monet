@@ -577,8 +577,18 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     {
       id: "search-threads",
-      label: "スレッドを検索",
-      keywords: ["検索", "探す", "スレッド", "会話", "search", "find"],
+      label: "スレッド・タスク・ノートを検索",
+      keywords: [
+        "検索",
+        "探す",
+        "スレッド",
+        "会話",
+        "タスク",
+        "ノート",
+        "Wiki",
+        "search",
+        "find",
+      ],
       icon: <Search />,
       run: () => {
         setSidebarOpen(true);
@@ -737,6 +747,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               onDelete={remove}
               onOpenTask={(id) => navigate(pathForTask(id))}
               onOpenWiki={(id) => navigate(pathForWiki(id))}
+              onOpenWikiPage={(id, pageId) => navigate(pathForWiki(id, pageId))}
               onCreateTask={createTask}
               onCreateEnvironment={createEnvironment}
               onUpdateEnvironment={updateEnvironment}

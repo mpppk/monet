@@ -470,6 +470,7 @@ export const Sidebar = ({
   onDelete,
   onOpenTask,
   onOpenWiki,
+  onOpenWikiPage,
   onCreateTask,
   onCreateEnvironment,
   onUpdateEnvironment,
@@ -523,6 +524,8 @@ export const Sidebar = ({
   onOpenTask: (taskId: string) => void;
   /** タスクの Wiki（ページ一覧）を開く。 */
   onOpenWiki: (taskId: string) => void;
+  /** タスクの Wiki 画面で、ノートを開く（検索結果から。#365）。 */
+  onOpenWikiPage: (taskId: string, pageId: string) => void;
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
   onCreateTask: (name: string, environmentId?: string) => Promise<void>;
   onCreateEnvironment: (input: EnvironmentInput) => Promise<void>;
@@ -552,7 +555,7 @@ export const Sidebar = ({
   onOpenTaskList: () => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
-  /** スレッドを検索する（#115）。 */
+  /** スレッド・タスク・ノートを検索する（#115, #365）。 */
   onSearch: (q: string) => Promise<SearchResult>;
   /** 検索結果を開く。messageId があればその発言へ移動する。 */
   onOpenSearchHit: (chatId: string, messageId?: string) => void;
@@ -979,8 +982,8 @@ export const Sidebar = ({
             ref={searchButton}
             variant={searchOpen ? "secondary" : "ghost"}
             size="icon"
-            aria-label="スレッドを検索"
-            title="スレッドを検索"
+            aria-label="検索"
+            title="スレッド・タスク・ノートを検索"
             aria-expanded={searchOpen}
             aria-controls={searchOpen ? searchId : undefined}
             // 開いているときは、押しても検索欄からフォーカスを外さない（外れると先に閉じてしまう）
@@ -1021,12 +1024,15 @@ export const Sidebar = ({
         />
       )}
       {searching ? (
-        <nav
-          className="flex-1 overflow-y-auto px-2 pb-2"
-          aria-label="スレッドの検索結果"
-        >
+        <nav className="flex-1 overflow-y-auto px-2 pb-2" aria-label="検索結果">
           <SearchResults
             chats={chats}
+            tasks={tasks}
+            environments={environments}
+            wikis={wikis}
+            currentTaskId={openTaskId ?? openWikiTaskId ?? taskId}
+            onOpenTask={onOpenTask}
+            onOpenPage={onOpenWikiPage}
             query={query}
             result={search.result}
             error={search.error}

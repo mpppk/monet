@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import { sql } from "drizzle-orm";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
+import type { TaskRow } from "./schema.ts";
 
 /** 検索で一致した発言（#115）。 */
 export type MessageHit = {
@@ -14,6 +15,28 @@ export type MessageHit = {
 
 /** 一致した会話タイトル。 */
 export type TitleHit = { chatId: string; groupId: string; title: string };
+
+/** 名前が一致したタスク（#365）。 */
+export type TaskHit = {
+  taskId: string;
+  name: string;
+  environmentId: string | null;
+  status: TaskRow["status"];
+  archived: boolean;
+};
+
+/** タイトル・別名・本文が一致したノート（#365）。 */
+export type PageHit = {
+  pageId: string;
+  wikiId: string;
+  title: string;
+  /** どこが一致したか（タイトル → 別名 → 本文の順に見る）。 */
+  matchedIn: "title" | "alias" | "body";
+  /** 一致した別名（matchedIn が alias のとき）。 */
+  alias?: string;
+  /** 本文の一致箇所の抜粋（matchedIn が body のとき）。 */
+  snippet?: Snippet;
+};
 
 /** 一致箇所の前後を切り出した抜粋。 */
 export type Snippet = { before: string; match: string; after: string };
@@ -40,17 +63,27 @@ export const makeSnippet = (text: string, query: string): Snippet => {
   };
 };
 
-/** 保存した会話の検索（#115）。 */
+/** 見出し（タスク・ノート）ごとの件数の上限。 */
+const SECTION_LIMIT = 50;
+
+/** 保存した会話・タスク・ノートの検索（#115, #365）。 */
 export const createSearchRepository = (db: Db) => ({
   /**
    * 会話タイトルと、発言のテキストを部分一致で探す（英字の大文字・小文字は区別しない）。
    * 分岐した会話が引き継いだ発言（分岐元の写し）は除く。発言は新しい順。
+   * タスク名（アーカイブ済みも含む。更新の新しい順）と、すべての Wiki のノートのタイトル・別名・本文
+   * （タイトル・別名の一致を本文だけの一致より先に）も同じ要領で探す（#365）。
    */
   search: (
     query: string,
     limit = 100,
   ): Result.Result<
-    { titles: TitleHit[]; messages: MessageHit[] },
+    {
+      titles: TitleHit[];
+      messages: MessageHit[];
+      tasks: TaskHit[];
+      pages: PageHit[];
+    },
     DatabaseError
   > =>
     Result.try({
@@ -103,7 +136,69 @@ export const createSearchRepository = (db: Db) => ({
           });
           if (messages.length >= limit) break;
         }
-        return { titles, messages };
+        const tasks = db
+          .all<Omit<TaskHit, "archived"> & { archived: number }>(sql`
+            SELECT
+              id AS taskId, name, environment_id AS environmentId, status,
+              archived_at IS NOT NULL AS archived
+            FROM tasks
+            WHERE instr(lower(name), lower(${query})) > 0
+            ORDER BY updated_at DESC
+            LIMIT ${SECTION_LIMIT}
+          `)
+          .map((row) => ({ ...row, archived: row.archived === 1 }));
+        const pageRows = db.all<{
+          pageId: string;
+          wikiId: string;
+          title: string;
+          body: string;
+          alias: string | null;
+          rank: number;
+        }>(sql`
+          SELECT * FROM (
+            SELECT
+              p.id AS pageId,
+              p.wiki_id AS wikiId,
+              p.title AS title,
+              p.body AS body,
+              (
+                SELECT a.value FROM json_each(p.aliases) a
+                WHERE instr(lower(a.value), lower(${query})) > 0
+                LIMIT 1
+              ) AS alias,
+              CASE
+                WHEN instr(lower(p.title), lower(${query})) > 0 THEN 0
+                WHEN EXISTS (
+                  SELECT 1 FROM json_each(p.aliases) a
+                  WHERE instr(lower(a.value), lower(${query})) > 0
+                ) THEN 1
+                WHEN instr(lower(p.body), lower(${query})) > 0 THEN 2
+                ELSE 3
+              END AS rank,
+              p.updated_at AS updatedAt
+            FROM wiki_pages p
+          )
+          WHERE rank < 3
+          ORDER BY rank, updatedAt DESC
+          LIMIT ${SECTION_LIMIT}
+        `);
+        const pages = pageRows.map((row): PageHit => {
+          const base = {
+            pageId: row.pageId,
+            wikiId: row.wikiId,
+            title: row.title,
+          };
+          if (row.rank === 0) return { ...base, matchedIn: "title" };
+          if (row.rank === 1 && row.alias !== null) {
+            return { ...base, matchedIn: "alias", alias: row.alias };
+          }
+          return {
+            ...base,
+            matchedIn: "body",
+            snippet: makeSnippet(row.body, query),
+          };
+        });
+        return { titles, messages, tasks, pages };
       },
       catch: (cause) => new DatabaseError({ cause }),
     }),

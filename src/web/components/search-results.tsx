@@ -1,9 +1,16 @@
-import { Search, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { BookOpen, ListTodo, Search, X } from "lucide-react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import type { MessageHit, Snippet } from "../../db/search-repository.ts";
-import type { ChatDto } from "../../router.ts";
+import type {
+  ChatDto,
+  EnvironmentDto,
+  TaskDto,
+  WikiDto,
+} from "../../router.ts";
 import { branchLabel, groupChats } from "../lib/groups.ts";
+import { noteTaskFor } from "../lib/note-target.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
 
 export type SearchResult = Awaited<ReturnType<ApiClient["search"]["query"]>>;
 
@@ -32,8 +39,8 @@ export const SearchBox = ({
       <input
         type="search"
         className="h-8 w-full min-w-0 rounded-md border bg-background pr-7 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
-        placeholder="スレッドを検索"
-        aria-label="スレッドを検索"
+        placeholder="スレッド・タスク・ノートを検索"
+        aria-label="検索"
         // biome-ignore lint/a11y/noAutofocus: 検索ボタンを押した直後に入力できるようにする
         autoFocus
         value={value}
@@ -137,19 +144,78 @@ const Highlighted = ({ text, query }: { text: string; query: string }) => {
   );
 };
 
-/** 検索結果（#115）。スレッドごとにまとめ、一致した発言の抜粋を出す。 */
+/** 見出しごとに、最初に出す件数。残りは「さらに表示」で出す。 */
+const SECTION_INITIAL = { tasks: 5, pages: 5, threads: 20 } as const;
+
+/** 検索結果の見出し（#365）。件数が多ければ「さらに表示」で残りを出す。 */
+const Section = <T,>({
+  title,
+  items,
+  initial,
+  render,
+}: {
+  title: string;
+  items: readonly T[];
+  initial: number;
+  render: (item: T) => ReactNode;
+}) => {
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  if (items.length === 0) return null;
+  const shown = expanded ? items : items.slice(0, initial);
+  const rest = items.length - shown.length;
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-1">
+      <h3
+        id={id}
+        className="px-2 pt-1 font-medium text-[11px] text-muted-foreground"
+      >
+        {title}（{items.length}）
+      </h3>
+      <ul className="flex flex-col gap-1">{shown.map(render)}</ul>
+      {rest > 0 && (
+        <button
+          type="button"
+          className="self-start rounded-md px-2 py-0.5 text-muted-foreground text-xs hover:bg-sidebar-accent hover:text-foreground"
+          onClick={() => setExpanded(true)}
+        >
+          さらに表示（残り {rest} 件）
+        </button>
+      )}
+    </section>
+  );
+};
+
+/**
+ * 検索結果（#115, #365）。「タスク」「ノート」「スレッド」の見出しに分けて並べる。
+ * スレッドはスレッドごとにまとめ、一致した発言の抜粋を出す。
+ */
 export const SearchResults = ({
   chats,
+  tasks,
+  environments,
+  wikis,
+  currentTaskId,
   query,
   result,
   error,
   onOpen,
+  onOpenTask,
+  onOpenPage,
 }: {
   chats: ChatDto[];
+  tasks: readonly TaskDto[];
+  environments: readonly EnvironmentDto[];
+  wikis: readonly WikiDto[];
+  /** いま開いている画面のタスク（ノートを開く先に優先する）。 */
+  currentTaskId: string | null | undefined;
   query: string;
   result: SearchResult | undefined;
   error: string | undefined;
   onOpen: (chatId: string, messageId?: string) => void;
+  onOpenTask: (taskId: string) => void;
+  /** ノートを、そのノートの Wiki を参照するタスクの Wiki 画面で開く。 */
+  onOpenPage: (taskId: string, pageId: string) => void;
 }) => {
   if (error !== undefined) {
     return (
@@ -174,56 +240,171 @@ export const SearchResults = ({
     hits.set(hit.groupId, [...(hits.get(hit.groupId) ?? []), hit]);
   }
   const shown = order.filter((groupId) => groups.has(groupId));
-  if (shown.length === 0) {
+  if (
+    shown.length === 0 &&
+    result.tasks.length === 0 &&
+    result.pages.length === 0
+  ) {
     return (
       <p className="px-2 py-4 text-muted-foreground text-sm">
         見つかりませんでした。
       </p>
     );
   }
+  const environmentName = (id: string | null) =>
+    environments.find((environment) => environment.id === id)?.name;
+  /** ノートの Wiki の名前。複数の環境で共有していれば、環境の名前も添える。 */
+  const wikiLabel = (wikiId: string) => {
+    const name = wikis.find((wiki) => wiki.id === wikiId)?.name ?? "Wiki";
+    const sharing = environments.filter((e) => e.wikiId === wikiId);
+    return sharing.length > 1
+      ? `${name}（${sharing.map((e) => e.name).join("、")}）`
+      : name;
+  };
   return (
-    <ul className="flex flex-col gap-2" aria-label="検索結果">
-      {shown.map((groupId) => {
-        const group = groups.get(groupId);
-        if (group === undefined) return null;
-        const title = group.primary.title || "新しいスレッド";
-        return (
-          <li key={groupId} className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-3">
+      <Section
+        title="タスク"
+        items={result.tasks}
+        initial={SECTION_INITIAL.tasks}
+        render={(hit) => (
+          <li key={hit.taskId}>
             <button
               type="button"
-              className="truncate rounded-md px-2 py-1 text-left font-medium text-sm hover:bg-sidebar-accent"
-              onClick={() => onOpen(group.primary.id)}
+              data-search-task={hit.taskId}
+              className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1 text-left hover:bg-sidebar-accent"
+              onClick={() => onOpenTask(hit.taskId)}
             >
-              {titled.has(groupId) ? (
-                <Highlighted text={title} query={query} />
-              ) : (
-                title
-              )}
-            </button>
-            {(hits.get(groupId) ?? []).slice(0, 5).map((hit) => {
-              const chat = group.branches.find((c) => c.id === hit.chatId);
-              const branch =
-                group.branches.length > 1 && chat !== undefined
-                  ? `・${branchLabel(chat)}`
-                  : "";
-              return (
-                <button
-                  key={hit.messageId}
-                  type="button"
-                  className="flex flex-col gap-0.5 rounded-md py-1 pr-2 pl-4 text-left hover:bg-sidebar-accent"
-                  onClick={() => onOpen(hit.chatId, hit.messageId)}
-                >
-                  <span className="text-[10px] text-muted-foreground">
-                    {hit.role === "user" ? "あなた" : "回答"}
-                    {branch}
+              <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                <ListTodo
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+                <span className="truncate font-medium">
+                  <Highlighted text={hit.name} query={query} />
+                </span>
+                {hit.archived && (
+                  <span className="shrink-0 rounded border px-1 text-[10px] text-muted-foreground">
+                    アーカイブ済み
                   </span>
-                  <SnippetText snippet={hit.snippet} />
-                </button>
-              );
-            })}
+                )}
+              </span>
+              <span className="truncate pl-5 text-[11px] text-muted-foreground">
+                {[
+                  environmentName(hit.environmentId),
+                  TASK_STATUS_LABELS[hit.status],
+                ]
+                  .filter((part) => part !== undefined)
+                  .join("・")}
+              </span>
+            </button>
           </li>
-        );
-      })}
-    </ul>
+        )}
+      />
+      <Section
+        title="ノート"
+        items={result.pages}
+        initial={SECTION_INITIAL.pages}
+        render={(hit) => {
+          const task = noteTaskFor(hit.wikiId, tasks, currentTaskId);
+          const content = (
+            <>
+              <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                <BookOpen
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+                <span className="truncate font-medium">
+                  {hit.matchedIn === "title" ? (
+                    <Highlighted text={hit.title} query={query} />
+                  ) : (
+                    hit.title
+                  )}
+                </span>
+              </span>
+              <span className="truncate pl-5 text-[11px] text-muted-foreground">
+                {wikiLabel(hit.wikiId)}
+                {task === undefined &&
+                  "・この Wiki を参照するタスクが無いため開けません"}
+              </span>
+              {hit.alias !== undefined && (
+                <span className="truncate pl-5 text-muted-foreground text-xs">
+                  別名: <Highlighted text={hit.alias} query={query} />
+                </span>
+              )}
+              {hit.snippet !== undefined && (
+                <span className="pl-5">
+                  <SnippetText snippet={hit.snippet} />
+                </span>
+              )}
+            </>
+          );
+          return (
+            <li key={hit.pageId}>
+              {task === undefined ? (
+                <div className="flex flex-col gap-0.5 px-2 py-1 opacity-70">
+                  {content}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-search-page={hit.pageId}
+                  className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1 text-left hover:bg-sidebar-accent"
+                  onClick={() => onOpenPage(task.id, hit.pageId)}
+                >
+                  {content}
+                </button>
+              )}
+            </li>
+          );
+        }}
+      />
+      <Section
+        title="スレッド"
+        items={shown}
+        initial={SECTION_INITIAL.threads}
+        render={(groupId) => {
+          const group = groups.get(groupId);
+          if (group === undefined) return null;
+          const title = group.primary.title || "新しいスレッド";
+          return (
+            <li key={groupId} className="flex flex-col gap-0.5">
+              <button
+                type="button"
+                className="truncate rounded-md px-2 py-1 text-left font-medium text-sm hover:bg-sidebar-accent"
+                onClick={() => onOpen(group.primary.id)}
+              >
+                {titled.has(groupId) ? (
+                  <Highlighted text={title} query={query} />
+                ) : (
+                  title
+                )}
+              </button>
+              {(hits.get(groupId) ?? []).slice(0, 5).map((hit) => {
+                const chat = group.branches.find((c) => c.id === hit.chatId);
+                const branch =
+                  group.branches.length > 1 && chat !== undefined
+                    ? `・${branchLabel(chat)}`
+                    : "";
+                return (
+                  <button
+                    key={hit.messageId}
+                    type="button"
+                    className="flex flex-col gap-0.5 rounded-md py-1 pr-2 pl-4 text-left hover:bg-sidebar-accent"
+                    onClick={() => onOpen(hit.chatId, hit.messageId)}
+                  >
+                    <span className="text-[10px] text-muted-foreground">
+                      {hit.role === "user" ? "あなた" : "回答"}
+                      {branch}
+                    </span>
+                    <SnippetText snippet={hit.snippet} />
+                  </button>
+                );
+              })}
+            </li>
+          );
+        }}
+      />
+    </div>
   );
 };
