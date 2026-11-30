@@ -215,7 +215,11 @@ export const SearchResults = ({
   onOpen: (chatId: string, messageId?: string) => void;
   onOpenTask: (taskId: string) => void;
   /** ノートを、そのノートの Wiki を参照するタスクの Wiki 画面で開く。 */
-  onOpenPage: (taskId: string, pageId: string) => void;
+  onOpenPage: (
+    taskId: string,
+    pageId: string,
+    environmentWiki?: boolean,
+  ) => void;
 }) => {
   if (error !== undefined) {
     return (
@@ -306,7 +310,19 @@ export const SearchResults = ({
         items={result.pages}
         initial={SECTION_INITIAL.pages}
         render={(hit) => {
-          const task = noteTaskFor(hit.wikiId, tasks, currentTaskId);
+          const owner = noteTaskFor(hit.wikiId, tasks, currentTaskId);
+          const environmentTask =
+            owner === undefined
+              ? noteTaskFor(
+                  hit.wikiId,
+                  tasks.map((task) => ({
+                    ...task,
+                    wikiId: task.environmentWikiId,
+                  })),
+                  currentTaskId,
+                )
+              : undefined;
+          const task = owner ?? environmentTask;
           const content = (
             <>
               <span className="flex min-w-0 items-center gap-1.5 text-sm">
@@ -323,7 +339,7 @@ export const SearchResults = ({
                 </span>
               </span>
               <span className="truncate pl-5 text-[11px] text-muted-foreground">
-                {wikiLabel(hit.wikiId)}
+                {owner?.useTaskWiki ? owner.name : wikiLabel(hit.wikiId)}
                 {task === undefined &&
                   "・この Wiki を参照するタスクが無いため開けません"}
               </span>
@@ -350,7 +366,13 @@ export const SearchResults = ({
                   type="button"
                   data-search-page={hit.pageId}
                   className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1 text-left hover:bg-sidebar-accent"
-                  onClick={() => onOpenPage(task.id, hit.pageId)}
+                  onClick={() =>
+                    onOpenPage(
+                      task.id,
+                      hit.pageId,
+                      environmentTask !== undefined,
+                    )
+                  }
                 >
                   {content}
                 </button>

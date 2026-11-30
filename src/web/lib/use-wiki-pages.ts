@@ -1,45 +1,47 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { WikiPageDto } from "../../router.ts";
 import type { ApiClient } from "./orpc.ts";
 
 const LOAD_ERROR = "Wiki を読み込めませんでした。";
 
-/**
- * タスクの Wiki のページ一覧。サイドバーの一覧とメインのページ表示で共有する。
- * taskId が undefined の間は読み込まない。
- */
-export const useWikiPages = (api: ApiClient, taskId: string | undefined) => {
-  const [pages, setPages] = useState<WikiPageDto[]>();
-  const [loadError, setLoadError] = useState<string>();
-
-  // 開くたび・タスクを移るたびに読み直す
-  useEffect(() => {
-    if (taskId === undefined) return;
-    let active = true;
-    setPages(undefined);
-    setLoadError(undefined);
-    api.wiki.list({ taskId }).then(
-      (loaded) => {
-        if (active) setPages(loaded);
-      },
-      () => {
-        if (active) setLoadError(LOAD_ERROR);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [api, taskId]);
+/** タスク・環境の Wiki のページ一覧。切り替え中は以前の Wiki を表示しない。 */
+export const useWikiPages = (
+  api: ApiClient,
+  taskId: string | undefined,
+  environmentWiki = false,
+  wikiId?: string | null,
+) => {
+  const scope = JSON.stringify([taskId, environmentWiki, wikiId]);
+  const [state, setState] = useState<{
+    scope: string;
+    pages: WikiPageDto[] | undefined;
+    loadError: string | undefined;
+  }>();
+  const currentScope = useRef(scope);
+  currentScope.current = scope;
+  const sequence = useRef(0);
 
   const refresh = useCallback(async () => {
-    if (taskId === undefined) return;
+    if (taskId === undefined || wikiId === null) return;
+    const request = ++sequence.current;
     try {
-      setPages(await api.wiki.list({ taskId }));
-      setLoadError(undefined);
+      const pages = await api.wiki.list({ taskId, environmentWiki });
+      if (currentScope.current === scope && request === sequence.current) {
+        setState({ scope, pages, loadError: undefined });
+      }
     } catch {
-      setLoadError(LOAD_ERROR);
+      if (currentScope.current === scope && request === sequence.current) {
+        setState((previous) => ({
+          scope,
+          pages: previous?.scope === scope ? previous.pages : undefined,
+          loadError: LOAD_ERROR,
+        }));
+      }
     }
-  }, [api, taskId]);
+  }, [api, taskId, environmentWiki, wikiId, scope]);
 
-  return { pages, loadError, refresh };
+  useEffect(() => void refresh(), [refresh]);
+
+  const current = state?.scope === scope ? state : undefined;
+  return { pages: current?.pages, loadError: current?.loadError, refresh };
 };

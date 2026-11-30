@@ -254,6 +254,7 @@ export type TaskDto = Pick<
   | "name"
   | "description"
   | "autoTerms"
+  | "useTaskWiki"
   | "status"
   | "progressNote"
   | "nextAction"
@@ -268,8 +269,10 @@ export type TaskDto = Pick<
 > & {
   /** 所属する環境。 */
   environmentId: string | null;
-  /** 参照する Wiki（所属する環境の Wiki）。環境が Wiki を使っていなければ null（#232）。 */
+  /** タスクが参照する Wiki（未設定の場合は null）。 */
   wikiId: string | null;
+  /** 所属する環境の共有 Wiki。 */
+  environmentWikiId: string | null;
 };
 
 const toTaskDto = (row: TaskRow): TaskDto => ({
@@ -278,6 +281,8 @@ const toTaskDto = (row: TaskRow): TaskDto => ({
   description: row.description,
   environmentId: row.environmentId,
   wikiId: wikiIdOf(row),
+  environmentWikiId: row.wikiId,
+  useTaskWiki: row.useTaskWiki,
   autoTerms: row.autoTerms,
   status: row.status,
   progressNote: row.progressNote,
@@ -457,19 +462,24 @@ const toCheckpointDto = (row: WikiCheckpointRow) => ({
 });
 export type WikiCheckpointDto = ReturnType<typeof toCheckpointDto>;
 
-/** タスクが参照する Wiki の ID。環境が Wiki を使っていなければ TaskWithoutWikiError。 */
-const wikiOfTask = (context: RouterContext, taskId: string) =>
-  Result.pipe(context.tasks.getTask(taskId), Result.andThen(requireWikiId));
+type WikiTarget = { taskId: string; environmentWiki?: boolean | undefined };
+
+/** タスクまたはその環境から参照する Wiki。Wiki が無ければ TaskWithoutWikiError。 */
+const wikiOfTask = (context: RouterContext, target: WikiTarget) =>
+  Result.pipe(
+    context.tasks.getTask(target.taskId),
+    Result.andThen((task) => requireWikiId(task, target.environmentWiki)),
+  );
 
 /** 版・チェックポイントが、タスクの Wiki のものか確かめる（ほかの Wiki のものは見つからない扱い）。 */
 const inWiki = <T extends { wikiId: string }>(
   context: RouterContext,
-  taskId: string,
+  target: WikiTarget,
   row: T,
   notFound: () => Error,
 ) =>
   Result.pipe(
-    wikiOfTask(context, taskId),
+    wikiOfTask(context, target),
     Result.andThen((wikiId) =>
       row.wikiId === wikiId ? Result.succeed(row) : Result.fail(notFound()),
     ),
@@ -486,10 +496,11 @@ const wikiPageInput = z.object({
 });
 
 const chatId = z.object({ id: z.string().min(1) });
-const wikiChatTarget = z.object({
+const wikiTarget = z.object({
   taskId: z.string().min(1),
-  pageId: z.string().min(1),
+  environmentWiki: z.boolean().optional(),
 });
+const wikiChatTarget = wikiTarget.extend({ pageId: z.string().min(1) });
 const sendSettings = {
   model: z.string().min(1).optional(),
   effort: z
@@ -737,6 +748,16 @@ export const router = {
         toTaskDto(
           await unwrapForOrpc(
             context.tasks.updateDescription(input.id, input.description),
+            ERROR_CODES,
+          ),
+        ),
+      ),
+    setUseTaskWiki: base
+      .input(z.object({ id: z.string().min(1), enabled: z.boolean() }))
+      .handler(async ({ context, input }) =>
+        toTaskDto(
+          await unwrapForOrpc(
+            context.tasks.setUseTaskWiki(input.id, input.enabled),
             ERROR_CODES,
           ),
         ),
@@ -1009,7 +1030,7 @@ export const router = {
     /** ページの版（新しい順。#166）。 */
     history: base.input(wikiChatTarget).handler(async ({ context, input }) => {
       const wikiId = await unwrapForOrpc(
-        wikiOfTask(context, input.taskId),
+        wikiOfTask(context, input),
         ERROR_CODES,
       );
       return (
@@ -1023,18 +1044,13 @@ export const router = {
     }),
     /** 版の中身（差分の表示に使う）。 */
     version: base
-      .input(z.object({ taskId: z.string().min(1), seq: z.number().int() }))
+      .input(wikiTarget.extend({ seq: z.number().int() }))
       .handler(async ({ context, input }) => {
         const row = await unwrapForOrpc(
           Result.pipe(
             context.wikiHistory.getVersion(input.seq),
             Result.andThen((row) =>
-              inWiki(
-                context,
-                input.taskId,
-                row,
-                () => new WikiVersionNotFoundError(),
-              ),
+              inWiki(context, input, row, () => new WikiVersionNotFoundError()),
             ),
           ),
           ERROR_CODES,
@@ -1047,18 +1063,13 @@ export const router = {
       }),
     /** 版の内容でページを復元する（削除したページも戻す）。 */
     restoreVersion: base
-      .input(z.object({ taskId: z.string().min(1), seq: z.number().int() }))
+      .input(wikiTarget.extend({ seq: z.number().int() }))
       .handler(async ({ context, input }) => {
         const row = await unwrapForOrpc(
           Result.pipe(
             context.wikiHistory.getVersion(input.seq),
             Result.andThen((row) =>
-              inWiki(
-                context,
-                input.taskId,
-                row,
-                () => new WikiVersionNotFoundError(),
-              ),
+              inWiki(context, input, row, () => new WikiVersionNotFoundError()),
             ),
             Result.andThen(() => context.wikiHistory.restoreVersion(input.seq)),
           ),
@@ -1067,42 +1078,37 @@ export const router = {
         return { pageId: row.pageId };
       }),
     /** 削除したページ（新しく消した順）。 */
-    deletedPages: base
-      .input(z.object({ taskId: z.string().min(1) }))
-      .handler(async ({ context, input }) =>
-        (
-          await unwrapForOrpc(
-            Result.pipe(
-              wikiOfTask(context, input.taskId),
-              Result.andThen((wikiId) =>
-                context.wikiHistory.listDeletedPages(wikiId),
-              ),
-            ),
-            ERROR_CODES,
-          )
-        ).map(toWikiVersionDto),
-      ),
-    /** 元に戻せる・やり直せる変更。 */
-    undoState: base
-      .input(z.object({ taskId: z.string().min(1) }))
-      .handler(async ({ context, input }) => {
-        const state = await unwrapForOrpc(
+    deletedPages: base.input(wikiTarget).handler(async ({ context, input }) =>
+      (
+        await unwrapForOrpc(
           Result.pipe(
-            wikiOfTask(context, input.taskId),
-            Result.andThen((wikiId) => context.wikiHistory.undoState(wikiId)),
+            wikiOfTask(context, input),
+            Result.andThen((wikiId) =>
+              context.wikiHistory.listDeletedPages(wikiId),
+            ),
           ),
           ERROR_CODES,
-        );
-        return {
-          undo: state.undo === undefined ? null : toWikiBatchDto(state.undo),
-          redo: state.redo === undefined ? null : toWikiBatchDto(state.redo),
-        };
-      }),
+        )
+      ).map(toWikiVersionDto),
+    ),
+    /** 元に戻せる・やり直せる変更。 */
+    undoState: base.input(wikiTarget).handler(async ({ context, input }) => {
+      const state = await unwrapForOrpc(
+        Result.pipe(
+          wikiOfTask(context, input),
+          Result.andThen((wikiId) => context.wikiHistory.undoState(wikiId)),
+        ),
+        ERROR_CODES,
+      );
+      return {
+        undo: state.undo === undefined ? null : toWikiBatchDto(state.undo),
+        redo: state.redo === undefined ? null : toWikiBatchDto(state.redo),
+      };
+    }),
     /** 直前の変更を元に戻す（redo なら、戻した変更をやり直す）。 */
     undo: base
       .input(
-        z.object({
-          taskId: z.string().min(1),
+        wikiTarget.extend({
           redo: z.boolean().default(false),
         }),
       )
@@ -1110,7 +1116,7 @@ export const router = {
         toWikiBatchDto(
           await unwrapForOrpc(
             Result.pipe(
-              wikiOfTask(context, input.taskId),
+              wikiOfTask(context, input),
               Result.andThen((wikiId) =>
                 context.wikiHistory.undo(wikiId, input.redo),
               ),
@@ -1148,26 +1154,23 @@ export const router = {
         ),
       ),
     /** チェックポイント（新しい順）。 */
-    checkpoints: base
-      .input(z.object({ taskId: z.string().min(1) }))
-      .handler(async ({ context, input }) =>
-        (
-          await unwrapForOrpc(
-            Result.pipe(
-              wikiOfTask(context, input.taskId),
-              Result.andThen((wikiId) =>
-                context.wikiHistory.listCheckpoints(wikiId),
-              ),
+    checkpoints: base.input(wikiTarget).handler(async ({ context, input }) =>
+      (
+        await unwrapForOrpc(
+          Result.pipe(
+            wikiOfTask(context, input),
+            Result.andThen((wikiId) =>
+              context.wikiHistory.listCheckpoints(wikiId),
             ),
-            ERROR_CODES,
-          )
-        ).map(toCheckpointDto),
-      ),
+          ),
+          ERROR_CODES,
+        )
+      ).map(toCheckpointDto),
+    ),
     /** 今の Wiki 全体の状態に名前を付けて残す。 */
     createCheckpoint: base
       .input(
-        z.object({
-          taskId: z.string().min(1),
+        wikiTarget.extend({
           name: z.string().trim().min(1).max(100),
         }),
       )
@@ -1175,7 +1178,7 @@ export const router = {
         toCheckpointDto(
           await unwrapForOrpc(
             Result.pipe(
-              wikiOfTask(context, input.taskId),
+              wikiOfTask(context, input),
               Result.andThen((wikiId) =>
                 context.wikiHistory.createCheckpoint({
                   wikiId,
@@ -1189,11 +1192,11 @@ export const router = {
       ),
     /** Wiki 全体をチェックポイントの時点に戻す。変えたページの数を返す。 */
     restoreCheckpoint: base
-      .input(z.object({ taskId: z.string().min(1), id: z.string().min(1) }))
+      .input(wikiTarget.extend({ id: z.string().min(1) }))
       .handler(async ({ context, input }) => {
         const checkpoints = await unwrapForOrpc(
           Result.pipe(
-            wikiOfTask(context, input.taskId),
+            wikiOfTask(context, input),
             Result.andThen((wikiId) =>
               context.wikiHistory.listCheckpoints(wikiId),
             ),
@@ -1214,25 +1217,23 @@ export const router = {
         };
       }),
     /** タスクが参照する Wiki のページ（タイトル順）。 */
-    list: base
-      .input(z.object({ taskId: z.string().min(1) }))
-      .handler(async ({ context, input }) =>
-        (
-          await unwrapForOrpc(
-            Result.pipe(
-              context.tasks.getTask(input.taskId),
-              // Wiki を使わない環境のタスクには、ページが無いものとして返す（#232）
-              Result.andThen((task) => {
-                const wikiId = wikiIdOf(task);
-                return wikiId === null
-                  ? Result.succeed([])
-                  : context.wiki.listPages(wikiId);
-              }),
-            ),
-            ERROR_CODES,
-          )
-        ).map(toWikiPageDto),
-      ),
+    list: base.input(wikiTarget).handler(async ({ context, input }) =>
+      (
+        await unwrapForOrpc(
+          Result.pipe(
+            context.tasks.getTask(input.taskId),
+            // Wiki を使わない環境のタスクには、ページが無いものとして返す（#232）
+            Result.andThen((task) => {
+              const wikiId = wikiIdOf(task, input.environmentWiki);
+              return wikiId === null
+                ? Result.succeed([])
+                : context.wiki.listPages(wikiId);
+            }),
+          ),
+          ERROR_CODES,
+        )
+      ).map(toWikiPageDto),
+    ),
     get: base
       .input(z.object({ id: z.string().min(1) }))
       .handler(async ({ context, input }) =>
@@ -1241,12 +1242,12 @@ export const router = {
         ),
       ),
     create: base
-      .input(wikiPageInput.extend({ taskId: z.string().min(1) }))
+      .input(wikiPageInput.extend(wikiTarget.shape))
       .handler(async ({ context, input }) =>
         toWikiPageDto(
           await unwrapForOrpc(
             Result.pipe(
-              wikiOfTask(context, input.taskId),
+              wikiOfTask(context, input),
               Result.andThen((wikiId) =>
                 context.wiki.createPage({
                   wikiId,

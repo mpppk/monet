@@ -5,6 +5,7 @@
  * - `/t/<taskId>`: タスクのスレッド一覧
  * - `/c/<chatId>`: 会話（一覧はそのスレッドの所属先）
  * - `/t/<taskId>/wiki[/<pageId>]`: タスクの Wiki
+ * - `/t/<taskId>/environment-wiki[/<pageId>]`: 所属する環境の Wiki
  * - `/tasks`: タスク一覧（`?status=` で絞り込み）
  * - `/tasks/archived`: アーカイブしたタスクの一覧（#241）
  *
@@ -25,15 +26,28 @@ export const pathForTask = (taskId: string | null): string =>
 /** `/t/<taskId>/wiki` と `/t/<taskId>/wiki/<pageId>`。 */
 export const wikiFromPath = (
   pathname: string,
-): { taskId: string; pageId?: string } | undefined => {
-  const match = /^\/[tp]\/([^/]+)\/wiki(?:\/([^/]+))?\/?$/.exec(pathname);
+):
+  | { taskId: string; pageId?: string; environmentWiki?: boolean }
+  | undefined => {
+  const match =
+    /^\/[tp]\/([^/]+)\/(wiki|environment-wiki)(?:\/([^/]+))?\/?$/.exec(
+      pathname,
+    );
   if (match === null) return undefined;
-  const [, taskId = "", pageId] = match;
-  return pageId === undefined ? { taskId } : { taskId, pageId };
+  const [, taskId = "", view, pageId] = match;
+  return {
+    taskId,
+    ...(view === "environment-wiki" ? { environmentWiki: true } : {}),
+    ...(pageId === undefined ? {} : { pageId }),
+  };
 };
 
-export const pathForWiki = (taskId: string, pageId?: string): string =>
-  `/t/${encodeURIComponent(taskId)}/wiki${pageId === undefined ? "" : `/${encodeURIComponent(pageId)}`}`;
+export const pathForWiki = (
+  taskId: string,
+  pageId?: string,
+  environmentWiki = false,
+): string =>
+  `/t/${encodeURIComponent(taskId)}/${environmentWiki ? "environment-wiki" : "wiki"}${pageId === undefined ? "" : `/${encodeURIComponent(pageId)}`}`;
 
 export const TASK_LIST_PATH = "/tasks";
 

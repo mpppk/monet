@@ -291,8 +291,8 @@ export const createChatService = (deps: {
 }) => {
   const { chats, registry, approvals } = deps;
 
-  const readWikiPage: WikiPageReader = (taskId, pageId) =>
-    deps.readWikiPage?.(taskId, pageId) ??
+  const readWikiPage: WikiPageReader = (taskId, pageId, scope) =>
+    deps.readWikiPage?.(taskId, pageId, scope) ??
     Result.fail(new WikiPageUnavailableError());
 
   /**
@@ -319,7 +319,7 @@ export const createChatService = (deps: {
     }
     if (taskId === null) return Result.fail(new WikiPageUnavailableError());
     return Result.pipe(
-      readWikiPage(taskId, wikiPageId),
+      readWikiPage(taskId, wikiPageId, "page"),
       Result.map((page) => wikiPageContext(taskId, page, question)),
     );
   };
@@ -549,6 +549,9 @@ export const createChatService = (deps: {
               deps.onAnswerComplete?.({
                 chatId: params.chatId,
                 taskId: params.taskId,
+                ...(params.context?.wikiId === undefined
+                  ? {}
+                  : { wikiId: params.context.wikiId }),
                 messageId: responseMessage.id,
                 question: params.question,
                 answer,
@@ -625,13 +628,20 @@ export const createChatService = (deps: {
     input: Omit<SendInput, "chatId"> & {
       taskId: string;
       pageId: string;
+      environmentWiki?: boolean | undefined;
       cwd: string;
     },
   ): Result.Result<ChatRunner, SendError> => {
     const id = crypto.randomUUID();
     return Result.pipe(
       registry.canStart(id),
-      Result.andThen(() => readWikiPage(input.taskId, input.pageId)),
+      Result.andThen(() =>
+        readWikiPage(
+          input.taskId,
+          input.pageId,
+          input.environmentWiki ? "environment" : "task",
+        ),
+      ),
       Result.andThen((page) =>
         Result.pipe(
           chats.getOrCreateWikiChat({

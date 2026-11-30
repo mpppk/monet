@@ -85,11 +85,13 @@ const batchLabel = (batch: WikiBatchDto): string => {
 export const WikiHistoryToolbar = ({
   api,
   taskId,
+  environmentWiki = false,
   revision,
   onChanged,
 }: {
   api: ApiClient;
   taskId: string;
+  environmentWiki?: boolean | undefined;
   /** Wiki が変わるたびに変わる値（元に戻せる変更を読み直す）。 */
   revision: number;
   /** 元に戻す・やり直す・チェックポイントへ戻したあとに呼ぶ（ページを読み直す）。 */
@@ -105,8 +107,8 @@ export const WikiHistoryToolbar = ({
   const [checkpointsOpen, setCheckpointsOpen] = useState(false);
 
   const load = useCallback(() => {
-    api.wiki.undoState({ taskId }).then(setState, () => {});
-  }, [api, taskId]);
+    api.wiki.undoState({ taskId, environmentWiki }).then(setState, () => {});
+  }, [api, taskId, environmentWiki]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision が変わったら読み直す
   useEffect(() => load(), [load, revision]);
   useEffect(() => {
@@ -120,7 +122,7 @@ export const WikiHistoryToolbar = ({
     setError(undefined);
     setNotice(undefined);
     try {
-      const batch = await api.wiki.undo({ taskId, redo });
+      const batch = await api.wiki.undo({ taskId, environmentWiki, redo });
       setNotice(
         `${batchLabel(batch)}を${redo ? "やり直しました" : "元に戻しました"}。`,
       );
@@ -198,6 +200,7 @@ export const WikiHistoryToolbar = ({
         open={checkpointsOpen}
         api={api}
         taskId={taskId}
+        environmentWiki={environmentWiki}
         onClose={() => setCheckpointsOpen(false)}
         onRestored={() => {
           onChanged();
@@ -213,12 +216,14 @@ const CheckpointDialog = ({
   open,
   api,
   taskId,
+  environmentWiki = false,
   onClose,
   onRestored,
 }: {
   open: boolean;
   api: ApiClient;
   taskId: string;
+  environmentWiki?: boolean | undefined;
   onClose: () => void;
   onRestored: () => void;
 }) => {
@@ -230,11 +235,11 @@ const CheckpointDialog = ({
 
   const load = useCallback(() => {
     api.wiki
-      .checkpoints({ taskId })
+      .checkpoints({ taskId, environmentWiki })
       .then(setCheckpoints, () =>
         setError("チェックポイントを読み込めませんでした。"),
       );
-  }, [api, taskId]);
+  }, [api, taskId, environmentWiki]);
   useEffect(() => {
     if (!open) return;
     setError(undefined);
@@ -248,7 +253,11 @@ const CheckpointDialog = ({
     setBusy(true);
     setError(undefined);
     try {
-      await api.wiki.createCheckpoint({ taskId, name: name.trim() });
+      await api.wiki.createCheckpoint({
+        taskId,
+        environmentWiki,
+        name: name.trim(),
+      });
       setName("");
       setNotice("チェックポイントを作りました。");
       load();
@@ -265,6 +274,7 @@ const CheckpointDialog = ({
     try {
       const { changed } = await api.wiki.restoreCheckpoint({
         taskId,
+        environmentWiki,
         id: checkpoint.id,
       });
       setNotice(
@@ -380,6 +390,7 @@ const comparable = (version: VersionContent | undefined): string =>
 export const WikiHistoryPanel = ({
   api,
   taskId,
+  environmentWiki = false,
   pageId,
   revision,
   onRestored,
@@ -387,6 +398,7 @@ export const WikiHistoryPanel = ({
 }: {
   api: ApiClient;
   taskId: string;
+  environmentWiki?: boolean | undefined;
   pageId: string;
   revision: number;
   onRestored: () => void;
@@ -405,7 +417,7 @@ export const WikiHistoryPanel = ({
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision が変わったら読み直す
   useEffect(() => {
     let active = true;
-    api.wiki.history({ taskId, pageId }).then(
+    api.wiki.history({ taskId, environmentWiki, pageId }).then(
       (loaded) => {
         if (!active) return;
         setVersions(loaded);
@@ -418,24 +430,28 @@ export const WikiHistoryPanel = ({
     return () => {
       active = false;
     };
-  }, [api, taskId, pageId, revision]);
+  }, [api, taskId, environmentWiki, pageId, revision]);
 
   useEffect(() => {
     for (const seq of [from, to]) {
       if (seq === undefined || contents.has(seq)) continue;
-      api.wiki.version({ taskId, seq }).then(
+      api.wiki.version({ taskId, environmentWiki, seq }).then(
         (content) =>
           setContents((current) => new Map(current).set(seq, content)),
         () => {},
       );
     }
-  }, [api, taskId, from, to, contents]);
+  }, [api, taskId, environmentWiki, from, to, contents]);
 
   const restore = async (version: WikiVersionDto) => {
     setBusy(true);
     setError(undefined);
     try {
-      await api.wiki.restoreVersion({ taskId, seq: version.seq });
+      await api.wiki.restoreVersion({
+        taskId,
+        environmentWiki,
+        seq: version.seq,
+      });
       onRestored();
     } catch (failure) {
       setError(errorMessage(failure, "復元できませんでした。"));

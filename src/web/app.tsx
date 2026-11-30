@@ -455,18 +455,20 @@ export const App = ({ api }: { api: ApiClient }) => {
         : null;
 
   const task = tasks?.find((p) => p.id === taskId);
-  // Wiki を使わない環境のタスク（#232）では、Wiki の URL を開いても Wiki を出さない
+  const environmentWiki = wikiRoute?.environmentWiki ?? false;
+  const wikiId = environmentWiki ? task?.environmentWikiId : task?.wikiId;
   const showWiki =
-    wikiRoute !== undefined && task !== undefined && task.wikiId !== null;
+    wikiRoute !== undefined && task !== undefined && wikiId !== null;
   const wikiUnavailable =
-    wikiRoute !== undefined && task !== undefined && task.wikiId === null;
+    wikiRoute !== undefined && task !== undefined && wikiId === null;
+  const wikiName = wikis.find((wiki) => wiki.id === wikiId)?.name;
   /** ヘッダーに出す、いま開いているものの名前。 */
   const headerTitle = isTaskListPath(path)
     ? "タスク一覧"
     : isArchivedTaskListPath(path)
       ? "アーカイブ済みのタスク"
       : showWiki
-        ? `Wiki: ${wikis.find((w) => w.id === task.wikiId)?.name ?? task.name}`
+        ? `Wiki: ${wikiName ?? task.name}`
         : selectedId !== undefined
           ? selectedChat === undefined
             ? ""
@@ -475,12 +477,17 @@ export const App = ({ api }: { api: ApiClient }) => {
               : selectedChat.title
           : (task?.name ?? "");
   // Wiki のページ一覧（サイドバーの一覧とメインのページ表示で共有する）
-  const wiki = useWikiPages(api, showWiki ? task.id : undefined);
+  const wiki = useWikiPages(
+    api,
+    showWiki ? task.id : undefined,
+    environmentWiki,
+    wikiId,
+  );
   const navigateWiki = (pageId: string | undefined) => {
     if (task === undefined) return;
     // 回答から開いたときは、ページを移っても回答に戻れるようにする
     navigate(
-      pathForWiki(task.id, pageId),
+      pathForWiki(task.id, pageId, environmentWiki),
       wikiState?.returnTo === undefined
         ? undefined
         : { returnTo: wikiState.returnTo },
@@ -690,6 +697,11 @@ export const App = ({ api }: { api: ApiClient }) => {
     await refreshTasks();
   };
 
+  const setUseTaskWiki = async (id: string, enabled: boolean) => {
+    await api.tasks.setUseTaskWiki({ id, enabled });
+    await refreshTasks();
+  };
+
   const setAutoTerms = async (id: string, enabled: boolean) => {
     await api.tasks.setAutoTerms({ id, enabled });
     await refreshTasks();
@@ -740,14 +752,23 @@ export const App = ({ api }: { api: ApiClient }) => {
                   ? task?.id
                   : undefined
               }
-              openWikiTaskId={showWiki ? task.id : undefined}
+              openWikiTaskId={
+                showWiki && !environmentWiki ? task.id : undefined
+              }
+              openEnvironmentWikiId={
+                showWiki && environmentWiki ? task.environmentId : null
+              }
               onNewInTask={(id) => void newChat(id)}
               onSelect={select}
               onRename={rename}
               onDelete={remove}
               onOpenTask={(id) => navigate(pathForTask(id))}
-              onOpenWiki={(id) => navigate(pathForWiki(id))}
-              onOpenWikiPage={(id, pageId) => navigate(pathForWiki(id, pageId))}
+              onOpenWiki={(id, environment) =>
+                navigate(pathForWiki(id, undefined, environment))
+              }
+              onOpenWikiPage={(id, pageId, environment) =>
+                navigate(pathForWiki(id, pageId, environment))
+              }
               onCreateTask={createTask}
               onCreateEnvironment={createEnvironment}
               onUpdateEnvironment={updateEnvironment}
@@ -765,6 +786,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               unreadChatIds={unreadChatIds}
               onSetTask={setTask}
               onSetAutoTerms={setAutoTerms}
+              onSetUseTaskWiki={setUseTaskWiki}
               onOpenTaskList={() => navigate(TASK_LIST_PATH)}
               onOpenGeneralSettings={() => setSettingsOpen(true)}
               onSearch={searchChats}
@@ -894,16 +916,17 @@ export const App = ({ api }: { api: ApiClient }) => {
                 />
               ) : showWiki ? (
                 <WikiView
-                  key={task.id}
+                  key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
                   api={api}
                   pages={wiki.pages}
                   loadError={wiki.loadError}
                   refresh={wiki.refresh}
                   taskId={task.id}
                   taskName={task.name}
-                  wikiName={wikis.find((wiki) => wiki.id === task.wikiId)?.name}
+                  wikiName={wikiName}
+                  environmentWiki={environmentWiki}
                   referencingTasks={(tasks ?? [])
-                    .filter((p) => p.wikiId === task.wikiId)
+                    .filter((p) => p.wikiId === wikiId)
                     .map((p) => ({ id: p.id, name: p.name }))}
                   autoTerms={task.autoTerms}
                   headerActions={headerActions}

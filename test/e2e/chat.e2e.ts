@@ -5722,6 +5722,107 @@ test("ノートの本文を引用して質問した範囲に、生成中の下�
   expect(await highlightTexts(page, "monet-side-quote-generating")).toEqual([]);
 });
 
+test("タスク限定 Wiki を使い、環境の Wiki と切り替えられる（#332）", async ({
+  page,
+}) => {
+  await open(page);
+  const openTaskWiki = async (taskName: string) => {
+    await openTask(page, taskName);
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: "Wiki を開く", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/wiki$/);
+  };
+  await createTask(page, "リリース");
+  await openTaskWiki("リリース");
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page
+    .getByRole("textbox", { name: "ノートのタイトル" })
+    .fill("チーム共有");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill("チーム全体で使用する手順。");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "チーム共有" })).toBeVisible();
+
+  const switchWiki = async (enabled: boolean) => {
+    await openTaskMenu(page, "リリース", "タスクの設定");
+    const settings = page.getByRole("dialog", { name: "タスクの設定" });
+    const useTaskWiki = settings.getByRole("checkbox", {
+      name: "このタスク限定のWikiを利用する",
+    });
+    await useTaskWiki.setChecked(enabled);
+    if (enabled) await expect(useTaskWiki).toBeChecked();
+    else await expect(useTaskWiki).not.toBeChecked();
+    await expect(useTaskWiki).toBeEnabled();
+    await settings.getByRole("button", { name: "閉じる" }).first().click();
+  };
+  await switchWiki(true);
+  await openTaskWiki("リリース");
+  const notes = page.getByRole("navigation", { name: "ノート一覧" });
+  await expect(notes.getByRole("button", { name: "チーム共有" })).toHaveCount(
+    0,
+  );
+  await newChat(page);
+  await send(page, "Wiki に書く: 検証メモ|このタスク限定の記録");
+  await idle(page);
+  await openTaskWiki("リリース");
+  await expect(notes.getByRole("button", { name: "検証メモ" })).toBeVisible();
+
+  await rowAction(
+    environmentRow(page, "リリース"),
+    "環境「リリース」の Wiki を開く",
+  );
+  await expect(page).toHaveURL(/\/environment-wiki$/);
+  await expect(notes.getByRole("button", { name: "チーム共有" })).toBeVisible();
+  await expect(notes.getByRole("button", { name: "検証メモ" })).toHaveCount(0);
+
+  await notes.getByRole("button", { name: "チーム共有" }).click();
+  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const composer = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await composer.fill("内容は？");
+  await composer.press("Enter");
+  await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
+    "出典 1: Wiki「チーム共有」",
+  );
+
+  await createTask(page, "移動先");
+  await openTaskWiki("移動先");
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page
+    .getByRole("textbox", { name: "ノートのタイトル" })
+    .fill("移動先の共有ノート");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "移動先の共有ノート" }),
+  ).toBeVisible();
+  await openTaskMenu(page, "リリース", "タスクの設定");
+  const settings = page.getByRole("dialog", { name: "タスクの設定" });
+  const environment = settings.getByRole("combobox", { name: "タスクの環境" });
+  await environment.selectOption({ label: "移動先" });
+  await expect(environment.locator("option:checked")).toHaveText("移動先");
+  await settings.getByRole("button", { name: "閉じる" }).first().click();
+  await openTaskWiki("リリース");
+  await expect(notes.getByRole("button", { name: "検証メモ" })).toBeVisible();
+
+  await switchWiki(false);
+  await openTaskWiki("リリース");
+  await expect(
+    notes.getByRole("button", { name: "移動先の共有ノート" }),
+  ).toBeVisible();
+  await expect(notes.getByRole("button", { name: "検証メモ" })).toHaveCount(0);
+  await switchWiki(true);
+  await openTaskWiki("リリース");
+  await notes.getByRole("button", { name: "検証メモ" }).click();
+  await expect(
+    page.getByText("このタスク限定の記録", { exact: true }),
+  ).toBeVisible();
+});
+
 test("環境のタスクは Wiki を共有し、サイドバーで環境ごとにまとまる", async ({
   page,
 }) => {

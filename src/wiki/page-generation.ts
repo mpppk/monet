@@ -212,6 +212,7 @@ export type AnswerTermInput = {
  */
 export type PageTermInput = {
   taskId: string;
+  environmentWiki?: boolean | undefined;
   pageId: string;
   term: string;
   qaId?: string | undefined;
@@ -262,9 +263,18 @@ export const createWikiPageGenerator = (deps: {
     const question = messages
       .slice(0, index)
       .findLast((message) => message.role === "user");
+    const wikiId =
+      chat.wikiPageId === null || deps.readWikiPage === undefined
+        ? Result.pipe(
+            deps.tasks.getTask(chat.taskId),
+            Result.andThen(requireWikiId),
+          )
+        : Result.pipe(
+            deps.readWikiPage(chat.taskId, chat.wikiPageId, "page"),
+            Result.map((page) => page.wikiId),
+          );
     return Result.pipe(
-      deps.tasks.getTask(chat.taskId),
-      Result.andThen(requireWikiId),
+      wikiId,
       Result.map((wikiId) => ({
         wikiId,
         source: {
@@ -282,7 +292,11 @@ export const createWikiPageGenerator = (deps: {
     if (deps.readWikiPage === undefined) {
       return Result.fail(new WikiPageGenerationError());
     }
-    const page = deps.readWikiPage(input.taskId, input.pageId);
+    const page = deps.readWikiPage(
+      input.taskId,
+      input.pageId,
+      input.environmentWiki ? "environment" : "task",
+    );
     if (Result.isFailure(page)) return page;
     const { wikiId, title, body } = page.value;
     const { qaId } = input;

@@ -33,6 +33,7 @@ type BranchRequest = { kind: "branch"; id: string; draft?: SideDraft };
 export type WikiRequest = {
   kind: "wiki";
   taskId: string;
+  environmentWiki?: boolean | undefined;
   pageId: string;
   title?: string | undefined;
   quote?: WikiPageQuote | undefined;
@@ -57,6 +58,7 @@ export const SideChat = ({
   | "onOpenWikiPane"
   | "onWikiPageCreated"
   | "onLocateQuoteElsewhere"
+  | "taskWikiId"
 > & {
   request: BranchRequest | WikiRequest;
   onClose: () => void;
@@ -165,6 +167,7 @@ export const SideChat = ({
         wiki !== undefined
           ? await api.wiki.ask({
               taskId: wiki.taskId,
+              environmentWiki: wiki.environmentWiki,
               pageId: wiki.pageId,
               message,
               ...firstSettings,
@@ -274,6 +277,7 @@ export const SideChat = ({
           onSelectBranch={setSubmittedId}
           initialMessages={conversation.messages}
           models={models}
+          environmentWiki={wiki?.environmentWiki}
           side
           composerFocusRequest={composerFocusRequest}
           {...(wiki === undefined
@@ -653,6 +657,7 @@ export const ChatWorkspace = ({
             taskId={column.taskId}
             pageId={column.pageId}
             revision={wikiRevision}
+            taskWikiId={task?.wikiId}
             onClose={() => closeColumn(column.key)}
             onTitle={(title) =>
               setPageTitles((current) =>
@@ -692,6 +697,9 @@ export const ChatWorkspace = ({
         return (
           <SideChat
             request={column.request}
+            taskWikiId={
+              task?.id === props.chat.taskId ? task?.wikiId : undefined
+            }
             composerFocusRequest={
               composerFocus?.key === column.key
                 ? composerFocus.request
@@ -755,6 +763,7 @@ export const ChatWorkspace = ({
             <ChatView
               key={props.chat.id}
               {...props}
+              taskWikiId={task?.wikiId}
               onActivity={onActivity}
               onAskSelection={(quote, settings) =>
                 openBranch(
