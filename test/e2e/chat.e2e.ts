@@ -862,6 +862,117 @@ test("ゴールの実行による状態の変化も、タスク管理スレッ�
   await expect(toggle).not.toBeChecked();
 });
 
+test("経路の切り替えメニューの「グラフで表示」から、隠した経路の奥のカラムへ切り替えられる（#351）", async ({
+  page,
+}) => {
+  await open(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await createTask(page, "グラフ");
+  for (const [title, body] of [
+    ["ロール", "認可 で使う、権限のまとまり。"],
+    ["認可", "ロール で決める。"],
+  ] as const) {
+    await openWiki(page, "グラフ");
+    await page.getByRole("button", { name: "新しいノート" }).click();
+    await page.getByRole("textbox", { name: "ノートのタイトル" }).fill(title);
+    await page.getByRole("textbox", { name: "本文（Markdown）" }).fill(body);
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: title, level: 2 }),
+    ).toBeVisible();
+  }
+  await openTask(page, "グラフ");
+  await newChat(page);
+  await send(page, "認可 の方式を比べて");
+  await idle(page);
+
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const stack = page.locator("[data-column-stack]");
+  const columns = stack.locator(":scope > [data-column]");
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const notes = page.getByRole("complementary", { name: "ノート" });
+  const inView = (column: Locator) =>
+    column.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const area = element.parentElement?.getBoundingClientRect();
+      return (
+        area !== undefined &&
+        box.left >= area.left - 1 &&
+        box.right <= area.right + 1
+      );
+    });
+
+  // 経路 1: メイン → サイドチャット → ノート「認可」→ ノート「ロール」
+  await selectLastAnswerParagraph(page);
+  await askSelectionIn(main);
+  await sideInput.fill("認可 とは");
+  await sideInput.press("Enter");
+  const sideTerm = side.locator(
+    "[data-assistant-message] button[data-wiki-term]",
+    { hasText: "認可" },
+  );
+  await expect(sideTerm.last()).toBeVisible({ timeout: 15_000 });
+  await sideTerm.last().click();
+  await expect(
+    notes.getByRole("heading", { name: "認可", level: 2 }),
+  ).toBeVisible();
+  await notes
+    .first()
+    .locator("[data-wiki-page-body] button[data-wiki-term]", {
+      hasText: "ロール",
+    })
+    .first()
+    .click();
+  await expect(notes).toHaveCount(2);
+
+  // 経路 2: メインから別のサイドチャットを開く（経路 1 は隠れる）
+  await selectAnswerParagraph(main.locator("[data-assistant-message]").last());
+  await askSelectionIn(main);
+  await expect(columns).toHaveCount(2);
+  await expect(notes).toHaveCount(0);
+
+  // 「グラフで表示」で、メインを根に 2 つの経路を確かめる
+  await page.getByRole("button", { name: "別の経路に切り替える" }).click();
+  await page.getByRole("menuitem", { name: "グラフで表示" }).click();
+  const dialog = page.getByRole("dialog", { name: "経路をグラフで表示" });
+  const graph = dialog.getByRole("list", { name: "経路のグラフ" });
+  const nodes = graph.locator("[data-graph-node]");
+  await expect(nodes).toHaveCount(4);
+  await expect(nodes.nth(0)).toContainText("会話");
+  await expect(nodes.nth(1)).toHaveText("ノート「認可」");
+  await expect(nodes.nth(2)).toHaveText("ノート「ロール」");
+  // 表示している経路（経路 2 のサイドチャット）を強調し、ほかは隠した経路
+  await expect(nodes.nth(3)).toContainText("（表示している経路）");
+  await expect(nodes.nth(2)).not.toContainText("（表示している経路）");
+  // ノード名はポインターでも確かめられる
+  await expect(nodes.nth(2)).toHaveAttribute("title", "ノート「ロール」");
+
+  // 隠した経路の奥のノード（ロール）をキーボードで選ぶと、途中の親も含めて切り替わり、そのカラムに移る
+  await nodes.nth(2).focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(columns).toHaveCount(4);
+  await expect(notes).toHaveCount(2);
+  await expect(
+    notes.last().getByRole("heading", { name: "ロール", level: 2 }),
+  ).toBeVisible();
+  await expect.poll(() => inView(columns.last())).toBe(true);
+
+  // 途中のノード（サイドチャット）を選ぶと、その先に表示していたノートも続けて戻る
+  await page.getByRole("button", { name: "別の経路に切り替える" }).click();
+  await page.getByRole("menuitem", { name: "グラフで表示" }).click();
+  await nodes.nth(3).click();
+  await expect(columns).toHaveCount(2);
+  await page.getByRole("button", { name: "別の経路に切り替える" }).click();
+  await page.getByRole("menuitem", { name: "グラフで表示" }).click();
+  await nodes.nth(0).click();
+  await expect(columns).toHaveCount(4);
+  await expect(notes).toHaveCount(2);
+});
+
 test("何も送っていないスレッドは開いている間だけ出て、＋で使い回す", async ({
   page,
 }) => {

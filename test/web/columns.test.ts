@@ -7,9 +7,11 @@ import {
   findColumn,
   MAIN_COLUMN,
   openColumn,
+  pathGraph,
   pathOf,
   siblingsOf,
   switchColumn,
+  switchToPath,
 } from "../../src/web/lib/columns.ts";
 
 type Value = { label: string };
@@ -205,5 +207,59 @@ describe("カラムの起点（#267）", () => {
     });
     expect(result).toMatchObject({ kind: "existing", key: MAIN_COLUMN });
     expect(result.tree).toBe(first.tree);
+  });
+});
+
+describe("経路のグラフ（#351）", () => {
+  /** メイン → A → B → D、A → C（隠した経路）、メイン → E（表示中）。 */
+  const branched = () => {
+    let tree = chain();
+    tree = open(tree, "D", "B").tree;
+    tree = open(tree, "C", "A").tree;
+    tree = switchColumn(tree, "B");
+    tree = open(tree, "E", MAIN_COLUMN).tree;
+    return tree;
+  };
+
+  test("メインから深さ優先・開いた順に並べ、表示している経路を示す", () => {
+    const tree = branched();
+    expect(keys(tree)).toEqual(["E"]);
+    expect(
+      pathGraph(tree).map(({ node, depth, onPath }) => [
+        node.key,
+        node.parent,
+        depth,
+        onPath,
+      ]),
+    ).toEqual([
+      ["A", MAIN_COLUMN, 1, false],
+      ["B", "A", 2, false],
+      ["D", "B", 3, false],
+      ["C", "A", 2, false],
+      ["E", MAIN_COLUMN, 1, true],
+    ]);
+  });
+
+  test("隠した経路の奥のカラムを選ぶと、途中の親も含めてその経路に切り替え、続きも戻る", () => {
+    const tree = branched();
+    expect(keys(switchToPath(tree, "D"))).toEqual(["A", "B", "D"]);
+    // 途中のカラムを選ぶと、以前その先に表示していたカラムも続けて戻る
+    expect(keys(switchToPath(tree, "B"))).toEqual(["A", "B", "D"]);
+    expect(keys(switchToPath(tree, "C"))).toEqual(["A", "C"]);
+    expect(switchToPath(tree, "missing")).toBe(tree);
+  });
+
+  test("経路に登録しない一時表示の末端のノート（#342）は含めない", () => {
+    let tree = emptyTree<Value>();
+    tree = open(tree, "A", MAIN_COLUMN).tree;
+    tree = open(tree, "T", "A", { transient: true }).tree;
+    expect(pathGraph(tree).map(({ node }) => node.key)).toEqual(["A"]);
+    // 一時表示のノートから先に開いたら、経路の途中として含める
+    tree = open(tree, "U", "T").tree;
+    expect(pathGraph(tree).map(({ node }) => node.key)).toEqual([
+      "A",
+      "T",
+      "U",
+    ]);
   });
 });

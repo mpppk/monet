@@ -689,6 +689,11 @@ export const WikiView = ({
           const siblings = stack.siblingsOf(column.key);
           const titleOf = (id: string) =>
             pages?.find((p) => p.id === id)?.title ?? "…";
+          /** 経路の切り替えとグラフに出す、カラムの名前（#254・#351）。 */
+          const labelOf = (item: (typeof stack.all)[number]) =>
+            item.kind === "chat"
+              ? `ノート「${titleOf(item.pageId)}」についての質問`
+              : `ノート「${titleOf(item.pageId)}」`;
           return {
             key: column.key,
             position: position < 0 ? undefined : position,
@@ -698,12 +703,20 @@ export const WikiView = ({
                 ? {
                     options: siblings.map((sibling) => ({
                       key: sibling.key,
-                      label:
-                        sibling.kind === "chat"
-                          ? `ノート「${titleOf(sibling.pageId)}」についての質問`
-                          : `ノート「${titleOf(sibling.pageId)}」`,
+                      label: labelOf(sibling),
                     })),
                     onSwitch: stack.switchTo,
+                    graph: {
+                      items: stack.graph.map(({ node, depth, onPath }) => ({
+                        key: node.key,
+                        parentKey:
+                          node.parent === MAIN_COLUMN ? undefined : node.parent,
+                        depth,
+                        onPath,
+                        label: labelOf(node),
+                      })),
+                      onSelect: stack.switchToPath,
+                    },
                   }
                 : undefined,
             node:
