@@ -256,6 +256,79 @@ test("承認カードで許可・拒否でき、承認待ちがタブタイト�
   await expect(page.getByText("今回はやめて")).toBeVisible();
 });
 
+test("monet の画面がアクティブな間は承認待ちを通知せず、アクティブでなければタブが 2 つあっても 1 回だけ通知する（#350）", async ({
+  page,
+  context,
+}) => {
+  // 通知の許可済みのブラウザと、フォーカスがあるかを差し替える
+  await context.addInitScript(() => {
+    const w = window as unknown as {
+      __notices: string[];
+      __focused: boolean;
+      Notification: unknown;
+    };
+    w.__notices = [];
+    w.__focused = true;
+    w.Notification = class {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      constructor(title: string) {
+        w.__notices.push(title);
+      }
+    };
+    document.hasFocus = () => w.__focused;
+  });
+  await open(page);
+  const other = await context.newPage();
+  await open(other);
+  const notices = async () =>
+    (
+      await Promise.all(
+        [page, other].map((p) =>
+          p.evaluate(
+            () => (window as unknown as { __notices: string[] }).__notices,
+          ),
+        ),
+      )
+    ).flat();
+  const setFocused = (focused: boolean) =>
+    Promise.all(
+      [page, other].map((p) =>
+        p.evaluate((value) => {
+          (window as unknown as { __focused: boolean }).__focused = value;
+          window.dispatchEvent(new Event(value ? "focus" : "blur"));
+        }, focused),
+      ),
+    );
+
+  await newChat(page);
+  // 画面がアクティブな間に承認待ちになっても、どちらのタブも通知しない
+  await send(page, "承認が必要な操作をして");
+  const card = page.getByRole("region", { name: "ツール実行の承認" });
+  await expect(card).toBeVisible();
+  await expect(other).toHaveTitle(/承認待ち/);
+  await page.waitForTimeout(1500);
+  expect(await notices()).toEqual([]);
+  await card.getByRole("button", { name: "許可" }).click();
+  await idle(page);
+  await expect(other).toHaveTitle("monet");
+
+  // ほかのアプリに切り替えて（どちらのタブにもフォーカスが無い）承認待ちになると、1 回だけ通知する
+  await setFocused(false);
+  await page.waitForTimeout(500);
+  await send(page, "もう一度承認が必要な操作をして");
+  await expect(other).toHaveTitle(/承認待ち/);
+  await expect.poll(notices).toEqual(["monet: ツールの承認待ち"]);
+  await page.waitForTimeout(1500);
+  expect(await notices()).toHaveLength(1);
+  await page
+    .getByRole("region", { name: "ツール実行の承認" })
+    .getByRole("button", { name: "許可" })
+    .click();
+  await idle(page);
+  await other.close();
+});
+
 test("正常に終わった回答は作業の経過を畳み、最終回答を出す。中断やツールで終わった回答は畳まない（#300）", async ({
   page,
 }) => {

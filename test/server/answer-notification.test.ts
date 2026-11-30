@@ -157,4 +157,26 @@ describe("回答の完了の通知（#264）", () => {
     await notifier({ chatId: "missing" });
     expect(errors.map((e) => e.message)).toEqual(["許可されていません"]);
   });
+
+  test("monet の画面がアクティブな間は通知しない（#350）", async () => {
+    const lines = await loadFixture("text-partial");
+    const ctx = createTestContext({ query: createFakeQuery(lines).query });
+    const client = createRouterClient(router, { context: ctx.context });
+    const chat = await client.chats.create({});
+    const notified: string[] = [];
+    let active = true;
+    const notifier = createAnswerNotifier({
+      chats: ctx.chats,
+      notify: async (_title, message) => {
+        notified.push(message);
+        return Result.succeed();
+      },
+      isActive: () => active,
+    });
+    await notifier({ chatId: chat.id });
+    expect(notified).toHaveLength(0);
+    active = false;
+    await notifier({ chatId: chat.id });
+    expect(notified).toHaveLength(1);
+  });
 });

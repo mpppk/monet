@@ -25,11 +25,14 @@ export const newlyAwaiting = <T extends { id: string; status: string }>(
       previous.get(chat.id) !== "awaiting_approval",
   );
 
+/**
+ * 承認待ちを通知する。通知するかは、承認待ちになった時点で monet の画面がアクティブだったかで
+ * サーバが決める（#350。アクティブなら出さず、タブがいくつあっても 1 回だけ）ので、ここでは確かめない。
+ */
 export const notifyAwaitingApproval = (chatTitle: string): void => {
   if (
     typeof Notification === "undefined" ||
-    Notification.permission !== "granted" ||
-    !document.hidden
+    Notification.permission !== "granted"
   ) {
     return;
   }

@@ -48,6 +48,7 @@ import { createWikiHistoryRepository } from "../../src/db/wiki-history-repositor
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
+import { createPresence } from "../../src/server/presence.ts";
 import { startServer } from "../../src/server/server.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import {
@@ -111,9 +112,12 @@ const onRateLimit = (info: SDKRateLimitInfo) => {
 };
 let queueDispatcher: QueueDispatcher | undefined;
 let goalRuns: GoalRuns | undefined;
+// タブの知らせが短い間隔で切れるようにし、前のテストのタブをすぐにアクティブでないとみなす（#350）
+const presence = createPresence({ ttlMs: 3000 });
 const approvals = createApprovalBroker({
   onPendingChange: (chatId, count) => {
     chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
+    presence.onApprovalCount(chatId, count);
     goalRuns?.onPendingChange(chatId, count);
   },
 });
@@ -287,6 +291,7 @@ const started = startServer({
     preferences,
     goalRuns: goalRunService,
     taskEvents,
+    presence,
     wikiHistory,
     chatService,
     approvals,

@@ -29,6 +29,7 @@ import {
   type QueryFunction,
 } from "../../src/provider/index.ts";
 import type { RouterContext } from "../../src/router.ts";
+import { createPresence } from "../../src/server/presence.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
 import {
@@ -128,9 +129,11 @@ export const createTestContext = (
   const registry = new RunnerRegistry({
     maxConcurrent: options.maxConcurrent,
   });
+  const presence = createPresence();
   const approvals = createApprovalBroker({
     onPendingChange: (chatId, count) => {
       chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
+      presence.onApprovalCount(chatId, count);
       goalRuns?.onPendingChange(chatId, count);
     },
   });
@@ -267,6 +270,7 @@ export const createTestContext = (
     preferences,
     goalRuns: goalRunService,
     taskEvents,
+    presence,
     wikiHistory,
     chatService,
     approvals,
