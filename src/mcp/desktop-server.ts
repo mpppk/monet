@@ -80,6 +80,14 @@ const taskId = z
 /** 状態のコード（不正なコードは、ツールの入力の検証でどの項目かを示して弾く）。 */
 const statusSchema = z.enum(TASK_STATUSES);
 
+/** 結果の形式（#308）。スクリプトから使うときは json を指定すると、そのまま JSON.parse できる。 */
+const formatSchema = z
+  .enum(["text", "json"])
+  .optional()
+  .describe(
+    "結果の形式。省略すると text（文章）。json なら JSON で返す（外部のタスク管理との同期スクリプトなど向け）",
+  );
+
 const STATUS_CODES = TASK_STATUSES.map(
   (s) => `${s}=${TASK_STATUS_LABELS[s]}`,
 ).join(", ");
@@ -173,6 +181,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
           .describe(
             "この環境のタスクだけを返す（環境の id は list_environments で確かめる）",
           ),
+        format: formatSchema,
       },
       annotations: READ_ONLY,
     },
@@ -195,7 +204,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
       title: "タスクの情報",
       description:
         "タスクの名前・状態・進捗メモ・ゴール・関連リンク（id・表示名・URL）と、所属の環境・参照する Wiki を返す。",
-      inputSchema: { task_id: taskId },
+      inputSchema: { task_id: taskId, format: formatSchema },
       annotations: READ_ONLY,
     },
     async (args) => toCallToolResult(handlers.getTask(args)),
