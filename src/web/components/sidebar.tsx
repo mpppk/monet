@@ -695,6 +695,29 @@ export const Sidebar = ({
       }),
   );
 
+  // 表示するスレッドが無かったタスクに最初のスレッドが加わったら、その一覧を開く（#312）。
+  // スレッドが 0 件のタスクは開閉しないので、守るべき開閉の状態が無い
+  const threadCountKey = JSON.stringify(
+    activeTasks.map((item) => [item.id, threadsOf(item.id).length]),
+  );
+  const previousThreadCounts = useRef<Map<string, number>>(undefined);
+  useEffect(() => {
+    const counts = new Map(JSON.parse(threadCountKey) as [string, number][]);
+    const previous = previousThreadCounts.current;
+    previousThreadCounts.current = counts;
+    if (previous === undefined) return;
+    const keys = [...counts]
+      .filter(([id, count]) => count > 0 && previous.get(id) === 0)
+      .map(([id]) => `task:${id}`);
+    if (keys.length === 0) return;
+    setExpanded((current) => {
+      const next = { ...current };
+      for (const key of keys) next[key] = true;
+      saveExpanded(next);
+      return next;
+    });
+  }, [threadCountKey]);
+
   const renderThreads = (
     items: ChatGroup[],
     level: number,
