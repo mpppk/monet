@@ -334,11 +334,17 @@ const RowAction = ({
   </Button>
 );
 
-/** 開閉できる行（環境・タスク・未所属）。行を押すと開閉する。 */
+/**
+ * 開閉できる行（環境・タスク・未所属）。ふだんは行を押すと開閉する。
+ * onOpen があれば（タスク。#312）、名前を押すと onOpen を呼び、左の矢印で開閉する。
+ * expandable が false なら（表示するスレッドが無いタスク）、矢印を出さず開閉もしない。
+ */
 const TreeRow = ({
   level,
   expanded,
   onToggle,
+  onOpen,
+  expandable = true,
   icon,
   label,
   badge,
@@ -348,32 +354,25 @@ const TreeRow = ({
   level: number;
   expanded: boolean;
   onToggle: () => void;
+  onOpen?: () => void;
+  expandable?: boolean;
   icon: ReactNode;
   label: string;
   badge?: ReactNode;
   selected?: boolean;
   actions?: ReactNode;
-}) => (
-  <div
-    className={cn(
-      "group flex items-center gap-1 rounded-md py-1 pr-1 text-sm hover:bg-sidebar-accent",
-      selected && "bg-sidebar-accent",
-    )}
-    style={{ paddingLeft: `${0.25 + level * 0.75}rem` }}
-  >
-    <button
-      type="button"
-      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-      aria-expanded={expanded}
-      onClick={onToggle}
-    >
-      <ChevronRight
-        aria-hidden
-        className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
-          expanded && "rotate-90",
-        )}
-      />
+}) => {
+  const chevron = (
+    <ChevronRight
+      aria-hidden
+      className={cn(
+        "size-3.5 shrink-0 text-muted-foreground transition-transform",
+        expanded && "rotate-90",
+      )}
+    />
+  );
+  const name = (
+    <>
       <span
         aria-hidden
         className="shrink-0 text-muted-foreground [&_svg]:size-3.5"
@@ -382,14 +381,61 @@ const TreeRow = ({
       </span>
       <span className={cn("truncate", selected && "font-medium")}>{label}</span>
       {badge}
-    </button>
-    {actions !== undefined && (
-      <div className="hidden shrink-0 items-center group-focus-within:flex group-hover:flex">
-        {actions}
-      </div>
-    )}
-  </div>
-);
+    </>
+  );
+  return (
+    <div
+      className={cn(
+        "group flex items-center gap-1 rounded-md py-1 pr-1 text-sm hover:bg-sidebar-accent",
+        selected && "bg-sidebar-accent",
+      )}
+      style={{ paddingLeft: `${0.25 + level * 0.75}rem` }}
+    >
+      {onOpen === undefined ? (
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          aria-expanded={expanded}
+          onClick={onToggle}
+        >
+          {chevron}
+          {name}
+        </button>
+      ) : (
+        <>
+          {expandable ? (
+            <button
+              type="button"
+              className="-my-1 -ml-0.5 flex shrink-0 items-center self-stretch rounded px-0.5 hover:bg-sidebar-accent-foreground/10"
+              aria-expanded={expanded}
+              aria-label={`「${label}」のスレッド一覧`}
+              title={expanded ? "スレッド一覧を閉じる" : "スレッド一覧を開く"}
+              onClick={onToggle}
+            >
+              {chevron}
+            </button>
+          ) : (
+            // 矢印の分の幅をあけて、ほかの行と名前の位置をそろえる
+            <span aria-hidden className="w-4 shrink-0" />
+          )}
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            aria-current={selected ? "page" : undefined}
+            onClick={onOpen}
+          >
+            {name}
+          </button>
+        </>
+      )}
+      {actions !== undefined && (
+        <div className="hidden shrink-0 items-center group-focus-within:flex group-hover:flex">
+          {actions}
+        </div>
+      )}
+    </div>
+  );
+};
 
 /** コマンドパレット（#243）からサイドバーに頼む操作。 */
 export type SidebarRequest = (
@@ -596,7 +642,8 @@ export const Sidebar = ({
       saveExpanded(next);
       return next;
     });
-  // 開いた会話・タスクが見えるように、その親を開く
+  // 開いた会話・タスクが見えるように、その親を開く。
+  // タスクの概要・Wiki を開いただけなら、タスクのスレッド一覧の開閉は変えない（#312）
   const environmentOfTask = task?.environmentId ?? undefined;
   useEffect(() => {
     const keys =
@@ -605,7 +652,7 @@ export const Sidebar = ({
           ? []
           : ["unassigned"]
         : [
-            `task:${taskId}`,
+            ...(selectedId === undefined ? [] : [`task:${taskId}`]),
             ...(environmentOfTask === undefined
               ? []
               : [`env:${environmentOfTask}`]),
@@ -689,15 +736,19 @@ export const Sidebar = ({
 
   const renderTask = (item: TaskDto, level: number) => {
     const key = `task:${item.id}`;
-    const open =
-      isExpanded(expanded, key) ||
-      (threadFiltering && threadsOf(item.id).length > 0);
+    const threads = threadsOf(item.id);
+    // 表示するスレッドが無いタスクは開閉しない（矢印も出さない。#312）
+    const expandable = threads.length > 0;
+    const open = expandable && (isExpanded(expanded, key) || threadFiltering);
     return (
       <li key={item.id} data-task-id={item.id}>
         <TreeRow
           level={level}
           expanded={open}
+          expandable={expandable}
           onToggle={() => toggle(key)}
+          // 名前を押すとタスクの概要を開く（開閉の状態は変えない。#312）
+          onOpen={() => onOpenTask(item.id)}
           icon={<LayoutDashboard />}
           label={item.name}
           selected={openTaskId === item.id}
@@ -765,7 +816,7 @@ export const Sidebar = ({
             </>
           }
         />
-        {open && renderThreads(threadsOf(item.id), level + 1, item)}
+        {open && renderThreads(threads, level + 1, item)}
       </li>
     );
   };
