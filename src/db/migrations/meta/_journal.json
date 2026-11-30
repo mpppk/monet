@@ -162,6 +162,13 @@
       "when": 1796041802197,
       "tag": "0022_task_due_date",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1796042232383,
+      "tag": "0023_task_priority",
+      "breakpoints": true
     }
   ]
 }

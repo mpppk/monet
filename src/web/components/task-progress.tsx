@@ -2,6 +2,12 @@ import { ClipboardList, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GoalRunState, TaskStatus } from "../../db/schema.ts";
 import type { GoalRunDto, TaskDto } from "../../router.ts";
+import {
+  isTaskPriority,
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABELS,
+  type TaskPriority,
+} from "../../task/priority.ts";
 import { type AutosaveState, createAutosaver } from "../lib/autosave.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
@@ -29,6 +35,7 @@ type ProgressFields = {
   progressNote: string;
   nextAction: string;
   dueDate: string;
+  priority: TaskPriority | "";
 };
 
 /** 自動保存の状態の表示（#301）。 */
@@ -82,6 +89,7 @@ export const TaskProgress = ({
   const [dueDate, setDueDate] = useState(task.dueDate ?? "");
   const [saveState, setSaveState] = useState<AutosaveState>("idle");
   const [statusError, setStatusError] = useState<string>();
+  const [priority, setPriority] = useState(task.priority ?? "");
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const [saver] = useState(() =>
@@ -90,14 +98,16 @@ export const TaskProgress = ({
         progressNote: task.progressNote,
         nextAction: task.nextAction,
         dueDate: task.dueDate ?? "",
+        priority: task.priority ?? "",
       },
       // ゴールは前後の空白を取り除いて保存する（taskProgressFields）
       normalize: (key, value) => (key === "nextAction" ? value.trim() : value),
-      save: async ({ dueDate, ...changes }, extra) => {
+      save: async ({ dueDate, priority, ...changes }, extra) => {
         const saved = await api.tasks.updateProgress({
           id: task.id,
           ...changes,
           ...(dueDate === undefined ? {} : { dueDate: dueDate || null }),
+          ...(priority === undefined ? {} : { priority: priority || null }),
           ...extra,
         });
         void onChangedRef.current().catch(() => {});
@@ -105,6 +115,7 @@ export const TaskProgress = ({
           progressNote: saved.progressNote,
           nextAction: saved.nextAction,
           dueDate: saved.dueDate ?? "",
+          priority: saved.priority ?? "",
         };
       },
       onState: setSaveState,
@@ -116,11 +127,13 @@ export const TaskProgress = ({
       progressNote: task.progressNote,
       nextAction: task.nextAction,
       dueDate: task.dueDate ?? "",
+      priority: task.priority ?? "",
     });
     if (adopted.includes("progressNote")) setNote(task.progressNote);
     if (adopted.includes("nextAction")) setNext(task.nextAction);
     if (adopted.includes("dueDate")) setDueDate(task.dueDate ?? "");
-  }, [saver, task.progressNote, task.nextAction, task.dueDate]);
+    if (adopted.includes("priority")) setPriority(task.priority ?? "");
+  }, [saver, task.progressNote, task.nextAction, task.dueDate, task.priority]);
   // 画面を移るとき（タスクを閉じる・別の画面に移る）は、待っている変更をすぐ保存する
   useEffect(
     () => () => {
@@ -183,6 +196,29 @@ export const TaskProgress = ({
           </span>
         )}
       </label>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <label className="flex items-center gap-3">
+          <span className="w-24 shrink-0 text-muted-foreground">優先度</span>
+          <select
+            className="rounded-md border bg-background px-2 py-1.5 text-sm"
+            value={priority}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value !== "" && !isTaskPriority(value)) return;
+              setPriority(value);
+              saver.set("priority", value);
+              void saver.flush();
+            }}
+          >
+            <option value="">未設定</option>
+            {TASK_PRIORITIES.map((item) => (
+              <option key={item} value={item}>
+                {TASK_PRIORITY_LABELS[item]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-3">
           <span className="w-24 shrink-0 text-muted-foreground">完了期限</span>

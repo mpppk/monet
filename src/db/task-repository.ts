@@ -1,6 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { asc, count, eq } from "drizzle-orm";
+import type { TaskPriority } from "../task/priority.ts";
 import type { TaskUpdateOrigin } from "../task/task-events.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import {
@@ -343,7 +344,7 @@ export const createTaskRepository = (
     ),
 
   /**
-   * 進捗と完了期限のうち、指定した項目だけを更新する。
+   * 進捗・完了期限・優先度のうち、指定した項目だけを更新する。
    * 進捗の最終更新日時と更新イベントは、状態・進捗メモ・ゴールの更新に限る。
    */
   updateProgress: (
@@ -353,6 +354,7 @@ export const createTaskRepository = (
       progressNote?: string;
       nextAction?: string;
       dueDate?: string | null;
+      priority?: TaskPriority | null;
     },
     /** 更新の出どころ（タスクの更新イベントに載せる。#313）。 */
     origin: TaskUpdateOrigin = { source: "task_screen" },
@@ -361,7 +363,7 @@ export const createTaskRepository = (
       run(() => {
         const now = new Date();
         const updatesProgress =
-          progress.dueDate === undefined ||
+          (progress.dueDate === undefined && progress.priority === undefined) ||
           progress.status !== undefined ||
           progress.progressNote !== undefined ||
           progress.nextAction !== undefined;
@@ -383,6 +385,9 @@ export const createTaskRepository = (
             ...(progress.dueDate === undefined
               ? {}
               : { dueDate: progress.dueDate }),
+            ...(progress.priority === undefined
+              ? {}
+              : { priority: progress.priority }),
             ...(updatesProgress ? { progressUpdatedAt: now } : {}),
             updatedAt: now,
           })
