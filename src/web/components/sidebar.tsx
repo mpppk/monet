@@ -763,8 +763,33 @@ export const Sidebar = ({
     // 表示するスレッドが無いタスクは開閉しない（矢印も出さない。#312）
     const expandable = threads.length > 0;
     const open = expandable && (isExpanded(expanded, key) || threadFiltering);
+    // 畳んでいる間は、隠れたスレッド（分岐を含む）の生成中をタスクの行に 1 つだけ出す（#323）
+    const runningWhileCollapsed =
+      !open &&
+      threads.some((group) =>
+        group.branches.some((chat) => chat.status === "running"),
+      );
+    const badges = [
+      ...(runningWhileCollapsed
+        ? [<ChatStatusBadge key="running" status="running" />]
+        : []),
+      ...(item.status === "done"
+        ? [
+            <span
+              key="done"
+              className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground"
+            >
+              完了
+            </span>,
+          ]
+        : []),
+    ];
     return (
-      <li key={item.id} data-task-id={item.id}>
+      <li
+        key={item.id}
+        data-task-id={item.id}
+        {...(runningWhileCollapsed ? { "data-running": "" } : {})}
+      >
         <TreeRow
           level={level}
           expanded={open}
@@ -775,15 +800,7 @@ export const Sidebar = ({
           icon={<LayoutDashboard />}
           label={item.name}
           selected={openTaskId === item.id}
-          {...(item.status === "done"
-            ? {
-                badge: (
-                  <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">
-                    完了
-                  </span>
-                ),
-              }
-            : {})}
+          {...(badges.length > 0 ? { badge: badges } : {})}
           actions={
             <>
               <RowAction
