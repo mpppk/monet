@@ -434,6 +434,8 @@ describe("create_task で進捗と関連リンクも指定する（#309）", () 
       const tool = tools.find((t) => t.name === name);
       expect(JSON.stringify(tool?.inputSchema)).toContain("100 文字まで");
     }
+  });
+});
 
 describe("list_tasks の絞り込み（#311）", () => {
   test("状態・環境・query を組み合わせて絞り込み、先頭に件数を書く", async () => {
