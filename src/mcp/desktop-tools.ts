@@ -78,6 +78,26 @@ const taskLine = (task: TaskRow, environmentName: string | undefined) =>
 const environmentLine = (environment: EnvironmentSummary) =>
   `- ${environment.name}（environment_id: ${environment.id}、Wiki: ${environment.wikiName ?? "（使わない）"}、タスク ${environment.taskCount} 件、ディレクトリ: ${environment.directories.join(", ") || "（なし）"}）`;
 
+/** 結果の形式（#308）。text は Claude が読む文章、json はスクリプトがそのまま JSON.parse できる形。 */
+export type ResultFormat = "text" | "json";
+
+/** タスクの JSON（list_tasks の各要素。#308）。 */
+const taskJson = (
+  task: TaskRow,
+  environment: EnvironmentSummary | undefined,
+) => ({
+  task_id: task.id,
+  name: task.name,
+  status: task.status,
+  archived: task.archivedAt !== null,
+  environment:
+    environment === undefined
+      ? null
+      : { environment_id: environment.id, name: environment.name },
+});
+
+const toJson = (value: unknown) => JSON.stringify(value, null, 2);
+
 /** list_tasks の絞り込みの条件（結果の見出しに添える）。 */
 const conditionsText = (
   input: {
@@ -164,6 +184,31 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       }),
     );
 
+  /** get_task の JSON（#308）。list_tasks の項目に、進捗・関連リンク・参照する Wiki を足す。 */
+  const taskDetailJson = (task: TaskRow) =>
+    Result.pipe(
+      Result.do(),
+      Result.bind("links", () => tasks.listLinks(task.id)),
+      Result.bind("environments", () => environmentNames()),
+      Result.map(({ links, environments: byId }) => {
+        const environment = byId.get(task.environmentId ?? "");
+        return toJson({
+          ...taskJson(task, environment),
+          progress_note: task.progressNote,
+          goal: task.nextAction,
+          links: links.map((link) => ({
+            id: link.id,
+            label: link.label,
+            url: link.url,
+          })),
+          wiki:
+            task.wikiId === null
+              ? null
+              : { wiki_id: task.wikiId, name: environment?.wikiName ?? null },
+        });
+      }),
+    );
+
   const wikiHandlers = (taskId: string) =>
     // Claude Desktop からの変更として版に残す。変更ごとに 1 つのまとまりにする（元に戻す単位）
     createWikiToolHandlers(deps, { taskId, actor: "claude_desktop" });
@@ -179,6 +224,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       query?: string | undefined;
       status?: readonly TaskStatus[] | undefined;
       environment_id?: string | undefined;
+      format?: ResultFormat | undefined;
     }): Result.Result<string, DesktopToolError> =>
       Result.pipe(
         Result.do(),
@@ -219,6 +265,16 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
               )
             );
           });
+          if (input.format === "json") {
+            return Result.succeed(
+              toJson({
+                count: matched.length,
+                tasks: matched.map((task) =>
+                  taskJson(task, byId.get(task.environmentId ?? "")),
+                ),
+              }),
+            );
+          }
           const filtered =
             query !== "" ||
             statuses !== undefined ||
@@ -257,8 +313,11 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
 
     getTask: (input: {
       task_id?: string | undefined;
+      format?: ResultFormat | undefined;
     }): Result.Result<string, DesktopToolError> =>
-      withTask(input.task_id, describeTask),
+      withTask(input.task_id, (task) =>
+        input.format === "json" ? taskDetailJson(task) : describeTask(task),
+      ),
 
     createTask: (input: {
       name: string;

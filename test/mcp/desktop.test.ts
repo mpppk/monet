@@ -499,3 +499,70 @@ describe("list_tasks の絞り込み（#311）", () => {
     );
   });
 });
+
+describe("list_tasks・get_task の JSON（#308）", () => {
+  test("format: json なら、そのまま JSON.parse できる結果を返し、省略すると今までの文章を返す", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const created = await call("create_task", {
+      name: "同期するタスク",
+      status: "in_progress",
+      progress_note: "メモ",
+      goal: "ゴール",
+      links: [{ url: "https://example.com/a", label: "A" }],
+    });
+    const taskId = idOf(created.text, "task_id");
+    const task = unwrap(repos.tasks.getTask(taskId));
+    const environment = unwrap(repos.environments.listEnvironments()).find(
+      (e) => e.id === task.environmentId,
+    );
+    const [link] = unwrap(repos.tasks.listLinks(taskId));
+
+    const list = await call("list_tasks", { format: "json" });
+    expect(JSON.parse(list.text)).toEqual({
+      count: 1,
+      tasks: [
+        {
+          task_id: taskId,
+          name: "同期するタスク",
+          status: "in_progress",
+          archived: false,
+          environment: {
+            environment_id: task.environmentId,
+            name: environment?.name,
+          },
+        },
+      ],
+    });
+    // 絞り込みと組み合わせられ、0 件でも JSON
+    expect(
+      JSON.parse(
+        (await call("list_tasks", { format: "json", status: ["done"] })).text,
+      ),
+    ).toEqual({ count: 0, tasks: [] });
+
+    const detail = await call("get_task", { task_id: taskId, format: "json" });
+    expect(JSON.parse(detail.text)).toEqual({
+      task_id: taskId,
+      name: "同期するタスク",
+      status: "in_progress",
+      archived: false,
+      environment: {
+        environment_id: task.environmentId,
+        name: environment?.name,
+      },
+      progress_note: "メモ",
+      goal: "ゴール",
+      links: [{ id: link?.id, label: "A", url: "https://example.com/a" }],
+      wiki: { wiki_id: task.wikiId, name: environment?.wikiName },
+    });
+
+    // 指定しなければ、今までと同じ文章
+    const text = await call("list_tasks");
+    expect(text.text.split("\n")[0]).toBe("タスク（1 件）:");
+    expect((await call("get_task", { task_id: taskId })).text).toContain(
+      `task_id: ${taskId}`,
+    );
+    expect((await call("list_tasks", { format: "xml" })).isError).toBe(true);
+  });
+});
