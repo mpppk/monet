@@ -86,7 +86,7 @@ export const ApprovalCard = ({
       {denying && (
         <input
           className="rounded-md border bg-background px-2 py-1.5 text-sm"
-          placeholder="拒否する理由（任意。Claude に伝わります）"
+          placeholder="拒否する理由（任意。会話に使っている AI に伝わります）"
           aria-label="拒否する理由"
           value={reason}
           onChange={(event) => setReason(event.target.value)}
