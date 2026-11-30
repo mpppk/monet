@@ -15,6 +15,7 @@ import { useWikiPages } from "../lib/use-wiki-pages.ts";
 import { cn } from "../lib/utils.ts";
 import { useNoteTermMatcher } from "../lib/wiki-terms.ts";
 import { Markdown } from "./markdown.tsx";
+import { NoteOutline } from "./note-outline.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
@@ -280,42 +281,49 @@ export const WikiPageContent = ({
   selectionActions?: WikiSelectionActions | undefined;
   /** 本文の用語から、説明とノートを開けるようにする（#210）。 */
   terms?: WikiNoteTerms | undefined;
-}) => (
-  <>
-    <h2 className={cn("font-bold", compact ? "text-xl" : "text-2xl")}>
-      {page.title}
-    </h2>
-    {page.origin === "auto" && (
-      <p className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-        回答から自動で作成したノートです（編集しても自動で上書きされることはありません）。
-        {page.sourceChatId !== null && onOpenChat !== undefined && (
-          <button
-            type="button"
-            className="text-primary underline"
-            onClick={() => {
-              if (page.sourceChatId !== null) onOpenChat(page.sourceChatId);
-            }}
-          >
-            元の回答を開く
-          </button>
-        )}
+}) => {
+  const body = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      <h2 className={cn("font-bold", compact ? "text-xl" : "text-2xl")}>
+        {page.title}
+      </h2>
+      {page.origin === "auto" && (
+        <p className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+          回答から自動で作成したノートです（編集しても自動で上書きされることはありません）。
+          {page.sourceChatId !== null && onOpenChat !== undefined && (
+            <button
+              type="button"
+              className="text-primary underline"
+              onClick={() => {
+                if (page.sourceChatId !== null) onOpenChat(page.sourceChatId);
+              }}
+            >
+              元の回答を開く
+            </button>
+          )}
+        </p>
+      )}
+      {page.aliases.length > 0 && (
+        <p className="text-muted-foreground text-sm">
+          別名: {page.aliases.join("、")}
+        </p>
+      )}
+      {/* 見出しのあるノートだけ、アウトラインの開閉を出す（#353）。ノートを切り替えたら閉じる */}
+      <NoteOutline key={page.id} body={body} text={page.body} />
+      {page.body.trim() === "" ? (
+        <p className="text-muted-foreground text-sm">本文はまだありません。</p>
+      ) : (
+        <div ref={body}>
+          <WikiPageBody page={page} actions={selectionActions} terms={terms} />
+        </div>
+      )}
+      <p className="text-muted-foreground text-xs">
+        最終更新: {new Date(page.updatedAt).toLocaleString("ja-JP")}
       </p>
-    )}
-    {page.aliases.length > 0 && (
-      <p className="text-muted-foreground text-sm">
-        別名: {page.aliases.join("、")}
-      </p>
-    )}
-    {page.body.trim() === "" ? (
-      <p className="text-muted-foreground text-sm">本文はまだありません。</p>
-    ) : (
-      <WikiPageBody page={page} actions={selectionActions} terms={terms} />
-    )}
-    <p className="text-muted-foreground text-xs">
-      最終更新: {new Date(page.updatedAt).toLocaleString("ja-JP")}
-    </p>
-  </>
-);
+    </>
+  );
+};
 
 type State =
   | { status: "loading" }

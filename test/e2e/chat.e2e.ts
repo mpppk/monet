@@ -973,6 +973,106 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
   await expect(notes).toHaveCount(2);
 });
 
+test("Wiki 画面とサイドパネルのノートで、アウトラインを開閉して見出しへ移れる（#353）", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await createTask(page, "アウトライン");
+  const filler = Array.from({ length: 12 }, (_, i) => `段落 ${i + 1}。`).join(
+    "\n\n",
+  );
+  const notes = [
+    ["見出しなし", "認可設計 を参照する。"],
+    [
+      "認可設計",
+      [
+        "# 概要",
+        filler,
+        "## 背景",
+        filler,
+        "### 詳細",
+        filler,
+        "## 背景",
+        "二つ目の背景の本文。",
+        filler,
+      ].join("\n\n"),
+    ],
+  ] as const;
+  for (const [title, body] of notes) {
+    await openWiki(page, "アウトライン");
+    await page.getByRole("button", { name: "新しいノート" }).click();
+    await page.getByRole("textbox", { name: "ノートのタイトル" }).fill(title);
+    await page.getByRole("textbox", { name: "本文（Markdown）" }).fill(body);
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: title, level: 2 }),
+    ).toBeVisible();
+  }
+  // Wiki 画面: 開いた直後は閉じていて、見出しが 4 つある
+  const outline = page
+    .getByRole("navigation", { name: "アウトライン" })
+    .first();
+  const toggle = outline.getByRole("button", { name: /^アウトライン/ });
+  await expect(toggle).toHaveText("アウトライン（4）");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  const items = outline.getByRole("listitem");
+  await expect(items.first()).toBeHidden();
+  await toggle.click();
+  await expect(items).toHaveText(["概要", "背景", "詳細", "背景"]);
+  // レベルに応じて字下げする
+  const indent = (i: number) =>
+    items
+      .nth(i)
+      .evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingLeft));
+  expect(await indent(0)).toBe(0);
+  expect(await indent(1)).toBeGreaterThan(0);
+  expect(await indent(2)).toBeGreaterThan(await indent(1));
+  // 同じ名前の 2 つ目の「背景」を選ぶと、その位置までスクロールする
+  const body = page.locator("[data-wiki-page-body]").first();
+  const second = body.getByRole("heading", { name: "背景" }).nth(1);
+  await expect(second).not.toBeInViewport();
+  await items.nth(3).getByRole("button").click();
+  await expect(second).toBeInViewport();
+  await expect(body.getByText("二つ目の背景の本文。")).toBeInViewport();
+
+  // 見出しの無いノートには出さない
+  await page
+    .getByRole("list", { name: "ノート" })
+    .getByText("見出しなし")
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "見出しなし", level: 2 }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "アウトライン" }),
+  ).toHaveCount(0);
+
+  // サイドパネル: チャットの回答の用語から開いたノートにも出て、パネルの中で見出しへ移れる
+  await openTask(page, "アウトライン");
+  await newChat(page);
+  await send(page, "認可設計 について教えて");
+  await idle(page);
+  await page
+    .locator("[data-assistant-message] button[data-wiki-term]", {
+      hasText: "認可設計",
+    })
+    .last()
+    .click();
+  const pane = page.getByRole("complementary", { name: "ノート" });
+  await expect(pane.getByRole("heading", { name: "認可設計" })).toBeVisible();
+  const paneOutline = pane.getByRole("navigation", { name: "アウトライン" });
+  const paneToggle = paneOutline.getByRole("button", { name: /^アウトライン/ });
+  await expect(paneToggle).toHaveAttribute("aria-expanded", "false");
+  await paneToggle.click();
+  const detail = pane
+    .locator("[data-wiki-page-body]")
+    .getByRole("heading", { name: "詳細" });
+  await expect(detail).not.toBeInViewport();
+  await paneOutline.getByRole("button", { name: "詳細" }).click();
+  await expect(detail).toBeInViewport();
+});
+
 test("何も送っていないスレッドは開いている間だけ出て、＋で使い回す", async ({
   page,
 }) => {
