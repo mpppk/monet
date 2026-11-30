@@ -782,6 +782,7 @@ test("ピン留めしたタスクはフィルタとアーカイブの条件を�
   const first = "先にピン留めするタスク";
   const second = "後からピン留めするタスク";
   await createTask(page, first);
+  const firstUrl = page.url();
   await page
     .getByRole("combobox", { name: "状態", exact: true })
     .selectOption({ label: "進行中" });
@@ -821,6 +822,20 @@ test("ピン留めしたタスクはフィルタとアーカイブの条件を�
   await page.keyboard.press("Escape");
   await openTaskMenu(page, second, "ピン留めを解除");
   await expect(pins).toHaveCount(0);
+
+  await page.goto(firstUrl);
+  await page
+    .getByRole("region", { name: "アーカイブ済み" })
+    .getByRole("button", { name: "復元", exact: true })
+    .click();
+  await expect(pins).toContainText([first]);
+  await openTaskMenu(page, first, "ピン留めを解除");
+  await expect(pins).toHaveCount(0);
+  for (const name of [first, second]) {
+    await openTaskMenu(page, name, "タスクを削除");
+    await page.getByRole("button", { name: "削除", exact: true }).click();
+    await expect(taskItem(page, name)).toHaveCount(0);
+  }
 });
 
 for (const grouped of [true, false]) {
