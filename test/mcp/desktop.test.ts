@@ -380,7 +380,7 @@ describe("タスクの更新イベント（#313）", () => {
       expect(updated.isError).toBeFalsy();
       const items = unwrap(queue.list(chatId));
       expect(items).toHaveLength(1);
-      const text = (items[0]?.parts[0] as { text: string }).text;
+      const text = (items[0]?.parts[0] as { text?: string } | undefined)?.text;
       expect(text).toContain('"source": "mcp"');
       expect(text).toContain('"after": "in_progress"');
     } finally {
