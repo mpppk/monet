@@ -45,6 +45,7 @@ export const SideChat = ({
   api,
   models,
   onConversation,
+  composerFocusRequest,
   quoteNotice,
   ...callbacks
 }: Pick<
@@ -59,6 +60,7 @@ export const SideChat = ({
 > & {
   request: BranchRequest | WikiRequest;
   onClose: () => void;
+  composerFocusRequest?: number | undefined;
   /** 開いている会話が変わったとき（閉じたときは undefined。#234）。 */
   onConversation?: ((chatId: string | undefined) => void) | undefined;
   /**
@@ -76,6 +78,9 @@ export const SideChat = ({
   const requestedQuote = wiki?.quote;
   const [wikiQuote, setWikiQuote] = useState(requestedQuote);
   useEffect(() => setWikiQuote(requestedQuote), [requestedQuote]);
+  useEffect(() => {
+    if (composerFocusRequest !== undefined) setWikiQuote(undefined);
+  }, [composerFocusRequest]);
   const draft = request.kind === "branch" ? request.draft : undefined;
   const branchId = request.kind === "branch" ? request.id : undefined;
   const [submittedId, setSubmittedId] = useState<string>();
@@ -98,11 +103,12 @@ export const SideChat = ({
   const composingFirst = conversation === null;
   const quoted = wikiQuote !== undefined || draft !== undefined;
   useEffect(() => {
-    if (!quoted || !composingFirst) return;
+    if ((!quoted && composerFocusRequest === undefined) || !composingFirst)
+      return;
     panel.current
       ?.querySelector<HTMLTextAreaElement>("textarea:not([disabled])")
       ?.focus();
-  }, [quoted, composingFirst]);
+  }, [quoted, composingFirst, composerFocusRequest]);
 
   const chatId = submittedId ?? (draft === undefined ? branchId : undefined);
   const loadConversation = useCallback(async () => {
@@ -269,6 +275,7 @@ export const SideChat = ({
           initialMessages={conversation.messages}
           models={models}
           side
+          composerFocusRequest={composerFocusRequest}
           {...(wiki === undefined
             ? {}
             : {
@@ -547,6 +554,30 @@ export const ChatWorkspace = ({
     },
     [open],
   );
+  const [composerFocus, setComposerFocus] = useState<{
+    key: string;
+    request: number;
+  }>();
+  const askWikiNote = (
+    taskId: string,
+    pageId: string,
+    from: string,
+    title: string,
+    quote?: WikiPageQuote,
+  ) => {
+    const key = open(
+      [`wikichat:${pageId}`],
+      { kind: "wiki", request: { kind: "wiki", taskId, pageId, title, quote } },
+      from,
+    );
+    if (quote === undefined) {
+      setComposerFocus((current) => ({
+        key,
+        request: (current?.request ?? 0) + 1,
+      }));
+    }
+  };
+
   /** 経路の切り替えに出す、カラムの名前（#254）。 */
   const [pageTitles, setPageTitles] = useState<Record<string, string>>({});
   const labelOf = (column: (typeof stack.all)[number]): string => {
@@ -633,20 +664,16 @@ export const ChatWorkspace = ({
             onOpenPage={(pageId) =>
               openWikiPane(column.taskId, pageId, column.key)
             }
+            onAskNote={(title) =>
+              askWikiNote(column.taskId, column.pageId, column.key, title)
+            }
             onAskSelection={(quote) =>
-              open(
-                [`wikichat:${column.pageId}`],
-                {
-                  kind: "wiki",
-                  request: {
-                    kind: "wiki",
-                    taskId: column.taskId,
-                    pageId: column.pageId,
-                    title: quote.sourcePage.title,
-                    quote,
-                  },
-                },
+              askWikiNote(
+                column.taskId,
+                column.pageId,
                 column.key,
+                quote.sourcePage.title,
+                quote,
               )
             }
             {...(props.onWikiPageCreated === undefined
@@ -665,6 +692,11 @@ export const ChatWorkspace = ({
         return (
           <SideChat
             request={column.request}
+            composerFocusRequest={
+              composerFocus?.key === column.key
+                ? composerFocus.request
+                : undefined
+            }
             api={props.api}
             models={props.models}
             onConversation={conversationCallback(column.key)}

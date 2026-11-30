@@ -1,4 +1,4 @@
-import { BookOpen, X } from "lucide-react";
+import { BookOpen, MessageCircle, X } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -335,6 +335,7 @@ export const WikiPane = ({
   onOpenFull,
   onOpenChat,
   onOpenPage,
+  onAskNote,
   onAskSelection,
   onWikiPageCreated,
   revision = 0,
@@ -351,6 +352,8 @@ export const WikiPane = ({
   onOpenChat?: ((chatId: string) => void) | undefined;
   /** 選択範囲から作ったページを、このペインで開く。 */
   onOpenPage?: ((pageId: string) => void) | undefined;
+  /** ノート全体について質問する。 */
+  onAskNote?: ((title: string) => void) | undefined;
   /** 本文の選んだ部分を引用して、このページについて質問する。 */
   onAskSelection?: ((quote: WikiPageQuote) => void) | undefined;
   /** 選択範囲からページを作ったあとに呼ぶ。 */
@@ -431,8 +434,8 @@ export const WikiPane = ({
         }
       }}
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2">
-        <div className="min-w-0">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
+        <div className="min-w-20 flex-1">
           <p className="font-medium text-sm">Wiki</p>
           {title !== undefined && (
             <p className="truncate text-muted-foreground text-xs" title={title}>
@@ -440,7 +443,17 @@ export const WikiPane = ({
             </p>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex max-w-full flex-wrap items-center gap-1">
+          {title !== undefined && onAskNote !== undefined && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onAskNote(title)}
+            >
+              <MessageCircle className="size-3.5" />
+              このノートについて質問
+            </Button>
+          )}
           {onOpenFull !== undefined && (
             <Button variant="outline" size="sm" onClick={onOpenFull}>
               <BookOpen className="size-3.5" />

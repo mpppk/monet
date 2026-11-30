@@ -333,8 +333,20 @@ export const WikiView = ({
     requestAnimationFrame(() => askButton.current?.focus());
   };
   /** このノートについてのサイドチャットを開く（開いていればそのカラムに移る）。 */
-  const ask = (id: string) =>
-    openColumn([`wikichat:${id}`], { kind: "chat", pageId: id }, MAIN_COLUMN);
+  const ask = (id: string, from = MAIN_COLUMN) =>
+    openColumn([`wikichat:${id}`], { kind: "chat", pageId: id }, from);
+  const [composerFocus, setComposerFocus] = useState<{
+    key: string;
+    request: number;
+  }>();
+  const askNote = (id: string, from = MAIN_COLUMN) => {
+    if (id === pageId) setQuote(undefined);
+    const key = ask(id, from);
+    setComposerFocus((current) => ({
+      key,
+      request: (current?.request ?? 0) + 1,
+    }));
+  };
 
   // ページを移ったら閲覧に戻す（開いたときは下書きの作成画面のまま）
   const openedPageId = useRef(pageId);
@@ -390,7 +402,7 @@ export const WikiView = ({
       size="sm"
       aria-expanded={asking}
       onClick={() => {
-        if (pageId !== undefined) ask(pageId);
+        if (pageId !== undefined) askNote(pageId);
       }}
     >
       <MessageCircle className="size-3.5" />
@@ -697,6 +709,11 @@ export const WikiView = ({
             node:
               column.kind === "chat" ? (
                 <SideChat
+                  composerFocusRequest={
+                    composerFocus?.key === column.key
+                      ? composerFocus.request
+                      : undefined
+                  }
                   request={{
                     kind: "wiki",
                     taskId,
@@ -725,6 +742,7 @@ export const WikiView = ({
                   onClose={() => closeTermPane(column.key, column.returnFocus)}
                   onOpenFull={() => onNavigate(column.pageId)}
                   onOpenPage={(id) => openTermPane(id, column.key)}
+                  onAskNote={() => askNote(column.pageId, column.key)}
                   onWikiPageCreated={() => void refresh()}
                 />
               ),
