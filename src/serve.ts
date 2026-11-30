@@ -62,6 +62,7 @@ import {
   type InstalledPwa,
   openPwa,
 } from "./server/open-pwa.ts";
+import { createPresence } from "./server/presence.ts";
 import { closePwaOnExit, trackPwaWindow } from "./server/pwa-window.ts";
 import { openBrowser, PortInUseError, startServer } from "./server/server.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
@@ -174,9 +175,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       };
       // ゴールの実行（#198）。送信に chatService を使うので、あとで作る
       let goalRuns: GoalRuns | undefined;
+      // monet の画面がアクティブか（アクティブなら通知を省く。#350）
+      const presence = createPresence();
       const approvals = createApprovalBroker({
         onPendingChange: (chatId, count) => {
           chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
+          presence.onApprovalCount(chatId, count);
           goalRuns?.onPendingChange(chatId, count);
         },
       });
@@ -268,6 +272,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           ? createAnswerNotifier({
               chats,
               notify: notifyWithOsascript,
+              isActive: presence.anyActive,
               onError: (error) =>
                 console.warn(
                   `回答の完了を通知できませんでした: ${error.message}`,
@@ -378,6 +383,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             preferences,
             goalRuns: goalRunService,
             taskEvents,
+            presence,
             wikiHistory,
             chatService,
             approvals,

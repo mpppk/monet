@@ -88,9 +88,13 @@ export const createAnswerNotifier = (deps: {
   chats: Pick<ChatRepository, "getChat">;
   notify: Notify;
   onError?: (error: NotificationError) => void;
+  /** monet の画面がアクティブか（アクティブなら通知を省く。#350）。 */
+  isActive?: () => boolean;
 }) => {
   let warned = false;
   return async (event: { chatId: string }): Promise<void> => {
+    // monet を操作している間は通知しない。省いた通知は、あとでフォーカスを外しても出さない（#350）
+    if (deps.isActive?.() === true) return;
     const chat = deps.chats.getChat(event.chatId);
     if (Result.isFailure(chat)) return;
     const result = await deps.notify(

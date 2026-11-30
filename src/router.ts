@@ -52,6 +52,7 @@ import type { WikiRepository } from "./db/wiki-repository.ts";
 import { normalizeDirectories } from "./environment/directories.ts";
 import type { DirectoryPicker } from "./environment/directory-picker.ts";
 import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
+import type { Presence } from "./server/presence.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
 import {
   taskLinkInput,
@@ -98,6 +99,8 @@ export type RouterContext = {
   goalRuns: GoalRuns;
   /** タスクの更新イベントを送るタスク管理スレッドの設定（#313）。 */
   taskEvents: TaskEventService;
+  /** monet の画面がアクティブか（通知を省くかの判断。#350）。 */
+  presence: Presence;
   /** Claude Code のセッションとの照合と、Claude Desktop で開く操作（#244）。 */
   sessionSync: SessionSync;
 };
@@ -1473,6 +1476,24 @@ export const router = {
       );
       return { id: input.id };
     }),
+  },
+  /** monet の画面がアクティブか（#350）。 */
+  presence: {
+    /** タブ・ウィンドウの状態（フォーカスがあるか）を知らせる。変わったときと定期的に呼ぶ。 */
+    report: base
+      .input(
+        z.object({ clientId: z.string().min(1).max(100), active: z.boolean() }),
+      )
+      .handler(async ({ context, input }) => ({
+        /** 次に知らせるまでの間隔（ミリ秒）。 */
+        nextReportMs: context.presence.report(input.clientId, input.active),
+      })),
+    /** 承認待ちのブラウザ通知を出してよいか（承認待ちごとに 1 つのタブだけ true）。 */
+    claimApprovalNotice: base
+      .input(z.object({ chatId: z.string().min(1) }))
+      .handler(async ({ context, input }) => ({
+        notify: context.presence.claimApprovalNotice(input.chatId),
+      })),
   },
   /** タスクの更新イベントを送るタスク管理スレッド（#313）。 */
   taskEvents: {

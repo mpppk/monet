@@ -43,6 +43,7 @@ import {
   titleFor,
 } from "./lib/notify.ts";
 import type { ApiClient } from "./lib/orpc.ts";
+import { usePresenceReport } from "./lib/presence.ts";
 import {
   ARCHIVED_TASK_LIST_PATH,
   chatIdFromPath,
@@ -286,11 +287,19 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const previousStatuses = useRef(new Map<string, string>());
 
+  // この画面がアクティブかをサーバに知らせる（アクティブなら通知を省く。#350）
+  usePresenceReport(api);
   const refreshChats = useCallback(async () => {
     const next = await api.chats.list();
-    // 承認待ちになった会話があれば、タブが裏にあるときに通知する
+    // 承認待ちになった会話があれば、monet がアクティブでなかったときだけ通知する（#350）。
+    // 出すかはサーバが承認待ちごとに 1 回だけ決めるので、タブが複数あっても重複しない
     for (const chat of newlyAwaiting(previousStatuses.current, next)) {
-      notifyAwaitingApproval(chat.title);
+      void api.presence
+        .claimApprovalNotice({ chatId: chat.id })
+        .then(({ notify }) => {
+          if (notify) notifyAwaitingApproval(chat.title);
+        })
+        .catch(() => {});
     }
     previousStatuses.current = new Map(next.map((c) => [c.id, c.status]));
     setChats(next);
