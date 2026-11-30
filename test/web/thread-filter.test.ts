@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
   describeFilter,
+  emptyFilter,
   type FilterGroup,
   type FilterSubject,
   fromLegacyStatuses,
+  isDefaultFilterState,
   matchesFilter,
   parseFilterState,
   sameFilter,
+  sameFilterState,
   showsTaskWithoutThreads,
   showsThread,
   threadStateOf,
@@ -216,6 +219,76 @@ describe("絞り込みの条件（#256）", () => {
       "priority_lowest",
       "default",
     ]);
+  });
+
+  test("「未所属のスレッドを表示」を復元する。無い・不正な値と、フラグの無い保存済みの絞り込みは表示する（#362）", () => {
+    const restored = parseFilterState(
+      JSON.stringify({
+        current: devActive,
+        showUnassigned: false,
+        appliedId: "hidden",
+        saved: [
+          {
+            id: "hidden",
+            name: "タスクだけ",
+            filter: devActive,
+            sort: "default",
+            showUnassigned: false,
+          },
+          { id: "old", name: "以前の設定", filter: devActive, sort: "default" },
+          {
+            id: "broken",
+            name: "壊れた値",
+            filter: devActive,
+            sort: "default",
+            showUnassigned: "no",
+          },
+        ],
+      }),
+      null,
+    );
+    expect(restored.showUnassigned).toBe(false);
+    expect(restored.saved.map((item) => item.showUnassigned)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect(
+      parseFilterState(JSON.stringify({ current: devActive }), null)
+        .showUnassigned,
+    ).toBe(true);
+    expect(parseFilterState(null, null).showUnassigned).toBe(true);
+    expect(parseFilterState("{broken", null).showUnassigned).toBe(true);
+  });
+
+  test("保存済みの絞り込みとの比較・フィルタが効いているかに、フラグを含める（#362）", () => {
+    const state = {
+      current: devActive,
+      sort: "default" as const,
+      showUnassigned: true,
+    };
+    const saved = { filter: devActive, sort: "default" as const };
+    // フラグの無い保存済みの絞り込みは、表示するものとして比べる
+    expect(sameFilterState(saved, state)).toBe(true);
+    expect(sameFilterState(saved, { ...state, showUnassigned: false })).toBe(
+      false,
+    );
+    expect(
+      sameFilterState(
+        { ...saved, showUnassigned: false },
+        { ...state, showUnassigned: false },
+      ),
+    ).toBe(true);
+    const plain = {
+      current: emptyFilter(),
+      sort: "default" as const,
+      showUnassigned: true,
+    };
+    expect(isDefaultFilterState(plain)).toBe(true);
+    expect(isDefaultFilterState({ ...plain, showUnassigned: false })).toBe(
+      false,
+    );
+    expect(isDefaultFilterState({ ...plain, sort: "due_nearest" })).toBe(false);
   });
 
   test("条件を id で書き換え・取り除く", () => {

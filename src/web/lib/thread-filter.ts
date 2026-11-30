@@ -252,12 +252,17 @@ export const describeFilter = (
   return nested && parts.length > 1 ? `（${text}）` : text;
 };
 
+/** 「未所属のスレッドを表示」をオフにしているときの、条件の説明（#362）。 */
+export const UNASSIGNED_HIDDEN_LABEL = "未所属のスレッドを表示しない";
+
 /** 保存した絞り込み。 */
 export type SavedFilter = {
   id: string;
   name: string;
   filter: FilterGroup;
   sort: TaskSort;
+  /** 「未所属のスレッド」の行を出すか（#362）。この項目より前に保存したものは出す。 */
+  showUnassigned?: boolean;
 };
 
 /** ブラウザに保存する絞り込みの状態。 */
@@ -266,6 +271,11 @@ export type FilterState = {
   current: FilterGroup;
   /** 左ペインのタスクの並び順。 */
   sort: TaskSort;
+  /**
+   * 左ペインに「未所属のスレッド」の行を出すか（#362）。条件の式とは別のフラグで、
+   * オフなら条件にかかわらず行ごと外す。
+   */
+  showUnassigned: boolean;
   /** 適用中の条件を読み込んだ保存済みの絞り込み（無ければ undefined）。 */
   appliedId: string | undefined;
   saved: SavedFilter[];
@@ -340,11 +350,17 @@ export const parseFilterState = (
                 typeof item.name === "string" &&
                 isFilterGroup(item.filter),
             )
-            .map((item) => ({ ...item, sort: taskSortOf(item.sort) }))
+            .map((item) => ({
+              ...item,
+              sort: taskSortOf(item.sort),
+              showUnassigned: item.showUnassigned !== false,
+            }))
         : [];
       return {
         current: parsed.current,
         sort: taskSortOf(parsed.sort),
+        // 無い・不正な値は出す（これまでと同じ表示）
+        showUnassigned: parsed.showUnassigned !== false,
         appliedId: saved.some((item) => item.id === parsed.appliedId)
           ? parsed.appliedId
           : undefined,
@@ -357,6 +373,7 @@ export const parseFilterState = (
   return {
     current: fromLegacyStatuses(parseLegacyStatuses(legacyStatuses)),
     sort: "default",
+    showUnassigned: true,
     appliedId: undefined,
     saved: [],
   };
@@ -372,6 +389,7 @@ export const loadFilterState = (): FilterState => {
     return {
       current: emptyFilter(),
       sort: "default",
+      showUnassigned: true,
       appliedId: undefined,
       saved: [],
     };
@@ -398,6 +416,26 @@ export const sameFilter = (a: FilterGroup, b: FilterGroup): boolean => {
   });
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 };
+
+/**
+ * 保存済みの絞り込みと、適用中の状態が同じか（条件・並び順・未所属のスレッドの表示）。
+ * 適用中の保存済みの絞り込みを変えたか（「変更あり」）を見分ける。
+ */
+export const sameFilterState = (
+  saved: Pick<SavedFilter, "filter" | "sort" | "showUnassigned">,
+  state: Pick<FilterState, "current" | "sort" | "showUnassigned">,
+): boolean =>
+  saved.sort === state.sort &&
+  (saved.showUnassigned ?? true) === state.showUnassigned &&
+  sameFilter(saved.filter, state.current);
+
+/** 左ペインの表示を、条件なし・既定の並び順・未所属のスレッドを表示から変えているか。 */
+export const isDefaultFilterState = (
+  state: Pick<FilterState, "current" | "sort" | "showUnassigned">,
+): boolean =>
+  isEmptyFilter(state.current) &&
+  state.sort === "default" &&
+  state.showUnassigned;
 
 /** 条件の中のグループ・条件を、id で書き換える（不変）。 */
 export const updateIn = (
