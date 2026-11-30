@@ -434,5 +434,66 @@ describe("create_task で進捗と関連リンクも指定する（#309）", () 
       const tool = tools.find((t) => t.name === name);
       expect(JSON.stringify(tool?.inputSchema)).toContain("100 文字まで");
     }
+
+describe("list_tasks の絞り込み（#311）", () => {
+  test("状態・環境・query を組み合わせて絞り込み、先頭に件数を書く", async () => {
+    const repos = reposOf(":memory:");
+    const { call } = await connect(repos, tempDir());
+    const create = async (args: Record<string, unknown>) =>
+      idOf((await call("create_task", args)).text, "task_id");
+    const a = await create({ name: "台帳を作る" });
+    const environmentId = unwrap(repos.tasks.getTask(a)).environmentId;
+    const b = await create({
+      name: "委託先の確認",
+      environment_id: environmentId,
+    });
+    const c = await create({ name: "別環境のタスク" });
+    const d = await create({
+      name: "終わったタスク",
+      environment_id: environmentId,
+    });
+    await call("update_task", { task_id: b, status: "in_progress" });
+    await call("update_task", { task_id: c, status: "on_hold" });
+    await call("update_task", { task_id: d, status: "done" });
+
+    // 絞り込みなしは全件
+    const all = await call("list_tasks");
+    expect(all.text.split("\n")[0]).toBe("タスク（4 件）:");
+
+    // 完了以外の 4 つの状態
+    const open = await call("list_tasks", {
+      status: ["not_started", "in_progress", "needs_review", "on_hold"],
+    });
+    expect(open.isError).toBe(false);
+    expect(open.text.split("\n")[0]).toMatch(/^タスク（3 件。状態: /);
+    expect(open.text).not.toContain(`task_id: ${d}`);
+    for (const id of [a, b, c]) expect(open.text).toContain(`task_id: ${id}`);
+
+    // 環境
+    const inEnvironment = await call("list_tasks", {
+      environment_id: environmentId,
+    });
+    expect(inEnvironment.text.split("\n")[0]).toMatch(/^タスク（3 件。環境: /);
+    expect(inEnvironment.text).not.toContain(`task_id: ${c}`);
+
+    // すべての条件を満たすものだけ
+    const both = await call("list_tasks", {
+      environment_id: environmentId,
+      status: ["not_started", "in_progress"],
+      query: "委託",
+    });
+    expect(both.text.split("\n")).toHaveLength(2);
+    expect(both.text).toContain(`task_id: ${b}`);
+
+    // 一致しない・存在しない環境・存在しない状態
+    expect(
+      (await call("list_tasks", { status: ["needs_review"] })).text,
+    ).toContain("条件に一致するタスクはありません");
+    const missing = await call("list_tasks", { environment_id: "missing" });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain("list_environments");
+    expect((await call("list_tasks", { status: ["unknown"] })).isError).toBe(
+      true,
+    );
   });
 });

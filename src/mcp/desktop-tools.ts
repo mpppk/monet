@@ -78,6 +78,27 @@ const taskLine = (task: TaskRow, environmentName: string | undefined) =>
 const environmentLine = (environment: EnvironmentSummary) =>
   `- ${environment.name}（environment_id: ${environment.id}、Wiki: ${environment.wikiName ?? "（使わない）"}、タスク ${environment.taskCount} 件、ディレクトリ: ${environment.directories.join(", ") || "（なし）"}）`;
 
+/** list_tasks の絞り込みの条件（結果の見出しに添える）。 */
+const conditionsText = (
+  input: {
+    query?: string | undefined;
+    status?: readonly TaskStatus[] | undefined;
+    environment_id?: string | undefined;
+  },
+  environments: ReadonlyMap<string, EnvironmentSummary>,
+): string =>
+  [
+    input.query?.trim() ? `query: 「${input.query.trim()}」` : undefined,
+    input.status !== undefined && input.status.length > 0
+      ? `状態: ${input.status.map(statusText).join("・")}`
+      : undefined,
+    input.environment_id?.trim()
+      ? `環境: ${environments.get(input.environment_id.trim())?.name ?? input.environment_id}`
+      : undefined,
+  ]
+    .filter((text) => text !== undefined)
+    .join("、");
+
 export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
   const { tasks, environments } = deps;
 
@@ -156,33 +177,69 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
   return {
     listTasks: (input: {
       query?: string | undefined;
+      status?: readonly TaskStatus[] | undefined;
+      environment_id?: string | undefined;
     }): Result.Result<string, DesktopToolError> =>
       Result.pipe(
         Result.do(),
         Result.bind("tasks", () => tasks.listTasks()),
         Result.bind("environments", () => environmentNames()),
-        Result.map(({ tasks: all, environments: byId }) => {
-          const query = input.query?.trim().toLowerCase() ?? "";
-          const matched =
-            query === ""
-              ? all
-              : all.filter((task) => {
-                  const environment = byId.get(task.environmentId ?? "");
-                  return [task.name, environment?.name ?? ""].some((name) =>
-                    name.toLowerCase().includes(query),
-                  );
-                });
-          if (matched.length === 0) {
-            return query === ""
-              ? "monet にタスクはまだありません。create_task で作れます。"
-              : `「${input.query}」に一致するタスクはありません。query を外すと全件を返します。`;
+        Result.andThen(({ tasks: all, environments: byId }) => {
+          const environmentId = input.environment_id?.trim();
+          if (
+            environmentId !== undefined &&
+            environmentId !== "" &&
+            !byId.has(environmentId)
+          ) {
+            return fail(
+              `環境が見つかりません（environment_id: ${environmentId}）。list_environments で id を確かめてください。`,
+            );
           }
-          return [
-            `タスク（${matched.length} 件）:`,
-            ...matched.map((task) =>
-              taskLine(task, byId.get(task.environmentId ?? "")?.name),
-            ),
-          ].join("\n");
+          const query = input.query?.trim().toLowerCase() ?? "";
+          const statuses =
+            input.status === undefined || input.status.length === 0
+              ? undefined
+              : new Set(input.status);
+          const matched = all.filter((task) => {
+            const environment = byId.get(task.environmentId ?? "");
+            if (statuses !== undefined && !statuses.has(task.status)) {
+              return false;
+            }
+            if (
+              environmentId !== undefined &&
+              environmentId !== "" &&
+              task.environmentId !== environmentId
+            ) {
+              return false;
+            }
+            return (
+              query === "" ||
+              [task.name, environment?.name ?? ""].some((name) =>
+                name.toLowerCase().includes(query),
+              )
+            );
+          });
+          const filtered =
+            query !== "" ||
+            statuses !== undefined ||
+            (environmentId !== undefined && environmentId !== "");
+          if (matched.length === 0) {
+            return Result.succeed(
+              filtered
+                ? `条件に一致するタスクはありません（${conditionsText(input, byId)}）。条件を外すと全件を返します。`
+                : "monet にタスクはまだありません。create_task で作れます。",
+            );
+          }
+          return Result.succeed(
+            [
+              filtered
+                ? `タスク（${matched.length} 件。${conditionsText(input, byId)}）:`
+                : `タスク（${matched.length} 件）:`,
+              ...matched.map((task) =>
+                taskLine(task, byId.get(task.environmentId ?? "")?.name),
+              ),
+            ].join("\n"),
+          );
         }),
       ),
 

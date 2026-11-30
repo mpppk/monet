@@ -49,7 +49,7 @@ const MAX_BODY_LENGTH = 100_000;
 export const DESKTOP_TOOL_INSTRUCTIONS = [
   "利用者の PC にあるローカルチャットアプリ monet の、タスクと Wiki（タスクが参照する Markdown のノート集）を読み書きするツールです。",
   "この会話は monet のタスクに属していないので、操作するタスクはツールの task_id で指定します。",
-  "- 対象のタスクは list_tasks（query でタスク名・環境名を絞り込める）で探し、task_id を使う。",
+  "- 対象のタスクは list_tasks（query でタスク名・環境名、status で状態、environment_id で環境を絞り込める）で探し、task_id を使う。",
   "- 依頼の対象のタスクやノートが曖昧なとき（候補が複数ある・名前が一致しないなど）は、候補を利用者に示して確認してから書き込む。推測で書き込まない。",
   "- Wiki は、そのタスクが参照するものを使う。編集の前に read_page で最新の本文を読む。一部の書き換えは edit_page、全体は update_page、新しいノートは create_page。",
   "- タスクの作成では、既存の環境に入れるなら list_environments で environment_id を確かめる。指定しなければ、タスクと同じ名前の環境と Wiki を新しく作る。",
@@ -119,9 +119,21 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "タスクの一覧",
       description:
-        "monet のタスク（名前・task_id・状態・環境）を返す。query を指定すると、タスク名か環境名に含むものだけに絞る。",
+        "monet のタスク（名前・task_id・状態・環境）を返す。query（タスク名か環境名の部分一致）・status（状態）・environment_id（環境）で絞り込める。指定した条件をすべて満たすタスクだけを返す。",
       inputSchema: {
         query: z.string().optional().describe("絞り込む文字列（部分一致）"),
+        status: z
+          .array(z.enum(TASK_STATUSES))
+          .optional()
+          .describe(
+            `この状態のどれかのタスクだけを返す。${TASK_STATUSES.map((s) => `${s}=${TASK_STATUS_LABELS[s]}`).join(", ")}`,
+          ),
+        environment_id: z
+          .string()
+          .optional()
+          .describe(
+            "この環境のタスクだけを返す（環境の id は list_environments で確かめる）",
+          ),
       },
       annotations: READ_ONLY,
     },
