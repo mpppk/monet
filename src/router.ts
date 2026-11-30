@@ -29,6 +29,7 @@ import {
   type ChatRow,
   type GoalRunRow,
   type MessageRow,
+  type TagRow,
   type TaskLinkRow,
   type TaskRow,
   type WikiCheckpointRow,
@@ -36,6 +37,7 @@ import {
   type WikiPageVersionRow,
 } from "./db/schema.ts";
 import type { SearchRepository } from "./db/search-repository.ts";
+import type { TagRepository, TaskTag } from "./db/tag-repository.ts";
 import {
   requireWikiId,
   type TaskNotFoundError,
@@ -73,6 +75,10 @@ import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
 export type RouterContext = {
   chats: ChatRepository;
   tasks: TaskRepository;
+  /** タグ（#361）。 */
+  tags: TagRepository;
+  /** タスクを作ったとき（タグの自動割り当てを始める。#361）。 */
+  onTaskCreated?: ((taskId: string) => void) | undefined;
   environments: EnvironmentRepository;
   queue: QueueRepository;
   queueDispatcher: QueueDispatcher;
@@ -140,6 +146,8 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   AgentUnavailableError: "BAD_REQUEST",
   ChatNotFoundError: "NOT_FOUND",
   TaskNotFoundError: "NOT_FOUND",
+  TagNotFoundError: "NOT_FOUND",
+  DuplicateTagTitleError: "CONFLICT",
   EnvironmentNotFoundError: "NOT_FOUND",
   EnvironmentNotEmptyError: "CONFLICT",
   WikiNotFoundError: "NOT_FOUND",
@@ -273,9 +281,11 @@ export type TaskDto = Pick<
   wikiId: string | null;
   /** 所属する環境の共有 Wiki。 */
   environmentWikiId: string | null;
+  /** 割り当てたタグ（タイトル順。#361）。 */
+  tags: TaskTag[];
 };
 
-const toTaskDto = (row: TaskRow): TaskDto => ({
+const toTaskDto = (row: TaskRow, tags: readonly TaskTag[] = []): TaskDto => ({
   id: row.id,
   name: row.name,
   description: row.description,
@@ -295,7 +305,26 @@ const toTaskDto = (row: TaskRow): TaskDto => ({
   archivedAt: row.archivedAt,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
+  tags: [...tags],
 });
+
+/** タスクと、そのタグ（#361）。タグを読めなくてもタスクは返す。 */
+const taskDtoOf = (context: RouterContext, row: TaskRow): TaskDto => {
+  const tags = context.tags.tagsOfTask(row.id);
+  return toTaskDto(row, Result.isSuccess(tags) ? tags.value : []);
+};
+
+/** クライアントに返すタグ（#361）。 */
+export type TagDto = Pick<TagRow, "id" | "title" | "description">;
+
+const toTagDto = (row: TagRow): TagDto => ({
+  id: row.id,
+  title: row.title,
+  description: row.description,
+});
+
+const tagTitle = z.string().trim().min(1).max(40);
+const tagDescription = z.string().trim().max(1000);
 
 /** クライアントに返す環境。 */
 export type EnvironmentDto = Pick<
@@ -690,11 +719,35 @@ export const router = {
       }),
   },
   tasks: {
-    list: base.handler(async ({ context }) =>
-      (await unwrapForOrpc(context.tasks.listTasks(), ERROR_CODES)).map(
-        toTaskDto,
-      ),
-    ),
+    list: base.handler(async ({ context }) => {
+      const rows = await unwrapForOrpc(context.tasks.listTasks(), ERROR_CODES);
+      // タグはまとめて読む（N+1 にしない）
+      const tags = context.tags.listTaskTags();
+      return rows.map((row) =>
+        toTaskDto(
+          row,
+          Result.isSuccess(tags) ? (tags.value.get(row.id) ?? []) : [],
+        ),
+      );
+    }),
+    /** タスクのタグを置き換える（追加・削除は画面で組み立てる。#361）。付けたタグは利用者が付けたものとして記録する。 */
+    setTags: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          tagIds: z.array(z.string().min(1)).max(50),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.tags.setTaskTags(input.id, input.tagIds, "user"),
+          ERROR_CODES,
+        );
+        return taskDtoOf(
+          context,
+          await unwrapForOrpc(context.tasks.getTask(input.id), ERROR_CODES),
+        );
+      }),
     /**
      * タスクを作る。environmentId を渡すとその環境に入れ、無ければタスクと同じ名前の環境
      * （起動したディレクトリと、新しい Wiki）を作って入れる。
@@ -706,26 +759,28 @@ export const router = {
           environmentId: z.string().min(1).optional(),
         }),
       )
-      .handler(async ({ context, input }) =>
-        toTaskDto(
-          await unwrapForOrpc(
-            context.tasks.createTask({
-              name: input.name,
-              ...(input.environmentId === undefined
-                ? { directories: [context.cwd] }
-                : { environmentId: input.environmentId }),
-            }),
-            ERROR_CODES,
-          ),
-        ),
-      ),
+      .handler(async ({ context, input }) => {
+        const task = await unwrapForOrpc(
+          context.tasks.createTask({
+            name: input.name,
+            ...(input.environmentId === undefined
+              ? { directories: [context.cwd] }
+              : { environmentId: input.environmentId }),
+          }),
+          ERROR_CODES,
+        );
+        // タグの自動割り当ては待たずに返す（終わったら一覧の読み直しで画面に出る。#361）
+        context.onTaskCreated?.(task.id);
+        return taskDtoOf(context, task);
+      }),
     /** タスクを別の環境に移す。Wiki は移った環境のものになり、スレッドの作業ディレクトリはそのまま。 */
     setEnvironment: base
       .input(
         z.object({ id: z.string().min(1), environmentId: z.string().min(1) }),
       )
       .handler(async ({ context, input }) =>
-        toTaskDto(
+        taskDtoOf(
+          context,
           await unwrapForOrpc(
             context.tasks.setEnvironment(input.id, input.environmentId),
             ERROR_CODES,
@@ -735,7 +790,8 @@ export const router = {
     rename: base
       .input(z.object({ id: z.string().min(1), name: taskName }))
       .handler(async ({ context, input }) =>
-        toTaskDto(
+        taskDtoOf(
+          context,
           await unwrapForOrpc(
             context.tasks.renameTask(input.id, input.name),
             ERROR_CODES,
@@ -745,7 +801,8 @@ export const router = {
     updateDescription: base
       .input(z.object({ id: z.string().min(1), description: z.string() }))
       .handler(async ({ context, input }) =>
-        toTaskDto(
+        taskDtoOf(
+          context,
           await unwrapForOrpc(
             context.tasks.updateDescription(input.id, input.description),
             ERROR_CODES,
@@ -755,7 +812,8 @@ export const router = {
     setUseTaskWiki: base
       .input(z.object({ id: z.string().min(1), enabled: z.boolean() }))
       .handler(async ({ context, input }) =>
-        toTaskDto(
+        taskDtoOf(
+          context,
           await unwrapForOrpc(
             context.tasks.setUseTaskWiki(input.id, input.enabled),
             ERROR_CODES,
@@ -774,7 +832,8 @@ export const router = {
         }),
       )
       .handler(async ({ context, input }) =>
-        toTaskDto(
+        taskDtoOf(
+          context,
           await unwrapForOrpc(
             context.tasks.updateProgress(
               input.id,
@@ -817,7 +876,8 @@ export const router = {
         }),
       )
       .handler(async ({ context, input }) =>
-        toTaskDto(
+        taskDtoOf(
+          context,
           await unwrapForOrpc(
             context.tasks.setSnooze(
               input.id,
@@ -870,7 +930,8 @@ export const router = {
     setArchived: base
       .input(z.object({ id: z.string().min(1), archived: z.boolean() }))
       .handler(async ({ context, input }) =>
-        toTaskDto(
+        taskDtoOf(
+          context,
           await unwrapForOrpc(
             context.tasks.setArchived(input.id, input.archived),
             ERROR_CODES,
@@ -881,7 +942,8 @@ export const router = {
     setAutoTerms: base
       .input(z.object({ id: z.string().min(1), enabled: z.boolean() }))
       .handler(async ({ context, input }) =>
-        toTaskDto(
+        taskDtoOf(
+          context,
           await unwrapForOrpc(
             context.tasks.setAutoTerms(input.id, input.enabled),
             ERROR_CODES,
@@ -1567,7 +1629,61 @@ export const router = {
         unwrapForOrpc(context.taskEvents.update(input), ERROR_CODES),
       ),
   },
+  tags: {
+    /** タグの一覧（タイトル順。#361）。 */
+    list: base.handler(async ({ context }) =>
+      (await unwrapForOrpc(context.tags.listTags(), ERROR_CODES)).map(toTagDto),
+    ),
+    create: base
+      .input(
+        z.object({ title: tagTitle, description: tagDescription.optional() }),
+      )
+      .handler(async ({ context, input }) =>
+        toTagDto(
+          await unwrapForOrpc(context.tags.createTag(input), ERROR_CODES),
+        ),
+      ),
+    update: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          title: tagTitle.optional(),
+          description: tagDescription.optional(),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        toTagDto(
+          await unwrapForOrpc(
+            context.tags.updateTag(input.id, {
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.description === undefined
+                ? {}
+                : { description: input.description }),
+            }),
+            ERROR_CODES,
+          ),
+        ),
+      ),
+    /** タグを消す。すべてのタスクから外れる。 */
+    delete: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(context.tags.deleteTag(input.id), ERROR_CODES);
+      }),
+  },
   preferences: {
+    /** タスクを作ったときにタグを自動で割り当てるか（#361）。 */
+    autoTags: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.autoTags(), ERROR_CODES),
+    ),
+    setAutoTags: base
+      .input(z.object({ enabled: z.boolean() }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.preferences.setAutoTags(input.enabled),
+          ERROR_CODES,
+        );
+      }),
     /** サイドバーのピン留め。直近にピン留めしたタスクから返す（#318）。 */
     pinnedTaskIds: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.pinnedTaskIds(), ERROR_CODES),

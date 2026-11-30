@@ -39,6 +39,7 @@ import { createPreferencesRepository } from "./db/preferences-repository.ts";
 import { createQueueRepository } from "./db/queue-repository.ts";
 import { createRateLimitRepository } from "./db/rate-limit-repository.ts";
 import { createSearchRepository } from "./db/search-repository.ts";
+import { createTagRepository } from "./db/tag-repository.ts";
 import { createTaskRepository } from "./db/task-repository.ts";
 import { createWikiHistoryRepository } from "./db/wiki-history-repository.ts";
 import { createWikiRepository } from "./db/wiki-repository.ts";
@@ -65,6 +66,14 @@ import {
 import { createPresence } from "./server/presence.ts";
 import { closePwaOnExit, trackPwaWindow } from "./server/pwa-window.ts";
 import { openBrowser, PortInUseError, startServer } from "./server/server.ts";
+import {
+  createAutoTagger,
+  createTaskCreationWatcher,
+  environmentOfTask,
+  TAG_ASSIGNMENT_MODEL,
+  TAG_ASSIGNMENT_SETTINGS,
+  TASK_CREATION_POLL_MS,
+} from "./task/auto-tags.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
@@ -336,6 +345,35 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         },
       });
       const preferences = createPreferencesRepository(db);
+      // タグの自動割り当て（#361）。用語抽出と同じく、Claude Code の機能を使わない軽い呼び出し
+      const tagRepository = createTagRepository(db);
+      const tagModel = createClaudeCode({
+        ...providerSettings,
+        ...TAG_ASSIGNMENT_SETTINGS,
+      })(TAG_ASSIGNMENT_MODEL);
+      const autoTag = createAutoTagger({
+        tasks,
+        tags: tagRepository,
+        environmentOf: (taskId) =>
+          environmentOfTask(tasks, environments, taskId),
+        enabled: () => {
+          const enabled = preferences.autoTags();
+          return Result.isSuccess(enabled) && enabled.value;
+        },
+        assign: async (prompt) =>
+          (await generateText({ model: tagModel, prompt, reasoning: "none" }))
+            .text,
+      });
+      // 画面から作ったタスクは作成時に、MCP（別のプロセス）から作ったタスクは一覧と比べて見つける
+      const taskCreation = createTaskCreationWatcher({
+        listTaskIds: () => {
+          const list = tasks.listTasks();
+          return Result.isSuccess(list)
+            ? list.value.map((task) => task.id)
+            : undefined;
+        },
+        onCreated: (taskId) => void autoTag(taskId),
+      });
       goalRuns = createGoalRuns({
         tasks,
         chats,
@@ -382,6 +420,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             search: createSearchRepository(db),
             rateLimits,
             preferences,
+            tags: tagRepository,
+            onTaskCreated: taskCreation.mark,
             goalRuns: goalRunService,
             taskEvents,
             presence,
@@ -402,7 +442,10 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             }),
           },
         });
-        if (Result.isSuccess(started)) startSnoozeExpiry(tasks);
+        if (Result.isSuccess(started)) {
+          startSnoozeExpiry(tasks);
+          setInterval(taskCreation.poll, TASK_CREATION_POLL_MS).unref();
+        }
         return started;
       };
       const port = installedPwa?.port ?? config.port;

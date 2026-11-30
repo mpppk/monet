@@ -7,6 +7,7 @@ import { appState, tasks } from "./schema.ts";
 
 const CHAT_DEFAULTS_KEY = "chat_defaults";
 const PINNED_TASKS_KEY = "pinned_tasks";
+const AUTO_TAGS_KEY = "auto_tags";
 
 /** サイドバーでの並び順。先頭が直近にピン留めしたタスク。 */
 const readPinnedTaskIds = (db: Pick<Db, "select">): string[] => {
@@ -77,6 +78,33 @@ export const createPreferencesRepository = (db: Db) => ({
           .from(appState)
           .where(eq(appState.key, CHAT_DEFAULTS_KEY))
           .get()?.value as ChatDefaults | undefined) ?? null,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  /** タスクを作ったときにタグを自動で割り当てるか（#361）。既定はオン。 */
+  autoTags: (): Result.Result<boolean, DatabaseError> =>
+    Result.try({
+      try: () =>
+        db
+          .select({ value: appState.value })
+          .from(appState)
+          .where(eq(appState.key, AUTO_TAGS_KEY))
+          .get()?.value !== false,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  setAutoTags: (enabled: boolean): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const updatedAt = new Date();
+        db.insert(appState)
+          .values({ key: AUTO_TAGS_KEY, value: enabled, updatedAt })
+          .onConflictDoUpdate({
+            target: appState.key,
+            set: { value: enabled, updatedAt },
+          })
+          .run();
+      },
       catch: (cause) => new DatabaseError({ cause }),
     }),
 
