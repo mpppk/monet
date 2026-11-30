@@ -60,6 +60,7 @@ import {
   taskPriority,
   taskUpdateFields,
 } from "./task/inputs.ts";
+import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import {
   SKILL_NAME_PATTERN,
   type TaskEventService,
@@ -258,6 +259,8 @@ export type TaskDto = Pick<
   | "nextAction"
   | "dueDate"
   | "priority"
+  | "snoozedUntil"
+  | "snoozeTarget"
   | "progressUpdatedAt"
   | "archivedAt"
   | "createdAt"
@@ -281,6 +284,8 @@ const toTaskDto = (row: TaskRow): TaskDto => ({
   nextAction: row.nextAction,
   dueDate: row.dueDate,
   priority: row.priority,
+  snoozedUntil: row.snoozedUntil,
+  snoozeTarget: row.snoozeTarget,
   progressUpdatedAt: row.progressUpdatedAt,
   archivedAt: row.archivedAt,
   createdAt: row.createdAt,
@@ -768,6 +773,39 @@ export const router = {
                   : { priority: input.priority }),
               },
               { source: input.source ?? "task_screen" },
+            ),
+            ERROR_CODES,
+          ),
+        ),
+      ),
+    setSnooze: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          snooze: z
+            .object({
+              until: z.iso
+                .datetime()
+                .refine(
+                  (value) => Date.parse(value) > Date.now(),
+                  "スヌーズの終了日時は現在より後にしてください。",
+                ),
+              target: z.enum(SNOOZE_TARGETS),
+            })
+            .nullable(),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        toTaskDto(
+          await unwrapForOrpc(
+            context.tasks.setSnooze(
+              input.id,
+              input.snooze === null
+                ? null
+                : {
+                    until: new Date(input.snooze.until),
+                    target: input.snooze.target,
+                  },
             ),
             ERROR_CODES,
           ),

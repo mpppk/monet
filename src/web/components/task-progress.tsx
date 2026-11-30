@@ -18,6 +18,7 @@ import {
   TASK_STATUS_ORDER,
 } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
+import { TaskSnooze } from "./task-snooze.tsx";
 import { Button } from "./ui/button.tsx";
 
 export const TaskStatusBadge = ({ status }: { status: TaskStatus }) => (
@@ -262,6 +263,7 @@ export const TaskProgress = ({
           </span>
         )}
       </label>
+      <TaskSnooze api={api} task={task} onChanged={onChanged} />
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-3">
           <span className="w-24 shrink-0 text-muted-foreground">優先度</span>

@@ -7,6 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { TASK_PRIORITIES } from "../task/priority.ts";
+import { SNOOZE_TARGETS } from "../task/snooze.ts";
 
 /** 会話のコンテキストの使用量（#245）。getContextUsage({ detail: "summary" }) の答えから、表示に使う部分。 */
 export type ContextUsage = {
@@ -118,6 +119,9 @@ export const tasks = sqliteTable(
     status: text("status", { enum: TASK_STATUSES })
       .notNull()
       .default("not_started"),
+    /** スヌーズの終了日時と終了後の状態（#325）。予約がなければ null。 */
+    snoozedUntil: integer("snoozed_until", { mode: "timestamp_ms" }),
+    snoozeTarget: text("snooze_target", { enum: SNOOZE_TARGETS }),
     /** 進捗メモ（任意）。 */
     progressNote: text("progress_note").notNull().default(""),
     /** ゴール（任意）。 */
@@ -140,7 +144,10 @@ export const tasks = sqliteTable(
       .notNull()
       .default(sql`(unixepoch('subsec') * 1000)`),
   },
-  (table) => [index("tasks_environment_id_idx").on(table.environmentId)],
+  (table) => [
+    index("tasks_environment_id_idx").on(table.environmentId),
+    index("tasks_snoozed_until_idx").on(table.snoozedUntil),
+  ],
 );
 
 /** 会話に使える AI（#265）。 */

@@ -28,6 +28,7 @@ export const TASK_EVENT_SOURCES = [
   "mcp",
   "goal_run",
   "chat",
+  "snooze",
 ] as const;
 export type TaskEventSource = (typeof TASK_EVENT_SOURCES)[number];
 

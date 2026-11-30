@@ -1,7 +1,8 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, lte, sql } from "drizzle-orm";
 import type { TaskPriority } from "../task/priority.ts";
+import type { SnoozeTarget } from "../task/snooze.ts";
 import type { TaskUpdateOrigin } from "../task/task-events.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import {
@@ -75,6 +76,26 @@ const requireTask = (
     ? Result.fail(new TaskNotFoundError({ taskId }))
     : Result.succeed(row);
 
+type ProgressSavedListener = (
+  before: TaskRow,
+  after: TaskRow,
+  origin: TaskUpdateOrigin,
+) => void;
+
+const notifyProgressSaved = (
+  listener: ProgressSavedListener | undefined,
+  before: TaskRow | undefined,
+  after: TaskRow,
+  origin: TaskUpdateOrigin,
+) => {
+  if (before === undefined) return;
+  try {
+    listener?.(before, after, origin);
+  } catch (error) {
+    console.warn("タスクの更新を知らせられませんでした:", error);
+  }
+};
+
 /** タスクの永続化。会話の所属は chats.task_id に持つ。 */
 export const createTaskRepository = (
   db: Db,
@@ -83,11 +104,7 @@ export const createTaskRepository = (
      * 進捗を保存したあとに呼ぶ（タスクの更新イベント。#313）。保存の前後のタスクと、更新の出どころを渡す。
      * 例外を投げても保存は取り消さない。
      */
-    onProgressSaved?: (
-      before: TaskRow,
-      after: TaskRow,
-      origin: TaskUpdateOrigin,
-    ) => void;
+    onProgressSaved?: ProgressSavedListener;
   } = {},
 ) => ({
   /**
@@ -392,6 +409,9 @@ export const createTaskRepository = (
             ...(progress.status === undefined
               ? {}
               : { status: progress.status }),
+            ...(progress.status !== undefined && progress.status !== "on_hold"
+              ? { snoozedUntil: null, snoozeTarget: null }
+              : {}),
             ...(progress.progressNote === undefined
               ? {}
               : { progressNote: progress.progressNote }),
@@ -415,18 +435,100 @@ export const createTaskRepository = (
       Result.andThen(({ before, after }) =>
         Result.pipe(
           requireTask(after, taskId),
-          Result.inspect((saved) => {
-            if (before === undefined || options.onProgressSaved === undefined) {
-              return;
+          Result.inspect((saved) =>
+            notifyProgressSaved(options.onProgressSaved, before, saved, origin),
+          ),
+        ),
+      ),
+    ),
+
+  /** 予約を設定・変更する。null の場合は保留のまま予約だけを取り消す。 */
+  setSnooze: (
+    taskId: string,
+    snooze: { until: Date; target: SnoozeTarget } | null,
+  ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
+    Result.pipe(
+      run(() =>
+        db.transaction(
+          (tx) => {
+            const before = tx
+              .select()
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get();
+            if (
+              before === undefined ||
+              (snooze === null && before.snoozedUntil === null)
+            ) {
+              return { before, after: before };
             }
-            try {
-              options.onProgressSaved(before, saved, origin);
-            } catch (error) {
-              console.warn("タスクの更新を知らせられませんでした:", error);
+            const now = new Date();
+            const after = tx
+              .update(tasks)
+              .set({
+                snoozedUntil: snooze?.until ?? null,
+                snoozeTarget: snooze?.target ?? null,
+                ...(snooze === null ? {} : { status: "on_hold" as const }),
+                ...(snooze !== null && before.status !== "on_hold"
+                  ? { progressUpdatedAt: now }
+                  : {}),
+                updatedAt: now,
+              })
+              .where(eq(tasks.id, taskId))
+              .returning()
+              .get();
+            return { before, after };
+          },
+          { behavior: "immediate" },
+        ),
+      ),
+      Result.andThen(({ before, after }) =>
+        Result.pipe(
+          requireTask(after, taskId),
+          Result.inspect((saved) => {
+            if (before?.status !== saved.status) {
+              notifyProgressSaved(options.onProgressSaved, before, saved, {
+                source: "task_screen",
+              });
             }
           }),
         ),
       ),
+    ),
+
+  /** 最新の予約が期限を迎えた保留中のタスクだけを、一度に更新する。 */
+  applyExpiredSnoozes: (now: Date): Result.Result<TaskRow[], DatabaseError> =>
+    Result.pipe(
+      run(() =>
+        db
+          .update(tasks)
+          .set({
+            status: sql`${tasks.snoozeTarget}`,
+            snoozedUntil: null,
+            snoozeTarget: null,
+            progressUpdatedAt: now,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(tasks.status, "on_hold"),
+              lte(tasks.snoozedUntil, now),
+              isNotNull(tasks.snoozeTarget),
+            ),
+          )
+          .returning()
+          .all(),
+      ),
+      Result.inspect((saved) => {
+        for (const after of saved) {
+          notifyProgressSaved(
+            options.onProgressSaved,
+            { ...after, status: "on_hold" },
+            after,
+            { source: "snooze" },
+          );
+        }
+      }),
     ),
 
   /** タスクの関連リンク（登録した順）。 */
