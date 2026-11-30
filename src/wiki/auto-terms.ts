@@ -8,6 +8,7 @@ import { buildTermExtractionPrompt, parseTermCandidates } from "./terms.ts";
 export type AnswerCompleted = {
   chatId: string;
   taskId: string;
+  wikiId?: string;
   /** 回答（assistant メッセージ）の id。 */
   messageId: string;
   question: string;
@@ -42,7 +43,10 @@ export const createTermPageWriter =
         onError(task.error);
         return [];
       }
-      const wikiId = wikiIdOf(task.value);
+      const effectiveWikiId = wikiIdOf(task.value);
+      const wikiId = event.wikiId ?? effectiveWikiId;
+      if (wikiId !== effectiveWikiId && wikiId !== wikiIdOf(task.value, true))
+        return [];
       // Wiki を使わない環境のタスクでは作らない（#232）
       if (
         wikiId === null ||

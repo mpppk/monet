@@ -177,6 +177,7 @@ export const TaskDialogs = ({
   onRename,
   onDelete,
   onSetAutoTerms,
+  onSetUseTaskWiki,
   onSetEnvironment,
 }: {
   dialog: TaskDialog | undefined;
@@ -188,6 +189,7 @@ export const TaskDialogs = ({
   onRename: (taskId: string, name: string) => Promise<void>;
   onDelete: (taskId: string) => Promise<void>;
   onSetAutoTerms: (taskId: string, enabled: boolean) => Promise<void>;
+  onSetUseTaskWiki: (taskId: string, enabled: boolean) => Promise<void>;
   /** タスクを別の環境に移す。 */
   onSetEnvironment: (taskId: string, environmentId: string) => Promise<void>;
 }) => {
@@ -197,6 +199,11 @@ export const TaskDialogs = ({
       : tasks.find((p) => p.id === dialog.taskId);
   /** 保存中の自動作成の設定（保存が終わるまで表示に使う）。 */
   const [autoTerms, setAutoTerms] = useState<boolean>();
+  const [pendingWiki, setPendingWiki] = useState<{
+    taskId: string;
+    enabled: boolean;
+  }>();
+  const [wikiErrorTaskId, setWikiErrorTaskId] = useState<string>();
   const currentEnvironment = environments.find(
     (environment) => environment.id === current?.environmentId,
   );
@@ -231,6 +238,35 @@ export const TaskDialogs = ({
         title="タスクの設定"
         description={current?.name}
       >
+        <label className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            className="mt-1 size-4"
+            checked={
+              pendingWiki !== undefined && pendingWiki.taskId === current?.id
+                ? pendingWiki.enabled
+                : (current?.useTaskWiki ?? false)
+            }
+            disabled={pendingWiki !== undefined || current === undefined}
+            onChange={(event) => {
+              if (current === undefined) return;
+              const enabled = event.target.checked;
+              setPendingWiki({ taskId: current.id, enabled });
+              setWikiErrorTaskId(undefined);
+              void onSetUseTaskWiki(current.id, enabled)
+                .catch(() => setWikiErrorTaskId(current.id))
+                .finally(() => setPendingWiki(undefined));
+            }}
+          />
+          <span className="font-medium text-sm">
+            このタスク限定のWikiを利用する
+          </span>
+        </label>
+        {wikiErrorTaskId !== undefined && wikiErrorTaskId === current?.id && (
+          <p role="alert" className="text-destructive text-sm">
+            Wiki の設定を保存できませんでした。
+          </p>
+        )}
         <label className="flex items-start gap-3">
           <input
             type="checkbox"
@@ -283,11 +319,12 @@ export const TaskDialogs = ({
           </select>
           {currentEnvironment !== undefined && (
             <span className="text-muted-foreground text-xs">
-              {currentEnvironment.wikiName === null
-                ? "この環境は Wiki を使っていません。"
-                : `Wiki「${currentEnvironment.wikiName}」を参照します。`}
-              別の環境に移すと、Wiki
-              も移った環境のものになります（作ったスレッドの作業ディレクトリは変わりません）。
+              {current?.useTaskWiki
+                ? "別の環境に移しても、タスク限定の Wiki を使い続けます。"
+                : currentEnvironment.wikiName === null
+                  ? "この環境は Wiki を使っていません。"
+                  : `Wiki「${currentEnvironment.wikiName}」を参照します。別の環境に移すと、移った環境の Wiki を使います。`}
+              作ったスレッドの作業ディレクトリはそのままです。
             </span>
           )}
           {moveError !== undefined && (

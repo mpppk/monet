@@ -465,6 +465,7 @@ export const Sidebar = ({
   selectedId,
   openTaskId,
   openWikiTaskId,
+  openEnvironmentWikiId,
   onNewInTask,
   onSelect,
   onRename,
@@ -485,6 +486,7 @@ export const Sidebar = ({
   unreadChatIds,
   onSetTask,
   onSetAutoTerms,
+  onSetUseTaskWiki,
   onSetTaskEnvironment,
   onOpenTaskList,
   onOpenGeneralSettings,
@@ -516,6 +518,7 @@ export const Sidebar = ({
   openTaskId: string | undefined;
   /** メインに Wiki を出しているタスク（その環境の行を強調する）。 */
   openWikiTaskId: string | undefined;
+  openEnvironmentWikiId: string | null;
   /** タスク（null は未所属）に新しいスレッドを作る。 */
   onNewInTask: (taskId: string | null) => void;
   onSelect: (id: string) => void;
@@ -524,9 +527,13 @@ export const Sidebar = ({
   /** タスクの概要を開く。 */
   onOpenTask: (taskId: string) => void;
   /** タスクの Wiki（ページ一覧）を開く。 */
-  onOpenWiki: (taskId: string) => void;
+  onOpenWiki: (taskId: string, environmentWiki?: boolean) => void;
   /** タスクの Wiki 画面で、ノートを開く（検索結果から。#365）。 */
-  onOpenWikiPage: (taskId: string, pageId: string) => void;
+  onOpenWikiPage: (
+    taskId: string,
+    pageId: string,
+    environmentWiki?: boolean,
+  ) => void;
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
   onCreateTask: (name: string, environmentId?: string) => Promise<void>;
   onCreateEnvironment: (input: EnvironmentInput) => Promise<void>;
@@ -549,6 +556,7 @@ export const Sidebar = ({
   /** スレッドの所属を変える（null で未所属に戻す）。 */
   onSetTask: (chatId: string, taskId: string | null) => Promise<void>;
   onSetAutoTerms: (taskId: string, enabled: boolean) => Promise<void>;
+  onSetUseTaskWiki: (taskId: string, enabled: boolean) => Promise<void>;
   onSetTaskEnvironment: (
     taskId: string,
     environmentId: string,
@@ -916,9 +924,9 @@ export const Sidebar = ({
     );
   };
 
-  const openWikiEnvironmentId = tasks.find(
-    (p) => p.id === openWikiTaskId,
-  )?.environmentId;
+  const openWikiEnvironmentId =
+    openEnvironmentWikiId ??
+    tasks.find((p) => p.id === openWikiTaskId && !p.useTaskWiki)?.environmentId;
   const orphans = unpinnedTasks.filter(
     (p) =>
       !environments.some((environment) => environment.id === p.environmentId),
@@ -1064,10 +1072,17 @@ export const Sidebar = ({
               environments.map((environment) => {
                 const key = `env:${environment.id}`;
                 const open = isExpanded(expanded, key);
-                // 環境の Wiki は、アーカイブしたタスクしか無い環境でも開ける
+                // 共有 Wiki を使うタスクを優先し、無ければ環境の Wiki を明示的に開く。
+                const allMembers = tasks.filter(
+                  (p) => p.environmentId === environment.id,
+                );
                 const first =
-                  activeTasks.find((p) => p.environmentId === environment.id) ??
-                  tasks.find((p) => p.environmentId === environment.id);
+                  allMembers.find(
+                    (p) => !p.useTaskWiki && p.archivedAt === null,
+                  ) ??
+                  allMembers.find((p) => !p.useTaskWiki) ??
+                  allMembers.find((p) => p.archivedAt === null) ??
+                  allMembers[0];
                 const members = visibleTasks.filter(
                   (p) => p.environmentId === environment.id,
                 );
@@ -1090,7 +1105,9 @@ export const Sidebar = ({
                             environment.wikiId !== null && (
                               <RowAction
                                 label={`環境「${environment.name}」の Wiki を開く`}
-                                onClick={() => onOpenWiki(first.id)}
+                                onClick={() =>
+                                  onOpenWiki(first.id, first.useTaskWiki)
+                                }
                               >
                                 <BookOpen className="size-3.5" />
                               </RowAction>
@@ -1188,6 +1205,7 @@ export const Sidebar = ({
         onRename={onRenameTask}
         onDelete={onDeleteTask}
         onSetAutoTerms={onSetAutoTerms}
+        onSetUseTaskWiki={onSetUseTaskWiki}
         onSetEnvironment={onSetTaskEnvironment}
       />
       <EnvironmentDialogs

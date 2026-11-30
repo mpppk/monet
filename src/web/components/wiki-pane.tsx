@@ -26,6 +26,7 @@ export type WikiSelectionActions = {
   api: ApiClient;
   /** ページを作る Wiki のタスク。 */
   taskId: string;
+  environmentWiki?: boolean | undefined;
   /** 選んだ部分を引用して、このページについて質問する。 */
   onAsk?: ((quote: WikiPageQuote) => void) | undefined;
   /** 選んだ語句のページを作ったあとに呼ぶ（一覧を読み直す）。 */
@@ -123,6 +124,7 @@ export const WikiSelectionArea = ({
     try {
       const result = await actions.api.wiki.generateFromPage({
         taskId: actions.taskId,
+        environmentWiki: actions.environmentWiki,
         pageId: page.id,
         term,
         ...(qaId === undefined ? {} : { qaId }),
@@ -354,6 +356,8 @@ type State =
 export const WikiPane = ({
   api,
   taskId,
+  environmentWiki = false,
+  taskWikiId,
   pageId,
   onClose,
   onOpenFull,
@@ -368,6 +372,8 @@ export const WikiPane = ({
   api: ApiClient;
   /** ページを開いた会話のタスク（選択範囲からのページ作成に使う）。 */
   taskId: string;
+  environmentWiki?: boolean | undefined;
+  taskWikiId?: string | null | undefined;
   pageId: string;
   onClose: () => void;
   /** Wiki 画面でページを開く。 */
@@ -393,7 +399,12 @@ export const WikiPane = ({
   const [state, setState] = useState<State>({ status: "loading" });
   const panel = useRef<HTMLElement>(null);
   // 本文の用語を照合する、同じ Wiki のノート（#210）。会話で Wiki が変わったら読み直す
-  const { pages, refresh: refreshPages } = useWikiPages(api, taskId);
+  const { pages, refresh: refreshPages } = useWikiPages(
+    api,
+    taskId,
+    environmentWiki,
+    taskWikiId,
+  );
   const seenRevision = useRef(revision);
   useEffect(() => {
     if (seenRevision.current === revision) return;
@@ -524,6 +535,7 @@ export const WikiPane = ({
               selectionActions={{
                 api,
                 taskId,
+                environmentWiki,
                 onAsk: onAskSelection,
                 onPageCreated: () => {
                   void refreshPages();

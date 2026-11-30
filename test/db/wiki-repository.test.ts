@@ -10,6 +10,10 @@ import { openDatabase } from "../../src/db/index.ts";
 import { MIGRATIONS, runMigrations } from "../../src/db/migrate.ts";
 import * as schema from "../../src/db/schema.ts";
 import {
+  createSearchRepository,
+  type SearchRepository,
+} from "../../src/db/search-repository.ts";
+import {
   createTaskRepository,
   requireWikiId,
   type TaskRepository,
@@ -33,12 +37,14 @@ const wikiIdOf = (task: Parameters<typeof requireWikiId>[0]): string =>
 let tasks: TaskRepository;
 let environments: EnvironmentRepository;
 let wiki: WikiRepository;
+let search: SearchRepository;
 
 beforeEach(() => {
   const { db } = unwrap(openDatabase(":memory:"));
   tasks = createTaskRepository(db);
   environments = createEnvironmentRepository(db);
   wiki = createWikiRepository(db);
+  search = createSearchRepository(db);
 });
 
 test("ページの作成・一覧（タイトル順、タスクごと）・更新・削除", () => {
@@ -155,6 +161,65 @@ test("Wiki の名前を変えられる", () => {
   expect(unwrap(tasks.listWikis())[0]?.name).toBe("共通用語集");
 });
 
+test("タスク限定 Wiki は環境の共有候補に出ず、移動や設定解除のあとも保持する（#332）", () => {
+  const shared = unwrap(tasks.createTask({ name: "チーム" }));
+  const privateTask = unwrap(
+    tasks.createTask({
+      name: "個別タスク",
+      environmentId: shared.environmentId ?? "",
+    }),
+  );
+  const standalone = unwrap(
+    environments.createEnvironment({
+      name: "移動先",
+      directories: [],
+      wikiId: null,
+    }),
+  );
+  const configured = unwrap(tasks.setUseTaskWiki(privateTask.id, true));
+  const privateId = wikiIdOf(configured);
+  expect(privateId).not.toBe(wikiIdOf(shared));
+  expect(unwrap(wiki.listPages(privateId))).toEqual([]);
+  const note = unwrap(
+    wiki.createPage({
+      wikiId: privateId,
+      title: "個別ノート",
+      aliases: [],
+      body: "記録",
+    }),
+  );
+  expect(unwrap(tasks.listWikis()).map((item) => item.id)).not.toContain(
+    privateId,
+  );
+  expect(unwrap(search.search("個別ノート")).pages).toMatchObject([
+    { pageId: note.id },
+  ]);
+  expect(
+    Result.isFailure(
+      environments.updateEnvironment(standalone.id, { wikiId: privateId }),
+    ),
+  ).toBe(true);
+
+  expect(
+    wikiIdOf(unwrap(tasks.setEnvironment(privateTask.id, standalone.id))),
+  ).toBe(privateId);
+  expect(
+    Result.isFailure(
+      requireWikiId(unwrap(tasks.setUseTaskWiki(privateTask.id, false))),
+    ),
+  ).toBe(true);
+  expect(unwrap(search.search("個別ノート")).pages).toEqual([]);
+  expect(wikiIdOf(unwrap(tasks.setUseTaskWiki(privateTask.id, true)))).toBe(
+    privateId,
+  );
+  expect(unwrap(search.search("個別ノート")).pages).toMatchObject([
+    { pageId: note.id },
+  ]);
+  expect(unwrap(wiki.listPages(privateId)).map((item) => item.id)).toEqual([
+    note.id,
+  ]);
+});
+
 test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持ち、ページと会話の所属は残る", () => {
   const sqlite = new Database(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON;");
@@ -186,6 +251,7 @@ test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持
     "0023_task_priority",
     "0024_task_description",
     "0025_task_snooze",
+    "0026_task_private_wiki",
   ]);
   const db = drizzle(sqlite, { schema });
   const repoTasks = createTaskRepository(db);

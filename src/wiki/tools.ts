@@ -59,6 +59,7 @@ type Deps = {
 
 /** ツールを使う会話と、回答ごとの変更のまとまり（#166）。 */
 export type WikiToolScope = {
+  environmentWiki?: boolean;
   taskId: string;
   /** 変更した会話。版に残す。 */
   chatId?: string | undefined;
@@ -145,7 +146,7 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
   const wikiId = () =>
     Result.pipe(
       deps.tasks.getTask(scope.taskId),
-      Result.andThen(requireWikiId),
+      Result.andThen((task) => requireWikiId(task, scope.environmentWiki)),
     );
   const batchId = scope.batchId ?? crypto.randomUUID();
   /** 版に残す、この変更の出どころ。 */
@@ -485,12 +486,24 @@ export const createWikiToolServers =
   (
     scope: WikiToolScope & { pageId: string | null },
   ): Record<string, McpServerConfig> => {
-    // Wiki を使わない環境のタスクには、Wiki のツールを渡さない（#232）
     const task = deps.tasks.getTask(scope.taskId);
-    if (Result.isSuccess(task) && wikiIdOf(task.value) === null) return {};
-    const handlers = createWikiToolHandlers(deps, scope);
     const page =
       scope.pageId === null ? undefined : deps.wiki.getPage(scope.pageId);
+    const environmentWiki =
+      Result.isSuccess(task) &&
+      page !== undefined &&
+      Result.isSuccess(page) &&
+      page.value.wikiId === wikiIdOf(task.value, true);
+    // Wiki を使わないタスクには、Wiki のツールを渡さない。
+    if (
+      Result.isSuccess(task) &&
+      wikiIdOf(task.value, environmentWiki) === null
+    )
+      return {};
+    const handlers = createWikiToolHandlers(deps, {
+      ...scope,
+      environmentWiki,
+    });
     return {
       [WIKI_MCP_SERVER_NAME]: createWikiMcpServer(
         handlers,

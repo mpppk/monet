@@ -167,6 +167,7 @@ describe("migration 0011_tasks", () => {
       "0023_task_priority",
       "0024_task_description",
       "0025_task_snooze",
+      "0026_task_private_wiki",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({

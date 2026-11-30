@@ -17,6 +17,8 @@ import { buildReferenceText } from "./reference.ts";
 /** 1 ターン分の参照資料と、渡したページ（回答の metadata に残し、引用をリンクにする）。 */
 export type WikiContext = {
   text: string;
+  /** 明示的に開いたページが属する Wiki。 */
+  wikiId?: string;
   taskId: string;
   pages: { id: string; title: string }[];
   excerpted?: boolean;
@@ -78,6 +80,7 @@ export class WikiPageUnavailableError extends ErrorFactory({
 export type WikiPageReader = (
   taskId: string,
   pageId: string,
+  scope?: "task" | "environment" | "page",
 ) => Result.Result<WikiPageRow, DatabaseError | WikiPageUnavailableError>;
 
 /** 明示的な参照は、送信時点でページがタスクの Wiki に属するときだけ許可する。 */
@@ -86,14 +89,15 @@ export const createWikiPageReader =
     wiki: Pick<WikiRepository, "getPage">,
     tasks: Pick<TaskRepository, "getTask">,
   ): WikiPageReader =>
-  (taskId, pageId) =>
+  (taskId, pageId, scope = "task") =>
     Result.pipe(
       tasks.getTask(taskId),
       Result.andThen((task) =>
         Result.pipe(
           wiki.getPage(pageId),
           Result.andThen((page) =>
-            page.wikiId === wikiIdOf(task)
+            page.wikiId === wikiIdOf(task, scope === "environment") ||
+            (scope === "page" && page.wikiId === wikiIdOf(task, true))
               ? Result.succeed(page)
               : Result.fail(new WikiPageUnavailableError()),
           ),
@@ -116,6 +120,7 @@ export const wikiPageContext = (
   if (reference === undefined) return undefined;
   return {
     text: reference.text,
+    wikiId: page.wikiId,
     taskId,
     pages: [{ id: page.id, title: page.title }],
     ...(reference.excerpted ? { excerpted: true } : {}),

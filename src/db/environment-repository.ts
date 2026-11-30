@@ -35,8 +35,11 @@ const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
 
 const wikiExists = (tx: Tx, wikiId: string): boolean =>
-  tx.select({ id: wikis.id }).from(wikis).where(eq(wikis.id, wikiId)).get() !==
-  undefined;
+  tx
+    .select({ id: wikis.id })
+    .from(wikis)
+    .where(and(eq(wikis.id, wikiId), eq(wikis.taskPrivate, false)))
+    .get() !== undefined;
 
 /** 環境と同じ名前の Wiki を新しく作る（トランザクションの中で呼ぶ）。 */
 const insertWiki = (tx: Tx, name: string, now: Date): string => {

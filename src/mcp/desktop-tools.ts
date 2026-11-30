@@ -22,6 +22,7 @@ import {
   TaskNotFoundError,
   type TaskRepository,
   TaskWithoutWikiError,
+  wikiIdOf,
 } from "../db/task-repository.ts";
 import type { WikiRepository } from "../db/wiki-repository.ts";
 import {
@@ -282,9 +283,9 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
           `task_id: ${task.id}`,
           text,
           `環境: ${environment === undefined ? "（不明）" : `${environment.name}（environment_id: ${environment.id}）`}`,
-          environment !== undefined && environment.wikiName === null
-            ? "Wiki: （この環境は Wiki を使っていません）"
-            : `Wiki: ${environment?.wikiName ?? "（不明）"}（list_pages・read_page で読めます）`,
+          wikiIdOf(task) === null
+            ? "Wiki: （このタスクは Wiki を使っていません）"
+            : `Wiki: ${task.useTaskWiki ? task.name : (environment?.wikiName ?? "（不明）")}（list_pages・read_page で読めます）`,
         ].join("\n");
       }),
     );
@@ -297,6 +298,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       Result.bind("environments", () => environmentNames()),
       Result.map(({ links, environments: byId }) => {
         const environment = byId.get(task.environmentId ?? "");
+        const wikiId = wikiIdOf(task);
         return toJson({
           ...taskJson(task, environment),
           progress_note: task.progressNote,
@@ -307,9 +309,14 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
             url: link.url,
           })),
           wiki:
-            task.wikiId === null
+            wikiId === null
               ? null
-              : { wiki_id: task.wikiId, name: environment?.wikiName ?? null },
+              : {
+                  wiki_id: wikiId,
+                  name: task.useTaskWiki
+                    ? task.name
+                    : (environment?.wikiName ?? null),
+                },
         });
       }),
     );
@@ -472,6 +479,9 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
                 Result.andThen(() => environments.listEnvironments()),
                 Result.map((list) => {
                   const summary = list.find((e) => e.id === environment.id);
+                  if (task.useTaskWiki) {
+                    return `環境を「${environment.name}」に移しました。タスク限定 Wiki を使い続けます。`;
+                  }
                   return summary !== undefined && summary.wikiName === null
                     ? `環境を「${environment.name}」に移しました。この環境は Wiki を使っていません。`
                     : `環境を「${environment.name}」に移しました。参照する Wiki は「${summary?.wikiName ?? "（不明）"}」になります。`;

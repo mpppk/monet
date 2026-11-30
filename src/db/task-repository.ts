@@ -30,17 +30,23 @@ export class TaskWithoutWikiError extends ErrorFactory({
   message: "このタスクの環境は Wiki を使っていません。",
 }) {}
 
-/** タスクが参照する Wiki。環境が Wiki を使っていなければ null（#232）。 */
-export const wikiIdOf = (task: Pick<TaskRow, "wikiId">): string | null =>
-  task.wikiId;
+/** タスクが使う Wiki。環境の Wiki を明示的に開くときだけ、環境の設定を使う。 */
+export const wikiIdOf = (
+  task: Pick<TaskRow, "wikiId" | "taskWikiId" | "useTaskWiki">,
+  environmentWiki = false,
+): string | null =>
+  !environmentWiki && task.useTaskWiki ? task.taskWikiId : task.wikiId;
 
 /** タスクが参照する Wiki。環境が Wiki を使っていなければ TaskWithoutWikiError。 */
 export const requireWikiId = (
-  task: Pick<TaskRow, "wikiId">,
-): Result.Result<string, TaskWithoutWikiError> =>
-  task.wikiId === null
+  task: Pick<TaskRow, "wikiId" | "taskWikiId" | "useTaskWiki">,
+  environmentWiki = false,
+): Result.Result<string, TaskWithoutWikiError> => {
+  const id = wikiIdOf(task, environmentWiki);
+  return id === null
     ? Result.fail(new TaskWithoutWikiError())
-    : Result.succeed(task.wikiId);
+    : Result.succeed(id);
+};
 
 /** Wiki と、それを参照しているタスクの数。 */
 export type WikiSummary = WikiRow & { taskCount: number };
@@ -236,13 +242,60 @@ export const createTaskRepository = (
       ),
     ),
 
-  /** Wiki（作った順）と、参照しているタスクの数。 */
+  /** タスク限定 Wiki を切り替える。初回だけ、空の Wiki を同時に作成する。 */
+  setUseTaskWiki: (
+    taskId: string,
+    enabled: boolean,
+  ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
+    Result.pipe(
+      run(() =>
+        db.transaction(
+          (tx) => {
+            const row = tx
+              .select()
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get();
+            if (row === undefined || row.useTaskWiki === enabled) return row;
+            const now = new Date();
+            let taskWikiId = row.taskWikiId;
+            if (enabled && taskWikiId === null) {
+              taskWikiId = crypto.randomUUID();
+              tx.insert(wikis)
+                .values({
+                  id: taskWikiId,
+                  name: row.name,
+                  taskPrivate: true,
+                  createdAt: now,
+                  updatedAt: now,
+                })
+                .run();
+            }
+            return tx
+              .update(tasks)
+              .set({
+                taskWikiId,
+                useTaskWiki: enabled,
+                updatedAt: now,
+              })
+              .where(eq(tasks.id, taskId))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
+      ),
+      Result.andThen((row) => requireTask(row, taskId)),
+    ),
+
+  /** 環境で共有できる Wiki（作った順）と、参照しているタスクの数。 */
   listWikis: (): Result.Result<WikiSummary[], DatabaseError> =>
     run(() => {
       const counts = new Map(
         db
           .select({ wikiId: tasks.wikiId, n: count() })
           .from(tasks)
+          .where(eq(tasks.useTaskWiki, false))
           .groupBy(tasks.wikiId)
           .all()
           .map((row) => [row.wikiId, row.n]),
@@ -250,6 +303,7 @@ export const createTaskRepository = (
       return db
         .select()
         .from(wikis)
+        .where(eq(wikis.taskPrivate, false))
         .orderBy(asc(wikis.createdAt))
         .all()
         .map((wiki) => ({ ...wiki, taskCount: counts.get(wiki.id) ?? 0 }));

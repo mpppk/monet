@@ -56,6 +56,10 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const wikis = sqliteTable("wikis", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
+  /** タスク限定 Wiki は環境から共有できない（#332）。 */
+  taskPrivate: integer("task_private", { mode: "boolean" })
+    .notNull()
+    .default(false),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .default(sql`(unixepoch('subsec') * 1000)`),
@@ -111,6 +115,11 @@ export const tasks = sqliteTable(
      * 環境が Wiki を使わなければ null（#232）。
      */
     wikiId: text("wiki_id").references(() => wikis.id),
+    /** タスク限定 Wiki。設定をオフにしても Wiki と履歴は保持する。 */
+    taskWikiId: text("task_wiki_id").references(() => wikis.id),
+    useTaskWiki: integer("use_task_wiki", { mode: "boolean" })
+      .notNull()
+      .default(false),
     /** 回答から用語ページを自動で作るか（回答ごとに Claude を追加で呼び出す）。 */
     autoTerms: integer("auto_terms", { mode: "boolean" })
       .notNull()

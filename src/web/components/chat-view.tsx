@@ -725,24 +725,33 @@ const useTaskTerms = (
   api: ApiClient,
   taskId: string | null,
   generating: readonly string[],
+  environmentWiki: boolean,
+  taskWikiId?: string | null,
 ) => {
-  const [entries, setEntries] = useState<TermEntry[]>([]);
+  const scope = JSON.stringify([taskId, environmentWiki, taskWikiId]);
+  const currentScope = useRef(scope);
+  currentScope.current = scope;
+  const [terms, setTerms] = useState<{ scope: string; entries: TermEntry[] }>();
   const refreshTerms = useCallback(async () => {
-    if (taskId === null) return;
+    if (taskId === null || taskWikiId === null) return;
     await api.wiki
-      .list({ taskId })
+      .list({ taskId, environmentWiki })
       .then((pages) => {
-        const next = pages.map((page) => ({
+        if (currentScope.current !== scope) return;
+        const entries = pages.map((page) => ({
           pageId: page.id,
           names: [page.title, ...page.aliases],
         }));
         // 変わっていなければ照合を作り直さない（本文の再描画を避ける）
-        setEntries((current) =>
-          JSON.stringify(current) === JSON.stringify(next) ? current : next,
+        setTerms((current) =>
+          current?.scope === scope &&
+          JSON.stringify(current.entries) === JSON.stringify(entries)
+            ? current
+            : { scope, entries },
         );
       })
       .catch(() => {});
-  }, [api, taskId]);
+  }, [api, taskId, environmentWiki, taskWikiId, scope]);
   useEffect(() => {
     void refreshTerms();
     const timer = setInterval(() => void refreshTerms(), TERMS_REFRESH_MS);
@@ -750,7 +759,7 @@ const useTaskTerms = (
   }, [refreshTerms]);
   const termMatcher = useMemo(() => {
     const all = [
-      ...entries,
+      ...(terms?.scope === scope ? terms.entries : []),
       ...generating.map((term) => ({
         pageId: pendingTermId(term),
         names: [term],
@@ -759,7 +768,7 @@ const useTaskTerms = (
     return taskId === null || all.length === 0
       ? undefined
       : createTermMatcher(all);
-  }, [taskId, entries, generating]);
+  }, [taskId, terms, scope, generating]);
   return { termMatcher, refreshTerms };
 };
 
@@ -887,6 +896,8 @@ export type ChatViewProps = {
   side?: boolean;
   /** 値が変わったら入力欄を開いてフォーカスする。 */
   composerFocusRequest?: number | undefined;
+  environmentWiki?: boolean | undefined;
+  taskWikiId?: string | null | undefined;
   onAskSelection?: (quote: AnswerQuote, settings: SendSettings) => void;
   /**
    * 次に送るメッセージに添える引用（Wiki ページの本文から選んだ部分など）。
@@ -959,6 +970,8 @@ export const ChatView = ({
   onWikiPageCreated,
   side = false,
   composerFocusRequest,
+  environmentWiki = false,
+  taskWikiId,
   onAskSelection,
   pendingQuote,
   onClearQuote,
@@ -1026,6 +1039,8 @@ export const ChatView = ({
     api,
     chat.taskId,
     generatingTerms,
+    environmentWiki,
+    taskWikiId,
   );
   // 引用リンクは、ペインがあればペインで開く
   const openWikiPage = onOpenWikiPane ?? onOpenWikiPage;

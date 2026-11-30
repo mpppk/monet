@@ -219,6 +219,7 @@ export const WikiView = ({
   loadError,
   refresh,
   taskId,
+  environmentWiki = false,
   taskName,
   wikiName,
   referencingTasks,
@@ -242,6 +243,7 @@ export const WikiView = ({
   refresh: () => Promise<void>;
   api: ApiClient;
   taskId: string;
+  environmentWiki?: boolean | undefined;
   taskName: string;
   /** Wiki の名前（無ければタスク名を使う）。 */
   wikiName?: string | undefined;
@@ -317,14 +319,14 @@ export const WikiView = ({
   // biome-ignore lint/correctness/useExhaustiveDependencies: Wiki が変わったら読み直す
   useEffect(() => {
     let active = true;
-    api.wiki.deletedPages({ taskId }).then(
+    api.wiki.deletedPages({ taskId, environmentWiki }).then(
       (loaded) => active && setDeletedPages(loaded),
       () => {},
     );
     return () => {
       active = false;
     };
-  }, [api, taskId, historyRevision]);
+  }, [api, taskId, environmentWiki, historyRevision]);
   /** サイドチャットで質問・回答があるたびに増やす（Q&A を読み直す。#159）。 */
   const [qaRevision, setQaRevision] = useState(0);
   const closeChat = (key: string) => {
@@ -383,6 +385,7 @@ export const WikiView = ({
   const selectionActions = (id: string): WikiSelectionActions => ({
     api,
     taskId,
+    environmentWiki,
     onAsk: (selected) => {
       setQuote(selected);
       ask(id);
@@ -426,6 +429,7 @@ export const WikiView = ({
             <WikiHistoryToolbar
               api={api}
               taskId={taskId}
+              environmentWiki={environmentWiki}
               revision={historyRevision}
               onChanged={() => void refresh()}
             />
@@ -454,6 +458,7 @@ export const WikiView = ({
       <WikiHistoryPanel
         api={api}
         taskId={taskId}
+        environmentWiki={environmentWiki}
         pageId={id}
         revision={historyRevision}
         onRestored={() => void refresh()}
@@ -480,6 +485,7 @@ export const WikiView = ({
           onSave={async (draft) => {
             const created = await api.wiki.create({
               taskId,
+              environmentWiki,
               title: draft.title,
               aliases: parseAliases(draft.aliases),
               body: draft.body,
@@ -517,7 +523,11 @@ export const WikiView = ({
               <Button
                 size="sm"
                 onClick={async () => {
-                  await api.wiki.restoreVersion({ taskId, seq: deleted.seq });
+                  await api.wiki.restoreVersion({
+                    taskId,
+                    environmentWiki,
+                    seq: deleted.seq,
+                  });
                   await refresh();
                 }}
               >
@@ -736,6 +746,7 @@ export const WikiView = ({
                   request={{
                     kind: "wiki",
                     taskId,
+                    environmentWiki,
                     pageId: column.pageId,
                     title: pages?.find((p) => p.id === column.pageId)?.title,
                     quote: column.pageId === pageId ? quote : undefined,
@@ -757,6 +768,7 @@ export const WikiView = ({
                 <WikiPane
                   api={api}
                   taskId={taskId}
+                  environmentWiki={environmentWiki}
                   pageId={column.pageId}
                   onClose={() => closeTermPane(column.key, column.returnFocus)}
                   onOpenFull={() => onNavigate(column.pageId)}
