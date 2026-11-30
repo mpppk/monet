@@ -1,7 +1,8 @@
 import { ClipboardList, Play, Square } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { GoalRunState, TaskStatus } from "../../db/schema.ts";
 import type { GoalRunDto, TaskDto } from "../../router.ts";
+import { type AutosaveState, createAutosaver } from "../lib/autosave.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
   formatDateTime,
@@ -24,7 +25,42 @@ export const TaskStatusBadge = ({ status }: { status: TaskStatus }) => (
   </span>
 );
 
-/** タスクの進捗（状態・進捗メモ・ゴール）。状態は選ぶとすぐ保存する。 */
+type ProgressFields = { progressNote: string; nextAction: string };
+
+/** 自動保存の状態の表示（#301）。 */
+const SaveStatus = ({
+  state,
+  onRetry,
+}: {
+  state: AutosaveState;
+  onRetry: () => void;
+}) => {
+  if (state === "error") {
+    return (
+      <span className="flex items-center gap-2 text-destructive text-sm">
+        <span role="alert">保存できませんでした。入力は残っています。</span>
+        <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+          再試行
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <span
+      role="status"
+      data-save-state={state}
+      className="text-muted-foreground text-sm"
+    >
+      {state === "saving" ? "保存中…" : state === "saved" ? "保存しました" : ""}
+    </span>
+  );
+};
+
+/**
+ * タスクの進捗（状態・進捗メモ・ゴール）。状態は選ぶとすぐ保存する。
+ * ゴールと進捗メモは、入力が少し止まったら自動で保存する（#301）。入力欄から離れたとき・
+ * 画面を移るとき・状態を変えたとき・ゴールを実行するときは、待っている変更をすぐ保存する。
+ */
 export const TaskProgress = ({
   api,
   task,
@@ -39,29 +75,53 @@ export const TaskProgress = ({
 }) => {
   const [note, setNote] = useState(task.progressNote);
   const [next, setNext] = useState(task.nextAction);
-  const [error, setError] = useState<string>();
-  const [saved, setSaved] = useState(false);
-  const dirty = note !== task.progressNote || next.trim() !== task.nextAction;
+  const [saveState, setSaveState] = useState<AutosaveState>("idle");
+  const [statusError, setStatusError] = useState<string>();
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
+  const [saver] = useState(() =>
+    createAutosaver<ProgressFields, { status: TaskStatus }>({
+      initial: { progressNote: task.progressNote, nextAction: task.nextAction },
+      // ゴールは前後の空白を取り除いて保存する（taskProgressFields）
+      normalize: (key, value) => (key === "nextAction" ? value.trim() : value),
+      save: async (changes, extra) => {
+        const saved = await api.tasks.updateProgress({
+          id: task.id,
+          ...changes,
+          ...extra,
+        });
+        void onChangedRef.current().catch(() => {});
+        return {
+          progressNote: saved.progressNote,
+          nextAction: saved.nextAction,
+        };
+      },
+      onState: setSaveState,
+    }),
+  );
+  // Claude がツールで進捗を変えたとき（#187）など、外から変わった値は、編集していない項目にだけ反映する
+  useEffect(() => {
+    const adopted = saver.sync({
+      progressNote: task.progressNote,
+      nextAction: task.nextAction,
+    });
+    if (adopted.includes("progressNote")) setNote(task.progressNote);
+    if (adopted.includes("nextAction")) setNext(task.nextAction);
+  }, [saver, task.progressNote, task.nextAction]);
+  // 画面を移るとき（タスクを閉じる・別の画面に移る）は、待っている変更をすぐ保存する
+  useEffect(
+    () => () => {
+      if (saver.hasChanges()) void saver.flush();
+      else saver.cancel();
+    },
+    [saver],
+  );
 
-  const update = async (
-    progress: Parameters<ApiClient["tasks"]["updateProgress"]>[0],
-  ) => {
-    setError(undefined);
-    try {
-      await api.tasks.updateProgress(progress);
-      await onChanged();
-      return true;
-    } catch {
-      setError("保存できませんでした。");
-      return false;
-    }
-  };
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!dirty) return;
-    if (await update({ id: task.id, progressNote: note, nextAction: next })) {
-      setSaved(true);
+  const changeStatus = async (status: TaskStatus) => {
+    setStatusError(undefined);
+    // 編集中のゴール・進捗メモも一緒に保存する
+    if (!(await saver.flush({ status }))) {
+      setStatusError("状態を保存できませんでした。");
     }
   };
 
@@ -87,7 +147,7 @@ export const TaskProgress = ({
           value={task.status}
           onChange={(event) => {
             if (isTaskStatus(event.target.value)) {
-              void update({ id: task.id, status: event.target.value });
+              void changeStatus(event.target.value);
             }
           }}
         >
@@ -98,8 +158,13 @@ export const TaskProgress = ({
           ))}
         </select>
         <TaskStatusBadge status={task.status} />
+        {statusError !== undefined && (
+          <span className="text-destructive text-sm" role="alert">
+            {statusError}
+          </span>
+        )}
       </label>
-      <form className="flex flex-col gap-3" onSubmit={submit}>
+      <div className="flex flex-col gap-3">
         <label className="flex items-start gap-3 text-sm">
           <span className="mt-2 w-24 shrink-0 text-muted-foreground">
             ゴール
@@ -114,12 +179,13 @@ export const TaskProgress = ({
               value={next}
               onChange={(event) => {
                 setNext(event.target.value);
-                setSaved(false);
+                saver.set("nextAction", event.target.value);
               }}
+              onBlur={() => void saver.flush()}
             />
             <span id="task-goal-help" className="text-muted-foreground text-xs">
-              達成したかを判定できる条件を書きます。「実行」で Claude
-              がこのゴールに向けて作業します。
+              達成したかを判定できる条件を書きます（入力は自動で保存します）。「実行」で
+              Claude がこのゴールに向けて作業します。
             </span>
           </span>
         </label>
@@ -130,34 +196,24 @@ export const TaskProgress = ({
           <textarea
             className="min-h-24 flex-1 resize-y rounded-md border bg-background px-3 py-2"
             aria-label="進捗メモ"
-            placeholder="どこまで進んだか、決めたこと、再開時に見るものなど"
+            placeholder="どこまで進んだか、決めたこと、再開時に見るものなど（自動で保存します）"
             value={note}
             onChange={(event) => {
               setNote(event.target.value);
-              setSaved(false);
+              saver.set("progressNote", event.target.value);
             }}
+            onBlur={() => void saver.flush()}
           />
         </label>
-        <div className="flex items-center justify-end gap-3">
-          {error !== undefined && (
-            <span className="text-destructive text-sm" role="alert">
-              {error}
-            </span>
-          )}
-          {saved && !dirty && (
-            <span className="text-muted-foreground text-sm" role="status">
-              保存しました
-            </span>
-          )}
-          <Button type="submit" size="sm" disabled={!dirty}>
-            進捗を保存
-          </Button>
+        <div className="flex min-h-8 items-center justify-end gap-3">
+          <SaveStatus state={saveState} onRetry={() => void saver.flush()} />
         </div>
-      </form>
+      </div>
       <GoalRunPanel
         api={api}
         task={task}
-        unsaved={dirty}
+        goal={next.trim()}
+        saveGoal={() => saver.flush()}
         onChanged={onChanged}
         onOpenChat={onOpenChat}
       />
@@ -191,14 +247,17 @@ const isActive = (run: GoalRunDto | null | undefined) =>
 const GoalRunPanel = ({
   api,
   task,
-  unsaved,
+  goal,
+  saveGoal,
   onChanged,
   onOpenChat,
 }: {
   api: ApiClient;
   task: TaskDto;
-  /** ゴールを書き換えて、まだ保存していない。 */
-  unsaved: boolean;
+  /** 入力中のゴール（前後の空白を除く）。 */
+  goal: string;
+  /** 保存を待っているゴールを保存する（#301）。保存できたら true。 */
+  saveGoal: () => Promise<boolean>;
   onChanged: () => Promise<void>;
   onOpenChat: (chatId: string) => void;
 }) => {
@@ -226,11 +285,15 @@ const GoalRunPanel = ({
     return () => clearInterval(timer);
   }, [active, load]);
 
-  const goal = task.nextAction.trim();
   const start = async () => {
     setError(undefined);
     setPending(true);
     try {
+      // 編集中のゴールは、保存できてから実行に使う（#301）
+      if (!(await saveGoal())) {
+        setError("ゴールを保存できなかったため、実行していません。");
+        return;
+      }
       const started = await api.tasks.runGoal({ id: task.id });
       setRun(started.run);
       await onChanged();
@@ -294,7 +357,7 @@ const GoalRunPanel = ({
             <Button
               key="run"
               size="sm"
-              disabled={pending || goal === "" || unsaved}
+              disabled={pending || goal === ""}
               onClick={() => void start()}
             >
               <Play />
@@ -305,12 +368,7 @@ const GoalRunPanel = ({
       </div>
       {goal === "" && !active && (
         <p className="text-muted-foreground text-xs">
-          ゴールを設定して保存すると実行できます。
-        </p>
-      )}
-      {goal !== "" && unsaved && !active && (
-        <p className="text-muted-foreground text-xs">
-          ゴールを保存してから実行してください。
+          ゴールを設定すると実行できます。
         </p>
       )}
       {run != null && (
