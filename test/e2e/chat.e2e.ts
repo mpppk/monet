@@ -1937,38 +1937,36 @@ test("「既存のスレッドを追加」で、スレッド名にマウスを�
   const name = dialog.getByRole("button", { name: url, exact: true });
   const preview = dialog.getByRole("region", { name: "会話のプレビュー" });
 
+  // 開いただけでは出さない
+  await expect(preview).toContainText("スレッド名にマウスを乗せる");
   // マウスを乗せると出る。URL だけの質問は飛ばし、本文のある質問と最近の回答を出す
   await name.hover();
-  await expect(preview).toBeVisible();
   await expect(preview).toContainText(url);
   await expect(preview).toContainText(
     "質問: ログインの不具合の再現手順を整理して",
   );
   await expect(preview).toContainText(/回答(の要約)?: /);
-  await expect(name).toHaveAttribute("aria-expanded", "true");
-  // 離れると消える
-  await dialog.getByRole("heading", { name: "既存のスレッドを追加" }).hover();
-  await expect(preview).toHaveCount(0);
+  await expect(name).toHaveAttribute(
+    "aria-describedby",
+    (await preview.getAttribute("id")) ?? "",
+  );
 
-  // キーボードでフォーカスしても出る（ダイアログを開いただけでは出さない）
-  await expect(preview).toHaveCount(0);
+  // キーボードでフォーカスしても出る
+  await dialog.getByRole("button", { name: "閉じる" }).focus();
+  await page.keyboard.press("Escape");
+  await openTaskMenu(page, "プレビューの確認", "既存のスレッドを追加");
+  await expect(preview).toContainText("スレッド名にマウスを乗せる");
   await name.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   await expect(name).toBeFocused();
-  await expect(preview).toBeVisible();
-  await page.keyboard.press("Tab");
-  await expect(preview).toHaveCount(0);
+  await expect(preview).toContainText(
+    "質問: ログインの不具合の再現手順を整理して",
+  );
 
-  // タップ（クリック）すると開いたままになり、もう一度で閉じる
+  // タップ（クリック）でも出る。プレビューを見てから、行を動かさずに「追加」で追加できる
   await name.click();
-  await dialog.getByRole("heading", { name: "既存のスレッドを追加" }).hover();
-  await expect(preview).toBeVisible();
-  await name.click();
-  await expect(preview).toHaveCount(0);
-
-  // プレビューを見てから「追加」で追加する
-  await name.click();
+  await expect(preview).toContainText(url);
   await dialog.getByRole("button", { name: `「${url}」を追加` }).click();
   await dialog.getByRole("button", { name: "閉じる" }).click();
   await expect(taskItem(page, "プレビューの確認")).toContainText(url);

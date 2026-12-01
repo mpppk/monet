@@ -1520,10 +1520,7 @@ export const router = {
         context.chats.getChat(input.id),
         ERROR_CODES,
       );
-      return {
-        title: chat.title,
-        ...threadPreviewOf(messages),
-      };
+      return { title: chat.title, ...threadPreviewOf(chat.title, messages) };
     }),
     summaries: base
       .input(chatId)

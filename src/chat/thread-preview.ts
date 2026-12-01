@@ -11,6 +11,11 @@ export const PREVIEW_QUESTION_LENGTH = 160;
 export const PREVIEW_ANSWER_LENGTH = 240;
 
 export type ThreadPreview = {
+  /**
+   * 省略前のスレッド名。最初の質問から付けたタイトルは長いと「…」で切られるので、
+   * そのときは最初の質問の本文（空白をまとめたもの）を返す。それ以外はタイトルのまま。
+   */
+  fullTitle: string;
   /** URL 以外の本文がある、最初の質問の抜粋。無ければ null。 */
   question: string | null;
   /** 最近の回答。保存済みの要約があれば要約、無ければ本文の抜粋。無ければ null。 */
@@ -52,8 +57,28 @@ const summaryOf = (metadata: unknown): string | undefined => {
     : undefined;
 };
 
-/** 会話のメッセージ（古い順）からプレビューを作る。 */
+/** タイトルが最初の質問から付けて「…」で切ったものなら、切る前の本文を返す。 */
+const fullTitleOf = (
+  title: string,
+  messages: readonly PreviewMessage[],
+): string => {
+  if (!title.endsWith("…")) return title;
+  const first = messages.find((message) => message.role === "user");
+  if (first === undefined) return title;
+  const text = makeTitleSource(textOf(first.parts));
+  return text.startsWith(title.slice(0, -1)) ? text : title;
+};
+
+/** タイトルを付けるときと同じく、コードブロックを除いて空白をまとめる（src/chat/title.ts）。 */
+const makeTitleSource = (text: string) =>
+  text
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** 会話のタイトルとメッセージ（古い順）からプレビューを作る。 */
 export const threadPreviewOf = (
+  title: string,
   messages: readonly PreviewMessage[],
 ): ThreadPreview => {
   const question = messages.find(
@@ -71,6 +96,7 @@ export const threadPreviewOf = (
     );
   const summary = answer === undefined ? undefined : summaryOf(answer.metadata);
   return {
+    fullTitle: fullTitleOf(title, messages),
     question:
       question === undefined
         ? null

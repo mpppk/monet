@@ -8,7 +8,7 @@ const text = (value: string) => [{ type: "text", text: value }];
 
 describe("会話のプレビュー（#383）", () => {
   test("URL だけの質問は飛ばし、本文のある最初の質問を抜き出す", () => {
-    const preview = threadPreviewOf([
+    const preview = threadPreviewOf("t", [
       { role: "user", parts: text("https://example.com/issues/1") },
       { role: "assistant", parts: text("リンク先を読みました。") },
       {
@@ -29,7 +29,7 @@ describe("会話のプレビュー（#383）", () => {
 
   test("回答に保存済みの要約があれば要約を使う。質問・回答が無ければ null", () => {
     expect(
-      threadPreviewOf([
+      threadPreviewOf("t", [
         { role: "user", parts: text("認可の方式は？") },
         {
           role: "assistant",
@@ -39,8 +39,23 @@ describe("会話のプレビュー（#383）", () => {
       ]).answer,
     ).toEqual({ text: "RBAC と ReBAC を比べた", kind: "summary" });
     expect(
-      threadPreviewOf([{ role: "user", parts: text("https://a.example") }]),
-    ).toEqual({ question: null, answer: null });
+      threadPreviewOf("t", [
+        { role: "user", parts: text("https://a.example") },
+      ]),
+    ).toEqual({ fullTitle: "t", question: null, answer: null });
+  });
+
+  test("最初の質問から付けて「…」で切ったタイトルは、切る前の本文を省略前のスレッド名にする", () => {
+    const url = "https://github.com/example/repo/issues/383#issuecomment-1";
+    const messages = [{ role: "user", parts: text(url) }];
+    expect(
+      threadPreviewOf("https://github.com/example/rep…", messages).fullTitle,
+    ).toBe(url);
+    // 利用者が付け直した名前や、切っていない名前はそのまま
+    expect(threadPreviewOf("Issue の整理…", messages).fullTitle).toBe(
+      "Issue の整理…",
+    );
+    expect(threadPreviewOf("認可", messages).fullTitle).toBe("認可");
   });
 
   test("抜粋は空白をまとめ、長ければ末尾を切る", () => {
@@ -65,6 +80,7 @@ describe("会話のプレビュー（#383）", () => {
     });
     expect(await client.chats.preview({ id: chat.id })).toEqual({
       title: "https://example.com/issues/1",
+      fullTitle: "https://example.com/issues/1",
       question: null,
       answer: {
         text: "ログインの不具合についての Issue です。",
