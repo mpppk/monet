@@ -6696,6 +6696,112 @@ test("コマンドパレットの「新しいスレッド」に作成先のタ�
   await expect(unassignedItem(page)).toContainText("新しいスレッド");
 });
 
+test("コマンドパレットから、左ペインのタスクのスレッド一覧を一括で開閉する（#382）", async ({
+  page,
+}) => {
+  await open(page);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const expand = palette.getByRole("option", {
+    name: "タスクのスレッド一覧をすべて展開",
+  });
+  const collapse = palette.getByRole("option", {
+    name: "タスクのスレッド一覧をすべて折りたたむ",
+  });
+  const run = async (option: Locator) => {
+    await page.keyboard.press("ControlOrMeta+K");
+    await search.fill("スレッド一覧");
+    await expect(option).not.toHaveAttribute("aria-disabled", "true");
+    await option.click();
+    await expect(palette).toHaveCount(0);
+  };
+  /** パレットを開き直したときの、展開・折りたたみの有効・無効。 */
+  const expectAvailable = async (canExpand: boolean, canCollapse: boolean) => {
+    await page.keyboard.press("ControlOrMeta+K");
+    await search.fill("スレッド一覧");
+    for (const [option, enabled] of [
+      [expand, canExpand],
+      [collapse, canCollapse],
+    ] as const) {
+      if (enabled) {
+        await expect(option).not.toHaveAttribute("aria-disabled", "true");
+      } else {
+        await expect(option).toHaveAttribute("aria-disabled", "true");
+      }
+    }
+    await search.press("Escape");
+  };
+  const thread = (task: string, text: string) =>
+    taskItem(page, task).getByText(text);
+
+  await createTask(page, "一括開閉A");
+  await newChat(page);
+  await send(page, "Aの質問");
+  await idle(page);
+  await createTask(page, "一括開閉B");
+  await newChat(page);
+  await send(page, "Bの質問");
+  await idle(page);
+  await createTask(page, "スレッドの無いタスク");
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(thread("一括開閉A", "Aの質問")).toBeVisible();
+  await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
+
+  // ほかのテストのタスクも同じ左ペインに出るので、まずすべて開いておく（すでに全部開いていれば展開は無効）
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("スレッド一覧");
+  await expect(expand).toBeVisible();
+  if ((await expand.getAttribute("aria-disabled")) === "true") {
+    await search.press("Escape");
+  } else {
+    await expand.click();
+  }
+  await expect(palette).toHaveCount(0);
+  // すべて開いているので、展開はできない。折りたたむと閉じ、再読み込みしても閉じたまま
+  await expectAvailable(false, true);
+  await run(collapse);
+  await expect(thread("一括開閉A", "Aの質問")).toHaveCount(0);
+  await expect(thread("一括開閉B", "Bの質問")).toHaveCount(0);
+  await page.reload();
+  await expect(taskRow(page, "一括開閉A")).toBeVisible();
+  await expect(thread("一括開閉A", "Aの質問")).toHaveCount(0);
+  await expectAvailable(true, false);
+
+  // まとめない表示でも使える
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await filter
+    .getByRole("combobox", { name: "まとめ方" })
+    .selectOption({ label: "まとめない" });
+  await page.keyboard.press("Escape");
+  await run(expand);
+  await expect(thread("一括開閉A", "Aの質問")).toBeVisible();
+  await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
+  await expectAvailable(false, true);
+  // スレッドの状態で絞り込んで自動で開いていても、折りたためる
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  await addFilterRule(filter, "スレッドの状態", "回答完了・既読");
+  await page.keyboard.press("Escape");
+  await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
+  await run(collapse);
+  await expect(thread("一括開閉A", "Aの質問")).toHaveCount(0);
+  await expect(thread("一括開閉B", "Bの質問")).toHaveCount(0);
+  await page.reload();
+  await expect(taskRow(page, "一括開閉B")).toBeVisible();
+  await expect(thread("一括開閉B", "Bの質問")).toHaveCount(0);
+  await expectAvailable(true, false);
+  await run(expand);
+  await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
+
+  // 後のテストのために、絞り込みとまとめ方を戻す
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  await filter.getByRole("button", { name: "条件なしに戻す" }).click();
+  await filter
+    .getByRole("combobox", { name: "まとめ方" })
+    .selectOption({ label: "環境ごと" });
+  await page.keyboard.press("Escape");
+});
+
 test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操作をキーボードとクリックで実行できる（#243）", async ({
   page,
 }) => {
@@ -6720,6 +6826,8 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "タスク一覧",
     "新しいタスク",
     "進捗の状態を変更…",
+    "タスクのスレッド一覧をすべて展開",
+    "タスクのスレッド一覧をすべて折りたたむ",
     "すべての回答を展開",
     "すべての回答を折りたたむ",
   ]);
@@ -6737,6 +6845,8 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "スレッド・タスク・ノートを検索",
     "タスク一覧",
     "新しいタスク",
+    "タスクのスレッド一覧をすべて展開",
+    "タスクのスレッド一覧をすべて折りたたむ",
   ]);
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
   await search.press("ArrowDown");
