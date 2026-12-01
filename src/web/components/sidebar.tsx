@@ -82,6 +82,7 @@ import {
   AddThreadsDialog,
   type TaskDialog,
   TaskDialogs,
+  type ThreadPreviewDto,
 } from "./task-dialogs.tsx";
 import { ThreadFilterPanel } from "./thread-filter-panel.tsx";
 import { Button } from "./ui/button.tsx";
@@ -507,6 +508,7 @@ export const Sidebar = ({
   onArchiveThread,
   unreadChatIds,
   onSetTask,
+  onLoadThreadPreview,
   onSetAutoTerms,
   onSetUseTaskWiki,
   onSetTaskEnvironment,
@@ -578,6 +580,10 @@ export const Sidebar = ({
   unreadChatIds: ReadonlySet<string>;
   /** スレッドの所属を変える（null で未所属に戻す）。 */
   onSetTask: (chatId: string, taskId: string | null) => Promise<void>;
+  /** 「既存のスレッドを追加」の候補の会話のプレビューを読む（#383）。 */
+  onLoadThreadPreview?:
+    | ((chatId: string) => Promise<ThreadPreviewDto>)
+    | undefined;
   onSetAutoTerms: (taskId: string, enabled: boolean) => Promise<void>;
   onSetUseTaskWiki: (taskId: string, enabled: boolean) => Promise<void>;
   onSetTaskEnvironment: (
@@ -1348,6 +1354,7 @@ export const Sidebar = ({
           if (addingTo !== undefined) await onSetTask(chatId, addingTo.id);
         }}
         onClose={() => setAddingTo(undefined)}
+        loadPreview={onLoadThreadPreview}
       />
       <Dialog
         open={deleting !== undefined}

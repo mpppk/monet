@@ -9,6 +9,7 @@ import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
 import type { ChatService, ChatUIMessage } from "./chat/chat-service.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
+import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
 import {
   type ChatRepository,
@@ -1510,6 +1511,20 @@ export const router = {
       .handler(async ({ context, input }) =>
         unwrapForOrpc(context.chats.listForkPoints(input.id), ERROR_CODES),
       ),
+    /**
+     * 会話のプレビュー（#383。「既存のスレッドを追加」で出す）。URL 以外の本文がある最初の質問と、
+     * 最近の回答（保存済みの要約、無ければ抜粋）。
+     */
+    preview: base.input(chatId).handler(async ({ context, input }) => {
+      const { chat, messages } = await unwrapForOrpc(
+        context.chats.getChat(input.id),
+        ERROR_CODES,
+      );
+      return {
+        title: chat.title,
+        ...threadPreviewOf(messages),
+      };
+    }),
     summaries: base
       .input(chatId)
       .handler(async ({ context, input }) =>

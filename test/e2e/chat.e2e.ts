@@ -1916,6 +1916,64 @@ test("スレッド一覧を畳んだタスクは、生成中のスレッドが�
   await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
 });
 
+test("「既存のスレッドを追加」で、スレッド名にマウスを乗せる・フォーカスする・タップすると会話のプレビューを出す（#383）", async ({
+  page,
+}) => {
+  await open(page);
+  // 最初の質問が URL だけのスレッド（スレッド名が URL になる）
+  const url = "https://example.com/issues/383";
+  await newUnassignedChat(page);
+  await send(page, url);
+  await idle(page);
+  await send(page, "ログインの不具合の再現手順を整理して");
+  await expect(
+    page.getByText("了解: ログインの不具合の再現手順を整理して"),
+  ).toBeVisible();
+  await idle(page);
+  await createTask(page, "プレビューの確認");
+
+  await openTaskMenu(page, "プレビューの確認", "既存のスレッドを追加");
+  const dialog = page.getByRole("dialog", { name: "既存のスレッドを追加" });
+  const name = dialog.getByRole("button", { name: url, exact: true });
+  const preview = dialog.getByRole("region", { name: "会話のプレビュー" });
+
+  // マウスを乗せると出る。URL だけの質問は飛ばし、本文のある質問と最近の回答を出す
+  await name.hover();
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText(url);
+  await expect(preview).toContainText(
+    "質問: ログインの不具合の再現手順を整理して",
+  );
+  await expect(preview).toContainText(/回答(の要約)?: /);
+  await expect(name).toHaveAttribute("aria-expanded", "true");
+  // 離れると消える
+  await dialog.getByRole("heading", { name: "既存のスレッドを追加" }).hover();
+  await expect(preview).toHaveCount(0);
+
+  // キーボードでフォーカスしても出る（ダイアログを開いただけでは出さない）
+  await expect(preview).toHaveCount(0);
+  await name.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(name).toBeFocused();
+  await expect(preview).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(preview).toHaveCount(0);
+
+  // タップ（クリック）すると開いたままになり、もう一度で閉じる
+  await name.click();
+  await dialog.getByRole("heading", { name: "既存のスレッドを追加" }).hover();
+  await expect(preview).toBeVisible();
+  await name.click();
+  await expect(preview).toHaveCount(0);
+
+  // プレビューを見てから「追加」で追加する
+  await name.click();
+  await dialog.getByRole("button", { name: `「${url}」を追加` }).click();
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await expect(taskItem(page, "プレビューの確認")).toContainText(url);
+});
+
 test("タスクでスレッドをまとめ、既存のスレッドを追加できる", async ({
   page,
 }) => {

@@ -1,4 +1,5 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
+import type { ThreadPreview } from "../../chat/thread-preview.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -366,62 +367,179 @@ export const TaskDialogs = ({
   );
 };
 
-/** 未所属のスレッドを選んで、タスクに追加するダイアログ。 */
+/** スレッドのプレビュー（#383）。 */
+export type ThreadPreviewDto = ThreadPreview & { title: string };
+
+/**
+ * 候補のスレッドの会話のプレビュー（#383）。省略前のスレッド名、URL 以外の本文がある最初の質問、
+ * 最近の回答（保存済みの要約、無ければ抜粋）を出す。
+ */
+const ThreadPreviewPanel = ({
+  id,
+  preview,
+}: {
+  id: string;
+  preview: ThreadPreviewDto | "loading" | "error";
+}) => (
+  <section
+    id={id}
+    aria-label="会話のプレビュー"
+    className="mx-2 mb-1 flex flex-col gap-1 rounded-md border bg-muted/40 px-3 py-2 text-xs"
+  >
+    {preview === "loading" ? (
+      <p className="text-muted-foreground">読み込み中…</p>
+    ) : preview === "error" ? (
+      <p className="text-destructive">プレビューを読み込めませんでした。</p>
+    ) : (
+      <>
+        <p className="break-all font-medium text-sm">
+          {preview.title === "" ? "新しいスレッド" : preview.title}
+        </p>
+        <p>
+          <span className="text-muted-foreground">質問: </span>
+          {preview.question ?? (
+            <span className="text-muted-foreground">
+              本文のある質問はありません
+            </span>
+          )}
+        </p>
+        <p>
+          <span className="text-muted-foreground">
+            {preview.answer?.kind === "summary" ? "回答の要約: " : "回答: "}
+          </span>
+          {preview.answer?.text ?? (
+            <span className="text-muted-foreground">回答はまだありません</span>
+          )}
+        </p>
+      </>
+    )}
+  </section>
+);
+
+/**
+ * 未所属のスレッドを選んで、タスクに追加するダイアログ。スレッド名にマウスを乗せる・フォーカスする・
+ * タップすると、会話のプレビューを出す（#383）。追加は「追加」ボタンで行う。
+ */
 export const AddThreadsDialog = ({
   open,
   taskName,
   candidates,
   onAdd,
   onClose,
+  loadPreview,
 }: {
   open: boolean;
   taskName: string;
   candidates: { id: string; title: string }[];
   onAdd: (chatId: string) => Promise<void>;
   onClose: () => void;
-}) => (
-  <Dialog
-    open={open}
-    onOpenChange={(next) => {
-      if (!next) onClose();
-    }}
-    title="既存のスレッドを追加"
-    description={`未所属のスレッドを「${taskName}」に追加します。過去のメッセージはそのまま引き継がれます。`}
-  >
-    {candidates.length === 0 ? (
-      <p className="text-muted-foreground text-sm">
-        未所属のスレッドはありません。
-      </p>
-    ) : (
-      <ul
-        aria-label="未所属のスレッド"
-        className="flex max-h-80 flex-col gap-1 overflow-y-auto"
-      >
-        {candidates.map((chat) => {
-          const label = chat.title === "" ? "新しいスレッド" : chat.title;
-          return (
-            <li
-              key={chat.id}
-              className="flex items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-accent"
-            >
-              <span className="truncate text-sm">{label}</span>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`「${label}」を追加`}
-                onClick={() => void onAdd(chat.id)}
+  /** 会話のプレビューを読み込む（#383）。無ければプレビューを出さない。 */
+  loadPreview?: ((chatId: string) => Promise<ThreadPreviewDto>) | undefined;
+}) => {
+  /** プレビューを出しているスレッド。pinned はタップ（クリック）で開いたもの。 */
+  const [shown, setShown] = useState<{ id: string; pinned: boolean }>();
+  const [previews, setPreviews] = useState<
+    Record<string, ThreadPreviewDto | "loading" | "error">
+  >({});
+  const baseId = useId();
+  const show = (chatId: string, pinned: boolean) => {
+    if (loadPreview === undefined) return;
+    setShown({ id: chatId, pinned });
+    if (previews[chatId] !== undefined && previews[chatId] !== "error") return;
+    setPreviews((current) => ({ ...current, [chatId]: "loading" }));
+    loadPreview(chatId).then(
+      (preview) =>
+        setPreviews((current) => ({ ...current, [chatId]: preview })),
+      () => setPreviews((current) => ({ ...current, [chatId]: "error" })),
+    );
+  };
+  const hide = (chatId: string) =>
+    setShown((current) =>
+      current?.id === chatId && !current.pinned ? undefined : current,
+    );
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          setShown(undefined);
+          onClose();
+        }
+      }}
+      title="既存のスレッドを追加"
+      description={`未所属のスレッドを「${taskName}」に追加します。過去のメッセージはそのまま引き継がれます。${loadPreview === undefined ? "" : "スレッド名にマウスを乗せる・フォーカスする・タップすると、会話の内容を確かめられます。"}`}
+    >
+      {candidates.length === 0 ? (
+        <p className="text-muted-foreground text-sm">
+          未所属のスレッドはありません。
+        </p>
+      ) : (
+        <ul
+          aria-label="未所属のスレッド"
+          className="flex max-h-80 flex-col gap-1 overflow-y-auto"
+        >
+          {candidates.map((chat) => {
+            const label = chat.title === "" ? "新しいスレッド" : chat.title;
+            const previewId = `${baseId}-${chat.id}`;
+            const preview = previews[chat.id];
+            const expanded = shown?.id === chat.id && preview !== undefined;
+            return (
+              <li
+                key={chat.id}
+                className="flex flex-col"
+                onPointerLeave={() => hide(chat.id)}
               >
-                追加
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
-    )}
-    <DialogFooter>
-      <Button variant="outline" onClick={onClose}>
-        閉じる
-      </Button>
-    </DialogFooter>
-  </Dialog>
-);
+                <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-accent">
+                  {loadPreview === undefined ? (
+                    <span className="truncate text-sm">{label}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 truncate rounded-sm text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-expanded={expanded}
+                      aria-controls={expanded ? previewId : undefined}
+                      title={label}
+                      onPointerEnter={(event) => {
+                        if (event.pointerType === "mouse") show(chat.id, false);
+                      }}
+                      // キーボードでフォーカスしたときだけ出す（ダイアログを開いたときの自動のフォーカスでは出さない）
+                      onFocus={(event) => {
+                        if (event.currentTarget.matches(":focus-visible")) {
+                          show(chat.id, false);
+                        }
+                      }}
+                      onBlur={() => hide(chat.id)}
+                      onClick={() =>
+                        shown?.id === chat.id && shown.pinned
+                          ? setShown(undefined)
+                          : show(chat.id, true)
+                      }
+                    >
+                      {label}
+                    </button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`「${label}」を追加`}
+                    onClick={() => void onAdd(chat.id)}
+                  >
+                    追加
+                  </Button>
+                </div>
+                {expanded && (
+                  <ThreadPreviewPanel id={previewId} preview={preview} />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <DialogFooter>
+        <Button variant="outline" onClick={onClose}>
+          閉じる
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+};

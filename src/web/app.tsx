@@ -838,6 +838,9 @@ export const App = ({ api }: { api: ApiClient }) => {
                     await refreshChats();
                   }}
                   unreadChatIds={unreadChatIds}
+                  onLoadThreadPreview={(chatId) =>
+                    api.chats.preview({ id: chatId })
+                  }
                   onSetTask={setTask}
                   onSetAutoTerms={setAutoTerms}
                   onSetUseTaskWiki={setUseTaskWiki}
