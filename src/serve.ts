@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import path from "node:path";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import { generateText } from "ai";
@@ -66,6 +67,7 @@ import {
 import { createPresence } from "./server/presence.ts";
 import { closePwaOnExit, trackPwaWindow } from "./server/pwa-window.ts";
 import { openBrowser, PortInUseError, startServer } from "./server/server.ts";
+import { createSlackIconCache } from "./server/service-icons.ts";
 import {
   createAutoTagger,
   createTaskCreationWatcher,
@@ -403,8 +405,17 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         cwd: process.cwd(),
         onEnabled: dispatchTaskEvents,
       });
+      const dbPath = resolveDbPath();
+      const slackIcon = createSlackIconCache({
+        cacheDir:
+          dbPath === ":memory:"
+            ? undefined
+            : path.join(path.dirname(dbPath), "cache"),
+      });
       const start = (port: number) => {
         const started = startServer({
+          // 本文リンクの Slack のアイコン（#297）。DB の隣に保存して使い回す
+          slackIcon,
           port,
           token: config.requireToken ? generateToken() : null,
           router,

@@ -754,6 +754,40 @@ test("画像を添付して送れる（選択・貼り付け・縮小・取り�
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("本文の Slack のリンクに、サーバ経由で読み込んだ Slack のマークを付け、読み込めなければラベルだけにする（#297）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const answer = page.locator("[data-assistant-message]").last();
+  // 本文の外部リンクは、開く前に確かめるボタンとして出る
+  const link = answer.getByRole("button", { name: "dev の議論" });
+  const icon = link.locator('[data-link-service="slack"] img');
+
+  await send(
+    page,
+    "[dev の議論](https://example.slack.com/archives/C1/p1700000000000100)",
+  );
+  await expect(link).toBeVisible();
+  await idle(page);
+  await expect(icon).toHaveAttribute("src", "/service-icons/slack.png");
+  await expect
+    .poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  // アイコンは読み上げない（リンクのラベルを読み上げる）
+  await expect(link).toHaveAccessibleName("dev の議論");
+
+  // 読み込めなければ（オフラインなど）、アイコンを出さずにラベルだけにする
+  await page.route("**/service-icons/slack.png", (route) =>
+    route.fulfill({ status: 503, body: "" }),
+  );
+  await page.reload();
+  await expect(link).toBeVisible();
+  await expect(link.locator('[data-link-service="slack"]')).toHaveCount(0);
+  await expect(link).toHaveAccessibleName("dev の議論");
+  await page.unroute("**/service-icons/slack.png");
+});
+
 test("画像だけでも送れて、タイトルは「画像」になる", async ({ page }) => {
   await open(page);
   await newChat(page);
