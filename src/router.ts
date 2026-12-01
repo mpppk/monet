@@ -1443,6 +1443,45 @@ export const router = {
         ),
       ),
     /**
+     * タスクに会話を作って最初の質問を送る（#371）。作業ディレクトリは chats.create と同じ決め方。
+     * 回答は、通常どおり chat.reconnect で受け取る。送信を始められなければ会話は残らない。
+     */
+    start: base
+      .input(
+        z.object({
+          taskId: z.string().min(1),
+          chatId: z.string().uuid(),
+          /** 会話に使う AI（#265）。省くと Claude Code。 */
+          agent: z.enum(AGENT_IDS).optional(),
+          message: userMessage,
+          ...sendSettings,
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const runner = await unwrapForOrpc(
+          Result.pipe(
+            requireAgent(context, input.agent),
+            Result.andThen(() => requireTask(context, input.taskId)),
+            Result.andThen(() => cwdForTask(context, input.taskId)),
+            Result.andThen((cwd) =>
+              context.chatService.startInTask({
+                chatId: input.chatId,
+                taskId: input.taskId,
+                agent: input.agent,
+                cwd,
+                message: input.message as Parameters<
+                  ChatService["send"]
+                >[0]["message"],
+                model: input.model,
+                effort: input.effort,
+              }),
+            ),
+          ),
+          ERROR_CODES,
+        );
+        return { chatId: runner.chatId };
+      }),
+    /**
      * 会話に使う AI を変える（#265）。最初の送信の前（メッセージもセッションも無い会話）だけ変えられる。
      * モデルと effort も、選んだ AI のものに変える。
      */

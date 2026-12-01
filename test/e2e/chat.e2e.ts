@@ -1375,31 +1375,110 @@ test("何も送っていないスレッドは開いている間だけ出て、�
   expect(page.url()).not.toBe(blank);
 });
 
-test("タスクの概要の「新しいスレッド」で開いた会話は、入力欄にフォーカスする（#326）", async ({
+test("タスクの概要の「新しいスレッド」は、その場に入力欄を出し、送るとスレッドを開いて回答を表示する（#371）", async ({
   page,
 }) => {
   await open(page);
   await createTask(page, "概要から始める");
-  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
-  const start = page
-    .getByRole("main")
-    .getByRole("button", { name: "新しいスレッド", exact: true });
+  const overview = page.url();
+  const main = page.getByRole("main");
+  const start = main.getByRole("button", {
+    name: "新しいスレッド",
+    exact: true,
+  });
+  const composer = main.getByRole("region", {
+    name: "新しいスレッドの最初の質問",
+  });
+  const first = composer.getByRole("textbox", { name: "最初の質問" });
+  const noThreads = main.getByText("まだスレッドがありません。");
+  const item = taskItem(page, "概要から始める");
 
-  // クリックで開くと、入力欄を選び直さずにそのまま書ける
+  // クリックで開くと、ページを移らずに入力欄が出て、そのまま書ける
   await start.click();
-  await expect(page).toHaveURL(/\/c\/.+/);
-  await expect(box).toBeFocused();
-  await page.keyboard.type("概要から最初の質問");
-  await expect(box).toHaveValue("概要から最初の質問");
-  await page.keyboard.press("Enter");
-  await idle(page);
+  await expect(first).toBeFocused();
+  expect(page.url()).toBe(overview);
+  await expect(composer.getByRole("combobox", { name: "AI" })).toHaveValue(
+    "claude-code",
+  );
+  await expect(modelButton(composer)).toBeVisible();
+  // 何も書いていなければ、Esc ですぐ閉じる。会話は作られない
+  await first.press("Escape");
+  await expect(composer).toHaveCount(0);
+  await expect(start)
+    .toBeFocused({ timeout: 1_000 })
+    .catch(() => {});
+  await expect(noThreads).toBeVisible();
 
-  // キーボードで押しても同じ
-  await openTask(page, "概要から始める");
+  // キーボードで押しても開く。書きかけなら、閉じる前に確かめる
   await start.focus();
   await page.keyboard.press("Enter");
+  await expect(first).toBeFocused();
+  await page.keyboard.type("書きかけの質問");
+  await first.press("Escape");
+  const confirm = composer.getByRole("alertdialog", {
+    name: "書きかけの質問を破棄しますか",
+  });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "書き続ける" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(first).toHaveValue("書きかけの質問");
+  await composer.getByRole("button", { name: "キャンセル" }).click();
+  await confirm.getByRole("button", { name: "破棄して閉じる" }).click();
+  await expect(composer).toHaveCount(0);
+  await expect(noThreads).toBeVisible();
+
+  // 送信に失敗したら、ページを移らずにエラーを出し、書いた内容と添付を残す
+  await start.click();
+  await composer
+    .getByTestId("image-input")
+    .setInputFiles(
+      path.join(import.meta.dirname, "..", "fixtures", "images", "red-7.png"),
+    );
+  await expect(
+    composer.getByRole("list", { name: "添付する画像" }).getByRole("img"),
+  ).toHaveCount(1);
+  await first.fill("この図は？");
+  await page.route("**/chats/start**", (route) =>
+    route.fulfill({ status: 500, body: "{}" }),
+  );
+  await first.press("Enter");
+  await expect(composer.getByRole("alert")).toContainText(
+    "送信できませんでした",
+  );
+  expect(page.url()).toBe(overview);
+  await expect(first).toHaveValue("この図は？");
+  await expect(
+    composer.getByRole("list", { name: "添付する画像" }).getByRole("img"),
+  ).toHaveCount(1);
+  await page.unroute("**/chats/start**");
+
+  // 送るとスレッドの画面へ移り、回答が表示される
+  await first.press("Enter");
   await expect(page).toHaveURL(/\/c\/.+/);
-  await expect(box).toBeFocused();
+  await expect(page.getByText("画像 1 枚: この図は？")).toBeVisible();
+  await idle(page);
+  await expect(item.getByRole("button", { name: "この図は？" })).toBeVisible();
+
+  // 生成中に移っても、続きを受け取って表示する。移った先の入力欄は開いている
+  await openTask(page, "概要から始める");
+  await start.click();
+  await pickModel(composer, "Haiku");
+  await first.fill("ゆっくり 概要からの質問");
+  await first.press("Enter");
+  await expect(page).toHaveURL(/\/c\/.+/);
+  const chat = page.getByRole("region", { name: "メインのチャット" });
+  await expect(chat.getByText("ゆっくり 概要からの質問")).toBeVisible();
+  await expect(chat).toContainText("40", { timeout: 15_000 });
+  await idle(page);
+  await expect(
+    page.getByRole("textbox", { name: "メッセージ", exact: true }),
+  ).toBeVisible();
+  await expect(modelButton(chat)).toHaveAttribute("data-model", "haiku");
+  // 選んだモデルは新規スレッドの初期値として残るので、ほかのテストのために既定に戻す（#164）
+  await pickModel(chat, "Default");
+  await expect(
+    item.getByRole("button", { name: "ゆっくり 概要からの質問" }),
+  ).toBeVisible();
 });
 
 test("ピン留めしたタスクはフィルタとアーカイブの条件を保って左ペインの上部に移る（#318）", async ({
