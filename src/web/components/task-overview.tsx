@@ -1,7 +1,14 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
-import { ArchiveRestore, BookOpen, MessageSquare } from "lucide-react";
-import { useRef, useState } from "react";
+import {
+  ArchiveRestore,
+  BookOpen,
+  Check,
+  MessageSquare,
+  Pencil,
+} from "lucide-react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
+import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
@@ -43,106 +50,181 @@ export const TaskOverview = ({
   /** 「新しいスレッド」の入力欄を開いているか（#371。送るまで会話は作らない）。 */
   const [composing, setComposing] = useState(false);
   const newThreadButton = useRef<HTMLButtonElement>(null);
+  /**
+   * 編集モードか（#375）。概要は閲覧モードで開き、「編集」で入力欄と編集の操作を出す。
+   * タスクを切り替えると（key が変わるので）閲覧モードに戻る。
+   */
+  const [editing, setEditing] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string>();
+  const flushers = useRef(new Set<() => Promise<boolean>>());
+  const register = useCallback((flush: () => Promise<boolean>) => {
+    flushers.current.add(flush);
+    return () => {
+      flushers.current.delete(flush);
+    };
+  }, []);
+  const session = useMemo<EditSession>(
+    () => ({ editing, register }),
+    [editing, register],
+  );
+  /** 「編集を終了」。待っている変更を保存し、保存できなければ編集モードのまま入力を残す。 */
+  const finish = async () => {
+    setFinishing(true);
+    setFinishError(undefined);
+    try {
+      const results = await Promise.all(
+        [...flushers.current].map((flush) => flush().catch(() => false)),
+      );
+      if (results.every(Boolean)) {
+        setEditing(false);
+      } else {
+        setFinishError(
+          "保存できていない項目があります。入力は残っています。保存し直すか、内容を確かめてから「編集を終了」を押してください。",
+        );
+      }
+    } finally {
+      setFinishing(false);
+    }
+  };
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
-        {task.archivedAt !== null && (
-          <ArchivedNotice archivedAt={task.archivedAt} onRestore={onRestore} />
-        )}
-        <header className="flex flex-col gap-3">
-          <h1 className="font-bold text-2xl">{task.name}</h1>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              aria-expanded={composing}
-              disabled={composing}
-              onClick={() => setComposing(true)}
-            >
-              <MessageSquare className="size-4" />
-              新しいスレッド
-            </Button>
-            {/* Wiki を使わない環境のタスクには出さない（#232） */}
-            {task.wikiId !== null && (
-              <Button size="sm" variant="outline" onClick={onOpenWiki}>
-                <BookOpen className="size-4" />
-                Wiki を開く
-              </Button>
-            )}
-          </div>
-          {composing && (
-            <NewThreadComposer
-              api={api}
-              taskId={task.id}
-              models={models}
-              onStarted={onStarted}
-              onClose={() => {
-                setComposing(false);
-                // 閉じたら、開いたボタンにフォーカスを戻す
-                requestAnimationFrame(() => newThreadButton.current?.focus());
-              }}
+    <EditSessionContext.Provider value={session}>
+      <div className="flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
+          {task.archivedAt !== null && (
+            <ArchivedNotice
+              archivedAt={task.archivedAt}
+              onRestore={onRestore}
             />
           )}
-        </header>
+          <header className="flex flex-col gap-3">
+            <h1 className="font-bold text-2xl">{task.name}</h1>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                ref={newThreadButton}
+                size="sm"
+                aria-expanded={composing}
+                disabled={composing}
+                onClick={() => setComposing(true)}
+              >
+                <MessageSquare className="size-4" />
+                新しいスレッド
+              </Button>
+              {/* Wiki を使わない環境のタスクには出さない（#232） */}
+              {task.wikiId !== null && (
+                <Button size="sm" variant="outline" onClick={onOpenWiki}>
+                  <BookOpen className="size-4" />
+                  Wiki を開く
+                </Button>
+              )}
+              <span className="flex-1" />
+              {editing ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={finishing}
+                  onClick={() => void finish()}
+                >
+                  <Check className="size-4" />
+                  {finishing ? "保存中…" : "編集を終了"}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setFinishError(undefined);
+                    setEditing(true);
+                  }}
+                >
+                  <Pencil className="size-4" />
+                  編集
+                </Button>
+              )}
+            </div>
+            {finishError !== undefined && (
+              <p role="alert" className="text-destructive text-sm">
+                {finishError}
+              </p>
+            )}
+            {composing && (
+              <NewThreadComposer
+                api={api}
+                taskId={task.id}
+                models={models}
+                onStarted={onStarted}
+                onClose={() => {
+                  setComposing(false);
+                  // 閉じたら、開いたボタンにフォーカスを戻す
+                  requestAnimationFrame(() => newThreadButton.current?.focus());
+                }}
+              />
+            )}
+          </header>
 
-        <TaskTags
-          api={api}
-          task={task}
-          onChanged={onChanged}
-          onManageTags={onManageTags}
-        />
+          <TaskTags
+            api={api}
+            task={task}
+            onChanged={onChanged}
+            onManageTags={onManageTags}
+          />
 
-        {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
-        <TaskDescription
-          key={`description:${task.id}`}
-          api={api}
-          task={task}
-          onChanged={onChanged}
-        />
+          {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
+          <TaskDescription
+            key={`description:${task.id}`}
+            api={api}
+            task={task}
+            onChanged={onChanged}
+          />
 
-        <TaskProgress
-          api={api}
-          task={task}
-          onChanged={onChanged}
-          onOpenChat={onOpenChat}
-        />
+          <TaskProgress
+            api={api}
+            task={task}
+            onChanged={onChanged}
+            onOpenChat={onOpenChat}
+          />
 
-        <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
+          <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
 
-        <section aria-labelledby="task-threads" className="flex flex-col gap-3">
-          <h2
-            id="task-threads"
-            className="flex items-center gap-2 font-semibold text-base"
+          <section
+            aria-labelledby="task-threads"
+            className="flex flex-col gap-3"
           >
-            <MessageSquare className="size-4" />
-            最近のスレッド
-          </h2>
-          {threads.length === 0 ? (
-            <p className="text-muted-foreground text-sm">
-              まだスレッドがありません。
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-1">
-              {threads.slice(0, 5).map((chat) => (
-                <li key={chat.id}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
-                    onClick={() => onOpenChat(chat.id)}
-                  >
-                    <span className="truncate">
-                      {chat.title === "" ? "新しいスレッド" : chat.title}
-                    </span>
-                    <span className="shrink-0 text-muted-foreground text-xs">
-                      {new Date(chat.updatedAt).toLocaleString("ja-JP")}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+            <h2
+              id="task-threads"
+              className="flex items-center gap-2 font-semibold text-base"
+            >
+              <MessageSquare className="size-4" />
+              最近のスレッド
+            </h2>
+            {threads.length === 0 ? (
+              <p className="text-muted-foreground text-sm">
+                まだスレッドがありません。
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-1">
+                {threads.slice(0, 5).map((chat) => (
+                  <li key={chat.id}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+                      onClick={() => onOpenChat(chat.id)}
+                    >
+                      <span className="truncate">
+                        {chat.title === "" ? "新しいスレッド" : chat.title}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground text-xs">
+                        {new Date(chat.updatedAt).toLocaleString("ja-JP")}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </div>
-    </div>
+    </EditSessionContext.Provider>
   );
 };
 

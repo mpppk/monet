@@ -2,6 +2,7 @@ import { Check, Plus, Sparkles, Tag, Trash2, X } from "lucide-react";
 import { useContext, useEffect, useId, useState } from "react";
 import type { TaskTag } from "../../db/tag-repository.ts";
 import type { TagDto, TaskDto } from "../../router.ts";
+import { useEditSession } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { TagsContext } from "../lib/tags.ts";
 import { cn } from "../lib/utils.ts";
@@ -79,6 +80,9 @@ export const TaskTags = ({
     setPending(undefined);
   }, [task.tags]);
 
+  /** 概要の編集モードか（#375）。閲覧モードでは付け外しの操作を出さない。 */
+  const { editing: editMode } = useEditSession();
+
   const toggle = async (tag: TagDto, checked: boolean) => {
     const next = checked
       ? [...current, { id: tag.id, title: tag.title, origin: "user" as const }]
@@ -97,6 +101,9 @@ export const TaskTags = ({
     }
   };
 
+  // 閲覧モードでは、タグが無ければ省く（#375）
+  if (!editMode && current.length === 0) return null;
+
   return (
     <section aria-labelledby="task-tags" className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
@@ -107,16 +114,18 @@ export const TaskTags = ({
           <Tag className="size-4" />
           タグ
         </h2>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 px-2 text-xs"
-          aria-expanded={editing}
-          aria-controls={listId}
-          onClick={() => setEditing(!editing)}
-        >
-          {editing ? "閉じる" : "タグを編集"}
-        </Button>
+        {editMode && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            aria-expanded={editing}
+            aria-controls={listId}
+            onClick={() => setEditing(!editing)}
+          >
+            {editing ? "閉じる" : "タグを編集"}
+          </Button>
+        )}
       </div>
       {current.length === 0 ? (
         <p className="text-muted-foreground text-sm">タグはありません。</p>
@@ -135,22 +144,24 @@ export const TaskTags = ({
                 />
               )}
               {tag.title}
-              <button
-                type="button"
-                className="rounded-full text-muted-foreground hover:text-foreground"
-                aria-label={`タグ「${tag.title}」を外す`}
-                onClick={() => {
-                  const found = tags.find((item) => item.id === tag.id);
-                  if (found !== undefined) void toggle(found, false);
-                }}
-              >
-                <X className="size-3.5" />
-              </button>
+              {editMode && (
+                <button
+                  type="button"
+                  className="rounded-full text-muted-foreground hover:text-foreground"
+                  aria-label={`タグ「${tag.title}」を外す`}
+                  onClick={() => {
+                    const found = tags.find((item) => item.id === tag.id);
+                    if (found !== undefined) void toggle(found, false);
+                  }}
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
             </li>
           ))}
         </ul>
       )}
-      {editing && (
+      {editMode && editing && (
         <div
           id={listId}
           className="flex flex-col gap-1 rounded-md border p-2 text-sm"
