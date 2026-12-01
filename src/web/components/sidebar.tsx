@@ -56,7 +56,9 @@ import {
   saveFilterState,
   showsTaskWithoutThreads,
   showsThread,
+  showsUnassignedThread,
   threadStateOf,
+  withoutTaskConditions,
 } from "../lib/thread-filter.ts";
 import { cn } from "../lib/utils.ts";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
@@ -633,6 +635,8 @@ export const Sidebar = ({
   };
   const filter = filterState.current;
   const filtering = !isEmptyFilter(filter);
+  /** 未所属のスレッドに使う条件があるか（タスクについての条件だけなら、ふだんどおり出す。#377）。 */
+  const unassignedFiltering = !isEmptyFilter(withoutTaskConditions(filter));
   /** 「未所属のスレッド」の行を出すか（#362）。 */
   const showUnassigned = filterState.showUnassigned;
   /** スレッドの状態で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
@@ -738,8 +742,11 @@ export const Sidebar = ({
       archived: group.branches.some((chat) => chat.archivedAt !== null),
     };
   };
+  // 未所属のスレッドには、タスクについての条件を使わない（#377）
   const shownGroups = groups.filter((group) =>
-    showsThread(filter, subjectOf(group)),
+    group.primary.taskId === null
+      ? showsUnassignedThread(filter, subjectOf(group))
+      : showsThread(filter, subjectOf(group)),
   );
   const threadsOf = (owner: string | null) =>
     shownGroups.filter((group) => group.primary.taskId === owner);
@@ -1277,27 +1284,28 @@ export const Sidebar = ({
             {groupByEnvironment &&
               orphans.map((orphan) => renderTask(orphan, 0))}
             {/* 「未所属のスレッドを表示」をオフにしていれば、条件にかかわらず行ごと外す（#362） */}
-            {showUnassigned && (!filtering || unassignedThreads.length > 0) && (
-              <li data-unassigned>
-                <TreeRow
-                  level={0}
-                  expanded={unassignedOpen}
-                  onToggle={() => toggle("unassigned")}
-                  icon={<MessagesSquare />}
-                  label="未所属のスレッド"
-                  actions={
-                    <RowAction
-                      label="未所属に新しいスレッド"
-                      onClick={() => onNewInTask(null)}
-                    >
-                      <MessageSquarePlus className="size-3.5" />
-                    </RowAction>
-                  }
-                />
-                {unassignedOpen &&
-                  renderThreads(unassignedThreads, 1, undefined)}
-              </li>
-            )}
+            {showUnassigned &&
+              (!unassignedFiltering || unassignedThreads.length > 0) && (
+                <li data-unassigned>
+                  <TreeRow
+                    level={0}
+                    expanded={unassignedOpen}
+                    onToggle={() => toggle("unassigned")}
+                    icon={<MessagesSquare />}
+                    label="未所属のスレッド"
+                    actions={
+                      <RowAction
+                        label="未所属に新しいスレッド"
+                        onClick={() => onNewInTask(null)}
+                      >
+                        <MessageSquarePlus className="size-3.5" />
+                      </RowAction>
+                    }
+                  />
+                  {unassignedOpen &&
+                    renderThreads(unassignedThreads, 1, undefined)}
+                </li>
+              )}
           </ul>
         </nav>
       )}
