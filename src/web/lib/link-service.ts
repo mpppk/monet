@@ -27,3 +27,9 @@ export const linkServiceOf = (
   }
   return undefined;
 };
+
+/**
+ * 画面から読み込む、Slack の公式のマークの URL（同じオリジン。#297）。
+ * サーバが Slack から取得してキャッシュしたものを返す（src/server/service-icons.ts）。
+ */
+export const SLACK_ICON_PATH = "/service-icons/slack.png";

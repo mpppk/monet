@@ -9,6 +9,7 @@ import {
 } from "./access-control.ts";
 import { AUTH_MODE_PATH, type AuthMode } from "./auth-mode.ts";
 import { pwaRoutes } from "./pwa-assets.ts";
+import { SLACK_ICON_PATH, type SlackIconCache } from "./service-icons.ts";
 
 export class PortInUseError extends ErrorFactory({
   name: "PortInUseError",
@@ -32,6 +33,8 @@ export type StartServerOptions = {
   index?: Bun.HTMLBundle;
   /** 開発時は HMR を有効にする。 */
   development?: boolean;
+  /** 本文リンクの Slack のアイコン（#297）。省略時は返さない（画面はラベルだけにする）。 */
+  slackIcon?: Pick<SlackIconCache, "response">;
 };
 
 export type RunningServer = {
@@ -84,6 +87,21 @@ export const startServer = (
               return matched
                 ? response
                 : new Response("Not found", { status: 404 });
+            },
+            // 本文リンクの Slack のアイコン（#297）。<img> で読むのでトークンは付かない。
+            // 中身は公開されているマークなので、ホストだけ確かめる
+            [SLACK_ICON_PATH]: (request) => {
+              const access = checkLocalRequest(request, actualPort);
+              if (Result.isFailure(access)) {
+                return accessErrorResponse(access.error);
+              }
+              return (
+                options.slackIcon?.response() ??
+                new Response("Not found", {
+                  status: 404,
+                  headers: { "cache-control": "no-store" },
+                })
+              );
             },
             [AUTH_MODE_PATH]: (request) => {
               const access = checkLocalRequest(request, actualPort);

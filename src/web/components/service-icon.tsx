@@ -1,4 +1,5 @@
-import type { LinkService } from "../lib/link-service.ts";
+import { useState } from "react";
+import { type LinkService, SLACK_ICON_PATH } from "../lib/link-service.ts";
 
 /**
  * Cosense の公式アイコン（#297）。Helpfeel のプレスキット「Helpfeel Cosense ロゴ」の Icons
@@ -20,26 +21,41 @@ const CosenseIcon = () => (
   />
 );
 
-/** Slack のアイコン（4 色の羽根）。 */
-const SlackIcon = () => (
-  <svg viewBox="0 0 16 16" className="size-full" aria-hidden="true">
-    <rect x="6.2" y="0.8" width="2.6" height="7" rx="1.3" fill="#36c5f0" />
-    <rect x="8.2" y="6.2" width="7" height="2.6" rx="1.3" fill="#2eb67d" />
-    <rect x="7.2" y="8.2" width="2.6" height="7" rx="1.3" fill="#ecb22e" />
-    <rect x="0.8" y="7.2" width="7" height="2.6" rx="1.3" fill="#e01e5a" />
-  </svg>
+/**
+ * Slack の公式のマーク（#297）。Slack のブランド利用規約により同梱せず、Slack が配信しているマークを
+ * monet のサーバ経由で読み込む（サーバが保存して使い回し、ブラウザにも強くキャッシュさせる）。
+ * 読み込めなければ（オフラインなど）、アイコンを出さずにラベルだけにする。
+ */
+const SlackIcon = ({ onError }: { onError: () => void }) => (
+  <img
+    src={SLACK_ICON_PATH}
+    alt=""
+    width={64}
+    height={64}
+    className="size-full object-contain"
+    draggable={false}
+    onError={onError}
+  />
 );
 
 /**
  * 本文のリンクの先頭に付ける、リンク先のサービスのアイコン（#275）。
  * 装飾なので読み上げない（リンクのラベルを読み上げる）。
  */
-export const ServiceIcon = ({ service }: { service: LinkService }) => (
-  <span
-    aria-hidden="true"
-    data-link-service={service}
-    className="mr-0.5 inline-block size-[1em] translate-y-[0.125em] align-baseline"
-  >
-    {service === "cosense" ? <CosenseIcon /> : <SlackIcon />}
-  </span>
-);
+export const ServiceIcon = ({ service }: { service: LinkService }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <span
+      aria-hidden="true"
+      data-link-service={service}
+      className="mr-0.5 inline-block size-[1em] translate-y-[0.125em] align-baseline"
+    >
+      {service === "cosense" ? (
+        <CosenseIcon />
+      ) : (
+        <SlackIcon onError={() => setFailed(true)} />
+      )}
+    </span>
+  );
+};

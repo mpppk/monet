@@ -51,6 +51,7 @@ import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
 import { createPresence } from "../../src/server/presence.ts";
 import { startServer } from "../../src/server/server.ts";
+import { createSlackIconCache } from "../../src/server/service-icons.ts";
 import {
   createAutoTagger,
   environmentOfTask,
@@ -329,6 +330,16 @@ const claude = createClaudeStatus(
 );
 
 const started = startServer({
+  // Slack のアイコン（#297）。E2E では Slack に取りに行かず、テスト用の画像を返す
+  slackIcon: createSlackIconCache({
+    cacheDir: undefined,
+    fetch: async () =>
+      new Response(
+        await Bun.file(
+          new URL("../fixtures/images/red-7.png", import.meta.url),
+        ).arrayBuffer(),
+      ),
+  }),
   port: E2E_PORT,
   token: NO_AUTH ? null : E2E_TOKEN,
   router,
