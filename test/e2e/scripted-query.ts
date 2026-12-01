@@ -25,6 +25,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  * - Wiki の参照資料付き: 「参照: [タイトル](wiki:ID)…」と、渡していないページへの偽の引用を返す
  * - 「タスクへのリンク」を含む: 参照情報のタスクへのリンク（`[名前](task:<ID>)`）と、存在しない
  *   タスクへのリンク、コードの中の書き方の例を返す（#363）
+ * - 進捗の状態の変更の依頼（<monet-task-request>。#372）: 1.5 秒待ってから、タスク管理スレッドの
+ *   update_task で依頼どおりに状態を変える。理由に「変えない」を含むと、変えずに答える
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -264,7 +266,33 @@ export const createScriptedQuery = (): QueryFunction => {
       } as unknown as SDKMessage;
 
       const wikiWrite = /Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
-      if (wikiWrite !== null && !text.includes("<")) {
+      const statusRequest =
+        /<monet-task-request>\n([\s\S]*?)\n<\/monet-task-request>/.exec(
+          text,
+        )?.[1];
+      if (statusRequest !== undefined) {
+        // 進捗の状態の変更の依頼（#372）。少し待ってから（処理中の表示の確認用）、
+        // タスク管理スレッドのツールで状態を変える。理由に「変えない」を含むと変えずに終わる
+        const request = JSON.parse(statusRequest) as {
+          task: { id: string };
+          to: string;
+          reason: string;
+        };
+        // 理由に「ゆっくり」を含むと長く待つ（取り消しの確認用。次の依頼を予約に残す）
+        await sleep(request.reason.includes("ゆっくり") ? 6000 : 1500);
+        if (request.reason.includes("変えない")) {
+          yield* textMessage(
+            ["依頼の内容を確かめましたが、状態は変えません。"],
+            0,
+          );
+        } else {
+          yield* toolCall("task_manager", "update_task", {
+            task_id: request.task.id,
+            status: request.to,
+          });
+          yield* textMessage([`状態を ${request.to} に変更しました。`], 0);
+        }
+      } else if (wikiWrite !== null && !text.includes("<")) {
         const [, title = "", body = ""] = wikiWrite;
         const listed = await callWikiTool("list_pages", {});
         const existing = new RegExp(

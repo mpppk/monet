@@ -67,6 +67,7 @@ describe("タスクの更新イベント（#313）", () => {
       enabled: false,
       chatId: null,
       skill: null,
+      requestStatusChanges: true,
     });
     const enabled = unwrap(service.update({ enabled: true }));
     expect(enabled.chatId).not.toBeNull();
@@ -80,12 +81,22 @@ describe("タスクの更新イベント（#313）", () => {
       enabled: false,
       chatId,
       skill: null,
+      requestStatusChanges: true,
     });
     expect(unwrap(service.update({ enabled: true })).chatId).toBe(chatId);
     expect(unwrap(service.update({ skill: "task-sync" })).skill).toBe(
       "task-sync",
     );
     expect(unwrap(service.update({ skill: "" })).skill).toBeNull();
+    // 進捗の状態の変更を AI に依頼するか（#372）。ほかの項目を変えても保つ
+    expect(
+      unwrap(service.update({ requestStatusChanges: false }))
+        .requestStatusChanges,
+    ).toBe(false);
+    expect(unwrap(service.update({ enabled: true })).requestStatusChanges).toBe(
+      false,
+    );
+    unwrap(service.update({ requestStatusChanges: true }));
     // スレッドを消したら、次に有効にしたときに作り直す
     unwrap(service.update({ enabled: false }));
     chats.deleteChat(chatId);

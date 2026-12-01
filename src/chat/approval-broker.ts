@@ -4,7 +4,10 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { TASK_READ_TOOL_NAMES } from "../task/tool-names.ts";
+import {
+  TASK_MANAGER_READ_TOOL_NAMES,
+  TASK_READ_TOOL_NAMES,
+} from "../task/tool-names.ts";
 import { WIKI_READ_TOOL_NAMES } from "../wiki/tool-names.ts";
 import {
   isReadInWorkspace,
@@ -26,6 +29,7 @@ export const AUTO_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   "TodoWrite",
   ...WIKI_READ_TOOL_NAMES,
   ...TASK_READ_TOOL_NAMES,
+  ...TASK_MANAGER_READ_TOOL_NAMES,
 ]);
 
 export type ApprovalStatus = "pending" | "allowed" | "denied";
@@ -75,6 +79,15 @@ type Pending = {
 export const createApprovalBroker = (
   options: {
     onPendingChange?: (chatId: string, pendingCount: number) => void;
+    /**
+     * 会話ごとに、承認を求めずに許可するツールの呼び出し（#372。タスク管理スレッドで、
+     * 利用者が画面で頼んだとおりに進捗の状態を変えるときなど）。
+     */
+    autoAllow?: (
+      chatId: string,
+      toolName: string,
+      input: Record<string, unknown>,
+    ) => boolean;
   } = {},
 ) => {
   const pending = new Map<string, Pending>();
@@ -129,6 +142,9 @@ export const createApprovalBroker = (
               workspace,
             }))
         ) {
+          return Promise.resolve({ behavior: "allow", updatedInput: input });
+        }
+        if (options.autoAllow?.(chatId, toolName, input) === true) {
           return Promise.resolve({ behavior: "allow", updatedInput: input });
         }
         if (context.signal.aborted) {

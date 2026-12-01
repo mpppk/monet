@@ -67,6 +67,10 @@ import taskWiki from "./migrations/0026_task_private_wiki.sql" with {
 
 import taskTags from "./migrations/0027_task_tags.sql" with { type: "text" };
 
+import taskStatusRequests from "./migrations/0028_task_status_requests.sql" with {
+  type: "text",
+};
+
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
  * SQL はバイナリに埋め込む（実行時に drizzle-kit は使わない）。
@@ -100,6 +104,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0025_task_snooze", sql: taskSnooze },
   { name: "0026_task_private_wiki", sql: taskWiki },
   { name: "0027_task_tags", sql: taskTags },
+  { name: "0028_task_status_requests", sql: taskStatusRequests },
 ];
 
 /**
