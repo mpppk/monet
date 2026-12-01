@@ -477,6 +477,17 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
   await expect(group("障害調査")).toContainText("タグ検証の雑務");
   await expect(group("性能改善")).toContainText("検索の性能改善");
   await expect(group("性能改善")).not.toContainText("ログインの障害調査");
+  // タグごとにまとめているときは、見出しでタグが分かるので、タスクの行（ピン留めを含む）にタグを出さない（#378）
+  const treeTags = page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .locator("[data-task-tags]");
+  await openTaskMenu(page, "ログインの障害調査", "ピン留め");
+  await expect(
+    page
+      .getByRole("navigation", { name: "スレッド一覧" })
+      .locator(":scope > ul > li[data-task-pinned]"),
+  ).toContainText("ログインの障害調査");
+  await expect(treeTags).toHaveCount(0);
   await page.reload();
   await expect(group("性能改善")).toContainText("検索の性能改善");
   await filterButton.click();
@@ -485,6 +496,10 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
     .selectOption({ label: "環境ごと" });
   await page.keyboard.press("Escape");
   await expect(group("性能改善")).toHaveCount(0);
+  // 環境ごとにまとめると、行にタグを出す（ピン留めの行にも）
+  await expect(treeTags.filter({ hasText: "障害調査" })).not.toHaveCount(0);
+  await expect(taskRow(page, "検索の性能改善")).toContainText("性能改善");
+  await openTaskMenu(page, "ログインの障害調査", "ピン留めを解除");
 
   // カンバンをタグで絞り込み、URL に残す
   await page.getByRole("button", { name: "タスク一覧" }).click();
