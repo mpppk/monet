@@ -165,7 +165,19 @@ export const CommandPalette = ({
                 >
                   {command.icon}
                 </span>
-                <span className="min-w-0 flex-1 truncate">{command.label}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {command.label}
+                  {/* 読み上げで操作名と補足がつながらないよう、区切りを入れる */}
+                  {command.detail !== undefined && " "}
+                  {command.detail !== undefined && (
+                    <span
+                      data-command-detail
+                      className="ml-1 text-muted-foreground text-xs"
+                    >
+                      {command.detail}
+                    </span>
+                  )}
+                </span>
                 {command.shortcut !== undefined && (
                   <kbd className="shrink-0 text-muted-foreground text-xs">
                     {command.shortcut}

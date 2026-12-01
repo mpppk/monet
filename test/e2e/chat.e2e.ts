@@ -6458,6 +6458,58 @@ test("環境のタスクは Wiki を共有し、サイドバーで環境ごと�
   await expect(environmentRow(page, "共通環境")).toHaveCount(0);
 });
 
+test("コマンドパレットの「新しいスレッド」に作成先のタスク（または未所属）を出し、そこに作る（#379）", async ({
+  page,
+}) => {
+  await open(page);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const option = palette.getByRole("option", { name: /^新しいスレッド/ });
+  const openPalette = async () => {
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(palette).toBeVisible();
+    await search.fill("新しいスレッド");
+  };
+
+  // タスクの概要から開くと、そのタスクを作成先として出し、そこに作る
+  await createTask(page, "作成先の確認");
+  await openPalette();
+  await expect(option.locator("[data-command-detail]")).toHaveText(
+    "作成先: 作成先の確認",
+  );
+  // キーボードで選んだときも、候補の名前（読み上げ）で作成先が分かる
+  await expect(option).toHaveAccessibleName(
+    "新しいスレッド 作成先: 作成先の確認",
+  );
+  await expect(search).toHaveAttribute(
+    "aria-activedescendant",
+    (await option.getAttribute("id")) ?? "",
+  );
+  await search.press("Enter");
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(taskItem(page, "作成先の確認")).toContainText("新しいスレッド");
+
+  // タスクに属するスレッドから開いても、そのタスク
+  await send(page, "作成先のスレッド");
+  await idle(page);
+  await openPalette();
+  await expect(option.locator("[data-command-detail]")).toHaveText(
+    "作成先: 作成先の確認",
+  );
+  await search.press("Escape");
+
+  // タスク一覧から開くと「未所属」。実行すると未所属のスレッドを作る
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+  await openPalette();
+  await expect(option.locator("[data-command-detail]")).toHaveText(
+    "作成先: 未所属",
+  );
+  await search.press("Enter");
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(unassignedItem(page)).toContainText("新しいスレッド");
+});
+
 test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操作をキーボードとクリックで実行できる（#243）", async ({
   page,
 }) => {
@@ -6477,7 +6529,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await expect(palette).toBeVisible();
   await expect(search).toBeFocused();
   await expect(options).toHaveText([
-    "新しいスレッド",
+    "新しいスレッド 作成先: 未所属",
     "スレッド・タスク・ノートを検索",
     "タスク一覧",
     "新しいタスク",
