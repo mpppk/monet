@@ -3100,6 +3100,17 @@ test("タスクの概要は閲覧モードで開き、「編集」で入力欄�
   await finish.click();
   await expect(edit).toBeVisible();
 
+  // 閲覧モードのまま、保存済みのゴールで実行できる
+  await page
+    .getByRole("region", { name: "ゴールの実行" })
+    .getByRole("button", { name: "実行" })
+    .click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(
+    page.getByText("Goal set: 設計資料がレビューされる"),
+  ).toBeVisible();
+  await idle(page);
+
   // 空の任意の項目は、閲覧モードでは省く
   await createTask(page, "まだ空のタスク");
   await finish.click();
