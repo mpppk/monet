@@ -210,6 +210,35 @@ export const showsThread = (
   (fieldsOf(group).has("archived") || !subject.archived) &&
   matchesFilter(group, subject);
 
+/** 所属タスクについての条件の項目（未所属のスレッドには使わない。#377）。 */
+export const TASK_FIELDS: ReadonlySet<FilterField> = new Set<FilterField>([
+  "environment",
+  "taskStatus",
+  "tag",
+]);
+
+/**
+ * 所属タスクについての条件（環境・タスクの進捗・タグ）を取り除いた式（#377）。
+ * 条件が無くなったグループも取り除く。AND・OR の組み合わせや入れ子はそのまま残す。
+ */
+export const withoutTaskConditions = (group: FilterGroup): FilterGroup => ({
+  ...group,
+  rules: group.rules.flatMap((item): (FilterRule | FilterGroup)[] => {
+    if (!isGroup(item)) return TASK_FIELDS.has(item.field) ? [] : [item];
+    const inner = withoutTaskConditions(item);
+    return isEmptyFilter(inner) ? [] : [inner];
+  }),
+});
+
+/**
+ * 未所属のスレッドを出すか（#377）。所属タスクが無いので、タスクについての条件は使わず、
+ * スレッドの状態・アーカイブの条件だけで決める。
+ */
+export const showsUnassignedThread = (
+  group: FilterGroup,
+  subject: FilterSubject,
+): boolean => showsThread(withoutTaskConditions(group), subject);
+
 /**
  * スレッドが無くてもタスクを出すか。環境・タスクの進捗だけで絞り込んでいるときだけ、
  * 条件に合うタスクを出す（スレッドの状態・アーカイブはスレッドが無いと決まらないため）。

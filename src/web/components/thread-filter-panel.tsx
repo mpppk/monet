@@ -611,7 +611,10 @@ export const ThreadFilterPanel = ({
               </select>
             </label>
           )}
-          <label className="flex items-center gap-1.5 text-xs">
+          <label
+            className="flex items-center gap-1.5 text-xs"
+            title="未所属のスレッドには、タスクの進捗・環境・タグの条件を使いません"
+          >
             <input
               type="checkbox"
               className="size-3.5 accent-primary"
