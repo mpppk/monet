@@ -6509,6 +6509,16 @@ test("コマンドパレットから、左ペインのタスクのスレッド�
   await expect(thread("一括開閉A", "Aの質問")).toBeVisible();
   await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
 
+  // ほかのテストのタスクも同じ左ペインに出るので、まずすべて開いておく（すでに全部開いていれば展開は無効）
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("スレッド一覧");
+  await expect(expand).toBeVisible();
+  if ((await expand.getAttribute("aria-disabled")) === "true") {
+    await search.press("Escape");
+  } else {
+    await expand.click();
+  }
+  await expect(palette).toHaveCount(0);
   // すべて開いているので、展開はできない。折りたたむと閉じ、再読み込みしても閉じたまま
   await expectAvailable(false, true);
   await run(collapse);
