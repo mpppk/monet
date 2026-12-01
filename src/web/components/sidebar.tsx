@@ -46,6 +46,10 @@ import { TagsContext } from "../lib/tags.ts";
 import { sortTasks } from "../lib/task-sort.ts";
 import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import {
+  registerTaskThreadToggle,
+  type TaskThreadToggleTarget,
+} from "../lib/task-thread-toggle.ts";
+import {
   type FilterState,
   type FilterSubject,
   fieldsOf,
@@ -642,6 +646,9 @@ export const Sidebar = ({
   /** スレッドの状態で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
   const threadFiltering =
     fieldsOf(filter).has("threadState") || fieldsOf(filter).has("archived");
+  useEffect(() => {
+    if (!threadFiltering) setFilterCollapsed(new Set());
+  }, [threadFiltering]);
   // アーカイブしたタスクは、タスク一覧の「アーカイブ済み」から開く（#241）
   const activeTasks = tasks.filter((item) => item.archivedAt === null);
   const searchId = useId();
@@ -707,6 +714,13 @@ export const Sidebar = ({
       saveExpanded(next);
       return next;
     });
+  /**
+   * スレッドの状態で絞り込んでいる間に閉じたタスク（#382）。絞り込み中は当てはまるタスクを開いて出すが、
+   * 閉じる操作をしたら閉じたままにする。絞り込みをやめたら忘れる。
+   */
+  const [filterCollapsed, setFilterCollapsed] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // 開いた会話・タスクが見えるように、その親を開く。
   // タスクの概要・Wiki を開いただけなら、タスクのスレッド一覧の開閉は変えない（#312）
   const environmentOfTask = task?.environmentId ?? undefined;
@@ -841,12 +855,63 @@ export const Sidebar = ({
       </ul>
     );
 
+  /** タスクのスレッド一覧を開いているか（絞り込み中に閉じたものは閉じたまま。#382）。 */
+  const isTaskOpen = (key: string) =>
+    isExpanded(expanded, key) || (threadFiltering && !filterCollapsed.has(key));
+  /** タスクのスレッド一覧をまとめて開閉する（個別の開閉と同じく保存する。#382）。 */
+  const setTasksOpen = (keys: readonly string[], open: boolean) => {
+    setExpanded((current) => {
+      const next = { ...current };
+      for (const key of keys) next[key] = open;
+      saveExpanded(next);
+      return next;
+    });
+    setFilterCollapsed((current) => {
+      const next = new Set(current);
+      for (const key of keys) {
+        if (open || !threadFiltering) next.delete(key);
+        else next.add(key);
+      }
+      return next;
+    });
+  };
+  const toggleTask = (key: string) => setTasksOpen([key], !isTaskOpen(key));
+  // コマンドパレットの一括開閉（#382）。対象は、いまの絞り込みで出すスレッドがあるタスク
+  // （まとめ方によらず。タグごとに複数のグループに出るタスクも、開閉は 1 つを共有する）
+  const taskToggleRef = useRef<() => TaskThreadToggleTarget>(undefined);
+  taskToggleRef.current = () => {
+    const keys = [
+      ...new Set(
+        visibleTasks
+          .filter((item) => threadsOf(item.id).length > 0)
+          .map((item) => `task:${item.id}`),
+      ),
+    ];
+    return {
+      total: keys.length,
+      openCount: keys.filter(isTaskOpen).length,
+      setAll: (open) => setTasksOpen(keys, open),
+    };
+  };
+  useEffect(
+    () =>
+      registerTaskThreadToggle(
+        () =>
+          taskToggleRef.current?.() ?? {
+            total: 0,
+            openCount: 0,
+            setAll: () => {},
+          },
+      ),
+    [],
+  );
+
   const renderTask = (item: TaskDto, level: number) => {
     const key = `task:${item.id}`;
     const threads = threadsOf(item.id);
     // 表示するスレッドが無いタスクは開閉しない（矢印も出さない。#312）
     const expandable = threads.length > 0;
-    const open = expandable && (isExpanded(expanded, key) || threadFiltering);
+    const open = expandable && isTaskOpen(key);
     // 畳んでいる間は、隠れたスレッド（分岐を含む）の生成中をタスクの行に 1 つだけ出す（#323）
     const runningWhileCollapsed =
       !open &&
@@ -918,7 +983,7 @@ export const Sidebar = ({
           level={level}
           expanded={open}
           expandable={expandable}
-          onToggle={() => toggle(key)}
+          onToggle={() => toggleTask(key)}
           // 名前を押すとタスクの概要を開く（開閉の状態は変えない。#312）
           onOpen={() => onOpenTask(item.id)}
           icon={<LayoutDashboard />}
