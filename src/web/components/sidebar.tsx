@@ -882,8 +882,9 @@ export const Sidebar = ({
             </span>,
           ]
         : []),
-      // タグ（#361）。行が狭いので 1 つだけ出し、残りは「+N」にまとめる
-      ...(item.tags.length > 0
+      // タグ（#361）。行が狭いので 1 つだけ出し、残りは「+N」にまとめる。
+      // タグごとにまとめているときは、見出しでタグが分かるので出さない（ピン留めの行も。#378）
+      ...(item.tags.length > 0 && !groupByTag
         ? [
             <TagChips
               key="tags"
