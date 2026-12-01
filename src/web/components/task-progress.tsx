@@ -1,5 +1,12 @@
 import { ClipboardList, Play, Square } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { GoalRunState, TaskStatus } from "../../db/schema.ts";
 import type { GoalRunDto, TaskDto } from "../../router.ts";
 import {
@@ -9,6 +16,7 @@ import {
   type TaskPriority,
 } from "../../task/priority.ts";
 import { type AutosaveState, createAutosaver } from "../lib/autosave.ts";
+import { useEditSession, useFlushOnFinish } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
   formatDateTime,
@@ -114,6 +122,26 @@ export const TaskDescription = ({
     },
     [saver],
   );
+  // 「編集を終了」の前に、待っている変更を保存する（#375）
+  const { editing } = useEditSession();
+  useFlushOnFinish(() => saver.flush());
+
+  if (!editing) {
+    // 閲覧モードでは本文として出し、空なら省く（#375）
+    return task.description.trim() === "" ? null : (
+      <section aria-labelledby={id} className="flex flex-col gap-2">
+        <h2 id={id} className="font-semibold">
+          説明
+        </h2>
+        <p
+          data-task-field="description"
+          className="whitespace-pre-wrap break-words text-sm"
+        >
+          {task.description}
+        </p>
+      </section>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2">
@@ -214,6 +242,10 @@ export const TaskProgress = ({
     [saver],
   );
 
+  // 「編集を終了」の前に、待っている変更を保存する（#375）
+  const { editing } = useEditSession();
+  useFlushOnFinish(() => saver.flush());
+
   const changeDueDate = (value: string) => {
     setDueDate(value);
     saver.set("dueDate", value);
@@ -251,6 +283,17 @@ export const TaskProgress = ({
       setSendingStatus(false);
     }
   };
+
+  if (!editing) {
+    return (
+      <TaskProgressView
+        api={api}
+        task={task}
+        onChanged={onChanged}
+        onOpenChat={onOpenChat}
+      />
+    );
+  }
 
   return (
     <section aria-labelledby="task-progress" className="flex flex-col gap-3">
@@ -406,6 +449,104 @@ export const TaskProgress = ({
     </section>
   );
 };
+
+/** 閲覧モードの値の行（#375）。 */
+const ViewRow = ({
+  label,
+  field,
+  children,
+}: {
+  label: string;
+  field: string;
+  children: ReactNode;
+}) => (
+  <div className="flex items-start gap-3 text-sm">
+    <dt className="w-24 shrink-0 text-muted-foreground">{label}</dt>
+    <dd data-task-field={field} className="min-w-0 flex-1">
+      {children}
+    </dd>
+  </div>
+);
+
+/**
+ * 閲覧モードの進捗（#375）。状態・優先度・完了期限は値やバッジで、ゴールと進捗メモは本文として出す。
+ * 空の任意の項目は省く。ゴールの「実行」「停止」は閲覧モードでも使える。
+ */
+const TaskProgressView = ({
+  api,
+  task,
+  onChanged,
+  onOpenChat,
+}: {
+  api: ApiClient;
+  task: TaskDto;
+  onChanged: () => Promise<void>;
+  onOpenChat: (chatId: string) => void;
+}) => (
+  <section aria-labelledby="task-progress" className="flex flex-col gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2
+        id="task-progress"
+        className="flex items-center gap-2 font-semibold text-base"
+      >
+        <ClipboardList className="size-4" />
+        進捗
+      </h2>
+      <span className="text-muted-foreground text-xs">
+        最終更新: {formatDateTime(task.progressUpdatedAt)}
+      </span>
+    </div>
+    <dl className="flex flex-col gap-3">
+      <ViewRow label="状態" field="status">
+        <span className="flex flex-wrap items-center gap-2">
+          <TaskStatusBadge status={task.status} />
+          <StatusRequestNotice
+            api={api}
+            task={task}
+            onChanged={onChanged}
+            onOpenChat={onOpenChat}
+          />
+        </span>
+      </ViewRow>
+      {task.snoozedUntil !== null && task.snoozeTarget !== null && (
+        <ViewRow label="スヌーズ" field="snooze">
+          <time dateTime={new Date(task.snoozedUntil).toISOString()}>
+            {formatDateTime(task.snoozedUntil)}
+          </time>
+          に「{TASK_STATUS_LABELS[task.snoozeTarget]}」に戻す
+        </ViewRow>
+      )}
+      {task.priority !== null && (
+        <ViewRow label="優先度" field="priority">
+          {TASK_PRIORITY_LABELS[task.priority]}
+        </ViewRow>
+      )}
+      {task.dueDate !== null && (
+        <ViewRow label="完了期限" field="dueDate">
+          <time dateTime={task.dueDate}>{task.dueDate}</time>
+        </ViewRow>
+      )}
+      {task.nextAction.trim() !== "" && (
+        <ViewRow label="ゴール" field="goal">
+          <p className="whitespace-pre-wrap break-words">{task.nextAction}</p>
+        </ViewRow>
+      )}
+      {task.progressNote.trim() !== "" && (
+        <ViewRow label="進捗メモ" field="progressNote">
+          <p className="whitespace-pre-wrap break-words">{task.progressNote}</p>
+        </ViewRow>
+      )}
+    </dl>
+    <GoalRunPanel
+      api={api}
+      task={task}
+      goal={task.nextAction.trim()}
+      saveGoal={() => Promise.resolve(true)}
+      onChanged={onChanged}
+      onOpenChat={onOpenChat}
+    />
+  </section>
+);
 
 const GOAL_RUN_LABELS: Record<GoalRunState, string> = {
   running: "実行中",
