@@ -297,7 +297,7 @@ describe("依頼どおりの変更の承認（#372）", () => {
       isRequestedChange: () => match,
     }) as unknown as TaskStatusRequests;
 
-  test("状態だけを依頼どおりに変える update_task は、承認を求めない", () => {
+  test("依頼どおりに状態を変える update_task は、承認を求めない（進捗メモも一緒に書ける）", () => {
     const allow = allowRequestedStatusChange(() => requests(true));
     expect(
       allow("chat", TASK_MANAGER_TOOL_NAMES.updateTask, {
@@ -305,12 +305,20 @@ describe("依頼どおりの変更の承認（#372）", () => {
         status: "done",
       }),
     ).toBe(true);
-    // 状態以外も変える・ほかのツール・不正な状態は承認を求める
+    // 進捗メモを一緒に書くのは許す
     expect(
       allow("chat", TASK_MANAGER_TOOL_NAMES.updateTask, {
         task_id: "t",
         status: "done",
         progress_note: "メモ",
+      }),
+    ).toBe(true);
+    // ゴールも変える・ほかのツール・不正な状態は承認を求める
+    expect(
+      allow("chat", TASK_MANAGER_TOOL_NAMES.updateTask, {
+        task_id: "t",
+        status: "done",
+        goal: "別のゴール",
       }),
     ).toBe(false);
     expect(

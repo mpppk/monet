@@ -1,10 +1,18 @@
 import { LoaderCircle, MessageSquare, X } from "lucide-react";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import type { StatusRequestDto, TaskDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
 import { Button } from "./ui/button.tsx";
+
+/**
+ * 承認を待っている会話（#372）。依頼を送ったタスク管理スレッドが、ツールの承認を待っていることを
+ * タスク画面・カンバンに出すのに使う。
+ */
+export const AwaitingApprovalContext = createContext<ReadonlySet<string>>(
+  new Set(),
+);
 
 /** 結果を待っている（予約・送信済みの）依頼か（#372）。 */
 export const isActiveStatusRequest = (
@@ -41,6 +49,7 @@ export const StatusRequestNotice = ({
   compact?: boolean;
 }) => {
   const request = task.pendingStatusRequest;
+  const awaitingApproval = useContext(AwaitingApprovalContext);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   if (request === null) return null;
@@ -76,6 +85,23 @@ export const StatusRequestNotice = ({
           <StatusRequestSpinner className={compact ? "size-3.5" : undefined} />
           {compact ? `→ ${to}` : `「${to}」に変更中…`}
         </span>
+        {request.state === "sent" && awaitingApproval.has(request.chatId) && (
+          <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+            {compact
+              ? "承認待ち"
+              : "タスク管理スレッドで、ツールの承認を待っています。"}
+            {onOpenChat !== undefined && !compact && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onOpenChat(request.chatId)}
+              >
+                <MessageSquare className="size-3.5" />
+                スレッドを開く
+              </Button>
+            )}
+          </span>
+        )}
         {request.state === "queued" && (
           <Button
             size="sm"

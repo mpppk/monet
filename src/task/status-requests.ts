@@ -440,15 +440,18 @@ export const createTaskStatusRequestsForDb = (
 };
 
 /**
- * 承認の自動許可（#372）。タスク管理スレッドで、Claude が送った依頼どおりに状態だけを変える
- * update_task は、承認を求めない（利用者がすでに画面で頼んでいるため）。それ以外の変更は承認を求める。
+ * 承認の自動許可（#372）。タスク管理スレッドで、Claude が送った依頼どおりに状態を変える
+ * update_task は、承認を求めない（利用者がすでに画面で頼んでいるため）。進捗メモを一緒に書くのも許す。
+ * それ以外の変更（ゴール・ほかの状態・ほかのタスク）は承認を求める。
  */
 export const allowRequestedStatusChange =
   (requests: () => TaskStatusRequests | undefined) =>
   (chatId: string, toolName: string, input: Record<string, unknown>) => {
     if (toolName !== TASK_MANAGER_TOOL_NAMES.updateTask) return false;
-    const { task_id: taskId, status, ...rest } = input;
+    const { task_id: taskId, status, progress_note: note, ...rest } = input;
     if (typeof taskId !== "string" || typeof status !== "string") return false;
+    // 進捗メモの記録は、状態の変更に添える処理として一緒に許す（ゴールなどほかの項目は承認を求める）
+    if (note !== undefined && typeof note !== "string") return false;
     if (Object.values(rest).some((value) => value !== undefined)) return false;
     return (
       isTaskStatus(status) &&
