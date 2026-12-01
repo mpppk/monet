@@ -6,6 +6,11 @@ export type PaletteCommand = {
   keywords: readonly string[];
   /** 右端に出すショートカット。 */
   shortcut?: string;
+  /**
+   * 操作名の右に出す補足（「新しいスレッド」の作成先など。#379）。候補の名前に含まれるので、
+   * キーボードで選んだときも読み上げで分かる。
+   */
+  detail?: string;
   /** 今は実行できない（グレーアウトし、キーボード・クリック・タップで実行しない）。 */
   disabled?: boolean;
   run: () => void;
