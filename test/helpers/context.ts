@@ -37,6 +37,11 @@ import {
 } from "../../src/task/auto-tags.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
+import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
+import {
+  allowRequestedStatusChange,
+  createTaskStatusRequestsForDb,
+} from "../../src/task/status-requests.ts";
 import {
   chatIsGenerating,
   createTaskEventPublisher,
@@ -115,13 +120,23 @@ export const createTestContext = (
   // タスクの更新イベント（#313）
   const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
   let dispatchTaskEvents: ((chatId: string) => void) | undefined;
+  const publishTaskEvent = createTaskEventPublisher({
+    settings: taskEventSettings.get,
+    queue: createQueueRepository(opened.value.db),
+    isGenerating: chatIsGenerating(opened.value.db),
+    onQueued: (chatId) => dispatchTaskEvents?.(chatId),
+  });
+  // 進捗の状態の変更の依頼（#372）
+  const statusRequests = createTaskStatusRequestsForDb(opened.value.db, {
+    tasks: () => tasks,
+    settings: taskEventSettings.get,
+    dispatch: (chatId) => dispatchTaskEvents?.(chatId),
+  });
   const tasks = createTaskRepository(opened.value.db, {
-    onProgressSaved: createTaskEventPublisher({
-      settings: taskEventSettings.get,
-      queue: createQueueRepository(opened.value.db),
-      isGenerating: chatIsGenerating(opened.value.db),
-      onQueued: (chatId) => dispatchTaskEvents?.(chatId),
-    }),
+    onProgressSaved: (before, after, origin) => {
+      statusRequests.onProgressSaved(before, after, origin);
+      publishTaskEvent(before, after, origin);
+    },
   });
   const environments = createEnvironmentRepository(opened.value.db);
   const wiki = createWikiRepository(opened.value.db);
@@ -143,6 +158,7 @@ export const createTestContext = (
       presence.onApprovalCount(chatId, count);
       goalRuns?.onPendingChange(chatId, count);
     },
+    autoAllow: allowRequestedStatusChange(() => statusRequests),
   });
   const query: QueryFunction =
     options.query ??
@@ -193,6 +209,15 @@ export const createTestContext = (
           : {}),
       })(modelId),
     taskTools: createTaskToolServers({ tasks }),
+    chatTools: createTaskManagerToolServers({
+      tasks,
+      managerChatId: () => {
+        const settings = taskEventSettings.get();
+        return Result.isSuccess(settings) && settings.value.enabled
+          ? (settings.value.chatId ?? undefined)
+          : undefined;
+      },
+    }),
     wikiTools: createWikiToolServers({ wiki, tasks, history: wikiHistory }),
     onWikiBatchFinish: (batchId, messageId) =>
       wikiHistory.attachAnswer(batchId, messageId),
@@ -205,8 +230,12 @@ export const createTestContext = (
       const directories = environments.directoriesOfTask(taskId);
       return Result.isSuccess(directories) ? directories.value : undefined;
     },
-    onRunnerStart: (chatId) => goalRuns?.onRunnerStart(chatId),
+    onRunnerStart: (chatId) => {
+      statusRequests.onRunnerStart(chatId);
+      goalRuns?.onRunnerStart(chatId);
+    },
     onRunnerFinish: (chatId, outcome) => {
+      statusRequests.onRunnerFinish(chatId);
       queueDispatcher?.onRunnerFinish(chatId, outcome);
       void goalRuns?.onRunnerFinish(chatId, outcome);
     },
@@ -307,6 +336,7 @@ export const createTestContext = (
         }),
     goalRuns: goalRunService,
     taskEvents,
+    statusRequests,
     presence,
     wikiHistory,
     chatService,

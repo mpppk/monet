@@ -25,6 +25,8 @@ import {
 export const TASK_EVENT_SOURCES = [
   "task_screen",
   "kanban",
+  /** コマンドパレットの「進捗の状態を変更…」（#372）。 */
+  "command_palette",
   "mcp",
   "goal_run",
   "chat",
@@ -46,12 +48,18 @@ export type TaskEventSettings = {
   chatId: string | null;
   /** イベントを渡して呼び出すスキルの名前（`/<名前>` で呼ぶ）。指定しなければ null。 */
   skill: string | null;
+  /**
+   * 画面からの進捗の状態の変更を、タスク管理スレッドの AI への依頼にするか（#372）。
+   * 自動送信が有効なときだけ効く。オフ・無効なら、今までどおりすぐ変える。
+   */
+  requestStatusChanges: boolean;
 };
 
 export const DEFAULT_TASK_EVENT_SETTINGS: TaskEventSettings = {
   enabled: false,
   chatId: null,
   skill: null,
+  requestStatusChanges: true,
 };
 
 const SETTINGS_KEY = "task_events";
@@ -71,6 +79,8 @@ const parseSettings = (value: unknown): TaskEventSettings => {
       typeof record.skill === "string" && SKILL_NAME_PATTERN.test(record.skill)
         ? record.skill
         : null,
+    // 既定はオン（#372 より前に保存した設定にも、オンとして読む）
+    requestStatusChanges: record.requestStatusChanges !== false,
   };
 };
 
@@ -253,6 +263,8 @@ export const createTaskEventService = (deps: {
     enabled?: boolean | undefined;
     /** null・空文字ならスキルを呼ばない。 */
     skill?: string | null | undefined;
+    /** 進捗の状態の変更を AI に依頼するか（#372）。 */
+    requestStatusChanges?: boolean | undefined;
   }): Result.Result<TaskEventSettings, DatabaseError> =>
     Result.pipe(
       deps.settings.get(),
@@ -281,7 +293,13 @@ export const createTaskEventService = (deps: {
             : Result.succeed(existing);
         return Result.pipe(
           chatId,
-          Result.map((id) => ({ enabled, chatId: id, skill })),
+          Result.map((id) => ({
+            enabled,
+            chatId: id,
+            skill,
+            requestStatusChanges:
+              input.requestStatusChanges ?? current.requestStatusChanges,
+          })),
           Result.andThrough((next) => deps.settings.save(next)),
           Result.inspect((next) => {
             if (next.enabled && next.chatId !== null) {
