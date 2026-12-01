@@ -6997,6 +6997,54 @@ test("フィルタの「未所属のスレッドを表示」をオフにする�
   await expect(unassigned).toHaveCount(1);
 });
 
+test("「未所属のスレッドを表示」がオンなら、未所属のスレッドにはタスクについての条件を使わず、スレッドの状態の条件だけを使う（#377）", async ({
+  page,
+}) => {
+  await open(page);
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const unassigned = tree.locator("li[data-unassigned]");
+  const thread = (name: string) =>
+    unassigned.locator("li").filter({ hasText: name });
+  const filterButton = page.getByRole("button", { name: /^フィルタ/ });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  const flag = filter.getByRole("checkbox", { name: "未所属のスレッドを表示" });
+
+  // 未所属: 生成中に離れて未読になるスレッドと、開いたまま読んだスレッド
+  await newUnassignedChat(page);
+  await send(page, "ゆっくり 未所属の未読");
+  // 一覧に出てから（送信前の空のスレッドとして使い回されないように）次を作る
+  await expect(thread("未所属の未読")).toHaveCount(1);
+  await newUnassignedChat(page);
+  await send(page, "未所属の既読");
+  await idle(page);
+
+  // タスクの進捗だけで絞り込んでも、未所属のスレッドは出る
+  await filterButton.click();
+  await addFilterRule(filter, "タスクの進捗", "進行中");
+  await expect(unassigned).toHaveCount(1);
+  await expect(thread("未所属の未読")).toHaveCount(1);
+  await expect(thread("未所属の既読")).toHaveCount(1);
+
+  // スレッドの状態と AND で組み合わせると、未所属のスレッドはスレッドの状態で絞り込む
+  await addFilterRule(filter, "スレッドの状態", "回答完了・未読");
+  await expect(thread("未所属の未読")).toHaveCount(1, { timeout: 15_000 });
+  await expect(thread("未所属の既読")).toHaveCount(0);
+  // OR でも同じ
+  await filter
+    .getByRole("combobox", { name: "条件の組み合わせ" })
+    .selectOption("or");
+  await expect(thread("未所属の未読")).toHaveCount(1);
+  await expect(thread("未所属の既読")).toHaveCount(0);
+
+  // オフにすると、条件にかかわらず未所属の行が消える
+  await flag.uncheck();
+  await expect(unassigned).toHaveCount(0);
+  await flag.check();
+  await expect(unassigned).toHaveCount(1);
+  await filter.getByRole("button", { name: "条件なしに戻す" }).click();
+  await page.keyboard.press("Escape");
+});
+
 test("左ペインを環境・スレッドの状態・アーカイブで AND／OR に絞り込み、名前を付けて保存して切り替えられる（#256）", async ({
   page,
 }) => {

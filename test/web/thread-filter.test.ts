@@ -12,8 +12,10 @@ import {
   sameFilterState,
   showsTaskWithoutThreads,
   showsThread,
+  showsUnassignedThread,
   threadStateOf,
   updateIn,
+  withoutTaskConditions,
 } from "../../src/web/lib/thread-filter.ts";
 
 const rule = (
@@ -330,5 +332,77 @@ describe("絞り込みの条件（#256）", () => {
     const removed = updateIn(devActive, "g", () => undefined);
     expect(describeFilter(removed, environments)).toBe("環境 = 開発");
     expect(sameFilter(devActive, changed)).toBe(false);
+  });
+});
+
+describe("未所属のスレッドには、タスクについての条件を使わない（#377）", () => {
+  const unassigned = (overrides: Partial<FilterSubject> = {}) =>
+    subject({
+      environmentId: null,
+      taskStatus: null,
+      tagIds: [],
+      ...overrides,
+    });
+  const group = (
+    combinator: "and" | "or",
+    rules: FilterGroup["rules"],
+  ): FilterGroup => ({ id: crypto.randomUUID(), combinator, rules });
+
+  test("タスクの進捗・環境・タグだけで絞り込んでいれば、未所属のスレッドはすべて出す", () => {
+    const filter = group("and", [
+      rule("taskStatus", "in_progress"),
+      rule("environment", "dev"),
+      group("or", [rule("tag", "t1"), rule("tag", "none", "!=")]),
+    ]);
+    expect(withoutTaskConditions(filter).rules).toEqual([]);
+    expect(showsUnassignedThread(filter, unassigned())).toBe(true);
+    // 所属のあるスレッドには、今までどおりすべての条件を使う
+    expect(showsThread(filter, unassigned())).toBe(false);
+  });
+
+  test("スレッドの状態と AND・OR で組み合わせると、未所属のスレッドはスレッドの状態で絞り込む", () => {
+    for (const combinator of ["and", "or"] as const) {
+      const filter = group(combinator, [
+        rule("taskStatus", "in_progress"),
+        rule("threadState", "unread"),
+      ]);
+      expect(
+        showsUnassignedThread(filter, unassigned({ threadState: "unread" })),
+      ).toBe(true);
+      expect(
+        showsUnassignedThread(filter, unassigned({ threadState: "read" })),
+      ).toBe(false);
+    }
+  });
+
+  test("入れ子でも、タスクの条件と、条件が無くなったグループを取り除いて判定する", () => {
+    // （進捗 = 進行中 AND タグ = t1）OR（環境 = dev AND 未読）
+    const filter = group("or", [
+      group("and", [rule("taskStatus", "in_progress"), rule("tag", "t1")]),
+      group("and", [rule("environment", "dev"), rule("threadState", "unread")]),
+    ]);
+    const stripped = withoutTaskConditions(filter);
+    expect(stripped.rules).toHaveLength(1);
+    expect(
+      showsUnassignedThread(filter, unassigned({ threadState: "unread" })),
+    ).toBe(true);
+    expect(
+      showsUnassignedThread(filter, unassigned({ threadState: "read" })),
+    ).toBe(false);
+  });
+
+  test("アーカイブの条件は使う。指定が無ければアーカイブしたスレッドは出さない", () => {
+    const onlyTask = group("and", [rule("taskStatus", "done")]);
+    expect(
+      showsUnassignedThread(onlyTask, unassigned({ archived: true })),
+    ).toBe(false);
+    const archived = group("and", [
+      rule("taskStatus", "done"),
+      rule("archived", "archived"),
+    ]);
+    expect(
+      showsUnassignedThread(archived, unassigned({ archived: true })),
+    ).toBe(true);
+    expect(showsUnassignedThread(archived, unassigned())).toBe(false);
   });
 });
