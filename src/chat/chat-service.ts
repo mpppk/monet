@@ -681,6 +681,43 @@ export const createChatService = (deps: {
   };
 
   /**
+   * タスクに新しい会話を作り、最初の発話から生成を始める（#371）。会話の作成と送信を 1 回で行う。
+   * 送信を始められなければ作った会話を消し、空のスレッドを残さない。
+   */
+  const startInTask = (
+    input: Omit<SendInput, "chatId"> & {
+      /** 新しい会話の id（クライアントが決める）。 */
+      chatId: string;
+      taskId: string;
+      agent?: AgentId | undefined;
+      cwd: string;
+    },
+  ): Result.Result<ChatRunner, SendError> =>
+    Result.pipe(
+      registry.canStart(input.chatId),
+      Result.andThen(() =>
+        chats.createChat({
+          id: input.chatId,
+          taskId: input.taskId,
+          cwd: input.cwd,
+          ...(input.model === undefined ? {} : { model: input.model }),
+          ...(input.effort === undefined ? {} : { effort: input.effort }),
+          ...(input.agent === undefined ? {} : { agent: input.agent }),
+        }),
+      ),
+      Result.andThen((chat) =>
+        Result.pipe(
+          contextFor(chat, input.message.parts),
+          Result.andThen((context) => sendToChat(chat, input, context)),
+          Result.orElse((error) => {
+            chats.deleteChat(chat.id);
+            return Result.fail(error);
+          }),
+        ),
+      ),
+    );
+
+  /**
    * 分岐して新しい会話を作り、最初の発話から生成を始める（#76）。分岐元のセッションを分岐点まで巻き戻して
    * fork し、新しいセッションを新しい会話に保存する。分岐元の会話はそのまま残る。
    */
@@ -927,6 +964,7 @@ export const createChatService = (deps: {
   return {
     send,
     sendToWikiPage,
+    startInTask,
     branch,
     regenerate,
     edit,

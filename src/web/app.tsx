@@ -231,7 +231,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       environmentId,
       nonce: (prev?.nonce ?? 0) + 1,
     }));
-  /** 開いたらメインの入力欄にフォーカスする会話（コマンドパレット・タスク概要の「新しいスレッド」）。 */
+  /** 開いたらメインの入力欄にフォーカスする会話（コマンドパレットの「新しいスレッド」）。 */
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
   const [chats, setChats] = useState<ChatDto[]>([]);
   const [tasks, setTasks] = useState<TaskDto[]>();
@@ -547,7 +547,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     return chat.id;
   };
 
-  // コマンドパレット・タスク概要の「新しいスレッド」で開いた会話は、表示できたら入力欄に移る
+  // コマンドパレットの「新しいスレッド」で開いた会話は、表示できたら入力欄に移る
   const shownChatId =
     current?.chat.id === chatViewId && !showWiki ? chatViewId : undefined;
   useEffect(() => {
@@ -966,8 +966,11 @@ export const App = ({ api }: { api: ApiClient }) => {
                       .map((group) => group.primary)}
                     onOpenChat={select}
                     onOpenWiki={() => navigate(pathForWiki(task.id))}
-                    onNewChat={() => {
-                      void newChat(task.id).then(setFocusComposerOf);
+                    models={models}
+                    onStarted={(chatId) => {
+                      // 生成中の回答は、移った先の会話が chat.reconnect で受け取る（#371）
+                      void refreshChats();
+                      select(chatId);
                     }}
                     onChanged={refreshTasks}
                     onRestore={() => setTaskArchived(task.id, false)}

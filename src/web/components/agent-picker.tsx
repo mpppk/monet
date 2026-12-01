@@ -1,6 +1,11 @@
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Bot } from "lucide-react";
 import { useId } from "react";
 import type { AgentStatus, AgentStatuses } from "../../agents/status.ts";
+import {
+  type ChatDefaults,
+  resolveChatDefaults,
+} from "../../chat/chat-defaults.ts";
 import type { AgentId } from "../../db/schema.ts";
 
 /** AI の表示名（#265）。 */
@@ -20,6 +25,35 @@ export const agentStatusOf = (
   agent === "claude-code"
     ? { state: "ready", models: [] }
     : (agents?.[agent] ?? { state: "checking" });
+
+/** AI で選べるモデル。Claude Code は claudeModels（system.status のもの）を使う。 */
+export const modelsOfAgent = (
+  agents: AgentStatuses | undefined,
+  agent: AgentId,
+  claudeModels: ModelInfo[],
+): ModelInfo[] => {
+  if (agent === "claude-code") return claudeModels;
+  const status = agentStatusOf(agents, agent);
+  return status.state === "ready" ? status.models : [];
+};
+
+/**
+ * 新規スレッドで AI を選んだときのモデルと effort。Claude Code は最後に選んだもの（#164）、
+ * ほかの AI はその AI の先頭のモデルにする。
+ */
+export const firstSettingsOfAgent = (
+  agents: AgentStatuses | undefined,
+  agent: AgentId,
+  defaults: ChatDefaults | null | undefined,
+  claudeModels: ModelInfo[],
+): ChatDefaults =>
+  agent === "claude-code"
+    ? resolveChatDefaults(defaults, claudeModels)
+    : {
+        model:
+          modelsOfAgent(agents, agent, claudeModels)[0]?.value ?? "default",
+        effort: null,
+      };
 
 /**
  * 新規スレッドの最初の送信の前に、会話に使う AI を選ぶ（#265）。
