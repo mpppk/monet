@@ -1474,6 +1474,8 @@ test("タスクの概要の「新しいスレッド」は、その場に入力�
     page.getByRole("textbox", { name: "メッセージ", exact: true }),
   ).toBeVisible();
   await expect(modelButton(chat)).toHaveAttribute("data-model", "haiku");
+  // 選んだモデルは新規スレッドの初期値として残るので、ほかのテストのために既定に戻す（#164）
+  await pickModel(chat, "Default");
   await expect(
     item.getByRole("button", { name: "ゆっくり 概要からの質問" }),
   ).toBeVisible();
