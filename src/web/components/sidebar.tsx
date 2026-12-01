@@ -267,9 +267,10 @@ const ChatItem = ({
 
 // 改名前（#188）のキーのまま使い、ブラウザに保存した値を引き継ぐ
 const EXPANDED_KEY = "cc-manabu.sidebarExpanded";
+const FILTER_COLLAPSED_PREFIX = "filter-collapsed:";
 
 /**
- * 行（`env:<id>` / `task:<id>` / `unassigned`）を開閉した記録。ブラウザに覚える。
+ * 行（`env:<id>` / `task:<id>` / `unassigned`）を開閉した記録。絞り込み中に閉じた記録もブラウザに覚える。
  * 記録の無い行は、環境と未所属は開き、タスクは閉じる。
  */
 type Expanded = Record<string, boolean>;
@@ -646,9 +647,6 @@ export const Sidebar = ({
   /** スレッドの状態で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
   const threadFiltering =
     fieldsOf(filter).has("threadState") || fieldsOf(filter).has("archived");
-  useEffect(() => {
-    if (!threadFiltering) setFilterCollapsed(new Set());
-  }, [threadFiltering]);
   // アーカイブしたタスクは、タスク一覧の「アーカイブ済み」から開く（#241）
   const activeTasks = tasks.filter((item) => item.archivedAt === null);
   const searchId = useId();
@@ -714,13 +712,20 @@ export const Sidebar = ({
       saveExpanded(next);
       return next;
     });
-  /**
-   * スレッドの状態で絞り込んでいる間に閉じたタスク（#382）。絞り込み中は当てはまるタスクを開いて出すが、
-   * 閉じる操作をしたら閉じたままにする。絞り込みをやめたら忘れる。
-   */
-  const [filterCollapsed, setFilterCollapsed] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  // 絞り込みをやめたら、次の絞り込みでは当てはまるタスクをまた開いて出す（#382）。
+  useEffect(() => {
+    if (threadFiltering) return;
+    setExpanded((current) => {
+      const keys = Object.keys(current).filter((key) =>
+        key.startsWith(FILTER_COLLAPSED_PREFIX),
+      );
+      if (keys.length === 0) return current;
+      const next = { ...current };
+      for (const key of keys) delete next[key];
+      saveExpanded(next);
+      return next;
+    });
+  }, [threadFiltering]);
   // 開いた会話・タスクが見えるように、その親を開く。
   // タスクの概要・Wiki を開いただけなら、タスクのスレッド一覧の開閉は変えない（#312）
   const environmentOfTask = task?.environmentId ?? undefined;
@@ -857,21 +862,19 @@ export const Sidebar = ({
 
   /** タスクのスレッド一覧を開いているか（絞り込み中に閉じたものは閉じたまま。#382）。 */
   const isTaskOpen = (key: string) =>
-    isExpanded(expanded, key) || (threadFiltering && !filterCollapsed.has(key));
+    isExpanded(expanded, key) ||
+    (threadFiltering && !expanded[`${FILTER_COLLAPSED_PREFIX}${key}`]);
   /** タスクのスレッド一覧をまとめて開閉する（個別の開閉と同じく保存する。#382）。 */
   const setTasksOpen = (keys: readonly string[], open: boolean) => {
     setExpanded((current) => {
       const next = { ...current };
-      for (const key of keys) next[key] = open;
-      saveExpanded(next);
-      return next;
-    });
-    setFilterCollapsed((current) => {
-      const next = new Set(current);
       for (const key of keys) {
-        if (open || !threadFiltering) next.delete(key);
-        else next.add(key);
+        next[key] = open;
+        const filterKey = `${FILTER_COLLAPSED_PREFIX}${key}`;
+        if (threadFiltering && !open) next[filterKey] = true;
+        else delete next[filterKey];
       }
+      saveExpanded(next);
       return next;
     });
   };

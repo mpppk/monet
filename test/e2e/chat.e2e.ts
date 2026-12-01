@@ -6786,6 +6786,9 @@ test("コマンドパレットから、左ペインのタスクのスレッド�
   await run(collapse);
   await expect(thread("一括開閉A", "Aの質問")).toHaveCount(0);
   await expect(thread("一括開閉B", "Bの質問")).toHaveCount(0);
+  await page.reload();
+  await expect(taskRow(page, "一括開閉B")).toBeVisible();
+  await expect(thread("一括開閉B", "Bの質問")).toHaveCount(0);
   await expectAvailable(true, false);
   await run(expand);
   await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
