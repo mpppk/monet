@@ -77,6 +77,10 @@ import {
 } from "./lib/sidebar-width.ts";
 import { TagsContext, useTagList } from "./lib/tags.ts";
 import { type TaskLinks, TaskLinksContext } from "./lib/task-links.ts";
+import {
+  currentTaskThreadToggle,
+  type TaskThreadToggleTarget,
+} from "./lib/task-thread-toggle.ts";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme.ts";
 import { useUnreadChats } from "./lib/unread.ts";
 import { useWikiPages } from "./lib/use-wiki-pages.ts";
@@ -197,12 +201,18 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [palette, setPalette] = useState<{
     open: boolean;
     answers?: AnswerToggleTarget | undefined;
+    /** 左ペインのタスクのスレッド一覧の開閉（#382）。 */
+    threads?: TaskThreadToggleTarget | undefined;
   }>({ open: false });
   const setPaletteOpen = useCallback(
     (open: boolean) =>
       setPalette((prev) =>
         open
-          ? { open: true, answers: currentAnswerToggle() }
+          ? {
+              open: true,
+              answers: currentAnswerToggle(),
+              threads: currentTaskThreadToggle(),
+            }
           : { ...prev, open },
       ),
     [],
@@ -221,7 +231,11 @@ export const App = ({ api }: { api: ApiClient }) => {
         setPalette((prev) =>
           prev.open
             ? { ...prev, open: false }
-            : { open: true, answers: currentAnswerToggle() },
+            : {
+                open: true,
+                answers: currentAnswerToggle(),
+                threads: currentTaskThreadToggle(),
+              },
         );
       }
     };
@@ -597,11 +611,24 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   /** 回答の一括開閉（#285）。パレットを開いた時点の対象の会話で、できる操作だけを有効にする。 */
   const answerToggles = answerToggleAvailability(palette.answers);
+  /** タスクのスレッド一覧の一括開閉（#382）。パレットを開いた時点の左ペインの状態で決める。 */
+  const threadToggles = answerToggleAvailability(palette.threads);
+  /** コマンドパレットの「新しいスレッド」の作成先（#379）。 */
+  const newThreadTargetName =
+    taskId === null
+      ? "未所属"
+      : tasks?.find((item) => item.id === taskId)?.name;
+  const newThreadTarget =
+    newThreadTargetName === undefined
+      ? undefined
+      : `作成先: ${newThreadTargetName}`;
   /** コマンドパレットの操作（#243）。どれも画面にある同じ操作と同じ処理を使う。 */
   const commands: CommandItem[] = [
     {
       id: "new-thread",
       label: "新しいスレッド",
+      // 作成先（#379）。実行したときと同じ taskId から決める（タスクを読み込む前は出さない）
+      detail: newThreadTarget,
       keywords: [
         "スレッド",
         "会話",
@@ -667,6 +694,42 @@ export const App = ({ api }: { api: ApiClient }) => {
       // 今開いているタスク（タスク画面か、タスクに属するスレッド）があるときだけ（#372）
       disabled: task === undefined,
       run: () => setStatusRequestOpen(true),
+    },
+    {
+      id: "expand-task-threads",
+      label: "タスクのスレッド一覧をすべて展開",
+      keywords: [
+        "スレッド",
+        "タスク",
+        "左ペイン",
+        "展開",
+        "開く",
+        "すべて",
+        "一括",
+        "expand",
+        "threads",
+      ],
+      icon: <ChevronsUpDown />,
+      disabled: !threadToggles.expand,
+      run: () => palette.threads?.setAll(true),
+    },
+    {
+      id: "collapse-task-threads",
+      label: "タスクのスレッド一覧をすべて折りたたむ",
+      keywords: [
+        "スレッド",
+        "タスク",
+        "左ペイン",
+        "折りたたむ",
+        "閉じる",
+        "すべて",
+        "一括",
+        "collapse",
+        "threads",
+      ],
+      icon: <ChevronsDownUp />,
+      disabled: !threadToggles.collapse,
+      run: () => palette.threads?.setAll(false),
     },
     {
       id: "expand-answers",
