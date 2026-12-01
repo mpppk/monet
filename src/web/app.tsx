@@ -613,11 +613,22 @@ export const App = ({ api }: { api: ApiClient }) => {
   const answerToggles = answerToggleAvailability(palette.answers);
   /** タスクのスレッド一覧の一括開閉（#382）。パレットを開いた時点の左ペインの状態で決める。 */
   const threadToggles = answerToggleAvailability(palette.threads);
+  /** コマンドパレットの「新しいスレッド」の作成先（#379）。 */
+  const newThreadTargetName =
+    taskId === null
+      ? "未所属"
+      : tasks?.find((item) => item.id === taskId)?.name;
+  const newThreadTarget =
+    newThreadTargetName === undefined
+      ? undefined
+      : `作成先: ${newThreadTargetName}`;
   /** コマンドパレットの操作（#243）。どれも画面にある同じ操作と同じ処理を使う。 */
   const commands: CommandItem[] = [
     {
       id: "new-thread",
       label: "新しいスレッド",
+      // 作成先（#379）。実行したときと同じ taskId から決める（タスクを読み込む前は出さない）
+      detail: newThreadTarget,
       keywords: [
         "スレッド",
         "会話",
