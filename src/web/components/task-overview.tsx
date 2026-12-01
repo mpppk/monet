@@ -1,8 +1,10 @@
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { ArchiveRestore, BookOpen, MessageSquare } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
+import { NewThreadComposer } from "./new-thread-composer.tsx";
 import { TaskTags } from "./tags.tsx";
 import { TaskLinks } from "./task-links.tsx";
 import { TaskDescription, TaskProgress } from "./task-progress.tsx";
@@ -15,7 +17,8 @@ export const TaskOverview = ({
   threads,
   onOpenChat,
   onOpenWiki,
-  onNewChat,
+  models,
+  onStarted,
   onChanged,
   onRestore,
   onManageTags,
@@ -30,92 +33,118 @@ export const TaskOverview = ({
   threads: ChatDto[];
   onOpenChat: (chatId: string) => void;
   onOpenWiki: () => void;
-  onNewChat: () => void;
+  /** 新しいスレッドの最初の質問で選べる Claude Code のモデル（#371）。 */
+  models: ModelInfo[];
+  /** 「新しいスレッド」の入力欄から送信して、会話を作ったとき（#371）。 */
+  onStarted: (chatId: string) => void;
   /** アーカイブしたタスクを復元する（#241）。失敗したら reject する。 */
   onRestore: () => Promise<void>;
-}) => (
-  <div className="flex-1 overflow-y-auto">
-    <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
-      {task.archivedAt !== null && (
-        <ArchivedNotice archivedAt={task.archivedAt} onRestore={onRestore} />
-      )}
-      <header className="flex flex-col gap-3">
-        <h1 className="font-bold text-2xl">{task.name}</h1>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={onNewChat}>
-            <MessageSquare className="size-4" />
-            新しいスレッド
-          </Button>
-          {/* Wiki を使わない環境のタスクには出さない（#232） */}
-          {task.wikiId !== null && (
-            <Button size="sm" variant="outline" onClick={onOpenWiki}>
-              <BookOpen className="size-4" />
-              Wiki を開く
-            </Button>
-          )}
-        </div>
-      </header>
-
-      <TaskTags
-        api={api}
-        task={task}
-        onChanged={onChanged}
-        onManageTags={onManageTags}
-      />
-
-      {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
-      <TaskDescription
-        key={`description:${task.id}`}
-        api={api}
-        task={task}
-        onChanged={onChanged}
-      />
-
-      <TaskProgress
-        api={api}
-        task={task}
-        onChanged={onChanged}
-        onOpenChat={onOpenChat}
-      />
-
-      <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
-
-      <section aria-labelledby="task-threads" className="flex flex-col gap-3">
-        <h2
-          id="task-threads"
-          className="flex items-center gap-2 font-semibold text-base"
-        >
-          <MessageSquare className="size-4" />
-          最近のスレッド
-        </h2>
-        {threads.length === 0 ? (
-          <p className="text-muted-foreground text-sm">
-            まだスレッドがありません。
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {threads.slice(0, 5).map((chat) => (
-              <li key={chat.id}>
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
-                  onClick={() => onOpenChat(chat.id)}
-                >
-                  <span className="truncate">
-                    {chat.title === "" ? "新しいスレッド" : chat.title}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground text-xs">
-                    {new Date(chat.updatedAt).toLocaleString("ja-JP")}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+}) => {
+  /** 「新しいスレッド」の入力欄を開いているか（#371。送るまで会話は作らない）。 */
+  const [composing, setComposing] = useState(false);
+  const newThreadButton = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
+        {task.archivedAt !== null && (
+          <ArchivedNotice archivedAt={task.archivedAt} onRestore={onRestore} />
         )}
-      </section>
+        <header className="flex flex-col gap-3">
+          <h1 className="font-bold text-2xl">{task.name}</h1>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              aria-expanded={composing}
+              disabled={composing}
+              onClick={() => setComposing(true)}
+            >
+              <MessageSquare className="size-4" />
+              新しいスレッド
+            </Button>
+            {/* Wiki を使わない環境のタスクには出さない（#232） */}
+            {task.wikiId !== null && (
+              <Button size="sm" variant="outline" onClick={onOpenWiki}>
+                <BookOpen className="size-4" />
+                Wiki を開く
+              </Button>
+            )}
+          </div>
+          {composing && (
+            <NewThreadComposer
+              api={api}
+              taskId={task.id}
+              models={models}
+              onStarted={onStarted}
+              onClose={() => {
+                setComposing(false);
+                // 閉じたら、開いたボタンにフォーカスを戻す
+                requestAnimationFrame(() => newThreadButton.current?.focus());
+              }}
+            />
+          )}
+        </header>
+
+        <TaskTags
+          api={api}
+          task={task}
+          onChanged={onChanged}
+          onManageTags={onManageTags}
+        />
+
+        {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
+        <TaskDescription
+          key={`description:${task.id}`}
+          api={api}
+          task={task}
+          onChanged={onChanged}
+        />
+
+        <TaskProgress
+          api={api}
+          task={task}
+          onChanged={onChanged}
+          onOpenChat={onOpenChat}
+        />
+
+        <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
+
+        <section aria-labelledby="task-threads" className="flex flex-col gap-3">
+          <h2
+            id="task-threads"
+            className="flex items-center gap-2 font-semibold text-base"
+          >
+            <MessageSquare className="size-4" />
+            最近のスレッド
+          </h2>
+          {threads.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              まだスレッドがありません。
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {threads.slice(0, 5).map((chat) => (
+                <li key={chat.id}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+                    onClick={() => onOpenChat(chat.id)}
+                  >
+                    <span className="truncate">
+                      {chat.title === "" ? "新しいスレッド" : chat.title}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground text-xs">
+                      {new Date(chat.updatedAt).toLocaleString("ja-JP")}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 /** アーカイブしたタスクの概要に出す案内と「復元」（#241）。 */
 const ArchivedNotice = ({

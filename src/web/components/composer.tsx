@@ -14,6 +14,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -61,6 +62,7 @@ export const Composer = ({
   branchSend,
   onCollapse,
   hidden = false,
+  onDraftChange,
 }: {
   busy: boolean;
   pending?: boolean;
@@ -80,6 +82,8 @@ export const Composer = ({
   onCollapse?: (() => void) | undefined;
   /** 閉じている間は隠す（下書き・添付は残す。#272）。 */
   hidden?: boolean;
+  /** 書きかけの内容（文字か添付）があるかが変わったとき（#371。閉じる前の確認に使う）。 */
+  onDraftChange?: ((hasDraft: boolean) => void) | undefined;
 }) => {
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageAttachment[]>([]);
@@ -91,6 +95,10 @@ export const Composer = ({
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const hintId = useId();
+  const hasDraft = input.trim() !== "" || images.length > 0 || loading > 0;
+  useEffect(() => {
+    onDraftChange?.(hasDraft);
+  }, [hasDraft, onDraftChange]);
 
   const addFiles = async (files: File[]) => {
     if (files.length === 0) return;

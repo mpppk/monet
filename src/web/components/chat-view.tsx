@@ -88,6 +88,8 @@ import {
   AgentPicker,
   AgentUnavailableNotice,
   agentStatusOf,
+  firstSettingsOfAgent,
+  modelsOfAgent,
 } from "./agent-picker.tsx";
 import { AnswerWikiUndo, changedWiki } from "./answer-wiki-undo.tsx";
 import { ApprovalCard } from "./approval-card.tsx";
@@ -1000,13 +1002,7 @@ export const ChatView = ({
    */
   const agents = useContext(AgentsContext);
   const [agent, setAgent] = useState<AgentId>(chat.agent);
-  const agentModels =
-    agent === "claude-code"
-      ? models
-      : (() => {
-          const status = agentStatusOf(agents, agent);
-          return status.state === "ready" ? status.models : [];
-        })();
+  const agentModels = modelsOfAgent(agents, agent, models);
   /** 選ぼうとした AI が使えなかったとき、その理由を出す。 */
   const [unavailableAgent, setUnavailableAgent] = useState<AgentId>();
   const [settings, setSettings] = useState<{
@@ -1120,10 +1116,12 @@ export const ChatView = ({
       return;
     }
     setUnavailableAgent(undefined);
-    const nextSettings =
-      next === "claude-code"
-        ? resolveChatDefaults(chatDefaults.defaults, models)
-        : { model: status.models[0]?.value ?? "default", effort: null };
+    const nextSettings = firstSettingsOfAgent(
+      agents,
+      next,
+      chatDefaults.defaults,
+      models,
+    );
     try {
       await api.chats.setAgent({ id: chat.id, agent: next, ...nextSettings });
       pickedSettings.current = false;
