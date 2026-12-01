@@ -233,13 +233,17 @@ export const TaskProgress = ({
         return;
       }
       // タスク管理スレッドが有効なら AI への依頼になり、そうでなければすぐ変わる（#372）
-      await api.tasks.requestStatusChange({
+      setSaveState("saving");
+      const result = await api.tasks.requestStatusChange({
         id: task.id,
         status,
         source: "task_screen",
       });
+      // すぐ変わったときは、今までどおり保存したことを出す（依頼は処理中の表示で分かる）
+      setSaveState(result.mode === "applied" ? "saved" : "idle");
       await onChangedRef.current().catch(() => {});
     } catch (cause) {
+      setSaveState("idle");
       setStatusError(
         `状態を変更できませんでした: ${cause instanceof Error ? cause.message : String(cause)}`,
       );

@@ -3175,7 +3175,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
 
   // 保存に失敗すると元の列に戻り、失敗が分かる
   await page.getByRole("button", { name: "タスク一覧" }).click();
-  await page.route("**/tasks/updateProgress**", (route) =>
+  await page.route("**/tasks/requestStatusChange**", (route) =>
     route.fulfill({ status: 500, body: "{}" }),
   );
   await card(page, "カンバンC").dragTo(column(page, "完了"));
@@ -3184,7 +3184,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   );
   await expect(column(page, "未着手")).toContainText("カンバンC");
   await expect(column(page, "完了")).not.toContainText("カンバンC");
-  await page.unroute("**/tasks/updateProgress**");
+  await page.unroute("**/tasks/requestStatusChange**");
 
   // カードには状態のドロップダウンを出さない（#317）
   await expect(card(page, "カンバンC").getByRole("combobox")).toHaveCount(0);
