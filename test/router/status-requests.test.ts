@@ -69,9 +69,10 @@ const setup = async (
     return (async function* () {
       const text = await promptText(args.prompt);
       control.prompts.push(text);
-      const json = /<monet-task-request>\n([\s\S]*)\n<\/monet-task-request>/.exec(
-        text,
-      )?.[1];
+      const json =
+        /<monet-task-request>\n([\s\S]*)\n<\/monet-task-request>/.exec(
+          text,
+        )?.[1];
       if (json !== undefined && control.behavior === "apply") {
         const request = JSON.parse(json) as TaskStatusChangeRequest;
         await handler?.({ task_id: request.task.id, status: request.to }, {});
@@ -93,13 +94,10 @@ const setup = async (
     (await client.tasks.list()).find((item) => item.id === task.id);
   /** タスク管理スレッドのターンが終わり、依頼の結果が出るまで待つ。 */
   const settled = () =>
-    waitFor(
-      async () => {
-        const state = (await taskOf())?.pendingStatusRequest?.state;
-        return state === undefined || state === "failed";
-      },
-      3000,
-    );
+    waitFor(async () => {
+      const state = (await taskOf())?.pendingStatusRequest?.state;
+      return state === undefined || state === "failed";
+    }, 3000);
   return { ...ctx, client, control, chatId, task, taskOf, settled };
 };
 

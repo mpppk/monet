@@ -62,6 +62,7 @@ const TaskEventsSection = ({
   const [saving, setSaving] = useState(false);
   const skillId = useId();
   const helpId = useId();
+  const requestHelpId = useId();
   useEffect(() => {
     if (!open) return;
     setError(undefined);
@@ -73,15 +74,27 @@ const TaskEventsSection = ({
       })
       .catch(() => setError("設定を読み込めませんでした。"));
   }, [api, open]);
-  const update = async (input: { enabled?: boolean; skill?: string }) => {
+  const update = async (input: {
+    enabled?: boolean;
+    skill?: string;
+    requestStatusChanges?: boolean;
+  }) => {
     setError(undefined);
     setSaving(true);
     const previous = settings;
     // チェックはすぐ反映し、保存できなければ戻す
-    const { enabled } = input;
-    if (enabled !== undefined) {
+    const { enabled, requestStatusChanges } = input;
+    if (enabled !== undefined || requestStatusChanges !== undefined) {
       setSettings((current) =>
-        current === undefined ? current : { ...current, enabled },
+        current === undefined
+          ? current
+          : {
+              ...current,
+              ...(enabled === undefined ? {} : { enabled }),
+              ...(requestStatusChanges === undefined
+                ? {}
+                : { requestStatusChanges }),
+            },
       );
     }
     try {
@@ -123,6 +136,26 @@ const TaskEventsSection = ({
           onChange={(event) => void update({ enabled: event.target.checked })}
         />
         タスクの更新イベントを送る
+      </label>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={settings?.requestStatusChanges ?? true}
+          disabled={settings === undefined || !settings.enabled}
+          aria-describedby={requestHelpId}
+          onChange={(event) =>
+            void update({ requestStatusChanges: event.target.checked })
+          }
+        />
+        <span className="grid gap-0.5">
+          進捗の状態の変更を AI に依頼する
+          <span id={requestHelpId} className="text-muted-foreground text-xs">
+            タスク画面・カンバン・コマンドパレットで状態を変えると、すぐには変えず、このスレッドの
+            AI に変更を依頼します。AI
+            がスキルなどに沿って前後の処理を行い、状態を変えます。
+          </span>
+        </span>
       </label>
       <label htmlFor={skillId} className="grid gap-1">
         <span>呼び出すスキル（任意）</span>

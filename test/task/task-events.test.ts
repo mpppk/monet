@@ -93,9 +93,9 @@ describe("タスクの更新イベント（#313）", () => {
       unwrap(service.update({ requestStatusChanges: false }))
         .requestStatusChanges,
     ).toBe(false);
-    expect(
-      unwrap(service.update({ enabled: true })).requestStatusChanges,
-    ).toBe(false);
+    expect(unwrap(service.update({ enabled: true })).requestStatusChanges).toBe(
+      false,
+    );
     unwrap(service.update({ requestStatusChanges: true }));
     // スレッドを消したら、次に有効にしたときに作り直す
     unwrap(service.update({ enabled: false }));

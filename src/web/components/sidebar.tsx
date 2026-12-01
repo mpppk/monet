@@ -44,6 +44,7 @@ import type {
 import { type ChatGroup, groupChats } from "../lib/groups.ts";
 import { TagsContext } from "../lib/tags.ts";
 import { sortTasks } from "../lib/task-sort.ts";
+import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import {
   type FilterState,
   type FilterSubject,
@@ -70,6 +71,10 @@ import {
   SearchResults,
   useSearch,
 } from "./search-results.tsx";
+import {
+  isActiveStatusRequest,
+  StatusRequestSpinner,
+} from "./status-request.tsx";
 import { TagChips } from "./tags.tsx";
 import {
   AddThreadsDialog,
@@ -856,6 +861,20 @@ export const Sidebar = ({
       ...(runningWhileCollapsed
         ? [<ChatStatusBadge key="running" status="running" />]
         : []),
+      // 進捗の状態の変更を AI に依頼している間（#372）
+      ...(isActiveStatusRequest(item.pendingStatusRequest)
+        ? [
+            <span
+              key="status-request"
+              role="img"
+              aria-label={`「${TASK_STATUS_LABELS[item.pendingStatusRequest.toStatus]}」に変更中`}
+              title={`「${TASK_STATUS_LABELS[item.pendingStatusRequest.toStatus]}」に変更中`}
+              className="flex shrink-0"
+            >
+              <StatusRequestSpinner className="size-3.5" />
+            </span>,
+          ]
+        : []),
       // タグ（#361）。行が狭いので 1 つだけ出し、残りは「+N」にまとめる
       ...(item.tags.length > 0
         ? [
@@ -883,6 +902,9 @@ export const Sidebar = ({
         key={item.id}
         data-task-id={item.id}
         data-task-pinned={pinned || undefined}
+        data-status-request={
+          isActiveStatusRequest(item.pendingStatusRequest) || undefined
+        }
         {...(runningWhileCollapsed ? { "data-running": "" } : {})}
       >
         <TreeRow

@@ -4,6 +4,7 @@ import {
   FileText,
   FolderPlus,
   LayoutList,
+  ListChecks,
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
@@ -22,9 +23,11 @@ import type { EnvironmentInput } from "./components/environment-dialogs.tsx";
 import { PaneResizer } from "./components/pane-resizer.tsx";
 import { GeneralSettingsDialog } from "./components/settings-dialog.tsx";
 import { Sidebar, type SidebarRequest } from "./components/sidebar.tsx";
+import { isActiveStatusRequest } from "./components/status-request.tsx";
 import { TagsDialog } from "./components/tags.tsx";
 import { ArchivedTaskList, TaskList } from "./components/task-list.tsx";
 import { TaskOverview } from "./components/task-overview.tsx";
+import { TaskStatusRequestDialog } from "./components/task-status-request-dialog.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { WikiView } from "./components/wiki-view.tsx";
 import { AgentsContext } from "./lib/agents.ts";
@@ -139,6 +142,8 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
+  /** コマンドパレットの「進捗の状態を変更…」のダイアログ（#372）。 */
+  const [statusRequestOpen, setStatusRequestOpen] = useState(false);
   const tagList = useTagList(api);
   /** ヘッダーの右側の、開いている画面が操作ボタンを出す場所（#213）。 */
   const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(
@@ -351,6 +356,20 @@ export const App = ({ api }: { api: ApiClient }) => {
       document.removeEventListener("visibilitychange", refreshVisible);
     };
   }, [refreshTasks]);
+
+  // 進捗の状態の変更を AI に依頼している間は、結果がすぐ出るよう短い間隔で取り直す（#372）
+  const requestingStatus = (tasks ?? []).some((item) =>
+    isActiveStatusRequest(item.pendingStatusRequest),
+  );
+  useEffect(() => {
+    if (!requestingStatus) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshTasks().catch(() => {});
+      }
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [requestingStatus, refreshTasks]);
 
   /**
    * 会話の送信・回答のあと。Claude がツールでタスクの進捗や名前を変えることがあるので（#187）、
@@ -619,6 +638,23 @@ export const App = ({ api }: { api: ApiClient }) => {
       keywords: ["タスク", "新規", "作成", "new", "task"],
       icon: <FolderPlus />,
       run: () => requestSidebar("createTask"),
+    },
+    {
+      id: "change-task-status",
+      label: "進捗の状態を変更…",
+      keywords: [
+        "進捗",
+        "状態",
+        "ステータス",
+        "完了",
+        "変更",
+        "status",
+        "progress",
+      ],
+      icon: <ListChecks />,
+      // 今開いているタスク（タスク画面か、タスクに属するスレッド）があるときだけ（#372）
+      disabled: task === undefined,
+      run: () => setStatusRequestOpen(true),
     },
     {
       id: "expand-answers",
@@ -903,14 +939,18 @@ export const App = ({ api }: { api: ApiClient }) => {
                   <TaskList
                     tasks={tasks ?? []}
                     onOpen={(id) => navigate(pathForTask(id))}
+                    api={api}
                     onMove={async (id, status) => {
-                      await api.tasks.updateProgress({
+                      // タスク管理スレッドが有効なら AI への依頼になる（#372）
+                      await api.tasks.requestStatusChange({
                         id,
                         status,
                         source: "kanban",
                       });
                       await refreshTasks();
                     }}
+                    onChanged={refreshTasks}
+                    onOpenChat={select}
                     onOpenView={openTaskListView}
                   />
                 ) : isArchivedTaskListPath(path) ? (
@@ -1005,6 +1045,13 @@ export const App = ({ api }: { api: ApiClient }) => {
                 setSettingsOpen(false);
                 select(chatId);
               }}
+            />
+            <TaskStatusRequestDialog
+              open={statusRequestOpen}
+              onClose={() => setStatusRequestOpen(false)}
+              api={api}
+              task={task}
+              onRequested={refreshTasks}
             />
             <TagsDialog
               open={tagsOpen}

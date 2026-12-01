@@ -18,6 +18,10 @@ import {
   TASK_STATUS_ORDER,
 } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
+import {
+  isActiveStatusRequest,
+  StatusRequestNotice,
+} from "./status-request.tsx";
 import { TaskSnooze } from "./task-snooze.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -216,11 +220,31 @@ export const TaskProgress = ({
     void saver.flush();
   };
 
+  /** 状態の変更を依頼している間（#372）。結果が出るまで選び直せない。 */
+  const requesting = isActiveStatusRequest(task.pendingStatusRequest);
+  const [sendingStatus, setSendingStatus] = useState(false);
   const changeStatus = async (status: TaskStatus) => {
     setStatusError(undefined);
-    // 編集中のゴール・進捗メモも一緒に保存する
-    if (!(await saver.flush({ status }))) {
-      setStatusError("状態を保存できませんでした。");
+    setSendingStatus(true);
+    try {
+      // 編集中のゴール・進捗メモを先に保存する
+      if (saver.hasChanges() && !(await saver.flush())) {
+        setStatusError("状態を保存できませんでした。");
+        return;
+      }
+      // タスク管理スレッドが有効なら AI への依頼になり、そうでなければすぐ変わる（#372）
+      await api.tasks.requestStatusChange({
+        id: task.id,
+        status,
+        source: "task_screen",
+      });
+      await onChangedRef.current().catch(() => {});
+    } catch (cause) {
+      setStatusError(
+        `状態を変更できませんでした: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    } finally {
+      setSendingStatus(false);
     }
   };
 
@@ -238,12 +262,15 @@ export const TaskProgress = ({
           最終更新: {formatDateTime(task.progressUpdatedAt)}
         </span>
       </div>
-      <label className="flex items-center gap-3 text-sm">
-        <span className="w-24 shrink-0 text-muted-foreground">状態</span>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="w-24 shrink-0 text-muted-foreground" aria-hidden>
+          状態
+        </span>
         <select
           className="rounded-md border bg-background px-2 py-1.5 text-sm"
           aria-label="状態"
           value={task.status}
+          disabled={requesting || sendingStatus}
           onChange={(event) => {
             if (isTaskStatus(event.target.value)) {
               void changeStatus(event.target.value);
@@ -257,12 +284,18 @@ export const TaskProgress = ({
           ))}
         </select>
         <TaskStatusBadge status={task.status} />
+        <StatusRequestNotice
+          api={api}
+          task={task}
+          onChanged={onChanged}
+          onOpenChat={onOpenChat}
+        />
         {statusError !== undefined && (
           <span className="text-destructive text-sm" role="alert">
             {statusError}
           </span>
         )}
-      </label>
+      </div>
       <TaskSnooze api={api} task={task} onChanged={onChanged} />
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-3">
