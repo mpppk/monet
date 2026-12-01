@@ -1,6 +1,7 @@
 import { ExternalLink, Link2, Pencil, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { TaskLinkDto } from "../../router.ts";
+import { useEditSession, useFlushOnFinish } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
 
@@ -17,15 +18,24 @@ const LinkForm = ({
   submitLabel,
   onSubmit,
   onCancel,
+  onDirtyChange,
 }: {
   initial: { url: string; label: string };
   submitLabel: string;
   onSubmit: (link: { url: string; label: string }) => Promise<void>;
-  onCancel?: () => void;
+  onCancel?: (() => void) | undefined;
+  /** 保存していない入力があるかが変わったとき（#375。「編集を終了」の前に確かめる）。 */
+  onDirtyChange?: ((dirty: boolean) => void) | undefined;
 }) => {
   const [url, setUrl] = useState(initial.url);
   const [label, setLabel] = useState(initial.label);
   const [error, setError] = useState<string>();
+  const dirty =
+    url.trim() !== initial.url.trim() || label.trim() !== initial.label.trim();
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -93,6 +103,41 @@ export const TaskLinks = ({
 }) => {
   const [links, setLinks] = useState<TaskLinkDto[]>();
   const [editing, setEditing] = useState<string>();
+  /** 概要の編集モードか（#375）。閲覧モードでは追加・編集・削除の操作を出さない。 */
+  const { editing: editMode } = useEditSession();
+  /** 保存していない入力がある欄（追加・編集）。 */
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
+  const markDirty = useCallback(
+    (key: string) => (value: boolean) =>
+      setDirty((current) => {
+        if (current.has(key) === value) return current;
+        const next = new Set(current);
+        if (value) next.add(key);
+        else next.delete(key);
+        return next;
+      }),
+    [],
+  );
+  const [addDirty] = useState(() => markDirty("add"));
+  const [editDirty] = useState(() => markDirty("edit"));
+  /** 追加の欄を空にする（キャンセル）。 */
+  const [addKey, setAddKey] = useState(0);
+  const [notice, setNotice] = useState<string>();
+  // 保存していない入力があれば、「編集を終了」で閉じずに知らせる（入力は残す）
+  useFlushOnFinish(async () => {
+    if (dirty.size > 0) {
+      setNotice(
+        "関連リンクの入力が保存されていません。「追加」「保存」で保存するか、「キャンセル」してください。",
+      );
+      return false;
+    }
+    setNotice(undefined);
+    setEditing(undefined);
+    return true;
+  });
+  useEffect(() => {
+    if (dirty.size === 0) setNotice(undefined);
+  }, [dirty]);
 
   const refresh = useCallback(async () => {
     setLinks(await api.links.list({ taskId }).catch(() => []));
@@ -101,6 +146,9 @@ export const TaskLinks = ({
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // 閲覧モードでは、リンクが無ければ省く（#375）
+  if (!editMode && (links === undefined || links.length === 0)) return null;
 
   return (
     <section aria-labelledby="task-links" className="flex flex-col gap-3">
@@ -120,11 +168,12 @@ export const TaskLinks = ({
       ) : (
         <ul aria-label="関連リンク" className="flex flex-col gap-1">
           {links.map((link) =>
-            editing === link.id ? (
+            editMode && editing === link.id ? (
               <li key={link.id} className="rounded-md border p-2">
                 <LinkForm
                   initial={{ url: link.url, label: link.label ?? "" }}
                   submitLabel="保存"
+                  onDirtyChange={editDirty}
                   onCancel={() => setEditing(undefined)}
                   onSubmit={async ({ url, label }) => {
                     await api.links.update({ id: link.id, url, label });
@@ -171,45 +220,61 @@ export const TaskLinks = ({
                     )}
                   </span>
                 </a>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7"
-                  aria-label={`「${link.label ?? link.url}」を編集`}
-                  onClick={() => setEditing(link.id)}
-                >
-                  <Pencil className="size-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7"
-                  aria-label={`「${link.label ?? link.url}」を削除`}
-                  onClick={async () => {
-                    await api.links.delete({ id: link.id });
-                    await refresh();
-                  }}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
+                {editMode && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      aria-label={`「${link.label ?? link.url}」を編集`}
+                      onClick={() => setEditing(link.id)}
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      aria-label={`「${link.label ?? link.url}」を削除`}
+                      onClick={async () => {
+                        await api.links.delete({ id: link.id });
+                        await refresh();
+                      }}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </>
+                )}
               </li>
             ),
           )}
         </ul>
       )}
-      <div className="flex items-start gap-2">
-        <Plus className="mt-2 size-4 shrink-0 text-muted-foreground" />
-        <div className="flex-1">
-          <LinkForm
-            initial={{ url: "", label: "" }}
-            submitLabel="追加"
-            onSubmit={async ({ url, label }) => {
-              await api.links.create({ taskId, url, label });
-              await refresh();
-            }}
-          />
+      {editMode && (
+        <div className="flex items-start gap-2">
+          <Plus className="mt-2 size-4 shrink-0 text-muted-foreground" />
+          <div className="flex-1">
+            <LinkForm
+              key={addKey}
+              initial={{ url: "", label: "" }}
+              submitLabel="追加"
+              onDirtyChange={addDirty}
+              onCancel={
+                dirty.has("add") ? () => setAddKey((key) => key + 1) : undefined
+              }
+              onSubmit={async ({ url, label }) => {
+                await api.links.create({ taskId, url, label });
+                await refresh();
+              }}
+            />
+          </div>
         </div>
-      </div>
+      )}
+      {notice !== undefined && (
+        <p role="alert" className="text-destructive text-sm">
+          {notice}
+        </p>
+      )}
     </section>
   );
 };
