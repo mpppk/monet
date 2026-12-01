@@ -3,6 +3,7 @@ import { useContext, useState } from "react";
 import type { TaskStatus } from "../../db/schema.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import { TASK_PRIORITY_LABELS } from "../../task/priority.ts";
+import type { ApiClient } from "../lib/orpc.ts";
 import { TagsContext } from "../lib/tags.ts";
 import {
   formatDateTime,
@@ -12,6 +13,11 @@ import {
 } from "../lib/task-status.ts";
 import { NO_TAG } from "../lib/thread-filter.ts";
 import { cn } from "../lib/utils.ts";
+import {
+  isActiveStatusRequest,
+  StatusRequestNotice,
+  StatusRequestSpinner,
+} from "./status-request.tsx";
 import { TagChips } from "./tags.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -55,16 +61,27 @@ const TaskListHeader = ({
  * 保存に失敗したら元の列に戻し、理由を出す。アーカイブしたタスク（#241）は出さない。
  */
 export const TaskList = ({
+  api,
   tasks: allTasks,
   onOpen,
   onMove,
+  onChanged,
+  onOpenChat,
   onOpenView,
 }: {
+  api: ApiClient;
   /** すべてのタスク（アーカイブしたものを含む）。 */
   tasks: TaskDto[];
   onOpen: (taskId: string) => void;
-  /** 状態を保存する（保存後の一覧の取り直しまで）。失敗したら reject する。 */
+  /**
+   * 状態を変える（一覧の取り直しまで）。タスク管理スレッドが有効なら AI への依頼になる（#372）。
+   * 失敗したら reject する。
+   */
   onMove: (taskId: string, status: TaskStatus) => Promise<void>;
+  /** 依頼の取り消し・失敗の表示のあと、一覧を取り直す（#372）。 */
+  onChanged: () => Promise<void>;
+  /** タスク管理スレッドを開く（#372）。 */
+  onOpenChat: (chatId: string) => void;
   /** 通常の一覧・アーカイブ済みの一覧を開く。 */
   onOpenView: (view: "active" | "archived") => void;
 }) => {
@@ -88,17 +105,23 @@ export const TaskList = ({
           ? task.tags.length === 0
           : task.tags.some((tag) => tag.id === tagFilter))),
   );
-  /** 保存中の移動。保存が終わるまで、移動先の列に出しておく。 */
+  /**
+   * 送っている最中の移動。AI への依頼になることがあるので（#372）、カードは元の列に残し、
+   * 「→ 移動先」を出しておく。
+   */
   const [moving, setMoving] = useState<Record<string, TaskStatus>>({});
   const [error, setError] = useState<string>();
   const [dragging, setDragging] = useState<string>();
   const [dropTarget, setDropTarget] = useState<TaskStatus>();
 
-  const statusOf = (task: TaskDto): TaskStatus =>
-    moving[task.id] ?? task.status;
+  const statusOf = (task: TaskDto): TaskStatus => task.status;
+  /** 状態を変えている途中（送信中か、依頼の結果待ち）。この間はドラッグできない。 */
+  const pending = (task: TaskDto) =>
+    moving[task.id] !== undefined ||
+    isActiveStatusRequest(task.pendingStatusRequest);
 
   const move = (task: TaskDto, status: TaskStatus) => {
-    if (statusOf(task) === status) return;
+    if (statusOf(task) === status || pending(task)) return;
     setError(undefined);
     setMoving((prev) => ({ ...prev, [task.id]: status }));
     onMove(task.id, status)
@@ -220,7 +243,8 @@ export const TaskList = ({
                         <li
                           key={task.id}
                           data-task-card={task.id}
-                          draggable
+                          draggable={!pending(task)}
+                          aria-busy={pending(task) || undefined}
                           onDragStart={(event) => {
                             event.dataTransfer.setData(DRAG_TYPE, task.id);
                             event.dataTransfer.effectAllowed = "move";
@@ -233,7 +257,8 @@ export const TaskList = ({
                           className={cn(
                             "flex cursor-grab flex-col gap-1.5 rounded-md border bg-background p-2 text-sm shadow-xs active:cursor-grabbing",
                             dragging === task.id && "opacity-50",
-                            moving[task.id] !== undefined && "opacity-70",
+                            pending(task) &&
+                              "status-request-pending cursor-progress active:cursor-progress",
                           )}
                         >
                           <button
@@ -243,6 +268,28 @@ export const TaskList = ({
                           >
                             {task.name}
                           </button>
+                          {moving[task.id] !== undefined &&
+                          !isActiveStatusRequest(task.pendingStatusRequest) ? (
+                            <span
+                              role="status"
+                              className="flex items-center gap-1.5 text-sky-700 text-xs dark:text-sky-400"
+                            >
+                              <StatusRequestSpinner className="size-3.5" />→{" "}
+                              {
+                                TASK_STATUS_LABELS[
+                                  moving[task.id] ?? task.status
+                                ]
+                              }
+                            </span>
+                          ) : (
+                            <StatusRequestNotice
+                              api={api}
+                              task={task}
+                              onChanged={onChanged}
+                              onOpenChat={onOpenChat}
+                              compact
+                            />
+                          )}
                           <TagChips tags={task.tags} />
                           <p className="whitespace-pre-wrap break-words text-xs">
                             {task.nextAction === "" ? (

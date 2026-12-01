@@ -636,3 +636,58 @@ export const goalRuns = sqliteTable(
 );
 
 export type GoalRunRow = typeof goalRuns.$inferSelect;
+
+/** 進捗の状態の変更の依頼の状態（#372）。 */
+export const TASK_STATUS_REQUEST_STATES = [
+  /** タスク管理スレッドの予約に積んだ（まだ送っていない。取り消せる）。 */
+  "queued",
+  /** タスク管理スレッドに送った（回答の途中）。 */
+  "sent",
+  /** タスクの状態が依頼した値になった。 */
+  "applied",
+  /** ターンが終わっても状態が変わらなかった・回答がエラーで終わった。 */
+  "failed",
+  /** 送る前に取り消した。 */
+  "cancelled",
+] as const;
+export type TaskStatusRequestState =
+  (typeof TASK_STATUS_REQUEST_STATES)[number];
+
+/**
+ * 進捗の状態の変更の依頼（#372）。画面からの状態の変更を、タスク管理スレッドの AI に頼む。
+ * id はタスク管理スレッドに積む予約（と、送った発話）の id にも使う。
+ */
+export const taskStatusRequests = sqliteTable(
+  "task_status_requests",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    fromStatus: text("from_status", { enum: TASK_STATUSES }).notNull(),
+    toStatus: text("to_status", { enum: TASK_STATUSES }).notNull(),
+    /** 変更の理由（任意）。 */
+    reason: text("reason").notNull().default(""),
+    state: text("state", { enum: TASK_STATUS_REQUEST_STATES })
+      .notNull()
+      .default("queued"),
+    /** 依頼を送るタスク管理スレッド。 */
+    chatId: text("chat_id").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+    /** 結果（applied・failed・cancelled）が決まった日時。 */
+    resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+    /** 失敗の表示を利用者が閉じた日時。閉じるまで画面に失敗を出す。 */
+    dismissedAt: integer("dismissed_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("task_status_requests_task_id_idx").on(table.taskId),
+    // 1 つのタスクで同時に処理中にできる依頼は 1 件
+    uniqueIndex("task_status_requests_active_task_idx")
+      .on(table.taskId)
+      .where(sql`${table.state} in ('queued', 'sent')`),
+  ],
+);
+
+export type TaskStatusRequestRow = typeof taskStatusRequests.$inferSelect;

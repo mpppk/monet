@@ -251,6 +251,13 @@ export const createChatService = (deps: {
     taskId: string;
     chatId: string;
   }) => Record<string, McpServerConfig> | undefined;
+  /**
+   * タスクに属するかによらず、会話ごとに渡す MCP サーバ（#372。タスク管理スレッドに、
+   * 任意のタスクの進捗を読み書きするツールを渡す）。渡さない会話では undefined を返す。
+   */
+  chatTools?: (scope: {
+    chatId: string;
+  }) => Record<string, McpServerConfig> | undefined;
   /** タスクの会話で、質問に関係する Wiki ページを参照資料にする。 */
   wikiContext?: WikiContextBuilder;
   /**
@@ -366,8 +373,8 @@ export const createChatService = (deps: {
             },
           );
           // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
-          const servers =
-            params.taskId === null
+          const servers = [
+            ...(params.taskId === null
               ? []
               : [
                   deps.wikiTools?.({
@@ -381,7 +388,9 @@ export const createChatService = (deps: {
                     taskId: params.taskId,
                     chatId: params.chatId,
                   }),
-                ].filter((server) => server !== undefined);
+                ]),
+            deps.chatTools?.({ chatId: params.chatId }),
+          ].filter((server) => server !== undefined);
           const mcpServers =
             servers.length === 0 ? undefined : Object.assign({}, ...servers);
           // タスクの情報と Wiki の参照資料は、質問とは別のブロックで渡す（DB の発話には保存しない）。

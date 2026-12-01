@@ -995,6 +995,13 @@ test("タスク管理スレッドを有効にすると、タスクの更新イ�
   await expect(
     section.getByRole("button", { name: "スレッドを開く" }),
   ).toBeVisible();
+  // 画面からの状態の変更を、依頼ではなく更新イベントとして確かめる（依頼は #372 のテスト）
+  const requestToggle = section.getByRole("checkbox", {
+    name: "進捗の状態の変更を AI に依頼する",
+  });
+  await expect(requestToggle).toBeChecked();
+  await requestToggle.uncheck();
+  await expect(requestToggle).not.toBeChecked();
   await general.getByRole("button", { name: "閉じる" }).click();
   // 専用のスレッドが未所属に 1 本できる
   const unassigned = unassignedItem(page);
@@ -1044,8 +1051,10 @@ test("タスク管理スレッドを有効にすると、タスクの更新イ�
   await expect(questions.nth(2)).toContainText("/task-sync");
   await idle(page);
 
-  // 無効にすると送らない
+  // 無効にすると送らない（依頼の設定は既定のオンに戻しておく）
   general = await openGeneral();
+  await requestToggle.check();
+  await expect(requestToggle).toBeChecked();
   await toggle.uncheck();
   await expect(toggle).not.toBeChecked();
   await general.getByRole("button", { name: "閉じる" }).click();
@@ -1121,6 +1130,177 @@ test("ゴールの実行による状態の変化も、タスク管理スレッ�
     .getByRole("button", { name: "設定" })
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
+});
+
+test("進捗の状態の変更を、タスク管理スレッドの AI に依頼する（コマンドパレット・タスク画面・カンバン。#372）", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await open(page);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const command = palette.getByRole("option", { name: "進捗の状態を変更…" });
+  // 開いているタスクが無ければ使えない
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("進捗");
+  await expect(command).toHaveAttribute("aria-disabled", "true");
+  await search.press("Escape");
+
+  // タスク管理スレッドを有効にする（依頼は既定でオン）
+  const openGeneral = async () => {
+    await page
+      .getByRole("complementary", { name: "サイドバー" })
+      .getByRole("button", { name: "設定" })
+      .click();
+    await page.getByRole("menuitem", { name: "一般" }).click();
+    return page.getByRole("dialog", { name: "一般" });
+  };
+  let general = await openGeneral();
+  const toggle = general.getByRole("checkbox", {
+    name: "タスクの更新イベントを送る",
+  });
+  await toggle.check();
+  await expect(
+    general.getByRole("checkbox", {
+      name: "進捗の状態の変更を AI に依頼する",
+    }),
+  ).toBeChecked();
+  await general.getByRole("button", { name: "閉じる" }).click();
+
+  await createTask(page, "依頼の確認");
+  const status = page.getByRole("combobox", { name: "状態", exact: true });
+  const progress = page.getByRole("region", { name: "進捗" });
+  const row = taskRow(page, "依頼の確認");
+  const rowItem = page.locator("li[data-task-id][data-status-request]");
+
+  // コマンドパレットから、変更先と理由を入力して依頼する（⌘/Ctrl+Enter）
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("ステータス");
+  await command.click();
+  const dialog = page.getByRole("dialog", { name: "進捗の状態を変更" });
+  const target = dialog.getByRole("combobox", { name: "変更先の状態" });
+  await expect(target).toHaveValue("");
+  await expect(
+    target.locator("option", { hasText: "未着手（今の状態）" }),
+  ).toHaveAttribute("disabled", "");
+  await target.selectOption({ label: "完了" });
+  const reason = dialog.getByRole("textbox", { name: "変更の理由（任意）" });
+  await reason.fill("レビューが通った");
+  await reason.press("Shift+Enter");
+  await reason.pressSequentially("本番にも出した");
+  await reason.press("ControlOrMeta+Enter");
+  await expect(dialog).toHaveCount(0);
+
+  // 処理中: ドロップダウンの横に「『完了』に変更中…」、操作できない。左ペインの行にも出る
+  await expect(progress.getByText("「完了」に変更中…")).toBeVisible();
+  await expect(status).toBeDisabled();
+  await expect(status).toHaveValue("not_started");
+  await expect(rowItem).toHaveCount(1);
+  await expect(
+    row.getByRole("img", { name: "「完了」に変更中" }),
+  ).toBeVisible();
+  // AI がツールで変えると、表示が消えて状態が変わる
+  await expect(status).toHaveValue("done", { timeout: 15_000 });
+  await expect(progress.getByText("「完了」に変更中…")).toHaveCount(0);
+  await expect(status).toBeEnabled();
+  await expect(rowItem).toHaveCount(0);
+
+  // タスク画面のドロップダウンも依頼になる
+  await status.selectOption({ label: "進行中" });
+  await expect(progress.getByText("「進行中」に変更中…")).toBeVisible();
+  await expect(status).toHaveValue("in_progress", { timeout: 15_000 });
+
+  // カンバン: カードは元の列に残り、「→ 要確認」と明滅する枠を出す
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await card(page, "依頼の確認").dragTo(column(page, "要確認"));
+  const moving = column(page, "進行中").locator("[data-task-card]", {
+    hasText: "依頼の確認",
+  });
+  await expect(moving.getByText("→ 要確認")).toBeVisible();
+  await expect(moving).toHaveClass(/status-request-pending/);
+  await expect(column(page, "要確認")).toContainText("依頼の確認", {
+    timeout: 15_000,
+  });
+  await expect(page.locator(".status-request-pending")).toHaveCount(0);
+
+  // AI が状態を変えずにターンが終わると失敗。直接変更できる
+  await openTask(page, "依頼の確認");
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("進捗");
+  await command.click();
+  await dialog
+    .getByRole("combobox", { name: "変更先の状態" })
+    .selectOption({ label: "保留" });
+  await dialog
+    .getByRole("textbox", { name: "変更の理由（任意）" })
+    .fill("今回は変えないでください");
+  await dialog.getByRole("button", { name: /依頼する/ }).click();
+  const failed = progress.getByRole("alert");
+  await expect(failed).toContainText("「保留」に変更されませんでした。", {
+    timeout: 15_000,
+  });
+  await expect(status).toHaveValue("needs_review");
+  await expect(
+    failed.getByRole("button", { name: "タスク管理スレッドを開く" }),
+  ).toBeVisible();
+  await failed.getByRole("button", { name: "直接変更する" }).click();
+  await expect(status).toHaveValue("on_hold");
+  await expect(progress.getByRole("alert")).toHaveCount(0);
+
+  // 送る前（ほかの依頼の処理中で予約に残っている間）なら取り消せる。
+  // 動きを減らす設定では、回るアイコンを止める
+  await createTask(page, "先の依頼");
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("進捗");
+  await command.click();
+  await dialog
+    .getByRole("combobox", { name: "変更先の状態" })
+    .selectOption({ label: "進行中" });
+  await dialog
+    .getByRole("textbox", { name: "変更の理由（任意）" })
+    .fill("ゆっくり確かめてから");
+  await dialog.getByRole("button", { name: /依頼する/ }).click();
+  await expect(progress.getByText("「進行中」に変更中…")).toBeVisible();
+  const spinner = progress.locator("[data-status-request-spinner]");
+  await expect(spinner).toHaveCSS("animation-name", "status-request-spin");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(spinner).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  await openTask(page, "依頼の確認");
+  await status.selectOption({ label: "完了" });
+  await expect(progress.getByText("「完了」に変更中…")).toBeVisible();
+  await progress.getByRole("button", { name: "取り消す" }).click();
+  await expect(progress.getByText("「完了」に変更中…")).toHaveCount(0);
+  await expect(status).toHaveValue("on_hold");
+  await expect(status).toBeEnabled();
+
+  // タスク管理スレッドには、依頼（理由を含む）が届き、取り消した依頼は届かない
+  await page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .getByText("タスク管理スレッド")
+    .click();
+  const questions = page
+    .locator("[data-user-message]")
+    .filter({ hasText: "[monet:task-request]" });
+  await expect(questions.filter({ hasText: "先の依頼" })).toHaveCount(1, {
+    timeout: 15_000,
+  });
+  await idle(page);
+  const ofTask = questions.filter({ hasText: "「依頼の確認」" });
+  await expect(ofTask).toHaveCount(4);
+  await expect(ofTask.nth(0)).toContainText(
+    "タスク「依頼の確認」の進捗状況を「未着手」から「完了」に変更してください。理由：",
+  );
+  await expect(ofTask.nth(0)).toContainText("レビューが通った\n本番にも出した");
+  await expect(ofTask.nth(0)).toContainText('"source": "command_palette"');
+  await expect(ofTask.nth(1)).toContainText('"source": "task_screen"');
+  await expect(ofTask.nth(2)).toContainText('"source": "kanban"');
+
+  // 後のテストに影響しないよう止める（E2E のサーバは DB を共有する）
+  general = await openGeneral();
   await toggle.uncheck();
   await expect(toggle).not.toBeChecked();
 });
@@ -2995,7 +3175,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
 
   // 保存に失敗すると元の列に戻り、失敗が分かる
   await page.getByRole("button", { name: "タスク一覧" }).click();
-  await page.route("**/tasks/updateProgress**", (route) =>
+  await page.route("**/tasks/requestStatusChange**", (route) =>
     route.fulfill({ status: 500, body: "{}" }),
   );
   await card(page, "カンバンC").dragTo(column(page, "完了"));
@@ -3004,7 +3184,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   );
   await expect(column(page, "未着手")).toContainText("カンバンC");
   await expect(column(page, "完了")).not.toContainText("カンバンC");
-  await page.unroute("**/tasks/updateProgress**");
+  await page.unroute("**/tasks/requestStatusChange**");
 
   // カードには状態のドロップダウンを出さない（#317）
   await expect(card(page, "カンバンC").getByRole("combobox")).toHaveCount(0);
@@ -6267,6 +6447,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "スレッド・タスク・ノートを検索",
     "タスク一覧",
     "新しいタスク",
+    "進捗の状態を変更…",
     "すべての回答を展開",
     "すべての回答を折りたたむ",
   ]);

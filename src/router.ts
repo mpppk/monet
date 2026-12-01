@@ -29,9 +29,12 @@ import {
   type ChatRow,
   type GoalRunRow,
   type MessageRow,
+  TASK_STATUSES,
   type TagRow,
   type TaskLinkRow,
   type TaskRow,
+  type TaskStatus,
+  type TaskStatusRequestRow,
   type WikiCheckpointRow,
   type WikiPageRow,
   type WikiPageVersionRow,
@@ -63,6 +66,7 @@ import {
   taskUpdateFields,
 } from "./task/inputs.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
+import type { TaskStatusRequests } from "./task/status-requests.ts";
 import {
   SKILL_NAME_PATTERN,
   type TaskEventService,
@@ -106,6 +110,8 @@ export type RouterContext = {
   goalRuns: GoalRuns;
   /** タスクの更新イベントを送るタスク管理スレッドの設定（#313）。 */
   taskEvents: TaskEventService;
+  /** 進捗の状態の変更の依頼（#372）。 */
+  statusRequests: TaskStatusRequests;
   /** monet の画面がアクティブか（通知を省くかの判断。#350）。 */
   presence: Presence;
   /** Claude Code のセッションとの照合と、Claude Desktop で開く操作（#244）。 */
@@ -159,6 +165,9 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   TaskLinkNotFoundError: "NOT_FOUND",
   GoalNotSetError: "BAD_REQUEST",
   GoalRunAlreadyActiveError: "CONFLICT",
+  TaskStatusRequestPendingError: "CONFLICT",
+  TaskStatusRequestNotFoundError: "NOT_FOUND",
+  TaskStatusRequestNotCancellableError: "CONFLICT",
   GoalRunNotActiveError: "CONFLICT",
   QueuedMessageNotFoundError: "NOT_FOUND",
   WikiPageNotFoundError: "NOT_FOUND",
@@ -283,9 +292,46 @@ export type TaskDto = Pick<
   environmentWikiId: string | null;
   /** 割り当てたタグ（タイトル順。#361）。 */
   tags: TaskTag[];
+  /**
+   * 処理中の進捗の状態の変更の依頼（#372）。結果が出るまで（予約・送信済み）と、
+   * 失敗の表示を閉じるまで（失敗）を返す。無ければ null。
+   */
+  pendingStatusRequest: StatusRequestDto | null;
 };
 
-const toTaskDto = (row: TaskRow, tags: readonly TaskTag[] = []): TaskDto => ({
+/** 画面に出す、進捗の状態の変更の依頼（#372）。 */
+export type StatusRequestDto = {
+  id: string;
+  fromStatus: TaskStatus;
+  toStatus: TaskStatus;
+  state: "queued" | "sent" | "failed";
+  reason: string;
+  /** 依頼を送るタスク管理スレッド。 */
+  chatId: string;
+  createdAt: string;
+};
+
+const toStatusRequestDto = (
+  row: TaskStatusRequestRow | undefined,
+): StatusRequestDto | null =>
+  row === undefined ||
+  (row.state !== "queued" && row.state !== "sent" && row.state !== "failed")
+    ? null
+    : {
+        id: row.id,
+        fromStatus: row.fromStatus,
+        toStatus: row.toStatus,
+        state: row.state,
+        reason: row.reason,
+        chatId: row.chatId,
+        createdAt: row.createdAt.toISOString(),
+      };
+
+const toTaskDto = (
+  row: TaskRow,
+  tags: readonly TaskTag[] = [],
+  pendingStatusRequest: StatusRequestDto | null = null,
+): TaskDto => ({
   id: row.id,
   name: row.name,
   description: row.description,
@@ -306,12 +352,17 @@ const toTaskDto = (row: TaskRow, tags: readonly TaskTag[] = []): TaskDto => ({
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
   tags: [...tags],
+  pendingStatusRequest,
 });
 
 /** タスクと、そのタグ（#361）。タグを読めなくてもタスクは返す。 */
 const taskDtoOf = (context: RouterContext, row: TaskRow): TaskDto => {
   const tags = context.tags.tagsOfTask(row.id);
-  return toTaskDto(row, Result.isSuccess(tags) ? tags.value : []);
+  return toTaskDto(
+    row,
+    Result.isSuccess(tags) ? tags.value : [],
+    toStatusRequestDto(context.statusRequests.shownByTask().get(row.id)),
+  );
 };
 
 /** クライアントに返すタグ（#361）。 */
@@ -723,10 +774,12 @@ export const router = {
       const rows = await unwrapForOrpc(context.tasks.listTasks(), ERROR_CODES);
       // タグはまとめて読む（N+1 にしない）
       const tags = context.tags.listTaskTags();
+      const requests = context.statusRequests.shownByTask();
       return rows.map((row) =>
         toTaskDto(
           row,
           Result.isSuccess(tags) ? (tags.value.get(row.id) ?? []) : [],
+          toStatusRequestDto(requests.get(row.id)),
         ),
       );
     }),
@@ -858,6 +911,60 @@ export const router = {
           ),
         ),
       ),
+    /**
+     * 進捗の状態を変える（#372）。タスク管理スレッドが有効で設定がオンなら、AI への変更の依頼にする
+     * （mode: "requested"。結果は pendingStatusRequest で分かる）。そうでなければすぐ変える（mode: "applied"）。
+     */
+    requestStatusChange: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          status: z.enum(TASK_STATUSES),
+          reason: z.string().max(4000).optional(),
+          source: z.enum(["task_screen", "kanban", "command_palette"]),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const outcome = await unwrapForOrpc(
+          context.statusRequests.request({
+            taskId: input.id,
+            status: input.status,
+            reason: input.reason,
+            source: input.source,
+          }),
+          ERROR_CODES,
+        );
+        return {
+          mode: outcome.mode,
+          task: taskDtoOf(context, outcome.task),
+        };
+      }),
+    /** 送る前（予約の間）の変更の依頼を取り消す（#372）。 */
+    cancelStatusRequest: base
+      .input(z.object({ requestId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const cancelled = await unwrapForOrpc(
+          context.statusRequests.cancel(input.requestId),
+          ERROR_CODES,
+        );
+        return taskDtoOf(
+          context,
+          await unwrapForOrpc(
+            context.tasks.getTask(cancelled.taskId),
+            ERROR_CODES,
+          ),
+        );
+      }),
+    /** 失敗した変更の依頼の表示を閉じる（#372）。 */
+    dismissStatusRequest: base
+      .input(z.object({ requestId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.statusRequests.dismiss(input.requestId),
+          ERROR_CODES,
+        );
+        return { requestId: input.requestId };
+      }),
     setSnooze: base
       .input(
         z.object({
@@ -1662,6 +1769,8 @@ export const router = {
             .union([z.literal(""), z.string().trim().regex(SKILL_NAME_PATTERN)])
             .nullable()
             .optional(),
+          /** 進捗の状態の変更を AI に依頼するか（#372）。 */
+          requestStatusChanges: z.boolean().optional(),
         }),
       )
       .handler(async ({ context, input }) =>

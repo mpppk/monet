@@ -58,6 +58,11 @@ import {
   TAG_ASSIGNMENT_SETTINGS,
 } from "../../src/task/auto-tags.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
+import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
+import {
+  allowRequestedStatusChange,
+  createTaskStatusRequestsForDb,
+} from "../../src/task/status-requests.ts";
 import {
   chatIsGenerating,
   createTaskEventPublisher,
@@ -101,13 +106,23 @@ const chats = createChatRepository(opened.value.db);
 // タスクの更新イベント（#313）
 const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
 let dispatchTaskEvents: ((chatId: string) => void) | undefined;
+const publishTaskEvent = createTaskEventPublisher({
+  settings: taskEventSettings.get,
+  queue: createQueueRepository(opened.value.db),
+  isGenerating: chatIsGenerating(opened.value.db),
+  onQueued: (chatId) => dispatchTaskEvents?.(chatId),
+});
+// 進捗の状態の変更の依頼（#372）
+const statusRequests = createTaskStatusRequestsForDb(opened.value.db, {
+  tasks: () => tasks,
+  settings: taskEventSettings.get,
+  dispatch: (chatId) => dispatchTaskEvents?.(chatId),
+});
 const tasks = createTaskRepository(opened.value.db, {
-  onProgressSaved: createTaskEventPublisher({
-    settings: taskEventSettings.get,
-    queue: createQueueRepository(opened.value.db),
-    isGenerating: chatIsGenerating(opened.value.db),
-    onQueued: (chatId) => dispatchTaskEvents?.(chatId),
-  }),
+  onProgressSaved: (before, after, origin) => {
+    statusRequests.onProgressSaved(before, after, origin);
+    publishTaskEvent(before, after, origin);
+  },
 });
 const environments = createEnvironmentRepository(opened.value.db);
 const wiki = createWikiRepository(opened.value.db);
@@ -127,6 +142,7 @@ const approvals = createApprovalBroker({
     presence.onApprovalCount(chatId, count);
     goalRuns?.onPendingChange(chatId, count);
   },
+  autoAllow: allowRequestedStatusChange(() => statusRequests),
 });
 const query = createScriptedQuery();
 // Claude Desktop で開くと、Desktop で質問と回答を 1 組足したことにする（#244）
@@ -202,6 +218,15 @@ const chatService = createChatService({
   languageModel: (modelId, options) =>
     createClaudeCode({ cwd: "/e2e", query, onRateLimit, ...options })(modelId),
   taskTools: createTaskToolServers({ tasks }),
+  chatTools: createTaskManagerToolServers({
+    tasks,
+    managerChatId: () => {
+      const settings = taskEventSettings.get();
+      return Result.isSuccess(settings) && settings.value.enabled
+        ? (settings.value.chatId ?? undefined)
+        : undefined;
+    },
+  }),
   wikiTools: createWikiToolServers({ wiki, tasks, history: wikiHistory }),
   onWikiBatchFinish: (batchId, messageId) =>
     wikiHistory.attachAnswer(batchId, messageId),
@@ -212,8 +237,12 @@ const chatService = createChatService({
     const directories = environments.directoriesOfTask(taskId);
     return Result.isSuccess(directories) ? directories.value : undefined;
   },
-  onRunnerStart: (chatId) => goalRuns?.onRunnerStart(chatId),
+  onRunnerStart: (chatId) => {
+    statusRequests.onRunnerStart(chatId);
+    goalRuns?.onRunnerStart(chatId);
+  },
   onRunnerFinish: (chatId, outcome) => {
+    statusRequests.onRunnerFinish(chatId);
     queueDispatcher?.onRunnerFinish(chatId, outcome);
     void goalRuns?.onRunnerFinish(chatId, outcome);
   },
@@ -318,6 +347,7 @@ const started = startServer({
     onTaskCreated: (taskId) => void autoTag(taskId),
     goalRuns: goalRunService,
     taskEvents,
+    statusRequests,
     presence,
     wikiHistory,
     chatService,

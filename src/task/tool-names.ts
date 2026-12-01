@@ -32,7 +32,31 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 関連リンクを追加";
     case TASK_TOOL_NAMES.updateLink:
       return "タスク: 関連リンクを編集";
+    case TASK_MANAGER_TOOL_NAMES.getTask:
+      return "タスク管理: 情報を読む";
+    case TASK_MANAGER_TOOL_NAMES.updateTask:
+      return "タスク管理: 進捗を更新";
     default:
       return undefined;
   }
 };
+
+/**
+ * タスク管理スレッドだけに渡す、任意のタスクの進捗を読み書きするツールのサーバの名前（#372）。
+ * ツール名は `mcp__task_manager__<ツール>` になる。
+ */
+export const TASK_MANAGER_MCP_SERVER_NAME = "task_manager";
+
+const managerToolName = (name: string) =>
+  `mcp__${TASK_MANAGER_MCP_SERVER_NAME}__${name}`;
+
+/** タスク管理スレッドのツールの名前（#372）。 */
+export const TASK_MANAGER_TOOL_NAMES = {
+  getTask: managerToolName("get_task"),
+  updateTask: managerToolName("update_task"),
+} as const;
+
+/** タスク管理スレッドのツールのうち、承認なしで使える読むだけのツール。 */
+export const TASK_MANAGER_READ_TOOL_NAMES: readonly string[] = [
+  TASK_MANAGER_TOOL_NAMES.getTask,
+];
