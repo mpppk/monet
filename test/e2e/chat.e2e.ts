@@ -3238,6 +3238,14 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await expect(page).toHaveURL(/\/t\/[^/]+$/);
   const taskUrl = page.url();
   await expect(notice).toBeVisible();
+  // アーカイブしたタスクも閲覧モードで開く（#375）
+  await expect(page.locator('[data-task-field="status"]')).toContainText(
+    "保留",
+  );
+  await expect(page.locator('[data-task-field="goal"]')).toHaveText(
+    "リリースを待つ",
+  );
+  await editTask(page);
   await expect(status).toHaveValue("on_hold");
   await expect(
     page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
@@ -3258,6 +3266,7 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await notice.getByRole("button", { name: "復元" }).click();
   await expect(notice).toHaveCount(0);
   await expect(taskRow(page, "整理A")).toBeVisible();
+  await editTask(page);
   await expect(status).toHaveValue("on_hold");
   await expect(page.getByRole("textbox", { name: "ゴール" })).toHaveValue(
     "リリースを待つ",
@@ -3398,6 +3407,8 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
       .focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/t\/[^/]+$/);
+    // 概要は閲覧モードで開くので、「編集」で状態を変える（#375）
+    await editTask(page);
     await page
       .getByRole("combobox", { name: "状態", exact: true })
       .selectOption({ label });
