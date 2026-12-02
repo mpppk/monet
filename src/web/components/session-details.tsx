@@ -1,5 +1,11 @@
-import { BookOpen, ExternalLink, LayoutDashboard, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  BookOpen,
+  ChevronRight,
+  ExternalLink,
+  LayoutDashboard,
+  X,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type { ContextUsage } from "../../db/schema.ts";
 import type {
@@ -54,6 +60,60 @@ const CATEGORY_LABELS: Record<string, string> = {
   free_space: "空き",
 };
 
+/**
+ * コンテキストの内訳（システム指示・ツールなど）。長いので、ふだんは畳んでおき、
+ * 「内訳」を押したときだけ出す。
+ */
+const ContextBreakdown = ({
+  categories,
+}: {
+  categories: ContextUsage["categories"];
+}) => {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        className="flex w-fit items-center gap-1 rounded-sm text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => setOpen((current) => !current)}
+      >
+        <ChevronRight
+          aria-hidden
+          className={cn("size-3.5 transition-transform", open && "rotate-90")}
+        />
+        内訳
+      </button>
+      {open && (
+        <table id={id} className="w-full text-xs">
+          <caption className="sr-only">コンテキストの内訳</caption>
+          <tbody>
+            {categories.map((category) => (
+              <tr
+                key={category.id ?? category.name}
+                className={cn(
+                  category.kind !== "used" && "text-muted-foreground",
+                )}
+              >
+                <th scope="row" className="py-0.5 text-left font-normal">
+                  {(category.id === undefined
+                    ? undefined
+                    : CATEGORY_LABELS[category.id]) ?? category.name}
+                </th>
+                <td className="py-0.5 text-right tabular-nums">
+                  {formatTokens(category.tokens)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+};
+
 const ContextSection = ({
   usage,
 }: {
@@ -91,28 +151,7 @@ const ContextSection = ({
           />
         </div>
         {usage.categories.length > 0 && (
-          <table className="w-full text-xs">
-            <caption className="sr-only">コンテキストの内訳</caption>
-            <tbody>
-              {usage.categories.map((category) => (
-                <tr
-                  key={category.id ?? category.name}
-                  className={cn(
-                    category.kind !== "used" && "text-muted-foreground",
-                  )}
-                >
-                  <th scope="row" className="py-0.5 text-left font-normal">
-                    {(category.id === undefined
-                      ? undefined
-                      : CATEGORY_LABELS[category.id]) ?? category.name}
-                  </th>
-                  <td className="py-0.5 text-right tabular-nums">
-                    {formatTokens(category.tokens)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ContextBreakdown categories={usage.categories} />
         )}
         <p className="text-muted-foreground text-xs">
           {formatDateTime(usage.capturedAt)} の回答のあとに取得（内訳は概算・
