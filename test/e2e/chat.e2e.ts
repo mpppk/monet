@@ -3936,6 +3936,21 @@ test("タスク概要の閲覧モードのまま、状態のバッジから状�
   await expect(snooze.getByRole("button", { name: "スヌーズ" })).toBeVisible();
   await expect(inputs).toHaveCount(0);
   await expect(main.getByRole("menu")).toHaveCount(0);
+  // 「スヌーズ」は状態のバッジの右に並べる
+  const badgeBox = await badge.boundingBox();
+  const snoozeBox = await snooze
+    .getByRole("button", { name: "スヌーズ" })
+    .boundingBox();
+  expect(snoozeBox?.x).toBeGreaterThan(
+    (badgeBox?.x ?? 0) + (badgeBox?.width ?? 0),
+  );
+  expect(
+    Math.abs(
+      (snoozeBox?.y ?? 0) +
+        (snoozeBox?.height ?? 0) / 2 -
+        ((badgeBox?.y ?? 0) + (badgeBox?.height ?? 0) / 2),
+    ),
+  ).toBeLessThan(4);
 
   // バッジを押すと変更先を選べる。今の状態は選べない
   await badge.click();

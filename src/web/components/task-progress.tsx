@@ -334,13 +334,14 @@ export const TaskProgress = ({
           ))}
         </select>
         <TaskStatusBadge status={task.status} />
+        {/* スヌーズは状態の選択の右に置く */}
+        <TaskSnooze api={api} task={task} onChanged={onChanged} />
         {statusError !== undefined && (
           <span className="text-destructive text-sm" role="alert">
             {statusError}
           </span>
         )}
       </div>
-      <TaskSnooze api={api} task={task} onChanged={onChanged} />
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-3">
           <span className="w-24 shrink-0 text-muted-foreground">優先度</span>
@@ -544,15 +545,13 @@ const TaskProgressView = ({
       <ViewRow label="状態" field="status">
         <div className="flex flex-wrap items-center gap-2">
           <StatusPicker task={task} status={status} />
+          {/* スヌーズは状態の選択の右に置き、押したときだけ入力欄を出す（#393） */}
+          <TaskSnooze api={api} task={task} onChanged={onChanged} />
           {status.error !== undefined && (
             <span className="text-destructive text-sm" role="alert">
               {status.error}
             </span>
           )}
-        </div>
-        {/* スヌーズは状態の近くに置き、押したときだけ入力欄を出す（#393） */}
-        <div className="mt-2">
-          <TaskSnooze api={api} task={task} onChanged={onChanged} />
         </div>
       </ViewRow>
       {task.priority !== null && (
