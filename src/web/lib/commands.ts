@@ -44,3 +44,34 @@ export const filterCommands = <T extends PaletteCommand>(
   }
   return [...inLabel, ...inKeywords];
 };
+
+/**
+ * コマンドパレットの検索欄のキーが、候補をいくつ動かすか（次なら 1、前なら -1、候補の移動でなければ undefined）。
+ * 上下矢印キーに加え、macOS では Ctrl+P（前）・Ctrl+N（次）も使う（#396）。日本語入力の変換中は IME に任せる。
+ */
+export const paletteStep = (
+  event: {
+    key: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    isComposing: boolean;
+  },
+  mac: boolean,
+): 1 | -1 | undefined => {
+  if (event.isComposing) return undefined;
+  if (event.key === "ArrowDown") return 1;
+  if (event.key === "ArrowUp") return -1;
+  if (
+    !mac ||
+    !event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  ) {
+    return undefined;
+  }
+  const key = event.key.toLowerCase();
+  return key === "n" ? 1 : key === "p" ? -1 : undefined;
+};
