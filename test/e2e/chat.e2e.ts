@@ -2349,13 +2349,17 @@ test("回答中の用語から説明を開き、Wiki へ移って回答に戻れ
   // キーボード: フォーカスで要約、Tab で要約の「サイドパネルで開く」へ移って本文を開き（#168）、
   // サイドパネルの「Wiki で開く」で Wiki 画面へ移る
   const chatUrl = page.url();
-  await terms.nth(1).focus();
-  await expect(card).toBeVisible();
-  // 要約は読み込んでから出るので、ボタンが出てから Tab で移る
+  // 要約は読み込んでから出るので、ボタンが出てから Tab で移る。
+  // 回答のあとの処理（用語の自動作成など）で回答が描き直されると、用語のボタンが作り直されて
+  // フォーカスが外れることがあるので、フォーカスからやり直す
   const openInPane = card.getByRole("button", { name: "サイドパネルで開く" });
-  await expect(openInPane).toBeVisible();
-  await page.keyboard.press("Tab");
-  await expect(openInPane).toBeFocused();
+  await expect(async () => {
+    await terms.nth(1).focus();
+    await expect(card).toBeVisible({ timeout: 1_000 });
+    await expect(openInPane).toBeVisible({ timeout: 1_000 });
+    await page.keyboard.press("Tab");
+    await expect(openInPane).toBeFocused({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await page.keyboard.press("Enter");
   const termPane = page.getByRole("complementary", { name: "ノート" });
   await expect(termPane).toContainText("主体・関係・対象の 3 つ組。");
