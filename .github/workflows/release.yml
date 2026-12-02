@@ -1,7 +1,7 @@
 name: Release
 
-# バージョンを上げてタグを打ち、cd.yml（ビルドと GitHub Release）を起動する。
-# バージョンを上げたコミットは PR で main に取り込む。
+# バージョンを上げたコミットを main に直接 push してタグを打ち、cd.yml（ビルドと GitHub Release）を起動する。
+# PR は作らない。GITHUB_TOKEN で作った PR では CI が承認待ちのまま動かず、閉じると failure として残るため。
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
   # GITHUB_TOKEN で push したタグでは cd.yml が起動しないので、workflow_dispatch で起動する
   actions: write
 
@@ -23,6 +22,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          # 途中で main が進んだときに rebase できるよう、履歴をすべて取る
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
@@ -35,23 +36,14 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "release/v${VERSION}"
           git commit -am "chore: release v${VERSION}"
+          # checkout 後に main が進んでいたら、その上に載せ直してからタグを打つ
+          git pull --rebase origin main
           git tag "v${VERSION}"
-          git push origin "release/v${VERSION}"
-          git push origin "v${VERSION}"
+          # main とタグの片方だけが push されないよう、まとめて push する
+          git push --atomic origin HEAD:main "v${VERSION}"
       - name: Start CD
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: gh workflow run cd.yml --ref "v${VERSION}" -f tag="v${VERSION}"
-      - name: Open pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          gh pr create \
-            --base main \
-            --head "release/v${VERSION}" \
-            --title "chore: release v${VERSION}" \
-            --body "v${VERSION} をリリースしました（タグの push で cd.yml がビルドと GitHub Release を行います）。package.json の version を main に取り込みます。"
