@@ -231,6 +231,9 @@ export const buildQueryOptions = (params: {
       ? {}
       : { permissionMode: settings.permissionMode }),
     ...(settings.env === undefined ? {} : { env: settings.env }),
+    ...(settings.onSubagentEvent === undefined
+      ? {}
+      : { agentProgressSummaries: true }),
     ...(sessionId === undefined
       ? {}
       : {

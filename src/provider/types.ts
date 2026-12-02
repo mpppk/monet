@@ -10,6 +10,7 @@ import type {
   SDKUserMessage,
   SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { SubagentSdkEvent } from "../chat/subagent.ts";
 
 /** Agent SDK の `query()` と同じ形の関数。テストでは fixture を流す実装に差し替える。 */
 export type QueryFunction = (params: {
@@ -54,6 +55,8 @@ export type ClaudeCodeProviderSettings = {
    * スラッシュコマンドの送信では取らない。取れなければ呼ばない。
    */
   onContextUsage?: (usage: SDKControlGetContextUsageResponse) => void;
+  /** サブエージェントの開始・進捗・終了イベントが届いたとき（#416）。 */
+  onSubagentEvent?: (event: SubagentSdkEvent) => void;
   /** Agent SDK の query() の差し替え（テスト用）。 */
   query?: QueryFunction;
 };

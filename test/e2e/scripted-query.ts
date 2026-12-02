@@ -488,6 +488,207 @@ export const createScriptedQuery = (): QueryFunction => {
         // 要確認のあと、利用者が答えて再開した
         yield* textMessage(["方針A で進めて、ゴールを達成しました。"], 0);
         goalVerdicts.set(sessionId, { kind: "met", reason: "方針A で達成" });
+      } else if (text.includes("サブエージェント並行")) {
+        // 2 つのサブエージェントを並行起動し、片方が先に完了しても他方は実行中のまま残る（#416）
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_started",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-a",
+          run_id: "run-001",
+          description: "フロントエンドの実装を調査",
+          subagent_type: "Explore",
+        } as unknown as SDKMessage;
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_started",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-b",
+          run_id: "run-002",
+          description: "バックエンドの API を確認",
+          subagent_type: "code-reviewer",
+        } as unknown as SDKMessage;
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_progress",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-a",
+          run_id: "run-001",
+          description: "フロントエンドの実装を調査",
+          subagent_type: "Explore",
+          summary: "chat-view.tsx の描画構成を確認中",
+          usage: { total_tokens: 120, tool_uses: 2, duration_ms: 400 },
+        } as unknown as SDKMessage;
+        await sleep(300);
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-a",
+          run_id: "run-001",
+          status: "completed",
+          output_file: "/tmp/sub-a.txt",
+          summary: "画面構成の整理が完了しました",
+        } as unknown as SDKMessage;
+        // 片方が完了した状態でしばらく留め、もう片方が実行中のまま見えることを確認する
+        await sleep(1500);
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_progress",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-b",
+          run_id: "run-002",
+          description: "バックエンドの API を確認",
+          subagent_type: "code-reviewer",
+          summary: "router.ts のハンドラを確認中",
+          usage: { total_tokens: 200, tool_uses: 3, duration_ms: 1500 },
+        } as unknown as SDKMessage;
+        await sleep(300);
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-b",
+          run_id: "run-002",
+          status: "completed",
+          output_file: "/tmp/sub-b.txt",
+          summary: "API 仕様の確認が完了しました",
+        } as unknown as SDKMessage;
+        yield* textMessage(
+          ["2 つのサブエージェントの調査結果をまとめました。"],
+          0,
+        );
+      } else if (text.includes("サブエージェント失敗停止")) {
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_started",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-fail",
+          run_id: "run-010",
+          description: "依存パッケージの互換性確認",
+        } as unknown as SDKMessage;
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_started",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-stop",
+          run_id: "run-011",
+          description: "長時間のベンチマーク実行",
+          subagent_type: "Benchmark",
+        } as unknown as SDKMessage;
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_started",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-ok",
+          run_id: "run-012",
+          description: "ドキュメントの整合性確認",
+        } as unknown as SDKMessage;
+        await sleep(150);
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-fail",
+          run_id: "run-010",
+          status: "failed",
+          output_file: "/tmp/sub-fail.txt",
+          summary: "依存関係の解決に失敗しました",
+        } as unknown as SDKMessage;
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-stop",
+          run_id: "run-011",
+          status: "stopped",
+          output_file: "/tmp/sub-stop.txt",
+          summary: "タイムアウトにより停止しました",
+        } as unknown as SDKMessage;
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-ok",
+          run_id: "run-012",
+          status: "completed",
+          output_file: "/tmp/sub-ok.txt",
+          summary: "",
+        } as unknown as SDKMessage;
+        yield* textMessage(["一部のサブエージェントで問題がありました。"], 0);
+      } else if (text.includes("サブエージェント再開")) {
+        // 同じ task_id を再開し、古い run_id の遅延通知が新しい実行に混ざらないことを確認
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_started",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-resume",
+          run_id: "run-001",
+          description: "初回のコード調査",
+          subagent_type: "Explore",
+        } as unknown as SDKMessage;
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-resume",
+          run_id: "run-001",
+          status: "completed",
+          output_file: "/tmp/r1.txt",
+          summary: "初回調査が完了",
+        } as unknown as SDKMessage;
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_started",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-resume",
+          run_id: "run-002",
+          description: "再開後の追加調査",
+          subagent_type: "Explore",
+        } as unknown as SDKMessage;
+        // 前回 run-001 の遅れた通知
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-resume",
+          run_id: "run-001",
+          status: "failed",
+          output_file: "/tmp/r1.txt",
+          summary: "遅れて届いた古い通知",
+        } as unknown as SDKMessage;
+        await sleep(200);
+        yield {
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          uuid: crypto.randomUUID(),
+          task_id: "sub-resume",
+          run_id: "run-002",
+          status: "completed",
+          output_file: "/tmp/r2.txt",
+          summary: "追加調査が完了",
+        } as unknown as SDKMessage;
+        yield* textMessage(
+          ["再開したサブエージェントの調査も完了しました。"],
+          0,
+        );
       } else if (
         text.includes("ツールでタスクをアーカイブ") ||
         text.includes("ツールでタスクを復元")
