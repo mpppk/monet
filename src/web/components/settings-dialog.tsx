@@ -164,6 +164,69 @@ const TaskEventsSection = ({
 };
 
 /**
+ * タスク作成時に作業を自動で開始するか（#402）。
+ * オンの場合、作成ダイアログでゴール付きのタスクを保存した直後に `/goal` を開始する。
+ */
+const TaskCreateAutoStartSection = ({
+  api,
+  open,
+}: {
+  api: ApiClient;
+  open: boolean;
+}) => {
+  const [enabled, setEnabled] = useState<boolean>();
+  const [error, setError] = useState<string>();
+  const helpId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    setError(undefined);
+    api.preferences
+      .autoStartGoalOnTaskCreate()
+      .then((value) => setEnabled(value))
+      .catch(() => setError("設定を読み込めませんでした。"));
+  }, [api, open]);
+
+  const toggle = async (next: boolean) => {
+    setError(undefined);
+    const previous = enabled;
+    setEnabled(next);
+    try {
+      await api.preferences.setAutoStartGoalOnTaskCreate({ enabled: next });
+    } catch {
+      setEnabled(previous);
+      setError("設定を保存できませんでした。");
+    }
+  };
+
+  return (
+    <section aria-label="タスク作成" className="grid gap-2 text-sm">
+      <h3 className="font-medium">タスク作成</h3>
+      <p id={helpId} className="text-muted-foreground text-xs">
+        オンにすると、新しいタスクの作成ダイアログでゴールを入力して作成した直後に、実行用スレッドを作って
+        Claude Code の /goal
+        を自動で開始します。ゴールが空の場合はタスクだけを作成します。
+      </p>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={enabled ?? false}
+          disabled={enabled === undefined}
+          aria-describedby={helpId}
+          onChange={(event) => void toggle(event.target.checked)}
+        />
+        タスク作成時に作業を開始
+      </label>
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+};
+
+/**
  * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。タスク管理スレッド（#313）も設定する。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
  */
@@ -218,6 +281,7 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    <TaskCreateAutoStartSection api={api} open={open} />
     <TaskEventsSection api={api} open={open} onOpenChat={onOpenChat} />
     <DialogFooter>
       <Button variant="outline" onClick={onClose}>

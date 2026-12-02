@@ -24,6 +24,10 @@ import { PaneResizer } from "./components/pane-resizer.tsx";
 import { GeneralSettingsDialog } from "./components/settings-dialog.tsx";
 import { Sidebar, type SidebarRequest } from "./components/sidebar.tsx";
 import { TagsDialog } from "./components/tags.tsx";
+import type {
+  CreateTaskInput,
+  CreateTaskOutcome,
+} from "./components/task-dialogs.tsx";
 import { ArchivedTaskList, TaskList } from "./components/task-list.tsx";
 import { TaskOverview } from "./components/task-overview.tsx";
 import { TaskStatusDialog } from "./components/task-status-dialog.tsx";
@@ -730,19 +734,87 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
   ];
 
-  /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
+  /**
+   * environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる（#395, #402）。
+   * ゴールが入っていて「タスク作成時に作業を開始」がオンなら、作成後にゴールの実行を 1 回だけ始める。
+   */
   const createTask = async (
-    name: string,
-    environmentId?: string,
-    tagId?: string,
-  ) => {
-    const task = await api.tasks.create({
-      name,
-      ...(environmentId === undefined ? {} : { environmentId }),
-      ...(tagId === undefined ? {} : { tagIds: [tagId] }),
-    });
-    await refreshTasks();
-    navigate(pathForTask(task.id));
+    input: CreateTaskInput,
+  ): Promise<CreateTaskOutcome> => {
+    let createdTaskId = input.existingTaskId;
+    if (createdTaskId === undefined) {
+      try {
+        const task = await api.tasks.create({
+          name: input.name,
+          ...(input.environmentId === undefined
+            ? {}
+            : { environmentId: input.environmentId }),
+          ...(input.tagId === undefined ? {} : { tagIds: [input.tagId] }),
+          ...(input.description === undefined || input.description === ""
+            ? {}
+            : { description: input.description }),
+          ...(input.nextAction === undefined || input.nextAction === ""
+            ? {}
+            : { nextAction: input.nextAction }),
+          ...(input.links === undefined || input.links.length === 0
+            ? {}
+            : { links: input.links }),
+        });
+        createdTaskId = task.id;
+        await refreshTasks();
+      } catch (cause) {
+        return {
+          ok: false,
+          error:
+            cause instanceof Error && cause.message !== ""
+              ? cause.message
+              : "タスクを作成できませんでした。",
+        };
+      }
+    }
+
+    const hasGoal = (input.nextAction ?? "").trim() !== "";
+    if (!hasGoal) {
+      navigate(pathForTask(createdTaskId));
+      return { ok: true };
+    }
+
+    try {
+      const enabled = await api.preferences.autoStartGoalOnTaskCreate();
+      if (!enabled) {
+        navigate(pathForTask(createdTaskId));
+        return { ok: true };
+      }
+      // 再試行時に既存のゴールの実行が既にあれば重複してスレッドを作らず開く
+      const existingRun = await api.tasks.goalRun({ id: createdTaskId });
+      if (existingRun !== null) {
+        await Promise.all([refreshTasks(), refreshChats()]);
+        navigate(pathForChat(existingRun.chatId));
+        return { ok: true };
+      }
+      const started = await api.tasks.runGoal({ id: createdTaskId });
+      await Promise.all([refreshTasks(), refreshChats()]);
+      navigate(pathForChat(started.chatId));
+      return { ok: true };
+    } catch (cause) {
+      let goalRunExists = false;
+      try {
+        goalRunExists =
+          (await api.tasks.goalRun({ id: createdTaskId })) !== null;
+      } catch {
+        // 確認に失敗した場合は未開始として扱う
+      }
+      await Promise.all([refreshTasks(), refreshChats()]).catch(() => {});
+      return {
+        ok: false,
+        createdTaskId,
+        goalRunExists,
+        error:
+          cause instanceof Error && cause.message !== ""
+            ? cause.message
+            : "実行を始められませんでした。",
+      };
+    }
   };
 
   const createEnvironment = async (input: EnvironmentInput) => {
@@ -864,6 +936,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   navigate(pathForWiki(id, pageId, environment))
                 }
                 onCreateTask={createTask}
+                onDraftTaskFromUrl={(url) => api.tasks.draftFromUrl({ url })}
                 onCreateEnvironment={createEnvironment}
                 onUpdateEnvironment={updateEnvironment}
                 onDeleteEnvironment={deleteEnvironment}

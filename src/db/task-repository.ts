@@ -123,6 +123,8 @@ export const createTaskRepository = (
     environmentId?: string;
     /** 環境を新しく作るときのディレクトリ。 */
     directories?: string[];
+    /** タスクの説明（#402）。 */
+    description?: string | undefined;
     /** 最初の進捗（指定した項目だけ。#309）。指定があれば進捗の最終更新日時も今にする。 */
     progress?: {
       status?: TaskStatus | undefined;
@@ -161,6 +163,9 @@ export const createTaskRepository = (
               name: input.name,
               environmentId: environment.id,
               wikiId: environment.wikiId,
+              ...(input.description === undefined
+                ? {}
+                : { description: input.description }),
               ...(progress.status === undefined
                 ? {}
                 : { status: progress.status }),

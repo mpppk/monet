@@ -60,6 +60,7 @@ import {
   TAG_ASSIGNMENT_MODEL,
   TAG_ASSIGNMENT_SETTINGS,
 } from "../../src/task/auto-tags.ts";
+import { createTaskDraftGenerator } from "../../src/task/draft-from-url.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
@@ -424,6 +425,56 @@ const started = startServer({
           title: "設計ガイドライン",
           body: "API の再試行ポリシーと冪等性キーの設計基準をまとめた公式ドキュメントです。",
           extractedUrls: [],
+        });
+      },
+    }),
+    draftTaskFromUrl: createTaskDraftGenerator({
+      fetchContent: async (url) => {
+        if (url.includes("/fail") || url.includes("unreachable.invalid")) {
+          return Result.fail(new LinkContentFetchError({ reason: "HTTP 404" }));
+        }
+        if (url.includes("slack.com/")) {
+          return Result.succeed({
+            url,
+            title: "#dev-ops の依頼スレッド",
+            body: "API サーバー（backend 環境）のキャッシュ期限を 5 分から 15 分に変更し、テストが通る状態で確認してください。参考 PR: https://github.com/example/backend/pull/42",
+            extractedUrls: ["https://github.com/example/backend/pull/42"],
+          });
+        }
+        return Result.succeed({
+          url,
+          title: "設計ガイドライン",
+          body: "API の再試行ポリシーを統一するタスク。",
+          extractedUrls: [],
+        });
+      },
+      generate: async (prompt) => {
+        if (prompt.includes("slack.com/")) {
+          const envMatch =
+            /id="([^"]+)" name="[^"]*(?:backend|API)[^"]*"/i.exec(prompt) ??
+            /id="([^"]+)"[^\n]*description="[^"]*(?:API|キャッシュ)[^"]*"/i.exec(
+              prompt,
+            );
+          return JSON.stringify({
+            title: "キャッシュ期限を 5 分から 15 分に変更する",
+            description:
+              "Slack の依頼に基づき、キャッシュの TTL を 5 分から 15 分へ引き上げて動作を確認する。",
+            goal: "キャッシュ期限を 15 分に変更し、テストがすべて通る状態にする",
+            links: [
+              {
+                url: "https://github.com/example/backend/pull/42",
+                label: "参考 PR #42",
+              },
+            ],
+            environmentId: envMatch?.[1] ?? null,
+          });
+        }
+        return JSON.stringify({
+          title: "API 再試行ポリシーの統一",
+          description: "設計ガイドラインに沿って再試行ポリシーを整理する。",
+          goal: "設計ガイドラインの条件を満たす実装とテストを追加する",
+          links: [],
+          environmentId: null,
         });
       },
     }),

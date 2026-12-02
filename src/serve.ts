@@ -89,6 +89,11 @@ import {
   TAG_ASSIGNMENT_SETTINGS,
   TASK_CREATION_POLL_MS,
 } from "./task/auto-tags.ts";
+import {
+  createTaskDraftGenerator,
+  TASK_DRAFT_MODEL,
+  TASK_DRAFT_SETTINGS,
+} from "./task/draft-from-url.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
 import { createTaskManagerToolServers } from "./task/manager-tools.ts";
@@ -365,6 +370,27 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
                   })
                 ).text,
       });
+      // URL からタスクの下書きを作る（#402。リンク本文の取得は #405 と共用）
+      const taskDraftModel = Result.isSuccess(claudePath)
+        ? createClaudeCode({
+            ...providerSettings,
+            ...TASK_DRAFT_SETTINGS,
+          })(TASK_DRAFT_MODEL)
+        : undefined;
+      const draftTaskFromUrl = createTaskDraftGenerator({
+        fetchContent: fetchLinkContent,
+        generate:
+          taskDraftModel === undefined
+            ? undefined
+            : async (prompt) =>
+                (
+                  await generateText({
+                    model: taskDraftModel,
+                    prompt,
+                    reasoning: "none",
+                  })
+                ).text,
+      });
       // 回答が完了したら Mac に通知する（#264）。MONET_NO_NOTIFY=1 で止められる
       const notifyAnswer =
         process.platform === "darwin" &&
@@ -561,6 +587,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               ),
             }),
             previewLink,
+            draftTaskFromUrl,
           },
         });
         if (Result.isSuccess(started)) {

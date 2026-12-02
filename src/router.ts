@@ -65,6 +65,10 @@ import type { DirectoryPicker } from "./environment/directory-picker.ts";
 import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
 import type { Presence } from "./server/presence.ts";
+import type {
+  TaskDraftFromUrl,
+  TaskDraftGenerator,
+} from "./task/draft-from-url.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
 import {
   taskLinkInput,
@@ -124,6 +128,8 @@ export type RouterContext = {
   sessionSync: SessionSync;
   /** 関連リンクの内容を取得して短い概要を返す（#405）。 */
   previewLink?: LinkPreviewService | undefined;
+  /** URL の内容を読み取ってタスクの下書きを作る（#402）。 */
+  draftTaskFromUrl?: TaskDraftGenerator | undefined;
 };
 
 export const base = os.$context<RouterContext>();
@@ -829,6 +835,12 @@ export const router = {
           environmentId: z.string().min(1).optional(),
           /** 作るときに付けるタグ（左ペインのタグの行から作るとき。#395）。利用者が付けたタグとして記録する。 */
           tagIds: z.array(z.string().min(1)).max(50).optional(),
+          /** タスクの説明（#402）。 */
+          description: z.string().max(20_000).optional(),
+          /** ゴール（達成の条件。#402）。 */
+          nextAction: z.string().trim().max(4000).optional(),
+          /** 最初の関連リンク（#402）。 */
+          links: z.array(taskLinkInput).max(20).optional(),
         }),
       )
       .handler(async ({ context, input }) => {
@@ -848,12 +860,23 @@ export const router = {
             );
           }
         }
+        const links = input.links?.filter(
+          (link, index, arr) =>
+            arr.findIndex((other) => other.url === link.url) === index,
+        );
         const task = await unwrapForOrpc(
           context.tasks.createTask({
             name: input.name,
             ...(input.environmentId === undefined
               ? { directories: [context.cwd] }
               : { environmentId: input.environmentId }),
+            ...(input.description === undefined
+              ? {}
+              : { description: input.description }),
+            ...(input.nextAction === undefined || input.nextAction === ""
+              ? {}
+              : { progress: { nextAction: input.nextAction } }),
+            ...(links === undefined || links.length === 0 ? {} : { links }),
           }),
           ERROR_CODES,
         );
@@ -867,6 +890,37 @@ export const router = {
         // 作るときに付けたタグがあれば、自動割り当てはしない（付けたタグを保つ）
         context.onTaskCreated?.(task.id);
         return taskDtoOf(context, task);
+      }),
+    /**
+     * URL を読み取ってタスクの下書き（タイトル・説明・ゴール・関連リンク・環境候補）を返す（#402）。
+     * 読み取りのみを行い、DB には保存しない。
+     */
+    draftFromUrl: base
+      .input(z.object({ url: taskLinkInput.shape.url }))
+      .handler(async ({ context, input }): Promise<TaskDraftFromUrl> => {
+        if (context.draftTaskFromUrl === undefined) {
+          return {
+            fetched: false,
+            title: "",
+            description: "",
+            goal: "",
+            links: [{ url: input.url, label: null }],
+            environmentId: null,
+          };
+        }
+        const environments = await unwrapForOrpc(
+          context.environments.listEnvironments(),
+          ERROR_CODES,
+        );
+        return context.draftTaskFromUrl({
+          url: input.url,
+          environments: environments.map((env) => ({
+            id: env.id,
+            name: env.name,
+            description: env.description,
+            directories: env.directories,
+          })),
+        });
       }),
     /** タスクを別の環境に移す。Wiki は移った環境のものになり、スレッドの作業ディレクトリはそのまま。 */
     setEnvironment: base
@@ -1848,6 +1902,21 @@ export const router = {
       .handler(async ({ context, input }) => {
         await unwrapForOrpc(
           context.preferences.setAutoTags(input.enabled),
+          ERROR_CODES,
+        );
+      }),
+    /** タスク作成時にゴールがあれば自動でゴールの実行を始めるか（#402）。既定はオフ。 */
+    autoStartGoalOnTaskCreate: base.handler(async ({ context }) =>
+      unwrapForOrpc(
+        context.preferences.autoStartGoalOnTaskCreate(),
+        ERROR_CODES,
+      ),
+    ),
+    setAutoStartGoalOnTaskCreate: base
+      .input(z.object({ enabled: z.boolean() }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.preferences.setAutoStartGoalOnTaskCreate(input.enabled),
           ERROR_CODES,
         );
       }),

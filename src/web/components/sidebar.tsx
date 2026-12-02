@@ -41,6 +41,7 @@ import type {
   TaskDto,
   WikiDto,
 } from "../../router.ts";
+import type { TaskDraftFromUrl } from "../../task/draft-from-url.ts";
 import { type ChatGroup, groupChats } from "../lib/groups.ts";
 import { TagsContext } from "../lib/tags.ts";
 import { sortTasks } from "../lib/task-sort.ts";
@@ -79,6 +80,8 @@ import {
 import { TagChips } from "./tags.tsx";
 import {
   AddThreadsDialog,
+  type CreateTaskInput,
+  type CreateTaskOutcome,
   type TaskDialog,
   TaskDialogs,
   type ThreadPreviewDto,
@@ -508,6 +511,7 @@ export const Sidebar = ({
   onOpenWiki,
   onOpenWikiPage,
   onCreateTask,
+  onDraftTaskFromUrl,
   onCreateEnvironment,
   onUpdateEnvironment,
   onDeleteEnvironment,
@@ -570,13 +574,10 @@ export const Sidebar = ({
     pageId: string,
     environmentWiki?: boolean,
   ) => void;
-  /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
-  /** tagId を渡すと、そのタグを付けて作る（#395）。 */
-  onCreateTask: (
-    name: string,
-    environmentId?: string,
-    tagId?: string,
-  ) => Promise<void>;
+  /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる（#395, #402）。 */
+  onCreateTask: (input: CreateTaskInput) => Promise<CreateTaskOutcome>;
+  /** URL の内容からタスクの入力候補を作る（#402）。 */
+  onDraftTaskFromUrl?: ((url: string) => Promise<TaskDraftFromUrl>) | undefined;
   onCreateEnvironment: (input: EnvironmentInput) => Promise<void>;
   onUpdateEnvironment: (
     environmentId: string,
@@ -1413,6 +1414,8 @@ export const Sidebar = ({
         tasks={tasks}
         environments={environments}
         onCreate={onCreateTask}
+        onDraftFromUrl={onDraftTaskFromUrl}
+        onOpenTask={onOpenTask}
         onRename={onRenameTask}
         onDelete={onDeleteTask}
         onSetAutoTerms={onSetAutoTerms}
