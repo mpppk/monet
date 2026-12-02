@@ -62,6 +62,11 @@ import {
 } from "../../src/task/auto-tags.ts";
 import { createTaskDraftGenerator } from "../../src/task/draft-from-url.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
+import {
+  createLinkLabeler,
+  LINK_LABEL_MODEL,
+  LINK_LABEL_SETTINGS,
+} from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
   chatIsManager,
@@ -268,6 +273,21 @@ const autoTag = createAutoTagger({
   assign: async (prompt) =>
     (await generateText({ model: tagModel, prompt })).text,
 });
+// 関連リンクの表示名の自動生成（#400）。E2E は外に出ないので、ページのタイトルは決まった URL だけ返す
+const linkLabelModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...LINK_LABEL_SETTINGS,
+})(LINK_LABEL_MODEL);
+const E2E_PAGE_TITLES: Record<string, string> = {
+  "https://example.com/design-doc": "認可の設計資料 - Example Docs",
+};
+const labelLink = createLinkLabeler({
+  tasks,
+  fetchTitle: async (url) => E2E_PAGE_TITLES[url],
+  generate: async (prompt) =>
+    (await generateText({ model: linkLabelModel, prompt })).text,
+});
 goalRuns = createGoalRuns({
   tasks,
   chats,
@@ -342,6 +362,7 @@ const started = startServer({
     preferences,
     tags: tagRepository,
     onTaskCreated: (taskId) => void autoTag(taskId),
+    onUnlabeledLink: (link) => void labelLink(link),
     goalRuns: goalRunService,
     taskEvents,
     presence,

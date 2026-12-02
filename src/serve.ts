@@ -96,6 +96,12 @@ import {
 } from "./task/draft-from-url.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
+import {
+  createLinkLabeler,
+  fetchPageTitle,
+  LINK_LABEL_MODEL,
+  LINK_LABEL_SETTINGS,
+} from "./task/link-labels.ts";
 import { createTaskManagerToolServers } from "./task/manager-tools.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
@@ -487,6 +493,23 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           (await generateText({ model: tagModel, prompt, reasoning: "none" }))
             .text,
       });
+      // 関連リンクの表示名の自動生成（#400）。タグと同じく、Claude Code の機能を使わない軽い呼び出し
+      const linkLabelModel = createClaudeCode({
+        ...providerSettings,
+        ...LINK_LABEL_SETTINGS,
+      })(LINK_LABEL_MODEL);
+      const labelLink = createLinkLabeler({
+        tasks,
+        fetchTitle: (url) => fetchPageTitle(url),
+        generate: async (prompt) =>
+          (
+            await generateText({
+              model: linkLabelModel,
+              prompt,
+              reasoning: "none",
+            })
+          ).text,
+      });
       // 画面から作ったタスクは作成時に、MCP（別のプロセス）から作ったタスクは一覧と比べて見つける
       const taskCreation = createTaskCreationWatcher({
         listTaskIds: () => {
@@ -560,6 +583,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             preferences,
             tags: tagRepository,
             onTaskCreated: taskCreation.mark,
+            onUnlabeledLink: (link) => void labelLink(link),
             goalRuns: goalRunService,
             taskEvents,
             presence,

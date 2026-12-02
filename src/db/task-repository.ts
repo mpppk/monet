@@ -1,6 +1,6 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { and, asc, count, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { TaskPriority } from "../task/priority.ts";
 import type { SnoozeTarget } from "../task/snooze.ts";
 import type { TaskUpdateOrigin } from "../task/task-events.ts";
@@ -636,6 +636,30 @@ export const createTaskRepository = (
           .get(),
       ),
       Result.andThen((row) => requireLink(row, linkId)),
+    ),
+
+  /**
+   * 表示名が空のリンクに、生成した表示名を付ける（#400）。URL が変わった・表示名が付いた
+   * （利用者が入力した）リンクは変えない。変えなかったら undefined。
+   */
+  setLinkLabelIfUnlabeled: (
+    linkId: string,
+    url: string,
+    label: string,
+  ): Result.Result<TaskLinkRow | undefined, DatabaseError> =>
+    run(() =>
+      db
+        .update(taskLinks)
+        .set({ label, updatedAt: new Date() })
+        .where(
+          and(
+            eq(taskLinks.id, linkId),
+            eq(taskLinks.url, url),
+            isNull(taskLinks.label),
+          ),
+        )
+        .returning()
+        .get(),
     ),
 
   deleteLink: (
