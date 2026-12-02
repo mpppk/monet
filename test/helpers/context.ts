@@ -37,6 +37,7 @@ import {
 } from "../../src/task/auto-tags.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
+import { createLinkLabeler } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
   chatIsManager,
@@ -86,6 +87,12 @@ export const createTestContext = (
     maxConcurrent?: number;
     /** タグの自動割り当てのモデル呼び出し。指定するとタスクの作成後に割り当てる（#361）。 */
     assignTags?: (prompt: string) => Promise<string>;
+    /**
+     * 関連リンクの表示名のモデル呼び出し。指定すると、表示名なしで保存したリンクに付ける（#400）。
+     * ページのタイトルは fetchPageTitle で返す（省略すると取れない扱い）。
+     */
+    labelLinks?: (prompt: string) => Promise<string>;
+    fetchPageTitle?: (url: string) => Promise<string | undefined>;
     /** 用語抽出のモデル呼び出し。指定すると回答後に用語ページを作る（#80）。 */
     extract?: (prompt: string) => Promise<string>;
     /** 回答の要約のモデル呼び出し。指定すると回答後に要約を作る。 */
@@ -259,6 +266,17 @@ export const createTestContext = (
   const tags = createTagRepository(opened.value.db);
   /** タスクの作成後に走ったタグの自動割り当て（テストで完了を待つ。#361）。 */
   const autoTagJobs: Promise<string[]>[] = [];
+  /** 関連リンクの表示名の生成（テストで完了を待つ。#400）。 */
+  const linkLabelJobs: Promise<string | undefined>[] = [];
+  const { labelLinks, fetchPageTitle } = options;
+  const labelLink =
+    labelLinks === undefined
+      ? undefined
+      : createLinkLabeler({
+          tasks,
+          fetchTitle: fetchPageTitle ?? (async () => undefined),
+          generate: labelLinks,
+        });
   const { assignTags } = options;
   const autoTag =
     assignTags === undefined
@@ -324,6 +342,17 @@ export const createTestContext = (
             autoTagJobs.push(autoTag(taskId));
           },
         }),
+    ...(labelLink === undefined
+      ? {}
+      : {
+          onUnlabeledLink: (link: {
+            id: string;
+            taskId: string;
+            url: string;
+          }) => {
+            linkLabelJobs.push(labelLink(link));
+          },
+        }),
     goalRuns: goalRunService,
     taskEvents,
     presence,
@@ -369,6 +398,7 @@ export const createTestContext = (
     summaryJobs,
     tags,
     autoTagJobs,
+    linkLabelJobs,
     registry,
     chatService,
     approvals,

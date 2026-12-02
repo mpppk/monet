@@ -3186,6 +3186,53 @@ test("ゴールと進捗メモは保存ボタンなしで自動保存し、移�
   await expect(goal).toHaveValue("すぐに実行するゴール");
 });
 
+test("関連リンクの表示名を空欄で保存すると、あとから AI が表示名を付ける。入力した表示名はそのまま（#400）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "リンクの表示名");
+  const links = page.getByRole("list", { name: "関連リンク" });
+  const titles = links.locator("[data-link-title]");
+  const addLink = async (url: string, label = "") => {
+    await page.getByRole("textbox", { name: "URL" }).last().fill(url);
+    await page
+      .getByRole("textbox", { name: "表示名（任意）" })
+      .last()
+      .fill(label);
+    await page.getByRole("button", { name: "追加", exact: true }).click();
+  };
+
+  // 保存した直後は URL を出し、作成中と分かる。ページのタイトルから表示名が付く
+  await addLink("https://example.com/design-doc");
+  await expect(titles.nth(0)).toHaveText("https://example.com/design-doc");
+  await expect(links.getByText("表示名を作成中…")).toBeVisible();
+  await expect(titles.nth(0)).toHaveText("認可の設計資料", { timeout: 10_000 });
+  await expect(links.getByText("表示名を作成中…")).toHaveCount(0);
+
+  // タイトルが取れなくても、URL から分かれば付ける
+  await addLink("https://github.com/mpppk/monet");
+  await expect(titles.nth(1)).toHaveText("monet のリポジトリ", {
+    timeout: 10_000,
+  });
+
+  // 入力した表示名はそのまま
+  await addLink("https://example.com/manual", "手で付けた名前");
+  await expect(titles.nth(2)).toHaveText("手で付けた名前");
+
+  // 再読み込みしても同じ名前。付けた名前は通常の表示名と同じく編集できる
+  await page.reload();
+  await expect(titles).toHaveText([
+    "認可の設計資料",
+    "monet のリポジトリ",
+    "手で付けた名前",
+  ]);
+  await editTask(page);
+  await links.getByRole("button", { name: "「認可の設計資料」を編集" }).click();
+  await expect(
+    links.getByRole("textbox", { name: "表示名（任意）" }),
+  ).toHaveValue("認可の設計資料");
+});
+
 test("タスクの概要は閲覧モードで開き、「編集」で入力欄を出し、「編集を終了」で保存して閲覧モードに戻る（#375）", async ({
   page,
 }) => {
