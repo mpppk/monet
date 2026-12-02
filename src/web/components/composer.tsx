@@ -60,6 +60,7 @@ export const BRANCH_SEND_SHORTCUT = `${MODIFIER_LABEL}Enter`;
  */
 export const Composer = ({
   busy,
+  sendWhileBusy = false,
   pending = false,
   messageLabel = "メッセージ",
   queueing = false,
@@ -75,6 +76,11 @@ export const Composer = ({
   slashMenuPlacement = "above",
 }: {
   busy: boolean;
+  /**
+   * 生成中でも、予約せずにそのまま送れるか（生成中に選んだ回答から分岐して、
+   * サイドチャットで生成するとき。#423）。停止のボタンも残す。
+   */
+  sendWhileBusy?: boolean;
   pending?: boolean;
   messageLabel?: string;
   /** 送る代わりに予約するか（生成中・送信待ちの予約があるとき）。 */
@@ -181,10 +187,10 @@ export const Composer = ({
     }
   };
 
-  const queue = queueing && onQueue !== undefined;
+  const queue = queueing && onQueue !== undefined && !sendWhileBusy;
   const hasContent =
     !pending && loading === 0 && (input.trim() !== "" || images.length > 0);
-  const canSend = hasContent && (!busy || queue);
+  const canSend = hasContent && (!busy || queue || sendWhileBusy);
 
   const clear = () => {
     setInput("");
@@ -468,7 +474,7 @@ export const Composer = ({
           className="size-8 text-muted-foreground"
           aria-label="画像を添付"
           title="画像を添付（貼り付け・ドロップもできます）"
-          disabled={busy && !queue}
+          disabled={busy && !queue && !sendWhileBusy}
           onClick={() => fileInput.current?.click()}
         >
           <ImagePlus />
@@ -499,16 +505,18 @@ export const Composer = ({
             <ListPlus />
           </Button>
         )}
-        {busy ? (
+        {busy && (
           <Button
             size="icon"
+            variant={sendWhileBusy ? "outline" : "default"}
             className="size-8 rounded-full"
             aria-label="停止"
             onClick={onStop}
           >
             <Square className="fill-current" />
           </Button>
-        ) : queue ? null : (
+        )}
+        {(busy && !sendWhileBusy) || queue ? null : (
           <Button
             size="icon"
             className="size-8 rounded-full"
