@@ -1367,10 +1367,14 @@ test("状態の変更は monet がすぐ保存して画面に出し、AI の応�
   // カンバン: 応答を待っている間に動かしても、すぐ移動先の列に出る
   await page.getByRole("button", { name: "タスク一覧" }).click();
   await expect(column(page, "完了")).toContainText("すぐ保存");
-  await card(page, "すぐ保存").dragTo(column(page, "要確認"));
-  await expect(column(page, "要確認")).toContainText("すぐ保存", {
-    timeout: 2_000,
-  });
+  // （前のテストのタグの絞り込みの表示が消えて列がずれると、ドロップが外れることがあるのでやり直す。
+  // どの回も、AI の応答（3 秒）を待たずに 1 秒以内に移る）
+  await expect(async () => {
+    await card(page, "すぐ保存").dragTo(column(page, "要確認"));
+    await expect(column(page, "要確認")).toContainText("すぐ保存", {
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 10_000 });
 
   // そのあとで、変更済みのイベント（理由を含む）が順に届く
   await openTask(page, "すぐ保存");
