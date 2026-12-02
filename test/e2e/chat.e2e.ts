@@ -2564,7 +2564,12 @@ test("回答中の用語・引用をクリックすると、右側のペイン�
   await expect(sideInput).toBeFocused();
   await sideInput.fill("具体例は？");
   await sideInput.press("Enter");
-  await expect(noteChat.getByText("具体例は？", { exact: true })).toBeVisible();
+  // 回答も質問の文字を含むことがあるので、質問（利用者のメッセージ）の中で探す
+  await expect(
+    noteChat
+      .locator("[data-user-message]")
+      .getByText("具体例は？", { exact: true }),
+  ).toBeVisible();
   await expect(mainInput).toHaveValue("書きかけの質問");
   // 途中のカラム（ノート）を閉じると、そこから開いたサイドチャットも閉じ、
   // 同じところから開いた別の経路（最初のサイドチャット）が出る
