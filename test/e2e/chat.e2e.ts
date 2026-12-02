@@ -9208,3 +9208,68 @@ test("cosense コードブロックをチャット回答と Wiki ノートの両
   ).toBeVisible();
   await expectCosenseBlock(page.getByRole("main"));
 });
+
+test("会話のタスクツールで属するタスクを承認のうえでアーカイブ・復元・削除でき、左ペインとカンバンに即反映される（#415）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+
+  await createTask(page, "ツール片付けタスク");
+  await newChat(page);
+
+  // 1) アーカイブ: 承認カードが出て、許可すると左ペインから消え、カンバンのアーカイブ済みへ移る（再読み込みなし）
+  await send(page, "ツールでタスクをアーカイブして");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: アーカイブ");
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("タスクをアーカイブしました。");
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
+
+  // カンバン（通常一覧）には出ず、アーカイブ済みにある
+  const chatUrl = page.url();
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
+  await page.getByRole("button", { name: /^アーカイブ済み/ }).click();
+  await expect(main).toContainText("ツール片付けタスク");
+
+  // 2) 復元: 同じ会話から復元すると左ペインとカンバンに戻る
+  await page.goto(chatUrl);
+  await send(page, "ツールでタスクを復元して");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: アーカイブ");
+  await expect(approval).toContainText("アーカイブから復元");
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("タスクを復元しました。");
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(1);
+
+  // 3) 削除: 取り消せない削除だと分かる承認カードが出て、許可するとタスクが消え、会話は未所属に戻る
+  await send(page, "ツールでタスクを削除して（削除後に再確認）");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: 削除");
+  await expect(approval).toContainText("この操作は取り消せません");
+  await approval
+    .getByRole("button", { name: "削除を許可", exact: true })
+    .click();
+  await idle(page);
+  await expect(main).toContainText("タスクを削除しました。");
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
+
+  // 所属していた会話は消えず「未所属のスレッド」に移る
+  const unassigned = sidebarTree(page).locator("li[data-unassigned]");
+  await expect(unassigned).toContainText("ツールでタスクをアーカイブして");
+
+  // 削除後に同じターン内で get_task を呼ぶと、タスクが見つからないエラーが返る
+  await main
+    .getByRole("button", { name: /タスク: 情報を読む|作業の経過/ })
+    .first()
+    .click();
+  await expect(main).toContainText("タスクが見つかりません");
+
+  // カンバンにもアーカイブ済みにも残っていない
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
+});

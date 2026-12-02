@@ -1,4 +1,4 @@
-import { taskToolLabel } from "../../task/tool-names.ts";
+import { TASK_TOOL_NAMES, taskToolLabel } from "../../task/tool-names.ts";
 import { WIKI_TOOL_NAMES, wikiToolLabel } from "../../wiki/tool-names.ts";
 
 /** 画面に出すツールの名前（Wiki とタスクのツールは日本語の名前にする）。 */
@@ -10,10 +10,16 @@ export const summarizeToolInput = (
   toolName: string,
   input: unknown,
 ): string => {
+  if (toolName === TASK_TOOL_NAMES.deleteTask) {
+    return "この会話が属するタスクを削除（取り消せません）";
+  }
   if (typeof input !== "object" || input === null) {
-    return "";
+    return toolName === TASK_TOOL_NAMES.archiveTask ? "アーカイブ" : "";
   }
   const record = input as Record<string, unknown>;
+  if (toolName === TASK_TOOL_NAMES.archiveTask) {
+    return record.archived === false ? "アーカイブから復元" : "アーカイブ";
+  }
   const pick = (...keys: string[]) => {
     for (const key of keys) {
       const value = record[key];
