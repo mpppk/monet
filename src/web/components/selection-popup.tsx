@@ -102,28 +102,34 @@ export const SelectionPopup = ({
   ask,
   askChoices,
   createPage,
+  createPageChoices,
 }: {
   selection: TextSelection;
   /** 選んだ部分を引用して質問する。askChoices があるときは、押せるかどうかと説明だけを使う。 */
   ask: SelectionAction;
   /** 「質問」から選ぶ、引用を添えて続ける先。 */
   askChoices?: readonly AskChoice[] | undefined;
-  /** 選んだ語句の Wiki のページを AI で作る。 */
+  /** 選んだ語句のノートを AI で作る。createPageChoices があるときは、押せるかどうかと説明だけを使う。 */
   createPage: SelectionAction;
+  /** 「ノートを作成」から選ぶ作成先（#407）。 */
+  createPageChoices?: readonly AskChoice[] | undefined;
 }) => {
-  const [choosing, setChoosing] = useState(false);
-  const menuId = useId();
+  const [openMenu, setOpenMenu] = useState<"ask" | "createPage" | null>(null);
+  const askMenuId = useId();
+  const createPageMenuId = useId();
   const menu = useRef<HTMLDivElement>(null);
   // 選択範囲が変わったら、メニューを閉じる
   const selectionKey = `${selection.sourceId}:${selection.text}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 選択範囲が変わったら閉じる
-  useEffect(() => setChoosing(false), [selectionKey]);
+  useEffect(() => setOpenMenu(null), [selectionKey]);
   useEffect(() => {
-    if (choosing) {
+    if (openMenu !== null) {
       menu.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
     }
-  }, [choosing]);
-  const hasChoices = askChoices !== undefined && askChoices.length > 0;
+  }, [openMenu]);
+  const hasAskChoices = askChoices !== undefined && askChoices.length > 0;
+  const hasCreatePageChoices =
+    createPageChoices !== undefined && createPageChoices.length > 0;
   const { rect } = selection;
   const above = rect.top - POPUP_HEIGHT - POPUP_GAP;
   const top = above >= 56 ? above : rect.bottom + POPUP_GAP;
@@ -139,6 +145,22 @@ export const SelectionPopup = ({
     onPointerDown: (event: { preventDefault: () => void }) =>
       event.preventDefault(),
   };
+  const activeMenu =
+    openMenu === "ask" && hasAskChoices
+      ? {
+          id: askMenuId,
+          label: "引用して続ける先",
+          align: "left-0" as const,
+          choices: askChoices,
+        }
+      : openMenu === "createPage" && hasCreatePageChoices
+        ? {
+            id: createPageMenuId,
+            label: "ノートの作成先",
+            align: "right-0" as const,
+            choices: createPageChoices,
+          }
+        : undefined;
   return (
     <div
       role="toolbar"
@@ -152,47 +174,62 @@ export const SelectionPopup = ({
         size="sm"
         className="h-7 px-2 text-xs"
         disabled={
-          hasChoices
+          hasAskChoices
             ? ask.onClick === undefined &&
               !askChoices.some((c) => c.onClick !== undefined)
             : ask.onClick === undefined
         }
         title={ask.title}
-        {...(hasChoices
+        {...(hasAskChoices
           ? {
               "aria-haspopup": "menu" as const,
-              "aria-expanded": choosing,
-              "aria-controls": choosing ? menuId : undefined,
-              onClick: () => setChoosing(!choosing),
+              "aria-expanded": openMenu === "ask",
+              "aria-controls": openMenu === "ask" ? askMenuId : undefined,
+              onClick: () => setOpenMenu(openMenu === "ask" ? null : "ask"),
             }
           : { onClick: ask.onClick })}
       >
         <TextQuote className="size-3.5" />
         質問
-        {hasChoices && <ChevronDown className="size-3" aria-hidden />}
+        {hasAskChoices && <ChevronDown className="size-3" aria-hidden />}
       </Button>
       <Button
         variant="ghost"
         size="sm"
         className="h-7 px-2 text-xs"
-        disabled={createPage.onClick === undefined}
+        disabled={
+          hasCreatePageChoices
+            ? createPage.onClick === undefined &&
+              !createPageChoices.some((c) => c.onClick !== undefined)
+            : createPage.onClick === undefined
+        }
         title={createPage.title}
-        onClick={createPage.onClick}
+        {...(hasCreatePageChoices
+          ? {
+              "aria-haspopup": "menu" as const,
+              "aria-expanded": openMenu === "createPage",
+              "aria-controls":
+                openMenu === "createPage" ? createPageMenuId : undefined,
+              onClick: () =>
+                setOpenMenu(openMenu === "createPage" ? null : "createPage"),
+            }
+          : { onClick: createPage.onClick })}
       >
         <FilePlus className="size-3.5" />
         ノートを作成
+        {hasCreatePageChoices && <ChevronDown className="size-3" aria-hidden />}
       </Button>
-      {hasChoices && choosing && (
+      {activeMenu !== undefined && (
         <div
           ref={menu}
-          id={menuId}
+          id={activeMenu.id}
           role="menu"
-          aria-label="引用して続ける先"
-          className="absolute top-full left-0 mt-1 flex w-max min-w-full flex-col rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+          aria-label={activeMenu.label}
+          className={`absolute top-full ${activeMenu.align} mt-1 flex w-max min-w-full flex-col rounded-lg border bg-popover p-1 text-popover-foreground shadow-md`}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
-              setChoosing(false);
+              setOpenMenu(null);
               return;
             }
             if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -212,7 +249,7 @@ export const SelectionPopup = ({
             items[next]?.focus();
           }}
         >
-          {askChoices.map((choice) => (
+          {activeMenu.choices.map((choice) => (
             <button
               key={choice.label}
               type="button"
@@ -221,7 +258,7 @@ export const SelectionPopup = ({
               disabled={choice.onClick === undefined}
               title={choice.title}
               onClick={() => {
-                setChoosing(false);
+                setOpenMenu(null);
                 choice.onClick?.();
               }}
             >

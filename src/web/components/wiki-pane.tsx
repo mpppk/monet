@@ -370,8 +370,8 @@ export const WikiPane = ({
   onTitle,
 }: {
   api: ApiClient;
-  /** ページを開いた会話のタスク（選択範囲からのページ作成に使う）。 */
-  taskId: string;
+  /** ページを開いた会話のタスク（未所属スレッド限定ノートでは null。#407）。 */
+  taskId: string | null;
   environmentWiki?: boolean | undefined;
   taskWikiId?: string | null | undefined;
   pageId: string;
@@ -401,7 +401,7 @@ export const WikiPane = ({
   // 本文の用語を照合する、同じ Wiki のノート（#210）。会話で Wiki が変わったら読み直す
   const { pages, refresh: refreshPages } = useWikiPages(
     api,
-    taskId,
+    taskId ?? undefined,
     environmentWiki,
     taskWikiId,
   );
@@ -452,6 +452,14 @@ export const WikiPane = ({
   }, [api, pageId, revision]);
 
   const title = state.status === "ready" ? state.page.title : undefined;
+  const pageScope = state.status === "ready" ? state.page.scope : "wiki";
+  const isWikiScope = pageScope === "wiki";
+  const headerLabel =
+    pageScope === "thread"
+      ? "スレッド限定ノート"
+      : pageScope === "task"
+        ? "タスク限定ノート"
+        : "Wiki";
   useEffect(() => {
     if (title !== undefined) onTitle?.(title);
   }, [title, onTitle]);
@@ -471,7 +479,7 @@ export const WikiPane = ({
     >
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
         <div className="min-w-20 flex-1">
-          <p className="font-medium text-sm">Wiki</p>
+          <p className="font-medium text-sm">{headerLabel}</p>
           {title !== undefined && (
             <p className="truncate text-muted-foreground text-xs" title={title}>
               {title}
@@ -479,7 +487,7 @@ export const WikiPane = ({
           )}
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
-          {title !== undefined && onAskNote !== undefined && (
+          {isWikiScope && title !== undefined && onAskNote !== undefined && (
             <Button
               variant="outline"
               size="sm"
@@ -489,7 +497,7 @@ export const WikiPane = ({
               このノートについて質問
             </Button>
           )}
-          {onOpenFull !== undefined && (
+          {isWikiScope && onOpenFull !== undefined && (
             <Button variant="outline" size="sm" onClick={onOpenFull}>
               <BookOpen className="size-3.5" />
               Wiki で開く
@@ -532,27 +540,35 @@ export const WikiPane = ({
               page={state.page}
               onOpenChat={onOpenChat}
               compact
-              selectionActions={{
-                api,
-                taskId,
-                environmentWiki,
-                onAsk: onAskSelection,
-                onPageCreated: () => {
-                  void refreshPages();
-                  onWikiPageCreated?.(taskId);
-                },
-                onOpenPage,
-              }}
-              terms={terms}
-              quoteMarks={{
-                api,
-                taskId,
-                revision,
-                onOpen:
-                  onAskNote === undefined
-                    ? undefined
-                    : () => onAskNote(state.page.title),
-              }}
+              selectionActions={
+                isWikiScope && taskId !== null
+                  ? {
+                      api,
+                      taskId,
+                      environmentWiki,
+                      onAsk: onAskSelection,
+                      onPageCreated: () => {
+                        void refreshPages();
+                        onWikiPageCreated?.(taskId);
+                      },
+                      onOpenPage,
+                    }
+                  : undefined
+              }
+              terms={isWikiScope ? terms : undefined}
+              quoteMarks={
+                isWikiScope && taskId !== null
+                  ? {
+                      api,
+                      taskId,
+                      revision,
+                      onOpen:
+                        onAskNote === undefined
+                          ? undefined
+                          : () => onAskNote(state.page.title),
+                    }
+                  : undefined
+              }
             />
           )}
         </div>

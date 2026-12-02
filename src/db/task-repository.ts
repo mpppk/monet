@@ -303,7 +303,7 @@ export const createTaskRepository = (
       return db
         .select()
         .from(wikis)
-        .where(eq(wikis.taskPrivate, false))
+        .where(and(eq(wikis.taskPrivate, false), eq(wikis.scope, "wiki")))
         .orderBy(asc(wikis.createdAt))
         .all()
         .map((wiki) => ({ ...wiki, taskCount: counts.get(wiki.id) ?? 0 }));

@@ -40,6 +40,7 @@ import {
   type WikiCheckpointRow,
   type WikiPageRow,
   type WikiPageVersionRow,
+  type WikiScope,
 } from "./db/schema.ts";
 import type { SearchRepository } from "./db/search-repository.ts";
 import {
@@ -78,7 +79,10 @@ import {
   type TaskEventService,
 } from "./task/task-events.ts";
 import { version } from "./version.ts";
-import type { WikiPageGenerator } from "./wiki/page-generation.ts";
+import {
+  NOTE_TARGETS,
+  type WikiPageGenerator,
+} from "./wiki/page-generation.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
 
 /** oRPC ハンドラに渡すコンテキスト。 */
@@ -186,6 +190,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   WikiPageUnavailableError: "NOT_FOUND",
   WikiChatTaskError: "BAD_REQUEST",
   ChatWithoutTaskError: "BAD_REQUEST",
+  InvalidNoteTargetError: "BAD_REQUEST",
   AnswerNotFoundError: "NOT_FOUND",
   WikiPageQaNotFoundError: "NOT_FOUND",
   InvalidPageTermError: "BAD_REQUEST",
@@ -479,9 +484,15 @@ export type WikiPageDto = Pick<
   | "sourceChatId"
   | "sourceMessageId"
   | "updatedAt"
->;
+> & {
+  /** 公開範囲（#407）。通常 Wiki は "wiki"、タスク限定は "task"、スレッド限定は "thread"。 */
+  scope: WikiScope;
+};
 
-const toWikiPageDto = (row: WikiPageRow): WikiPageDto => ({
+const toWikiPageDto = (
+  row: WikiPageRow & { scope?: WikiScope },
+  scope: WikiScope = row.scope ?? "wiki",
+): WikiPageDto => ({
   id: row.id,
   wikiId: row.wikiId,
   title: row.title,
@@ -491,6 +502,7 @@ const toWikiPageDto = (row: WikiPageRow): WikiPageDto => ({
   sourceChatId: row.sourceChatId,
   sourceMessageId: row.sourceMessageId,
   updatedAt: row.updatedAt,
+  scope,
 });
 
 /** 版（#166）。本文は含めない（一覧に使う）。 */
@@ -1420,13 +1432,56 @@ export const router = {
           ),
           ERROR_CODES,
         )
-      ).map(toWikiPageDto),
+      ).map((row) => toWikiPageDto(row, "wiki")),
     ),
+    /**
+     * 会話から参照できるノート一覧（スレッド限定 → タスク限定 → 利用中の Wiki の優先順。#407）。
+     * 回答本文の用語リンク照合に使う。
+     */
+    chatPages: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          environmentWiki: z.boolean().optional(),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            Result.pipe(
+              context.chats.getChat(input.chatId),
+              Result.andThen(({ chat }) => {
+                if (chat.taskId === null) {
+                  return context.wiki.listAccessiblePages({
+                    groupId: chat.groupId,
+                    taskId: null,
+                    activeWikiId: null,
+                  });
+                }
+                return Result.pipe(
+                  context.tasks.getTask(chat.taskId),
+                  Result.andThen((task) =>
+                    context.wiki.listAccessiblePages({
+                      groupId: chat.groupId,
+                      taskId: chat.taskId,
+                      activeWikiId: wikiIdOf(task, input.environmentWiki),
+                    }),
+                  ),
+                );
+              }),
+            ),
+            ERROR_CODES,
+          )
+        ).map((row) => toWikiPageDto(row, row.scope)),
+      ),
     get: base
       .input(z.object({ id: z.string().min(1) }))
       .handler(async ({ context, input }) =>
         toWikiPageDto(
-          await unwrapForOrpc(context.wiki.getPage(input.id), ERROR_CODES),
+          await unwrapForOrpc(
+            context.wiki.getPageWithScope(input.id),
+            ERROR_CODES,
+          ),
         ),
       ),
     create: base
@@ -1452,6 +1507,7 @@ export const router = {
     /**
      * 回答の中で選んだ語句のページを Claude に書かせて保存する。
      * 同じ名前のページがすでにあれば作らずに返す（created: false）。
+     * target で作成先（スレッド限定・タスク限定・Wiki）を選べる（#407）。
      */
     generate: base
       .input(
@@ -1459,14 +1515,15 @@ export const router = {
           chatId: z.string().min(1),
           messageId: z.string().min(1),
           term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
+          target: z.enum(NOTE_TARGETS).optional(),
         }),
       )
       .handler(async ({ context, input }) => {
-        const { page, created } = await unwrapForOrpc(
+        const { page, created, scope } = await unwrapForOrpc(
           context.generateWikiPage(input),
           ERROR_CODES,
         );
-        return { page: toWikiPageDto(page), created };
+        return { page: toWikiPageDto(page, scope), created };
       }),
     /**
      * Wiki ページの本文で選んだ語句のページを Claude に書かせて保存する。
@@ -1481,26 +1538,30 @@ export const router = {
         }),
       )
       .handler(async ({ context, input }) => {
-        const { page, created } = await unwrapForOrpc(
+        const { page, created, scope } = await unwrapForOrpc(
           context.generateWikiPage(input),
           ERROR_CODES,
         );
-        return { page: toWikiPageDto(page), created };
+        return { page: toWikiPageDto(page, scope), created };
       }),
     update: base
       .input(wikiPageInput.extend({ id: z.string().min(1) }))
-      .handler(async ({ context, input }) =>
-        toWikiPageDto(
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.wiki.updatePage(input.id, {
+            title: input.title,
+            aliases: input.aliases,
+            body: input.body,
+          }),
+          ERROR_CODES,
+        );
+        return toWikiPageDto(
           await unwrapForOrpc(
-            context.wiki.updatePage(input.id, {
-              title: input.title,
-              aliases: input.aliases,
-              body: input.body,
-            }),
+            context.wiki.getPageWithScope(input.id),
             ERROR_CODES,
           ),
-        ),
-      ),
+        );
+      }),
     /** ページを消す。過去の回答の本文はそのまま読める。 */
     delete: base
       .input(z.object({ id: z.string().min(1) }))

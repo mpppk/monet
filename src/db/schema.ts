@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnySQLiteColumn,
   index,
   integer,
   primaryKey,
@@ -50,24 +51,51 @@ export const TASK_STATUSES = [
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+/** ノートの公開範囲（#407）。wiki は通常の Wiki、task はタスク限定、thread はスレッド限定。 */
+export const WIKI_SCOPES = ["wiki", "task", "thread"] as const;
+export type WikiScope = (typeof WIKI_SCOPES)[number];
+
 /**
  * Wiki（ページのまとまり）。複数のタスクで共有できる。
  * どのタスクからも参照されなくなったら、ページごと消す。
+ * scope が "task" / "thread" の行は、それぞれタスク限定・スレッド限定ノートの格納先（#407）。
  */
-export const wikis = sqliteTable("wikis", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  /** タスク限定 Wiki は環境から共有できない（#332）。 */
-  taskPrivate: integer("task_private", { mode: "boolean" })
-    .notNull()
-    .default(false),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .default(sql`(unixepoch('subsec') * 1000)`),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .notNull()
-    .default(sql`(unixepoch('subsec') * 1000)`),
-});
+export const wikis = sqliteTable(
+  "wikis",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    /** タスク限定 Wiki は環境から共有できない（#332）。限定ノートの格納先も true にする。 */
+    taskPrivate: integer("task_private", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    /** 通常の Wiki か、タスク限定・スレッド限定ノートの格納先か（#407）。 */
+    scope: text("scope", { enum: WIKI_SCOPES }).notNull().default("wiki"),
+    /** scope === "task" のとき、紐づくタスクの ID。タスク削除で一緒に消す。 */
+    scopeTaskId: text("scope_task_id").references(
+      (): AnySQLiteColumn => tasks.id,
+      { onDelete: "cascade" },
+    ),
+    /** scope === "thread" のとき、紐づくスレッド（chats.groupId）。 */
+    scopeGroupId: text("scope_group_id"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+  },
+  (table) => [
+    uniqueIndex("wikis_scope_task_idx")
+      .on(table.scopeTaskId)
+      .where(sql`${table.scope} = 'task' AND ${table.scopeTaskId} IS NOT NULL`),
+    uniqueIndex("wikis_scope_group_idx")
+      .on(table.scopeGroupId)
+      .where(
+        sql`${table.scope} = 'thread' AND ${table.scopeGroupId} IS NOT NULL`,
+      ),
+  ],
+);
 
 /**
  * 環境。Claude Code に渡すディレクトリと、参照する Wiki をまとめる。タスクは 1 つの環境に属する。
