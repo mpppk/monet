@@ -9005,6 +9005,7 @@ test("左ペインのタスク・スレッド行はハイライト範囲全体�
       y: number;
     },
   ) => {
+    await locator.scrollIntoViewIfNeeded();
     const box = await locator.boundingBox();
     if (box === null) throw new Error("行の位置を取れませんでした");
     const { x, y } = point(box);
