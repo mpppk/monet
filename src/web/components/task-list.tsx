@@ -13,6 +13,7 @@ import {
 import { NO_TAG } from "../lib/thread-filter.ts";
 import { cn } from "../lib/utils.ts";
 import { TagChips } from "./tags.tsx";
+import { TaskPriorityIcon } from "./task-priority-icon.tsx";
 import { Button } from "./ui/button.tsx";
 
 const DRAG_TYPE = "application/x-monet-task";
@@ -242,13 +243,21 @@ export const TaskList = ({
                               "cursor-progress active:cursor-progress",
                           )}
                         >
-                          <button
-                            type="button"
-                            className="text-left font-medium text-primary hover:underline"
-                            onClick={() => onOpen(task.id)}
-                          >
-                            {task.name}
-                          </button>
+                          <div className="flex items-start gap-1.5">
+                            {task.priority !== null && (
+                              <TaskPriorityIcon
+                                priority={task.priority}
+                                className="mt-0.5 size-3.5"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              className="min-w-0 text-left font-medium text-primary hover:underline"
+                              onClick={() => onOpen(task.id)}
+                            >
+                              {task.name}
+                            </button>
+                          </div>
                           <TagChips tags={task.tags} />
                           <p className="whitespace-pre-wrap break-words text-xs">
                             {task.nextAction === "" ? (
