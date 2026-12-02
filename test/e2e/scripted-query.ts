@@ -790,6 +790,30 @@ export const createScriptedQuery = (): QueryFunction => {
         } else {
           yield* textMessage(["削除を中止しました。"], 0);
         }
+      } else if (text.includes("ツールで新しいタスクを作成")) {
+        // 会話のツールでタスクを作る（#436）。一覧は承認なし、作成は承認を求める
+        const name = /「(.+?)」/.exec(text)?.[1] ?? "ツールで作ったタスク";
+        yield* toolCall("task", "list_tasks", { query: name });
+        const input = {
+          name,
+          progress_note: "会話から起票した",
+          links: [{ url: "https://example.com/interview", label: "日程" }],
+        };
+        const decision = await options?.canUseTool?.(
+          "mcp__task__create_task",
+          input,
+          {
+            signal: signal ?? new AbortController().signal,
+            suggestions: [],
+            toolUseID: `toolu_${crypto.randomUUID()}`,
+          } as never,
+        );
+        if (decision?.behavior === "allow") {
+          yield* toolCall("task", "create_task", input);
+          yield* textMessage([`タスク「${name}」を作成しました。`], 0);
+        } else {
+          yield* textMessage(["作成を中止しました。"], 0);
+        }
       } else if (text.includes("選択肢で質問")) {
         // AskUserQuestion（#422）。答え（answers）と未回答の理由（annotations）をそのまま返す
         const decision = await options?.canUseTool?.(

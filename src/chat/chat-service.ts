@@ -253,11 +253,12 @@ export const createChatService = (deps: {
    */
   onWikiBatchFinish?: (batchId: string, messageId: string) => void;
   /**
-   * タスクの会話で、Claude が所属タスクの進捗と関連リンクを更新する MCP サーバ（#187）。
-   * 更新先は会話の所属タスクに決まる。タスクに属さない会話には渡さない。
+   * Claude がタスクを扱う MCP サーバ。タスクの会話では所属タスクの進捗と関連リンクを更新するツール（#187）、
+   * どの会話でも monet 全体のタスクを一覧・作成するツール（#436）を渡す。
+   * 所属タスクを更新するツールの更新先は、会話の所属タスクに決まる（属さない会話では taskId が null）。
    */
   taskTools?: (scope: {
-    taskId: string;
+    taskId: string | null;
     chatId: string;
   }) => Record<string, McpServerConfig> | undefined;
   /**
@@ -396,11 +397,12 @@ export const createChatService = (deps: {
                     batchId: wikiBatchId,
                     question: params.question,
                   }),
-                  deps.taskTools?.({
-                    taskId: params.taskId,
-                    chatId: params.chatId,
-                  }),
                 ]),
+            // タスクに属さない会話にも、タスクを一覧・作成するツールを渡す（#436）
+            deps.taskTools?.({
+              taskId: params.taskId,
+              chatId: params.chatId,
+            }),
             deps.chatTools?.({ chatId: params.chatId }),
           ].filter((server) => server !== undefined);
           const mcpServers =

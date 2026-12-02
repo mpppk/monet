@@ -16,11 +16,19 @@ export const TASK_TOOL_NAMES = {
   updateLink: toolName("update_link"),
   archiveTask: toolName("archive_task"),
   deleteTask: toolName("delete_task"),
+  /** monet 全体のタスクの一覧（#436。タスクに属さない会話にも渡す）。 */
+  listTasks: toolName("list_tasks"),
+  /** monet の環境の一覧（#436）。 */
+  listEnvironments: toolName("list_environments"),
+  /** タスクの作成（#436）。 */
+  createTask: toolName("create_task"),
 } as const;
 
 /** 承認なしで使える、読むだけのツール。 */
 export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.getTask,
+  TASK_TOOL_NAMES.listTasks,
+  TASK_TOOL_NAMES.listEnvironments,
 ];
 
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
@@ -38,6 +46,12 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: アーカイブ";
     case TASK_TOOL_NAMES.deleteTask:
       return "タスク: 削除";
+    case TASK_TOOL_NAMES.listTasks:
+      return "タスク: 一覧を読む";
+    case TASK_TOOL_NAMES.listEnvironments:
+      return "タスク: 環境の一覧を読む";
+    case TASK_TOOL_NAMES.createTask:
+      return "タスク: 作成";
     case TASK_MANAGER_TOOL_NAMES.getTask:
       return "タスク管理: 情報を読む";
     case TASK_MANAGER_TOOL_NAMES.updateTask:

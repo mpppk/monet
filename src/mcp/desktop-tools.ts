@@ -84,6 +84,13 @@ export type DesktopToolDeps = {
   tags: Pick<TagRepository, "listTags" | "tagsOfTask" | "setTaskTags">;
   /** 新しい環境の作業ディレクトリの既定（利用者のホームディレクトリ）。 */
   defaultDirectory?: string;
+  /** タスクを作ったときに呼ぶ（monet のスレッドのツールで作ったとき、タグの自動割り当てに使う。#436）。 */
+  onTaskCreated?: (taskId: string) => void;
+  /**
+   * タスクの情報に、Wiki を読むツール（list_pages・read_page）の案内を添えるか。
+   * これらのツールを持たない monet のスレッドから使うときは false にする（#436）。既定は true。
+   */
+  wikiToolHint?: boolean;
 };
 
 const fail = (reason: string) =>
@@ -340,7 +347,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
           `環境: ${environment === undefined ? "（不明）" : `${environment.name}（environment_id: ${environment.id}）`}`,
           wikiIdOf(task) === null
             ? "Wiki: （このタスクは Wiki を使っていません）"
-            : `Wiki: ${task.useTaskWiki ? task.name : (environment?.wikiName ?? "（不明）")}（list_pages・read_page で読めます）`,
+            : `Wiki: ${task.useTaskWiki ? task.name : (environment?.wikiName ?? "（不明）")}${deps.wikiToolHint === false ? "" : "（list_pages・read_page で読めます）"}`,
         ].join("\n");
       }),
     );
@@ -477,17 +484,20 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
             ),
           );
     // 指定したタグは利用者が付けたものとして記録する。タグがあれば、monet のサーバは自動割り当てをしない
-    return tagIds === undefined || Result.isFailure(tagIds)
-      ? created
-      : Result.pipe(
-          created,
-          Result.andThen((task) =>
-            Result.pipe(
-              deps.tags.setTaskTags(task.id, tagIds.value, "user"),
-              Result.map(() => task),
+    const tagged =
+      tagIds === undefined || Result.isFailure(tagIds)
+        ? created
+        : Result.pipe(
+            created,
+            Result.andThen((task) =>
+              Result.pipe(
+                deps.tags.setTaskTags(task.id, tagIds.value, "user"),
+                Result.map(() => task),
+              ),
             ),
-          ),
-        );
+          );
+    if (Result.isSuccess(tagged)) deps.onTaskCreated?.(tagged.value.id);
+    return tagged;
   };
 
   const createAndDescribe = (input: CreateTaskInput) => {

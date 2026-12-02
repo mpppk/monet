@@ -97,8 +97,28 @@ const STATUS_CODES = TASK_STATUSES.map(
   (s) => `${s}=${TASK_STATUS_LABELS[s]}`,
 ).join(", ");
 
-/** create_task の項目（create_tasks の各要素にも使う）。 */
-const createTaskFields = {
+/** list_tasks の絞り込みの項目（monet のスレッドの list_tasks にも使う。#436）。 */
+export const listTasksFields = {
+  query: z
+    .string()
+    .optional()
+    .describe("絞り込む文字列（タスク名か環境名の部分一致）"),
+  status: z
+    .array(z.enum(TASK_STATUSES))
+    .optional()
+    .describe(
+      `この状態のどれかのタスクだけを返す。${TASK_STATUSES.map((s) => `${s}=${TASK_STATUS_LABELS[s]}`).join(", ")}`,
+    ),
+  environment_id: z
+    .string()
+    .optional()
+    .describe(
+      "この環境のタスクだけを返す（環境の id は list_environments で確かめる）",
+    ),
+};
+
+/** create_task の項目（create_tasks の各要素と、monet のスレッドの create_task にも使う。#436）。 */
+export const createTaskFields = {
   name: z.string().describe(`タスクの名前（${MAX_TASK_NAME_LENGTH} 文字まで）`),
   environment_id: z
     .string()
@@ -190,22 +210,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
       title: "タスクの一覧",
       description:
         "monet のタスク（名前・task_id・状態・完了期限・環境）を返す。query（タスク名か環境名の部分一致）・status（状態）・environment_id（環境）で絞り込める。指定した条件をすべて満たすタスクだけを返す。",
-      inputSchema: {
-        query: z.string().optional().describe("絞り込む文字列（部分一致）"),
-        status: z
-          .array(z.enum(TASK_STATUSES))
-          .optional()
-          .describe(
-            `この状態のどれかのタスクだけを返す。${TASK_STATUSES.map((s) => `${s}=${TASK_STATUS_LABELS[s]}`).join(", ")}`,
-          ),
-        environment_id: z
-          .string()
-          .optional()
-          .describe(
-            "この環境のタスクだけを返す（環境の id は list_environments で確かめる）",
-          ),
-        format: formatSchema,
-      },
+      inputSchema: { ...listTasksFields, format: formatSchema },
       annotations: READ_ONLY,
     },
     async (args) => toCallToolResult(handlers.listTasks(args)),

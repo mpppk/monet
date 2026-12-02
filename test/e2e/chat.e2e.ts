@@ -9784,3 +9784,42 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
   await page.getByRole("button", { name: "タスク一覧" }).click();
   await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
 });
+
+test("会話のタスクツールで、承認のうえでタスクを作成でき、左ペインとカンバンに即反映される（#436）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+
+  // 1) タスクに属さないスレッド: 一覧は承認なしで読み、作成は承認を求める。環境はタスクと同じ名前で新しく作る
+  await newChat(page);
+  await send(page, "ツールで新しいタスクを作成して「面接の日程調整」");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: 作成");
+  await expect(approval).toContainText("面接の日程調整");
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("タスク「面接の日程調整」を作成しました。");
+  await expect(taskRow(page, "面接の日程調整")).toHaveCount(1);
+  await expect(environmentRow(page, "面接の日程調整")).toHaveCount(1);
+
+  // 2) タスクのスレッド: 環境を省くと、そのタスクと同じ環境に作る（新しい環境を作らない）
+  await createTask(page, "採用活動");
+  await newChat(page);
+  await send(page, "ツールで新しいタスクを作成して「二次面接の準備」");
+  await expect(approval).toBeVisible();
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("タスク「二次面接の準備」を作成しました。");
+  await expect(taskRow(page, "二次面接の準備")).toHaveCount(1);
+  await expect(environmentRow(page, "二次面接の準備")).toHaveCount(0);
+  await expect(environmentItem(page, "採用活動")).toContainText(
+    "二次面接の準備",
+  );
+
+  // カンバンにも出る
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(card(page, "面接の日程調整")).toHaveCount(1);
+  await expect(card(page, "二次面接の準備")).toHaveCount(1);
+});

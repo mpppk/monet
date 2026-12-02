@@ -89,6 +89,7 @@ import {
   TAG_ASSIGNMENT_SETTINGS,
   TASK_CREATION_POLL_MS,
 } from "./task/auto-tags.ts";
+import { createTaskToolServers } from "./task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
 import {
@@ -114,7 +115,6 @@ import {
   retireTaskStatusRequests,
   startTaskEventDelivery,
 } from "./task/task-events.ts";
-import { createTaskToolServers } from "./task/tools.ts";
 import { version } from "./version.ts";
 import index from "./web/index.html";
 import { createTermPageWriter } from "./wiki/auto-terms.ts";
@@ -393,6 +393,10 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           : undefined;
       const registry = new RunnerRegistry();
       let queueDispatcher: QueueDispatcher | undefined;
+      // タグ（#361）。スレッドのツールでタスクを作るときにも使う（#436）
+      const tagRepository = createTagRepository(db);
+      /** タスクの作成を知らせる（タグの自動割り当て。下で作る監視につなぐ）。 */
+      let markTaskCreated: ((taskId: string) => void) | undefined;
       const chatService = createChatService({
         chats,
         registry,
@@ -417,7 +421,14 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           }
           return createClaudeCode({ ...providerSettings, ...options })(modelId);
         },
-        taskTools: createTaskToolServers({ tasks }),
+        // 所属タスクの読み書きと、monet 全体のタスクの一覧・作成（#187・#436）
+        taskTools: createTaskToolServers({
+          tasks,
+          environments,
+          wiki,
+          tags: tagRepository,
+          onTaskCreated: (taskId) => markTaskCreated?.(taskId),
+        }),
         // タスク管理スレッドに、任意のタスクの進捗を読み書きするツールを渡す（#372）
         chatTools: createTaskManagerToolServers({
           tasks,
@@ -455,7 +466,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       const preferences = createPreferencesRepository(db);
       // タグの自動割り当て（#361）。用語抽出と同じく、Claude Code の機能を使わない軽い呼び出し
-      const tagRepository = createTagRepository(db);
       const tagModel = createClaudeCode({
         ...providerSettings,
         ...TAG_ASSIGNMENT_SETTINGS,
@@ -511,6 +521,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         },
         onCreated: (taskId) => void autoTag(taskId),
       });
+      markTaskCreated = taskCreation.mark;
       goalRuns = createGoalRuns({
         tasks,
         chats,

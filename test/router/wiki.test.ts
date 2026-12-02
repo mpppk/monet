@@ -398,7 +398,7 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
     ],
   });
 
-  test("タスクの会話には wiki と task の MCP サーバを渡し、タスクに属さない会話には渡さない", async () => {
+  test("タスクの会話には wiki と task の MCP サーバを渡し、タスクに属さない会話には task だけを渡す", async () => {
     const { client, calls } = await setup();
     const task = await client.tasks.create({ name: "運用" });
     const page = await client.wiki.create({
@@ -432,10 +432,10 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
       "task",
     ]);
 
-    // タスクに属さないスレッドには Wiki が無いので渡さない
+    // タスクに属さないスレッドには Wiki が無いので渡さない。タスクを一覧・作成するツールは渡す（#436）
     const loose = await client.chats.create({});
     await send(client, loose.id, "ふつうの質問");
-    expect(calls[3]?.options?.mcpServers).toBeUndefined();
+    expect(Object.keys(calls[3]?.options?.mcpServers ?? {})).toEqual(["task"]);
   });
 
   test("Wiki を使わない環境のタスクには wiki の MCP サーバを渡さず、Wiki を読み書きできない（#232）", async () => {
