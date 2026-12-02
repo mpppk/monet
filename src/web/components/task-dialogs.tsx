@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { ThreadPreview } from "../../chat/thread-preview.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import { cn } from "../lib/utils.ts";
@@ -70,12 +70,71 @@ const NameDialog = ({
 /** 環境を新しく作るときの select の値。 */
 const NEW_ENVIRONMENT = "";
 
-/** 新しいタスクを作るダイアログ。環境を選ぶか、タスクと同じ名前の環境を新しく作る。 */
+/** 新しいタスクの入力（#402）。 */
+export type NewTaskInput = {
+  name: string;
+  /** 入れる環境。無ければタスクと同じ名前の環境を新しく作る。 */
+  environmentId?: string | undefined;
+  /** 付けるタグ（#395）。 */
+  tagId?: string | undefined;
+  description?: string | undefined;
+  /** ゴール。 */
+  goal?: string | undefined;
+  links?: { url: string; label: string | null }[] | undefined;
+  /** 作成の操作ごとの id。送り直しても重複して作らない。 */
+  requestId?: string | undefined;
+};
+
+/** URL からの下書き（#402）。読めなければ draft は null で、理由。 */
+export type TaskDraftResult =
+  | {
+      draft: {
+        title: string;
+        description: string;
+        goal: string;
+        links: { url: string; label: string | null }[];
+        environmentId: string | null;
+      };
+      reason?: undefined;
+    }
+  | { draft: null; reason: string };
+
+/** 入力がまるごと 1 つの http(s) の URL か。 */
+const urlOnly = (value: string): string | undefined => {
+  const trimmed = value.trim();
+  return /^https?:\/\/\S+$/i.test(trimmed) && URL.canParse(trimmed)
+    ? trimmed
+    : undefined;
+};
+
+/** 下書きの状態。 */
+type DraftState =
+  | { status: "idle" }
+  | { status: "loading"; url: string }
+  | { status: "ready"; url: string }
+  | { status: "failed"; url: string; reason: string };
+
+/** 関連リンクの候補（#402）。元の URL は必ず含める。 */
+type LinkCandidate = {
+  url: string;
+  label: string | null;
+  checked: boolean;
+  /** 元の URL（外せない）。 */
+  required: boolean;
+};
+
+/**
+ * 新しいタスクを作るダイアログ。環境を選ぶか、タスクと同じ名前の環境を新しく作る。
+ * タイトル欄に URL を入れると、リンク先を読んで下書き（タイトル・説明・ゴール・関連リンク・環境）を作る（#402）。
+ * 利用者が自分で入力・選択した項目は、下書きで上書きしない。保存は「作成」を押したとき。
+ */
 const CreateTaskDialog = ({
   open,
   environments,
   initialEnvironmentId,
   tag,
+  draftFromUrl,
+  startsGoal = false,
   onClose,
   onSubmit,
 }: {
@@ -85,30 +144,135 @@ const CreateTaskDialog = ({
   initialEnvironmentId?: string | undefined;
   /** 作ったタスクに付けるタグ（タグの行から作るとき。#395）。 */
   tag?: { id: string; title: string } | undefined;
+  /** URL から下書きを作る（#402）。無ければ下書きを作らない。 */
+  draftFromUrl?: ((url: string) => Promise<TaskDraftResult>) | undefined;
+  /** ゴールがあれば、作成と同時にゴールの実行を始める設定か（#402）。 */
+  startsGoal?: boolean | undefined;
   onClose: () => void;
-  onSubmit: (name: string, environmentId: string | undefined) => Promise<void>;
+  onSubmit: (input: Omit<NewTaskInput, "tagId">) => Promise<void>;
 }) => {
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [goal, setGoal] = useState("");
+  const [links, setLinks] = useState<LinkCandidate[]>([]);
   const [environmentId, setEnvironmentId] = useState(NEW_ENVIRONMENT);
+  /** 利用者が自分で入力・選択した項目（下書きで上書きしない）。 */
+  const touched = useRef(new Set<string>());
+  const [draft, setDraft] = useState<DraftState>({ status: "idle" });
+  const [requestId, setRequestId] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string>();
   const [prevOpen, setPrevOpen] = useState(open);
+  const touch = (field: string) => {
+    touched.current.add(field);
+  };
   // 開き直すたびに初期値に戻す
   if (open !== prevOpen) {
     setPrevOpen(open);
     if (open) {
       setName("");
+      setDescription("");
+      setGoal("");
+      setLinks([]);
+      touched.current = new Set(
+        initialEnvironmentId === undefined ? [] : ["env"],
+      );
+      setDraft({ status: "idle" });
+      setRequestId(crypto.randomUUID());
+      setError(undefined);
       setEnvironmentId(
         initialEnvironmentId ?? environments[0]?.id ?? NEW_ENVIRONMENT,
       );
     }
   }
+
+  // タイトル欄が URL だけになったら、少し待ってから下書きを作る
+  const pendingUrl = draftFromUrl === undefined ? undefined : urlOnly(name);
+  const draftedUrl = draft.status === "idle" ? undefined : draft.url;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: URL が変わったときだけ作り直す
+  useEffect(() => {
+    if (!open || pendingUrl === undefined || pendingUrl === draftedUrl) return;
+    if (draftFromUrl === undefined) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setDraft({ status: "loading", url: pendingUrl });
+      draftFromUrl(pendingUrl)
+        .catch(
+          (cause: unknown): TaskDraftResult => ({
+            draft: null,
+            reason: cause instanceof Error ? cause.message : String(cause),
+          }),
+        )
+        .then((result) => {
+          if (cancelled) return;
+          const fromDraft = result.draft?.links ?? [];
+          // 元の URL は必ず関連リンクに入れる（読めなかったときも）
+          setLinks([
+            { url: pendingUrl, label: null, checked: true, required: true },
+            ...fromDraft
+              .filter((link) => link.url !== pendingUrl)
+              .map((link) => ({ ...link, checked: true, required: false })),
+          ]);
+          if (result.draft === null) {
+            setDraft({
+              status: "failed",
+              url: pendingUrl,
+              reason: result.reason,
+            });
+            // タイトル欄の URL は関連リンクに移し、手入力できるようにする
+            setName((current) =>
+              urlOnly(current) === pendingUrl ? "" : current,
+            );
+            return;
+          }
+          const value = result.draft;
+          setDraft({ status: "ready", url: pendingUrl });
+          setName((current) =>
+            urlOnly(current) === pendingUrl ? value.title : current,
+          );
+          if (!touched.current.has("description")) {
+            setDescription(value.description);
+          }
+          if (!touched.current.has("goal")) setGoal(value.goal);
+          if (!touched.current.has("env") && value.environmentId !== null) {
+            setEnvironmentId(value.environmentId);
+          }
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, pendingUrl]);
+
   const chosen = environments.find((e) => e.id === environmentId);
-  const valid = name.trim() !== "";
+  const loading = draft.status === "loading";
+  const valid = name.trim() !== "" && urlOnly(name) === undefined && !loading;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!valid) return;
-    await onSubmit(name.trim(), chosen?.id);
-    onClose();
+    if (!valid || submitting) return;
+    setSubmitting(true);
+    setError(undefined);
+    try {
+      await onSubmit({
+        name: name.trim(),
+        environmentId: chosen?.id,
+        description: description.trim(),
+        goal: goal.trim(),
+        links: links
+          .filter((link) => link.checked)
+          .map(({ url, label }) => ({ url, label })),
+        requestId,
+      });
+      onClose();
+    } catch (cause) {
+      setError(
+        `作成できませんでした: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -120,7 +284,9 @@ const CreateTaskDialog = ({
       title="新しいタスク"
       description={
         tag === undefined
-          ? undefined
+          ? draftFromUrl === undefined
+            ? undefined
+            : "名前の欄に URL を貼ると、リンク先を読んでタスクの下書きを作ります。"
           : `作ったタスクに、タグ「${tag.title}」を付けます。`
       }
     >
@@ -134,18 +300,109 @@ const CreateTaskDialog = ({
         <input
           className="rounded-md border bg-background px-3 py-2 text-sm"
           aria-label="タスクの名前"
-          placeholder="例: 認可基盤"
-          maxLength={100}
+          placeholder="例: 認可基盤（URL を貼ると下書きを作ります）"
+          maxLength={2000}
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
+        {draft.status === "loading" && (
+          <p role="status" className="text-muted-foreground text-sm">
+            リンク先を読み取って、タスクの下書きを作成中…
+          </p>
+        )}
+        {draft.status === "ready" && (
+          <p role="status" className="text-muted-foreground text-sm">
+            リンク先から下書きを作りました。確認・修正してから作成してください。
+          </p>
+        )}
+        {draft.status === "failed" && (
+          <p
+            role="alert"
+            className="text-amber-700 text-sm dark:text-amber-400"
+          >
+            リンク先を読み取れませんでした（{draft.reason}）。URL
+            は関連リンクに残します。名前などを入力して作成できます。
+          </p>
+        )}
+        <label className="grid gap-1 text-sm">
+          <span className="font-medium">説明（任意）</span>
+          <textarea
+            className="min-h-16 resize-y rounded-md border bg-background px-3 py-2"
+            aria-label="タスクの説明"
+            value={description}
+            onChange={(event) => {
+              touch("description");
+              setDescription(event.target.value);
+            }}
+          />
+        </label>
+        <label className="grid gap-1 text-sm">
+          <span className="font-medium">ゴール（任意）</span>
+          <textarea
+            className="min-h-16 resize-y rounded-md border bg-background px-3 py-2"
+            aria-label="タスクのゴール"
+            placeholder="達成したかを判定できる条件"
+            maxLength={4000}
+            value={goal}
+            onChange={(event) => {
+              touch("goal");
+              setGoal(event.target.value);
+            }}
+          />
+          {startsGoal && goal.trim() !== "" && (
+            <span className="text-muted-foreground text-xs">
+              作成すると、このゴールに向けて Claude
+              が作業を始めます（設定の「タスク作成時に作業を開始」）。
+            </span>
+          )}
+        </label>
+        {links.length > 0 && (
+          <fieldset className="grid gap-1 text-sm">
+            <legend className="mb-1 font-medium">関連リンク</legend>
+            {links.map((link, index) => (
+              <label key={link.url} className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={link.checked}
+                  disabled={link.required}
+                  onChange={(event) =>
+                    setLinks((current) =>
+                      current.map((item, i) =>
+                        i === index
+                          ? { ...item, checked: event.target.checked }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {link.label ?? link.url}
+                  {link.label !== null && (
+                    <span className="ml-2 text-muted-foreground text-xs">
+                      {link.url}
+                    </span>
+                  )}
+                  {link.required && (
+                    <span className="ml-2 text-muted-foreground text-xs">
+                      （元の URL）
+                    </span>
+                  )}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         <label className="grid gap-2 text-sm">
           <span className="font-medium">環境</span>
           <select
             className="rounded-md border bg-background px-2 py-1.5"
             aria-label="タスクの環境"
             value={environmentId}
-            onChange={(event) => setEnvironmentId(event.target.value)}
+            onChange={(event) => {
+              touch("env");
+              setEnvironmentId(event.target.value);
+            }}
           >
             {environments.map((environment) => (
               <option key={environment.id} value={environment.id}>
@@ -166,11 +423,16 @@ const CreateTaskDialog = ({
                 }`}
           </span>
         </label>
+        {error !== undefined && (
+          <p role="alert" className="text-destructive text-sm">
+            {error}
+          </p>
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             キャンセル
           </Button>
-          <Button type="submit" disabled={!valid}>
+          <Button type="submit" disabled={!valid || submitting}>
             作成
           </Button>
         </DialogFooter>
@@ -196,6 +458,8 @@ export const TaskDialogs = ({
   tasks,
   environments,
   onCreate,
+  draftFromUrl,
+  startsGoal,
   onRename,
   onDelete,
   onSetAutoTerms,
@@ -210,11 +474,11 @@ export const TaskDialogs = ({
    * environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。
    * tagId を渡すと、そのタグを付けて作る（#395）。
    */
-  onCreate: (
-    name: string,
-    environmentId?: string,
-    tagId?: string,
-  ) => Promise<void>;
+  onCreate: (input: NewTaskInput) => Promise<void>;
+  /** URL からタスクの下書きを作る（#402）。 */
+  draftFromUrl?: ((url: string) => Promise<TaskDraftResult>) | undefined;
+  /** ゴールがあれば、作成と同時にゴールの実行を始める設定か（#402）。 */
+  startsGoal?: boolean | undefined;
   onRename: (taskId: string, name: string) => Promise<void>;
   onDelete: (taskId: string) => Promise<void>;
   onSetAutoTerms: (taskId: string, enabled: boolean) => Promise<void>;
@@ -247,13 +511,14 @@ export const TaskDialogs = ({
           dialog?.kind === "create" ? dialog.environmentId : undefined
         }
         tag={dialog?.kind === "create" ? dialog.tag : undefined}
+        draftFromUrl={draftFromUrl}
+        startsGoal={startsGoal}
         onClose={onClose}
-        onSubmit={(name, environmentId) =>
-          onCreate(
-            name,
-            environmentId,
-            dialog?.kind === "create" ? dialog.tag?.id : undefined,
-          )
+        onSubmit={(input) =>
+          onCreate({
+            ...input,
+            tagId: dialog?.kind === "create" ? dialog.tag?.id : undefined,
+          })
         }
       />
       <NameDialog

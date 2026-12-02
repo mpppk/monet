@@ -164,6 +164,69 @@ const TaskEventsSection = ({
 };
 
 /**
+ * 「タスク作成時に作業を開始」（#402）。オンなら、作成ダイアログでゴール付きのタスクを作った直後に、
+ * そのタスクのスレッドを 1 本作ってゴールの実行（/goal）を始める。
+ */
+const StartGoalOnCreateSettings = ({
+  api,
+  open,
+}: {
+  api: ApiClient;
+  open: boolean;
+}) => {
+  const [enabled, setEnabled] = useState<boolean>();
+  const [error, setError] = useState<string>();
+  const helpId = useId();
+  useEffect(() => {
+    if (!open) return;
+    setError(undefined);
+    api.preferences
+      .startGoalOnCreate()
+      .then(setEnabled)
+      .catch(() => setError("設定を読み込めませんでした。"));
+  }, [api, open]);
+  return (
+    <section aria-label="タスクの作成" className="grid gap-2 text-sm">
+      <h3 className="font-medium">タスクの作成</h3>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={enabled ?? false}
+          disabled={enabled === undefined}
+          aria-describedby={helpId}
+          onChange={(event) => {
+            const next = event.target.checked;
+            const previous = enabled;
+            setEnabled(next);
+            setError(undefined);
+            api.preferences
+              .setStartGoalOnCreate({ enabled: next })
+              .catch(() => {
+                setEnabled(previous);
+                setError("設定を保存できませんでした。");
+              });
+          }}
+        />
+        <span className="grid gap-0.5">
+          タスク作成時に作業を開始
+          <span id={helpId} className="text-muted-foreground text-xs">
+            作成ダイアログでゴール付きのタスクを作ると、そのタスクのスレッドを作り、ゴールに向けて
+            Claude Code
+            が作業を始めます（ゴールの「実行」と同じ）。ゴールが空ならタスクだけを作ります。
+          </span>
+        </span>
+      </label>
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+};
+
+/**
  * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。タスク管理スレッド（#313）も設定する。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
  */
@@ -218,6 +281,7 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    <StartGoalOnCreateSettings api={api} open={open} />
     <TaskEventsSection api={api} open={open} onOpenChat={onOpenChat} />
     <DialogFooter>
       <Button variant="outline" onClick={onClose}>

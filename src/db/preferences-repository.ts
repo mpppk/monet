@@ -8,6 +8,7 @@ import { appState, tasks } from "./schema.ts";
 const CHAT_DEFAULTS_KEY = "chat_defaults";
 const PINNED_TASKS_KEY = "pinned_tasks";
 const AUTO_TAGS_KEY = "auto_tags";
+const START_GOAL_ON_CREATE_KEY = "start_goal_on_create";
 
 /** サイドバーでの並び順。先頭が直近にピン留めしたタスク。 */
 const readPinnedTaskIds = (db: Pick<Db, "select">): string[] => {
@@ -78,6 +79,37 @@ export const createPreferencesRepository = (db: Db) => ({
           .from(appState)
           .where(eq(appState.key, CHAT_DEFAULTS_KEY))
           .get()?.value as ChatDefaults | undefined) ?? null,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  /**
+   * 作成ダイアログでゴール付きのタスクを作ったら、すぐにゴールの実行を始めるか（#402）。既定はオフ。
+   */
+  startGoalOnCreate: (): Result.Result<boolean, DatabaseError> =>
+    Result.try({
+      try: () =>
+        db
+          .select({ value: appState.value })
+          .from(appState)
+          .where(eq(appState.key, START_GOAL_ON_CREATE_KEY))
+          .get()?.value === true,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  setStartGoalOnCreate: (
+    enabled: boolean,
+  ): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const updatedAt = new Date();
+        db.insert(appState)
+          .values({ key: START_GOAL_ON_CREATE_KEY, value: enabled, updatedAt })
+          .onConflictDoUpdate({
+            target: appState.key,
+            set: { value: enabled, updatedAt },
+          })
+          .run();
+      },
       catch: (cause) => new DatabaseError({ cause }),
     }),
 

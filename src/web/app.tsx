@@ -24,6 +24,7 @@ import { PaneResizer } from "./components/pane-resizer.tsx";
 import { GeneralSettingsDialog } from "./components/settings-dialog.tsx";
 import { Sidebar, type SidebarRequest } from "./components/sidebar.tsx";
 import { TagsDialog } from "./components/tags.tsx";
+import type { NewTaskInput } from "./components/task-dialogs.tsx";
 import { ArchivedTaskList, TaskList } from "./components/task-list.tsx";
 import { TaskOverview } from "./components/task-overview.tsx";
 import { TaskStatusDialog } from "./components/task-status-dialog.tsx";
@@ -731,19 +732,49 @@ export const App = ({ api }: { api: ApiClient }) => {
   ];
 
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
-  const createTask = async (
-    name: string,
-    environmentId?: string,
-    tagId?: string,
-  ) => {
+  /**
+   * 作成と同時にゴールの実行を始めて、始められなかったときの理由（#402）。作ったタスクの概要に出す。
+   */
+  const [createNotice, setCreateNotice] = useState<{
+    taskId: string;
+    message: string;
+  }>();
+  const createTask = async (input: NewTaskInput) => {
+    const description = input.description?.trim() ?? "";
+    const goal = input.goal?.trim() ?? "";
     const task = await api.tasks.create({
-      name,
-      ...(environmentId === undefined ? {} : { environmentId }),
-      ...(tagId === undefined ? {} : { tagIds: [tagId] }),
+      name: input.name,
+      ...(input.environmentId === undefined
+        ? {}
+        : { environmentId: input.environmentId }),
+      ...(input.tagId === undefined ? {} : { tagIds: [input.tagId] }),
+      ...(description === "" ? {} : { description }),
+      ...(goal === "" ? {} : { nextAction: goal }),
+      ...(input.links === undefined || input.links.length === 0
+        ? {}
+        : { links: input.links }),
+      ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
     });
-    await refreshTasks();
+    setCreateNotice(
+      task.goalRun !== null && "error" in task.goalRun
+        ? {
+            taskId: task.id,
+            message: `タスクを作成しましたが、ゴールの実行を始められませんでした: ${task.goalRun.error}`,
+          }
+        : undefined,
+    );
+    await Promise.all([refreshTasks(), refreshChats()]);
     navigate(pathForTask(task.id));
   };
+  /** 作成ダイアログでゴール付きのタスクを作ったら、ゴールの実行を始めるか（#402）。 */
+  const [startGoalOnCreate, setStartGoalOnCreate] = useState(false);
+  const refreshStartGoalOnCreate = useCallback(() => {
+    api.preferences
+      .startGoalOnCreate()
+      .then(setStartGoalOnCreate)
+      .catch(() => {});
+  }, [api]);
+  useEffect(() => refreshStartGoalOnCreate(), [refreshStartGoalOnCreate]);
 
   const createEnvironment = async (input: EnvironmentInput) => {
     await api.environments.create(input);
@@ -864,6 +895,8 @@ export const App = ({ api }: { api: ApiClient }) => {
                   navigate(pathForWiki(id, pageId, environment))
                 }
                 onCreateTask={createTask}
+                onDraftTaskFromUrl={(url) => api.tasks.draftFromUrl({ url })}
+                startGoalOnCreate={startGoalOnCreate}
                 onCreateEnvironment={createEnvironment}
                 onUpdateEnvironment={updateEnvironment}
                 onDeleteEnvironment={deleteEnvironment}
@@ -1060,6 +1093,12 @@ export const App = ({ api }: { api: ApiClient }) => {
                     managerChat={chats.find(
                       (chat) => chat.id === task.managerChatId,
                     )}
+                    notice={
+                      createNotice?.taskId === task.id
+                        ? createNotice.message
+                        : undefined
+                    }
+                    onDismissNotice={() => setCreateNotice(undefined)}
                     onOpenChat={select}
                     onOpenWiki={() => navigate(pathForWiki(task.id))}
                     models={models}
@@ -1091,7 +1130,11 @@ export const App = ({ api }: { api: ApiClient }) => {
             />
             <GeneralSettingsDialog
               open={settingsOpen}
-              onClose={() => setSettingsOpen(false)}
+              onClose={() => {
+                setSettingsOpen(false);
+                // 「タスク作成時に作業を開始」を変えていたら、作成ダイアログの表示に反映する（#402）
+                refreshStartGoalOnCreate();
+              }}
               version={status?.version}
               claude={status?.claude}
               theme={theme}
