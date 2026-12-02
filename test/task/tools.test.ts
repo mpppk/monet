@@ -1,10 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
+import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import {
+  TASK_READ_TOOL_NAMES,
+  TASK_TOOL_NAMES,
+  taskToolLabel,
+} from "../../src/task/tool-names.ts";
+import {
   createTaskToolHandlers,
+  TASK_TOOL_INSTRUCTIONS,
   TaskToolInputError,
+  toTaskToolResult,
 } from "../../src/task/tools.ts";
 
 const setup = () => {
@@ -155,5 +163,82 @@ describe("タスクのツール（#187）", () => {
     expect(
       reason(handlers.updateLink({ id: link?.id ?? "", url: "ftp://x" })),
     ).toContain("http または https");
+  });
+
+  test("属するタスクをアーカイブ・復元でき、ほかのタスクには影響しない（#415）", () => {
+    const { tasks, task, other, handlers } = setup();
+    expect(unwrap(handlers.archiveTask({}))).toContain("アーカイブしました");
+    expect(unwrap(tasks.getTask(task.id)).archivedAt).not.toBeNull();
+    expect(unwrap(tasks.getTask(other.id)).archivedAt).toBeNull();
+    expect(unwrap(handlers.getTask())).toContain("アーカイブ: アーカイブ済み");
+
+    // すでにアーカイブ済みならそのまま伝える
+    expect(unwrap(handlers.archiveTask({ archived: true }))).toContain(
+      "すでにアーカイブされています",
+    );
+
+    // 復元できる
+    expect(unwrap(handlers.archiveTask({ archived: false }))).toContain(
+      "アーカイブから復元しました",
+    );
+    expect(unwrap(tasks.getTask(task.id)).archivedAt).toBeNull();
+    expect(unwrap(handlers.archiveTask({ archived: false }))).toContain(
+      "アーカイブされていません",
+    );
+  });
+
+  test("属するタスクを削除でき、所属していた会話は未所属に戻る。削除後のツール呼び出しはタスク不在エラーになる（#415）", () => {
+    const opened = openDatabase(":memory:");
+    if (Result.isFailure(opened)) throw opened.error;
+    const tasks = createTaskRepository(opened.value.db);
+    const chats = createChatRepository(opened.value.db);
+    const task = unwrap(
+      tasks.createTask({ name: "重複タスク", directories: ["/work"] }),
+    );
+    const other = unwrap(
+      tasks.createTask({ name: "残すタスク", directories: ["/work"] }),
+    );
+    const chat = unwrap(chats.createChat({ cwd: "/work", taskId: task.id }));
+    const link = unwrap(
+      tasks.createLink({
+        taskId: task.id,
+        url: "https://example.com/spec",
+        label: "仕様",
+      }),
+    );
+    const handlers = createTaskToolHandlers({ tasks }, task.id);
+
+    expect(unwrap(handlers.deleteTask())).toContain("削除しました");
+    // タスクは消え、ほかのタスクは残る。所属していた会話は未所属に戻る
+    expect(Result.isFailure(tasks.getTask(task.id))).toBe(true);
+    expect(unwrap(tasks.getTask(other.id)).name).toBe("残すタスク");
+    expect(unwrap(chats.getChat(chat.id)).chat.taskId).toBeNull();
+
+    // 削除後に同じ会話のタスクツールを呼ぶと、タスクが無いことを分かるエラーになる
+    for (const result of [
+      handlers.getTask(),
+      handlers.updateTask({ status: "done" }),
+      handlers.addLink({ url: "https://example.com/new" }),
+      handlers.updateLink({ id: link.id, label: "更新" }),
+      handlers.archiveTask({ archived: true }),
+      handlers.deleteTask(),
+    ]) {
+      expect(Result.isFailure(result)).toBe(true);
+      const mcp = toTaskToolResult(result);
+      expect(mcp.isError).toBe(true);
+      expect(mcp.content[0]?.text).toContain("タスクが見つかりません");
+    }
+  });
+
+  test("archive_task と delete_task は承認必須で、表示名と説明を持つ（#415）", () => {
+    expect(TASK_READ_TOOL_NAMES).not.toContain(TASK_TOOL_NAMES.archiveTask);
+    expect(TASK_READ_TOOL_NAMES).not.toContain(TASK_TOOL_NAMES.deleteTask);
+    expect(taskToolLabel(TASK_TOOL_NAMES.archiveTask)).toBe(
+      "タスク: アーカイブ",
+    );
+    expect(taskToolLabel(TASK_TOOL_NAMES.deleteTask)).toBe("タスク: 削除");
+    expect(TASK_TOOL_INSTRUCTIONS).toContain("archive_task");
+    expect(TASK_TOOL_INSTRUCTIONS).toContain("delete_task");
+    expect(TASK_TOOL_INSTRUCTIONS).toContain("利用者が明示的に求めたときだけ");
   });
 });

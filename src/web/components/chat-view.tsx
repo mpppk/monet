@@ -41,6 +41,7 @@ import {
 import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
+import { TASK_TOOL_NAMES } from "../../task/tool-names.ts";
 import { citedPageIds } from "../../wiki/citations.ts";
 import {
   createTermMatcher,
@@ -1130,6 +1131,47 @@ export const ChatView = ({
       setTimeout(() => void refreshTerms(), 3000);
     },
   });
+  // タスクを更新・アーカイブ・削除するツールが完了したら、回答の完了を待たずに左ペインとカンバンへ反映する（#415）
+  const handledTaskTools = useRef(
+    new Set(
+      initialMessages.flatMap((message) =>
+        message.parts.flatMap((part) =>
+          part.type === "dynamic-tool" &&
+          part.state === "output-available" &&
+          (part.toolName === TASK_TOOL_NAMES.updateTask ||
+            part.toolName === TASK_TOOL_NAMES.addLink ||
+            part.toolName === TASK_TOOL_NAMES.updateLink ||
+            part.toolName === TASK_TOOL_NAMES.archiveTask ||
+            part.toolName === TASK_TOOL_NAMES.deleteTask)
+            ? [part.toolCallId]
+            : [],
+        ),
+      ),
+    ),
+  );
+  const onActivityRef = useRef(onActivity);
+  onActivityRef.current = onActivity;
+  useEffect(() => {
+    let changed = false;
+    for (const message of messages) {
+      for (const part of message.parts) {
+        if (
+          part.type === "dynamic-tool" &&
+          part.state === "output-available" &&
+          (part.toolName === TASK_TOOL_NAMES.updateTask ||
+            part.toolName === TASK_TOOL_NAMES.addLink ||
+            part.toolName === TASK_TOOL_NAMES.updateLink ||
+            part.toolName === TASK_TOOL_NAMES.archiveTask ||
+            part.toolName === TASK_TOOL_NAMES.deleteTask) &&
+          !handledTaskTools.current.has(part.toolCallId)
+        ) {
+          handledTaskTools.current.add(part.toolCallId);
+          changed = true;
+        }
+      }
+    }
+    if (changed) onActivityRef.current?.();
+  }, [messages]);
   // 初期値や選べるモデルを読み込み終えたら、送る前の新規スレッドに反映する
   const unsent = messages.length === 0;
   useEffect(() => {
