@@ -1,4 +1,4 @@
-import { ClipboardList, Play, Square } from "lucide-react";
+import { Check, ChevronDown, ClipboardList, Play, Square } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -32,6 +32,7 @@ import {
 } from "./status-request.tsx";
 import { TaskSnooze } from "./task-snooze.tsx";
 import { Button } from "./ui/button.tsx";
+import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
 export const TaskStatusBadge = ({ status }: { status: TaskStatus }) => (
   <span
@@ -292,6 +293,11 @@ export const TaskProgress = ({
         api={api}
         task={task}
         goalRun={goalRun}
+        status={{
+          change: changeStatus,
+          busy: requesting || sendingStatus,
+          error: statusError,
+        }}
         onChanged={onChanged}
         onOpenChat={onOpenChat}
       />
@@ -450,6 +456,50 @@ export const TaskProgress = ({
   );
 };
 
+type StatusControl = {
+  change: (status: TaskStatus) => Promise<void>;
+  /** 変更の送信中・依頼の結果待ち。選び直せない。 */
+  busy: boolean;
+  error: string | undefined;
+};
+
+/**
+ * 閲覧モードの状態のバッジ（#393）。押すと変更先を選ぶメニューを開き、選ぶと編集モードと同じ処理で変える。
+ */
+const StatusPicker = ({
+  task,
+  status,
+}: {
+  task: TaskDto;
+  status: StatusControl;
+}) => (
+  <DropdownMenu
+    label={`状態: ${TASK_STATUS_LABELS[task.status]}（押して変更）`}
+    menuLabel="状態を変更"
+    align="start"
+    disabled={status.busy}
+    triggerClassName="h-auto w-auto gap-0.5 rounded px-0.5 py-0.5 [&_svg]:size-3.5"
+    icon={
+      <>
+        <TaskStatusBadge status={task.status} />
+        <ChevronDown className="text-muted-foreground" />
+      </>
+    }
+    items={TASK_STATUS_ORDER.map((item) => ({
+      label: TASK_STATUS_LABELS[item],
+      icon:
+        item === task.status ? (
+          <Check />
+        ) : (
+          <span className="size-4" aria-hidden />
+        ),
+      disabled: item === task.status,
+      ...(item === task.status ? { title: "現在の状態" } : {}),
+      onSelect: () => void status.change(item),
+    }))}
+  />
+);
+
 /** 閲覧モードの値の行（#375）。 */
 const ViewRow = ({
   label,
@@ -477,12 +527,15 @@ const TaskProgressView = ({
   api,
   task,
   goalRun,
+  status,
   onChanged,
   onOpenChat,
 }: {
   api: ApiClient;
   task: TaskDto;
   goalRun: GoalRunControl;
+  /** 状態の変更（編集モードと同じ処理。#393）。 */
+  status: StatusControl;
   onChanged: () => Promise<void>;
   onOpenChat: (chatId: string) => void;
 }) => (
@@ -501,24 +554,25 @@ const TaskProgressView = ({
     </div>
     <dl className="flex flex-col gap-3">
       <ViewRow label="状態" field="status">
-        <span className="flex flex-wrap items-center gap-2">
-          <TaskStatusBadge status={task.status} />
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusPicker task={task} status={status} />
           <StatusRequestNotice
             api={api}
             task={task}
             onChanged={onChanged}
             onOpenChat={onOpenChat}
           />
-        </span>
+          {status.error !== undefined && (
+            <span className="text-destructive text-sm" role="alert">
+              {status.error}
+            </span>
+          )}
+        </div>
+        {/* スヌーズは状態の近くに置き、押したときだけ入力欄を出す（#393） */}
+        <div className="mt-2">
+          <TaskSnooze api={api} task={task} onChanged={onChanged} />
+        </div>
       </ViewRow>
-      {task.snoozedUntil !== null && task.snoozeTarget !== null && (
-        <ViewRow label="スヌーズ" field="snooze">
-          <time dateTime={new Date(task.snoozedUntil).toISOString()}>
-            {formatDateTime(task.snoozedUntil)}
-          </time>
-          に「{TASK_STATUS_LABELS[task.snoozeTarget]}」に戻す
-        </ViewRow>
-      )}
       {task.priority !== null && (
         <ViewRow label="優先度" field="priority">
           {TASK_PRIORITY_LABELS[task.priority]}
