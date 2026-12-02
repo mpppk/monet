@@ -162,43 +162,45 @@ const ChatItem = ({
   return (
     <div
       className={cn(
-        "group flex items-center gap-1 rounded-md px-2 py-1.5 text-sm hover:bg-sidebar-accent",
+        "group relative flex items-center gap-1 rounded-md px-2 py-1.5 text-sm hover:bg-sidebar-accent",
         selected && "bg-sidebar-accent font-medium",
       )}
     >
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        className="flex min-w-0 flex-1 items-center text-left before:absolute before:inset-0 before:rounded-md before:content-['']"
         onClick={onSelect}
         aria-current={selected ? "page" : undefined}
       >
-        {chat.wikiPageId !== null && (
-          // どのノートかは、スレッドを開くとチャットの先頭に出す
-          <span
-            className="shrink-0 text-muted-foreground"
-            title="ノートから質問したスレッド"
-          >
-            <BookOpen aria-hidden className="size-3.5" />
-          </span>
-        )}
-        <span className="truncate">{label}</span>
-        {branchCount > 1 && (
-          <span
-            className="shrink-0 text-muted-foreground text-xs"
-            title={`${branchCount} 個の会話`}
-          >
-            <GitBranch className="inline size-3" />
-            {branchCount}
-          </span>
-        )}
-        {chat.archivedAt !== null && (
-          <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">
-            アーカイブ済み
-          </span>
-        )}
-        <ChatStatusBadge status={chat.status} />
+        <span className="relative flex min-w-0 flex-1 items-center gap-2">
+          {chat.wikiPageId !== null && (
+            // どのノートかは、スレッドを開くとチャットの先頭に出す
+            <span
+              className="shrink-0 text-muted-foreground"
+              title="ノートから質問したスレッド"
+            >
+              <BookOpen aria-hidden className="size-3.5" />
+            </span>
+          )}
+          <span className="truncate">{label}</span>
+          {branchCount > 1 && (
+            <span
+              className="shrink-0 text-muted-foreground text-xs"
+              title={`${branchCount} 個の会話`}
+            >
+              <GitBranch className="inline size-3" />
+              {branchCount}
+            </span>
+          )}
+          {chat.archivedAt !== null && (
+            <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">
+              アーカイブ済み
+            </span>
+          )}
+          <ChatStatusBadge status={chat.status} />
+        </span>
       </button>
-      <div className="hidden shrink-0 group-hover:flex group-focus-within:flex">
+      <div className="relative hidden shrink-0 group-hover:flex group-focus-within:flex">
         <Button
           variant="ghost"
           size="icon"
@@ -412,7 +414,7 @@ const TreeRow = ({
   return (
     <div
       className={cn(
-        "group flex items-center gap-1 rounded-md py-1 pr-1 text-sm hover:bg-sidebar-accent",
+        "group relative flex items-center gap-1 rounded-md py-1 pr-1 text-sm hover:bg-sidebar-accent",
         selected && "bg-sidebar-accent",
       )}
       style={{ paddingLeft: `${0.25 + level * 0.75}rem` }}
@@ -420,19 +422,21 @@ const TreeRow = ({
       {onOpen === undefined ? (
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          className="flex min-w-0 flex-1 items-center text-left before:absolute before:inset-0 before:rounded-md before:content-['']"
           aria-expanded={expanded}
           onClick={onToggle}
         >
-          {chevron}
-          {name}
+          <span className="relative flex min-w-0 flex-1 items-center gap-1.5">
+            {chevron}
+            {name}
+          </span>
         </button>
       ) : (
         <>
           {expandable ? (
             <button
               type="button"
-              className="-my-1 -ml-0.5 flex shrink-0 items-center self-stretch rounded px-0.5 hover:bg-sidebar-accent-foreground/10"
+              className="relative z-1 -my-1 -ml-0.5 flex shrink-0 items-center self-stretch rounded px-0.5 hover:bg-sidebar-accent-foreground/10"
               aria-expanded={expanded}
               aria-label={`「${label}」のスレッド一覧`}
               title={expanded ? "スレッド一覧を閉じる" : "スレッド一覧を開く"}
@@ -446,16 +450,18 @@ const TreeRow = ({
           )}
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            className="flex min-w-0 flex-1 items-center text-left before:absolute before:inset-0 before:rounded-md before:content-['']"
             aria-current={selected ? "page" : undefined}
             onClick={onOpen}
           >
-            {name}
+            <span className="relative flex min-w-0 flex-1 items-center gap-1.5">
+              {name}
+            </span>
           </button>
         </>
       )}
       {actions !== undefined && (
-        <div className="hidden shrink-0 items-center group-focus-within:flex group-hover:flex">
+        <div className="relative hidden shrink-0 items-center group-focus-within:flex group-hover:flex">
           {actions}
         </div>
       )}
