@@ -12,6 +12,10 @@ export {
   isRetryableError,
 } from "./errors.ts";
 export type { ClaudeCodeProviderMetadata } from "./map-stream.ts";
+export {
+  ClaudeAiConnectorTracker,
+  type McpReadyOptions,
+} from "./mcp-ready.ts";
 export type {
   ClaudeCodeCallOptions,
   ClaudeCodeModelId,

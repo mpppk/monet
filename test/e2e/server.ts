@@ -211,7 +211,17 @@ const chatService = createChatService({
   registry,
   approvals,
   languageModel: (modelId, options) =>
-    createClaudeCode({ cwd: "/e2e", query, onRateLimit, ...options })(modelId),
+    createClaudeCode({
+      cwd: "/e2e",
+      query,
+      onRateLimit,
+      waitForMcpReady: {
+        pollIntervalMs: 10,
+        timeoutMs: 2_000,
+        missingGraceMs: 1_000,
+      },
+      ...options,
+    })(modelId),
   taskTools: createTaskToolServers({ tasks }),
   chatTools: createTaskManagerToolServers({
     tasks,

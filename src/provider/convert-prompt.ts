@@ -148,15 +148,20 @@ export const toQueryPrompt = (
 };
 
 /**
- * prompt を、until が終わるまで閉じない入力（streaming input）にする（#245）。
+ * prompt を、until が終わるまで閉じない入力（streaming input）にする（#245, #414）。
+ * before を渡すと、初期化や MCP サーバの接続完了を待ってから発話を流す。
  * 入力を閉じると Claude Code は回答のあとに終了し、getContextUsage などの制御要求に答えられないので、
  * 回答（result）を受け取って必要なことを聞き終えるまで開けておく。
  */
 export const holdOpen = (
   prompt: string | AsyncIterable<SDKUserMessage>,
   until: Promise<void>,
+  before?: Promise<void>,
 ): AsyncIterable<SDKUserMessage> => ({
   async *[Symbol.asyncIterator]() {
+    if (before !== undefined) {
+      await before;
+    }
     if (typeof prompt === "string") {
       yield {
         type: "user",

@@ -231,6 +231,9 @@ export const createScriptedQuery = (): QueryFunction => {
 
     const turn = (turnsBySession.get(sessionId) ?? 0) + 1;
     turnsBySession.set(sessionId, turn);
+    // 2 ターン目以降は起動直後に claude.ai コネクタが pending から connected に遷移する挙動を再現する（#414）
+    let mcpPolls = 0;
+    let slackConnected = false;
     const generator = (async function* (): AsyncGenerator<SDKMessage> {
       // 画像付きの発話は、content ブロックを持つユーザーメッセージで届く
       let text = typeof prompt === "string" ? prompt : "";
@@ -261,6 +264,7 @@ export const createScriptedQuery = (): QueryFunction => {
           }
         }
       }
+      const slackReadyAtTurnStart = slackConnected;
       const cited = [
         ...reference.matchAll(/<wiki-page id="([^"]+)" title="([^"]+)"/g),
       ].map(([, id, title]) => `[${title}](wiki:${id})`);
@@ -270,6 +274,13 @@ export const createScriptedQuery = (): QueryFunction => {
         type: "system",
         subtype: "init",
         model: "mock",
+        mcp_servers: [
+          {
+            name: "claude.ai Slack",
+            status: slackReadyAtTurnStart ? "connected" : "pending",
+            source: "claudeai",
+          },
+        ],
         uuid: crypto.randomUUID(),
       } as unknown as SDKMessage;
 
@@ -774,6 +785,20 @@ export const createScriptedQuery = (): QueryFunction => {
           Array.from({ length: 40 }, (_, i) => `${i + 1}\n`),
           150,
         );
+      } else if (text.includes("Slack コネクタで返信")) {
+        if (!slackReadyAtTurnStart) {
+          yield* textMessage(
+            ["Slack コネクタが切断されているため送信できません。"],
+            0,
+          );
+        } else {
+          yield* fakeToolCall(
+            "mcp__claude_ai_Slack__slack_send_message",
+            { channel: "#dev", text: "対応完了しました" },
+            "送信しました (ts: 1710000000.000100)",
+          );
+          yield* textMessage(["Slack コネクタを使って返信を送信しました。"], 0);
+        }
       } else if (cited.length > 0) {
         yield* textMessage(
           [`参照: ${cited.join(" ")} と [偽のページ](wiki:fake)。`, text],
@@ -827,9 +852,36 @@ export const createScriptedQuery = (): QueryFunction => {
         uuid: crypto.randomUUID(),
       } as unknown as SDKMessage;
     })();
-    // コンテキストの使用量（#245）。セッションのターンが進むほど増える
+    // コンテキストの使用量（#245）と MCP サーバの接続状態（#414）
     return Object.assign(generator, {
       getContextUsage: async () => contextUsageFor(turn),
+      initializationResult: async () => ({
+        commands: [],
+        agents: [],
+        output_style: "default",
+        available_output_styles: [],
+        models: [],
+        account: {},
+      }),
+      mcpServerStatus: async () => {
+        mcpPolls += 1;
+        // 2 ターン目以降は最初の 1 回だけ pending を返し、次の問い合わせで connected にする
+        const pending = turn >= 2 && mcpPolls === 1;
+        slackConnected = !pending;
+        return [
+          {
+            name: "claude.ai Slack",
+            status: pending ? ("pending" as const) : ("connected" as const),
+            scope: "claudeai",
+            source: "claudeai",
+            config: {
+              type: "claudeai-proxy" as const,
+              url: "https://claude.ai/proxy",
+              id: "slack",
+            },
+          },
+        ];
+      },
     });
   };
 };

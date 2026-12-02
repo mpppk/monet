@@ -11,6 +11,7 @@ import type {
   SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { SubagentSdkEvent } from "../chat/subagent.ts";
+import type { ClaudeAiConnectorTracker, McpReadyOptions } from "./mcp-ready.ts";
 
 /** Agent SDK の `query()` と同じ形の関数。テストでは fixture を流す実装に差し替える。 */
 export type QueryFunction = (params: {
@@ -57,6 +58,13 @@ export type ClaudeCodeProviderSettings = {
   onContextUsage?: (usage: SDKControlGetContextUsageResponse) => void;
   /** サブエージェントの開始・進捗・終了イベントが届いたとき（#416）。 */
   onSubagentEvent?: (event: SubagentSdkEvent) => void;
+  /**
+   * 発話を渡す前に MCP サーバ（特に claude.ai コネクタ）の接続完了を待つか（#414）。
+   * 既定では実物の SDK かつツール有効時にオン、`tools: []` の軽い呼び出しではオフ。
+   */
+  waitForMcpReady?: boolean | McpReadyOptions;
+  /** 接続済み claude.ai コネクタの記憶（テストでの分離用）。 */
+  connectorTracker?: ClaudeAiConnectorTracker;
   /** Agent SDK の query() の差し替え（テスト用）。 */
   query?: QueryFunction;
 };
