@@ -14,6 +14,7 @@ import { markComposing } from "../lib/composer-open.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { useSlashCommands } from "../lib/slash-commands.ts";
 import {
   AgentPicker,
   AgentUnavailableNotice,
@@ -49,6 +50,7 @@ export const NewThreadComposer = ({
   const agents = useContext(AgentsContext);
   const chatDefaults = useContext(ChatDefaultsContext);
   const [agent, setAgent] = useState<AgentId>("claude-code");
+  const slashCommands = useSlashCommands(api, { agent, taskId });
   /** 利用者が選んだモデルと effort。選ぶまでは最後に選んだもの（#164）を使う。 */
   const [picked, setPicked] = useState<ChatDefaults>();
   const settings =
@@ -160,6 +162,8 @@ export const NewThreadComposer = ({
         pending={sending}
         messageLabel="最初の質問"
         onDraftChange={setHasDraft}
+        slashCommands={slashCommands}
+        slashMenuPlacement="below"
         toolbar={
           <>
             <AgentPicker

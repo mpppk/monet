@@ -347,6 +347,44 @@ const started = startServer({
     approvals,
     claude,
     agents: { get: () => TEST_AGENTS, ready: Promise.resolve() },
+    listAgentCommands: async ({ agent, cwd }) => {
+      if (agent === "claude-code") {
+        const base = [
+          {
+            name: "compact",
+            description: "会話履歴を要約してコンテキストを圧縮する",
+          },
+          {
+            name: "goal",
+            description: "ゴール達成に向けて自律的に作業する",
+            argumentHint: "<goal>",
+          },
+          {
+            name: "review",
+            description: "変更内容をレビューする",
+          },
+        ];
+        if (cwd !== "/e2e") {
+          return [
+            ...base,
+            {
+              name: "env-skill",
+              description: `${cwd} 専用のプロジェクトスキル`,
+            },
+          ];
+        }
+        return base;
+      }
+      if (agent === "copilot") {
+        return [
+          {
+            name: "explain",
+            description: "Copilot でコードの意図を説明する",
+          },
+        ];
+      }
+      return [];
+    },
     generateWikiPage,
     cwd: "/e2e",
     // フォルダを選ぶダイアログの代わりに、E2E_PICKED_DIR（無ければ一時ディレクトリ）を返す
