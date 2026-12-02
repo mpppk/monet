@@ -322,6 +322,73 @@ test("承認カードで許可・拒否でき、承認待ちがタブタイト�
   await expect(page.getByText("今回はやめて")).toBeVisible();
 });
 
+test("Claude の選択肢つきの質問に、選んで答えるか、答えずに閉じられる（#422）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+
+  await send(page, "選択肢で質問して");
+  const card = page.getByRole("region", { name: "Claude からの質問" });
+  await expect(card).toContainText("どの言語で書きますか？");
+  await expect(card).toContainText("型を付けて書く");
+  await expect(page).toHaveTitle(/承認待ち/);
+  const submit = card.getByRole("button", { name: "回答する" });
+  // すべての質問に答えるまで送れない
+  await expect(submit).toBeDisabled();
+  await card.getByRole("radio", { name: /TypeScript/ }).check();
+  await expect(submit).toBeDisabled();
+  await card.getByRole("checkbox", { name: /ログ/ }).check();
+  await card.getByRole("checkbox", { name: /その他/ }).check();
+  await card
+    .getByRole("textbox", {
+      name: "「どの機能を入れますか？」の答え（その他）",
+    })
+    .fill("通知");
+  await submit.click();
+  await expect(
+    page.getByText(
+      "答え: どの言語で書きますか？=TypeScript / どの機能を入れますか？=ログ, 通知",
+    ),
+  ).toBeVisible();
+  await idle(page);
+  await expect(card).toContainText("→ TypeScript");
+  await expect(card).toContainText("→ ログ, 通知");
+  // 読み込み直しても答えが残る
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "Claude からの質問" }),
+  ).toContainText("→ ログ, 通知");
+
+  // 答えずに閉じると、未回答として Claude に返す
+  await send(page, "もう一度選択肢で質問して");
+  const second = page
+    .getByRole("region", { name: "Claude からの質問" })
+    .filter({ has: page.getByRole("button", { name: "答えずに閉じる" }) });
+  await second.getByRole("button", { name: "答えずに閉じる" }).click();
+  await expect(
+    page.getByText("答えはありませんでした（dismissed）"),
+  ).toBeVisible();
+  await idle(page);
+
+  // 質問中にチャットで送ると、質問は未回答で返り、送ったメッセージがあとに続く
+  await send(page, "三度目も選択肢で質問して");
+  await expect(
+    page.getByRole("button", { name: "答えずに閉じる" }),
+  ).toBeVisible();
+  await send(page, "質問には答えずに別の話");
+  await expect(
+    page.getByText("答えはありませんでした（replied_in_chat）"),
+  ).toBeVisible();
+  // 予約は回答が終わってから送られる（サーバが送ったのを読み直して受け取る）
+  await expect(page.getByText("了解: 質問には答えずに別の話")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(
+    page.getByRole("button", { name: "答えずに閉じる" }),
+  ).toBeHidden();
+});
+
 test("monet の画面がアクティブな間は承認待ちを通知せず、アクティブでなければタブが 2 つあっても 1 回だけ通知する（#350）", async ({
   page,
   context,

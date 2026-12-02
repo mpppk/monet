@@ -32,6 +32,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  *   GitHub のリポジトリなら「<リポジトリ名> のリポジトリ」、判断できなければ空の表示名を返す
  * - URL からのタスクの下書き（<task-draft>。#402）: 本文に「500 エラー」を含めば、それを直すタスクの下書き
  *   （本文中のリンクと、名前に「ログイン基盤」を含む環境）を返し、そうでなければ空の下書き（読めない）を返す
+ * - 「選択肢で質問」を含む: AskUserQuestion（#422）で言語（単一選択）と機能（複数選択）を尋ね、
+ *   「答え: <質問>=<答え> / …」か、未回答なら「答えはありませんでした（<理由>）」と返す
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -272,6 +274,8 @@ export const createScriptedQuery = (): QueryFunction => {
         type: "system",
         subtype: "init",
         model: "mock",
+        // AskUserQuestion の未回答の理由を受け取れる CLI として振る舞う（#422）
+        capabilities: ["ask_user_question_unanswered_v1"],
         uuid: crypto.randomUUID(),
       } as unknown as SDKMessage;
 
@@ -786,6 +790,63 @@ export const createScriptedQuery = (): QueryFunction => {
         } else {
           yield* textMessage(["削除を中止しました。"], 0);
         }
+      } else if (text.includes("選択肢で質問")) {
+        // AskUserQuestion（#422）。答え（answers）と未回答の理由（annotations）をそのまま返す
+        const decision = await options?.canUseTool?.(
+          "AskUserQuestion",
+          {
+            questions: [
+              {
+                question: "どの言語で書きますか？",
+                header: "言語",
+                options: [
+                  { label: "TypeScript", description: "型を付けて書く" },
+                  { label: "Python", description: "手軽に書く" },
+                ],
+                multiSelect: false,
+              },
+              {
+                question: "どの機能を入れますか？",
+                header: "機能",
+                options: [
+                  { label: "ログ", description: "動きを記録する" },
+                  { label: "テスト", description: "自動で確かめる" },
+                ],
+                multiSelect: true,
+              },
+            ],
+          },
+          {
+            signal: signal ?? new AbortController().signal,
+            suggestions: [],
+            toolUseID: "toolu_ask",
+            displayName: "AskUserQuestion",
+          } as never,
+        );
+        const updated =
+          decision?.behavior === "allow"
+            ? (decision.updatedInput as {
+                answers?: Record<string, string>;
+                annotations?: Record<string, { unanswered?: string }>;
+              })
+            : undefined;
+        const answers = Object.entries(updated?.answers ?? {});
+        yield* textMessage(
+          [
+            decision?.behavior !== "allow"
+              ? "質問が中止されました"
+              : answers.length === 0
+                ? `答えはありませんでした（${[
+                    ...new Set(
+                      Object.values(updated?.annotations ?? {}).map(
+                        (note) => note.unanswered,
+                      ),
+                    ),
+                  ].join(", ")}）`
+                : `答え: ${answers.map(([q, a]) => `${q}=${a}`).join(" / ")}`,
+          ],
+          0,
+        );
       } else if (text.includes("承認")) {
         const decision = await options?.canUseTool?.(
           "Bash",
