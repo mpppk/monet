@@ -170,6 +170,7 @@ describe("migration 0011_tasks", () => {
       "0026_task_private_wiki",
       "0027_task_tags",
       "0028_task_status_requests",
+      "0029_task_manager_chats",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({

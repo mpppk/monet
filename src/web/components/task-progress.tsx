@@ -26,10 +26,6 @@ import {
   TASK_STATUS_ORDER,
 } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
-import {
-  isActiveStatusRequest,
-  StatusRequestNotice,
-} from "./status-request.tsx";
 import { TaskSnooze } from "./task-snooze.tsx";
 import { Button } from "./ui/button.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
@@ -253,8 +249,7 @@ export const TaskProgress = ({
     void saver.flush();
   };
 
-  /** 状態の変更を依頼している間（#372）。結果が出るまで選び直せない。 */
-  const requesting = isActiveStatusRequest(task.pendingStatusRequest);
+  /** 状態を保存している間。保存が終わるまで選び直せない。 */
   const [sendingStatus, setSendingStatus] = useState(false);
   const changeStatus = async (status: TaskStatus) => {
     setStatusError(undefined);
@@ -265,15 +260,14 @@ export const TaskProgress = ({
         setStatusError("状態を保存できませんでした。");
         return;
       }
-      // タスク管理スレッドが有効なら AI への依頼になり、そうでなければすぐ変わる（#372）
+      // monet がすぐ保存する。タスク管理スレッドへは、保存したあとに更新イベントを送る（#391）
       setSaveState("saving");
-      const result = await api.tasks.requestStatusChange({
+      await api.tasks.updateProgress({
         id: task.id,
         status,
         source: "task_screen",
       });
-      // すぐ変わったときは、今までどおり保存したことを出す（依頼は処理中の表示で分かる）
-      setSaveState(result.mode === "applied" ? "saved" : "idle");
+      setSaveState("saved");
       await onChangedRef.current().catch(() => {});
     } catch (cause) {
       setSaveState("idle");
@@ -295,7 +289,7 @@ export const TaskProgress = ({
         goalRun={goalRun}
         status={{
           change: changeStatus,
-          busy: requesting || sendingStatus,
+          busy: sendingStatus,
           error: statusError,
         }}
         onChanged={onChanged}
@@ -326,7 +320,7 @@ export const TaskProgress = ({
           className="rounded-md border bg-background px-2 py-1.5 text-sm"
           aria-label="状態"
           value={task.status}
-          disabled={requesting || sendingStatus}
+          disabled={sendingStatus}
           onChange={(event) => {
             if (isTaskStatus(event.target.value)) {
               void changeStatus(event.target.value);
@@ -340,12 +334,6 @@ export const TaskProgress = ({
           ))}
         </select>
         <TaskStatusBadge status={task.status} />
-        <StatusRequestNotice
-          api={api}
-          task={task}
-          onChanged={onChanged}
-          onOpenChat={onOpenChat}
-        />
         {statusError !== undefined && (
           <span className="text-destructive text-sm" role="alert">
             {statusError}
@@ -458,7 +446,7 @@ export const TaskProgress = ({
 
 type StatusControl = {
   change: (status: TaskStatus) => Promise<void>;
-  /** 変更の送信中・依頼の結果待ち。選び直せない。 */
+  /** 保存している間。選び直せない。 */
   busy: boolean;
   error: string | undefined;
 };
@@ -556,12 +544,6 @@ const TaskProgressView = ({
       <ViewRow label="状態" field="status">
         <div className="flex flex-wrap items-center gap-2">
           <StatusPicker task={task} status={status} />
-          <StatusRequestNotice
-            api={api}
-            task={task}
-            onChanged={onChanged}
-            onOpenChat={onOpenChat}
-          />
           {status.error !== undefined && (
             <span className="text-destructive text-sm" role="alert">
               {status.error}

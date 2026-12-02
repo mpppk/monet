@@ -23,10 +23,8 @@ import {
   taskDueDate,
   taskUpdateFields,
 } from "../task/inputs.ts";
-import { createTaskStatusRequestsForDb } from "../task/status-requests.ts";
 import {
-  chatIsGenerating,
-  createTaskEventPublisher,
+  createTaskEventPublisherForDb,
   createTaskEventSettingsRepository,
 } from "../task/task-events.ts";
 import { version } from "../version.ts";
@@ -430,22 +428,14 @@ export const runDesktopMcpServer = async (
   if (Result.isFailure(opened)) return opened;
   const { db, sqlite } = opened.value;
   const settings = createTaskEventSettingsRepository(db);
-  // タスクの更新イベント（#313）は、monet のサーバが送るよう、タスク管理スレッドの予約に積む
-  const publishTaskEvent = createTaskEventPublisher({
+  // タスクの更新イベント（#313）は、monet のサーバが送るよう、そのタスクのタスク管理スレッド（#391）の予約に積む
+  const publishTaskEvent = createTaskEventPublisherForDb(db, {
     settings: settings.get,
     queue: createQueueRepository(db),
-    isGenerating: chatIsGenerating(db),
-  });
-  // 依頼中のタスクの状態を Claude Desktop から変えても、依頼を完了にする（#372）
-  const statusRequests = createTaskStatusRequestsForDb(db, {
-    tasks: () => tasks,
-    settings: settings.get,
+    cwd: process.cwd(),
   });
   const tasks = createTaskRepository(db, {
-    onProgressSaved: (before, after, origin) => {
-      statusRequests.onProgressSaved(before, after, origin);
-      publishTaskEvent(before, after, origin);
-    },
+    onProgressSaved: publishTaskEvent,
   });
   const server = createDesktopMcpServer({
     tasks,

@@ -62,7 +62,6 @@ const TaskEventsSection = ({
   const [saving, setSaving] = useState(false);
   const skillId = useId();
   const helpId = useId();
-  const requestHelpId = useId();
   useEffect(() => {
     if (!open) return;
     setError(undefined);
@@ -74,27 +73,15 @@ const TaskEventsSection = ({
       })
       .catch(() => setError("設定を読み込めませんでした。"));
   }, [api, open]);
-  const update = async (input: {
-    enabled?: boolean;
-    skill?: string;
-    requestStatusChanges?: boolean;
-  }) => {
+  const update = async (input: { enabled?: boolean; skill?: string }) => {
     setError(undefined);
     setSaving(true);
     const previous = settings;
     // チェックはすぐ反映し、保存できなければ戻す
-    const { enabled, requestStatusChanges } = input;
-    if (enabled !== undefined || requestStatusChanges !== undefined) {
+    const { enabled } = input;
+    if (enabled !== undefined) {
       setSettings((current) =>
-        current === undefined
-          ? current
-          : {
-              ...current,
-              ...(enabled === undefined ? {} : { enabled }),
-              ...(requestStatusChanges === undefined
-                ? {}
-                : { requestStatusChanges }),
-            },
+        current === undefined ? current : { ...current, enabled },
       );
     }
     try {
@@ -122,9 +109,10 @@ const TaskEventsSection = ({
     <section aria-label="タスク管理スレッド" className="grid gap-2 text-sm">
       <h3 className="font-medium">タスク管理スレッド</h3>
       <p id={helpId} className="text-muted-foreground text-xs">
-        タスクの状態・進捗メモ・ゴールが変わるたびに、専用のスレッドへ更新イベントを
+        タスクの状態・進捗メモ・ゴールを保存するたびに、変更の前後の値を、そのタスクのタスク管理スレッドへ
         Claude Code
-        の入力として自動で送ります（タスク画面・カンバン・MCP・ゴールの実行のどれから変えても送ります）。
+        の入力として自動で送ります（タスク画面・カンバン・コマンドパレット・MCP・ゴールの実行のどれから変えても送ります）。
+        タスク管理スレッドはタスクごとに作り、タスクの概要の「タスク管理スレッドを開く」から開けます。
         Claude Code の UserPromptSubmit フックや、下のスキルで後処理できます。
       </p>
       <label className="flex items-center gap-2">
@@ -136,26 +124,6 @@ const TaskEventsSection = ({
           onChange={(event) => void update({ enabled: event.target.checked })}
         />
         タスクの更新イベントを送る
-      </label>
-      <label className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={settings?.requestStatusChanges ?? true}
-          disabled={settings === undefined || !settings.enabled}
-          aria-describedby={requestHelpId}
-          onChange={(event) =>
-            void update({ requestStatusChanges: event.target.checked })
-          }
-        />
-        <span className="grid gap-0.5">
-          進捗の状態の変更を AI に依頼する
-          <span id={requestHelpId} className="text-muted-foreground text-xs">
-            タスク画面・カンバン・コマンドパレットで状態を変えると、すぐには変えず、このスレッドの
-            AI に変更を依頼します。AI
-            がスキルなどに沿って前後の処理を行い、状態を変えます。
-          </span>
-        </span>
       </label>
       <label htmlFor={skillId} className="grid gap-1">
         <span>呼び出すスキル（任意）</span>
@@ -172,6 +140,7 @@ const TaskEventsSection = ({
           }}
         />
       </label>
+      {/* 以前（#313）の全タスク共通のスレッド。履歴として残し、新しいイベントは送らない（#391） */}
       {settings?.chatId != null && (
         <div>
           <Button
@@ -181,7 +150,7 @@ const TaskEventsSection = ({
               if (settings.chatId !== null) onOpenChat(settings.chatId);
             }}
           >
-            スレッドを開く
+            以前の共通のスレッドを開く
           </Button>
         </div>
       )}

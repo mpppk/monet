@@ -81,14 +81,12 @@ import { readGoalVerdict } from "./task/goal-verdict.ts";
 import { createTaskManagerToolServers } from "./task/manager-tools.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
-  allowRequestedStatusChange,
-  createTaskStatusRequestsForDb,
-} from "./task/status-requests.ts";
-import {
-  chatIsGenerating,
-  createTaskEventPublisher,
+  chatIsManager,
+  createTaskEventPublisherForDb,
   createTaskEventService,
   createTaskEventSettingsRepository,
+  listManagerChatIds,
+  retireTaskStatusRequests,
   startTaskEventDelivery,
 } from "./task/task-events.ts";
 import { createTaskToolServers } from "./task/tools.ts";
@@ -141,23 +139,15 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       // タスクの更新イベント（#313）。積んだらすぐ送る（送る仕組みは下で作る）
       const taskEventSettings = createTaskEventSettingsRepository(db);
       let dispatchTaskEvents: ((chatId: string) => void) | undefined;
-      const publishTaskEvent = createTaskEventPublisher({
+      // タスク管理スレッドはタスクごとに作る（#391）
+      const publishTaskEvent = createTaskEventPublisherForDb(db, {
         settings: taskEventSettings.get,
         queue,
-        isGenerating: chatIsGenerating(db),
+        cwd: process.cwd(),
         onQueued: (chatId) => dispatchTaskEvents?.(chatId),
       });
-      // 進捗の状態の変更の依頼（#372）。タスクのリポジトリは下で作る
-      const statusRequests = createTaskStatusRequestsForDb(db, {
-        tasks: () => tasks,
-        settings: taskEventSettings.get,
-        dispatch: (chatId) => dispatchTaskEvents?.(chatId),
-      });
       const tasks = createTaskRepository(db, {
-        onProgressSaved: (before, after, origin) => {
-          statusRequests.onProgressSaved(before, after, origin);
-          publishTaskEvent(before, after, origin);
-        },
+        onProgressSaved: publishTaskEvent,
       });
       const environments = createEnvironmentRepository(db);
       // 移行で作った、会話の無かった環境は、起動したディレクトリを使う
@@ -170,8 +160,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       };
       // 前回の終了時に送信中だった予約を復元する（#102）
       queue.recover();
-      // 前回の終了時に送ったままだった変更の依頼は、回答が止まったので結果を決める（#372）
-      statusRequests.recover();
+      // 以前の「進捗の状態の変更を AI に依頼する」（#372）の、結果の出ていない依頼は送らない（#391）
+      retireTaskStatusRequests(db);
       const claudePath = resolveClaudePath({
         env: process.env,
         which: (command) => Bun.which(command),
@@ -212,8 +202,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           presence.onApprovalCount(chatId, count);
           goalRuns?.onPendingChange(chatId, count);
         },
-        // タスク管理スレッドで、依頼どおりに状態を変えるツールは承認を求めない（#372）
-        autoAllow: allowRequestedStatusChange(() => statusRequests),
       });
       // 用語抽出は Claude Code の機能を使わない軽い呼び出し（docs/spikes/term-extraction.md）
       const termModel = createClaudeCode({
@@ -340,12 +328,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         // タスク管理スレッドに、任意のタスクの進捗を読み書きするツールを渡す（#372）
         chatTools: createTaskManagerToolServers({
           tasks,
-          managerChatId: () => {
-            const settings = taskEventSettings.get();
-            return Result.isSuccess(settings) && settings.value.enabled
-              ? (settings.value.chatId ?? undefined)
-              : undefined;
-          },
+          isManagerChat: chatIsManager(db),
         }),
         wikiTools: createWikiToolServers({
           wiki,
@@ -370,12 +353,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onAnswerSaved: (event) => void notifyAnswer?.(event),
         onWikiChatCreated: (chat) => wikiThreadTitler.track(chat),
         onRunnerStart: (chatId) => {
-          statusRequests.onRunnerStart(chatId);
           goalRuns?.onRunnerStart(chatId);
         },
         onRunnerFinish: (chatId, outcome) => {
-          // 次の予約（次の依頼）を送る前に、このターンで送った依頼の結果を決める（#372）
-          statusRequests.onRunnerFinish(chatId);
           queueDispatcher?.onRunnerFinish(chatId, outcome);
           void goalRuns?.onRunnerFinish(chatId, outcome);
         },
@@ -428,16 +408,22 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       const dispatcher = queueDispatcher;
       dispatchTaskEvents = (chatId) => dispatcher.dispatch(chatId);
+      const managerChatIds = listManagerChatIds(db);
+      const deliverTaskEvents = dispatchTaskEvents;
       startTaskEventDelivery({
         settings: taskEventSettings.get,
+        managerChatIds,
         queue,
-        dispatch: dispatchTaskEvents,
+        dispatch: deliverTaskEvents,
       });
       const taskEvents = createTaskEventService({
         settings: taskEventSettings,
-        chats,
-        cwd: process.cwd(),
-        onEnabled: dispatchTaskEvents,
+        // 有効にしたら、送り終えていない予約を送る
+        onEnabled: () => {
+          const ids = managerChatIds();
+          if (Result.isSuccess(ids))
+            for (const id of ids.value) deliverTaskEvents(id);
+        },
       });
       const dbPath = resolveDbPath();
       const slackIcon = createSlackIconCache({
@@ -469,7 +455,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             onTaskCreated: taskCreation.mark,
             goalRuns: goalRunService,
             taskEvents,
-            statusRequests,
             presence,
             wikiHistory,
             chatService,

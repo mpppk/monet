@@ -91,7 +91,9 @@ export const createSearchRepository = (db: Db) => ({
         const titles = db.all<TitleHit>(sql`
           SELECT id AS chatId, group_id AS groupId, title
           FROM chats
+          -- タスク管理スレッド（#391）は検索に出さない
           WHERE title <> '' AND instr(lower(title), lower(${query})) > 0
+            AND manages_task_id IS NULL
           ORDER BY updated_at DESC
         `);
         const rows = db.all<{
@@ -117,6 +119,7 @@ export const createSearchRepository = (db: Db) => ({
           JOIN chats c ON c.id = o.chat_id
           JOIN json_each(o.parts) p
           WHERE o.idx >= c.inherited_count
+            AND c.manages_task_id IS NULL
             AND json_extract(p.value, '$.type') = 'text'
             AND instr(lower(json_extract(p.value, '$.text')), lower(${query})) > 0
           ORDER BY o.created_at DESC, o.id
