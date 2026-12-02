@@ -109,11 +109,11 @@ const TaskEventsSection = ({
     <section aria-label="タスク管理スレッド" className="grid gap-2 text-sm">
       <h3 className="font-medium">タスク管理スレッド</h3>
       <p id={helpId} className="text-muted-foreground text-xs">
-        タスクの状態・進捗メモ・ゴールを保存するたびに、変更の前後の値を、そのタスクのタスク管理スレッドへ
-        Claude Code
-        の入力として自動で送ります（タスク画面・カンバン・コマンドパレット・MCP・ゴールの実行のどれから変えても送ります）。
-        タスク管理スレッドはタスクごとに作り、タスクの概要の「タスク管理スレッドを開く」から開けます。
-        Claude Code の UserPromptSubmit フックや、下のスキルで後処理できます。
+        {[
+          "タスクの状態・進捗メモ・ゴールを保存するたびに、変更の前後の値を、そのタスクのタスク管理スレッドへ Claude Code の入力として自動で送ります（タスク画面・カンバン・コマンドパレット・MCP・ゴールの実行のどれから変えても送ります）。",
+          "タスク管理スレッドはタスクごとに作り、タスクの概要の「タスク管理スレッドを開く」から開けます。",
+          "Claude Code の UserPromptSubmit フックや、下のスキルで後処理できます。",
+        ].join("")}
       </p>
       <label className="flex items-center gap-2">
         <input
