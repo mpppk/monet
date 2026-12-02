@@ -18,6 +18,10 @@ import { cn } from "../lib/utils.ts";
 
 export type CommandItem = PaletteCommand & { icon: ReactNode };
 
+/** 日本語入力の変換中のキー操作か。 */
+const isImeEvent = (event: globalThis.KeyboardEvent): boolean =>
+  event.isComposing;
+
 /**
  * コマンドパレット（⌘K / Ctrl+K、#243）。操作名で絞り込み、上下キー（macOS では Ctrl+P／Ctrl+N も。#396）で
  * 選んで Enter で実行する。
@@ -65,7 +69,14 @@ export const CommandPalette = ({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (isImeEvent(event.nativeEvent)) return;
+    // Esc は（ほかの処理より先に）パレットで受けて、1 回で閉じる（#398）
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenChange(false);
+      return;
+    }
     // 上下矢印キーと、macOS の Ctrl+P／Ctrl+N（#396）。検索文字列はそのまま
     const step = paletteStep(
       {
@@ -96,6 +107,15 @@ export const CommandPalette = ({
         <DialogPrimitive.Content
           aria-describedby={undefined}
           className="fixed top-[15vh] left-1/2 z-50 flex w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-lg border bg-background shadow-xl"
+          onEscapeKeyDown={(event) => {
+            // 日本語入力の変換中の Esc は、変換の取り消しに使う（パレットは閉じない。#398）
+            if (isImeEvent(event)) {
+              event.preventDefault();
+              return;
+            }
+            // 背後の画面（絞り込みのパネルなど）に同じ Esc を伝えない。1 回で閉じる
+            event.stopPropagation();
+          }}
           onOpenAutoFocus={() => {
             // 検索欄に移る前に、元の場所を覚えておく
             returnTo.current =

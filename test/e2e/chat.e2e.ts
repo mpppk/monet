@@ -7027,6 +7027,66 @@ test("コマンドパレットから、左ペインのタスクのスレッド�
   await page.keyboard.press("Escape");
 });
 
+test("コマンドパレットは Esc 1 回で閉じ、開く前のフォーカスに戻る。背後の画面には Esc を伝えず、変換中の Esc では閉じない（#398）", async ({
+  page,
+}) => {
+  await open(page);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const mainInput = page
+    .getByRole("region", { name: "メインのチャット" })
+    .getByRole("textbox", { name: "メッセージ", exact: true });
+
+  // メッセージの入力途中で開き、検索欄が空のまま Esc 1 回で閉じる。入力欄に戻り、下書きが残る
+  await newChat(page);
+  await mainInput.fill("書きかけの下書き");
+  await mainInput.press("ControlOrMeta+K");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(mainInput).toBeFocused();
+  await expect(mainInput).toHaveValue("書きかけの下書き");
+
+  // 文字を入力したあとも Esc 1 回で閉じる
+  await mainInput.press("ControlOrMeta+K");
+  await search.fill("タスク");
+  await search.press("ArrowDown");
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(mainInput).toBeFocused();
+  await expect(mainInput).toHaveValue("書きかけの下書き");
+
+  // 日本語入力の変換中の Esc は変換の取り消しに使い、パレットは閉じない
+  await mainInput.press("ControlOrMeta+K");
+  await search.fill("たすく");
+  await search.evaluate((input) =>
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  await expect(palette).toBeVisible();
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+
+  // 絞り込みのパネルを開いたままパレットを開いて閉じても、パネルは閉じない（Esc を伝えない）
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  await expect(filter).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(filter).toBeVisible();
+  // パレットを閉じたあとの Esc は、今までどおりパネルを閉じる
+  await page.keyboard.press("Escape");
+  await expect(filter).toHaveCount(0);
+});
+
 test("macOS のコマンドパレットでは、Ctrl+P／Ctrl+N で検索欄から手を離さずに候補を選んで実行できる（#396）", async ({
   page,
 }) => {
