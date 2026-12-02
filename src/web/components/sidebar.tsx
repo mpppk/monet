@@ -79,8 +79,10 @@ import {
 import { TagChips } from "./tags.tsx";
 import {
   AddThreadsDialog,
+  type NewTaskInput,
   type TaskDialog,
   TaskDialogs,
+  type TaskDraftResult,
   type ThreadPreviewDto,
 } from "./task-dialogs.tsx";
 import { TaskPriorityIcon } from "./task-priority-icon.tsx";
@@ -508,6 +510,8 @@ export const Sidebar = ({
   onOpenWiki,
   onOpenWikiPage,
   onCreateTask,
+  onDraftTaskFromUrl,
+  startGoalOnCreate,
   onCreateEnvironment,
   onUpdateEnvironment,
   onDeleteEnvironment,
@@ -570,13 +574,12 @@ export const Sidebar = ({
     pageId: string,
     environmentWiki?: boolean,
   ) => void;
-  /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
-  /** tagId を渡すと、そのタグを付けて作る（#395）。 */
-  onCreateTask: (
-    name: string,
-    environmentId?: string,
-    tagId?: string,
-  ) => Promise<void>;
+  /** タスクを作る（タグ・説明・ゴール・関連リンクも。#395・#402）。 */
+  onCreateTask: (input: NewTaskInput) => Promise<void>;
+  /** URL からタスクの下書きを作る（#402）。 */
+  onDraftTaskFromUrl?: ((url: string) => Promise<TaskDraftResult>) | undefined;
+  /** ゴールがあれば、作成と同時にゴールの実行を始める設定か（#402）。 */
+  startGoalOnCreate?: boolean | undefined;
   onCreateEnvironment: (input: EnvironmentInput) => Promise<void>;
   onUpdateEnvironment: (
     environmentId: string,
@@ -1413,6 +1416,8 @@ export const Sidebar = ({
         tasks={tasks}
         environments={environments}
         onCreate={onCreateTask}
+        draftFromUrl={onDraftTaskFromUrl}
+        startsGoal={startGoalOnCreate}
         onRename={onRenameTask}
         onDelete={onDeleteTask}
         onSetAutoTerms={onSetAutoTerms}

@@ -100,6 +100,12 @@ import {
 import { createTaskManagerToolServers } from "./task/manager-tools.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
+  createTaskDrafter,
+  fetchPageContent,
+  TASK_DRAFT_MODEL,
+  TASK_DRAFT_SETTINGS,
+} from "./task/task-draft.ts";
+import {
   chatIsManager,
   createTaskEventPublisherForDb,
   createTaskEventService,
@@ -484,6 +490,17 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             })
           ).text,
       });
+      // URL からのタスクの下書き（#402）。リンク先を読むので、既定のモデルで WebFetch・接続の読み取りを許す
+      const taskDraftModel = createClaudeCode({
+        ...providerSettings,
+        ...TASK_DRAFT_SETTINGS,
+      })(TASK_DRAFT_MODEL);
+      const draftTask = createTaskDrafter({
+        environments: environments.listEnvironments,
+        fetchPage: (url) => fetchPageContent(url),
+        generate: async (prompt) =>
+          (await generateText({ model: taskDraftModel, prompt })).text,
+      });
       // 画面から作ったタスクは作成時に、MCP（別のプロセス）から作ったタスクは一覧と比べて見つける
       const taskCreation = createTaskCreationWatcher({
         listTaskIds: () => {
@@ -558,6 +575,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             tags: tagRepository,
             onTaskCreated: taskCreation.mark,
             onUnlabeledLink: (link) => void labelLink(link),
+            draftTask,
             goalRuns: goalRunService,
             taskEvents,
             presence,

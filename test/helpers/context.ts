@@ -40,6 +40,10 @@ import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
+  createTaskDrafter,
+  type PageContent,
+} from "../../src/task/task-draft.ts";
+import {
   chatIsManager,
   createTaskEventPublisherForDb,
   createTaskEventService,
@@ -92,6 +96,9 @@ export const createTestContext = (
      * ページのタイトルは fetchPageTitle で返す（省略すると取れない扱い）。
      */
     labelLinks?: (prompt: string) => Promise<string>;
+    /** URL からのタスクの下書きのモデル呼び出しとページの本文（#402）。省略すると下書きは作れない。 */
+    draftTask?: (prompt: string) => Promise<string>;
+    fetchPage?: (url: string) => Promise<PageContent | undefined>;
     fetchPageTitle?: (url: string) => Promise<string | undefined>;
     /** 用語抽出のモデル呼び出し。指定すると回答後に用語ページを作る（#80）。 */
     extract?: (prompt: string) => Promise<string>;
@@ -341,6 +348,15 @@ export const createTestContext = (
           onTaskCreated: (taskId: string) => {
             autoTagJobs.push(autoTag(taskId));
           },
+        }),
+    ...(options.draftTask === undefined
+      ? {}
+      : {
+          draftTask: createTaskDrafter({
+            environments: environments.listEnvironments,
+            fetchPage: options.fetchPage ?? (async () => undefined),
+            generate: options.draftTask,
+          }),
         }),
     ...(labelLink === undefined
       ? {}

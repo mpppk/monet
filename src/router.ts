@@ -74,6 +74,7 @@ import {
   taskUpdateFields,
 } from "./task/inputs.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
+import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
 import {
   SKILL_NAME_PATTERN,
   type TaskEventService,
@@ -97,6 +98,8 @@ export type RouterContext = {
    * 関連リンクを表示名なしで保存したとき（AI で表示名を付ける。#400）。待たずに返し、
    * 付けたら一覧の読み直しで画面に出る。
    */
+  /** URL からタスクの下書きを作る（#402）。無ければ下書きは作れない。 */
+  draftTask?: TaskDrafter | undefined;
   onUnlabeledLink?:
     | ((link: { id: string; taskId: string; url: string }) => void)
     | undefined;
@@ -343,6 +346,29 @@ const toTaskDto = (
   tags: [...tags],
   managerChatId,
 });
+
+/** 作成と同時に始めたゴールの実行（#402）。始めなければ null、始められなければ理由。 */
+export type CreatedTaskGoalRun = { chatId: string } | { error: string } | null;
+
+/**
+ * 作成の操作ごとの結果（#402）。同じ requestId で送り直されたら、作り直さずに返す。
+ * 送り直しは直後に起きるので、しばらくしたら忘れる。
+ */
+const createdTasks = new Map<
+  string,
+  { taskId: string; goalRun: CreatedTaskGoalRun; at: number }
+>();
+const CREATED_TASK_TTL_MS = 10 * 60 * 1000;
+const rememberCreatedTask = (
+  requestId: string,
+  result: { taskId: string; goalRun: CreatedTaskGoalRun },
+) => {
+  const now = Date.now();
+  for (const [id, entry] of createdTasks) {
+    if (now - entry.at > CREATED_TASK_TTL_MS) createdTasks.delete(id);
+  }
+  createdTasks.set(requestId, { ...result, at: now });
+};
 
 /** タスクと、そのタグ（#361）。タグを読めなくてもタスクは返す。 */
 const taskDtoOf = (context: RouterContext, row: TaskRow): TaskDto => {
@@ -848,9 +874,34 @@ export const router = {
           environmentId: z.string().min(1).optional(),
           /** 作るときに付けるタグ（左ペインのタグの行から作るとき。#395）。利用者が付けたタグとして記録する。 */
           tagIds: z.array(z.string().min(1)).max(50).optional(),
+          /** 説明・ゴール・関連リンク（URL からの下書きなど。#402）。 */
+          description: z.string().max(20_000).optional(),
+          nextAction: z.string().trim().max(4000).optional(),
+          links: z.array(taskLinkInput).max(20).optional(),
+          /**
+           * 作成の操作ごとの id（#402）。同じ id で送り直したら、作り直さずに最初の結果を返す
+           * （ゴールの実行のスレッドを重複して作らない）。
+           */
+          requestId: z.string().min(1).max(100).optional(),
         }),
       )
       .handler(async ({ context, input }) => {
+        const cached =
+          input.requestId === undefined
+            ? undefined
+            : createdTasks.get(input.requestId);
+        if (cached !== undefined) {
+          return {
+            ...taskDtoOf(
+              context,
+              await unwrapForOrpc(
+                context.tasks.getTask(cached.taskId),
+                ERROR_CODES,
+              ),
+            ),
+            goalRun: cached.goalRun,
+          };
+        }
         // 知らないタグなら、タスクを作らずに失敗する
         const tagIds = [...new Set(input.tagIds ?? [])];
         if (tagIds.length > 0) {
@@ -867,12 +918,17 @@ export const router = {
             );
           }
         }
+        const goal = input.nextAction ?? "";
+        const description = input.description?.trim() ?? "";
         const task = await unwrapForOrpc(
           context.tasks.createTask({
             name: input.name,
             ...(input.environmentId === undefined
               ? { directories: [context.cwd] }
               : { environmentId: input.environmentId }),
+            ...(description === "" ? {} : { description }),
+            ...(goal === "" ? {} : { progress: { nextAction: goal } }),
+            ...(input.links === undefined ? {} : { links: input.links }),
           }),
           ERROR_CODES,
         );
@@ -885,8 +941,55 @@ export const router = {
         // タグの自動割り当ては待たずに返す（終わったら一覧の読み直しで画面に出る。#361）。
         // 作るときに付けたタグがあれば、自動割り当てはしない（付けたタグを保つ）
         context.onTaskCreated?.(task.id);
-        return taskDtoOf(context, task);
+        // 表示名の無い関連リンクには、AI で表示名を付ける（#400）
+        if (input.links !== undefined && input.links.length > 0) {
+          const links = context.tasks.listLinks(task.id);
+          if (Result.isSuccess(links)) {
+            for (const link of links.value) {
+              if (link.label === null) context.onUnlabeledLink?.(link);
+            }
+          }
+        }
+        // 設定がオンでゴールがあれば、作ったあとすぐゴールの実行を始める（#402）。
+        // 始められなくてもタスクは残し、理由を返す
+        const startGoal = context.preferences.startGoalOnCreate();
+        const goalRun: CreatedTaskGoalRun =
+          goal === "" || !(Result.isSuccess(startGoal) && startGoal.value)
+            ? null
+            : ((started) =>
+                Result.isSuccess(started)
+                  ? { chatId: started.value.chatId }
+                  : { error: started.error.message })(
+                context.goalRuns.start(task.id),
+              );
+        if (input.requestId !== undefined) {
+          rememberCreatedTask(input.requestId, { taskId: task.id, goalRun });
+        }
+        return { ...taskDtoOf(context, task), goalRun };
       }),
+    /**
+     * URL からタスクの下書きを作る（#402）。リンク先を読み、タイトル・説明・ゴール・関連リンク・環境の候補を
+     * 返す。保存はしない。読めなければ draft は null で、理由を返す（元の URL を関連リンクにして手入力で作れる）。
+     */
+    draftFromUrl: base
+      .input(z.object({ url: taskLinkInput.shape.url }))
+      .handler(
+        async ({
+          context,
+          input,
+        }): Promise<
+          | { draft: TaskDraft; reason?: undefined }
+          | { draft: null; reason: string }
+        > => {
+          if (context.draftTask === undefined) {
+            return { draft: null, reason: "下書きを作る機能が使えません。" };
+          }
+          const draft = await context.draftTask(input.url);
+          return Result.isSuccess(draft)
+            ? { draft: draft.value }
+            : { draft: null, reason: draft.error.message };
+        },
+      ),
     /** タスクを別の環境に移す。Wiki は移った環境のものになり、スレッドの作業ディレクトリはそのまま。 */
     setEnvironment: base
       .input(
@@ -1909,6 +2012,18 @@ export const router = {
       }),
   },
   preferences: {
+    /** 作成ダイアログでゴール付きのタスクを作ったら、ゴールの実行を始めるか（#402）。 */
+    startGoalOnCreate: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.startGoalOnCreate(), ERROR_CODES),
+    ),
+    setStartGoalOnCreate: base
+      .input(z.object({ enabled: z.boolean() }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.preferences.setStartGoalOnCreate(input.enabled),
+          ERROR_CODES,
+        );
+      }),
     /** タスクを作ったときにタグを自動で割り当てるか（#361）。 */
     autoTags: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.autoTags(), ERROR_CODES),

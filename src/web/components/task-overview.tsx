@@ -26,6 +26,8 @@ export const TaskOverview = ({
   task,
   threads,
   managerChat,
+  notice,
+  onDismissNotice,
   onOpenChat,
   onOpenWiki,
   models,
@@ -47,6 +49,9 @@ export const TaskOverview = ({
    * まだ読み込んでいなければ undefined。
    */
   managerChat?: ChatDto | undefined;
+  /** 作成と同時にゴールの実行を始められなかったときの理由など（#402）。 */
+  notice?: string | undefined;
+  onDismissNotice?: (() => void) | undefined;
   onOpenChat: (chatId: string) => void;
   onOpenWiki: () => void;
   /** 新しいスレッドの最初の質問で選べる Claude Code のモデル（#371）。 */
@@ -173,6 +178,23 @@ export const TaskOverview = ({
                 </Button>
               )}
             </div>
+            {notice !== undefined && (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive text-sm"
+              >
+                <span className="flex-1">{notice}</span>
+                {onDismissNotice !== undefined && (
+                  <button
+                    type="button"
+                    className="shrink-0 text-xs underline"
+                    onClick={onDismissNotice}
+                  >
+                    閉じる
+                  </button>
+                )}
+              </p>
+            )}
             {finishError !== undefined && (
               <p role="alert" className="text-destructive text-sm">
                 {finishError}

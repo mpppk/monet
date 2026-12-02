@@ -130,6 +130,8 @@ export const createTaskRepository = (
       nextAction?: string | undefined;
     };
     dueDate?: string | undefined;
+    /** タスクの説明（URL からの下書きなど。#402）。 */
+    description?: string | undefined;
     /** 最初の関連リンク（#309）。タスクと同じトランザクションで作る。 */
     links?: readonly { url: string; label: string | null }[];
   }): Result.Result<TaskRow, EnvironmentNotFoundError | DatabaseError> =>
@@ -159,6 +161,9 @@ export const createTaskRepository = (
             .values({
               id: input.id ?? crypto.randomUUID(),
               name: input.name,
+              ...(input.description === undefined
+                ? {}
+                : { description: input.description }),
               environmentId: environment.id,
               wikiId: environment.wikiId,
               ...(progress.status === undefined

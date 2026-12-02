@@ -68,6 +68,11 @@ import {
 } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
+  createTaskDrafter,
+  TASK_DRAFT_MODEL,
+  TASK_DRAFT_SETTINGS,
+} from "../../src/task/task-draft.ts";
+import {
   chatIsManager,
   createTaskEventPublisherForDb,
   createTaskEventService,
@@ -287,6 +292,24 @@ const labelLink = createLinkLabeler({
   generate: async (prompt) =>
     (await generateText({ model: linkLabelModel, prompt })).text,
 });
+// URL からのタスクの下書き（#402）。E2E は外に出ないので、決まった URL の本文だけを返す
+const taskDraftModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...TASK_DRAFT_SETTINGS,
+})(TASK_DRAFT_MODEL);
+const E2E_PAGES: Record<string, { title: string; text: string }> = {
+  "https://slack.example.com/archives/C1/p1": {
+    title: "Slack",
+    text: "山田: ログイン画面でパスワードを間違えると 500 エラーになります。直してもらえますか？ 再現手順 (https://example.com/issues/42)",
+  },
+};
+const draftTask = createTaskDrafter({
+  environments: environments.listEnvironments,
+  fetchPage: async (url) => E2E_PAGES[url],
+  generate: async (prompt) =>
+    (await generateText({ model: taskDraftModel, prompt })).text,
+});
 goalRuns = createGoalRuns({
   tasks,
   chats,
@@ -362,6 +385,7 @@ const started = startServer({
     tags: tagRepository,
     onTaskCreated: (taskId) => void autoTag(taskId),
     onUnlabeledLink: (link) => void labelLink(link),
+    draftTask,
     goalRuns: goalRunService,
     taskEvents,
     presence,
