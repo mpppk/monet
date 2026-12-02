@@ -2,6 +2,7 @@ import { type FormEvent, useId, useState } from "react";
 import type { ThreadPreview } from "../../chat/thread-preview.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import { cn } from "../lib/utils.ts";
+import { TagChips } from "./tags.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 
@@ -74,6 +75,7 @@ const CreateTaskDialog = ({
   open,
   environments,
   initialEnvironmentId,
+  tag,
   onClose,
   onSubmit,
 }: {
@@ -81,6 +83,8 @@ const CreateTaskDialog = ({
   environments: EnvironmentDto[];
   /** 環境を選んだ状態で開く（環境の行から作るとき）。 */
   initialEnvironmentId?: string | undefined;
+  /** 作ったタスクに付けるタグ（タグの行から作るとき。#395）。 */
+  tag?: { id: string; title: string } | undefined;
   onClose: () => void;
   onSubmit: (name: string, environmentId: string | undefined) => Promise<void>;
 }) => {
@@ -114,8 +118,19 @@ const CreateTaskDialog = ({
         if (!next) onClose();
       }}
       title="新しいタスク"
+      description={
+        tag === undefined
+          ? undefined
+          : `作ったタスクに、タグ「${tag.title}」を付けます。`
+      }
     >
       <form className="grid gap-4" onSubmit={submit}>
+        {tag !== undefined && (
+          <p className="flex items-center gap-2 text-sm">
+            <span className="font-medium">付けるタグ</span>
+            <TagChips tags={[{ ...tag, origin: "user" }]} />
+          </p>
+        )}
         <input
           className="rounded-md border bg-background px-3 py-2 text-sm"
           aria-label="タスクの名前"
@@ -166,7 +181,12 @@ const CreateTaskDialog = ({
 
 /** タスクの操作で開くダイアログ。 */
 export type TaskDialog =
-  | { kind: "create"; environmentId?: string }
+  | {
+      kind: "create";
+      environmentId?: string;
+      /** 付けるタグ（左ペインのタグの行から作るとき。#395）。 */
+      tag?: { id: string; title: string };
+    }
   | { kind: "rename" | "delete" | "settings"; taskId: string };
 
 /** タスクの作成・名前変更・設定・削除のダイアログ（サイドバーの行の操作から開く）。 */
@@ -186,8 +206,15 @@ export const TaskDialogs = ({
   onClose: () => void;
   tasks: TaskDto[];
   environments: EnvironmentDto[];
-  /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
-  onCreate: (name: string, environmentId?: string) => Promise<void>;
+  /**
+   * environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。
+   * tagId を渡すと、そのタグを付けて作る（#395）。
+   */
+  onCreate: (
+    name: string,
+    environmentId?: string,
+    tagId?: string,
+  ) => Promise<void>;
   onRename: (taskId: string, name: string) => Promise<void>;
   onDelete: (taskId: string) => Promise<void>;
   onSetAutoTerms: (taskId: string, enabled: boolean) => Promise<void>;
@@ -219,8 +246,15 @@ export const TaskDialogs = ({
         initialEnvironmentId={
           dialog?.kind === "create" ? dialog.environmentId : undefined
         }
+        tag={dialog?.kind === "create" ? dialog.tag : undefined}
         onClose={onClose}
-        onSubmit={(name, environmentId) => onCreate(name, environmentId)}
+        onSubmit={(name, environmentId) =>
+          onCreate(
+            name,
+            environmentId,
+            dialog?.kind === "create" ? dialog.tag?.id : undefined,
+          )
+        }
       />
       <NameDialog
         open={dialog?.kind === "rename"}
