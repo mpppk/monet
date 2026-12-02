@@ -2131,6 +2131,8 @@ export const router = {
           }),
           ERROR_CODES,
         );
+        // Claude の質問（AskUserQuestion）に答えずにチャットで返信したら、質問は未回答として返す（#422）
+        context.approvals.dismissQuestions(input.chatId, "replied_in_chat");
         context.queueDispatcher.dispatch(input.chatId);
         return { id: item.id };
       }),
@@ -2294,15 +2296,30 @@ export const router = {
       })),
   },
   approvals: {
-    /** ツール実行の承認要求に答える。 */
+    /**
+     * ツール実行の承認要求に答える。AskUserQuestion（#422）には、answers（質問文 → 答え）で答えるか、
+     * unanswered（答えずに閉じた）で返す。
+     */
     respond: base
       .input(
-        z.object({
-          chatId: z.string().min(1),
-          approvalId: z.string().min(1),
-          behavior: z.enum(["allow", "deny"]),
-          message: z.string().max(1000).optional(),
-        }),
+        z.union([
+          z.object({
+            chatId: z.string().min(1),
+            approvalId: z.string().min(1),
+            behavior: z.enum(["allow", "deny"]),
+            message: z.string().max(1000).optional(),
+          }),
+          z.object({
+            chatId: z.string().min(1),
+            approvalId: z.string().min(1),
+            answers: z.record(z.string().max(4000), z.string().max(4000)),
+          }),
+          z.object({
+            chatId: z.string().min(1),
+            approvalId: z.string().min(1),
+            unanswered: z.enum(["dismissed", "replied_in_chat"]),
+          }),
+        ]),
       )
       .handler(async ({ context, input }) => {
         await unwrapForOrpc(context.approvals.respond(input), ERROR_CODES);

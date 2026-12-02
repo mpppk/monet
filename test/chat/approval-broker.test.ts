@@ -165,3 +165,134 @@ describe("ApprovalBroker", () => {
     expect(broker.pendingFor("c1")).toEqual([]);
   });
 });
+
+describe("AskUserQuestion（#422）", () => {
+  const input = {
+    questions: [
+      {
+        question: "どの言語？",
+        header: "言語",
+        options: [
+          { label: "TS", description: "" },
+          { label: "Py", description: "" },
+        ],
+        multiSelect: false,
+      },
+      {
+        question: "どの機能？",
+        header: "機能",
+        options: [
+          { label: "ログ", description: "" },
+          { label: "テスト", description: "" },
+        ],
+        multiSelect: true,
+      },
+    ],
+  };
+  const setupQuestions = (capabilities: string[] = []) => {
+    const broker = createApprovalBroker();
+    const chunks: ApprovalChunk[] = [];
+    const canUseTool = broker.createCanUseTool(
+      "c1",
+      (c) => chunks.push(c),
+      { cwd: "/work", additionalDirectories: [] },
+      () => capabilities,
+    );
+    const ask = () =>
+      canUseTool("AskUserQuestion", input, {
+        ...context(),
+        displayName: "AskUserQuestion",
+      } as never);
+    const approvalId = () => chunks[0]?.data.approvalId ?? "";
+    return { broker, chunks, ask, approvalId };
+  };
+
+  test("答えを入れた入力で許可し、答えを残す", async () => {
+    const { broker, chunks, ask, approvalId } = setupQuestions();
+    const pending = ask();
+    expect(chunks[0]?.data).toMatchObject({
+      toolName: "AskUserQuestion",
+      status: "pending",
+    });
+    const answers = { "どの言語？": "TS", "どの機能？": "ログ, 独自の機能" };
+    expect(
+      Result.isSuccess(
+        broker.respond({ chatId: "c1", approvalId: approvalId(), answers }),
+      ),
+    ).toBe(true);
+    expect(await pending).toEqual({
+      behavior: "allow",
+      updatedInput: { ...input, answers },
+    });
+    expect(chunks[1]?.data).toMatchObject({ status: "allowed", answers });
+  });
+
+  test("答えずに閉じると未回答で返す。CLI が受け取れるときだけ理由を annotations で付ける", async () => {
+    const withCapability = setupQuestions(["ask_user_question_unanswered_v1"]);
+    const pending = withCapability.ask();
+    withCapability.broker.respond({
+      chatId: "c1",
+      approvalId: withCapability.approvalId(),
+      unanswered: "dismissed",
+    });
+    expect(await pending).toEqual({
+      behavior: "allow",
+      updatedInput: {
+        ...input,
+        answers: {},
+        annotations: {
+          "どの言語？": { unanswered: "dismissed" },
+          "どの機能？": { unanswered: "dismissed" },
+        },
+      },
+    });
+    expect(withCapability.chunks[1]?.data).toMatchObject({
+      status: "allowed",
+      unanswered: "dismissed",
+    });
+
+    const without = setupQuestions();
+    const pendingWithout = without.ask();
+    without.broker.respond({
+      chatId: "c1",
+      approvalId: without.approvalId(),
+      unanswered: "dismissed",
+    });
+    expect(await pendingWithout).toEqual({
+      behavior: "allow",
+      updatedInput: { ...input, answers: {} },
+    });
+  });
+
+  test("チャットで返信したら未回答で返し、生成を止めたら拒否で終える", async () => {
+    const replied = setupQuestions(["ask_user_question_unanswered_v1"]);
+    const pending = replied.ask();
+    expect(replied.broker.dismissQuestions("c1", "replied_in_chat")).toBe(1);
+    expect(await pending).toMatchObject({
+      behavior: "allow",
+      updatedInput: {
+        answers: {},
+        annotations: { "どの言語？": { unanswered: "replied_in_chat" } },
+      },
+    });
+    expect(replied.broker.dismissQuestions("c1", "replied_in_chat")).toBe(0);
+
+    const stopped = setupQuestions();
+    const pendingStopped = stopped.ask();
+    stopped.broker.denyAll("c1");
+    expect((await pendingStopped)?.behavior).toBe("deny");
+  });
+
+  test("ほかのツールの承認は dismissQuestions で答えない", async () => {
+    const broker = createApprovalBroker();
+    const chunks: ApprovalChunk[] = [];
+    const canUseTool = broker.createCanUseTool("c1", (c) => chunks.push(c), {
+      cwd: "/work",
+      additionalDirectories: [],
+    });
+    void canUseTool("Bash", { command: "ls" }, context() as never);
+    expect(broker.dismissQuestions("c1", "replied_in_chat")).toBe(0);
+    expect(broker.pendingFor("c1")).toHaveLength(1);
+    broker.denyAll("c1");
+  });
+});

@@ -9,6 +9,7 @@ import {
   TASK_READ_TOOL_NAMES,
 } from "../task/tool-names.ts";
 import { WIKI_READ_TOOL_NAMES } from "../wiki/tool-names.ts";
+import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
 import {
   isReadInWorkspace,
   PATH_READ_TOOLS,
@@ -34,6 +35,15 @@ export const AUTO_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
 
 export type ApprovalStatus = "pending" | "allowed" | "denied";
 
+export { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
+
+/** 未回答のまま返した理由（#422。Agent SDK の annotations[質問].unanswered）。 */
+export type QuestionUnanswered = "dismissed" | "replied_in_chat";
+
+/** 未回答の理由を annotations で返せる CLI の印（init の capabilities）。 */
+export const ASK_USER_QUESTION_UNANSWERED_CAPABILITY =
+  "ask_user_question_unanswered_v1";
+
 /** UI に送る承認要求（data-approval パーツの data）。 */
 export type ApprovalData = {
   approvalId: string;
@@ -45,7 +55,17 @@ export type ApprovalData = {
   status: ApprovalStatus;
   /** 拒否の理由（拒否したときだけ）。 */
   message?: string;
+  /** AskUserQuestion に答えた内容（質問文 → 答え。#422）。 */
+  answers?: Record<string, string>;
+  /** AskUserQuestion に答えずに返した理由（#422）。 */
+  unanswered?: QuestionUnanswered;
 };
+
+/** 承認要求への回答。AskUserQuestion には answers か unanswered で答える（#422）。 */
+export type ApprovalResponse =
+  | { behavior: "allow" | "deny"; message?: string | undefined }
+  | { answers: Record<string, string> }
+  | { unanswered: QuestionUnanswered };
 
 export type ApprovalChunk = {
   type: "data-approval";
@@ -67,7 +87,21 @@ type Pending = {
   data: ApprovalData;
   resolve: (result: PermissionResult) => void;
   emit: (chunk: ApprovalChunk) => void;
+  /** CLI が未回答の理由（annotations）を受け取れるか（#422）。 */
+  supportsUnanswered: () => boolean;
 };
+
+/** AskUserQuestion の入力の質問文。 */
+const questionsOf = (input: Record<string, unknown>): string[] =>
+  Array.isArray(input.questions)
+    ? input.questions.flatMap((item) =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as { question?: unknown }).question === "string"
+          ? [(item as { question: string }).question]
+          : [],
+      )
+    : [];
 
 /**
  * ツール実行の承認を、Claude Code の canUseTool と UI の間で受け渡す（開発計画 §2.4）。
@@ -99,6 +133,7 @@ export const createApprovalBroker = (
     approvalId: string,
     result: PermissionResult,
     message?: string,
+    extra: Pick<ApprovalData, "answers" | "unanswered"> = {},
   ) => {
     const entry = pending.get(approvalId);
     if (entry === undefined) {
@@ -114,22 +149,59 @@ export const createApprovalBroker = (
         ...entry.data,
         status,
         ...(message === undefined ? {} : { message }),
+        ...extra,
       },
     });
     entry.resolve(result);
     options.onPendingChange?.(entry.chatId, countFor(entry.chatId));
   };
 
+  /**
+   * AskUserQuestion に答えずに返す（#422）。待ち続けないよう、答えの無い入力で許可する。
+   * CLI が受け取れるなら、質問ごとに未回答の理由を annotations で伝える。
+   */
+  const settleUnanswered = (
+    approvalId: string,
+    entry: Pending,
+    reason: QuestionUnanswered,
+  ) => {
+    const input = entry.data.input;
+    settle(
+      approvalId,
+      {
+        behavior: "allow",
+        updatedInput: {
+          ...input,
+          answers: {},
+          ...(entry.supportsUnanswered()
+            ? {
+                annotations: Object.fromEntries(
+                  questionsOf(input).map((question) => [
+                    question,
+                    { unanswered: reason },
+                  ]),
+                ),
+              }
+            : {}),
+        },
+      },
+      undefined,
+      { unanswered: reason },
+    );
+  };
+
   return {
     /**
      * 会話ごとの canUseTool を作る。emit は ChatRunner のストリームにチャンクを書く関数。
      * workspace は会話が扱えるディレクトリ。Read・Glob・Grep は、この外を読むときに承認を求める。
+     * capabilities は、CLI が init で知らせた機能（未回答の理由を返せるか。#422）。
      */
     createCanUseTool:
       (
         chatId: string,
         emit: (chunk: ApprovalChunk) => void,
         workspace: Workspace,
+        capabilities: () => readonly string[] = () => [],
       ): CanUseTool =>
       (toolName, input, context) => {
         if (
@@ -164,7 +236,14 @@ export const createApprovalBroker = (
           status: "pending",
         };
         return new Promise<PermissionResult>((resolve) => {
-          pending.set(approvalId, { chatId, data, resolve, emit });
+          pending.set(approvalId, {
+            chatId,
+            data,
+            resolve,
+            emit,
+            supportsUnanswered: () =>
+              capabilities().includes(ASK_USER_QUESTION_UNANSWERED_CAPABILITY),
+          });
           emit({ type: "data-approval", id: approvalId, data });
           options.onPendingChange?.(chatId, countFor(chatId));
           context.signal.addEventListener(
@@ -180,15 +259,41 @@ export const createApprovalBroker = (
         });
       },
 
-    /** UI からの回答。別の会話の承認には答えられない。 */
-    respond: (input: {
-      chatId: string;
-      approvalId: string;
-      behavior: "allow" | "deny";
-      message?: string;
-    }): Result.Result<void, ApprovalNotFoundError> => {
+    /**
+     * UI からの回答。別の会話の承認には答えられない。
+     * AskUserQuestion（#422）は answers（質問文 → 答え）で答えると、その答えを入れた入力で許可する。
+     * unanswered や拒否では、未回答として返す（Claude が待ち続けないように）。
+     */
+    respond: (
+      input: { chatId: string; approvalId: string } & ApprovalResponse,
+    ): Result.Result<void, ApprovalNotFoundError> => {
       const entry = pending.get(input.approvalId);
       if (entry === undefined || entry.chatId !== input.chatId) {
+        return Result.fail(
+          new ApprovalNotFoundError({ approvalId: input.approvalId }),
+        );
+      }
+      if (entry.data.toolName === ASK_USER_QUESTION_TOOL) {
+        if ("answers" in input) {
+          settle(
+            input.approvalId,
+            {
+              behavior: "allow",
+              updatedInput: { ...entry.data.input, answers: input.answers },
+            },
+            undefined,
+            { answers: input.answers },
+          );
+        } else {
+          settleUnanswered(
+            input.approvalId,
+            entry,
+            "unanswered" in input ? input.unanswered : "dismissed",
+          );
+        }
+        return Result.succeed();
+      }
+      if (!("behavior" in input)) {
         return Result.fail(
           new ApprovalNotFoundError({ approvalId: input.approvalId }),
         );
@@ -206,6 +311,24 @@ export const createApprovalBroker = (
         settle(input.approvalId, { behavior: "deny", message }, message);
       }
       return Result.succeed();
+    },
+
+    /**
+     * 会話の答えていない AskUserQuestion を、未回答として返す（#422。質問中にチャットで返信したとき）。
+     * 返した数を返す。
+     */
+    dismissQuestions: (chatId: string, reason: QuestionUnanswered): number => {
+      let count = 0;
+      for (const [approvalId, entry] of pending) {
+        if (
+          entry.chatId === chatId &&
+          entry.data.toolName === ASK_USER_QUESTION_TOOL
+        ) {
+          settleUnanswered(approvalId, entry, reason);
+          count++;
+        }
+      }
+      return count;
     },
 
     /** 会話の保留中の承認をすべて拒否する（生成を止めたときなど）。 */

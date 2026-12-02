@@ -373,6 +373,8 @@ export const createChatService = (deps: {
       return createUIMessageStream<ChatUIMessage>({
         generateId,
         execute: ({ writer }) => {
+          /** CLI が init で知らせた機能（AskUserQuestion の未回答の理由を返せるか。#422）。 */
+          let capabilities: readonly string[] = [];
           const canUseTool = approvals.createCanUseTool(
             params.chatId,
             (chunk) => writer.write(chunk),
@@ -380,6 +382,7 @@ export const createChatService = (deps: {
               cwd: params.cwd,
               additionalDirectories: params.additionalDirectories,
             },
+            () => capabilities,
           );
           // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
           const servers = [
@@ -469,6 +472,13 @@ export const createChatService = (deps: {
                 chats.updateChat(params.chatId, {
                   sessionId: chunk.rawValue.session_id,
                 });
+                const reported = (chunk.rawValue as { capabilities?: unknown })
+                  .capabilities;
+                if (Array.isArray(reported)) {
+                  capabilities = reported.filter(
+                    (item): item is string => typeof item === "string",
+                  );
+                }
               }
             },
           });
