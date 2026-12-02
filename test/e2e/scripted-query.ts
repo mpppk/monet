@@ -28,6 +28,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  * - タスクの更新イベント（<monet-task-event>。#313・#391）: 「イベントを受け取りました: <タスク名>」と返す。
  *   理由に「ゆっくり」を含むと 3 秒待ってから返し（保存した状態が先に出ることの確認用）、
  *   「後処理失敗」を含むとエラーで終わる（後処理の失敗の確認用）
+ * - 関連リンクの表示名（<link-labeling>。#400）: 1 秒待ってから、ページのタイトル（「 - 」より前）か、
+ *   GitHub のリポジトリなら「<リポジトリ名> のリポジトリ」、判断できなければ空の表示名を返す
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -369,6 +371,18 @@ export const createScriptedQuery = (): QueryFunction => {
           .split("|");
         yield* toolCall("task", "add_link", { url, label });
         yield* textMessage(["リンクを登録しました。"], 0);
+      } else if (text.includes("<link-labeling>")) {
+        // 関連リンクの表示名（#400）
+        const url = /<url>([^<]*)<\/url>/.exec(text)?.[1] ?? "";
+        const title = /<page-title>([^<]*)<\/page-title>/.exec(text)?.[1] ?? "";
+        const repo = /github\.com\/[^/]+\/([^/?#]+)/.exec(url)?.[1];
+        const label = !title.startsWith("（")
+          ? (title.split(" - ")[0] ?? "")
+          : repo !== undefined
+            ? `${repo} のリポジトリ`
+            : "";
+        await sleep(1000);
+        yield* textMessage([JSON.stringify({ label })], 0);
       } else if (text.includes("<task-tagging>")) {
         // タグの自動割り当て（#361）: タスク名にタイトルが含まれるタグを、1 秒待ってから選ぶ
         const name = /^名前: (.*)$/m.exec(text)?.[1] ?? "";

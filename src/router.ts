@@ -84,6 +84,13 @@ export type RouterContext = {
   tags: TagRepository;
   /** タスクを作ったとき（タグの自動割り当てを始める。#361）。 */
   onTaskCreated?: ((taskId: string) => void) | undefined;
+  /**
+   * 関連リンクを表示名なしで保存したとき（AI で表示名を付ける。#400）。待たずに返し、
+   * 付けたら一覧の読み直しで画面に出る。
+   */
+  onUnlabeledLink?:
+    | ((link: { id: string; taskId: string; url: string }) => void)
+    | undefined;
   environments: EnvironmentRepository;
   queue: QueueRepository;
   queueDispatcher: QueueDispatcher;
@@ -1032,38 +1039,40 @@ export const router = {
           )
         ).map(toTaskLinkDto),
       ),
+    /** 表示名が空なら、保存したあとに AI で付ける（#400）。 */
     create: base
       .input(taskLinkInput.extend({ taskId: z.string().min(1) }))
-      .handler(async ({ context, input }) =>
-        toTaskLinkDto(
-          await unwrapForOrpc(
-            Result.pipe(
-              requireTask(context, input.taskId),
-              Result.andThen(() =>
-                context.tasks.createLink({
-                  taskId: input.taskId,
-                  url: input.url,
-                  label: input.label,
-                }),
-              ),
+      .handler(async ({ context, input }) => {
+        const link = await unwrapForOrpc(
+          Result.pipe(
+            requireTask(context, input.taskId),
+            Result.andThen(() =>
+              context.tasks.createLink({
+                taskId: input.taskId,
+                url: input.url,
+                label: input.label,
+              }),
             ),
-            ERROR_CODES,
           ),
-        ),
-      ),
+          ERROR_CODES,
+        );
+        if (link.label === null) context.onUnlabeledLink?.(link);
+        return toTaskLinkDto(link);
+      }),
+    /** 表示名を空にして保存したら、保存したあとに AI で付ける（#400）。 */
     update: base
       .input(taskLinkInput.extend({ id: z.string().min(1) }))
-      .handler(async ({ context, input }) =>
-        toTaskLinkDto(
-          await unwrapForOrpc(
-            context.tasks.updateLink(input.id, {
-              url: input.url,
-              label: input.label,
-            }),
-            ERROR_CODES,
-          ),
-        ),
-      ),
+      .handler(async ({ context, input }) => {
+        const link = await unwrapForOrpc(
+          context.tasks.updateLink(input.id, {
+            url: input.url,
+            label: input.label,
+          }),
+          ERROR_CODES,
+        );
+        if (link.label === null) context.onUnlabeledLink?.(link);
+        return toTaskLinkDto(link);
+      }),
     /** リンクの登録を消す（リンク先には何もしない）。 */
     delete: base
       .input(z.object({ id: z.string().min(1) }))

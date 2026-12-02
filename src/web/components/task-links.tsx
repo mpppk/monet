@@ -93,6 +93,10 @@ const LinkForm = ({
   );
 };
 
+/** 表示名を待つ間、一覧を取り直す間隔と、待つ長さ（#400）。 */
+const LABEL_POLL_MS = 1_500;
+const LABEL_WAIT_MS = 30_000;
+
 /** タスクの関連リンク（一覧・追加・編集・削除）。 */
 export const TaskLinks = ({
   api,
@@ -147,6 +151,40 @@ export const TaskLinks = ({
     void refresh();
   }, [refresh]);
 
+  /**
+   * 表示名なしで保存し、AI が表示名を付けるのを待っているリンク（#400）。付くまで（長くても
+   * LABEL_WAIT_MS まで）一覧を取り直し、それまでは URL を出して「表示名を作成中…」と添える。
+   */
+  const [awaitingLabel, setAwaitingLabel] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const awaitLabel = (link: TaskLinkDto) => {
+    if (link.label !== null) return;
+    setAwaitingLabel((current) => new Set(current).add(link.id));
+  };
+  const waiting = awaitingLabel.size > 0;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void refresh(), LABEL_POLL_MS);
+    const stop = setTimeout(() => setAwaitingLabel(new Set()), LABEL_WAIT_MS);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(stop);
+    };
+  }, [waiting, refresh]);
+  // 表示名が付いた（または消した）リンクは待たない
+  useEffect(() => {
+    if (links === undefined) return;
+    setAwaitingLabel((current) => {
+      const next = new Set(
+        [...current].filter((id) =>
+          links.some((link) => link.id === id && link.label === null),
+        ),
+      );
+      return next.size === current.size ? current : next;
+    });
+  }, [links]);
+
   // 閲覧モードでは、リンクが無ければ省く（#375）
   if (!editMode && (links === undefined || links.length === 0)) return null;
 
@@ -176,7 +214,9 @@ export const TaskLinks = ({
                   onDirtyChange={editDirty}
                   onCancel={() => setEditing(undefined)}
                   onSubmit={async ({ url, label }) => {
-                    await api.links.update({ id: link.id, url, label });
+                    awaitLabel(
+                      await api.links.update({ id: link.id, url, label }),
+                    );
                     setEditing(undefined);
                     await refresh();
                   }}
@@ -216,6 +256,14 @@ export const TaskLinks = ({
                         className="min-w-24 flex-1 truncate text-muted-foreground text-xs"
                       >
                         {link.url}
+                      </span>
+                    )}
+                    {link.label === null && awaitingLabel.has(link.id) && (
+                      <span
+                        role="status"
+                        className="shrink-0 text-muted-foreground text-xs"
+                      >
+                        表示名を作成中…
                       </span>
                     )}
                   </span>
@@ -263,7 +311,7 @@ export const TaskLinks = ({
                 dirty.has("add") ? () => setAddKey((key) => key + 1) : undefined
               }
               onSubmit={async ({ url, label }) => {
-                await api.links.create({ taskId, url, label });
+                awaitLabel(await api.links.create({ taskId, url, label }));
                 await refresh();
               }}
             />
