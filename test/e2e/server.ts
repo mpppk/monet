@@ -47,6 +47,8 @@ import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
+import { LinkContentFetchError } from "../../src/links/content.ts";
+import { createLinkPreviewService } from "../../src/links/preview.ts";
 import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
 import { createPresence } from "../../src/server/presence.ts";
@@ -394,6 +396,36 @@ const started = startServer({
       chats,
       reader: sessions.reader,
       launchDesktop: sessions.launchDesktop,
+    }),
+    previewLink: createLinkPreviewService({
+      fetchContent: async (url) => {
+        if (url.includes("/fail") || url.includes("unreachable.invalid")) {
+          return Result.fail(new LinkContentFetchError({ reason: "HTTP 404" }));
+        }
+        if (url.includes("/slow")) {
+          await Bun.sleep(400);
+          return Result.succeed({
+            url,
+            title: "遅延読み込みページ",
+            body: "少し待ってから読み込まれるテスト用の設計ドキュメントです。",
+            extractedUrls: [],
+          });
+        }
+        if (url.includes("slack.com/")) {
+          return Result.succeed({
+            url,
+            title: "#dev-ops の依頼スレッド",
+            body: "本番環境のキャッシュ期限を 5 分から 15 分に見直し、検証環境で確認してほしいという依頼です。",
+            extractedUrls: [],
+          });
+        }
+        return Result.succeed({
+          url,
+          title: "設計ガイドライン",
+          body: "API の再試行ポリシーと冪等性キーの設計基準をまとめた公式ドキュメントです。",
+          extractedUrls: [],
+        });
+      },
     }),
   },
 });
