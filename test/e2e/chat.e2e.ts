@@ -4820,6 +4820,84 @@ test("メインの現在地を維持したまま、入力欄から分岐に送�
   await idle(page);
 });
 
+test("生成中も、生成が終わった回答の「ここから分岐」から分岐してサイドチャットで生成できる（#423）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const mainInput = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const branches = branchMenu(page);
+  const stopMain = main.getByRole("button", { name: "停止" });
+  const sideNotice = main.getByText("新しい会話をサイドチャットで生成します", {
+    exact: false,
+  });
+  const branchButtonOf = (answer: string) =>
+    main
+      .locator("[data-assistant-message]")
+      .filter({ hasText: answer })
+      .getByRole("button", { name: "ここから分岐", exact: true });
+  await send(page, "質問A");
+  await idle(page);
+  await send(page, "質問B");
+  await idle(page);
+  const chatUrl = page.url();
+
+  // C の生成中に、A の「ここから分岐」から送る（A には分岐がまだ無いので、押すとすぐ書き始める）
+  await send(page, "ゆっくり数えて");
+  await expect(stopMain).toBeVisible();
+  await main
+    .getByRole("button", { name: /^回答を開く/ })
+    .first()
+    .click();
+  const fromA = branchButtonOf("了解: 質問A");
+  await expect(fromA).toBeEnabled();
+  await startBranch(page, fromA);
+  await expect(sideNotice).toBeVisible();
+  await expect(main.getByTestId("branch-origin")).toContainText("了解: 質問A");
+  // 現在地（HEAD）と生成中の回答は隠さない
+  await expect(main.getByText("質問B", { exact: true })).toBeVisible();
+  await expect(main.getByText("ゆっくり数えて")).toBeVisible();
+  await expect(stopMain).toBeVisible();
+  await mainInput.fill("Aからの分岐");
+  await mainInput.press("Enter");
+  await expect(side.getByText("了解: Aからの分岐")).toBeVisible();
+  // 元の会話では C の生成が続き、起点の選択は終わる
+  await expect(stopMain).toBeVisible();
+  await expect(sideNotice).toHaveCount(0);
+  await expect(page).toHaveURL(chatUrl);
+  await branches.expectCurrent("元の会話");
+  await branches.expectCount(2);
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+
+  // A に分岐があるときは、メニューから新しい分岐を選べる。入力中に C の生成が終わっても、
+  // 送り先は A を起点にした新しいサイドチャットのまま
+  const fromAMenu = branchButtonOf("了解: 質問A");
+  await expect(fromAMenu).toHaveAttribute("aria-haspopup", "dialog");
+  await startBranch(page, fromAMenu);
+  await expect(sideNotice).toBeVisible();
+  await mainInput.fill("終わったあとのAからの分岐");
+  await expect(stopMain).toBeHidden({ timeout: 15_000 });
+  await expect(sideNotice).toBeVisible();
+  await mainInput.press("Enter");
+  await expect(side.getByText("了解: 終わったあとのAからの分岐")).toBeVisible();
+  await expect(page).toHaveURL(chatUrl);
+  await branches.expectCurrent("元の会話");
+  await branches.expectCount(3);
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+
+  // 分岐は A までの履歴を引き継ぐ（B と C を含まない）
+  await branches.select("Aからの分岐（元の会話 から分岐）");
+  await expect(main.getByText("了解: Aからの分岐")).toBeVisible();
+  await expect(main.getByText("質問A", { exact: true })).toBeVisible();
+  await expect(main.getByText("質問B", { exact: true })).toHaveCount(0);
+  await expect(main.getByText("ゆっくり数えて")).toHaveCount(0);
+});
+
 test("現在地を維持した送信が同時に生成できる数の上限を超えたら、理由を出して入力を残す（#225）", async ({
   page,
 }) => {

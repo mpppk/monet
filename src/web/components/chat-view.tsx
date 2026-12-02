@@ -1282,6 +1282,11 @@ export const ChatView = ({
 
   /** 「ここから分岐」で選んだ回答（HEAD）。送信すると新しい会話を作る。取り消すと元に戻る。 */
   const [branchFrom, setBranchFrom] = useState<string>();
+  /**
+   * 生成中に「ここから分岐」で選んだか（#423）。HEAD と生成中の回答はそのまま見せ、
+   * 送ると選んだ回答から分岐した会話をサイドチャットで生成する。入力中に生成が終わっても変えない。
+   */
+  const [branchToSide, setBranchToSide] = useState(false);
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [branchError, setBranchError] = useState<string>();
   /**
@@ -1327,6 +1332,7 @@ export const ChatView = ({
   }, [composerFocusRequest]);
   const cancelBranch = () => {
     setBranchFrom(undefined);
+    setBranchToSide(false);
     setBranchError(undefined);
     // 分岐して質問するための引用も、一緒に取り消す
     setOwnQuote((current) => (current?.branch === true ? undefined : current));
@@ -1513,7 +1519,9 @@ export const ChatView = ({
     branchFrom === undefined
       ? -1
       : messages.findIndex((message) => message.id === branchFrom);
-  const visibleCount = branchIndex < 0 ? messages.length : branchIndex + 1;
+  // 生成中に選んだ起点（#423）では、HEAD と生成中の回答を隠さない
+  const visibleCount =
+    branchIndex < 0 || branchToSide ? messages.length : branchIndex + 1;
   const branchOrigin = branchIndex < 0 ? undefined : messages[branchIndex];
   const firstVisible = side ? chat.inheritedCount : 0;
   /** 表示しているターンのうち、回答を開閉できるもの（質問の ID）。 */
@@ -1648,9 +1656,11 @@ export const ChatView = ({
     busy && branchFrom === undefined
       ? messages.findLastIndex((message) => message.role === "user")
       : -1;
-  const branchBase = messages
-    .slice(0, generatingFrom >= 0 ? generatingFrom : visibleCount)
-    .findLast((message) => message.role === "assistant");
+  const branchBase = branchToSide
+    ? branchOrigin
+    : messages
+        .slice(0, generatingFrom >= 0 ? generatingFrom : visibleCount)
+        .findLast((message) => message.role === "assistant");
   const branchSendBlocker =
     branchBase === undefined
       ? busy
@@ -1689,6 +1699,18 @@ export const ChatView = ({
       onActivity?.();
       // 送った先のサイドチャットでも、続けて書けるよう入力欄を開いておく（#272）
       markComposing(branchId);
+      if (branchToSide) {
+        // 生成中に選んだ起点（#423）は、選んだ回答を起点として強調する
+        const origin = root.current?.querySelector<HTMLElement>(
+          "[data-branch-origin]",
+        );
+        cancelBranch();
+        onOpenSideBranch(
+          branchId,
+          origin == null ? null : { kind: "element", element: origin },
+        );
+        return true;
+      }
       // 起点は HEAD の回答で、押したボタンではないので強調しない
       onOpenSideBranch(branchId, null);
       return true;
@@ -1726,7 +1748,12 @@ export const ChatView = ({
   };
 
   const submit = (text: string, images: ImageAttachment[]) => {
-    if (busy || creatingBranch) return;
+    if (creatingBranch) return;
+    // 生成中に選んだ起点（#423）からは、生成中でも送れる（サイドチャットで生成する）
+    if (branchFrom !== undefined && branchToSide) {
+      return sendToBranch(text, images);
+    }
+    if (busy) return;
     requestNotificationPermission();
     const parts = partsOf(text, images);
     quoteSent();
@@ -1784,15 +1811,37 @@ export const ChatView = ({
     messageIds
       .flatMap((id) => forkPoints.get(id) ?? [])
       .flatMap((id) => branches.filter((branch) => branch.id === id));
-  /** 「ここから分岐」で、この回答から新しい分岐を作り始める（#242）。HEAD をこの回答に移す。 */
+  /**
+   * 「ここから分岐」で、この回答から新しい分岐を作り始める（#242）。HEAD をこの回答に移す。
+   * 生成中なら HEAD は動かさず、送るとサイドチャットで生成する（#423）。
+   */
   const startBranch = (messageId: string) => {
     setBranchError(undefined);
     setBranchFrom(messageId);
+    setBranchToSide(busy);
     openComposer();
   };
-  const createBlocker = busy
-    ? "生成中は途中の回答から分岐できません。生成が終わってから選んでください。"
-    : undefined;
+  /** 生成中のターン（最後の質問とその回答）のメッセージ。生成中だけ。 */
+  const lastQuestionIndex = messages.findLastIndex(
+    (message) => message.role === "user",
+  );
+  const generatingIds = new Set(
+    busy && lastQuestionIndex >= 0
+      ? messages.slice(lastQuestionIndex).map((message) => message.id)
+      : [],
+  );
+  /**
+   * 回答から新しい分岐を作れない理由。生成中は、分岐をサイドチャットで開ける
+   * メインのチャットで、生成が終わった回答からだけ作れる（#423）。
+   */
+  const createBlockerOf = (answers: readonly ChatUIMessage[]) =>
+    !busy
+      ? undefined
+      : onOpenSideBranch === undefined
+        ? "生成中は途中の回答から分岐できません。生成が終わってから選んでください。"
+        : answers.some((answer) => generatingIds.has(answer.id))
+          ? "生成中の回答からは分岐できません。生成が終わってから選んでください。"
+          : undefined;
   /** この会話の続きを書く（末尾の回答から。#272）。分岐の起点を選んでいたら取り消す。 */
   const continueChat = () => {
     if (branchFrom !== undefined) cancelBranch();
@@ -1806,6 +1855,7 @@ export const ChatView = ({
   const branchControl = (answers: readonly ChatUIMessage[]) => {
     const tailId = messages.at(-1)?.id;
     if (side) return addMessageControl(answers, tailId);
+    const createBlocker = createBlockerOf(answers);
     const points = branchPointsOf(answers, {
       forksOf: (id) => forksOf([id]),
       onCreate: createBlocker === undefined ? startBranch : undefined,
@@ -2477,7 +2527,9 @@ export const ChatView = ({
                     <span>
                       {side
                         ? "この回答の続きとして分岐します。入力欄から送信すると、同じスレッドに新しい会話ができます。"
-                        : "この回答の続きとして分岐します。メインの入力欄から送信すると、新しい会話ができます。"}
+                        : branchToSide
+                          ? "この回答の続きとして分岐します。メインの入力欄から送信すると、新しい会話をサイドチャットで生成します（メインの回答はそのまま続きます）。"
+                          : "この回答の続きとして分岐します。メインの入力欄から送信すると、新しい会話ができます。"}
                     </span>
                     {branchOrigin !== undefined && (
                       <span
@@ -2613,6 +2665,7 @@ export const ChatView = ({
             hidden={!composerOpen}
             onCollapse={() => setComposerOpen(false)}
             busy={busy}
+            sendWhileBusy={branchFrom !== undefined && branchToSide}
             pending={creatingBranch}
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
             slashCommands={slashCommands}
