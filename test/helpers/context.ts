@@ -35,6 +35,7 @@ import {
   createAutoTagger,
   environmentOfTask,
 } from "../../src/task/auto-tags.ts";
+import { createTaskToolServers } from "../../src/task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
@@ -50,7 +51,6 @@ import {
   createTaskEventSettingsRepository,
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
-import { createTaskToolServers } from "../../src/task/tools.ts";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
 import {
   createWikiContextBuilder,
@@ -216,7 +216,12 @@ export const createTestContext = (
           ? { onContextUsage }
           : {}),
       })(modelId),
-    taskTools: createTaskToolServers({ tasks }),
+    taskTools: createTaskToolServers({
+      tasks,
+      environments,
+      wiki,
+      tags: createTagRepository(opened.value.db),
+    }),
     chatTools: createTaskManagerToolServers({
       tasks,
       isManagerChat: chatIsManager(opened.value.db),

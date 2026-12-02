@@ -60,6 +60,7 @@ import {
   TAG_ASSIGNMENT_MODEL,
   TAG_ASSIGNMENT_SETTINGS,
 } from "../../src/task/auto-tags.ts";
+import { createTaskToolServers } from "../../src/task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import {
   createLinkLabeler,
@@ -79,7 +80,6 @@ import {
   createTaskEventSettingsRepository,
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
-import { createTaskToolServers } from "../../src/task/tools.ts";
 import index from "../../src/web/index.html";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
 import {
@@ -217,7 +217,12 @@ const chatService = createChatService({
   approvals,
   languageModel: (modelId, options) =>
     createClaudeCode({ cwd: "/e2e", query, onRateLimit, ...options })(modelId),
-  taskTools: createTaskToolServers({ tasks }),
+  taskTools: createTaskToolServers({
+    tasks,
+    environments,
+    wiki,
+    tags: createTagRepository(opened.value.db),
+  }),
   chatTools: createTaskManagerToolServers({
     tasks,
     isManagerChat: chatIsManager(opened.value.db),

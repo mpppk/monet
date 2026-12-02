@@ -135,6 +135,16 @@ import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
+/** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436）。 */
+const TASK_CHANGING_TOOLS: ReadonlySet<string> = new Set([
+  TASK_TOOL_NAMES.createTask,
+  TASK_TOOL_NAMES.updateTask,
+  TASK_TOOL_NAMES.addLink,
+  TASK_TOOL_NAMES.updateLink,
+  TASK_TOOL_NAMES.archiveTask,
+  TASK_TOOL_NAMES.deleteTask,
+]);
+
 const textOf = (message: ChatUIMessage): string =>
   message.parts
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
@@ -1180,18 +1190,14 @@ export const ChatView = ({
       setTimeout(() => void refreshTerms(), 3000);
     },
   });
-  // タスクを更新・アーカイブ・削除するツールが完了したら、回答の完了を待たずに左ペインとカンバンへ反映する（#415）
+  // タスクを作成・更新・アーカイブ・削除するツールが完了したら、回答の完了を待たずに左ペインとカンバンへ反映する（#415・#436）
   const handledTaskTools = useRef(
     new Set(
       initialMessages.flatMap((message) =>
         message.parts.flatMap((part) =>
           part.type === "dynamic-tool" &&
           part.state === "output-available" &&
-          (part.toolName === TASK_TOOL_NAMES.updateTask ||
-            part.toolName === TASK_TOOL_NAMES.addLink ||
-            part.toolName === TASK_TOOL_NAMES.updateLink ||
-            part.toolName === TASK_TOOL_NAMES.archiveTask ||
-            part.toolName === TASK_TOOL_NAMES.deleteTask)
+          TASK_CHANGING_TOOLS.has(part.toolName)
             ? [part.toolCallId]
             : [],
         ),
@@ -1207,11 +1213,7 @@ export const ChatView = ({
         if (
           part.type === "dynamic-tool" &&
           part.state === "output-available" &&
-          (part.toolName === TASK_TOOL_NAMES.updateTask ||
-            part.toolName === TASK_TOOL_NAMES.addLink ||
-            part.toolName === TASK_TOOL_NAMES.updateLink ||
-            part.toolName === TASK_TOOL_NAMES.archiveTask ||
-            part.toolName === TASK_TOOL_NAMES.deleteTask) &&
+          TASK_CHANGING_TOOLS.has(part.toolName) &&
           !handledTaskTools.current.has(part.toolCallId)
         ) {
           handledTaskTools.current.add(part.toolCallId);
