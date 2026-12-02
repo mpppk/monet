@@ -7805,6 +7805,12 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await idle(page);
   await toggle.click();
   await expect(usage).toContainText("16,500 / 200,000 トークン");
+  // 内訳（システム指示・ツールなど）は畳んでおき、「内訳」で開く
+  const breakdown = usage.getByRole("button", { name: "内訳" });
+  await expect(breakdown).toHaveAttribute("aria-expanded", "false");
+  await expect(usage).not.toContainText("会話履歴");
+  await breakdown.click();
+  await expect(breakdown).toHaveAttribute("aria-expanded", "true");
   await expect(usage).toContainText("会話履歴");
   await expect(
     details.getByRole("list", { name: "参照した Wiki ノート" }),
