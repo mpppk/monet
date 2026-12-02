@@ -3,6 +3,10 @@ import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import type { InferUIMessageChunk } from "ai";
 import * as z from "zod";
+import type {
+  AgentCommandsLoader,
+  AgentSlashCommand,
+} from "./agents/commands.ts";
 import { AGENT_LABELS, type AgentStatusHolder } from "./agents/status.ts";
 import type { ApprovalBroker } from "./chat/approval-broker.ts";
 import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
@@ -98,6 +102,8 @@ export type RouterContext = {
   claude: ClaudeStatusHolder;
   /** Claude Code 以外の AI（Codex・GitHub Copilot）の状態（#265）。 */
   agents: AgentStatusHolder;
+  /** 選択中の AI と作業環境で使えるスラッシュコマンド一覧（#404）。 */
+  listAgentCommands?: AgentCommandsLoader | undefined;
   /** 回答や Wiki ページの中の語句から Wiki のページを Claude に書かせる。 */
   generateWikiPage: WikiPageGenerator;
   /**
@@ -644,6 +650,40 @@ export const router = {
     pickDirectory: base.handler(async ({ context }) => ({
       path: await unwrapForOrpc(context.pickDirectory(), ERROR_CODES),
     })),
+    /** 選択中の AI エージェントと作業環境で使えるスラッシュコマンド一覧（#404）。 */
+    commands: base
+      .input(
+        z.object({
+          agent: z.enum(AGENT_IDS),
+          cwd: z.string().min(1).optional(),
+          taskId: z.string().min(1).nullable().optional(),
+        }),
+      )
+      .handler(async ({ context, input }): Promise<AgentSlashCommand[]> => {
+        if (context.listAgentCommands === undefined) return [];
+        let cwd = input.cwd ?? context.cwd;
+        let additionalDirectories: string[] | undefined;
+        if (input.taskId !== null && input.taskId !== undefined) {
+          const dirs = context.environments.directoriesOfTask(input.taskId);
+          if (
+            Result.isSuccess(dirs) &&
+            dirs.value !== undefined &&
+            dirs.value.length > 0
+          ) {
+            cwd = dirs.value[0] ?? cwd;
+            additionalDirectories = dirs.value.slice(1);
+          }
+        }
+        try {
+          return await context.listAgentCommands({
+            agent: input.agent,
+            cwd,
+            additionalDirectories,
+          });
+        } catch {
+          return [];
+        }
+      }),
   },
   environments: {
     /** 環境（作った順）と、参照する Wiki の名前・タスクの数。 */

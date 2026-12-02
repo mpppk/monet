@@ -19,15 +19,23 @@ import {
   useRef,
   useState,
 } from "react";
+import type { AgentSlashCommand } from "../../agents/commands.ts";
 import {
   IMAGE_MEDIA_TYPES,
   MAX_IMAGES_PER_MESSAGE,
 } from "../../chat/attachments.ts";
 import { type ImageAttachment, toImageAttachment } from "../lib/image.ts";
 import { hasShortcutModifier, MODIFIER_LABEL } from "../lib/shortcut.ts";
+import {
+  applySlashCommand,
+  extractSlashQuery,
+  filterSlashCommands,
+} from "../lib/slash-commands.ts";
 import { cn } from "../lib/utils.ts";
 import { Button } from "./ui/button.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
+
+const EMPTY_SLASH_COMMANDS: readonly AgentSlashCommand[] = [];
 
 const hasFiles = (event: DragEvent) =>
   event.dataTransfer.types.includes("Files");
@@ -63,6 +71,8 @@ export const Composer = ({
   onCollapse,
   hidden = false,
   onDraftChange,
+  slashCommands = EMPTY_SLASH_COMMANDS,
+  slashMenuPlacement = "above",
 }: {
   busy: boolean;
   pending?: boolean;
@@ -84,8 +94,15 @@ export const Composer = ({
   hidden?: boolean;
   /** 書きかけの内容（文字か添付）があるかが変わったとき（#371。閉じる前の確認に使う）。 */
   onDraftChange?: ((hasDraft: boolean) => void) | undefined;
+  /** 先頭 `/` で補完するスラッシュコマンド候補（#404）。 */
+  slashCommands?: readonly AgentSlashCommand[] | undefined;
+  /** スラッシュコマンド候補ポップアップを開く向き。 */
+  slashMenuPlacement?: "above" | "below" | undefined;
 }) => {
   const [input, setInput] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [loading, setLoading] = useState(0);
   const [attachError, setAttachError] = useState<string>();
@@ -94,11 +111,53 @@ export const Composer = ({
   const [branchNotice, setBranchNotice] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const slashOptionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const hintId = useId();
+  const slashListboxId = useId();
   const hasDraft = input.trim() !== "" || images.length > 0 || loading > 0;
   useEffect(() => {
     onDraftChange?.(hasDraft);
   }, [hasDraft, onDraftChange]);
+
+  const slashQuery = slashDismissed ? null : extractSlashQuery(input, cursor);
+  const slashCandidates =
+    slashQuery === null
+      ? EMPTY_SLASH_COMMANDS
+      : filterSlashCommands(slashCommands, slashQuery.query);
+  const slashOpen = slashQuery !== null && slashCandidates.length > 0;
+  const safeActiveIndex =
+    slashCandidates.length === 0
+      ? 0
+      : Math.min(slashActiveIndex, slashCandidates.length - 1);
+
+  const slashQueryText = slashQuery?.query;
+  useEffect(() => {
+    if (slashQueryText === undefined && slashCommands.length === 0) return;
+    setSlashActiveIndex(0);
+  }, [slashQueryText, slashCommands]);
+
+  useEffect(() => {
+    if (!slashOpen) return;
+    slashOptionRefs.current[safeActiveIndex]?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [slashOpen, safeActiveIndex]);
+
+  const selectSlashCommand = (command: AgentSlashCommand) => {
+    if (slashQuery === null) return;
+    const next = applySlashCommand(input, slashQuery.replaceEnd, command);
+    setInput(next.value);
+    setCursor(next.cursor);
+    setSlashDismissed(false);
+    setSlashActiveIndex(0);
+    setBranchNotice(undefined);
+    requestAnimationFrame(() => {
+      const el = textarea.current;
+      if (el === null) return;
+      el.focus();
+      el.setSelectionRange(next.cursor, next.cursor);
+    });
+  };
 
   const addFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -129,6 +188,9 @@ export const Composer = ({
 
   const clear = () => {
     setInput("");
+    setCursor(0);
+    setSlashDismissed(false);
+    setSlashActiveIndex(0);
     setImages([]);
     setAttachError(undefined);
     setBranchNotice(undefined);
@@ -162,7 +224,44 @@ export const Composer = ({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    // IME 変換中は補完の確定も送信もしない（#404）
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (slashOpen) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSlashActiveIndex((i) => (i + 1) % slashCandidates.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSlashActiveIndex(
+          (i) => (i - 1 + slashCandidates.length) % slashCandidates.length,
+        );
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSlashDismissed(true);
+        return;
+      }
+      if (
+        event.key === "Tab" ||
+        (event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey)
+      ) {
+        const selected = slashCandidates[safeActiveIndex];
+        if (selected !== undefined) {
+          event.preventDefault();
+          selectSlashCommand(selected);
+          return;
+        }
+      }
+    }
+    if (event.key !== "Enter") return;
     // ⌘ / Ctrl を押した Enter は、通常の送信・予約にしない（誤送信を防ぐ）
     if (event.metaKey || event.ctrlKey) {
       event.preventDefault();
@@ -199,7 +298,7 @@ export const Composer = ({
       aria-label="入力欄"
       hidden={hidden}
       className={cn(
-        "mx-auto flex max-w-3xl flex-col gap-2 rounded-2xl border bg-background p-2 shadow-sm transition-colors focus-within:border-ring/60",
+        "relative mx-auto flex max-w-3xl flex-col gap-2 rounded-2xl border bg-background p-2 shadow-sm transition-colors focus-within:border-ring/60",
         dragging && "outline-2 outline-ring outline-dashed outline-offset-4",
       )}
       onDragOver={(event) => {
@@ -210,6 +309,62 @@ export const Composer = ({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
+      {slashOpen && (
+        <div
+          id={slashListboxId}
+          role="listbox"
+          aria-label="スラッシュコマンドの候補"
+          className={cn(
+            "absolute right-0 left-0 z-30 max-h-60 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-md",
+            slashMenuPlacement === "below"
+              ? "top-full mt-1.5"
+              : "bottom-full mb-1.5",
+          )}
+        >
+          {slashCandidates.map((command, index) => {
+            const active = index === safeActiveIndex;
+            return (
+              <button
+                key={command.name}
+                ref={(el) => {
+                  slashOptionRefs.current[index] = el;
+                }}
+                id={`${slashListboxId}-${index}`}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={cn(
+                  "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+                  active
+                    ? "bg-accent text-accent-foreground"
+                    : "hover:bg-accent/60",
+                )}
+                onMouseDown={(event) => {
+                  // クリックしても textarea のフォーカスを外さずに補完する
+                  event.preventDefault();
+                }}
+                onMouseEnter={() => setSlashActiveIndex(index)}
+                onClick={() => selectSlashCommand(command)}
+              >
+                <span className="shrink-0 font-medium font-mono">
+                  /{command.name}
+                </span>
+                {command.argumentHint !== undefined &&
+                  command.argumentHint !== "" && (
+                    <span className="shrink-0 font-mono text-muted-foreground text-xs">
+                      {command.argumentHint}
+                    </span>
+                  )}
+                {command.description !== "" && (
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
+                    {command.description}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {(images.length > 0 || loading > 0) && (
         <ul
           aria-label="添付する画像"
@@ -269,11 +424,27 @@ export const Composer = ({
         placeholder={queue ? "メッセージを予約" : "メッセージを入力"}
         aria-label={messageLabel}
         aria-describedby={hintId}
+        aria-autocomplete={slashCommands.length > 0 ? "list" : undefined}
+        aria-controls={slashOpen ? slashListboxId : undefined}
+        aria-activedescendant={
+          slashOpen ? `${slashListboxId}-${safeActiveIndex}` : undefined
+        }
         rows={1}
         value={input}
         onChange={(event) => {
           setInput(event.target.value);
+          setCursor(event.target.selectionStart ?? event.target.value.length);
+          setSlashDismissed(false);
           setBranchNotice(undefined);
+        }}
+        onSelect={(event) => {
+          setCursor(event.currentTarget.selectionStart ?? input.length);
+        }}
+        onClick={(event) => {
+          setCursor(event.currentTarget.selectionStart ?? input.length);
+        }}
+        onKeyUp={(event) => {
+          setCursor(event.currentTarget.selectionStart ?? input.length);
         }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}

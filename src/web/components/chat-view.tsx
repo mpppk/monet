@@ -81,6 +81,7 @@ import {
 import { findQuoteRange, wholeAnswerRange } from "../lib/quote-range.ts";
 import { pendingTermId } from "../lib/rehype-wiki-terms.ts";
 import { pathForWiki } from "../lib/route.ts";
+import { useSlashCommands } from "../lib/slash-commands.ts";
 import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
@@ -1033,6 +1034,11 @@ export const ChatView = ({
    */
   const agents = useContext(AgentsContext);
   const [agent, setAgent] = useState<AgentId>(chat.agent);
+  const slashCommands = useSlashCommands(api, {
+    agent,
+    cwd: cwd ?? chat.cwd,
+    taskId: chat.taskId,
+  });
   const agentModels = modelsOfAgent(agents, agent, models);
   /** 選ぼうとした AI が使えなかったとき、その理由を出す。 */
   const [unavailableAgent, setUnavailableAgent] = useState<AgentId>();
@@ -2552,6 +2558,7 @@ export const ChatView = ({
             busy={busy}
             pending={creatingBranch}
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
+            slashCommands={slashCommands}
             branchSend={
               !side && onOpenSideBranch !== undefined
                 ? { blocker: branchSendBlocker, onSubmit: sendToBranch }
