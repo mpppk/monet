@@ -8953,3 +8953,93 @@ test("閉じた回答は要約を幅いっぱいに出し、分岐のアイコ�
   expect(Math.round(toggleBox.width)).toBe(Math.round(answerBox.width));
   await expect(question).toBeVisible();
 });
+
+test("タスク名の先頭に優先度アイコンを表示し、変更・解除に追従する（#406）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+
+  const cases = [
+    { name: "優先度アイコン高", value: "high", label: "優先度 高" },
+    { name: "優先度アイコン中", value: "medium", label: "優先度 中" },
+    { name: "優先度アイコン低", value: "low", label: "優先度 低" },
+  ] as const;
+
+  for (const item of cases) {
+    await createTask(page, item.name);
+    await page
+      .getByRole("combobox", { name: "優先度" })
+      .selectOption(item.value);
+    await expectProgressSaved(page);
+
+    // タスク概要の見出しと左ペインのタスク行に優先度アイコンが出る
+    const headingIcon = main
+      .getByRole("heading", { level: 1 })
+      .getByRole("img", { name: item.label });
+    await expect(headingIcon).toBeVisible();
+    await expect(headingIcon).toHaveAttribute("title", item.label);
+    await expect(headingIcon).toHaveAttribute("data-task-priority", item.value);
+
+    const sidebarIcon = taskItem(page, item.name).getByRole("img", {
+      name: item.label,
+    });
+    await expect(sidebarIcon).toBeVisible();
+    await expect(sidebarIcon).toHaveAttribute("title", item.label);
+  }
+
+  // 未設定のタスクには優先度アイコンを出さない
+  await createTask(page, "優先度アイコンなし");
+  await expect(
+    main.getByRole("heading", { level: 1 }).locator("[data-task-priority]"),
+  ).toHaveCount(0);
+  await expect(
+    taskItem(page, "優先度アイコンなし").locator("[data-task-priority]"),
+  ).toHaveCount(0);
+
+  // カンバンのカードでも各優先度のアイコンを見分けられる
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  for (const item of cases) {
+    const cardIcon = card(page, item.name).getByRole("img", {
+      name: item.label,
+    });
+    await expect(cardIcon).toBeVisible();
+    await expect(cardIcon).toHaveAttribute("title", item.label);
+    await expect(cardIcon).toHaveAttribute("data-task-priority", item.value);
+  }
+  await expect(
+    card(page, "優先度アイコンなし").locator("[data-task-priority]"),
+  ).toHaveCount(0);
+
+  // 優先度を変更・解除すると、概要見出し・左ペイン・カンバンすべてに反映される
+  await card(page, "優先度アイコン高")
+    .getByRole("button", { name: "優先度アイコン高", exact: true })
+    .click();
+  await editTask(page);
+  await page.getByRole("combobox", { name: "優先度" }).selectOption("low");
+  await expectProgressSaved(page);
+
+  await expect(
+    main
+      .getByRole("heading", { level: 1 })
+      .getByRole("img", { name: "優先度 低" }),
+  ).toBeVisible();
+  await expect(
+    taskItem(page, "優先度アイコン高").getByRole("img", { name: "優先度 低" }),
+  ).toBeVisible();
+
+  await page.getByRole("combobox", { name: "優先度" }).selectOption("");
+  await expectProgressSaved(page);
+
+  await expect(
+    main.getByRole("heading", { level: 1 }).locator("[data-task-priority]"),
+  ).toHaveCount(0);
+  await expect(
+    taskItem(page, "優先度アイコン高").locator("[data-task-priority]"),
+  ).toHaveCount(0);
+
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(
+    card(page, "優先度アイコン高").locator("[data-task-priority]"),
+  ).toHaveCount(0);
+});
