@@ -64,7 +64,7 @@ import {
   withoutTaskConditions,
 } from "../lib/thread-filter.ts";
 import { cn } from "../lib/utils.ts";
-import { ChatStatusBadge } from "./chat-status-badge.tsx";
+import { ChatStatusBadge, UnreadDot } from "./chat-status-badge.tsx";
 import {
   type EnvironmentDialog,
   EnvironmentDialogs,
@@ -100,8 +100,11 @@ const ChatItem = ({
   onRemoveFromTask,
   onArchive,
   branchCount = 1,
+  unread = false,
 }: {
   chat: ChatDto;
+  /** まだ見ていない回答があるか（スレッド内のどれかの会話。#234）。 */
+  unread?: boolean;
   /** スレッドをアーカイブする・復元する（#256）。 */
   onArchive?: ((archived: boolean) => void) | undefined;
   /** スレッド内の会話の数（2 以上なら表示する）。 */
@@ -201,6 +204,7 @@ const ChatItem = ({
             </span>
           )}
           <ChatStatusBadge status={chat.status} />
+          {unread && chat.status === "idle" && <UnreadDot />}
         </span>
       </button>
       <div className="relative hidden shrink-0 group-hover:flex group-focus-within:flex">
@@ -862,6 +866,7 @@ export const Sidebar = ({
             <ChatItem
               chat={{ ...primary, status }}
               branchCount={branches.length}
+              unread={branches.some((chat) => unreadChatIds.has(chat.id))}
               selected={branches.some((chat) => chat.id === selectedId)}
               onSelect={() => onSelect(primary.id)}
               onRename={(title) => onRename(primary.id, title)}
@@ -941,6 +946,16 @@ export const Sidebar = ({
       threads.some((group) =>
         group.branches.some((chat) => chat.status === "running"),
       );
+    // まだ見ていない回答のあるスレッドがあれば、タスクの行にも印を出す（絞り込みで隠れたスレッドも数える）
+    const unread = groups.some(
+      (group) =>
+        group.primary.taskId === item.id &&
+        group.branches.every(
+          (chat) =>
+            chat.status !== "running" && chat.status !== "awaiting_approval",
+        ) &&
+        group.branches.some((chat) => unreadChatIds.has(chat.id)),
+    );
     const pinned = pinnedIds.has(item.id);
     const badges = [
       ...(pinned
@@ -956,6 +971,7 @@ export const Sidebar = ({
       ...(runningWhileCollapsed
         ? [<ChatStatusBadge key="running" status="running" />]
         : []),
+      ...(unread ? [<UnreadDot key="unread" />] : []),
       // タグ（#361）。行が狭いので 1 つだけ出し、残りは「+N」にまとめる。
       // タグごとにまとめているときは、見出しでタグが分かるので出さない（ピン留めの行も。#378）
       ...(item.tags.length > 0 && !groupByTag

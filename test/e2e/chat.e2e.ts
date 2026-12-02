@@ -5093,6 +5093,56 @@ test("ヘッダーで会話を切り替え、ほかの会話の回答中・新�
   await expect(branches.trigger).not.toContainText("新しい回答");
 });
 
+test("回答し終えて、まだ見ていないスレッドとタスクには、左ペインに未読の印を出す", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "未読の確認");
+  await newChat(page);
+  // スレッドの名前は回答のあとに付く（「ゆっくり数えて の論点」）
+  const threadRow = sidebarTree(page)
+    .locator("div.group")
+    .filter({
+      has: page.locator(
+        '[aria-label^="「ゆっくり数えて"][aria-label$="」の名前を変える"]',
+      ),
+    });
+  const task = taskRow(page, "未読の確認");
+  const unreadOf = (row: Locator) =>
+    row.getByRole("img", { name: "新しい回答" });
+
+  // 回答中に別の画面へ移り、裏で回答させる
+  await send(page, "ゆっくり数えて");
+  await expect(threadRow).toBeVisible();
+  await rowAction(task, "「未読の確認」の概要を開く");
+  await expect(page).toHaveURL(/\/t\/[^/]+$/);
+  await expect(unreadOf(threadRow)).toHaveCount(0);
+
+  // 回答し終えると、スレッドの行とタスクの行に印が付き、再読み込みしても残る
+  await expect(unreadOf(threadRow)).toBeVisible({ timeout: 15_000 });
+  await expect(unreadOf(task)).toBeVisible();
+  await page.reload();
+  await expect(unreadOf(threadRow)).toBeVisible();
+  await expect(unreadOf(task)).toBeVisible();
+
+  // タスクを畳んでも、タスクの行の印で分かる
+  const toggle = task.getByRole("button", {
+    name: "「未読の確認」のスレッド一覧",
+  });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(threadRow).toHaveCount(0);
+  await expect(unreadOf(task)).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+  // スレッドを開くと印が外れる
+  await threadRow.locator("button").first().click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(unreadOf(threadRow)).toHaveCount(0);
+  await expect(unreadOf(task)).toHaveCount(0);
+});
+
 test("保存済みの会話をサイドで開き直し、メインの HEAD を保って続けられる", async ({
   page,
 }, testInfo) => {

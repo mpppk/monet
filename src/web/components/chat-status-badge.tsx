@@ -44,3 +44,17 @@ export const ChatStatusBadge = ({
       ) : null;
   }
 };
+
+/**
+ * 左ペインの、まだ見ていない回答の印（ドット）。回答し終えた会話を開くまで出す（#234）。
+ * スレッドの行と、そのスレッドを持つタスクの行に出す。
+ */
+export const UnreadDot = () => (
+  <span
+    role="img"
+    aria-label="新しい回答"
+    title="まだ見ていない回答があります"
+    data-unread
+    className="size-2 shrink-0 rounded-full bg-sky-500"
+  />
+);
