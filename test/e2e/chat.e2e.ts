@@ -3191,7 +3191,7 @@ test("新しいタスクの名前に URL を入れると下書きを作り、確
 }) => {
   const SLACK = "https://slack.example.com/archives/C1/p1";
   await open(page);
-  // 内容に合う環境（名前に「ログイン」を含む）を作っておく
+  // 内容に合う環境（名前に「ログイン基盤」を含む）を作っておく
   await createTask(page, "ログイン基盤の土台");
   const main = page.getByRole("main");
   const field = (name: string) => main.locator(`[data-task-field="${name}"]`);
@@ -3210,7 +3210,6 @@ test("新しいタスクの名前に URL を入れると下書きを作り、確
 
   // URL を入れると、読み取り中と分かり、下書き（タイトル・説明・ゴール・関連リンク・環境）が入る
   await openDialog();
-  await environment.selectOption({ index: 0 });
   await name.fill(SLACK);
   await expect(
     dialog.getByText("リンク先を読み取って、タスクの下書きを作成中…"),

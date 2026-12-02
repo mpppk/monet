@@ -31,7 +31,7 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  * - 関連リンクの表示名（<link-labeling>。#400）: 1 秒待ってから、ページのタイトル（「 - 」より前）か、
  *   GitHub のリポジトリなら「<リポジトリ名> のリポジトリ」、判断できなければ空の表示名を返す
  * - URL からのタスクの下書き（<task-draft>。#402）: 本文に「500 エラー」を含めば、それを直すタスクの下書き
- *   （本文中のリンクと、名前に「ログイン」を含む環境）を返し、そうでなければ空の下書き（読めない）を返す
+ *   （本文中のリンクと、名前に「ログイン基盤」を含む環境）を返し、そうでなければ空の下書き（読めない）を返す
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -382,7 +382,7 @@ export const createScriptedQuery = (): QueryFunction => {
         // URL からのタスクの下書き（#402）
         const page = /<page>([\s\S]*?)<\/page>/.exec(text)?.[1] ?? "";
         const environmentId =
-          /<environment id="([^"]+)" name="[^"]*ログイン[^"]*">/.exec(
+          /<environment id="([^"]+)" name="[^"]*ログイン基盤[^"]*">/.exec(
             text,
           )?.[1] ?? null;
         const link = /\((https?:\/\/[^)\s]+)\)/.exec(page)?.[1];
