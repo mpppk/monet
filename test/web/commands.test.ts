@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   filterCommands,
   type PaletteCommand,
+  paletteStep,
 } from "../../src/web/lib/commands.ts";
 
 const command = (label: string, keywords: string[]): PaletteCommand => ({
@@ -40,5 +41,65 @@ describe("filterCommands（#243）", () => {
     expect(labels("新しい タスク")).toEqual(["新しいタスク"]);
     expect(labels("ＴＡＳＫＳ")).toEqual(["タスク一覧"]);
     expect(labels("存在しない")).toEqual([]);
+  });
+});
+
+describe("コマンドパレットの候補の移動（#396）", () => {
+  const key = (
+    k: string,
+    mods: Partial<{
+      ctrlKey: boolean;
+      metaKey: boolean;
+      altKey: boolean;
+      shiftKey: boolean;
+      isComposing: boolean;
+    }> = {},
+  ) => ({
+    key: k,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    isComposing: false,
+    ...mods,
+  });
+
+  test("上下矢印キーはどの OS でも動かす", () => {
+    for (const mac of [true, false]) {
+      expect(paletteStep(key("ArrowDown"), mac)).toBe(1);
+      expect(paletteStep(key("ArrowUp"), mac)).toBe(-1);
+    }
+  });
+
+  test("macOS では Ctrl+N で次、Ctrl+P で前", () => {
+    expect(paletteStep(key("n", { ctrlKey: true }), true)).toBe(1);
+    expect(paletteStep(key("p", { ctrlKey: true }), true)).toBe(-1);
+    // Caps Lock などで大文字になっても同じ
+    expect(paletteStep(key("N", { ctrlKey: true }), true)).toBe(1);
+  });
+
+  test("macOS 以外の Ctrl+P／Ctrl+N、ほかの修飾キー付き、修飾キーなしの p・n は動かさない", () => {
+    expect(paletteStep(key("n", { ctrlKey: true }), false)).toBeUndefined();
+    expect(paletteStep(key("p", { ctrlKey: true }), false)).toBeUndefined();
+    expect(
+      paletteStep(key("n", { ctrlKey: true, metaKey: true }), true),
+    ).toBeUndefined();
+    expect(
+      paletteStep(key("p", { ctrlKey: true, shiftKey: true }), true),
+    ).toBeUndefined();
+    expect(
+      paletteStep(key("n", { ctrlKey: true, altKey: true }), true),
+    ).toBeUndefined();
+    expect(paletteStep(key("n"), true)).toBeUndefined();
+    expect(paletteStep(key("p", { metaKey: true }), true)).toBeUndefined();
+  });
+
+  test("日本語入力の変換中は IME に任せる", () => {
+    expect(
+      paletteStep(key("n", { ctrlKey: true, isComposing: true }), true),
+    ).toBeUndefined();
+    expect(
+      paletteStep(key("ArrowDown", { isComposing: true }), true),
+    ).toBeUndefined();
   });
 });

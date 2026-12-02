@@ -8,8 +8,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { filterCommands, type PaletteCommand } from "../lib/commands.ts";
-import { MODIFIER_LABEL } from "../lib/shortcut.ts";
+import {
+  filterCommands,
+  type PaletteCommand,
+  paletteStep,
+} from "../lib/commands.ts";
+import { MODIFIER_LABEL, USE_COMMAND_SHORTCUT } from "../lib/shortcut.ts";
 import { cn } from "../lib/utils.ts";
 
 export type CommandItem = PaletteCommand & { icon: ReactNode };
@@ -19,7 +23,8 @@ const isImeEvent = (event: globalThis.KeyboardEvent): boolean =>
   event.isComposing;
 
 /**
- * コマンドパレット（⌘K / Ctrl+K、#243）。操作名で絞り込み、上下キーで選んで Enter で実行する。
+ * コマンドパレット（⌘K / Ctrl+K、#243）。操作名で絞り込み、上下キー（macOS では Ctrl+P／Ctrl+N も。#396）で
+ * 選んで Enter で実行する。
  * 実行するとパレットを閉じてから操作を始める（操作の移したフォーカスを奪わない）。
  * 何もせずに閉じたら、開く前にフォーカスしていた入力欄などに戻る。
  */
@@ -72,10 +77,21 @@ export const CommandPalette = ({
       onOpenChange(false);
       return;
     }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    // 上下矢印キーと、macOS の Ctrl+P／Ctrl+N（#396）。検索文字列はそのまま
+    const step = paletteStep(
+      {
+        key: event.key,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        isComposing: event.nativeEvent.isComposing,
+      },
+      USE_COMMAND_SHORTCUT,
+    );
+    if (step !== undefined) {
       event.preventDefault();
       if (matched.length === 0) return;
-      const step = event.key === "ArrowDown" ? 1 : -1;
       const index = current === undefined ? -1 : matched.indexOf(current);
       setActive((index + step + matched.length) % matched.length);
     } else if (event.key === "Enter") {
@@ -215,7 +231,8 @@ export const CommandPalette = ({
             </p>
           )}
           <p className="border-t px-3 py-1.5 text-muted-foreground text-xs">
-            ↑↓ で選択・Enter で実行・{MODIFIER_LABEL}K で開閉
+            {USE_COMMAND_SHORTCUT ? "↑↓・Ctrl+P／Ctrl+N" : "↑↓"} で選択・Enter
+            で実行・{MODIFIER_LABEL}K で開閉
           </p>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
