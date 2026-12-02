@@ -3541,6 +3541,67 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
 });
 
+test("タスク概要の閲覧モードのまま、状態のバッジから状態を変え、スヌーズを設定・変更・解除できる（#393）", async ({
+  page,
+}) => {
+  const main = page.getByRole("main");
+  const field = (name: string) => main.locator(`[data-task-field="${name}"]`);
+  const inputs = main.locator("textarea, input, select");
+  const badge = main.getByRole("button", { name: /^状態: / });
+  const snooze = main.getByRole("region", { name: "スヌーズ" });
+
+  await open(page);
+  await createTask(page, "閲覧モードの状態");
+  await finishEditing(page);
+  // 操作を開いていなければ、状態のバッジと「スヌーズ」だけを出す
+  await expect(badge).toHaveAccessibleName("状態: 未着手（押して変更）");
+  await expect(snooze.getByRole("button", { name: "スヌーズ" })).toBeVisible();
+  await expect(inputs).toHaveCount(0);
+  await expect(main.getByRole("menu")).toHaveCount(0);
+
+  // バッジを押すと変更先を選べる。今の状態は選べない
+  await badge.click();
+  const menu = main.getByRole("menu", { name: "状態を変更" });
+  await expect(menu.getByRole("menuitem")).toHaveCount(5);
+  await expect(menu.getByRole("menuitem", { name: "未着手" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await menu.getByRole("menuitem", { name: "進行中" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(field("status")).toContainText("進行中");
+  await expect(main.getByRole("button", { name: "編集を終了" })).toHaveCount(0);
+  // 開き直しても保存されていて、カンバンにも反映される
+  await page.reload();
+  await expect(field("status")).toContainText("進行中");
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(column(page, "進行中")).toContainText("閲覧モードの状態");
+  await page.goBack();
+
+  // スヌーズを押したときだけ入力欄を出す。保存すると保留にして、終了日時と変更先を出す
+  await snooze.getByRole("button", { name: "スヌーズ" }).click();
+  await expect(inputs).toHaveCount(2);
+  await snooze.getByLabel("終了日時").fill("2099-01-02T09:30");
+  await snooze.getByLabel("終了後の状態").selectOption({ label: "進行中" });
+  await snooze.getByRole("button", { name: "スヌーズを保存" }).click();
+  await expect(inputs).toHaveCount(0);
+  await expect(snooze).toContainText("2099/1/2 9:30:00 に「進行中」へ変更");
+  await expect(field("status")).toContainText("保留");
+
+  // 予約の変更
+  await snooze.getByRole("button", { name: "スヌーズを変更" }).click();
+  await expect(snooze.getByLabel("終了日時")).toHaveValue("2099-01-02T09:30");
+  await snooze.getByLabel("終了後の状態").selectOption({ label: "未着手" });
+  await snooze.getByRole("button", { name: "スヌーズを保存" }).click();
+  await expect(snooze).toContainText("2099/1/2 9:30:00 に「未着手」へ変更");
+
+  // 解除
+  await snooze.getByRole("button", { name: "スヌーズを解除" }).click();
+  await expect(snooze).not.toContainText("へ変更");
+  await expect(snooze.getByRole("button", { name: "スヌーズ" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "編集を終了" })).toHaveCount(0);
+});
+
 test("ゴールの「実行」「停止」は閲覧モードでゴールの本文の横に出し、編集モードでは「実行」を出さない（#392）", async ({
   page,
 }) => {

@@ -32,15 +32,22 @@ export const DropdownMenu = ({
   items,
   triggerClassName = "size-8",
   placement = "below",
+  align = "end",
+  menuLabel,
   disabled = false,
 }: {
   /** ボタンの名前（aria-label / title）。 */
   label: string;
+  /** ボタンの中身（アイコン。バッジなど文字を出してもよい）。 */
   icon: ReactNode;
   items: DropdownMenuItem[];
   triggerClassName?: string;
   /** メニューをボタンの下・上のどちらに開くか。 */
   placement?: "below" | "above";
+  /** メニューをボタンの右端（end）・左端（start）のどちらに揃えるか。 */
+  align?: "start" | "end";
+  /** メニューの名前。省くと label。 */
+  menuLabel?: string;
   disabled?: boolean;
 }) => {
   const [open, setOpen] = useState(false);
@@ -128,11 +135,12 @@ export const DropdownMenu = ({
         <div
           id={menuId}
           role="menu"
-          aria-label={label}
+          aria-label={menuLabel ?? label}
           tabIndex={-1}
           className={cn(
-            "absolute right-0 z-50 flex min-w-44 flex-col rounded-md border bg-background p-1 shadow-md",
+            "absolute z-50 flex min-w-44 flex-col rounded-md border bg-background p-1 shadow-md",
             placement === "above" ? "bottom-full mb-1" : "top-full mt-1",
+            align === "start" ? "left-0" : "right-0",
           )}
           onKeyDown={onMenuKeyDown}
         >
