@@ -16,6 +16,7 @@ import { ChatStatusBadge } from "./chat-status-badge.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
 import { TaskTags } from "./tags.tsx";
 import { TaskLinks } from "./task-links.tsx";
+import { TaskPriorityIcon } from "./task-priority-icon.tsx";
 import { TaskDescription, TaskProgress } from "./task-progress.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -106,7 +107,12 @@ export const TaskOverview = ({
             />
           )}
           <header className="flex flex-col gap-3">
-            <h1 className="font-bold text-2xl">{task.name}</h1>
+            <h1 className="flex items-center gap-2 font-bold text-2xl">
+              {task.priority !== null && (
+                <TaskPriorityIcon priority={task.priority} className="size-5" />
+              )}
+              <span className="min-w-0 break-words">{task.name}</span>
+            </h1>
             <div className="flex flex-wrap gap-2">
               <Button
                 ref={newThreadButton}

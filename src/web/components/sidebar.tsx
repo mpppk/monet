@@ -83,6 +83,7 @@ import {
   TaskDialogs,
   type ThreadPreviewDto,
 } from "./task-dialogs.tsx";
+import { TaskPriorityIcon } from "./task-priority-icon.tsx";
 import { ThreadFilterPanel } from "./thread-filter-panel.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -374,6 +375,7 @@ const TreeRow = ({
   onOpen,
   expandable = true,
   icon,
+  prefix,
   label,
   badge,
   selected = false,
@@ -385,6 +387,8 @@ const TreeRow = ({
   onOpen?: () => void;
   expandable?: boolean;
   icon: ReactNode;
+  /** 名前の直前に置く印（優先度アイコンなど。#406）。 */
+  prefix?: ReactNode;
   label: string;
   badge?: ReactNode;
   selected?: boolean;
@@ -407,6 +411,7 @@ const TreeRow = ({
       >
         {icon}
       </span>
+      {prefix}
       <span className={cn("truncate", selected && "font-medium")}>{label}</span>
       {badge}
     </>
@@ -986,6 +991,16 @@ export const Sidebar = ({
           // 名前を押すとタスクの概要を開く（開閉の状態は変えない。#312）
           onOpen={() => onOpenTask(item.id)}
           icon={<LayoutDashboard />}
+          {...(item.priority !== null
+            ? {
+                prefix: (
+                  <TaskPriorityIcon
+                    priority={item.priority}
+                    className="size-3.5"
+                  />
+                ),
+              }
+            : {})}
           label={item.name}
           selected={openTaskId === item.id}
           {...(badges.length > 0 ? { badge: badges } : {})}
