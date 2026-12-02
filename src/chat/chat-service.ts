@@ -46,6 +46,11 @@ import type {
   RunnerRegistry,
   TooManyRunnersError,
 } from "./runner-registry.ts";
+import {
+  type SubagentData,
+  type SubagentSdkEvent,
+  SubagentTracker,
+} from "./subagent.ts";
 import type { TaskContextBuilder } from "./task-context.ts";
 import { makeTitle } from "./title.ts";
 
@@ -116,6 +121,8 @@ export type ChatMessageMetadata = {
 export type ChatDataParts = {
   /** ツール実行の承認要求（id は approvalId。状態が変わると同じ id で上書きする）。 */
   approval: ApprovalData;
+  /** サブエージェントの実行状況（id は実行キー。進捗・終了で同じ id を上書きする。#416）。 */
+  subagent: SubagentData;
   /** 質問の対象として選んだ回答の一部（ユーザー発話に付ける）。 */
   quote: QuoteData;
 };
@@ -222,6 +229,8 @@ export const createChatService = (deps: {
       mcpServers?: Record<string, McpServerConfig>;
       /** 回答のあとに取れたコンテキストの使用量（#245）。 */
       onContextUsage?: (usage: SDKControlGetContextUsageResponse) => void;
+      /** サブエージェントの開始・進捗・終了イベント（#416）。 */
+      onSubagentEvent?: (event: SubagentSdkEvent) => void;
       /** システムプロンプトに足す指示（出典の付け方。#258）。 */
       appendSystemPrompt?: string;
     },
@@ -406,6 +415,7 @@ export const createChatService = (deps: {
               ]
                 .filter((text) => text !== undefined && text.trim() !== "")
                 .join("\n\n");
+          const subagents = new SubagentTracker();
           const result = streamText({
             model: deps.languageModel(params.model, {
               agent: params.agent ?? "claude-code",
@@ -420,6 +430,17 @@ export const createChatService = (deps: {
                   params.chatId,
                   toContextUsage(usage, new Date()),
                 );
+              },
+              // サブエージェントごとの実行状況をリアルタイムに流し、回答にも残す（#416）
+              onSubagentEvent: (event) => {
+                const updated = subagents.apply(event);
+                if (updated !== undefined) {
+                  writer.write({
+                    type: "data-subagent",
+                    id: updated.id,
+                    data: updated,
+                  });
+                }
               },
             }),
             messages: [{ role: "user", content: params.content }],

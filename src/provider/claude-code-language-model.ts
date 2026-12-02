@@ -11,6 +11,7 @@ import {
   query as sdkQuery,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
+import { isSubagentSdkEvent } from "../chat/subagent.ts";
 import { collectWarnings, readCallOptions } from "./call-options.ts";
 import { collectStream } from "./collect-stream.ts";
 import {
@@ -161,6 +162,13 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
             }
             if (message.type === "rate_limit_event") {
               this.settings.onRateLimit?.(message.rate_limit_info);
+            }
+            if (isSubagentSdkEvent(message)) {
+              try {
+                this.settings.onSubagentEvent?.(message);
+              } catch {
+                // サブエージェントの進捗表示は回答の本体に影響させない
+              }
             }
             for (const part of mapper.map(message)) {
               controller.enqueue(part);

@@ -122,6 +122,7 @@ import {
   SideQuotePreview,
 } from "./side-quote-preview.tsx";
 import { StepGroup, WorkProcess } from "./step-group.tsx";
+import { SubagentStatusCard } from "./subagent-status.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
@@ -424,6 +425,8 @@ const MessageView = ({
             }
           />
         );
+      case "data-subagent":
+        return <SubagentStatusCard key={part.data.id} subagent={part.data} />;
       default:
         return null;
     }
@@ -510,9 +513,11 @@ const MessageView = ({
                   ? ["コメント"]
                   : part.type === "dynamic-tool"
                     ? [part.toolName]
-                    : part.type === "reasoning" && part.text.trim() !== ""
-                      ? ["思考"]
-                      : [],
+                    : part.type === "data-subagent"
+                      ? ["サブエージェント"]
+                      : part.type === "reasoning" && part.text.trim() !== ""
+                        ? ["思考"]
+                        : [],
               ),
             )}
           >
