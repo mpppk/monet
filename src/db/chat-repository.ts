@@ -27,6 +27,7 @@ import {
   chats,
   type MessageRow,
   messages,
+  wikis,
 } from "./schema.ts";
 
 export class ChatNotFoundError extends ErrorFactory({
@@ -418,12 +419,20 @@ export const createChatRepository = (db: Db) => {
     /** スレッドをすべての会話ごと消す。消した会話の id を返す。 */
     deleteGroup: (groupId: string): Result.Result<string[], DatabaseError> =>
       run(() =>
-        db
-          .delete(chats)
-          .where(eq(chats.groupId, groupId))
-          .returning({ id: chats.id })
-          .all()
-          .map((row) => row.id),
+        db.transaction((tx) => {
+          const deleted = tx
+            .delete(chats)
+            .where(eq(chats.groupId, groupId))
+            .returning({ id: chats.id })
+            .all()
+            .map((row) => row.id);
+          tx.delete(wikis)
+            .where(
+              and(eq(wikis.scope, "thread"), eq(wikis.scopeGroupId, groupId)),
+            )
+            .run();
+          return deleted;
+        }),
       ),
 
     /** この会話を開いたことを記録する（スレッドを開き直したときに表示する会話）。 */
@@ -481,7 +490,31 @@ export const createChatRepository = (db: Db) => {
     ): Result.Result<ChatRow, ChatNotFoundError | DatabaseError> =>
       Result.pipe(
         run(() =>
-          db.delete(chats).where(eq(chats.id, chatId)).returning().get(),
+          db.transaction((tx) => {
+            const row = tx
+              .delete(chats)
+              .where(eq(chats.id, chatId))
+              .returning()
+              .get();
+            if (row !== undefined) {
+              const remaining = tx
+                .select({ id: chats.id })
+                .from(chats)
+                .where(eq(chats.groupId, row.groupId))
+                .get();
+              if (remaining === undefined) {
+                tx.delete(wikis)
+                  .where(
+                    and(
+                      eq(wikis.scope, "thread"),
+                      eq(wikis.scopeGroupId, row.groupId),
+                    ),
+                  )
+                  .run();
+              }
+            }
+            return row;
+          }),
         ),
         Result.andThen((row) => requireChat(row, chatId)),
       ),

@@ -38,7 +38,13 @@ const wikiExists = (tx: Tx, wikiId: string): boolean =>
   tx
     .select({ id: wikis.id })
     .from(wikis)
-    .where(and(eq(wikis.id, wikiId), eq(wikis.taskPrivate, false)))
+    .where(
+      and(
+        eq(wikis.id, wikiId),
+        eq(wikis.taskPrivate, false),
+        eq(wikis.scope, "wiki"),
+      ),
+    )
     .get() !== undefined;
 
 /** 環境と同じ名前の Wiki を新しく作る（トランザクションの中で呼ぶ）。 */

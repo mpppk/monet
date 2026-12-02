@@ -381,7 +381,7 @@ type WorkspaceColumn =
   | { kind: "wiki"; request: WikiRequest }
   | {
       kind: "page";
-      taskId: string;
+      taskId: string | null;
       pageId: string;
       /** 閉じたときにフォーカスを戻す要素（開いた用語やリンク）。 */
       returnFocus: HTMLElement | null;
@@ -550,7 +550,7 @@ export const ChatWorkspace = ({
    */
   const openWikiPane = useCallback(
     (
-      taskId: string,
+      taskId: string | null,
       pageId: string,
       from: string,
       options?: { transient?: boolean },
@@ -665,11 +665,12 @@ export const ChatWorkspace = ({
             }
           />
         );
-      case "page":
+      case "page": {
+        const columnTaskId = column.taskId;
         return (
           <WikiPane
             api={props.api}
-            taskId={column.taskId}
+            taskId={columnTaskId}
             pageId={column.pageId}
             revision={wikiRevision}
             taskWikiId={task?.wikiId}
@@ -682,31 +683,38 @@ export const ChatWorkspace = ({
               )
             }
             onOpenPage={(pageId) =>
-              openWikiPane(column.taskId, pageId, column.key)
+              openWikiPane(columnTaskId, pageId, column.key)
             }
-            onAskNote={(title) =>
-              askWikiNote(column.taskId, column.pageId, column.key, title)
+            onAskNote={
+              columnTaskId === null
+                ? undefined
+                : (title) =>
+                    askWikiNote(columnTaskId, column.pageId, column.key, title)
             }
-            onAskSelection={(quote) =>
-              askWikiNote(
-                column.taskId,
-                column.pageId,
-                column.key,
-                quote.sourcePage.title,
-                quote,
-              )
+            onAskSelection={
+              columnTaskId === null
+                ? undefined
+                : (quote) =>
+                    askWikiNote(
+                      columnTaskId,
+                      column.pageId,
+                      column.key,
+                      quote.sourcePage.title,
+                      quote,
+                    )
             }
             {...(props.onWikiPageCreated === undefined
               ? {}
               : { onWikiPageCreated: props.onWikiPageCreated })}
             onOpenFull={
-              onOpenWikiPage === undefined
+              onOpenWikiPage === undefined || columnTaskId === null
                 ? undefined
-                : () => onOpenWikiPage(column.taskId, column.pageId)
+                : () => onOpenWikiPage(columnTaskId, column.pageId)
             }
             onOpenChat={onOpenChat}
           />
         );
+      }
       case "branch":
       case "wiki":
         return (

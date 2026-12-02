@@ -182,7 +182,16 @@ export const WikiTerm = ({
           )}
           {state.status === "ready" && (
             <>
-              <span className="font-semibold">{state.page.title}</span>
+              <span className="flex items-center gap-1.5">
+                <span className="font-semibold">{state.page.title}</span>
+                {state.page.scope !== "wiki" && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {state.page.scope === "thread"
+                      ? "スレッド限定"
+                      : "タスク限定"}
+                  </span>
+                )}
+              </span>
               <span className="text-muted-foreground">
                 {summaryOf(state.page.body) || "説明はまだありません。"}
               </span>

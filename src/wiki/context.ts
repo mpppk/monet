@@ -14,49 +14,86 @@ import {
 import { selectRelevantPages } from "./match.ts";
 import { buildReferenceText } from "./reference.ts";
 
+import { normalizeTerm } from "./terms.ts";
+
 /** 1 ターン分の参照資料と、渡したページ（回答の metadata に残し、引用をリンクにする）。 */
 export type WikiContext = {
   text: string;
   /** 明示的に開いたページが属する Wiki。 */
   wikiId?: string;
-  taskId: string;
+  /** 未所属スレッドのスレッド限定ノートを参照するときは null（#407）。 */
+  taskId: string | null;
   pages: { id: string; title: string }[];
   excerpted?: boolean;
 };
 
+/** 参照資料の取得対象（#407）。文字列は後方互換のため taskId として扱う。 */
+export type WikiContextTarget =
+  | string
+  | { groupId: string; taskId: string | null };
+
 export type WikiContextBuilder = (
-  taskId: string,
+  target: WikiContextTarget,
   question: string,
 ) => WikiContext | undefined;
 
+/** 同名のノート（タイトルの正規化一致）があるときは先の要素（範囲が狭いノート）を優先する。 */
+const dedupeByPriority = (pages: readonly WikiPageRow[]): WikiPageRow[] => {
+  const seen = new Set<string>();
+  const unique: WikiPageRow[] = [];
+  for (const page of pages) {
+    const key = normalizeTerm(page.title);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(page);
+  }
+  return unique;
+};
+
 /**
- * 質問に関係する、タスクが参照する Wiki のページを選び、参照資料にする。
- * 関係するページが無いとき、Wiki の読み込みに失敗したときは undefined（通常どおり生成する）。
+ * 質問に関係するノート（スレッド限定・タスク限定・利用中の Wiki）を選び、参照資料にする（#407）。
+ * 関係するページが無いとき、読み込みに失敗したときは undefined（通常どおり生成する）。
  */
 export const createWikiContextBuilder =
   (
-    wiki: Pick<WikiRepository, "listPages">,
+    wiki: Pick<WikiRepository, "listPages"> &
+      Partial<Pick<WikiRepository, "listAccessiblePages">>,
     tasks: Pick<TaskRepository, "getTask">,
     onError: (error: unknown) => void = (error) =>
       console.warn("Wiki の参照資料を作れませんでした:", error),
   ): WikiContextBuilder =>
-  (taskId, question) => {
+  (target, question) => {
     try {
-      const task = tasks.getTask(taskId);
-      if (Result.isFailure(task)) {
-        onError(task.error);
+      const groupId = typeof target === "string" ? undefined : target.groupId;
+      const taskId = typeof target === "string" ? target : target.taskId;
+      let activeWikiId: string | null = null;
+      if (taskId !== null) {
+        const task = tasks.getTask(taskId);
+        if (Result.isFailure(task)) {
+          onError(task.error);
+          return undefined;
+        }
+        activeWikiId = wikiIdOf(task.value);
+      }
+      let pagesResult: Result.Result<WikiPageRow[], DatabaseError>;
+      if (groupId !== undefined && wiki.listAccessiblePages !== undefined) {
+        pagesResult = wiki.listAccessiblePages({
+          groupId,
+          taskId,
+          activeWikiId,
+        });
+      } else {
+        if (activeWikiId === null) return undefined;
+        pagesResult = wiki.listPages(activeWikiId);
+      }
+      if (Result.isFailure(pagesResult)) {
+        onError(pagesResult.error);
         return undefined;
       }
-      const wikiId = wikiIdOf(task.value);
-      // Wiki を使わない環境のタスクには参照資料を付けない（#232）
-      if (wikiId === null) return undefined;
-      const pages = wiki.listPages(wikiId);
-      if (Result.isFailure(pages)) {
-        onError(pages.error);
-        return undefined;
-      }
+      const candidates = dedupeByPriority(pagesResult.value);
+      if (candidates.length === 0) return undefined;
       const reference = buildReferenceText(
-        selectRelevantPages(pages.value, question),
+        selectRelevantPages(candidates, question),
       );
       return reference === undefined
         ? undefined

@@ -1,0 +1,340 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+const TOKEN = "e2e-token";
+
+const open = async (page: Page) => {
+  await page.goto(`/#token=${TOKEN}`);
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+};
+
+const openComposer = async (page: Page) => {
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  const opener = page
+    .getByRole("region", { name: "メインのチャット" })
+    .getByTestId("open-composer");
+  await expect(box.or(opener).first()).toBeVisible();
+  if (!(await box.isVisible())) {
+    await opener.click({ timeout: 3_000 }).catch(() => {});
+  }
+  await expect(box).toBeVisible();
+};
+
+const send = async (page: Page, text: string) => {
+  await openComposer(page);
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill(text);
+  await box.press("Enter");
+};
+
+const selectTextIn = async (container: Locator, text: string) => {
+  await container.evaluate((el, needle) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node: Node | null = walker.nextNode();
+    while (node !== null) {
+      const idx = node.textContent?.indexOf(needle) ?? -1;
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + needle.length);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        return;
+      }
+      node = walker.nextNode();
+    }
+    throw new Error(`Text not found: ${needle}`);
+  }, text);
+};
+
+const createNewThreadFor = async (
+  page: Page,
+  ownerSelector: string,
+): Promise<string> => {
+  const before = page.url();
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const row = tree.locator(`${ownerSelector} > div.group`);
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
+  await row.getByRole("button", { name: /に新しいスレッド$/ }).click();
+  await expect(page).not.toHaveURL(before);
+  await expect(page).toHaveURL(/\/c\/.+/);
+  return new URL(page.url()).pathname.replace(/^\/c\//, "");
+};
+
+test.describe("回答からスレッド限定・タスク限定ノートを作成する（#407）", () => {
+  test("未所属スレッドでスレッド限定ノートを作成でき、同じスレッドの分岐やタスク移動後も開ける", async ({
+    page,
+  }) => {
+    await open(page);
+    const chatId = await createNewThreadFor(page, "li[data-unassigned]");
+
+    await send(page, "スレッド限定の分散ロックについて");
+    const main = page.getByRole("main");
+    await expect(
+      main.getByText("了解: スレッド限定の分散ロックについて"),
+    ).toBeVisible();
+
+    const answer = main.locator("[data-assistant-message]").last();
+    await selectTextIn(answer, "分散ロック");
+
+    const popup = main.getByRole("toolbar", { name: "選択範囲の操作" });
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    const menu = popup.getByRole("menu", { name: "ノートの作成先" });
+    await expect(menu.getByRole("menuitem")).toHaveText([
+      "このスレッドだけに作成",
+    ]);
+    await menu
+      .getByRole("menuitem", { name: "このスレッドだけに作成" })
+      .click();
+
+    const term = main.locator("button[data-wiki-term]", {
+      hasText: "分散ロック",
+    });
+    await expect(term).toBeVisible();
+    await term.click();
+
+    const pane = page.getByRole("complementary", { name: "ノート" });
+    await expect(pane).toContainText("スレッド限定ノート");
+    await expect(pane).toContainText("分散ロック は回答に出てきた語。");
+    await expect(pane.getByRole("button", { name: "Wiki で開く" })).toHaveCount(
+      0,
+    );
+    await pane.getByRole("button", { name: "ノートを閉じる" }).click();
+
+    // 同じスレッドの分岐（サイドチャット）からも AI 参照・用語リンクで開ける
+    await selectTextIn(answer, "スレッド限定");
+    await popup.getByRole("button", { name: "質問", exact: true }).click();
+    await popup.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    const sideBox = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    await sideBox.fill("分散ロックの補足を教えて");
+    await sideBox.press("Enter");
+    const sideTerm = side.locator("button[data-wiki-term]", {
+      hasText: "分散ロック",
+    });
+    await expect(sideTerm).toBeVisible();
+    // 分岐の AI にもスレッド限定ノートが参照資料として渡される
+    await expect(
+      side.getByRole("navigation", { name: "参照した Wiki" }),
+    ).toContainText("分散ロック");
+    await sideTerm.click();
+    await expect(pane).toContainText("スレッド限定ノート");
+    await expect(pane).toContainText("分散ロック は回答に出てきた語。");
+    await pane.getByRole("button", { name: "ノートを閉じる" }).click();
+
+    // あとからこのスレッドをタスクに移動しても、スレッド限定ノートは紐づいたまま開ける
+    const taskRes = await page.request.post("/orpc/tasks/create", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json: { name: `スレッド移行先-${Date.now()}` } },
+    });
+    expect(taskRes.ok()).toBe(true);
+    const { json: task } = await taskRes.json();
+    const moveRes = await page.request.post("/orpc/chats/setTask", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json: { id: chatId, taskId: task.id } },
+    });
+    expect(moveRes.ok()).toBe(true);
+
+    await page.goto(`/c/${chatId}`);
+    const movedTerm = page
+      .getByRole("main")
+      .locator("button[data-wiki-term]", { hasText: "分散ロック" });
+    await expect(movedTerm).toBeVisible();
+    await movedTerm.click();
+    await expect(pane).toContainText("スレッド限定ノート");
+  });
+
+  test("タスク所属スレッドではタスク限定ノートを作成でき、同じタスクの別スレッドから開け、Wiki 一覧や別タスクには出ない", async ({
+    page,
+  }) => {
+    await open(page);
+
+    // 1. Wiki ありタスク A と別タスク B を作成
+    const taskARes = await page.request.post("/orpc/tasks/create", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json: { name: `タスク限定検証A-${Date.now()}` } },
+    });
+    expect(taskARes.ok()).toBe(true);
+    const { json: taskA } = await taskARes.json();
+
+    const taskBRes = await page.request.post("/orpc/tasks/create", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json: { name: `タスク限定検証B-${Date.now()}` } },
+    });
+    expect(taskBRes.ok()).toBe(true);
+    const { json: taskB } = await taskBRes.json();
+
+    // Wiki に同名ノート「合意形成」を先に作っておき、あとでタスク限定ノートが優先されることも確認する
+    const wikiNoteRes = await page.request.post("/orpc/wiki/create", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: {
+        json: {
+          taskId: taskA.id,
+          title: "合意形成",
+          aliases: [],
+          body: "これは Wiki 側の合意形成ノートです。",
+        },
+      },
+    });
+    expect(wikiNoteRes.ok()).toBe(true);
+
+    await page.reload();
+    await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+
+    await createNewThreadFor(page, `li[data-task-id="${taskA.id}"]`);
+    await send(page, "合意形成とサーキットブレーカーについて");
+    const main = page.getByRole("main");
+    const answer = main.locator("[data-assistant-message]").last();
+    await expect(answer).toContainText("サーキットブレーカーについて");
+
+    await selectTextIn(answer, "サーキットブレーカー");
+    const popup = main.getByRole("toolbar", { name: "選択範囲の操作" });
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    const menu = popup.getByRole("menu", { name: "ノートの作成先" });
+    // タスク所属＋Wikiあり → タスク限定とWikiのみ（スレッド限定は出ない）
+    await expect(menu.getByRole("menuitem")).toHaveText([
+      "このタスクだけに作成",
+      "Wikiに作成",
+    ]);
+    await menu.getByRole("menuitem", { name: "このタスクだけに作成" }).click();
+
+    const taskTerm = main.locator("button[data-wiki-term]", {
+      hasText: "サーキットブレーカー",
+    });
+    await expect(taskTerm).toBeVisible();
+    await taskTerm.click();
+    const pane = page.getByRole("complementary", { name: "ノート" });
+    await expect(pane).toContainText("タスク限定ノート");
+    await expect(pane).toContainText(
+      "サーキットブレーカー は回答に出てきた語。",
+    );
+    await expect(pane.getByRole("button", { name: "Wiki で開く" })).toHaveCount(
+      0,
+    );
+    await pane.getByRole("button", { name: "ノートを閉じる" }).click();
+
+    // 同名のタスク限定ノート「合意形成」を作ると、Wiki 側ではなくタスク限定が優先して開く
+    await selectTextIn(answer, "合意形成");
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    await popup.getByRole("menuitem", { name: "このタスクだけに作成" }).click();
+    // タスク限定版が生成され、クリックするとタスク限定ノートが開く
+    await expect(main.locator("[data-wiki-term-pending]")).toHaveCount(0);
+    await expect(async () => {
+      await main
+        .locator("button[data-wiki-term]", { hasText: "合意形成" })
+        .first()
+        .click();
+      await expect(pane).toContainText("タスク限定ノート", { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+    await expect(pane).toContainText("合意形成 は回答に出てきた語。");
+    await pane.getByRole("button", { name: "ノートを閉じる" }).click();
+
+    // 同じタスクの別スレッドからもタスク限定ノートを開ける
+    await createNewThreadFor(page, `li[data-task-id="${taskA.id}"]`);
+    await send(page, "別スレッドでサーキットブレーカーを確認");
+    const secondAnswer = main.locator("[data-assistant-message]").last();
+    await expect(secondAnswer).toContainText("サーキットブレーカー");
+    const secondThreadTerm = main.locator("button[data-wiki-term]", {
+      hasText: "サーキットブレーカー",
+    });
+    await expect(secondThreadTerm).toBeVisible();
+    await secondThreadTerm.click();
+    await expect(pane).toContainText("タスク限定ノート");
+    await pane.getByRole("button", { name: "ノートを閉じる" }).click();
+
+    // 別タスク B のスレッドでは表示されない
+    await createNewThreadFor(page, `li[data-task-id="${taskB.id}"]`);
+    await send(page, "別タスクでサーキットブレーカーを確認");
+    await expect(
+      main.getByText("了解: 別タスクでサーキットブレーカーを確認"),
+    ).toBeVisible();
+    await expect(
+      main.locator("button[data-wiki-term]", {
+        hasText: "サーキットブレーカー",
+      }),
+    ).toHaveCount(0);
+
+    // タスク A の Wiki 一覧にも表示されない
+    await page.goto(`/t/${taskA.id}/wiki`);
+    const wikiNav = page.getByRole("navigation", { name: "ノート一覧" });
+    await expect(wikiNav.getByText("合意形成")).toBeVisible();
+    await expect(wikiNav.getByText("サーキットブレーカー")).toHaveCount(0);
+  });
+
+  test("利用中の Wiki がないタスクでは「このタスクだけに作成」だけが表示され作成できる", async ({
+    page,
+  }) => {
+    await open(page);
+    const customDir = mkdtempSync(path.join(tmpdir(), "monet-nowiki-env-"));
+    try {
+      const envRes = await page.request.post("/orpc/environments/create", {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+        data: {
+          json: {
+            name: `Wikiなし環境-${Date.now()}`,
+            directories: [customDir],
+            wikiId: null,
+          },
+        },
+      });
+      expect(envRes.ok()).toBe(true);
+      const { json: env } = await envRes.json();
+
+      const taskRes = await page.request.post("/orpc/tasks/create", {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+        data: {
+          json: {
+            name: `Wikiなしタスク-${Date.now()}`,
+            environmentId: env.id,
+          },
+        },
+      });
+      expect(taskRes.ok()).toBe(true);
+      const { json: task } = await taskRes.json();
+
+      await page.reload();
+      await expect(
+        page.locator('main[data-claude-state="ready"]'),
+      ).toBeVisible();
+
+      await createNewThreadFor(page, `li[data-task-id="${task.id}"]`);
+      await send(page, "バックプレッシャーの設計");
+      const main = page.getByRole("main");
+      await expect(
+        main.getByText("了解: バックプレッシャーの設計"),
+      ).toBeVisible();
+
+      const answer = main.locator("[data-assistant-message]").last();
+      await selectTextIn(answer, "バックプレッシャー");
+      const popup = main.getByRole("toolbar", { name: "選択範囲の操作" });
+      await popup.getByRole("button", { name: "ノートを作成" }).click();
+      const menu = popup.getByRole("menu", { name: "ノートの作成先" });
+      await expect(menu.getByRole("menuitem")).toHaveText([
+        "このタスクだけに作成",
+      ]);
+      await menu
+        .getByRole("menuitem", { name: "このタスクだけに作成" })
+        .click();
+
+      const term = main.locator("button[data-wiki-term]", {
+        hasText: "バックプレッシャー",
+      });
+      await expect(term).toBeVisible();
+      await term.click();
+      const pane = page.getByRole("complementary", { name: "ノート" });
+      await expect(pane).toContainText("タスク限定ノート");
+      await expect(pane).toContainText(
+        "バックプレッシャー は回答に出てきた語。",
+      );
+    } finally {
+      rmSync(customDir, { recursive: true, force: true });
+    }
+  });
+});

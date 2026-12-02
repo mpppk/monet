@@ -7,8 +7,10 @@ import type { Db } from "./index.ts";
 import {
   type WikiPageQaRow,
   type WikiPageRow,
+  type WikiScope,
   wikiPageQas,
   wikiPages,
+  wikis,
 } from "./schema.ts";
 import {
   recordVersion,
@@ -25,10 +27,10 @@ export class WikiPageNotFoundError extends ErrorFactory({
 const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
 
-const requirePage = (
-  row: WikiPageRow | undefined,
+const requirePage = <T extends WikiPageRow>(
+  row: T | undefined,
   pageId: string,
-): Result.Result<WikiPageRow, WikiPageNotFoundError> =>
+): Result.Result<T, WikiPageNotFoundError> =>
   row === undefined
     ? Result.fail(new WikiPageNotFoundError({ pageId }))
     : Result.succeed(row);
@@ -38,6 +40,9 @@ export type WikiPageInput = {
   aliases: string[];
   body: string;
 };
+
+/** 公開範囲（wiki / task / thread）を含めたページ行（#407）。 */
+export type ScopedWikiPage = WikiPageRow & { scope: WikiScope };
 
 /** Wiki ページの永続化。ページは Wiki（複数のタスクで共有できる）に属する。 */
 export const createWikiRepository = (db: Db) => ({
@@ -92,6 +97,143 @@ export const createWikiRepository = (db: Db) => ({
         .all(),
     ),
 
+  /** スレッド限定ノートの格納先 Wiki ID を返す（無ければ作る。#407）。 */
+  ensureThreadScopeWiki: (
+    groupId: string,
+  ): Result.Result<string, DatabaseError> =>
+    run(() =>
+      db.transaction((tx) => {
+        const existing = tx
+          .select({ id: wikis.id })
+          .from(wikis)
+          .where(
+            and(eq(wikis.scope, "thread"), eq(wikis.scopeGroupId, groupId)),
+          )
+          .get();
+        if (existing !== undefined) return existing.id;
+        const id = crypto.randomUUID();
+        const now = new Date();
+        tx.insert(wikis)
+          .values({
+            id,
+            name: "スレッド限定ノート",
+            taskPrivate: true,
+            scope: "thread",
+            scopeGroupId: groupId,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+        return id;
+      }),
+    ),
+
+  /** タスク限定ノートの格納先 Wiki ID を返す（無ければ作る。#407）。 */
+  ensureTaskScopeWiki: (taskId: string): Result.Result<string, DatabaseError> =>
+    run(() =>
+      db.transaction((tx) => {
+        const existing = tx
+          .select({ id: wikis.id })
+          .from(wikis)
+          .where(and(eq(wikis.scope, "task"), eq(wikis.scopeTaskId, taskId)))
+          .get();
+        if (existing !== undefined) return existing.id;
+        const id = crypto.randomUUID();
+        const now = new Date();
+        tx.insert(wikis)
+          .values({
+            id,
+            name: "タスク限定ノート",
+            taskPrivate: true,
+            scope: "task",
+            scopeTaskId: taskId,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+        return id;
+      }),
+    ),
+
+  /** スレッド限定ノート一覧（タイトル順。#407）。 */
+  listThreadScopePages: (
+    groupId: string,
+  ): Result.Result<WikiPageRow[], DatabaseError> =>
+    run(() =>
+      db
+        .select({ page: wikiPages })
+        .from(wikiPages)
+        .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
+        .where(and(eq(wikis.scope, "thread"), eq(wikis.scopeGroupId, groupId)))
+        .orderBy(asc(wikiPages.title))
+        .all()
+        .map((row) => row.page),
+    ),
+
+  /** タスク限定ノート一覧（タイトル順。#407）。 */
+  listTaskScopePages: (
+    taskId: string,
+  ): Result.Result<WikiPageRow[], DatabaseError> =>
+    run(() =>
+      db
+        .select({ page: wikiPages })
+        .from(wikiPages)
+        .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
+        .where(and(eq(wikis.scope, "task"), eq(wikis.scopeTaskId, taskId)))
+        .orderBy(asc(wikiPages.title))
+        .all()
+        .map((row) => row.page),
+    ),
+
+  /**
+   * 会話から参照できるノートを優先順（スレッド限定 → タスク限定 → Wiki）で返す（#407）。
+   * 同じ名前が複数範囲にあるときは、先の要素（範囲が狭いノート）が優先される。
+   */
+  listAccessiblePages: (input: {
+    groupId: string;
+    taskId: string | null;
+    activeWikiId: string | null;
+  }): Result.Result<ScopedWikiPage[], DatabaseError> =>
+    run(() => {
+      const threadPages = db
+        .select({ page: wikiPages })
+        .from(wikiPages)
+        .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
+        .where(
+          and(eq(wikis.scope, "thread"), eq(wikis.scopeGroupId, input.groupId)),
+        )
+        .orderBy(asc(wikiPages.title))
+        .all()
+        .map((row): ScopedWikiPage => ({ ...row.page, scope: "thread" }));
+      const taskPages =
+        input.taskId === null
+          ? []
+          : db
+              .select({ page: wikiPages })
+              .from(wikiPages)
+              .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
+              .where(
+                and(
+                  eq(wikis.scope, "task"),
+                  eq(wikis.scopeTaskId, input.taskId),
+                ),
+              )
+              .orderBy(asc(wikiPages.title))
+              .all()
+              .map((row): ScopedWikiPage => ({ ...row.page, scope: "task" }));
+      const wikiPageRows =
+        input.activeWikiId === null
+          ? []
+          : db
+              .select()
+              .from(wikiPages)
+              .where(eq(wikiPages.wikiId, input.activeWikiId))
+              .orderBy(asc(wikiPages.title))
+              .all()
+              .map((row): ScopedWikiPage => ({ ...row, scope: "wiki" }));
+      return [...threadPages, ...taskPages, ...wikiPageRows];
+    }),
+
   getPage: (
     pageId: string,
   ): Result.Result<WikiPageRow, WikiPageNotFoundError | DatabaseError> =>
@@ -99,6 +241,25 @@ export const createWikiRepository = (db: Db) => ({
       run(() =>
         db.select().from(wikiPages).where(eq(wikiPages.id, pageId)).get(),
       ),
+      Result.andThen((row) => requirePage(row, pageId)),
+    ),
+
+  /** ページと公開範囲（wiki / task / thread）を返す（#407）。 */
+  getPageWithScope: (
+    pageId: string,
+  ): Result.Result<ScopedWikiPage, WikiPageNotFoundError | DatabaseError> =>
+    Result.pipe(
+      run(() => {
+        const row = db
+          .select({ page: wikiPages, scope: wikis.scope })
+          .from(wikiPages)
+          .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
+          .where(eq(wikiPages.id, pageId))
+          .get();
+        return row === undefined
+          ? undefined
+          : { ...row.page, scope: row.scope };
+      }),
       Result.andThen((row) => requirePage(row, pageId)),
     ),
 

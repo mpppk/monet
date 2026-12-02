@@ -1040,12 +1040,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                       )}
                       onSelectBranch={select}
                       onOpenChat={select}
-                      // Wiki を使わない環境のタスクでは、回答からノートを作れない（#232）
-                      {...(tasks?.find(
-                        (item) => item.id === workspace.chat.taskId,
-                      )?.wikiId === null
-                        ? {}
-                        : { onWikiPageCreated: () => void wiki.refresh() })}
+                      onWikiPageCreated={() => void wiki.refresh()}
                       {...(focus?.chatId === workspace.chat.id
                         ? { focusMessage: focus }
                         : {})}

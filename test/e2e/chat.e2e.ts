@@ -6278,12 +6278,17 @@ test("回答の選択範囲から AI で Wiki のページを作り、チャッ�
   const createPage = popup.getByRole("button", { name: "ノートを作成" });
   const lastAnswer = page.locator("[data-assistant-message]").last();
 
-  // タスクに属さない会話では押せない
+  // 未所属スレッドでは「このスレッドだけに作成」だけが選べる（#407）
   await newChat(page);
   await send(page, "分散トランザクション");
   await idle(page);
   await selectLastAnswerParagraph(page);
-  await expect(createPage).toBeDisabled();
+  await expect(createPage).toBeEnabled();
+  await createPage.click();
+  const createMenu = popup.getByRole("menu", { name: "ノートの作成先" });
+  await expect(createMenu.getByRole("menuitem")).toHaveText([
+    "このスレッドだけに作成",
+  ]);
 
   await createTask(page, "ページ作成の検証");
   await newChat(page);
@@ -6297,9 +6302,10 @@ test("回答の選択範囲から AI で Wiki のページを作り、チャッ�
   });
   await messageInput.fill("まだ送っていない質問");
 
-  // 語句を選んで作ると、画面を移らずに生成中の表示になり、できたら用語になる
+  // 語句を選んで「Wikiに作成」を選ぶと、画面を移らずに生成中の表示になり、できたら用語になる
   await selectAnswerText(lastAnswer, "冪等性キー");
   await createPage.click();
+  await popup.getByRole("menuitem", { name: "Wikiに作成" }).click();
   const generating = main.locator("[data-wiki-term-pending]", {
     hasText: "冪等性キー",
   });
@@ -6335,6 +6341,7 @@ test("回答の選択範囲から AI で Wiki のページを作り、チャッ�
   // 同じ名前のページがあれば、作らずに知らせる
   await selectAnswerText(lastAnswer, "冪等性キー");
   await createPage.click();
+  await popup.getByRole("menuitem", { name: "Wikiに作成" }).click();
   await expect(
     main.getByRole("status").filter({
       hasText: "「冪等性キー」のノートはすでにあります。",
@@ -6347,6 +6354,7 @@ test("回答の選択範囲から AI で Wiki のページを作り、チャッ�
   await idle(page);
   await selectAnswerText(lastAnswer, "失敗する語句");
   await createPage.click();
+  await popup.getByRole("menuitem", { name: "Wikiに作成" }).click();
   await expect(
     main.getByRole("alert").filter({
       hasText: "「失敗する語句」のノートを作成できませんでした。",
