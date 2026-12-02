@@ -10,6 +10,7 @@ import {
   defaultComponents,
   defaultRehypePlugins,
   defaultRemarkPlugins,
+  type PluginConfig,
   Streamdown,
 } from "streamdown";
 import {
@@ -25,10 +26,17 @@ import { rehypeCosenseLinks } from "../lib/rehype-cosense-links.ts";
 import { isPendingTermId, rehypeWikiTerms } from "../lib/rehype-wiki-terms.ts";
 import type { TaskLinks } from "../lib/task-links.ts";
 import { CitationBadge } from "./citation-badge.tsx";
+import { CosenseBlock } from "./cosense-block.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
 import { WikiTerm } from "./wiki-term.tsx";
 
-const plugins = { code, math, mermaid, cjk };
+const plugins: PluginConfig = {
+  code,
+  math,
+  mermaid,
+  cjk,
+  renderers: [{ language: "cosense", component: CosenseBlock }],
+};
 
 /** チャットでは 1 行ずつの改行をそのまま改行として表示する（CommonMark では空白になる）。 */
 const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkBreaks];

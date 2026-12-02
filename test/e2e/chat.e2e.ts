@@ -8953,3 +8953,63 @@ test("閉じた回答は要約を幅いっぱいに出し、分岐のアイコ�
   expect(Math.round(toggleBox.width)).toBe(Math.round(answerBox.width));
   await expect(question).toBeVisible();
 });
+
+test("cosense コードブロックをチャット回答と Wiki ノートの両方で太字と階層付き箇条書きとして表示する（#410）", async ({
+  page,
+}) => {
+  await open(page);
+  const cosenseSample = [
+    "```cosense",
+    "[* リリース準備]",
+    " 変更点を確認する",
+    "  [[テスト]]を実行する",
+    " リリースノートを書く",
+    "",
+    "[/ 斜体]はそのまま表示する",
+    "```",
+  ].join("\n");
+
+  const expectCosenseBlock = async (scope: Locator) => {
+    const block = scope.locator("[data-cosense-block]");
+    await expect(block).toHaveCount(1);
+    await expect(block.locator("strong")).toHaveText([
+      "リリース準備",
+      "テスト",
+    ]);
+    const topItems = block.locator("div > ul > li");
+    await expect(topItems).toHaveCount(2);
+    await expect(topItems.nth(0).locator("> span")).toHaveText(
+      "変更点を確認する",
+    );
+    await expect(topItems.nth(0).locator("> ul > li > span")).toHaveText(
+      "テストを実行する",
+    );
+    await expect(topItems.nth(1).locator("> span")).toHaveText(
+      "リリースノートを書く",
+    );
+    await expect(block).toContainText("[/ 斜体]はそのまま表示する");
+  };
+
+  // 1) チャット回答でレンダリングされる
+  await newChat(page);
+  await send(page, `出力して\n\n${cosenseSample}`);
+  await idle(page);
+  const answer = page.getByRole("main").locator("[data-assistant-message]");
+  await expectCosenseBlock(answer);
+
+  // 2) Wiki ノートでも同じようにレンダリングされる
+  await createTask(page, "Cosense表示の確認");
+  await openWiki(page, "Cosense表示の確認");
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page
+    .getByRole("textbox", { name: "ノートのタイトル" })
+    .fill("Cosenseメモ");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill(`メモの本文:\n\n${cosenseSample}`);
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Cosenseメモ" }),
+  ).toBeVisible();
+  await expectCosenseBlock(page.getByRole("main"));
+});
