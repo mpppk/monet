@@ -980,6 +980,15 @@ const editTask = async (page: Page) => {
   await expect(finish).toBeVisible();
 };
 
+/** タスクの概要の「編集を終了」で閲覧モードに戻る（待っている変更は保存される）。 */
+const finishEditing = async (page: Page) => {
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "編集を終了" }).click();
+  await expect(
+    main.getByRole("button", { name: "編集", exact: true }),
+  ).toBeVisible();
+};
+
 const createTask = async (page: Page, name: string) => {
   await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
   await page.getByRole("textbox", { name: "タスクの名前" }).fill(name);
@@ -1161,6 +1170,7 @@ test("ゴールの実行による状態の変化も、タスク管理スレッ�
     .getByRole("textbox", { name: "ゴール" })
     .fill("テストがすべて通る");
   await expectProgressSaved(page);
+  await finishEditing(page);
   const panel = page.getByRole("region", { name: "ゴールの実行" });
   await panel.getByRole("button", { name: "実行" }).click();
   await expect(
@@ -3049,11 +3059,11 @@ test("ゴールと進捗メモは保存ボタンなしで自動保存し、移�
   await editTask(page);
   await expect(note).toHaveValue("失敗しても残るメモ");
 
-  // ゴールを編集してすぐ実行すると、保存してから編集後のゴールで実行する
-  await expect(
-    panel.getByText("ゴールを保存してから実行してください。"),
-  ).toHaveCount(0);
+  // 編集モードでは実行できない（#392）。ゴールを編集してすぐ「編集を終了」すると、
+  // 保存してから閲覧モードに戻り、編集後のゴールで実行できる
   await goal.fill("すぐに実行するゴール");
+  await expect(panel.getByRole("button", { name: /実行$/ })).toHaveCount(0);
+  await finishEditing(page);
   await panel.getByRole("button", { name: "実行" }).click();
   await expect(page).toHaveURL(/\/c\/.+/);
   await expect(page.getByText("Goal set: すぐに実行するゴール")).toBeVisible();
@@ -3531,6 +3541,55 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
 });
 
+test("ゴールの「実行」「停止」は閲覧モードでゴールの本文の横に出し、編集モードでは「実行」を出さない（#392）", async ({
+  page,
+}) => {
+  const main = page.getByRole("main");
+  const goalRow = main.locator("dd", {
+    has: page.locator('[data-task-field="goal"]'),
+  });
+  const run = page.getByRole("region", { name: "ゴールの実行" });
+
+  await open(page);
+  await createTask(page, "ゴールの横の実行");
+  await page
+    .getByRole("textbox", { name: "ゴール" })
+    .fill("要確認が必要な作業を終える");
+  await expectProgressSaved(page);
+  // 編集モードでは「実行」「再実行」を出さない
+  await expect(main.getByRole("button", { name: /実行$/ })).toHaveCount(0);
+
+  // 閲覧モードに戻ると、保存済みのゴールの横に「実行」が出る。独立した見出しは無い
+  await finishEditing(page);
+  await expect(goalRow.getByRole("button", { name: "実行" })).toBeVisible();
+  await expect(main.getByText("ゴールの実行", { exact: true })).toHaveCount(0);
+  await goalRow.getByRole("button", { name: "実行" }).click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(page.getByText("どちらの方針で進めますか？")).toBeVisible();
+  await idle(page);
+
+  // 実行中は、ゴールの近くから停止・スレッドへの移動ができる
+  await rowAction(
+    taskRow(page, "ゴールの横の実行"),
+    "「ゴールの横の実行」の概要を開く",
+  );
+  await expect(goalRow.getByTestId("goal-run-state")).toHaveText("要確認");
+  await expect(goalRow.getByRole("button", { name: "停止" })).toBeVisible();
+  await expect(
+    goalRow.getByRole("button", { name: "実行中のスレッドを開く" }),
+  ).toBeVisible();
+  // 編集モードでも停止はできるが、「実行」「再実行」は出さない
+  await editTask(page);
+  await expect(run.getByRole("button", { name: "停止" })).toBeVisible();
+  await expect(main.getByRole("button", { name: /実行$/ })).toHaveCount(0);
+  await run.getByRole("button", { name: "停止" }).click();
+  await expect(run.getByTestId("goal-run-state")).toHaveText("停止");
+  await expect(main.getByRole("button", { name: /実行$/ })).toHaveCount(0);
+  // 閲覧モードに戻ると「再実行」できる
+  await finishEditing(page);
+  await expect(goalRow.getByRole("button", { name: "再実行" })).toBeEnabled();
+});
+
 test("ゴールを実行すると /goal のスレッドを作って開き、実行状況でタスクの進捗を自動で更新する（#198）", async ({
   page,
 }) => {
@@ -3540,9 +3599,9 @@ test("ゴールを実行すると /goal のスレッドを作って開き、実�
   /** ゴールを保存して実行し、作られたスレッドに移る。 */
   const runGoal = async (task: string, goal: string) => {
     await createTask(page, task);
-    await expect(panel.getByRole("button", { name: "実行" })).toBeDisabled();
     await page.getByRole("textbox", { name: "ゴール" }).fill(goal);
     await expectProgressSaved(page);
+    await finishEditing(page);
     await panel.getByRole("button", { name: "実行" }).click();
     await expect(page).toHaveURL(/\/c\/.+/);
     await expect(page.getByText(`Goal set: ${goal}`)).toBeVisible();
@@ -3599,6 +3658,7 @@ test("ゴールを実行すると /goal のスレッドを作って開き、実�
   await expect(panel.getByTestId("goal-run-reason")).toHaveText(
     "条件が矛盾しているため達成できません",
   );
+  await finishEditing(page);
   await expect(panel.getByRole("button", { name: "再実行" })).toBeEnabled();
 
   // ツールの承認待ちは要確認。カンバンの要確認の列にも出る。承認すると進み、達成で完了
