@@ -69,10 +69,12 @@ const isBody = (part: AnswerPart) =>
   part.type === "text" && (part.text ?? "").trim() !== "";
 const isTool = (part: AnswerPart) =>
   part.type === "dynamic-tool" || part.type.startsWith("tool-");
-/** 作業の経過として畳む中身（本文・ツール・思考・承認の結果）か。 */
+const isSubagent = (part: AnswerPart) => part.type === "data-subagent";
+/** 作業の経過として畳む中身（本文・ツール・サブエージェント・思考・承認の結果）か。 */
 const isWork = (part: AnswerPart) =>
   isBody(part) ||
   isTool(part) ||
+  isSubagent(part) ||
   (part.type === "reasoning" && (part.text ?? "").trim() !== "") ||
   part.type === "data-approval";
 
@@ -82,8 +84,8 @@ const isWork = (part: AnswerPart) =>
  *
  * - 正常に終わった回答だけが対象（生成中・中断・エラーは undefined。そこまでの出力をそのまま出す）
  * - プロバイダーが本文に途中のコメントか最終回答かを付けていれば（Codex の phase）、それに従う
- * - そうでなければ、最後のツールの実行のあとに続く本文のブロックをすべて最終回答とする。
- *   ツールの実行が無い・ツールの実行のあとに本文が無いときは畳まない
+ * - そうでなければ、最後のツール・サブエージェントの実行のあとに続く本文のブロックをすべて最終回答とする。
+ *   ツール・サブエージェントの実行が無い・そのあとに本文が無いときは畳まない
  *   （1 つの本文のブロックに途中のコメントと結論が混ざっていても、ブロックは分けない）
  */
 export const finalAnswerStart = (
@@ -99,7 +101,9 @@ export const finalAnswerStart = (
     );
     return start >= 0 && hasWorkBefore(start) ? start : undefined;
   }
-  const lastTool = parts.findLastIndex(isTool);
+  const lastTool = parts.findLastIndex(
+    (part) => isTool(part) || isSubagent(part),
+  );
   if (lastTool < 0) return undefined;
   const start = parts.findIndex((part, i) => i > lastTool && isBody(part));
   return start >= 0 ? start : undefined;

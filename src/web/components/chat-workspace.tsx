@@ -6,6 +6,7 @@ import {
 } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type { AnswerQuote, WikiPageQuote } from "../../chat/quote.ts";
+import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import type { SendSettings } from "../lib/chat-transport.ts";
@@ -15,6 +16,7 @@ import { markComposing } from "../lib/composer-open.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
+import { useSlashCommands } from "../lib/slash-commands.ts";
 import { ChatView, type ChatViewProps, QuoteBlock } from "./chat-view.tsx";
 import { ColumnStack } from "./column-stack.tsx";
 import { Composer } from "./composer.tsx";
@@ -48,6 +50,9 @@ export const SideChat = ({
   onConversation,
   composerFocusRequest,
   quoteNotice,
+  defaultAgent,
+  defaultCwd,
+  defaultTaskId,
   ...callbacks
 }: Pick<
   ChatViewProps,
@@ -63,6 +68,10 @@ export const SideChat = ({
   request: BranchRequest | WikiRequest;
   onClose: () => void;
   composerFocusRequest?: number | undefined;
+  /** 最初の質問を送る前のスラッシュコマンド補完に使う（#404）。 */
+  defaultAgent?: AgentId | undefined;
+  defaultCwd?: string | undefined;
+  defaultTaskId?: string | null | undefined;
   /** 開いている会話が変わったとき（閉じたときは undefined。#234）。 */
   onConversation?: ((chatId: string | undefined) => void) | undefined;
   /**
@@ -76,6 +85,11 @@ export const SideChat = ({
   const wiki = request.kind === "wiki" ? request : undefined;
   const taskId = wiki?.taskId;
   const pageId = wiki?.pageId;
+  const draftSlashCommands = useSlashCommands(api, {
+    agent: wiki !== undefined ? "claude-code" : (defaultAgent ?? "claude-code"),
+    cwd: defaultCwd,
+    taskId: wiki?.environmentWiki ? null : (taskId ?? defaultTaskId),
+  });
   // Wiki ページの本文から選んだ引用。開いたまま別の部分を選んだら差し替える
   const requestedQuote = wiki?.quote;
   const [wikiQuote, setWikiQuote] = useState(requestedQuote);
@@ -336,6 +350,7 @@ export const SideChat = ({
               busy={false}
               pending={creating}
               messageLabel="サイドチャットのメッセージ"
+              slashCommands={draftSlashCommands}
               {...(wiki === undefined
                 ? {}
                 : {
@@ -715,6 +730,9 @@ export const ChatWorkspace = ({
             }
             api={props.api}
             models={props.models}
+            defaultAgent={props.chat.agent}
+            defaultCwd={props.cwd ?? props.chat.cwd}
+            defaultTaskId={props.chat.taskId}
             onConversation={conversationCallback(column.key)}
             onLocateQuoteElsewhere={(quote, chat) =>
               locateInMain(quote, chat, column.key)

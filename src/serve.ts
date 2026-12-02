@@ -3,6 +3,7 @@ import path from "node:path";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import { generateText } from "ai";
+import { createAgentCommandsLoader } from "./agents/commands.ts";
 import {
   createAgentStatuses,
   probeCodex,
@@ -461,6 +462,14 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             approvals,
             claude,
             agents,
+            listAgentCommands: createAgentCommandsLoader({
+              claudePath: () =>
+                Result.isSuccess(claudePath) ? claudePath.value : undefined,
+              createCopilot: () =>
+                copilotPath === null
+                  ? undefined
+                  : () => createCopilotClient(copilotPath),
+            }),
             generateWikiPage,
             cwd: process.cwd(),
             pickDirectory: createDirectoryPicker(),
