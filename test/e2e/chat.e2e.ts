@@ -6909,6 +6909,51 @@ test("コマンドパレットから、左ペインのタスクのスレッド�
   await page.keyboard.press("Escape");
 });
 
+test("macOS のコマンドパレットでは、Ctrl+P／Ctrl+N で検索欄から手を離さずに候補を選んで実行できる（#396）", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+  });
+  await open(page);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const options = palette.getByRole("option");
+  await page.keyboard.press("Meta+K");
+  await expect(search).toBeFocused();
+  // キー操作の案内にも出す
+  await expect(palette).toContainText(
+    "↑↓・Ctrl+P／Ctrl+N で選択・Enter で実行・⌘K で開閉",
+  );
+  await search.fill("タスク");
+  await expect(options).toHaveText([
+    "スレッド・タスク・ノートを検索",
+    "タスク一覧",
+    "新しいタスク",
+    "タスクのスレッド一覧をすべて展開",
+    "タスクのスレッド一覧をすべて折りたたむ",
+  ]);
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await search.press("Control+n");
+  await search.press("Control+n");
+  await expect(options.nth(2)).toHaveAttribute("aria-selected", "true");
+  await search.press("Control+p");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  // 先頭で Ctrl+P を押すと末尾に回る（上下キーと同じ）
+  await search.press("Control+p");
+  await search.press("Control+p");
+  await expect(options.last()).toHaveAttribute("aria-selected", "true");
+  await search.press("Control+n");
+  await search.press("Control+n");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  // 検索文字列はそのまま
+  await expect(search).toHaveValue("タスク");
+  await expect(search).toBeFocused();
+  await search.press("Enter");
+  await expect(palette).toHaveCount(0);
+  await expect(page).toHaveURL(/\/tasks$/);
+});
+
 test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操作をキーボードとクリックで実行できる（#243）", async ({
   page,
 }) => {
@@ -6956,6 +7001,10 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "タスクのスレッド一覧をすべて折りたたむ",
   ]);
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  // macOS 以外では Ctrl+P／Ctrl+N で動かさず、案内にも出さない（#396）
+  await search.press("Control+n");
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await expect(palette).toContainText("↑↓ で選択・Enter で実行・Ctrl+K で開閉");
   await search.press("ArrowDown");
   await search.press("ArrowDown");
   await expect(options.nth(2)).toHaveAttribute("aria-selected", "true");
