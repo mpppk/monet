@@ -48,6 +48,18 @@ import { createWikiRepository } from "./db/wiki-repository.ts";
 import { readEnv } from "./env.ts";
 import { createDirectoryPicker } from "./environment/directory-picker.ts";
 import { CliExit } from "./errors/index.ts";
+import {
+  createLinkContentFetcher,
+  isReadOnlyConnectorTool,
+  LinkContentFetchError,
+} from "./links/content.ts";
+import {
+  AUTHENTICATED_LINK_SYSTEM_PROMPT,
+  createLinkPreviewService,
+  LINK_PREVIEW_MODEL,
+  LINK_PREVIEW_SETTINGS,
+  parseAuthenticatedLinkJson,
+} from "./links/preview.ts";
 import { spawnCodexAppServer } from "./provider/codex/app-server.ts";
 import { createCodex } from "./provider/codex/codex-language-model.ts";
 import { createCopilotClient } from "./provider/copilot/client.ts";
@@ -285,6 +297,74 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             })
           ).text,
       });
+      // 関連リンクの本文取得と要約プレビュー（#405。認証が必要なリンクは読み取り専用コネクタ経由）
+      const authLinkModel = Result.isSuccess(claudePath)
+        ? createClaudeCode({
+            ...providerSettings,
+            systemPrompt: AUTHENTICATED_LINK_SYSTEM_PROMPT,
+            settingSources: ["user", "project", "local"],
+            persistSession: false,
+            maxTurns: 4,
+            canUseTool: async (toolName) =>
+              isReadOnlyConnectorTool(toolName)
+                ? { behavior: "allow" }
+                : {
+                    behavior: "deny",
+                    message: "リンク読み取りではこのツールは使えません。",
+                  },
+          })(LINK_PREVIEW_MODEL)
+        : undefined;
+      const fetchLinkContent = createLinkContentFetcher({
+        readAuthenticated:
+          authLinkModel === undefined
+            ? undefined
+            : async (url) => {
+                try {
+                  const { text } = await generateText({
+                    model: authLinkModel,
+                    prompt: `次の URL のタイトルと本文を読み取り、指定の JSON 形式だけを返してください:\n${url}`,
+                    reasoning: "none",
+                    abortSignal: AbortSignal.timeout(20_000),
+                  });
+                  const parsed = parseAuthenticatedLinkJson(url, text);
+                  return parsed === null
+                    ? Result.fail(
+                        new LinkContentFetchError({
+                          reason: "接続から内容を読み取れませんでした",
+                        }),
+                      )
+                    : Result.succeed(parsed);
+                } catch (cause) {
+                  return Result.fail(
+                    new LinkContentFetchError({
+                      reason:
+                        cause instanceof Error ? cause.message : String(cause),
+                      cause,
+                    }),
+                  );
+                }
+              },
+      });
+      const linkPreviewModel = Result.isSuccess(claudePath)
+        ? createClaudeCode({
+            ...providerSettings,
+            ...LINK_PREVIEW_SETTINGS,
+          })(LINK_PREVIEW_MODEL)
+        : undefined;
+      const previewLink = createLinkPreviewService({
+        fetchContent: fetchLinkContent,
+        summarize:
+          linkPreviewModel === undefined
+            ? undefined
+            : async (prompt) =>
+                (
+                  await generateText({
+                    model: linkPreviewModel,
+                    prompt,
+                    reasoning: "none",
+                  })
+                ).text,
+      });
       // 回答が完了したら Mac に通知する（#264）。MONET_NO_NOTIFY=1 で止められる
       const notifyAnswer =
         process.platform === "darwin" &&
@@ -480,6 +560,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
                 Result.isSuccess(claudePath) ? claudePath.value : undefined,
               ),
             }),
+            previewLink,
           },
         });
         if (Result.isSuccess(started)) {

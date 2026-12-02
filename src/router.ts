@@ -63,6 +63,7 @@ import type { WikiRepository } from "./db/wiki-repository.ts";
 import { normalizeDirectories } from "./environment/directories.ts";
 import type { DirectoryPicker } from "./environment/directory-picker.ts";
 import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
+import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
 import type { Presence } from "./server/presence.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
 import {
@@ -121,6 +122,8 @@ export type RouterContext = {
   presence: Presence;
   /** Claude Code のセッションとの照合と、Claude Desktop で開く操作（#244）。 */
   sessionSync: SessionSync;
+  /** 関連リンクの内容を取得して短い概要を返す（#405）。 */
+  previewLink?: LinkPreviewService | undefined;
 };
 
 export const base = os.$context<RouterContext>();
@@ -1111,6 +1114,21 @@ export const router = {
         await unwrapForOrpc(context.tasks.deleteLink(input.id), ERROR_CODES);
         return { id: input.id };
       }),
+    /** 関連リンクにホバー・フォーカスしたときの内容プレビューを返す（#405）。 */
+    preview: base
+      .input(z.object({ url: taskLinkInput.shape.url }))
+      .handler(
+        async ({
+          context,
+          input,
+        }): Promise<{ ok: true; preview: LinkPreview } | { ok: false }> => {
+          if (context.previewLink === undefined) return { ok: false };
+          const result = await context.previewLink(input.url);
+          return Result.isSuccess(result)
+            ? { ok: true, preview: result.value }
+            : { ok: false };
+        },
+      ),
   },
   wikis: {
     /** Wiki（作った順）と、参照しているタスクの数。 */

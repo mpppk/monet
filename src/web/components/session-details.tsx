@@ -16,6 +16,7 @@ import {
   TASK_STATUS_LABELS,
 } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
+import { RelatedLinkWithPreview } from "./link-preview.tsx";
 import { Button } from "./ui/button.tsx";
 
 const formatTokens = (tokens: number) => tokens.toLocaleString("ja-JP");
@@ -303,18 +304,18 @@ export const SessionDetails = ({
                 <ul aria-label="関連リンク" className="flex flex-col gap-1">
                   {links.map((link) => (
                     <li key={link.id}>
-                      <a
-                        href={link.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-center gap-1 break-all text-primary hover:underline"
+                      <RelatedLinkWithPreview
+                        api={api}
+                        url={link.url}
+                        className="block"
+                        linkClassName="flex items-center gap-1 break-all text-primary hover:underline"
                       >
                         <ExternalLink
                           aria-hidden
                           className="size-3.5 shrink-0"
                         />
                         {link.label ?? link.url}
-                      </a>
+                      </RelatedLinkWithPreview>
                     </li>
                   ))}
                 </ul>

@@ -3,6 +3,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { TaskLinkDto } from "../../router.ts";
 import { useEditSession, useFlushOnFinish } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { RelatedLinkWithPreview } from "./link-preview.tsx";
 import { Button } from "./ui/button.tsx";
 
 /** http / https の URL か（サーバでも同じ検証をする）。 */
@@ -187,16 +188,11 @@ export const TaskLinks = ({
                 key={link.id}
                 className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent"
               >
-                <a
-                  href={link.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={
-                    link.label === null
-                      ? link.url
-                      : `${link.label}\n${link.url}`
-                  }
-                  className="flex min-w-0 flex-1 items-center gap-2"
+                <RelatedLinkWithPreview
+                  api={api}
+                  url={link.url}
+                  className="flex flex-1"
+                  linkClassName="flex min-w-0 flex-1 items-center gap-2"
                 >
                   <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
                   {/*
@@ -219,7 +215,7 @@ export const TaskLinks = ({
                       </span>
                     )}
                   </span>
-                </a>
+                </RelatedLinkWithPreview>
                 {editMode && (
                   <>
                     <Button
