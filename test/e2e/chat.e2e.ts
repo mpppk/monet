@@ -9823,3 +9823,62 @@ test("会話のタスクツールで、承認のうえでタスクを作成で�
   await expect(card(page, "面接の日程調整")).toHaveCount(1);
   await expect(card(page, "二次面接の準備")).toHaveCount(1);
 });
+
+test("タスク概要に推奨アクションを出し、「実行」でその依頼を送った新しいスレッドを開く。候補が無ければ欄ごと出さない（#437）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const section = main.getByRole("region", { name: "推奨アクション" });
+
+  // 進捗メモもやりとりも無いタスクには出さない
+  await createTask(page, "推奨の確認");
+  await finishEditing(page);
+  await expect(main.getByRole("heading", { name: "推奨の確認" })).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(section).toHaveCount(0);
+
+  // 進捗メモを書くと、閲覧モードで候補が並び、それぞれに「実行」がある
+  await editTask(page);
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("一次面接が終わった");
+  await finishEditing(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+  await expect(section.getByRole("listitem")).toHaveCount(2);
+  await expect(section).toContainText("推奨の確認 の残りの作業を洗い出す");
+  await expect(section).toContainText("推奨の確認 の進捗を報告用にまとめる");
+  // 編集モードでは出さない
+  await editTask(page);
+  await expect(section).toHaveCount(0);
+  await finishEditing(page);
+  await expect(section).toBeVisible();
+
+  // 2 つ目の「実行」で、その依頼を最初のメッセージにした新しいスレッドが開き、回答が始まる
+  await section
+    .getByRole("button", {
+      name: "「推奨の確認 の進捗を報告用にまとめる」を実行",
+    })
+    .click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(main).toContainText(
+    "了解: 推奨アクション: 推奨の確認 の進捗を報告用にまとめて",
+  );
+  await idle(page);
+  await expect(taskItem(page, "推奨の確認")).toContainText(
+    "推奨アクション: 推奨の確認 の進捗を報告用にまとめて",
+  );
+
+  // 候補が 0 件になったら、見出しを含めて欄を出さない
+  await openTask(page, "推奨の確認");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("推奨なし: 今は待つだけ");
+  await finishEditing(page);
+  await expect(section).toHaveCount(0, { timeout: 10_000 });
+  await page.waitForTimeout(2500);
+  await expect(section).toHaveCount(0);
+  await expect(main.getByText("推奨アクション", { exact: true })).toHaveCount(
+    0,
+  );
+});

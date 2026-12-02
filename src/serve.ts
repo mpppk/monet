@@ -99,6 +99,12 @@ import {
   LINK_LABEL_SETTINGS,
 } from "./task/link-labels.ts";
 import { createTaskManagerToolServers } from "./task/manager-tools.ts";
+import {
+  createRecommendationRepository,
+  createRecommendationService,
+  RECOMMENDATION_MODEL,
+  RECOMMENDATION_SETTINGS,
+} from "./task/recommendations.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
   createTaskDrafter,
@@ -501,6 +507,17 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           ).text,
       });
       // URL からのタスクの下書き（#402）。リンク先を読むので、既定のモデルで WebFetch・接続の読み取りを許す
+      // タスク概要の推奨アクション（#437）。用語抽出と同じく、Claude Code の機能を使わない軽い呼び出し
+      const recommendationModel = createClaudeCode({
+        ...providerSettings,
+        ...RECOMMENDATION_SETTINGS,
+      })(RECOMMENDATION_MODEL);
+      const recommendations = createRecommendationService({
+        tasks,
+        repository: createRecommendationRepository(db),
+        generate: async (prompt) =>
+          (await generateText({ model: recommendationModel, prompt })).text,
+      });
       const taskDraftModel = createClaudeCode({
         ...providerSettings,
         ...TASK_DRAFT_SETTINGS,
@@ -587,6 +604,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             onTaskCreated: taskCreation.mark,
             onUnlabeledLink: (link) => void labelLink(link),
             draftTask,
+            recommendations,
             goalRuns: goalRunService,
             taskEvents,
             presence,

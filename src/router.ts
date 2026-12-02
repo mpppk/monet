@@ -73,6 +73,7 @@ import {
   taskPriority,
   taskUpdateFields,
 } from "./task/inputs.ts";
+import type { RecommendationService } from "./task/recommendations.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
 import {
@@ -138,6 +139,8 @@ export type RouterContext = {
   sessionSync: SessionSync;
   /** 関連リンクの内容を取得して短い概要を返す（#405）。 */
   previewLink?: LinkPreviewService | undefined;
+  /** タスク概要の推奨アクション（#437）。無ければ候補は出さない。 */
+  recommendations?: RecommendationService | undefined;
 };
 
 export const base = os.$context<RouterContext>();
@@ -845,6 +848,20 @@ export const router = {
         ),
       );
     }),
+    /**
+     * タスク概要の推奨アクション（#437）。タスクかスレッドのやりとりが前に作ったときから変わっていれば、
+     * 裏で作り直しを始めて generating: true を返す（作り終えるまでは前の候補を返す）。
+     */
+    recommendations: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) =>
+        context.recommendations === undefined
+          ? { actions: [], generating: false }
+          : await unwrapForOrpc(
+              context.recommendations.get(input.id),
+              ERROR_CODES,
+            ),
+      ),
     /** タスクのタグを置き換える（追加・削除は画面で組み立てる。#361）。付けたタグは利用者が付けたものとして記録する。 */
     setTags: base
       .input(
