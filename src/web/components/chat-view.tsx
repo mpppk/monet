@@ -28,6 +28,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { citationsOfMessage } from "../../chat/answer-citations.ts";
+import {
+  type ApprovalResponse,
+  ASK_USER_QUESTION_TOOL,
+} from "../../chat/approval-broker.ts";
 import { resolveChatDefaults } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
@@ -105,6 +109,7 @@ import { Markdown, type WikiLinks } from "./markdown.tsx";
 import { imagePartsOf, MessageImages } from "./message-images.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import { PromptCacheTimer } from "./prompt-cache-timer.tsx";
+import { QuestionCard } from "./question-card.tsx";
 import { QueuePanel, type QueueState } from "./queue-panel.tsx";
 import { RateLimitBadge } from "./rate-limit-badge.tsx";
 import { Reasoning } from "./reasoning.tsx";
@@ -335,11 +340,7 @@ const MessageView = ({
   /** 生成中でなく、編集・再生成ができるか。 */
   canAct: boolean;
   isLast: boolean;
-  onRespond: (
-    approvalId: string,
-    behavior: "allow" | "deny",
-    reason: string | undefined,
-  ) => Promise<void>;
+  onRespond: (approvalId: string, response: ApprovalResponse) => Promise<void>;
   onEdit: (messageId: string, text: string) => void;
   onRegenerate: () => void;
   onOpenWikiPage?: (taskId: string | null, pageId: string) => void;
@@ -421,12 +422,25 @@ const MessageView = ({
         return <ToolCard key={part.toolCallId} part={part} />;
       case "data-approval":
         // 承認待ちのカードは回答を閉じても操作できる位置に出す。
-        return part.data.status === "pending" ? null : (
+        return part.data.status === "pending" ? null : part.data.toolName ===
+          ASK_USER_QUESTION_TOOL ? (
+          <QuestionCard
+            key={part.data.approvalId}
+            approval={part.data}
+            onAnswer={(answers) => onRespond(part.data.approvalId, { answers })}
+            onDismiss={() =>
+              onRespond(part.data.approvalId, { unanswered: "dismissed" })
+            }
+          />
+        ) : (
           <ApprovalCard
             key={part.data.approvalId}
             approval={part.data}
             onRespond={(behavior, reason) =>
-              onRespond(part.data.approvalId, behavior, reason)
+              onRespond(part.data.approvalId, {
+                behavior,
+                ...(reason === undefined ? {} : { message: reason }),
+              })
             }
           />
         );
@@ -898,7 +912,14 @@ const useQueue = (
   const forget = (id: string) => {
     known.current.delete(id);
   };
-  return { state, refresh, forget };
+  /**
+   * 自分で予約したメッセージを覚える。次の取得の前にサーバが送り終えても（質問に答えずに
+   * チャットで返信し、回答がすぐ終わったときなど。#422）、送られたことに気づいて読み直せる。
+   */
+  const track = (id: string) => {
+    known.current.add(id);
+  };
+  return { state, refresh, forget, track };
 };
 
 export type ChatViewProps = {
@@ -1717,12 +1738,13 @@ export const ChatView = ({
     requestNotificationPermission();
     const parts = partsOf(text, images);
     quoteSent();
-    void queueAction(() =>
-      api.queue.add({
+    void queueAction(async () => {
+      const { id } = await api.queue.add({
         chatId: chat.id,
         message: { id: crypto.randomUUID(), role: "user", parts },
-      }),
-    );
+      });
+      queue.track(id);
+    });
   };
 
   const submit = (text: string, images: ImageAttachment[]) => {
@@ -1765,17 +1787,8 @@ export const ChatView = ({
     await queue.refresh();
   };
 
-  const respond = async (
-    approvalId: string,
-    behavior: "allow" | "deny",
-    reason: string | undefined,
-  ) => {
-    await api.approvals.respond({
-      chatId: chat.id,
-      approvalId,
-      behavior,
-      ...(reason === undefined ? {} : { message: reason }),
-    });
+  const respond = async (approvalId: string, response: ApprovalResponse) => {
+    await api.approvals.respond({ chatId: chat.id, approvalId, ...response });
     onActivity?.();
   };
 
@@ -2454,15 +2467,35 @@ export const ChatView = ({
                         </div>
                       </div>
                     )}
-                    {pending.map((data) => (
-                      <ApprovalCard
-                        key={data.approvalId}
-                        approval={data}
-                        onRespond={(behavior, reason) =>
-                          respond(data.approvalId, behavior, reason)
-                        }
-                      />
-                    ))}
+                    {pending.map((data) =>
+                      data.toolName === ASK_USER_QUESTION_TOOL ? (
+                        <QuestionCard
+                          key={data.approvalId}
+                          approval={data}
+                          onAnswer={(answers) =>
+                            respond(data.approvalId, { answers })
+                          }
+                          onDismiss={() =>
+                            respond(data.approvalId, {
+                              unanswered: "dismissed",
+                            })
+                          }
+                        />
+                      ) : (
+                        <ApprovalCard
+                          key={data.approvalId}
+                          approval={data}
+                          onRespond={(behavior, reason) =>
+                            respond(data.approvalId, {
+                              behavior,
+                              ...(reason === undefined
+                                ? {}
+                                : { message: reason }),
+                            })
+                          }
+                        />
+                      ),
+                    )}
                   </div>
                 );
               })}
