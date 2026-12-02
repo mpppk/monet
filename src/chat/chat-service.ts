@@ -321,7 +321,7 @@ export const createChatService = (deps: {
     const question = textOf(parts);
     if (wikiPageId === null) {
       return Result.succeed(
-        taskId === null ? undefined : deps.wikiContext?.(taskId, question),
+        deps.wikiContext?.({ groupId: chat.groupId, taskId }, question),
       );
     }
     if (taskId === null) return Result.fail(new WikiPageUnavailableError());
@@ -466,7 +466,9 @@ export const createChatService = (deps: {
                       ? {}
                       : {
                           wiki: {
-                            taskId: params.context.taskId,
+                            ...(params.context.taskId === null
+                              ? {}
+                              : { taskId: params.context.taskId }),
                             pages: params.context.pages,
                             ...(params.context.excerpted
                               ? { excerpted: true }

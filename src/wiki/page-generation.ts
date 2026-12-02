@@ -157,11 +157,18 @@ export class WikiPageGenerationError extends ErrorFactory({
   message: "Failed to generate the Wiki page.",
 }) {}
 
+export class InvalidNoteTargetError extends ErrorFactory({
+  name: "InvalidNoteTargetError",
+  message: (fields) => fields.detail,
+  fields: ErrorFactory.fields<{ detail: string }>(),
+}) {}
+
 export type GenerateWikiPageError =
   | ChatNotFoundError
   | TaskNotFoundError
   | DatabaseError
   | ChatWithoutTaskError
+  | InvalidNoteTargetError
   | AnswerNotFoundError
   | WikiPageQaNotFoundError
   | WikiPageUnavailableError
@@ -193,10 +200,16 @@ const findPage = (
   );
 };
 
+/** 回答からノートを作るときの作成先（#407）。 */
+export const NOTE_TARGETS = ["thread", "task", "wiki"] as const;
+export type NoteTarget = (typeof NOTE_TARGETS)[number];
+
 export type GeneratedWikiPage = {
   page: WikiPageRow;
   /** false なら、同じ名前のページがすでにあった（作っていない）。 */
   created: boolean;
+  /** 作成した（または見つけた）ノートの公開範囲（#407）。 */
+  scope: NoteTarget;
 };
 
 /** 回答の中で選んだ語句。 */
@@ -204,6 +217,8 @@ export type AnswerTermInput = {
   chatId: string;
   messageId: string;
   term: string;
+  /** 作成先（#407）。省略時は所属タスクの Wiki（従来の挙動）。 */
+  target?: NoteTarget | undefined;
 };
 
 /**
@@ -221,20 +236,24 @@ export type PageTermInput = {
 /** 語句を書くための資料と、作るページの置き場所。 */
 type Prepared = {
   wikiId: string;
+  scope: NoteTarget;
   source: PageGenerationSource;
   /** 作ったページに残す元の回答（Wiki ページの本文から作るときは無い）。 */
   origin: { chatId: string; messageId: string } | null;
 };
 
 /**
- * 回答か Wiki ページの中の語句から Wiki のページを作る。タイトルは語句、本文はモデルが書いた Markdown。
+ * 回答か Wiki ページの中の語句からノートを作る。タイトルは語句、本文はモデルが書いた Markdown。
  * 同じ名前（タイトルか別名）のページがあれば、モデルを呼ばずにそのページを返す。
  * 作ったページは自動作成（origin: auto）とする。回答から作ったときは、元の会話と回答を残す。
  */
 export const createWikiPageGenerator = (deps: {
   tasks: Pick<TaskRepository, "getTask">;
   chats: Pick<ChatRepository, "getChat">;
-  wiki: Pick<WikiRepository, "listPages" | "createTermPages" | "listQas">;
+  wiki: Pick<WikiRepository, "listPages" | "createTermPages" | "listQas"> &
+    Partial<
+      Pick<WikiRepository, "ensureThreadScopeWiki" | "ensureTaskScopeWiki">
+    >;
   /** Wiki ページから作るときに、ページがタスクの Wiki に属するか確かめて読む。 */
   readWikiPage?: WikiPageReader;
   /** ページ生成のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
@@ -247,7 +266,17 @@ export const createWikiPageGenerator = (deps: {
     const loaded = deps.chats.getChat(input.chatId);
     if (Result.isFailure(loaded)) return loaded;
     const { chat, messages } = loaded.value;
-    if (chat.taskId === null) {
+    const target: NoteTarget = input.target ?? "wiki";
+    if (target === "thread") {
+      if (chat.taskId !== null) {
+        return Result.fail(
+          new InvalidNoteTargetError({
+            detail:
+              "タスク所属スレッドではスレッド限定ノートは作成できません。",
+          }),
+        );
+      }
+    } else if (chat.taskId === null) {
       return Result.fail(new ChatWithoutTaskError());
     }
     const index = messages.findIndex(
@@ -263,20 +292,43 @@ export const createWikiPageGenerator = (deps: {
     const question = messages
       .slice(0, index)
       .findLast((message) => message.role === "user");
-    const wikiId =
-      chat.wikiPageId === null || deps.readWikiPage === undefined
+    const resolveWikiId = (): Result.Result<string, GenerateWikiPageError> => {
+      if (target === "thread") {
+        if (deps.wiki.ensureThreadScopeWiki === undefined) {
+          return Result.fail(new WikiPageGenerationError());
+        }
+        return deps.wiki.ensureThreadScopeWiki(chat.groupId);
+      }
+      const chatTaskId = chat.taskId;
+      if (chatTaskId === null) {
+        return Result.fail(new ChatWithoutTaskError());
+      }
+      if (target === "task") {
+        const ensureTaskWiki = deps.wiki.ensureTaskScopeWiki;
+        if (ensureTaskWiki === undefined) {
+          return Result.fail(new WikiPageGenerationError());
+        }
+        return Result.pipe(
+          deps.tasks.getTask(chatTaskId),
+          Result.andThen((task) => ensureTaskWiki(task.id)),
+        );
+      }
+      return chat.wikiPageId === null || deps.readWikiPage === undefined
         ? Result.pipe(
-            deps.tasks.getTask(chat.taskId),
+            deps.tasks.getTask(chatTaskId),
             Result.andThen(requireWikiId),
           )
         : Result.pipe(
-            deps.readWikiPage(chat.taskId, chat.wikiPageId, "page"),
+            deps.readWikiPage(chatTaskId, chat.wikiPageId, "page"),
             Result.map((page) => page.wikiId),
           );
+    };
+    const wikiId = resolveWikiId();
     return Result.pipe(
       wikiId,
       Result.map((wikiId) => ({
         wikiId,
+        scope: target,
         source: {
           question: question === undefined ? "" : textOf(question),
           answer: textOf(answer),
@@ -303,6 +355,7 @@ export const createWikiPageGenerator = (deps: {
     if (qaId === undefined) {
       return Result.succeed({
         wikiId,
+        scope: "wiki",
         source: { page: { title, body } },
         origin: null,
       });
@@ -316,6 +369,7 @@ export const createWikiPageGenerator = (deps: {
           ? Result.fail(new WikiPageQaNotFoundError({ qaId }))
           : Result.succeed({
               wikiId,
+              scope: "wiki" as const,
               source: { question: qa.question, answer: qa.answer },
               origin: { chatId: qa.chatId, messageId: qa.messageId },
             });
@@ -332,7 +386,7 @@ export const createWikiPageGenerator = (deps: {
     }
     const prepared = "pageId" in input ? fromPage(input) : fromAnswer(input);
     if (Result.isFailure(prepared)) return prepared;
-    const { wikiId, source, origin } = prepared.value;
+    const { wikiId, scope, source, origin } = prepared.value;
     const findExisting = () =>
       Result.pipe(
         deps.wiki.listPages(wikiId),
@@ -341,7 +395,7 @@ export const createWikiPageGenerator = (deps: {
     const existing = findExisting();
     if (Result.isFailure(existing)) return existing;
     if (existing.value !== undefined) {
-      return Result.succeed({ page: existing.value, created: false });
+      return Result.succeed({ page: existing.value, created: false, scope });
     }
     const output = await Result.try({
       // 同期的に投げても Result にする
@@ -369,14 +423,14 @@ export const createWikiPageGenerator = (deps: {
     if (Result.isFailure(created)) return created;
     const page = created.value[0];
     if (page !== undefined) {
-      return Result.succeed({ page, created: true });
+      return Result.succeed({ page, created: true, scope });
     }
     // 生成している間に、同じ名前のページが作られていた
     const raced = findExisting();
     if (Result.isFailure(raced)) return raced;
     return raced.value === undefined
       ? Result.fail(new WikiPageGenerationError())
-      : Result.succeed({ page: raced.value, created: false });
+      : Result.succeed({ page: raced.value, created: false, scope });
   };
 };
 

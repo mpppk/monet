@@ -181,10 +181,10 @@ export const createSearchRepository = (db: Db) => ({
               p.updated_at AS updatedAt
             FROM wiki_pages p
             JOIN wikis w ON w.id = p.wiki_id
-            WHERE w.task_private = 0 OR EXISTS (
+            WHERE w.scope = 'wiki' AND (w.task_private = 0 OR EXISTS (
               SELECT 1 FROM tasks t
               WHERE t.task_wiki_id = p.wiki_id AND t.use_task_wiki = 1
-            )
+            ))
           )
           WHERE rank < 3
           ORDER BY rank, updatedAt DESC

@@ -43,6 +43,7 @@ import type { ChatDto, EnvironmentDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
 import { TASK_TOOL_NAMES } from "../../task/tool-names.ts";
 import { citedPageIds } from "../../wiki/citations.ts";
+import type { NoteTarget } from "../../wiki/page-generation.ts";
 import {
   createTermMatcher,
   type TermEntry,
@@ -339,8 +340,8 @@ const MessageView = ({
   ) => Promise<void>;
   onEdit: (messageId: string, text: string) => void;
   onRegenerate: () => void;
-  onOpenWikiPage?: (taskId: string, pageId: string) => void;
-  /** 本文の用語を Wiki の用語ページに結び付ける（タスクの会話だけ）。 */
+  onOpenWikiPage?: (taskId: string | null, pageId: string) => void;
+  /** 本文の用語をノートに結び付ける（スレッド限定・タスク限定・Wiki。#407）。 */
   termMatcher?: (text: string) => TermMatch[];
   /** 「ここから分岐」（新しい分岐の作成と、この回答から分岐した会話。#242）。 */
   branch?: ReactNode;
@@ -362,7 +363,7 @@ const MessageView = ({
     );
   }
   const usage = streaming ? undefined : usageOf(message);
-  // このターンで参照資料として渡した Wiki ページ。引用されたものだけをリンクにする
+  // このターンで参照資料として渡したノート。引用されたものだけをリンクにする
   const wiki = message.metadata?.wiki;
   const wikiIds = new Set(wiki?.pages.map((page) => page.id) ?? []);
   // 本文の出典（#258）。保存した回答はそのまま、生成中は今ある本文とツールの結果から求める
@@ -370,11 +371,13 @@ const MessageView = ({
   // 改名前（プロジェクト）に保存した回答は projectId に入っている
   const wikiTaskId = wiki?.taskId ?? wiki?.projectId;
   const wikiLinks: WikiLinks | undefined =
-    wikiTaskId === undefined || onOpenWikiPage === undefined
+    onOpenWikiPage === undefined ||
+    (wikiTaskId === undefined && wikiIds.size === 0)
       ? undefined
       : {
-          href: (pageId) => pathForWiki(wikiTaskId, pageId),
-          onOpen: (pageId) => onOpenWikiPage(wikiTaskId, pageId),
+          href: (pageId) =>
+            wikiTaskId === undefined ? "#" : pathForWiki(wikiTaskId, pageId),
+          onOpen: (pageId) => onOpenWikiPage(wikiTaskId ?? null, pageId),
         };
   const cited = citedPageIds(
     message.parts
@@ -751,24 +754,25 @@ const InheritedDivider = ({
 const TERMS_REFRESH_MS = 10_000;
 
 /**
- * タスクの用語ページ（タイトルと別名）から、本文の用語の照合を作る。
+ * 会話から参照できるノート（スレッド限定・タスク限定・利用中の Wiki）のタイトルと別名から、
+ * 本文の用語の照合を作る（#407）。優先順（スレッド限定 → タスク限定 → Wiki）で並んでいる。
  * 生成中の語句（generating）も、生成中の表示にするために照合に含める。
  */
-const useTaskTerms = (
+const useChatTerms = (
   api: ApiClient,
+  chatId: string,
   taskId: string | null,
   generating: readonly string[],
   environmentWiki: boolean,
   taskWikiId?: string | null,
 ) => {
-  const scope = JSON.stringify([taskId, environmentWiki, taskWikiId]);
+  const scope = JSON.stringify([chatId, taskId, environmentWiki, taskWikiId]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const [terms, setTerms] = useState<{ scope: string; entries: TermEntry[] }>();
   const refreshTerms = useCallback(async () => {
-    if (taskId === null || taskWikiId === null) return;
     await api.wiki
-      .list({ taskId, environmentWiki })
+      .chatPages({ chatId, environmentWiki })
       .then((pages) => {
         if (currentScope.current !== scope) return;
         const entries = pages.map((page) => ({
@@ -784,7 +788,7 @@ const useTaskTerms = (
         );
       })
       .catch(() => {});
-  }, [api, taskId, environmentWiki, taskWikiId, scope]);
+  }, [api, chatId, environmentWiki, scope]);
   useEffect(() => {
     void refreshTerms();
     const timer = setInterval(() => void refreshTerms(), TERMS_REFRESH_MS);
@@ -798,10 +802,8 @@ const useTaskTerms = (
         names: [term],
       })),
     ];
-    return taskId === null || all.length === 0
-      ? undefined
-      : createTermMatcher(all);
-  }, [taskId, terms, scope, generating]);
+    return all.length === 0 ? undefined : createTermMatcher(all);
+  }, [terms, scope, generating]);
   return { termMatcher, refreshTerms };
 };
 
@@ -925,7 +927,8 @@ export type ChatViewProps = {
    * 回答中の用語・引用した Wiki ページを、会話の右側のペインで開く。
    * あれば、用語や引用リンクのクリックは Wiki 画面へ移らずにこちらを使う。
    */
-  onOpenWikiPane?: (taskId: string, pageId: string) => void;
+  /** 用語・引用のノートを右側のペインで開く（未所属スレッドの限定ノートは taskId: null。#407）。 */
+  onOpenWikiPane?: (taskId: string | null, pageId: string) => void;
   side?: boolean;
   /** 値が変わったら入力欄を開いてフォーカスする。 */
   composerFocusRequest?: number | undefined;
@@ -1062,29 +1065,43 @@ export const ChatView = ({
     const timer = setTimeout(() => setTermNotice(undefined), 8000);
     return () => clearTimeout(timer);
   }, [termNotice]);
-  const { termMatcher, refreshTerms } = useTaskTerms(
+  const { termMatcher, refreshTerms } = useChatTerms(
     api,
+    chat.id,
     chat.taskId,
     generatingTerms,
     environmentWiki,
     taskWikiId,
   );
   // 引用リンクは、ペインがあればペインで開く
-  const openWikiPage = onOpenWikiPane ?? onOpenWikiPage;
+  const openWikiPage = useMemo<
+    ((taskId: string | null, pageId: string) => void) | undefined
+  >(() => {
+    if (onOpenWikiPane !== undefined) return onOpenWikiPane;
+    if (onOpenWikiPage === undefined) return undefined;
+    return (taskId, pageId) => {
+      if (taskId !== null) onOpenWikiPage(taskId, pageId);
+    };
+  }, [onOpenWikiPane, onOpenWikiPage]);
   const wikiTerms = useMemo<WikiTermsContextValue | undefined>(
     () =>
-      chat.taskId === null || onOpenWikiPage === undefined
+      onOpenWikiPane === undefined &&
+      (chat.taskId === null || onOpenWikiPage === undefined)
         ? undefined
         : {
             load: (pageId) =>
               api.wiki.get({ id: pageId }).catch(() => undefined),
-            open: (pageId) =>
-              chat.taskId !== null && onOpenWikiPage(chat.taskId, pageId),
+            open: (pageId) => {
+              if (chat.taskId !== null && onOpenWikiPage !== undefined) {
+                onOpenWikiPage(chat.taskId, pageId);
+              } else {
+                onOpenWikiPane?.(chat.taskId, pageId);
+              }
+            },
             openPane:
               onOpenWikiPane === undefined
                 ? undefined
-                : (pageId) =>
-                    chat.taskId !== null && onOpenWikiPane(chat.taskId, pageId),
+                : (pageId) => onOpenWikiPane(chat.taskId, pageId),
           },
     [api, chat.taskId, onOpenWikiPage, onOpenWikiPane],
   );
@@ -1395,9 +1412,15 @@ export const ChatView = ({
             ]),
       ];
   const taskId = chat.taskId;
-  /** 選んだ語句の Wiki のページを AI で作る。画面は移らず、できたら用語として表示する。 */
-  const generatePage = async (messageId: string, term: string) => {
-    if (taskId === null) return;
+  const activeWikiId =
+    taskWikiId !== undefined ? taskWikiId : (environment?.wikiId ?? null);
+  const hasActiveWiki = taskId !== null && activeWikiId !== null;
+  /** 選んだ語句のノートを AI で作る。画面は移らず、できたら用語として表示する（#407）。 */
+  const generatePage = async (
+    messageId: string,
+    term: string,
+    target: NoteTarget,
+  ) => {
     setTermNotice(undefined);
     setGeneratingTerms((current) => [...current, term]);
     try {
@@ -1405,9 +1428,10 @@ export const ChatView = ({
         chatId: chat.id,
         messageId,
         term,
+        target,
       });
       await refreshTerms();
-      onWikiPageCreated?.(taskId);
+      if (taskId !== null) onWikiPageCreated?.(taskId);
       if (!created) {
         setTermNotice({
           messageId,
@@ -1427,26 +1451,53 @@ export const ChatView = ({
   };
   const selectedTerm = selection?.text.trim();
   const createPageBlocker =
-    environment !== undefined && environment.wikiId === null
-      ? "この環境は Wiki を使っていないので、ノートを作れません"
-      : taskId === null || onWikiPageCreated === undefined
-        ? "タスクの会話でだけ、ノートを作れます"
-        : selectedTerm === undefined || !isPageTerm(selectedTerm)
-          ? "1 行・2〜40 文字の語句を選ぶと、ノートを作れます"
-          : generatingTerms.some(
-                (term) => normalizeTerm(term) === normalizeTerm(selectedTerm),
-              )
-            ? "この語句のノートを作成しています"
-            : undefined;
-  const createPageFromSelection =
+    selectedTerm === undefined || !isPageTerm(selectedTerm)
+      ? "1 行・2〜40 文字の語句を選ぶと、ノートを作れます"
+      : generatingTerms.some(
+            (term) => normalizeTerm(term) === normalizeTerm(selectedTerm),
+          )
+        ? "この語句のノートを作成しています"
+        : undefined;
+  const createPageWithTarget = (target: NoteTarget) =>
     selection !== undefined &&
     selectedTerm !== undefined &&
     createPageBlocker === undefined
       ? () => {
-          void generatePage(selection.sourceId, selectedTerm);
+          void generatePage(selection.sourceId, selectedTerm, target);
           window.getSelection()?.removeAllRanges();
         }
       : undefined;
+  const createPageChoices: AskChoice[] =
+    taskId === null
+      ? [
+          {
+            label: "このスレッドだけに作成",
+            onClick: createPageWithTarget("thread"),
+            title:
+              createPageBlocker ??
+              "このスレッドと分岐だけで使えるノートを AI で作ります（画面は移りません）",
+          },
+        ]
+      : [
+          {
+            label: "このタスクだけに作成",
+            onClick: createPageWithTarget("task"),
+            title:
+              createPageBlocker ??
+              "このタスクのスレッドと分岐だけで使えるノートを AI で作ります（Wiki には載りません）",
+          },
+          ...(hasActiveWiki
+            ? [
+                {
+                  label: "Wikiに作成",
+                  onClick: createPageWithTarget("wiki"),
+                  title:
+                    createPageBlocker ??
+                    "利用中の Wiki にノートを AI で作ります（画面は移りません）",
+                },
+              ]
+            : []),
+        ];
   const branchIndex =
     branchFrom === undefined
       ? -1
@@ -2234,11 +2285,12 @@ export const ChatView = ({
           }}
           askChoices={askChoices}
           createPage={{
-            onClick: createPageFromSelection,
+            onClick: undefined,
             title:
               createPageBlocker ??
-              "選んだ語句のノートを AI で作ります（画面は移りません）",
+              "選んだ語句のノートを AI で作ります（作成先を選べます）",
           }}
+          createPageChoices={createPageChoices}
         />
       )}
       {/* クリックやフォーカスで移った会話を、コマンドパレットの操作の対象にする（#285） */}
