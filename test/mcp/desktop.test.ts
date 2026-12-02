@@ -352,7 +352,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
 });
 
 describe("タスクの更新イベント（#313）", () => {
-  test("`monet mcp` からの更新も、タスク管理スレッドの予約に積む", async () => {
+  test("`monet mcp` からの更新も、そのタスクのタスク管理スレッドの予約に積む", async () => {
     const dir = tempDir();
     const dbPath = path.join(dir, "db.sqlite");
     const { db, sqlite } = unwrap(openDatabase(dbPath));
@@ -363,10 +363,9 @@ describe("タスクの更新イベント（#313）", () => {
     );
     const settings = createTaskEventService({
       settings: createTaskEventSettingsRepository(db),
-      chats: createChatRepository(db),
-      cwd: dir,
     });
-    const chatId = unwrap(settings.update({ enabled: true })).chatId ?? "";
+    unwrap(settings.update({ enabled: true }));
+    const chats = createChatRepository(db);
 
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -382,7 +381,10 @@ describe("タスクの更新イベント（#313）", () => {
         arguments: { task_id: task.id, status: "in_progress" },
       })) as CallResult;
       expect(updated.isError).toBeFalsy();
-      const items = unwrap(queue.list(chatId));
+      // そのタスクのタスク管理スレッド（#391）を、タスクの環境のディレクトリで作って積む
+      const chat = unwrap(chats.getManagerChat(task.id));
+      expect(chat).toMatchObject({ managesTaskId: task.id, cwd: dir });
+      const items = unwrap(queue.list(chat?.id ?? ""));
       expect(items).toHaveLength(1);
       const text = (items[0]?.parts[0] as { text?: string } | undefined)?.text;
       expect(text).toContain('"source": "mcp"');

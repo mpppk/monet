@@ -1,6 +1,16 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { and, asc, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 import {
   type AnswerQuote,
   isWikiPageQuote,
@@ -97,6 +107,7 @@ export const createChatRepository = (db: Db) => {
     title?: string;
     id?: string;
     agent?: AgentId;
+    managesTaskId?: string;
   }) => {
     const now = new Date();
     const id = input.id ?? crypto.randomUUID();
@@ -110,6 +121,7 @@ export const createChatRepository = (db: Db) => {
       effort: input.effort ?? null,
       title: input.title ?? "",
       agent: input.agent ?? "claude-code",
+      managesTaskId: input.managesTaskId ?? null,
       createdAt: now,
       updatedAt: now,
     };
@@ -147,6 +159,65 @@ export const createChatRepository = (db: Db) => {
             tx.insert(chats).values(newChatValues(input)).returning().get(),
           { behavior: "immediate" },
         ),
+      ),
+
+    /** タスクのタスク管理スレッド（#391）。まだ無ければ undefined。 */
+    getManagerChat: (
+      taskId: string,
+    ): Result.Result<ChatRow | undefined, DatabaseError> =>
+      run(() =>
+        db.select().from(chats).where(eq(chats.managesTaskId, taskId)).get(),
+      ),
+
+    /**
+     * タスクのタスク管理スレッドを返す。無ければ作る（#391）。
+     * サーバと monet mcp（別のプロセス）が同時に作っても、タスクごとに 1 本にする。
+     */
+    getOrCreateManagerChat: (input: {
+      taskId: string;
+      title: string;
+      cwd: string;
+    }): Result.Result<ChatRow, DatabaseError> =>
+      run(() =>
+        db.transaction(
+          (tx) =>
+            tx
+              .select()
+              .from(chats)
+              .where(eq(chats.managesTaskId, input.taskId))
+              .get() ??
+            tx
+              .insert(chats)
+              .values(
+                newChatValues({
+                  cwd: input.cwd,
+                  taskId: input.taskId,
+                  managesTaskId: input.taskId,
+                  title: input.title,
+                }),
+              )
+              .returning()
+              .get(),
+          { behavior: "immediate" },
+        ),
+      ),
+
+    /** タスク管理スレッドと、管理するタスク（#391）。 */
+    listManagerChats: (): Result.Result<
+      { id: string; managesTaskId: string }[],
+      DatabaseError
+    > =>
+      run(() =>
+        db
+          .select({ id: chats.id, managesTaskId: chats.managesTaskId })
+          .from(chats)
+          .where(isNotNull(chats.managesTaskId))
+          .all()
+          .flatMap((row) =>
+            row.managesTaskId === null
+              ? []
+              : [{ id: row.id, managesTaskId: row.managesTaskId }],
+          ),
       ),
 
     /** 更新日時の新しい順。 */

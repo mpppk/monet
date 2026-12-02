@@ -204,6 +204,13 @@
       "when": 1796085035287,
       "tag": "0028_task_status_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1796183818509,
+      "tag": "0029_task_manager_chats",
+      "breakpoints": true
     }
   ]
 }
