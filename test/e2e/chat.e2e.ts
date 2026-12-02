@@ -114,6 +114,72 @@ test("トークンを URL から消し、送信した発話に回答がストリ
   ).toBeVisible();
 });
 
+test("質問の本文の URL をリンクにし、長い URL は吹き出しの幅で折り返す（#399）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const chat = page.getByRole("region", { name: "メインのチャット" });
+  const question = chat.locator("[data-user-message]").last();
+
+  // 日本語の文中の複数の URL。括弧や句読点はリンクに含めない
+  await send(
+    page,
+    "仕様はhttps://example.com/specを見て。比較（https://example.org/a）と\nhttps://example.net/b.",
+  );
+  await idle(page);
+  const links = question.getByRole("link");
+  await expect(links).toHaveCount(3);
+  await expect(links.nth(0)).toHaveAttribute(
+    "href",
+    "https://example.com/spec",
+  );
+  await expect(links.nth(1)).toHaveAttribute("href", "https://example.org/a");
+  await expect(links.nth(2)).toHaveAttribute("href", "https://example.net/b");
+  // チャットを開いたまま、新しいタブで開く
+  await expect(links.nth(0)).toHaveAttribute("target", "_blank");
+  // 本文と改行はそのまま
+  await expect(question).toContainText(
+    "仕様はhttps://example.com/specを見て。比較（https://example.org/a）と\nhttps://example.net/b.",
+    { useInnerText: true },
+  );
+
+  // 開き直してもリンクになる
+  await page.reload();
+  await expect(
+    chat.locator("[data-user-message]").last().getByRole("link"),
+  ).toHaveCount(3);
+
+  // 長い URL だけを送っても、吹き出しがカラムからはみ出さない。狭くしても折り返して全文を読める
+  const longUrl = `https://example.com/${"very-long-path-segment-".repeat(20)}end`;
+  await send(page, longUrl);
+  await idle(page);
+  const bubble = chat
+    .locator("[data-user-message]")
+    .last()
+    .locator(".rounded-2xl");
+  await expect(bubble.getByRole("link")).toHaveAttribute("href", longUrl);
+  const fits = async () => {
+    const [box, column] = await Promise.all([
+      bubble.boundingBox(),
+      chat.boundingBox(),
+    ]);
+    const overflow = await bubble.evaluate(
+      (element) => element.scrollWidth - element.clientWidth,
+    );
+    return (
+      box !== null &&
+      column !== null &&
+      box.x >= column.x &&
+      box.x + box.width <= column.x + column.width &&
+      overflow <= 0
+    );
+  };
+  expect(await fits()).toBe(true);
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect.poll(fits).toBe(true);
+  await expect(bubble).toContainText(longUrl);
+});
 test("開いているページに起動トークンが渡されたら認証する", async ({
   browser,
 }) => {

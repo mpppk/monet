@@ -69,6 +69,8 @@ import {
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
+import { linkServiceOf } from "../lib/link-service.ts";
+import { linkify } from "../lib/linkify.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
@@ -108,6 +110,7 @@ import {
   SelectionPopup,
   useTextSelection,
 } from "./selection-popup.tsx";
+import { ServiceIcon } from "./service-icon.tsx";
 import {
   DesktopNotice,
   OpenInDesktopButton,
@@ -270,14 +273,41 @@ const UserMessage = ({
         ))}
         <MessageImages images={images} />
         {text !== "" && (
-          <div className="whitespace-pre-wrap rounded-2xl bg-secondary px-4 py-2">
-            {text}
+          // 長い URL も吹き出しの幅で折り返す（#399）
+          <div className="max-w-full whitespace-pre-wrap rounded-2xl bg-secondary px-4 py-2 [overflow-wrap:anywhere]">
+            <LinkifiedText text={text} />
           </div>
         )}
       </div>
     </div>
   );
 };
+
+/**
+ * 質問の本文。`http://`・`https://` の URL を、チャットを開いたまま新しいタブで開けるリンクにする（#399）。
+ * 改行などの本文はそのまま出す。
+ */
+const LinkifiedText = ({ text }: { text: string }) => (
+  <>
+    {linkify(text).map((part, i) => {
+      if (typeof part === "string") return part;
+      const service = linkServiceOf(part.url);
+      return (
+        <a
+          // biome-ignore lint/suspicious/noArrayIndexKey: 本文の中の位置は変わらない
+          key={i}
+          href={part.url}
+          target="_blank"
+          rel="noreferrer"
+          className="font-medium text-primary underline underline-offset-2"
+        >
+          {service !== undefined && <ServiceIcon service={service} />}
+          {part.url}
+        </a>
+      );
+    })}
+  </>
+);
 
 const MessageView = ({
   message,
