@@ -69,6 +69,12 @@ import {
 } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
+  createRecommendationRepository,
+  createRecommendationService,
+  RECOMMENDATION_MODEL,
+  RECOMMENDATION_SETTINGS,
+} from "../../src/task/recommendations.ts";
+import {
   createTaskDrafter,
   TASK_DRAFT_MODEL,
   TASK_DRAFT_SETTINGS,
@@ -297,6 +303,18 @@ const labelLink = createLinkLabeler({
   generate: async (prompt) =>
     (await generateText({ model: linkLabelModel, prompt })).text,
 });
+// タスク概要の推奨アクション（#437）
+const recommendationModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...RECOMMENDATION_SETTINGS,
+})(RECOMMENDATION_MODEL);
+const recommendations = createRecommendationService({
+  tasks,
+  repository: createRecommendationRepository(opened.value.db),
+  generate: async (prompt) =>
+    (await generateText({ model: recommendationModel, prompt })).text,
+});
 // URL からのタスクの下書き（#402）。E2E は外に出ないので、決まった URL の本文だけを返す
 const taskDraftModel = createClaudeCode({
   cwd: "/e2e",
@@ -391,6 +409,7 @@ const started = startServer({
     onTaskCreated: (taskId) => void autoTag(taskId),
     onUnlabeledLink: (link) => void labelLink(link),
     draftTask,
+    recommendations,
     goalRuns: goalRunService,
     taskEvents,
     presence,

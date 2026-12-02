@@ -14,6 +14,7 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
+import { RecommendedActions } from "./recommended-actions.tsx";
 import { TaskTags } from "./tags.tsx";
 import { TaskLinks } from "./task-links.tsx";
 import { TaskPriorityIcon } from "./task-priority-icon.tsx";
@@ -236,6 +237,25 @@ export const TaskOverview = ({
             onChanged={onChanged}
             onOpenChat={onOpenChat}
           />
+
+          {/* 推奨アクション（#437）は閲覧モードだけに出す。候補が無ければ欄ごと出さない */}
+          {!editing && (
+            <RecommendedActions
+              key={`recommendations:${task.id}`}
+              api={api}
+              taskId={task.id}
+              basis={JSON.stringify([
+                task.name,
+                task.description,
+                task.status,
+                task.progressNote,
+                task.nextAction,
+                threads[0]?.updatedAt ?? null,
+              ])}
+              models={models}
+              onStarted={onStarted}
+            />
+          )}
 
           <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
 

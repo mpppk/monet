@@ -730,3 +730,28 @@ export const taskStatusRequests = sqliteTable(
 );
 
 export type TaskStatusRequestRow = typeof taskStatusRequests.$inferSelect;
+
+/** 推奨アクションの 1 件（#437）。画面に出すタイトルと、AI に送る依頼の本文。 */
+export type RecommendedAction = {
+  id: string;
+  title: string;
+  prompt: string;
+};
+
+/**
+ * タスク概要の「推奨アクション」（#437）。進捗メモとタスクのスレッドのやりとりから AI が作った、
+ * 次に AI に依頼するとよい作業の候補。タスクごとに最新の 1 組だけを持つ。
+ */
+export const taskRecommendations = sqliteTable("task_recommendations", {
+  taskId: text("task_id")
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: "cascade" }),
+  /** 候補（0 件のこともある）。 */
+  actions: text("actions", { mode: "json" })
+    .$type<RecommendedAction[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  /** 作ったときのタスクとスレッドの状態の印。今の状態と違えば作り直す。 */
+  basis: text("basis").notNull(),
+  generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
+});

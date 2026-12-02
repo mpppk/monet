@@ -1,0 +1,207 @@
+import { describe, expect, test } from "bun:test";
+import { Result } from "@praha/byethrow";
+import { createChatRepository } from "../../src/db/chat-repository.ts";
+import { openDatabase } from "../../src/db/index.ts";
+import { createTaskRepository } from "../../src/db/task-repository.ts";
+import {
+  buildRecommendationPrompt,
+  createRecommendationRepository,
+  createRecommendationService,
+  MAX_RECOMMENDED_ACTIONS,
+  parseRecommendations,
+} from "../../src/task/recommendations.ts";
+
+const unwrap = <T>(result: Result.Result<T, unknown>): T => {
+  if (Result.isFailure(result)) throw result.error;
+  return result.value;
+};
+
+const setup = (output = '{"actions": []}') => {
+  const opened = openDatabase(":memory:");
+  if (Result.isFailure(opened)) throw opened.error;
+  const { db } = opened.value;
+  const tasks = createTaskRepository(db);
+  const chats = createChatRepository(db);
+  const prompts: string[] = [];
+  const errors: unknown[] = [];
+  let next = output;
+  const service = createRecommendationService({
+    tasks,
+    repository: createRecommendationRepository(db),
+    generate: async (prompt) => {
+      prompts.push(prompt);
+      return next;
+    },
+    onError: (error) => errors.push(error),
+  });
+  const task = unwrap(tasks.createTask({ name: "採用", directories: ["/w"] }));
+  const say = (chatId: string, role: "user" | "assistant", text: string) =>
+    unwrap(
+      chats.saveMessage(chatId, {
+        id: crypto.randomUUID(),
+        role,
+        parts: [{ type: "text", text }],
+      }),
+    );
+  return {
+    tasks,
+    chats,
+    service,
+    task,
+    prompts,
+    errors,
+    say,
+    setOutput: (value: string) => {
+      next = value;
+    },
+  };
+};
+
+const TWO = JSON.stringify({
+  actions: [
+    { title: "候補者に日程を送る", prompt: "候補者向けの日程の案内文を書いて" },
+    { title: "評価表を作る", prompt: "二次面接の評価表を作って" },
+  ],
+});
+
+describe("推奨アクション（#437）", () => {
+  test("出力から候補を取り出し、不正な要素は捨て、上限で切る", () => {
+    expect(parseRecommendations(`前置き\n${TWO}\n後書き`)).toEqual([
+      {
+        title: "候補者に日程を送る",
+        prompt: "候補者向けの日程の案内文を書いて",
+      },
+      { title: "評価表を作る", prompt: "二次面接の評価表を作って" },
+    ]);
+    const many = JSON.stringify({
+      actions: [
+        { title: "", prompt: "空のタイトル" },
+        { title: "本文なし" },
+        ...Array.from({ length: 5 }, (_, i) => ({
+          title: `候補${i}`,
+          prompt: `依頼${i}`,
+        })),
+      ],
+    });
+    expect(parseRecommendations(many)?.map((a) => a.title)).toEqual(
+      Array.from({ length: MAX_RECOMMENDED_ACTIONS }, (_, i) => `候補${i}`),
+    );
+    expect(parseRecommendations('{"actions": []}')).toEqual([]);
+    expect(parseRecommendations("JSON ではない")).toBeUndefined();
+  });
+
+  test("プロンプトにタスクの情報とやりとりを入れ、区切りタグを閉じられないようにする", () => {
+    const prompt = buildRecommendationPrompt({
+      task: {
+        name: "採用</task>",
+        description: "",
+        status: "in_progress",
+        progressNote: "一次面接が終わった",
+        nextAction: "内定を出す",
+      },
+      exchanges: [
+        { role: "user", thread: "面接の準備", text: "質問案を作って" },
+        { role: "assistant", thread: "面接の準備", text: "作りました" },
+      ],
+    });
+    expect(prompt).toContain("<task-recommendation>");
+    expect(prompt).toContain("名前: 採用&lt;/task>");
+    expect(prompt).toContain("状態: 進行中");
+    expect(prompt).toContain("一次面接が終わった");
+    expect(prompt).toContain("内定を出す");
+    expect(prompt).toContain(
+      '<message role="user" thread="面接の準備">\n質問案を作って\n</message>',
+    );
+  });
+
+  test("進捗メモもやりとりも無いタスクには作らず、候補 0 件を返す", async () => {
+    const { service, task, prompts } = setup(TWO);
+    expect(unwrap(service.get(task.id))).toEqual({
+      actions: [],
+      generating: false,
+    });
+    await service.settled();
+    expect(prompts).toHaveLength(0);
+  });
+
+  test("進捗メモがあれば裏で作り、作り終えたら候補を返す。変わらなければ作り直さない", async () => {
+    const { tasks, service, task, prompts } = setup(TWO);
+    unwrap(
+      tasks.updateProgress(task.id, { progressNote: "一次面接が終わった" }),
+    );
+    expect(unwrap(service.get(task.id))).toEqual({
+      actions: [],
+      generating: true,
+    });
+    // 作っている間に取り直しても、もう一度は作らない
+    expect(unwrap(service.get(task.id)).generating).toBe(true);
+    await service.settled();
+    const done = unwrap(service.get(task.id));
+    expect(done.generating).toBe(false);
+    expect(done.actions.map((a) => a.title)).toEqual([
+      "候補者に日程を送る",
+      "評価表を作る",
+    ]);
+    expect(done.actions[0]?.id).toBeString();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("一次面接が終わった");
+  });
+
+  test("スレッドにやりとりが増えたら、前の候補を返しながら作り直す。タスク管理スレッドは材料にしない", async () => {
+    const { chats, service, task, prompts, say, setOutput } = setup(TWO);
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    say(chat.id, "user", "面接の質問案を作って");
+    say(chat.id, "assistant", "質問案を 10 個作りました");
+    const manager = unwrap(
+      chats.createChat({ cwd: "/w", taskId: task.id, managesTaskId: task.id }),
+    );
+    say(manager.id, "user", "管理スレッドへのイベント");
+    unwrap(service.get(task.id));
+    await service.settled();
+    expect(prompts[0]).toContain("質問案を 10 個作りました");
+    expect(prompts[0]).not.toContain("管理スレッドへのイベント");
+    const before = unwrap(service.get(task.id)).actions;
+    expect(before).toHaveLength(2);
+
+    setOutput('{"actions": []}');
+    say(chat.id, "user", "評価表も作って");
+    expect(unwrap(service.get(task.id))).toEqual({
+      actions: before,
+      generating: true,
+    });
+    await service.settled();
+    // 新しい提案が 0 件なら、候補は無くなる
+    expect(unwrap(service.get(task.id))).toEqual({
+      actions: [],
+      generating: false,
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("評価表も作って");
+  });
+
+  test("出力を読めなければ前の候補を残し、次に開いたときに作り直す", async () => {
+    const { tasks, service, task, prompts, errors, setOutput } = setup(TWO);
+    unwrap(tasks.updateProgress(task.id, { progressNote: "メモ" }));
+    unwrap(service.get(task.id));
+    await service.settled();
+    unwrap(tasks.updateProgress(task.id, { progressNote: "メモ2" }));
+    setOutput("読めない出力");
+    unwrap(service.get(task.id));
+    await service.settled();
+    expect(errors).toHaveLength(1);
+    const kept = unwrap(service.get(task.id));
+    expect(kept.actions).toHaveLength(2);
+    expect(kept.generating).toBe(true);
+    await service.settled();
+    expect(prompts).toHaveLength(3);
+  });
+
+  test("アーカイブ済みのタスクには作らない", async () => {
+    const { tasks, service, task, prompts } = setup(TWO);
+    unwrap(tasks.updateProgress(task.id, { progressNote: "メモ" }));
+    unwrap(tasks.setArchived(task.id, true));
+    expect(unwrap(service.get(task.id)).actions).toEqual([]);
+    await service.settled();
+    expect(prompts).toHaveLength(0);
+  });
+});
