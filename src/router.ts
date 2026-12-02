@@ -38,7 +38,11 @@ import {
   type WikiPageVersionRow,
 } from "./db/schema.ts";
 import type { SearchRepository } from "./db/search-repository.ts";
-import type { TagRepository, TaskTag } from "./db/tag-repository.ts";
+import {
+  TagNotFoundError,
+  type TagRepository,
+  type TaskTag,
+} from "./db/tag-repository.ts";
 import {
   requireWikiId,
   type TaskNotFoundError,
@@ -780,9 +784,27 @@ export const router = {
         z.object({
           name: taskName,
           environmentId: z.string().min(1).optional(),
+          /** 作るときに付けるタグ（左ペインのタグの行から作るとき。#395）。利用者が付けたタグとして記録する。 */
+          tagIds: z.array(z.string().min(1)).max(50).optional(),
         }),
       )
       .handler(async ({ context, input }) => {
+        // 知らないタグなら、タスクを作らずに失敗する
+        const tagIds = [...new Set(input.tagIds ?? [])];
+        if (tagIds.length > 0) {
+          const known = new Set(
+            (await unwrapForOrpc(context.tags.listTags(), ERROR_CODES)).map(
+              (tag) => tag.id,
+            ),
+          );
+          const missing = tagIds.find((id) => !known.has(id));
+          if (missing !== undefined) {
+            await unwrapForOrpc(
+              Result.fail(new TagNotFoundError({ tagId: missing })),
+              ERROR_CODES,
+            );
+          }
+        }
         const task = await unwrapForOrpc(
           context.tasks.createTask({
             name: input.name,
@@ -792,7 +814,14 @@ export const router = {
           }),
           ERROR_CODES,
         );
-        // タグの自動割り当ては待たずに返す（終わったら一覧の読み直しで画面に出る。#361）
+        if (tagIds.length > 0) {
+          await unwrapForOrpc(
+            context.tags.setTaskTags(task.id, tagIds, "user"),
+            ERROR_CODES,
+          );
+        }
+        // タグの自動割り当ては待たずに返す（終わったら一覧の読み直しで画面に出る。#361）。
+        // 作るときに付けたタグがあれば、自動割り当てはしない（付けたタグを保つ）
         context.onTaskCreated?.(task.id);
         return taskDtoOf(context, task);
       }),

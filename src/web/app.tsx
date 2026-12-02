@@ -731,10 +731,15 @@ export const App = ({ api }: { api: ApiClient }) => {
   ];
 
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
-  const createTask = async (name: string, environmentId?: string) => {
+  const createTask = async (
+    name: string,
+    environmentId?: string,
+    tagId?: string,
+  ) => {
     const task = await api.tasks.create({
       name,
       ...(environmentId === undefined ? {} : { environmentId }),
+      ...(tagId === undefined ? {} : { tagIds: [tagId] }),
     });
     await refreshTasks();
     navigate(pathForTask(task.id));

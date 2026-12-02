@@ -560,7 +560,12 @@ export const Sidebar = ({
     environmentWiki?: boolean,
   ) => void;
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
-  onCreateTask: (name: string, environmentId?: string) => Promise<void>;
+  /** tagId を渡すと、そのタグを付けて作る（#395）。 */
+  onCreateTask: (
+    name: string,
+    environmentId?: string,
+    tagId?: string,
+  ) => Promise<void>;
   onCreateEnvironment: (input: EnvironmentInput) => Promise<void>;
   onUpdateEnvironment: (
     environmentId: string,
@@ -1199,6 +1204,7 @@ export const Sidebar = ({
               [
                 ...tagGroups.map((tag) => ({
                   key: `tag:${tag.id}`,
+                  tag,
                   label: tag.title,
                   members: unpinnedTasks.filter((task) =>
                     task.tags.some((item) => item.id === tag.id),
@@ -1206,6 +1212,7 @@ export const Sidebar = ({
                 })),
                 {
                   key: "tag:none",
+                  tag: undefined,
                   label: "タグなし",
                   members: unpinnedTasks.filter(
                     (task) => task.tags.length === 0,
@@ -1223,6 +1230,23 @@ export const Sidebar = ({
                         onToggle={() => toggle(group.key)}
                         icon={<Tag />}
                         label={group.label}
+                        actions={
+                          // 実在するタグの行だけ（「タグなし」には出さない）
+                          group.tag !== undefined && (
+                            <RowAction
+                              label={`タグ「${group.tag.title}」を付けて新しいタスクを追加`}
+                              onClick={() => {
+                                const { id, title } = group.tag;
+                                setTaskDialog({
+                                  kind: "create",
+                                  tag: { id, title },
+                                });
+                              }}
+                            >
+                              <FolderPlus className="size-3.5" />
+                            </RowAction>
+                          )
+                        }
                       />
                       {open && (
                         <ul className="flex flex-col gap-0.5">

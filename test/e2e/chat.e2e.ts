@@ -534,6 +534,111 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
   ).toHaveCount(0);
 });
 
+test("左ペインのタグの行から、そのタグを付けた新しいタスクを作れる（#395）", async ({
+  page,
+}) => {
+  await open(page);
+  const sidebar = page.getByRole("complementary", { name: "サイドバー" });
+  const openTags = async () => {
+    await sidebar.getByRole("button", { name: "設定" }).click();
+    await page.getByRole("menuitem", { name: "タグ" }).click();
+    return page.getByRole("dialog", { name: "タグ" });
+  };
+  let tagDialog = await openTags();
+  for (const title of ["行から作るA", "行から作るB"]) {
+    await tagDialog
+      .getByRole("textbox", { name: "新しいタグのタイトル" })
+      .fill(title);
+    await tagDialog.getByRole("button", { name: "追加" }).click();
+    await expect(
+      tagDialog.getByRole("textbox", { name: `タグ「${title}」のタイトル` }),
+    ).toBeVisible();
+  }
+  await tagDialog.getByRole("button", { name: "閉じる" }).last().click();
+  // タグのグループが出るよう、それぞれのタグが自動で付くタスクを作っておく
+  const tags = page.getByRole("list", { name: "付いているタグ" });
+  await createTask(page, "行から作るAの種");
+  await expect(tags).toContainText("行から作るA", { timeout: 15_000 });
+  await createTask(page, "行から作るBの種");
+  await expect(tags).toContainText("行から作るB", { timeout: 15_000 });
+
+  // タグごとにまとめる
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  await filter
+    .getByRole("combobox", { name: "まとめ方" })
+    .selectOption({ label: "タグごと" });
+  await page.keyboard.press("Escape");
+  const group = (title: string) =>
+    page.locator(`li[data-tag-group="${title}"]`);
+  const addTo = (title: string) =>
+    rowAction(
+      treeRow(page, `タグ「${title}」を付けて新しいタスクを追加`),
+      `タグ「${title}」を付けて新しいタスクを追加`,
+    );
+  // 「タグなし」の行には出さない
+  await expect(
+    page.getByRole("button", { name: /^タグ「タグなし」/ }),
+  ).toHaveCount(0);
+
+  // A の行から作ると、ダイアログで付くタグが分かり、作ったタスクに手動のタグとして付く
+  const dialog = page.getByRole("dialog", { name: "新しいタスク" });
+  await addTo("行から作るA");
+  await expect(dialog).toContainText("タグ「行から作るA」を付けます");
+  await expect(dialog.locator('[data-tag="行から作るA"]')).toBeVisible();
+  await dialog
+    .getByRole("textbox", { name: "タスクの名前" })
+    .fill("Aの行の新規");
+  await dialog
+    .getByRole("combobox", { name: "タスクの環境" })
+    .selectOption({ label: "新しい環境を作る（起動したディレクトリ）" });
+  await dialog.getByRole("button", { name: "作成" }).click();
+  await expect(page).toHaveURL(/\/t\/.+/);
+  await expect(tags).toContainText("行から作るA");
+  await expect(tags.getByLabel("自動")).toHaveCount(0);
+  await expect(group("行から作るA")).toContainText("Aの行の新規");
+  await expect(group("行から作るB")).not.toContainText("Aの行の新規");
+
+  // キャンセルすると作らない
+  await addTo("行から作るB");
+  await dialog.getByRole("textbox", { name: "タスクの名前" }).fill("作らない");
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(taskRow(page, "作らない")).toHaveCount(0);
+
+  // 別のタグの行から作ると、そのタグが付く。あとで普通に作ると、タグは付かない
+  await addTo("行から作るB");
+  await expect(dialog).toContainText("タグ「行から作るB」を付けます");
+  await dialog
+    .getByRole("textbox", { name: "タスクの名前" })
+    .fill("Bの行の新規");
+  await dialog.getByRole("button", { name: "作成" }).click();
+  await expect(page).toHaveURL(/\/t\/.+/);
+  await expect(tags).toContainText("行から作るB");
+  await expect(group("行から作るB")).toContainText("Bの行の新規");
+  await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
+  await expect(dialog.locator("[data-tag]")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+
+  // 後のテストに残さない
+  await page.getByRole("button", { name: /^フィルタ/ }).click();
+  await filter
+    .getByRole("combobox", { name: "まとめ方" })
+    .selectOption({ label: "環境ごと" });
+  await page.keyboard.press("Escape");
+  tagDialog = await openTags();
+  for (const title of ["行から作るA", "行から作るB"]) {
+    await tagDialog
+      .getByRole("button", { name: `タグ「${title}」を削除` })
+      .click();
+    await tagDialog.getByRole("button", { name: "削除する" }).click();
+    await expect(
+      tagDialog.getByRole("textbox", { name: `タグ「${title}」のタイトル` }),
+    ).toHaveCount(0);
+  }
+  await tagDialog.getByRole("button", { name: "閉じる" }).last().click();
+});
+
 test("正常に終わった回答は作業の経過を畳み、最終回答を出す。中断やツールで終わった回答は畳まない（#300）", async ({
   page,
 }) => {
@@ -1262,10 +1367,14 @@ test("状態の変更は monet がすぐ保存して画面に出し、AI の応�
   // カンバン: 応答を待っている間に動かしても、すぐ移動先の列に出る
   await page.getByRole("button", { name: "タスク一覧" }).click();
   await expect(column(page, "完了")).toContainText("すぐ保存");
-  await card(page, "すぐ保存").dragTo(column(page, "要確認"));
-  await expect(column(page, "要確認")).toContainText("すぐ保存", {
-    timeout: 2_000,
-  });
+  // （前のテストのタグの絞り込みの表示が消えて列がずれると、ドロップが外れることがあるのでやり直す。
+  // どの回も、AI の応答（3 秒）を待たずに 1 秒以内に移る）
+  await expect(async () => {
+    await card(page, "すぐ保存").dragTo(column(page, "要確認"));
+    await expect(column(page, "要確認")).toContainText("すぐ保存", {
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 10_000 });
 
   // そのあとで、変更済みのイベント（理由を含む）が順に届く
   await openTask(page, "すぐ保存");
@@ -2240,13 +2349,17 @@ test("回答中の用語から説明を開き、Wiki へ移って回答に戻れ
   // キーボード: フォーカスで要約、Tab で要約の「サイドパネルで開く」へ移って本文を開き（#168）、
   // サイドパネルの「Wiki で開く」で Wiki 画面へ移る
   const chatUrl = page.url();
-  await terms.nth(1).focus();
-  await expect(card).toBeVisible();
-  // 要約は読み込んでから出るので、ボタンが出てから Tab で移る
+  // 要約は読み込んでから出るので、ボタンが出てから Tab で移る。
+  // 回答のあとの処理（用語の自動作成など）で回答が描き直されると、用語のボタンが作り直されて
+  // フォーカスが外れることがあるので、フォーカスからやり直す
   const openInPane = card.getByRole("button", { name: "サイドパネルで開く" });
-  await expect(openInPane).toBeVisible();
-  await page.keyboard.press("Tab");
-  await expect(openInPane).toBeFocused();
+  await expect(async () => {
+    await terms.nth(1).focus();
+    await expect(card).toBeVisible({ timeout: 1_000 });
+    await expect(openInPane).toBeVisible({ timeout: 1_000 });
+    await page.keyboard.press("Tab");
+    await expect(openInPane).toBeFocused({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await page.keyboard.press("Enter");
   const termPane = page.getByRole("complementary", { name: "ノート" });
   await expect(termPane).toContainText("主体・関係・対象の 3 つ組。");

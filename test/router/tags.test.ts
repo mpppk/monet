@@ -109,3 +109,45 @@ describe("タグ（#361）", () => {
     ).toEqual([]);
   });
 });
+
+describe("タグを付けてタスクを作る（#395）", () => {
+  test("作るときに付けたタグは利用者が付けたタグとして残り、自動割り当てで消えない", async () => {
+    // 自動割り当ては「調査」を選ぶ（付けたタグがあるので使われない）
+    const { client, autoTagJobs } = setup(async (prompt) => {
+      const id = /<tag id="([^"]+)" title="調査">/.exec(prompt)?.[1];
+      return `選んだタグ: ["${id}"]`;
+    });
+    const research = await client.tags.create({ title: "調査" });
+    const docs = await client.tags.create({ title: "ドキュメント" });
+    const created = await client.tasks.create({
+      name: "仕様を書く",
+      tagIds: [docs.id],
+    });
+    expect(created.tags).toEqual([
+      { id: docs.id, title: "ドキュメント", origin: "user" },
+    ]);
+    await Promise.all(autoTagJobs);
+    const [listed] = (await client.tasks.list()).filter(
+      (task) => task.id === created.id,
+    );
+    expect(listed?.tags).toEqual([
+      { id: docs.id, title: "ドキュメント", origin: "user" },
+    ]);
+    // 別のタグからも作れる
+    const other = await client.tasks.create({
+      name: "原因を調べる",
+      tagIds: [research.id],
+    });
+    expect(other.tags.map((tag) => tag.title)).toEqual(["調査"]);
+  });
+
+  test("知らないタグなら、タスクを作らずに NOT_FOUND", async () => {
+    const { client } = setup();
+    await expect(
+      client.tasks.create({ name: "作られない", tagIds: ["missing"] }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(
+      (await client.tasks.list()).some((task) => task.name === "作られない"),
+    ).toBe(false);
+  });
+});
