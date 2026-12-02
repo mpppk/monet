@@ -284,11 +284,14 @@ export const TaskProgress = ({
     }
   };
 
+  const goalRun = useGoalRun({ api, task, onChanged, onOpenChat });
+
   if (!editing) {
     return (
       <TaskProgressView
         api={api}
         task={task}
+        goalRun={goalRun}
         onChanged={onChanged}
         onOpenChat={onOpenChat}
       />
@@ -413,11 +416,16 @@ export const TaskProgress = ({
               onBlur={() => void saver.flush()}
             />
             <span id="task-goal-help" className="text-muted-foreground text-xs">
-              達成したかを判定できる条件を書きます（入力は自動で保存します）。「実行」で
-              Claude がこのゴールに向けて作業します。
+              {
+                "達成したかを判定できる条件を書きます（入力は自動で保存します）。編集を終えると、ゴールの横の「実行」で Claude がこのゴールに向けて作業します。"
+              }
             </span>
           </span>
         </label>
+        {/* 編集モードでは「実行」「再実行」を出さず、実行中の停止とスレッドへの移動だけを出す（#392） */}
+        <div className="pl-27">
+          <GoalRun goalRun={goalRun} canRun={false} onOpenChat={onOpenChat} />
+        </div>
         <label className="flex items-start gap-3 text-sm">
           <span className="mt-2 w-24 shrink-0 text-muted-foreground">
             進捗メモ
@@ -438,14 +446,6 @@ export const TaskProgress = ({
           <SaveStatus state={saveState} onRetry={() => void saver.flush()} />
         </div>
       </div>
-      <GoalRunPanel
-        api={api}
-        task={task}
-        goal={next.trim()}
-        saveGoal={() => saver.flush()}
-        onChanged={onChanged}
-        onOpenChat={onOpenChat}
-      />
     </section>
   );
 };
@@ -457,7 +457,8 @@ const ViewRow = ({
   children,
 }: {
   label: string;
-  field: string;
+  /** 値の要素に付ける `data-task-field`。値の中で付ける要素を選ぶときは省く。 */
+  field?: string;
   children: ReactNode;
 }) => (
   <div className="flex items-start gap-3 text-sm">
@@ -470,16 +471,18 @@ const ViewRow = ({
 
 /**
  * 閲覧モードの進捗（#375）。状態・優先度・完了期限は値やバッジで、ゴールと進捗メモは本文として出す。
- * 空の任意の項目は省く。ゴールの「実行」「停止」は閲覧モードでも使える。
+ * 空の任意の項目は省く。ゴールの「実行」「停止」は、ゴールの本文の横から使える（#392）。
  */
 const TaskProgressView = ({
   api,
   task,
+  goalRun,
   onChanged,
   onOpenChat,
 }: {
   api: ApiClient;
   task: TaskDto;
+  goalRun: GoalRunControl;
   onChanged: () => Promise<void>;
   onOpenChat: (chatId: string) => void;
 }) => (
@@ -526,10 +529,26 @@ const TaskProgressView = ({
           <time dateTime={task.dueDate}>{task.dueDate}</time>
         </ViewRow>
       )}
-      {task.nextAction.trim() !== "" && (
-        <ViewRow label="ゴール" field="goal">
-          <p className="whitespace-pre-wrap break-words">{task.nextAction}</p>
+      {task.nextAction.trim() !== "" ? (
+        <ViewRow label="ゴール">
+          <GoalRun goalRun={goalRun} canRun onOpenChat={onOpenChat}>
+            <p
+              data-task-field="goal"
+              className="whitespace-pre-wrap break-words"
+            >
+              {task.nextAction}
+            </p>
+          </GoalRun>
         </ViewRow>
+      ) : (
+        // ゴールを消しても、実行中・直近の実行があれば状態とスレッドへの移動を出す
+        goalRun.run != null && (
+          <ViewRow label="ゴール">
+            <GoalRun goalRun={goalRun} canRun={false} onOpenChat={onOpenChat}>
+              <p className="text-muted-foreground">未設定</p>
+            </GoalRun>
+          </ViewRow>
+        )
       )}
       {task.progressNote.trim() !== "" && (
         <ViewRow label="進捗メモ" field="progressNote">
@@ -537,14 +556,6 @@ const TaskProgressView = ({
         </ViewRow>
       )}
     </dl>
-    <GoalRunPanel
-      api={api}
-      task={task}
-      goal={task.nextAction.trim()}
-      saveGoal={() => Promise.resolve(true)}
-      onChanged={onChanged}
-      onOpenChat={onOpenChat}
-    />
   </section>
 );
 
@@ -567,24 +578,20 @@ const GOAL_RUN_CLASSES: Record<GoalRunState, string> = {
 const isActive = (run: GoalRunDto | null | undefined) =>
   run?.state === "running" || run?.state === "needs_review";
 
+type GoalRunControl = ReturnType<typeof useGoalRun>;
+
 /**
  * ゴールの実行（#198）。「実行」で、タスクに属する新しいスレッドを作って開き、
- * 保存済みのゴールで Claude Code の `/goal` を始める。最新の実行の状態と理由、スレッドへの移動を出す。
+ * 保存済みのゴールで Claude Code の `/goal` を始める。最新の実行を読み込み、実行中は取り直す。
  */
-const GoalRunPanel = ({
+const useGoalRun = ({
   api,
   task,
-  goal,
-  saveGoal,
   onChanged,
   onOpenChat,
 }: {
   api: ApiClient;
   task: TaskDto;
-  /** 入力中のゴール（前後の空白を除く）。 */
-  goal: string;
-  /** 保存を待っているゴールを保存する（#301）。保存できたら true。 */
-  saveGoal: () => Promise<boolean>;
   onChanged: () => Promise<void>;
   onOpenChat: (chatId: string) => void;
 }) => {
@@ -616,11 +623,6 @@ const GoalRunPanel = ({
     setError(undefined);
     setPending(true);
     try {
-      // 編集中のゴールは、保存できてから実行に使う（#301）
-      if (!(await saveGoal())) {
-        setError("ゴールを保存できなかったため、実行していません。");
-        return;
-      }
       const started = await api.tasks.runGoal({ id: task.id });
       setRun(started.run);
       await onChanged();
@@ -649,76 +651,89 @@ const GoalRunPanel = ({
       setPending(false);
     }
   };
+  return { run, active, pending, error, start, stop };
+};
 
-  return (
-    <section
-      className="flex flex-col gap-2 rounded-md border p-3 text-sm"
-      aria-label="ゴールの実行"
+/**
+ * ゴールの本文と、その実行の操作（#392）。「実行」「再実行」「停止」を本文の横に、
+ * 最新の実行の状態・理由・スレッドへの移動を本文の下に出す。独立した見出しや囲み枠は付けない。
+ * canRun が false（編集モード・ゴールが未設定）なら「実行」「再実行」を出さない。
+ */
+const GoalRun = ({
+  goalRun: { run, active, pending, error, start, stop },
+  canRun,
+  onOpenChat,
+  children,
+}: {
+  goalRun: GoalRunControl;
+  canRun: boolean;
+  onOpenChat: (chatId: string) => void;
+  /** ゴールの本文（閲覧モード）。 */
+  children?: ReactNode;
+}) => {
+  const button = active ? (
+    <Button
+      key="stop"
+      size="sm"
+      variant="outline"
+      disabled={pending}
+      onClick={() => void stop()}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">ゴールの実行</span>
-        {run != null && (
+      <Square />
+      停止
+    </Button>
+  ) : (
+    canRun && (
+      <Button
+        key="run"
+        size="sm"
+        disabled={pending}
+        onClick={() => void start()}
+      >
+        <Play />
+        {run == null ? "実行" : "再実行"}
+      </Button>
+    )
+  );
+  if (children === undefined && !button && run == null && error === undefined)
+    return null;
+  return (
+    <section aria-label="ゴールの実行" className="flex flex-col gap-1.5">
+      {children !== undefined && (
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">{children}</div>
+          {button && <span className="-mt-1 shrink-0">{button}</span>}
+        </div>
+      )}
+      {run != null && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
           <span
-            className={cn(
-              "rounded px-1.5 py-0.5 text-xs",
-              GOAL_RUN_CLASSES[run.state],
-            )}
+            className={cn("rounded px-1.5 py-0.5", GOAL_RUN_CLASSES[run.state])}
             data-testid="goal-run-state"
           >
             {GOAL_RUN_LABELS[run.state]}
           </span>
-        )}
-        <span className="ml-auto flex items-center gap-2">
-          {active ? (
-            <Button
-              key="stop"
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() => void stop()}
-            >
-              <Square />
-              停止
-            </Button>
-          ) : (
-            <Button
-              key="run"
-              size="sm"
-              disabled={pending || goal === ""}
-              onClick={() => void start()}
-            >
-              <Play />
-              {run == null ? "実行" : "再実行"}
-            </Button>
+          <span>開始: {formatDateTime(run.createdAt)}</span>
+          <button
+            type="button"
+            className="text-primary underline-offset-4 hover:underline"
+            onClick={() => onOpenChat(run.chatId)}
+          >
+            {active ? "実行中のスレッドを開く" : "直近の実行のスレッドを開く"}
+          </button>
+          {/* 本文が無い（編集モード）ときは、操作を状態の行に並べる */}
+          {children === undefined && button && (
+            <span className="ml-auto shrink-0">{button}</span>
           )}
-        </span>
-      </div>
-      {goal === "" && !active && (
-        <p className="text-muted-foreground text-xs">
-          ゴールを設定すると実行できます。
-        </p>
+        </div>
       )}
-      {run != null && (
-        <>
-          {run.reason !== "" && (
-            <p
-              className="whitespace-pre-wrap break-words text-xs"
-              data-testid="goal-run-reason"
-            >
-              {run.reason}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-            <span>開始: {formatDateTime(run.createdAt)}</span>
-            <button
-              type="button"
-              className="text-primary underline-offset-4 hover:underline"
-              onClick={() => onOpenChat(run.chatId)}
-            >
-              {active ? "実行中のスレッドを開く" : "直近の実行のスレッドを開く"}
-            </button>
-          </div>
-        </>
+      {run != null && run.reason !== "" && (
+        <p
+          className="whitespace-pre-wrap break-words text-muted-foreground text-xs"
+          data-testid="goal-run-reason"
+        >
+          {run.reason}
+        </p>
       )}
       {error !== undefined && (
         <p role="alert" className="text-destructive text-xs">
