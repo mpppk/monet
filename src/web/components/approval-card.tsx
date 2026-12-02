@@ -1,9 +1,10 @@
 import { ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { useState } from "react";
 import type { ApprovalData } from "../../chat/approval-broker.ts";
-import { taskToolLabel } from "../../task/tool-names.ts";
+import { TASK_TOOL_NAMES, taskToolLabel } from "../../task/tool-names.ts";
 import { wikiToolLabel } from "../../wiki/tool-names.ts";
 import { summarizeToolInput, toolLabel } from "../lib/tool-display.ts";
+import { cn } from "../lib/utils.ts";
 import { InputView } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -41,6 +42,7 @@ export const ApprovalCard = ({
   };
 
   const summary = summarizeToolInput(approval.toolName, approval.input);
+  const isDestructiveDelete = approval.toolName === TASK_TOOL_NAMES.deleteTask;
 
   if (approval.status !== "pending") {
     const allowed = approval.status === "allowed";
@@ -62,11 +64,21 @@ export const ApprovalCard = ({
 
   return (
     <section
-      className="flex flex-col gap-3 rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm"
+      className={cn(
+        "flex flex-col gap-3 rounded-lg border p-3 text-sm",
+        isDestructiveDelete
+          ? "border-destructive/50 bg-destructive/5"
+          : "border-amber-500/50 bg-amber-500/5",
+      )}
       aria-label="ツール実行の承認"
     >
       <header className="flex items-center gap-2">
-        <ShieldAlert className="size-5 shrink-0 text-amber-600" />
+        <ShieldAlert
+          className={cn(
+            "size-5 shrink-0",
+            isDestructiveDelete ? "text-destructive" : "text-amber-600",
+          )}
+        />
         <div className="min-w-0">
           <p className="font-medium">
             {wikiToolLabel(approval.toolName) ??
@@ -75,10 +87,16 @@ export const ApprovalCard = ({
               approval.toolName}{" "}
             を実行してもよいですか？
           </p>
-          {(approval.description ?? summary) !== "" && (
-            <p className="truncate text-muted-foreground text-xs">
-              {approval.description ?? summary}
+          {isDestructiveDelete ? (
+            <p className="text-destructive text-xs">
+              この会話が属するタスクを削除します。この操作は取り消せません（所属している会話は削除されず、未所属に戻ります）。
             </p>
+          ) : (
+            (approval.description ?? summary) !== "" && (
+              <p className="truncate text-muted-foreground text-xs">
+                {approval.description ?? summary}
+              </p>
+            )
           )}
         </div>
       </header>
@@ -128,11 +146,12 @@ export const ApprovalCard = ({
               拒否
             </Button>
             <Button
+              variant={isDestructiveDelete ? "destructive" : "default"}
               size="sm"
               disabled={sending}
               onClick={() => void respond("allow")}
             >
-              許可
+              {isDestructiveDelete ? "削除を許可" : "許可"}
             </Button>
           </>
         )}

@@ -130,7 +130,10 @@ export const createScriptedQuery = (): QueryFunction => {
       serverName: string,
       name: string,
       args: Record<string, unknown>,
-    ): Promise<{ content: { type: string; text: string }[] } | undefined> => {
+    ): Promise<
+      | { content: { type: string; text: string }[]; isError?: boolean }
+      | undefined
+    > => {
       const server = options?.mcpServers?.[serverName] as
         | {
             instance?: {
@@ -146,6 +149,7 @@ export const createScriptedQuery = (): QueryFunction => {
         ? undefined
         : ((await tool.handler(args, {})) as {
             content: { type: string; text: string }[];
+            isError?: boolean;
           });
     };
 
@@ -186,6 +190,7 @@ export const createScriptedQuery = (): QueryFunction => {
               type: "tool_result",
               tool_use_id: id,
               content: result?.content ?? [{ type: "text", text: "no tool" }],
+              ...(result?.isError === true ? { is_error: true } : {}),
             },
           ],
         },
@@ -684,6 +689,52 @@ export const createScriptedQuery = (): QueryFunction => {
           ["再開したサブエージェントの調査も完了しました。"],
           0,
         );
+      } else if (
+        text.includes("ツールでタスクをアーカイブ") ||
+        text.includes("ツールでタスクを復元")
+      ) {
+        const archived = !text.includes("復元");
+        const decision = await options?.canUseTool?.(
+          "mcp__task__archive_task",
+          { archived },
+          {
+            signal: signal ?? new AbortController().signal,
+            suggestions: [],
+            toolUseID: `toolu_${crypto.randomUUID()}`,
+          } as never,
+        );
+        if (decision?.behavior === "allow") {
+          yield* toolCall("task", "archive_task", { archived });
+          yield* textMessage(
+            [
+              archived
+                ? "タスクをアーカイブしました。"
+                : "タスクを復元しました。",
+            ],
+            0,
+          );
+        } else {
+          yield* textMessage(["アーカイブを中止しました。"], 0);
+        }
+      } else if (text.includes("ツールでタスクを削除")) {
+        const decision = await options?.canUseTool?.(
+          "mcp__task__delete_task",
+          {},
+          {
+            signal: signal ?? new AbortController().signal,
+            suggestions: [],
+            toolUseID: `toolu_${crypto.randomUUID()}`,
+          } as never,
+        );
+        if (decision?.behavior === "allow") {
+          yield* toolCall("task", "delete_task", {});
+          if (text.includes("削除後に再確認")) {
+            yield* toolCall("task", "get_task", {});
+          }
+          yield* textMessage(["タスクを削除しました。"], 0);
+        } else {
+          yield* textMessage(["削除を中止しました。"], 0);
+        }
       } else if (text.includes("承認")) {
         const decision = await options?.canUseTool?.(
           "Bash",

@@ -8954,6 +8954,291 @@ test("閉じた回答は要約を幅いっぱいに出し、分岐のアイコ�
   await expect(question).toBeVisible();
 });
 
+test("タスク名の先頭に優先度アイコンを表示し、変更・解除に追従する（#406）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+
+  const cases = [
+    { name: "優先度アイコン高", value: "high", label: "優先度 高" },
+    { name: "優先度アイコン中", value: "medium", label: "優先度 中" },
+    { name: "優先度アイコン低", value: "low", label: "優先度 低" },
+  ] as const;
+
+  for (const item of cases) {
+    await createTask(page, item.name);
+    await page
+      .getByRole("combobox", { name: "優先度" })
+      .selectOption(item.value);
+    await expectProgressSaved(page);
+
+    // タスク概要の見出しと左ペインのタスク行に優先度アイコンが出る
+    const headingIcon = main
+      .getByRole("heading", { level: 1 })
+      .getByRole("img", { name: item.label });
+    await expect(headingIcon).toBeVisible();
+    await expect(headingIcon).toHaveAttribute("title", item.label);
+    await expect(headingIcon).toHaveAttribute("data-task-priority", item.value);
+
+    const sidebarIcon = taskItem(page, item.name).getByRole("img", {
+      name: item.label,
+    });
+    await expect(sidebarIcon).toBeVisible();
+    await expect(sidebarIcon).toHaveAttribute("title", item.label);
+  }
+
+  // 未設定のタスクには優先度アイコンを出さない
+  await createTask(page, "優先度アイコンなし");
+  await expect(
+    main.getByRole("heading", { level: 1 }).locator("[data-task-priority]"),
+  ).toHaveCount(0);
+  await expect(
+    taskItem(page, "優先度アイコンなし").locator("[data-task-priority]"),
+  ).toHaveCount(0);
+
+  // カンバンのカードでも各優先度のアイコンを見分けられる
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  for (const item of cases) {
+    const cardIcon = card(page, item.name).getByRole("img", {
+      name: item.label,
+    });
+    await expect(cardIcon).toBeVisible();
+    await expect(cardIcon).toHaveAttribute("title", item.label);
+    await expect(cardIcon).toHaveAttribute("data-task-priority", item.value);
+  }
+  await expect(
+    card(page, "優先度アイコンなし").locator("[data-task-priority]"),
+  ).toHaveCount(0);
+
+  // 優先度を変更・解除すると、概要見出し・左ペイン・カンバンすべてに反映される
+  await card(page, "優先度アイコン高")
+    .getByRole("button", { name: "優先度アイコン高", exact: true })
+    .click();
+  await editTask(page);
+  await page.getByRole("combobox", { name: "優先度" }).selectOption("low");
+  await expectProgressSaved(page);
+
+  await expect(
+    main
+      .getByRole("heading", { level: 1 })
+      .getByRole("img", { name: "優先度 低" }),
+  ).toBeVisible();
+  await expect(
+    taskItem(page, "優先度アイコン高").getByRole("img", { name: "優先度 低" }),
+  ).toBeVisible();
+
+  await page.getByRole("combobox", { name: "優先度" }).selectOption("");
+  await expectProgressSaved(page);
+
+  await expect(
+    main.getByRole("heading", { level: 1 }).locator("[data-task-priority]"),
+  ).toHaveCount(0);
+  await expect(
+    taskItem(page, "優先度アイコン高").locator("[data-task-priority]"),
+  ).toHaveCount(0);
+
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(
+    card(page, "優先度アイコン高").locator("[data-task-priority]"),
+  ).toHaveCount(0);
+});
+
+test("左ペインのタスク・スレッド行はハイライト範囲全体のどこを押しても選択でき、行内のボタンは独立して動く（#412）", async ({
+  page,
+}) => {
+  await open(page);
+  const sidebar = page.getByRole("complementary", { name: "サイドバー" });
+  const nav = sidebar.getByRole("navigation", { name: "スレッド一覧" });
+  const main = page.getByRole("main");
+
+  // タグを作って、環境ごと・タグごと・フラット表示のすべてで確かめる
+  await sidebar.getByRole("button", { name: "設定" }).click();
+  await page.getByRole("menuitem", { name: "タグ" }).click();
+  const tagDialog = page.getByRole("dialog", { name: "タグ" });
+  await tagDialog
+    .getByRole("textbox", { name: "新しいタグのタイトル" })
+    .fill("余白選択タグ");
+  await tagDialog.getByRole("button", { name: "追加" }).click();
+  await expect(
+    tagDialog.getByRole("textbox", { name: "タグ「余白選択タグ」のタイトル" }),
+  ).toBeVisible();
+  await tagDialog.getByRole("button", { name: "閉じる" }).last().click();
+
+  await createTask(page, "余白選択タグのタスクA");
+  const tags = page.getByRole("list", { name: "付いているタグ" });
+  await expect(tags).toContainText("余白選択タグ", { timeout: 15_000 });
+  // タスク A にスレッドを 2 つ作る（開閉矢印とスレッド行のテストに使う）
+  await newChat(page);
+  await send(page, "余白スレッド1");
+  await idle(page);
+  await taskRow(page, "余白選択タグのタスクA").click();
+  await expect(
+    main.getByRole("heading", { name: "余白選択タグのタスクA" }),
+  ).toBeVisible();
+  await newChat(page);
+  await send(page, "余白スレッド2");
+  await idle(page);
+
+  await createTask(page, "余白選択タスクB");
+  await expect(
+    main.getByRole("heading", { name: "余白選択タスクB" }),
+  ).toBeVisible();
+
+  const rowContainerOfTask = (name: string) =>
+    taskItem(page, name).locator(":scope > div.group").first();
+
+  const clickAt = async (
+    locator: Locator,
+    point: (box: { x: number; y: number; width: number; height: number }) => {
+      x: number;
+      y: number;
+    },
+  ) => {
+    await locator.scrollIntoViewIfNeeded();
+    const box = await locator.boundingBox();
+    if (box === null) throw new Error("行の位置を取れませんでした");
+    const { x, y } = point(box);
+    await page.mouse.click(x, y);
+  };
+
+  // 環境別・タグ別・フラット表示のすべてで、タスク行のハイライト余白（上端・下端・左端）からタスク概要を開ける
+  const setGrouping = async (label: string) => {
+    const filter = page.getByRole("dialog", { name: "絞り込み" });
+    await page.getByRole("button", { name: /^フィルタ/ }).click();
+    await filter.getByRole("combobox", { name: "まとめ方" }).selectOption({
+      label,
+    });
+    await page.keyboard.press("Escape");
+  };
+
+  for (const groupingLabel of ["環境ごと", "タグごと", "まとめない"]) {
+    await setGrouping(groupingLabel);
+
+    // タスク B を開いた状態から、タスク A の余白をクリックしてタスク A を開く
+    await taskRow(page, "余白選択タスクB").click();
+    await expect(
+      main.getByRole("heading", { name: "余白選択タスクB" }),
+    ).toBeVisible();
+    // 環境ごと・タグごと（level=1）では左の字下げ余白、まとめない（level=0）では右端の余白（pr-1）
+    await clickAt(rowContainerOfTask("余白選択タグのタスクA"), (box) =>
+      groupingLabel === "まとめない"
+        ? { x: box.x + box.width - 2, y: box.y + box.height / 2 }
+        : { x: box.x + 2, y: box.y + box.height / 2 },
+    );
+    await expect(
+      main.getByRole("heading", { name: "余白選択タグのタスクA" }),
+    ).toBeVisible();
+
+    // タスク B（矢印なし）の左余白（矢印スペーサー部分）をクリックしてタスク B を開く
+    await clickAt(rowContainerOfTask("余白選択タスクB"), (box) => ({
+      x: box.x + 6,
+      y: box.y + box.height / 2,
+    }));
+    await expect(
+      main.getByRole("heading", { name: "余白選択タスクB" }),
+    ).toBeVisible();
+
+    // タスク A の下余白をクリックしてタスク A を開く
+    await clickAt(rowContainerOfTask("余白選択タグのタスクA"), (box) => ({
+      x: box.x + box.width / 2,
+      y: box.y + box.height - 1,
+    }));
+    await expect(
+      main.getByRole("heading", { name: "余白選択タグのタスクA" }),
+    ).toBeVisible();
+
+    // タスク B の上余白をクリックしてタスク B を開く
+    await clickAt(rowContainerOfTask("余白選択タスクB"), (box) => ({
+      x: box.x + box.width / 2,
+      y: box.y + 1,
+    }));
+    await expect(
+      main.getByRole("heading", { name: "余白選択タスクB" }),
+    ).toBeVisible();
+  }
+
+  // スレッド行の余白（左端・上端・下端）をクリックして該当スレッドを開ける
+  await setGrouping("環境ごと");
+  const taskAChevron = nav.getByRole("button", {
+    name: "「余白選択タグのタスクA」のスレッド一覧",
+    exact: true,
+  });
+  if ((await taskAChevron.getAttribute("aria-expanded")) !== "true") {
+    await taskAChevron.click();
+  }
+  const threadRowOf = (title: string) =>
+    nav
+      .locator("li > div")
+      .filter({ has: page.getByRole("button", { name: title }) })
+      .first();
+
+  await clickAt(threadRowOf("余白スレッド1"), (box) => ({
+    x: box.x + 2,
+    y: box.y + box.height / 2,
+  }));
+  await expect(main.getByText("了解: 余白スレッド1")).toBeVisible();
+
+  await clickAt(threadRowOf("余白スレッド2"), (box) => ({
+    x: box.x + box.width / 2,
+    y: box.y + 1,
+  }));
+  await expect(main.getByText("了解: 余白スレッド2")).toBeVisible();
+
+  await clickAt(threadRowOf("余白スレッド1"), (box) => ({
+    x: box.x + box.width / 2,
+    y: box.y + box.height - 1,
+  }));
+  await expect(main.getByText("了解: 余白スレッド1")).toBeVisible();
+
+  // 行内の独立したボタンは、行の選択を発火せずその操作だけを行う
+  await taskRow(page, "余白選択タスクB").click();
+  await expect(
+    main.getByRole("heading", { name: "余白選択タスクB" }),
+  ).toBeVisible();
+
+  // 1) 開閉矢印: スレッド一覧を閉じてもタスク B の概要のまま
+  await taskAChevron.click();
+  await expect(taskAChevron).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    main.getByRole("heading", { name: "余白選択タスクB" }),
+  ).toBeVisible();
+  await taskAChevron.click();
+  await expect(taskAChevron).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    main.getByRole("heading", { name: "余白選択タスクB" }),
+  ).toBeVisible();
+
+  // 2) タスクのメニューボタン: メニューが開くだけでタスク B の概要のまま
+  const taskARow = rowContainerOfTask("余白選択タグのタスクA");
+  await taskARow.hover();
+  await taskARow
+    .getByRole("button", {
+      name: "「余白選択タグのタスクA」のメニュー",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(
+    main.getByRole("heading", { name: "余白選択タスクB" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // 3) スレッドのインライン編集ボタン: 編集欄が開くだけでタスク B の概要のまま
+  const thread1Row = threadRowOf("余白スレッド1");
+  await thread1Row.hover();
+  await thread1Row
+    .getByRole("button", { name: "「余白スレッド1」の名前を変える" })
+    .click();
+  await expect(
+    nav.getByRole("textbox", { name: "スレッドの名前" }),
+  ).toBeVisible();
+  await expect(
+    main.getByRole("heading", { name: "余白選択タスクB" }),
+  ).toBeVisible();
+  await nav.getByRole("button", { name: "キャンセル" }).click();
+});
+
 test("cosense コードブロックをチャット回答と Wiki ノートの両方で太字と階層付き箇条書きとして表示する（#410）", async ({
   page,
 }) => {
@@ -9012,4 +9297,69 @@ test("cosense コードブロックをチャット回答と Wiki ノートの両
     page.getByRole("heading", { name: "Cosenseメモ" }),
   ).toBeVisible();
   await expectCosenseBlock(page.getByRole("main"));
+});
+
+test("会話のタスクツールで属するタスクを承認のうえでアーカイブ・復元・削除でき、左ペインとカンバンに即反映される（#415）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+
+  await createTask(page, "ツール片付けタスク");
+  await newChat(page);
+
+  // 1) アーカイブ: 承認カードが出て、許可すると左ペインから消え、カンバンのアーカイブ済みへ移る（再読み込みなし）
+  await send(page, "ツールでタスクをアーカイブして");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: アーカイブ");
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("タスクをアーカイブしました。");
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
+
+  // カンバン（通常一覧）には出ず、アーカイブ済みにある
+  const chatUrl = page.url();
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
+  await page.getByRole("button", { name: /^アーカイブ済み/ }).click();
+  await expect(main).toContainText("ツール片付けタスク");
+
+  // 2) 復元: 同じ会話から復元すると左ペインとカンバンに戻る
+  await page.goto(chatUrl);
+  await send(page, "ツールでタスクを復元して");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: アーカイブ");
+  await expect(approval).toContainText("アーカイブから復元");
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("タスクを復元しました。");
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(1);
+
+  // 3) 削除: 取り消せない削除だと分かる承認カードが出て、許可するとタスクが消え、会話は未所属に戻る
+  await send(page, "ツールでタスクを削除して（削除後に再確認）");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: 削除");
+  await expect(approval).toContainText("この操作は取り消せません");
+  await approval
+    .getByRole("button", { name: "削除を許可", exact: true })
+    .click();
+  await idle(page);
+  await expect(main).toContainText("タスクを削除しました。");
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
+
+  // 所属していた会話は消えず「未所属のスレッド」に移る
+  const unassigned = sidebarTree(page).locator("li[data-unassigned]");
+  await expect(unassigned).toContainText("ツールでタスクをアーカイブして");
+
+  // 削除後に同じターン内で get_task を呼ぶと、タスクが見つからないエラーが返る
+  await main
+    .getByRole("button", { name: /タスク: 情報を読む|作業の経過/ })
+    .first()
+    .click();
+  await expect(main).toContainText("タスクが見つかりません");
+
+  // カンバンにもアーカイブ済みにも残っていない
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
 });

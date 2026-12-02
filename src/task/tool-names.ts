@@ -14,6 +14,8 @@ export const TASK_TOOL_NAMES = {
   updateTask: toolName("update_task"),
   addLink: toolName("add_link"),
   updateLink: toolName("update_link"),
+  archiveTask: toolName("archive_task"),
+  deleteTask: toolName("delete_task"),
 } as const;
 
 /** 承認なしで使える、読むだけのツール。 */
@@ -32,6 +34,10 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 関連リンクを追加";
     case TASK_TOOL_NAMES.updateLink:
       return "タスク: 関連リンクを編集";
+    case TASK_TOOL_NAMES.archiveTask:
+      return "タスク: アーカイブ";
+    case TASK_TOOL_NAMES.deleteTask:
+      return "タスク: 削除";
     case TASK_MANAGER_TOOL_NAMES.getTask:
       return "タスク管理: 情報を読む";
     case TASK_MANAGER_TOOL_NAMES.updateTask:

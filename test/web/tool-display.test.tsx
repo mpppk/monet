@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { DynamicToolUIPart } from "ai";
 import { renderToString } from "react-dom/server";
+import { TASK_TOOL_NAMES } from "../../src/task/tool-names.ts";
+import { ApprovalCard } from "../../src/web/components/approval-card.tsx";
 import { ToolCard } from "../../src/web/components/tool-card.tsx";
 import {
   outputToText,
@@ -112,5 +114,35 @@ describe("ToolCard", () => {
     expect(html).toContain("- <!-- -->const a = 1;");
     expect(html).toContain("+ <!-- -->const a = 2;");
     expect(html).toContain('aria-label="実行中"');
+  });
+
+  test("タスクのアーカイブ・削除ツールの説明と削除承認の表示（#415）", () => {
+    expect(
+      summarizeToolInput(TASK_TOOL_NAMES.archiveTask, { archived: true }),
+    ).toBe("アーカイブ");
+    expect(
+      summarizeToolInput(TASK_TOOL_NAMES.archiveTask, { archived: false }),
+    ).toBe("アーカイブから復元");
+    expect(summarizeToolInput(TASK_TOOL_NAMES.deleteTask, {})).toContain(
+      "削除",
+    );
+
+    const html = renderToString(
+      <ApprovalCard
+        approval={{
+          approvalId: "req-1",
+          toolName: TASK_TOOL_NAMES.deleteTask,
+          toolUseId: "toolu_1",
+          displayName: undefined,
+          description: undefined,
+          input: {},
+          status: "pending",
+        }}
+        onRespond={async () => {}}
+      />,
+    );
+    expect(html).toContain("タスク: 削除");
+    expect(html).toContain("この操作は取り消せません");
+    expect(html).toContain("削除を許可");
   });
 });
