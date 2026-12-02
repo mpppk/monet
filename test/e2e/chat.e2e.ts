@@ -5099,12 +5099,12 @@ test("回答し終えて、まだ見ていないスレッドとタスクには�
   await open(page);
   await createTask(page, "未読の確認");
   await newChat(page);
-  // スレッドの名前は回答のあとに付く（「ゆっくり数えて の論点」）
+  // スレッドの名前は回答のあとに付く（「ゆっくり未読の確認 の論点」）。ほかのテストと重ならない質問にする
   const threadRow = sidebarTree(page)
     .locator("div.group")
     .filter({
       has: page.locator(
-        '[aria-label^="「ゆっくり数えて"][aria-label$="」の名前を変える"]',
+        '[aria-label^="「ゆっくり未読の確認"][aria-label$="」の名前を変える"]',
       ),
     });
   const task = taskRow(page, "未読の確認");
@@ -5112,7 +5112,7 @@ test("回答し終えて、まだ見ていないスレッドとタスクには�
     row.getByRole("img", { name: "新しい回答" });
 
   // 回答中に別の画面へ移り、裏で回答させる
-  await send(page, "ゆっくり数えて");
+  await send(page, "ゆっくり未読の確認");
   await expect(threadRow).toBeVisible();
   await rowAction(task, "「未読の確認」の概要を開く");
   await expect(page).toHaveURL(/\/t\/[^/]+$/);
