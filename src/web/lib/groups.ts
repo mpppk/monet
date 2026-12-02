@@ -21,12 +21,22 @@ export const isBlankChat = (chat: ChatDto): boolean =>
   chat.parentId === null &&
   chat.status === "idle";
 
-/** 一覧に出すスレッド。空のスレッドは、開いているときだけ出す。 */
+/** タスク管理スレッド（#391）か。通常のスレッドの一覧・候補には出さず、タスクの概要から開く。 */
+export const isTaskManagerChat = (chat: ChatDto): boolean =>
+  chat.managesTaskId !== null;
+
+/**
+ * 一覧に出すスレッド。空のスレッドは、開いているときだけ出す。
+ * タスク管理スレッドは開いていても出さない（#391）。
+ */
 export const listedChats = (
   chats: readonly ChatDto[],
   openId: string | undefined,
 ): ChatDto[] =>
-  chats.filter((chat) => !isBlankChat(chat) || chat.id === openId);
+  chats.filter(
+    (chat) =>
+      !isTaskManagerChat(chat) && (!isBlankChat(chat) || chat.id === openId),
+  );
 
 const STATUS_PRIORITY: ChatDto["status"][] = [
   "awaiting_approval",

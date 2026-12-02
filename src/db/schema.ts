@@ -217,6 +217,13 @@ export const chats = sqliteTable(
      * まだ取れていなければ null。
      */
     contextUsage: text("context_usage", { mode: "json" }).$type<ContextUsage>(),
+    /**
+     * タスク管理スレッドなら、管理するタスク（#391）。タスクごとに 1 本で、タスクの更新イベントを受け取る。
+     * 通常のスレッドの一覧には出さず、タスクの概要から開く。タスクを消すと null（通常のスレッドに戻る）。
+     */
+    managesTaskId: text("manages_task_id").references(() => tasks.id, {
+      onDelete: "set null",
+    }),
     /** 予約したメッセージの送信を止めているか（停止・エラーのあと。#102）。 */
     queuePaused: integer("queue_paused", { mode: "boolean" })
       .notNull()
@@ -232,6 +239,9 @@ export const chats = sqliteTable(
     index("chats_updated_at_idx").on(table.updatedAt),
     index("chats_task_id_idx").on(table.taskId),
     index("chats_group_id_idx").on(table.groupId),
+    uniqueIndex("chats_manages_task_idx")
+      .on(table.managesTaskId)
+      .where(sql`${table.managesTaskId} IS NOT NULL`),
     uniqueIndex("chats_task_wiki_page_idx")
       .on(table.taskId, table.wikiPageId)
       .where(
@@ -654,7 +664,8 @@ export type TaskStatusRequestState =
   (typeof TASK_STATUS_REQUEST_STATES)[number];
 
 /**
- * 進捗の状態の変更の依頼（#372）。画面からの状態の変更を、タスク管理スレッドの AI に頼む。
+ * 進捗の状態の変更の依頼（#372）。画面からの状態の変更を、タスク管理スレッドの AI に頼んでいた。
+ * #391 で廃止し（画面からの変更は monet がすぐ保存する）、表は記録として残している。
  * id はタスク管理スレッドに積む予約（と、送った発話）の id にも使う。
  */
 export const taskStatusRequests = sqliteTable(

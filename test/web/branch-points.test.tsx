@@ -29,6 +29,7 @@ const chatDto = (id: string, title: string): ChatDto => ({
   status: "idle",
   createdAt: new Date(0),
   updatedAt: new Date(0),
+  managesTaskId: null,
   hasSession: true,
 });
 

@@ -1,0 +1,2 @@
+ALTER TABLE `chats` ADD `manages_task_id` text REFERENCES tasks(id) ON DELETE set null;--> statement-breakpoint
+CREATE UNIQUE INDEX `chats_manages_task_idx` ON `chats` (`manages_task_id`) WHERE "chats"."manages_task_id" IS NOT NULL;

@@ -3,6 +3,7 @@ import {
   ArchiveRestore,
   BookOpen,
   Check,
+  ClipboardList,
   MessageSquare,
   Pencil,
 } from "lucide-react";
@@ -11,6 +12,7 @@ import type { ChatDto, TaskDto } from "../../router.ts";
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
+import { ChatStatusBadge } from "./chat-status-badge.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
 import { TaskTags } from "./tags.tsx";
 import { TaskLinks } from "./task-links.tsx";
@@ -22,6 +24,7 @@ export const TaskOverview = ({
   api,
   task,
   threads,
+  managerChat,
   onOpenChat,
   onOpenWiki,
   models,
@@ -38,6 +41,11 @@ export const TaskOverview = ({
   onChanged: () => Promise<void>;
   /** このタスクのスレッド（更新日時の新しい順）。 */
   threads: ChatDto[];
+  /**
+   * タスク管理スレッド（#391）。一覧に出さないので、生成中・承認待ち・エラーはここで知らせる。
+   * まだ読み込んでいなければ undefined。
+   */
+  managerChat?: ChatDto | undefined;
   onOpenChat: (chatId: string) => void;
   onOpenWiki: () => void;
   /** 新しいスレッドの最初の質問で選べる Claude Code のモデル（#371）。 */
@@ -115,6 +123,23 @@ export const TaskOverview = ({
                 <Button size="sm" variant="outline" onClick={onOpenWiki}>
                   <BookOpen className="size-4" />
                   Wiki を開く
+                </Button>
+              )}
+              {/* タスク管理スレッド（#391）は、通常のスレッドの一覧に出さず、ここから開く */}
+              {task.managerChatId !== null && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (task.managerChatId !== null)
+                      onOpenChat(task.managerChatId);
+                  }}
+                >
+                  <ClipboardList className="size-4" />
+                  タスク管理スレッドを開く
+                  {managerChat !== undefined && (
+                    <ChatStatusBadge status={managerChat.status} />
+                  )}
                 </Button>
               )}
               <span className="flex-1" />

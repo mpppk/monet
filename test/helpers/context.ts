@@ -39,14 +39,11 @@ import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
-  allowRequestedStatusChange,
-  createTaskStatusRequestsForDb,
-} from "../../src/task/status-requests.ts";
-import {
-  chatIsGenerating,
-  createTaskEventPublisher,
+  chatIsManager,
+  createTaskEventPublisherForDb,
   createTaskEventService,
   createTaskEventSettingsRepository,
+  listManagerChatIds,
 } from "../../src/task/task-events.ts";
 import { createTaskToolServers } from "../../src/task/tools.ts";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
@@ -120,23 +117,14 @@ export const createTestContext = (
   // タスクの更新イベント（#313）
   const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
   let dispatchTaskEvents: ((chatId: string) => void) | undefined;
-  const publishTaskEvent = createTaskEventPublisher({
+  const publishTaskEvent = createTaskEventPublisherForDb(opened.value.db, {
     settings: taskEventSettings.get,
     queue: createQueueRepository(opened.value.db),
-    isGenerating: chatIsGenerating(opened.value.db),
+    cwd: "/e2e",
     onQueued: (chatId) => dispatchTaskEvents?.(chatId),
   });
-  // 進捗の状態の変更の依頼（#372）
-  const statusRequests = createTaskStatusRequestsForDb(opened.value.db, {
-    tasks: () => tasks,
-    settings: taskEventSettings.get,
-    dispatch: (chatId) => dispatchTaskEvents?.(chatId),
-  });
   const tasks = createTaskRepository(opened.value.db, {
-    onProgressSaved: (before, after, origin) => {
-      statusRequests.onProgressSaved(before, after, origin);
-      publishTaskEvent(before, after, origin);
-    },
+    onProgressSaved: publishTaskEvent,
   });
   const environments = createEnvironmentRepository(opened.value.db);
   const wiki = createWikiRepository(opened.value.db);
@@ -158,7 +146,6 @@ export const createTestContext = (
       presence.onApprovalCount(chatId, count);
       goalRuns?.onPendingChange(chatId, count);
     },
-    autoAllow: allowRequestedStatusChange(() => statusRequests),
   });
   const query: QueryFunction =
     options.query ??
@@ -211,12 +198,7 @@ export const createTestContext = (
     taskTools: createTaskToolServers({ tasks }),
     chatTools: createTaskManagerToolServers({
       tasks,
-      managerChatId: () => {
-        const settings = taskEventSettings.get();
-        return Result.isSuccess(settings) && settings.value.enabled
-          ? (settings.value.chatId ?? undefined)
-          : undefined;
-      },
+      isManagerChat: chatIsManager(opened.value.db),
     }),
     wikiTools: createWikiToolServers({ wiki, tasks, history: wikiHistory }),
     onWikiBatchFinish: (batchId, messageId) =>
@@ -231,11 +213,9 @@ export const createTestContext = (
       return Result.isSuccess(directories) ? directories.value : undefined;
     },
     onRunnerStart: (chatId) => {
-      statusRequests.onRunnerStart(chatId);
       goalRuns?.onRunnerStart(chatId);
     },
     onRunnerFinish: (chatId, outcome) => {
-      statusRequests.onRunnerFinish(chatId);
       queueDispatcher?.onRunnerFinish(chatId, outcome);
       void goalRuns?.onRunnerFinish(chatId, outcome);
     },
@@ -261,9 +241,12 @@ export const createTestContext = (
   dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
   const taskEvents = createTaskEventService({
     settings: taskEventSettings,
-    chats,
-    cwd: "/work",
-    onEnabled: (chatId) => dispatchTaskEvents?.(chatId),
+    // 有効にしたら、送り終えていない予約を送る
+    onEnabled: () => {
+      const ids = listManagerChatIds(opened.value.db)();
+      if (Result.isSuccess(ids))
+        for (const id of ids.value) dispatchTaskEvents?.(id);
+    },
   });
   const preferences = createPreferencesRepository(opened.value.db);
   const tags = createTagRepository(opened.value.db);
@@ -336,7 +319,6 @@ export const createTestContext = (
         }),
     goalRuns: goalRunService,
     taskEvents,
-    statusRequests,
     presence,
     wikiHistory,
     chatService,

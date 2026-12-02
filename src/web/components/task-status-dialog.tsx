@@ -8,77 +8,56 @@ import {
   TASK_STATUS_LABELS,
   TASK_STATUS_ORDER,
 } from "../lib/task-status.ts";
-import { isActiveStatusRequest } from "./status-request.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 
 /**
- * コマンドパレットの「進捗の状態を変更…」（#372）。変更先の状態と理由（任意）を入力して、
- * タスク管理スレッドの AI に変更を依頼する。タスク管理スレッドを使わない設定なら、すぐ変える。
+ * コマンドパレットの「進捗の状態を変更…」（#372・#391）。変更先の状態と理由（任意）を入力して、すぐ保存する。
+ * タスク管理スレッドへの更新イベントを送る設定なら、保存したあとに理由を添えて送る。
  */
-export const TaskStatusRequestDialog = ({
+export const TaskStatusDialog = ({
   open,
   onClose,
   api,
   task,
-  onRequested,
+  onChanged,
 }: {
   open: boolean;
   onClose: () => void;
   api: ApiClient;
   task: TaskDto | undefined;
-  /** 依頼した（またはすぐ変えた）あと。一覧を取り直す。 */
-  onRequested: () => Promise<void>;
+  /** 変えたあと。一覧を取り直す。 */
+  onChanged: () => Promise<void>;
 }) => {
   const [status, setStatus] = useState<TaskStatus | "">("");
   const [reason, setReason] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
-  /** AI に依頼するか（タスク管理スレッドが有効で、設定がオン）。読み込むまで undefined。 */
-  const [delegates, setDelegates] = useState<boolean>();
   useEffect(() => {
     if (!open) return;
     setStatus("");
     setReason("");
     setError(undefined);
-    setDelegates(undefined);
-    let active = true;
-    api.taskEvents
-      .get()
-      .then((settings) => {
-        if (active) {
-          setDelegates(
-            settings.enabled &&
-              settings.chatId !== null &&
-              settings.requestStatusChanges,
-          );
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [api, open]);
+  }, [open]);
 
-  const pending = isActiveStatusRequest(task?.pendingStatusRequest);
-  const canSubmit = task !== undefined && status !== "" && !sending && !pending;
+  const canSubmit = task !== undefined && status !== "" && !sending;
 
   const submit = async () => {
     if (!canSubmit) return;
     setSending(true);
     setError(undefined);
     try {
-      await api.tasks.requestStatusChange({
+      await api.tasks.updateProgress({
         id: task.id,
         status,
         reason: reason.trim(),
         source: "command_palette",
       });
-      await onRequested().catch(() => {});
+      await onChanged().catch(() => {});
       onClose();
     } catch (cause) {
       setError(
-        `${delegates === false ? "変更" : "依頼"}できませんでした: ${cause instanceof Error ? cause.message : String(cause)}`,
+        `変更できませんでした: ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     } finally {
       setSending(false);
@@ -89,7 +68,7 @@ export const TaskStatusRequestDialog = ({
     event.preventDefault();
     void submit();
   };
-  // ⌘/Ctrl+Enter で依頼する（理由の欄の改行は Enter のまま）
+  // ⌘/Ctrl+Enter で変更する（理由の欄の改行は Enter のまま）
   const onKeyDown = (event: KeyboardEvent) => {
     if (
       event.key === "Enter" &&
@@ -111,9 +90,7 @@ export const TaskStatusRequestDialog = ({
       description={
         task === undefined
           ? undefined
-          : delegates === false
-            ? `「${task.name}」の状態を変更します（タスク管理スレッドを使わない設定のため、すぐ変わります）。`
-            : `「${task.name}」の状態の変更を、タスク管理スレッドの AI に依頼します。AI がスキルなどに沿って前後の処理を行い、状態を変えます。`
+          : `「${task.name}」の状態を変更します。更新イベントを送る設定なら、変更のあとに理由を添えてタスク管理スレッドへ送ります。`
       }
     >
       {/* ⌘/Ctrl+Enter で送る（中の入力欄からのキー入力を受ける） */}
@@ -153,11 +130,6 @@ export const TaskStatusRequestDialog = ({
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
-        {pending && (
-          <p role="status" className="text-muted-foreground text-sm">
-            このタスクは、状態の変更を依頼している最中です。結果が出てから依頼してください。
-          </p>
-        )}
         {error !== undefined && (
           <p role="alert" className="text-destructive text-sm">
             {error}
@@ -172,7 +144,7 @@ export const TaskStatusRequestDialog = ({
             disabled={!canSubmit}
             title={`${MODIFIER_LABEL}Enter`}
           >
-            {delegates === false ? "変更する" : "依頼する"}
+            変更する
             <kbd className="ml-1 text-[10px] opacity-70">
               {MODIFIER_LABEL}Enter
             </kbd>

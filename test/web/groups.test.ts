@@ -24,6 +24,7 @@ const chat = (overrides: Partial<ChatDto> & { id: string }): ChatDto => ({
   status: "idle",
   createdAt: new Date(1000),
   updatedAt: new Date(1000),
+  managesTaskId: null,
   hasSession: true,
   ...overrides,
 });
@@ -89,5 +90,16 @@ test("まだ何も送っていない会話は、開いているときだけ一�
     "blank",
     "renamed",
     "sending",
+  ]);
+});
+
+test("タスク管理スレッドは、開いていても一覧に出さない（#391）", () => {
+  const normal = chat({ id: "normal", taskId: "t1" });
+  const manager = chat({ id: "manager", taskId: "t1", managesTaskId: "t1" });
+  expect(listedChats([normal, manager], undefined).map((c) => c.id)).toEqual([
+    "normal",
+  ]);
+  expect(listedChats([normal, manager], "manager").map((c) => c.id)).toEqual([
+    "normal",
   ]);
 });

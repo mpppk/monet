@@ -1,24 +1,29 @@
 /**
- * タスクの更新イベント（#313）。タスクの状態・進捗メモ・ゴールが実際に保存されて変わったら、
- * 設定で有効にした「タスク管理スレッド」へ、Claude Code の入力として自動で送る。
+ * タスクの更新イベント（#313・#391）。タスクの状態・進捗メモ・ゴールが実際に保存されて変わったら、
+ * 設定で有効にしたとき、そのタスクの「タスク管理スレッド」へ、Claude Code の入力として自動で送る。
  *
+ * - タスク管理スレッドはタスクごとに 1 本（chats.manages_task_id）。最初のイベントのときに作り、以後は使い回す
+ * - 保存はイベントの処理と独立している。保存してから積むので、AI の応答待ちや後処理の失敗は保存に影響しない
  * - イベントは、そのスレッドの予約（queued_messages）として積む。予約の id をイベント ID にするので、
  *   同じイベントを二度送らない（送信済みの発話があれば予約を消す）。生成中なら終わるのを待って順に送り、
  *   サーバを再起動しても未送信のものは残る
  * - Claude Desktop の MCP（別のプロセス）からの更新も、同じ DB に予約として積む。サーバは定期的に
  *   予約を確かめて送る
- * - タスク管理スレッド自身のイベント処理による更新は、そのスレッドに送り返さない
+ * - タスク管理スレッド自身のイベント処理による更新は、タスク管理スレッドに送り返さない
  *   （スレッドのツールからの更新と、スレッドが生成中に MCP から来た更新）
  */
 import { Result } from "@praha/byethrow";
-import { eq } from "drizzle-orm";
-import { DatabaseError } from "../db/chat-repository.ts";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { createChatRepository, DatabaseError } from "../db/chat-repository.ts";
+import { createEnvironmentRepository } from "../db/environment-repository.ts";
 import type { Db } from "../db/index.ts";
 import {
   appState,
   chats,
+  queuedMessages,
   type TaskRow,
   type TaskStatus,
+  taskStatusRequests,
 } from "../db/schema.ts";
 
 /** 更新の経路。 */
@@ -38,28 +43,27 @@ export type TaskEventSource = (typeof TASK_EVENT_SOURCES)[number];
 export type TaskUpdateOrigin = {
   source: TaskEventSource;
   chatId?: string | undefined;
+  /** 変更の理由（コマンドパレットで入力したとき。#391）。イベントにも載せる。 */
+  reason?: string | undefined;
 };
 
 /** タスク管理スレッドの設定（app_state の `task_events`）。 */
 export type TaskEventSettings = {
   /** 自動送信するか。 */
   enabled: boolean;
-  /** タスク管理スレッド（会話の id）。まだ作っていなければ null。 */
+  /**
+   * 以前（#313）の、全タスク共通のタスク管理スレッド（会話の id）。履歴として残し、新しいイベントは送らない。
+   * 無ければ null。
+   */
   chatId: string | null;
   /** イベントを渡して呼び出すスキルの名前（`/<名前>` で呼ぶ）。指定しなければ null。 */
   skill: string | null;
-  /**
-   * 画面からの進捗の状態の変更を、タスク管理スレッドの AI への依頼にするか（#372）。
-   * 自動送信が有効なときだけ効く。オフ・無効なら、今までどおりすぐ変える。
-   */
-  requestStatusChanges: boolean;
 };
 
 export const DEFAULT_TASK_EVENT_SETTINGS: TaskEventSettings = {
   enabled: false,
   chatId: null,
   skill: null,
-  requestStatusChanges: true,
 };
 
 const SETTINGS_KEY = "task_events";
@@ -79,8 +83,6 @@ const parseSettings = (value: unknown): TaskEventSettings => {
       typeof record.skill === "string" && SKILL_NAME_PATTERN.test(record.skill)
         ? record.skill
         : null,
-    // 既定はオン（#372 より前に保存した設定にも、オンとして読む）
-    requestStatusChanges: record.requestStatusChanges !== false,
   };
 };
 
@@ -126,6 +128,8 @@ export type TaskUpdatedEvent = {
   /** 保存した日時（ISO 8601）。 */
   occurred_at: string;
   source: TaskEventSource;
+  /** 変更の理由（コマンドパレットで入力したとき）。無ければ省く。 */
+  reason?: string;
   changes: {
     status?: Change<TaskStatus>;
     progress_note?: Change<string>;
@@ -173,13 +177,21 @@ export const taskEventPrompt = (
     "</monet-task-event>",
   ].join("\n");
 
+/** タスク管理スレッドの名前（#391）。タスクごとに作るので、タスクの名前を添える。 */
+export const taskManagerThreadTitle = (taskName: string) =>
+  `タスク管理スレッド（${taskName}）`;
+
 /**
  * 進捗の保存のたびに呼ぶ。対象の項目が変わっていて、自動送信が有効なら、
- * タスク管理スレッドの予約にイベントを積む。積んだら onQueued を呼ぶ（すぐ送るため）。
+ * そのタスクのタスク管理スレッド（無ければ作る）の予約にイベントを積む。積んだら onQueued を呼ぶ（すぐ送るため）。
  * 送れなくてもタスクの保存には影響させない。
  */
 export const createTaskEventPublisher = (deps: {
   settings: () => Result.Result<TaskEventSettings, unknown>;
+  /** タスクのタスク管理スレッド。無ければ作る。 */
+  managerChat: (task: TaskRow) => Result.Result<{ id: string }, unknown>;
+  /** 会話がタスク管理スレッド（どれかのタスクの）か。 */
+  isManagerChat: (chatId: string) => boolean;
   queue: {
     add: (input: {
       id: string;
@@ -209,17 +221,28 @@ export const createTaskEventPublisher = (deps: {
       onError(settings.error);
       return;
     }
-    const { enabled, chatId, skill } = settings.value;
-    if (!enabled || chatId === null) return;
-    // タスク管理スレッドのイベント処理による更新は送り返さない
-    if (origin.chatId === chatId) return;
+    const { enabled, skill } = settings.value;
+    if (!enabled) return;
+    // タスク管理スレッドのイベント処理による更新は送り返さない（ほかのタスクのスレッドからの更新も、
+    // スレッドどうしで送り合い続けないよう送らない）
+    if (origin.chatId !== undefined && deps.isManagerChat(origin.chatId)) {
+      return;
+    }
+    const chat = deps.managerChat(after);
+    if (Result.isFailure(chat)) {
+      onError(chat.error);
+      return;
+    }
+    const chatId = chat.value.id;
     if (origin.source === "mcp" && deps.isGenerating(chatId)) return;
+    const reason = origin.reason?.trim() ?? "";
     const event: TaskUpdatedEvent = {
       type: "task.updated",
       event_id: newId(),
       task: { id: after.id, name: after.name },
       occurred_at: (after.progressUpdatedAt ?? now()).toISOString(),
       source: origin.source,
+      ...(reason === "" ? {} : { reason }),
       changes,
     };
     const added = deps.queue.add({
@@ -237,76 +260,103 @@ export const createTaskEventPublisher = (deps: {
 
 export type TaskEventPublisher = ReturnType<typeof createTaskEventPublisher>;
 
-/** タスク管理スレッドの名前。 */
-export const TASK_EVENT_THREAD_TITLE = "タスク管理スレッド";
+/** タスク管理スレッドの会話の id（すべてのタスクの）。 */
+export const listManagerChatIds =
+  (db: Db) => (): Result.Result<string[], DatabaseError> =>
+    Result.try({
+      try: () =>
+        db
+          .select({ id: chats.id })
+          .from(chats)
+          .where(isNotNull(chats.managesTaskId))
+          .all()
+          .map((row) => row.id),
+      catch: (cause) => new DatabaseError({ cause }),
+    });
+
+/** 会話がタスク管理スレッドか。DB で見るので、別のプロセス（monet mcp）からも使える。 */
+export const chatIsManager =
+  (db: Db) =>
+  (chatId: string): boolean => {
+    try {
+      return (
+        db
+          .select({ id: chats.id })
+          .from(chats)
+          .where(and(eq(chats.id, chatId), isNotNull(chats.managesTaskId)))
+          .get() !== undefined
+      );
+    } catch {
+      return false;
+    }
+  };
 
 /**
- * タスク管理スレッドの設定を変える。有効にするとき、スレッドがまだ無い（消された）なら 1 本作る。
- * 以後は同じスレッドへ送る。無効にしても、スレッドと送り終えていない予約は残す。
+ * DB の上に更新イベントの送り手を作る（サーバと monet mcp で共通）。タスク管理スレッドは、
+ * タスクの環境の最初のディレクトリ（無ければ cwd）を作業ディレクトリにして作る。
+ */
+export const createTaskEventPublisherForDb = (
+  db: Db,
+  options: {
+    settings: () => Result.Result<TaskEventSettings, unknown>;
+    queue: Parameters<typeof createTaskEventPublisher>[0]["queue"];
+    /** タスクの環境にディレクトリが無いときの作業ディレクトリ。 */
+    cwd: string;
+    onQueued?: (chatId: string) => void;
+  },
+): TaskEventPublisher => {
+  const chatRepository = createChatRepository(db);
+  const environments = createEnvironmentRepository(db);
+  return createTaskEventPublisher({
+    settings: options.settings,
+    managerChat: (task) => {
+      const directories = environments.directoriesOfTask(task.id);
+      return chatRepository.getOrCreateManagerChat({
+        taskId: task.id,
+        title: taskManagerThreadTitle(task.name),
+        cwd:
+          (Result.isSuccess(directories)
+            ? directories.value?.[0]
+            : undefined) ?? options.cwd,
+      });
+    },
+    isManagerChat: chatIsManager(db),
+    queue: options.queue,
+    isGenerating: chatIsGenerating(db),
+    ...(options.onQueued === undefined ? {} : { onQueued: options.onQueued }),
+  });
+};
+
+/**
+ * 自動送信の設定を変える。タスク管理スレッドはイベントを送るときにタスクごとに作るので、ここでは作らない。
+ * 無効にしても、スレッドと送り終えていない予約は残す。
  */
 export const createTaskEventService = (deps: {
   settings: TaskEventSettingsRepository;
-  chats: {
-    getChat: (chatId: string) => Result.Result<unknown, unknown>;
-    createChat: (input: {
-      cwd: string;
-      title: string;
-    }) => Result.Result<{ id: string }, DatabaseError>;
-  };
-  /** スレッドの作業ディレクトリ（起動したディレクトリ）。 */
-  cwd: string;
-  /** 送り始める（有効にしたとき、予約を送る）。 */
-  onEnabled?: (chatId: string) => void;
+  /** 送り始める（有効にしたとき、送り終えていない予約を送る）。 */
+  onEnabled?: () => void;
 }) => ({
   get: deps.settings.get,
   update: (input: {
     enabled?: boolean | undefined;
     /** null・空文字ならスキルを呼ばない。 */
     skill?: string | null | undefined;
-    /** 進捗の状態の変更を AI に依頼するか（#372）。 */
-    requestStatusChanges?: boolean | undefined;
   }): Result.Result<TaskEventSettings, DatabaseError> =>
     Result.pipe(
       deps.settings.get(),
-      Result.andThen((current) => {
-        const enabled = input.enabled ?? current.enabled;
-        const skill =
+      Result.map((current) => ({
+        ...current,
+        enabled: input.enabled ?? current.enabled,
+        skill:
           input.skill === undefined
             ? current.skill
             : input.skill === null || input.skill.trim() === ""
               ? null
-              : input.skill.trim();
-        const existing =
-          current.chatId !== null &&
-          Result.isSuccess(deps.chats.getChat(current.chatId))
-            ? current.chatId
-            : null;
-        const chatId =
-          enabled && existing === null
-            ? Result.pipe(
-                deps.chats.createChat({
-                  cwd: deps.cwd,
-                  title: TASK_EVENT_THREAD_TITLE,
-                }),
-                Result.map((chat) => chat.id),
-              )
-            : Result.succeed(existing);
-        return Result.pipe(
-          chatId,
-          Result.map((id) => ({
-            enabled,
-            chatId: id,
-            skill,
-            requestStatusChanges:
-              input.requestStatusChanges ?? current.requestStatusChanges,
-          })),
-          Result.andThrough((next) => deps.settings.save(next)),
-          Result.inspect((next) => {
-            if (next.enabled && next.chatId !== null) {
-              deps.onEnabled?.(next.chatId);
-            }
-          }),
-        );
+              : input.skill.trim(),
+      })),
+      Result.andThrough((next) => deps.settings.save(next)),
+      Result.inspect((next) => {
+        if (next.enabled) deps.onEnabled?.();
       }),
     ),
 });
@@ -330,12 +380,14 @@ export const chatIsGenerating =
   };
 
 /**
- * サーバでの送信（#313）。起動時に、前回送れなかったイベントを送り直せるようにし（予約の一時停止を解き、
+ * サーバでの送信（#313・#391）。起動時に、前回送れなかったイベントを送り直せるようにし（予約の一時停止を解き、
  * 送ったか分からないものも送信待ちに戻す。同じ id の発話があれば送信済みとして消える）、
- * 以後は定期的に予約を確かめて送る（monet mcp が別のプロセスで積んだイベントのため）。返した関数で止める。
+ * 以後は定期的に、送信待ちの予約があるタスク管理スレッドへ送る（monet mcp が別のプロセスで積んだイベントのため）。
+ * 返した関数で止める。
  */
 export const startTaskEventDelivery = (deps: {
   settings: () => Result.Result<TaskEventSettings, unknown>;
+  managerChatIds: () => Result.Result<readonly string[], unknown>;
   queue: {
     list: (
       chatId: string,
@@ -348,32 +400,79 @@ export const startTaskEventDelivery = (deps: {
       chatId: string,
       paused: boolean,
     ) => Result.Result<unknown, unknown>;
+    chatsWithPending: () => Result.Result<readonly string[], unknown>;
   };
   dispatch: (chatId: string) => void;
   intervalMs?: number;
 }): (() => void) => {
-  const current = () => {
+  const enabled = () => {
     const settings = deps.settings();
-    return Result.isSuccess(settings) &&
-      settings.value.enabled &&
-      settings.value.chatId !== null
-      ? settings.value.chatId
-      : undefined;
+    return Result.isSuccess(settings) && settings.value.enabled;
   };
-  const chatId = current();
-  if (chatId !== undefined) {
-    const items = deps.queue.list(chatId);
-    if (Result.isSuccess(items)) {
-      for (const item of items.value) {
-        if (item.status === "held") deps.queue.setStatus(item.id, "pending");
+  const managerChats = () => {
+    const ids = deps.managerChatIds();
+    return Result.isSuccess(ids) ? ids.value : [];
+  };
+  if (enabled()) {
+    for (const chatId of managerChats()) {
+      const items = deps.queue.list(chatId);
+      if (Result.isSuccess(items)) {
+        for (const item of items.value) {
+          if (item.status === "held") deps.queue.setStatus(item.id, "pending");
+        }
       }
+      deps.queue.setPaused(chatId, false);
+      deps.dispatch(chatId);
     }
-    deps.queue.setPaused(chatId, false);
-    deps.dispatch(chatId);
   }
   const timer = setInterval(() => {
-    const id = current();
-    if (id !== undefined) deps.dispatch(id);
+    if (!enabled()) return;
+    const pending = deps.queue.chatsWithPending();
+    if (Result.isFailure(pending)) return;
+    const managers = new Set(managerChats());
+    for (const chatId of pending.value) {
+      if (managers.has(chatId)) deps.dispatch(chatId);
+    }
   }, deps.intervalMs ?? 3000);
   return () => clearInterval(timer);
 };
+
+/**
+ * 以前（#372）の「進捗の状態の変更を AI に依頼する」の、結果が出ていない依頼を、以後の送信対象から外す（#391）。
+ * 送る前の依頼は予約ごと消し、処理中・失敗の依頼は取り消し済みにして画面に出さない。依頼の記録は残す。
+ */
+export const retireTaskStatusRequests = (
+  db: Db,
+  now: Date = new Date(),
+): Result.Result<number, DatabaseError> =>
+  Result.try({
+    try: () =>
+      db.transaction((tx) => {
+        const active = tx
+          .select({ id: taskStatusRequests.id })
+          .from(taskStatusRequests)
+          .where(inArray(taskStatusRequests.state, ["queued", "sent"]))
+          .all()
+          .map((row) => row.id);
+        if (active.length > 0) {
+          tx.delete(queuedMessages)
+            .where(inArray(queuedMessages.id, active))
+            .run();
+          tx.update(taskStatusRequests)
+            .set({ state: "cancelled", resolvedAt: now })
+            .where(inArray(taskStatusRequests.id, active))
+            .run();
+        }
+        tx.update(taskStatusRequests)
+          .set({ dismissedAt: now })
+          .where(
+            and(
+              eq(taskStatusRequests.state, "failed"),
+              isNull(taskStatusRequests.dismissedAt),
+            ),
+          )
+          .run();
+        return active.length;
+      }),
+    catch: (cause) => new DatabaseError({ cause }),
+  });
