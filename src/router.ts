@@ -75,6 +75,7 @@ import {
 } from "./task/inputs.ts";
 import type { RecommendationService } from "./task/recommendations.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
+import type { SnoozeSuggestionService } from "./task/snooze-suggestions.ts";
 import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
 import {
   SKILL_NAME_PATTERN,
@@ -141,6 +142,8 @@ export type RouterContext = {
   previewLink?: LinkPreviewService | undefined;
   /** タスク概要の推奨アクション（#437）。無ければ候補は出さない。 */
   recommendations?: RecommendationService | undefined;
+  /** スヌーズの終了日時の候補（#445）。無ければ候補を出さない。 */
+  snoozeSuggestions?: SnoozeSuggestionService | undefined;
 };
 
 export const base = os.$context<RouterContext>();
@@ -861,6 +864,21 @@ export const router = {
           ? { actions: [], generating: false }
           : await unwrapForOrpc(
               context.recommendations.get(input.id),
+              ERROR_CODES,
+            ),
+      ),
+    /**
+     * スヌーズの終了日時の候補（#445）。タスクの名前・説明・進捗メモ・ゴールに書いてある日時を AI で読み取る。
+     * タスクの文章か日付が前に作ったときから変わっていれば、裏で作り直しを始めて generating: true を返す
+     * （作り終えるまでは前の候補を返す）。返すのは読み取った記述で、日時にするのは画面（ローカル時刻で決める）。
+     */
+    snoozeSuggestions: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) =>
+        context.snoozeSuggestions === undefined
+          ? { dates: [], generating: false }
+          : await unwrapForOrpc(
+              context.snoozeSuggestions.get(input.id),
               ERROR_CODES,
             ),
       ),

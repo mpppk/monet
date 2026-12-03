@@ -75,6 +75,12 @@ import {
   RECOMMENDATION_SETTINGS,
 } from "../../src/task/recommendations.ts";
 import {
+  createSnoozeSuggestionRepository,
+  createSnoozeSuggestionService,
+  SNOOZE_SUGGESTION_MODEL,
+  SNOOZE_SUGGESTION_SETTINGS,
+} from "../../src/task/snooze-suggestions.ts";
+import {
   createTaskDrafter,
   TASK_DRAFT_MODEL,
   TASK_DRAFT_SETTINGS,
@@ -315,6 +321,18 @@ const recommendations = createRecommendationService({
   generate: async (prompt) =>
     (await generateText({ model: recommendationModel, prompt })).text,
 });
+// スヌーズの終了日時の候補（#445）
+const snoozeSuggestionModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...SNOOZE_SUGGESTION_SETTINGS,
+})(SNOOZE_SUGGESTION_MODEL);
+const snoozeSuggestions = createSnoozeSuggestionService({
+  tasks,
+  repository: createSnoozeSuggestionRepository(opened.value.db),
+  generate: async (prompt) =>
+    (await generateText({ model: snoozeSuggestionModel, prompt })).text,
+});
 // URL からのタスクの下書き（#402）。E2E は外に出ないので、決まった URL の本文だけを返す
 const taskDraftModel = createClaudeCode({
   cwd: "/e2e",
@@ -410,6 +428,7 @@ const started = startServer({
     onUnlabeledLink: (link) => void labelLink(link),
     draftTask,
     recommendations,
+    snoozeSuggestions,
     goalRuns: goalRunService,
     taskEvents,
     presence,

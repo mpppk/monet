@@ -284,7 +284,44 @@ export const createScriptedQuery = (): QueryFunction => {
       const wikiWrite = /Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
       const taskEvent =
         /<monet-task-event>\n([\s\S]*?)\n<\/monet-task-event>/.exec(text)?.[1];
-      if (text.includes("<task-recommendation>")) {
+      if (text.includes("<task-snooze>")) {
+        // スヌーズの終了日時の候補（#445）。タスクの文章の「M/D（曜）HH:mm〜HH:mm」を読み取る
+        const body = /<task>\n([\s\S]*?)\n<\/task>/.exec(text)?.[1] ?? "";
+        const dates = [
+          ...body.matchAll(
+            /([^\s、。]*?)\s*(\d{1,2})\/(\d{1,2})(?:（(.)）)?\s*(\d{1,2}):(\d{2})(?:\s*〜\s*(\d{1,2}):(\d{2}))?/g,
+          ),
+        ].flatMap((match) => {
+          const [
+            source,
+            ,
+            month,
+            day,
+            weekday,
+            hour,
+            minute,
+            endHour,
+            endMinute,
+          ] = match;
+          const base = {
+            source: source.trim(),
+            year: null,
+            month: Number(month),
+            day: Number(day),
+            weekday: weekday ?? null,
+          };
+          return [
+            { ...base, hour: Number(hour), minute: Number(minute) },
+            ...(endHour === undefined
+              ? []
+              : [
+                  { ...base, hour: Number(endHour), minute: Number(endMinute) },
+                ]),
+          ];
+        });
+        await sleep(500);
+        yield* textMessage([JSON.stringify({ dates })], 0);
+      } else if (text.includes("<task-recommendation>")) {
         // 推奨アクション（#437）。進捗メモに「推奨なし」を含むと候補 0 件、そうでなければ 2 件を返す
         const name = /^名前: (.*)$/m.exec(text)?.[1] ?? "";
         const note = /進捗メモ:\n([\s\S]*?)\n<\/task>/.exec(text)?.[1] ?? "";

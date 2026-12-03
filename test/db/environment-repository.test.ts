@@ -232,6 +232,7 @@ describe("migration 0012_environments", () => {
       "0030_scoped_notes",
       "0031_task_recommendations",
       "0032_task_start_at",
+      "0033_task_snooze_suggestions",
     ]);
     const db = drizzle(sqlite, { schema });
     const repo = createEnvironmentRepository(db);
@@ -353,6 +354,7 @@ describe("Wiki を使わない環境（#232）", () => {
       "0030_scoped_notes",
       "0031_task_recommendations",
       "0032_task_start_at",
+      "0033_task_snooze_suggestions",
     ]);
     expect(
       sqlite.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get(),

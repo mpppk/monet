@@ -107,6 +107,12 @@ import {
 } from "./task/recommendations.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
+  createSnoozeSuggestionRepository,
+  createSnoozeSuggestionService,
+  SNOOZE_SUGGESTION_MODEL,
+  SNOOZE_SUGGESTION_SETTINGS,
+} from "./task/snooze-suggestions.ts";
+import {
   createTaskDrafter,
   fetchPageContent,
   TASK_DRAFT_MODEL,
@@ -518,6 +524,17 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         generate: async (prompt) =>
           (await generateText({ model: recommendationModel, prompt })).text,
       });
+      // スヌーズの終了日時の候補（#445）。推奨アクションと同じく軽い呼び出し
+      const snoozeSuggestionModel = createClaudeCode({
+        ...providerSettings,
+        ...SNOOZE_SUGGESTION_SETTINGS,
+      })(SNOOZE_SUGGESTION_MODEL);
+      const snoozeSuggestions = createSnoozeSuggestionService({
+        tasks,
+        repository: createSnoozeSuggestionRepository(db),
+        generate: async (prompt) =>
+          (await generateText({ model: snoozeSuggestionModel, prompt })).text,
+      });
       const taskDraftModel = createClaudeCode({
         ...providerSettings,
         ...TASK_DRAFT_SETTINGS,
@@ -605,6 +622,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             onUnlabeledLink: (link) => void labelLink(link),
             draftTask,
             recommendations,
+            snoozeSuggestions,
             goalRuns: goalRunService,
             taskEvents,
             presence,

@@ -4171,6 +4171,90 @@ test("タスクの開始日時を設定・解除でき、開始日時の順に�
   );
 });
 
+test("スヌーズを開くと、タスクに書いてある日時を終了日時の候補に出し、選ぶと欄に入って保存できる（#445）", async ({
+  page,
+}) => {
+  const main = page.getByRole("main");
+  const snooze = main.getByRole("region", { name: "スヌーズ" });
+  const suggested = snooze.getByRole("group", {
+    name: "タスクから読み取った日時",
+  });
+  const field = (name: string) => main.locator(`[data-task-field="${name}"]`);
+  // 8 日後の日付（ローカル時刻）を「M/D（曜）」で書く。年は書かない
+  const { label, start, end, shown, today } = await page.evaluate(() => {
+    const now = new Date();
+    const day = new Date();
+    day.setDate(day.getDate() + 8);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const weekday = "日月火水木金土"[day.getDay()];
+    const md = `${day.getMonth() + 1}/${day.getDate()}`;
+    const ymd = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+    const sameYear = day.getFullYear() === new Date().getFullYear();
+    return {
+      label: `${md}（${weekday}）`,
+      start: `${ymd}T13:00`,
+      end: `${ymd}T14:00`,
+      shown: `${sameYear ? "" : `${day.getFullYear()}/`}${md}（${weekday}）13:00`,
+      today: `${now.getMonth() + 1}/${now.getDate()}`,
+    };
+  });
+
+  await open(page);
+  await createTask(page, "最終面接の評価を入力");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill(`最終面接は${label}13:00〜14:00`);
+  await finishEditing(page);
+
+  // 開くと、時間帯の開始と終了が、もとになった記述と一緒に候補に出る
+  await snooze.getByRole("button", { name: "スヌーズ" }).click();
+  await expect(suggested.getByRole("button")).toHaveCount(2, {
+    timeout: 10_000,
+  });
+  const first = suggested.getByRole("button").first();
+  await expect(first).toContainText(shown);
+  await expect(first).toContainText(`最終面接は${label}13:00〜14:00`);
+  await expect(suggested.getByRole("button").nth(1)).toContainText("14:00");
+
+  // 選ぶと終了日時の欄に入るだけで、保存するまでスヌーズしない
+  await suggested.getByRole("button").nth(1).click();
+  await expect(snooze.getByLabel("終了日時")).toHaveValue(end);
+  await expect(suggested.getByRole("button").nth(1)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(field("status")).not.toContainText("保留");
+  await first.click();
+  await expect(snooze.getByLabel("終了日時")).toHaveValue(start);
+  await snooze.getByRole("button", { name: "スヌーズを保存" }).click();
+  await expect(snooze).toContainText("13:00:00 に「未着手」へ変更");
+  await expect(field("status")).toContainText("保留");
+
+  // 開き直すと、前に作った候補をそのまま出す（読み取り中にしない）
+  await snooze.getByRole("button", { name: "スヌーズを変更" }).click();
+  await expect(suggested.getByRole("button")).toHaveCount(2);
+  await expect(snooze).not.toContainText("読み取っています");
+  await snooze.getByRole("button", { name: "キャンセル" }).click();
+
+  // 日時の記述が無いタスク・過ぎた日時しか無いタスクには候補を出さず、手で入力できる
+  for (const [name, note] of [
+    ["日時なしのタスク", "まだ何も決まっていない"],
+    ["過ぎた日時のタスク", `朝会 ${today} 0:00〜0:01 は終わった`],
+  ] as const) {
+    await createTask(page, name);
+    await page.getByRole("textbox", { name: "進捗メモ" }).fill(note);
+    await finishEditing(page);
+    await snooze.getByRole("button", { name: "スヌーズ" }).click();
+    await expect(snooze.getByLabel("終了日時")).toBeVisible();
+    await page.waitForTimeout(1500);
+    await expect(suggested).toHaveCount(0);
+    await expect(snooze).not.toContainText("読み取っています");
+    await snooze.getByLabel("終了日時").fill("2099-01-02T09:30");
+    await snooze.getByRole("button", { name: "スヌーズを保存" }).click();
+    await expect(snooze).toContainText("2099/1/2 9:30:00 に「未着手」へ変更");
+  }
+});
+
 test("ゴールの「実行」「停止」は閲覧モードでゴールの本文の横に出し、編集モードでは「実行」を出さない（#392）", async ({
   page,
 }) => {

@@ -733,6 +733,42 @@ export const taskStatusRequests = sqliteTable(
 
 export type TaskStatusRequestRow = typeof taskStatusRequests.$inferSelect;
 
+/**
+ * タスクの文章から AI が読み取った日時の記述の 1 件（#445）。日付は画面で、利用者のローカル時刻で決める
+ * （年のない日付は今日以降でいちばん近い日。曜日が日付と合わなければ候補にしない）。
+ */
+export type SnoozeReadDate = {
+  /** もとになった記述（例: 「最終面接 12/11（金）13:00〜14:00」）。 */
+  source: string;
+  /** 書いてあった年。無ければ null。 */
+  year: number | null;
+  month: number;
+  day: number;
+  /** 時刻（24 時間制）。無ければ null（その日の 0:00）。 */
+  hour: number | null;
+  minute: number | null;
+  /** 書いてあった曜日（「日月火水木金土」の 1 文字）。無ければ null。 */
+  weekday: string | null;
+};
+
+/**
+ * スヌーズの終了日時の候補（#445）。タスクの名前・説明・進捗メモ・ゴールに書いてある日時を AI で読み取ったもの。
+ * タスクごとに最新の 1 組だけを持つ。
+ */
+export const taskSnoozeSuggestions = sqliteTable("task_snooze_suggestions", {
+  taskId: text("task_id")
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: "cascade" }),
+  /** 読み取った日時の記述（0 件のこともある）。 */
+  dates: text("dates", { mode: "json" })
+    .$type<SnoozeReadDate[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  /** 作ったときのタスクの内容と日付の印。今と違えば作り直す。 */
+  basis: text("basis").notNull(),
+  generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 /** 推奨アクションの 1 件（#437）。画面に出すタイトルと、AI に送る依頼の本文。 */
 export type RecommendedAction = {
   id: string;
