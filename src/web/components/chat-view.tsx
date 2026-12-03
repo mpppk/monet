@@ -1973,14 +1973,10 @@ export const ChatView = ({
         : answers.some((answer) => generatingIds.has(answer.id))
           ? "生成中の回答からは分岐できません。生成が終わってから選んでください。"
           : undefined;
-  /** この会話の続きを書く（末尾の回答から。#272）。分岐の起点を選んでいたら取り消す。 */
-  const continueChat = () => {
-    if (branchFrom !== undefined) cancelBranch();
-    openComposer();
-  };
   /**
    * 回答の「ここから分岐」（#242, #287）。閉じたターンの見出しでは、そのターンの回答をまとめて渡す。
-   * 分岐できる回答（分岐元の位置が分かる回答）と、すでに分岐した会話のある回答、会話の末尾の回答を起点にする。
+   * 分岐できる回答（分岐元の位置が分かる回答）と、すでに分岐した会話のある回答を起点にする。
+   * 会話の末尾の回答も同じに扱い、今の会話に続けて書くのは「メッセージを追加」と入力欄に任せる（#459）。
    * サイドチャットでは分岐を作らないので、末尾の回答に「メッセージを追加」だけを出す。
    */
   const branchControl = (answers: readonly ChatUIMessage[]) => {
@@ -1993,9 +1989,6 @@ export const ChatView = ({
     const points = branchPointsOf(answers, {
       forksOf: (id) => forksOf([id]),
       onCreate: createBlocker === undefined ? startBranch : undefined,
-      ...(tailId === undefined
-        ? {}
-        : { tail: { messageId: tailId, onContinue: continueChat } }),
     });
     return points.length === 0 ? undefined : (
       <BranchFromHere
