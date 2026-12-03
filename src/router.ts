@@ -1555,6 +1555,25 @@ export const router = {
       ).map((row) => toWikiPageDto(row, "wiki")),
     ),
     /**
+     * タスク限定ノートの一覧（タイトル順。#447）。タスク概要の「このタスクのノート」に出す。
+     * 別のタスクのタスク限定ノート・スレッド限定ノート・Wiki のノートは含めない。
+     */
+    taskPages: base
+      .input(z.object({ taskId: z.string().min(1) }))
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            Result.pipe(
+              context.tasks.getTask(input.taskId),
+              Result.andThen(() =>
+                context.wiki.listTaskScopePages(input.taskId),
+              ),
+            ),
+            ERROR_CODES,
+          )
+        ).map((row) => toWikiPageDto(row, "task")),
+      ),
+    /**
      * 会話から参照できるノート一覧（スレッド限定 → タスク限定 → 利用中の Wiki の優先順。#407）。
      * 回答本文の用語リンク照合に使う。
      */
