@@ -807,6 +807,29 @@ export const createScriptedQuery = (): QueryFunction => {
           ["再開したサブエージェントの調査も完了しました。"],
           0,
         );
+      } else if (/^ツールでスヌーズ/.test(text)) {
+        // 「ツールでスヌーズ: 終了日時|終了後の状態」「ツールでスヌーズを解除」（#458）。承認を求めてから呼ぶ
+        const [until = "", resume = ""] = text
+          .replace(/^ツールでスヌーズ: ?/, "")
+          .split("|");
+        const args = text.startsWith("ツールでスヌーズを解除")
+          ? { cancel: true }
+          : { until, ...(resume === "" ? {} : { resume_status: resume }) };
+        const decision = await options?.canUseTool?.(
+          "mcp__task__snooze_task",
+          args,
+          {
+            signal: signal ?? new AbortController().signal,
+            suggestions: [],
+            toolUseID: `toolu_${crypto.randomUUID()}`,
+          } as never,
+        );
+        if (decision?.behavior === "allow") {
+          yield* toolCall("task", "snooze_task", args);
+          yield* textMessage(["スヌーズを反映しました。"], 0);
+        } else {
+          yield* textMessage(["スヌーズを中止しました。"], 0);
+        }
       } else if (
         text.includes("ツールでタスクをアーカイブ") ||
         text.includes("ツールでタスクを復元")

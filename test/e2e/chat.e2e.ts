@@ -10553,6 +10553,54 @@ test("推奨アクションを既存のスレッドで実行すると、選ん�
   await idle(page);
 });
 
+test("会話のタスクのツールで、承認してから所属タスクをスヌーズ・解除でき、再読み込みなしで概要・カンバンに出る（#458）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  await createTask(page, "ツールでスヌーズするタスク");
+  await newChat(page);
+  const chatUrl = page.url();
+
+  // 承認カードに、終了日時と終了後の状態を出す
+  await send(page, "ツールでスヌーズ: 2099-01-02T09:30:00+09:00|needs_review");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: スヌーズ");
+  const until = new Date("2099-01-02T09:30:00+09:00");
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const weekday = ["日", "月", "火", "水", "木", "金", "土"][until.getDay()];
+  await expect(approval).toContainText(
+    `${until.getFullYear()}/${until.getMonth() + 1}/${until.getDate()}（${weekday}）${pad(until.getHours())}:${pad(until.getMinutes())} までスヌーズ（終了後: 要確認）`,
+  );
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("スヌーズを反映しました。");
+
+  // 再読み込みなしで、カンバンの列が保留になる
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(column(page, "保留")).toContainText(
+    "ツールでスヌーズするタスク",
+  );
+
+  // タスク概要のスヌーズに、終了日時と終了後の状態が出る
+  await openTask(page, "ツールでスヌーズするタスク");
+  const snooze = main.getByRole("region", { name: "スヌーズ" });
+  await expect(snooze).toContainText(
+    `${until.toLocaleString("ja-JP")} に「要確認」へ変更`,
+  );
+
+  // 解除すると予約だけを取り消し、保留のまま
+  await page.goto(chatUrl);
+  await send(page, "ツールでスヌーズを解除");
+  await expect(approval).toContainText("スヌーズを解除");
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await openTask(page, "ツールでスヌーズするタスク");
+  await expect(snooze).not.toContainText("へ変更");
+  await expect(snooze.getByRole("button", { name: "スヌーズ" })).toBeVisible();
+});
+
 test("左ペインの絞り込みで、開いているスレッドは既読や生成中になっても離れるまで一覧に残る（#466）", async ({
   page,
 }) => {
@@ -10837,4 +10885,50 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
       .uncheck();
     await settings.getByRole("button", { name: "閉じる" }).click();
   }
+});
+
+test("左ペインの「未所属に新しいスレッド」とタスク行の新しいスレッドで開いたら、入力欄にフォーカスする（#468）", async ({
+  page,
+}) => {
+  await open(page);
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+
+  // 1. 「未所属に新しいスレッド」を押すと、開いたスレッドの入力欄にフォーカスがありそのまま入力できる
+  const unassignedRow = tree.locator("li[data-unassigned] > div.group");
+  await unassignedRow.hover();
+  await unassignedRow
+    .getByRole("button", { name: "未所属に新しいスレッド" })
+    .click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  const blankUrl = page.url();
+  await expect(box).toBeFocused();
+  await page.keyboard.type("そのまま入力できる");
+  await expect(box).toHaveValue("そのまま入力できる");
+
+  // 2. まだ何も送っていない未所属のスレッドがあるときに、別画面から再び押しても、同じスレッドが開いて入力欄にフォーカスする
+  await createTask(page, "フォーカス確認タスク");
+  await finishEditing(page);
+  await unassignedRow.hover();
+  await unassignedRow
+    .getByRole("button", { name: "未所属に新しいスレッド" })
+    .click();
+  await expect(page).toHaveURL(blankUrl);
+  await expect(box).toBeFocused();
+
+  // 3. タスクの行の新しいスレッドのボタンでも、同じく入力欄にフォーカスする
+  const taskRowGroup = tree
+    .locator("li[data-task-id]")
+    .filter({ hasText: "フォーカス確認タスク" })
+    .locator(":scope > div.group");
+  await taskRowGroup.hover();
+  await taskRowGroup
+    .getByRole("button", { name: "「フォーカス確認タスク」に新しいスレッド" })
+    .click();
+  await expect(page).not.toHaveURL(blankUrl);
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(box).toBeFocused();
+  await page.keyboard.type("タスクの新規スレッドでも入力できる");
+  await expect(box).toHaveValue("タスクの新規スレッドでも入力できる");
 });

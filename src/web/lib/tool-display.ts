@@ -1,5 +1,7 @@
 import { TASK_TOOL_NAMES, taskToolLabel } from "../../task/tool-names.ts";
 import { WIKI_TOOL_NAMES, wikiToolLabel } from "../../wiki/tool-names.ts";
+import { formatSuggestedTime } from "./date-time.ts";
+import { TASK_STATUS_LABELS } from "./task-status.ts";
 
 /** 画面に出すツールの名前（Wiki とタスクのツールは日本語の名前にする）。 */
 export const toolLabel = (toolName: string): string =>
@@ -19,6 +21,9 @@ export const summarizeToolInput = (
   const record = input as Record<string, unknown>;
   if (toolName === TASK_TOOL_NAMES.archiveTask) {
     return record.archived === false ? "アーカイブから復元" : "アーカイブ";
+  }
+  if (toolName === TASK_TOOL_NAMES.snoozeTask) {
+    return snoozeSummary(record);
   }
   const pick = (...keys: string[]) => {
     for (const key of keys) {
@@ -100,3 +105,19 @@ export const truncate = (
 /** ツールの出力（JSON 値）を表示用の文字列にする。 */
 export const outputToText = (output: unknown): string =>
   typeof output === "string" ? output : JSON.stringify(output, null, 2);
+
+/** スヌーズのツール（#458）の見出し。例: 「12/11（金）12:00 までスヌーズ（終了後: 進行中）」。 */
+const snoozeSummary = (record: Record<string, unknown>): string => {
+  if (record.cancel === true) return "スヌーズを解除";
+  const until =
+    typeof record.until === "string" ? new Date(record.until) : undefined;
+  if (until === undefined || !Number.isFinite(until.getTime())) {
+    return "スヌーズ";
+  }
+  const status = record.resume_status;
+  const after =
+    typeof status === "string" && status in TASK_STATUS_LABELS
+      ? TASK_STATUS_LABELS[status as keyof typeof TASK_STATUS_LABELS]
+      : "スヌーズ前の状態";
+  return `${formatSuggestedTime(until)} までスヌーズ（終了後: ${after}）`;
+};
