@@ -921,7 +921,10 @@ export const App = ({ api }: { api: ApiClient }) => {
       task.goalRun !== null && "error" in task.goalRun
         ? {
             taskId: task.id,
-            message: `タスクを作成しましたが、ゴールの実行を始められませんでした: ${task.goalRun.error}`,
+            message:
+              task.goalRun.via === "recommendation"
+                ? `タスクを作成しましたが、推奨アクションで作業を始められませんでした: ${task.goalRun.error}`
+                : `タスクを作成しましたが、ゴールの実行を始められませんでした: ${task.goalRun.error}`,
           }
         : undefined,
     );

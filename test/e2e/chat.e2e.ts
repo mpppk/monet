@@ -3397,7 +3397,7 @@ test("新しいタスクの名前に URL を入れて作成するとバックグ
   ).toHaveAttribute("href", PRIVATE);
 });
 
-test("「タスク作成時に作業を開始」がオンなら、ゴール付きのタスクを作った直後にゴールの実行を 1 回だけ始める（#402）", async ({
+test("「タスク作成時に作業を開始」がオンなら、ゴール付きのタスクはゴールの実行を、ゴールが空のタスクは推奨アクションの 1 件目を、作った直後に始める（#402・#483）", async ({
   page,
 }) => {
   await open(page);
@@ -3419,11 +3419,11 @@ test("「タスク作成時に作業を開始」がオンなら、ゴール付�
       .getByRole("combobox", { name: "タスクの環境" })
       .selectOption({ label: "新しい環境を作る（起動したディレクトリ）" });
     await dialog.getByRole("textbox", { name: "タスクのゴール" }).fill(goal);
-    if (goal !== "") {
-      await expect(dialog).toContainText(
-        "作成すると、このゴールに向けて Claude が作業を始めます",
-      );
-    }
+    await expect(dialog).toContainText(
+      goal !== ""
+        ? "作成すると、このゴールに向けて Claude が作業を始めます"
+        : "ゴールが空なので、作成すると推奨アクションを作り、その 1 件目で Claude が作業を始めます",
+    );
     await dialog.getByRole("button", { name: "作成" }).click();
     await expect(page).toHaveURL(/\/t\/.+/);
   };
@@ -3436,12 +3436,33 @@ test("「タスク作成時に作業を開始」がオンなら、ゴール付�
   const threads = page.getByRole("region", { name: "最近のスレッド" });
   await expect(threads.getByText(/^\/goal テストがすべて通る/)).toHaveCount(1);
 
-  // ゴールが空ならタスクだけを作る
+  // ゴールが空なら、推奨アクションを作り、1 件目の依頼を送った新しいスレッドを作る（#483）
   await create("ゴールなしで作成", "");
   await expect(
     page.getByRole("heading", { name: "ゴールなしで作成" }),
   ).toBeVisible();
   await expect(runState).toHaveCount(0);
+  await expect(
+    threads.getByText(
+      /^推奨アクション: ゴールなしで作成 の残りの作業を洗い出して/,
+    ),
+  ).toHaveCount(1, { timeout: 10_000 });
+  // 作った候補は概要の推奨アクションにも出す
+  await expect(
+    page.getByRole("main").getByRole("region", { name: "推奨アクション" }),
+  ).toContainText("ゴールなしで作成 の残りの作業を洗い出す", {
+    timeout: 10_000,
+  });
+
+  // 候補が無ければタスクだけを残し、始められなかった理由を出す
+  await create("推奨なしで作成", "");
+  await expect(
+    page.getByRole("heading", { name: "推奨なしで作成" }),
+  ).toBeVisible();
+  await expect(page.getByRole("main")).toContainText(
+    "タスクを作成しましたが、推奨アクションで作業を始められませんでした: 推奨アクションの候補がありませんでした",
+  );
+  await expect(threads).toContainText("まだスレッドがありません。");
 
   // 後のテストに影響しないよう戻す
   const settings = await openGeneralSettings(page);

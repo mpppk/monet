@@ -32,7 +32,7 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  *   「後処理失敗」を含むとエラーで終わる（後処理の失敗の確認用）
  * - 関連リンクの表示名（<link-labeling>。#400）: 1 秒待ってから、ページのタイトル（「 - 」より前）か、
  *   GitHub のリポジトリなら「<リポジトリ名> のリポジトリ」、判断できなければ空の表示名を返す
- * - 推奨アクション（<task-recommendation>。#437）: 1 秒待ってから、進捗メモに「推奨なし」を含めば空、
+ * - 推奨アクション（<task-recommendation>。#437）: 1 秒待ってから、進捗メモかタスク名に「推奨なし」を含めば空、
  *   そうでなければタスク名を使った 2 件の候補を返す
  * - URL からのタスクの下書き（<task-draft>。#402）: 本文に「500 エラー」を含めば、それを直すタスクの下書き
  *   （本文中のリンクと、名前に「ログイン基盤」を含む環境）を返し、そうでなければ空の下書き（読めない）を返す
@@ -331,14 +331,15 @@ export const createScriptedQuery = (): QueryFunction => {
         await sleep(500);
         yield* textMessage([JSON.stringify({ dates })], 0);
       } else if (text.includes("<task-recommendation>")) {
-        // 推奨アクション（#437）。進捗メモに「推奨なし」を含むと候補 0 件、そうでなければ 2 件を返す
+        // 推奨アクション（#437）。進捗メモかタスク名（#483）に「推奨なし」を含むと候補 0 件、
+        // そうでなければ 2 件を返す
         const name = /^名前: (.*)$/m.exec(text)?.[1] ?? "";
         const note = /進捗メモ:\n([\s\S]*?)\n<\/task>/.exec(text)?.[1] ?? "";
         await sleep(1000);
         yield* textMessage(
           [
             JSON.stringify({
-              actions: note.includes("推奨なし")
+              actions: `${note}${name}`.includes("推奨なし")
                 ? []
                 : [
                     {
