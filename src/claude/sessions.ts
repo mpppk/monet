@@ -45,12 +45,13 @@ export type SavedMessage = {
 
 /** 利用者の質問ではない、Claude Code が書き足す user のメッセージ。 */
 const NOT_A_PROMPT =
-  /^\s*(?:<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder)>|\[Request interrupted by user)/;
+  /^\s*(?:<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|task-notification)(?:\s[^>]*)?>|\[Request interrupted by user)/;
 
 type ContentBlock = { type?: unknown; text?: unknown };
 
 /**
- * 利用者の質問か。ツールの結果・表示しないメッセージ・中断の印・スラッシュコマンドの出力は除く。
+ * 利用者の質問か。ツールの結果・表示しないメッセージ・中断の印・スラッシュコマンドの出力・
+ * バックグラウンドタスクの完了通知（#464）は除く。
  */
 export const isPrompt = (entry: TranscriptEntry): boolean => {
   if (entry.type !== "user" || entry.is_meta === true) return false;

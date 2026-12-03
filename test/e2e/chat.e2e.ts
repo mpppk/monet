@@ -8152,6 +8152,40 @@ test("会話を Claude Desktop で開き、Desktop で足した発言がある�
   await expect(unimported).toBeVisible();
 });
 
+test("バックグラウンドタスクの完了通知がセッションにあっても未取り込みとして出さず、外で足した質問だけを数える（#464）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const openDesktop = page.getByRole("button", {
+    name: "Claude Desktopで開く",
+  });
+  const unimported = main.getByRole("status", {
+    name: "未取り込みのメッセージ",
+  });
+  const refocus = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+  await newChat(page);
+  await send(page, "バックグラウンド完了通知をテスト");
+  await expect(
+    main.getByText("了解: バックグラウンド完了通知をテスト"),
+  ).toBeVisible();
+  await idle(page);
+
+  // <task-notification> がセッションに書き込まれていても、未取り込みの案内は出ない
+  await refocus();
+  await page.waitForTimeout(500);
+  await expect(unimported).toHaveCount(0);
+
+  // Desktop で利用者の質問を 1 件足すと、完了通知は数えず「質問 1 件」と出る
+  await openDesktop.click();
+  await refocus();
+  await expect(unimported).toContainText(
+    "Claude Code 側に未取り込みのメッセージがあります（質問 1 件）",
+  );
+});
+
 test("セッション詳細で、会話のコンテキスト使用量・環境・タスク・参照した Wiki を確かめられる（#245）", async ({
   page,
 }) => {
@@ -8805,7 +8839,7 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   // 保存した絞り込みを適用している間もドットを出す
   await expect(dot).toBeVisible();
 
-  // 回答が終わると未読として出続け、開いて既読になると消える
+  // 回答が終わると未読として出続け、開いて既読になっても開いている間は一覧に残り、離れると消える（#466）
   await expect(thread("ゆっくり未読にする")).toBeVisible();
   await expect
     .poll(
@@ -8823,6 +8857,22 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
     .toBeGreaterThan(0);
   await expect(thread("ゆっくり未読にする")).toBeVisible();
   await thread("ゆっくり未読にする").click();
+  await expect(thread("ゆっくり未読にする")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            JSON.parse(
+              localStorage.getItem("monet.unreadChats") ?? "[]",
+            ) as unknown[]
+          ).length,
+      ),
+    )
+    .toBe(0);
+  await expect(thread("ゆっくり未読にする")).toBeVisible();
+  // 別の画面へ離れると、既読なので一覧から消える
+  await taskRow(page, "開発").click();
   await expect(thread("ゆっくり未読にする")).toHaveCount(0);
 
   // スレッドをアーカイブすると通常の一覧から消え、アーカイブの条件で見つけて復元できる
@@ -10503,4 +10553,74 @@ test("会話のタスクのツールで、承認してから所属タスクを�
   await openTask(page, "ツールでスヌーズするタスク");
   await expect(snooze).not.toContainText("へ変更");
   await expect(snooze.getByRole("button", { name: "スヌーズ" })).toBeVisible();
+});
+
+test("左ペインの絞り込みで、開いているスレッドは既読や生成中になっても離れるまで一覧に残る（#466）", async ({
+  page,
+}) => {
+  await open(page);
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const filterButton = page.getByRole("button", { name: /^フィルタ/ });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const thread = (title: string) =>
+    tree.getByRole("button", { name: title }).first();
+
+  // タスク A・B に未読のスレッドを 1 つずつ作る
+  await createTask(page, "未読残しA");
+  await finishEditing(page);
+  await newChat(page);
+  await send(page, "ゆっくり未読A");
+
+  await createTask(page, "未読残しB");
+  await finishEditing(page);
+  await newChat(page);
+  await send(page, "ゆっくり未読B");
+  // 両方から離れて、回答が終わるのを待つ（両方とも未読になる）
+  await openTask(page, "未読残しA");
+  await finishEditing(page);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            (
+              JSON.parse(
+                localStorage.getItem("monet.unreadChats") ?? "[]",
+              ) as unknown[]
+            ).length,
+        ),
+      { timeout: 15_000 },
+    )
+    .toBeGreaterThanOrEqual(2);
+
+  // 「スレッドの状態 = 回答完了・未読」で絞り込む
+  await filterButton.click();
+  await addFilterRule(filter, "スレッドの状態", "回答完了・未読");
+  await page.keyboard.press("Escape");
+  await expect(taskRow(page, "未読残しA")).toBeVisible();
+  await expect(thread("ゆっくり未読A")).toBeVisible();
+  await expect(taskRow(page, "未読残しB")).toBeVisible();
+  await expect(thread("ゆっくり未読B")).toBeVisible();
+
+  // 未読スレッド A を開くと既読になるが、スレッド A とタスク A の行は一覧に残る
+  await thread("ゆっくり未読A").click();
+  await expect(main).toContainText("1");
+  await expect(
+    taskItem(page, "未読残しA").getByRole("status", { name: "未読" }),
+  ).toHaveCount(0);
+  await expect(taskRow(page, "未読残しA")).toBeVisible();
+  await expect(thread("ゆっくり未読A")).toBeVisible();
+
+  // 開いているスレッド A で質問を送って回答生成中になっても、一覧から消えない
+  await send(page, "ゆっくり生成中にする");
+  await expect(taskRow(page, "未読残しA")).toBeVisible();
+  await expect(thread("ゆっくり未読A")).toBeVisible();
+
+  // 別のスレッド B を開くと、スレッド A（とタスク A）は一覧から消え、スレッド B が残る
+  await thread("ゆっくり未読B").click();
+  await expect(thread("ゆっくり未読A")).toHaveCount(0);
+  await expect(taskRow(page, "未読残しA")).toHaveCount(0);
+  await expect(taskRow(page, "未読残しB")).toBeVisible();
+  await expect(thread("ゆっくり未読B")).toBeVisible();
 });

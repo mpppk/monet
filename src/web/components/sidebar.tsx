@@ -32,6 +32,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -59,7 +60,9 @@ import {
   isEmptyFilter,
   isSidebarGrouping,
   loadFilterState,
+  nextRetainedGroupIds,
   type SidebarGrouping,
+  sameFilter,
   sameFilterState,
   saveFilterState,
   showsTaskWithoutThreads,
@@ -508,6 +511,7 @@ export const Sidebar = ({
   defaultDirectory,
   taskId,
   selectedId,
+  openChatIds,
   openTaskId,
   openWikiTaskId,
   openEnvironmentWikiId,
@@ -563,6 +567,8 @@ export const Sidebar = ({
   /** いま開いている会話・画面の所属先のタスク（null は未所属）。 */
   taskId: string | null;
   selectedId: string | undefined;
+  /** いま開いている会話（メインとサイドチャット。絞り込みで離れるまで残すのに使う。#466）。 */
+  openChatIds?: readonly string[] | undefined;
   /** メインに概要を出しているタスク。 */
   openTaskId: string | undefined;
   /** メインに Wiki を出しているタスク（その環境の行を強調する）。 */
@@ -816,10 +822,44 @@ export const Sidebar = ({
     };
   };
   // 未所属のスレッドには、タスクについての条件を使わない（#377）
-  const shownGroups = groups.filter((group) =>
-    group.primary.taskId === null
-      ? showsUnassignedThread(filter, subjectOf(group))
-      : showsThread(filter, subjectOf(group)),
+  const matchedGroupIds = new Set(
+    groups
+      .filter((group) =>
+        group.primary.taskId === null
+          ? showsUnassignedThread(filter, subjectOf(group))
+          : showsThread(filter, subjectOf(group)),
+      )
+      .map((group) => group.groupId),
+  );
+  // 開いた時点で条件に合っていたスレッドは、開いている間は条件に合わなくなっても一覧に残す（#466）。
+  // useLayoutEffect で保存するので、親の useUnreadChats（useEffect）が既読にするより先に記録される。
+  const openChatSet = new Set(
+    openChatIds ?? (selectedId === undefined ? [] : [selectedId]),
+  );
+  const openGroupIds = new Set(
+    groups
+      .filter((group) =>
+        group.branches.some((chat) => openChatSet.has(chat.id)),
+      )
+      .map((group) => group.groupId),
+  );
+  const retainedGroupIdsRef = useRef<Set<string>>(new Set());
+  const previousFilterRef = useRef(filter);
+  const retainedGroupIds = filtering
+    ? nextRetainedGroupIds({
+        previous: retainedGroupIdsRef.current,
+        openGroupIds,
+        matchedGroupIds,
+        filterChanged: !sameFilter(previousFilterRef.current, filter),
+      })
+    : new Set<string>();
+  useLayoutEffect(() => {
+    retainedGroupIdsRef.current = retainedGroupIds;
+    previousFilterRef.current = filter;
+  });
+  const shownGroups = groups.filter(
+    (group) =>
+      matchedGroupIds.has(group.groupId) || retainedGroupIds.has(group.groupId),
   );
   const threadsOf = (owner: string | null) =>
     shownGroups.filter((group) => group.primary.taskId === owner);
