@@ -166,6 +166,8 @@ export const tasks = sqliteTable(
     nextAction: text("next_action").notNull().default(""),
     /** 完了期限。時刻を持たない YYYY-MM-DD の日付（#305）。 */
     dueDate: text("due_date"),
+    /** 開始日時（#443）。その日に取り組むタスクを予定として時刻順に見るのに使う。未設定は null。 */
+    startAt: integer("start_at", { mode: "timestamp_ms" }),
     /** 優先度（#316）。未設定は null。 */
     priority: text("priority", { enum: TASK_PRIORITIES }),
     /** 状態・進捗メモ・ゴールを最後に変えた日時。まだ変えていなければ null。 */

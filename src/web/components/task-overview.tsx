@@ -7,20 +7,31 @@ import {
   MessageSquare,
   Pencil,
 } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
+import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
 import type { ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
+import { ColumnStack } from "./column-stack.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
 import { RecommendedActions } from "./recommended-actions.tsx";
 import { TaskTags } from "./tags.tsx";
 import { TaskLinks } from "./task-links.tsx";
+import { TaskNotes, useTaskNotes } from "./task-notes.tsx";
 import { TaskPriorityIcon } from "./task-priority-icon.tsx";
 import { TaskDescription, TaskProgress } from "./task-progress.tsx";
 import { Button } from "./ui/button.tsx";
+import { WikiPane } from "./wiki-pane.tsx";
+
+/** タスク概要の右側のペインで開いたノート（#447）。 */
+type NoteColumn = {
+  pageId: string;
+  /** 閉じたときにフォーカスを戻す要素（押した一覧の行・用語）。 */
+  returnFocus: HTMLElement | null;
+};
 
 /** タスク画面（`/t/<id>`）。スレッド・Wiki への入口と関連リンク。 */
 export const TaskOverview = ({
@@ -33,6 +44,7 @@ export const TaskOverview = ({
   onDismissNotice,
   onOpenChat,
   onOpenWiki,
+  onOpenWikiPage,
   models,
   onStarted,
   onChanged,
@@ -59,6 +71,8 @@ export const TaskOverview = ({
   onDismissNotice?: (() => void) | undefined;
   onOpenChat: (chatId: string) => void;
   onOpenWiki: () => void;
+  /** Wiki 画面でノートを開く（右側のペインで開いた Wiki のノートの「Wiki で開く」）。 */
+  onOpenWikiPage?: ((pageId: string) => void) | undefined;
   /** 新しいスレッドの最初の質問で選べる Claude Code のモデル（#371）。 */
   models: ModelInfo[];
   /** 「新しいスレッド」の入力欄から送信して、会話を作ったとき（#371）。 */
@@ -106,202 +120,266 @@ export const TaskOverview = ({
       setFinishing(false);
     }
   };
-  return (
-    <EditSessionContext.Provider value={session}>
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
-          {task.archivedAt !== null && (
-            <ArchivedNotice
-              archivedAt={task.archivedAt}
-              onRestore={onRestore}
-            />
-          )}
-          <header className="flex flex-col gap-3">
-            <h1 className="flex items-center gap-2 font-bold text-2xl">
-              {task.priority !== null && (
-                <TaskPriorityIcon priority={task.priority} className="size-5" />
-              )}
-              <span className="min-w-0 break-words">{task.name}</span>
-            </h1>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                ref={newThreadButton}
-                size="sm"
-                aria-expanded={composing}
-                disabled={composing}
-                onClick={() => setComposing(true)}
-              >
-                <MessageSquare className="size-4" />
-                新しいスレッド
-              </Button>
-              {/* Wiki を使わない環境のタスクには出さない（#232） */}
-              {task.wikiId !== null && (
-                <Button size="sm" variant="outline" onClick={onOpenWiki}>
-                  <BookOpen className="size-4" />
-                  Wiki を開く
-                </Button>
-              )}
-              {/* タスク管理スレッド（#391）は、通常のスレッドの一覧に出さず、ここから開く */}
-              {task.managerChatId !== null && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    if (task.managerChatId !== null)
-                      onOpenChat(task.managerChatId);
-                  }}
-                >
-                  <ClipboardList className="size-4" />
-                  タスク管理スレッドを開く
-                  {managerChat !== undefined && (
-                    <ChatStatusBadge status={managerChat.status} />
-                  )}
-                </Button>
-              )}
-              <span className="flex-1" />
-              {editing ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={finishing}
-                  onClick={() => void finish()}
-                >
-                  <Check className="size-4" />
-                  {finishing ? "保存中…" : "編集を終了"}
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setFinishError(undefined);
-                    setEditing(true);
-                  }}
-                >
-                  <Pencil className="size-4" />
-                  編集
-                </Button>
-              )}
-            </div>
-            {notice !== undefined && (
-              <p
-                role="alert"
-                className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive text-sm"
-              >
-                <span className="flex-1">{notice}</span>
-                {onDismissNotice !== undefined && (
-                  <button
-                    type="button"
-                    className="shrink-0 text-xs underline"
-                    onClick={onDismissNotice}
-                  >
-                    閉じる
-                  </button>
-                )}
-              </p>
+  // このタスクのタスク限定ノート（#447）。押すと右側のペインで開く
+  const notes = useTaskNotes(api, task.id);
+  const stack = useColumns<NoteColumn>();
+  const openNote = useCallback(
+    (pageId: string, from: string) => {
+      const active = document.activeElement;
+      stack.open(
+        [`page:${pageId}`],
+        {
+          pageId,
+          returnFocus:
+            active instanceof HTMLElement && active !== document.body
+              ? active
+              : null,
+        },
+        from,
+      );
+    },
+    [stack.open],
+  );
+  const closeNote = (key: string, returnFocus: HTMLElement | null) => {
+    stack.close(key);
+    requestAnimationFrame(() => {
+      if (returnFocus?.isConnected) returnFocus.focus();
+    });
+  };
+  // 一覧が変わったら（ノートが作られた・更新された）、開いているノートも読み直す
+  const [noteRevision, setNoteRevision] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 一覧が変わるたびに読み直す
+  useEffect(() => setNoteRevision((revision) => revision + 1), [notes]);
+  const overview = (
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
+        {task.archivedAt !== null && (
+          <ArchivedNotice archivedAt={task.archivedAt} onRestore={onRestore} />
+        )}
+        <header className="flex flex-col gap-3">
+          <h1 className="flex items-center gap-2 font-bold text-2xl">
+            {task.priority !== null && (
+              <TaskPriorityIcon priority={task.priority} className="size-5" />
             )}
-            {finishError !== undefined && (
-              <p role="alert" className="text-destructive text-sm">
-                {finishError}
-              </p>
-            )}
-            {composing && (
-              <NewThreadComposer
-                api={api}
-                taskId={task.id}
-                models={models}
-                onStarted={onStarted}
-                onClose={() => {
-                  setComposing(false);
-                  // 閉じたら、開いたボタンにフォーカスを戻す
-                  requestAnimationFrame(() => newThreadButton.current?.focus());
-                }}
-              />
-            )}
-          </header>
-
-          <TaskTags
-            api={api}
-            task={task}
-            onChanged={onChanged}
-            onManageTags={onManageTags}
-          />
-
-          {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
-          <TaskDescription
-            key={`description:${task.id}`}
-            api={api}
-            task={task}
-            onChanged={onChanged}
-          />
-
-          <TaskProgress
-            api={api}
-            task={task}
-            onChanged={onChanged}
-            onOpenChat={onOpenChat}
-          />
-
-          {/* 推奨アクション（#437）は閲覧モードだけに出す。候補が無ければ欄ごと出さない */}
-          {!editing && (
-            <RecommendedActions
-              key={`recommendations:${task.id}`}
-              api={api}
-              taskId={task.id}
-              basis={JSON.stringify([
-                task.name,
-                task.description,
-                task.status,
-                task.progressNote,
-                task.nextAction,
-                threads[0]?.updatedAt ?? null,
-              ])}
-              models={models}
-              onStarted={onStarted}
-              targets={sendTargets}
-            />
-          )}
-
-          <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
-
-          <section
-            aria-labelledby="task-threads"
-            className="flex flex-col gap-3"
-          >
-            <h2
-              id="task-threads"
-              className="flex items-center gap-2 font-semibold text-base"
+            <span className="min-w-0 break-words">{task.name}</span>
+          </h1>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              ref={newThreadButton}
+              size="sm"
+              aria-expanded={composing}
+              disabled={composing}
+              onClick={() => setComposing(true)}
             >
               <MessageSquare className="size-4" />
-              最近のスレッド
-            </h2>
-            {threads.length === 0 ? (
-              <p className="text-muted-foreground text-sm">
-                まだスレッドがありません。
-              </p>
-            ) : (
-              <ul className="flex flex-col gap-1">
-                {threads.slice(0, 5).map((chat) => (
-                  <li key={chat.id}>
-                    <button
-                      type="button"
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
-                      onClick={() => onOpenChat(chat.id)}
-                    >
-                      <span className="truncate">
-                        {chat.title === "" ? "新しいスレッド" : chat.title}
-                      </span>
-                      <span className="shrink-0 text-muted-foreground text-xs">
-                        {new Date(chat.updatedAt).toLocaleString("ja-JP")}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              新しいスレッド
+            </Button>
+            {/* Wiki を使わない環境のタスクには出さない（#232） */}
+            {task.wikiId !== null && (
+              <Button size="sm" variant="outline" onClick={onOpenWiki}>
+                <BookOpen className="size-4" />
+                Wiki を開く
+              </Button>
             )}
-          </section>
-        </div>
+            {/* タスク管理スレッド（#391）は、通常のスレッドの一覧に出さず、ここから開く */}
+            {task.managerChatId !== null && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (task.managerChatId !== null)
+                    onOpenChat(task.managerChatId);
+                }}
+              >
+                <ClipboardList className="size-4" />
+                タスク管理スレッドを開く
+                {managerChat !== undefined && (
+                  <ChatStatusBadge status={managerChat.status} />
+                )}
+              </Button>
+            )}
+            <span className="flex-1" />
+            {editing ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={finishing}
+                onClick={() => void finish()}
+              >
+                <Check className="size-4" />
+                {finishing ? "保存中…" : "編集を終了"}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setFinishError(undefined);
+                  setEditing(true);
+                }}
+              >
+                <Pencil className="size-4" />
+                編集
+              </Button>
+            )}
+          </div>
+          {notice !== undefined && (
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive text-sm"
+            >
+              <span className="flex-1">{notice}</span>
+              {onDismissNotice !== undefined && (
+                <button
+                  type="button"
+                  className="shrink-0 text-xs underline"
+                  onClick={onDismissNotice}
+                >
+                  閉じる
+                </button>
+              )}
+            </p>
+          )}
+          {finishError !== undefined && (
+            <p role="alert" className="text-destructive text-sm">
+              {finishError}
+            </p>
+          )}
+          {composing && (
+            <NewThreadComposer
+              api={api}
+              taskId={task.id}
+              models={models}
+              onStarted={onStarted}
+              onClose={() => {
+                setComposing(false);
+                // 閉じたら、開いたボタンにフォーカスを戻す
+                requestAnimationFrame(() => newThreadButton.current?.focus());
+              }}
+            />
+          )}
+        </header>
+
+        <TaskTags
+          api={api}
+          task={task}
+          onChanged={onChanged}
+          onManageTags={onManageTags}
+        />
+
+        {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
+        <TaskDescription
+          key={`description:${task.id}`}
+          api={api}
+          task={task}
+          onChanged={onChanged}
+        />
+
+        <TaskProgress
+          api={api}
+          task={task}
+          onChanged={onChanged}
+          onOpenChat={onOpenChat}
+        />
+
+        {/* 推奨アクション（#437）は閲覧モードだけに出す。候補が無ければ欄ごと出さない */}
+        {!editing && (
+          <RecommendedActions
+            key={`recommendations:${task.id}`}
+            api={api}
+            taskId={task.id}
+            basis={JSON.stringify([
+              task.name,
+              task.description,
+              task.status,
+              task.progressNote,
+              task.nextAction,
+              threads[0]?.updatedAt ?? null,
+            ])}
+            models={models}
+            onStarted={onStarted}
+            targets={sendTargets}
+          />
+        )}
+
+        <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
+
+        <section aria-labelledby="task-threads" className="flex flex-col gap-3">
+          <h2
+            id="task-threads"
+            className="flex items-center gap-2 font-semibold text-base"
+          >
+            <MessageSquare className="size-4" />
+            最近のスレッド
+          </h2>
+          {threads.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              まだスレッドがありません。
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {threads.slice(0, 5).map((chat) => (
+                <li key={chat.id}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+                    onClick={() => onOpenChat(chat.id)}
+                  >
+                    <span className="truncate">
+                      {chat.title === "" ? "新しいスレッド" : chat.title}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground text-xs">
+                      {new Date(chat.updatedAt).toLocaleString("ja-JP")}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <TaskNotes
+          pages={notes}
+          openPageIds={stack.columns.map((column) => column.pageId)}
+          onOpen={(pageId) => openNote(pageId, MAIN_COLUMN)}
+        />
       </div>
+    </div>
+  );
+  return (
+    <EditSessionContext.Provider value={session}>
+      <ColumnStack
+        reveal={stack.reveal}
+        highlight={stack.highlight}
+        main={overview}
+        columns={stack.all.map((column) => {
+          const position = stack.columns.findIndex(
+            (item) => item.key === column.key,
+          );
+          return {
+            key: column.key,
+            position: position < 0 ? undefined : position,
+            origin: column.origin,
+            node: (
+              <WikiPane
+                api={api}
+                taskId={task.id}
+                taskWikiId={task.wikiId}
+                pageId={column.pageId}
+                revision={noteRevision}
+                onClose={() => closeNote(column.key, column.returnFocus)}
+                onOpenPage={(pageId) => openNote(pageId, column.key)}
+                onOpenChat={onOpenChat}
+                onOpenFull={
+                  onOpenWikiPage === undefined
+                    ? undefined
+                    : () => onOpenWikiPage(column.pageId)
+                }
+              />
+            ),
+          };
+        })}
+      />
     </EditSessionContext.Provider>
   );
 };

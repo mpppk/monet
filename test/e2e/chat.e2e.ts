@@ -3995,6 +3995,182 @@ test("タスク概要の閲覧モードのまま、状態のバッジから状�
   await expect(main.getByRole("button", { name: "編集を終了" })).toHaveCount(0);
 });
 
+test("タスクの開始日時を設定・解除でき、開始日時の順に並べて時刻を出し、「今日」で絞り込み、スヌーズの選択肢に使える（#443）", async ({
+  page,
+}) => {
+  const main = page.getByRole("main");
+  const field = (name: string) => main.locator(`[data-task-field="${name}"]`);
+  const startInput = main.getByLabel("開始日時");
+  const snooze = main.getByRole("region", { name: "スヌーズ" });
+  const suffix = Date.now();
+  const early = `開始日時・今日の朝-${suffix}`;
+  const late = `開始日時・今日の夜-${suffix}`;
+  const later = `開始日時・あさって-${suffix}`;
+  const none = `開始日時・なし-${suffix}`;
+  /** ブラウザのタイムゾーンで、今日から days 日後の hh:mm（入力欄の値）。 */
+  const localValue = (days: number, hours: number, minutes: number) =>
+    page.evaluate(
+      ([d, h, m]) => {
+        const now = new Date();
+        const date = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() + d,
+          h,
+          m,
+        );
+        return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+          .toISOString()
+          .slice(0, 16);
+      },
+      [days, hours, minutes] as const,
+    );
+  const setStartAt = async (name: string, value: string) => {
+    await taskRow(page, name).getByText(name).click();
+    await editTask(page);
+    await startInput.fill(value);
+    await expect(main.locator('[data-save-state="saved"]')).toBeVisible();
+    await finishEditing(page);
+  };
+
+  await open(page);
+  // 既存のタスク（作ったばかりのタスク）は開始日時なし
+  await createTask(page, none);
+  await expect(startInput).toHaveValue("");
+  await finishEditing(page);
+  await expect(field("startAt")).toHaveCount(0);
+
+  await createTask(page, late);
+  await finishEditing(page);
+  await createTask(page, later);
+  await finishEditing(page);
+  await createTask(page, early);
+  await finishEditing(page);
+
+  // 設定すると閲覧モードに曜日付きで出て、再読み込みしても残る
+  const lateValue = await localValue(0, 23, 30);
+  await setStartAt(late, lateValue);
+  await expect(field("startAt")).toContainText(/（.）23:30$/);
+  await page.reload();
+  await expect(field("startAt")).toContainText(/（.）23:30$/);
+  await editTask(page);
+  await expect(startInput).toHaveValue(lateValue);
+  // 変更・解除
+  await startInput.fill(await localValue(0, 22, 0));
+  await expect(main.locator('[data-save-state="saved"]')).toBeVisible();
+  await main.getByRole("button", { name: "開始日時を解除" }).click();
+  await expect(startInput).toHaveValue("");
+  await finishEditing(page);
+  await expect(field("startAt")).toHaveCount(0);
+  await setStartAt(late, lateValue);
+  await setStartAt(early, await localValue(0, 0, 1));
+  await setStartAt(later, await localValue(2, 10, 0));
+
+  // 開始日時・早い順、開始日時 = 今日 で、今日のタスクだけを時刻順に出す
+  const filterButton = page.getByRole("button", { name: /^フィルタ/ });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await filterButton.click();
+  // タスクは環境ごとに作っているので、まとめずに並べる
+  await filter
+    .getByRole("combobox", { name: "まとめ方" })
+    .selectOption({ label: "まとめない" });
+  await filter
+    .getByRole("combobox", { name: "並び順" })
+    .selectOption({ label: "開始日時・早い順" });
+  const tree = sidebarTree(page);
+  const ours = tree
+    .locator("li[data-task-id]")
+    .filter({ hasText: `-${suffix}` });
+  await expect(ours).toHaveCount(4);
+  // 開始日時の無いタスクは後ろ。開始時刻を名前の前に出す
+  await expect(ours.nth(0)).toContainText(early);
+  await expect(ours.nth(0).locator("[data-task-start]")).toHaveText("00:01");
+  await expect(ours.nth(1)).toContainText(late);
+  await expect(ours.nth(1).locator("[data-task-start]")).toHaveText("23:30");
+  await expect(ours.nth(2)).toContainText(later);
+  await expect(ours.nth(2).locator("[data-task-start]")).toHaveText(
+    /^\d+\/\d+ 10:00$/,
+  );
+  await expect(ours.nth(3)).toContainText(none);
+  await expect(ours.nth(3).locator("[data-task-start]")).toHaveCount(0);
+  await filter
+    .getByRole("combobox", { name: "並び順" })
+    .selectOption({ label: "開始日時・遅い順" });
+  await expect(ours.nth(0)).toContainText(later);
+  await expect(ours.nth(3)).toContainText(none);
+  await filter
+    .getByRole("combobox", { name: "並び順" })
+    .selectOption({ label: "開始日時・早い順" });
+  await addFilterRule(filter, "開始日時", "今日");
+  await expect(filter).toContainText("開始日時 = 今日");
+  await expect(ours).toHaveCount(2);
+  await expect(ours.nth(0)).toContainText(early);
+  await expect(ours.nth(1)).toContainText(late);
+  // 名前を付けて保存しても「今日」のまま残る
+  await filter.getByRole("button", { name: "名前を付けて保存" }).click();
+  await filter
+    .getByRole("textbox", { name: "絞り込みの名前" })
+    .fill(`今日の予定-${suffix}`);
+  await filter.getByRole("button", { name: "保存", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await expect(ours).toHaveCount(2);
+  const stored = await page.evaluate(() =>
+    localStorage.getItem("monet.threadFilter"),
+  );
+  expect(stored).toContain('"field":"startAt"');
+  expect(stored).toContain('"value":"today"');
+  await filterButton.click();
+  await filter
+    .getByRole("button", { name: "条件と表示の設定をリセット" })
+    .click();
+  await page.keyboard.press("Escape");
+
+  // スヌーズ: 開始日時から 1 時間前・3 時間前・前日を選べる
+  await taskRow(page, later).getByText(later).click();
+  await snooze.getByRole("button", { name: "スヌーズ" }).click();
+  const threeHours = snooze.getByRole("button", {
+    name: /^開始日時の 3 時間前/,
+  });
+  await threeHours.click();
+  await expect(threeHours).toHaveAttribute("aria-pressed", "true");
+  await expect(snooze.getByLabel("終了日時")).toHaveValue(
+    await localValue(2, 7, 0),
+  );
+  await snooze.getByRole("button", { name: /^開始日時の 1 時間前/ }).click();
+  await expect(snooze.getByLabel("終了日時")).toHaveValue(
+    await localValue(2, 9, 0),
+  );
+  await snooze.getByRole("button", { name: /^開始日時の前日/ }).click();
+  await expect(snooze.getByLabel("終了日時")).toHaveValue(
+    await localValue(1, 10, 0),
+  );
+  await snooze.getByRole("button", { name: "スヌーズを保存" }).click();
+  await expect(snooze).toContainText("10:00:00 に「未着手」へ変更");
+  await expect(field("status")).toContainText("保留");
+
+  // 過ぎた日時になる選択肢は選べない
+  await taskRow(page, early).getByText(early).click();
+  await snooze.getByRole("button", { name: "スヌーズ" }).click();
+  for (const name of [
+    /^開始日時の 1 時間前/,
+    /^開始日時の 3 時間前/,
+    /^開始日時の前日/,
+  ]) {
+    await expect(snooze.getByRole("button", { name })).toBeDisabled();
+  }
+  await snooze.getByRole("button", { name: "キャンセル" }).click();
+
+  // 開始日時の無いタスクには出さない
+  await taskRow(page, none).getByText(none).click();
+  await snooze.getByRole("button", { name: "スヌーズ" }).click();
+  await expect(snooze.getByLabel("終了日時")).toBeVisible();
+  await expect(snooze.getByRole("button", { name: /^開始日時の/ })).toHaveCount(
+    0,
+  );
+});
+
 test("ゴールの「実行」「停止」は閲覧モードでゴールの本文の横に出し、編集モードでは「実行」を出さない（#392）", async ({
   page,
 }) => {

@@ -11,6 +11,8 @@ export const TASK_SORT_LABELS = {
   due_farthest: "完了期限・遠い順",
   priority_highest: "優先度・高い順",
   priority_lowest: "優先度・低い順",
+  start_earliest: "開始日時・早い順",
+  start_latest: "開始日時・遅い順",
 };
 
 export type TaskSort = keyof typeof TASK_SORT_LABELS;
@@ -22,10 +24,10 @@ export const taskSortOf = (value: unknown): TaskSort =>
 
 type SortableTask = Pick<
   TaskDto,
-  "createdAt" | "updatedAt" | "dueDate" | "priority"
+  "createdAt" | "updatedAt" | "dueDate" | "startAt" | "priority"
 >;
 
-/** 未設定の完了期限・優先度は、昇順でも降順でも設定済みの後ろに置く。 */
+/** 未設定の完了期限・開始日時・優先度は、昇順でも降順でも設定済みの後ろに置く。 */
 const compareOptional = <T extends number | string>(
   a: T | null,
   b: T | null,
@@ -43,6 +45,13 @@ const priorityRank = (priority: SortableTask["priority"]) =>
 const compareDate = (a: Date | string, b: Date | string) =>
   new Date(a).getTime() - new Date(b).getTime();
 
+const timeOf = (value: Date | string | null): number | null =>
+  value === null ? null : new Date(value).getTime();
+
+/** 開始日時の順に並べているか（左ペインの各タスクに開始時刻を出す。#443）。 */
+export const sortsByStartAt = (sort: TaskSort): boolean =>
+  sort === "start_earliest" || sort === "start_latest";
+
 const comparators: Record<
   Exclude<TaskSort, "default">,
   (a: SortableTask, b: SortableTask) => number
@@ -57,6 +66,10 @@ const comparators: Record<
     compareOptional(priorityRank(a.priority), priorityRank(b.priority), 1),
   priority_lowest: (a, b) =>
     compareOptional(priorityRank(a.priority), priorityRank(b.priority), -1),
+  start_earliest: (a, b) =>
+    compareOptional(timeOf(a.startAt), timeOf(b.startAt), 1),
+  start_latest: (a, b) =>
+    compareOptional(timeOf(a.startAt), timeOf(b.startAt), -1),
 };
 
 /** 同じ値のタスクは、渡された順を保つ（既定の並び順）。 */

@@ -5,6 +5,7 @@
  * あとから条件の編集にライブラリを使っても、保存した条件をそのまま読めるようにする。
  */
 import type { TaskStatus } from "../../db/schema.ts";
+import { isSameDay } from "./date-time.ts";
 import { type TaskSort, taskSortOf } from "./task-sort.ts";
 import { TASK_STATUS_LABELS, TASK_STATUS_ORDER } from "./task-status.ts";
 
@@ -12,6 +13,7 @@ export type FilterField =
   | "environment"
   | "taskStatus"
   | "tag"
+  | "startAt"
   | "threadState"
   | "archived";
 export type FilterOperator = "=" | "!=";
@@ -57,10 +59,21 @@ export const ARCHIVE_LABELS: Record<(typeof ARCHIVE_VALUES)[number], string> = {
   active: "アーカイブされていない",
 };
 
+/**
+ * 開始日時（#443）の値。「今日」は、表示しているブラウザのタイムゾーンで今日の 0:00〜24:00 に
+ * 開始日時があること。保存した条件は「今日」のまま残し、表示するたびにその日の日付で判定する。
+ */
+export const START_AT_VALUES = ["today"] as const;
+export const START_AT_LABELS: Record<(typeof START_AT_VALUES)[number], string> =
+  {
+    today: "今日",
+  };
+
 export const FIELD_LABELS: Record<FilterField, string> = {
   environment: "環境",
   taskStatus: "タスクの進捗",
   tag: "タグ",
+  startAt: "開始日時",
   threadState: "スレッドの状態",
   archived: "スレッドのアーカイブ",
 };
@@ -68,6 +81,7 @@ export const FIELDS: readonly FilterField[] = [
   "environment",
   "taskStatus",
   "tag",
+  "startAt",
   "threadState",
   "archived",
 ];
@@ -97,6 +111,11 @@ export const valueOptions = (
         ...tags.map((tag) => ({ value: tag.id, label: tag.title })),
         { value: NO_TAG, label: "タグなし" },
       ];
+    case "startAt":
+      return START_AT_VALUES.map((value) => ({
+        value,
+        label: START_AT_LABELS[value],
+      }));
     case "threadState":
       return THREAD_STATES.map((state) => ({
         value: state,
@@ -140,13 +159,19 @@ export type FilterSubject = {
   taskStatus: TaskStatus | null;
   /** 所属タスクのタグ（未所属・無ければ空。#361）。 */
   tagIds?: readonly string[] | undefined;
+  /** 所属タスクの開始日時（未所属・未設定は null。#443）。 */
+  startAt?: Date | string | null | undefined;
   /** スレッドの状態。どれにも当たらない（エラー・まだ回答が無い）ときや、タスクだけのときは null。 */
   threadState: ThreadState | null;
   /** スレッドがアーカイブ済みか。タスクだけのときは false。 */
   archived: boolean;
 };
 
-const matchesRule = (rule: FilterRule, subject: FilterSubject): boolean => {
+const matchesRule = (
+  rule: FilterRule,
+  subject: FilterSubject,
+  now: Date,
+): boolean => {
   // タグは複数持てるので、持っているか（= ）・持っていないか（≠）で比べる
   if (rule.field === "tag") {
     const tagIds = subject.tagIds ?? [];
@@ -160,6 +185,11 @@ const matchesRule = (rule: FilterRule, subject: FilterSubject): boolean => {
         return subject.environmentId ?? NO_ENVIRONMENT;
       case "taskStatus":
         return subject.taskStatus;
+      case "startAt":
+        return subject.startAt != null &&
+          isSameDay(new Date(subject.startAt), now)
+          ? "today"
+          : null;
       case "threadState":
         return subject.threadState;
       case "archived":
@@ -173,15 +203,21 @@ const matchesRule = (rule: FilterRule, subject: FilterSubject): boolean => {
 export const isEmptyFilter = (group: FilterGroup): boolean =>
   group.rules.every((item) => isGroup(item) && isEmptyFilter(item));
 
-/** 条件に当てはまるか。空のグループは条件なし（すべてに当てはまる）とみなす。 */
+/**
+ * 条件に当てはまるか。空のグループは条件なし（すべてに当てはまる）とみなす。
+ * now は開始日時の「今日」（#443）を決める日時。
+ */
 export const matchesFilter = (
   group: FilterGroup,
   subject: FilterSubject,
+  now: Date = new Date(),
 ): boolean => {
   const results = group.rules
     .filter((item) => !(isGroup(item) && isEmptyFilter(item)))
     .map((item) =>
-      isGroup(item) ? matchesFilter(item, subject) : matchesRule(item, subject),
+      isGroup(item)
+        ? matchesFilter(item, subject, now)
+        : matchesRule(item, subject, now),
     );
   if (results.length === 0) return true;
   return group.combinator === "and"
@@ -206,19 +242,21 @@ export const fieldsOf = (group: FilterGroup): Set<FilterField> => {
 export const showsThread = (
   group: FilterGroup,
   subject: FilterSubject,
+  now: Date = new Date(),
 ): boolean =>
   (fieldsOf(group).has("archived") || !subject.archived) &&
-  matchesFilter(group, subject);
+  matchesFilter(group, subject, now);
 
 /** 所属タスクについての条件の項目（未所属のスレッドには使わない。#377）。 */
 export const TASK_FIELDS: ReadonlySet<FilterField> = new Set<FilterField>([
   "environment",
   "taskStatus",
   "tag",
+  "startAt",
 ]);
 
 /**
- * 所属タスクについての条件（環境・タスクの進捗・タグ）を取り除いた式（#377）。
+ * 所属タスクについての条件（環境・タスクの進捗・タグ・開始日時）を取り除いた式（#377）。
  * 条件が無くなったグループも取り除く。AND・OR の組み合わせや入れ子はそのまま残す。
  */
 export const withoutTaskConditions = (group: FilterGroup): FilterGroup => ({
@@ -237,7 +275,8 @@ export const withoutTaskConditions = (group: FilterGroup): FilterGroup => ({
 export const showsUnassignedThread = (
   group: FilterGroup,
   subject: FilterSubject,
-): boolean => showsThread(withoutTaskConditions(group), subject);
+  now: Date = new Date(),
+): boolean => showsThread(withoutTaskConditions(group), subject, now);
 
 /**
  * スレッドが無くてもタスクを出すか。環境・タスクの進捗だけで絞り込んでいるときだけ、
@@ -245,15 +284,23 @@ export const showsUnassignedThread = (
  */
 export const showsTaskWithoutThreads = (
   group: FilterGroup,
-  subject: Pick<FilterSubject, "environmentId" | "taskStatus" | "tagIds">,
+  subject: Pick<
+    FilterSubject,
+    "environmentId" | "taskStatus" | "tagIds" | "startAt"
+  >,
+  now: Date = new Date(),
 ): boolean => {
   const fields = fieldsOf(group);
   if (fields.has("threadState") || fields.has("archived")) return false;
-  return matchesFilter(group, {
-    ...subject,
-    threadState: null,
-    archived: false,
-  });
+  return matchesFilter(
+    group,
+    {
+      ...subject,
+      threadState: null,
+      archived: false,
+    },
+    now,
+  );
 };
 
 /**

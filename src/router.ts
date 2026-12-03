@@ -302,6 +302,7 @@ export type TaskDto = Pick<
   | "progressNote"
   | "nextAction"
   | "dueDate"
+  | "startAt"
   | "priority"
   | "snoozedUntil"
   | "snoozeTarget"
@@ -339,6 +340,7 @@ const toTaskDto = (
   progressNote: row.progressNote,
   nextAction: row.nextAction,
   dueDate: row.dueDate,
+  startAt: row.startAt,
   priority: row.priority,
   snoozedUntil: row.snoozedUntil,
   snoozeTarget: row.snoozeTarget,
@@ -1060,6 +1062,8 @@ export const router = {
         z.object({
           id: z.string().min(1),
           ...taskUpdateFields,
+          /** 開始日時（#443）。null で解除する。 */
+          startAt: z.date().nullable().optional(),
           priority: taskPriority.nullable().optional(),
           /** どの画面から変えたか（タスクの更新イベントに載せる。#313）。既定はタスク画面。 */
           source: z
@@ -1086,6 +1090,9 @@ export const router = {
                 ...(input.dueDate === undefined
                   ? {}
                   : { dueDate: input.dueDate }),
+                ...(input.startAt === undefined
+                  ? {}
+                  : { startAt: input.startAt }),
                 ...(input.priority === undefined
                   ? {}
                   : { priority: input.priority }),
@@ -1554,6 +1561,25 @@ export const router = {
         )
       ).map((row) => toWikiPageDto(row, "wiki")),
     ),
+    /**
+     * タスク限定ノートの一覧（タイトル順。#447）。タスク概要の「このタスクのノート」に出す。
+     * 別のタスクのタスク限定ノート・スレッド限定ノート・Wiki のノートは含めない。
+     */
+    taskPages: base
+      .input(z.object({ taskId: z.string().min(1) }))
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            Result.pipe(
+              context.tasks.getTask(input.taskId),
+              Result.andThen(() =>
+                context.wiki.listTaskScopePages(input.taskId),
+              ),
+            ),
+            ERROR_CODES,
+          )
+        ).map((row) => toWikiPageDto(row, "task")),
+      ),
     /**
      * 会話から参照できるノート一覧（スレッド限定 → タスク限定 → 利用中の Wiki の優先順。#407）。
      * 回答本文の用語リンク照合に使う。
