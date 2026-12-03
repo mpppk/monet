@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Search } from "lucide-react";
+import { ChevronRight, Search } from "lucide-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -16,7 +16,21 @@ import {
 import { MODIFIER_LABEL, USE_COMMAND_SHORTCUT } from "../lib/shortcut.ts";
 import { cn } from "../lib/utils.ts";
 
-export type CommandItem = PaletteCommand & { icon: ReactNode };
+export type CommandItem = PaletteCommand & {
+  icon: ReactNode;
+  /**
+   * 選ぶと、パレットを閉じずにこの一覧（2 段目）に切り替える（#476）。run は使わない。
+   * 2 段目でも同じように絞り込み・上下キー・Enter で選び、Esc か、入力が空のときの Backspace で戻る。
+   */
+  submenu?: CommandSubmenu;
+};
+
+/** パレットの 2 段目の一覧（#476。所属タスクの変更の移動先など）。 */
+export type CommandSubmenu = {
+  /** 検索欄の案内（例: 移動先のタスク名・環境名を入力）。 */
+  placeholder: string;
+  items: readonly CommandItem[];
+};
 
 /** 日本語入力の変換中のキー操作か。 */
 const isImeEvent = (event: globalThis.KeyboardEvent): boolean =>
@@ -27,6 +41,7 @@ const isImeEvent = (event: globalThis.KeyboardEvent): boolean =>
  * 選んで Enter で実行する。
  * 実行するとパレットを閉じてから操作を始める（操作の移したフォーカスを奪わない）。
  * 何もせずに閉じたら、開く前にフォーカスしていた入力欄などに戻る。
+ * submenu を持つ操作は、選ぶとパレットの中で 2 段目の一覧に切り替える（#476）。
  */
 export const CommandPalette = ({
   open,
@@ -39,20 +54,32 @@ export const CommandPalette = ({
 }) => {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  /** 開いている 2 段目の一覧の元の操作（#476）。1 段目なら undefined。 */
+  const [parent, setParent] = useState<CommandItem>();
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
   /** 閉じたあとに実行する操作。 */
   const pending = useRef<CommandItem | undefined>(undefined);
   /** 開く前にフォーカスしていた要素（何もせずに閉じたら戻す）。 */
   const returnTo = useRef<HTMLElement | null>(null);
-  const matched = filterCommands(commands, query);
+  const items = parent?.submenu?.items ?? commands;
+  const matched = filterCommands(items, query);
   const current = matched[Math.min(active, matched.length - 1)];
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setActive(0);
+    setParent(undefined);
   }, [open]);
+
+  /** 2 段目から 1 段目に戻る。元の操作を選んだ状態にする。 */
+  const back = () => {
+    if (parent === undefined) return;
+    setParent(undefined);
+    setQuery("");
+    setActive(Math.max(0, commands.indexOf(parent)));
+  };
 
   // 選んでいる候補が見えるようにする
   useEffect(() => {
@@ -64,17 +91,30 @@ export const CommandPalette = ({
 
   const run = (command: CommandItem) => {
     if (command.disabled === true) return;
+    if (command.submenu !== undefined) {
+      setParent(command);
+      setQuery("");
+      setActive(0);
+      return;
+    }
     pending.current = command;
     onOpenChange(false);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (isImeEvent(event.nativeEvent)) return;
-    // Esc は（ほかの処理より先に）パレットで受けて、1 回で閉じる（#398）
+    // Esc は（ほかの処理より先に）パレットで受けて、1 回で閉じる（#398）。2 段目なら 1 段目に戻る（#476）
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onOpenChange(false);
+      if (parent !== undefined) back();
+      else onOpenChange(false);
+      return;
+    }
+    // 2 段目で入力が空なら、Backspace でも 1 段目に戻る（#476）
+    if (event.key === "Backspace" && parent !== undefined && query === "") {
+      event.preventDefault();
+      back();
       return;
     }
     // 上下矢印キーと、macOS の Ctrl+P／Ctrl+N（#396）。検索文字列はそのまま
@@ -113,6 +153,11 @@ export const CommandPalette = ({
               event.preventDefault();
               return;
             }
+            // 2 段目では閉じずに 1 段目に戻る（#476）。この Esc は下で止めるので、検索欄には届かない
+            if (parent !== undefined) {
+              event.preventDefault();
+              back();
+            }
             // 背後の画面（絞り込みのパネルなど）に同じ Esc を伝えない。1 回で閉じる
             event.stopPropagation();
           }}
@@ -134,8 +179,14 @@ export const CommandPalette = ({
               if (previous?.isConnected === true) previous.focus();
               return;
             }
-            // 実行した操作がフォーカスを移すので、開く前の場所には戻さない
+            // 実行した操作がフォーカスを移すので、ふつうは開く前の場所には戻さない
             command.run();
+            if (
+              command.returnFocus === true &&
+              previous?.isConnected === true
+            ) {
+              previous.focus();
+            }
           }}
         >
           <DialogPrimitive.Title className="sr-only">
@@ -146,17 +197,32 @@ export const CommandPalette = ({
               aria-hidden
               className="size-4 shrink-0 text-muted-foreground"
             />
+            {parent !== undefined && (
+              <span
+                data-palette-parent
+                className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-xs"
+              >
+                {parent.label}
+                <ChevronRight aria-hidden className="size-3" />
+              </span>
+            )}
             <input
               type="text"
               role="combobox"
-              aria-label="コマンドを検索"
+              aria-label={
+                parent === undefined
+                  ? "コマンドを検索"
+                  : `${parent.label}: 候補を検索`
+              }
               aria-expanded
               aria-controls={listId}
               aria-autocomplete="list"
               aria-activedescendant={
                 current === undefined ? undefined : `${listId}-${current.id}`
               }
-              placeholder="操作名を入力（例: タスク）"
+              placeholder={
+                parent?.submenu?.placeholder ?? "操作名を入力（例: タスク）"
+              }
               className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none"
               value={query}
               onChange={(event) => {
@@ -173,7 +239,7 @@ export const CommandPalette = ({
             ref={list}
             id={listId}
             role="listbox"
-            aria-label="コマンド"
+            aria-label={parent === undefined ? "コマンド" : parent.label}
             className="flex max-h-80 flex-col gap-0.5 overflow-y-auto p-1"
           >
             {matched.map((command) => (
@@ -219,6 +285,12 @@ export const CommandPalette = ({
                     {command.shortcut}
                   </kbd>
                 )}
+                {command.submenu !== undefined && (
+                  <ChevronRight
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                )}
               </div>
             ))}
           </div>
@@ -227,12 +299,14 @@ export const CommandPalette = ({
               className="px-3 pb-3 text-muted-foreground text-sm"
               role="status"
             >
-              「{query}」に一致する操作はありません。
+              「{query}」に一致する{parent === undefined ? "操作" : "候補"}
+              はありません。
             </p>
           )}
           <p className="border-t px-3 py-1.5 text-muted-foreground text-xs">
             {USE_COMMAND_SHORTCUT ? "↑↓・Ctrl+P／Ctrl+N" : "↑↓"} で選択・Enter
-            で実行・{MODIFIER_LABEL}K で開閉
+            で{parent === undefined ? "実行" : "決定・Esc で戻る"}・
+            {MODIFIER_LABEL}K で開閉
           </p>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

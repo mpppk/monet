@@ -13,6 +13,10 @@ export type PaletteCommand = {
   detail?: string;
   /** 今は実行できない（グレーアウトし、キーボード・クリック・タップで実行しない）。 */
   disabled?: boolean;
+  /**
+   * 実行したあと、開く前にフォーカスしていた入力欄などに戻すか（フォーカスを移さない操作。#476）。
+   */
+  returnFocus?: boolean;
   run: () => void;
 };
 

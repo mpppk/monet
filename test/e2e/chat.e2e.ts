@@ -7813,6 +7813,110 @@ test("コマンドパレットの「新しいスレッド」に作成先のタ�
   await expect(unassignedItem(page)).toContainText("新しいスレッド");
 });
 
+test("コマンドパレットの「所属タスクを変更」で、開いているスレッドを別のタスクや未所属に移す（#476）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await open(page);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const command = palette.getByRole("option", { name: "所属タスクを変更" });
+  const targets = palette.getByRole("combobox", {
+    name: "所属タスクを変更: 候補を検索",
+  });
+  const target = (name: string | RegExp) =>
+    palette.getByRole("option", { name });
+  const openMove = async () => {
+    await page.keyboard.press("ControlOrMeta+K");
+    await search.fill("所属");
+    await expect(command).toBeVisible();
+    await search.press("Enter");
+    await expect(targets).toBeVisible();
+    await expect(targets).toBeFocused();
+  };
+
+  // スレッドを開いていなければ押せない
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("所属");
+  await expect(command).toHaveAttribute("aria-disabled", "true");
+  await search.press("Enter");
+  await expect(targets).toHaveCount(0);
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+
+  await createTask(page, "移動先の候補");
+  await createTask(page, "移動元");
+  await newChat(page);
+  await send(page, "移すスレッド");
+  await idle(page);
+  const url = page.url();
+
+  // 移動先の一覧に切り替わり、今の所属タスクに印が付く
+  await openMove();
+  await expect(target(/^移動元/)).toContainText("現在の所属");
+  await expect(target(/^移動先の候補/)).not.toContainText("現在の所属");
+  await expect(target("未所属にする")).toBeVisible();
+  // Esc で操作の一覧に戻る（パレットは閉じない）。元の操作を選んだまま
+  await targets.press("Escape");
+  await expect(palette).toBeVisible();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await expect(command).toHaveAttribute("aria-selected", "true");
+  // もう一度選び、入力が空のときの Backspace でも戻る
+  await search.press("Enter");
+  await expect(targets).toBeVisible();
+  await targets.press("Backspace");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+
+  // タスク名で絞り込んで Enter で移す。スレッドは開いたまま
+  await openMove();
+  await targets.fill("候補");
+  await expect(palette.getByRole("option")).toHaveCount(1);
+  await targets.press("Enter");
+  await expect(palette).toHaveCount(0);
+  await expect(taskItem(page, "移動先の候補")).toContainText("移すスレッド");
+  await expect(taskItem(page, "移動元")).not.toContainText("移すスレッド");
+  expect(page.url()).toBe(url);
+  // 入力欄の下の環境名も、読み直さずに移動先の環境に変わる
+  await expect(
+    page.getByRole("button", { name: "環境: 移動先の候補（詳細を開く）" }),
+  ).toBeVisible();
+  await openMove();
+  await expect(target(/^移動先の候補/)).toContainText("現在の所属");
+  await targets.press("Escape");
+  await search.press("Escape");
+
+  // 「未所属にする」で未所属のスレッドになる
+  await openMove();
+  await targets.fill("未所属");
+  await targets.press("Enter");
+  await expect(palette).toHaveCount(0);
+  await expect(unassignedItem(page)).toContainText("移すスレッド");
+  await expect(taskItem(page, "移動先の候補")).not.toContainText(
+    "移すスレッド",
+  );
+  await openMove();
+  await expect(target("未所属にする 現在の所属")).toBeVisible();
+  await targets.press("Escape");
+  await search.press("Escape");
+
+  // タスク管理スレッドでは出さない
+  await setTaskEvents(page, true);
+  await openTask(page, "移動元");
+  await page
+    .getByRole("combobox", { name: "状態", exact: true })
+    .selectOption({ label: "進行中" });
+  await expectProgressSaved(page);
+  await openManagerThread(page);
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("所属");
+  await expect(palette.getByRole("option")).toHaveCount(0);
+  await search.press("Escape");
+  await setTaskEvents(page, false);
+});
+
 test("コマンドパレットから、左ペインのタスクのスレッド一覧を一括で開閉する（#382）", async ({
   page,
 }) => {
@@ -8000,6 +8104,7 @@ test("macOS のコマンドパレットでは、Ctrl+P／Ctrl+N で検索欄か�
     "スレッド・タスク・ノートを検索",
     "タスク一覧",
     "新しいタスク",
+    "所属タスクを変更",
     "タスクのスレッド一覧をすべて展開",
     "タスクのスレッド一覧をすべて折りたたむ",
   ]);
@@ -8048,6 +8153,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "タスク一覧",
     "新しいタスク",
     "進捗の状態を変更…",
+    "所属タスクを変更",
     "タスクのスレッド一覧をすべて展開",
     "タスクのスレッド一覧をすべて折りたたむ",
     "すべての回答を展開",
@@ -8067,6 +8173,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "スレッド・タスク・ノートを検索",
     "タスク一覧",
     "新しいタスク",
+    "所属タスクを変更",
     "タスクのスレッド一覧をすべて展開",
     "タスクのスレッド一覧をすべて折りたたむ",
   ]);
