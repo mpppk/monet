@@ -5,7 +5,10 @@ import {
   FileText,
   Filter,
   FilterX,
+  FolderInput,
+  FolderMinus,
   FolderPlus,
+  LayoutDashboard,
   LayoutList,
   ListChecks,
   MessageSquarePlus,
@@ -670,6 +673,57 @@ export const App = ({ api }: { api: ApiClient }) => {
     newThreadTargetName === undefined
       ? undefined
       : `作成先: ${newThreadTargetName}`;
+  /**
+   * コマンドパレットの「所属タスクを変更」（#476）の対象。メインのチャットで開いているスレッド。
+   * タスク管理スレッド（#391）は移せないので対象にしない（操作ごと出さない）。
+   */
+  const movingChat =
+    selectedChat !== undefined &&
+    selectedChat.managesTaskId === null &&
+    selectedChat.wikiPageId === null
+      ? selectedChat
+      : undefined;
+  const isManagerThread = selectedChat?.managesTaskId != null;
+  /** 「所属タスクを変更」の移動先（#476）。アーカイブしていないタスクと「未所属にする」。 */
+  const moveTargets = (chat: ChatDto): CommandItem[] => {
+    const environmentName = (environmentId: string | null) =>
+      environments.find((environment) => environment.id === environmentId)
+        ?.name;
+    return [
+      ...(tasks ?? [])
+        .filter((item) => item.archivedAt === null)
+        .map((item): CommandItem => {
+          const isCurrent = item.id === chat.taskId;
+          const environment = environmentName(item.environmentId);
+          return {
+            id: `move-thread:${item.id}`,
+            label: item.name,
+            detail:
+              [environment, isCurrent ? "現在の所属" : undefined]
+                .filter((text) => text !== undefined)
+                .join("・") || undefined,
+            // タスク名と環境名で絞り込む
+            keywords: environment === undefined ? [] : [environment],
+            icon: isCurrent ? <Check /> : <LayoutDashboard />,
+            returnFocus: true,
+            run: () => {
+              if (!isCurrent) void moveThread(chat.id, item.id);
+            },
+          };
+        }),
+      {
+        id: "move-thread:none",
+        label: "未所属にする",
+        detail: chat.taskId === null ? "現在の所属" : undefined,
+        keywords: ["未所属", "なし", "外す", "unassigned", "none"],
+        icon: chat.taskId === null ? <Check /> : <FolderMinus />,
+        returnFocus: true,
+        run: () => {
+          if (chat.taskId !== null) void moveThread(chat.id, null);
+        },
+      },
+    ];
+  };
   /** コマンドパレットの操作（#243）。どれも画面にある同じ操作と同じ処理を使う。 */
   const commands: CommandItem[] = [
     {
@@ -743,6 +797,37 @@ export const App = ({ api }: { api: ApiClient }) => {
       disabled: task === undefined,
       run: () => setStatusRequestOpen(true),
     },
+    // 開いているスレッドの所属タスクを変える（#476）。タスク管理スレッドでは出さない
+    ...(isManagerThread
+      ? []
+      : [
+          {
+            id: "move-thread",
+            label: "所属タスクを変更",
+            keywords: [
+              "スレッド",
+              "タスク",
+              "所属",
+              "移動",
+              "移す",
+              "変更",
+              "未所属",
+              "move",
+              "task",
+            ],
+            icon: <FolderInput />,
+            // スレッドを開いていないとき（タスク概要・Wiki など）は押せない
+            disabled: movingChat === undefined,
+            submenu:
+              movingChat === undefined
+                ? undefined
+                : {
+                    placeholder: "移動先のタスク名・環境名を入力",
+                    items: moveTargets(movingChat),
+                  },
+            run: () => {},
+          } satisfies CommandItem,
+        ]),
     {
       id: "expand-task-threads",
       label: "タスクのスレッド一覧をすべて展開",
@@ -920,6 +1005,21 @@ export const App = ({ api }: { api: ApiClient }) => {
   const setAutoTerms = async (id: string, enabled: boolean) => {
     await api.tasks.setAutoTerms({ id, enabled });
     await refreshTasks();
+  };
+
+  /**
+   * コマンドパレットから、開いているスレッドの所属タスクを変える（#476）。左ペインの操作と同じ
+   * `chats.setTask` を使う。スレッドは開いたまま（所属先の表示はスレッドに合わせて変わる）。
+   */
+  const moveThread = async (chatId: string, next: string | null) => {
+    const moved = await api.chats.setTask({ id: chatId, taskId: next });
+    // 開いている会話の所属（入力欄の下の環境名・タスクの情報）も、読み直さずにすぐ変える
+    setCurrent((previous) =>
+      previous !== undefined && previous.chat.groupId === moved.groupId
+        ? { ...previous, chat: { ...previous.chat, taskId: moved.taskId } }
+        : previous,
+    );
+    await refreshChats();
   };
 
   const setTask = async (chatId: string, next: string | null) => {
