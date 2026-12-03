@@ -4,6 +4,7 @@ import {
   branchLabel,
   groupChats,
   listedChats,
+  threadSendTargets,
 } from "../../src/web/lib/groups.ts";
 
 const chat = (overrides: Partial<ChatDto> & { id: string }): ChatDto => ({
@@ -101,5 +102,55 @@ test("タスク管理スレッドは、開いていても一覧に出さない�
   ]);
   expect(listedChats([normal, manager], "manager").map((c) => c.id)).toEqual([
     "normal",
+  ]);
+});
+
+test("既存のスレッドへの送り先は、スレッドで最後に更新された会話。アーカイブしたスレッドを除き、更新の新しい順（#446）", () => {
+  const root = chat({
+    id: "r",
+    title: "調査",
+    createdAt: new Date(1),
+    updatedAt: new Date(10),
+  });
+  // 最後に開いた会話（primary）より、あとで更新された分岐を送り先にする
+  const opened = chat({
+    id: "b1",
+    groupId: "r",
+    parentId: "r",
+    title: "調査",
+    createdAt: new Date(2),
+    updatedAt: new Date(20),
+    lastSelectedAt: new Date(100),
+  });
+  const latest = chat({
+    id: "b2",
+    groupId: "r",
+    parentId: "r",
+    title: "調査",
+    createdAt: new Date(3),
+    updatedAt: new Date(30),
+  });
+  const untitled = chat({ id: "u", title: "", updatedAt: new Date(40) });
+  const archivedRoot = chat({
+    id: "a",
+    title: "古い",
+    updatedAt: new Date(50),
+  });
+  const archivedBranch = chat({
+    id: "a2",
+    groupId: "a",
+    parentId: "a",
+    title: "古い",
+    archivedAt: new Date(60),
+    updatedAt: new Date(60),
+  });
+  const targets = threadSendTargets(
+    groupChats([root, opened, latest, untitled, archivedRoot, archivedBranch]),
+  );
+  expect(
+    targets.map((target) => [target.groupId, target.title, target.chat.id]),
+  ).toEqual([
+    ["u", "新しいスレッド", "u"],
+    ["r", "調査", "b2"],
   ]);
 });

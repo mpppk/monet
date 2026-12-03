@@ -10,6 +10,7 @@ import {
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
+import type { ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
@@ -26,6 +27,7 @@ export const TaskOverview = ({
   api,
   task,
   threads,
+  sendTargets,
   managerChat,
   notice,
   onDismissNotice,
@@ -45,6 +47,8 @@ export const TaskOverview = ({
   onChanged: () => Promise<void>;
   /** このタスクのスレッド（更新日時の新しい順）。 */
   threads: ChatDto[];
+  /** 推奨アクションを既存のスレッドで実行するときの送り先（#446。更新の新しい順）。 */
+  sendTargets: ThreadSendTarget[];
   /**
    * タスク管理スレッド（#391）。一覧に出さないので、生成中・承認待ち・エラーはここで知らせる。
    * まだ読み込んでいなければ undefined。
@@ -254,6 +258,7 @@ export const TaskOverview = ({
               ])}
               models={models}
               onStarted={onStarted}
+              targets={sendTargets}
             />
           )}
 
