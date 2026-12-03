@@ -377,9 +377,11 @@ test("Claude の選択肢つきの質問に、選んで答えるか、答えず�
     page.getByRole("button", { name: "答えずに閉じる" }),
   ).toBeVisible();
   await send(page, "質問には答えずに別の話");
+  // 予約が送られると前の回答は閉じるので、見えているかではなく記録されたかを確かめる
+  // （回答の終わりと予約の送信が速いと、表示を確かめる前に閉じることがある）
   await expect(
     page.getByText("答えはありませんでした（replied_in_chat）"),
-  ).toBeVisible();
+  ).toBeAttached();
   // 予約は回答が終わってから送られる（サーバが送ったのを読み直して受け取る）
   await expect(page.getByText("了解: 質問には答えずに別の話")).toBeVisible({
     timeout: 15_000,
