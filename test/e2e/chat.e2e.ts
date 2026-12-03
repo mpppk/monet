@@ -11459,3 +11459,148 @@ test("絞り込みにスレッドの条件があっても、スレッドの無�
   await expect(row).toBeVisible();
   await reset.click();
 });
+
+test("入力欄の下書きは、会話・タスクごとに画面を移っても再読み込みしても残り、送ると消える（#490）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const opener = main.getByTestId("open-composer");
+  const overview = page.getByRole("main");
+  const first = overview
+    .getByRole("region", { name: "新しいスレッドの最初の質問" })
+    .getByRole("textbox", { name: "最初の質問" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const item = taskItem(page, "下書きの確認");
+  const thread = (title: string) =>
+    item.getByRole("button", { name: title, exact: true });
+
+  await createTask(page, "下書きの確認");
+  await newChat(page);
+  await send(page, "スレッド A");
+  await idle(page);
+  const threadA = page.url();
+  await openComposer(page);
+  await box.fill("A の書きかけ");
+  // カーソルを「A の」の後ろに置く
+  await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 3));
+  await box.press("ArrowRight");
+  await box.press("ArrowLeft");
+
+  // 別のスレッドに書きかける
+  await openTask(page, "下書きの確認");
+  await newChat(page);
+  await send(page, "スレッド B");
+  await idle(page);
+  await openComposer(page);
+  await box.fill("B の書きかけ");
+
+  // タスク概要の「新しいスレッド」にも書きかける
+  await openTask(page, "下書きの確認");
+  await overview
+    .getByRole("button", { name: "新しいスレッド", exact: true })
+    .click();
+  await first.fill("概要の書きかけ");
+
+  // A に戻ると、入力欄が開いていて、書きかけとカーソルの位置が元どおり
+  await thread("スレッド A").click();
+  await expect(page).toHaveURL(threadA);
+  await expect(box).toBeVisible();
+  await expect(opener).toHaveCount(0);
+  await expect(box).toHaveValue("A の書きかけ");
+  expect(
+    await box.evaluate((el: HTMLTextAreaElement) => el.selectionStart),
+  ).toBe(3);
+
+  // 再読み込みしても残る
+  await page.reload();
+  await expect(box).toHaveValue("A の書きかけ");
+  await thread("スレッド B").click();
+  await expect(box).toHaveValue("B の書きかけ");
+  await openTask(page, "下書きの確認");
+  await expect(first).toHaveValue("概要の書きかけ");
+
+  // 送ると消え、戻っても入力欄は空
+  await thread("スレッド A").click();
+  await box.press("Enter");
+  await expect(main.getByText("了解: A の書きかけ")).toBeVisible();
+  await idle(page);
+  await thread("スレッド B").click();
+  await expect(box).toHaveValue("B の書きかけ");
+  await thread("スレッド A").click();
+  await expect(main.getByText("了解: A の書きかけ")).toBeVisible();
+  await openComposer(page);
+  await expect(box).toHaveValue("");
+  // 送った会話は再読み込みまで入力欄を開いておく（#272）。再読み込みすると閉じている
+  await page.reload();
+  await expect(main.getByText("了解: A の書きかけ")).toBeVisible();
+  await expect(opener).toBeVisible();
+
+  // 「新しいスレッド」も、送ると消える。破棄して閉じても消える
+  await openTask(page, "下書きの確認");
+  await first.press("Enter");
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(main.getByText("了解: 概要の書きかけ")).toBeVisible();
+  await idle(page);
+  await openTask(page, "下書きの確認");
+  await expect(first).toHaveCount(0);
+
+  // サイドチャット: 引用して質問を書きかけ、閉じて同じ範囲で開き直すと残る
+  await thread("スレッド B").click();
+  await selectAnswerText(
+    main.locator("[data-assistant-message]").last(),
+    "スレッド B",
+  );
+  await askSelectionIn(page);
+  await sideInput.fill("引用への書きかけ");
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+  await selectAnswerText(
+    main.locator("[data-assistant-message]").last(),
+    "スレッド B",
+  );
+  await askSelectionIn(page);
+  await expect(sideInput).toHaveValue("引用への書きかけ");
+  await sideInput.press("Enter");
+  await expect(
+    side.getByText("引用への書きかけ", { exact: true }).last(),
+  ).toBeVisible();
+  await idle(page);
+  // サイドチャットの会話の入力欄も、閉じて開き直すと残る
+  await openSideComposer(side);
+  await sideInput.fill("サイドの続きの書きかけ");
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+  const point = await highlightPoint(page, "monet-side-quote");
+  await page.mouse.click(point.x, point.y);
+  await expect(
+    side.getByText("引用への書きかけ", { exact: true }).last(),
+  ).toBeVisible();
+  await expect(sideInput).toHaveValue("サイドの続きの書きかけ");
+
+  // スレッドを削除したら、その会話（サイドチャットで作った会話も）の下書きを消す。
+  // ほかのタブで削除した会話の下書きも、一覧を読み直したときに消す
+  const drafts = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("monet.draft.chat:"),
+      ),
+    );
+  expect(await drafts()).toHaveLength(2);
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "monet.draft.chat:deleted-elsewhere",
+      JSON.stringify({ text: "x", cursor: 0 }),
+    );
+  });
+  const row = item
+    .locator("li:not(:has(li))")
+    .filter({ hasText: "スレッド B" });
+  await row.hover();
+  await row.getByRole("button", { name: /を削除$/ }).click();
+  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await expect(thread("スレッド B")).toHaveCount(0);
+  await expect.poll(drafts).toHaveLength(0);
+});

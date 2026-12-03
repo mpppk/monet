@@ -47,6 +47,12 @@ import {
   useChatDefaultsState,
 } from "./lib/chat-defaults.ts";
 import {
+  chatDraftIds,
+  clearDraft,
+  pruneChatDrafts,
+  taskDraftKey,
+} from "./lib/composer-drafts.ts";
+import {
   groupChats,
   isBlankChat,
   listedChats,
@@ -386,6 +392,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   // この画面がアクティブかをサーバに知らせる（アクティブなら通知を省く。#350）
   usePresenceReport(api);
   const refreshChats = useCallback(async () => {
+    const drafted = chatDraftIds();
     const next = await api.chats.list();
     // 承認待ちになった会話があれば、monet がアクティブでなかったときだけ通知する（#350）。
     // 出すかはサーバが承認待ちごとに 1 回だけ決めるので、タブが複数あっても重複しない
@@ -398,6 +405,11 @@ export const App = ({ api }: { api: ApiClient }) => {
         .catch(() => {});
     }
     previousStatuses.current = new Map(next.map((c) => [c.id, c.status]));
+    // 削除した会話（ほかのタブで削除したものも）の下書きを消す（#490）
+    pruneChatDrafts(
+      next.map((c) => c.id),
+      drafted,
+    );
     setChats(next);
   }, [api]);
 
@@ -984,6 +996,7 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const deleteTask = async (id: string) => {
     await api.tasks.delete({ id });
+    clearDraft(taskDraftKey(id));
     await Promise.all([refreshTasks(), refreshChats()]);
     // 開いているタスク（またはその会話）を消したときだけ移動する
     if (id === taskId) navigate(pathForTask(null));
