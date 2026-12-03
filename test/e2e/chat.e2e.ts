@@ -8342,6 +8342,130 @@ test("フィルタの「未所属のスレッドを表示」をオフにする�
   await expect(unassigned).toHaveCount(1);
 });
 
+test("コマンドパレットから、左ペインの保存済みの絞り込みを名前で選んで切り替え、「条件なし」に戻せる（#439）", async ({
+  page,
+}) => {
+  await open(page);
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const unassigned = tree.locator("li[data-unassigned]");
+  const filterButton = page.getByRole("button", { name: /^フィルタ/ });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  const saved = filter.getByRole("combobox", { name: "保存した絞り込み" });
+  const sort = filter.getByRole("combobox", { name: "並び順" });
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+
+  await newUnassignedChat(page);
+  await send(page, "未所属の質問");
+  await idle(page);
+  await expect(unassigned).toHaveCount(1);
+
+  // 保存した絞り込みが無く、絞り込んでもいなければ、切り替えの項目は出さない
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("フィルタ");
+  await expect(palette.getByRole("option", { name: /^フィルタ:/ })).toHaveCount(
+    0,
+  );
+  await search.press("Escape");
+
+  // 保存済みの絞り込みを 2 つ用意する（未所属のスレッドを隠し、並び順を変えたもの）
+  await page.evaluate(() => {
+    const empty = { id: "g", combinator: "and", rules: [] };
+    localStorage.setItem(
+      "monet.threadFilter",
+      JSON.stringify({
+        current: empty,
+        sort: "default",
+        showUnassigned: true,
+        saved: [
+          {
+            id: "tasks-only",
+            name: "タスクだけ",
+            filter: empty,
+            sort: "priority_highest",
+            showUnassigned: false,
+          },
+          {
+            id: "newest",
+            name: "新しい順",
+            filter: empty,
+            sort: "created_newest",
+            showUnassigned: true,
+          },
+        ],
+      }),
+    );
+  });
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await expect(filterButton).toHaveAccessibleName("フィルタ");
+
+  // 名前で絞り込み、上下キーと Enter で選ぶ。条件（未所属を隠す）と並び順が左ペインに効く
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("タスクだけ");
+  const tasksOnly = palette.getByRole("option", {
+    name: /フィルタ: タスクだけ/,
+  });
+  await expect(tasksOnly).toHaveAttribute("aria-selected", "true");
+  await expect(tasksOnly.locator("[data-command-detail]")).toHaveCount(0);
+  await search.press("Enter");
+  await expect(palette).toHaveCount(0);
+  await expect(filterButton).toHaveAccessibleName(
+    "フィルタ（適用中: タスクだけ）",
+  );
+  await expect(unassigned).toHaveCount(0);
+  await filterButton.click();
+  await expect(saved).toHaveValue("tasks-only");
+  await expect(sort).toHaveValue("priority_highest");
+  await page.keyboard.press("Escape");
+
+  // パレットでも適用中のものが分かる。別の絞り込みへは上下キーで移って Enter
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("フィルタ");
+  await expect(
+    palette.getByRole("option", { name: "フィルタ: タスクだけ 適用中" }),
+  ).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: "フィルタ: 新しい順", exact: true }),
+  ).toBeVisible();
+  await search.press("ArrowDown");
+  await expect(
+    palette.getByRole("option", { name: "フィルタ: 新しい順" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await search.press("Enter");
+  await expect(filterButton).toHaveAccessibleName(
+    "フィルタ（適用中: 新しい順）",
+  );
+  await expect(unassigned).toHaveCount(1);
+
+  // 再読み込みしても、フィルタパネルで選んだときと同じように残る
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await expect(filterButton).toHaveAccessibleName(
+    "フィルタ（適用中: 新しい順）",
+  );
+  await filterButton.click();
+  await expect(saved).toHaveValue("newest");
+  await expect(sort).toHaveValue("created_newest");
+  await page.keyboard.press("Escape");
+
+  // 「条件なし」に戻す
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("条件なし");
+  await palette.getByRole("option", { name: "フィルタ: 条件なし" }).click();
+  await expect(palette).toHaveCount(0);
+  await expect(filterButton).toHaveAccessibleName("フィルタ");
+  await filterButton.click();
+  await expect(saved).toHaveValue("");
+  await expect(sort).toHaveValue("default");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("条件なし");
+  await expect(
+    palette.getByRole("option", { name: "フィルタ: 条件なし 適用中" }),
+  ).toBeVisible();
+});
+
 test("「未所属のスレッドを表示」がオンなら、未所属のスレッドにはタスクについての条件を使わず、スレッドの状態の条件だけを使う（#377）", async ({
   page,
 }) => {

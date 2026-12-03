@@ -1,7 +1,10 @@
 import {
+  Check,
   ChevronsDownUp,
   ChevronsUpDown,
   FileText,
+  Filter,
+  FilterX,
   FolderPlus,
   LayoutList,
   ListChecks,
@@ -60,6 +63,10 @@ import {
   taskIdFromPath,
   wikiFromPath,
 } from "./lib/route.ts";
+import {
+  currentSavedFilterSwitch,
+  type SavedFilterSwitchTarget,
+} from "./lib/saved-filter-switch.ts";
 import { hasShortcutModifier, USE_COMMAND_SHORTCUT } from "./lib/shortcut.ts";
 import {
   SIDE_BY_SIDE_MIN_VIEWPORT,
@@ -140,6 +147,58 @@ const useViewportWidth = (): number => {
 
 const SIDEBAR_SHORTCUT = USE_COMMAND_SHORTCUT ? "⌘B" : "Ctrl+B";
 
+/**
+ * コマンドパレットの、左ペインの保存済みの絞り込みを切り替える操作（#439）。保存済みの絞り込みごとに 1 つと、
+ * 「条件なし」に戻す操作。適用中のものには「適用中」と印を付ける。適用したら左ペインを開く。
+ */
+const savedFilterCommands = (
+  target: SavedFilterSwitchTarget | undefined,
+  showSidebar: () => void,
+): CommandItem[] => {
+  // 保存したフィルタが無く、絞り込みもしていなければ、切り替える先が無いので出さない
+  if (target === undefined || (target.saved.length === 0 && target.isDefault))
+    return [];
+  const keywords = [
+    "フィルタ",
+    "絞り込み",
+    "保存",
+    "切り替え",
+    "左ペイン",
+    "filter",
+  ];
+  return [
+    ...target.saved.map((item): CommandItem => {
+      const applied = item.id === target.appliedId;
+      return {
+        id: `saved-filter:${item.id}`,
+        label: `フィルタ: ${item.name}`,
+        detail: applied
+          ? target.modified
+            ? "適用中（変更あり）"
+            : "適用中"
+          : undefined,
+        keywords,
+        icon: applied ? <Check /> : <Filter />,
+        run: () => {
+          target.apply(item.id);
+          showSidebar();
+        },
+      };
+    }),
+    {
+      id: "saved-filter:none",
+      label: "フィルタ: 条件なし",
+      detail: target.isDefault ? "適用中" : undefined,
+      keywords: [...keywords, "解除", "リセット", "クリア", "なし", "clear"],
+      icon: target.isDefault ? <Check /> : <FilterX />,
+      run: () => {
+        target.apply(undefined);
+        showSidebar();
+      },
+    },
+  ];
+};
+
 export const App = ({ api }: { api: ApiClient }) => {
   const [status, setStatus] = useState<Status>();
   const chatDefaults = useChatDefaultsState(api);
@@ -200,6 +259,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     answers?: AnswerToggleTarget | undefined;
     /** 左ペインのタスクのスレッド一覧の開閉（#382）。 */
     threads?: TaskThreadToggleTarget | undefined;
+    /** 左ペインの保存済みの絞り込み（#439）。 */
+    filters?: SavedFilterSwitchTarget | undefined;
   }>({ open: false });
   const setPaletteOpen = useCallback(
     (open: boolean) =>
@@ -209,6 +270,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               open: true,
               answers: currentAnswerToggle(),
               threads: currentTaskThreadToggle(),
+              filters: currentSavedFilterSwitch(),
             }
           : { ...prev, open },
       ),
@@ -232,6 +294,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 open: true,
                 answers: currentAnswerToggle(),
                 threads: currentTaskThreadToggle(),
+                filters: currentSavedFilterSwitch(),
               },
         );
       }
@@ -729,6 +792,8 @@ export const App = ({ api }: { api: ApiClient }) => {
       disabled: !answerToggles.collapse,
       run: () => palette.answers?.setAll(false),
     },
+    // 左ペインの保存済みの絞り込みの切り替え（#439）。フィルタパネルで選んだときと同じ処理で適用する
+    ...savedFilterCommands(palette.filters, () => setSidebarOpen(true)),
   ];
 
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */

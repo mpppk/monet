@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  applySavedFilter,
   describeFilter,
   emptyFilter,
   type FilterGroup,
@@ -404,6 +405,54 @@ describe("未所属のスレッドには、タスクについての条件を使�
       showsUnassignedThread(archived, unassigned({ archived: true })),
     ).toBe(true);
     expect(showsUnassignedThread(archived, unassigned())).toBe(false);
+  });
+});
+
+describe("applySavedFilter（#439）", () => {
+  const state = {
+    current: emptyFilter(),
+    sort: "default" as const,
+    showUnassigned: true,
+    appliedId: undefined,
+    saved: [
+      {
+        id: "a",
+        name: "開発",
+        filter: devActive,
+        sort: "priority_highest" as const,
+        showUnassigned: false,
+      },
+      {
+        id: "legacy",
+        name: "以前の絞り込み",
+        filter: devActive,
+        sort: "created_newest" as const,
+      },
+    ],
+  };
+
+  test("保存済みの条件・並び順・未所属のスレッドの表示を復元し、適用中にする", () => {
+    const next = applySavedFilter(state, "a");
+    expect(next.current).toBe(devActive);
+    expect(next.sort).toBe("priority_highest");
+    expect(next.showUnassigned).toBe(false);
+    expect(next.appliedId).toBe("a");
+    expect(next.saved).toBe(state.saved);
+  });
+
+  test("未所属のスレッドの表示を持たない保存済みの絞り込みは、表示する", () => {
+    expect(applySavedFilter(state, "legacy").showUnassigned).toBe(true);
+  });
+
+  test("undefined で条件なしに戻す", () => {
+    const next = applySavedFilter(applySavedFilter(state, "a"), undefined);
+    expect(isDefaultFilterState(next)).toBe(true);
+    expect(next.appliedId).toBeUndefined();
+    expect(next.saved).toBe(state.saved);
+  });
+
+  test("見つからない id なら変えない", () => {
+    expect(applySavedFilter(state, "missing")).toBe(state);
   });
 });
 

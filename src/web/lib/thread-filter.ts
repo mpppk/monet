@@ -553,6 +553,35 @@ export const isDefaultFilterState = (
   state.sort === "default" &&
   state.showUnassigned;
 
+/**
+ * 保存済みの絞り込みを適用した状態（#256）。id が undefined なら「条件なし」に戻す
+ * （条件・並び順・未所属のスレッドの表示を既定にする）。保存済みの並び順（#340）も復元する。
+ * 見つからない id なら、元の状態のまま返す。フィルタパネルとコマンドパレット（#439）で同じ処理を使う。
+ */
+export const applySavedFilter = (
+  state: FilterState,
+  id: string | undefined,
+): FilterState => {
+  if (id === undefined) {
+    return {
+      ...state,
+      current: emptyFilter(),
+      sort: "default",
+      showUnassigned: true,
+      appliedId: undefined,
+    };
+  }
+  const saved = state.saved.find((item) => item.id === id);
+  if (saved === undefined) return state;
+  return {
+    ...state,
+    current: saved.filter,
+    sort: saved.sort,
+    showUnassigned: saved.showUnassigned ?? true,
+    appliedId: saved.id,
+  };
+};
+
 /** 条件の中のグループ・条件を、id で書き換える（不変）。 */
 export const updateIn = (
   group: FilterGroup,
