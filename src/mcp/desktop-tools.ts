@@ -50,6 +50,7 @@ import {
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import {
   createWikiToolHandlers,
+  type WikiNoteScope,
   type WikiToolError,
   WikiToolInputError,
 } from "../wiki/tools.ts";
@@ -78,7 +79,12 @@ export type DesktopToolDeps = {
   >;
   wiki: Pick<
     WikiRepository,
-    "listPages" | "getPage" | "createPage" | "updatePage"
+    | "listPages"
+    | "getPage"
+    | "createPage"
+    | "updatePage"
+    | "findTaskScopeWiki"
+    | "ensureTaskScopeWiki"
   >;
   /** タグ（#361）。 */
   tags: Pick<TagRepository, "listTags" | "tagsOfTask" | "setTaskTags">;
@@ -809,6 +815,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       title: string;
       aliases?: string[] | undefined;
       body: string;
+      scope?: WikiNoteScope | undefined;
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
         wikiHandlers(task.id).createPage(input),

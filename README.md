@@ -168,8 +168,8 @@ Ctrl+C で終了すると、その起動で新しく開いた PWA のウィン�
 | `create_task` | タスクを作る。`environment_id` を指定すると既存の環境に、省略するとタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは `directory`、既定はホームディレクトリ） |
 | `update_task` | 名前・状態・進捗メモ・ゴール・所属の環境のうち、指定した項目だけを変える。環境を変えると、移った先の Wiki を参照する |
 | `add_link` / `update_link` | 関連リンクを追加・編集する |
-| `list_pages` / `read_page` | タスクが参照する Wiki のノートを一覧する / 読む |
-| `create_page` / `update_page` / `edit_page` | ノートを作る / 書き換える / 一部を置き換える |
+| `list_pages` / `read_page` | タスクが参照する Wiki のノートと、そのタスクのタスク限定ノートを一覧する / 読む |
+| `create_page` / `update_page` / `edit_page` | ノートを作る / 書き換える / 一部を置き換える。`create_page` で `scope: "task"` を指定すると、そのタスクだけのタスク限定ノートに作る |
 
 - Claude Desktop の会話には monet の所属タスクが無いので、操作するタスクは `task_id` で指定します。Claude は `list_tasks` で候補を探し、対象が曖昧なら確かめてから書き込みます。タスクを指定しない・見つからないときは、選び方を添えたエラーを返します
 - 書き込むツールは、Claude Desktop の設定に従って実行前に許可を求めます。拒否した操作は保存されません

@@ -29,6 +29,7 @@ import {
 } from "../task/task-events.ts";
 import { version } from "../version.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
+import { wikiNoteScopeField } from "../wiki/tools.ts";
 import {
   createDesktopToolHandlers,
   type DesktopToolDeps,
@@ -53,6 +54,7 @@ export const DESKTOP_TOOL_INSTRUCTIONS = [
   "- 対象のタスクは list_tasks（query でタスク名・環境名、status で状態、environment_id で環境を絞り込める）で探し、task_id を使う。",
   "- 依頼の対象のタスクやノートが曖昧なとき（候補が複数ある・名前が一致しないなど）は、候補を利用者に示して確認してから書き込む。推測で書き込まない。",
   "- Wiki は、そのタスクが参照するものを使う。編集の前に read_page で最新の本文を読む。一部の書き換えは edit_page、全体は update_page、新しいノートは create_page。",
+  '- 利用者がタスク限定ノートを求めたときや、そのタスクだけで扱う内容は、create_page の scope を "task" にしてタスク限定ノート（そのタスクだけに見えるノート）に作る。',
   "- タスクの作成では、既存の環境に入れるなら list_environments で environment_id を確かめる。指定しなければ、タスクと同じ名前の環境と Wiki を新しく作る。",
   "- 完了期限（due_date）は YYYY-MM-DD。update_task で解除するときは null を指定する。",
   `- 多くのタスクを作る・更新するときは create_tasks・update_tasks で ${MAX_BATCH_TASKS} 件ずつまとめる。結果の要素ごとの成否を確かめ、失敗した要素は理由を直して呼び直す。`,
@@ -334,7 +336,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "ノートの一覧",
       description:
-        "タスクが参照する Wiki のノートの一覧（タイトル・id・別名）を返す。",
+        "タスクが参照する Wiki のノートと、そのタスクのタスク限定ノートの一覧（タイトル・id・別名）を、置き場所ごとに分けて返す。",
       inputSchema: { task_id: taskId },
       annotations: READ_ONLY,
     },
@@ -345,7 +347,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "ノートを読む",
       description:
-        "タスクが参照する Wiki のノートを id で読み、タイトル・別名・本文（Markdown）を返す。",
+        "タスクが参照する Wiki のノートか、そのタスクのタスク限定ノートを id で読み、置き場所・タイトル・別名・本文（Markdown）を返す。",
       inputSchema: {
         task_id: taskId,
         id: z.string().min(1).describe("ノートの id"),
@@ -359,7 +361,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
     {
       title: "ノートを作成",
       description:
-        "タスクが参照する Wiki に新しいノートを作る。同じ名前（タイトルか別名）のノートがあれば作らない。",
+        '新しいノートを作る。scope が "wiki"（既定）ならタスクが参照する Wiki に、"task" ならそのタスクだけのタスク限定ノートに作る。作成先に同じ名前（タイトルか別名）のノートがあれば作らない。',
       inputSchema: {
         task_id: taskId,
         title: z.string().min(1).max(MAX_TITLE_LENGTH).describe("タイトル"),
@@ -372,6 +374,7 @@ export const createDesktopMcpServer = (deps: DesktopToolDeps): McpServer => {
           .string()
           .max(MAX_BODY_LENGTH)
           .describe("本文（Markdown。# のタイトル見出しは書かない）"),
+        scope: wikiNoteScopeField,
       },
       annotations: WRITE,
     },
