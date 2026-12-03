@@ -10456,3 +10456,49 @@ test("推奨アクションを既存のスレッドで実行すると、選ん�
   );
   await idle(page);
 });
+
+test("左ペインの「未所属に新しいスレッド」とタスク行の新しいスレッドで開いたら、入力欄にフォーカスする（#468）", async ({
+  page,
+}) => {
+  await open(page);
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+
+  // 1. 「未所属に新しいスレッド」を押すと、開いたスレッドの入力欄にフォーカスがありそのまま入力できる
+  const unassignedRow = tree.locator("li[data-unassigned] > div.group");
+  await unassignedRow.hover();
+  await unassignedRow
+    .getByRole("button", { name: "未所属に新しいスレッド" })
+    .click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  const blankUrl = page.url();
+  await expect(box).toBeFocused();
+  await page.keyboard.type("そのまま入力できる");
+  await expect(box).toHaveValue("そのまま入力できる");
+
+  // 2. まだ何も送っていない未所属のスレッドがあるときに、別画面から再び押しても、同じスレッドが開いて入力欄にフォーカスする
+  await createTask(page, "フォーカス確認タスク");
+  await finishEditing(page);
+  await unassignedRow.hover();
+  await unassignedRow
+    .getByRole("button", { name: "未所属に新しいスレッド" })
+    .click();
+  await expect(page).toHaveURL(blankUrl);
+  await expect(box).toBeFocused();
+
+  // 3. タスクの行の新しいスレッドのボタンでも、同じく入力欄にフォーカスする
+  const taskRowGroup = tree
+    .locator("li[data-task-id]")
+    .filter({ hasText: "フォーカス確認タスク" })
+    .locator(":scope > div.group");
+  await taskRowGroup.hover();
+  await taskRowGroup
+    .getByRole("button", { name: "「フォーカス確認タスク」に新しいスレッド" })
+    .click();
+  await expect(page).not.toHaveURL(blankUrl);
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(box).toBeFocused();
+  await page.keyboard.type("タスクの新規スレッドでも入力できる");
+  await expect(box).toHaveValue("タスクの新規スレッドでも入力できる");
+});
