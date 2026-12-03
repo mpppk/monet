@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   BookOpen,
   Boxes,
+  ChartColumn,
   Check,
   ChevronRight,
   FileText,
@@ -545,6 +546,7 @@ export const Sidebar = ({
   onOpenTaskList,
   onOpenGeneralSettings,
   onOpenTagSettings,
+  onOpenUsage,
   onSearch,
   onOpenSearchHit,
   request,
@@ -629,6 +631,8 @@ export const Sidebar = ({
   onOpenTaskList: () => void;
   /** 設定の「タグ」を開く（#361）。 */
   onOpenTagSettings: () => void;
+  /** 使用量の画面を開く（#489）。 */
+  onOpenUsage: () => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
   /** スレッド・タスク・ノートを検索する（#115, #365）。 */
@@ -1314,6 +1318,11 @@ export const Sidebar = ({
                 label: "タグ",
                 icon: <Tag />,
                 onSelect: onOpenTagSettings,
+              },
+              {
+                label: "使用量",
+                icon: <ChartColumn />,
+                onSelect: onOpenUsage,
               },
             ]}
           />

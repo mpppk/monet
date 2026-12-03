@@ -1,4 +1,5 @@
 import {
+  ChartColumn,
   Check,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -35,6 +36,7 @@ import { ArchivedTaskList, TaskList } from "./components/task-list.tsx";
 import { TaskOverview } from "./components/task-overview.tsx";
 import { TaskStatusDialog } from "./components/task-status-dialog.tsx";
 import { Button } from "./components/ui/button.tsx";
+import { UsageDialog } from "./components/usage-dialog.tsx";
 import { WikiView } from "./components/wiki-view.tsx";
 import { AgentsContext } from "./lib/agents.ts";
 import {
@@ -213,6 +215,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   /** コマンドパレットの「進捗の状態を変更…」のダイアログ（#372）。 */
   const [statusRequestOpen, setStatusRequestOpen] = useState(false);
   const tagList = useTagList(api);
@@ -888,6 +891,23 @@ export const App = ({ api }: { api: ApiClient }) => {
       disabled: !answerToggles.collapse,
       run: () => palette.answers?.setAll(false),
     },
+    // 処理の種類・モデルごとの使用量（#489）
+    {
+      id: "usage",
+      label: "使用量",
+      keywords: [
+        "使用量",
+        "トークン",
+        "費用",
+        "コスト",
+        "モデル",
+        "usage",
+        "tokens",
+        "cost",
+      ],
+      icon: <ChartColumn />,
+      run: () => setUsageOpen(true),
+    },
     // 左ペインの保存済みの絞り込みの切り替え（#439）。フィルタパネルで選んだときと同じ処理で適用する
     ...savedFilterCommands(palette.filters, () => setSidebarOpen(true)),
   ];
@@ -1115,6 +1135,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 onOpenTaskList={() => navigate(TASK_LIST_PATH)}
                 onOpenGeneralSettings={() => setSettingsOpen(true)}
                 onOpenTagSettings={() => setTagsOpen(true)}
+                onOpenUsage={() => setUsageOpen(true)}
                 onSearch={searchChats}
                 onOpenSearchHit={openSearchHit}
                 request={sidebarRequest}
@@ -1346,6 +1367,11 @@ export const App = ({ api }: { api: ApiClient }) => {
               onClose={() => setTagsOpen(false)}
               api={api}
               onChanged={refreshTasks}
+            />
+            <UsageDialog
+              open={usageOpen}
+              onClose={() => setUsageOpen(false)}
+              api={api}
             />
           </TagsContext.Provider>
         </TaskLinksContext.Provider>

@@ -24,6 +24,7 @@ import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts
 import { createSearchRepository } from "../../src/db/search-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
+import { createUsageRepository } from "../../src/db/usage-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import {
@@ -56,6 +57,7 @@ import {
   createTaskEventSettingsRepository,
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
+import { createUsageRecorder } from "../../src/usage/recorder.ts";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
 import {
   createWikiContextBuilder,
@@ -154,6 +156,9 @@ export const createTestContext = (
   const wikiHistory = createWikiHistoryRepository(opened.value.db);
   const queue = createQueueRepository(opened.value.db);
   const rateLimits = createRateLimitRepository(opened.value.db);
+  // 使用量の記録（#489）。会話の回答を記録する
+  const usage = createUsageRepository(opened.value.db);
+  const usageRecorder = createUsageRecorder({ repository: usage });
   const onRateLimit = (info: SDKRateLimitInfo) => {
     rateLimits.save(normalizeRateLimit(info, Date.now()));
   };
@@ -201,6 +206,7 @@ export const createTestContext = (
     chats,
     registry,
     approvals,
+    onAnswerUsage: usageRecorder.recordAnswer,
     // Codex の会話も、差し替えた query() で答える（AI ごとの違いは provider のテストで確かめる）
     languageModel: (
       modelId,
@@ -354,6 +360,7 @@ export const createTestContext = (
     queueDispatcher,
     search: createSearchRepository(opened.value.db),
     rateLimits,
+    usage,
     preferences,
     tags,
     ...(autoTag === undefined
@@ -443,6 +450,7 @@ export const createTestContext = (
     wikiHistory,
     queue,
     rateLimits,
+    usage,
     termJobs,
     summaryJobs,
     tags,

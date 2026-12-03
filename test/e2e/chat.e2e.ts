@@ -8179,6 +8179,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "タスクのスレッド一覧をすべて折りたたむ",
     "すべての回答を展開",
     "すべての回答を折りたたむ",
+    "使用量",
   ]);
   await search.press("Escape");
   await expect(palette).toHaveCount(0);
@@ -11458,4 +11459,75 @@ test("絞り込みにスレッドの条件があっても、スレッドの無�
   await addFilterRule(filter, "タスクの進捗", "未着手");
   await expect(row).toBeVisible();
   await reset.click();
+});
+
+test("使用量の画面で、処理の種類・モデルごとのトークンと費用の目安を見て、行を開くとタスク・会話ごとの内訳が出る（#489）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "使用量の確認");
+  await newChat(page);
+  await send(page, "使用量の 1 回目");
+  await idle(page);
+  await send(page, "使用量の 2 回目");
+  await idle(page);
+
+  // 設定のメニューから開く
+  await page
+    .getByRole("complementary", { name: "サイドバー" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  await page.getByRole("menuitem", { name: "使用量" }).click();
+  const dialog = page.getByRole("dialog", { name: "使用量" });
+  const table = dialog.getByRole("table", {
+    name: "処理の種類・モデルごとの使用量",
+  });
+  await expect(table).toBeVisible();
+  await expect(dialog.getByRole("combobox", { name: "期間" })).toHaveValue(
+    "7d",
+  );
+  // 会話の回答は、キャッシュの読み込みあり（2 回目）・なし（1 回目）に分かれる。
+  // E2E のサーバはテストの間で DB を共有するので、ほかのテストの回答も数に入る
+  const rowOf = (kind: string) =>
+    table
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: kind }) })
+      .filter({
+        has: page.getByRole("cell", { name: "claude-e2e", exact: true }),
+      });
+  const cached = rowOf("会話の回答（キャッシュの読み込みあり）");
+  const uncached = rowOf("会話の回答（キャッシュの読み込みなし）");
+  await expect(cached).toHaveCount(1);
+  await expect(uncached).toHaveCount(1);
+  await expect(uncached.getByRole("cell").last()).toHaveText(/^\$0\.\d{4}$/);
+  await expect(table.getByRole("row", { name: /^合計/ })).toBeVisible();
+
+  // 行を開くと、タスクと会話ごとの内訳を出す
+  const toggle = cached.getByRole("button", {
+    name: "会話の回答（キャッシュの読み込みあり）・claude-e2eの内訳",
+  });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    table.getByRole("cell", { name: "使用量の確認 / 使用量の 1 回目" }),
+  ).toBeVisible();
+  await toggle.click();
+  await expect(
+    table.getByRole("cell", { name: "使用量の確認 / 使用量の 1 回目" }),
+  ).toHaveCount(0);
+
+  // 期間を変えて読み直す
+  await dialog.getByRole("combobox", { name: "期間" }).selectOption("today");
+  await expect(cached).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // コマンドパレットからも開ける
+  await page.keyboard.press("ControlOrMeta+K");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette
+    .getByRole("combobox", { name: "コマンドを検索" })
+    .fill("トークン");
+  await palette.getByRole("option", { name: /^使用量/ }).click();
+  await expect(table).toBeVisible();
 });

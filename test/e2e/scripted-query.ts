@@ -55,6 +55,8 @@ export const goalVerdicts = new Map<string, GoalVerdict>();
 
 export const createScriptedQuery = (): QueryFunction => {
   let counter = 0;
+  /** セッションごとのターン数（使用量の累計の作り分けに使う。#489）。モックごとに数える。 */
+  const usageTurns = new Map<string, number>();
   return ({ prompt, options }) => {
     const sessionId =
       options?.resume !== undefined && options.forkSession !== true
@@ -243,6 +245,8 @@ export const createScriptedQuery = (): QueryFunction => {
 
     const turn = (turnsBySession.get(sessionId) ?? 0) + 1;
     turnsBySession.set(sessionId, turn);
+    const usageTurn = (usageTurns.get(sessionId) ?? 0) + 1;
+    usageTurns.set(sessionId, usageTurn);
     const generator = (async function* (): AsyncGenerator<SDKMessage> {
       // 画像付きの発話は、content ブロックを持つユーザーメッセージで届く
       let text = typeof prompt === "string" ? prompt : "";
@@ -1145,6 +1149,20 @@ export const createScriptedQuery = (): QueryFunction => {
           output_tokens: 5,
           cache_read_input_tokens: 0,
           cache_creation_input_tokens: 0,
+        },
+        // 実機と同じく、セッションの累計（resume すると前のターンの分を含む。#489）。
+        // 2 ターン目からはキャッシュを読む
+        modelUsage: {
+          "claude-e2e": {
+            inputTokens: 10 * usageTurn,
+            outputTokens: 5 * usageTurn,
+            cacheReadInputTokens: 100 * (usageTurn - 1),
+            cacheCreationInputTokens: 100,
+            costUSD: 0.001 * usageTurn,
+            webSearchRequests: 0,
+            contextWindow: 200_000,
+            maxOutputTokens: 32_000,
+          },
         },
         permission_denials: [],
         uuid: crypto.randomUUID(),

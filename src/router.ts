@@ -55,6 +55,7 @@ import {
   type TaskRepository,
   wikiIdOf,
 } from "./db/task-repository.ts";
+import type { UsageRepository } from "./db/usage-repository.ts";
 import {
   type WikiBatch,
   WikiCheckpointNotFoundError,
@@ -89,6 +90,8 @@ import {
   SKILL_NAME_PATTERN,
   type TaskEventService,
 } from "./task/task-events.ts";
+import { USAGE_KINDS } from "./usage/kinds.ts";
+import { breakdownUsage, summarizeUsage } from "./usage/usage.ts";
 import { version } from "./version.ts";
 import {
   NOTE_TARGETS,
@@ -120,6 +123,8 @@ export type RouterContext = {
   queueDispatcher: QueueDispatcher;
   search: SearchRepository;
   rateLimits: RateLimitRepository;
+  /** 処理の種類・モデルごとの使用量の記録（#489）。 */
+  usage: UsageRepository;
   preferences: PreferencesRepository;
   /** Wiki の変更履歴・元に戻す・チェックポイント（#166）。 */
   wikiHistory: WikiHistoryRepository;
@@ -2326,6 +2331,56 @@ export const router = {
           context.preferences.saveChatDefaults(input),
           ERROR_CODES,
         );
+      }),
+  },
+  usage: {
+    /** since 以降の使用量を、処理の種類・モデルごとに集計する（#489）。 */
+    summary: base
+      .input(z.object({ since: z.number().int().nonnegative() }))
+      .handler(async ({ context, input }) => ({
+        rows: summarizeUsage(
+          await unwrapForOrpc(
+            context.usage.listSince(new Date(input.since)),
+            ERROR_CODES,
+          ),
+        ),
+      })),
+    /** 集計の 1 行の、タスク・会話ごとの内訳（#489）。削除したタスク・会話の名前は null。 */
+    breakdown: base
+      .input(
+        z.object({
+          since: z.number().int().nonnegative(),
+          kind: z.enum(USAGE_KINDS),
+          model: z.string().min(1).max(200),
+          agent: z.string().min(1).max(50),
+          cache: z.enum(["read", "none"]).nullable(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const records = await unwrapForOrpc(
+          context.usage.listSince(new Date(input.since)),
+          ERROR_CODES,
+        );
+        // 名前は一覧からまとめて引く（会話ごとに本文まで読まない）
+        const taskNames = new Map(
+          (await unwrapForOrpc(context.tasks.listTasks(), ERROR_CODES)).map(
+            (task) => [task.id, task.name],
+          ),
+        );
+        const chatTitles = new Map(
+          (await unwrapForOrpc(context.chats.listChats(), ERROR_CODES)).map(
+            (chat) => [chat.id, chat.title],
+          ),
+        );
+        return {
+          rows: breakdownUsage(records, input).map((row) => ({
+            ...row,
+            taskName:
+              row.taskId === null ? null : (taskNames.get(row.taskId) ?? null),
+            chatTitle:
+              row.chatId === null ? null : (chatTitles.get(row.chatId) ?? null),
+          })),
+        };
       }),
   },
   limits: {

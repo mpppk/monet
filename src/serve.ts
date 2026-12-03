@@ -723,6 +723,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             queueDispatcher,
             search: createSearchRepository(db),
             rateLimits,
+            usage,
             preferences,
             tags: tagRepository,
             onTaskCreated: taskCreation.mark,
