@@ -80,6 +80,7 @@ import {
   ORIGIN_COLORS,
   quoteHighlightName,
 } from "../lib/column-origin.ts";
+import { chatDraftKey } from "../lib/composer-drafts.ts";
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
@@ -2972,6 +2973,8 @@ export const ChatView = ({
           <Composer
             hidden={!composerOpen}
             onCollapse={() => setComposerOpen(false)}
+            // 画面を移っても・再読み込みしても、会話ごとに書きかけを残す（#490）
+            draftKey={chatDraftKey(chat.id)}
             busy={busy}
             sendWhileBusy={branchFrom !== undefined && branchToSide}
             pending={creatingBranch}

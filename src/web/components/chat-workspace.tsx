@@ -12,6 +12,7 @@ import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import type { SendSettings } from "../lib/chat-transport.ts";
 import { type ColumnOrigin, originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
+import { quoteDraftKey, wikiDraftKey } from "../lib/composer-drafts.ts";
 import { markComposing } from "../lib/composer-open.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
@@ -357,6 +358,17 @@ export const SideChat = ({
               pending={creating}
               messageLabel="サイドチャットのメッセージ"
               slashCommands={draftSlashCommands}
+              // 会話を作る前の書きかけも、同じ引用・ノートに戻ったら出す（#490）
+              draftKey={
+                wiki !== undefined
+                  ? wikiDraftKey(wiki.pageId)
+                  : draft !== undefined
+                    ? quoteDraftKey(
+                        draft.quote.sourceMessageId,
+                        draft.quote.text,
+                      )
+                    : undefined
+              }
               {...(wiki === undefined
                 ? {}
                 : {
