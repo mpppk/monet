@@ -550,3 +550,79 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
+
+describe("wiki.taskPages（#447）", () => {
+  const unwrap = <T, E>(result: Result.Result<T, E>): T => {
+    if (Result.isFailure(result)) throw result.error;
+    return result.value;
+  };
+
+  test("そのタスクのタスク限定ノートだけを、タイトル順に返す", async () => {
+    const { client, wiki } = await setup();
+    const taskA = await client.tasks.create({ name: "A" });
+    const taskB = await client.tasks.create({ name: "B" });
+    const scopeA = unwrap(wiki.ensureTaskScopeWiki(taskA.id));
+    const scopeB = unwrap(wiki.ensureTaskScopeWiki(taskB.id));
+    unwrap(
+      wiki.createPage({
+        wikiId: scopeA,
+        title: "合意形成",
+        aliases: ["コンセンサス"],
+        body: "A の本文",
+      }),
+    );
+    unwrap(
+      wiki.createPage({
+        wikiId: scopeA,
+        title: "サーキットブレーカー",
+        aliases: [],
+        body: "A の本文",
+      }),
+    );
+    unwrap(
+      wiki.createPage({
+        wikiId: scopeB,
+        title: "B のノート",
+        aliases: [],
+        body: "B の本文",
+      }),
+    );
+    // Wiki のノートとスレッド限定ノートは出さない
+    await client.wiki.create({
+      taskId: taskA.id,
+      title: "Wiki のノート",
+      aliases: [],
+      body: "",
+    });
+    const chat = await client.chats.create({ taskId: taskA.id });
+    const threadWiki = unwrap(wiki.ensureThreadScopeWiki(chat.groupId));
+    unwrap(
+      wiki.createPage({
+        wikiId: threadWiki,
+        title: "スレッド限定",
+        aliases: [],
+        body: "",
+      }),
+    );
+
+    const pages = await client.wiki.taskPages({ taskId: taskA.id });
+    expect(pages.map((page) => page.title)).toEqual([
+      "サーキットブレーカー",
+      "合意形成",
+    ]);
+    expect(pages.every((page) => page.scope === "task")).toBe(true);
+    expect(pages[1]?.aliases).toEqual(["コンセンサス"]);
+    expect(
+      (await client.wiki.taskPages({ taskId: taskB.id })).map((p) => p.title),
+    ).toEqual(["B のノート"]);
+  });
+
+  test("ノートが無ければ空、無いタスクは NOT_FOUND", async () => {
+    const { client } = await setup();
+    const task = await client.tasks.create({ name: "空" });
+    expect(await client.wiki.taskPages({ taskId: task.id })).toEqual([]);
+    await expect(
+      client.wiki.taskPages({ taskId: "missing" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});

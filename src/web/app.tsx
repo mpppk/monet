@@ -1096,6 +1096,9 @@ export const App = ({ api }: { api: ApiClient }) => {
                     onDismissNotice={() => setCreateNotice(undefined)}
                     onOpenChat={select}
                     onOpenWiki={() => navigate(pathForWiki(task.id))}
+                    onOpenWikiPage={(pageId) =>
+                      navigate(pathForWiki(task.id, pageId))
+                    }
                     models={models}
                     onStarted={(chatId) => {
                       // 生成中の回答は、移った先の会話が chat.reconnect で受け取る（#371）
