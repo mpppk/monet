@@ -345,6 +345,53 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
+      } else if (text.includes("<chat-recommendation>")) {
+        // スレッドの推奨アクション（#457）。
+        const name = /^名前: (.*)$/m.exec(text)?.[1] ?? "";
+        const note = /進捗メモ:\n([\s\S]*?)\n<\/task>/.exec(text)?.[1] ?? "";
+        const conversation =
+          /<conversation>\n([\s\S]*?)\n<\/conversation>/.exec(text)?.[1] ?? "";
+        await sleep(500);
+        if (
+          conversation.includes("スレッド推奨失敗") ||
+          note.includes("スレッド推奨失敗")
+        ) {
+          yield* textMessage(["JSON ではない出力"], 0);
+        } else if (
+          conversation.includes("スレッド推奨なし") ||
+          note.includes("スレッド推奨なし")
+        ) {
+          yield* textMessage([JSON.stringify({ actions: [] })], 0);
+        } else {
+          const userMessages = [
+            ...conversation.matchAll(
+              /<message role="user">\n([\s\S]*?)\n<\/message>/g,
+            ),
+          ];
+          const lastUser = userMessages.at(-1)?.[1]?.trim() ?? "";
+          const noteSummary =
+            note !== "" && note !== "（なし）" ? note.slice(0, 12) : "";
+          yield* textMessage(
+            [
+              JSON.stringify({
+                actions: [
+                  {
+                    title: `${name} の続きを進める`,
+                    prompt: `続きの依頼: ${lastUser || name} の次を進めて`,
+                  },
+                  {
+                    title:
+                      noteSummary !== ""
+                        ? `${noteSummary} を確認する`
+                        : `${name} の結果を検証する`,
+                    prompt: `続きの検証: ${name} の結果を確かめて`,
+                  },
+                ],
+              }),
+            ],
+            0,
+          );
+        }
       } else if (taskEvent !== undefined) {
         // タスクの更新イベント（#391）。保存は monet が済ませているので、受け取ったことだけを答える
         const event = JSON.parse(taskEvent) as {

@@ -10456,3 +10456,119 @@ test("推奨アクションを既存のスレッドで実行すると、選ん�
   );
   await idle(page);
 });
+
+test("スレッドで回答が終わるとそのスレッドの推奨アクションが出て、「実行」で同じ会話の続きとして送れる（#457）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const section = main.getByRole("region", { name: "推奨アクション" });
+
+  await createTask(page, "スレッド推奨の確認");
+  await finishEditing(page);
+  await newChat(page);
+  const threadUrl = page.url();
+
+  // 回答が終わるまでは出ない
+  await expect(section).toHaveCount(0);
+
+  // 質問を送って回答が終わると、スレッドの推奨アクションが出る
+  await send(page, "設計案を整理して");
+  await expect(main).toContainText("了解: 設計案を整理して");
+  await idle(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+  await expect(section).toContainText("スレッド推奨の確認 の続きを進める");
+  await expect(section).toContainText("スレッド推奨の確認 の結果を検証する");
+
+  // 実行を押すと、新しいスレッドを作らず同じ会話の続きとして送られる
+  await section
+    .getByRole("button", {
+      name: "「スレッド推奨の確認 の続きを進める」を実行",
+    })
+    .click();
+  await expect(page).toHaveURL(threadUrl);
+  await expect(main).toContainText(
+    "了解: 続きの依頼: 設計案を整理して の次を進めて",
+    { timeout: 10_000 },
+  );
+  await idle(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+
+  // タスクの進捗メモが変わると、タスク情報を踏まえて候補を作り直す
+  await openTask(page, "スレッド推奨の確認");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("検証メモを更新した");
+  await finishEditing(page);
+  await page.goto(threadUrl);
+  await expect(section).toContainText("検証メモを更新した を確認する", {
+    timeout: 10_000,
+  });
+
+  // 候補の生成が失敗しても、会話の送信はふだんどおり使える
+  await send(page, "スレッド推奨失敗");
+  await expect(main).toContainText("了解: スレッド推奨失敗");
+  await idle(page);
+  await send(page, "失敗したあとの質問");
+  await expect(main).toContainText("了解: 失敗したあとの質問");
+  await idle(page);
+});
+
+test("スレッドの推奨アクションは生成中には出さず、生成中に実行すると予約に入って今の回答のあとに送られる（#457）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const section = main.getByRole("region", { name: "推奨アクション" });
+
+  await createTask(page, "スレッド推奨と予約");
+  await finishEditing(page);
+  await newChat(page);
+  const threadUrl = page.url();
+  const chatId = /\/c\/([^/?#]+)/.exec(threadUrl)?.[1] ?? "";
+  expect(chatId).not.toBe("");
+
+  await send(page, "最初の確認");
+  await expect(main).toContainText("了解: 最初の確認");
+  await idle(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+
+  // 回答の生成中は候補を出さない
+  await send(page, "ゆっくり数えて");
+  await expect(main).toContainText("1");
+  await expect(section).toHaveCount(0);
+  await expect(main).toContainText("40", { timeout: 15_000 });
+  await idle(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+
+  // サーバ側で生成中になっているときに実行を押すと、予約に入り今の回答のあとに送られる
+  const started = await page.request.post("/orpc/queue/add", {
+    headers: {
+      Authorization: `Bearer ${TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    data: {
+      json: {
+        chatId,
+        message: {
+          id: crypto.randomUUID(),
+          role: "user",
+          parts: [{ type: "text", text: "ゆっくり数えて" }],
+        },
+      },
+    },
+  });
+  expect(started.ok()).toBe(true);
+  await section
+    .getByRole("button", {
+      name: "「スレッド推奨と予約 の結果を検証する」を実行",
+    })
+    .click();
+  const queued = page.getByRole("region", { name: "予約したメッセージ" });
+  await expect(queued).toContainText("予約 1 件", { timeout: 10_000 });
+  await expect(main).toContainText(
+    "了解: 続きの検証: スレッド推奨と予約 の結果を確かめて",
+    { timeout: 20_000 },
+  );
+  await idle(page);
+});

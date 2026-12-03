@@ -42,8 +42,8 @@ import {
   type QuoteRange,
   quotesOf,
 } from "../../chat/quote.ts";
-import type { AgentId } from "../../db/schema.ts";
-import type { ChatDto, EnvironmentDto } from "../../router.ts";
+import type { AgentId, RecommendedAction } from "../../db/schema.ts";
+import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
 import { TASK_TOOL_NAMES } from "../../task/tool-names.ts";
 import { citedPageIds } from "../../wiki/citations.ts";
@@ -131,6 +131,7 @@ import {
 } from "./side-quote-preview.tsx";
 import { StepGroup, WorkProcess } from "./step-group.tsx";
 import { SubagentStatusCard } from "./subagent-status.tsx";
+import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
@@ -970,6 +971,8 @@ export type ChatViewProps = {
   /** 値が変わったら入力欄を開いてフォーカスする。 */
   composerFocusRequest?: number | undefined;
   environmentWiki?: boolean | undefined;
+  /** スレッドが属するタスク（スレッドの推奨アクションの更新検知に使う。#457）。 */
+  task?: TaskDto | undefined;
   taskWikiId?: string | null | undefined;
   onAskSelection?: (quote: AnswerQuote, settings: SendSettings) => void;
   /**
@@ -1044,6 +1047,7 @@ export const ChatView = ({
   side = false,
   composerFocusRequest,
   environmentWiki = false,
+  task,
   taskWikiId,
   onAskSelection,
   pendingQuote,
@@ -1788,6 +1792,24 @@ export const ChatView = ({
       });
       queue.track(id);
     });
+  };
+
+  /**
+   * スレッドの推奨アクションを実行する（#457）。
+   * 予約として足すので、生成中・承認待ちなら今の回答のあとに、そうでなければすぐこの会話の続きとして送られる。
+   */
+  const runRecommendation = async (action: RecommendedAction) => {
+    requestNotificationPermission();
+    const { id } = await api.queue.add({
+      chatId: chat.id,
+      message: {
+        id: crypto.randomUUID(),
+        role: "user",
+        parts: [{ type: "text", text: action.prompt }],
+      },
+    });
+    queue.track(id);
+    await queue.refresh();
   };
 
   const submit = (text: string, images: ImageAttachment[]) => {
@@ -2570,6 +2592,36 @@ export const ChatView = ({
                   </div>
                 );
               })}
+            {!side &&
+              chat.taskId !== null &&
+              chat.managesTaskId === null &&
+              task !== undefined && (
+                <ThreadRecommendedActions
+                  key={`thread-recommendations:${chat.id}`}
+                  api={api}
+                  chatId={chat.id}
+                  enabled={
+                    task.archivedAt === null &&
+                    !chatBusy &&
+                    !queueing &&
+                    branchFrom === undefined &&
+                    messages.some((message) => message.role === "assistant")
+                  }
+                  basis={JSON.stringify([
+                    chat.id,
+                    messages.at(-1)?.id ?? null,
+                    messages.length,
+                    liveChat.status,
+                    liveChat.updatedAt,
+                    task.name,
+                    task.description,
+                    task.status,
+                    task.progressNote,
+                    task.nextAction,
+                  ])}
+                  onRun={runRecommendation}
+                />
+              )}
             {branchFrom !== undefined && (
               <div
                 role="status"

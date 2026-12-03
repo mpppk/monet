@@ -789,6 +789,7 @@ export const ChatWorkspace = ({
             <ChatView
               key={props.chat.id}
               {...props}
+              task={task}
               taskWikiId={task?.wikiId}
               onActivity={onActivity}
               onAskSelection={(quote, settings) =>
