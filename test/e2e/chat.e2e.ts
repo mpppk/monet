@@ -11499,8 +11499,24 @@ test("使用量の画面で、処理の種類・モデルごとのトークン�
   const uncached = rowOf("会話の回答（キャッシュの読み込みなし）");
   await expect(cached).toHaveCount(1);
   await expect(uncached).toHaveCount(1);
-  await expect(uncached.getByRole("cell").last()).toHaveText(/^\$0\.\d{4}$/);
+  // ほかのテストの、止めた回答などは費用の目安が分からないので「（一部不明）」が付くことがある
+  await expect(uncached.getByRole("cell").last()).toHaveText(
+    /^\$0\.\d{4}(（一部不明）)?$/,
+  );
   await expect(table.getByRole("row", { name: /^合計/ })).toBeVisible();
+
+  // このテストの 1 回目の回答（キャッシュの読み込みなし）の内訳は、費用の目安が分かっている
+  const uncachedToggle = uncached.getByRole("button", {
+    name: "会話の回答（キャッシュの読み込みなし）・claude-e2eの内訳",
+  });
+  await uncachedToggle.click();
+  const own = table.getByRole("row").filter({
+    has: page.getByRole("cell", { name: "使用量の確認 / 使用量の 1 回目" }),
+  });
+  await expect(own).toHaveCount(1);
+  await expect(own.getByRole("cell").nth(1)).toHaveText("1");
+  await expect(own.getByRole("cell").last()).toHaveText(/^\$0\.\d{4}$/);
+  await uncachedToggle.click();
 
   // 行を開くと、タスクと会話ごとの内訳を出す
   const toggle = cached.getByRole("button", {
