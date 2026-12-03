@@ -65,6 +65,7 @@ import { createCodex } from "./provider/codex/codex-language-model.ts";
 import { createCopilotClient } from "./provider/copilot/client.ts";
 import { CopilotLanguageModel } from "./provider/copilot/copilot-language-model.ts";
 import { createClaudeCode } from "./provider/index.ts";
+import { waitForMcpConnections } from "./provider/mcp-env.ts";
 import { router } from "./router.ts";
 import type { RuntimeConfig } from "./runtime-config.ts";
 import { generateToken } from "./server/access-control.ts";
@@ -216,6 +217,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           probeCodex({ which: () => codexPath, clientVersion: version }),
         copilot: () => probeCopilot({ which: () => copilotPath }),
       });
+      // 会話のターンでは MCP サーバの接続を待つ（#414）。要約などの軽い呼び出しには付けない
+      const chatEnv = waitForMcpConnections(process.env);
       const providerSettings = {
         cwd: process.cwd(),
         onRateLimit,
@@ -319,6 +322,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const authLinkModel = Result.isSuccess(claudePath)
         ? createClaudeCode({
             ...providerSettings,
+            // コネクタのツールで読むので、接続を待ってから始める（#414）
+            env: chatEnv,
             systemPrompt: AUTHENTICATED_LINK_SYSTEM_PROMPT,
             settingSources: ["user", "project", "local"],
             persistSession: false,
@@ -425,7 +430,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               appendSystemPrompt: options.appendSystemPrompt,
             });
           }
-          return createClaudeCode({ ...providerSettings, ...options })(modelId);
+          return createClaudeCode({
+            ...providerSettings,
+            // ターンの開始時に、claude.ai のコネクタなどの MCP サーバの接続を待つ（#414）
+            env: chatEnv,
+            ...options,
+          })(modelId);
         },
         // 所属タスクの読み書きと、monet 全体のタスクの一覧・作成（#187・#436）
         taskTools: createTaskToolServers({
