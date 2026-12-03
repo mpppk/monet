@@ -10,6 +10,7 @@ import type { ChatDefaults } from "../../chat/chat-defaults.ts";
 import type { AgentId } from "../../db/schema.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
+import { clearDraft, taskDraftKey } from "../lib/composer-drafts.ts";
 import { markComposing } from "../lib/composer-open.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
@@ -162,6 +163,8 @@ export const NewThreadComposer = ({
         pending={sending}
         messageLabel="最初の質問"
         onDraftChange={setHasDraft}
+        // 画面を移っても、タスクごとに書きかけを残す（#490）
+        draftKey={taskDraftKey(taskId)}
         slashCommands={slashCommands}
         slashMenuPlacement="below"
         toolbar={
@@ -213,7 +216,14 @@ export const NewThreadComposer = ({
           >
             書き続ける
           </Button>
-          <Button size="sm" variant="destructive" onClick={onClose}>
+          <Button
+            size="sm"
+            variant="destructive"
+            onClick={() => {
+              clearDraft(taskDraftKey(taskId));
+              onClose();
+            }}
+          >
             破棄して閉じる
           </Button>
         </div>

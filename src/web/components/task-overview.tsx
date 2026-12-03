@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
+import { hasDraft, taskDraftKey } from "../lib/composer-drafts.ts";
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
 import type { ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -84,7 +85,10 @@ export const TaskOverview = ({
   onRestore: () => Promise<void>;
 }) => {
   /** 「新しいスレッド」の入力欄を開いているか（#371。送るまで会話は作らない）。 */
-  const [composing, setComposing] = useState(false);
+  // 書きかけの下書きがあれば、入力欄を開いたまま出す（#490）
+  const [composing, setComposing] = useState(() =>
+    hasDraft(taskDraftKey(task.id)),
+  );
   const newThreadButton = useRef<HTMLButtonElement>(null);
   /**
    * 編集モードか（#375）。概要は閲覧モードで開き、「編集」で入力欄と編集の操作を出す。

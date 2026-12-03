@@ -25,6 +25,7 @@ import {
   IMAGE_MEDIA_TYPES,
   MAX_IMAGES_PER_MESSAGE,
 } from "../../chat/attachments.ts";
+import { clearDraft, loadDraft, saveDraft } from "../lib/composer-drafts.ts";
 import { type ImageAttachment, toImageAttachment } from "../lib/image.ts";
 import { hasShortcutModifier, MODIFIER_LABEL } from "../lib/shortcut.ts";
 import {
@@ -74,6 +75,7 @@ export const Composer = ({
   onCollapse,
   hidden = false,
   onDraftChange,
+  draftKey,
   slashCommands = EMPTY_SLASH_COMMANDS,
   slashMenuPlacement = "above",
 }: {
@@ -107,13 +109,21 @@ export const Composer = ({
   hidden?: boolean;
   /** 書きかけの内容（文字か添付）があるかが変わったとき（#371。閉じる前の確認に使う）。 */
   onDraftChange?: ((hasDraft: boolean) => void) | undefined;
+  /**
+   * 下書き（本文とカーソルの位置）をブラウザに保存するキー（#490）。あれば、表示したときに保存した
+   * 下書きを出し、送信したら消す。会話なら chatDraftKey など。
+   */
+  draftKey?: string | undefined;
   /** 先頭 `/` で補完するスラッシュコマンド候補（#404）。 */
   slashCommands?: readonly AgentSlashCommand[] | undefined;
   /** スラッシュコマンド候補ポップアップを開く向き。 */
   slashMenuPlacement?: "above" | "below" | undefined;
 }) => {
-  const [input, setInput] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const [restored] = useState(() =>
+    draftKey === undefined ? undefined : loadDraft(draftKey),
+  );
+  const [input, setInput] = useState(restored?.text ?? "");
+  const [cursor, setCursor] = useState(restored?.cursor ?? 0);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [images, setImages] = useState<ImageAttachment[]>([]);
@@ -131,6 +141,25 @@ export const Composer = ({
   useEffect(() => {
     onDraftChange?.(hasDraft);
   }, [hasDraft, onDraftChange]);
+
+  // 保存した下書きのカーソルの位置に戻す（フォーカスはしない）
+  useEffect(() => {
+    if (restored === undefined) return;
+    textarea.current?.setSelectionRange(restored.cursor, restored.cursor);
+  }, [restored]);
+
+  /** いまの input・cursor を保存しているキー。キーが変わったら、その回は保存せずに読み直す。 */
+  const savedKey = useRef(draftKey);
+  useEffect(() => {
+    if (savedKey.current !== draftKey) {
+      savedKey.current = draftKey;
+      const next = draftKey === undefined ? undefined : loadDraft(draftKey);
+      setInput(next?.text ?? "");
+      setCursor(next?.cursor ?? 0);
+      return;
+    }
+    if (draftKey !== undefined) saveDraft(draftKey, { text: input, cursor });
+  }, [draftKey, input, cursor]);
 
   const slashQuery = slashDismissed ? null : extractSlashQuery(input, cursor);
   const slashCandidates =
@@ -200,6 +229,8 @@ export const Composer = ({
   const canSend = hasContent && (!busy || queue || sendWhileBusy);
 
   const clear = () => {
+    // 送ったあとすぐに画面を移ると state の変更が保存に届かないので、ここで消す
+    if (draftKey !== undefined) clearDraft(draftKey);
     setInput("");
     setCursor(0);
     setSlashDismissed(false);
