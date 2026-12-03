@@ -1,0 +1,57 @@
+/**
+ * 使用量を記録する処理の種類（#489）。画面の表の行の見出しにも使うので、サーバとブラウザの両方から読む。
+ * 並びは画面に出す順（会話の本体 → 裏の処理）。
+ */
+export const USAGE_KINDS = [
+  "chat",
+  "goal",
+  "task-manager",
+  "recommendation",
+  "snooze",
+  "thread-title",
+  "answer-summary",
+  "branch-summary",
+  "term-pages",
+  "page-generation",
+  "page-qa",
+  "tags",
+  "link-label",
+  "link-preview",
+  "task-draft",
+] as const;
+
+export type UsageKind = (typeof USAGE_KINDS)[number];
+
+export const USAGE_KIND_LABELS: Record<UsageKind, string> = {
+  chat: "会話の回答",
+  goal: "ゴールの実行",
+  "task-manager": "タスク管理スレッド",
+  recommendation: "推奨アクションの作成",
+  snooze: "スヌーズの日時の提案",
+  "thread-title": "スレッドのタイトル",
+  "answer-summary": "回答の要約",
+  "branch-summary": "分岐した会話のまとめ",
+  "term-pages": "用語ノートの自動作成",
+  "page-generation": "ノートの生成",
+  "page-qa": "ノートについての質問",
+  tags: "タグの自動割り当て",
+  "link-label": "関連リンクの表示名",
+  "link-preview": "リンクのプレビュー",
+  "task-draft": "URL からのタスクの下書き",
+};
+
+/** 会話の本体（利用者や Claude が会話として進めるもの）。キャッシュの読み込みあり・なしに分けて集計する。 */
+export const CONVERSATION_USAGE_KINDS: readonly UsageKind[] = [
+  "chat",
+  "goal",
+  "task-manager",
+];
+
+export const isUsageKind = (value: string): value is UsageKind =>
+  (USAGE_KINDS as readonly string[]).includes(value);
+
+/** 使用量を結び付けるタスク・会話（分かるものだけ）。 */
+export type UsageScope = {
+  taskId?: string | null | undefined;
+  chatId?: string | null | undefined;
+};

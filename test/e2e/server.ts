@@ -50,6 +50,7 @@ import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts
 import { createSearchRepository } from "../../src/db/search-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
+import { createUsageRepository } from "../../src/db/usage-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import { LinkContentFetchError } from "../../src/links/content.ts";
@@ -104,6 +105,7 @@ import {
   createTaskEventSettingsRepository,
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
+import { createUsageRecorder } from "../../src/usage/recorder.ts";
 import index from "../../src/web/index.html";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
 import {
@@ -154,6 +156,9 @@ const wiki = createWikiRepository(opened.value.db);
 const wikiHistory = createWikiHistoryRepository(opened.value.db);
 const queue = createQueueRepository(opened.value.db);
 const rateLimits = createRateLimitRepository(opened.value.db);
+// 使用量の記録（#489）。会話の回答を記録する
+const usage = createUsageRepository(opened.value.db);
+const usageRecorder = createUsageRecorder({ repository: usage });
 const onRateLimit = (info: SDKRateLimitInfo) => {
   rateLimits.save(normalizeRateLimit(info, Date.now()));
 };
@@ -236,6 +241,7 @@ const writePageQa = createPageQaWriter({
 // 同時に生成できる数の上限の表示を確かめるため、E2E では既定（10）より少なくする
 const registry = new RunnerRegistry({ maxConcurrent: E2E_MAX_CONCURRENT });
 const chatService = createChatService({
+  onAnswerUsage: usageRecorder.recordAnswer,
   chats,
   registry,
   approvals,
@@ -489,6 +495,7 @@ const started = startServer({
     queueDispatcher,
     search: createSearchRepository(opened.value.db),
     rateLimits,
+    usage,
     preferences,
     tags: tagRepository,
     onTaskCreated: (taskId) => void autoTag(taskId),

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
-import { generateText } from "ai";
+import { generateText, type LanguageModel } from "ai";
 import { createAgentCommandsLoader } from "./agents/commands.ts";
 import {
   createAgentStatuses,
@@ -48,6 +48,7 @@ import { createRateLimitRepository } from "./db/rate-limit-repository.ts";
 import { createSearchRepository } from "./db/search-repository.ts";
 import { createTagRepository } from "./db/tag-repository.ts";
 import { createTaskRepository } from "./db/task-repository.ts";
+import { createUsageRepository } from "./db/usage-repository.ts";
 import { createWikiHistoryRepository } from "./db/wiki-history-repository.ts";
 import { createWikiRepository } from "./db/wiki-repository.ts";
 import { readEnv } from "./env.ts";
@@ -69,7 +70,11 @@ import { spawnCodexAppServer } from "./provider/codex/app-server.ts";
 import { createCodex } from "./provider/codex/codex-language-model.ts";
 import { createCopilotClient } from "./provider/copilot/client.ts";
 import { CopilotLanguageModel } from "./provider/copilot/copilot-language-model.ts";
-import { createClaudeCode } from "./provider/index.ts";
+import {
+  type ClaudeCodeProviderMetadata,
+  createClaudeCode,
+  PROVIDER_NAME,
+} from "./provider/index.ts";
 import { waitForMcpConnections } from "./provider/mcp-env.ts";
 import { router } from "./router.ts";
 import type { RuntimeConfig } from "./runtime-config.ts";
@@ -141,6 +146,8 @@ import {
   retireTaskStatusRequests,
   startTaskEventDelivery,
 } from "./task/task-events.ts";
+import type { UsageKind, UsageScope } from "./usage/kinds.ts";
+import { createUsageRecorder, USAGE_RETENTION_MS } from "./usage/recorder.ts";
 import { version } from "./version.ts";
 import index from "./web/index.html";
 import { createTermPageWriter } from "./wiki/auto-terms.ts";
@@ -206,6 +213,40 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const wiki = createWikiRepository(db);
       const wikiHistory = createWikiHistoryRepository(db);
       const rateLimits = createRateLimitRepository(db);
+      // 使用量の記録（#489）。古い記録は起動時に消す
+      const usage = createUsageRepository(db);
+      usage.pruneBefore(new Date(Date.now() - USAGE_RETENTION_MS));
+      const usageRecorder = createUsageRecorder({ repository: usage });
+      /** 裏の処理の呼び出し。使用量を記録して、出力の文字列を返す（#489）。 */
+      const generateWith =
+        (
+          kind: UsageKind,
+          modelId: string,
+          model: LanguageModel,
+          options: { reasoning?: "none"; timeoutMs?: number } = {},
+        ) =>
+        async (prompt: string, scope?: UsageScope) => {
+          const result = await generateText({
+            model,
+            prompt,
+            ...(options.reasoning === undefined
+              ? {}
+              : { reasoning: options.reasoning }),
+            ...(options.timeoutMs === undefined
+              ? {}
+              : { abortSignal: AbortSignal.timeout(options.timeoutMs) }),
+          });
+          usageRecorder.recordCall({
+            kind,
+            model: modelId,
+            metadata: result.providerMetadata?.[PROVIDER_NAME] as
+              | ClaudeCodeProviderMetadata
+              | undefined,
+            usage: result.usage,
+            scope,
+          });
+          return result.text;
+        };
       const onRateLimit = (info: SDKRateLimitInfo) => {
         rateLimits.save(normalizeRateLimit(info, Date.now()));
       };
@@ -268,9 +309,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           const description = environments.descriptionOfTask(taskId);
           return Result.isSuccess(description) ? description.value : undefined;
         },
-        extract: async (prompt) =>
-          (await generateText({ model: termModel, prompt, reasoning: "none" }))
-            .text,
+        extract: generateWith("term-pages", TERM_EXTRACTION_MODEL, termModel, {
+          reasoning: "none",
+        }),
       });
       // 回答の選択範囲からのページ作成も同じく軽い呼び出し
       const pageModel = createClaudeCode({
@@ -282,9 +323,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         chats,
         wiki,
         readWikiPage: createWikiPageReader(wiki, tasks),
-        generate: async (prompt) =>
-          (await generateText({ model: pageModel, prompt, reasoning: "none" }))
-            .text,
+        generate: generateWith(
+          "page-generation",
+          PAGE_GENERATION_MODEL,
+          pageModel,
+          { reasoning: "none" },
+        ),
         onError: (error) =>
           console.warn("Wiki のページを生成できませんでした:", error),
       });
@@ -295,28 +339,24 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       })(ANSWER_SUMMARY_MODEL);
       const summarizeAnswer = createAnswerSummarizer({
         chats,
-        summarize: async (prompt) =>
-          (
-            await generateText({
-              model: summaryModel,
-              prompt,
-              reasoning: "none",
-            })
-          ).text,
+        summarize: generateWith(
+          "answer-summary",
+          ANSWER_SUMMARY_MODEL,
+          summaryModel,
+          { reasoning: "none" },
+        ),
       });
       // 分岐のマージの要約も同じく軽い呼び出し（#481）
       const branchSummaryModel = createClaudeCode({
         ...providerSettings,
         ...BRANCH_SUMMARY_SETTINGS,
       })(BRANCH_SUMMARY_MODEL);
-      const summarizeBranch = async (prompt: string) =>
-        (
-          await generateText({
-            model: branchSummaryModel,
-            prompt,
-            reasoning: "none",
-          })
-        ).text;
+      const summarizeBranch = generateWith(
+        "branch-summary",
+        BRANCH_SUMMARY_MODEL,
+        branchSummaryModel,
+        { reasoning: "none" },
+      );
       // Wiki ページから始めたスレッドのタイトルも同じく軽い呼び出し（#161）
       const threadTitleModel = createClaudeCode({
         ...providerSettings,
@@ -324,14 +364,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       })(THREAD_TITLE_MODEL);
       const wikiThreadTitler = createWikiThreadTitler({
         chats,
-        generate: async (prompt) =>
-          (
-            await generateText({
-              model: threadTitleModel,
-              prompt,
-              reasoning: "none",
-            })
-          ).text,
+        generate: generateWith(
+          "thread-title",
+          THREAD_TITLE_MODEL,
+          threadTitleModel,
+          { reasoning: "none" },
+        ),
       });
       // Wiki ページへの質問と回答からの Q&A も同じく軽い呼び出し（#159）
       const pageQaModel = createClaudeCode({
@@ -341,14 +379,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const writePageQa = createPageQaWriter({
         chats,
         wiki,
-        generate: async (prompt) =>
-          (
-            await generateText({
-              model: pageQaModel,
-              prompt,
-              reasoning: "none",
-            })
-          ).text,
+        generate: generateWith("page-qa", PAGE_QA_MODEL, pageQaModel, {
+          reasoning: "none",
+        }),
       });
       // 関連リンクの本文取得と要約プレビュー（#405。認証が必要なリンクは読み取り専用コネクタ経由）
       const authLinkModel = Result.isSuccess(claudePath)
@@ -375,12 +408,14 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ? undefined
             : async (url) => {
                 try {
-                  const { text } = await generateText({
-                    model: authLinkModel,
-                    prompt: `次の URL のタイトルと本文を読み取り、指定の JSON 形式だけを返してください:\n${url}`,
-                    reasoning: "none",
-                    abortSignal: AbortSignal.timeout(20_000),
-                  });
+                  const text = await generateWith(
+                    "link-preview",
+                    LINK_PREVIEW_MODEL,
+                    authLinkModel,
+                    { reasoning: "none", timeoutMs: 20_000 },
+                  )(
+                    `次の URL のタイトルと本文を読み取り、指定の JSON 形式だけを返してください:\n${url}`,
+                  );
                   const parsed = parseAuthenticatedLinkJson(url, text);
                   return parsed === null
                     ? Result.fail(
@@ -411,14 +446,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         summarize:
           linkPreviewModel === undefined
             ? undefined
-            : async (prompt) =>
-                (
-                  await generateText({
-                    model: linkPreviewModel,
-                    prompt,
-                    reasoning: "none",
-                  })
-                ).text,
+            : generateWith(
+                "link-preview",
+                LINK_PREVIEW_MODEL,
+                linkPreviewModel,
+                { reasoning: "none" },
+              ),
       });
       // 回答が完了したら Mac に通知する（#264）。MONET_NO_NOTIFY=1 で止められる
       const notifyAnswer =
@@ -503,6 +536,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           void writePageQa(event);
         },
         onAnswerSaved: (event) => void notifyAnswer?.(event),
+        onAnswerUsage: usageRecorder.recordAnswer,
         onWikiChatCreated: (chat) => wikiThreadTitler.track(chat),
         onRunnerStart: (chatId) => {
           goalRuns?.onRunnerStart(chatId);
@@ -527,9 +561,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           const enabled = preferences.autoTags();
           return Result.isSuccess(enabled) && enabled.value;
         },
-        assign: async (prompt) =>
-          (await generateText({ model: tagModel, prompt, reasoning: "none" }))
-            .text,
+        assign: generateWith("tags", TAG_ASSIGNMENT_MODEL, tagModel, {
+          reasoning: "none",
+        }),
       });
       // 関連リンクの表示名の自動生成（#400）。タグと同じく、Claude Code の機能を使わない軽い呼び出し
       const linkLabelModel = createClaudeCode({
@@ -539,14 +573,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const labelLink = createLinkLabeler({
         tasks,
         fetchTitle: (url) => fetchPageTitle(url),
-        generate: async (prompt) =>
-          (
-            await generateText({
-              model: linkLabelModel,
-              prompt,
-              reasoning: "none",
-            })
-          ).text,
+        generate: generateWith("link-label", LINK_LABEL_MODEL, linkLabelModel, {
+          reasoning: "none",
+        }),
       });
       // URL からのタスクの下書き（#402）。リンク先を読むので、既定のモデルで WebFetch・接続の読み取りを許す
       // タスク概要の推奨アクション（#437）。用語抽出と同じく、Claude Code の機能を使わない軽い呼び出し
@@ -566,8 +595,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const recommendations = createRecommendationService({
         tasks,
         repository: createRecommendationRepository(db),
-        generate: async (prompt) =>
-          (await generateText({ model: recommendationModel, prompt })).text,
+        generate: generateWith(
+          "recommendation",
+          RECOMMENDATION_MODEL,
+          recommendationModel,
+        ),
         environmentOf: (taskId) => environmentContext({ taskId }),
       });
       // スレッドの推奨アクション（#457）。タスク概要の推奨アクションと同じく軽い呼び出し
@@ -579,8 +611,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         chats,
         tasks,
         repository: createChatRecommendationRepository(db),
-        generate: async (prompt) =>
-          (await generateText({ model: chatRecommendationModel, prompt })).text,
+        generate: generateWith(
+          "recommendation",
+          CHAT_RECOMMENDATION_MODEL,
+          chatRecommendationModel,
+        ),
         environmentOf: environmentContext,
       });
       // スヌーズの終了日時の候補（#445）。推奨アクションと同じく軽い呼び出し
@@ -591,8 +626,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const snoozeSuggestions = createSnoozeSuggestionService({
         tasks,
         repository: createSnoozeSuggestionRepository(db),
-        generate: async (prompt) =>
-          (await generateText({ model: snoozeSuggestionModel, prompt })).text,
+        generate: generateWith(
+          "snooze",
+          SNOOZE_SUGGESTION_MODEL,
+          snoozeSuggestionModel,
+        ),
       });
       const taskDraftModel = createClaudeCode({
         ...providerSettings,
@@ -601,8 +639,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const draftTask = createTaskDrafter({
         environments: environments.listEnvironments,
         fetchPage: (url) => fetchPageContent(url),
-        generate: async (prompt) =>
-          (await generateText({ model: taskDraftModel, prompt })).text,
+        generate: generateWith("task-draft", TASK_DRAFT_MODEL, taskDraftModel),
       });
       // 画面から作ったタスクは作成時に、MCP（別のプロセス）から作ったタスクは一覧と比べて見つける
       const taskCreation = createTaskCreationWatcher({
@@ -686,6 +723,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             queueDispatcher,
             search: createSearchRepository(db),
             rateLimits,
+            usage,
             preferences,
             tags: tagRepository,
             onTaskCreated: taskCreation.mark,

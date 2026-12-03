@@ -6,6 +6,7 @@ import type {
   DatabaseError,
 } from "../db/chat-repository.ts";
 import type { ChatRow, MessageRow } from "../db/schema.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 import {
   BRANCH_SUMMARY_PART,
   type BranchSummaryData,
@@ -237,7 +238,7 @@ type Pair = {
 export const createBranchMerger = (deps: {
   chats: Pick<ChatRepository, "getChat" | "saveMessage">;
   /** 要約のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
-  summarize: (prompt: string) => Promise<string>;
+  summarize: (prompt: string, scope?: UsageScope) => Promise<string>;
   /** 会話が回答を生成中か。 */
   isRunning: (chatId: string) => boolean;
 }) => {
@@ -297,6 +298,7 @@ export const createBranchMerger = (deps: {
           targetLabel: chatLabelOf(target.chat),
           transcript,
         }),
+        { chatId: source.chat.id },
       );
     } catch (cause) {
       return Result.fail(new BranchSummaryError({ cause }));

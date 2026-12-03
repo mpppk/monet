@@ -9,6 +9,7 @@ import { ErrorFactory } from "@praha/error-factory";
 import {
   createUIMessageStream,
   generateId,
+  type LanguageModelUsage,
   streamText,
   type UIMessage,
   type UIMessageChunk,
@@ -326,6 +327,18 @@ export const createChatService = (deps: {
    * 回答の完了の通知に使う（#264）。
    */
   onAnswerSaved?: (event: { chatId: string; messageId: string }) => void;
+  /**
+   * 回答を終えたとき（止めた・失敗したときも）の使用量（#489）。resume は、resume・fork したセッション
+   * （SDK の使用量はそのセッションからの累計になる）。
+   */
+  onAnswerUsage?: (event: {
+    chatId: string;
+    agent: AgentId;
+    model: string;
+    metadata: ClaudeCodeProviderMetadata | undefined;
+    usage: LanguageModelUsage | undefined;
+    resume?: { sessionId: string; at?: string | undefined };
+  }) => void;
   /** 会話の生成が始まったとき（ゴールの実行の進捗の更新に使う。#198）。 */
   onRunnerStart?: (chatId: string) => void;
   /** 会話の生成が終わったとき（予約したメッセージの送信に使う。#102）。 */
@@ -399,6 +412,9 @@ export const createChatService = (deps: {
       let failed = false;
       /** この回答で Claude が Wiki に加えた変更のまとまり。 */
       const wikiBatchId = crypto.randomUUID();
+      // 使用量の記録（#489）に使う、最後に届いた使用量と Provider の metadata
+      let finishMetadata: ClaudeCodeProviderMetadata | undefined;
+      let finishUsage: LanguageModelUsage | undefined;
       return createUIMessageStream<ChatUIMessage>({
         generateId,
         execute: ({ writer }) => {
@@ -539,13 +555,13 @@ export const createChatService = (deps: {
                   };
                 }
                 if (part.type === "finish-step") {
-                  return {
-                    claudeCode: part.providerMetadata?.[PROVIDER_NAME] as
-                      | ClaudeCodeProviderMetadata
-                      | undefined,
-                  };
+                  finishMetadata = part.providerMetadata?.[PROVIDER_NAME] as
+                    | ClaudeCodeProviderMetadata
+                    | undefined;
+                  return { claudeCode: finishMetadata };
                 }
                 if (part.type === "finish") {
+                  finishUsage = part.totalUsage;
                   return {
                     usage: {
                       inputTokens: part.totalUsage.inputTokens,
@@ -568,6 +584,26 @@ export const createChatService = (deps: {
             deps.onWikiBatchFinish?.(wikiBatchId, responseMessage.id);
           } catch {
             // 履歴の記録は回答に影響させない
+          }
+          // 止めた・失敗した回答も、使った分は残す
+          try {
+            deps.onAnswerUsage?.({
+              chatId: params.chatId,
+              agent: params.agent ?? "claude-code",
+              model: params.model,
+              metadata: finishMetadata,
+              usage: finishUsage,
+              ...(params.sessionId === null
+                ? {}
+                : {
+                    resume: {
+                      sessionId: params.sessionId,
+                      at: params.resumeSessionAt,
+                    },
+                  }),
+            });
+          } catch {
+            // 使用量の記録は回答に影響させない
           }
           // 本文の印に結び付いた出典を、回答と一緒に残す（再読み込み・分岐しても同じ記述に付く。#258）
           const citations = citationsOfMessage(responseMessage, params.taskId);

@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import type { WikiPageRow } from "../db/schema.ts";
 import { type TaskRepository, wikiIdOf } from "../db/task-repository.ts";
 import type { WikiRepository } from "../db/wiki-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 import { buildTermExtractionPrompt, parseTermCandidates } from "./terms.ts";
 
 /** タスクのスレッドで回答が最後まで終わったこと。 */
@@ -29,7 +30,7 @@ export const createTermPageWriter =
      */
     descriptionOf?: (taskId: string) => string | undefined;
     /** 用語抽出のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
-    extract: (prompt: string) => Promise<string>;
+    extract: (prompt: string, scope?: UsageScope) => Promise<string>;
     onError?: (error: unknown) => void;
   }) =>
   async (event: AnswerCompleted): Promise<WikiPageRow[]> => {
@@ -71,6 +72,7 @@ export const createTermPageWriter =
           existing,
           description: deps.descriptionOf?.(event.taskId) ?? "",
         }),
+        { taskId: event.taskId, chatId: event.chatId },
       );
       const candidates = parseTermCandidates(output, {
         answer: event.answer,

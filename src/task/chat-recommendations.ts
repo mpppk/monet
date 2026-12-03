@@ -28,6 +28,7 @@ import type {
   TaskNotFoundError,
   TaskRepository,
 } from "../db/task-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
 import {
@@ -266,7 +267,9 @@ export const createChatRecommendationService = (deps: {
   tasks: Pick<TaskRepository, "getTask">;
   repository: ChatRecommendationRepository;
   /** プロンプトを渡して、モデルの出力を返す。 */
-  generate: ((prompt: string) => Promise<string>) | undefined;
+  generate:
+    | ((prompt: string, scope?: UsageScope) => Promise<string>)
+    | undefined;
   /**
    * 環境の指示の `<environment>` ブロック（#485）。スレッドの作業ディレクトリ（cwd）の指示を読む。
    * 省略すると渡さない。
@@ -296,6 +299,7 @@ export const createChatRecommendationService = (deps: {
     try {
       const output = await deps.generate?.(
         buildChatRecommendationPrompt(source),
+        { chatId },
       );
       if (output === undefined) return;
       const parsed = parseRecommendations(output);

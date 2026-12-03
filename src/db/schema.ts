@@ -811,3 +811,49 @@ export const chatRecommendations = sqliteTable("chat_recommendations", {
   basis: text("basis").notNull(),
   generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+/** 使用量の 1 モデル分（呼び出し 1 回で使った量。#489）。 */
+export type UsageAmount = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  /** 費用の目安（USD）。分からなければ null（Codex・GitHub Copilot、記録を始める前からの会話など）。 */
+  costUsd: number | null;
+};
+
+/**
+ * Claude などを呼んだ 1 回ごとの使用量（#489）。会話の回答と、裏の処理（推奨アクション・タイトルなど）の両方。
+ * タスク・会話を削除しても記録は残す（内訳では「削除したタスク」などと出す）。
+ */
+export const usageRecords = sqliteTable(
+  "usage_records",
+  {
+    id: text("id").primaryKey(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    /** 処理の種類（src/usage/kinds.ts の UsageKind）。 */
+    kind: text("kind").notNull(),
+    /** 動かした AI（claude-code / codex / copilot）。 */
+    agent: text("agent").notNull().default("claude-code"),
+    taskId: text("task_id"),
+    chatId: text("chat_id"),
+    /** モデルごとの、この呼び出しで使った量。 */
+    models: text("models", { mode: "json" })
+      .$type<Record<string, UsageAmount>>()
+      .notNull(),
+    /** Claude Code のセッション（次に resume・fork したときの差の基準を探すのに使う）。 */
+    sessionId: text("session_id"),
+    /** このターンで最後に届いた assistant メッセージの uuid（fork の分岐点と照らす）。 */
+    assistantUuid: text("assistant_uuid"),
+    /** SDK が返した、セッションの累計（モデルごと）。次のターンの量は、これとの差で求める。 */
+    totals: text("totals", { mode: "json" }).$type<
+      Record<string, UsageAmount>
+    >(),
+  },
+  (table) => [
+    index("usage_records_created_at_idx").on(table.createdAt),
+    index("usage_records_session_idx").on(table.sessionId),
+  ],
+);
+
+export type UsageRecordRow = typeof usageRecords.$inferSelect;

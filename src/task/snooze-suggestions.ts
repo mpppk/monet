@@ -22,6 +22,7 @@ import type {
   TaskNotFoundError,
   TaskRepository,
 } from "../db/task-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 import { MAX_SOURCE_LENGTH, parseReadDates, WEEKDAYS } from "./snooze-dates.ts";
 
 /** スヌーズの候補を作るシステムプロンプト。 */
@@ -159,7 +160,9 @@ export const createSnoozeSuggestionService = (deps: {
   tasks: Pick<TaskRepository, "getTask">;
   repository: SnoozeSuggestionRepository;
   /** プロンプトを渡して、モデルの出力を返す。 */
-  generate: ((prompt: string) => Promise<string>) | undefined;
+  generate:
+    | ((prompt: string, scope?: UsageScope) => Promise<string>)
+    | undefined;
   now?: () => Date;
   onError?: (error: unknown) => void;
 }) => {
@@ -180,6 +183,7 @@ export const createSnoozeSuggestionService = (deps: {
     try {
       const output = await deps.generate?.(
         buildSnoozeSuggestionPrompt(task, at),
+        { taskId },
       );
       if (output === undefined) return;
       const dates = parseReadDates(output);
