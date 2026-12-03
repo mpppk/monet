@@ -9484,20 +9484,26 @@ test("入力欄は読むために開いた会話では閉じておき、「メ�
   await expect(box).toHaveValue("書きかけ");
   await main.getByRole("button", { name: "入力欄を閉じる" }).click();
 
-  // 末尾の回答の「ここから分岐」は、メニューからこの会話の続きを書ける（アイコンだけ。#287）
+  // 末尾の回答の「ここから分岐」も、途中の回答と同じくメニューを挟まずに新しい分岐として書き始める
+  // （アイコンだけ。#287, #459）
   const lastAnswer = main.locator("[data-assistant-message]").last();
   const branchLast = lastAnswer.getByRole("button", { name: "ここから分岐" });
   await expect(branchLast).toHaveText("");
+  await expect(branchLast).not.toHaveAttribute("aria-haspopup", "dialog");
   await expect(
     main.locator("[data-assistant-message]").getByRole("button", {
       name: "メッセージを追加",
     }),
   ).toHaveCount(0);
   await branchLast.click();
-  await page
-    .getByRole("dialog", { name: "ここから分岐" })
-    .getByRole("button", { name: "この会話の続きを書く" })
-    .click();
+  await expect(notice).toBeVisible();
+  await expect(box).toBeFocused();
+  await main.getByRole("button", { name: "取り消す" }).click();
+  await expect(notice).toHaveCount(0);
+
+  // この会話の続きは「メッセージを追加」から書く（#459）
+  await main.getByRole("button", { name: "入力欄を閉じる" }).click();
+  await opener.click();
   await expect(box).toBeFocused();
   await expect(box).toHaveValue("書きかけ");
   await expect(notice).toHaveCount(0);
