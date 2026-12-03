@@ -71,6 +71,7 @@ import {
   TaskUrlDraftRetryUnavailableError,
   type TaskUrlDraftStatus,
 } from "./task/background-task-draft.ts";
+import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
 import {
   taskLinkInput,
@@ -149,6 +150,8 @@ export type RouterContext = {
   previewLink?: LinkPreviewService | undefined;
   /** タスク概要の推奨アクション（#437）。無ければ候補は出さない。 */
   recommendations?: RecommendationService | undefined;
+  /** スレッド（会話）の推奨アクション（#457）。無ければ候補は出さない。 */
+  chatRecommendations?: ChatRecommendationService | undefined;
   /** スヌーズの終了日時の候補（#445）。無ければ候補を出さない。 */
   snoozeSuggestions?: SnoozeSuggestionService | undefined;
 };
@@ -1830,6 +1833,20 @@ export const router = {
       );
       return { chat: toChatDto(chat), messages: messages.map(toMessageDto) };
     }),
+    /**
+     * スレッド（会話）の推奨アクション（#457）。やりとりかタスク情報が前に作ったときから変わっていれば、
+     * 裏で作り直しを始めて generating: true を返す（作り終えるまでは前の候補を返す）。
+     */
+    recommendations: base
+      .input(chatId)
+      .handler(async ({ context, input }) =>
+        context.chatRecommendations === undefined
+          ? { actions: [], generating: false }
+          : await unwrapForOrpc(
+              context.chatRecommendations.get(input.id),
+              ERROR_CODES,
+            ),
+      ),
     /** 会話の回答の要約（メッセージ id → 要約）。回答のあとに作られるので取り直して使う。 */
     /** 会話の中の分岐点と、そこから分岐した同じスレッドの会話（#235）。 */
     forkPoints: base

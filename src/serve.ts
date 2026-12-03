@@ -91,6 +91,12 @@ import {
   TASK_CREATION_POLL_MS,
 } from "./task/auto-tags.ts";
 import { createBackgroundTaskDraftService } from "./task/background-task-draft.ts";
+import {
+  CHAT_RECOMMENDATION_MODEL,
+  CHAT_RECOMMENDATION_SETTINGS,
+  createChatRecommendationRepository,
+  createChatRecommendationService,
+} from "./task/chat-recommendations.ts";
 import { createTaskToolServers } from "./task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
@@ -535,6 +541,18 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         generate: async (prompt) =>
           (await generateText({ model: recommendationModel, prompt })).text,
       });
+      // スレッドの推奨アクション（#457）。タスク概要の推奨アクションと同じく軽い呼び出し
+      const chatRecommendationModel = createClaudeCode({
+        ...providerSettings,
+        ...CHAT_RECOMMENDATION_SETTINGS,
+      })(CHAT_RECOMMENDATION_MODEL);
+      const chatRecommendations = createChatRecommendationService({
+        chats,
+        tasks,
+        repository: createChatRecommendationRepository(db),
+        generate: async (prompt) =>
+          (await generateText({ model: chatRecommendationModel, prompt })).text,
+      });
       // スヌーズの終了日時の候補（#445）。推奨アクションと同じく軽い呼び出し
       const snoozeSuggestionModel = createClaudeCode({
         ...providerSettings,
@@ -645,6 +663,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             draftTask,
             backgroundTaskDraft,
             recommendations,
+            chatRecommendations,
             snoozeSuggestions,
             goalRuns: goalRunService,
             taskEvents,

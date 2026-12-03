@@ -793,3 +793,21 @@ export const taskRecommendations = sqliteTable("task_recommendations", {
   basis: text("basis").notNull(),
   generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+/**
+ * スレッド（会話）ごとの「推奨アクション」（#457）。その会話のやりとりとタスクの情報から AI が作った、
+ * この会話の続きとして次に AI に依頼するとよい作業の候補。会話ごとに最新の 1 組だけを持つ。
+ */
+export const chatRecommendations = sqliteTable("chat_recommendations", {
+  chatId: text("chat_id")
+    .primaryKey()
+    .references(() => chats.id, { onDelete: "cascade" }),
+  /** 候補（0 件のこともある）。 */
+  actions: text("actions", { mode: "json" })
+    .$type<RecommendedAction[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  /** 作ったときの会話とタスクの状態の印。今の状態と違えば作り直す。 */
+  basis: text("basis").notNull(),
+  generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
+});

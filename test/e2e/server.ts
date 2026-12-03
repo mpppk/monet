@@ -61,6 +61,12 @@ import {
   TAG_ASSIGNMENT_SETTINGS,
 } from "../../src/task/auto-tags.ts";
 import { createBackgroundTaskDraftService } from "../../src/task/background-task-draft.ts";
+import {
+  CHAT_RECOMMENDATION_MODEL,
+  CHAT_RECOMMENDATION_SETTINGS,
+  createChatRecommendationRepository,
+  createChatRecommendationService,
+} from "../../src/task/chat-recommendations.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import {
@@ -331,6 +337,19 @@ const recommendations = createRecommendationService({
   generate: async (prompt) =>
     (await generateText({ model: recommendationModel, prompt })).text,
 });
+// スレッドの推奨アクション（#457）
+const chatRecommendationModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...CHAT_RECOMMENDATION_SETTINGS,
+})(CHAT_RECOMMENDATION_MODEL);
+const chatRecommendations = createChatRecommendationService({
+  chats,
+  tasks,
+  repository: createChatRecommendationRepository(opened.value.db),
+  generate: async (prompt) =>
+    (await generateText({ model: chatRecommendationModel, prompt })).text,
+});
 // スヌーズの終了日時の候補（#445）
 const snoozeSuggestionModel = createClaudeCode({
   cwd: "/e2e",
@@ -472,6 +491,7 @@ const started = startServer({
     draftTask,
     backgroundTaskDraft,
     recommendations,
+    chatRecommendations,
     snoozeSuggestions,
     goalRuns: goalRunService,
     taskEvents,
