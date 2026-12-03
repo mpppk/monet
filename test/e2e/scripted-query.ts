@@ -282,6 +282,9 @@ export const createScriptedQuery = (): QueryFunction => {
       } as unknown as SDKMessage;
 
       const wikiWrite = /Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
+      const taskNoteWrite = /タスク限定ノートに書く: ([^|\n]+)\|([^\n]+)/.exec(
+        text,
+      );
       const taskEvent =
         /<monet-task-event>\n([\s\S]*?)\n<\/monet-task-event>/.exec(text)?.[1];
       if (text.includes("<task-snooze>")) {
@@ -357,6 +360,19 @@ export const createScriptedQuery = (): QueryFunction => {
           throw new Error("タスク管理スレッドの後処理に失敗しました");
         }
         yield* textMessage([`イベントを受け取りました: ${event.task.name}`], 0);
+      } else if (taskNoteWrite !== null && !text.includes("<")) {
+        // 会話の Wiki ツールでタスク限定ノートを書く（#456）。一覧のタスク限定ノートの欄に同じタイトルがあれば更新する
+        const [, title = "", body = ""] = taskNoteWrite;
+        const listed =
+          (await callWikiTool("list_pages", {}))?.content[0]?.text ?? "";
+        const notes = listed.split("タスク限定ノート（")[1] ?? "";
+        const existing = new RegExp(
+          `- ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}（id: ([^、）]+)`,
+        ).exec(notes)?.[1];
+        yield* existing === undefined
+          ? wikiToolCall("create_page", { title, body, scope: "task" })
+          : wikiToolCall("update_page", { id: existing, body });
+        yield* textMessage([`タスク限定ノートの「${title}」に書きました。`], 0);
       } else if (wikiWrite !== null && !text.includes("<")) {
         const [, title = "", body = ""] = wikiWrite;
         const listed = await callWikiTool("list_pages", {});

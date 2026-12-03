@@ -521,3 +521,74 @@ test("Wiki の無いタスクでも、タスク限定ノートについて質問
     rmSync(customDir, { recursive: true, force: true });
   }
 });
+
+test("Wiki の無いタスクでも、会話の Wiki ツールでタスク限定ノートを作成・更新でき、開き直さずにタスク概要のノート一覧に出る（#456）", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const customDir = mkdtempSync(path.join(tmpdir(), "monet-task-note-tool-"));
+  try {
+    const headers = { Authorization: `Bearer ${TOKEN}` };
+    const envRes = await page.request.post("/orpc/environments/create", {
+      headers,
+      data: {
+        json: {
+          name: `ノートツール環境-${Date.now()}`,
+          directories: [customDir],
+          wikiId: null,
+        },
+      },
+    });
+    expect(envRes.ok()).toBe(true);
+    const { json: env } = await envRes.json();
+    const taskRes = await page.request.post("/orpc/tasks/create", {
+      headers,
+      data: {
+        json: {
+          name: `ノートツールタスク-${Date.now()}`,
+          environmentId: env.id,
+        },
+      },
+    });
+    expect(taskRes.ok()).toBe(true);
+    const { json: task } = await taskRes.json();
+
+    // タスクの概要を開いておく。まだタスク限定ノートが無いので欄は出ない
+    await page.goto(`/t/${task.id}`);
+    await expect(
+      page.getByRole("button", { name: "新しいスレッド", exact: true }),
+    ).toBeVisible();
+    const list = page.getByRole("list", { name: "このタスクのノート" });
+    await expect(
+      page.getByRole("heading", { name: "このタスクのノート" }),
+    ).toHaveCount(0);
+
+    // 別のタブで、タスクのスレッドの Claude に create_page（scope: task）で書いてもらう
+    const other = await context.newPage();
+    await open(other);
+    await createNewThreadFor(other, `li[data-task-id="${task.id}"]`);
+    const main = other.getByRole("main");
+    const answers = main.locator("[data-assistant-message]", {
+      hasText: "タスク限定ノートの「候補者メモ」に書きました。",
+    });
+    await send(other, "タスク限定ノートに書く: 候補者メモ|一次面接は合格");
+    await expect(answers).toHaveCount(1);
+
+    // 開き直さなくても、タスク概要のノート一覧に出る
+    const item = list.getByRole("button", { name: /候補者メモ/ });
+    await expect(item).toBeVisible({ timeout: 10_000 });
+
+    // 同じタイトルなら、一覧の id で update_page して書き換える（新しく作らない）
+    await send(other, "タスク限定ノートに書く: 候補者メモ|二次面接へ進む");
+    await expect(answers).toHaveCount(2);
+    await other.close();
+    await expect(list.getByRole("button")).toHaveCount(1);
+    await item.click();
+    const pane = page.getByRole("complementary", { name: "ノート" });
+    await expect(pane).toContainText("タスク限定ノート");
+    await expect(pane).toContainText("二次面接へ進む");
+  } finally {
+    rmSync(customDir, { recursive: true, force: true });
+  }
+});

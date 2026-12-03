@@ -438,7 +438,7 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
     expect(Object.keys(calls[3]?.options?.mcpServers ?? {})).toEqual(["task"]);
   });
 
-  test("Wiki を使わない環境のタスクには wiki の MCP サーバを渡さず、Wiki を読み書きできない（#232）", async () => {
+  test("Wiki を使わない環境のタスクでは Wiki を読み書きできない。wiki の MCP サーバはタスク限定ノートのために渡す（#232・#456）", async () => {
     const { client, calls } = await setup();
     const environment = await client.environments.create({
       name: "Wiki なし",
@@ -455,7 +455,10 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
 
     const chat = await client.chats.create({ taskId: task.id });
     await send(client, chat.id, "調べて");
-    expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toEqual(["task"]);
+    expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toEqual([
+      "wiki",
+      "task",
+    ]);
 
     expect(await client.wiki.list({ taskId: task.id })).toEqual([]);
     await expect(
@@ -671,8 +674,11 @@ describe("タスク限定ノートからの質問（#442）", () => {
     expect(reference).toContain(`<wiki-page id="${note.id}"`);
     expect(reference).toContain("タスク限定の本文");
     expect(question).toBe("要約して");
-    // Wiki を使わないタスクには、Wiki のツールを渡さない
-    expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toEqual(["task"]);
+    // Wiki を使わないタスクにも、タスク限定ノートを扱う Wiki のツールを渡す（#456）
+    expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toEqual([
+      "wiki",
+      "task",
+    ]);
 
     // 同じタスクの別スレッドから質問しても、同じ会話を続ける
     const again = await client.wiki.ask({
