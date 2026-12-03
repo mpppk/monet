@@ -248,3 +248,125 @@ describe("予約したメッセージ（#102）", () => {
     ]);
   });
 });
+
+describe("すぐに送る・予約のマージ（#444）", () => {
+  test("生成中に「すぐに送る」と、今の回答を止めて先に送り、ほかの予約はそのあとに順に送る", async () => {
+    const { client } = setup();
+    const chat = await client.chats.create({});
+    const { reading } = await startSlow(client, chat.id);
+    await client.queue.add({ chatId: chat.id, message: message("A") });
+    await client.queue.add({ chatId: chat.id, message: message("B") });
+    await client.queue.sendNow({ chatId: chat.id, message: message("急ぎ") });
+    await reading;
+    await idle(client, chat.id);
+    const texts = await textsOf(client, chat.id);
+    const urgent = texts.indexOf("急ぎ");
+    // 止めた回答（途中まで）の次に、急ぎ・A・B の順に送る
+    expect(urgent).toBe(2);
+    expect(texts[1]).not.toContain("40");
+    expect(texts.slice(urgent)).toEqual([
+      "急ぎ",
+      "了解: 急ぎ",
+      "A",
+      "了解: A",
+      "B",
+      "了解: B",
+    ]);
+    // 止めても一時停止しない
+    expect((await client.queue.list({ chatId: chat.id })).paused).toBe(false);
+  }, 20_000);
+
+  test("一時停止中でも「すぐに送る」はそのメッセージだけ送り、残りの予約は一時停止のまま", async () => {
+    const { client } = setup();
+    const chat = await client.chats.create({});
+    const { reading } = await startSlow(client, chat.id);
+    await client.queue.add({ chatId: chat.id, message: message("A") });
+    await client.chat.stop({ chatId: chat.id });
+    await reading;
+    await waitFor(
+      async () => (await client.queue.list({ chatId: chat.id })).paused,
+    );
+    await client.queue.sendNow({ chatId: chat.id, message: message("急ぎ") });
+    await waitFor(async () => {
+      const texts = await textsOf(client, chat.id);
+      return texts.at(-1) === "了解: 急ぎ";
+    }, 15_000);
+    await Bun.sleep(100);
+    const after = await client.queue.list({ chatId: chat.id });
+    expect(after.paused).toBe(true);
+    expect(after.items).toHaveLength(1);
+    expect(await textsOf(client, chat.id)).not.toContain("A");
+  }, 20_000);
+
+  test("予約 A・B・C の A と B をマージすると「A＋B」「C」になり、1 つの質問として送ってから C を送る", async () => {
+    const { client } = setup();
+    const chat = await client.chats.create({});
+    const { reading } = await startSlow(client, chat.id);
+    const a = await client.queue.add({
+      chatId: chat.id,
+      message: message("A"),
+    });
+    const b = await client.queue.add({
+      chatId: chat.id,
+      message: message("B"),
+    });
+    const c = await client.queue.add({
+      chatId: chat.id,
+      message: message("C"),
+    });
+    // 選んだ順によらず、送る順でつなぎ、最初の予約の位置に置く
+    const merged = await client.queue.merge({
+      chatId: chat.id,
+      ids: [b.id, a.id],
+    });
+    expect(merged.id).toBe(a.id);
+    const listed = await client.queue.list({ chatId: chat.id });
+    expect(listed.items.map((item) => [item.id, item.parts])).toEqual([
+      [a.id, [{ type: "text", text: "A\n\nB" }]],
+      [c.id, [{ type: "text", text: "C" }]],
+    ]);
+
+    await reading;
+    await idle(client, chat.id);
+    expect((await textsOf(client, chat.id)).slice(2)).toEqual([
+      "A\n\nB",
+      "了解: A\n\nB",
+      "C",
+      "了解: C",
+    ]);
+  }, 20_000);
+
+  test("送信中・保留の予約や、ほかの会話の予約はマージできない", async () => {
+    const { client, queue } = setup();
+    const chat = await client.chats.create({});
+    const other = await client.chats.create({});
+    const q = queue as QueueRepository;
+    await client.queue.add({ chatId: chat.id, message: message("最初") });
+    await idle(client, chat.id);
+    const { reading } = await startSlow(client, chat.id);
+    const a = await client.queue.add({
+      chatId: chat.id,
+      message: message("A"),
+    });
+    const b = await client.queue.add({
+      chatId: chat.id,
+      message: message("B"),
+    });
+    q.add({ id: "other-id", chatId: other.id, parts: message("別").parts });
+    await expect(
+      client.queue.merge({ chatId: chat.id, ids: [a.id, "other-id"] }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    q.setStatus(b.id, "held");
+    await expect(
+      client.queue.merge({ chatId: chat.id, ids: [a.id, b.id] }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      client.queue.merge({ chatId: chat.id, ids: [a.id] }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(
+      (await client.queue.list({ chatId: chat.id })).items.map((i) => i.id),
+    ).toEqual([a.id, b.id]);
+    await client.chat.stop({ chatId: chat.id });
+    await reading;
+  }, 20_000);
+});

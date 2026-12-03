@@ -13,7 +13,7 @@ import type { RunnerRegistry } from "./runner-registry.ts";
 export const createQueueDispatcher = (deps: {
   queue: QueueRepository;
   registry: Pick<RunnerRegistry, "get">;
-  chatService: Pick<ChatService, "send">;
+  chatService: Pick<ChatService, "send" | "stop">;
   onError?: (error: unknown) => void;
 }) => {
   const { queue, registry } = deps;
@@ -22,23 +22,38 @@ export const createQueueDispatcher = (deps: {
     ((error: unknown) =>
       console.warn("予約したメッセージを送れませんでした:", error));
 
-  /** 会話の次の予約を送る。送ったら true。 */
-  const dispatch = (chatId: string): boolean => {
+  /**
+   * 「すぐに送る」（#444）で、今の回答を止めてから送る予約（会話 → 予約の id）。
+   * 止まったら一時停止せずに、この予約を先に送る。
+   */
+  const urgent = new Map<string, string>();
+
+  /**
+   * 会話の次の予約を送る。送ったら true。
+   * itemId を渡すと、一時停止中でもその予約を送る（「すぐに送る」。#444）。
+   */
+  const dispatch = (chatId: string, itemId?: string): boolean => {
     if (registry.get(chatId) !== undefined) return false;
-    const paused = queue.isPaused(chatId);
-    if (Result.isFailure(paused) || paused.value) return false;
+    if (itemId === undefined) {
+      const paused = queue.isPaused(chatId);
+      if (Result.isFailure(paused) || paused.value) return false;
+    }
     const items = queue.list(chatId);
     if (Result.isFailure(items)) {
       onError(items.error);
       return false;
     }
-    const next = items.value.find((item) => item.status === "pending");
+    const next = items.value.find(
+      (item) =>
+        item.status === "pending" &&
+        (itemId === undefined || item.id === itemId),
+    );
     if (next === undefined) return false;
 
     const sent = queue.isSent(chatId, next.id);
     if (Result.isSuccess(sent) && sent.value) {
       queue.remove(next.id);
-      return dispatch(chatId);
+      return itemId === undefined ? dispatch(chatId) : false;
     }
     queue.setStatus(next.id, "sending");
     const result = deps.chatService.send({
@@ -83,7 +98,12 @@ export const createQueueDispatcher = (deps: {
       chatId: string,
       outcome: "success" | "aborted" | "error",
     ) => {
-      if (outcome !== "success") {
+      const urgentId = urgent.get(chatId);
+      if (urgentId !== undefined) {
+        // 「すぐに送る」で止めたので、一時停止せずに、その予約を先に送る
+        urgent.delete(chatId);
+        dispatch(chatId, urgentId);
+      } else if (outcome !== "success") {
         const items = queue.list(chatId);
         if (Result.isSuccess(items) && items.value.length > 0) {
           queue.setPaused(chatId, true);
@@ -92,6 +112,22 @@ export const createQueueDispatcher = (deps: {
         dispatch(chatId);
       }
       dispatchAll();
+    },
+    /**
+     * 先頭に足した予約を、すぐに送る（#444）。生成中なら今の回答を止め、止まったらこの予約を送る
+     * （ほかの予約はそのまま残り、この回答のあとに順に送る）。生成中でなければ、一時停止中でもすぐ送る。
+     */
+    sendNow: (chatId: string, itemId: string) => {
+      if (registry.get(chatId) === undefined) {
+        dispatch(chatId, itemId);
+        return;
+      }
+      urgent.set(chatId, itemId);
+      if (!deps.chatService.stop(chatId)) {
+        // 止める前に終わっていた
+        urgent.delete(chatId);
+        dispatch(chatId, itemId);
+      }
     },
     /** 一時停止を解いて送り始める。 */
     resume: (chatId: string) => {

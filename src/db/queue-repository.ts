@@ -1,6 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { mergeQueuedParts, QueueMergeError } from "../chat/queue-merge.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
@@ -75,6 +76,119 @@ export const createQueueRepository = (db: Db) => ({
         .returning()
         .get();
     }),
+
+  /** 先頭に追加する（「すぐに送る」。#444）。 */
+  addFirst: (input: {
+    id: string;
+    chatId: string;
+    parts: unknown[];
+  }): Result.Result<QueuedMessageRow, DatabaseError> =>
+    run(() => {
+      const now = new Date();
+      return db
+        .insert(queuedMessages)
+        .values({
+          id: input.id,
+          chatId: input.chatId,
+          parts: input.parts,
+          position: sql`(SELECT COALESCE(MIN(${queuedMessages.position}) - 1, 0) FROM ${queuedMessages} WHERE ${queuedMessages.chatId} = ${input.chatId})`,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+        .get();
+    }),
+
+  /**
+   * 送信待ちの予約をマージする（#444）。選んだ予約のうち最初のもの（送る順）の位置に、
+   * 本文を空行でつなぎ、画像・引用をすべて引き継いだ 1 件を残し、ほかは消す。
+   * 送信中・保留の予約や、ほかの会話の予約が含まれていればマージしない。
+   */
+  merge: (
+    chatId: string,
+    ids: readonly string[],
+  ): Result.Result<
+    QueuedMessageRow,
+    QueuedMessageNotFoundError | QueueMergeError | DatabaseError
+  > => {
+    const unique = [...new Set(ids)];
+    if (unique.length < 2) {
+      return Result.fail(
+        new QueueMergeError({
+          detail: "マージする予約を 2 件以上選んでください。",
+        }),
+      );
+    }
+    const loaded = run(() =>
+      db
+        .select()
+        .from(queuedMessages)
+        .where(inArray(queuedMessages.id, unique))
+        .orderBy(asc(queuedMessages.position))
+        .all(),
+    );
+    if (Result.isFailure(loaded)) return loaded;
+    const rows = loaded.value;
+    const missing = unique.find(
+      (id) => !rows.some((row) => row.id === id && row.chatId === chatId),
+    );
+    if (missing !== undefined) {
+      return Result.fail(new QueuedMessageNotFoundError({ id: missing }));
+    }
+    if (rows.some((row) => row.status !== "pending")) {
+      return Result.fail(
+        new QueueMergeError({
+          detail:
+            "送信中の予約と、送信済みか確認できない予約はマージできません。",
+        }),
+      );
+    }
+    const merged = mergeQueuedParts(rows.map((row) => row.parts as unknown[]));
+    if (Result.isFailure(merged)) return merged;
+    const [first, ...rest] = rows as [QueuedMessageRow, ...QueuedMessageRow[]];
+    return Result.pipe(
+      run(() =>
+        db.transaction((tx) => {
+          // 読んでから書くまでに送られ始めていないか、書く直前に確かめる
+          const still = tx
+            .select({ id: queuedMessages.id })
+            .from(queuedMessages)
+            .where(
+              and(
+                inArray(queuedMessages.id, unique),
+                eq(queuedMessages.status, "pending"),
+              ),
+            )
+            .all();
+          if (still.length !== unique.length) return undefined;
+          tx.delete(queuedMessages)
+            .where(
+              inArray(
+                queuedMessages.id,
+                rest.map((row) => row.id),
+              ),
+            )
+            .run();
+          return tx
+            .update(queuedMessages)
+            .set({ parts: merged.value, updatedAt: new Date() })
+            .where(eq(queuedMessages.id, first.id))
+            .returning()
+            .get();
+        }),
+      ),
+      Result.andThen((row) =>
+        row === undefined
+          ? Result.fail(
+              new QueueMergeError({
+                detail:
+                  "マージする前に予約の送信が始まりました。予約を確かめてください。",
+              }),
+            )
+          : Result.succeed(row),
+      ),
+    );
+  },
 
   /** 本文などを書き換える（送信待ち・保留のものだけ）。 */
   updateParts: (
