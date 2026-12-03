@@ -51,18 +51,12 @@ export type TaskUpdateOrigin = {
 export type TaskEventSettings = {
   /** 自動送信するか。 */
   enabled: boolean;
-  /**
-   * 以前（#313）の、全タスク共通のタスク管理スレッド（会話の id）。履歴として残し、新しいイベントは送らない。
-   * 無ければ null。
-   */
-  chatId: string | null;
   /** イベントを渡して呼び出すスキルの名前（`/<名前>` で呼ぶ）。指定しなければ null。 */
   skill: string | null;
 };
 
 export const DEFAULT_TASK_EVENT_SETTINGS: TaskEventSettings = {
   enabled: false,
-  chatId: null,
   skill: null,
 };
 
@@ -71,6 +65,10 @@ const SETTINGS_KEY = "task_events";
 /** スキル名に使える文字（`/` で呼べる名前。plugin:skill の形も許す）。 */
 export const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 
+/**
+ * 保存した設定を読む。以前（#313）の全タスク共通のタスク管理スレッドの id（`chatId`）や、
+ * 以前の依頼の設定が残っていても読み捨てる（#475）。
+ */
 const parseSettings = (value: unknown): TaskEventSettings => {
   if (typeof value !== "object" || value === null) {
     return DEFAULT_TASK_EVENT_SETTINGS;
@@ -78,7 +76,6 @@ const parseSettings = (value: unknown): TaskEventSettings => {
   const record = value as Record<string, unknown>;
   return {
     enabled: record.enabled === true,
-    chatId: typeof record.chatId === "string" ? record.chatId : null,
     skill:
       typeof record.skill === "string" && SKILL_NAME_PATTERN.test(record.skill)
         ? record.skill

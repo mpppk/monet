@@ -50,11 +50,9 @@ const ClaudeInfo = ({ claude }: { claude: ClaudeStatus | undefined }) => {
 const TaskEventsSection = ({
   api,
   open,
-  onOpenChat,
 }: {
   api: ApiClient;
   open: boolean;
-  onOpenChat: (chatId: string) => void;
 }) => {
   const [settings, setSettings] = useState<TaskEventSettings>();
   const [skill, setSkill] = useState("");
@@ -140,20 +138,6 @@ const TaskEventsSection = ({
           }}
         />
       </label>
-      {/* 以前（#313）の全タスク共通のスレッド。履歴として残し、新しいイベントは送らない（#391） */}
-      {settings?.chatId != null && (
-        <div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              if (settings.chatId !== null) onOpenChat(settings.chatId);
-            }}
-          >
-            以前の共通のスレッドを開く
-          </Button>
-        </div>
-      )}
       {error !== undefined && (
         <p role="alert" className="text-destructive text-xs">
           {error}
@@ -238,7 +222,6 @@ export const GeneralSettingsDialog = ({
   theme,
   onThemeChange,
   api,
-  onOpenChat,
 }: {
   open: boolean;
   onClose: () => void;
@@ -247,8 +230,6 @@ export const GeneralSettingsDialog = ({
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
   api: ApiClient;
-  /** タスク管理スレッドを開く（#313）。 */
-  onOpenChat: (chatId: string) => void;
 }) => (
   <Dialog
     open={open}
@@ -282,7 +263,7 @@ export const GeneralSettingsDialog = ({
       ))}
     </fieldset>
     <StartGoalOnCreateSettings api={api} open={open} />
-    <TaskEventsSection api={api} open={open} onOpenChat={onOpenChat} />
+    <TaskEventsSection api={api} open={open} />
     <DialogFooter>
       <Button variant="outline" onClick={onClose}>
         閉じる

@@ -1230,10 +1230,6 @@ export const App = ({ api }: { api: ApiClient }) => {
               theme={theme}
               onThemeChange={setTheme}
               api={api}
-              onOpenChat={(chatId) => {
-                setSettingsOpen(false);
-                select(chatId);
-              }}
             />
             <TaskStatusDialog
               open={statusRequestOpen}

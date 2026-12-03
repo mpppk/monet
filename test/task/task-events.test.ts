@@ -62,14 +62,13 @@ beforeEach(() => {
 });
 
 describe("タスクの更新イベント（#313・#391）", () => {
-  test("設定は自動送信とスキルだけを持ち、以前の共通スレッドの id は履歴として残す", () => {
+  test("設定は自動送信とスキルだけを持ち、以前の共通スレッドの id は読み捨てる（#475）", () => {
     const { service, settings } = setup();
     expect(unwrap(service.get())).toEqual({
       enabled: false,
-      chatId: null,
       skill: null,
     });
-    // 以前（#313・#372）に保存した設定も読める。依頼の設定は読み捨てる
+    // 以前（#313・#372）に保存した設定も読める。共通スレッドの id と依頼の設定は読み捨てる
     unwrap(
       settings.save({
         enabled: true,
@@ -80,7 +79,6 @@ describe("タスクの更新イベント（#313・#391）", () => {
     );
     expect(unwrap(service.get())).toEqual({
       enabled: true,
-      chatId: "legacy",
       skill: null,
     });
     expect(unwrap(service.update({ skill: "task-sync" })).skill).toBe(
@@ -89,7 +87,6 @@ describe("タスクの更新イベント（#313・#391）", () => {
     expect(unwrap(service.update({ skill: "" })).skill).toBeNull();
     expect(unwrap(service.update({ enabled: false }))).toEqual({
       enabled: false,
-      chatId: "legacy",
       skill: null,
     });
   });
