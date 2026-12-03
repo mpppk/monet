@@ -190,6 +190,27 @@ describe("使用量の集計（#489）", () => {
     });
   });
 
+  test("回答の中で別のモデルを呼んだ分も、その回答のキャッシュの読み込みの有無の側に入れる", () => {
+    const rows = summarizeUsage([
+      record("chat", {
+        opus: amount(2, 100, 20000, 0, 0.01),
+        haiku: amount(1400, 20, 0, 0, 0.0001),
+      }),
+      record("chat", {
+        opus: amount(2, 100, 0, 17000, 0.15),
+        haiku: amount(1400, 20, 0, 0, 0.0001),
+      }),
+    ]);
+    expect(
+      rows.map(({ model, cache, calls }) => [model, cache, calls]),
+    ).toEqual([
+      ["opus", "none", 1],
+      ["opus", "read", 1],
+      ["haiku", "read", 1],
+      ["haiku", "none", 1],
+    ]);
+  });
+
   test("行の内訳を、タスク・会話ごとに費用の目安の大きい順に出す", () => {
     expect(
       breakdownUsage(records, {

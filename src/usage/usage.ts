@@ -111,13 +111,16 @@ const add = (sums: UsageSums, amount: UsageAmount) => {
   else sums.costUsd = roundCost(sums.costUsd + amount.costUsd);
 };
 
-/** 会話の回答は、キャッシュの読み込みがあったかで分ける。 */
+/**
+ * 会話の回答は、キャッシュの読み込みがあった回答かで分ける。回答の中で Claude Code が別のモデルを
+ * 呼んだ分（タイトルの生成など）も、その回答の側に入れる。
+ */
 export const cacheStateOf = (
   kind: UsageKind,
-  amount: UsageAmount,
+  models: UsageTotals,
 ): UsageCacheState =>
   CONVERSATION_USAGE_KINDS.includes(kind)
-    ? amount.cacheReadTokens > 0
+    ? Object.values(models).some((amount) => amount.cacheReadTokens > 0)
       ? "read"
       : "none"
     : null;
@@ -127,14 +130,9 @@ const entriesOf = function* (records: Iterable<UsageRecordInput>) {
   for (const record of records) {
     if (!isUsageKind(record.kind)) continue;
     const kind = record.kind;
+    const cache = cacheStateOf(kind, record.models);
     for (const [model, amount] of Object.entries(record.models)) {
-      yield {
-        record,
-        kind,
-        model,
-        amount,
-        cache: cacheStateOf(kind, amount),
-      };
+      yield { record, kind, model, amount, cache };
     }
   }
 };

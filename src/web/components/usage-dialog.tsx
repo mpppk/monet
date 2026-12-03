@@ -39,10 +39,15 @@ const keyOf = (row: SummaryRow) =>
   JSON.stringify([row.kind, row.model, row.agent, row.cache]);
 
 /** 処理の名前。会話の回答は、キャッシュの読み込みあり・なしを添える。 */
+const cacheLabelOf = (row: SummaryRow) =>
+  CONVERSATION_USAGE_KINDS.includes(row.kind)
+    ? `キャッシュの読み込み${row.cache === "read" ? "あり" : "なし"}`
+    : undefined;
+
 const kindLabelOf = (row: SummaryRow) => {
   const label = USAGE_KIND_LABELS[row.kind];
-  if (!CONVERSATION_USAGE_KINDS.includes(row.kind)) return label;
-  return `${label}（キャッシュの読み込み${row.cache === "read" ? "あり" : "なし"}）`;
+  const cache = cacheLabelOf(row);
+  return cache === undefined ? label : `${label}（${cache}）`;
 };
 
 /** モデル名。Claude Code 以外の AI は、AI の名前を添える。 */
@@ -337,8 +342,16 @@ export const UsageDialog = ({
                               aria-hidden
                             />
                           )}
-                          <span className="truncate" title={label}>
-                            {label}
+                          {/* キャッシュの読み込みの有無は、名前の下に小さく出す（列の幅に収める） */}
+                          <span className="flex min-w-0 flex-col" title={label}>
+                            <span className="truncate">
+                              {USAGE_KIND_LABELS[row.kind]}
+                            </span>
+                            {cacheLabelOf(row) !== undefined && (
+                              <span className="truncate text-muted-foreground text-xs">
+                                {cacheLabelOf(row)}
+                              </span>
+                            )}
                           </span>
                         </button>
                       </th>
