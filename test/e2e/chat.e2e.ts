@@ -10532,43 +10532,63 @@ test("スレッドの推奨アクションは生成中には出さず、生成�
   await expect(main).toContainText("了解: 最初の確認");
   await idle(page);
   await expect(section).toBeVisible({ timeout: 10_000 });
-
-  // 回答の生成中は候補を出さない
-  await send(page, "ゆっくり数えて");
-  await expect(main).toContainText("1");
-  await expect(section).toHaveCount(0);
-  await expect(main).toContainText("40", { timeout: 15_000 });
-  await idle(page);
-  await expect(section).toBeVisible({ timeout: 10_000 });
+  await expect(section.getByText("更新中…")).toHaveCount(0, {
+    timeout: 10_000,
+  });
 
   // サーバ側で生成中になっているときに実行を押すと、予約に入り今の回答のあとに送られる
-  const started = await page.request.post("/orpc/queue/add", {
-    headers: {
-      Authorization: `Bearer ${TOKEN}`,
-      "Content-Type": "application/json",
-    },
-    data: {
-      json: {
-        chatId,
-        message: {
-          id: crypto.randomUUID(),
-          role: "user",
-          parts: [{ type: "text", text: "ゆっくり数えて" }],
+  // （ポーリングでボタンが消える前に押すため、押してリクエストが届くまでポーリングだけ保留する）
+  let releasePolling: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => {
+    releasePolling = resolve;
+  });
+  const holdPolling = async (route: { continue: () => Promise<void> }) => {
+    await held;
+    await route.continue();
+  };
+  await page.route("**/orpc/queue/list", holdPolling);
+  await page.route("**/orpc/chats/list", holdPolling);
+  await page.route("**/orpc/chats/recommendations", holdPolling);
+  try {
+    const started = await page.request.post("/orpc/queue/add", {
+      headers: {
+        Authorization: `Bearer ${TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      data: {
+        json: {
+          chatId,
+          message: {
+            id: crypto.randomUUID(),
+            role: "user",
+            parts: [{ type: "text", text: "ゆっくり数えて" }],
+          },
         },
       },
-    },
-  });
-  expect(started.ok()).toBe(true);
-  await section
-    .getByRole("button", {
-      name: "「スレッド推奨と予約 の結果を検証する」を実行",
-    })
-    .click();
+    });
+    expect(started.ok()).toBe(true);
+    const queuedResponse = page.waitForResponse("**/orpc/queue/add");
+    await section
+      .getByRole("button", {
+        name: "「スレッド推奨と予約 の結果を検証する」を実行",
+      })
+      .click();
+    await queuedResponse;
+  } finally {
+    releasePolling?.();
+    await page.unroute("**/orpc/queue/list", holdPolling);
+    await page.unroute("**/orpc/chats/list", holdPolling);
+    await page.unroute("**/orpc/chats/recommendations", holdPolling);
+  }
+  // 生成中は候補を出さず、予約パネルに 1 件入る
   const queued = page.getByRole("region", { name: "予約したメッセージ" });
   await expect(queued).toContainText("予約 1 件", { timeout: 10_000 });
+  await expect(section).toHaveCount(0);
+  // 今の回答が終わったあとに、予約した推奨アクションが送られて回答が届く
   await expect(main).toContainText(
     "了解: 続きの検証: スレッド推奨と予約 の結果を確かめて",
     { timeout: 20_000 },
   );
   await idle(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
 });
