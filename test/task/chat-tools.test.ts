@@ -88,6 +88,7 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
       "add_link",
       "update_link",
       "archive_task",
+      "snooze_task",
       "delete_task",
       "list_tasks",
       "list_environments",

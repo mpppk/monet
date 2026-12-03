@@ -512,6 +512,8 @@ export const createTaskRepository = (
   setSnooze: (
     taskId: string,
     snooze: { until: Date; target: SnoozeTarget } | null,
+    /** 変更の出どころ（タスクの更新イベントに載せる。#313）。会話のツールからは source: "chat"（#458）。 */
+    origin: TaskUpdateOrigin = { source: "task_screen" },
   ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() =>
@@ -553,9 +555,12 @@ export const createTaskRepository = (
           requireTask(after, taskId),
           Result.inspect((saved) => {
             if (before?.status !== saved.status) {
-              notifyProgressSaved(options.onProgressSaved, before, saved, {
-                source: "task_screen",
-              });
+              notifyProgressSaved(
+                options.onProgressSaved,
+                before,
+                saved,
+                origin,
+              );
             }
           }),
         ),

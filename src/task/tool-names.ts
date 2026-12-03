@@ -16,6 +16,8 @@ export const TASK_TOOL_NAMES = {
   updateLink: toolName("update_link"),
   archiveTask: toolName("archive_task"),
   deleteTask: toolName("delete_task"),
+  /** 所属タスクのスヌーズの設定・解除（#458）。 */
+  snoozeTask: toolName("snooze_task"),
   /** monet 全体のタスクの一覧（#436。タスクに属さない会話にも渡す）。 */
   listTasks: toolName("list_tasks"),
   /** monet の環境の一覧（#436）。 */
@@ -46,6 +48,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: アーカイブ";
     case TASK_TOOL_NAMES.deleteTask:
       return "タスク: 削除";
+    case TASK_TOOL_NAMES.snoozeTask:
+      return "タスク: スヌーズ";
     case TASK_TOOL_NAMES.listTasks:
       return "タスク: 一覧を読む";
     case TASK_TOOL_NAMES.listEnvironments:
