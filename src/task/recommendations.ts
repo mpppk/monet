@@ -27,6 +27,7 @@ import type {
   TaskNotFoundError,
   TaskRepository,
 } from "../db/task-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
 
@@ -316,7 +317,9 @@ export const createRecommendationService = (deps: {
     Partial<Pick<TaskRepository, "listLinks">>;
   repository: RecommendationRepository;
   /** プロンプトを渡して、モデルの出力を返す。 */
-  generate: ((prompt: string) => Promise<string>) | undefined;
+  generate:
+    | ((prompt: string, scope?: UsageScope) => Promise<string>)
+    | undefined;
   /** タスクの環境の指示の `<environment>` ブロック（#485）。省略すると渡さない。 */
   environmentOf?: ((taskId: string) => string) | undefined;
   onError?: (error: unknown) => void;
@@ -352,7 +355,9 @@ export const createRecommendationService = (deps: {
     }
     let output: string;
     try {
-      output = await deps.generate(buildRecommendationPrompt(source));
+      output = await deps.generate(buildRecommendationPrompt(source), {
+        taskId,
+      });
     } catch (error) {
       return fail(
         `推奨アクションを作れませんでした（${error instanceof Error ? error.message : String(error)}）。`,

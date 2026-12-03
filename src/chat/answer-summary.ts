@@ -1,5 +1,6 @@
 import { Result } from "@praha/byethrow";
 import type { ChatRepository } from "../db/chat-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 
 /**
  * 回答の要約。閉じた回答の開閉ボタンに、「回答を開く」の代わりに 1〜2 行で出す。
@@ -96,7 +97,7 @@ export const createAnswerSummarizer =
   (deps: {
     chats: Pick<ChatRepository, "setMessageSummary">;
     /** 要約のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
-    summarize: (prompt: string) => Promise<string>;
+    summarize: (prompt: string, scope?: UsageScope) => Promise<string>;
     onError?: (error: unknown) => void;
   }) =>
   async (event: AnswerFinished): Promise<string | undefined> => {
@@ -111,6 +112,7 @@ export const createAnswerSummarizer =
             question: event.question,
             answer: event.answer,
           }),
+          { chatId: event.chatId },
         ),
       );
       if (summary === undefined) return undefined;

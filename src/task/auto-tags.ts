@@ -7,6 +7,7 @@ import { Result } from "@praha/byethrow";
 import type { EnvironmentRepository } from "../db/environment-repository.ts";
 import type { TagRepository } from "../db/tag-repository.ts";
 import type { TaskRepository } from "../db/task-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 
 /** MCP から作ったタスクを見つけるために、タスクの一覧を見直す間隔。 */
 export const TASK_CREATION_POLL_MS = 5_000;
@@ -153,7 +154,7 @@ export const createAutoTagger =
     /** 設定で自動割り当てをオンにしているか。 */
     enabled: () => boolean;
     /** モデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
-    assign: (prompt: string) => Promise<string>;
+    assign: (prompt: string, scope?: UsageScope) => Promise<string>;
     onError?: (error: unknown) => void;
   }) =>
   async (taskId: string): Promise<string[]> => {
@@ -185,6 +186,7 @@ export const createAutoTagger =
           environment: deps.environmentOf?.(taskId),
           tags: tags.value,
         }),
+        { taskId },
       );
       const chosen = parseTagAssignment(
         output,

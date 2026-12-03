@@ -3,6 +3,7 @@ import type { AnswerFinished } from "../chat/answer-summary.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
 import type { WikiPageQaRow } from "../db/schema.ts";
 import type { WikiRepository } from "../db/wiki-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 
 /**
  * Wiki ページへの質問と回答から作る Q&A（#159）。
@@ -161,7 +162,7 @@ export const createPageQaWriter =
     chats: Pick<ChatRepository, "getChat">;
     wiki: Pick<WikiRepository, "getPage" | "saveQa">;
     /** Q&A 作成のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
-    generate: (prompt: string) => Promise<string>;
+    generate: (prompt: string, scope?: UsageScope) => Promise<string>;
     onError?: (error: unknown) => void;
   }) =>
   async (event: AnswerFinished): Promise<WikiPageQaRow | undefined> => {
@@ -192,6 +193,7 @@ export const createPageQaWriter =
             question: event.question,
             answer: event.answer,
           }),
+          { taskId: chat.taskId, chatId: chat.id },
         ),
       );
       if (qa === undefined) return undefined;

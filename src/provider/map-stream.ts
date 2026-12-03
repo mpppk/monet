@@ -42,6 +42,41 @@ export type ClaudeCodeProviderMetadata = {
   permissionDenials: { toolName: string; toolUseId: string }[];
   /** 最後のモデルリクエストのキャッシュ（観測できなければ undefined）。 */
   promptCache?: PromptCacheObservation;
+  /**
+   * モデルごとの使用量（#489）。サブエージェントや内部の呼び出しも含む。resume・fork したセッションでは、
+   * 元のセッションからの累計になる（呼び出しごとの量は、元の累計との差で求める）。
+   */
+  modelUsage?: Record<string, ModelUsageTotals>;
+};
+
+/** モデルごとの使用量の累計（SDK の ModelUsage から、記録に使う部分）。 */
+export type ModelUsageTotals = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  /** 費用の目安（サブスクリプションでは実際の請求ではない）。 */
+  costUsd: number;
+};
+
+/** SDK の result の modelUsage を、記録に使う形にする。 */
+export const toModelUsageTotals = (
+  modelUsage: SDKResultMessage["modelUsage"] | undefined,
+): Record<string, ModelUsageTotals> | undefined => {
+  if (modelUsage === undefined || modelUsage === null) return undefined;
+  const entries = Object.entries(modelUsage).map(
+    ([model, usage]): [string, ModelUsageTotals] => [
+      model,
+      {
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        cacheReadTokens: usage.cacheReadInputTokens ?? 0,
+        cacheCreationTokens: usage.cacheCreationInputTokens ?? 0,
+        costUsd: usage.costUSD ?? 0,
+      },
+    ],
+  );
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
 };
 
 type MessageStartUsage = {
@@ -226,6 +261,7 @@ export class StreamMapper {
   metadata(
     result?: SDKResultMessage,
   ): ClaudeCodeProviderMetadata & SharedV4ProviderMetadata[string] {
+    const modelUsage = toModelUsageTotals(result?.modelUsage);
     return {
       sessionId: this.sessionId,
       lastAssistantUuid: this.lastAssistantUuid,
@@ -239,6 +275,7 @@ export class StreamMapper {
       ...(this.promptCache === undefined
         ? {}
         : { promptCache: this.promptCache }),
+      ...(modelUsage === undefined ? {} : { modelUsage }),
     };
   }
 

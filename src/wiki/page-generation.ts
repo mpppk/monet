@@ -13,6 +13,7 @@ import {
   type TaskWithoutWikiError,
 } from "../db/task-repository.ts";
 import type { WikiRepository } from "../db/wiki-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 import type { WikiPageReader, WikiPageUnavailableError } from "./context.ts";
 import {
   isPageTerm,
@@ -257,7 +258,7 @@ export const createWikiPageGenerator = (deps: {
   /** Wiki ページから作るときに、ページがタスクの Wiki に属するか確かめて読む。 */
   readWikiPage?: WikiPageReader;
   /** ページ生成のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
-  generate: (prompt: string) => Promise<string>;
+  generate: (prompt: string, scope?: UsageScope) => Promise<string>;
   onError?: (error: unknown) => void;
 }) => {
   const fromAnswer = (
@@ -400,7 +401,10 @@ export const createWikiPageGenerator = (deps: {
     const output = await Result.try({
       // 同期的に投げても Result にする
       try: async () =>
-        deps.generate(buildPageGenerationPrompt({ term, ...source })),
+        deps.generate(buildPageGenerationPrompt({ term, ...source }), {
+          taskId: "taskId" in input ? input.taskId : null,
+          chatId: "chatId" in input ? input.chatId : (origin?.chatId ?? null),
+        }),
       catch: (cause) => new WikiPageGenerationError({ cause }),
     });
     if (Result.isFailure(output)) {

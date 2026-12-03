@@ -1,5 +1,6 @@
 import { Result } from "@praha/byethrow";
 import type { ChatRepository } from "../db/chat-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 import type { AnswerFinished } from "./answer-summary.ts";
 import { TITLE_MAX_LENGTH } from "./title.ts";
 
@@ -100,7 +101,7 @@ export const parseThreadTitle = (output: string): string | undefined => {
 export const createWikiThreadTitler = (deps: {
   chats: Pick<ChatRepository, "setGroupTitleIf">;
   /** タイトル生成のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
-  generate: (prompt: string) => Promise<string>;
+  generate: (prompt: string, scope?: UsageScope) => Promise<string>;
   onError?: (error: unknown) => void;
 }) => {
   const pending = new Map<string, { groupId: string; pageTitle: string }>();
@@ -127,6 +128,7 @@ export const createWikiThreadTitler = (deps: {
               question: event.question,
               answer: event.answer,
             }),
+            { chatId: event.chatId },
           ),
         );
         if (title === undefined) return undefined;

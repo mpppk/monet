@@ -5,6 +5,7 @@
  */
 import { Result } from "@praha/byethrow";
 import type { TaskRepository } from "../db/task-repository.ts";
+import type { UsageScope } from "../usage/kinds.ts";
 
 /** 表示名を作るシステムプロンプト。 */
 export const LINK_LABEL_SYSTEM_PROMPT = [
@@ -155,7 +156,7 @@ export const fetchPageTitle = async (
 export const createLinkLabeler = (deps: {
   tasks: Pick<TaskRepository, "getTask" | "setLinkLabelIfUnlabeled">;
   fetchTitle: (url: string) => Promise<string | undefined>;
-  generate: (prompt: string) => Promise<string>;
+  generate: (prompt: string, scope?: UsageScope) => Promise<string>;
   onError?: (error: unknown) => void;
 }) => {
   const onError =
@@ -181,6 +182,7 @@ export const createLinkLabeler = (deps: {
             pageTitle,
             task: { name: task.value.name },
           }),
+          { taskId: link.taskId },
         ),
       );
       if (label === undefined) return undefined;
