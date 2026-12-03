@@ -24,6 +24,9 @@ DB・API の名前（`chats`, `groupId`, `branchTitle` など）は、用語を�
 | 元の会話 | スレッドの最初の会話 | `parentId === null` |
 | 分岐する | ある回答から新しい会話を作ること（動詞として使い、会話そのものは「会話」と呼ぶ） | `api.chat.branch` |
 | 分岐元 / 分岐点 | 新しい会話の元になった会話 / その中の回答 | `parentId` / `forkMessageId` |
+| 分岐をマージ | 分岐した会話のやり取りのうち、同じスレッドの別の会話と共有していない部分を AI で要約し、その会話の末尾に足すこと。回答の生成は始めず、足した会話で次に送るときに Claude へ渡す | `api.chat.summarizeBranch`, `api.chat.mergeBranch` |
+| 取り込み元 / 取り込み先 | 分岐をマージするとき、要約するやり取りの会話 / 要約を足す会話（初めは分岐元を選ぶ） | `sourceChatId` / `targetChatId` |
+| 分岐から取り込んだ要約 | 分岐をマージして取り込み先に足した項目。取り込み元を開ける | `data-branch-summary`, `BranchSummaryData` |
 
 ### 会話の中身
 
