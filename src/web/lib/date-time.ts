@@ -51,3 +51,18 @@ export const formatStartTime = (
     ? `${day} ${time}`
     : `${date.getFullYear()}/${day} ${time}`;
 };
+
+/**
+ * スヌーズの候補（#445）に出す日時。曜日を付け、今年でなければ年も付ける
+ * （例: 12/11（金）13:00、2027/1/8（金）9:30）。
+ */
+export const formatSuggestedTime = (
+  value: Date | string,
+  now: Date = new Date(),
+): string => {
+  const date = new Date(value);
+  const day = `${date.getMonth() + 1}/${date.getDate()}（${WEEKDAYS[date.getDay()]}）${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return date.getFullYear() === now.getFullYear()
+    ? day
+    : `${date.getFullYear()}/${day}`;
+};

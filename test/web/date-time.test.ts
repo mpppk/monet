@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   formatStartAt,
   formatStartTime,
+  formatSuggestedTime,
   parseLocalDateTimeInput,
   toLocalDateTimeInput,
 } from "../../src/web/lib/date-time.ts";
@@ -32,4 +33,14 @@ describe("日時の入力と表示（#443）", () => {
       "2027/1/5 09:30",
     );
   });
+});
+
+test("スヌーズの候補の日時は曜日を付け、今年でなければ年も付ける（#445）", () => {
+  const now = new Date(2026, 11, 3, 10, 0);
+  expect(formatSuggestedTime(new Date(2026, 11, 11, 13, 0), now)).toBe(
+    "12/11（金）13:00",
+  );
+  expect(formatSuggestedTime(new Date(2027, 0, 8, 9, 30), now)).toBe(
+    "2027/1/8（金）09:30",
+  );
 });
