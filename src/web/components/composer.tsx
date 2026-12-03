@@ -8,6 +8,7 @@ import {
   ListPlus,
   Square,
   X,
+  Zap,
 } from "lucide-react";
 import {
   type ClipboardEvent,
@@ -67,6 +68,7 @@ export const Composer = ({
   toolbar,
   onSubmit,
   onQueue,
+  onSendNow,
   onStop,
   branchSend,
   onCollapse,
@@ -92,6 +94,11 @@ export const Composer = ({
     images: ImageAttachment[],
   ) => undefined | Promise<boolean>;
   onQueue?: (text: string, images: ImageAttachment[]) => void;
+  /**
+   * 予約にせず、すぐに送る（#444）。予約になるとき（生成中など）だけ、送信のメニューに出す。
+   * 生成中なら今の回答を止めて送る。
+   */
+  onSendNow?: ((text: string, images: ImageAttachment[]) => void) | undefined;
   onStop?: () => void;
   branchSend?: BranchSend | undefined;
   /** 入力欄を閉じる（#272）。あれば「入力欄を閉じる」を出す。 */
@@ -210,6 +217,13 @@ export const Composer = ({
       const sent = onSubmit(input.trim(), images);
       if (sent !== undefined && !(await sent)) return;
     }
+    clear();
+  };
+
+  /** 予約にせず、すぐに送る（#444）。 */
+  const submitNow = () => {
+    if (!queue || onSendNow === undefined || !hasContent) return;
+    onSendNow(input.trim(), images);
     clear();
   };
 
@@ -528,28 +542,52 @@ export const Composer = ({
             <ArrowUp />
           </Button>
         )}
-        {branchSend !== undefined && (
+        {(branchSend !== undefined || (queue && onSendNow !== undefined)) && (
           <DropdownMenu
             label="送信のメニュー"
             icon={<ChevronUp />}
             triggerClassName="size-8 text-muted-foreground"
             placement="above"
             items={[
-              {
-                label: "現在地を維持して送信",
-                icon: <GitBranch />,
-                shortcut: BRANCH_SEND_SHORTCUT,
-                disabled: branchSend.blocker !== undefined || !hasContent,
-                title:
-                  branchSend.blocker ??
-                  (hasContent
-                    ? "今の現在地から分岐した新しい会話に送り、回答をサイドチャットに出します。メインの会話と現在地はそのまま"
-                    : "送るメッセージを入力してください"),
-                onSelect: () => {
-                  void submitToBranch();
-                  textarea.current?.focus();
-                },
-              },
+              ...(queue && onSendNow !== undefined
+                ? [
+                    {
+                      label: busy
+                        ? "今の回答を止めてすぐに送る"
+                        : "予約より先にすぐに送る",
+                      icon: <Zap />,
+                      disabled: !hasContent,
+                      title: hasContent
+                        ? busy
+                          ? "今の回答を止めて、このメッセージを先に送ります。ほかの予約は、その回答のあとに順に送ります"
+                          : "予約より先に、このメッセージをすぐに送ります"
+                        : "送るメッセージを入力してください",
+                      onSelect: () => {
+                        submitNow();
+                        textarea.current?.focus();
+                      },
+                    },
+                  ]
+                : []),
+              ...(branchSend === undefined
+                ? []
+                : [
+                    {
+                      label: "現在地を維持して送信",
+                      icon: <GitBranch />,
+                      shortcut: BRANCH_SEND_SHORTCUT,
+                      disabled: branchSend.blocker !== undefined || !hasContent,
+                      title:
+                        branchSend.blocker ??
+                        (hasContent
+                          ? "今の現在地から分岐した新しい会話に送り、回答をサイドチャットに出します。メインの会話と現在地はそのまま"
+                          : "送るメッセージを入力してください"),
+                      onSelect: () => {
+                        void submitToBranch();
+                        textarea.current?.focus();
+                      },
+                    },
+                  ]),
             ]}
           />
         )}

@@ -5542,6 +5542,85 @@ test("生成中に予約したメッセージは回答のあとに順に送ら�
   await expect(page.getByText("了解: 止めたあと")).toHaveCount(0);
 });
 
+test("予約を選んでマージすると 1 つのメッセージとして送り、「すぐに送る」は今の回答を止めて先に送る（#444）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const main = page.getByRole("main");
+  const panel = page.getByRole("region", { name: "予約したメッセージ" });
+  const rows = panel.getByRole("listitem");
+
+  // 予約を 3 件積み、停止して一時停止にしてからマージする
+  await send(page, "ゆっくり数えて");
+  await expect(page.getByRole("button", { name: "停止" })).toBeVisible();
+  await send(page, "予約A");
+  await send(page, "予約B");
+  await send(page, "予約C");
+  await expect(panel).toContainText("予約 3 件");
+  await page.getByRole("button", { name: "停止" }).click();
+  await expect(panel).toContainText("一時停止中");
+
+  await panel.getByRole("button", { name: "マージ…" }).click();
+  const merge = panel.getByRole("button", { name: /件をマージ$/ });
+  await expect(merge).toBeDisabled();
+  await panel
+    .getByRole("checkbox", { name: "2 件目の予約をマージに含める" })
+    .check();
+  await panel
+    .getByRole("checkbox", { name: "1 件目の予約をマージに含める" })
+    .check();
+  await expect(merge).toHaveText("2 件をマージ");
+  await merge.click();
+  await expect(panel).toContainText("予約 2 件");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("予約A");
+  await expect(rows.first()).toContainText("予約B");
+  await expect(rows.nth(1)).toContainText("予約C");
+  // 再読み込みしても、マージした予約が残る
+  await page.reload();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("予約A");
+  await expect(rows.first()).toContainText("予約B");
+
+  // 再開すると、A と B を 1 つの質問として送ってから C を送る
+  await panel.getByRole("button", { name: "再開" }).click();
+  await expect(main.getByText("了解: 予約C")).toBeVisible({ timeout: 15_000 });
+  await idle(page);
+  const merged = main.locator("[data-user-message]").filter({
+    hasText: "予約A",
+  });
+  await expect(merged).toHaveCount(1);
+  await expect(merged).toContainText("予約B");
+  let text = (await main.textContent()) ?? "";
+  expect(text.indexOf("了解: 予約A")).toBeLessThan(text.indexOf("予約C"));
+
+  // 生成中に「すぐに送る」と、今の回答を止めて先に送り、予約はそのあとに送る
+  await send(page, "もう一度ゆっくり数えて");
+  await expect(page.getByRole("button", { name: "停止" })).toBeVisible();
+  await send(page, "予約D");
+  await expect(panel).toContainText("予約 1 件");
+  await openComposer(page);
+  await page
+    .getByRole("textbox", { name: "メッセージ", exact: true })
+    .fill("急ぎ");
+  await page.getByRole("button", { name: "送信のメニュー" }).click();
+  await page
+    .getByRole("menuitem", { name: "今の回答を止めてすぐに送る" })
+    .click();
+  await expect(main.getByText("了解: 予約D")).toBeVisible({ timeout: 15_000 });
+  await idle(page);
+  text = (await main.textContent()) ?? "";
+  const restart = text.indexOf("もう一度ゆっくり数えて");
+  const urgent = text.indexOf("了解: 急ぎ");
+  expect(restart).toBeGreaterThan(-1);
+  expect(urgent).toBeGreaterThan(restart);
+  // 止めた回答は最後（40）まで流れていない
+  expect(text.slice(restart, urgent)).not.toContain("40");
+  expect(urgent).toBeLessThan(text.indexOf("予約D"));
+  await expect(panel).toHaveCount(0);
+});
+
 test("プロンプトキャッシュの推定残り時間を表示し、モデルを変えると不明になる", async ({
   page,
 }) => {

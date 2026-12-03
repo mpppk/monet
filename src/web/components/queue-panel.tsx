@@ -1,4 +1,12 @@
-import { CircleAlert, ListOrdered, Pause, Pencil, Play, X } from "lucide-react";
+import {
+  CircleAlert,
+  ListOrdered,
+  Merge,
+  Pause,
+  Pencil,
+  Play,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import { quotesOf } from "../../chat/quote.ts";
@@ -25,12 +33,17 @@ const extrasOf = (parts: unknown[]): string => {
 const QueueRow = ({
   item,
   index,
+  selection,
   onUpdate,
   onRemove,
   onRelease,
 }: {
   item: QueueItem;
   index: number;
+  /** マージする予約を選んでいる間（#444）の、この予約を選んだか・選び直す。 */
+  selection?:
+    | { selected: boolean; onToggle: (selected: boolean) => void }
+    | undefined;
   onUpdate: (text: string) => Promise<void>;
   onRemove: () => Promise<void>;
   onRelease: () => Promise<void>;
@@ -44,6 +57,21 @@ const QueueRow = ({
   return (
     <li className="flex flex-col gap-1 rounded-md border bg-background px-3 py-2">
       <div className="flex items-start gap-2">
+        {selection !== undefined && (
+          <input
+            type="checkbox"
+            className="mt-1 size-3.5 shrink-0 accent-primary"
+            aria-label={`${index + 1} 件目の予約をマージに含める`}
+            title={
+              item.status === "pending"
+                ? undefined
+                : "送信中の予約と、送信済みか確認できない予約はマージできません"
+            }
+            disabled={item.status !== "pending"}
+            checked={selection.selected}
+            onChange={(event) => selection.onToggle(event.target.checked)}
+          />
+        )}
         <span className="mt-0.5 shrink-0 text-muted-foreground text-xs">
           {index + 1}.
         </span>
@@ -59,7 +87,7 @@ const QueueRow = ({
             {text === "" ? "（本文なし）" : text}
           </span>
         )}
-        {!editing && !sending && (
+        {!editing && !sending && selection === undefined && (
           <span className="flex shrink-0 gap-1">
             {text !== "" && (
               <Button
@@ -135,15 +163,25 @@ export const QueuePanel = ({
   onRemove,
   onRelease,
   onResume,
+  onMerge,
 }: {
   state: QueueState;
   onUpdate: (id: string, text: string) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
   onRelease: (id: string) => Promise<void>;
   onResume: () => Promise<void>;
+  /** 選んだ予約をマージする（#444）。 */
+  onMerge?: ((ids: string[]) => Promise<void>) | undefined;
 }) => {
+  /** マージする予約を選んでいる間は、選んだ予約の id。選んでいないときは undefined。 */
+  const [selected, setSelected] = useState<ReadonlySet<string>>();
   if (state.items.length === 0) return null;
   const held = state.items.some((item) => item.status === "held");
+  const mergeable = state.items.filter((item) => item.status === "pending");
+  // 送られて消えた予約は、選んだものから外して数える
+  const chosen = mergeable.filter((item) => selected?.has(item.id) === true);
+  const canChoose = onMerge !== undefined && mergeable.length >= 2;
+  const selecting = selected !== undefined && canChoose;
   return (
     <section
       aria-label="予約したメッセージ"
@@ -160,7 +198,49 @@ export const QueuePanel = ({
             ? `予約 ${state.items.length} 件（一時停止中）`
             : `予約 ${state.items.length} 件。今の回答が終わったあとに順に送ります。`}
         </span>
-        {state.paused && (
+        {selecting ? (
+          <>
+            <Button
+              size="sm"
+              className="h-7"
+              disabled={chosen.length < 2}
+              title={
+                chosen.length < 2
+                  ? "マージする予約を 2 件以上選んでください"
+                  : ""
+              }
+              onClick={() => {
+                setSelected(undefined);
+                void onMerge?.(chosen.map((item) => item.id));
+              }}
+            >
+              <Merge className="size-3.5" />
+              {chosen.length} 件をマージ
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7"
+              onClick={() => setSelected(undefined)}
+            >
+              キャンセル
+            </Button>
+          </>
+        ) : (
+          canChoose && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7"
+              title="予約を選んで 1 つのメッセージにまとめます"
+              onClick={() => setSelected(new Set())}
+            >
+              <Merge className="size-3.5" />
+              マージ…
+            </Button>
+          )
+        )}
+        {state.paused && !selecting && (
           <Button
             size="sm"
             className="h-7"
@@ -173,6 +253,12 @@ export const QueuePanel = ({
           </Button>
         )}
       </div>
+      {selecting && (
+        <p className="text-muted-foreground text-xs">
+          1
+          つのメッセージにまとめる予約を選んでください。本文は送る順に空行を挟んでつなぎ、画像・引用はすべて引き継ぎます。まとめた予約は、選んだうち最初の予約の位置に入ります。
+        </p>
+      )}
       {state.paused && (
         <p className="text-muted-foreground text-xs">
           停止・エラー・サーバの再起動のため、予約の送信を止めています。内容を確かめてから再開してください。
@@ -184,6 +270,20 @@ export const QueuePanel = ({
             key={item.id}
             item={item}
             index={index}
+            selection={
+              selecting
+                ? {
+                    selected: selected.has(item.id),
+                    onToggle: (next) =>
+                      setSelected((current) => {
+                        const updated = new Set(current);
+                        if (next) updated.add(item.id);
+                        else updated.delete(item.id);
+                        return updated;
+                      }),
+                  }
+                : undefined
+            }
             onUpdate={(text) => onUpdate(item.id, text)}
             onRemove={() => onRemove(item.id)}
             onRelease={() => onRelease(item.id)}

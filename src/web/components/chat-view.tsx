@@ -1771,6 +1771,25 @@ export const ChatView = ({
     });
   };
 
+  /** 予約にせず、すぐに送る（#444）。生成中ならサーバが今の回答を止めて、先に送る。 */
+  const sendNow = (text: string, images: ImageAttachment[]) => {
+    requestNotificationPermission();
+    const parts = partsOf(text, images);
+    quoteSent();
+    // 止める回答は、停止したときと同じく作業の経過を畳まない（#300）
+    const last = messages.at(-1);
+    if (busy && last?.role === "assistant") {
+      setInterrupted((current) => new Set(current).add(last.id));
+    }
+    void queueAction(async () => {
+      const { id } = await api.queue.sendNow({
+        chatId: chat.id,
+        message: { id: crypto.randomUUID(), role: "user", parts },
+      });
+      queue.track(id);
+    });
+  };
+
   const submit = (text: string, images: ImageAttachment[]) => {
     if (creatingBranch) return;
     // 生成中に選んだ起点（#423）からは、生成中でも送れる（サイドチャットで生成する）
@@ -2628,6 +2647,13 @@ export const ChatView = ({
               onResume={() =>
                 queueAction(() => api.queue.resume({ chatId: chat.id }))
               }
+              onMerge={(ids) =>
+                queueAction(async () => {
+                  const kept = await api.queue.merge({ chatId: chat.id, ids });
+                  // マージで消えた予約は、送られたものとして扱わない
+                  for (const id of ids) if (id !== kept.id) queue.forget(id);
+                })
+              }
             />
           )}
           {queueError !== undefined && (
@@ -2743,6 +2769,7 @@ export const ChatView = ({
             }
             onSubmit={submit}
             onQueue={enqueue}
+            onSendNow={sendNow}
             onStop={onStop}
           />
           <div className="mx-auto mt-1.5 flex max-w-3xl items-center justify-between gap-3 px-2">

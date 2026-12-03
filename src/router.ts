@@ -192,6 +192,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   GoalRunAlreadyActiveError: "CONFLICT",
   GoalRunNotActiveError: "CONFLICT",
   QueuedMessageNotFoundError: "NOT_FOUND",
+  QueueMergeError: "CONFLICT",
   WikiPageNotFoundError: "NOT_FOUND",
   WikiPageUnavailableError: "NOT_FOUND",
   WikiChatTaskError: "BAD_REQUEST",
@@ -2177,6 +2178,44 @@ export const router = {
         // Claude の質問（AskUserQuestion）に答えずにチャットで返信したら、質問は未回答として返す（#422）
         context.approvals.dismissQuestions(input.chatId, "replied_in_chat");
         context.queueDispatcher.dispatch(input.chatId);
+        return { id: item.id };
+      }),
+    /**
+     * 予約せずにすぐ送る（#444）。生成中なら今の回答を止めて、このメッセージを先に送る。
+     * ほかの予約はそのまま残り、このメッセージの回答のあとに順に送る。
+     */
+    sendNow: base
+      .input(z.object({ chatId: z.string().min(1), message: userMessage }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(context.chats.getChat(input.chatId), ERROR_CODES);
+        const item = await unwrapForOrpc(
+          context.queue.addFirst({
+            id: input.message.id,
+            chatId: input.chatId,
+            parts: input.message.parts,
+          }),
+          ERROR_CODES,
+        );
+        context.approvals.dismissQuestions(input.chatId, "replied_in_chat");
+        context.queueDispatcher.sendNow(input.chatId, item.id);
+        return { id: item.id };
+      }),
+    /**
+     * 予約をマージする（#444）。選んだ予約のうち最初のものの位置に、本文を空行でつなぎ、
+     * 画像・引用をすべて引き継いだ 1 件にする。
+     */
+    merge: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          ids: z.array(z.string().min(1)).min(2),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const item = await unwrapForOrpc(
+          context.queue.merge(input.chatId, input.ids),
+          ERROR_CODES,
+        );
         return { id: item.id };
       }),
     /** 送る前の予約の本文を書き換える（画像や引用はそのまま）。 */
