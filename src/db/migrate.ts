@@ -79,6 +79,9 @@ import scopedNotes from "./migrations/0030_scoped_notes.sql" with {
 import taskRecommendations from "./migrations/0031_task_recommendations.sql" with {
   type: "text",
 };
+import taskStartAt from "./migrations/0032_task_start_at.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -117,6 +120,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0029_task_manager_chats", sql: taskManagerChats },
   { name: "0030_scoped_notes", sql: scopedNotes },
   { name: "0031_task_recommendations", sql: taskRecommendations },
+  { name: "0032_task_start_at", sql: taskStartAt },
 ];
 
 /**

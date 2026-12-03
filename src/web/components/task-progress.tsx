@@ -16,6 +16,11 @@ import {
   type TaskPriority,
 } from "../../task/priority.ts";
 import { type AutosaveState, createAutosaver } from "../lib/autosave.ts";
+import {
+  formatStartAt,
+  parseLocalDateTimeInput,
+  toLocalDateTimeInput,
+} from "../lib/date-time.ts";
 import { useEditSession, useFlushOnFinish } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
@@ -45,8 +50,13 @@ type ProgressFields = {
   progressNote: string;
   nextAction: string;
   dueDate: string;
+  /** 開始日時（#443）。入力欄の値（ローカル時刻の YYYY-MM-DDTHH:mm）。未設定は空。 */
+  startAt: string;
   priority: TaskPriority | "";
 };
+
+const startAtInput = (value: Date | string | null): string =>
+  value === null ? "" : toLocalDateTimeInput(new Date(value));
 
 /** 自動保存の状態の表示（#301）。 */
 const SaveStatus = ({
@@ -183,6 +193,7 @@ export const TaskProgress = ({
   const [note, setNote] = useState(task.progressNote);
   const [next, setNext] = useState(task.nextAction);
   const [dueDate, setDueDate] = useState(task.dueDate ?? "");
+  const [startAt, setStartAt] = useState(startAtInput(task.startAt));
   const [saveState, setSaveState] = useState<AutosaveState>("idle");
   const [statusError, setStatusError] = useState<string>();
   const [priority, setPriority] = useState(task.priority ?? "");
@@ -194,15 +205,19 @@ export const TaskProgress = ({
         progressNote: task.progressNote,
         nextAction: task.nextAction,
         dueDate: task.dueDate ?? "",
+        startAt: startAtInput(task.startAt),
         priority: task.priority ?? "",
       },
       // ゴールは前後の空白を取り除いて保存する（taskProgressFields）
       normalize: (key, value) => (key === "nextAction" ? value.trim() : value),
-      save: async ({ dueDate, priority, ...changes }, extra) => {
+      save: async ({ dueDate, startAt, priority, ...changes }, extra) => {
         const saved = await api.tasks.updateProgress({
           id: task.id,
           ...changes,
           ...(dueDate === undefined ? {} : { dueDate: dueDate || null }),
+          ...(startAt === undefined
+            ? {}
+            : { startAt: parseLocalDateTimeInput(startAt) ?? null }),
           ...(priority === undefined ? {} : { priority: priority || null }),
           ...extra,
         });
@@ -211,6 +226,7 @@ export const TaskProgress = ({
           progressNote: saved.progressNote,
           nextAction: saved.nextAction,
           dueDate: saved.dueDate ?? "",
+          startAt: startAtInput(saved.startAt),
           priority: saved.priority ?? "",
         };
       },
@@ -223,13 +239,22 @@ export const TaskProgress = ({
       progressNote: task.progressNote,
       nextAction: task.nextAction,
       dueDate: task.dueDate ?? "",
+      startAt: startAtInput(task.startAt),
       priority: task.priority ?? "",
     });
     if (adopted.includes("progressNote")) setNote(task.progressNote);
     if (adopted.includes("nextAction")) setNext(task.nextAction);
     if (adopted.includes("dueDate")) setDueDate(task.dueDate ?? "");
+    if (adopted.includes("startAt")) setStartAt(startAtInput(task.startAt));
     if (adopted.includes("priority")) setPriority(task.priority ?? "");
-  }, [saver, task.progressNote, task.nextAction, task.dueDate, task.priority]);
+  }, [
+    saver,
+    task.progressNote,
+    task.nextAction,
+    task.dueDate,
+    task.startAt,
+    task.priority,
+  ]);
   // 画面を移るとき（タスクを閉じる・別の画面に移る）は、待っている変更をすぐ保存する
   useEffect(
     () => () => {
@@ -246,6 +271,11 @@ export const TaskProgress = ({
   const changeDueDate = (value: string) => {
     setDueDate(value);
     saver.set("dueDate", value);
+    void saver.flush();
+  };
+  const changeStartAt = (value: string) => {
+    setStartAt(value);
+    saver.set("startAt", value);
     void saver.flush();
   };
 
@@ -388,6 +418,37 @@ export const TaskProgress = ({
             onClick={() => changeDueDate("")}
           >
             期限を解除
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <label className="flex items-center gap-3">
+          <span className="w-24 shrink-0 text-muted-foreground">開始日時</span>
+          <input
+            type="datetime-local"
+            min="0001-01-01T00:00"
+            max="9999-12-31T23:59"
+            className="rounded-md border bg-background px-2 py-1.5 [color-scheme:light] dark:[color-scheme:dark]"
+            value={startAt}
+            onChange={(event) => {
+              const { value } = event.target;
+              // 入力途中（日付だけ・時刻だけ）の値は保存しない
+              if (
+                event.target.validity.valid &&
+                (value === "" || parseLocalDateTimeInput(value) !== undefined)
+              )
+                changeStartAt(value);
+            }}
+          />
+        </label>
+        {startAt !== "" && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => changeStartAt("")}
+          >
+            開始日時を解除
           </Button>
         )}
       </div>
@@ -557,6 +618,13 @@ const TaskProgressView = ({
       {task.priority !== null && (
         <ViewRow label="優先度" field="priority">
           {TASK_PRIORITY_LABELS[task.priority]}
+        </ViewRow>
+      )}
+      {task.startAt !== null && (
+        <ViewRow label="開始日時" field="startAt">
+          <time dateTime={new Date(task.startAt).toISOString()}>
+            {formatStartAt(task.startAt)}
+          </time>
         </ViewRow>
       )}
       {task.dueDate !== null && (

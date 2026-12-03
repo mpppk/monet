@@ -41,10 +41,11 @@ import type {
   TaskDto,
   WikiDto,
 } from "../../router.ts";
+import { formatStartTime } from "../lib/date-time.ts";
 import { type ChatGroup, groupChats } from "../lib/groups.ts";
 import { registerSavedFilterSwitch } from "../lib/saved-filter-switch.ts";
 import { TagsContext } from "../lib/tags.ts";
-import { sortTasks } from "../lib/task-sort.ts";
+import { sortsByStartAt, sortTasks } from "../lib/task-sort.ts";
 import {
   registerTaskThreadToggle,
   type TaskThreadToggleTarget,
@@ -691,6 +692,7 @@ export const Sidebar = ({
   );
   const filter = filterState.current;
   const filtering = !isEmptyFilter(filter);
+  const showStartTime = sortsByStartAt(filterState.sort);
   /** 未所属のスレッドに使う条件があるか（タスクについての条件だけなら、ふだんどおり出す。#377）。 */
   const unassignedFiltering = !isEmptyFilter(withoutTaskConditions(filter));
   /** 「未所属のスレッド」の行を出すか（#362）。 */
@@ -808,6 +810,7 @@ export const Sidebar = ({
       environmentId: owner?.environmentId ?? null,
       taskStatus: owner?.status ?? null,
       tagIds: owner?.tags.map((tag) => tag.id) ?? [],
+      startAt: owner?.startAt ?? null,
       threadState: threadStateOf(group.branches, unreadChatIds),
       archived: group.branches.some((chat) => chat.archivedAt !== null),
     };
@@ -833,6 +836,7 @@ export const Sidebar = ({
           environmentId: item.environmentId,
           taskStatus: item.status,
           tagIds: item.tags.map((tag) => tag.id),
+          startAt: item.startAt,
         }),
     ),
     filterState.sort,
@@ -984,6 +988,17 @@ export const Sidebar = ({
         group.branches.some((chat) => unreadChatIds.has(chat.id)),
     );
     const pinned = pinnedIds.has(item.id);
+    // 開始日時の順に並べている間は、名前の前に開始時刻を出す（#443）
+    const startTime =
+      showStartTime && item.startAt !== null ? (
+        <time
+          data-task-start
+          dateTime={new Date(item.startAt).toISOString()}
+          className="shrink-0 text-muted-foreground text-xs tabular-nums"
+        >
+          {formatStartTime(item.startAt)}
+        </time>
+      ) : undefined;
     const badges = [
       ...(pinned
         ? [
@@ -1037,13 +1052,18 @@ export const Sidebar = ({
           // 名前を押すとタスクの概要を開く（開閉の状態は変えない。#312）
           onOpen={() => onOpenTask(item.id)}
           icon={<LayoutDashboard />}
-          {...(item.priority !== null
+          {...(item.priority !== null || startTime !== undefined
             ? {
                 prefix: (
-                  <TaskPriorityIcon
-                    priority={item.priority}
-                    className="size-3.5"
-                  />
+                  <>
+                    {startTime}
+                    {item.priority !== null && (
+                      <TaskPriorityIcon
+                        priority={item.priority}
+                        className="size-3.5"
+                      />
+                    )}
+                  </>
                 ),
               }
             : {})}

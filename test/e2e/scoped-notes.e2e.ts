@@ -338,3 +338,92 @@ test.describe("回答からスレッド限定・タスク限定ノートを作�
     }
   });
 });
+
+test("タスク概要の「このタスクのノート」にタスク限定ノートを一覧し、右側のペインで開ける（#447）", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const create = async (name: string) => {
+    const res = await page.request.post("/orpc/tasks/create", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json: { name } },
+    });
+    expect(res.ok()).toBe(true);
+    return (await res.json()).json as { id: string };
+  };
+  const taskA = await create(`ノート一覧A-${Date.now()}`);
+  const taskB = await create(`ノート一覧B-${Date.now()}`);
+  // Wiki のノートは一覧に出さない
+  const wikiRes = await page.request.post("/orpc/wiki/create", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: {
+      json: { taskId: taskA.id, title: "Wiki のノート", aliases: [], body: "" },
+    },
+  });
+  expect(wikiRes.ok()).toBe(true);
+
+  // タスク A の概要を開いておく。まだタスク限定ノートが無いので欄は出ない
+  await page.goto(`/t/${taskA.id}`);
+  const list = page.getByRole("list", { name: "このタスクのノート" });
+  await expect(
+    page.getByRole("button", { name: "新しいスレッド", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "このタスクのノート" }),
+  ).toHaveCount(0);
+
+  // 別のタブで、タスク A のスレッドの回答からタスク限定ノートを作る
+  const other = await context.newPage();
+  await open(other);
+  await createNewThreadFor(other, `li[data-task-id="${taskA.id}"]`);
+  await send(other, "サーキットブレーカーについて");
+  const main = other.getByRole("main");
+  const answer = main.locator("[data-assistant-message]").last();
+  await expect(answer).toContainText("サーキットブレーカーについて");
+  await selectTextIn(answer, "サーキットブレーカー");
+  const popup = main.getByRole("toolbar", { name: "選択範囲の操作" });
+  await popup.getByRole("button", { name: "ノートを作成" }).click();
+  await popup.getByRole("menuitem", { name: "このタスクだけに作成" }).click();
+  await expect(
+    main.locator("button[data-wiki-term]", { hasText: "サーキットブレーカー" }),
+  ).toBeVisible();
+  // スレッド限定ノートは、未所属のスレッドで作る（タスクの一覧には出ない）
+  await createNewThreadFor(other, "li[data-unassigned]");
+  await send(other, "スレッド限定の語について");
+  const unassignedAnswer = main.locator("[data-assistant-message]").last();
+  await expect(unassignedAnswer).toContainText("スレッド限定の語について");
+  await selectTextIn(unassignedAnswer, "スレッド限定の語");
+  await popup.getByRole("button", { name: "ノートを作成" }).click();
+  await popup.getByRole("menuitem", { name: "このスレッドだけに作成" }).click();
+  await expect(
+    main.locator("button[data-wiki-term]", { hasText: "スレッド限定の語" }),
+  ).toBeVisible();
+  await other.close();
+
+  // 開き直さなくても一覧に出る。Wiki・スレッド限定のノートは出ない
+  await expect(list.getByRole("button")).toHaveCount(1, { timeout: 10_000 });
+  const item = list.getByRole("button", { name: /サーキットブレーカー/ });
+  await expect(item).toBeVisible();
+  await expect(list).not.toContainText("Wiki のノート");
+  await expect(list).not.toContainText("スレッド限定の語");
+
+  // 押すと右側のペインで開く。ヘッダーは「タスク限定ノート」
+  await item.click();
+  const pane = page.getByRole("complementary", { name: "ノート" });
+  await expect(pane).toContainText("タスク限定ノート");
+  await expect(pane).toContainText("サーキットブレーカー は回答に出てきた語。");
+  await expect(item).toHaveAttribute("aria-current", "true");
+  await pane.getByRole("button", { name: "ノートを閉じる" }).click();
+  await expect(pane).toHaveCount(0);
+  await expect(item).toBeFocused();
+
+  // 別のタスクの概要には出ない
+  await page.goto(`/t/${taskB.id}`);
+  await expect(
+    page.getByRole("button", { name: "新しいスレッド", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "このタスクのノート" }),
+  ).toHaveCount(0);
+});

@@ -2,14 +2,23 @@ import { Clock } from "lucide-react";
 import { useState } from "react";
 import type { TaskDto } from "../../router.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget } from "../../task/snooze.ts";
+import { formatStartTime, toLocalDateTimeInput } from "../lib/date-time.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime, TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { Button } from "./ui/button.tsx";
 
-const localDateTime = (date: Date) =>
-  new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
+const localDateTime = toLocalDateTimeInput;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * 開始日時（#443）から決めるスヌーズの終了日時の選択肢。「前日」は開始日時のちょうど 24 時間前。
+ */
+export const START_AT_SNOOZE_OPTIONS = [
+  { label: "開始日時の 1 時間前", before: HOUR_MS },
+  { label: "開始日時の 3 時間前", before: 3 * HOUR_MS },
+  { label: "開始日時の前日", before: 24 * HOUR_MS },
+] as const;
 
 export const TaskSnooze = ({
   api,
@@ -114,6 +123,38 @@ export const TaskSnooze = ({
             void save({ until: until.toISOString(), target: draft.target });
           }}
         >
+          {task.startAt !== null && (
+            <fieldset className="flex w-full flex-wrap items-center gap-1.5">
+              <legend className="sr-only">開始日時から選ぶ</legend>
+              {START_AT_SNOOZE_OPTIONS.map((option) => {
+                const until = new Date(
+                  new Date(task.startAt ?? 0).getTime() - option.before,
+                );
+                // すでに過ぎた日時は選べない
+                const past = until.getTime() <= Date.now();
+                const value = localDateTime(until);
+                return (
+                  <Button
+                    key={option.label}
+                    type="button"
+                    variant={
+                      draft.localUntil === value ? "secondary" : "outline"
+                    }
+                    size="sm"
+                    disabled={saving || past}
+                    aria-pressed={draft.localUntil === value}
+                    title={past ? "すでに過ぎた日時です" : undefined}
+                    onClick={() => setDraft({ ...draft, localUntil: value })}
+                  >
+                    {option.label}
+                    <span className="text-muted-foreground text-xs">
+                      {formatStartTime(until)}
+                    </span>
+                  </Button>
+                );
+              })}
+            </fieldset>
+          )}
           <label className="flex flex-col gap-1">
             <span className="text-muted-foreground">終了日時</span>
             <input
