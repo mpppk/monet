@@ -242,3 +242,120 @@ describe("タスクのツール（#187）", () => {
     expect(TASK_TOOL_INSTRUCTIONS).toContain("利用者が明示的に求めたときだけ");
   });
 });
+
+describe("スヌーズのツール（#458）", () => {
+  /** 2026-12-03 10:00（UTC）に呼んでいる。 */
+  const NOW = new Date("2026-12-03T10:00:00Z");
+  const setupSnooze = () => {
+    const opened = openDatabase(":memory:");
+    if (Result.isFailure(opened)) throw opened.error;
+    const events: { before: string; after: string; source: string }[] = [];
+    const tasks = createTaskRepository(opened.value.db, {
+      onProgressSaved: (before, after, origin) =>
+        events.push({
+          before: before.status,
+          after: after.status,
+          source: origin.source,
+        }),
+    });
+    const task = unwrap(
+      tasks.createTask({ name: "最終面接", directories: ["/work"] }),
+    );
+    unwrap(tasks.updateProgress(task.id, { status: "in_progress" }));
+    events.length = 0;
+    const handlers = createTaskToolHandlers(
+      { tasks, now: () => NOW },
+      task.id,
+      { source: "chat", chatId: "chat-1" },
+    );
+    return { tasks, task, handlers, events };
+  };
+
+  test("終了日時まで保留にし、終了後の状態を省くとスヌーズ前の状態に戻す。会話からの変更として通知する", () => {
+    const { tasks, task, handlers, events } = setupSnooze();
+    const text = unwrap(handlers.snoozeTask({ until: "2026-12-11T03:00:00Z" }));
+    expect(text).toContain("タスクをスヌーズしました。");
+    expect(text).toContain("終了後の状態: 進行中（in_progress）");
+    const saved = unwrap(tasks.getTask(task.id));
+    expect(saved).toMatchObject({
+      status: "on_hold",
+      snoozeTarget: "in_progress",
+    });
+    expect(saved.snoozedUntil?.toISOString()).toBe("2026-12-11T03:00:00.000Z");
+    expect(events).toEqual([
+      { before: "in_progress", after: "on_hold", source: "chat" },
+    ]);
+    // get_task でスヌーズと現在日時を読める
+    const info = unwrap(handlers.getTask());
+    expect(info).toMatch(
+      /スヌーズ: \S+ まで（終了後の状態: 進行中（in_progress））/,
+    );
+    expect(info).toContain("現在日時: ");
+  });
+
+  test("スヌーズ中に変更すると予約を差し替え、終了後の状態は前の予約を引き継ぐ。解除すると保留のまま予約だけ消す", () => {
+    const { tasks, task, handlers } = setupSnooze();
+    unwrap(
+      handlers.snoozeTask({
+        until: "2026-12-11T03:00:00Z",
+        resume_status: "needs_review",
+      }),
+    );
+    const changed = unwrap(
+      handlers.snoozeTask({ until: "2026-12-11T12:00:00+09:00" }),
+    );
+    expect(changed).toContain("スヌーズを変更しました。");
+    expect(unwrap(tasks.getTask(task.id))).toMatchObject({
+      status: "on_hold",
+      snoozeTarget: "needs_review",
+    });
+    expect(unwrap(tasks.getTask(task.id)).snoozedUntil?.toISOString()).toBe(
+      "2026-12-11T03:00:00.000Z",
+    );
+
+    expect(unwrap(handlers.snoozeTask({ cancel: true }))).toContain(
+      "スヌーズを解除しました。状態は 保留（on_hold） のままです。",
+    );
+    expect(unwrap(tasks.getTask(task.id))).toMatchObject({
+      status: "on_hold",
+      snoozedUntil: null,
+      snoozeTarget: null,
+    });
+    expect(unwrap(handlers.getTask())).toContain("スヌーズ: （なし）");
+    expect(unwrap(handlers.snoozeTask({ cancel: true }))).toContain(
+      "スヌーズは設定されていません",
+    );
+    // 予約の無い保留からは、戻す状態を指定しないとスヌーズできない
+    expect(
+      reason(handlers.snoozeTask({ until: "2026-12-12T00:00:00Z" })),
+    ).toContain("resume_status");
+  });
+
+  test("タイムゾーンの無い日時・過去の日時・矛盾する指定は、変えずに理由を返す", () => {
+    const { tasks, task, handlers, events } = setupSnooze();
+    expect(
+      reason(handlers.snoozeTask({ until: "2026-12-11T12:00:00" })),
+    ).toContain("タイムゾーン付き");
+    expect(
+      reason(handlers.snoozeTask({ until: "2026-12-03T09:59:00Z" })),
+    ).toContain("現在");
+    expect(reason(handlers.snoozeTask({}))).toContain("until");
+    expect(
+      reason(
+        handlers.snoozeTask({ cancel: true, until: "2026-12-11T03:00:00Z" }),
+      ),
+    ).toContain("cancel");
+    expect(unwrap(tasks.getTask(task.id)).status).toBe("in_progress");
+    expect(events).toEqual([]);
+  });
+
+  test("承認が必要で、表示名と使い方の説明を持つ", () => {
+    expect(TASK_READ_TOOL_NAMES).not.toContain(TASK_TOOL_NAMES.snoozeTask);
+    expect(taskToolLabel(TASK_TOOL_NAMES.snoozeTask)).toBe("タスク: スヌーズ");
+    expect(TASK_TOOL_INSTRUCTIONS).toContain("snooze_task");
+    expect(TASK_TOOL_INSTRUCTIONS).toContain("タイムゾーン付き");
+    expect(TASK_TOOL_INSTRUCTIONS).toContain(
+      "利用者がスヌーズを求めたときだけ",
+    );
+  });
+});
