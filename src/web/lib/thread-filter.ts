@@ -247,36 +247,45 @@ export const showsThread = (
   (fieldsOf(group).has("archived") || !subject.archived) &&
   matchesFilter(group, subject, now);
 
-/** 所属タスクについての条件の項目（未所属のスレッドには使わない。#377）。 */
-export const TASK_FIELDS: ReadonlySet<FilterField> = new Set<FilterField>([
-  "environment",
-  "taskStatus",
-  "tag",
-  "startAt",
-]);
+/**
+ * 未所属のスレッドには使わない条件の項目。所属タスクについての条件（#377）と、スレッドの状態（#472）。
+ * 「未所属のスレッドを表示」をオンにするのは未所属のスレッドを一覧で見たいからなので、
+ * スレッドの状態の条件でも消さない。アーカイブの条件だけを使う。
+ */
+export const UNASSIGNED_IGNORED_FIELDS: ReadonlySet<FilterField> =
+  new Set<FilterField>([
+    "environment",
+    "taskStatus",
+    "tag",
+    "startAt",
+    "threadState",
+  ]);
 
 /**
- * 所属タスクについての条件（環境・タスクの進捗・タグ・開始日時）を取り除いた式（#377）。
- * 条件が無くなったグループも取り除く。AND・OR の組み合わせや入れ子はそのまま残す。
+ * 未所属のスレッドに使う式（#377・#472）。未所属のスレッドに使わない条件（環境・タスクの進捗・タグ・
+ * 開始日時・スレッドの状態）と、それで条件が無くなったグループを取り除く。
+ * AND・OR の組み合わせや入れ子はそのまま残す。
  */
-export const withoutTaskConditions = (group: FilterGroup): FilterGroup => ({
+export const unassignedFilterOf = (group: FilterGroup): FilterGroup => ({
   ...group,
   rules: group.rules.flatMap((item): (FilterRule | FilterGroup)[] => {
-    if (!isGroup(item)) return TASK_FIELDS.has(item.field) ? [] : [item];
-    const inner = withoutTaskConditions(item);
+    if (!isGroup(item)) {
+      return UNASSIGNED_IGNORED_FIELDS.has(item.field) ? [] : [item];
+    }
+    const inner = unassignedFilterOf(item);
     return isEmptyFilter(inner) ? [] : [inner];
   }),
 });
 
 /**
- * 未所属のスレッドを出すか（#377）。所属タスクが無いので、タスクについての条件は使わず、
- * スレッドの状態・アーカイブの条件だけで決める。
+ * 未所属のスレッドを出すか（#377・#472）。タスクについての条件とスレッドの状態の条件は使わず、
+ * アーカイブの条件だけで決める（指定が無ければ、アーカイブしていないスレッドを出す）。
  */
 export const showsUnassignedThread = (
   group: FilterGroup,
   subject: FilterSubject,
   now: Date = new Date(),
-): boolean => showsThread(withoutTaskConditions(group), subject, now);
+): boolean => showsThread(unassignedFilterOf(group), subject, now);
 
 /**
  * スレッドが無くてもタスクを出すか。環境・タスクの進捗だけで絞り込んでいるときだけ、

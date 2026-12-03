@@ -71,7 +71,7 @@ import {
   showsThread,
   showsUnassignedThread,
   threadStateOf,
-  withoutTaskConditions,
+  unassignedFilterOf,
 } from "../lib/thread-filter.ts";
 import { cn } from "../lib/utils.ts";
 import { ChatStatusBadge, UnreadDot } from "./chat-status-badge.tsx";
@@ -701,8 +701,11 @@ export const Sidebar = ({
   const filter = filterState.current;
   const filtering = !isEmptyFilter(filter);
   const showStartTime = sortsByStartAt(filterState.sort);
-  /** 未所属のスレッドに使う条件があるか（タスクについての条件だけなら、ふだんどおり出す。#377）。 */
-  const unassignedFiltering = !isEmptyFilter(withoutTaskConditions(filter));
+  /**
+   * 未所属のスレッドに使う条件（アーカイブ）があるか。タスクについての条件・スレッドの状態だけなら、
+   * ふだんどおり出す（#377・#472）。
+   */
+  const unassignedFiltering = !isEmptyFilter(unassignedFilterOf(filter));
   /** 「未所属のスレッド」の行を出すか（#362）。 */
   const showUnassigned = filterState.showUnassigned;
   /** スレッドの状態で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
@@ -823,7 +826,7 @@ export const Sidebar = ({
       archived: group.branches.some((chat) => chat.archivedAt !== null),
     };
   };
-  // 未所属のスレッドには、タスクについての条件を使わない（#377）
+  // 未所属のスレッドには、タスクについての条件とスレッドの状態の条件を使わない（#377・#472）
   const matchedGroupIds = new Set(
     groups
       .filter((group) =>
