@@ -114,6 +114,8 @@ export const SideChat = ({
   useEffect(() => {
     panel.current?.focus();
   }, []);
+  /** 会話の操作（分岐のマージ。#481）を出すヘッダーの場所。 */
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   // 引用を添えたら、続けて質問を書けるよう入力欄に移る（回答の選択範囲からの質問も。#220）。
   // 会話があれば ChatView が移すので、ここでは最初の質問の入力欄（会話が無いと分かってから出る）だけを扱う
   const composingFirst = conversation === null;
@@ -245,14 +247,17 @@ export const SideChat = ({
             </p>
           )}
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="サイドチャットを閉じる"
-          onClick={onClose}
-        >
-          <X aria-hidden />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <div ref={setActionsSlot} className="flex items-center" />
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="サイドチャットを閉じる"
+            onClick={onClose}
+          >
+            <X aria-hidden />
+          </Button>
+        </div>
       </header>
       {quoteNotice !== undefined && (
         <div
@@ -292,6 +297,7 @@ export const SideChat = ({
           initialMessages={conversation.messages}
           models={models}
           environmentWiki={wiki?.environmentWiki}
+          headerSlot={actionsSlot}
           side
           composerFocusRequest={composerFocusRequest}
           {...(wiki === undefined

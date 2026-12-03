@@ -15,6 +15,11 @@ import {
   createAnswerSummarizer,
 } from "./chat/answer-summary.ts";
 import { createApprovalBroker } from "./chat/approval-broker.ts";
+import {
+  BRANCH_SUMMARY_MODEL,
+  BRANCH_SUMMARY_SETTINGS,
+  createBranchMerger,
+} from "./chat/branch-merge.ts";
 import { createChatService } from "./chat/chat-service.ts";
 import {
   createQueueDispatcher,
@@ -298,6 +303,19 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             })
           ).text,
       });
+      // 分岐のマージの要約も同じく軽い呼び出し（#481）
+      const branchSummaryModel = createClaudeCode({
+        ...providerSettings,
+        ...BRANCH_SUMMARY_SETTINGS,
+      })(BRANCH_SUMMARY_MODEL);
+      const summarizeBranch = async (prompt: string) =>
+        (
+          await generateText({
+            model: branchSummaryModel,
+            prompt,
+            reasoning: "none",
+          })
+        ).text;
       // Wiki ページから始めたスレッドのタイトルも同じく軽い呼び出し（#161）
       const threadTitleModel = createClaudeCode({
         ...providerSettings,
@@ -692,6 +710,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               ),
             }),
             previewLink,
+            branchMerger: createBranchMerger({
+              chats,
+              summarize: summarizeBranch,
+              isRunning: (chatId) => registry.get(chatId) !== undefined,
+            }),
           },
         });
         if (Result.isSuccess(started)) {

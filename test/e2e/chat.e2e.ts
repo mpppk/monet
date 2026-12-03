@@ -11264,3 +11264,134 @@ test("Slack の下書きツールの結果に、宛先・本文と「Slackで開
   await idle(page);
   await expect(card).toHaveCount(0);
 });
+
+test("分岐のやり取りを要約して、分岐元の会話の末尾に取り込み、次の送信で Claude に渡す（#481）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const mainInput = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const sideIdle = () =>
+    expect(side.getByRole("button", { name: "送信", exact: true })).toBeVisible(
+      { timeout: 15_000 },
+    );
+  const dialog = page.getByRole("dialog", { name: "分岐をマージ" });
+  const merged = main.getByRole("region", { name: "分岐から取り込んだ要約" });
+  const openMerge = async () => {
+    await side.getByRole("button", { name: "会話の操作" }).click();
+    await side.getByRole("menuitem", { name: "分岐をマージ" }).click();
+    await expect(dialog).toBeVisible();
+  };
+
+  // 元の会話は A → B、分岐は A → C → D
+  await send(page, "A: 設計案は？");
+  await expect(main.getByText("了解: A: 設計案は？")).toBeVisible();
+  await idle(page);
+  await mainInput.fill("C: 非同期だと？");
+  await mainInput.press("ControlOrMeta+Enter");
+  await expect(side.getByText("了解: C: 非同期だと？")).toBeVisible();
+  await sideIdle();
+  await openSideComposer(side);
+  await sideInput.fill("D: 決めて");
+  await sideInput.press("Enter");
+  await expect(side.getByText("了解: D: 決めて")).toBeVisible();
+  await sideIdle();
+  await send(page, "B: 同期で進めて");
+  await expect(main.getByText("了解: B: 同期で進めて")).toBeVisible();
+  await idle(page);
+
+  // 元の会話には操作メニューを出さない（分岐した会話のメニュー）
+  await expect(main.getByRole("button", { name: "会話の操作" })).toHaveCount(0);
+
+  // 分岐元を取り込み先の初期値にして、共有している A を除いた C・D を要約する
+  await openMerge();
+  await expect(
+    dialog.getByRole("combobox", { name: "取り込み先" }),
+  ).toHaveValue(/.+/);
+  await expect(
+    dialog
+      .getByRole("combobox", { name: "取り込み先" })
+      .locator("option:checked"),
+  ).toHaveText("元の会話（分岐元）");
+  await dialog.getByRole("button", { name: "要約を作成" }).click();
+  await expect(dialog.getByRole("status")).toContainText("要約しています");
+  const summary = dialog.getByRole("textbox", { name: /要約/ });
+  await expect(summary).toHaveValue(
+    "### 結論\n\n- 「C: 非同期だと？」を話した\n- 「D: 決めて」を話した",
+  );
+  await expect(dialog.getByText("要約（2 件の質問")).toBeVisible();
+
+  // 取り消すと、取り込み先には何も足さない
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(merged).toHaveCount(0);
+
+  // プレビューで直してからマージする。回答の生成は始めない
+  await openMerge();
+  await dialog.getByRole("button", { name: "要約を作成" }).click();
+  await expect(summary).toHaveValue(/D: 決めて/);
+  await summary.fill("### 結論\n\n- 非同期で進めると決めた（直した）");
+  await dialog.getByRole("button", { name: "マージ" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(side.getByRole("status")).toContainText(
+    "「元の会話」にマージしました",
+  );
+  await expect(merged).toHaveCount(1);
+  await expect(merged).toContainText("非同期で進めると決めた（直した）");
+  await expect(merged).toContainText("「C: 非同期だと？」の 2 件の質問");
+  await expect(merged).toContainText("次にこの会話で送るときに");
+  // B の回答の後ろに足す
+  await expect(main.locator("[data-message-id]").last()).toContainText(
+    "分岐から取り込んだ要約",
+  );
+  await expect(main.locator("[data-assistant-message]")).toHaveCount(2);
+
+  // もう取り込んだ範囲は、もう一度は取り込めない
+  await openMerge();
+  await dialog.getByRole("button", { name: "要約を作成" }).click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "取り込める内容がありません",
+  );
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+
+  // 要約に失敗したら、何も足さない
+  await openSideComposer(side);
+  await sideInput.fill("要約失敗 のテスト");
+  await sideInput.press("Enter");
+  await expect(side.getByText("了解: 要約失敗 のテスト")).toBeVisible();
+  await sideIdle();
+  await openMerge();
+  await dialog.getByRole("button", { name: "要約を作成" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("要約できませんでした");
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect(merged).toHaveCount(1);
+
+  // リロードしても残り、取り込み先から次に送ると、要約を質問とは別のブロックで渡す
+  await page.reload();
+  await expect(merged).toHaveCount(1);
+  await send(page, "E: 続けて");
+  const answer = main.getByText(/^了解: .*E: 続けて$/s);
+  await expect(answer).toBeVisible();
+  await expect(answer).toContainText("利用者の新しい指示ではありません");
+  await expect(answer).toContainText("非同期で進めると決めた（直した）");
+  await idle(page);
+  await expect(merged).toContainText("Claude に渡しました");
+  await send(page, "F: さらに");
+  await expect(
+    main.getByText("了解: F: さらに", { exact: true }),
+  ).toBeVisible();
+  await idle(page);
+
+  // 取り込んだ要約から、取り込み元の分岐をサイドで開ける
+  await merged.getByRole("button", { name: "取り込み元を開く" }).click();
+  await expect(side.getByText("了解: 要約失敗 のテスト")).toBeVisible();
+  await expect(side.getByText("C: 非同期だと？").first()).toBeVisible();
+});

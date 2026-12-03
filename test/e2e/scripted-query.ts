@@ -15,6 +15,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  * - タグの自動割り当て（<task-tagging>）: 1 秒待ってから、タスク名にタイトルが含まれるタグの id を返す
  * - 用語抽出（<term-extraction>）: 回答の中の「」で囲まれた語を用語として JSON で返す
  * - 回答の要約（<answer-summary>）: 「要約（<回答の文字数> 文字の回答）」と返す
+ * - 分岐のマージの要約（<branch-transcript>。#481）: 1 秒待ってから、要約したやり取りの質問を並べた
+ *   「### 結論」の箇条書きを返す。やり取りに「要約失敗」を含むとエラーで終わる（要約の失敗）
  * - Wiki ページの Q&A（<wiki-page-qa>）: 質問を「Q: <質問>」（前のやり取りがあれば
  *   「（<最初の質問> について）」を補う）、回答を「<回答の文字数> 文字の回答の要約」にした JSON を返す。
  *   質問に「Q&A失敗」を含むと JSON でない文字列を返す（作成の失敗）
@@ -634,6 +636,25 @@ export const createScriptedQuery = (): QueryFunction => {
         await sleep(1000);
         yield* textMessage(
           [question.includes("タイトル失敗") ? "" : `${question} の論点`],
+          0,
+        );
+      } else if (text.includes("<branch-transcript>")) {
+        const transcript =
+          /<branch-transcript>\n([\s\S]*?)\n<\/branch-transcript>/.exec(
+            text,
+          )?.[1] ?? "";
+        // 要約中の表示を確かめられるように、少し待つ
+        await sleep(1000);
+        if (transcript.includes("要約失敗")) {
+          throw new Error("要約に失敗しました（台本）");
+        }
+        const questions = [
+          ...transcript.matchAll(/<turn role="user">\n([\s\S]*?)\n<\/turn>/g),
+        ].map(([, question]) => question);
+        yield* textMessage(
+          [
+            `### 結論\n\n${questions.map((question) => `- 「${question}」を話した`).join("\n")}`,
+          ],
           0,
         );
       } else if (text.includes("<answer-summary>")) {

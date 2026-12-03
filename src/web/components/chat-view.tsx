@@ -4,8 +4,10 @@ import type { DynamicToolUIPart } from "ai";
 import {
   BookOpen,
   ChevronRight,
+  Ellipsis,
   Folder,
   GitBranch,
+  GitMerge,
   Info,
   Loader2,
   LocateFixed,
@@ -33,6 +35,10 @@ import {
   type ApprovalResponse,
   ASK_USER_QUESTION_TOOL,
 } from "../../chat/approval-broker.ts";
+import {
+  branchSummaryOf,
+  isBranchSummaryMessage,
+} from "../../chat/branch-summary.ts";
 import { resolveChatDefaults } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
@@ -68,6 +74,7 @@ import {
 } from "../lib/branch-points.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import { OrpcChatTransport, type SendSettings } from "../lib/chat-transport.ts";
+import { notifyChatUpdated, useChatUpdated } from "../lib/chat-updates.ts";
 import {
   type ColumnOrigin,
   ORIGIN_COLORS,
@@ -109,9 +116,11 @@ import {
 import { AnswerWikiUndo, changedWiki } from "./answer-wiki-undo.tsx";
 import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
+import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { Composer } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
+import { MergeBranchDialog } from "./merge-branch-dialog.tsx";
 import { imagePartsOf, MessageImages } from "./message-images.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import { PromptCacheTimer } from "./prompt-cache-timer.tsx";
@@ -141,6 +150,7 @@ import { SubagentStatusCard } from "./subagent-status.tsx";
 import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
+import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436）。 */
@@ -1347,6 +1357,8 @@ export const ChatView = ({
     }
   };
   const queue = useQueue(api, chat.id, busy, () => void syncFromServer());
+  // サイドチャットから分岐の要約を取り込んだら（#481）、保存された会話を読み直す
+  useChatUpdated(chat.id, () => void syncFromServer());
   const queueState = queue.state;
   const queueing =
     busy ||
@@ -1734,7 +1746,10 @@ export const ChatView = ({
     ? branchOrigin
     : messages
         .slice(0, generatingFrom >= 0 ? generatingFrom : visibleCount)
-        .findLast((message) => message.role === "assistant");
+        .findLast(
+          (message) =>
+            message.role === "assistant" && !isBranchSummaryMessage(message),
+        );
   const branchSendBlocker =
     branchBase === undefined
       ? busy
@@ -1963,7 +1978,10 @@ export const ChatView = ({
    * サイドチャットでは分岐を作らないので、末尾の回答に「メッセージを追加」だけを出す。
    */
   const branchControl = (answers: readonly ChatUIMessage[]) => {
-    const tailId = messages.at(-1)?.id;
+    // 分岐から取り込んだ要約（#481）は回答ではないので、その前の回答を末尾とみなす
+    const tailId = messages.findLast(
+      (message) => !isBranchSummaryMessage(message),
+    )?.id;
     if (side) return addMessageControl(answers, tailId);
     const createBlocker = createBlockerOf(answers);
     const points = branchPointsOf(answers, {
@@ -2007,6 +2025,37 @@ export const ChatView = ({
     );
   };
 
+  /** 分岐から取り込んだ要約（#481）。取り込み元を開け、Claude に渡したかを出す。 */
+  const renderBranchSummary = (message: ChatUIMessage, index: number) => {
+    const data = branchSummaryOf(message.parts);
+    if (data === undefined) return undefined;
+    const source = branches.find((branch) => branch.id === data.sourceChatId);
+    // メインではサイドで開き、取り込み先を開いたまま見比べられるようにする
+    const openSource = side
+      ? onSelectBranch
+      : (onOpenSideBranch ?? onSelectBranch);
+    return (
+      <BranchSummaryItem
+        data={data}
+        sourceLabel={source === undefined ? undefined : branchLabel(source)}
+        delivered={messages
+          .slice(index + 1)
+          .some(
+            (later) =>
+              later.role === "user" &&
+              !textOf(later).trimStart().startsWith("/"),
+          )}
+        onOpenSource={
+          openSource === undefined ||
+          branchFrom !== undefined ||
+          (!side && source === undefined)
+            ? undefined
+            : () => openSource(data.sourceChatId)
+        }
+      />
+    );
+  };
+
   const renderMessage = (message: ChatUIMessage, index: number) => (
     <Fragment key={message.id}>
       {!side && chat.inheritedCount > 0 && index === chat.inheritedCount && (
@@ -2031,50 +2080,52 @@ export const ChatView = ({
             "ring-2 ring-amber-400 ring-offset-4 ring-offset-background",
         )}
       >
-        <MessageView
-          message={message}
-          {...(chat.taskId === null
-            ? {}
-            : {
-                wikiUndo: {
-                  api,
-                  onChanged: () => {
-                    void refreshTerms();
-                    onActivity?.();
+        {renderBranchSummary(message, index) ?? (
+          <MessageView
+            message={message}
+            {...(chat.taskId === null
+              ? {}
+              : {
+                  wikiUndo: {
+                    api,
+                    onChanged: () => {
+                      void refreshTerms();
+                      onActivity?.();
+                    },
                   },
-                },
-              })}
-          streaming={busy && index === messages.length - 1}
-          interrupted={
-            interrupted.has(message.id) ||
-            message.metadata?.failed === true ||
-            (error !== undefined && !busy && index === messages.length - 1)
-          }
-          canAct={!busy && branchFrom === undefined}
-          isLast={index === messages.length - 1}
-          {...(() => {
-            const control = branchControl([message]);
-            return control === undefined ? {} : { branch: control };
-          })()}
-          onEdit={(messageId, text) => {
-            // 画像はサーバでもそのまま送られる。表示からも消えないように付け直す
-            const files = imagePartsOf(message);
-            setOpen(messageId, true);
-            void sendMessage({ text, files, messageId }).then(() =>
-              onActivity?.(),
-            );
-          }}
-          onRegenerate={() => {
-            void regenerate().then(() => onActivity?.());
-          }}
-          {...(openWikiPage === undefined
-            ? {}
-            : { onOpenWikiPage: openWikiPage })}
-          {...(termMatcher === undefined ? {} : { termMatcher })}
-          onRespond={respond}
-          locateQuote={quoteLocator}
-          onSendFollowUp={sendFollowUp}
-        />
+                })}
+            streaming={busy && index === messages.length - 1}
+            interrupted={
+              interrupted.has(message.id) ||
+              message.metadata?.failed === true ||
+              (error !== undefined && !busy && index === messages.length - 1)
+            }
+            canAct={!busy && branchFrom === undefined}
+            isLast={index === messages.length - 1}
+            {...(() => {
+              const control = branchControl([message]);
+              return control === undefined ? {} : { branch: control };
+            })()}
+            onEdit={(messageId, text) => {
+              // 画像はサーバでもそのまま送られる。表示からも消えないように付け直す
+              const files = imagePartsOf(message);
+              setOpen(messageId, true);
+              void sendMessage({ text, files, messageId }).then(() =>
+                onActivity?.(),
+              );
+            }}
+            onRegenerate={() => {
+              void regenerate().then(() => onActivity?.());
+            }}
+            {...(openWikiPage === undefined
+              ? {}
+              : { onOpenWikiPage: openWikiPage })}
+            {...(termMatcher === undefined ? {} : { termMatcher })}
+            onRespond={respond}
+            locateQuote={quoteLocator}
+            onSendFollowUp={sendFollowUp}
+          />
+        )}
         {message.role === "assistant" &&
           termNotice?.messageId === message.id && (
             <p
@@ -2399,6 +2450,57 @@ export const ChatView = ({
     }
   };
 
+  // 分岐のマージ（#481）。分岐した会話の操作メニューから、取り込み先を選んで要約を取り込む
+  const [merging, setMerging] = useState(false);
+  const [mergeNotice, setMergeNotice] = useState<string>();
+  const conversationMenu =
+    chat.parentId !== null &&
+    headerSlot != null &&
+    createPortal(
+      <DropdownMenu
+        label="会話の操作"
+        icon={<Ellipsis aria-hidden />}
+        items={[
+          {
+            label: "分岐をマージ",
+            icon: <GitMerge aria-hidden />,
+            onSelect: () => {
+              setMergeNotice(undefined);
+              setMerging(true);
+            },
+            ...(branchFrom === undefined
+              ? {}
+              : {
+                  disabled: true,
+                  title:
+                    "分岐の起点を選んでいる間はマージできません。取り消してから選んでください。",
+                }),
+          },
+        ]}
+      />,
+      headerSlot,
+    );
+  const mergeDialog = (
+    <MergeBranchDialog
+      api={api}
+      source={liveChat}
+      open={merging}
+      onOpenChange={setMerging}
+      onMerged={(target) => {
+        notifyChatUpdated(target.id);
+        onActivity?.();
+        if (!side && onSelectBranch !== undefined) {
+          // 取り込み先を開き、末尾に足した要約を見せる
+          onSelectBranch(target.id);
+          return;
+        }
+        setMergeNotice(
+          `「${branchLabel(target)}」にマージしました。その会話で次に送るときに、要約を Claude へ渡します。`,
+        );
+      }}
+    />
+  );
+
   // 会話の切り替えは、画面上部のヘッダーに出す（#234）
   const branchMenu =
     !side &&
@@ -2448,6 +2550,8 @@ export const ChatView = ({
   return (
     <WikiTermsContext.Provider value={wikiTerms}>
       {branchMenu}
+      {conversationMenu}
+      {mergeDialog}
       {selection !== undefined && selectedAnswer !== undefined && (
         <SelectionPopup
           selection={selection}
@@ -2538,9 +2642,18 @@ export const ChatView = ({
               .map((turn) => {
                 const { question, start } = turn;
                 const answerStart = question === undefined ? start : start + 1;
-                const answers = turn.answers.slice(
+                const visibleAnswers = turn.answers.slice(
                   0,
                   visibleCount - answerStart,
+                );
+                // 分岐から取り込んだ要約（#481）は、回答の開閉によらず回答のあとに出す
+                const answers = visibleAnswers.filter(
+                  (message) => !isBranchSummaryMessage(message),
+                );
+                const merged = visibleAnswers.flatMap((message, index) =>
+                  isBranchSummaryMessage(message)
+                    ? [{ message, index: answerStart + index }]
+                    : [],
                 );
                 const pending = answers.flatMap((message) =>
                   message.parts.flatMap((part) =>
@@ -2551,14 +2664,14 @@ export const ChatView = ({
                   ),
                 );
                 const open = question === undefined || isOpen(question.id);
-                const answerId = `answer-${question?.id ?? answers[0]?.id}`;
+                const answerId = `answer-${question?.id ?? visibleAnswers[0]?.id}`;
                 const hasAnswer =
                   answers.length > 0 || (busy && turn === latestTurn);
                 // 閉じている回答は、「回答を開く」の代わりに要約を出す
                 const summary = open ? undefined : summaryOf(answers);
                 return (
                   <div
-                    key={question?.id ?? answers[0]?.id}
+                    key={question?.id ?? visibleAnswers[0]?.id}
                     className="flex flex-col gap-3"
                   >
                     {question !== undefined && renderMessage(question, start)}
@@ -2609,11 +2722,17 @@ export const ChatView = ({
                     {hasAnswer && (
                       <div id={answerId} hidden={!open}>
                         <div className="flex flex-col gap-4">
-                          {answers.map((message, index) =>
-                            renderMessage(message, answerStart + index),
+                          {answers.map((message) =>
+                            renderMessage(
+                              message,
+                              answerStart + visibleAnswers.indexOf(message),
+                            ),
                           )}
                         </div>
                       </div>
+                    )}
+                    {merged.map(({ message, index }) =>
+                      renderMessage(message, index),
                     )}
                     {pending.map((data) =>
                       data.toolName === ASK_USER_QUESTION_TOOL ? (
@@ -2725,6 +2844,27 @@ export const ChatView = ({
                 checking={sessionSync.checking}
                 onRecheck={() => void sessionSync.check()}
               />
+            )}
+            {mergeNotice !== undefined && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm"
+              >
+                <GitMerge
+                  className="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+                <span className="min-w-0 flex-1">{mergeNotice}</span>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  aria-label="閉じる"
+                  onClick={() => setMergeNotice(undefined)}
+                >
+                  <X className="size-3.5" aria-hidden />
+                </Button>
+              </div>
             )}
             {!side && desktopNotice !== undefined && (
               <DesktopNotice

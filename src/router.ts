@@ -1,4 +1,4 @@
-import { eventIterator, os } from "@orpc/server";
+import { eventIterator, ORPCError, os } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import type { InferUIMessageChunk } from "ai";
@@ -10,6 +10,7 @@ import type {
 import { AGENT_LABELS, type AgentStatusHolder } from "./agents/status.ts";
 import type { ApprovalBroker } from "./chat/approval-broker.ts";
 import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
+import type { BranchMerger } from "./chat/branch-merge.ts";
 import type { ChatService, ChatUIMessage } from "./chat/chat-service.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
@@ -154,6 +155,8 @@ export type RouterContext = {
   chatRecommendations?: ChatRecommendationService | undefined;
   /** スヌーズの終了日時の候補（#445）。無ければ候補を出さない。 */
   snoozeSuggestions?: SnoozeSuggestionService | undefined;
+  /** 分岐のマージ（#481）。無ければ要約を作れない。 */
+  branchMerger?: BranchMerger | undefined;
 };
 
 export const base = os.$context<RouterContext>();
@@ -229,6 +232,11 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   WikiCheckpointNotFoundError: "NOT_FOUND",
   NothingToUndoError: "BAD_REQUEST",
   WikiHistoryConflictError: "CONFLICT",
+  MergeTargetError: "BAD_REQUEST",
+  NothingToMergeError: "BAD_REQUEST",
+  MergeTargetBusyError: "CONFLICT",
+  MergeSourceChangedError: "CONFLICT",
+  BranchSummaryError: "SERVICE_UNAVAILABLE",
 };
 
 /** クライアントに流すチャンク（承認要求の data パーツを含む）。 */
@@ -1848,6 +1856,16 @@ export const router = {
             ),
       ),
     /** 会話の回答の要約（メッセージ id → 要約）。回答のあとに作られるので取り直して使う。 */
+    /** 同じスレッドの会話（作った順）。分岐のマージの取り込み先を選ぶのに使う（#481）。 */
+    group: base.input(chatId).handler(async ({ context, input }) => {
+      const { chat } = await unwrapForOrpc(
+        context.chats.getChat(input.id),
+        ERROR_CODES,
+      );
+      return (
+        await unwrapForOrpc(context.chats.listGroup(chat.groupId), ERROR_CODES)
+      ).map(toChatDto);
+    }),
     /** 会話の中の分岐点と、そこから分岐した同じスレッドの会話（#235）。 */
     forkPoints: base
       .input(chatId)
@@ -2444,6 +2462,49 @@ export const router = {
           ERROR_CODES,
         );
         return { chatId: input.branchId };
+      }),
+    /**
+     * 分岐のマージ（#481）の要約を作る。取り込み先と共有している履歴を除いた、取り込み元の回答まで終わった
+     * やり取りを AI で要約して返す（まだ保存しない）。取り込める内容が無ければ NothingToMergeError。
+     */
+    summarizeBranch: base
+      .input(
+        z.object({
+          sourceChatId: z.string().min(1),
+          targetChatId: z.string().min(1),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const merger = context.branchMerger;
+        if (merger === undefined) {
+          throw new ORPCError("SERVICE_UNAVAILABLE", {
+            message: "この環境では分岐を要約できません。",
+          });
+        }
+        return unwrapForOrpc(merger.summarize(input), ERROR_CODES);
+      }),
+    /**
+     * プレビューで確かめた要約を、取り込み先の末尾に「分岐から取り込んだ要約」として足す（#481）。
+     * 回答の生成は始めない。同じ範囲をもう取り込んでいれば、足さずにそれを返す。
+     */
+    mergeBranch: base
+      .input(
+        z.object({
+          sourceChatId: z.string().min(1),
+          targetChatId: z.string().min(1),
+          fromMessageId: z.string().min(1),
+          untilMessageId: z.string().min(1),
+          summary: z.string().trim().min(1).max(20_000),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const merger = context.branchMerger;
+        if (merger === undefined) {
+          throw new ORPCError("SERVICE_UNAVAILABLE", {
+            message: "この環境では分岐をマージできません。",
+          });
+        }
+        return unwrapForOrpc(merger.merge(input), ERROR_CODES);
       }),
     /** 最後の回答を作り直す（直前のターンから fork する）。 */
     regenerate: base
