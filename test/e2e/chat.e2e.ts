@@ -8152,6 +8152,40 @@ test("会話を Claude Desktop で開き、Desktop で足した発言がある�
   await expect(unimported).toBeVisible();
 });
 
+test("バックグラウンドタスクの完了通知がセッションにあっても未取り込みとして出さず、外で足した質問だけを数える（#464）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const openDesktop = page.getByRole("button", {
+    name: "Claude Desktopで開く",
+  });
+  const unimported = main.getByRole("status", {
+    name: "未取り込みのメッセージ",
+  });
+  const refocus = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+  await newChat(page);
+  await send(page, "バックグラウンド完了通知をテスト");
+  await expect(
+    main.getByText("了解: バックグラウンド完了通知をテスト"),
+  ).toBeVisible();
+  await idle(page);
+
+  // <task-notification> がセッションに書き込まれていても、未取り込みの案内は出ない
+  await refocus();
+  await page.waitForTimeout(500);
+  await expect(unimported).toHaveCount(0);
+
+  // Desktop で利用者の質問を 1 件足すと、完了通知は数えず「質問 1 件」と出る
+  await openDesktop.click();
+  await refocus();
+  await expect(unimported).toContainText(
+    "Claude Code 側に未取り込みのメッセージがあります（質問 1 件）",
+  );
+});
+
 test("セッション詳細で、会話のコンテキスト使用量・環境・タスク・参照した Wiki を確かめられる（#245）", async ({
   page,
 }) => {
