@@ -7,6 +7,7 @@ import {
   type FilterSubject,
   fromLegacyStatuses,
   isDefaultFilterState,
+  isEmptyFilter,
   matchesFilter,
   nextRetainedGroupIds,
   parseFilterState,
@@ -16,8 +17,8 @@ import {
   showsThread,
   showsUnassignedThread,
   threadStateOf,
+  unassignedFilterOf,
   updateIn,
-  withoutTaskConditions,
 } from "../../src/web/lib/thread-filter.ts";
 
 const rule = (
@@ -337,7 +338,7 @@ describe("絞り込みの条件（#256）", () => {
   });
 });
 
-describe("未所属のスレッドには、タスクについての条件を使わない（#377）", () => {
+describe("未所属のスレッドには、タスクについての条件とスレッドの状態の条件を使わない（#377・#472）", () => {
   const unassigned = (overrides: Partial<FilterSubject> = {}) =>
     subject({
       environmentId: null,
@@ -356,40 +357,76 @@ describe("未所属のスレッドには、タスクについての条件を使�
       rule("environment", "dev"),
       group("or", [rule("tag", "t1"), rule("tag", "none", "!=")]),
     ]);
-    expect(withoutTaskConditions(filter).rules).toEqual([]);
+    expect(unassignedFilterOf(filter).rules).toEqual([]);
     expect(showsUnassignedThread(filter, unassigned())).toBe(true);
     // 所属のあるスレッドには、今までどおりすべての条件を使う
     expect(showsThread(filter, unassigned())).toBe(false);
   });
 
-  test("スレッドの状態と AND・OR で組み合わせると、未所属のスレッドはスレッドの状態で絞り込む", () => {
+  test("スレッドの状態の条件も使わない。AND・OR で組み合わせても、未所属のスレッドはすべて出す（#472）", () => {
     for (const combinator of ["and", "or"] as const) {
       const filter = group(combinator, [
         rule("taskStatus", "in_progress"),
         rule("threadState", "unread"),
       ]);
-      expect(
-        showsUnassignedThread(filter, unassigned({ threadState: "unread" })),
-      ).toBe(true);
-      expect(
-        showsUnassignedThread(filter, unassigned({ threadState: "read" })),
-      ).toBe(false);
+      expect(unassignedFilterOf(filter).rules).toEqual([]);
+      for (const threadState of ["running", "unread", "read", null] as const) {
+        expect(showsUnassignedThread(filter, unassigned({ threadState }))).toBe(
+          true,
+        );
+      }
     }
   });
 
-  test("入れ子でも、タスクの条件と、条件が無くなったグループを取り除いて判定する", () => {
-    // （進捗 = 進行中 AND タグ = t1）OR（環境 = dev AND 未読）
+  test("保存済みフィルタ「TODO」の式でも、既読・まだ回答が無い・エラーの未所属のスレッドを出す（#472）", () => {
+    // 進捗 = 未着手 または 進行中 または 要確認 または 回答完了・未読 または 回答生成中
+    const todo = group("or", [
+      rule("taskStatus", "not_started"),
+      rule("taskStatus", "in_progress"),
+      rule("taskStatus", "needs_review"),
+      rule("threadState", "unread"),
+      rule("threadState", "running"),
+    ]);
+    expect(isEmptyFilter(unassignedFilterOf(todo))).toBe(true);
+    expect(
+      showsUnassignedThread(todo, unassigned({ threadState: "read" })),
+    ).toBe(true);
+    expect(showsUnassignedThread(todo, unassigned({ threadState: null }))).toBe(
+      true,
+    );
+    // アーカイブの条件が無いので、アーカイブした未所属のスレッドは出さない
+    expect(
+      showsUnassignedThread(
+        todo,
+        unassigned({ threadState: "unread", archived: true }),
+      ),
+    ).toBe(false);
+    // 所属のあるスレッドには、今までどおりスレッドの状態の条件を使う
+    expect(
+      showsThread(todo, subject({ taskStatus: "done", threadState: "read" })),
+    ).toBe(false);
+  });
+
+  test("入れ子でも、使わない条件と、条件が無くなったグループを取り除いて判定する", () => {
+    // （進捗 = 進行中 AND タグ = t1）OR（環境 = dev AND 未読 AND アーカイブ済み）
     const filter = group("or", [
       group("and", [rule("taskStatus", "in_progress"), rule("tag", "t1")]),
-      group("and", [rule("environment", "dev"), rule("threadState", "unread")]),
+      group("and", [
+        rule("environment", "dev"),
+        rule("threadState", "unread"),
+        rule("archived", "archived"),
+      ]),
     ]);
-    const stripped = withoutTaskConditions(filter);
+    const stripped = unassignedFilterOf(filter);
     expect(stripped.rules).toHaveLength(1);
     expect(
-      showsUnassignedThread(filter, unassigned({ threadState: "unread" })),
+      showsUnassignedThread(
+        filter,
+        unassigned({ threadState: "read", archived: true }),
+      ),
     ).toBe(true);
     expect(
-      showsUnassignedThread(filter, unassigned({ threadState: "read" })),
+      showsUnassignedThread(filter, unassigned({ threadState: "unread" })),
     ).toBe(false);
   });
 
