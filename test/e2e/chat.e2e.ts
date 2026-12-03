@@ -377,9 +377,11 @@ test("Claude の選択肢つきの質問に、選んで答えるか、答えず�
     page.getByRole("button", { name: "答えずに閉じる" }),
   ).toBeVisible();
   await send(page, "質問には答えずに別の話");
+  // 予約が送られると前の回答は閉じるので、見えているかではなく記録されたかを確かめる
+  // （回答の終わりと予約の送信が速いと、表示を確かめる前に閉じることがある）
   await expect(
     page.getByText("答えはありませんでした（replied_in_chat）"),
-  ).toBeVisible();
+  ).toBeAttached();
   // 予約は回答が終わってから送られる（サーバが送ったのを読み直して受け取る）
   await expect(page.getByText("了解: 質問には答えずに別の話")).toBeVisible({
     timeout: 15_000,
@@ -3603,8 +3605,32 @@ test("タスクの進捗を記録し、一覧で状態ごとに確認できる",
   await page
     .getByRole("textbox", { name: "進捗メモ" })
     .fill("設計と調査を複数のスレッドで進めた");
+  // 状態の保存で「保存しました」がすでに出ているので、ゴール・進捗メモの自動保存が終わったことは
+  // サーバで確かめ、その最終更新が画面に出るのを待つ（表示を先に読むと、状態の保存の時刻を読むことがある）
+  const taskId = /\/t\/([^/]+)$/.exec(new URL(page.url()).pathname)?.[1];
+  let savedAt: string | undefined;
+  await expect
+    .poll(async () => {
+      const res = await page.request.post("/orpc/tasks/list", {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+        data: { json: null },
+      });
+      const tasks = (await res.json()).json as {
+        id: string;
+        progressNote: string;
+        progressUpdatedAt: string | null;
+      }[];
+      const task = tasks.find((row) => row.id === taskId);
+      savedAt = task?.progressUpdatedAt ?? undefined;
+      return task?.progressNote;
+    })
+    .toBe("設計と調査を複数のスレッドで進めた");
   await expectProgressSaved(page);
-  const updatedText = await progress.getByText(/最終更新:/).textContent();
+  const updatedText = `最終更新: ${await page.evaluate(
+    (value) => new Date(value ?? "").toLocaleString("ja-JP"),
+    savedAt,
+  )}`;
+  await expect(progress.getByText(/最終更新:/)).toHaveText(updatedText);
 
   // 別のタスクには反映されない
   await createTask(page, "進捗B");
@@ -3618,7 +3644,7 @@ test("タスクの進捗を記録し、一覧で状態ごとに確認できる",
   await idle(page);
   await openTask(page, "進捗A");
   await expect(status).toHaveValue("in_progress");
-  await expect(progress.getByText(/最終更新:/)).toHaveText(updatedText ?? "");
+  await expect(progress.getByText(/最終更新:/)).toHaveText(updatedText);
 
   // カンバンで状態ごとの列に並び、カードにゴールを出す（#195）
   await page.getByRole("button", { name: "タスク一覧" }).click();
