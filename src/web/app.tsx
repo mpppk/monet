@@ -318,8 +318,9 @@ export const App = ({ api }: { api: ApiClient }) => {
       environmentId,
       nonce: (prev?.nonce ?? 0) + 1,
     }));
-  /** 開いたらメインの入力欄にフォーカスする会話（コマンドパレットの「新しいスレッド」）。 */
+  /** 開いたらメインの入力欄にフォーカスする会話（左ペイン・コマンドパレットの「新しいスレッド」。#243・#468）。 */
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
+  const [composerFocusRequest, setComposerFocusRequest] = useState<number>();
   const [chats, setChats] = useState<ChatDto[]>([]);
   const [tasks, setTasks] = useState<TaskDto[]>();
   const [pinnedTaskIds, setPinnedTaskIds] = useState<string[]>();
@@ -594,10 +595,11 @@ export const App = ({ api }: { api: ApiClient }) => {
   const models = status?.claude.state === "ready" ? status.claude.models : [];
   // 右側のペインで開いている会話。メインの会話とともに、新しい回答の印を外す（#234）
   const [sideChatIds, setSideChatIds] = useState<string[]>([]);
-  const unreadChatIds = useUnreadChats(chats, [
+  const openChatIds = [
     showWiki ? undefined : chatViewId,
     ...sideChatIds,
-  ]);
+  ].filter((id): id is string => id !== undefined);
+  const unreadChatIds = useUnreadChats(chats, openChatIds);
   const workspace = chatViewId === undefined ? undefined : current;
   /** 会話が属するタスクの環境（未所属なら undefined）。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {
@@ -641,21 +643,18 @@ export const App = ({ api }: { api: ApiClient }) => {
     return chat.id;
   };
 
-  // コマンドパレットの「新しいスレッド」で開いた会話は、表示できたら入力欄に移る
+  // 左ペインやコマンドパレットの「新しいスレッド」で開いた会話は、表示できたら入力欄に移る（#243・#468）
   const shownChatId =
     current?.chat.id === chatViewId && !showWiki ? chatViewId : undefined;
   useEffect(() => {
     if (focusComposerOf === undefined || shownChatId !== focusComposerOf) {
       return;
     }
-    setFocusComposerOf(undefined);
-    requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLTextAreaElement>(
-          'section[aria-label="メインのチャット"] textarea[aria-label="メッセージ"]:not([disabled])',
-        )
-        ?.focus();
+    const frame = requestAnimationFrame(() => {
+      setFocusComposerOf(undefined);
+      setComposerFocusRequest((count) => (count ?? 0) + 1);
     });
+    return () => cancelAnimationFrame(frame);
   }, [focusComposerOf, shownChatId]);
 
   /** 回答の一括開閉（#285）。パレットを開いた時点の対象の会話で、できる操作だけを有効にする。 */
@@ -949,6 +948,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 defaultDirectory={status?.cwd}
                 taskId={taskId}
                 selectedId={selectedId}
+                openChatIds={openChatIds}
                 openTaskId={
                   selectedId === undefined && wikiRoute === undefined
                     ? task?.id
@@ -960,7 +960,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 openEnvironmentWikiId={
                   showWiki && environmentWiki ? task.environmentId : null
                 }
-                onNewInTask={(id) => void newChat(id)}
+                onNewInTask={(id) => void newChat(id).then(setFocusComposerOf)}
                 onSelect={select}
                 onRename={rename}
                 onDelete={remove}
@@ -1092,6 +1092,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                       )}
                       onOpenTask={(id) => navigate(pathForTask(id))}
                       unreadChatIds={unreadChatIds}
+                      composerFocusRequest={composerFocusRequest}
                       onSideChatsChange={setSideChatIds}
                     />
                   </div>

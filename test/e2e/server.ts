@@ -267,6 +267,15 @@ const chatService = createChatService({
     void summarizeAnswer(event);
     void wikiThreadTitler.onAnswerFinish(event);
     void writePageQa(event);
+    if (event.question.includes("バックグラウンド完了通知")) {
+      const found = chats.getChat(event.chatId);
+      if (Result.isSuccess(found) && found.value.chat.sessionId !== null) {
+        sessions.appendExternal(
+          found.value.chat.sessionId,
+          "<task-notification>\n<task-id>bg-1</task-id>\n<status>completed</status>\n</task-notification>",
+        );
+      }
+    }
   },
   onWikiChatCreated: (chat) => wikiThreadTitler.track(chat),
 });

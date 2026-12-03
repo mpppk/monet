@@ -235,6 +235,23 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
       "claude_desktop",
     ]);
 
+    // scope: task でタスク限定ノートに作れる（#456）
+    const note = await call("create_page", {
+      task_id: taskId,
+      title: "個人情報の扱い",
+      body: "このタスクだけのメモ",
+      scope: "task",
+    });
+    expect(note.text).toContain(
+      "タスク限定ノート「個人情報の扱い」を作成しました",
+    );
+    expect(
+      unwrap(repos.wiki.listTaskScopePages(taskId)).map((p) => p.title),
+    ).toEqual(["個人情報の扱い"]);
+    expect((await call("list_pages", { task_id: taskId })).text).toContain(
+      `タスク限定ノート（このタスクだけのノート。1 件）:\n- 個人情報の扱い（id: ${idOf(note.text, "id")}）`,
+    );
+
     // ほかのタスクの Wiki のノートは扱わない
     const other = idOf(
       (await call("create_task", { name: "別の Wiki" })).text,

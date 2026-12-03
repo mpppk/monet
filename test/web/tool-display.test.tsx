@@ -116,6 +116,31 @@ describe("ToolCard", () => {
     expect(html).toContain('aria-label="実行中"');
   });
 
+  test("スヌーズのツールの見出しに、終了日時と終了後の状態を出す（#458）", () => {
+    const until = new Date(2026, 11, 11, 12, 0);
+    const now = new Date();
+    const day = `12/11（金）12:00`;
+    const label =
+      until.getFullYear() === now.getFullYear() ? day : `2026/${day}`;
+    expect(
+      summarizeToolInput(TASK_TOOL_NAMES.snoozeTask, {
+        until: until.toISOString(),
+        resume_status: "needs_review",
+      }),
+    ).toBe(`${label} までスヌーズ（終了後: 要確認）`);
+    expect(
+      summarizeToolInput(TASK_TOOL_NAMES.snoozeTask, {
+        until: until.toISOString(),
+      }),
+    ).toBe(`${label} までスヌーズ（終了後: スヌーズ前の状態）`);
+    expect(
+      summarizeToolInput(TASK_TOOL_NAMES.snoozeTask, { cancel: true }),
+    ).toBe("スヌーズを解除");
+    expect(summarizeToolInput(TASK_TOOL_NAMES.snoozeTask, { until: "x" })).toBe(
+      "スヌーズ",
+    );
+  });
+
   test("タスクのアーカイブ・削除ツールの説明と削除承認の表示（#415）", () => {
     expect(
       summarizeToolInput(TASK_TOOL_NAMES.archiveTask, { archived: true }),
