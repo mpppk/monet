@@ -1,13 +1,24 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
-import { Loader2, Play, Sparkles } from "lucide-react";
+import {
+  ChevronDown,
+  Loader2,
+  MessageSquarePlus,
+  MessagesSquare,
+  Play,
+  Sparkles,
+} from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 import type { RecommendedAction } from "../../db/schema.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
+import { branchLabel, type ThreadSendTarget } from "../lib/groups.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { firstSettingsOfAgent } from "./agent-picker.tsx";
+import { ChatStatusBadge } from "./chat-status-badge.tsx";
 import { Button } from "./ui/button.tsx";
+import { Dialog, DialogFooter } from "./ui/dialog.tsx";
+import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
 /** 作り直している間に取り直す間隔。 */
 const POLL_MS = 2_000;
@@ -15,6 +26,7 @@ const POLL_MS = 2_000;
 /**
  * タスク概要の「推奨アクション」（#437）。進捗メモとスレッドのやりとりから AI が提案した、
  * 次に AI に依頼するとよい作業を並べ、「実行」でその依頼を最初のメッセージにした新しいスレッドを作る。
+ * 横のメニューの「既存のスレッドで実行」では、選んだスレッドの続きとして送る（#446。生成中なら予約にする）。
  * 候補が無いときは、見出しを含めて何も出さない。
  */
 export const RecommendedActions = ({
@@ -23,6 +35,7 @@ export const RecommendedActions = ({
   basis,
   models,
   onStarted,
+  targets,
 }: {
   api: ApiClient;
   taskId: string;
@@ -30,8 +43,10 @@ export const RecommendedActions = ({
   basis: string;
   /** 新しいスレッドで使う Claude Code のモデル（初期値は最後に選んだもの。#164）。 */
   models: ModelInfo[];
-  /** 「実行」でスレッドを作り、生成を始めたとき。 */
+  /** 「実行」でスレッドを作り、生成を始めたとき。既存のスレッドに送ったときは、送った会話。 */
   onStarted: (chatId: string) => void;
+  /** 「既存のスレッドで実行」の送り先（#446。更新の新しい順）。 */
+  targets: ThreadSendTarget[];
 }) => {
   const agents = useContext(AgentsContext);
   const chatDefaults = useContext(ChatDefaultsContext);
@@ -40,6 +55,12 @@ export const RecommendedActions = ({
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
   const [error, setError] = useState<string>();
+  /** 「既存のスレッドで実行」で送り先を選んでいる候補（#446）。 */
+  const [choosing, setChoosing] = useState<RecommendedAction>();
+  /** 送っている先のスレッド。 */
+  const [sendingTo, setSendingTo] = useState<string>();
+  /** 送り先を選ぶダイアログで、送れなかった理由。 */
+  const [sendError, setSendError] = useState<string>();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: basis が変わったら取り直す
   useEffect(() => {
@@ -104,6 +125,44 @@ export const RecommendedActions = ({
     onStarted(chatId);
   };
 
+  /**
+   * 選んだスレッドの、最後に更新された会話の続きとして送る（#446）。
+   * 予約として足すので、生成中なら今の回答が終わってから、そうでなければすぐ送られる。
+   */
+  const sendToThread = async (
+    action: RecommendedAction,
+    target: ThreadSendTarget,
+  ) => {
+    if (running !== undefined) return;
+    setRunning(action.id);
+    setSendingTo(target.groupId);
+    setSendError(undefined);
+    requestNotificationPermission();
+    try {
+      await api.queue.add({
+        chatId: target.chat.id,
+        message: {
+          id: crypto.randomUUID(),
+          role: "user",
+          parts: [{ type: "text", text: action.prompt }],
+        },
+      });
+    } catch (failure) {
+      setSendError(
+        `送れませんでした: ${
+          failure instanceof Error ? failure.message : String(failure)
+        }`,
+      );
+      setRunning(undefined);
+      setSendingTo(undefined);
+      return;
+    }
+    setRunning(undefined);
+    setSendingTo(undefined);
+    setChoosing(undefined);
+    onStarted(target.chat.id);
+  };
+
   return (
     <section
       aria-labelledby="task-recommendations"
@@ -146,6 +205,32 @@ export const RecommendedActions = ({
               )}
               実行
             </Button>
+            <DropdownMenu
+              label={`「${action.title}」の実行先`}
+              icon={<ChevronDown className="size-4" />}
+              triggerClassName="-ml-1 size-8 shrink-0"
+              disabled={running !== undefined}
+              items={[
+                {
+                  label: "新しいスレッドで実行",
+                  icon: <MessageSquarePlus />,
+                  onSelect: () => void run(action),
+                },
+                {
+                  label: "既存のスレッドで実行…",
+                  icon: <MessagesSquare />,
+                  disabled: targets.length === 0,
+                  title:
+                    targets.length === 0
+                      ? "このタスクにはまだスレッドがありません"
+                      : undefined,
+                  onSelect: () => {
+                    setSendError(undefined);
+                    setChoosing(action);
+                  },
+                },
+              ]}
+            />
           </li>
         ))}
       </ul>
@@ -154,6 +239,78 @@ export const RecommendedActions = ({
           {error}
         </p>
       )}
+      <Dialog
+        open={choosing !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setChoosing(undefined);
+        }}
+        title="既存のスレッドで実行"
+        description={
+          choosing === undefined
+            ? undefined
+            : `「${choosing.title}」の依頼を、選んだスレッドで最後に更新された会話の続きとして送ります。回答を生成中のスレッドでは、予約に入れて今の回答のあとに送ります。`
+        }
+      >
+        <ul
+          aria-label="送り先のスレッド"
+          className="flex max-h-72 flex-col gap-1 overflow-y-auto"
+        >
+          {targets.map((target) => {
+            const busy =
+              target.chat.status === "running" ||
+              target.chat.status === "awaiting_approval";
+            return (
+              <li
+                key={target.groupId}
+                className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-accent"
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex items-center gap-1.5 text-sm">
+                    <span className="truncate" title={target.title}>
+                      {target.title}
+                    </span>
+                    <ChatStatusBadge status={target.chat.status} />
+                  </span>
+                  <span className="truncate text-muted-foreground text-xs">
+                    {target.chat.parentId !== null &&
+                      `会話: ${branchLabel(target.chat)} · `}
+                    {new Date(target.chat.updatedAt).toLocaleString("ja-JP")}
+                    {busy && " · 予約に入ります"}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  aria-label={`「${target.title}」に送る`}
+                  disabled={running !== undefined}
+                  onClick={() => {
+                    if (choosing !== undefined)
+                      void sendToThread(choosing, target);
+                  }}
+                >
+                  {sendingTo === target.groupId ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Play className="size-4" />
+                  )}
+                  {busy ? "予約" : "送る"}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+        {sendError !== undefined && (
+          <p role="alert" className="text-destructive text-sm">
+            {sendError}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setChoosing(undefined)}>
+            閉じる
+          </Button>
+        </DialogFooter>
+      </Dialog>
     </section>
   );
 };

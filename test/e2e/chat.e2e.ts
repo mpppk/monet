@@ -10261,3 +10261,88 @@ test("タスク概要に推奨アクションを出し、「実行」でその�
     0,
   );
 });
+
+test("推奨アクションを既存のスレッドで実行すると、選んだスレッドの続きとして送り、生成中なら予約にする（#446）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const section = main.getByRole("region", { name: "推奨アクション" });
+  const dialog = page.getByRole("dialog", { name: "既存のスレッドで実行" });
+  const chooseExisting = async () => {
+    await section
+      .getByRole("button", {
+        name: "「送り先の確認 の進捗を報告用にまとめる」の実行先",
+      })
+      .click();
+    await page.getByRole("menuitem", { name: "既存のスレッドで実行…" }).click();
+    await expect(dialog).toBeVisible();
+  };
+
+  await createTask(page, "送り先の確認");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("一次面接が終わった");
+  await finishEditing(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+
+  // スレッドがまだ無いうちは、既存のスレッドを選べない
+  await section
+    .getByRole("button", {
+      name: "「送り先の確認 の進捗を報告用にまとめる」の実行先",
+    })
+    .click();
+  await expect(
+    page.getByRole("menuitem", { name: "既存のスレッドで実行…" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  // メニューの「新しいスレッドで実行」は、これまでの「実行」と同じく新しいスレッドを作る
+  await page.getByRole("menuitem", { name: "新しいスレッドで実行" }).click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  const threadUrl = page.url();
+  await expect(main).toContainText(
+    "了解: 推奨アクション: 送り先の確認 の進捗を報告用にまとめて",
+  );
+  await idle(page);
+
+  // 既存のスレッドを選ぶと、そのスレッドの続きとして送り、そのスレッドを開く
+  await openTask(page, "送り先の確認");
+  await finishEditing(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+  await chooseExisting();
+  const targets = dialog.getByRole("list", { name: "送り先のスレッド" });
+  await expect(targets.getByRole("listitem")).toHaveCount(1);
+  await dialog
+    .getByRole("button", { name: /^「推奨アクション: 送り先の確認.*」に送る$/ })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(threadUrl);
+  await expect(
+    main.getByText(
+      "了解: 推奨アクション: 送り先の確認 の進捗を報告用にまとめて",
+    ),
+  ).toHaveCount(2, { timeout: 10_000 });
+  await idle(page);
+  // 生成中のスレッドを選ぶと予約に入り、今の回答が終わってから送られる
+  await send(page, "ゆっくり数えて");
+  await expect(main).toContainText("1");
+  await openTask(page, "送り先の確認");
+  await finishEditing(page);
+  await chooseExisting();
+  // スレッドは増えていない（送り先は同じスレッド 1 つ）。生成中なので「予約」で送る
+  await expect(targets.getByRole("listitem")).toHaveCount(1);
+  await expect(targets).toContainText("予約に入ります");
+  await dialog.getByRole("button", { name: /」に送る$/ }).click();
+  await expect(page).toHaveURL(threadUrl);
+  const queued = page.getByRole("region", { name: "予約したメッセージ" });
+  await expect(queued).toContainText("予約 1 件");
+  await expect(
+    main.getByText(
+      "了解: 推奨アクション: 送り先の確認 の進捗を報告用にまとめて",
+    ),
+  ).toHaveCount(3, { timeout: 20_000 });
+  const text = (await main.textContent()) ?? "";
+  expect(text.indexOf("40")).toBeLessThan(
+    text.lastIndexOf("了解: 推奨アクション: 送り先の確認"),
+  );
+  await idle(page);
+});

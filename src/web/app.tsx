@@ -43,7 +43,12 @@ import {
   ChatDefaultsContext,
   useChatDefaultsState,
 } from "./lib/chat-defaults.ts";
-import { groupChats, isBlankChat, listedChats } from "./lib/groups.ts";
+import {
+  groupChats,
+  isBlankChat,
+  listedChats,
+  threadSendTargets,
+} from "./lib/groups.ts";
 import {
   newlyAwaiting,
   notifyAwaitingApproval,
@@ -541,6 +546,13 @@ export const App = ({ api }: { api: ApiClient }) => {
         : null;
 
   const task = tasks?.find((p) => p.id === taskId);
+  /** 開いているタスクのスレッド（タスク概要に出す）。 */
+  const taskGroups =
+    task === undefined
+      ? []
+      : groupChats(listedChats(chats, selectedId)).filter(
+          (group) => group.primary.taskId === task.id,
+        );
   const environmentWiki = wikiRoute?.environmentWiki ?? false;
   const wikiId = environmentWiki ? task?.environmentWikiId : task?.wikiId;
   const showWiki =
@@ -1147,9 +1159,8 @@ export const App = ({ api }: { api: ApiClient }) => {
                     key={task.id}
                     api={api}
                     task={task}
-                    threads={groupChats(listedChats(chats, selectedId))
-                      .filter((group) => group.primary.taskId === task.id)
-                      .map((group) => group.primary)}
+                    threads={taskGroups.map((group) => group.primary)}
+                    sendTargets={threadSendTargets(taskGroups)}
                     managerChat={chats.find(
                       (chat) => chat.id === task.managerChatId,
                     )}

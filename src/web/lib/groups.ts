@@ -93,3 +93,34 @@ export const branchLabel = (chat: ChatDto): string =>
     : chat.branchTitle === ""
       ? "名前のない会話"
       : chat.branchTitle;
+
+/** 推奨アクションなどを既存のスレッドに送るときの送り先（#446）。 */
+export type ThreadSendTarget = {
+  groupId: string;
+  /** スレッドのタイトル（空なら「新しいスレッド」）。 */
+  title: string;
+  /** 送る先の会話（スレッドで最後に更新された会話）。 */
+  chat: ChatDto;
+};
+
+/**
+ * スレッドから、既存のスレッドへ送るときの送り先を作る（#446）。
+ * 送る先は各スレッドで最後に更新された会話。アーカイブしたスレッドは除き、送り先の更新が新しい順に並べる。
+ */
+export const threadSendTargets = (
+  groups: readonly ChatGroup[],
+): ThreadSendTarget[] =>
+  groups
+    .filter((group) => group.branches.every((chat) => chat.archivedAt === null))
+    .map((group) => {
+      const chat = group.branches.reduce((latest, candidate) =>
+        time(candidate.updatedAt) > time(latest.updatedAt) ? candidate : latest,
+      );
+      return {
+        groupId: group.groupId,
+        title:
+          group.primary.title === "" ? "新しいスレッド" : group.primary.title,
+        chat,
+      };
+    })
+    .sort((a, b) => time(b.chat.updatedAt) - time(a.chat.updatedAt));
