@@ -454,6 +454,8 @@ export const WikiPane = ({
   const title = state.status === "ready" ? state.page.title : undefined;
   const pageScope = state.status === "ready" ? state.page.scope : "wiki";
   const isWikiScope = pageScope === "wiki";
+  // Wiki のノートとタスク限定ノート（#442）は、タスクの会話で質問できる
+  const askable = pageScope === "wiki" || pageScope === "task";
   const headerLabel =
     pageScope === "thread"
       ? "スレッド限定ノート"
@@ -487,7 +489,7 @@ export const WikiPane = ({
           )}
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
-          {isWikiScope && title !== undefined && onAskNote !== undefined && (
+          {askable && title !== undefined && onAskNote !== undefined && (
             <Button
               variant="outline"
               size="sm"

@@ -155,6 +155,19 @@ export const createWikiRepository = (db: Db) => ({
       }),
     ),
 
+  /** タスク限定ノートの格納先 Wiki ID（無ければ undefined。作らない。#442）。 */
+  findTaskScopeWiki: (
+    taskId: string,
+  ): Result.Result<string | undefined, DatabaseError> =>
+    run(
+      () =>
+        db
+          .select({ id: wikis.id })
+          .from(wikis)
+          .where(and(eq(wikis.scope, "task"), eq(wikis.scopeTaskId, taskId)))
+          .get()?.id,
+    ),
+
   /** スレッド限定ノート一覧（タイトル順。#407）。 */
   listThreadScopePages: (
     groupId: string,

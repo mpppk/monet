@@ -504,11 +504,16 @@ export const createWikiToolServers =
       ...scope,
       environmentWiki,
     });
+    // ツールで扱える Wiki のページだけを、会話の対象として伝える（タスク限定ノートはツールで扱えない。#442）
+    const target =
+      Result.isSuccess(task) &&
+      page !== undefined &&
+      Result.isSuccess(page) &&
+      page.value.wikiId === wikiIdOf(task.value, environmentWiki)
+        ? page.value
+        : undefined;
     return {
-      [WIKI_MCP_SERVER_NAME]: createWikiMcpServer(
-        handlers,
-        page !== undefined && Result.isSuccess(page) ? page.value : undefined,
-      ),
+      [WIKI_MCP_SERVER_NAME]: createWikiMcpServer(handlers, target),
     };
   };
 
