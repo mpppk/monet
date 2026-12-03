@@ -120,25 +120,27 @@ export type WikiPageReader = (
   scope?: "task" | "environment" | "page",
 ) => Result.Result<WikiPageRow, DatabaseError | WikiPageUnavailableError>;
 
-/** 明示的な参照は、送信時点でページがタスクの Wiki に属するときだけ許可する。 */
+/**
+ * 明示的な参照は、送信時点でページがタスクの Wiki か、そのタスクのタスク限定ノート（#442）に
+ * 属するときだけ許可する。タスク限定ノートは、タスクが Wiki を使っていなくても読める。
+ */
 export const createWikiPageReader =
   (
-    wiki: Pick<WikiRepository, "getPage">,
+    wiki: Pick<WikiRepository, "getPage" | "findTaskScopeWiki">,
     tasks: Pick<TaskRepository, "getTask">,
   ): WikiPageReader =>
   (taskId, pageId, scope = "task") =>
     Result.pipe(
-      tasks.getTask(taskId),
-      Result.andThen((task) =>
-        Result.pipe(
-          wiki.getPage(pageId),
-          Result.andThen((page) =>
-            page.wikiId === wikiIdOf(task, scope === "environment") ||
-            (scope === "page" && page.wikiId === wikiIdOf(task, true))
-              ? Result.succeed(page)
-              : Result.fail(new WikiPageUnavailableError()),
-          ),
-        ),
+      Result.do(),
+      Result.bind("task", () => tasks.getTask(taskId)),
+      Result.bind("page", () => wiki.getPage(pageId)),
+      Result.bind("taskScopeWikiId", () => wiki.findTaskScopeWiki(taskId)),
+      Result.andThen(({ task, page, taskScopeWikiId }) =>
+        page.wikiId === wikiIdOf(task, scope === "environment") ||
+        (scope === "page" && page.wikiId === wikiIdOf(task, true)) ||
+        (scope !== "environment" && page.wikiId === taskScopeWikiId)
+          ? Result.succeed(page)
+          : Result.fail(new WikiPageUnavailableError()),
       ),
       Result.mapError((error) =>
         error instanceof WikiPageNotFoundError ||

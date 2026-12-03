@@ -427,3 +427,97 @@ test("タスク概要の「このタスクのノート」にタスク限定ノ�
     page.getByRole("heading", { name: "このタスクのノート" }),
   ).toHaveCount(0);
 });
+
+test("Wiki の無いタスクでも、タスク限定ノートについて質問でき、同じタスクの別スレッドから質問履歴を開ける（#442）", async ({
+  page,
+}) => {
+  await open(page);
+  const customDir = mkdtempSync(path.join(tmpdir(), "monet-task-note-ask-"));
+  try {
+    const headers = { Authorization: `Bearer ${TOKEN}` };
+    const envRes = await page.request.post("/orpc/environments/create", {
+      headers,
+      data: {
+        json: {
+          name: `ノート質問環境-${Date.now()}`,
+          directories: [customDir],
+          wikiId: null,
+        },
+      },
+    });
+    expect(envRes.ok()).toBe(true);
+    const { json: env } = await envRes.json();
+    const taskRes = await page.request.post("/orpc/tasks/create", {
+      headers,
+      data: {
+        json: { name: `ノート質問タスク-${Date.now()}`, environmentId: env.id },
+      },
+    });
+    expect(taskRes.ok()).toBe(true);
+    const { json: task } = await taskRes.json();
+    await page.reload();
+    await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+
+    // 回答からタスク限定ノートを作る
+    const owner = `li[data-task-id="${task.id}"]`;
+    await createNewThreadFor(page, owner);
+    await send(page, "冪等性キーの設計");
+    const main = page.getByRole("main");
+    await expect(main.getByText("了解: 冪等性キーの設計")).toBeVisible();
+    const answer = main.locator("[data-assistant-message]").last();
+    await selectTextIn(answer, "冪等性キー");
+    const popup = main.getByRole("toolbar", { name: "選択範囲の操作" });
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    await popup
+      .getByRole("menu", { name: "ノートの作成先" })
+      .getByRole("menuitem", { name: "このタスクだけに作成" })
+      .click();
+    const term = main.locator("button[data-wiki-term]", {
+      hasText: "冪等性キー",
+    });
+    await expect(term).toBeVisible();
+
+    // ヘッダーの「このノートについて質問」で、ノートを開いたまま右にサイドチャットを開く
+    await term.click();
+    const note = page.getByRole("complementary", { name: "ノート" });
+    await expect(note).toContainText("タスク限定ノート");
+    const ask = note.getByRole("button", { name: "このノートについて質問" });
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    const composer = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    await ask.click();
+    await expect(composer).toBeFocused();
+    await expect(note).toBeVisible();
+
+    // 本文を選ばずに質問すると、そのノートを参照して回答する
+    const question = "このノートを要約して";
+    await composer.fill(question);
+    await composer.press("Enter");
+    await expect(side.getByText(question, { exact: true })).toBeVisible();
+    await expect(side.getByLabel("出典 1: Wiki「冪等性キー」")).toBeVisible();
+
+    // すでに開いていれば、同じカラムに移る
+    await ask.click();
+    await expect(composer).toBeFocused();
+    await expect(side).toHaveCount(1);
+
+    // 同じタスクの別スレッドから同じノートを開いて質問すると、前の質問と回答が見える
+    await createNewThreadFor(page, owner);
+    await send(page, "冪等性キーの続き");
+    // タスク限定ノートを参照資料にして回答する（回答の語句は用語リンクになる）
+    await expect(main.locator("[data-assistant-message]").last()).toContainText(
+      "冪等性キーの続き",
+    );
+    await main
+      .locator("button[data-wiki-term]", { hasText: "冪等性キー" })
+      .last()
+      .click();
+    await expect(note).toContainText("タスク限定ノート");
+    await ask.click();
+    await expect(composer).toBeFocused();
+    await expect(side.getByText(question, { exact: true })).toBeVisible();
+  } finally {
+    rmSync(customDir, { recursive: true, force: true });
+  }
+});

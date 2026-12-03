@@ -626,3 +626,123 @@ describe("wiki.taskPages（#447）", () => {
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });
+
+describe("タスク限定ノートからの質問（#442）", () => {
+  const unwrap = <T, E>(result: Result.Result<T, E>): T => {
+    if (Result.isFailure(result)) throw result.error;
+    return result.value;
+  };
+  const message = (text: string) => ({
+    id: crypto.randomUUID(),
+    role: "user" as const,
+    parts: [{ type: "text", text }],
+  });
+
+  test("Wiki の無いタスクでも、選んだノートを ID で参照して回答し、会話はタスクとノートごとに 1 つ", async () => {
+    const { client, calls, wiki } = await setup();
+    const environment = await client.environments.create({
+      name: "Wiki なし",
+      directories: [process.cwd()],
+      wikiId: null,
+    });
+    const task = await client.tasks.create({
+      name: "調査",
+      environmentId: environment.id,
+    });
+    expect(task.wikiId).toBeNull();
+    const scope = unwrap(wiki.ensureTaskScopeWiki(task.id));
+    const note = unwrap(
+      wiki.createPage({
+        wikiId: scope,
+        title: "合意形成",
+        aliases: [],
+        body: "タスク限定の本文",
+      }),
+    );
+    const target = { taskId: task.id, pageId: note.id };
+    expect(await client.wiki.chat(target)).toBeNull();
+
+    const { chatId } = await client.wiki.ask({
+      ...target,
+      message: message("要約して"),
+    });
+    await drain(await client.chat.reconnect({ chatId }));
+    const [reference, question] = await textsOf(calls[0]?.prompt);
+    expect(reference).toContain(`<wiki-page id="${note.id}"`);
+    expect(reference).toContain("タスク限定の本文");
+    expect(question).toBe("要約して");
+    // Wiki を使わないタスクには、Wiki のツールを渡さない
+    expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toEqual(["task"]);
+
+    // 同じタスクの別スレッドから質問しても、同じ会話を続ける
+    const again = await client.wiki.ask({
+      ...target,
+      message: message("もう少し詳しく"),
+    });
+    expect(again.chatId).toBe(chatId);
+    await drain(await client.chat.reconnect(again));
+    expect(calls[1]?.options?.resume).toBeString();
+    expect((await textsOf(calls[1]?.prompt))[0]).toContain("タスク限定の本文");
+    const saved = await client.wiki.chat(target);
+    expect(saved?.messages.map((entry) => entry.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+  });
+
+  test("同じ名前の Wiki のノートがあっても、選んだタスク限定ノートを使う。ほかのタスクからは質問できない", async () => {
+    const { client, calls, wiki } = await setup();
+    const task = await client.tasks.create({ name: "開発" });
+    const sibling = await client.tasks.create({
+      name: "運用",
+      environmentId: task.environmentId ?? "",
+    });
+    await client.wiki.create({
+      taskId: task.id,
+      title: "合意形成",
+      aliases: [],
+      body: "共有 Wiki の本文",
+    });
+    const note = unwrap(
+      wiki.createPage({
+        wikiId: unwrap(wiki.ensureTaskScopeWiki(task.id)),
+        title: "合意形成",
+        aliases: [],
+        body: "タスク限定の本文",
+      }),
+    );
+
+    const { chatId } = await client.wiki.ask({
+      taskId: task.id,
+      pageId: note.id,
+      message: message("要約して"),
+    });
+    await drain(await client.chat.reconnect({ chatId }));
+    const [reference] = await textsOf(calls[0]?.prompt);
+    expect(reference).toContain("タスク限定の本文");
+    expect(reference).not.toContain("共有 Wiki の本文");
+    // Wiki を使うタスクなので、Wiki のツールは渡す（タスク限定ノートは会話の対象として伝えない）
+    expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toContain("wiki");
+
+    // 同じ Wiki を共有するタスクでも、ほかのタスクのタスク限定ノートとその会話は使えない
+    await expect(
+      client.wiki.ask({
+        taskId: sibling.id,
+        pageId: note.id,
+        message: message("要約して"),
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(
+      await client.wiki.chat({ taskId: sibling.id, pageId: note.id }),
+    ).toBeNull();
+    expect(
+      await client.wiki.qas({ taskId: sibling.id, pageId: note.id }),
+    ).toEqual([]);
+    await expect(
+      client.chats.setTask({ id: chatId, taskId: sibling.id }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(calls).toHaveLength(1);
+  });
+});
