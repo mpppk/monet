@@ -8,6 +8,7 @@ import {
   fromLegacyStatuses,
   isDefaultFilterState,
   matchesFilter,
+  nextRetainedGroupIds,
   parseFilterState,
   sameFilter,
   sameFilterState,
@@ -538,5 +539,56 @@ describe("開始日時の「今日」（#443）", () => {
     );
     expect(state.current.rules).toHaveLength(1);
     expect(state.sort).toBe("start_earliest");
+  });
+});
+
+describe("nextRetainedGroupIds（#466）", () => {
+  test("開いた時点で条件に合っていたスレッドは、条件に合わなくなっても開いている間は残る", () => {
+    // 1. 未読スレッド g1 を開いた瞬間（まだ条件に合っている）
+    const opened = nextRetainedGroupIds({
+      previous: new Set(),
+      openGroupIds: new Set(["g1"]),
+      matchedGroupIds: new Set(["g1"]),
+      filterChanged: false,
+    });
+    expect([...opened]).toEqual(["g1"]);
+
+    // 2. 既読になって条件から外れても、開いている間は残る
+    const afterRead = nextRetainedGroupIds({
+      previous: opened,
+      openGroupIds: new Set(["g1"]),
+      matchedGroupIds: new Set(),
+      filterChanged: false,
+    });
+    expect([...afterRead]).toEqual(["g1"]);
+
+    // 3. 別のスレッド g2 へ離れると、g1 は外れる
+    const switched = nextRetainedGroupIds({
+      previous: afterRead,
+      openGroupIds: new Set(["g2"]),
+      matchedGroupIds: new Set(["g2"]),
+      filterChanged: false,
+    });
+    expect([...switched]).toEqual(["g2"]);
+  });
+
+  test("開いた時点で条件に合っていなかったスレッドは残さない", () => {
+    const next = nextRetainedGroupIds({
+      previous: new Set(),
+      openGroupIds: new Set(["g-unmatched"]),
+      matchedGroupIds: new Set(["g-other"]),
+      filterChanged: false,
+    });
+    expect([...next]).toEqual([]);
+  });
+
+  test("絞り込みの条件が変わったときは、前の条件で残していたものを引き継がない", () => {
+    const next = nextRetainedGroupIds({
+      previous: new Set(["g1"]),
+      openGroupIds: new Set(["g1"]),
+      matchedGroupIds: new Set(),
+      filterChanged: true,
+    });
+    expect([...next]).toEqual([]);
   });
 });

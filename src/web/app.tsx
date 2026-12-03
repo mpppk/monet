@@ -595,10 +595,11 @@ export const App = ({ api }: { api: ApiClient }) => {
   const models = status?.claude.state === "ready" ? status.claude.models : [];
   // 右側のペインで開いている会話。メインの会話とともに、新しい回答の印を外す（#234）
   const [sideChatIds, setSideChatIds] = useState<string[]>([]);
-  const unreadChatIds = useUnreadChats(chats, [
+  const openChatIds = [
     showWiki ? undefined : chatViewId,
     ...sideChatIds,
-  ]);
+  ].filter((id): id is string => id !== undefined);
+  const unreadChatIds = useUnreadChats(chats, openChatIds);
   const workspace = chatViewId === undefined ? undefined : current;
   /** 会話が属するタスクの環境（未所属なら undefined）。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {
@@ -947,6 +948,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 defaultDirectory={status?.cwd}
                 taskId={taskId}
                 selectedId={selectedId}
+                openChatIds={openChatIds}
                 openTaskId={
                   selectedId === undefined && wikiRoute === undefined
                     ? task?.id

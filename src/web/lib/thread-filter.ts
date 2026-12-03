@@ -606,4 +606,29 @@ export const updateIn = (
   };
 };
 
+/**
+ * 左ペインの絞り込みで、開いている間は一覧に残すスレッド（groupId）の集合を更新する（#466）。
+ *
+ * - 開いた時点で条件に合っていたスレッドは、開いている間は条件に合わなくなっても残す
+ * - 離れた（開いていない）スレッドは外す
+ * - 絞り込みの条件が変わったときは、前の条件で残していたものを引き継がない
+ */
+export const nextRetainedGroupIds = (input: {
+  previous: ReadonlySet<string>;
+  openGroupIds: ReadonlySet<string>;
+  matchedGroupIds: ReadonlySet<string>;
+  filterChanged: boolean;
+}): Set<string> => {
+  const next = new Set<string>();
+  for (const groupId of input.openGroupIds) {
+    if (
+      input.matchedGroupIds.has(groupId) ||
+      (!input.filterChanged && input.previous.has(groupId))
+    ) {
+      next.add(groupId);
+    }
+  }
+  return next;
+};
+
 export { isGroup as isFilterGroupItem };
