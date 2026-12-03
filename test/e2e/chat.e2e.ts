@@ -11463,6 +11463,8 @@ test("絞り込みにスレッドの条件があっても、スレッドの無�
 test("入力欄の下書きは、会話・タスクごとに画面を移っても再読み込みしても残り、送ると消える（#490）", async ({
   page,
 }) => {
+  // 会話・タスク・サイドチャットを行き来する長い手順なので、時間を延ばす
+  test.setTimeout(90_000);
   await open(page);
   const main = page.getByRole("region", { name: "メインのチャット" });
   const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
