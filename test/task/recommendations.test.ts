@@ -205,3 +205,41 @@ describe("推奨アクション（#437）", () => {
     expect(prompts).toHaveLength(0);
   });
 });
+
+describe("作成と同時に作業を始めるときの推奨アクション（#483）", () => {
+  test("進捗メモもやりとりも無いタスクでも作り、保存して概要でも同じものを返す", async () => {
+    const { service, task, prompts } = setup(TWO);
+    const generated = await service.generateNow(task.id);
+    expect(
+      Result.isSuccess(generated) && generated.value.map((a) => a.title),
+    ).toEqual(["候補者に日程を送る", "評価表を作る"]);
+    expect(prompts[0]).toContain("名前: 採用");
+    expect(unwrap(service.get(task.id))).toMatchObject({ generating: false });
+    expect(unwrap(service.get(task.id)).actions.map((a) => a.title)).toEqual([
+      "候補者に日程を送る",
+      "評価表を作る",
+    ]);
+    // 同じ材料なら作り直さない
+    await service.generateNow(task.id);
+    expect(prompts).toHaveLength(1);
+  });
+
+  test("作れなければ理由を返す", async () => {
+    const { service, task, setOutput } = setup();
+    setOutput("not json");
+    const generated = await service.generateNow(task.id);
+    expect(Result.isFailure(generated) && generated.error.message).toBe(
+      "推奨アクションの出力を読めませんでした。",
+    );
+  });
+
+  test("質問を送った直後の材料を、保存した候補の材料として記録し直す", async () => {
+    const { chats, service, task, prompts, say } = setup(TWO);
+    await service.generateNow(task.id);
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    say(chat.id, "user", "候補者に日程を送る文面を書いて");
+    unwrap(service.keepForCurrentMaterial(task.id));
+    expect(unwrap(service.get(task.id)).generating).toBe(false);
+    expect(prompts).toHaveLength(1);
+  });
+});

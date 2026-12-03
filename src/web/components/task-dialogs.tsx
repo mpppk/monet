@@ -269,11 +269,13 @@ const CreateTaskDialog = ({
               setGoal(event.target.value);
             }}
           />
-          {startsGoal && (goal.trim() !== "" || pendingUrl !== undefined) && (
+          {startsGoal && (
             <span className="text-muted-foreground text-xs">
               {pendingUrl !== undefined
                 ? "自動入力で環境とゴールが決まったあと、Claude が作業を始めます（設定の「タスク作成時に作業を開始」）。"
-                : "作成すると、このゴールに向けて Claude が作業を始めます（設定の「タスク作成時に作業を開始」）。"}
+                : goal.trim() !== ""
+                  ? "作成すると、このゴールに向けて Claude が作業を始めます（設定の「タスク作成時に作業を開始」）。"
+                  : "ゴールが空なので、作成すると推奨アクションを作り、その 1 件目で Claude が作業を始めます（設定の「タスク作成時に作業を開始」）。推奨アクションを作るまで少しかかります。"}
             </span>
           )}
         </label>
@@ -317,7 +319,12 @@ const CreateTaskDialog = ({
             キャンセル
           </Button>
           <Button type="submit" disabled={!valid || submitting}>
-            作成
+            {submitting &&
+            startsGoal &&
+            pendingUrl === undefined &&
+            goal.trim() === ""
+              ? "推奨アクションを作成中…"
+              : "作成"}
           </Button>
         </DialogFooter>
       </form>

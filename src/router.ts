@@ -83,6 +83,7 @@ import {
 import type { RecommendationService } from "./task/recommendations.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import type { SnoozeSuggestionService } from "./task/snooze-suggestions.ts";
+import { startWithRecommendation } from "./task/start-with-recommendation.ts";
 import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
 import {
   SKILL_NAME_PATTERN,
@@ -380,7 +381,18 @@ const toTaskDto = (
 });
 
 /** 作成と同時に始めたゴールの実行（#402）。始めなければ null、始められなければ理由。 */
-export type CreatedTaskGoalRun = { chatId: string } | { error: string } | null;
+/**
+ * 作成と同時に始めた作業（#402・#483）。via はゴールの実行か、推奨アクションの 1 件目か。
+ * 推奨アクションで始めたときは、実行した候補の名前（actionTitle）も返す。
+ */
+export type CreatedTaskGoalRun =
+  | {
+      chatId: string;
+      via: "goal" | "recommendation";
+      actionTitle?: string | undefined;
+    }
+  | { error: string; via: "goal" | "recommendation" }
+  | null;
 
 /**
  * 作成の操作ごとの結果（#402）。同じ requestId で送り直されたら、作り直さずに返す。
@@ -388,12 +400,20 @@ export type CreatedTaskGoalRun = { chatId: string } | { error: string } | null;
  */
 const createdTasks = new Map<
   string,
-  { taskId: string; goalRun: CreatedTaskGoalRun; at: number }
+  {
+    taskId: string;
+    /** 推奨アクションで始めるときは、作り終えるまで待つ Promise（送り直しも同じ結果を待つ）。 */
+    goalRun: CreatedTaskGoalRun | Promise<CreatedTaskGoalRun>;
+    at: number;
+  }
 >();
 const CREATED_TASK_TTL_MS = 10 * 60 * 1000;
 const rememberCreatedTask = (
   requestId: string,
-  result: { taskId: string; goalRun: CreatedTaskGoalRun },
+  result: {
+    taskId: string;
+    goalRun: CreatedTaskGoalRun | Promise<CreatedTaskGoalRun>;
+  },
 ) => {
   const now = Date.now();
   for (const [id, entry] of createdTasks) {
@@ -478,6 +498,57 @@ const environmentDto = (
  * タスクの会話の作業ディレクトリ（環境の先頭のディレクトリ）。タスクに属さない、
  * または環境にディレクトリが無ければ、起動したディレクトリ。
  */
+/**
+ * 推奨アクションを作り、1 件目を新しいスレッドで実行する（#483）。推奨アクションを使えない構成なら始めない。
+ * 新しいスレッドのモデルと effort は、最後に選んだもの（ゴールの実行と同じ）。
+ */
+const startRecommendedAction = async (
+  context: RouterContext,
+  taskId: string,
+): Promise<CreatedTaskGoalRun> => {
+  const recommendations = context.recommendations;
+  if (recommendations === undefined) return null;
+  const defaults = context.preferences.chatDefaults();
+  const saved =
+    Result.isSuccess(defaults) && defaults.value !== null
+      ? defaults.value
+      : undefined;
+  const started = await startWithRecommendation({
+    generate: () => recommendations.generateNow(taskId),
+    startChat: (prompt) =>
+      Result.pipe(
+        cwdForTask(context, taskId),
+        Result.andThen((cwd) =>
+          context.chatService.startInTask({
+            chatId: crypto.randomUUID(),
+            taskId,
+            cwd,
+            message: {
+              id: crypto.randomUUID(),
+              role: "user",
+              parts: [{ type: "text", text: prompt }],
+            },
+            ...(saved === undefined
+              ? {}
+              : { model: saved.model, effort: saved.effort }),
+          }),
+        ),
+        Result.map((runner) => ({ chatId: runner.chatId })),
+      ),
+  });
+  if (Result.isSuccess(started)) {
+    // 質問を送っただけで、概要の推奨アクションを作り直さない
+    recommendations.keepForCurrentMaterial(taskId);
+  }
+  return Result.isSuccess(started)
+    ? {
+        chatId: started.value.chatId,
+        via: "recommendation",
+        actionTitle: started.value.action.title,
+      }
+    : { error: started.error.message, via: "recommendation" };
+};
+
 const cwdForTask = (
   context: RouterContext,
   taskId: string | null | undefined,
@@ -973,7 +1044,7 @@ export const router = {
                 ERROR_CODES,
               ),
             ),
-            goalRun: cached.goalRun,
+            goalRun: await cached.goalRun,
           };
         }
         // 知らないタグなら、タスクを作らずに失敗する
@@ -1035,20 +1106,25 @@ export const router = {
           }
         }
         // 設定がオンでゴールがあれば、作ったあとすぐゴールの実行を始める（#402）。
+        // ゴールが空なら、推奨アクションを作って 1 件目を新しいスレッドで実行する（#483）。
         // URL からの自動入力を使うときは、環境とゴールを反映したあとで 1 回だけ始める（#465）。
         // 始められなくてもタスクは残し、理由を返す
         const startGoal = context.preferences.startGoalOnCreate();
-        const goalRun: CreatedTaskGoalRun =
-          input.urlDraft !== undefined ||
-          goal === "" ||
-          !(Result.isSuccess(startGoal) && startGoal.value)
+        const starts =
+          input.urlDraft === undefined &&
+          Result.isSuccess(startGoal) &&
+          startGoal.value;
+        const goalRun: CreatedTaskGoalRun | Promise<CreatedTaskGoalRun> =
+          !starts
             ? null
-            : ((started) =>
-                Result.isSuccess(started)
-                  ? { chatId: started.value.chatId }
-                  : { error: started.error.message })(
-                context.goalRuns.start(task.id),
-              );
+            : goal !== ""
+              ? ((started): CreatedTaskGoalRun =>
+                  Result.isSuccess(started)
+                    ? { chatId: started.value.chatId, via: "goal" }
+                    : { error: started.error.message, via: "goal" })(
+                  context.goalRuns.start(task.id),
+                )
+              : startRecommendedAction(context, task.id);
         if (input.urlDraft !== undefined) {
           context.backgroundTaskDraft?.start({
             taskId: task.id,
@@ -1067,10 +1143,11 @@ export const router = {
             goalStarted: goalRun !== null,
           });
         }
+        // 推奨アクションを作っている間に送り直されても、同じ結果を待つ（スレッドを重複して作らない）
         if (input.requestId !== undefined) {
           rememberCreatedTask(input.requestId, { taskId: task.id, goalRun });
         }
-        return { ...taskDtoOf(context, task), goalRun };
+        return { ...taskDtoOf(context, task), goalRun: await goalRun };
       }),
     /**
      * 失敗した URL からの自動入力を、同じタスクに対して再試行する（#465）。

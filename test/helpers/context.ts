@@ -42,6 +42,10 @@ import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
+  createRecommendationRepository,
+  createRecommendationService,
+} from "../../src/task/recommendations.ts";
+import {
   createTaskDrafter,
   type PageContent,
 } from "../../src/task/task-draft.ts";
@@ -124,6 +128,8 @@ export const createTestContext = (
     agents?: AgentStatuses;
     /** 分岐のマージの要約のモデル呼び出し（#481）。省略すると、呼ばれたら失敗する。 */
     summarizeBranch?: (prompt: string) => Promise<string>;
+    /** タスクの推奨アクションのモデル呼び出し（#437・#483）。省略すると推奨アクションを使わない。 */
+    recommend?: (prompt: string) => Promise<string>;
   } = {},
 ) => {
   const opened = openDatabase(":memory:");
@@ -356,6 +362,16 @@ export const createTestContext = (
           onTaskCreated: (taskId: string) => {
             autoTagJobs.push(autoTag(taskId));
           },
+        }),
+    ...(options.recommend === undefined
+      ? {}
+      : {
+          recommendations: createRecommendationService({
+            tasks,
+            repository: createRecommendationRepository(opened.value.db),
+            generate: options.recommend,
+            onError: () => {},
+          }),
         }),
     ...(options.draftTask === undefined
       ? {}

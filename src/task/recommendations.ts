@@ -6,10 +6,12 @@
  *   前に作ったときから変わっていれば作り直す（開いていないタスクのために AI を呼ばない）
  * - 作っている間は前の候補を返し、作り終えたら保存する。生成は概要の表示と切り離し、失敗しても
  *   例外を投げない（警告をログに出すだけ。前の候補を残す）
- * - 進捗メモもやりとりも無いタスク・アーカイブ済みのタスクには作らない（候補 0 件）
+ * - 進捗メモもやりとりも無いタスク・アーカイブ済みのタスクには作らない（候補 0 件）。ただし、作成と同時に
+ *   作業を始めるとき（#483）は、名前・説明・関連リンクだけからでも作る（`generateNow`）
  */
 import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
+import { ErrorFactory } from "@praha/error-factory";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
@@ -25,6 +27,13 @@ import type {
   TaskRepository,
 } from "../db/task-repository.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
+
+/** 推奨アクションを作れなかった（#483）。 */
+export class RecommendationUnavailableError extends ErrorFactory({
+  name: "RecommendationUnavailableError",
+  message: (fields) => fields.reason,
+  fields: ErrorFactory.fields<{ reason: string }>(),
+}) {}
 
 /** 候補の最大数。 */
 export const MAX_RECOMMENDED_ACTIONS = 3;
@@ -79,6 +88,8 @@ export type RecommendationSource = {
   >;
   /** 古い順。 */
   exchanges: readonly Exchange[];
+  /** タスクの関連リンク（#483）。 */
+  links?: readonly { url: string; label: string | null }[] | undefined;
 };
 
 const truncate = (value: string, max: number): string => {
@@ -100,6 +111,7 @@ const block = (value: string): string =>
 export const buildRecommendationPrompt = ({
   task,
   exchanges,
+  links = [],
 }: RecommendationSource): string =>
   [
     "次のタスクについて、次に AI に依頼するとよい作業を提案してください。",
@@ -113,6 +125,18 @@ export const buildRecommendationPrompt = ({
     block(task.nextAction),
     "進捗メモ:",
     block(task.progressNote),
+    ...(links.length === 0
+      ? []
+      : [
+          "関連リンク:",
+          ...links.map((link) =>
+            neutralize(
+              link.label === null || link.label.trim() === ""
+                ? `- ${link.url}`
+                : `- ${link.label.trim()}: ${link.url}`,
+            ),
+          ),
+        ]),
     "</task>",
     "<exchanges>",
     ...(exchanges.length === 0
@@ -274,7 +298,8 @@ export type TaskRecommendations = {
 };
 
 export const createRecommendationService = (deps: {
-  tasks: Pick<TaskRepository, "getTask">;
+  tasks: Pick<TaskRepository, "getTask"> &
+    Partial<Pick<TaskRepository, "listLinks">>;
   repository: RecommendationRepository;
   /** プロンプトを渡して、モデルの出力を返す。 */
   generate: ((prompt: string) => Promise<string>) | undefined;
@@ -287,28 +312,61 @@ export const createRecommendationService = (deps: {
   /** 作っている最中のタスク（同じタスクで同時に作らない）。 */
   const running = new Map<string, Promise<void>>();
 
+  const linksOf = (taskId: string) => {
+    const links = deps.tasks.listLinks?.(taskId);
+    return links !== undefined && Result.isSuccess(links)
+      ? links.value.map(({ url, label }) => ({ url, label }))
+      : [];
+  };
+
+  /** 作って保存する。失敗しても例外を投げず、理由を返す。 */
+  const produce = async (
+    taskId: string,
+    source: RecommendationSource,
+    basis: string,
+  ): Promise<
+    Result.Result<RecommendedAction[], RecommendationUnavailableError>
+  > => {
+    const fail = (reason: string, cause?: unknown) => {
+      onError(cause ?? new Error(reason));
+      return Result.fail(new RecommendationUnavailableError({ reason }));
+    };
+    if (deps.generate === undefined) {
+      return fail("推奨アクションを作れない設定です。");
+    }
+    let output: string;
+    try {
+      output = await deps.generate(buildRecommendationPrompt(source));
+    } catch (error) {
+      return fail(
+        `推奨アクションを作れませんでした（${error instanceof Error ? error.message : String(error)}）。`,
+        error,
+      );
+    }
+    const parsed = parseRecommendations(output);
+    if (parsed === undefined) {
+      return fail(
+        "推奨アクションの出力を読めませんでした。",
+        new Error(`出力を読めませんでした: ${output.slice(0, 200)}`),
+      );
+    }
+    const actions = parsed.map((action) => ({
+      id: crypto.randomUUID(),
+      ...action,
+    }));
+    const saved = deps.repository.save(taskId, actions, basis);
+    if (Result.isFailure(saved)) {
+      return fail("推奨アクションを保存できませんでした。", saved.error);
+    }
+    return Result.succeed(actions);
+  };
+
   const generate = async (
     taskId: string,
     source: RecommendationSource,
     basis: string,
   ) => {
-    try {
-      const output = await deps.generate?.(buildRecommendationPrompt(source));
-      if (output === undefined) return;
-      const parsed = parseRecommendations(output);
-      if (parsed === undefined) {
-        onError(new Error(`出力を読めませんでした: ${output.slice(0, 200)}`));
-        return;
-      }
-      const saved = deps.repository.save(
-        taskId,
-        parsed.map((action) => ({ id: crypto.randomUUID(), ...action })),
-        basis,
-      );
-      if (Result.isFailure(saved)) onError(saved.error);
-    } catch (error) {
-      onError(error);
-    }
+    await produce(taskId, source, basis);
   };
 
   return {
@@ -352,12 +410,71 @@ export const createRecommendationService = (deps: {
           }
           const job = generate(
             taskId,
-            { task, exchanges: history.exchanges },
+            { task, exchanges: history.exchanges, links: linksOf(taskId) },
             basis,
           ).finally(() => running.delete(taskId));
           running.set(taskId, job);
           return Result.succeed({ actions, generating: true });
         }),
+      ),
+    /**
+     * 今の材料で推奨アクションを作り、作り終えるまで待って返す（#483: タスクの作成と同時に作業を始めるとき）。
+     * 進捗メモもやりとりも無いタスクでも、名前・説明・関連リンクから作る。作った候補は保存し、概要でも同じものを出す
+     * （材料が変わらなければ作り直さない）。同じ材料で作った候補が保存済みならそれを返す。
+     * 概要を開いて作っている最中なら、それを待ってから判断する。
+     */
+    generateNow: async (
+      taskId: string,
+    ): Promise<
+      Result.Result<
+        RecommendedAction[],
+        RecommendationUnavailableError | TaskNotFoundError | DatabaseError
+      >
+    > => {
+      await running.get(taskId);
+      const loaded = Result.pipe(
+        Result.do(),
+        Result.bind("task", () => deps.tasks.getTask(taskId)),
+        Result.bind("stored", () => deps.repository.get(taskId)),
+        Result.bind("history", () => deps.repository.exchangesOf(taskId)),
+      );
+      if (Result.isFailure(loaded)) return loaded;
+      const { task, stored, history } = loaded.value;
+      const basis = basisOf(task, history.latestMessageId);
+      if (stored?.basis === basis && stored.actions.length > 0) {
+        return Result.succeed(stored.actions);
+      }
+      // 概要の取得（get）が同時に作り始めないよう、作っている間は running に入れておく
+      const job = produce(
+        taskId,
+        { task, exchanges: history.exchanges, links: linksOf(taskId) },
+        basis,
+      );
+      const tracked = job.then(() => {}).finally(() => running.delete(taskId));
+      running.set(taskId, tracked);
+      return job;
+    },
+    /**
+     * 保存済みの候補を、今の材料で作ったものとして扱う（#483）。候補の 1 件目で作業を始めて質問を送った直後に呼び、
+     * 概要を開いたときに、送っただけで作り直さないようにする（回答が届けば材料が変わるので作り直す）。
+     */
+    keepForCurrentMaterial: (
+      taskId: string,
+    ): Result.Result<void, TaskNotFoundError | DatabaseError> =>
+      Result.pipe(
+        Result.do(),
+        Result.bind("task", () => deps.tasks.getTask(taskId)),
+        Result.bind("stored", () => deps.repository.get(taskId)),
+        Result.bind("history", () => deps.repository.exchangesOf(taskId)),
+        Result.andThen(({ task, stored, history }) =>
+          stored === undefined
+            ? Result.succeed()
+            : deps.repository.save(
+                taskId,
+                stored.actions,
+                basisOf(task, history.latestMessageId),
+              ),
+        ),
       ),
     /** 作り直しを待つ（テスト用）。 */
     settled: async () => {
