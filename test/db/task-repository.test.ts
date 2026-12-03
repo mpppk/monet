@@ -173,12 +173,15 @@ describe("migration 0011_tasks", () => {
       "0029_task_manager_chats",
       "0030_scoped_notes",
       "0031_task_recommendations",
+      "0032_task_start_at",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({
       name: "認可基盤",
       wikiId: "p1",
       dueDate: null,
+      // 既存のタスクの開始日時は未設定（#443）
+      startAt: null,
       priority: null,
       description: "",
     });

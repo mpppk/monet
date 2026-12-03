@@ -406,3 +406,88 @@ describe("未所属のスレッドには、タスクについての条件を使�
     expect(showsUnassignedThread(archived, unassigned())).toBe(false);
   });
 });
+
+describe("開始日時の「今日」（#443）", () => {
+  const today = rule("startAt", "today");
+  const group = (...rules: FilterGroup["rules"]): FilterGroup => ({
+    id: "g",
+    combinator: "and",
+    rules,
+  });
+  // ローカル時刻の 2026-12-11 13:00 に見ている
+  const now = new Date(2026, 11, 11, 13, 0);
+
+  test("ローカル時刻の今日の 0:00〜24:00 に開始日時があるタスクに当てはまる", () => {
+    const at = (date: Date | null) => subject({ startAt: date });
+    expect(
+      matchesFilter(group(today), at(new Date(2026, 11, 11, 0, 0)), now),
+    ).toBe(true);
+    expect(
+      matchesFilter(group(today), at(new Date(2026, 11, 11, 23, 59)), now),
+    ).toBe(true);
+    expect(
+      matchesFilter(group(today), at(new Date(2026, 11, 10, 23, 59)), now),
+    ).toBe(false);
+    expect(
+      matchesFilter(group(today), at(new Date(2026, 11, 12, 0, 0)), now),
+    ).toBe(false);
+    expect(matchesFilter(group(today), at(null), now)).toBe(false);
+    // 文字列（API の JSON）でも判定できる
+    expect(
+      matchesFilter(
+        group(today),
+        subject({ startAt: new Date(2026, 11, 11, 9, 0).toISOString() }),
+        now,
+      ),
+    ).toBe(true);
+    // ≠ 今日 は、開始日時の無いタスクと別の日のタスク
+    const notToday = rule("startAt", "today", "!=");
+    expect(matchesFilter(group(notToday), at(null), now)).toBe(true);
+    expect(
+      matchesFilter(group(notToday), at(new Date(2026, 11, 11, 9)), now),
+    ).toBe(false);
+  });
+
+  test("保存した条件は「今日」のまま、判定する日の日付で当てはめる", () => {
+    const tomorrow = new Date(2026, 11, 12, 9, 0);
+    const task = subject({ startAt: tomorrow });
+    expect(matchesFilter(group(today), task, now)).toBe(false);
+    expect(
+      matchesFilter(group(today), task, new Date(2026, 11, 12, 8, 0)),
+    ).toBe(true);
+  });
+
+  test("タスクの条件として、スレッドの無いタスクにも使い、未所属のスレッドには使わない", () => {
+    expect(
+      showsTaskWithoutThreads(
+        group(today),
+        {
+          environmentId: null,
+          taskStatus: "not_started",
+          startAt: new Date(2026, 11, 11, 10),
+        },
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      showsUnassignedThread(
+        group(today),
+        subject({ environmentId: null, taskStatus: null }),
+        now,
+      ),
+    ).toBe(true);
+  });
+
+  test("条件を読める文にする", () => {
+    expect(describeFilter(group(today), [])).toBe("開始日時 = 今日");
+  });
+
+  test("開始日時の条件を保存したものを読み込める", () => {
+    const state = parseFilterState(
+      JSON.stringify({ current: group(today), sort: "start_earliest" }),
+      null,
+    );
+    expect(state.current.rules).toHaveLength(1);
+    expect(state.sort).toBe("start_earliest");
+  });
+});

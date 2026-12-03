@@ -302,6 +302,7 @@ export type TaskDto = Pick<
   | "progressNote"
   | "nextAction"
   | "dueDate"
+  | "startAt"
   | "priority"
   | "snoozedUntil"
   | "snoozeTarget"
@@ -339,6 +340,7 @@ const toTaskDto = (
   progressNote: row.progressNote,
   nextAction: row.nextAction,
   dueDate: row.dueDate,
+  startAt: row.startAt,
   priority: row.priority,
   snoozedUntil: row.snoozedUntil,
   snoozeTarget: row.snoozeTarget,
@@ -1060,6 +1062,8 @@ export const router = {
         z.object({
           id: z.string().min(1),
           ...taskUpdateFields,
+          /** 開始日時（#443）。null で解除する。 */
+          startAt: z.date().nullable().optional(),
           priority: taskPriority.nullable().optional(),
           /** どの画面から変えたか（タスクの更新イベントに載せる。#313）。既定はタスク画面。 */
           source: z
@@ -1086,6 +1090,9 @@ export const router = {
                 ...(input.dueDate === undefined
                   ? {}
                   : { dueDate: input.dueDate }),
+                ...(input.startAt === undefined
+                  ? {}
+                  : { startAt: input.startAt }),
                 ...(input.priority === undefined
                   ? {}
                   : { priority: input.priority }),

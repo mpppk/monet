@@ -34,6 +34,36 @@ describe("tasks", () => {
     expect((await client.tasks.list()).map((p) => p.id)).toEqual([a.id]);
   });
 
+  test("開始日時（#443）を設定・変更・解除でき、進捗の最終更新日時は変えない", async () => {
+    const { client } = await setup();
+    const task = await client.tasks.create({ name: "面接" });
+    expect(task.startAt).toBeNull();
+    const startAt = new Date("2026-12-11T04:00:00.000Z");
+    const set = await client.tasks.updateProgress({ id: task.id, startAt });
+    expect(set.startAt).toEqual(startAt);
+    expect(set.progressUpdatedAt).toBeNull();
+    const listed = (await client.tasks.list()).find((p) => p.id === task.id);
+    expect(listed?.startAt).toEqual(startAt);
+    const later = new Date("2026-12-11T05:30:00.000Z");
+    expect(
+      (await client.tasks.updateProgress({ id: task.id, startAt: later }))
+        .startAt,
+    ).toEqual(later);
+    // ほかの項目だけを変えても残る
+    expect(
+      (
+        await client.tasks.updateProgress({
+          id: task.id,
+          progressNote: "メモ",
+        })
+      ).startAt,
+    ).toEqual(later);
+    expect(
+      (await client.tasks.updateProgress({ id: task.id, startAt: null }))
+        .startAt,
+    ).toBeNull();
+  });
+
   test("空の名前は BAD_REQUEST、存在しないタスクは NOT_FOUND", async () => {
     const { client } = await setup();
     expect(client.tasks.create({ name: "  " })).rejects.toMatchObject({

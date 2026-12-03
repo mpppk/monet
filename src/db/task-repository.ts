@@ -446,6 +446,8 @@ export const createTaskRepository = (
       progressNote?: string;
       nextAction?: string;
       dueDate?: string | null;
+      /** 開始日時（#443）。完了期限と同じく、進捗の最終更新日時・更新イベントの対象にしない。 */
+      startAt?: Date | null;
       priority?: TaskPriority | null;
     },
     /** 更新の出どころ（タスクの更新イベントに載せる。#313）。 */
@@ -455,7 +457,9 @@ export const createTaskRepository = (
       run(() => {
         const now = new Date();
         const updatesProgress =
-          (progress.dueDate === undefined && progress.priority === undefined) ||
+          (progress.dueDate === undefined &&
+            progress.startAt === undefined &&
+            progress.priority === undefined) ||
           progress.status !== undefined ||
           progress.progressNote !== undefined ||
           progress.nextAction !== undefined;
@@ -480,6 +484,9 @@ export const createTaskRepository = (
             ...(progress.dueDate === undefined
               ? {}
               : { dueDate: progress.dueDate }),
+            ...(progress.startAt === undefined
+              ? {}
+              : { startAt: progress.startAt }),
             ...(progress.priority === undefined
               ? {}
               : { priority: progress.priority }),
