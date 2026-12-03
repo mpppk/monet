@@ -5,6 +5,7 @@ import { openDatabase } from "../../src/db/index.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import {
   buildChatRecommendationPrompt,
+  CHAT_RECOMMENDATION_SYSTEM_PROMPT,
   createChatRecommendationRepository,
   createChatRecommendationService,
 } from "../../src/task/chat-recommendations.ts";
@@ -23,6 +24,8 @@ const setup = (output = '{"actions": []}') => {
   const prompts: string[] = [];
   const errors: unknown[] = [];
   let next: string | Error = output;
+  let environment = "";
+  const environmentCalls: { taskId: string; cwd?: string }[] = [];
   const service = createChatRecommendationService({
     chats,
     tasks,
@@ -31,6 +34,10 @@ const setup = (output = '{"actions": []}') => {
       prompts.push(prompt);
       if (next instanceof Error) throw next;
       return next;
+    },
+    environmentOf: (params) => {
+      environmentCalls.push(params);
+      return environment;
     },
     onError: (error) => errors.push(error),
   });
@@ -51,6 +58,10 @@ const setup = (output = '{"actions": []}') => {
     prompts,
     errors,
     say,
+    environmentCalls,
+    setEnvironment: (value: string) => {
+      environment = value;
+    },
     setOutput: (value: string | Error) => {
       next = value;
     },
@@ -258,5 +269,36 @@ describe("スレッドの推奨アクション（#457）", () => {
       actions: before,
       generating: false,
     });
+  });
+});
+
+describe("スレッドの推奨アクションと環境の指示（#485）", () => {
+  test("スレッドの作業ディレクトリの指示をプロンプトに入れる", async () => {
+    const {
+      chats,
+      service,
+      task,
+      prompts,
+      say,
+      setEnvironment,
+      environmentCalls,
+    } = setup(TWO);
+    const chat = unwrap(chats.createChat({ cwd: "/w/sub", taskId: task.id }));
+    say(chat.id, "user", "ログインして決済画面を見て");
+    say(
+      chat.id,
+      "assistant",
+      "ログインが必要です。niboshi さんに頼んでください",
+    );
+    setEnvironment(
+      '<environment>\n<instructions path="AGENTS.md">\n対話するユーザは niboshi\n</instructions>\n</environment>',
+    );
+    service.get(chat.id);
+    await service.settled();
+    expect(environmentCalls.at(-1)).toEqual({ taskId: task.id, cwd: "/w/sub" });
+    expect(prompts[0]).toContain("対話するユーザは niboshi");
+    expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain(
+      "本人を第三者として扱わない",
+    );
   });
 });

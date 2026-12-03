@@ -112,6 +112,7 @@ import {
   LINK_LABEL_SETTINGS,
 } from "./task/link-labels.ts";
 import { createTaskManagerToolServers } from "./task/manager-tools.ts";
+import { createEnvironmentContext } from "./task/project-instructions.ts";
 import {
   createRecommendationRepository,
   createRecommendationService,
@@ -553,11 +554,21 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         ...providerSettings,
         ...RECOMMENDATION_SETTINGS,
       })(RECOMMENDATION_MODEL);
+      // 推奨アクションに、会話の本体が読む環境の指示（AGENTS.md・CLAUDE.md・スキルなど）を渡す（#485）
+      const environmentContext = createEnvironmentContext({
+        environmentIdOf: (taskId) =>
+          Result.pipe(
+            tasks.getTask(taskId),
+            Result.map((task) => task.environmentId),
+          ),
+        getEnvironment: environments.getEnvironment,
+      });
       const recommendations = createRecommendationService({
         tasks,
         repository: createRecommendationRepository(db),
         generate: async (prompt) =>
           (await generateText({ model: recommendationModel, prompt })).text,
+        environmentOf: (taskId) => environmentContext({ taskId }),
       });
       // スレッドの推奨アクション（#457）。タスク概要の推奨アクションと同じく軽い呼び出し
       const chatRecommendationModel = createClaudeCode({
@@ -570,6 +581,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         repository: createChatRecommendationRepository(db),
         generate: async (prompt) =>
           (await generateText({ model: chatRecommendationModel, prompt })).text,
+        environmentOf: environmentContext,
       });
       // スヌーズの終了日時の候補（#445）。推奨アクションと同じく軽い呼び出し
       const snoozeSuggestionModel = createClaudeCode({

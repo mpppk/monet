@@ -165,6 +165,11 @@ export type FilterSubject = {
   threadState: ThreadState | null;
   /** スレッドがアーカイブ済みか。タスクだけのときは false。 */
   archived: boolean;
+  /**
+   * スレッドの無いタスクか（#482）。スレッドの状態・アーカイブの条件は、`=` でも `≠` でも
+   * 当てはまらないとみなす（スレッドが無いので、どちらも満たしようがない）。
+   */
+  withoutThread?: boolean | undefined;
 };
 
 const matchesRule = (
@@ -178,6 +183,12 @@ const matchesRule = (
     const has =
       rule.value === NO_TAG ? tagIds.length === 0 : tagIds.includes(rule.value);
     return rule.operator === "=" ? has : !has;
+  }
+  if (
+    subject.withoutThread === true &&
+    (rule.field === "threadState" || rule.field === "archived")
+  ) {
+    return false;
   }
   const actual = (() => {
     switch (rule.field) {
@@ -288,8 +299,8 @@ export const showsUnassignedThread = (
 ): boolean => showsThread(unassignedFilterOf(group), subject, now);
 
 /**
- * スレッドが無くてもタスクを出すか。環境・タスクの進捗だけで絞り込んでいるときだけ、
- * 条件に合うタスクを出す（スレッドの状態・アーカイブはスレッドが無いと決まらないため）。
+ * スレッドが無くてもタスクを出すか。条件の式をタスクの値で評価する。スレッドの状態・アーカイブの条件は、
+ * スレッドが無いので当てはまらないとみなす（#482。条件に入っていることだけを理由に外さない）。
  */
 export const showsTaskWithoutThreads = (
   group: FilterGroup,
@@ -299,14 +310,13 @@ export const showsTaskWithoutThreads = (
   >,
   now: Date = new Date(),
 ): boolean => {
-  const fields = fieldsOf(group);
-  if (fields.has("threadState") || fields.has("archived")) return false;
   return matchesFilter(
     group,
     {
       ...subject,
       threadState: null,
       archived: false,
+      withoutThread: true,
     },
     now,
   );
