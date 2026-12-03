@@ -36,6 +36,10 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  *   （本文中のリンクと、名前に「ログイン基盤」を含む環境）を返し、そうでなければ空の下書き（読めない）を返す
  * - 「選択肢で質問」を含む: AskUserQuestion（#422）で言語（単一選択）と機能（複数選択）を尋ね、
  *   「答え: <質問>=<答え> / …」か、未回答なら「答えはありませんでした（<理由>）」と返す
+ * - 「Slack の下書き」を含む: Slack の下書きツール（#477）で #dev-team のスレッドに返信の下書きを作り、
+ *   「下書きを作りました。」と返す。「下書きエラー」を含むと attached_draft_exists のエラーを返す。
+ *   「ゆっくり」を含むと、そのあとの回答をゆっくり流す（生成中の「送る」が予約になることの確認用）
+ * - 「送って」だけの発話: 「Slack に送りました。」と返す（#477）
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -456,6 +460,32 @@ export const createScriptedQuery = (): QueryFunction => {
             yield* textMessage(["補足: 管理者のロールは admin です。"], 0);
           }
         }
+      } else if (text.includes("Slack の下書き")) {
+        // claude.ai の Slack コネクタの下書きツール（#477）
+        yield* textMessage(["返信の下書きを作ります。"], 0);
+        yield* fakeToolCall(
+          "mcp__claude_ai_Slack__slack_send_message_draft",
+          {
+            channel_id: "C0123",
+            thread_ts: "1700000000.000200",
+            message: "**了解です**。明日までに直します。\n\n- 原因: 設定の漏れ",
+          },
+          text.includes("下書きエラー")
+            ? JSON.stringify({ ok: false, error: "attached_draft_exists" })
+            : JSON.stringify({
+                ok: true,
+                channel_link: "https://example.slack.com/archives/C0123",
+                channel_info: { id: "C0123", name: "dev-team" },
+              }),
+        );
+        yield* textMessage(
+          text.includes("ゆっくり")
+            ? Array.from({ length: 40 }, (_, i) => `確認の ${i + 1} 行目\n`)
+            : ["下書きを作りました。"],
+          text.includes("ゆっくり") ? 150 : 0,
+        );
+      } else if (text.trim() === "送って") {
+        yield* textMessage(["Slack に送りました。"], 0);
       } else if (text.includes("出典を付けて")) {
         // 実機の WebSearch・Slack・Cosense の結果の形（docs/spikes/citations.md）
         yield* fakeToolCall(
