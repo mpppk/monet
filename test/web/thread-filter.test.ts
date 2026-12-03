@@ -137,6 +137,78 @@ describe("絞り込みの条件（#256）", () => {
     ).toBe(false);
   });
 
+  test("スレッドの条件があっても、スレッドの無いタスクは式で評価し、スレッドの条件は当てはまらないとみなす（#482）", () => {
+    const task = (taskStatus: "in_progress" | "done" | "not_started") => ({
+      environmentId: "dev",
+      taskStatus,
+    });
+    // 保存済みフィルタ「TODO」
+    const todo: FilterGroup = {
+      id: "todo",
+      combinator: "or",
+      rules: [
+        rule("taskStatus", "not_started"),
+        rule("taskStatus", "in_progress"),
+        rule("taskStatus", "needs_review"),
+        rule("threadState", "unread"),
+        rule("threadState", "running"),
+      ],
+    };
+    expect(showsTaskWithoutThreads(todo, task("in_progress"))).toBe(true);
+    expect(showsTaskWithoutThreads(todo, task("done"))).toBe(false);
+    // 進行中 かつ 回答完了・未読: スレッドが無いので出ない
+    const both: FilterGroup = {
+      id: "both",
+      combinator: "and",
+      rules: [rule("taskStatus", "in_progress"), rule("threadState", "unread")],
+    };
+    expect(showsTaskWithoutThreads(both, task("in_progress"))).toBe(false);
+    // ≠ でも当てはまらない
+    const notUnread: FilterGroup = {
+      id: "not-unread",
+      combinator: "and",
+      rules: [rule("threadState", "unread", "!=")],
+    };
+    expect(showsTaskWithoutThreads(notUnread, task("in_progress"))).toBe(false);
+    for (const value of ["archived", "active"]) {
+      for (const operator of ["=", "!="] as const) {
+        expect(
+          showsTaskWithoutThreads(
+            {
+              id: "archive",
+              combinator: "and",
+              rules: [rule("archived", value, operator)],
+            },
+            task("in_progress"),
+          ),
+        ).toBe(false);
+      }
+    }
+    // 入れ子: 環境 = 開発 かつ（進行中 または 未読）
+    const nested: FilterGroup = {
+      id: "nested",
+      combinator: "and",
+      rules: [
+        rule("environment", "dev"),
+        {
+          id: "inner",
+          combinator: "or",
+          rules: [
+            rule("taskStatus", "in_progress"),
+            rule("threadState", "unread"),
+          ],
+        },
+      ],
+    };
+    expect(showsTaskWithoutThreads(nested, task("in_progress"))).toBe(true);
+    expect(showsTaskWithoutThreads(nested, task("not_started"))).toBe(false);
+    expect(showsTaskWithoutThreads(devActive, task("in_progress"))).toBe(false);
+    // スレッドのある対象（スレッドの行）は、今までどおりスレッドの値で比べる
+    expect(matchesFilter(notUnread, subject({ threadState: "read" }))).toBe(
+      true,
+    );
+  });
+
   test("スレッドの状態は生成中を優先し、正常に終わった回答の未読・既読で決める", () => {
     const unread = new Set(["b"]);
     expect(

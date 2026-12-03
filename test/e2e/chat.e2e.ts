@@ -11395,3 +11395,46 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await expect(side.getByText("了解: 要約失敗 のテスト")).toBeVisible();
   await expect(side.getByText("C: 非同期だと？").first()).toBeVisible();
 });
+
+test("絞り込みにスレッドの条件があっても、スレッドの無いタスクを式で評価して出す（#482）", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => localStorage.removeItem("monet.threadFilter"));
+  await page.reload();
+  const filterButton = page.getByRole("button", { name: /^フィルタ/ });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  const combinator = filter.getByRole("combobox", { name: "条件の組み合わせ" });
+  const reset = filter.getByRole("button", { name: "条件なしに戻す" });
+  const name = "スレッドの無い未着手のタスク（#482）";
+  await createTask(page, name);
+  const row = taskRow(page, name);
+
+  // タスクの進捗 = 未着手 または スレッドの状態 = 回答完了・未読 または 回答生成中: スレッドが無くても出る
+  await filterButton.click();
+  await addFilterRule(filter, "タスクの進捗", "未着手");
+  await addFilterRule(filter, "スレッドの状態", "回答完了・未読");
+  await addFilterRule(filter, "スレッドの状態", "回答生成中");
+  await combinator.selectOption("or");
+  await expect(row).toBeVisible();
+
+  // かつ: スレッドの状態の条件は満たせないので出ない
+  await combinator.selectOption("and");
+  await expect(row).toHaveCount(0);
+
+  // スレッドの状態 ≠ 回答完了・未読 だけ: スレッドが無いので出ない
+  await reset.click();
+  await addFilterRule(filter, "スレッドの状態", "回答完了・未読", "≠");
+  await expect(row).toHaveCount(0);
+
+  // スレッドのアーカイブ = アーカイブ済み だけ: 出ない
+  await reset.click();
+  await addFilterRule(filter, "スレッドのアーカイブ", "アーカイブ済み");
+  await expect(row).toHaveCount(0);
+
+  // スレッドの条件が無い絞り込みは今までどおり
+  await reset.click();
+  await addFilterRule(filter, "タスクの進捗", "未着手");
+  await expect(row).toBeVisible();
+  await reset.click();
+});

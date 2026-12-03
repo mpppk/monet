@@ -869,7 +869,7 @@ export const Sidebar = ({
   const threadsOf = (owner: string | null) =>
     shownGroups.filter((group) => group.primary.taskId === owner);
   /**
-   * 出すタスク。当てはまるスレッドがあるタスクと、環境・進捗だけで絞り込んでいるときは条件に合うタスク。
+   * 出すタスク。当てはまるスレッドがあるタスクと、スレッドが無くても条件の式に合うタスク（#482）。
    * 絞り込んでいなければ、すべて。
    */
   const visibleTasks = sortTasks(
