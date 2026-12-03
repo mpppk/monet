@@ -11202,3 +11202,65 @@ test("左ペインの「未所属に新しいスレッド」とタスク行の�
   await page.keyboard.type("タスクの新規スレッドでも入力できる");
   await expect(box).toHaveValue("タスクの新規スレッドでも入力できる");
 });
+
+test("Slack の下書きツールの結果に、宛先・本文と「Slackで開く」「送る」のカードを出し、「送る」で「送って」を送る（#477）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const card = main.getByRole("region", { name: "Slack の下書き" });
+
+  await newChat(page);
+  await send(page, "Slack の下書きを作って");
+  await expect(main).toContainText("下書きを作りました。");
+  await idle(page);
+  // 作業の経過に畳まず、宛先と本文（Markdown）を出す
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText("宛先: #dev-team（スレッドへの返信）");
+  await expect(
+    card.locator('[data-slack-draft-message] [data-streamdown="strong"]'),
+  ).toHaveText("了解です");
+  await expect(card.locator("[data-slack-draft-message] li")).toHaveText(
+    "原因: 設定の漏れ",
+  );
+  // 「Slackで開く」は、下書きを作ったスレッドを新しいタブで開く
+  const openLink = card.getByRole("link", { name: "Slackで開く" });
+  await expect(openLink).toHaveAttribute(
+    "href",
+    "https://example.slack.com/archives/C0123/p1700000000000200",
+  );
+  await expect(openLink).toHaveAttribute("target", "_blank");
+  // ツールの入力・出力も、今までどおり見られる
+  await expect(card.locator("details summary")).toBeVisible();
+
+  // 「送る」で、このスレッドに「送って」を送る
+  await card.getByRole("button", { name: "送る" }).click();
+  await expect(main).toContainText("Slack に送りました。");
+  await expect(
+    main.locator("[data-user-message]").filter({ hasText: /^送って$/ }),
+  ).toHaveCount(1);
+  await idle(page);
+
+  // 生成中に押すと予約になり、回答のあとに送られる
+  await newChat(page);
+  await send(page, "ゆっくり Slack の下書きを作って");
+  await expect(card).toHaveCount(1);
+  await card.getByRole("button", { name: "送る" }).click();
+  const queued = page.getByRole("region", { name: "予約したメッセージ" });
+  await expect(queued).toContainText("予約 1 件");
+  await expect(main).toContainText("Slack に送りました。", {
+    timeout: 20_000,
+  });
+  const text = (await main.textContent()) ?? "";
+  expect(text.indexOf("確認の 40 行目")).toBeLessThan(
+    text.indexOf("Slack に送りました。"),
+  );
+  await idle(page);
+
+  // 下書きツールがエラーを返したら、今までどおりのツールのカードにする
+  await newChat(page);
+  await send(page, "Slack の下書きエラーを確かめて");
+  await expect(main).toContainText("下書きを作りました。");
+  await idle(page);
+  await expect(card).toHaveCount(0);
+});

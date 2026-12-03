@@ -1,5 +1,6 @@
 import { useChat } from "@ai-sdk/react";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { DynamicToolUIPart } from "ai";
 import {
   BookOpen,
   ChevronRight,
@@ -86,6 +87,11 @@ import {
 import { findQuoteRange, wholeAnswerRange } from "../lib/quote-range.ts";
 import { pendingTermId } from "../lib/rehype-wiki-terms.ts";
 import { pathForWiki } from "../lib/route.ts";
+import {
+  SLACK_SEND_REQUEST,
+  type SlackDraft,
+  slackDraftOf,
+} from "../lib/slack-draft.ts";
 import { useSlashCommands } from "../lib/slash-commands.ts";
 import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
@@ -129,6 +135,7 @@ import {
   quoteAtPoint,
   SideQuotePreview,
 } from "./side-quote-preview.tsx";
+import { SlackDraftCard } from "./slack-draft-card.tsx";
 import { StepGroup, WorkProcess } from "./step-group.tsx";
 import { SubagentStatusCard } from "./subagent-status.tsx";
 import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
@@ -343,6 +350,7 @@ const MessageView = ({
   wikiUndo,
   locateQuote,
   interrupted = false,
+  onSendFollowUp,
 }: {
   message: ChatUIMessage;
   streaming: boolean;
@@ -363,6 +371,10 @@ const MessageView = ({
   wikiUndo?: { api: ApiClient; onChanged: () => void };
   /** 発話の引用の引用元を示す動き。示せない引用では undefined（#239）。 */
   locateQuote?: (quote: AnswerQuote) => (() => void) | undefined;
+  /**
+   * この会話に続けてメッセージを送る（生成中なら予約にする）。Slack の下書きの「送る」（#477）に使う。
+   */
+  onSendFollowUp?: ((text: string) => Promise<void>) | undefined;
 }) => {
   // 回答の中のタスクへのリンク（#363）
   const taskLinks = useContext(TaskLinksContext);
@@ -399,7 +411,27 @@ const MessageView = ({
       .join("\n"),
     wikiIds,
   ).flatMap((id) => wiki?.pages.filter((page) => page.id === id) ?? []);
-  const renderPart = (part: (typeof message.parts)[number], i: number) => {
+  /** Slack の下書きツールの結果（#477）。下書きのカードにするものだけ。 */
+  const slackDraftPart = (part: (typeof message.parts)[number]) =>
+    part.type === "dynamic-tool" ? slackDraftOf(part) : undefined;
+  const slackDraftCard = (part: DynamicToolUIPart, draft: SlackDraft) => (
+    <SlackDraftCard
+      key={part.toolCallId}
+      part={part}
+      draft={draft}
+      onSend={
+        onSendFollowUp === undefined
+          ? undefined
+          : () => onSendFollowUp(SLACK_SEND_REQUEST)
+      }
+    />
+  );
+  /** inWork: 「作業の経過」の中（Slack の下書きはそこではカードにせず、経過の下に出す。#477）。 */
+  const renderPart = (
+    part: (typeof message.parts)[number],
+    i: number,
+    inWork = false,
+  ) => {
     switch (part.type) {
       case "text":
         // 引用した範囲の位置は、この中の文字で数える（#239）
@@ -429,8 +461,14 @@ const MessageView = ({
             streaming={streaming && part.state === "streaming"}
           />
         );
-      case "dynamic-tool":
-        return <ToolCard key={part.toolCallId} part={part} />;
+      case "dynamic-tool": {
+        const draft = inWork ? undefined : slackDraftOf(part);
+        return draft === undefined ? (
+          <ToolCard key={part.toolCallId} part={part} />
+        ) : (
+          slackDraftCard(part, draft)
+        );
+      }
       case "data-approval":
         // 承認待ちのカードは回答を閉じても操作できる位置に出す。
         return part.data.status === "pending" ? null : part.data.toolName ===
@@ -462,8 +500,9 @@ const MessageView = ({
     }
   };
   // 思考・ツールの実行が続くところは、1 つの「手順」にまとめて開閉できるようにする
+  // Slack の下書き（#477）は手順にまとめず、カードとして見えるところに出す
   const isStepPart = (part: (typeof message.parts)[number]) =>
-    part.type === "dynamic-tool" ||
+    (part.type === "dynamic-tool" && slackDraftPart(part) === undefined) ||
     (part.type === "reasoning" &&
       (part.text.trim() !== "" || (streaming && part.state === "streaming")));
   const isSkippedPart = (part: (typeof message.parts)[number]) =>
@@ -476,11 +515,12 @@ const MessageView = ({
     parts: typeof message.parts,
     offset: number,
     live: boolean,
+    inWork = false,
   ) => {
     const segments = groupSteps(parts, isStepPart, isSkippedPart);
     return segments.map((segment, s) => {
       if (segment.kind === "single") {
-        return renderPart(segment.part, segment.index + offset);
+        return renderPart(segment.part, segment.index + offset, inWork);
       }
       const tools = segment.items.flatMap(({ part }) =>
         part.type === "dynamic-tool" ? [part] : [],
@@ -517,7 +557,7 @@ const MessageView = ({
           }
         >
           {segment.items.map(({ part, index }) =>
-            renderPart(part, index + offset),
+            renderPart(part, index + offset, inWork),
           )}
         </StepGroup>
       );
@@ -551,8 +591,15 @@ const MessageView = ({
               ),
             )}
           >
-            {renderSegments(work, 0, false)}
+            {renderSegments(work, 0, false, true)}
           </WorkProcess>
+          {/* 作業の経過に畳んだ Slack の下書き（#477）は、畳まずにカードで出す */}
+          {work.flatMap((part) => {
+            const draft = slackDraftPart(part);
+            return part.type === "dynamic-tool" && draft !== undefined
+              ? [slackDraftCard(part, draft)]
+              : [];
+          })}
           {renderSegments(message.parts.slice(finalStart), finalStart, false)}
         </>
       )}
@@ -1798,14 +1845,21 @@ export const ChatView = ({
    * スレッドの推奨アクションを実行する（#457）。
    * 予約として足すので、生成中・承認待ちなら今の回答のあとに、そうでなければすぐこの会話の続きとして送られる。
    */
-  const runRecommendation = async (action: RecommendedAction) => {
+  const runRecommendation = (action: RecommendedAction) =>
+    sendFollowUp(action.prompt);
+
+  /**
+   * この会話の続きとして送る（推奨アクション #457・Slack の下書きの「送る」#477）。
+   * 予約として足すので、生成中・承認待ちなら今の回答のあとに、そうでなければすぐ送られる（#446 と同じ）。
+   */
+  const sendFollowUp = async (text: string) => {
     requestNotificationPermission();
     const { id } = await api.queue.add({
       chatId: chat.id,
       message: {
         id: crypto.randomUUID(),
         role: "user",
-        parts: [{ type: "text", text: action.prompt }],
+        parts: [{ type: "text", text }],
       },
     });
     queue.track(id);
@@ -2019,6 +2073,7 @@ export const ChatView = ({
           {...(termMatcher === undefined ? {} : { termMatcher })}
           onRespond={respond}
           locateQuote={quoteLocator}
+          onSendFollowUp={sendFollowUp}
         />
         {message.role === "assistant" &&
           termNotice?.messageId === message.id && (
