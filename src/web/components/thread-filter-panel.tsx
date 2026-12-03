@@ -10,6 +10,7 @@ import {
 import { TagsContext } from "../lib/tags.ts";
 import { TASK_SORT_LABELS, taskSortOf } from "../lib/task-sort.ts";
 import {
+  applySavedFilter,
   describeFilter,
   emptyFilter,
   FIELD_LABELS,
@@ -381,28 +382,8 @@ export const ThreadFilterPanel = ({
   }, [open]);
 
   const setCurrent = (current: FilterGroup) => onChange({ ...state, current });
-  const apply = (id: string) => {
-    if (id === "") {
-      onChange({
-        ...state,
-        current: emptyFilter(),
-        sort: "default",
-        showUnassigned: true,
-        appliedId: undefined,
-      });
-      return;
-    }
-    const saved = state.saved.find((item) => item.id === id);
-    if (saved !== undefined) {
-      onChange({
-        ...state,
-        current: saved.filter,
-        sort: saved.sort,
-        showUnassigned: saved.showUnassigned ?? true,
-        appliedId: saved.id,
-      });
-    }
-  };
+  const apply = (id: string) =>
+    onChange(applySavedFilter(state, id === "" ? undefined : id));
 
   const label = name === undefined ? "フィルタ" : `フィルタ（適用中: ${name}）`;
   let actions: ReactNode;

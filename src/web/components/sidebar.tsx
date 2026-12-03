@@ -42,6 +42,7 @@ import type {
   WikiDto,
 } from "../../router.ts";
 import { type ChatGroup, groupChats } from "../lib/groups.ts";
+import { registerSavedFilterSwitch } from "../lib/saved-filter-switch.ts";
 import { TagsContext } from "../lib/tags.ts";
 import { sortTasks } from "../lib/task-sort.ts";
 import {
@@ -49,13 +50,16 @@ import {
   type TaskThreadToggleTarget,
 } from "../lib/task-thread-toggle.ts";
 import {
+  applySavedFilter,
   type FilterState,
   type FilterSubject,
   fieldsOf,
+  isDefaultFilterState,
   isEmptyFilter,
   isSidebarGrouping,
   loadFilterState,
   type SidebarGrouping,
+  sameFilterState,
   saveFilterState,
   showsTaskWithoutThreads,
   showsThread,
@@ -662,6 +666,29 @@ export const Sidebar = ({
     setFilterState(next);
     saveFilterState(next);
   };
+  // コマンドパレットからの保存済みの絞り込みの切り替え（#439）。フィルタパネルと同じ処理で適用する
+  const filterStateRef = useRef(filterState);
+  filterStateRef.current = filterState;
+  useEffect(
+    () =>
+      registerSavedFilterSwitch(() => {
+        const state = filterStateRef.current;
+        const applied = state.saved.find((item) => item.id === state.appliedId);
+        return {
+          saved: state.saved.map(({ id, name }) => ({ id, name })),
+          appliedId: applied?.id,
+          modified: applied !== undefined && !sameFilterState(applied, state),
+          isDefault: isDefaultFilterState(state),
+          apply: (id) =>
+            setFilterState((prev) => {
+              const next = applySavedFilter(prev, id);
+              saveFilterState(next);
+              return next;
+            }),
+        };
+      }),
+    [],
+  );
   const filter = filterState.current;
   const filtering = !isEmptyFilter(filter);
   /** 未所属のスレッドに使う条件があるか（タスクについての条件だけなら、ふだんどおり出す。#377）。 */
