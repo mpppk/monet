@@ -1,11 +1,14 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import {
+  AlertCircle,
   ArchiveRestore,
   BookOpen,
   Check,
   ClipboardList,
+  Loader2,
   MessageSquare,
   Pencil,
+  RotateCw,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
@@ -161,7 +164,9 @@ export const TaskOverview = ({
             {task.priority !== null && (
               <TaskPriorityIcon priority={task.priority} className="size-5" />
             )}
-            <span className="min-w-0 break-words">{task.name}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {task.name}
+            </span>
           </h1>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -223,6 +228,15 @@ export const TaskOverview = ({
               </Button>
             )}
           </div>
+          {task.urlDraft !== undefined && (
+            <UrlDraftNotice
+              status={task.urlDraft}
+              onRetry={async () => {
+                await api.tasks.retryUrlDraft({ id: task.id });
+                await onChanged();
+              }}
+            />
+          )}
           {notice !== undefined && (
             <p
               role="alert"
@@ -302,7 +316,12 @@ export const TaskOverview = ({
           />
         )}
 
-        <TaskLinks key={`links:${task.id}`} api={api} taskId={task.id} />
+        <TaskLinks
+          key={`links:${task.id}`}
+          api={api}
+          taskId={task.id}
+          revision={`${String(task.updatedAt)}:${task.urlDraft?.status ?? ""}`}
+        />
 
         <section aria-labelledby="task-threads" className="flex flex-col gap-3">
           <h2
@@ -430,5 +449,68 @@ const ArchivedNotice = ({
         </p>
       )}
     </section>
+  );
+};
+
+/** URL からのバックグラウンド自動入力の状態と「再試行」（#465）。 */
+const UrlDraftNotice = ({
+  status,
+  onRetry,
+}: {
+  status: NonNullable<TaskDto["urlDraft"]>;
+  onRetry: () => Promise<void>;
+}) => {
+  const [retrying, setRetrying] = useState(false);
+  const [error, setError] = useState<string>();
+  if (status.status === "running") {
+    return (
+      <div
+        role="status"
+        data-url-draft-status="running"
+        className="flex items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-muted-foreground text-sm"
+      >
+        <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+        <span>
+          リンク先を読み取ってタスクの項目を自動入力しています…（手動で編集した項目は上書きされません）
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div
+      role="alert"
+      data-url-draft-status="failed"
+      className="flex flex-col gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive text-sm"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex min-w-0 flex-1 items-start gap-2">
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">
+            自動入力に失敗しました: {status.reason}
+          </span>
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={retrying}
+          onClick={() => {
+            setRetrying(true);
+            setError(undefined);
+            onRetry()
+              .catch((cause: unknown) =>
+                setError(
+                  `再試行できませんでした: ${cause instanceof Error ? cause.message : String(cause)}`,
+                ),
+              )
+              .finally(() => setRetrying(false));
+          }}
+        >
+          <RotateCw className="size-3.5" aria-hidden />
+          {retrying ? "再試行中…" : "再試行"}
+        </Button>
+      </div>
+      {error !== undefined && <p className="text-xs">{error}</p>}
+    </div>
   );
 };

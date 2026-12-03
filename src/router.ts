@@ -66,6 +66,11 @@ import type { DirectoryPicker } from "./environment/directory-picker.ts";
 import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
 import type { Presence } from "./server/presence.ts";
+import {
+  type BackgroundTaskDraftService,
+  TaskUrlDraftRetryUnavailableError,
+  type TaskUrlDraftStatus,
+} from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
 import {
@@ -103,6 +108,8 @@ export type RouterContext = {
    */
   /** URL からタスクの下書きを作る（#402）。無ければ下書きは作れない。 */
   draftTask?: TaskDrafter | undefined;
+  /** URL からのタスク項目のバックグラウンド自動入力（#465）。 */
+  backgroundTaskDraft?: BackgroundTaskDraftService | undefined;
   onUnlabeledLink?:
     | ((link: { id: string; taskId: string; url: string }) => void)
     | undefined;
@@ -181,6 +188,7 @@ const requireAgent = (
 
 const ERROR_CODES: OrpcErrorCodeMap = {
   AgentUnavailableError: "BAD_REQUEST",
+  TaskUrlDraftRetryUnavailableError: "BAD_REQUEST",
   ChatNotFoundError: "NOT_FOUND",
   TaskNotFoundError: "NOT_FOUND",
   TagNotFoundError: "NOT_FOUND",
@@ -328,12 +336,15 @@ export type TaskDto = Pick<
   tags: TaskTag[];
   /** タスク管理スレッド（#391）。まだ作っていなければ null。 */
   managerChatId: string | null;
+  /** URL からのバックグラウンド自動入力の状態（#465）。完了済み・対象外は undefined。 */
+  urlDraft?: TaskUrlDraftStatus | undefined;
 };
 
 const toTaskDto = (
   row: TaskRow,
   tags: readonly TaskTag[] = [],
   managerChatId: string | null = null,
+  urlDraft?: TaskUrlDraftStatus | undefined,
 ): TaskDto => ({
   id: row.id,
   name: row.name,
@@ -357,6 +368,7 @@ const toTaskDto = (
   updatedAt: row.updatedAt,
   tags: [...tags],
   managerChatId,
+  ...(urlDraft === undefined ? {} : { urlDraft }),
 });
 
 /** 作成と同時に始めたゴールの実行（#402）。始めなければ null、始められなければ理由。 */
@@ -390,6 +402,7 @@ const taskDtoOf = (context: RouterContext, row: TaskRow): TaskDto => {
     row,
     Result.isSuccess(tags) ? tags.value : [],
     Result.isSuccess(managerChat) ? (managerChat.value?.id ?? null) : null,
+    context.backgroundTaskDraft?.statusOf(row.id),
   );
 };
 
@@ -854,6 +867,7 @@ export const router = {
           row,
           Result.isSuccess(tags) ? (tags.value.get(row.id) ?? []) : [],
           managerOf.get(row.id) ?? null,
+          context.backgroundTaskDraft?.statusOf(row.id),
         ),
       );
     }),
@@ -924,6 +938,17 @@ export const router = {
            * （ゴールの実行のスレッドを重複して作らない）。
            */
           requestId: z.string().min(1).max(100).optional(),
+          /**
+           * URL からの自動入力をバックグラウンドで行う指定（#465）。
+           * 元の URL を関連リンクに残してタスクを先に保存し、リンク先の読み取りと反映は裏で続ける。
+           */
+          urlDraft: z
+            .object({
+              url: taskLinkInput.shape.url,
+              /** 利用者が環境を明示的に選んだか（選んでいなければ AI の提案を反映する）。 */
+              lockEnvironment: z.boolean().optional(),
+            })
+            .optional(),
         }),
       )
       .handler(async ({ context, input }) => {
@@ -961,6 +986,14 @@ export const router = {
         }
         const goal = input.nextAction ?? "";
         const description = input.description?.trim() ?? "";
+        const initialLinks = (() => {
+          const baseLinks = input.links ?? [];
+          if (input.urlDraft === undefined) return baseLinks;
+          if (baseLinks.some((link) => link.url === input.urlDraft?.url)) {
+            return baseLinks;
+          }
+          return [{ url: input.urlDraft.url, label: null }, ...baseLinks];
+        })();
         const task = await unwrapForOrpc(
           context.tasks.createTask({
             name: input.name,
@@ -969,7 +1002,7 @@ export const router = {
               : { environmentId: input.environmentId }),
             ...(description === "" ? {} : { description }),
             ...(goal === "" ? {} : { progress: { nextAction: goal } }),
-            ...(input.links === undefined ? {} : { links: input.links }),
+            ...(initialLinks.length === 0 ? {} : { links: initialLinks }),
           }),
           ERROR_CODES,
         );
@@ -980,10 +1013,12 @@ export const router = {
           );
         }
         // タグの自動割り当ては待たずに返す（終わったら一覧の読み直しで画面に出る。#361）。
-        // 作るときに付けたタグがあれば、自動割り当てはしない（付けたタグを保つ）
-        context.onTaskCreated?.(task.id);
+        // URL 自動入力中は、項目が埋まってから割り当てる（#465）
+        if (input.urlDraft === undefined) {
+          context.onTaskCreated?.(task.id);
+        }
         // 表示名の無い関連リンクには、AI で表示名を付ける（#400）
-        if (input.links !== undefined && input.links.length > 0) {
+        if (initialLinks.length > 0) {
           const links = context.tasks.listLinks(task.id);
           if (Result.isSuccess(links)) {
             for (const link of links.value) {
@@ -992,10 +1027,13 @@ export const router = {
           }
         }
         // 設定がオンでゴールがあれば、作ったあとすぐゴールの実行を始める（#402）。
+        // URL からの自動入力を使うときは、環境とゴールを反映したあとで 1 回だけ始める（#465）。
         // 始められなくてもタスクは残し、理由を返す
         const startGoal = context.preferences.startGoalOnCreate();
         const goalRun: CreatedTaskGoalRun =
-          goal === "" || !(Result.isSuccess(startGoal) && startGoal.value)
+          input.urlDraft !== undefined ||
+          goal === "" ||
+          !(Result.isSuccess(startGoal) && startGoal.value)
             ? null
             : ((started) =>
                 Result.isSuccess(started)
@@ -1003,10 +1041,54 @@ export const router = {
                   : { error: started.error.message })(
                 context.goalRuns.start(task.id),
               );
+        if (input.urlDraft !== undefined) {
+          context.backgroundTaskDraft?.start({
+            taskId: task.id,
+            url: input.urlDraft.url,
+            baseline: {
+              name: task.name,
+              description: task.description,
+              goal: task.nextAction,
+              environmentId: task.environmentId,
+            },
+            locked: {
+              description: description !== "",
+              goal: goal !== "",
+              environment: input.urlDraft.lockEnvironment === true,
+            },
+            goalStarted: goalRun !== null,
+          });
+        }
         if (input.requestId !== undefined) {
           rememberCreatedTask(input.requestId, { taskId: task.id, goalRun });
         }
         return { ...taskDtoOf(context, task), goalRun };
+      }),
+    /**
+     * 失敗した URL からの自動入力を、同じタスクに対して再試行する（#465）。
+     */
+    retryUrlDraft: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        if (context.backgroundTaskDraft === undefined) {
+          await unwrapForOrpc(
+            Result.fail(
+              new TaskUrlDraftRetryUnavailableError({
+                reason: "URL からの自動入力が使えません。",
+              }),
+            ),
+            ERROR_CODES,
+          );
+          throw new Error("unreachable");
+        }
+        await unwrapForOrpc(
+          context.backgroundTaskDraft.retry(input.id),
+          ERROR_CODES,
+        );
+        return taskDtoOf(
+          context,
+          await unwrapForOrpc(context.tasks.getTask(input.id), ERROR_CODES),
+        );
       }),
     /**
      * URL からタスクの下書きを作る（#402）。リンク先を読み、タイトル・説明・ゴール・関連リンク・環境の候補を

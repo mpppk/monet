@@ -90,6 +90,7 @@ import {
   TAG_ASSIGNMENT_SETTINGS,
   TASK_CREATION_POLL_MS,
 } from "./task/auto-tags.ts";
+import { createBackgroundTaskDraftService } from "./task/background-task-draft.ts";
 import {
   CHAT_RECOMMENDATION_MODEL,
   CHAT_RECOMMENDATION_SETTINGS,
@@ -595,6 +596,17 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         cwd: process.cwd(),
       });
       const goalRunService = goalRuns;
+      const backgroundTaskDraft = createBackgroundTaskDraftService({
+        tasks,
+        draftTask,
+        goalRuns: goalRunService,
+        startGoalOnCreate: () => {
+          const enabled = preferences.startGoalOnCreate();
+          return Result.isSuccess(enabled) && enabled.value;
+        },
+        onTaskUpdated: taskCreation.mark,
+        onUnlabeledLink: (link) => void labelLink(link),
+      });
       queueDispatcher = createQueueDispatcher({
         queue,
         registry,
@@ -649,6 +661,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             onTaskCreated: taskCreation.mark,
             onUnlabeledLink: (link) => void labelLink(link),
             draftTask,
+            backgroundTaskDraft,
             recommendations,
             chatRecommendations,
             snoozeSuggestions,

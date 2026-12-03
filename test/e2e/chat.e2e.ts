@@ -3255,61 +3255,67 @@ test("ゴールと進捗メモは保存ボタンなしで自動保存し、移�
   await expect(goal).toHaveValue("すぐに実行するゴール");
 });
 
-test("新しいタスクの名前に URL を入れると下書きを作り、確認・修正してから作成できる。読めなくても URL を残して手入力で作れる（#402）", async ({
+test("新しいタスクの名前に URL を入れて作成するとバックグラウンドで項目を自動入力し、読めなくても URL を残して手入力できる（#402・#465）", async ({
   page,
 }) => {
-  const SLACK = "https://slack.example.com/archives/C1/p1";
+  const SLACK_1 = "https://slack.example.com/archives/C1/p1?case=402-1";
+  const SLACK_2 = "https://slack.example.com/archives/C1/p1?case=402-2";
   await open(page);
   // 内容に合う環境（名前に「ログイン基盤」を含む）を作っておく
   await createTask(page, "ログイン基盤の土台");
+  await finishEditing(page);
+  const baseUrl = page.url();
   const main = page.getByRole("main");
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
   const field = (name: string) => main.locator(`[data-task-field="${name}"]`);
   const dialog = page.getByRole("dialog", { name: "新しいタスク" });
   const name = dialog.getByRole("textbox", { name: "タスクの名前" });
   const description = dialog.getByRole("textbox", { name: "タスクの説明" });
-  const goal = dialog.getByRole("textbox", { name: "タスクのゴール" });
   const environment = dialog.getByRole("combobox", { name: "タスクの環境" });
-  const links = dialog.getByRole("group", { name: "関連リンク" });
   const openDialog = async () => {
     await page
       .getByRole("button", { name: "新しいタスク", exact: true })
       .click();
     await expect(dialog).toBeVisible();
   };
+  const openTaskOverview = async (item: Locator) => {
+    const group = item.locator(":scope > div.group");
+    await group.hover();
+    await group.getByRole("button", { name: /の概要を開く$/ }).click();
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+  };
 
-  // URL を入れると、読み取り中と分かり、下書き（タイトル・説明・ゴール・関連リンク・環境）が入る
+  // URL を入れて作成すると、ダイアログがすぐ閉じて今の画面に留まり、バックグラウンドで自動入力される
+  const countBefore1 = await tree.locator("li[data-task-id]").count();
   await openDialog();
-  await name.fill(SLACK);
-  await expect(
-    dialog.getByText("リンク先を読み取って、タスクの下書きを作成中…"),
-  ).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "作成" })).toBeDisabled();
-  await expect(name).toHaveValue("ログイン失敗時の 500 エラーを直す", {
+  await name.fill(SLACK_1);
+  await expect(dialog.getByRole("button", { name: "作成" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "作成" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(baseUrl);
+  await expect(tree.locator("li[data-task-id]")).toHaveCount(countBefore1 + 1);
+  const firstId = await tree
+    .locator("li[data-task-id]")
+    .filter({ hasText: SLACK_1 })
+    .or(
+      tree
+        .locator("li[data-task-id]")
+        .filter({ hasText: "ログイン失敗時の 500 エラーを直す" }),
+    )
+    .first()
+    .getAttribute("data-task-id");
+  expect(firstId).toBeTruthy();
+  const firstItem = tree.locator(`li[data-task-id="${firstId}"]`);
+  // バックグラウンドでタイトル・説明・ゴール・関連リンク・環境が反映される
+  await expect(firstItem).toContainText("ログイン失敗時の 500 エラーを直す", {
     timeout: 10_000,
   });
-  await expect(description).toHaveValue(
-    "パスワードを間違えると 500 エラーになると、Slack で依頼があった。",
-  );
-  await expect(goal).toHaveValue(
-    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
-  );
-  await expect(environment.locator("option:checked")).toHaveText(
-    "ログイン基盤の土台",
-  );
-  // 元の URL は外せない。本文から分かったリンクも候補になる
-  await expect(
-    links.getByRole("checkbox", { name: /元の URL/ }),
-  ).toBeDisabled();
-  await expect(links.getByRole("checkbox", { name: /再現手順/ })).toBeChecked();
-  // 修正してから作成する
-  await goal.fill("パスワードを間違えたとき、エラーメッセージが表示される");
-  await dialog.getByRole("button", { name: "作成" }).click();
-  await expect(page).toHaveURL(/\/t\/.+/);
+  await openTaskOverview(firstItem);
   await expect(field("description")).toHaveText(
     "パスワードを間違えると 500 エラーになると、Slack で依頼があった。",
   );
   await expect(field("goal")).toHaveText(
-    "パスワードを間違えたとき、エラーメッセージが表示される",
+    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
   );
   await expect(
     page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
@@ -3319,36 +3325,76 @@ test("新しいタスクの名前に URL を入れると下書きを作り、確
       .getByRole("list", { name: "関連リンク" })
       .getByRole("link", { name: /再現手順/ }),
   ).toHaveAttribute("href", "https://example.com/issues/42");
+  // 環境も内容に合う「ログイン基盤の土台」に決まっている
+  await firstItem.locator(":scope > div.group").hover();
+  await firstItem
+    .locator(":scope > div.group")
+    .getByRole("button", { name: /のメニュー$/ })
+    .click();
+  await page.getByRole("menuitem", { name: "タスクの設定" }).click();
+  const settingsDialog = page.getByRole("dialog", { name: "タスクの設定" });
+  await expect(
+    settingsDialog
+      .getByRole("combobox", { name: "タスクの環境" })
+      .locator("option:checked"),
+  ).toHaveText("ログイン基盤の土台");
+  await settingsDialog.getByRole("button", { name: "閉じる" }).click();
 
-  // 先に自分で入れた説明や、選んだ環境は、下書きで上書きしない
+  // 先に自分で入れた説明や、明示的に選んだ環境は、自動入力で上書きしない
+  const existingIds = new Set(
+    await tree
+      .locator("li[data-task-id]")
+      .evaluateAll((els) => els.map((el) => el.getAttribute("data-task-id"))),
+  );
   await openDialog();
   await environment.selectOption({
     label: "新しい環境を作る（起動したディレクトリ）",
   });
   await description.fill("自分で書いた説明");
-  await name.fill(SLACK);
-  await expect(name).toHaveValue("ログイン失敗時の 500 エラーを直す", {
+  await name.fill(SLACK_2);
+  await dialog.getByRole("button", { name: "作成" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(tree.locator("li[data-task-id]")).toHaveCount(
+    existingIds.size + 1,
+  );
+  const secondId = await tree.locator("li[data-task-id]").evaluateAll(
+    (els, known) => {
+      const set = new Set(known);
+      return (
+        els
+          .map((el) => el.getAttribute("data-task-id"))
+          .find((id) => id !== null && !set.has(id)) ?? null
+      );
+    },
+    [...existingIds],
+  );
+  expect(secondId).toBeTruthy();
+  const secondItem = tree.locator(`li[data-task-id="${secondId}"]`);
+  await expect(secondItem).toContainText("ログイン失敗時の 500 エラーを直す", {
     timeout: 10_000,
   });
-  await expect(description).toHaveValue("自分で書いた説明");
-  await expect(environment).toHaveValue("");
-  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await openTaskOverview(secondItem);
+  await expect(field("description")).toHaveText("自分で書いた説明");
+  await expect(field("goal")).toHaveText(
+    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
+  );
 
-  // 読めないリンクは、理由を出して URL を関連リンクに残し、手入力で作れる
+  // 読めないリンクは、作成済みタスクと元の URL を残し、タスク概要で理由を出して手入力できる
+  const PRIVATE = "https://private.example.com/x";
   await openDialog();
-  await name.fill("https://private.example.com/x");
-  await expect(dialog.getByRole("alert")).toContainText(
-    "リンク先を読み取れませんでした",
+  await name.fill(PRIVATE);
+  await dialog.getByRole("button", { name: "作成" }).click();
+  await expect(dialog).toHaveCount(0);
+  const privateItem = taskItem(page, PRIVATE);
+  await expect(privateItem).toBeVisible();
+  await openTaskOverview(privateItem);
+  await expect(main.locator('[data-url-draft-status="failed"]')).toContainText(
+    "リンク先の内容を読み取れませんでした",
     { timeout: 10_000 },
   );
-  await expect(name).toHaveValue("");
-  await expect(links).toContainText("https://private.example.com/x");
-  await name.fill("手入力で作るタスク");
-  await dialog.getByRole("button", { name: "作成" }).click();
-  await expect(page).toHaveURL(/\/t\/.+/);
   await expect(
     page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
-  ).toHaveAttribute("href", "https://private.example.com/x");
+  ).toHaveAttribute("href", PRIVATE);
 });
 
 test("「タスク作成時に作業を開始」がオンなら、ゴール付きのタスクを作った直後にゴールの実行を 1 回だけ始める（#402）", async ({
@@ -10759,6 +10805,222 @@ test("左ペインの絞り込みで、開いているスレッドは既読や�
   await expect(taskRow(page, "未読残しA")).toHaveCount(0);
   await expect(taskRow(page, "未読残しB")).toBeVisible();
   await expect(thread("ゆっくり未読B")).toBeVisible();
+});
+
+test("URL でタスクを作ると完了前にダイアログが閉じて作業を続けられ、移動や再読み込み後も画面を切り替えずに反映される（#465）", async ({
+  page,
+}) => {
+  const SLOW = "https://slack.example.com/archives/C1/slow?case=nav&ms=3000";
+  await open(page);
+  await createTask(page, "作業中のタスク");
+  await finishEditing(page);
+  const workingTaskUrl = page.url();
+  const dialog = page.getByRole("dialog", { name: "新しいタスク" });
+  const main = page.getByRole("main");
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const openTaskOverview = async (item: Locator) => {
+    const group = item.locator(":scope > div.group");
+    await group.hover();
+    await group.getByRole("button", { name: /の概要を開く$/ }).click();
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+  };
+
+  // タスク一覧を開いた状態で URL から作成すると、完了を待たずにダイアログが閉じる
+  await page.getByRole("button", { name: "タスク一覧", exact: true }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+  await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "タスクの名前" }).fill(SLOW);
+  await dialog.getByRole("button", { name: "作成" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/tasks$/);
+
+  // タスク一覧で生成中と分かり、完了前に別のタスクへ移動して再読み込みしても処理が続く
+  const card = main
+    .locator("li[data-task-card]")
+    .filter({ hasText: SLOW })
+    .first();
+  await expect(card.locator('[data-url-draft-status="running"]')).toContainText(
+    "自動入力中…",
+  );
+  const createdId = await card.getAttribute("data-task-card");
+  expect(createdId).toBeTruthy();
+  const createdItem = tree.locator(`li[data-task-id="${createdId}"]`);
+  await openTaskOverview(taskItem(page, "作業中のタスク"));
+  await expect(page).toHaveURL(workingTaskUrl);
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await expect(page).toHaveURL(workingTaskUrl);
+
+  // 自動入力が終わっても閲覧中の画面は切り替わらず、作成済みタスクに反映される
+  await expect(createdItem).toContainText("ログイン失敗時の 500 エラーを直す", {
+    timeout: 10_000,
+  });
+  await expect(page).toHaveURL(workingTaskUrl);
+  await openTaskOverview(createdItem);
+  await expect(main.locator('[data-task-field="description"]')).toHaveText(
+    "パスワードを間違えると 500 エラーになると、Slack で依頼があった。",
+  );
+  await expect(main.locator('[data-task-field="goal"]')).toHaveText(
+    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
+  );
+  await expect(
+    page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
+  ).toHaveCount(2);
+});
+
+test("URL 自動入力中の手動編集を保持し、失敗後の再試行でも重複せず、自動開始オンなら保存後にゴールを 1 回実行する（#465）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "ログイン基盤の自動開始");
+  await finishEditing(page);
+  const dialog = page.getByRole("dialog", { name: "新しいタスク" });
+  const main = page.getByRole("main");
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const openTaskOverview = async (item: Locator) => {
+    const group = item.locator(":scope > div.group");
+    await group.hover();
+    await group.getByRole("button", { name: /の概要を開く$/ }).click();
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+  };
+  const createFromUrl = async (url: string) => {
+    const existingIds = await tree
+      .locator("li[data-task-id]")
+      .evaluateAll((els) => els.map((el) => el.getAttribute("data-task-id")));
+    await page
+      .getByRole("button", { name: "新しいタスク", exact: true })
+      .click();
+    await dialog.getByRole("textbox", { name: "タスクの名前" }).fill(url);
+    await dialog.getByRole("button", { name: "作成" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(tree.locator("li[data-task-id]")).toHaveCount(
+      existingIds.length + 1,
+    );
+    const createdId = await tree
+      .locator("li[data-task-id]")
+      .evaluateAll((els, known) => {
+        const set = new Set(known);
+        return (
+          els
+            .map((el) => el.getAttribute("data-task-id"))
+            .find((id) => id !== null && !set.has(id)) ?? null
+        );
+      }, existingIds);
+    expect(createdId).toBeTruthy();
+    return tree.locator(`li[data-task-id="${createdId}"]`);
+  };
+
+  // 1. 生成中に手動で編集した説明と手動追加リンクが保持され、未編集のゴールと候補リンクは反映される
+  const SLOW_EDIT =
+    "https://slack.example.com/archives/C1/slow?case=edit&ms=4000";
+  const editItem = await createFromUrl(SLOW_EDIT);
+  await openTaskOverview(editItem);
+  await expect(main.locator('[data-url-draft-status="running"]')).toBeVisible();
+  await editTask(page);
+  await main
+    .getByRole("textbox", { name: "説明" })
+    .fill("生成中に手で書いた説明");
+  await main
+    .getByRole("textbox", { name: "URL" })
+    .last()
+    .fill("https://example.com/manual");
+  await main
+    .getByRole("textbox", { name: "表示名（任意）" })
+    .last()
+    .fill("手動リンク");
+  await main.getByRole("button", { name: "追加", exact: true }).click();
+  await expect(
+    page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
+  ).toHaveCount(2);
+  await finishEditing(page);
+  // 完了を待つと、手動の説明・手動リンク・元の URL は残り、タイトル・ゴール・候補リンクが反映される
+  await expect(main.locator("[data-url-draft-status]")).toHaveCount(0, {
+    timeout: 10_000,
+  });
+  await expect(
+    main.getByRole("heading", { name: "ログイン失敗時の 500 エラーを直す" }),
+  ).toBeVisible();
+  await expect(main.locator('[data-task-field="description"]')).toHaveText(
+    "生成中に手で書いた説明",
+  );
+  await expect(main.locator('[data-task-field="goal"]')).toHaveText(
+    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
+  );
+  await expect(
+    page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
+  ).toHaveCount(3);
+  await expect(
+    page
+      .getByRole("list", { name: "関連リンク" })
+      .getByRole("link", { name: /手動リンク/ }),
+  ).toHaveAttribute("href", "https://example.com/manual");
+
+  // 2. 失敗しても作成済みタスクと元の URL を残し、同じタスクに対して再試行してもタスクは増えない
+  const FLAKY = "https://slack.example.com/archives/C1/flaky?case=retry";
+  const flakyItem = await createFromUrl(FLAKY);
+  const countBeforeRetry = await tree.locator("li[data-task-id]").count();
+  await openTaskOverview(flakyItem);
+  const failedUrl = page.url();
+  const failedBanner = main.locator('[data-url-draft-status="failed"]');
+  await expect(failedBanner).toBeVisible({ timeout: 10_000 });
+  await expect(
+    page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
+  ).toHaveAttribute("href", FLAKY);
+  await failedBanner.getByRole("button", { name: "再試行" }).click();
+  await expect(main.locator("[data-url-draft-status]")).toHaveCount(0, {
+    timeout: 10_000,
+  });
+  await expect(page).toHaveURL(failedUrl);
+  await expect(tree.locator("li[data-task-id]")).toHaveCount(countBeforeRetry);
+  await expect(
+    main.getByRole("heading", { name: "ログイン失敗時の 500 エラーを直す" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
+  ).toHaveCount(2);
+
+  // 3. 「タスク作成時に作業を開始」がオンなら、保存された環境とゴールで 1 回だけ自動実行する
+  const general = await openGeneralSettings(page);
+  await general
+    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
+    .check();
+  await general.getByRole("button", { name: "閉じる" }).click();
+  try {
+    const AUTO_START =
+      "https://slack.example.com/archives/C1/p1?case=auto-start";
+    const autoItem = await createFromUrl(AUTO_START);
+    await openTaskOverview(autoItem);
+    await expect(
+      main.getByRole("heading", { name: "ログイン失敗時の 500 エラーを直す" }),
+    ).toBeVisible({ timeout: 10_000 });
+    const runState = page.getByTestId("goal-run-state");
+    await expect(runState).toBeVisible({ timeout: 10_000 });
+    await expect(runState).toHaveText("達成", { timeout: 15_000 });
+    const threads = page.getByRole("region", { name: "最近のスレッド" });
+    await expect(
+      threads.getByText(/^\/goal パスワードを間違えたとき、500 ではなく/),
+    ).toHaveCount(1);
+    // 保存した環境（ログイン基盤）が使われている
+    await autoItem.locator(":scope > div.group").hover();
+    await autoItem
+      .locator(":scope > div.group")
+      .getByRole("button", { name: /のメニュー$/ })
+      .click();
+    await page.getByRole("menuitem", { name: "タスクの設定" }).click();
+    const taskSettings = page.getByRole("dialog", { name: "タスクの設定" });
+    await expect(
+      taskSettings
+        .getByRole("combobox", { name: "タスクの環境" })
+        .locator("option:checked"),
+    ).toHaveText(/ログイン基盤/);
+    await taskSettings.getByRole("button", { name: "閉じる" }).click();
+  } finally {
+    const settings = await openGeneralSettings(page);
+    await settings
+      .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
+      .uncheck();
+    await settings.getByRole("button", { name: "閉じる" }).click();
+  }
 });
 
 test("左ペインの「未所属に新しいスレッド」とタスク行の新しいスレッドで開いたら、入力欄にフォーカスする（#468）", async ({
