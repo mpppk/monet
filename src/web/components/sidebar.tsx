@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Archive,
   ArchiveRestore,
   BookOpen,
@@ -13,6 +14,7 @@ import {
   LayoutDashboard,
   LayoutList,
   ListPlus,
+  Loader2,
   MessageSquarePlus,
   MessagesSquare,
   PackagePlus,
@@ -1050,6 +1052,31 @@ export const Sidebar = ({
             />,
           ]
         : []),
+      ...(item.urlDraft?.status === "running"
+        ? [
+            <span
+              key="url-draft"
+              role="status"
+              title="リンク先を読み取って自動入力中…"
+              aria-label="自動入力中"
+              className="inline-flex shrink-0 items-center text-muted-foreground"
+            >
+              <Loader2 className="size-3 animate-spin" aria-hidden />
+            </span>,
+          ]
+        : item.urlDraft?.status === "failed"
+          ? [
+              <span
+                key="url-draft"
+                role="status"
+                title={`自動入力に失敗しました: ${item.urlDraft.reason}`}
+                aria-label="自動入力に失敗"
+                className="inline-flex shrink-0 items-center text-destructive"
+              >
+                <AlertCircle className="size-3" aria-hidden />
+              </span>,
+            ]
+          : []),
       ...(runningWhileCollapsed
         ? [<ChatStatusBadge key="running" status="running" />]
         : []),
@@ -1082,6 +1109,7 @@ export const Sidebar = ({
         key={item.id}
         data-task-id={item.id}
         data-task-pinned={pinned || undefined}
+        data-url-draft-status={item.urlDraft?.status}
         {...(runningWhileCollapsed ? { "data-running": "" } : {})}
       >
         <TreeRow

@@ -60,6 +60,7 @@ import {
   TAG_ASSIGNMENT_MODEL,
   TAG_ASSIGNMENT_SETTINGS,
 } from "../../src/task/auto-tags.ts";
+import { createBackgroundTaskDraftService } from "../../src/task/background-task-draft.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import {
@@ -353,10 +354,32 @@ const E2E_PAGES: Record<string, { title: string; text: string }> = {
     title: "Slack",
     text: "山田: ログイン画面でパスワードを間違えると 500 エラーになります。直してもらえますか？ 再現手順 (https://example.com/issues/42)",
   },
+  "https://slack.example.com/archives/C1/slow": {
+    title: "Slack",
+    text: "山田: ログイン画面でパスワードを間違えると 500 エラーになります。直してもらえますか？ 再現手順 (https://example.com/issues/42)",
+  },
 };
+const flakyDraftAttempts = new Map<string, number>();
 const draftTask = createTaskDrafter({
   environments: environments.listEnvironments,
-  fetchPage: async (url) => E2E_PAGES[url],
+  fetchPage: async (url) => {
+    const pathname = URL.canParse(url) ? new URL(url).pathname : "";
+    if (pathname.endsWith("/slow")) {
+      const ms = Number(new URL(url).searchParams.get("ms") ?? 2_000);
+      await Bun.sleep(Number.isFinite(ms) ? Math.min(ms, 10_000) : 2_000);
+      return E2E_PAGES["https://slack.example.com/archives/C1/p1"];
+    }
+    if (pathname.endsWith("/flaky")) {
+      const attempt = (flakyDraftAttempts.get(url) ?? 0) + 1;
+      flakyDraftAttempts.set(url, attempt);
+      if (attempt === 1) return undefined;
+      return E2E_PAGES["https://slack.example.com/archives/C1/p1"];
+    }
+    if (pathname === "/archives/C1/p1") {
+      return E2E_PAGES["https://slack.example.com/archives/C1/p1"];
+    }
+    return E2E_PAGES[url];
+  },
   generate: async (prompt) =>
     (await generateText({ model: taskDraftModel, prompt })).text,
 });
@@ -372,6 +395,17 @@ goalRuns = createGoalRuns({
   cwd: "/e2e",
 });
 const goalRunService = goalRuns;
+const backgroundTaskDraft = createBackgroundTaskDraftService({
+  tasks,
+  draftTask,
+  goalRuns: goalRunService,
+  startGoalOnCreate: () => {
+    const enabled = preferences.startGoalOnCreate();
+    return Result.isSuccess(enabled) && enabled.value;
+  },
+  onTaskUpdated: (taskId) => void autoTag(taskId),
+  onUnlabeledLink: (link) => void labelLink(link),
+});
 const claude = createClaudeStatus(
   { found: true, path: "/usr/local/bin/claude" },
   {
@@ -436,6 +470,7 @@ const started = startServer({
     onTaskCreated: (taskId) => void autoTag(taskId),
     onUnlabeledLink: (link) => void labelLink(link),
     draftTask,
+    backgroundTaskDraft,
     recommendations,
     snoozeSuggestions,
     goalRuns: goalRunService,

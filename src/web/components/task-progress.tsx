@@ -711,11 +711,11 @@ const useGoalRun = ({
     }
   }, [api, task.id]);
 
-  // 進捗が変わったら取り直す。実行中は定期的に取り直す
-  // biome-ignore lint/correctness/useExhaustiveDependencies: タスクの状態が変わったときにも取り直す
+  // 進捗や自動入力の状態が変わったら取り直す。実行中は定期的に取り直す
+  // biome-ignore lint/correctness/useExhaustiveDependencies: タスクの状態や自動入力の状態が変わったときにも取り直す
   useEffect(() => {
     void load();
-  }, [load, task.status]);
+  }, [load, task.status, task.urlDraft?.status]);
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => void load(), 2000);

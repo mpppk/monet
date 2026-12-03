@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore } from "lucide-react";
+import { AlertCircle, Archive, ArchiveRestore, Loader2 } from "lucide-react";
 import { useContext, useState } from "react";
 import type { TaskStatus } from "../../db/schema.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
@@ -252,12 +252,38 @@ export const TaskList = ({
                             )}
                             <button
                               type="button"
-                              className="min-w-0 text-left font-medium text-primary hover:underline"
+                              className="min-w-0 break-all text-left font-medium text-primary hover:underline"
                               onClick={() => onOpen(task.id)}
                             >
                               {task.name}
                             </button>
                           </div>
+                          {task.urlDraft?.status === "running" && (
+                            <p
+                              role="status"
+                              data-url-draft-status="running"
+                              className="flex items-center gap-1.5 text-muted-foreground text-xs"
+                            >
+                              <Loader2
+                                className="size-3 shrink-0 animate-spin"
+                                aria-hidden
+                              />
+                              自動入力中…
+                            </p>
+                          )}
+                          {task.urlDraft?.status === "failed" && (
+                            <p
+                              role="status"
+                              data-url-draft-status="failed"
+                              className="flex items-center gap-1.5 text-destructive text-xs"
+                            >
+                              <AlertCircle
+                                className="size-3 shrink-0"
+                                aria-hidden
+                              />
+                              自動入力に失敗
+                            </p>
+                          )}
                           <TagChips tags={task.tags} />
                           <p className="whitespace-pre-wrap break-words text-xs">
                             {task.nextAction === "" ? (
