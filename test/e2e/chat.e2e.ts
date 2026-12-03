@@ -8184,6 +8184,14 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   await idle(page);
   await expect(unassigned).toHaveCount(1);
 
+  // 保存した絞り込みが無く、絞り込んでもいなければ、切り替えの項目は出さない
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("フィルタ");
+  await expect(palette.getByRole("option", { name: /^フィルタ:/ })).toHaveCount(
+    0,
+  );
+  await search.press("Escape");
+
   // 保存済みの絞り込みを 2 つ用意する（未所属のスレッドを隠し、並び順を変えたもの）
   await page.evaluate(() => {
     const empty = { id: "g", combinator: "and", rules: [] };

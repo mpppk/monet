@@ -155,7 +155,9 @@ const savedFilterCommands = (
   target: SavedFilterSwitchTarget | undefined,
   showSidebar: () => void,
 ): CommandItem[] => {
-  if (target === undefined) return [];
+  // 保存したフィルタが無く、絞り込みもしていなければ、切り替える先が無いので出さない
+  if (target === undefined || (target.saved.length === 0 && target.isDefault))
+    return [];
   const keywords = [
     "フィルタ",
     "絞り込み",
