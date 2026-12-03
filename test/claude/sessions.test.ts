@@ -60,6 +60,30 @@ describe("isPrompt（#244）", () => {
     expect(isPrompt(prompt("1", "<command-name>/goal</command-name>"))).toBe(
       false,
     );
+    // バックグラウンドタスクの完了通知は質問ではない（#464）
+    expect(
+      isPrompt(
+        prompt(
+          "1",
+          "<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n</task-notification>",
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      isPrompt({
+        type: "user",
+        uuid: "1",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: "  <task-notification>bun install 完了</task-notification>",
+            },
+          ],
+        },
+      }),
+    ).toBe(false);
     expect(isPrompt(prompt("1", "  "))).toBe(false);
   });
 });
@@ -89,6 +113,49 @@ describe("countUnimportedPrompts（#244）", () => {
         reply("d2a"),
       ]),
     ).toBe(2);
+  });
+
+  test("バックグラウンドタスクの完了通知は未取り込みの質問に数えない（#464）", () => {
+    const midNotification = prompt(
+      "n1",
+      "<task-notification>\n<task-id>bg-1</task-id>\n<summary>bun install 完了</summary>\n</task-notification>",
+    );
+    const afterNotification: TranscriptEntry = {
+      type: "user",
+      uuid: "n2",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "<task-notification>\n<task-id>bg-2</task-id>\n<summary>bun run test:e2e 完了</summary>\n</task-notification>",
+          },
+        ],
+      },
+    };
+    // 回答の途中・回答のあとに完了通知が挟まっても、未取り込みは 0 件
+    expect(
+      countUnimportedPrompts(saved, [
+        prompt("q1"),
+        reply("x"),
+        midNotification,
+        reply("a1"),
+        prompt("q2"),
+        reply("a2"),
+        afterNotification,
+        reply("a2-follow"),
+      ]),
+    ).toBe(0);
+    // 外で足した質問が混ざっているときは、利用者の質問だけを数える
+    expect(
+      countUnimportedPrompts(saved, [
+        ...own,
+        afterNotification,
+        reply("a2-follow"),
+        prompt("d1", "Desktop から追加した質問"),
+        reply("d1a"),
+      ]),
+    ).toBe(1);
   });
 
   test("外で足したあとに Monet で続けても、間に足した質問を数える", () => {
