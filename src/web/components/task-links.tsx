@@ -102,9 +102,12 @@ const LABEL_WAIT_MS = 30_000;
 export const TaskLinks = ({
   api,
   taskId,
+  revision,
 }: {
   api: ApiClient;
   taskId: string;
+  /** 外部でリンクが追加されたとき（URL からの自動入力など）に読み直すための印（#465）。 */
+  revision?: string | number | undefined;
 }) => {
   const [links, setLinks] = useState<TaskLinkDto[]>();
   const [editing, setEditing] = useState<string>();
@@ -148,9 +151,10 @@ export const TaskLinks = ({
     setLinks(await api.links.list({ taskId }).catch(() => []));
   }, [api, taskId]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision が変わったら一覧を取り直す
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, revision]);
 
   /**
    * 表示名なしで保存し、AI が表示名を付けるのを待っているリンク（#400）。付くまで（長くても

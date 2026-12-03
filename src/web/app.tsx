@@ -832,6 +832,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         ? {}
         : { links: input.links }),
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+      ...(input.urlDraft === undefined ? {} : { urlDraft: input.urlDraft }),
     });
     setCreateNotice(
       task.goalRun !== null && "error" in task.goalRun
@@ -842,8 +843,22 @@ export const App = ({ api }: { api: ApiClient }) => {
         : undefined,
     );
     await Promise.all([refreshTasks(), refreshChats()]);
-    navigate(pathForTask(task.id));
+    // URL からのバックグラウンド自動入力のときは、いま開いている画面で作業を続けられるように移動しない（#465）
+    if (input.urlDraft === undefined) {
+      navigate(pathForTask(task.id));
+    }
   };
+  // バックグラウンド自動入力が進んでいるタスクがあれば、完了をすぐ画面に反映する（#465）
+  const hasRunningUrlDraft =
+    tasks?.some((item) => item.urlDraft?.status === "running") ?? false;
+  useEffect(() => {
+    if (!hasRunningUrlDraft) return;
+    const timer = setInterval(() => {
+      void refreshTasks().catch(() => {});
+      void refreshChats().catch(() => {});
+    }, 1_500);
+    return () => clearInterval(timer);
+  }, [hasRunningUrlDraft, refreshTasks, refreshChats]);
   /** 作成ダイアログでゴール付きのタスクを作ったら、ゴールの実行を始めるか（#402）。 */
   const [startGoalOnCreate, setStartGoalOnCreate] = useState(false);
   const refreshStartGoalOnCreate = useCallback(() => {
