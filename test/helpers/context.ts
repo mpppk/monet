@@ -3,6 +3,7 @@ import { Result } from "@praha/byethrow";
 import type { AgentStatuses } from "../../src/agents/status.ts";
 import { createAnswerSummarizer } from "../../src/chat/answer-summary.ts";
 import { createApprovalBroker } from "../../src/chat/approval-broker.ts";
+import { createBranchMerger } from "../../src/chat/branch-merge.ts";
 import { createChatService } from "../../src/chat/chat-service.ts";
 import {
   createQueueDispatcher,
@@ -121,6 +122,8 @@ export const createTestContext = (
     onAnswerSaved?: (event: { chatId: string; messageId: string }) => void;
     /** Claude Code 以外の AI の状態（#265）。既定では Codex を使え、Copilot は未導入。 */
     agents?: AgentStatuses;
+    /** 分岐のマージの要約のモデル呼び出し（#481）。省略すると、呼ばれたら失敗する。 */
+    summarizeBranch?: (prompt: string) => Promise<string>;
   } = {},
 ) => {
   const opened = openDatabase(":memory:");
@@ -404,6 +407,15 @@ export const createTestContext = (
       chats,
       reader: sessions.reader,
       launchDesktop: sessions.launchDesktop,
+    }),
+    branchMerger: createBranchMerger({
+      chats,
+      summarize:
+        options.summarizeBranch ??
+        (() => {
+          throw new Error("summarizeBranch is not configured in this test");
+        }),
+      isRunning: (chatId) => registry.get(chatId) !== undefined,
     }),
   };
   return {

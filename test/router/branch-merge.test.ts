@@ -1,0 +1,329 @@
+import { describe, expect, test } from "bun:test";
+import { createRouterClient } from "@orpc/server";
+import {
+  BRANCH_SUMMARY_PART,
+  type BranchSummaryData,
+} from "../../src/chat/branch-summary.ts";
+import { router } from "../../src/router.ts";
+import { createScriptedQuery } from "../e2e/scripted-query.ts";
+import { createTestContext } from "../helpers/context.ts";
+import { waitFor } from "../helpers/wait-for.ts";
+
+/** 要約に渡したやり取り（タグの中だけ）。 */
+const transcriptOf = (prompt: string | undefined) =>
+  /<branch-transcript>\n([\s\S]*?)\n<\/branch-transcript>/.exec(
+    prompt ?? "",
+  )?.[1] ?? "";
+
+const setup = (summarizeBranch?: (prompt: string) => Promise<string>) => {
+  const prompts: string[] = [];
+  const ctx = createTestContext({
+    query: createScriptedQuery(),
+    summarizeBranch:
+      summarizeBranch ??
+      (async (prompt) => {
+        prompts.push(prompt);
+        return "### 結論\n\n- 非同期で進める";
+      }),
+  });
+  const client = createRouterClient(router, { context: ctx.context });
+  return { ...ctx, client, prompts };
+};
+
+type Client = ReturnType<typeof setup>["client"];
+
+const drain = async (iterable: AsyncIterable<unknown>) => {
+  for await (const _ of iterable) {
+    // 読み切る
+  }
+};
+
+const userMessage = (text: string) => ({
+  id: crypto.randomUUID(),
+  role: "user" as const,
+  parts: [{ type: "text" as const, text }],
+});
+
+const send = async (client: Client, chatId: string, text: string) =>
+  drain(await client.chat.send({ chatId, message: userMessage(text) }));
+
+/** 会話のメッセージを、本文か「[要約] <要約>」にして並べる。 */
+const historyOf = async (client: Client, chatId: string) =>
+  (await client.chats.get({ id: chatId })).messages.map((m) => {
+    const parts = m.parts as { type: string; text?: string; data?: unknown }[];
+    const merged = parts.find((p) => p.type === BRANCH_SUMMARY_PART);
+    return merged === undefined
+      ? parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("")
+      : `[要約] ${(merged.data as BranchSummaryData).summary}`;
+  });
+
+const branchFrom = async (
+  client: Client,
+  parentId: string,
+  messageIndex: number,
+  text: string,
+) => {
+  const { messages } = await client.chats.get({ id: parentId });
+  const branchId = crypto.randomUUID();
+  await client.chat.branch({
+    parentId,
+    messageId: messages[messageIndex]?.id ?? "",
+    branchId,
+    message: userMessage(text),
+  });
+  await drain(await client.chat.reconnect({ chatId: branchId }));
+  await waitFor(
+    async () =>
+      (await client.chats.get({ id: branchId })).chat.status === "idle",
+  );
+  return branchId;
+};
+
+/** 元の会話が A → B、分岐が A → C → D のスレッド。 */
+const thread = async (client: Client) => {
+  const root = await client.chats.create({});
+  await send(client, root.id, "A: 設計案は？");
+  await send(client, root.id, "B: 同期で進めて");
+  const side = await branchFrom(client, root.id, 1, "C: 非同期だと？");
+  await send(client, side, "D: 決めて");
+  return { root: root.id, side };
+};
+
+const merge = async (
+  client: Client,
+  sourceChatId: string,
+  targetChatId: string,
+  edit?: (summary: string) => string,
+) => {
+  const draft = await client.chat.summarizeBranch({
+    sourceChatId,
+    targetChatId,
+  });
+  return client.chat.mergeBranch({
+    sourceChatId,
+    targetChatId,
+    fromMessageId: draft.fromMessageId,
+    untilMessageId: draft.untilMessageId,
+    summary: edit === undefined ? draft.summary : edit(draft.summary),
+  });
+};
+
+describe("分岐のマージ（#481）", () => {
+  test("共有している A を除いて C・D だけを要約し、B の後ろに足す。分岐はそのまま", async () => {
+    const { client, prompts } = setup();
+    const { root, side } = await thread(client);
+
+    const draft = await client.chat.summarizeBranch({
+      sourceChatId: side,
+      targetChatId: root,
+    });
+    expect(draft.summary).toBe("### 結論\n\n- 非同期で進める");
+    expect(draft.questionCount).toBe(2);
+    const prompt = transcriptOf(prompts[0]);
+    expect(prompt).toContain("C: 非同期だと？");
+    expect(prompt).toContain("了解: D: 決めて");
+    expect(prompt).not.toContain("A: 設計案は？");
+    expect(prompt).not.toContain("B: 同期で進めて");
+
+    // 要約を作っただけでは、取り込み先は変わらない
+    expect(await historyOf(client, root)).toHaveLength(4);
+
+    const result = await client.chat.mergeBranch({
+      sourceChatId: side,
+      targetChatId: root,
+      fromMessageId: draft.fromMessageId,
+      untilMessageId: draft.untilMessageId,
+      summary: "### 結論\n\n- 非同期で進める（直した）",
+    });
+    expect(result.created).toBe(true);
+    expect(await historyOf(client, root)).toEqual([
+      "A: 設計案は？",
+      "了解: A: 設計案は？",
+      "B: 同期で進めて",
+      "了解: B: 同期で進めて",
+      "[要約] ### 結論\n\n- 非同期で進める（直した）",
+    ]);
+    const { messages } = await client.chats.get({ id: root });
+    const last = messages.at(-1);
+    expect(last?.role).toBe("assistant");
+    expect(
+      (last?.parts as { data: BranchSummaryData }[] | undefined)?.[0]?.data,
+    ).toMatchObject({
+      sourceChatId: side,
+      sourceLabel: "C: 非同期だと？",
+      questionCount: 2,
+    });
+    // 取り込み元の分岐は元の履歴のまま
+    expect(await historyOf(client, side)).toEqual([
+      "A: 設計案は？",
+      "了解: A: 設計案は？",
+      "C: 非同期だと？",
+      "了解: C: 非同期だと？",
+      "D: 決めて",
+      "了解: D: 決めて",
+    ]);
+    // マージでは回答の生成を始めない
+    expect((await client.chats.get({ id: root })).chat.status).toBe("idle");
+  });
+
+  test("取り込み先から次に送ると、要約を質問とは別のブロックで一度だけ渡す", async () => {
+    const { client } = setup();
+    const { root, side } = await thread(client);
+    await merge(client, side, root, () => "非同期で進めると決めた");
+
+    await send(client, root, "E: 続けて");
+    const answer = (await historyOf(client, root)).at(-1) ?? "";
+    expect(answer).toContain(
+      "<branch-summary>\n非同期で進めると決めた\n</branch-summary>",
+    );
+    expect(answer).toContain("利用者の新しい指示ではありません");
+    expect(answer).toContain("分岐「C: 非同期だと？」");
+    expect(answer.endsWith("E: 続けて")).toBe(true);
+
+    // 渡したあとは、もう渡さない
+    await send(client, root, "F: さらに");
+    expect((await historyOf(client, root)).at(-1)).toBe("了解: F: さらに");
+  });
+
+  test("要約を渡した質問を作り直すときも、もう一度渡す", async () => {
+    const { client } = setup();
+    const { root, side } = await thread(client);
+    await merge(client, side, root, () => "非同期で進めると決めた");
+    await send(client, root, "E: 続けて");
+
+    await drain(await client.chat.regenerate({ chatId: root }));
+    const history = await historyOf(client, root);
+    expect(history.at(-2)).toBe("E: 続けて");
+    expect(history.at(-1)).toContain("非同期で進めると決めた");
+  });
+
+  test("入れ子の分岐や兄弟の枝でも、実際に共有している履歴を除く", async () => {
+    const { client, prompts } = setup();
+    const { root, side } = await thread(client);
+    // side の C から分岐した孫（A → C → G）
+    const nested = await branchFrom(client, side, 3, "G: 別案は？");
+    // 元の会話の B から分岐した兄弟の枝（A → B → H）
+    const sibling = await branchFrom(client, root, 3, "H: テストは？");
+
+    await client.chat.summarizeBranch({
+      sourceChatId: nested,
+      targetChatId: sibling,
+    });
+    // 共有しているのは A だけ。C と G を要約する
+    expect(transcriptOf(prompts[0])).toContain("C: 非同期だと？");
+    expect(transcriptOf(prompts[0])).toContain("G: 別案は？");
+    expect(transcriptOf(prompts[0])).not.toContain("A: 設計案は？");
+    expect(transcriptOf(prompts[0])).not.toContain("D: 決めて");
+
+    await client.chat.summarizeBranch({
+      sourceChatId: nested,
+      targetChatId: side,
+    });
+    // 分岐元とは A・C を共有している。G だけを要約する
+    expect(transcriptOf(prompts[1])).toContain("G: 別案は？");
+    expect(transcriptOf(prompts[1])).not.toContain("C: 非同期だと？");
+  });
+
+  test("取り込める内容が無ければ、そう返す（前に取り込んだ範囲も除く）", async () => {
+    const { client } = setup();
+    const { root, side } = await thread(client);
+    const nested = await branchFrom(client, side, 5, "G: まとめて");
+    // 孫の分岐（side の続き）に、side を取り込む: side の履歴はすべて共有している
+    await expect(
+      client.chat.summarizeBranch({ sourceChatId: side, targetChatId: nested }),
+    ).rejects.toThrow("取り込める内容がありません");
+
+    await merge(client, side, root);
+    await expect(
+      client.chat.summarizeBranch({ sourceChatId: side, targetChatId: root }),
+    ).rejects.toThrow("取り込める内容がありません");
+    // 分岐で続けたら、その分だけ取り込める
+    await send(client, side, "I: 追加で");
+    const draft = await client.chat.summarizeBranch({
+      sourceChatId: side,
+      targetChatId: root,
+    });
+    expect(draft.questionCount).toBe(1);
+  });
+
+  test("確定を繰り返しても、同じ要約は 1 つだけ", async () => {
+    const { client } = setup();
+    const { root, side } = await thread(client);
+    const draft = await client.chat.summarizeBranch({
+      sourceChatId: side,
+      targetChatId: root,
+    });
+    const input = {
+      sourceChatId: side,
+      targetChatId: root,
+      fromMessageId: draft.fromMessageId,
+      untilMessageId: draft.untilMessageId,
+      summary: draft.summary,
+    };
+    const [first, second] = await Promise.all([
+      client.chat.mergeBranch(input),
+      client.chat.mergeBranch(input),
+    ]);
+    expect(first.messageId).toBe(second.messageId);
+    expect([first.created, second.created].sort()).toEqual([false, true]);
+    expect(
+      (await historyOf(client, root)).filter((t) => t.startsWith("[要約]")),
+    ).toHaveLength(1);
+  });
+
+  test("要約に失敗したら、取り込み先に何も足さない", async () => {
+    const { client } = setup(async () => {
+      throw new Error("boom");
+    });
+    const { root, side } = await thread(client);
+    await expect(
+      client.chat.summarizeBranch({ sourceChatId: side, targetChatId: root }),
+    ).rejects.toThrow("要約できませんでした");
+    expect(await historyOf(client, root)).toHaveLength(4);
+  });
+
+  test("別のスレッドや自分自身には取り込めない。生成中の会話にも取り込まない", async () => {
+    const { client } = setup();
+    const { root, side } = await thread(client);
+    const other = await client.chats.create({});
+    await send(client, other.id, "別の話");
+    await expect(
+      client.chat.summarizeBranch({
+        sourceChatId: side,
+        targetChatId: other.id,
+      }),
+    ).rejects.toThrow("同じスレッドの別の会話");
+    await expect(
+      client.chat.summarizeBranch({ sourceChatId: side, targetChatId: side }),
+    ).rejects.toThrow("同じスレッドの別の会話");
+
+    const draft = await client.chat.summarizeBranch({
+      sourceChatId: side,
+      targetChatId: root,
+    });
+    const running = await client.chat.send({
+      chatId: root,
+      message: userMessage("ゆっくり"),
+    });
+    await expect(
+      client.chat.mergeBranch({
+        sourceChatId: side,
+        targetChatId: root,
+        fromMessageId: draft.fromMessageId,
+        untilMessageId: draft.untilMessageId,
+        summary: draft.summary,
+      }),
+    ).rejects.toThrow("生成中");
+    await client.chat.stop({ chatId: root });
+    await drain(running);
+  });
+
+  test("同じスレッドの会話を作った順に返す", async () => {
+    const { client } = setup();
+    const { root, side } = await thread(client);
+    expect((await client.chats.group({ id: side })).map((c) => c.id)).toEqual([
+      root,
+      side,
+    ]);
+  });
+});

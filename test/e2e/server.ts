@@ -16,6 +16,11 @@ import {
   createAnswerSummarizer,
 } from "../../src/chat/answer-summary.ts";
 import { createApprovalBroker } from "../../src/chat/approval-broker.ts";
+import {
+  BRANCH_SUMMARY_MODEL,
+  BRANCH_SUMMARY_SETTINGS,
+  createBranchMerger,
+} from "../../src/chat/branch-merge.ts";
 import { createChatService } from "../../src/chat/chat-service.ts";
 import {
   createQueueDispatcher,
@@ -493,6 +498,21 @@ const started = startServer({
     recommendations,
     chatRecommendations,
     snoozeSuggestions,
+    branchMerger: createBranchMerger({
+      chats,
+      summarize: async (prompt) =>
+        (
+          await generateText({
+            model: createClaudeCode({
+              cwd: "/e2e",
+              query,
+              ...BRANCH_SUMMARY_SETTINGS,
+            })(BRANCH_SUMMARY_MODEL),
+            prompt,
+          })
+        ).text,
+      isRunning: (chatId) => registry.get(chatId) !== undefined,
+    }),
     goalRuns: goalRunService,
     taskEvents,
     presence,

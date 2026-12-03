@@ -36,6 +36,11 @@ import {
 import { citationsOfMessage } from "./answer-citations.ts";
 import type { AnswerFinished } from "./answer-summary.ts";
 import type { ApprovalBroker, ApprovalData } from "./approval-broker.ts";
+import {
+  type BranchSummaryData,
+  branchSummaryText,
+  pendingBranchSummaries,
+} from "./branch-summary.ts";
 import type { ChatRunner } from "./chat-runner.ts";
 import { type AnswerCitations, CITATION_INSTRUCTIONS } from "./citations.ts";
 import { toContextUsage } from "./context-usage.ts";
@@ -125,6 +130,8 @@ export type ChatDataParts = {
   subagent: SubagentData;
   /** 質問の対象として選んだ回答の一部（ユーザー発話に付ける）。 */
   quote: QuoteData;
+  /** 分岐から取り込んだ要約（#481。要約だけを持つ assistant のメッセージとして保存する）。 */
+  "branch-summary": BranchSummaryData;
 };
 
 export type ChatUIMessage = UIMessage<ChatMessageMetadata, ChatDataParts>;
@@ -197,6 +204,27 @@ export const toUserContent = (parts: ChatUIMessage["parts"]): UserContent => {
       data: part.url,
     })),
     ...(text === "" ? [] : [{ type: "text" as const, text }]),
+  ];
+};
+
+/**
+ * ユーザー発話の content の前に、まだ Claude に渡していない「分岐から取り込んだ要約」（#481）を、
+ * 質問とは別のブロックで添える。スラッシュコマンドは Claude Code が解釈できるようにそのまま送る。
+ */
+const withBranchSummaries = (
+  summaries: readonly BranchSummaryData[],
+  parts: ChatUIMessage["parts"],
+): UserContent => {
+  const content = toUserContent(parts) as Exclude<UserContent, string>;
+  if (summaries.length === 0 || textOf(parts).trimStart().startsWith("/")) {
+    return content;
+  }
+  return [
+    ...summaries.map((data) => ({
+      type: "text" as const,
+      text: branchSummaryText(data),
+    })),
+    ...content,
   ];
 };
 
@@ -614,6 +642,10 @@ export const createChatService = (deps: {
     context: WikiContext | undefined,
   ): Result.Result<ChatRunner, SendError> => {
     const titled = chat.title === "";
+    // 前の質問のあとに取り込んだ分岐の要約（#481）。この質問と一緒に渡す
+    const history = chats.getChat(chat.id);
+    if (Result.isFailure(history)) return history;
+    const summaries = pendingBranchSummaries(history.value.messages);
     return Result.pipe(
       chats.updateChat(chat.id, {
         ...(input.model === undefined ? {} : { model: input.model }),
@@ -644,7 +676,7 @@ export const createChatService = (deps: {
           model: chat.model,
           effort: (chat.effort as Effort | null) ?? null,
           ...resumeOf(chat),
-          content: toUserContent(input.message.parts),
+          content: withBranchSummaries(summaries, input.message.parts),
           taskId: chat.taskId,
           wikiPageId: chat.wikiPageId,
           ...workspaceOf(chat),
@@ -906,7 +938,11 @@ export const createChatService = (deps: {
             forkPoint === undefined
               ? null
               : (chat.sessionId ?? chat.forkSessionId),
-          content: toUserContent(userMessage.parts),
+          // 前の質問のあとに取り込んだ分岐の要約（#481）は、作り直す質問と一緒に渡し直す
+          content: withBranchSummaries(
+            pendingBranchSummaries(messages, index),
+            userMessage.parts,
+          ),
           taskId: chat.taskId,
           wikiPageId: chat.wikiPageId,
           ...workspaceOf(chat),
