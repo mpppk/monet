@@ -179,4 +179,48 @@ describe("回答の完了の通知（#264）", () => {
     await notifier({ chatId: chat.id });
     expect(notified).toHaveLength(1);
   });
+
+  test("タブがブラウザの通知を受け取ったら、サーバからは通知しない。受け取らなければサーバから通知する（#495）", async () => {
+    const lines = await loadFixture("text-partial");
+    const ctx = createTestContext({ query: createFakeQuery(lines).query });
+    const client = createRouterClient(router, { context: ctx.context });
+    const chat = await client.chats.create({});
+    const created = ctx.chats.getChat(chat.id);
+    if (Result.isFailure(created)) throw created.error;
+    ctx.chats.setGroupTitle(created.value.chat.groupId, "設計の相談");
+    const notified: string[] = [];
+    const offered: unknown[] = [];
+    let claimed = true;
+    const notifier = createAnswerNotifier({
+      chats: ctx.chats,
+      notify: async (_title, message) => {
+        notified.push(message);
+        return Result.succeed();
+      },
+      offerToBrowser: async (notice) => {
+        offered.push(notice);
+        return claimed;
+      },
+    });
+    await notifier({ chatId: chat.id });
+    expect(offered).toEqual([
+      { chatId: chat.id, title: ANSWER_NOTIFICATION_TITLE, body: "設計の相談" },
+    ]);
+    expect(notified).toHaveLength(0);
+    claimed = false;
+    await notifier({ chatId: chat.id });
+    expect(notified).toEqual(["設計の相談"]);
+  });
+
+  test("サーバの通知が無い環境（macOS 以外）では、タブが受け取らなければ通知しない（#495）", async () => {
+    const lines = await loadFixture("text-partial");
+    const ctx = createTestContext({ query: createFakeQuery(lines).query });
+    const client = createRouterClient(router, { context: ctx.context });
+    const chat = await client.chats.create({});
+    const notifier = createAnswerNotifier({
+      chats: ctx.chats,
+      offerToBrowser: async () => false,
+    });
+    await notifier({ chatId: chat.id });
+  });
 });

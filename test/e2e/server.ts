@@ -57,6 +57,7 @@ import { LinkContentFetchError } from "../../src/links/content.ts";
 import { createLinkPreviewService } from "../../src/links/preview.ts";
 import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
+import { createAnswerNotifier } from "../../src/server/answer-notification.ts";
 import { createPresence } from "../../src/server/presence.ts";
 import { startServer } from "../../src/server/server.ts";
 import { createSlackIconCache } from "../../src/server/service-icons.ts";
@@ -169,6 +170,11 @@ let queueDispatcher: QueueDispatcher | undefined;
 let goalRuns: GoalRuns | undefined;
 // タブの知らせが短い間隔で切れるようにし、前のテストのタブをすぐにアクティブでないとみなす（#350）
 const presence = createPresence({ ttlMs: 3000 });
+const notifyAnswer = createAnswerNotifier({
+  chats,
+  offerToBrowser: presence.offerAnswerNotice,
+  isActive: presence.anyActive,
+});
 const approvals = createApprovalBroker({
   onPendingChange: (chatId, count) => {
     chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
@@ -280,6 +286,8 @@ const chatService = createChatService({
     void goalRuns?.onRunnerFinish(chatId, outcome);
   },
   onAnswerComplete: (event) => void writeTermPages(event),
+  // 回答完了の通知（#495）。E2E ではサーバの通知（osascript）は出さず、タブのブラウザ通知だけを確かめる
+  onAnswerSaved: (event) => void notifyAnswer(event),
   onAnswerFinish: (event) => {
     void summarizeAnswer(event);
     void wikiThreadTitler.onAnswerFinish(event);

@@ -2198,11 +2198,20 @@ export const router = {
     /** タブ・ウィンドウの状態（フォーカスがあるか）を知らせる。変わったときと定期的に呼ぶ。 */
     report: base
       .input(
-        z.object({ clientId: z.string().min(1).max(100), active: z.boolean() }),
+        z.object({
+          clientId: z.string().min(1).max(100),
+          active: z.boolean(),
+          /** ブラウザの通知を出せるか（許可されているか。#495）。 */
+          canNotify: z.boolean().optional(),
+        }),
       )
       .handler(async ({ context, input }) => ({
         /** 次に知らせるまでの間隔（ミリ秒）。 */
-        nextReportMs: context.presence.report(input.clientId, input.active),
+        nextReportMs: context.presence.report(
+          input.clientId,
+          input.active,
+          input.canNotify ?? false,
+        ),
       })),
     /** 承認待ちのブラウザ通知を出してよいか（承認待ちごとに 1 つのタブだけ true）。 */
     claimApprovalNotice: base
@@ -2210,6 +2219,10 @@ export const router = {
       .handler(async ({ context, input }) => ({
         notify: context.presence.claimApprovalNotice(input.chatId),
       })),
+    /** 回答完了の通知のうち、このタブで出すもの（#495）。どの通知も 1 つのタブにだけ返す。 */
+    claimAnswerNotices: base.handler(async ({ context }) => ({
+      notices: context.presence.claimAnswerNotices(),
+    })),
   },
   /** タスクの更新イベントを送るタスク管理スレッド（#313）。 */
   taskEvents: {

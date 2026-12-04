@@ -1,14 +1,19 @@
 /**
- * 回答が完了したら、Monet のサーバーを動かしている Mac に通知する（#264）。
+ * 回答が完了したら通知する（#264）。
  *
  * サーバー側で、正常に終わって保存した回答ごとに 1 回だけ通知する。ブラウザのタブの数や再接続に
  * よらず重複せず、ウィンドウを閉じていてもサーバーが動いていれば届く。停止・エラーでは
  * 回答の完了として扱わず（ChatService の onAnswerFinish が呼ばれない）、承認待ちは生成が
  * 終わっていないので通知しない。
+ *
+ * monet を開いていて、ブラウザの通知を出せるタブがあれば、そのタブにブラウザの通知を出させる。
+ * クリックするとそのスレッドを開ける（#495）。開いていないときは、サーバーを動かしている Mac に
+ * osascript で通知する（クリックしてもスレッドは開けない）。
  */
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import type { ChatRepository } from "../db/chat-repository.ts";
+import type { AnswerNotice } from "./presence.ts";
 
 export class NotificationError extends ErrorFactory({
   name: "NotificationError",
@@ -86,7 +91,13 @@ export const threadNameForNotification = (title: string, max = 80): string => {
  */
 export const createAnswerNotifier = (deps: {
   chats: Pick<ChatRepository, "getChat">;
-  notify: Notify;
+  /** サーバーから出す通知。無ければ、タブに出させられないときは通知しない。 */
+  notify?: Notify | undefined;
+  /**
+   * 開いているタブにブラウザの通知を出させる（#495）。タブが受け取ったら true。
+   * false なら notify で通知する。
+   */
+  offerToBrowser?: (notice: AnswerNotice) => Promise<boolean>;
   onError?: (error: NotificationError) => void;
   /** monet の画面がアクティブか（アクティブなら通知を省く。#350）。 */
   isActive?: () => boolean;
@@ -97,10 +108,15 @@ export const createAnswerNotifier = (deps: {
     if (deps.isActive?.() === true) return;
     const chat = deps.chats.getChat(event.chatId);
     if (Result.isFailure(chat)) return;
-    const result = await deps.notify(
-      ANSWER_NOTIFICATION_TITLE,
-      threadNameForNotification(chat.value.chat.title),
-    );
+    const body = threadNameForNotification(chat.value.chat.title);
+    const delivered =
+      (await deps.offerToBrowser?.({
+        chatId: event.chatId,
+        title: ANSWER_NOTIFICATION_TITLE,
+        body,
+      })) === true;
+    if (delivered || deps.notify === undefined) return;
+    const result = await deps.notify(ANSWER_NOTIFICATION_TITLE, body);
     if (Result.isFailure(result) && !warned) {
       warned = true;
       deps.onError?.(result.error);
