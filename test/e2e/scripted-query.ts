@@ -365,7 +365,8 @@ export const createScriptedQuery = (): QueryFunction => {
         const note = /進捗メモ:\n([\s\S]*?)\n<\/task>/.exec(text)?.[1] ?? "";
         const conversation =
           /<conversation>\n([\s\S]*?)\n<\/conversation>/.exec(text)?.[1] ?? "";
-        await sleep(500);
+        // 「初回生成」のタスクでは、生成中の表示（#496）を確かめられるよう、ポーリングの間隔より長くかける
+        await sleep(name.includes("初回生成") ? 3000 : 500);
         if (
           conversation.includes("スレッド推奨失敗") ||
           note.includes("スレッド推奨失敗")

@@ -10624,6 +10624,56 @@ test("タスク概要に推奨アクションを出し、「実行」でその�
   );
 });
 
+test("推奨アクションの候補がまだ無くても、生成中は見出しと「生成中…」を出す（#496）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const section = main.getByRole("region", { name: "推奨アクション" });
+
+  // タスク概要: 初めての生成の間は、見出しと「生成中…」を出し、終わると候補に置き換える
+  await createTask(page, "初回生成の表示");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("一次面接が終わった");
+  await finishEditing(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+  await expect(section.getByRole("status")).toHaveText("生成中…");
+  await expect(section.getByRole("listitem")).toHaveCount(0);
+  await expect(section.getByRole("listitem")).toHaveCount(2, {
+    timeout: 10_000,
+  });
+  await expect(section.getByText("生成中…")).toHaveCount(0);
+  await expect(section.getByText("更新中…")).toHaveCount(0);
+
+  // 生成した結果が 0 件なら、生成が終わると欄ごと消える
+  await createTask(page, "推奨なしの初回生成");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("推奨なし: 今は待つだけ");
+  await finishEditing(page);
+  await expect(section.getByRole("status")).toHaveText("生成中…", {
+    timeout: 10_000,
+  });
+  await expect(section).toHaveCount(0, { timeout: 10_000 });
+
+  // スレッド: 回答が終わったあとの初めての生成の間も、見出しと「生成中…」を出す
+  const chat = page.getByRole("region", { name: "メインのチャット" });
+  const threadSection = chat.getByRole("region", { name: "推奨アクション" });
+  await openTask(page, "初回生成の表示");
+  await newChat(page);
+  await send(page, "設計案を整理して");
+  await expect(chat).toContainText("了解: 設計案を整理して");
+  await idle(page);
+  await expect(threadSection.getByRole("status")).toHaveText("生成中…", {
+    timeout: 10_000,
+  });
+  await expect(threadSection.getByRole("listitem")).toHaveCount(2, {
+    timeout: 10_000,
+  });
+  await expect(threadSection.getByText("生成中…")).toHaveCount(0);
+});
+
 test("推奨アクションを既存のスレッドで実行すると、選んだスレッドの続きとして送り、生成中なら予約にする（#446）", async ({
   page,
 }) => {
@@ -10783,7 +10833,10 @@ test("スレッドの推奨アクションは生成中には出さず、生成�
   await send(page, "最初の確認");
   await expect(main).toContainText("了解: 最初の確認");
   await idle(page);
-  await expect(section).toBeVisible({ timeout: 10_000 });
+  // 候補が出るまで待つ（生成中は候補が無くても欄と「生成中…」を出す。#496）
+  await expect(section.getByRole("listitem")).toHaveCount(2, {
+    timeout: 10_000,
+  });
   await expect(section.getByText("更新中…")).toHaveCount(0, {
     timeout: 10_000,
   });
