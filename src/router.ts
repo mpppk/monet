@@ -36,6 +36,7 @@ import {
   type GoalRunRow,
   type MessageRow,
   type TagRow,
+  type TaskChecklistItemRow,
   type TaskLinkRow,
   type TaskRow,
   type WikiCheckpointRow,
@@ -50,6 +51,7 @@ import {
   type TaskTag,
 } from "./db/tag-repository.ts";
 import {
+  type ChecklistProgress,
   requireWikiId,
   type TaskNotFoundError,
   type TaskRepository,
@@ -76,6 +78,7 @@ import {
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
 import {
+  checklistItemBody,
   taskLinkInput,
   taskName,
   taskPriority,
@@ -211,6 +214,9 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   DirectoryPickerUnavailableError: "SERVICE_UNAVAILABLE",
   DirectoryPickerError: "INTERNAL_SERVER_ERROR",
   TaskLinkNotFoundError: "NOT_FOUND",
+  ChecklistItemNotFoundError: "NOT_FOUND",
+  ChecklistOrderMismatchError: "CONFLICT",
+  ChecklistFullError: "BAD_REQUEST",
   GoalNotSetError: "BAD_REQUEST",
   GoalRunAlreadyActiveError: "CONFLICT",
   GoalRunNotActiveError: "CONFLICT",
@@ -352,13 +358,21 @@ export type TaskDto = Pick<
   managerChatId: string | null;
   /** URL からのバックグラウンド自動入力の状態（#465）。完了済み・対象外は undefined。 */
   urlDraft?: TaskUrlDraftStatus | undefined;
+  /**
+   * チェックリストの進み具合（#501）。項目が無ければ total: 0。
+   * updatedAt は項目を最後に変えた日時で、概要のチェックリストを読み直す目印にする。
+   */
+  checklist: ChecklistProgress;
 };
+
+const NO_CHECKLIST: ChecklistProgress = { done: 0, total: 0, updatedAt: null };
 
 const toTaskDto = (
   row: TaskRow,
   tags: readonly TaskTag[] = [],
   managerChatId: string | null = null,
   urlDraft?: TaskUrlDraftStatus | undefined,
+  checklist: ChecklistProgress = NO_CHECKLIST,
 ): TaskDto => ({
   id: row.id,
   name: row.name,
@@ -383,6 +397,7 @@ const toTaskDto = (
   tags: [...tags],
   managerChatId,
   ...(urlDraft === undefined ? {} : { urlDraft }),
+  checklist,
 });
 
 /** 作成と同時に始めたゴールの実行（#402）。始めなければ null、始められなければ理由。 */
@@ -431,11 +446,13 @@ const rememberCreatedTask = (
 const taskDtoOf = (context: RouterContext, row: TaskRow): TaskDto => {
   const tags = context.tags.tagsOfTask(row.id);
   const managerChat = context.chats.getManagerChat(row.id);
+  const checklist = context.tasks.listChecklistProgress();
   return toTaskDto(
     row,
     Result.isSuccess(tags) ? tags.value : [],
     Result.isSuccess(managerChat) ? (managerChat.value?.id ?? null) : null,
     context.backgroundTaskDraft?.statusOf(row.id),
+    Result.isSuccess(checklist) ? checklist.value.get(row.id) : undefined,
   );
 };
 
@@ -605,6 +622,19 @@ const toTaskLinkDto = (row: TaskLinkRow): TaskLinkDto => ({
   taskId: row.taskId,
   url: row.url,
   label: row.label,
+});
+
+/** クライアントに返すチェック項目（#501）。 */
+export type ChecklistItemDto = Pick<
+  TaskChecklistItemRow,
+  "id" | "taskId" | "body" | "done"
+>;
+
+const toChecklistItemDto = (row: TaskChecklistItemRow): ChecklistItemDto => ({
+  id: row.id,
+  taskId: row.taskId,
+  body: row.body,
+  done: row.done,
 });
 
 /** クライアントに返す Wiki ページ。 */
@@ -941,6 +971,7 @@ export const router = {
       // タグはまとめて読む（N+1 にしない）
       const tags = context.tags.listTaskTags();
       const managers = context.chats.listManagerChats();
+      const checklists = context.tasks.listChecklistProgress();
       const managerOf = new Map(
         Result.isSuccess(managers)
           ? managers.value.map((chat) => [chat.managesTaskId, chat.id])
@@ -952,6 +983,9 @@ export const router = {
           Result.isSuccess(tags) ? (tags.value.get(row.id) ?? []) : [],
           managerOf.get(row.id) ?? null,
           context.backgroundTaskDraft?.statusOf(row.id),
+          Result.isSuccess(checklists)
+            ? checklists.value.get(row.id)
+            : undefined,
         ),
       );
     }),
@@ -1399,6 +1433,81 @@ export const router = {
         await unwrapForOrpc(context.tasks.deleteTask(input.id), ERROR_CODES);
         return { id: input.id };
       }),
+  },
+  /** タスクのチェックリスト（#501）。 */
+  checklist: {
+    /** タスクのチェック項目（並び順）。 */
+    list: base
+      .input(z.object({ taskId: z.string().min(1) }))
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            Result.pipe(
+              requireTask(context, input.taskId),
+              Result.andThen(() =>
+                context.tasks.listChecklistItems(input.taskId),
+              ),
+            ),
+            ERROR_CODES,
+          )
+        ).map(toChecklistItemDto),
+      ),
+    /** 末尾に足す。 */
+    add: base
+      .input(z.object({ taskId: z.string().min(1), body: checklistItemBody }))
+      .handler(async ({ context, input }) => {
+        const [item] = await unwrapForOrpc(
+          context.tasks.addChecklistItems(input.taskId, [input.body]),
+          ERROR_CODES,
+        );
+        if (item === undefined) throw new Error("unreachable");
+        return toChecklistItemDto(item);
+      }),
+    /** 本文・完了を変える（指定した項目だけ）。 */
+    update: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          body: checklistItemBody.optional(),
+          done: z.boolean().optional(),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        toChecklistItemDto(
+          await unwrapForOrpc(
+            context.tasks.updateChecklistItem(input.id, {
+              body: input.body,
+              done: input.done,
+            }),
+            ERROR_CODES,
+          ),
+        ),
+      ),
+    delete: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.tasks.deleteChecklistItem(input.id),
+          ERROR_CODES,
+        );
+        return { id: input.id };
+      }),
+    /** 並べ替える。itemIds はタスクのすべての項目を新しい順に並べたもの。 */
+    reorder: base
+      .input(
+        z.object({
+          taskId: z.string().min(1),
+          itemIds: z.array(z.string().min(1)).max(1000),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            context.tasks.reorderChecklistItems(input.taskId, input.itemIds),
+            ERROR_CODES,
+          )
+        ).map(toChecklistItemDto),
+      ),
   },
   links: {
     /** タスクの関連リンク（登録した順）。 */

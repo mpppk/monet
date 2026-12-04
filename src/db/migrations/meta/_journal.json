@@ -253,6 +253,13 @@
       "when": 1796312039302,
       "tag": "0035_usage_records",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1796392442422,
+      "tag": "0036_task_checklist_items",
+      "breakpoints": true
     }
   ]
 }

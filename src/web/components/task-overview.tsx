@@ -23,6 +23,7 @@ import { ColumnStack } from "./column-stack.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
 import { RecommendedActions } from "./recommended-actions.tsx";
 import { TaskTags } from "./tags.tsx";
+import { TaskChecklist } from "./task-checklist.tsx";
 import { TaskLinks } from "./task-links.tsx";
 import { TaskNotes, useTaskNotes } from "./task-notes.tsx";
 import { TaskPriorityIcon } from "./task-priority-icon.tsx";
@@ -298,6 +299,15 @@ export const TaskOverview = ({
           task={task}
           onChanged={onChanged}
           onOpenChat={onOpenChat}
+        />
+
+        {/* チェックリスト（#501）は閲覧モードでもその場で操作できる */}
+        <TaskChecklist
+          key={`checklist:${task.id}`}
+          api={api}
+          taskId={task.id}
+          revision={`${task.checklist.total}:${String(task.checklist.updatedAt)}`}
+          onChanged={onChanged}
         />
 
         {/* 推奨アクション（#437）は閲覧モードだけに出す。候補が無ければ欄ごと出さない */}

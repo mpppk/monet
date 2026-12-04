@@ -162,6 +162,9 @@ const TASK_CHANGING_TOOLS: ReadonlySet<string> = new Set([
   TASK_TOOL_NAMES.updateTask,
   TASK_TOOL_NAMES.addLink,
   TASK_TOOL_NAMES.updateLink,
+  // 左ペイン・カンバンの「2/3」と、概要のチェックリストに反映する（#501）
+  TASK_TOOL_NAMES.addChecklistItems,
+  TASK_TOOL_NAMES.updateChecklistItem,
   TASK_TOOL_NAMES.archiveTask,
   TASK_TOOL_NAMES.deleteTask,
 ]);

@@ -10,9 +10,13 @@ import { openDatabase } from "../../src/db/index.ts";
 import { MIGRATIONS, runMigrations } from "../../src/db/migrate.ts";
 import * as schema from "../../src/db/schema.ts";
 import {
+  ChecklistFullError,
+  ChecklistItemNotFoundError,
+  ChecklistOrderMismatchError,
   createTaskRepository,
   type TaskRepository,
 } from "../../src/db/task-repository.ts";
+import { MAX_CHECKLIST_ITEMS } from "../../src/task/inputs.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) {
@@ -132,6 +136,102 @@ describe("タスクのスヌーズ（#325）", () => {
   });
 });
 
+describe("タスクのチェックリスト（#501）", () => {
+  const failure = (result: Result.Result<unknown, unknown>) => {
+    if (Result.isSuccess(result)) throw new Error("成功してしまった");
+    return result.error;
+  };
+
+  test("末尾に足し、並び順で返す。完了にすると完了日時を記録し、外すと消す", () => {
+    const task = unwrap(tasks.createTask({ name: "宿題", directories: [] }));
+    unwrap(tasks.addChecklistItems(task.id, ["URL を送る", "観点を頼む"]));
+    unwrap(tasks.addChecklistItems(task.id, ["報告する"]));
+    const items = unwrap(tasks.listChecklistItems(task.id));
+    expect(items.map((item) => [item.body, item.position])).toEqual([
+      ["URL を送る", 0],
+      ["観点を頼む", 1],
+      ["報告する", 2],
+    ]);
+    const first = items[0];
+    if (first === undefined) throw new Error("項目がない");
+
+    const checked = unwrap(tasks.updateChecklistItem(first.id, { done: true }));
+    expect(checked.done).toBe(true);
+    expect(checked.completedAt).toBeInstanceOf(Date);
+    const edited = unwrap(
+      tasks.updateChecklistItem(first.id, { body: "URL を参加者に送る" }),
+    );
+    expect(edited).toMatchObject({ body: "URL を参加者に送る", done: true });
+    const unchecked = unwrap(
+      tasks.updateChecklistItem(first.id, { done: false }),
+    );
+    expect(unchecked.completedAt).toBeNull();
+    expect(
+      failure(tasks.updateChecklistItem("missing", { done: true })),
+    ).toBeInstanceOf(ChecklistItemNotFoundError);
+  });
+
+  test("タスクごとの進み具合を返す。項目の無いタスクは含めない", () => {
+    const a = unwrap(tasks.createTask({ name: "A", directories: [] }));
+    const b = unwrap(tasks.createTask({ name: "B", directories: [] }));
+    const added = unwrap(tasks.addChecklistItems(a.id, ["1", "2", "3"]));
+    for (const item of added.slice(0, 2)) {
+      unwrap(tasks.updateChecklistItem(item.id, { done: true }));
+    }
+    const progress = unwrap(tasks.listChecklistProgress());
+    expect(progress.get(a.id)).toMatchObject({ done: 2, total: 3 });
+    expect(progress.get(a.id)?.updatedAt).toBeInstanceOf(Date);
+    expect(progress.has(b.id)).toBe(false);
+  });
+
+  test("並べ替えは、タスクのすべての項目がそろったときだけ反映する", () => {
+    const task = unwrap(tasks.createTask({ name: "宿題", directories: [] }));
+    const [a, b, c] = unwrap(tasks.addChecklistItems(task.id, ["a", "b", "c"]));
+    if (a === undefined || b === undefined || c === undefined) {
+      throw new Error("項目がない");
+    }
+    expect(
+      unwrap(tasks.reorderChecklistItems(task.id, [c.id, a.id, b.id])).map(
+        (item) => item.body,
+      ),
+    ).toEqual(["c", "a", "b"]);
+    expect(
+      failure(tasks.reorderChecklistItems(task.id, [a.id, b.id])),
+    ).toBeInstanceOf(ChecklistOrderMismatchError);
+    expect(
+      failure(tasks.reorderChecklistItems(task.id, [a.id, a.id, b.id])),
+    ).toBeInstanceOf(ChecklistOrderMismatchError);
+    expect(
+      unwrap(tasks.listChecklistItems(task.id)).map((item) => item.body),
+    ).toEqual(["c", "a", "b"]);
+  });
+
+  test("削除・上限。タスクを削除すると項目も消える", () => {
+    const task = unwrap(tasks.createTask({ name: "宿題", directories: [] }));
+    const [item] = unwrap(tasks.addChecklistItems(task.id, ["a"]));
+    if (item === undefined) throw new Error("項目がない");
+    unwrap(tasks.deleteChecklistItem(item.id));
+    expect(unwrap(tasks.listChecklistItems(task.id))).toEqual([]);
+    expect(failure(tasks.deleteChecklistItem(item.id))).toBeInstanceOf(
+      ChecklistItemNotFoundError,
+    );
+
+    unwrap(
+      tasks.addChecklistItems(
+        task.id,
+        Array.from({ length: MAX_CHECKLIST_ITEMS }, (_, i) => `項目 ${i}`),
+      ),
+    );
+    expect(
+      failure(tasks.addChecklistItems(task.id, ["多すぎる"])),
+    ).toBeInstanceOf(ChecklistFullError);
+
+    unwrap(tasks.deleteTask(task.id));
+    expect(unwrap(tasks.listChecklistItems(task.id))).toEqual([]);
+    expect(unwrap(tasks.listChecklistProgress()).size).toBe(0);
+  });
+});
+
 describe("migration 0011_tasks", () => {
   test("プロジェクト・会話の所属・関連リンクは、タスクとしてそのまま残る", () => {
     const sqlite = new Database(":memory:");
@@ -177,6 +277,7 @@ describe("migration 0011_tasks", () => {
       "0033_task_snooze_suggestions",
       "0034_chat_recommendations",
       "0035_usage_records",
+      "0036_task_checklist_items",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({

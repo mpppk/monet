@@ -13,6 +13,7 @@ import {
 import { NO_TAG } from "../lib/thread-filter.ts";
 import { cn } from "../lib/utils.ts";
 import { TagChips } from "./tags.tsx";
+import { ChecklistProgressBadge } from "./task-checklist.tsx";
 import { TaskPriorityIcon } from "./task-priority-icon.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -304,6 +305,10 @@ export const TaskList = ({
                               優先度: {TASK_PRIORITY_LABELS[task.priority]}
                             </span>
                           )}
+                          <ChecklistProgressBadge
+                            checklist={task.checklist}
+                            className="self-start text-xs"
+                          />
                           {task.dueDate !== null && (
                             <span className="text-muted-foreground text-xs">
                               完了期限:{" "}

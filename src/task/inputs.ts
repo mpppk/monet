@@ -51,3 +51,23 @@ export const taskLinkInput = z.object({
     .optional()
     .transform((label) => (label === "" || label === undefined ? null : label)),
 });
+
+/** チェック項目の本文の上限（文字数。#501）。 */
+export const MAX_CHECKLIST_ITEM_LENGTH = 500;
+
+/** チェック項目の本文（#501）。1 行にまとめ、前後の空白を除く。 */
+export const checklistItemBody = z
+  .string()
+  .transform((body) => body.replace(/\s*\n\s*/g, " ").trim())
+  .pipe(
+    z
+      .string()
+      .min(1, "チェック項目の本文を入力してください。")
+      .max(
+        MAX_CHECKLIST_ITEM_LENGTH,
+        `チェック項目は ${MAX_CHECKLIST_ITEM_LENGTH} 文字以内にしてください。`,
+      ),
+  );
+
+/** 1 つのタスクに持てるチェック項目の数（#501）。 */
+export const MAX_CHECKLIST_ITEMS = 200;
