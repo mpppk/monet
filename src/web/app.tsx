@@ -366,6 +366,17 @@ export const App = ({ api }: { api: ApiClient }) => {
     messages: ChatUIMessage[];
   }>();
   const [loadError, setLoadError] = useState<string>();
+  // 開いている会話の所属タスクが画面の外で変わったら（Claude がスレッドを移したときなど。#494）、
+  // 取り直した一覧に合わせる（入力欄の下の環境名・タスクの情報を読み直さずに変える）
+  useEffect(() => {
+    setCurrent((previous) => {
+      if (previous === undefined) return previous;
+      const listed = chats.find((chat) => chat.id === previous.chat.id);
+      return listed === undefined || listed.taskId === previous.chat.taskId
+        ? previous
+        : { ...previous, chat: { ...previous.chat, taskId: listed.taskId } };
+    });
+  }, [chats]);
 
   useEffect(() => {
     applyTheme(theme);

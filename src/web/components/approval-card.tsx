@@ -98,6 +98,10 @@ export const ApprovalCard = ({
               </p>
             )
           )}
+          {approval.detail !== undefined && (
+            // 入力だけでは分からない説明（#494。スレッドの移動先のタスク名と環境名）
+            <p className="font-medium text-sm">{approval.detail}</p>
+          )}
         </div>
       </header>
       <InputView toolName={approval.toolName} input={approval.input} />

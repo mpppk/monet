@@ -42,6 +42,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  *   「下書きを作りました。」と返す。「下書きエラー」を含むと attached_draft_exists のエラーを返す。
  *   「ゆっくり」を含むと、そのあとの回答をゆっくり流す（生成中の「送る」が予約になることの確認用）
  * - 「送って」だけの発話: 「Slack に送りました。」と返す（#477）
+ * - 「ツールでスレッドを移す「<タスク名>」」: list_tasks で探し、承認を求めてから move_thread_to_task で移す（#494）
+ * - 「タスクのツールを確かめて」: 渡されたタスクのツールの名前を並べて返す（#494）
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -995,6 +997,41 @@ export const createScriptedQuery = (): QueryFunction => {
         } else {
           yield* textMessage(["削除を中止しました。"], 0);
         }
+      } else if (text.includes("ツールでスレッドを移す")) {
+        // 今のスレッドを既存のタスクに移す（#494）。list_tasks で探し、承認を求めてから移す
+        const name = /「(.+?)」/.exec(text)?.[1] ?? "";
+        const found = await callTool("task", "list_tasks", { query: name });
+        yield* toolCall("task", "list_tasks", { query: name });
+        const taskId =
+          /task_id: ([0-9a-f-]+)/.exec(found?.content[0]?.text ?? "")?.[1] ??
+          "missing";
+        const input = { task_id: taskId };
+        const decision = await options?.canUseTool?.(
+          "mcp__task__move_thread_to_task",
+          input,
+          {
+            signal: signal ?? new AbortController().signal,
+            suggestions: [],
+            toolUseID: `toolu_${crypto.randomUUID()}`,
+          } as never,
+        );
+        if (decision?.behavior === "allow") {
+          yield* toolCall("task", "move_thread_to_task", input);
+          yield* textMessage([`スレッドを「${name}」に移しました。`], 0);
+        } else {
+          yield* textMessage(["移動を中止しました。"], 0);
+        }
+      } else if (text.includes("タスクのツールを確かめて")) {
+        // 渡されたタスクのツールの名前を並べる（#494。移したあとに所属タスクのツールが渡ることの確認用）
+        const server = options?.mcpServers?.task as
+          | { instance?: { _registeredTools: Record<string, unknown> } }
+          | undefined;
+        yield* textMessage(
+          [
+            `タスクのツール: ${Object.keys(server?.instance?._registeredTools ?? {}).join(", ")}`,
+          ],
+          0,
+        );
       } else if (text.includes("ツールで新しいタスクを作成")) {
         // 会話のツールでタスクを作る（#436）。一覧は承認なし、作成は承認を求める
         const name = /「(.+?)」/.exec(text)?.[1] ?? "ツールで作ったタスク";

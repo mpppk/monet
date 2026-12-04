@@ -59,6 +59,11 @@ export type ApprovalData = {
   answers?: Record<string, string>;
   /** AskUserQuestion に答えずに返した理由（#422）。 */
   unanswered?: QuestionUnanswered;
+  /**
+   * 承認のカードに添える、入力だけでは分からない説明（#494。スレッドの移動先のタスク名と環境名など）。
+   * 承認を求めた時点の内容をサーバで作る。
+   */
+  detail?: string;
 };
 
 /** 承認要求への回答。AskUserQuestion には answers か unanswered で答える（#422）。 */
@@ -122,6 +127,11 @@ export const createApprovalBroker = (
       toolName: string,
       input: Record<string, unknown>,
     ) => boolean;
+    /** 承認のカードに添える説明（#494）。添えないツールでは undefined。 */
+    describe?: (
+      toolName: string,
+      input: Record<string, unknown>,
+    ) => string | undefined;
   } = {},
 ) => {
   const pending = new Map<string, Pending>();
@@ -226,6 +236,7 @@ export const createApprovalBroker = (
           });
         }
         const approvalId = crypto.randomUUID();
+        const detail = options.describe?.(toolName, input);
         const data: ApprovalData = {
           approvalId,
           toolName,
@@ -234,6 +245,7 @@ export const createApprovalBroker = (
           description: context.description,
           input,
           status: "pending",
+          ...(detail === undefined ? {} : { detail }),
         };
         return new Promise<PermissionResult>((resolve) => {
           pending.set(approvalId, {

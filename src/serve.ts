@@ -107,7 +107,10 @@ import {
   createChatRecommendationRepository,
   createChatRecommendationService,
 } from "./task/chat-recommendations.ts";
-import { createTaskToolServers } from "./task/chat-tools.ts";
+import {
+  createTaskToolServers,
+  describeTaskToolApproval,
+} from "./task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
 import {
@@ -296,6 +299,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           presence.onApprovalCount(chatId, count);
           goalRuns?.onPendingChange(chatId, count);
         },
+        // スレッドを移すツールの承認に、移動先のタスク名と環境名を添える（#494）
+        describe: describeTaskToolApproval({ tasks, environments }),
       });
       // 用語抽出は Claude Code の機能を使わない軽い呼び出し（docs/spikes/term-extraction.md）
       const termModel = createClaudeCode({
@@ -506,6 +511,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         taskTools: createTaskToolServers({
           tasks,
           environments,
+          chats,
           wiki,
           tags: tagRepository,
           onTaskCreated: (taskId) => markTaskCreated?.(taskId),

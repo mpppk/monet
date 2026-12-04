@@ -73,7 +73,10 @@ import {
   createChatRecommendationRepository,
   createChatRecommendationService,
 } from "../../src/task/chat-recommendations.ts";
-import { createTaskToolServers } from "../../src/task/chat-tools.ts";
+import {
+  createTaskToolServers,
+  describeTaskToolApproval,
+} from "../../src/task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import {
   createLinkLabeler,
@@ -172,6 +175,7 @@ const approvals = createApprovalBroker({
     presence.onApprovalCount(chatId, count);
     goalRuns?.onPendingChange(chatId, count);
   },
+  describe: describeTaskToolApproval({ tasks, environments }),
 });
 const query = createScriptedQuery();
 // Claude Desktop で開くと、Desktop で質問と回答を 1 組足したことにする（#244）
@@ -250,6 +254,7 @@ const chatService = createChatService({
   taskTools: createTaskToolServers({
     tasks,
     environments,
+    chats,
     wiki,
     tags: createTagRepository(opened.value.db),
   }),

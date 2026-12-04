@@ -10565,6 +10565,91 @@ test("会話のタスクツールで、承認のうえでタスクを作成で�
   await expect(card(page, "二次面接の準備")).toHaveCount(1);
 });
 
+test("タスクに属さないスレッドで、承認のうえで Claude がスレッドを既存のタスクに移し、次の質問から移動先のタスクの情報とツールが渡る（#494）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+
+  await createTask(page, "打ち合わせの対応");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("議事録を共有した");
+  await finishEditing(page);
+  await newUnassignedChat(page);
+  const url = page.url();
+  await send(page, "これは打ち合わせの話だった");
+  await idle(page);
+  // 未所属の会話には、所属タスクを読み書きするツールは渡らない
+  await send(page, "タスクのツールを確かめて");
+  await idle(page);
+  await expect(main).toContainText("move_thread_to_task");
+  await expect(main).not.toContainText("update_task");
+
+  // 拒否すると移さない
+  await send(page, "ツールでスレッドを移す「打ち合わせの対応」");
+  await expect(approval).toBeVisible();
+  await approval.getByRole("button", { name: "拒否", exact: true }).click();
+  await approval.getByRole("button", { name: "拒否する", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("移動を中止しました。");
+  await expect(unassignedItem(page)).toContainText(
+    "これは打ち合わせの話だった",
+  );
+
+  // 承認のカードに、移動先のタスク名と環境名を出す。許可すると移り、再読み込みなしで左ペインに出る
+  await send(page, "ツールでスレッドを移す「打ち合わせの対応」");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: スレッドを移す");
+  await expect(approval).toContainText(
+    "移動先: タスク「打ち合わせの対応」（環境: 打ち合わせの対応）",
+  );
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText(
+    "スレッドを「打ち合わせの対応」に移しました。",
+  );
+  await expect(taskItem(page, "打ち合わせの対応")).toContainText(
+    "これは打ち合わせの話だった",
+  );
+  await expect(unassignedItem(page)).not.toContainText(
+    "これは打ち合わせの話だった",
+  );
+  expect(page.url()).toBe(url);
+  // 入力欄の下の環境名も、読み直さずに移動先の環境に変わる
+  await expect(
+    page.getByRole("button", {
+      name: "環境: 打ち合わせの対応（詳細を開く）",
+    }),
+  ).toBeVisible();
+  // ツールの結果で、次の質問から所属タスクのツールを使えることを Claude に伝える
+  await main
+    .getByRole("button", { name: /作業の経過/ })
+    .last()
+    .click();
+  await main
+    .getByRole("button", { name: /件の手順/ })
+    .last()
+    .click();
+  await main
+    .getByText("タスク: スレッドを移す", { exact: true })
+    .last()
+    .click();
+  await expect(main).toContainText("次の質問から");
+
+  // 次の質問から、移動先のタスクの情報と、所属タスクのツールが渡る
+  await send(page, "タスクの情報を教えて");
+  await idle(page);
+  await expect(main).toContainText("タスク名: 打ち合わせの対応");
+  await expect(main).toContainText("議事録を共有した");
+  await send(page, "タスクのツールを確かめて");
+  await idle(page);
+  await expect(
+    main.getByText(/^タスクのツール: get_task, update_task/),
+  ).toBeVisible();
+});
+
 test("タスク概要に推奨アクションを出し、「実行」でその依頼を送った新しいスレッドを開く。候補が無ければ欄ごと出さない（#437）", async ({
   page,
 }) => {
