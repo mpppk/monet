@@ -27,7 +27,7 @@ const POLL_MS = 2_000;
  * タスク概要の「推奨アクション」（#437）。進捗メモとスレッドのやりとりから AI が提案した、
  * 次に AI に依頼するとよい作業を並べ、「実行」でその依頼を最初のメッセージにした新しいスレッドを作る。
  * 横のメニューの「既存のスレッドで実行」では、選んだスレッドの続きとして送る（#446。生成中なら予約にする）。
- * 候補が無いときは、見出しを含めて何も出さない。
+ * 候補が無いときは、見出しを含めて何も出さない。ただし、生成中なら見出しと「生成中…」を出す（#496）。
  */
 export const RecommendedActions = ({
   api,
@@ -85,7 +85,7 @@ export const RecommendedActions = ({
     };
   }, [api, taskId, basis]);
 
-  if (actions.length === 0) return null;
+  if (actions.length === 0 && !generating) return null;
 
   const run = async (action: RecommendedAction) => {
     if (running !== undefined) return;
@@ -174,66 +174,76 @@ export const RecommendedActions = ({
       >
         <Sparkles className="size-4" />
         推奨アクション
-        {generating && (
+        {generating && actions.length > 0 && (
           <span className="flex items-center gap-1 font-normal text-muted-foreground text-xs">
             <Loader2 className="size-3 animate-spin" />
             更新中…
           </span>
         )}
       </h2>
-      <ul className="flex flex-col gap-1">
-        {actions.map((action) => (
-          <li
-            key={action.id}
-            className="flex items-center gap-2 rounded-md border px-3 py-2"
-          >
-            <span className="min-w-0 flex-1 text-sm" title={action.prompt}>
-              {action.title}
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              className="shrink-0"
-              aria-label={`「${action.title}」を実行`}
-              disabled={running !== undefined}
-              onClick={() => void run(action)}
+      {actions.length === 0 ? (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 text-muted-foreground text-sm"
+        >
+          <Loader2 className="size-4 animate-spin" aria-hidden />
+          生成中…
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {actions.map((action) => (
+            <li
+              key={action.id}
+              className="flex items-center gap-2 rounded-md border px-3 py-2"
             >
-              {running === action.id ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Play className="size-4" />
-              )}
-              実行
-            </Button>
-            <DropdownMenu
-              label={`「${action.title}」の実行先`}
-              icon={<ChevronDown className="size-4" />}
-              triggerClassName="-ml-1 size-8 shrink-0"
-              disabled={running !== undefined}
-              items={[
-                {
-                  label: "新しいスレッドで実行",
-                  icon: <MessageSquarePlus />,
-                  onSelect: () => void run(action),
-                },
-                {
-                  label: "既存のスレッドで実行…",
-                  icon: <MessagesSquare />,
-                  disabled: targets.length === 0,
-                  title:
-                    targets.length === 0
-                      ? "このタスクにはまだスレッドがありません"
-                      : undefined,
-                  onSelect: () => {
-                    setSendError(undefined);
-                    setChoosing(action);
+              <span className="min-w-0 flex-1 text-sm" title={action.prompt}>
+                {action.title}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                aria-label={`「${action.title}」を実行`}
+                disabled={running !== undefined}
+                onClick={() => void run(action)}
+              >
+                {running === action.id ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Play className="size-4" />
+                )}
+                実行
+              </Button>
+              <DropdownMenu
+                label={`「${action.title}」の実行先`}
+                icon={<ChevronDown className="size-4" />}
+                triggerClassName="-ml-1 size-8 shrink-0"
+                disabled={running !== undefined}
+                items={[
+                  {
+                    label: "新しいスレッドで実行",
+                    icon: <MessageSquarePlus />,
+                    onSelect: () => void run(action),
                   },
-                },
-              ]}
-            />
-          </li>
-        ))}
-      </ul>
+                  {
+                    label: "既存のスレッドで実行…",
+                    icon: <MessagesSquare />,
+                    disabled: targets.length === 0,
+                    title:
+                      targets.length === 0
+                        ? "このタスクにはまだスレッドがありません"
+                        : undefined,
+                    onSelect: () => {
+                      setSendError(undefined);
+                      setChoosing(action);
+                    },
+                  },
+                ]}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
       {error !== undefined && (
         <p role="alert" className="text-destructive text-sm">
           {error}
