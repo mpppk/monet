@@ -25,6 +25,14 @@ export const summarizeToolInput = (
   if (toolName === TASK_TOOL_NAMES.snoozeTask) {
     return snoozeSummary(record);
   }
+  if (toolName === TASK_TOOL_NAMES.addChecklistItems) {
+    return Array.isArray(record.items)
+      ? record.items.filter((item) => typeof item === "string").join("、")
+      : "";
+  }
+  if (toolName === TASK_TOOL_NAMES.updateChecklistItem) {
+    return checklistItemSummary(record);
+  }
   const pick = (...keys: string[]) => {
     for (const key of keys) {
       const value = record[key];
@@ -125,3 +133,18 @@ const snoozeSummary = (record: Record<string, unknown>): string => {
       : "スヌーズ前の状態";
   return `${formatSuggestedTime(until)} までスヌーズ（終了後: ${after}）`;
 };
+
+/** チェック項目の更新（#501）の見出し。例: 「チェックを付ける」「本文を「…」に変える」。 */
+const checklistItemSummary = (record: Record<string, unknown>): string =>
+  [
+    record.done === true
+      ? "チェックを付ける"
+      : record.done === false
+        ? "チェックを外す"
+        : undefined,
+    typeof record.text === "string" && record.text.trim() !== ""
+      ? `本文を「${record.text.trim()}」に変える`
+      : undefined,
+  ]
+    .filter((part) => part !== undefined)
+    .join("・");

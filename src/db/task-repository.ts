@@ -1,6 +1,17 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { and, asc, count, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  isNotNull,
+  isNull,
+  lte,
+  max,
+  sql,
+} from "drizzle-orm";
+import { MAX_CHECKLIST_ITEMS } from "../task/inputs.ts";
 import type { TaskPriority } from "../task/priority.ts";
 import type { SnoozeTarget } from "../task/snooze.ts";
 import type { TaskUpdateOrigin } from "../task/task-events.ts";
@@ -13,9 +24,11 @@ import {
 import type { Db } from "./index.ts";
 import {
   environments,
+  type TaskChecklistItemRow,
   type TaskLinkRow,
   type TaskRow,
   type TaskStatus,
+  taskChecklistItems,
   taskLinks,
   tasks,
   type WikiRow,
@@ -62,6 +75,40 @@ export class TaskLinkNotFoundError extends ErrorFactory({
   message: (fields) => `Task link not found: ${fields.linkId}`,
   fields: ErrorFactory.fields<{ linkId: string }>(),
 }) {}
+
+export class ChecklistItemNotFoundError extends ErrorFactory({
+  name: "ChecklistItemNotFoundError",
+  message: (fields) => `Checklist item not found: ${fields.itemId}`,
+  fields: ErrorFactory.fields<{ itemId: string }>(),
+}) {}
+
+/** 並べ替えの id が、タスクのチェック項目と一致しない（#501）。 */
+export class ChecklistOrderMismatchError extends ErrorFactory({
+  name: "ChecklistOrderMismatchError",
+  message:
+    "チェック項目の並びが最新ではありません。読み直してから並べ替えてください。",
+}) {}
+
+/** チェック項目が多すぎる（#501）。 */
+export class ChecklistFullError extends ErrorFactory({
+  name: "ChecklistFullError",
+  message: `チェック項目は 1 つのタスクに ${MAX_CHECKLIST_ITEMS} 件までです。`,
+}) {}
+
+/** タスクのチェックリストの進み具合（#501）。updatedAt は項目を最後に変えた日時（項目が無ければ null）。 */
+export type ChecklistProgress = {
+  done: number;
+  total: number;
+  updatedAt: Date | null;
+};
+
+const requireChecklistItem = (
+  row: TaskChecklistItemRow | undefined,
+  itemId: string,
+): Result.Result<TaskChecklistItemRow, ChecklistItemNotFoundError> =>
+  row === undefined
+    ? Result.fail(new ChecklistItemNotFoundError({ itemId }))
+    : Result.succeed(row);
 
 const requireLink = (
   row: TaskLinkRow | undefined,
@@ -682,6 +729,211 @@ export const createTaskRepository = (
         db.delete(taskLinks).where(eq(taskLinks.id, linkId)).returning().get(),
       ),
       Result.andThen((row) => requireLink(row, linkId)),
+    ),
+
+  /** タスクのチェック項目（並び順。#501）。 */
+  listChecklistItems: (
+    taskId: string,
+  ): Result.Result<TaskChecklistItemRow[], DatabaseError> =>
+    run(() =>
+      db
+        .select()
+        .from(taskChecklistItems)
+        .where(eq(taskChecklistItems.taskId, taskId))
+        .orderBy(
+          asc(taskChecklistItems.position),
+          asc(taskChecklistItems.createdAt),
+        )
+        .all(),
+    ),
+
+  /** チェック項目のあるタスクごとの進み具合（一覧の「2/3」。#501）。 */
+  listChecklistProgress: (): Result.Result<
+    Map<string, ChecklistProgress>,
+    DatabaseError
+  > =>
+    run(() => {
+      const rows = db
+        .select({
+          taskId: taskChecklistItems.taskId,
+          total: count(),
+          done: sql<number>`sum(case when ${taskChecklistItems.done} then 1 else 0 end)`,
+          updatedAt: max(taskChecklistItems.updatedAt),
+        })
+        .from(taskChecklistItems)
+        .groupBy(taskChecklistItems.taskId)
+        .all();
+      return new Map(
+        rows.map((row) => [
+          row.taskId,
+          {
+            done: Number(row.done ?? 0),
+            total: row.total,
+            updatedAt: row.updatedAt ?? null,
+          },
+        ]),
+      );
+    }),
+
+  /** チェック項目を末尾に足す（#501）。本文は呼び出し側で検証する。 */
+  addChecklistItems: (
+    taskId: string,
+    bodies: readonly string[],
+  ): Result.Result<
+    TaskChecklistItemRow[],
+    TaskNotFoundError | ChecklistFullError | DatabaseError
+  > =>
+    Result.pipe(
+      run(() =>
+        db.transaction((tx) => {
+          const task = tx
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(eq(tasks.id, taskId))
+            .get();
+          if (task === undefined) return undefined;
+          const last = tx
+            .select({
+              position: max(taskChecklistItems.position),
+              total: count(),
+            })
+            .from(taskChecklistItems)
+            .where(eq(taskChecklistItems.taskId, taskId))
+            .get();
+          if ((last?.total ?? 0) + bodies.length > MAX_CHECKLIST_ITEMS) {
+            return "full" as const;
+          }
+          const start = (last?.position ?? -1) + 1;
+          const now = new Date();
+          return bodies.map((body, index) =>
+            tx
+              .insert(taskChecklistItems)
+              .values({
+                id: crypto.randomUUID(),
+                taskId,
+                body,
+                position: start + index,
+                createdAt: now,
+                updatedAt: now,
+              })
+              .returning()
+              .get(),
+          );
+        }),
+      ),
+      Result.andThen((rows) =>
+        rows === undefined
+          ? Result.fail(new TaskNotFoundError({ taskId }))
+          : rows === "full"
+            ? Result.fail(new ChecklistFullError())
+            : Result.succeed(rows),
+      ),
+    ),
+
+  /** 本文・完了を変える（指定した項目だけ。#501）。完了にしたら完了日時を記録し、外したら消す。 */
+  updateChecklistItem: (
+    itemId: string,
+    input: { body?: string | undefined; done?: boolean | undefined },
+  ): Result.Result<
+    TaskChecklistItemRow,
+    ChecklistItemNotFoundError | DatabaseError
+  > =>
+    Result.pipe(
+      run(() =>
+        db.transaction((tx) => {
+          const before = tx
+            .select()
+            .from(taskChecklistItems)
+            .where(eq(taskChecklistItems.id, itemId))
+            .get();
+          if (before === undefined) return undefined;
+          const now = new Date();
+          const doneChanged =
+            input.done !== undefined && input.done !== before.done;
+          const bodyChanged =
+            input.body !== undefined && input.body !== before.body;
+          if (!doneChanged && !bodyChanged) return before;
+          return tx
+            .update(taskChecklistItems)
+            .set({
+              ...(bodyChanged ? { body: input.body } : {}),
+              ...(doneChanged
+                ? { done: input.done, completedAt: input.done ? now : null }
+                : {}),
+              updatedAt: now,
+            })
+            .where(eq(taskChecklistItems.id, itemId))
+            .returning()
+            .get();
+        }),
+      ),
+      Result.andThen((row) => requireChecklistItem(row, itemId)),
+    ),
+
+  deleteChecklistItem: (
+    itemId: string,
+  ): Result.Result<
+    TaskChecklistItemRow,
+    ChecklistItemNotFoundError | DatabaseError
+  > =>
+    Result.pipe(
+      run(() =>
+        db
+          .delete(taskChecklistItems)
+          .where(eq(taskChecklistItems.id, itemId))
+          .returning()
+          .get(),
+      ),
+      Result.andThen((row) => requireChecklistItem(row, itemId)),
+    ),
+
+  /**
+   * チェック項目を並べ替える（#501）。itemIds はタスクのすべての項目を新しい順に並べたもの。
+   * 一致しなければ（ほかの画面・Claude が足した・消した）何も変えない。
+   */
+  reorderChecklistItems: (
+    taskId: string,
+    itemIds: readonly string[],
+  ): Result.Result<
+    TaskChecklistItemRow[],
+    ChecklistOrderMismatchError | DatabaseError
+  > =>
+    Result.pipe(
+      run(() =>
+        db.transaction((tx) => {
+          const current = tx
+            .select({ id: taskChecklistItems.id })
+            .from(taskChecklistItems)
+            .where(eq(taskChecklistItems.taskId, taskId))
+            .all();
+          const ids = new Set(current.map((row) => row.id));
+          if (
+            new Set(itemIds).size !== itemIds.length ||
+            itemIds.length !== ids.size ||
+            itemIds.some((id) => !ids.has(id))
+          ) {
+            return undefined;
+          }
+          const now = new Date();
+          itemIds.forEach((id, position) => {
+            tx.update(taskChecklistItems)
+              .set({ position, updatedAt: now })
+              .where(eq(taskChecklistItems.id, id))
+              .run();
+          });
+          return tx
+            .select()
+            .from(taskChecklistItems)
+            .where(eq(taskChecklistItems.taskId, taskId))
+            .orderBy(asc(taskChecklistItems.position))
+            .all();
+        }),
+      ),
+      Result.andThen((rows) =>
+        rows === undefined
+          ? Result.fail(new ChecklistOrderMismatchError())
+          : Result.succeed(rows),
+      ),
     ),
 });
 

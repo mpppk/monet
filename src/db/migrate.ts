@@ -91,6 +91,9 @@ import chatRecommendations from "./migrations/0034_chat_recommendations.sql" wit
 import usageRecords from "./migrations/0035_usage_records.sql" with {
   type: "text",
 };
+import taskChecklistItems from "./migrations/0036_task_checklist_items.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -133,6 +136,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0033_task_snooze_suggestions", sql: taskSnoozeSuggestions },
   { name: "0034_chat_recommendations", sql: chatRecommendations },
   { name: "0035_usage_records", sql: usageRecords },
+  { name: "0036_task_checklist_items", sql: taskChecklistItems },
 ];
 
 /**

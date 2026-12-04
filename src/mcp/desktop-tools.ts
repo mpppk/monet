@@ -23,6 +23,8 @@ import type {
   TaskTag,
 } from "../db/tag-repository.ts";
 import {
+  ChecklistFullError,
+  ChecklistItemNotFoundError,
   TaskLinkNotFoundError,
   TaskNotFoundError,
   type TaskRepository,
@@ -116,7 +118,8 @@ export const desktopToolErrorText = (error: DesktopToolError): string => {
     error instanceof TaskToolInputError ||
     error instanceof DirectoryNotFoundError ||
     error instanceof RelativeDirectoryError ||
-    error instanceof TaskWithoutWikiError
+    error instanceof TaskWithoutWikiError ||
+    error instanceof ChecklistFullError
   ) {
     return error.message;
   }
@@ -128,6 +131,9 @@ export const desktopToolErrorText = (error: DesktopToolError): string => {
   }
   if (error instanceof TaskLinkNotFoundError) {
     return "関連リンクが見つかりません。get_task で id を確かめてください。";
+  }
+  if (error instanceof ChecklistItemNotFoundError) {
+    return "チェック項目が見つかりません。get_task で id を確かめてください。";
   }
   return `monet のデータを読み書きできませんでした: ${error.message}`;
 };
@@ -363,8 +369,9 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     Result.pipe(
       Result.do(),
       Result.bind("links", () => tasks.listLinks(task.id)),
+      Result.bind("checklist", () => tasks.listChecklistItems(task.id)),
       Result.bind("environments", () => environmentNames()),
-      Result.map(({ links, environments: byId }) => {
+      Result.map(({ links, checklist, environments: byId }) => {
         const environment = byId.get(task.environmentId ?? "");
         const wikiId = wikiIdOf(task);
         return toJson({
@@ -379,6 +386,11 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
             id: link.id,
             label: link.label,
             url: link.url,
+          })),
+          checklist: checklist.map((item) => ({
+            id: item.id,
+            text: item.body,
+            done: item.done,
           })),
           wiki:
             wikiId === null
@@ -797,6 +809,26 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
         createTaskToolHandlers(deps, task.id).updateLink(input),
+      ),
+
+    /** チェック項目を足す（#501）。 */
+    addChecklistItems: (input: {
+      task_id?: string | undefined;
+      items: readonly string[];
+    }): Result.Result<string, DesktopToolError> =>
+      withTask(input.task_id, (task) =>
+        createTaskToolHandlers(deps, task.id).addChecklistItems(input),
+      ),
+
+    /** チェック項目にチェックを付ける・外す、本文を変える（#501）。 */
+    updateChecklistItem: (input: {
+      task_id?: string | undefined;
+      id: string;
+      done?: boolean | undefined;
+      text?: string | undefined;
+    }): Result.Result<string, DesktopToolError> =>
+      withTask(input.task_id, (task) =>
+        createTaskToolHandlers(deps, task.id).updateChecklistItem(input),
       ),
 
     listPages: (input: {

@@ -548,6 +548,19 @@ export const createScriptedQuery = (): QueryFunction => {
           .split("|");
         yield* toolCall("task", "add_link", { url, label });
         yield* textMessage(["リンクを登録しました。"], 0);
+      } else if (/^チェック項目を済ませる: /.test(text)) {
+        // 「チェック項目を済ませる: 本文の一部」（#501）。get_task で id を確かめてチェックを付ける
+        const keyword = text.replace(/^チェック項目を済ませる: /, "");
+        yield* toolCall("task", "get_task", {});
+        const detail = await callTool("task", "get_task", {});
+        const lines = (detail?.content ?? []).map((c) => c.text).join("\n");
+        const id =
+          lines
+            .split("\n")
+            .find((line) => line.startsWith("- [ ] ") && line.includes(keyword))
+            ?.match(/id: (\S+)/)?.[1] ?? "";
+        yield* toolCall("task", "update_checklist_item", { id, done: true });
+        yield* textMessage(["チェックを付けました。"], 0);
       } else if (text.includes("<task-draft>")) {
         // URL からのタスクの下書き（#402）
         const page = /<page>([\s\S]*?)<\/page>/.exec(text)?.[1] ?? "";

@@ -359,3 +359,81 @@ describe("スヌーズのツール（#458）", () => {
     );
   });
 });
+
+describe("チェックリストのツール（#501）", () => {
+  test("get_task に項目を含め、追加・チェック・本文の変更ができる。全部チェックしても状態は変えない", () => {
+    const { tasks, task, handlers } = setup();
+    expect(unwrap(handlers.getTask())).toContain("チェックリスト: （なし）");
+    unwrap(tasks.updateProgress(task.id, { status: "in_progress" }));
+
+    const added = unwrap(
+      handlers.addChecklistItems({
+        items: [" レポートの URL を参加者に送る ", "観点のレポートを頼む"],
+      }),
+    );
+    expect(added).toContain("チェック項目を 2 件追加しました。");
+    const [first, second] = unwrap(tasks.listChecklistItems(task.id));
+    if (first === undefined || second === undefined) {
+      throw new Error("項目がない");
+    }
+    expect(first.body).toBe("レポートの URL を参加者に送る");
+
+    const text = unwrap(handlers.getTask());
+    expect(text).toContain("チェックリスト（完了 0/2）:");
+    expect(text).toContain(
+      `- [ ] id: ${first.id} / レポートの URL を参加者に送る`,
+    );
+
+    expect(
+      unwrap(handlers.updateChecklistItem({ id: first.id, done: true })),
+    ).toContain("チェックを付けました。");
+    const renamed = unwrap(
+      handlers.updateChecklistItem({
+        id: second.id,
+        done: true,
+        text: "imari さんに観点のレポートを頼む",
+      }),
+    );
+    expect(renamed).toContain(
+      "本文: 観点のレポートを頼む → imari さんに観点のレポートを頼む",
+    );
+    expect(renamed).toContain("チェックリストは完了 2/2 です。");
+    expect(unwrap(handlers.getTask())).toContain(
+      `- [x] id: ${first.id} / レポートの URL を参加者に送る`,
+    );
+    expect(unwrap(tasks.getTask(task.id)).status).toBe("in_progress");
+  });
+
+  test("ほかのタスクの項目・空の本文・変える項目なしは、変えずに理由を返す", () => {
+    const { tasks, other, handlers } = setup();
+    const [foreign] = unwrap(tasks.addChecklistItems(other.id, ["ほか"]));
+    if (foreign === undefined) throw new Error("項目がない");
+    expect(
+      reason(handlers.updateChecklistItem({ id: foreign.id, done: true })),
+    ).toContain("このタスクにありません");
+    expect(unwrap(tasks.listChecklistItems(other.id))[0]?.done).toBe(false);
+    expect(reason(handlers.addChecklistItems({ items: [] }))).toContain(
+      "items",
+    );
+    expect(reason(handlers.addChecklistItems({ items: ["  "] }))).toContain(
+      "本文を入力",
+    );
+    expect(reason(handlers.updateChecklistItem({ id: foreign.id }))).toContain(
+      "変える項目がありません",
+    );
+  });
+
+  test("承認が必要で、表示名と使い方の説明を持つ", () => {
+    for (const name of [
+      TASK_TOOL_NAMES.addChecklistItems,
+      TASK_TOOL_NAMES.updateChecklistItem,
+    ]) {
+      expect(TASK_READ_TOOL_NAMES).not.toContain(name);
+    }
+    expect(taskToolLabel(TASK_TOOL_NAMES.addChecklistItems)).toBe(
+      "タスク: チェック項目を追加",
+    );
+    expect(TASK_TOOL_INSTRUCTIONS).toContain("update_checklist_item");
+    expect(TASK_TOOL_INSTRUCTIONS).toContain("タスクの状態は変えない");
+  });
+});

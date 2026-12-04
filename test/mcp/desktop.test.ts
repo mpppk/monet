@@ -81,6 +81,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
+        "add_checklist_items",
         "add_link",
         "create_page",
         "create_task",
@@ -91,6 +92,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
         "list_pages",
         "list_tasks",
         "read_page",
+        "update_checklist_item",
         "update_link",
         "update_page",
         "update_task",
@@ -629,6 +631,7 @@ describe("list_tasks・get_task の JSON（#308）", () => {
       goal: "ゴール",
       tags: [],
       links: [{ id: link?.id, label: "A", url: "https://example.com/a" }],
+      checklist: [],
       wiki: { wiki_id: task.wikiId, name: environment?.wikiName },
     });
 
@@ -888,4 +891,62 @@ describe("create_tasks・update_tasks で複数のタスクを一度に扱う（
     expect(allFailed.isError).toBe(true);
     expect(allFailed.text).toContain("1 件中 0 件を更新しました");
   });
+});
+
+test("MCP でチェック項目を読み、追加・チェックできる。全部チェックしてもタスクの状態は変えない（#501）", async () => {
+  const repos = reposOf(":memory:");
+  const { call } = await connect(repos, tempDir());
+  const taskId = idOf(
+    (
+      await call("create_task", {
+        name: "12/4 の領域レポートの宿題",
+        status: "in_progress",
+      })
+    ).text,
+    "task_id",
+  );
+  const added = await call("add_checklist_items", {
+    task_id: taskId,
+    items: ["レポートの URL を参加者に送る", "観点のレポートを頼む"],
+  });
+  expect(added.isError).toBeFalsy();
+  expect(added.text).toContain("チェック項目を 2 件追加しました。");
+  const [first, second] = unwrap(repos.tasks.listChecklistItems(taskId));
+  if (first === undefined || second === undefined)
+    throw new Error("項目がない");
+
+  const detail = await call("get_task", { task_id: taskId, format: "json" });
+  expect(JSON.parse(detail.text).checklist).toEqual([
+    { id: first.id, text: "レポートの URL を参加者に送る", done: false },
+    { id: second.id, text: "観点のレポートを頼む", done: false },
+  ]);
+  expect((await call("get_task", { task_id: taskId })).text).toContain(
+    `- [ ] id: ${first.id} / レポートの URL を参加者に送る`,
+  );
+
+  for (const item of [first, second]) {
+    const checked = await call("update_checklist_item", {
+      task_id: taskId,
+      id: item.id,
+      done: true,
+    });
+    expect(checked.text).toContain("チェックを付けました。");
+  }
+  expect(unwrap(repos.tasks.getTask(taskId)).status).toBe("in_progress");
+  expect(
+    unwrap(repos.tasks.listChecklistItems(taskId)).map((item) => item.done),
+  ).toEqual([true, true]);
+
+  // ほかのタスクの項目は見つからないものとして扱う
+  const otherId = idOf(
+    (await call("create_task", { name: "ほか" })).text,
+    "task_id",
+  );
+  const wrong = await call("update_checklist_item", {
+    task_id: otherId,
+    id: first.id,
+    done: false,
+  });
+  expect(wrong.isError).toBe(true);
+  expect(unwrap(repos.tasks.listChecklistItems(taskId))[0]?.done).toBe(true);
 });
