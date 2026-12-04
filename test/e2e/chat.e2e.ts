@@ -9061,6 +9061,8 @@ test("「未所属のスレッドを表示」がオンなら、未所属のス�
 test("左ペインを環境・スレッドの状態・アーカイブで AND／OR に絞り込み、名前を付けて保存して切り替えられる（#256）", async ({
   page,
 }) => {
+  // 手順が多く、ほかのテストのタスク・スレッドが増えた後半では 30 秒を超えることがある
+  test.setTimeout(60_000);
   await open(page);
   const tree = page.getByRole("navigation", { name: "スレッド一覧" });
   const thread = (name: string) =>
