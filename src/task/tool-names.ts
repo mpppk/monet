@@ -26,6 +26,8 @@ export const TASK_TOOL_NAMES = {
   createTask: toolName("create_task"),
   /** task_id を指定して、ほかのタスクの詳細を読む（#497。読むだけ）。 */
   readTask: toolName("read_task"),
+  /** 今のスレッドを既存のタスクに移す（#494。タスクに属さない会話だけ）。 */
+  moveThreadToTask: toolName("move_thread_to_task"),
 } as const;
 
 /** 承認なしで使える、読むだけのツール。 */
@@ -61,6 +63,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 作成";
     case TASK_TOOL_NAMES.readTask:
       return "タスク: ほかのタスクを読む";
+    case TASK_TOOL_NAMES.moveThreadToTask:
+      return "タスク: スレッドを移す";
     case TASK_MANAGER_TOOL_NAMES.getTask:
       return "タスク管理: 情報を読む";
     case TASK_MANAGER_TOOL_NAMES.updateTask:

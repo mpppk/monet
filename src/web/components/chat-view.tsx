@@ -154,9 +154,11 @@ import { Button } from "./ui/button.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
-/** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436）。 */
+/** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436・#494）。 */
 const TASK_CHANGING_TOOLS: ReadonlySet<string> = new Set([
   TASK_TOOL_NAMES.createTask,
+  // スレッドの所属が変わるので、左ペインとスレッドのヘッダーに反映する（#494）
+  TASK_TOOL_NAMES.moveThreadToTask,
   TASK_TOOL_NAMES.updateTask,
   TASK_TOOL_NAMES.addLink,
   TASK_TOOL_NAMES.updateLink,
