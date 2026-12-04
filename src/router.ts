@@ -36,6 +36,7 @@ import {
   type GoalRunRow,
   type MessageRow,
   type TagRow,
+  type TaskAutoStartRow,
   type TaskChecklistItemRow,
   type TaskLinkRow,
   type TaskRow,
@@ -50,6 +51,7 @@ import {
   type TagRepository,
   type TaskTag,
 } from "./db/tag-repository.ts";
+import type { TaskAutoStartRepository } from "./db/task-auto-start-repository.ts";
 import {
   type ChecklistProgress,
   requireWikiId,
@@ -70,6 +72,7 @@ import type { DirectoryPicker } from "./environment/directory-picker.ts";
 import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
 import type { Presence } from "./server/presence.ts";
+import { createRecommendationStarter } from "./task/auto-start.ts";
 import {
   type BackgroundTaskDraftService,
   TaskUrlDraftRetryUnavailableError,
@@ -87,7 +90,6 @@ import {
 import type { RecommendationService } from "./task/recommendations.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import type { SnoozeSuggestionService } from "./task/snooze-suggestions.ts";
-import { startWithRecommendation } from "./task/start-with-recommendation.ts";
 import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
 import {
   SKILL_NAME_PATTERN,
@@ -129,6 +131,8 @@ export type RouterContext = {
   /** 処理の種類・モデルごとの使用量の記録（#489）。 */
   usage: UsageRepository;
   preferences: PreferencesRepository;
+  /** MCP で作ったタスクの、作成時の作業の開始（#503）。 */
+  autoStarts?: TaskAutoStartRepository | undefined;
   /** Wiki の変更履歴・元に戻す・チェックポイント（#166）。 */
   wikiHistory: WikiHistoryRepository;
   wiki: WikiRepository;
@@ -363,9 +367,25 @@ export type TaskDto = Pick<
    * updatedAt は項目を最後に変えた日時で、概要のチェックリストを読み直す目印にする。
    */
   checklist: ChecklistProgress;
+  /** MCP で作ったときに始めた作業（#503）。対象外・知らせを閉じたら undefined。 */
+  autoStart?: TaskAutoStartDto | undefined;
 };
 
 const NO_CHECKLIST: ChecklistProgress = { done: 0, total: 0, updatedAt: null };
+
+/** MCP で作ったタスクの、作成時の作業の開始（#503）。 */
+export type TaskAutoStartDto = Pick<
+  TaskAutoStartRow,
+  "state" | "via" | "chatId" | "actionTitle" | "reason"
+>;
+
+const toTaskAutoStartDto = (row: TaskAutoStartRow): TaskAutoStartDto => ({
+  state: row.state,
+  via: row.via,
+  chatId: row.chatId,
+  actionTitle: row.actionTitle,
+  reason: row.reason,
+});
 
 const toTaskDto = (
   row: TaskRow,
@@ -373,6 +393,7 @@ const toTaskDto = (
   managerChatId: string | null = null,
   urlDraft?: TaskUrlDraftStatus | undefined,
   checklist: ChecklistProgress = NO_CHECKLIST,
+  autoStart?: TaskAutoStartRow | undefined,
 ): TaskDto => ({
   id: row.id,
   name: row.name,
@@ -398,6 +419,9 @@ const toTaskDto = (
   managerChatId,
   ...(urlDraft === undefined ? {} : { urlDraft }),
   checklist,
+  ...(autoStart === undefined
+    ? {}
+    : { autoStart: toTaskAutoStartDto(autoStart) }),
 });
 
 /** 作成と同時に始めたゴールの実行（#402）。始めなければ null、始められなければ理由。 */
@@ -447,12 +471,16 @@ const taskDtoOf = (context: RouterContext, row: TaskRow): TaskDto => {
   const tags = context.tags.tagsOfTask(row.id);
   const managerChat = context.chats.getManagerChat(row.id);
   const checklist = context.tasks.listChecklistProgress();
+  const autoStart = context.autoStarts?.get(row.id);
   return toTaskDto(
     row,
     Result.isSuccess(tags) ? tags.value : [],
     Result.isSuccess(managerChat) ? (managerChat.value?.id ?? null) : null,
     context.backgroundTaskDraft?.statusOf(row.id),
     Result.isSuccess(checklist) ? checklist.value.get(row.id) : undefined,
+    autoStart !== undefined && Result.isSuccess(autoStart)
+      ? autoStart.value
+      : undefined,
   );
 };
 
@@ -530,38 +558,13 @@ const startRecommendedAction = async (
 ): Promise<CreatedTaskGoalRun> => {
   const recommendations = context.recommendations;
   if (recommendations === undefined) return null;
-  const defaults = context.preferences.chatDefaults();
-  const saved =
-    Result.isSuccess(defaults) && defaults.value !== null
-      ? defaults.value
-      : undefined;
-  const started = await startWithRecommendation({
-    generate: () => recommendations.generateNow(taskId),
-    startChat: (prompt) =>
-      Result.pipe(
-        cwdForTask(context, taskId),
-        Result.andThen((cwd) =>
-          context.chatService.startInTask({
-            chatId: crypto.randomUUID(),
-            taskId,
-            cwd,
-            message: {
-              id: crypto.randomUUID(),
-              role: "user",
-              parts: [{ type: "text", text: prompt }],
-            },
-            ...(saved === undefined
-              ? {}
-              : { model: saved.model, effort: saved.effort }),
-          }),
-        ),
-        Result.map((runner) => ({ chatId: runner.chatId })),
-      ),
-  });
-  if (Result.isSuccess(started)) {
-    // 質問を送っただけで、概要の推奨アクションを作り直さない
-    recommendations.keepForCurrentMaterial(taskId);
-  }
+  const started = await createRecommendationStarter({
+    recommendations,
+    preferences: context.preferences,
+    chatService: context.chatService,
+    environments: context.environments,
+    cwd: context.cwd,
+  })(taskId);
   return Result.isSuccess(started)
     ? {
         chatId: started.value.chatId,
@@ -972,6 +975,12 @@ export const router = {
       const tags = context.tags.listTaskTags();
       const managers = context.chats.listManagerChats();
       const checklists = context.tasks.listChecklistProgress();
+      const autoStarts = context.autoStarts?.list();
+      const autoStartOf = new Map(
+        autoStarts !== undefined && Result.isSuccess(autoStarts)
+          ? autoStarts.value.map((row) => [row.taskId, row])
+          : [],
+      );
       const managerOf = new Map(
         Result.isSuccess(managers)
           ? managers.value.map((chat) => [chat.managesTaskId, chat.id])
@@ -986,9 +995,22 @@ export const router = {
           Result.isSuccess(checklists)
             ? checklists.value.get(row.id)
             : undefined,
+          autoStartOf.get(row.id),
         ),
       );
     }),
+    /** MCP で作ったときに始めた作業の知らせを閉じる（#503。始めた・始められなかったときだけ）。 */
+    dismissAutoStart: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        if (context.autoStarts !== undefined) {
+          await unwrapForOrpc(
+            context.autoStarts.dismiss(input.id),
+            ERROR_CODES,
+          );
+        }
+        return { id: input.id };
+      }),
     /**
      * タスク概要の推奨アクション（#437）。タスクかスレッドのやりとりが前に作ったときから変わっていれば、
      * 裏で作り直しを始めて generating: true を返す（作り終えるまでは前の候補を返す）。

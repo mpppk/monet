@@ -517,6 +517,55 @@ export const taskLinks = sqliteTable(
 );
 
 /**
+ * MCP で作ったタスクの、作成時の作業の開始（#503）。
+ * - `pending`: 始めるのを待っている（monet のサーバが拾って始める。同時生成の上限に当たったら待つ）
+ * - `starting`: サーバが始めている（推奨アクションを作っているなど）
+ * - `started`: 始めた（chatId のスレッド）
+ * - `failed`: 始められなかった（reason。タスクは残す）
+ */
+export const TASK_AUTO_START_STATES = [
+  "pending",
+  "starting",
+  "started",
+  "failed",
+] as const;
+export type TaskAutoStartState = (typeof TASK_AUTO_START_STATES)[number];
+
+/** 作成時に始める作業。ゴールがあればゴールの実行、空なら推奨アクションの 1 件目（#402・#483）。 */
+export const TASK_AUTO_START_VIAS = ["goal", "recommendation"] as const;
+export type TaskAutoStartVia = (typeof TASK_AUTO_START_VIAS)[number];
+
+/** タスクごとに 1 行。主キーで、同じタスクの作業を重ねて始めないようにする（#503）。 */
+export const taskAutoStarts = sqliteTable(
+  "task_auto_starts",
+  {
+    taskId: text("task_id")
+      .primaryKey()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    state: text("state", { enum: TASK_AUTO_START_STATES })
+      .notNull()
+      .default("pending"),
+    /** 始めた（始めようとした）作業。始める前は null。 */
+    via: text("via", { enum: TASK_AUTO_START_VIAS }),
+    /** 始めたスレッド。 */
+    chatId: text("chat_id"),
+    /** 推奨アクションで始めたときの、実行した候補の名前。 */
+    actionTitle: text("action_title"),
+    /** 始められなかった理由。 */
+    reason: text("reason"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+  },
+  (table) => [index("task_auto_starts_state_idx").on(table.state)],
+);
+
+export type TaskAutoStartRow = typeof taskAutoStarts.$inferSelect;
+
+/**
  * タスクのチェックリストのチェック項目（#501）。状態・ゴール・スレッドを持たない、本文と完了だけの小さな作業。
  * 入れ子は持たない。タスクを削除したら一緒に削除する。
  */

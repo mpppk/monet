@@ -10791,6 +10791,79 @@ test("会話のタスクツールで、承認のうえでタスクを作成で�
   await expect(card(page, "二次面接の準備")).toHaveCount(1);
 });
 
+test("「タスク作成時に作業を開始」がオンなら、会話のツールで作ったタスクも、推奨アクションの 1 件目を新しいスレッドで始める。始められなければ理由を概要に出す（#503）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await open(page);
+  const main = page.getByRole("main");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+  const general = await openGeneralSettings(page);
+  await general
+    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
+    .check();
+  await general.getByRole("button", { name: "閉じる" }).click();
+
+  const createByTool = async (name: string) => {
+    await newUnassignedChat(page);
+    await send(page, `ツールで新しいタスクを作成して「${name}」`);
+    await approval.getByRole("button", { name: "許可", exact: true }).click();
+    await idle(page);
+    await expect(main).toContainText(`タスク「${name}」を作成しました。`);
+    // ツールの結果に、作業の開始を受け付けたことを返す
+    await main
+      .getByRole("button", { name: /タスク: 作成|作業の経過/ })
+      .first()
+      .click();
+    await expect(main).toContainText("作業の開始を受け付けました");
+    await rowAction(taskRow(page, name), `「${name}」の概要を開く`);
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+  };
+
+  // ゴールが空なので、サーバが推奨アクションを作り、1 件目の依頼を送った新しいスレッドを作る
+  await createByTool("会話から作って始める");
+  const threads = page.getByRole("region", { name: "最近のスレッド" });
+  await expect(
+    threads.getByText(
+      /^推奨アクション: 会話から作って始める の残りの作業を洗い出して/,
+    ),
+  ).toHaveCount(1, { timeout: 15_000 });
+  const notice = main.locator("[data-auto-start-state]");
+  await expect(notice).toHaveAttribute("data-auto-start-state", "started");
+  await expect(notice).toContainText(
+    "作成時に推奨アクション「会話から作って始める の残りの作業を洗い出す」を新しいスレッドで始めました。",
+  );
+  await notice.getByRole("button", { name: "スレッドを開く" }).click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await rowAction(
+    taskRow(page, "会話から作って始める"),
+    "「会話から作って始める」の概要を開く",
+  );
+  // 閉じると消え、スレッドは 1 つのまま
+  await notice.getByRole("button", { name: "閉じる" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(
+    threads.getByText(/^推奨アクション: 会話から作って始める/),
+  ).toHaveCount(1);
+
+  // 候補が無ければタスクを残し、理由を出す
+  await createByTool("推奨なしで作成（会話）");
+  await expect(notice).toHaveAttribute("data-auto-start-state", "failed", {
+    timeout: 15_000,
+  });
+  await expect(notice).toContainText(
+    "作成時に作業を始められませんでした: 推奨アクションの候補がありませんでした",
+  );
+  await expect(threads).toContainText("まだスレッドがありません。");
+
+  // 後のテストに影響しないよう戻す
+  const settings = await openGeneralSettings(page);
+  await settings
+    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
+    .uncheck();
+  await settings.getByRole("button", { name: "閉じる" }).click();
+});
+
 test("タスクに属さないスレッドで、承認のうえで Claude がスレッドを既存のタスクに移し、次の質問から移動先のタスクの情報とツールが渡る（#494）", async ({
   page,
 }) => {

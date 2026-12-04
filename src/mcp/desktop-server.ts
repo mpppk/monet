@@ -13,11 +13,14 @@ import * as z from "zod";
 import { createEnvironmentRepository } from "../db/environment-repository.ts";
 import { openDatabase } from "../db/index.ts";
 import { resolveDbPath } from "../db/path.ts";
+import { createPreferencesRepository } from "../db/preferences-repository.ts";
 import { createQueueRepository } from "../db/queue-repository.ts";
 import { TASK_STATUSES } from "../db/schema.ts";
 import { createTagRepository } from "../db/tag-repository.ts";
+import { createTaskAutoStartRepository } from "../db/task-auto-start-repository.ts";
 import { createTaskRepository } from "../db/task-repository.ts";
 import { createWikiRepository } from "../db/wiki-repository.ts";
+import { createAutoStartRequester } from "../task/auto-start.ts";
 import {
   MAX_TASK_NAME_LENGTH,
   taskDueDate,
@@ -485,11 +488,20 @@ export const runDesktopMcpServer = async (
   const tasks = createTaskRepository(db, {
     onProgressSaved: publishTaskEvent,
   });
+  const preferences = createPreferencesRepository(db);
   const server = createDesktopMcpServer({
     tasks,
     environments: createEnvironmentRepository(db),
     wiki: createWikiRepository(db),
     tags: createTagRepository(db),
+    // 「タスク作成時に作業を開始」がオンなら、作業の開始を待ちに入れる。monet のサーバが拾って始める（#503）
+    requestAutoStart: createAutoStartRequester({
+      enabled: () => {
+        const enabled = preferences.startGoalOnCreate();
+        return Result.isSuccess(enabled) && enabled.value;
+      },
+      autoStarts: createTaskAutoStartRepository(db),
+    }),
   });
   const transport = options.transport ?? new StdioServerTransport();
   const closed = new Promise<void>((resolve) => {
