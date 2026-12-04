@@ -88,6 +88,7 @@ import {
   useSearch,
 } from "./search-results.tsx";
 import { TagChips } from "./tags.tsx";
+import { ChecklistProgressBadge } from "./task-checklist.tsx";
 import {
   AddThreadsDialog,
   type NewTaskInput,
@@ -1084,6 +1085,15 @@ export const Sidebar = ({
               </span>,
             ]
           : []),
+      // チェックリストの進み具合（#501）
+      ...(item.checklist.total > 0
+        ? [
+            <ChecklistProgressBadge
+              key="checklist"
+              checklist={item.checklist}
+            />,
+          ]
+        : []),
       ...(runningWhileCollapsed
         ? [<ChatStatusBadge key="running" status="running" />]
         : []),

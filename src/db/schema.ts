@@ -566,6 +566,36 @@ export const taskAutoStarts = sqliteTable(
 export type TaskAutoStartRow = typeof taskAutoStarts.$inferSelect;
 
 /**
+ * タスクのチェックリストのチェック項目（#501）。状態・ゴール・スレッドを持たない、本文と完了だけの小さな作業。
+ * 入れ子は持たない。タスクを削除したら一緒に削除する。
+ */
+export const taskChecklistItems = sqliteTable(
+  "task_checklist_items",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    done: integer("done", { mode: "boolean" }).notNull().default(false),
+    /** 並び順（小さいほど上）。 */
+    position: integer("position").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+    /** 本文・完了・並び順を最後に変えた日時（画面が読み直すかの目印）。 */
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch('subsec') * 1000)`),
+    /** 完了した日時。未完了なら null。 */
+    completedAt: integer("completed_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [index("task_checklist_items_task_id_idx").on(table.taskId)],
+);
+
+export type TaskChecklistItemRow = typeof taskChecklistItems.$inferSelect;
+
+/**
  * タグ（#361）。環境をまたいで共有する、タスクを横断的に分類する印。
  * 説明は、どんなタスクに付けるタグかを書く（自動割り当ての判断材料になる）。
  */

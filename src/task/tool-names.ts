@@ -14,6 +14,10 @@ export const TASK_TOOL_NAMES = {
   updateTask: toolName("update_task"),
   addLink: toolName("add_link"),
   updateLink: toolName("update_link"),
+  /** チェック項目の追加（#501）。 */
+  addChecklistItems: toolName("add_checklist_items"),
+  /** チェック項目のチェック・本文の変更（#501）。 */
+  updateChecklistItem: toolName("update_checklist_item"),
   archiveTask: toolName("archive_task"),
   deleteTask: toolName("delete_task"),
   /** 所属タスクのスヌーズの設定・解除（#458）。 */
@@ -49,6 +53,10 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 関連リンクを追加";
     case TASK_TOOL_NAMES.updateLink:
       return "タスク: 関連リンクを編集";
+    case TASK_TOOL_NAMES.addChecklistItems:
+      return "タスク: チェック項目を追加";
+    case TASK_TOOL_NAMES.updateChecklistItem:
+      return "タスク: チェック項目を更新";
     case TASK_TOOL_NAMES.archiveTask:
       return "タスク: アーカイブ";
     case TASK_TOOL_NAMES.deleteTask:

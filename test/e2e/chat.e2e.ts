@@ -3021,6 +3021,111 @@ test("タスクに関連リンクを登録し、開き、編集・削除でき�
   await expect(links.getByRole("link")).toHaveCount(1);
 });
 
+test("タスク概要でチェック項目を追加・チェック・編集・削除・並べ替えでき、左ペインとカンバンに進み具合が出る。会話から Claude がチェックを付けられる（#501）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await open(page);
+  await createTask(page, "領域レポートの宿題");
+  await finishEditing(page);
+  const main = page.getByRole("main");
+  const items = main.getByRole("list", { name: "チェック項目" });
+  const progress = taskItem(page, "領域レポートの宿題").locator(
+    "[data-checklist-progress]",
+  );
+  /** 並んでいる順の、チェック項目の本文。 */
+  const bodies = async () =>
+    Promise.all(
+      (await items.getByRole("checkbox").all()).map((box) =>
+        box.getAttribute("aria-label"),
+      ),
+    );
+
+  // 項目が無ければ「チェック項目を追加」だけを小さく出す
+  await expect(
+    main.getByRole("heading", { name: /チェックリスト/ }),
+  ).toHaveCount(0);
+  await expect(progress).toHaveCount(0);
+  await main.getByRole("button", { name: "チェック項目を追加" }).click();
+
+  // Enter で続けて追加できる
+  const input = main.getByRole("textbox", { name: "チェック項目を追加" });
+  for (const body of [
+    "レポートの URL を参加者に送る",
+    "観点のレポートを頼む",
+    "報告する",
+  ]) {
+    await input.fill(body);
+    await input.press("Enter");
+    await expect(items.getByRole("checkbox", { name: body })).toBeVisible();
+  }
+  await expect(input).toBeFocused();
+  await expect(progress).toHaveAttribute("data-checklist-progress", "0/3");
+
+  // チェックを付けると取り消し線で残り、左ペインに「1/3」
+  await items.getByRole("checkbox", { name: "観点のレポートを頼む" }).check();
+  await expect(
+    items.getByRole("button", { name: "観点のレポートを頼む", exact: true }),
+  ).toHaveClass(/line-through/);
+  await expect(progress).toHaveAttribute("data-checklist-progress", "1/3");
+
+  // 本文の編集と削除
+  await items
+    .getByRole("button", { name: "「観点のレポートを頼む」を編集" })
+    .click();
+  const edit = items.getByRole("textbox", {
+    name: "「観点のレポートを頼む」の本文",
+  });
+  await edit.fill("imari さんに観点のレポートを頼む");
+  await edit.press("Enter");
+  await expect(
+    items.getByRole("checkbox", { name: "imari さんに観点のレポートを頼む" }),
+  ).toBeChecked();
+  await items.getByRole("button", { name: "「報告する」を削除" }).click();
+  await expect(items.getByRole("checkbox")).toHaveCount(2);
+  await expect(progress).toHaveAttribute("data-checklist-progress", "1/2");
+
+  // 並べ替え（つまみで ↓）
+  await items
+    .getByRole("button", {
+      name: /^「レポートの URL を参加者に送る」を並べ替え/,
+    })
+    .press("ArrowDown");
+  await expect
+    .poll(bodies)
+    .toEqual([
+      "imari さんに観点のレポートを頼む",
+      "レポートの URL を参加者に送る",
+    ]);
+
+  // 再読み込みしても残る。カンバンにも進み具合が出る
+  await page.reload();
+  await expect
+    .poll(bodies)
+    .toEqual([
+      "imari さんに観点のレポートを頼む",
+      "レポートの URL を参加者に送る",
+    ]);
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(
+    card(page, "領域レポートの宿題").locator("[data-checklist-progress]"),
+  ).toHaveAttribute("data-checklist-progress", "1/2");
+
+  // 会話で「URL は送った」と伝えると、Claude がその項目にチェックを付ける。全部済んでも状態は変えない
+  await openTask(page, "領域レポートの宿題");
+  await newChat(page);
+  await send(page, "チェック項目を済ませる: URL を参加者に送る");
+  await expect(page.getByText("チェックを付けました。").last()).toBeVisible();
+  await expect(progress).toHaveAttribute("data-checklist-progress", "2/2");
+  await openTask(page, "領域レポートの宿題");
+  await expect(
+    items.getByRole("checkbox", { name: "レポートの URL を参加者に送る" }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("combobox", { name: "状態", exact: true }),
+  ).toHaveValue("not_started");
+});
+
 test("関連リンクは URL よりタイトルに幅を優先し、収まらなければ URL を隠す（#322）", async ({
   page,
 }) => {
