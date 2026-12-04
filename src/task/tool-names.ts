@@ -24,6 +24,8 @@ export const TASK_TOOL_NAMES = {
   listEnvironments: toolName("list_environments"),
   /** タスクの作成（#436）。 */
   createTask: toolName("create_task"),
+  /** task_id を指定して、ほかのタスクの詳細を読む（#497。読むだけ）。 */
+  readTask: toolName("read_task"),
 } as const;
 
 /** 承認なしで使える、読むだけのツール。 */
@@ -31,6 +33,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.getTask,
   TASK_TOOL_NAMES.listTasks,
   TASK_TOOL_NAMES.listEnvironments,
+  TASK_TOOL_NAMES.readTask,
 ];
 
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
@@ -56,6 +59,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 環境の一覧を読む";
     case TASK_TOOL_NAMES.createTask:
       return "タスク: 作成";
+    case TASK_TOOL_NAMES.readTask:
+      return "タスク: ほかのタスクを読む";
     case TASK_MANAGER_TOOL_NAMES.getTask:
       return "タスク管理: 情報を読む";
     case TASK_MANAGER_TOOL_NAMES.updateTask:
