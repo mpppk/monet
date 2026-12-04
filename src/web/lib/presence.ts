@@ -8,6 +8,10 @@ const DEFAULT_REPORT_MS = 15_000;
 export const isActiveNow = (): boolean =>
   document.visibilityState === "visible" && document.hasFocus();
 
+/** ブラウザの通知を出せるか（許可されているか。#495）。 */
+export const canNotifyNow = (): boolean =>
+  typeof Notification !== "undefined" && Notification.permission === "granted";
+
 /**
  * この画面（PWA のウィンドウ・ブラウザのタブ）がアクティブかを、サーバに知らせ続ける（#350）。
  * フォーカスや表示が変わったときと、サーバが返す間隔で定期的に知らせる。閉じるときはアクティブでないと知らせる
@@ -23,7 +27,7 @@ export const usePresenceReport = (api: ApiClient) => {
       last = active;
       clearTimeout(timer);
       void api.presence
-        .report({ clientId, active })
+        .report({ clientId, active, canNotify: canNotifyNow() })
         .then(({ nextReportMs }) => nextReportMs)
         .catch(() => DEFAULT_REPORT_MS)
         .then((delay) => {

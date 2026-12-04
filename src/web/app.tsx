@@ -39,6 +39,7 @@ import { Button } from "./components/ui/button.tsx";
 import { UsageDialog } from "./components/usage-dialog.tsx";
 import { WikiView } from "./components/wiki-view.tsx";
 import { AgentsContext } from "./lib/agents.ts";
+import { useAnswerNotices } from "./lib/answer-notices.ts";
 import {
   type AnswerToggleTarget,
   answerToggleAvailability,
@@ -515,6 +516,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     [navigate, api, refreshChats],
   );
+  // 回答完了の通知を、開いているタブからブラウザの通知で出す。クリックでそのスレッドを開く（#495）
+  useAnswerNotices(api, select);
 
   const searchChats = useCallback(
     (q: string) => api.search.query({ q }),

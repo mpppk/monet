@@ -456,11 +456,130 @@ test("monet の画面がアクティブな間は承認待ちを通知せず、�
   await expect.poll(notices).toEqual(["monet: ツールの承認待ち"]);
   await page.waitForTimeout(1500);
   expect(await notices()).toHaveLength(1);
+  // 画面に戻ってから許可する（回答完了の通知（#495）を、ほかのテストのタブに残さない）
+  await setFocused(true);
   await page
     .getByRole("region", { name: "ツール実行の承認" })
     .getByRole("button", { name: "許可" })
     .click();
   await idle(page);
+  await other.close();
+});
+
+test("monet を開いていてアクティブでなければ、回答完了をブラウザの通知で 1 回だけ出し、クリックでそのスレッドを開く（#495）", async ({
+  page,
+  context,
+}) => {
+  // 通知の許可済みのブラウザと、フォーカスがあるかを差し替える。出した通知はクリックできるように残す
+  await context.addInitScript(() => {
+    type Shown = {
+      title: string;
+      body: string;
+      onclick: ((event: { preventDefault: () => void }) => void) | null;
+      close: () => void;
+    };
+    const w = window as unknown as {
+      __shown: Shown[];
+      __focused: boolean;
+      Notification: unknown;
+    };
+    w.__shown = [];
+    w.__focused = true;
+    w.Notification = class {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      onclick: Shown["onclick"] = null;
+      constructor(title: string, options?: { body?: string }) {
+        const shown: Shown = {
+          title,
+          body: options?.body ?? "",
+          onclick: null,
+          close: () => {},
+        };
+        w.__shown.push(shown);
+        // onclick は作ったあとに設定されるので、設定したものを記録に写す
+        Object.defineProperty(this, "onclick", {
+          set: (handler: Shown["onclick"]) => {
+            shown.onclick = handler;
+          },
+        });
+      }
+      close() {}
+    };
+    document.hasFocus = () => w.__focused;
+  });
+  await open(page);
+  const other = await context.newPage();
+  await open(other);
+  const shown = async () =>
+    (
+      await Promise.all(
+        [page, other].map((p) =>
+          p.evaluate(() =>
+            (
+              window as unknown as {
+                __shown: { title: string; body: string }[];
+              }
+            ).__shown.map(({ title, body }) => ({ title, body })),
+          ),
+        ),
+      )
+    ).flat();
+  const setFocused = (focused: boolean) =>
+    Promise.all(
+      [page, other].map((p) =>
+        p.evaluate((value) => {
+          (window as unknown as { __focused: boolean }).__focused = value;
+          window.dispatchEvent(new Event(value ? "focus" : "blur"));
+        }, focused),
+      ),
+    );
+
+  // 画面がアクティブな間に回答が終わっても、通知しない
+  await newChat(page);
+  await send(page, "通知しない回答");
+  await idle(page);
+  await page.waitForTimeout(2500);
+  expect(await shown()).toEqual([]);
+
+  // 回答の途中でほかのスレッドに移り、ほかのアプリに切り替える。回答が終わると 1 回だけ通知する
+  await send(page, "ゆっくり数えて");
+  await expect(page.getByRole("button", { name: "停止" })).toBeVisible();
+  const answered = page.url();
+  await newChat(page);
+  expect(page.url()).not.toBe(answered);
+  await setFocused(false);
+  await expect
+    .poll(shown, { timeout: 20_000 })
+    .toEqual([
+      { title: "Monet · 回答が完了しました", body: expect.any(String) },
+    ]);
+  await page.waitForTimeout(2500);
+  expect(await shown()).toHaveLength(1);
+
+  // 通知をクリックすると、通知を出したタブで、回答が終わったスレッドを開く
+  const clicked = await Promise.all(
+    [page, other].map((p) =>
+      p.evaluate(() => {
+        const [notice] = (
+          window as unknown as {
+            __shown: {
+              onclick: ((event: { preventDefault: () => void }) => void) | null;
+            }[];
+          }
+        ).__shown;
+        if (notice?.onclick == null) return false;
+        notice.onclick({ preventDefault: () => {} });
+        return true;
+      }),
+    ),
+  );
+  const target = clicked[0] === true ? page : other;
+  expect(clicked.filter(Boolean)).toHaveLength(1);
+  await expect(target).toHaveURL(answered);
+  await expect(
+    target.getByRole("region", { name: "メインのチャット" }),
+  ).toContainText("ゆっくり数えて");
   await other.close();
 });
 
@@ -8942,6 +9061,8 @@ test("「未所属のスレッドを表示」がオンなら、未所属のス�
 test("左ペインを環境・スレッドの状態・アーカイブで AND／OR に絞り込み、名前を付けて保存して切り替えられる（#256）", async ({
   page,
 }) => {
+  // 手順が多く、ほかのテストのタスク・スレッドが増えた後半では 30 秒を超えることがある
+  test.setTimeout(60_000);
   await open(page);
   const tree = page.getByRole("navigation", { name: "スレッド一覧" });
   const thread = (name: string) =>

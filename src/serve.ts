@@ -458,13 +458,15 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
                 { reasoning: "none" },
               ),
       });
-      // 回答が完了したら Mac に通知する（#264）。MONET_NO_NOTIFY=1 で止められる
+      // 回答が完了したら通知する（#264）。MONET_NO_NOTIFY=1 で止められる。
+      // monet を開いていればブラウザの通知（クリックでスレッドを開く。#495）、開いていなければ Mac の通知
       const notifyAnswer =
-        process.platform === "darwin" &&
         readEnv(process.env, "NO_NOTIFY") !== "1"
           ? createAnswerNotifier({
               chats,
-              notify: notifyWithOsascript,
+              notify:
+                process.platform === "darwin" ? notifyWithOsascript : undefined,
+              offerToBrowser: presence.offerAnswerNotice,
               isActive: presence.anyActive,
               onError: (error) =>
                 console.warn(
