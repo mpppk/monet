@@ -49,6 +49,7 @@ import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import { createSearchRepository } from "../../src/db/search-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
+import { createTaskAutoStartRepository } from "../../src/db/task-auto-start-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createUsageRepository } from "../../src/db/usage-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
@@ -61,6 +62,12 @@ import { createAnswerNotifier } from "../../src/server/answer-notification.ts";
 import { createPresence } from "../../src/server/presence.ts";
 import { startServer } from "../../src/server/server.ts";
 import { createSlackIconCache } from "../../src/server/service-icons.ts";
+import {
+  createAutoStartRequester,
+  createRecommendationStarter,
+  createTaskAutoStarter,
+  type TaskAutoStarter,
+} from "../../src/task/auto-start.ts";
 import {
   createAutoTagger,
   environmentOfTask,
@@ -168,6 +175,8 @@ const onRateLimit = (info: SDKRateLimitInfo) => {
 };
 let queueDispatcher: QueueDispatcher | undefined;
 let goalRuns: GoalRuns | undefined;
+const autoStarts = createTaskAutoStartRepository(opened.value.db);
+let autoStarter: TaskAutoStarter | undefined;
 // タブの知らせが短い間隔で切れるようにし、前のテストのタブをすぐにアクティブでないとみなす（#350）
 const presence = createPresence({ ttlMs: 3000 });
 const notifyAnswer = createAnswerNotifier({
@@ -263,6 +272,15 @@ const chatService = createChatService({
     chats,
     wiki,
     tags: createTagRepository(opened.value.db),
+    // 「タスク作成時に作業を開始」を、会話のツールで作ったタスクにも適用する（#503）
+    requestAutoStart: createAutoStartRequester({
+      enabled: () => {
+        const enabled = preferences.startGoalOnCreate();
+        return Result.isSuccess(enabled) && enabled.value;
+      },
+      autoStarts,
+      onRequested: (taskId) => void autoStarter?.start(taskId),
+    }),
   }),
   chatTools: createTaskManagerToolServers({
     tasks,
@@ -438,6 +456,21 @@ goalRuns = createGoalRuns({
   cwd: "/e2e",
 });
 const goalRunService = goalRuns;
+autoStarter = createTaskAutoStarter({
+  autoStarts,
+  tasks,
+  hasCapacity: () => Result.isSuccess(registry.canStart(crypto.randomUUID())),
+  startGoal: (taskId) => goalRunService.start(taskId),
+  startRecommendation: createRecommendationStarter({
+    recommendations,
+    preferences,
+    chatService,
+    environments,
+    cwd: "/e2e",
+  }),
+});
+const startedAutoStarter = autoStarter;
+setInterval(() => void startedAutoStarter.poll(), 1_000).unref();
 const backgroundTaskDraft = createBackgroundTaskDraftService({
   tasks,
   draftTask,
@@ -510,6 +543,7 @@ const started = startServer({
     rateLimits,
     usage,
     preferences,
+    autoStarts,
     tags: tagRepository,
     onTaskCreated: (taskId) => void autoTag(taskId),
     onUnlabeledLink: (link) => void labelLink(link),

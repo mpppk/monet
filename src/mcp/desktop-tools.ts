@@ -16,7 +16,7 @@ import {
   type EnvironmentRepository,
   type EnvironmentSummary,
 } from "../db/environment-repository.ts";
-import type { TaskRow, TaskStatus } from "../db/schema.ts";
+import type { TaskAutoStartVia, TaskRow, TaskStatus } from "../db/schema.ts";
 import type {
   TagNotFoundError,
   TagRepository,
@@ -93,6 +93,13 @@ export type DesktopToolDeps = {
   /** タスクを作ったときに呼ぶ（monet のスレッドのツールで作ったとき、タグの自動割り当てに使う。#436）。 */
   onTaskCreated?: (taskId: string) => void;
   /**
+   * 作ったタスクの作業の開始を待ちに入れる（「タスク作成時に作業を開始」。#503）。
+   * 設定がオフなら undefined、待ちに入れたら始める作業を返す。
+   */
+  requestAutoStart?:
+    | ((task: TaskRow) => TaskAutoStartVia | undefined)
+    | undefined;
+  /**
    * タスクの情報に、Wiki を読むツール（list_pages・read_page）の案内を添えるか。
    * これらのツールを持たない monet のスレッドから使うときは false にする（#436）。既定は true。
    */
@@ -101,6 +108,13 @@ export type DesktopToolDeps = {
 
 const fail = (reason: string) =>
   Result.fail(new DesktopToolInputError({ reason }));
+
+/** 作成時に始める作業を待ちに入れたときに、結果に添える文（#503）。 */
+const AUTO_START_TEXT: Record<TaskAutoStartVia, string> = {
+  goal: "「タスク作成時に作業を開始」がオンなので、ゴールの実行の開始を受け付けました（monet が新しいスレッドで始めます。結果はタスク概要で確認できます）。",
+  recommendation:
+    "「タスク作成時に作業を開始」がオンなので、作業の開始を受け付けました（ゴールが空なので、monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
+};
 
 /** create_task で一度に追加できる関連リンクの数（#309）。 */
 export const MAX_CREATE_LINKS = 20;
@@ -502,18 +516,36 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
               ),
             ),
           );
-    if (Result.isSuccess(tagged)) deps.onTaskCreated?.(tagged.value.id);
+    if (Result.isSuccess(tagged)) {
+      deps.onTaskCreated?.(tagged.value.id);
+      const via = deps.requestAutoStart?.(tagged.value);
+      if (via !== undefined) autoStartOf.set(tagged.value.id, via);
+    }
     return tagged;
+  };
+
+  /** 作成時に始める作業を待ちに入れたタスク（結果の文に添える。#503）。 */
+  const autoStartOf = new Map<string, TaskAutoStartVia>();
+  const autoStartText = (taskId: string): string | undefined => {
+    const via = autoStartOf.get(taskId);
+    autoStartOf.delete(taskId);
+    return via === undefined ? undefined : AUTO_START_TEXT[via];
   };
 
   const createAndDescribe = (input: CreateTaskInput) => {
     const links = input.links?.length ?? 0;
     return Result.pipe(
       createOne(input),
-      Result.andThen(describeTask),
-      Result.map((text) =>
+      Result.andThen((task) =>
+        Result.pipe(
+          describeTask(task),
+          Result.map((text) => ({ text, autoStart: autoStartText(task.id) })),
+        ),
+      ),
+      Result.map(({ text, autoStart }) =>
         [
           "タスクを作成しました。",
+          autoStart,
           links > 0
             ? `関連リンクを ${links} 件追加しました（id は下の関連リンクの一覧にあります）。`
             : undefined,
@@ -736,7 +768,12 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
                 ? {
                     ok: true as const,
                     taskId: created.value.id,
-                    detail: `「${created.value.name}」${(item.links?.length ?? 0) > 0 ? `（関連リンク ${item.links?.length} 件）` : ""}`,
+                    detail: [
+                      `「${created.value.name}」${(item.links?.length ?? 0) > 0 ? `（関連リンク ${item.links?.length} 件）` : ""}`,
+                      autoStartText(created.value.id),
+                    ]
+                      .filter((part) => part !== undefined)
+                      .join(" "),
                   }
                 : {
                     ok: false as const,
