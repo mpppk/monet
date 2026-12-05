@@ -200,4 +200,153 @@ describe("environments", () => {
     const { client } = await setup();
     expect(await client.system.pickDirectory()).toEqual({ path: repo });
   });
+
+  describe("未所属のスレッドのディレクトリ（#509）", () => {
+    test("追加したディレクトリを次の質問から渡し、外したら渡さない。タスクに移すと環境のディレクトリを使う", async () => {
+      const { client, calls } = await setup();
+      const chat = await client.chats.create({});
+      expect(await client.chats.directories({ id: chat.id })).toEqual({
+        cwd: { path: "/work", exists: false },
+        additionalDirectories: [],
+        cwdLockedReason: null,
+      });
+      const saved = await client.chats.setDirectories({
+        id: chat.id,
+        cwd: "/work",
+        additionalDirectories: [docs, repo, docs, "/work"],
+      });
+      // 重複と作業ディレクトリは除く
+      expect(saved.additionalDirectories).toEqual([docs, repo]);
+      await drain(
+        await client.chat.send({ chatId: chat.id, message: message("a") }),
+      );
+      expect(calls[0]?.options?.cwd).toBe("/work");
+      expect(calls[0]?.options?.additionalDirectories).toEqual([docs, repo]);
+
+      // 外したディレクトリは渡さない
+      await client.chats.setDirectories({
+        id: chat.id,
+        cwd: "/work",
+        additionalDirectories: [repo],
+      });
+      await drain(
+        await client.chat.send({ chatId: chat.id, message: message("b") }),
+      );
+      expect(calls[1]?.options?.additionalDirectories).toEqual([repo]);
+
+      // タスクに移すと環境のディレクトリを使い、未所属に戻すとスレッドのものを使う
+      const env = await client.environments.create({
+        name: "env",
+        directories: [docs],
+      });
+      const task = await client.tasks.create({
+        name: "t",
+        environmentId: env.id,
+      });
+      await client.chats.setTask({ id: chat.id, taskId: task.id });
+      await drain(
+        await client.chat.send({ chatId: chat.id, message: message("c") }),
+      );
+      expect(calls[2]?.options?.additionalDirectories).toEqual([docs]);
+      const back = await client.chats.setTask({ id: chat.id, taskId: null });
+      expect(back.additionalDirectories).toEqual([repo]);
+      await drain(
+        await client.chat.send({ chatId: chat.id, message: message("d") }),
+      );
+      expect(calls[3]?.options?.additionalDirectories).toEqual([repo]);
+    });
+
+    test("無いディレクトリ・相対パスは足せない。足したあとに消えたものは送信時に飛ばし、一覧で知らせる", async () => {
+      const { client, calls } = await setup();
+      const chat = await client.chats.create({});
+      await expect(
+        client.chats.setDirectories({
+          id: chat.id,
+          cwd: "/work",
+          additionalDirectories: [join(root, "missing")],
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(
+        client.chats.setDirectories({
+          id: chat.id,
+          cwd: "/work",
+          additionalDirectories: ["relative/dir"],
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      const gone = mkdtempSync(join(root, "gone-"));
+      await client.chats.setDirectories({
+        id: chat.id,
+        cwd: "/work",
+        additionalDirectories: [gone, docs],
+      });
+      rmSync(gone, { recursive: true });
+      expect(
+        (await client.chats.directories({ id: chat.id })).additionalDirectories,
+      ).toEqual([
+        { path: gone, exists: false },
+        { path: docs, exists: true },
+      ]);
+      await drain(
+        await client.chat.send({ chatId: chat.id, message: message("a") }),
+      );
+      expect(calls[0]?.options?.additionalDirectories).toEqual([docs]);
+      // 前から保存していて消えたものは、残したまま保存し直せる
+      const kept = await client.chats.setDirectories({
+        id: chat.id,
+        cwd: "/work",
+        additionalDirectories: [gone, docs, repo],
+      });
+      expect(kept.additionalDirectories).toEqual([gone, docs, repo]);
+    });
+
+    test("作業ディレクトリは最初のメッセージを送る前だけ変えられる", async () => {
+      const { client, calls } = await setup();
+      const chat = await client.chats.create({});
+      const moved = await client.chats.setDirectories({
+        id: chat.id,
+        cwd: repo,
+        additionalDirectories: ["/work"],
+      });
+      expect(moved.cwd).toBe(repo);
+      // 前の作業ディレクトリは、追加のディレクトリに回せる
+      expect(moved.additionalDirectories).toEqual(["/work"]);
+      await expect(
+        client.chats.setDirectories({
+          id: chat.id,
+          cwd: join(root, "missing"),
+          additionalDirectories: [],
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await drain(
+        await client.chat.send({ chatId: chat.id, message: message("a") }),
+      );
+      expect(calls[0]?.options?.cwd).toBe(repo);
+
+      const after = await client.chats.directories({ id: chat.id });
+      expect(after.cwdLockedReason).toContain(
+        "作業ディレクトリを変えられません",
+      );
+      await expect(
+        client.chats.setDirectories({
+          id: chat.id,
+          cwd: docs,
+          additionalDirectories: [],
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("作業ディレクトリを変えられません"),
+      });
+      // 作業ディレクトリをそのままにすれば、追加のディレクトリは変えられる
+      expect(
+        (
+          await client.chats.setDirectories({
+            id: chat.id,
+            cwd: repo,
+            additionalDirectories: [docs],
+          })
+        ).additionalDirectories,
+      ).toEqual([docs]);
+    });
+  });
 });

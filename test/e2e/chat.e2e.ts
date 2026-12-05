@@ -12189,3 +12189,119 @@ test("入力欄の下書きは、会話・タスクごとに画面を移って�
   await expect(thread("スレッド B")).toHaveCount(0);
   await expect.poll(drafts).toHaveLength(0);
 });
+
+test("未所属のスレッドで、作業ディレクトリの表示から追加のディレクトリを足し・外し、次の質問から渡す（#509）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const src = path.resolve("src");
+  const tests = path.resolve("test");
+  await open(page);
+  await newUnassignedChat(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const trigger = main.getByRole("button", { name: /^作業ディレクトリ: / });
+  const panel = page.getByRole("dialog", { name: "スレッドのディレクトリ" });
+  const list = panel.getByRole("list", { name: "スレッドのディレクトリ" });
+  const pathInput = panel.getByRole("textbox", {
+    name: "追加するディレクトリのパス",
+  });
+  const addDirectory = async (value: string) => {
+    await pathInput.fill(value);
+    await panel.getByRole("button", { name: "追加", exact: true }).click();
+  };
+
+  // 押すと作業ディレクトリと追加のディレクトリの一覧が出る
+  await openComposer(page);
+  await expect(trigger).toHaveAccessibleName(
+    "作業ディレクトリ: e2e（ディレクトリを開く）",
+  );
+  await trigger.click();
+  await expect(list.locator("li")).toHaveCount(1);
+  await expect(list.locator("li").first()).toContainText("/e2e");
+  await expect(list.locator("li").first()).toContainText("作業ディレクトリ");
+
+  // 無いディレクトリは足せない（入力は残る）
+  await addDirectory("/no/such/directory");
+  await expect(panel.getByRole("alert")).toContainText(
+    "ディレクトリが見つかりません",
+  );
+  await expect(pathInput).toHaveValue("/no/such/directory");
+  await expect(list.locator("li")).toHaveCount(1);
+
+  // 足す。送る前は、足したディレクトリを作業ディレクトリにもできる
+  await addDirectory(src);
+  await addDirectory(tests);
+  await expect(list.locator("li")).toHaveCount(3);
+  await expect(pathInput).toHaveValue("");
+  await list
+    .getByRole("button", { name: `${src} を作業ディレクトリにする` })
+    .click();
+  await expect(list.locator("li").first()).toContainText(src);
+  await expect(trigger).toHaveAccessibleName(
+    "作業ディレクトリ: src（ほか 2 個）（ディレクトリを開く）",
+  );
+  // 前の作業ディレクトリ（/e2e。ディスクに無い）は見つからない印を付けて残し、送信時に飛ばす
+  await expect(list.locator("li").filter({ hasText: "/e2e" })).toContainText(
+    "見つかりません",
+  );
+  await expect(panel.getByRole("status")).toContainText(
+    "見つからないディレクトリがあります",
+  );
+  await list.getByRole("button", { name: "/e2e を外す" }).click();
+  await expect(list.locator("li")).toHaveCount(2);
+  await panel.getByRole("button", { name: "閉じる" }).click();
+  await expect(panel).toHaveCount(0);
+
+  // 次の質問から、追加のディレクトリとして渡る
+  await send(page, "ディレクトリを確かめて");
+  await expect(main.getByText(`作業: ${src} / 追加: ${tests}`)).toBeVisible();
+  await idle(page);
+
+  // 送ったあとは作業ディレクトリを変えられない（理由を出す）。追加のディレクトリは外せる
+  await trigger.click();
+  await expect(panel).toContainText("作業ディレクトリを変えられません");
+  await expect(
+    list.getByRole("button", { name: /を作業ディレクトリにする$/ }),
+  ).toHaveCount(0);
+  await expect(list.getByRole("button", { name: `${src} を外す` })).toHaveCount(
+    0,
+  );
+  await list.getByRole("button", { name: `${tests} を外す` }).click();
+  await expect(list.locator("li")).toHaveCount(1);
+  await addDirectory(tests);
+  await expect(list.locator("li")).toHaveCount(2);
+  await panel.press("Escape");
+  await expect(panel).toHaveCount(0);
+
+  // 再読み込みしても残り、分岐した会話でも使う
+  await page.reload();
+  await expect(trigger).toHaveAccessibleName(
+    "作業ディレクトリ: src（ほか 1 個）（ディレクトリを開く）",
+  );
+  await trigger.click();
+  await expect(list.locator("li")).toHaveCount(2);
+  await panel.press("Escape");
+  await list.waitFor({ state: "detached" });
+  // 回答から分岐した会話でも、スレッドの追加のディレクトリを渡す
+  await startBranch(
+    page,
+    main
+      .locator("[data-assistant-message]")
+      .last()
+      .getByRole("button", { name: "ここから分岐" }),
+  );
+  await expect(
+    main.getByText("この回答の続きとして分岐します。"),
+  ).toBeVisible();
+  await send(page, "分岐で: ディレクトリを確かめて");
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(
+    page.getByText(`作業: ${src} / 追加: ${tests}`).last(),
+  ).toBeVisible();
+  await idle(page);
+  // 分岐した会話（引き継いだ回答と、分岐で送った質問の回答）をメインで開いている
+  await expect(page.getByTestId("current-branch")).toHaveText(
+    "分岐で: ディレクトリを確かめて",
+  );
+  await expect(main.getByText(`作業: ${src} / 追加: ${tests}`)).toHaveCount(2);
+});

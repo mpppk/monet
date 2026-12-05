@@ -1,5 +1,5 @@
-import { ArrowUp, FolderOpen, Loader2, X } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { ArrowUp, FolderOpen, Loader2, TriangleAlert, X } from "lucide-react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import type { EnvironmentDto, WikiDto } from "../../router.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -37,38 +37,74 @@ const errorMessage = (error: unknown): string =>
     ? error.message
     : "保存できませんでした。";
 
-/** ディレクトリの一覧と、追加の欄（パスの入力・フォルダを選ぶダイアログ）。 */
-const DirectoryList = ({
+/**
+ * ディレクトリの一覧と、追加の欄（パスの入力・フォルダを選ぶダイアログ）。先頭が作業ディレクトリ。
+ * 環境の設定と、未所属のスレッドのディレクトリ（#509）で使う。
+ */
+export const DirectoryList = ({
   directories,
   onChange,
   onPick,
+  legend = "ディレクトリ",
+  listLabel = "環境のディレクトリ",
+  note = (
+    <>
+      先頭のディレクトリが新しいスレッドの作業ディレクトリになり、残りは追加のディレクトリとして
+      Claude Code
+      が読み書きできます。作ったスレッドの作業ディレクトリは変わりません。
+    </>
+  ),
+  firstLocked = false,
+  missing,
+  keepOne = false,
+  disabled = false,
 }: {
   directories: string[];
-  onChange: (directories: string[]) => void;
+  /**
+   * 一覧を変える。false を返す（か、false で解決する）と、追加の欄の入力を消さずに残す
+   * （その場で保存して失敗したとき）。
+   */
+  onChange: (directories: string[]) => unknown;
   onPick: () => Promise<string | null>;
+  legend?: string;
+  listLabel?: string;
+  note?: ReactNode;
+  /** 先頭（作業ディレクトリ）を変えられない（外す・ほかを先頭に移すを出さない。#509）。 */
+  firstLocked?: boolean;
+  /** 見つからないディレクトリ（一覧に印を付ける。#509）。 */
+  missing?: ReadonlySet<string> | undefined;
+  /** 最後の 1 つは外せない（作業ディレクトリが無くなるので。#509）。 */
+  keepOne?: boolean;
+  disabled?: boolean;
 }) => {
   const [path, setPath] = useState("");
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<string>();
-  const add = (value: string) => {
+  const add = async (value: string) => {
     const trimmed = value.trim();
     if (trimmed === "") return;
-    if (!directories.includes(trimmed)) onChange([...directories, trimmed]);
-    setPath("");
+    if (directories.includes(trimmed)) {
+      setPath("");
+      return;
+    }
+    const saved = await onChange([...directories, trimmed]);
+    if (saved !== false) setPath("");
   };
+  const removable = (index: number) =>
+    !(index === 0 && firstLocked) && !(keepOne && directories.length <= 1);
 
   return (
-    <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-sm">
-      <legend className="mb-1 font-medium">ディレクトリ</legend>
+    <fieldset
+      className="grid min-w-0 grid-cols-1 gap-2 text-sm"
+      disabled={disabled}
+    >
+      <legend className="mb-1 font-medium">{legend}</legend>
       {directories.length === 0 ? (
         <p className="text-muted-foreground text-xs">
           ディレクトリを 1 つ以上追加してください。
         </p>
       ) : (
-        <ul
-          aria-label="環境のディレクトリ"
-          className="grid min-w-0 grid-cols-1 gap-1"
-        >
+        <ul aria-label={listLabel} className="grid min-w-0 grid-cols-1 gap-1">
           {directories.map((directory, index) => (
             <li
               key={directory}
@@ -85,42 +121,52 @@ const DirectoryList = ({
                 <span className="truncate font-mono text-[10px] text-muted-foreground">
                   {directory}
                 </span>
+                {missing?.has(directory) === true && (
+                  <span className="flex items-center gap-1 text-[10px] text-destructive">
+                    <TriangleAlert aria-hidden className="size-3" />
+                    見つかりません
+                  </span>
+                )}
               </span>
               {index === 0 ? (
                 <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                   作業ディレクトリ
                 </span>
               ) : (
+                !firstLocked && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6"
+                    aria-label={`${directory} を作業ディレクトリにする`}
+                    title="作業ディレクトリにする（先頭に移す）"
+                    onClick={() =>
+                      void onChange([
+                        directory,
+                        ...directories.filter((d) => d !== directory),
+                      ])
+                    }
+                  >
+                    <ArrowUp className="size-3.5" />
+                  </Button>
+                )
+              )}
+              {removable(index) && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
                   className="size-6"
-                  aria-label={`${directory} を作業ディレクトリにする`}
-                  title="作業ディレクトリにする（先頭に移す）"
+                  aria-label={`${directory} を外す`}
+                  title="外す"
                   onClick={() =>
-                    onChange([
-                      directory,
-                      ...directories.filter((d) => d !== directory),
-                    ])
+                    void onChange(directories.filter((d) => d !== directory))
                   }
                 >
-                  <ArrowUp className="size-3.5" />
+                  <X className="size-3.5" />
                 </Button>
               )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-6"
-                aria-label={`${directory} を外す`}
-                title="外す"
-                onClick={() =>
-                  onChange(directories.filter((d) => d !== directory))
-                }
-              >
-                <X className="size-3.5" />
-              </Button>
             </li>
           ))}
         </ul>
@@ -136,7 +182,7 @@ const DirectoryList = ({
             // Enter で環境の保存ではなく、ディレクトリの追加にする
             if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              add(path);
+              void add(path);
             }
           }}
         />
@@ -145,7 +191,7 @@ const DirectoryList = ({
           size="sm"
           variant="outline"
           disabled={path.trim() === ""}
-          onClick={() => add(path)}
+          onClick={() => void add(path)}
         >
           追加
         </Button>
@@ -159,7 +205,7 @@ const DirectoryList = ({
             setPickError(undefined);
             try {
               const picked = await onPick();
-              if (picked !== null) add(picked);
+              if (picked !== null) await add(picked);
             } catch (error) {
               setPickError(errorMessage(error));
             } finally {
@@ -176,11 +222,7 @@ const DirectoryList = ({
           {pickError}
         </p>
       )}
-      <span className="text-muted-foreground text-xs">
-        先頭のディレクトリが新しいスレッドの作業ディレクトリになり、残りは追加のディレクトリとして
-        Claude Code
-        が読み書きできます。作ったスレッドの作業ディレクトリは変わりません。
-      </span>
+      <span className="text-muted-foreground text-xs">{note}</span>
     </fieldset>
   );
 };

@@ -67,7 +67,11 @@ import {
   WikiVersionNotFoundError,
 } from "./db/wiki-history-repository.ts";
 import type { WikiRepository } from "./db/wiki-repository.ts";
-import { normalizeDirectories } from "./environment/directories.ts";
+import {
+  expandDirectory,
+  isDirectoryOnDisk,
+  normalizeDirectories,
+} from "./environment/directories.ts";
 import type { DirectoryPicker } from "./environment/directory-picker.ts";
 import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
@@ -174,6 +178,17 @@ export type RouterContext = {
 
 export const base = os.$context<RouterContext>();
 
+/** 作業ディレクトリを変えられない理由（#509）。ポップオーバーにも出す。 */
+const CWD_LOCKED_REASON =
+  "最初のメッセージを送ったあとは、作業ディレクトリを変えられません。Claude Code のセッションは作業ディレクトリごとに保存されるので、変えると続きから再開できなくなります。";
+
+/**
+ * スレッドの作業ディレクトリを変えられるか（#509）。最初のメッセージを送る前（メッセージもセッションも
+ * 無い元の会話）だけ変えられる。
+ */
+const cwdLockedOf = (chat: ChatRow, messageCount: number): boolean =>
+  chat.parentId !== null || chat.sessionId !== null || messageCount > 0;
+
 /** 選んだ AI が使えないとき（#265）。理由と設定の手順を伝える。 */
 export class AgentUnavailableError extends ErrorFactory({
   name: "AgentUnavailableError",
@@ -202,8 +217,15 @@ const requireAgent = (
   );
 };
 
+/** 最初のメッセージを送ったあとに、スレッドの作業ディレクトリを変えようとしたとき（#509）。 */
+export class ChatCwdLockedError extends ErrorFactory({
+  name: "ChatCwdLockedError",
+  message: CWD_LOCKED_REASON,
+}) {}
+
 const ERROR_CODES: OrpcErrorCodeMap = {
   AgentUnavailableError: "BAD_REQUEST",
+  ChatCwdLockedError: "BAD_REQUEST",
   TaskUrlDraftRetryUnavailableError: "BAD_REQUEST",
   ChatNotFoundError: "NOT_FOUND",
   TaskNotFoundError: "NOT_FOUND",
@@ -289,6 +311,8 @@ export type ChatDto = Pick<
   | "updatedAt"
   /** タスク管理スレッドなら、管理するタスク（#391）。通常のスレッドの一覧には出さない。 */
   | "managesTaskId"
+  /** 未所属のスレッドで Claude Code に渡す追加のディレクトリ（#509）。 */
+  | "additionalDirectories"
 > & { hasSession: boolean };
 
 /** クライアントに返すメッセージ（UIMessage の形）。 */
@@ -319,6 +343,7 @@ const toChatDto = (row: ChatRow): ChatDto => ({
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
   managesTaskId: row.managesTaskId,
+  additionalDirectories: row.additionalDirectories,
   hasSession: row.sessionId !== null,
 });
 
@@ -2206,6 +2231,79 @@ export const router = {
                       effort: input.effort,
                     }),
               ),
+            ),
+            ERROR_CODES,
+          ),
+        ),
+      ),
+    /**
+     * スレッドのディレクトリ（#509）。作業ディレクトリと、未所属のときに渡す追加のディレクトリ、
+     * それぞれがいまあるか、作業ディレクトリを変えられるか。
+     */
+    directories: base.input(chatId).handler(async ({ context, input }) => {
+      const { chat, messages } = await unwrapForOrpc(
+        context.chats.getChat(input.id),
+        ERROR_CODES,
+      );
+      const locked = cwdLockedOf(chat, messages.length);
+      return {
+        cwd: { path: chat.cwd, exists: isDirectoryOnDisk(chat.cwd) },
+        additionalDirectories: chat.additionalDirectories.map((path) => ({
+          path,
+          exists: isDirectoryOnDisk(path),
+        })),
+        cwdLockedReason: locked ? CWD_LOCKED_REASON : null,
+      };
+    }),
+    /**
+     * スレッドのディレクトリを変える（#509）。追加のディレクトリはスレッドのすべての会話で共有し、
+     * 次の質問から Claude Code に渡す。新しく足すディレクトリは、あるものだけを受け付ける
+     * （前から保存していて消えたものは、そのまま残せる）。作業ディレクトリは最初のメッセージを送る前だけ変えられる。
+     */
+    setDirectories: base
+      .input(
+        chatId.extend({
+          cwd: z.string().trim().min(1),
+          additionalDirectories: z.array(z.string().trim().min(1)).max(50),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        toChatDto(
+          await unwrapForOrpc(
+            Result.pipe(
+              context.chats.getChat(input.id),
+              Result.andThen(({ chat, messages }) => {
+                const cwd = expandDirectory(input.cwd);
+                const cwdChanged = cwd !== chat.cwd;
+                if (cwdChanged && cwdLockedOf(chat, messages.length)) {
+                  return Result.fail(new ChatCwdLockedError());
+                }
+                // 前から使っていたもの（今の作業ディレクトリを含む）は、消えていてもそのまま残せる
+                const saved = new Set([
+                  chat.cwd,
+                  ...chat.additionalDirectories,
+                ]);
+                const additional = input.additionalDirectories
+                  .map((path) => expandDirectory(path))
+                  .filter((path, index, all) => all.indexOf(path) === index)
+                  .filter((path) => path !== cwd);
+                return Result.pipe(
+                  normalizeDirectories([
+                    ...(cwdChanged ? [cwd] : []),
+                    ...additional.filter((path) => !saved.has(path)),
+                  ]),
+                  Result.andThen(() =>
+                    cwdChanged
+                      ? context.chats.setGroupCwd(chat.groupId, cwd)
+                      : Result.succeed(),
+                  ),
+                  Result.andThen(() =>
+                    context.chats.setGroupDirectories(chat.groupId, additional),
+                  ),
+                );
+              }),
+              Result.andThen(() => context.chats.getChat(input.id)),
+              Result.map(({ chat }) => chat),
             ),
             ERROR_CODES,
           ),

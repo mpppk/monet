@@ -44,6 +44,7 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  * - 「送って」だけの発話: 「Slack に送りました。」と返す（#477）
  * - 「ツールでスレッドを移す「<タスク名>」」: list_tasks で探し、承認を求めてから move_thread_to_task で移す（#494）
  * - 「タスクのツールを確かめて」: 渡されたタスクのツールの名前を並べて返す（#494）
+ * - 「ディレクトリを確かめて」: 渡された作業ディレクトリと追加のディレクトリを「作業: <cwd> / 追加: <dirs>」と返す（#509）
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -1035,6 +1036,17 @@ export const createScriptedQuery = (): QueryFunction => {
         } else {
           yield* textMessage(["移動を中止しました。"], 0);
         }
+      } else if (text.includes("ディレクトリを確かめて")) {
+        // 渡されたディレクトリ（#509。未所属のスレッドの追加のディレクトリの確認用）
+        const additional = options?.additionalDirectories ?? [];
+        yield* textMessage(
+          [
+            `作業: ${options?.cwd ?? ""} / 追加: ${
+              additional.length === 0 ? "なし" : additional.join(", ")
+            }`,
+          ],
+          0,
+        );
       } else if (text.includes("タスクのツールを確かめて")) {
         // 渡されたタスクのツールの名前を並べる（#494。移したあとに所属タスクのツールが渡ることの確認用）
         const server = options?.mcpServers?.task as

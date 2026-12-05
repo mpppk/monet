@@ -180,3 +180,32 @@ describe("messages", () => {
     });
   });
 });
+
+describe("未所属のスレッドのディレクトリ（#509）", () => {
+  test("追加のディレクトリはスレッドのすべての会話で共有し、分岐した会話にも引き継ぐ", () => {
+    const root = unwrap(repo.createChat({ cwd: "/w" }));
+    expect(root.additionalDirectories).toEqual([]);
+    unwrap(repo.setGroupDirectories(root.groupId, ["/a", "/b"]));
+    const branch = unwrap(
+      repo.createBranch({
+        id: crypto.randomUUID(),
+        parent: unwrap(repo.getChat(root.id)).chat,
+        forkMessageId: "m",
+        upToSeq: -1,
+        branchTitle: "分岐",
+        forkSessionId: "s",
+        forkFromUuid: "u",
+        model: "default",
+        effort: null,
+        selectBranch: false,
+      }),
+    );
+    expect(branch.additionalDirectories).toEqual(["/a", "/b"]);
+    unwrap(repo.setGroupDirectories(root.groupId, ["/b"]));
+    expect(unwrap(repo.getChat(branch.id)).chat.additionalDirectories).toEqual([
+      "/b",
+    ]);
+    unwrap(repo.setGroupCwd(root.groupId, "/x"));
+    expect(unwrap(repo.getChat(root.id)).chat.cwd).toBe("/x");
+  });
+});

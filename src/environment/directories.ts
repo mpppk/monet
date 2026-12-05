@@ -22,7 +22,7 @@ export type DirectoryError = DirectoryNotFoundError | RelativeDirectoryError;
 /** ディレクトリかどうか。テストでは差し替える。 */
 export type IsDirectory = (path: string) => boolean;
 
-const isDirectoryOnDisk: IsDirectory = (path) => {
+export const isDirectoryOnDisk: IsDirectory = (path) => {
   try {
     return statSync(path).isDirectory();
   } catch {

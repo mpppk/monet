@@ -97,6 +97,9 @@ import taskChecklistItems from "./migrations/0036_task_checklist_items.sql" with
 import taskAutoStarts from "./migrations/0037_task_auto_starts.sql" with {
   type: "text",
 };
+import chatAdditionalDirectories from "./migrations/0038_chat_additional_directories.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -141,6 +144,10 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0035_usage_records", sql: usageRecords },
   { name: "0036_task_checklist_items", sql: taskChecklistItems },
   { name: "0037_task_auto_starts", sql: taskAutoStarts },
+  {
+    name: "0038_chat_additional_directories",
+    sql: chatAdditionalDirectories,
+  },
 ];
 
 /**
