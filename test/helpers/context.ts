@@ -462,5 +462,6 @@ export const createTestContext = (
     approvals,
     sessions,
     sqlite: opened.value.sqlite,
+    db: opened.value.db,
   };
 };

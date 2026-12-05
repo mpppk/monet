@@ -18,10 +18,13 @@ import type {
 } from "../db/chat-repository.ts";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
+import { createRecommendationHistoryRepository } from "../db/recommendation-history-repository.ts";
 import {
   chatRecommendations,
+  chats,
   messages,
   type RecommendedAction,
+  recommendationHistory,
   type TaskRow,
 } from "../db/schema.ts";
 import type {
@@ -166,21 +169,50 @@ export const createChatRecommendationRepository = (db: Db) => ({
         .get(),
     ),
 
+  /**
+   * 今の候補を保存する。作り直したとき（record）は、同じ内容を履歴にも追記する（#508）。
+   * 履歴には、作ったときに会話が属していたタスクも残す。
+   */
   save: (
     chatId: string,
     actions: RecommendedAction[],
     basis: string,
+    options: { record?: boolean } = {},
   ): Result.Result<void, DatabaseError> =>
     run(() => {
       const generatedAt = new Date();
-      db.insert(chatRecommendations)
-        .values({ chatId, actions, basis, generatedAt })
-        .onConflictDoUpdate({
-          target: chatRecommendations.chatId,
-          set: { actions, basis, generatedAt },
-        })
-        .run();
+      db.transaction((tx) => {
+        tx.insert(chatRecommendations)
+          .values({ chatId, actions, basis, generatedAt })
+          .onConflictDoUpdate({
+            target: chatRecommendations.chatId,
+            set: { actions, basis, generatedAt },
+          })
+          .run();
+        if (options.record === true) {
+          const chat = tx
+            .select({ taskId: chats.taskId })
+            .from(chats)
+            .where(eq(chats.id, chatId))
+            .get();
+          tx.insert(recommendationHistory)
+            .values({
+              id: crypto.randomUUID(),
+              kind: "chat",
+              taskId: chat?.taskId ?? null,
+              chatId,
+              basis,
+              actions,
+              generatedAt,
+            })
+            .run();
+        }
+      });
     }),
+
+  /** 候補を実行したことを履歴に記録する（#508）。履歴に無い候補なら false。 */
+  recordRun: (actionId: string, chatId: string) =>
+    createRecommendationHistoryRepository(db).recordRun(actionId, chatId),
 
   /**
    * 会話の最近のやりとり（古い順）と、最後のメッセージの id・本文、回答があるか。
@@ -312,6 +344,7 @@ export const createChatRecommendationService = (deps: {
         chatId,
         parsed.map((action) => ({ id: crypto.randomUUID(), ...action })),
         basis,
+        { record: true },
       );
       if (Result.isFailure(saved)) {
         failedBases.set(chatId, basis);
@@ -418,6 +451,14 @@ export const createChatRecommendationService = (deps: {
           );
         }),
       ),
+    /**
+     * 候補を実行したことを履歴に記録する（#508。スレッドの推奨アクションの「実行」）。
+     * 記録できなくても実行はできているので、失敗はログに出すだけにする。
+     */
+    recordRun: (actionId: string, chatId: string): void => {
+      const recorded = deps.repository.recordRun(actionId, chatId);
+      if (Result.isFailure(recorded)) onError(recorded.error);
+    },
     /** 作り直しを待つ（テスト用）。 */
     settled: async () => {
       await Promise.all(running.values());

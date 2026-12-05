@@ -1051,6 +1051,21 @@ export const router = {
             ),
       ),
     /**
+     * タスク概要の推奨アクションの候補を実行したことを記録する（#508）。「実行」で新しいスレッドを作ったとき・
+     * 既存のスレッドに送ったときに、画面から呼ぶ。chatId は送り先の会話。
+     */
+    recordRecommendationRun: base
+      .input(
+        z.object({
+          actionId: z.string().min(1),
+          chatId: z.string().min(1),
+        }),
+      )
+      .handler(({ context, input }) => {
+        context.recommendations?.recordRun(input.actionId, input.chatId);
+        return { ok: true as const };
+      }),
+    /**
      * スヌーズの終了日時の候補（#445）。タスクの名前・説明・進捗メモ・ゴールに書いてある日時を AI で読み取る。
      * タスクの文章か日付が前に作ったときから変わっていれば、裏で作り直しを始めて generating: true を返す
      * （作り終えるまでは前の候補を返す）。返すのは読み取った記述で、日時にするのは画面（ローカル時刻で決める）。
@@ -2093,6 +2108,15 @@ export const router = {
               ERROR_CODES,
             ),
       ),
+    /**
+     * スレッドの推奨アクションの候補を実行したことを記録する（#508）。id は送り先の会話（推奨アクションを出した会話）。
+     */
+    recordRecommendationRun: base
+      .input(chatId.extend({ actionId: z.string().min(1) }))
+      .handler(({ context, input }) => {
+        context.chatRecommendations?.recordRun(input.actionId, input.id);
+        return { ok: true as const };
+      }),
     /** 会話の回答の要約（メッセージ id → 要約）。回答のあとに作られるので取り直して使う。 */
     /** 同じスレッドの会話（作った順）。分岐のマージの取り込み先を選ぶのに使う（#481）。 */
     group: base.input(chatId).handler(async ({ context, input }) => {

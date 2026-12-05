@@ -16,10 +16,12 @@ import { ErrorFactory } from "@praha/error-factory";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
+import { createRecommendationHistoryRepository } from "../db/recommendation-history-repository.ts";
 import {
   chats,
   messages,
   type RecommendedAction,
+  recommendationHistory,
   type TaskRow,
   taskRecommendations,
 } from "../db/schema.ts";
@@ -218,21 +220,45 @@ export const createRecommendationRepository = (db: Db) => ({
         .get(),
     ),
 
+  /**
+   * 今の候補を保存する。作り直したとき（record）は、同じ内容を履歴にも追記する（#508）。
+   * 送っただけで材料の印を付け直すときなど、作っていないときは履歴を増やさない。
+   */
   save: (
     taskId: string,
     actions: RecommendedAction[],
     basis: string,
+    options: { record?: boolean } = {},
   ): Result.Result<void, DatabaseError> =>
     run(() => {
       const generatedAt = new Date();
-      db.insert(taskRecommendations)
-        .values({ taskId, actions, basis, generatedAt })
-        .onConflictDoUpdate({
-          target: taskRecommendations.taskId,
-          set: { actions, basis, generatedAt },
-        })
-        .run();
+      db.transaction((tx) => {
+        tx.insert(taskRecommendations)
+          .values({ taskId, actions, basis, generatedAt })
+          .onConflictDoUpdate({
+            target: taskRecommendations.taskId,
+            set: { actions, basis, generatedAt },
+          })
+          .run();
+        if (options.record === true) {
+          tx.insert(recommendationHistory)
+            .values({
+              id: crypto.randomUUID(),
+              kind: "task",
+              taskId,
+              chatId: null,
+              basis,
+              actions,
+              generatedAt,
+            })
+            .run();
+        }
+      });
     }),
+
+  /** 候補を実行したことを履歴に記録する（#508）。履歴に無い候補なら false。 */
+  recordRun: (actionId: string, chatId: string) =>
+    createRecommendationHistoryRepository(db).recordRun(actionId, chatId),
 
   /**
    * タスクのスレッドの、最近のやりとり（古い順）と、最後のメッセージの id。
@@ -375,7 +401,9 @@ export const createRecommendationService = (deps: {
       id: crypto.randomUUID(),
       ...action,
     }));
-    const saved = deps.repository.save(taskId, actions, basis);
+    const saved = deps.repository.save(taskId, actions, basis, {
+      record: true,
+    });
     if (Result.isFailure(saved)) {
       return fail("推奨アクションを保存できませんでした。", saved.error);
     }
@@ -513,6 +541,14 @@ export const createRecommendationService = (deps: {
               ),
         ),
       ),
+    /**
+     * 候補を実行したことを履歴に記録する（#508。概要の「実行」・既存のスレッドへの送信・作成時の作業の開始）。
+     * 記録できなくても実行はできているので、失敗はログに出すだけにする。
+     */
+    recordRun: (actionId: string, chatId: string): void => {
+      const recorded = deps.repository.recordRun(actionId, chatId);
+      if (Result.isFailure(recorded)) onError(recorded.error);
+    },
     /** 作り直しを待つ（テスト用）。 */
     settled: async () => {
       await Promise.all(running.values());

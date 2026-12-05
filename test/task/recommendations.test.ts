@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
+import { createRecommendationHistoryRepository } from "../../src/db/recommendation-history-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import {
   buildRecommendationPrompt,
@@ -51,6 +52,7 @@ const setup = (output = '{"actions": []}') => {
       }),
     );
   return {
+    history: createRecommendationHistoryRepository(db),
     tasks,
     chats,
     service,
@@ -325,5 +327,73 @@ describe("推奨アクションと環境の指示（#485）", () => {
     expect(RECOMMENDATION_SYSTEM_PROMPT).toContain(
       '利用者（role="user" のメッセージを送った人）本人を第三者として扱わない',
     );
+  });
+});
+
+describe("推奨アクションの履歴（#508）", () => {
+  test("作り直しても前の候補を履歴に残し、材料が変わらず作り直さなかったときは足さない", async () => {
+    const { history, tasks, chats, service, task, say, setOutput } = setup(TWO);
+    unwrap(tasks.updateProgress(task.id, { progressNote: "一次面接" }));
+    unwrap(service.get(task.id));
+    await service.settled();
+    const first = unwrap(service.get(task.id)).actions;
+    // 材料が同じなら作り直さず、履歴も増えない
+    unwrap(service.get(task.id));
+    await service.settled();
+    expect(
+      unwrap(history.list({ kind: "task", taskId: task.id })),
+    ).toHaveLength(1);
+
+    // 材料が変わって作り直すと、前の候補は履歴に残る（0 件でも残す）
+    setOutput('{"actions": []}');
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    say(chat.id, "user", "二次面接の準備をしたい");
+    unwrap(service.get(task.id));
+    await service.settled();
+    expect(unwrap(service.get(task.id)).actions).toEqual([]);
+    const entries = unwrap(history.list({ kind: "task", taskId: task.id }));
+    expect(entries.map((entry) => entry.actions)).toEqual([first, []]);
+    expect(entries[0]).toMatchObject({
+      kind: "task",
+      taskId: task.id,
+      chatId: null,
+      runs: {},
+    });
+    expect(entries[0]?.basis).not.toBe(entries[1]?.basis);
+    expect(entries[0]?.generatedAt).toBeInstanceOf(Date);
+
+    // 送った直後に材料の印を付け直しても、履歴は増えない
+    unwrap(service.keepForCurrentMaterial(task.id));
+    expect(
+      unwrap(history.list({ kind: "task", taskId: task.id })),
+    ).toHaveLength(2);
+  });
+
+  test("実行した候補に、実行した日時と送り先の会話を記録する。会話・タスクを消すと送り先は空になり、履歴も消える", async () => {
+    const { history, chats, tasks, service, task } = setup(TWO);
+    const generated = unwrap(await service.generateNow(task.id));
+    const [action] = generated;
+    if (action === undefined) throw new Error("候補がありません");
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    service.recordRun(action.id, chat.id);
+    const [entry] = unwrap(history.list({ kind: "task", taskId: task.id }));
+    expect(Object.keys(entry?.runs ?? {})).toEqual([action.id]);
+    expect(entry?.runs[action.id]).toEqual([
+      { chatId: chat.id, executedAt: expect.any(Date) },
+    ]);
+    // 履歴に無い候補は記録しない
+    expect(unwrap(history.recordRun("unknown", chat.id))).toBe(false);
+
+    // 送り先の会話を消すと、送り先は空になる
+    unwrap(chats.deleteGroup(chat.groupId));
+    expect(
+      unwrap(history.list({ kind: "task", taskId: task.id }))[0]?.runs[
+        action.id
+      ],
+    ).toEqual([{ chatId: null, executedAt: expect.any(Date) }]);
+
+    // タスクを消すと、そのタスクの履歴も消える
+    unwrap(tasks.deleteTask(task.id));
+    expect(unwrap(history.list({ kind: "task", taskId: task.id }))).toEqual([]);
   });
 });

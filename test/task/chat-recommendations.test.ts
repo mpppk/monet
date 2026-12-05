@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
+import { createRecommendationHistoryRepository } from "../../src/db/recommendation-history-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import {
   buildChatRecommendationPrompt,
@@ -51,6 +52,7 @@ const setup = (output = '{"actions": []}') => {
       }),
     );
   return {
+    history: createRecommendationHistoryRepository(db),
     tasks,
     chats,
     service,
@@ -300,5 +302,52 @@ describe("スレッドの推奨アクションと環境の指示（#485）", () 
     expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain(
       "本人を第三者として扱わない",
     );
+  });
+});
+
+describe("スレッドの推奨アクションの履歴（#508）", () => {
+  test("作るたびに会話ごとの履歴に残し、実行を記録する。会話を消すと履歴も消える", async () => {
+    const { history, chats, service, task, say, setOutput } = setup(TWO);
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    // 回答が無いうちは作らないので、履歴にも足さない
+    say(chat.id, "user", "質問案を作って");
+    unwrap(service.get(chat.id));
+    await service.settled();
+    expect(unwrap(history.list({ kind: "chat", chatId: chat.id }))).toEqual([]);
+
+    say(chat.id, "assistant", "10 件作りました");
+    unwrap(service.get(chat.id));
+    await service.settled();
+    const first = unwrap(service.get(chat.id)).actions;
+    // 変わらなければ履歴は増えない
+    unwrap(service.get(chat.id));
+    await service.settled();
+    setOutput('{"actions": []}');
+    say(chat.id, "user", "5 件に絞って");
+    say(chat.id, "assistant", "絞りました");
+    unwrap(service.get(chat.id));
+    await service.settled();
+
+    const entries = unwrap(history.list({ kind: "chat", chatId: chat.id }));
+    expect(entries.map((entry) => entry.actions)).toEqual([first, []]);
+    expect(entries[0]).toMatchObject({
+      kind: "chat",
+      taskId: task.id,
+      chatId: chat.id,
+    });
+    // タスクの推奨アクションの履歴とは分ける
+    expect(unwrap(history.list({ kind: "task", taskId: task.id }))).toEqual([]);
+
+    const [action] = first;
+    if (action === undefined) throw new Error("候補がありません");
+    service.recordRun(action.id, chat.id);
+    expect(
+      unwrap(history.list({ kind: "chat", chatId: chat.id }))[0]?.runs[
+        action.id
+      ],
+    ).toEqual([{ chatId: chat.id, executedAt: expect.any(Date) }]);
+
+    unwrap(chats.deleteGroup(chat.groupId));
+    expect(unwrap(history.list({ kind: "chat", chatId: chat.id }))).toEqual([]);
   });
 });
