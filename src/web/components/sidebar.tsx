@@ -8,7 +8,6 @@ import {
   Check,
   ChevronRight,
   FileText,
-  FolderMinus,
   FolderPlus,
   FolderTree,
   GitBranch,
@@ -109,7 +108,6 @@ const ChatItem = ({
   onSelect,
   onRename,
   onDelete,
-  onRemoveFromTask,
   onArchive,
   branchCount = 1,
   unread = false,
@@ -125,8 +123,6 @@ const ChatItem = ({
   onSelect: () => void;
   onRename: (title: string) => Promise<void>;
   onDelete: () => void;
-  /** タスク内の一覧なら、タスクから外せる。 */
-  onRemoveFromTask?: () => void;
 }) => {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(chat.title);
@@ -232,18 +228,6 @@ const ChatItem = ({
         >
           <Pencil className="size-3.5" />
         </Button>
-        {onRemoveFromTask !== undefined && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-6"
-            aria-label={`「${label}」をタスクから外す`}
-            title="タスクから外す"
-            onClick={onRemoveFromTask}
-          >
-            <FolderMinus className="size-3.5" />
-          </Button>
-        )}
         {onArchive !== undefined && (
           <Button
             variant="ghost"
@@ -955,11 +939,6 @@ export const Sidebar = ({
               onArchive={(archived) =>
                 void onArchiveThread(primary.id, archived)
               }
-              {...(owner === undefined || primary.wikiPageId !== null
-                ? {}
-                : {
-                    onRemoveFromTask: () => void onSetTask(primary.id, null),
-                  })}
             />
           </li>
         ))}

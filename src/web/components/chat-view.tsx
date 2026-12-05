@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Ellipsis,
   Folder,
+  FolderInput,
   GitBranch,
   GitMerge,
   Info,
@@ -151,7 +152,7 @@ import { SubagentStatusCard } from "./subagent-status.tsx";
 import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
-import { DropdownMenu } from "./ui/dropdown-menu.tsx";
+import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436・#494）。 */
@@ -1057,6 +1058,11 @@ export type ChatViewProps = {
   /** セッション詳細（#245）を開いているか。onToggleDetails があればヘッダーに開閉のボタンを出す。 */
   detailsOpen?: boolean | undefined;
   onToggleDetails?: (() => void) | undefined;
+  /**
+   * スレッドの所属タスクを変える（#510）。あれば、ヘッダーの「…」に「所属タスクを変更」を出す
+   * （メインのチャットで、所属を変えられるスレッドだけ）。
+   */
+  onChangeTask?: (() => void) | undefined;
   /** 新しい回答の印が付いた会話（#234）。 */
   unreadChatIds?: ReadonlySet<string>;
   /**
@@ -1122,6 +1128,7 @@ export const ChatView = ({
   headerSlot,
   detailsOpen = false,
   onToggleDetails,
+  onChangeTask,
   unreadChatIds = NO_UNREAD,
   onLocateQuoteElsewhere,
   quoteFocus,
@@ -2452,14 +2459,20 @@ export const ChatView = ({
   // 分岐のマージ（#481）。分岐した会話の操作メニューから、取り込み先を選んで要約を取り込む
   const [merging, setMerging] = useState(false);
   const [mergeNotice, setMergeNotice] = useState<string>();
-  const conversationMenu =
-    chat.parentId !== null &&
-    headerSlot != null &&
-    createPortal(
-      <DropdownMenu
-        label="会話の操作"
-        icon={<Ellipsis aria-hidden />}
-        items={[
+  /** ヘッダーの「…」の操作。分岐した会話のマージ（#481）と、メインのスレッドの所属タスクの変更（#510）。 */
+  const conversationActions: DropdownMenuItem[] = [
+    ...(!side && onChangeTask !== undefined
+      ? [
+          {
+            label: "所属タスクを変更",
+            icon: <FolderInput aria-hidden />,
+            onSelect: onChangeTask,
+          },
+        ]
+      : []),
+    ...(chat.parentId === null
+      ? []
+      : [
           {
             label: "分岐をマージ",
             icon: <GitMerge aria-hidden />,
@@ -2475,7 +2488,16 @@ export const ChatView = ({
                     "分岐の起点を選んでいる間はマージできません。取り消してから選んでください。",
                 }),
           },
-        ]}
+        ]),
+  ];
+  const conversationMenu =
+    conversationActions.length > 0 &&
+    headerSlot != null &&
+    createPortal(
+      <DropdownMenu
+        label="会話の操作"
+        icon={<Ellipsis aria-hidden />}
+        items={conversationActions}
       />,
       headerSlot,
     );

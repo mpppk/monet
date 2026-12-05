@@ -2337,12 +2337,24 @@ test("タスクでスレッドをまとめ、既存のスレッドを追加で�
   await expect(auth.getByText("認可の会話")).toBeVisible();
   await expect(unassigned.getByText("あとで追加する会話")).toHaveCount(0);
 
-  // タスクから外すと未所属に戻る
+  // 左ペインの行には「タスクから外す」を出さない（#510）
   const item = auth
     .locator("li:not(:has(li))")
     .filter({ hasText: "あとで追加する会話" });
   await item.hover();
-  await item.getByRole("button", { name: /をタスクから外す$/ }).click();
+  await expect(
+    item.getByRole("button", { name: /をタスクから外す$/ }),
+  ).toHaveCount(0);
+  // 開いているスレッドのヘッダーの「…」から未所属に戻す（#510）
+  await page
+    .locator("main > header")
+    .getByRole("button", { name: "会話の操作" })
+    .click();
+  await page.getByRole("menuitem", { name: "所属タスクを変更" }).click();
+  await page
+    .getByRole("dialog", { name: "コマンドパレット" })
+    .getByRole("option", { name: /^未所属にする/ })
+    .click();
   await expect(auth.getByText("あとで追加する会話")).toHaveCount(0);
   await expect(unassigned.getByText("あとで追加する会話")).toBeVisible();
 
@@ -8147,6 +8159,36 @@ test("コマンドパレットの「所属タスクを変更」で、開いて�
   await targets.press("Escape");
   await search.press("Escape");
 
+  // ヘッダーの「…」の「所属タスクを変更」からも、同じ移動先の一覧を直接開ける（#510）
+  const headerMenu = page
+    .locator("main > header")
+    .getByRole("button", { name: "会話の操作" });
+  const openMoveFromHeader = async () => {
+    await headerMenu.click();
+    await page.getByRole("menuitem", { name: "所属タスクを変更" }).click();
+    await expect(targets).toBeVisible();
+    await expect(targets).toBeFocused();
+  };
+  await openMoveFromHeader();
+  await expect(target("未所属にする 現在の所属")).toBeVisible();
+  await expect(target(/^移動元/)).toBeVisible();
+  // 直接開いたときは、Esc で操作の一覧に戻らずにパレットを閉じる
+  await targets.press("Escape");
+  await expect(palette).toHaveCount(0);
+  // 別のタスクへ移す。スレッドは開いたまま、左ペインとヘッダーに新しい所属が出る
+  await openMoveFromHeader();
+  await target(/^移動元/).click();
+  await expect(palette).toHaveCount(0);
+  await expect(taskItem(page, "移動元")).toContainText("移すスレッド");
+  await expect(unassignedItem(page)).not.toContainText("移すスレッド");
+  await expect(
+    page.getByRole("button", { name: "「移動元」のタスク概要を開く" }),
+  ).toBeVisible();
+  expect(page.url()).toBe(url);
+  await openMoveFromHeader();
+  await expect(target(/^移動元/)).toContainText("現在の所属");
+  await targets.press("Escape");
+
   // タスク管理スレッドでは出さない
   await setTaskEvents(page, true);
   await openTask(page, "移動元");
@@ -11773,8 +11815,18 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await expect(main.getByText("了解: B: 同期で進めて")).toBeVisible();
   await idle(page);
 
-  // 元の会話には操作メニューを出さない（分岐した会話のメニュー）
-  await expect(main.getByRole("button", { name: "会話の操作" })).toHaveCount(0);
+  // 元の会話の操作メニューには「分岐をマージ」を出さない（分岐した会話の操作）
+  await page
+    .locator("main > header")
+    .getByRole("button", { name: "会話の操作" })
+    .click();
+  await expect(
+    page.getByRole("menuitem", { name: "所属タスクを変更" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "分岐をマージ" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   // 分岐元を取り込み先の初期値にして、共有している A を除いた C・D を要約する
   await openMerge();

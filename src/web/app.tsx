@@ -279,6 +279,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     threads?: TaskThreadToggleTarget | undefined;
     /** 左ペインの保存済みの絞り込み（#439）。 */
     filters?: SavedFilterSwitchTarget | undefined;
+    /** 開いたときに直接出す 2 段目の一覧の操作（#510）。 */
+    submenu?: string | undefined;
   }>({ open: false });
   const setPaletteOpen = useCallback(
     (open: boolean) =>
@@ -295,6 +297,15 @@ export const App = ({ api }: { api: ApiClient }) => {
     [],
   );
   const paletteOpen = palette.open;
+  /** 操作の 2 段目の一覧を直接開く（#510。ヘッダーの「…」の「所属タスクを変更」）。 */
+  const openPaletteSubmenu = (submenu: string) =>
+    setPalette({
+      open: true,
+      answers: currentAnswerToggle(),
+      threads: currentTaskThreadToggle(),
+      filters: currentSavedFilterSwitch(),
+      submenu,
+    });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -1257,6 +1268,12 @@ export const App = ({ api }: { api: ApiClient }) => {
                         (item) => item.id === workspace.chat.taskId,
                       )}
                       onOpenTask={(id) => navigate(pathForTask(id))}
+                      // 開いているスレッドの所属タスクを、ヘッダーの「…」から変える（#510）
+                      onChangeTask={
+                        movingChat?.groupId === workspace.chat.groupId
+                          ? () => openPaletteSubmenu("move-thread")
+                          : undefined
+                      }
                       unreadChatIds={unreadChatIds}
                       composerFocusRequest={composerFocusRequest}
                       onSideChatsChange={setSideChatIds}
@@ -1368,6 +1385,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               open={paletteOpen}
               onOpenChange={setPaletteOpen}
               commands={commands}
+              initialSubmenu={palette.submenu}
             />
             <GeneralSettingsDialog
               open={settingsOpen}
