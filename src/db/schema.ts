@@ -899,6 +899,71 @@ export const chatRecommendations = sqliteTable("chat_recommendations", {
   generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+/** 推奨アクションの対象（#508）。タスク概要（#437）か、スレッド（会話。#457）か。 */
+export const RECOMMENDATION_KINDS = ["task", "chat"] as const;
+export type RecommendationKind = (typeof RECOMMENDATION_KINDS)[number];
+
+/**
+ * 推奨アクションの履歴（#508）。作るたびに 1 行を追記し、上書きしない（材料が変わらず作り直さなかったときは足さない）。
+ * 今の候補の表示と作り直すかの判断は、これまでどおり task_recommendations・chat_recommendations で行う。
+ * タスクを削除したら、そのタスクの履歴も削除する。会話を削除したら、その会話の推奨アクションの履歴も削除する。
+ */
+export const recommendationHistory = sqliteTable(
+  "recommendation_history",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", { enum: RECOMMENDATION_KINDS }).notNull(),
+    /** 対象のタスク（スレッドの推奨アクションでは、作ったときに会話が属していたタスク）。 */
+    taskId: text("task_id").references(() => tasks.id, {
+      onDelete: "cascade",
+    }),
+    /** 対象の会話（スレッドの推奨アクションのときだけ）。 */
+    chatId: text("chat_id").references(() => chats.id, {
+      onDelete: "cascade",
+    }),
+    /** 作ったときの材料の印（task_recommendations・chat_recommendations の basis と同じもの）。 */
+    basis: text("basis").notNull(),
+    /** 作った候補（0 件でも残す）。 */
+    actions: text("actions", { mode: "json" })
+      .$type<RecommendedAction[]>()
+      .notNull()
+      .default(sql`'[]'`),
+    /** 生成し終えた日時。 */
+    generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("recommendation_history_task_id_idx").on(table.taskId),
+    index("recommendation_history_chat_id_idx").on(table.chatId),
+  ],
+);
+
+export type RecommendationHistoryRow =
+  typeof recommendationHistory.$inferSelect;
+
+/**
+ * 推奨アクションの候補を実行した記録（#508）。履歴の 1 行の候補（actionId）ごとに、実行した日時と送り先の会話を持つ。
+ * 送り先の会話を削除したら、送り先は空（null）にする。
+ */
+export const recommendationRuns = sqliteTable(
+  "recommendation_runs",
+  {
+    id: text("id").primaryKey(),
+    historyId: text("history_id")
+      .notNull()
+      .references(() => recommendationHistory.id, { onDelete: "cascade" }),
+    /** 実行した候補（履歴の actions の id）。 */
+    actionId: text("action_id").notNull(),
+    /** 送り先の会話（新しいスレッドの会話か、既存のスレッドの会話）。 */
+    chatId: text("chat_id").references(() => chats.id, {
+      onDelete: "set null",
+    }),
+    executedAt: integer("executed_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("recommendation_runs_history_id_idx").on(table.historyId)],
+);
+
+export type RecommendationRunRow = typeof recommendationRuns.$inferSelect;
+
 /** 使用量の 1 モデル分（呼び出し 1 回で使った量。#489）。 */
 export type UsageAmount = {
   inputTokens: number;

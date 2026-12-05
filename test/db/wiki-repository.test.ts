@@ -264,6 +264,7 @@ test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持
     "0036_task_checklist_items",
     "0037_task_auto_starts",
     "0038_chat_additional_directories",
+    "0039_recommendation_history",
   ]);
   const db = drizzle(sqlite, { schema });
   const repoTasks = createTaskRepository(db);

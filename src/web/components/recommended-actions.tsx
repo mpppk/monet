@@ -87,6 +87,13 @@ export const RecommendedActions = ({
 
   if (actions.length === 0 && !generating) return null;
 
+  /** 実行した候補を履歴に記録する（#508）。記録できなくても実行はできているので、結果は待たない。 */
+  const recordRun = (action: RecommendedAction, chatId: string) => {
+    void api.tasks
+      .recordRecommendationRun({ actionId: action.id, chatId })
+      .catch(() => {});
+  };
+
   const run = async (action: RecommendedAction) => {
     if (running !== undefined) return;
     setRunning(action.id);
@@ -122,6 +129,7 @@ export const RecommendedActions = ({
       return;
     }
     setRunning(undefined);
+    recordRun(action, chatId);
     onStarted(chatId);
   };
 
@@ -160,6 +168,7 @@ export const RecommendedActions = ({
     setRunning(undefined);
     setSendingTo(undefined);
     setChoosing(undefined);
+    recordRun(action, target.chat.id);
     onStarted(target.chat.id);
   };
 

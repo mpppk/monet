@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createRouterClient } from "@orpc/server";
+import { createRecommendationHistoryRepository } from "../../src/db/recommendation-history-repository.ts";
 import { router } from "../../src/router.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext } from "../helpers/context.ts";
@@ -33,6 +34,7 @@ const setup = () => {
   return {
     client,
     prompts,
+    history: createRecommendationHistoryRepository(ctx.db),
     setOutput: (value: string | Error) => {
       output = value;
     },
@@ -62,7 +64,7 @@ const firstQuestionOf = async (client: Client, chatId: string) => {
 
 describe("「タスク作成時に作業を開始」でゴールが空なら推奨アクションで始める（#483）", () => {
   test("推奨アクションの 1 件目を最初のメッセージにした新しいスレッドを作り、候補は概要にも同じものを出す", async () => {
-    const { client, prompts } = setup();
+    const { client, prompts, history } = setup();
     await client.preferences.setStartGoalOnCreate({ enabled: true });
     const task = await client.tasks.create({
       name: "ログイン失敗時の 500 エラーを直す",
@@ -105,6 +107,24 @@ describe("「タスク作成時に作業を開始」でゴールが空なら推�
       "running",
     );
     await client.chat.stop({ chatId });
+
+    // 作った候補は履歴に残り、自動で実行した 1 件目は送り先のスレッドとともに記録する（#508）
+    const listed = history.list({ kind: "task", taskId: task.id });
+    const [entry] = listed.type === "Success" ? listed.value : [];
+    const [first, second] = shown.actions;
+    expect(entry?.actions).toEqual(shown.actions);
+    expect(entry?.runs).toEqual({
+      [first?.id ?? ""]: [{ chatId, executedAt: expect.any(Date) }],
+    });
+    // 概要の「実行」・既存のスレッドへの送信も、画面から記録する
+    await client.tasks.recordRecommendationRun({
+      actionId: second?.id ?? "",
+      chatId,
+    });
+    const recorded = history.list({ kind: "task", taskId: task.id });
+    expect(
+      recorded.type === "Success" && recorded.value[0]?.runs[second?.id ?? ""],
+    ).toEqual([{ chatId, executedAt: expect.any(Date) }]);
   });
 
   test("推奨アクションを作っている間に送り直しても、タスクもスレッドも 1 つだけ", async () => {

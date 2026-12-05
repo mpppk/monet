@@ -100,6 +100,9 @@ import taskAutoStarts from "./migrations/0037_task_auto_starts.sql" with {
 import chatAdditionalDirectories from "./migrations/0038_chat_additional_directories.sql" with {
   type: "text",
 };
+import recommendationHistory from "./migrations/0039_recommendation_history.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -148,6 +151,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
     name: "0038_chat_additional_directories",
     sql: chatAdditionalDirectories,
   },
+  { name: "0039_recommendation_history", sql: recommendationHistory },
 ];
 
 /**

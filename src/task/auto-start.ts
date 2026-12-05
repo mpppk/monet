@@ -62,7 +62,7 @@ export const createRecommendationStarter =
   (deps: {
     recommendations: Pick<
       RecommendationService,
-      "generateNow" | "keepForCurrentMaterial"
+      "generateNow" | "keepForCurrentMaterial" | "recordRun"
     >;
     preferences: Pick<PreferencesRepository, "chatDefaults">;
     chatService: Pick<ChatService, "startInTask">;
@@ -101,6 +101,11 @@ export const createRecommendationStarter =
         ),
     });
     if (Result.isSuccess(started)) {
+      // 自動で実行した候補も、概要の「実行」と同じく履歴に記録する（#508）
+      deps.recommendations.recordRun(
+        started.value.action.id,
+        started.value.chatId,
+      );
       // 質問を送っただけで、概要の推奨アクションを作り直さない
       deps.recommendations.keepForCurrentMaterial(taskId);
     }

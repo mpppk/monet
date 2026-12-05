@@ -1877,8 +1877,13 @@ export const ChatView = ({
    * スレッドの推奨アクションを実行する（#457）。
    * 予約として足すので、生成中・承認待ちなら今の回答のあとに、そうでなければすぐこの会話の続きとして送られる。
    */
-  const runRecommendation = (action: RecommendedAction) =>
-    sendFollowUp(action.prompt);
+  const runRecommendation = async (action: RecommendedAction) => {
+    await sendFollowUp(action.prompt);
+    // 実行した候補を履歴に記録する（#508）。記録できなくても送れているので、結果は待たない
+    void api.chats
+      .recordRecommendationRun({ id: chat.id, actionId: action.id })
+      .catch(() => {});
+  };
 
   /**
    * この会話の続きとして送る（推奨アクション #457・Slack の下書きの「送る」#477）。
