@@ -10,7 +10,8 @@ const POLL_MS = 2_000;
 /**
  * スレッドの画面に出す「推奨アクション」（#457）。開いている会話のやりとりとタスク情報から
  * AI が提案した、この会話の続きとして次に依頼するとよい作業を並べ、「実行」でそのまま送る。
- * 回答の生成中や、候補が無いときは見出しを含めて何も出さない。
+ * 回答の生成中や、候補が無いときは見出しを含めて何も出さない。ただし、回答が終わったあと
+ * 候補を生成している間は、候補が無くても見出しと「生成中…」を出す（#496）。
  */
 export const ThreadRecommendedActions = ({
   api,
@@ -61,7 +62,7 @@ export const ThreadRecommendedActions = ({
     };
   }, [api, chatId, enabled, basis]);
 
-  if (!enabled || actions.length === 0) return null;
+  if (!enabled || (actions.length === 0 && !generating)) return null;
 
   const run = async (action: RecommendedAction) => {
     if (running !== undefined) return;
@@ -91,41 +92,51 @@ export const ThreadRecommendedActions = ({
       >
         <Sparkles className="size-3.5" aria-hidden />
         推奨アクション
-        {generating && (
+        {generating && actions.length > 0 && (
           <span className="flex items-center gap-1 font-normal">
             <Loader2 className="size-3 animate-spin" aria-hidden />
             更新中…
           </span>
         )}
       </h2>
-      <ul className="flex flex-col gap-1.5">
-        {actions.map((action) => (
-          <li
-            key={action.id}
-            className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
-          >
-            <span className="min-w-0 flex-1 text-sm" title={action.prompt}>
-              {action.title}
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="shrink-0"
-              aria-label={`「${action.title}」を実行`}
-              disabled={running !== undefined}
-              onClick={() => void run(action)}
+      {actions.length === 0 ? (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 text-muted-foreground text-sm"
+        >
+          <Loader2 className="size-4 animate-spin" aria-hidden />
+          生成中…
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {actions.map((action) => (
+            <li
+              key={action.id}
+              className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
             >
-              {running === action.id ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden />
-              ) : (
-                <Play className="size-4" aria-hidden />
-              )}
-              実行
-            </Button>
-          </li>
-        ))}
-      </ul>
+              <span className="min-w-0 flex-1 text-sm" title={action.prompt}>
+                {action.title}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                aria-label={`「${action.title}」を実行`}
+                disabled={running !== undefined}
+                onClick={() => void run(action)}
+              >
+                {running === action.id ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden />
+                ) : (
+                  <Play className="size-4" aria-hidden />
+                )}
+                実行
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       {error !== undefined && (
         <p role="alert" className="text-destructive text-sm">
           {error}

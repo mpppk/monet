@@ -101,20 +101,12 @@ describe("branchPointsOf（#242）", () => {
     expect(point?.onCreate).toBeUndefined();
   });
 
-  test("会話の末尾の回答は、分岐元の位置が分からなくても続きを書く起点にする（#287）", () => {
-    let continued = 0;
+  test("会話の末尾の回答も途中の回答と同じに扱い、分岐元の位置が分からず分岐も無ければ起点にしない（#459）", () => {
     const points = branchPointsOf(
-      [answer("a1", "途中", false), answer("a2", "末尾", false)],
-      {
-        forksOf: () => [],
-        onCreate: () => {},
-        tail: { messageId: "a2", onContinue: () => continued++ },
-      },
+      [answer("a1", "途中"), answer("a2", "末尾", false)],
+      { forksOf: () => [], onCreate: () => {} },
     );
-    expect(points.map((p) => p.messageId)).toEqual(["a2"]);
-    expect(points[0]?.onCreate).toBeUndefined();
-    points[0]?.onContinue?.();
-    expect(continued).toBe(1);
+    expect(points.map((p) => p.messageId)).toEqual(["a1"]);
   });
 
   test("書き出しは長ければ省略し、本文が無ければ空", () => {
@@ -133,19 +125,14 @@ describe("BranchFromHere（#242, #287）", () => {
     disabled: false,
     onSelect: () => {},
   };
-  const point = (
-    forks: ChatDto[],
-    creatable = true,
-    tail = false,
-  ): BranchPoint => ({
+  const point = (forks: ChatDto[], creatable = true): BranchPoint => ({
     messageId: "a",
     label: "回答 1",
     forks,
     onCreate: creatable ? () => {} : undefined,
-    ...(tail ? { onContinue: () => {} } : {}),
   });
 
-  test("途中の回答で分岐が無ければ、メニューを挟まない「ここから分岐」（アイコンだけで件数は出さない）", () => {
+  test("回答 1 つで分岐が無ければ、メニューを挟まない「ここから分岐」（アイコンだけで件数は出さない。末尾の回答も同じ。#459）", () => {
     const html = renderToString(
       <BranchFromHere {...props} points={[point([])]} />,
     );
@@ -185,15 +172,6 @@ describe("BranchFromHere（#242, #287）", () => {
     );
     expect(html).toContain('data-fork-count="3"');
     expect(html).toMatch(/>3</);
-  });
-
-  test("会話の末尾の回答は、分岐が無くてもメニューを開く（続きを書くか、新しい分岐を作る）", () => {
-    const html = renderToString(
-      <BranchFromHere {...props} points={[point([], true, true)]} />,
-    );
-    expect(html).toContain('aria-haspopup="dialog"');
-    expect(html).toContain('data-fork-count="0"');
-    expect(html).not.toMatch(/>0</);
   });
 
   test("生成中で新しく作れなければ、押せないアイコンにする", () => {

@@ -78,7 +78,13 @@ export const CommandPalette = ({
     if (parent === undefined) return;
     setParent(undefined);
     setQuery("");
-    setActive(Math.max(0, commands.indexOf(parent)));
+    // 一覧は作り直されることがある（ポーリングでの更新など）ので、同じ id の操作を探す
+    setActive(
+      Math.max(
+        0,
+        commands.findIndex((command) => command.id === parent.id),
+      ),
+    );
   };
 
   // 選んでいる候補が見えるようにする

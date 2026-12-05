@@ -234,6 +234,7 @@ export const createTestContext = (
     taskTools: createTaskToolServers({
       tasks,
       environments,
+      chats,
       wiki,
       tags: createTagRepository(opened.value.db),
     }),

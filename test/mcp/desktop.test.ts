@@ -8,12 +8,17 @@ import { Result } from "@praha/byethrow";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
+import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
+import { createTaskAutoStartRepository } from "../../src/db/task-auto-start-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
-import { createDesktopMcpServer } from "../../src/mcp/desktop-server.ts";
+import {
+  createDesktopMcpServer,
+  runDesktopMcpServer,
+} from "../../src/mcp/desktop-server.ts";
 import {
   createTaskEventService,
   createTaskEventSettingsRepository,
@@ -80,6 +85,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
+        "add_checklist_items",
         "add_link",
         "create_page",
         "create_task",
@@ -90,6 +96,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
         "list_pages",
         "list_tasks",
         "read_page",
+        "update_checklist_item",
         "update_link",
         "update_page",
         "update_task",
@@ -641,6 +648,7 @@ describe("list_tasks・get_task の JSON（#308）", () => {
       goal: "ゴール",
       tags: [],
       links: [{ id: link?.id, label: "A", url: "https://example.com/a" }],
+      checklist: [],
       wiki: { wiki_id: task.wikiId, name: environment?.wikiName },
     });
 
@@ -900,4 +908,131 @@ describe("create_tasks・update_tasks で複数のタスクを一度に扱う（
     expect(allFailed.isError).toBe(true);
     expect(allFailed.text).toContain("1 件中 0 件を更新しました");
   });
+});
+
+describe("「タスク作成時に作業を開始」を MCP で作ったタスクにも適用する（#503）", () => {
+  /** `monet mcp` の本体を、DB ファイルと InMemoryTransport で動かす。 */
+  const runMcp = async (dbPath: string) => {
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const done = runDesktopMcpServer({ dbPath, transport: serverTransport });
+    const client = new Client({ name: "test", version: "1.0.0" });
+    await client.connect(clientTransport);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = (await client.callTool({
+        name,
+        arguments: args,
+      })) as CallResult;
+      return result.content.map((c) => c.text).join("\n");
+    };
+    return {
+      call,
+      close: async () => {
+        await client.close();
+        await done;
+      },
+    };
+  };
+
+  test("設定がオンなら、作成に成功したタスクだけ作業の開始を待ちに入れ、受け付けたことを返す。オフなら保存だけ", async () => {
+    const dbPath = path.join(tempDir(), "db.sqlite");
+    const { db, sqlite } = unwrap(openDatabase(dbPath));
+    const preferences = createPreferencesRepository(db);
+    const autoStarts = createTaskAutoStartRepository(db);
+    unwrap(preferences.setStartGoalOnCreate(true));
+
+    const mcp = await runMcp(dbPath);
+    const one = await mcp.call("create_task", {
+      name: "ゴールなし",
+      directory: tempDir(),
+    });
+    expect(one).toContain(
+      "推奨アクションを作り、1 件目を新しいスレッドで始めます",
+    );
+    const batch = await mcp.call("create_tasks", {
+      tasks: [
+        { name: "ゴールあり", goal: "仕様をまとめる", directory: tempDir() },
+        { name: "不正", status: "unknown", directory: tempDir() },
+      ],
+    });
+    expect(batch).toContain("ゴールの実行の開始を受け付けました");
+    const tasks = createTaskRepository(db);
+    const byName = new Map(
+      unwrap(tasks.listTasks()).map((task) => [task.name, task.id]),
+    );
+    expect([...byName.keys()].sort()).toEqual(["ゴールあり", "ゴールなし"]);
+    expect(unwrap(autoStarts.listPending()).sort()).toEqual(
+      [byName.get("ゴールあり") ?? "", byName.get("ゴールなし") ?? ""].sort(),
+    );
+
+    // オフならタスクを保存するだけ
+    unwrap(preferences.setStartGoalOnCreate(false));
+    const off = await mcp.call("create_task", {
+      name: "オフ",
+      goal: "まとめる",
+      directory: tempDir(),
+    });
+    expect(off).not.toContain("受け付けました");
+    expect(unwrap(autoStarts.listPending())).toHaveLength(2);
+    await mcp.close();
+    sqlite.close();
+  });
+});
+
+test("MCP でチェック項目を読み、追加・チェックできる。全部チェックしてもタスクの状態は変えない（#501）", async () => {
+  const repos = reposOf(":memory:");
+  const { call } = await connect(repos, tempDir());
+  const taskId = idOf(
+    (
+      await call("create_task", {
+        name: "12/4 の領域レポートの宿題",
+        status: "in_progress",
+      })
+    ).text,
+    "task_id",
+  );
+  const added = await call("add_checklist_items", {
+    task_id: taskId,
+    items: ["レポートの URL を参加者に送る", "観点のレポートを頼む"],
+  });
+  expect(added.isError).toBeFalsy();
+  expect(added.text).toContain("チェック項目を 2 件追加しました。");
+  const [first, second] = unwrap(repos.tasks.listChecklistItems(taskId));
+  if (first === undefined || second === undefined)
+    throw new Error("項目がない");
+
+  const detail = await call("get_task", { task_id: taskId, format: "json" });
+  expect(JSON.parse(detail.text).checklist).toEqual([
+    { id: first.id, text: "レポートの URL を参加者に送る", done: false },
+    { id: second.id, text: "観点のレポートを頼む", done: false },
+  ]);
+  expect((await call("get_task", { task_id: taskId })).text).toContain(
+    `- [ ] id: ${first.id} / レポートの URL を参加者に送る`,
+  );
+
+  for (const item of [first, second]) {
+    const checked = await call("update_checklist_item", {
+      task_id: taskId,
+      id: item.id,
+      done: true,
+    });
+    expect(checked.text).toContain("チェックを付けました。");
+  }
+  expect(unwrap(repos.tasks.getTask(taskId)).status).toBe("in_progress");
+  expect(
+    unwrap(repos.tasks.listChecklistItems(taskId)).map((item) => item.done),
+  ).toEqual([true, true]);
+
+  // ほかのタスクの項目は見つからないものとして扱う
+  const otherId = idOf(
+    (await call("create_task", { name: "ほか" })).text,
+    "task_id",
+  );
+  const wrong = await call("update_checklist_item", {
+    task_id: otherId,
+    id: first.id,
+    done: false,
+  });
+  expect(wrong.isError).toBe(true);
+  expect(unwrap(repos.tasks.listChecklistItems(taskId))[0]?.done).toBe(true);
 });

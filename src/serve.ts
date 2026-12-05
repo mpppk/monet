@@ -47,6 +47,7 @@ import { createQueueRepository } from "./db/queue-repository.ts";
 import { createRateLimitRepository } from "./db/rate-limit-repository.ts";
 import { createSearchRepository } from "./db/search-repository.ts";
 import { createTagRepository } from "./db/tag-repository.ts";
+import { createTaskAutoStartRepository } from "./db/task-auto-start-repository.ts";
 import { createTaskRepository } from "./db/task-repository.ts";
 import { createUsageRepository } from "./db/usage-repository.ts";
 import { createWikiHistoryRepository } from "./db/wiki-history-repository.ts";
@@ -93,6 +94,11 @@ import { closePwaOnExit, trackPwaWindow } from "./server/pwa-window.ts";
 import { openBrowser, PortInUseError, startServer } from "./server/server.ts";
 import { createSlackIconCache } from "./server/service-icons.ts";
 import {
+  createAutoStartRequester,
+  createRecommendationStarter,
+  createTaskAutoStarter,
+} from "./task/auto-start.ts";
+import {
   createAutoTagger,
   createTaskCreationWatcher,
   environmentOfTask,
@@ -107,7 +113,10 @@ import {
   createChatRecommendationRepository,
   createChatRecommendationService,
 } from "./task/chat-recommendations.ts";
-import { createTaskToolServers } from "./task/chat-tools.ts";
+import {
+  createTaskToolServers,
+  describeTaskToolApproval,
+} from "./task/chat-tools.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
 import {
@@ -296,6 +305,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           presence.onApprovalCount(chatId, count);
           goalRuns?.onPendingChange(chatId, count);
         },
+        // スレッドを移すツールの承認に、移動先のタスク名と環境名を添える（#494）
+        describe: describeTaskToolApproval({ tasks, environments }),
       });
       // 用語抽出は Claude Code の機能を使わない軽い呼び出し（docs/spikes/term-extraction.md）
       const termModel = createClaudeCode({
@@ -453,13 +464,15 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
                 { reasoning: "none" },
               ),
       });
-      // 回答が完了したら Mac に通知する（#264）。MONET_NO_NOTIFY=1 で止められる
+      // 回答が完了したら通知する（#264）。MONET_NO_NOTIFY=1 で止められる。
+      // monet を開いていればブラウザの通知（クリックでスレッドを開く。#495）、開いていなければ Mac の通知
       const notifyAnswer =
-        process.platform === "darwin" &&
         readEnv(process.env, "NO_NOTIFY") !== "1"
           ? createAnswerNotifier({
               chats,
-              notify: notifyWithOsascript,
+              notify:
+                process.platform === "darwin" ? notifyWithOsascript : undefined,
+              offerToBrowser: presence.offerAnswerNotice,
               isActive: presence.anyActive,
               onError: (error) =>
                 console.warn(
@@ -473,6 +486,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const tagRepository = createTagRepository(db);
       /** タスクの作成を知らせる（タグの自動割り当て。下で作る監視につなぐ）。 */
       let markTaskCreated: ((taskId: string) => void) | undefined;
+      // MCP で作ったタスクの、作成時の作業の開始（#503）。会話のツールで作ったら、待ちに入れてすぐに始める
+      const autoStarts = createTaskAutoStartRepository(db);
+      let startAutoStart: ((taskId: string) => void) | undefined;
       const chatService = createChatService({
         chats,
         registry,
@@ -506,9 +522,19 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         taskTools: createTaskToolServers({
           tasks,
           environments,
+          chats,
           wiki,
           tags: tagRepository,
           onTaskCreated: (taskId) => markTaskCreated?.(taskId),
+          requestAutoStart: createAutoStartRequester({
+            enabled: () => {
+              const enabled =
+                createPreferencesRepository(db).startGoalOnCreate();
+              return Result.isSuccess(enabled) && enabled.value;
+            },
+            autoStarts,
+            onRequested: (taskId) => startAutoStart?.(taskId),
+          }),
         }),
         // タスク管理スレッドに、任意のタスクの進捗を読み書きするツールを渡す（#372）
         chatTools: createTaskManagerToolServers({
@@ -663,6 +689,21 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         cwd: process.cwd(),
       });
       const goalRunService = goalRuns;
+      const autoStarter = createTaskAutoStarter({
+        autoStarts,
+        tasks,
+        hasCapacity: () =>
+          Result.isSuccess(registry.canStart(crypto.randomUUID())),
+        startGoal: (taskId) => goalRunService.start(taskId),
+        startRecommendation: createRecommendationStarter({
+          recommendations,
+          preferences,
+          chatService,
+          environments,
+          cwd: process.cwd(),
+        }),
+      });
+      startAutoStart = (taskId) => void autoStarter.start(taskId);
       const backgroundTaskDraft = createBackgroundTaskDraftService({
         tasks,
         draftTask,
@@ -725,6 +766,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             rateLimits,
             usage,
             preferences,
+            autoStarts,
             tags: tagRepository,
             onTaskCreated: taskCreation.mark,
             onUnlabeledLink: (link) => void labelLink(link),
@@ -770,6 +812,14 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
           setInterval(taskCreation.poll, TASK_CREATION_POLL_MS).unref();
+          // 前のサーバが始めている途中で止まった作業を始め直し、別のプロセスの MCP が待ちに入れた作業・
+          // 同時生成の上限で待っている作業を拾う（#503）
+          autoStarts.resetStarting();
+          void autoStarter.poll();
+          setInterval(
+            () => void autoStarter.poll(),
+            TASK_CREATION_POLL_MS,
+          ).unref();
         }
         return started;
       };

@@ -14,6 +14,10 @@ export const TASK_TOOL_NAMES = {
   updateTask: toolName("update_task"),
   addLink: toolName("add_link"),
   updateLink: toolName("update_link"),
+  /** チェック項目の追加（#501）。 */
+  addChecklistItems: toolName("add_checklist_items"),
+  /** チェック項目のチェック・本文の変更（#501）。 */
+  updateChecklistItem: toolName("update_checklist_item"),
   archiveTask: toolName("archive_task"),
   deleteTask: toolName("delete_task"),
   /** 所属タスクのスヌーズの設定・解除（#458）。 */
@@ -24,6 +28,10 @@ export const TASK_TOOL_NAMES = {
   listEnvironments: toolName("list_environments"),
   /** タスクの作成（#436）。 */
   createTask: toolName("create_task"),
+  /** task_id を指定して、ほかのタスクの詳細を読む（#497。読むだけ）。 */
+  readTask: toolName("read_task"),
+  /** 今のスレッドを既存のタスクに移す（#494。タスクに属さない会話だけ）。 */
+  moveThreadToTask: toolName("move_thread_to_task"),
 } as const;
 
 /** 承認なしで使える、読むだけのツール。 */
@@ -31,6 +39,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.getTask,
   TASK_TOOL_NAMES.listTasks,
   TASK_TOOL_NAMES.listEnvironments,
+  TASK_TOOL_NAMES.readTask,
 ];
 
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
@@ -44,6 +53,10 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 関連リンクを追加";
     case TASK_TOOL_NAMES.updateLink:
       return "タスク: 関連リンクを編集";
+    case TASK_TOOL_NAMES.addChecklistItems:
+      return "タスク: チェック項目を追加";
+    case TASK_TOOL_NAMES.updateChecklistItem:
+      return "タスク: チェック項目を更新";
     case TASK_TOOL_NAMES.archiveTask:
       return "タスク: アーカイブ";
     case TASK_TOOL_NAMES.deleteTask:
@@ -56,6 +69,10 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 環境の一覧を読む";
     case TASK_TOOL_NAMES.createTask:
       return "タスク: 作成";
+    case TASK_TOOL_NAMES.readTask:
+      return "タスク: ほかのタスクを読む";
+    case TASK_TOOL_NAMES.moveThreadToTask:
+      return "タスク: スレッドを移す";
     case TASK_MANAGER_TOOL_NAMES.getTask:
       return "タスク管理: 情報を読む";
     case TASK_MANAGER_TOOL_NAMES.updateTask:

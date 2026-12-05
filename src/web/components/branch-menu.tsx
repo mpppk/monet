@@ -2,7 +2,6 @@ import {
   ChevronDown,
   GitBranch,
   Loader2,
-  MessageSquarePlus,
   PanelRight,
   Plus,
 } from "lucide-react";
@@ -346,10 +345,10 @@ export const BranchMenu = (props: MenuProps) => {
 };
 
 /**
- * 回答の「ここから分岐」（#242）。新しい分岐を作る操作と、その回答から分岐した会話（#235）、
- * 会話の末尾ならこの会話の続きを書く操作（#287）を、分岐のアイコン 1 つにまとめる。
- * 既存の分岐があれば、アイコンの隣に件数を出す（#287）。
- * 途中の回答で分岐が無ければ押すとすぐに新しい分岐を作り始め、それ以外はメニューから選ぶ。
+ * 回答の「ここから分岐」（#242）。新しい分岐を作る操作と、その回答から分岐した会話（#235）を、
+ * 分岐のアイコン 1 つにまとめる。既存の分岐があれば、アイコンの隣に件数を出す（#287）。
+ * 回答 1 つで分岐が無ければ押すとすぐに新しい分岐を作り始め、それ以外はメニューから選ぶ。
+ * 会話の末尾の回答も同じに扱う（今の会話に続けて書くのは「メッセージを追加」と入力欄。#459）。
  * 閉じたターンの見出しのように複数の回答をまとめて出すときは、メニューを回答ごとに分ける。
  */
 export const BranchFromHere = ({
@@ -378,13 +377,8 @@ export const BranchFromHere = ({
       )}
     </>
   );
-  // 途中の回答 1 つだけで分岐がまだ無ければ、メニューを挟まずに新しい分岐を作り始める
-  if (
-    forks.length === 0 &&
-    points.length === 1 &&
-    only !== undefined &&
-    only.onContinue === undefined
-  ) {
+  // 回答 1 つだけで分岐がまだ無ければ、メニューを挟まずに新しい分岐を作り始める
+  if (forks.length === 0 && points.length === 1 && only !== undefined) {
     return (
       <Button
         type="button"
@@ -416,49 +410,29 @@ export const BranchFromHere = ({
         ...(several ? { heading: point.label } : {}),
         chats: point.forks,
         action: (close: () => void) => (
-          <>
-            {point.onContinue !== undefined && (
-              <button
-                type="button"
-                data-branch-action
-                className={actionClass}
-                title="入力欄を開いて、この会話にメッセージを追加する"
-                onClick={() => {
-                  close();
-                  point.onContinue?.();
-                }}
-              >
-                <MessageSquarePlus
-                  aria-hidden
-                  className="size-3.5 text-muted-foreground"
-                />
-                この会話の続きを書く
-              </button>
-            )}
-            <button
-              type="button"
-              data-branch-action
-              className={actionClass}
-              disabled={point.onCreate === undefined}
-              title={
-                point.onCreate === undefined
-                  ? (createBlocker ?? "この回答からは分岐できません。")
-                  : "この回答の続きとして、新しい会話を作る"
-              }
-              aria-label={
-                several
-                  ? `${point.label}から新しい分岐を作成`
-                  : "新しい分岐を作成"
-              }
-              onClick={() => {
-                close();
-                point.onCreate?.();
-              }}
-            >
-              <Plus aria-hidden className="size-3.5 text-muted-foreground" />
-              新しい分岐を作成
-            </button>
-          </>
+          <button
+            type="button"
+            data-branch-action
+            className={actionClass}
+            disabled={point.onCreate === undefined}
+            title={
+              point.onCreate === undefined
+                ? (createBlocker ?? "この回答からは分岐できません。")
+                : "この回答の続きとして、新しい会話を作る"
+            }
+            aria-label={
+              several
+                ? `${point.label}から新しい分岐を作成`
+                : "新しい分岐を作成"
+            }
+            onClick={() => {
+              close();
+              point.onCreate?.();
+            }}
+          >
+            <Plus aria-hidden className="size-3.5 text-muted-foreground" />
+            新しい分岐を作成
+          </button>
         ),
       }))}
       label="ここから分岐"
@@ -474,7 +448,7 @@ export const BranchFromHere = ({
           aria-label="ここから分岐"
           title={
             forks.length === 0
-              ? "ここから分岐（この会話の続きを書くか、新しい分岐を作る）"
+              ? "ここから分岐（回答を選んで、新しい分岐を作る）"
               : `ここから分岐（この回答から分岐した会話 ${forks.length} 件を開くか、新しく書く）`
           }
           aria-haspopup="dialog"

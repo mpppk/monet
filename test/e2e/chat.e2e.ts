@@ -456,11 +456,130 @@ test("monet の画面がアクティブな間は承認待ちを通知せず、�
   await expect.poll(notices).toEqual(["monet: ツールの承認待ち"]);
   await page.waitForTimeout(1500);
   expect(await notices()).toHaveLength(1);
+  // 画面に戻ってから許可する（回答完了の通知（#495）を、ほかのテストのタブに残さない）
+  await setFocused(true);
   await page
     .getByRole("region", { name: "ツール実行の承認" })
     .getByRole("button", { name: "許可" })
     .click();
   await idle(page);
+  await other.close();
+});
+
+test("monet を開いていてアクティブでなければ、回答完了をブラウザの通知で 1 回だけ出し、クリックでそのスレッドを開く（#495）", async ({
+  page,
+  context,
+}) => {
+  // 通知の許可済みのブラウザと、フォーカスがあるかを差し替える。出した通知はクリックできるように残す
+  await context.addInitScript(() => {
+    type Shown = {
+      title: string;
+      body: string;
+      onclick: ((event: { preventDefault: () => void }) => void) | null;
+      close: () => void;
+    };
+    const w = window as unknown as {
+      __shown: Shown[];
+      __focused: boolean;
+      Notification: unknown;
+    };
+    w.__shown = [];
+    w.__focused = true;
+    w.Notification = class {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      onclick: Shown["onclick"] = null;
+      constructor(title: string, options?: { body?: string }) {
+        const shown: Shown = {
+          title,
+          body: options?.body ?? "",
+          onclick: null,
+          close: () => {},
+        };
+        w.__shown.push(shown);
+        // onclick は作ったあとに設定されるので、設定したものを記録に写す
+        Object.defineProperty(this, "onclick", {
+          set: (handler: Shown["onclick"]) => {
+            shown.onclick = handler;
+          },
+        });
+      }
+      close() {}
+    };
+    document.hasFocus = () => w.__focused;
+  });
+  await open(page);
+  const other = await context.newPage();
+  await open(other);
+  const shown = async () =>
+    (
+      await Promise.all(
+        [page, other].map((p) =>
+          p.evaluate(() =>
+            (
+              window as unknown as {
+                __shown: { title: string; body: string }[];
+              }
+            ).__shown.map(({ title, body }) => ({ title, body })),
+          ),
+        ),
+      )
+    ).flat();
+  const setFocused = (focused: boolean) =>
+    Promise.all(
+      [page, other].map((p) =>
+        p.evaluate((value) => {
+          (window as unknown as { __focused: boolean }).__focused = value;
+          window.dispatchEvent(new Event(value ? "focus" : "blur"));
+        }, focused),
+      ),
+    );
+
+  // 画面がアクティブな間に回答が終わっても、通知しない
+  await newChat(page);
+  await send(page, "通知しない回答");
+  await idle(page);
+  await page.waitForTimeout(2500);
+  expect(await shown()).toEqual([]);
+
+  // 回答の途中でほかのスレッドに移り、ほかのアプリに切り替える。回答が終わると 1 回だけ通知する
+  await send(page, "ゆっくり数えて");
+  await expect(page.getByRole("button", { name: "停止" })).toBeVisible();
+  const answered = page.url();
+  await newChat(page);
+  expect(page.url()).not.toBe(answered);
+  await setFocused(false);
+  await expect
+    .poll(shown, { timeout: 20_000 })
+    .toEqual([
+      { title: "Monet · 回答が完了しました", body: expect.any(String) },
+    ]);
+  await page.waitForTimeout(2500);
+  expect(await shown()).toHaveLength(1);
+
+  // 通知をクリックすると、通知を出したタブで、回答が終わったスレッドを開く
+  const clicked = await Promise.all(
+    [page, other].map((p) =>
+      p.evaluate(() => {
+        const [notice] = (
+          window as unknown as {
+            __shown: {
+              onclick: ((event: { preventDefault: () => void }) => void) | null;
+            }[];
+          }
+        ).__shown;
+        if (notice?.onclick == null) return false;
+        notice.onclick({ preventDefault: () => {} });
+        return true;
+      }),
+    ),
+  );
+  const target = clicked[0] === true ? page : other;
+  expect(clicked.filter(Boolean)).toHaveLength(1);
+  await expect(target).toHaveURL(answered);
+  await expect(
+    target.getByRole("region", { name: "メインのチャット" }),
+  ).toContainText("ゆっくり数えて");
   await other.close();
 });
 
@@ -2900,6 +3019,111 @@ test("タスクに関連リンクを登録し、開き、編集・削除でき�
   await expect(page.getByText("よく開く URL を登録できます")).toBeVisible();
   await openTask(page, "リンクの検証");
   await expect(links.getByRole("link")).toHaveCount(1);
+});
+
+test("タスク概要でチェック項目を追加・チェック・編集・削除・並べ替えでき、左ペインとカンバンに進み具合が出る。会話から Claude がチェックを付けられる（#501）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await open(page);
+  await createTask(page, "領域レポートの宿題");
+  await finishEditing(page);
+  const main = page.getByRole("main");
+  const items = main.getByRole("list", { name: "チェック項目" });
+  const progress = taskItem(page, "領域レポートの宿題").locator(
+    "[data-checklist-progress]",
+  );
+  /** 並んでいる順の、チェック項目の本文。 */
+  const bodies = async () =>
+    Promise.all(
+      (await items.getByRole("checkbox").all()).map((box) =>
+        box.getAttribute("aria-label"),
+      ),
+    );
+
+  // 項目が無ければ「チェック項目を追加」だけを小さく出す
+  await expect(
+    main.getByRole("heading", { name: /チェックリスト/ }),
+  ).toHaveCount(0);
+  await expect(progress).toHaveCount(0);
+  await main.getByRole("button", { name: "チェック項目を追加" }).click();
+
+  // Enter で続けて追加できる
+  const input = main.getByRole("textbox", { name: "チェック項目を追加" });
+  for (const body of [
+    "レポートの URL を参加者に送る",
+    "観点のレポートを頼む",
+    "報告する",
+  ]) {
+    await input.fill(body);
+    await input.press("Enter");
+    await expect(items.getByRole("checkbox", { name: body })).toBeVisible();
+  }
+  await expect(input).toBeFocused();
+  await expect(progress).toHaveAttribute("data-checklist-progress", "0/3");
+
+  // チェックを付けると取り消し線で残り、左ペインに「1/3」
+  await items.getByRole("checkbox", { name: "観点のレポートを頼む" }).check();
+  await expect(
+    items.getByRole("button", { name: "観点のレポートを頼む", exact: true }),
+  ).toHaveClass(/line-through/);
+  await expect(progress).toHaveAttribute("data-checklist-progress", "1/3");
+
+  // 本文の編集と削除
+  await items
+    .getByRole("button", { name: "「観点のレポートを頼む」を編集" })
+    .click();
+  const edit = items.getByRole("textbox", {
+    name: "「観点のレポートを頼む」の本文",
+  });
+  await edit.fill("imari さんに観点のレポートを頼む");
+  await edit.press("Enter");
+  await expect(
+    items.getByRole("checkbox", { name: "imari さんに観点のレポートを頼む" }),
+  ).toBeChecked();
+  await items.getByRole("button", { name: "「報告する」を削除" }).click();
+  await expect(items.getByRole("checkbox")).toHaveCount(2);
+  await expect(progress).toHaveAttribute("data-checklist-progress", "1/2");
+
+  // 並べ替え（つまみで ↓）
+  await items
+    .getByRole("button", {
+      name: /^「レポートの URL を参加者に送る」を並べ替え/,
+    })
+    .press("ArrowDown");
+  await expect
+    .poll(bodies)
+    .toEqual([
+      "imari さんに観点のレポートを頼む",
+      "レポートの URL を参加者に送る",
+    ]);
+
+  // 再読み込みしても残る。カンバンにも進み具合が出る
+  await page.reload();
+  await expect
+    .poll(bodies)
+    .toEqual([
+      "imari さんに観点のレポートを頼む",
+      "レポートの URL を参加者に送る",
+    ]);
+  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await expect(
+    card(page, "領域レポートの宿題").locator("[data-checklist-progress]"),
+  ).toHaveAttribute("data-checklist-progress", "1/2");
+
+  // 会話で「URL は送った」と伝えると、Claude がその項目にチェックを付ける。全部済んでも状態は変えない
+  await openTask(page, "領域レポートの宿題");
+  await newChat(page);
+  await send(page, "チェック項目を済ませる: URL を参加者に送る");
+  await expect(page.getByText("チェックを付けました。").last()).toBeVisible();
+  await expect(progress).toHaveAttribute("data-checklist-progress", "2/2");
+  await openTask(page, "領域レポートの宿題");
+  await expect(
+    items.getByRole("checkbox", { name: "レポートの URL を参加者に送る" }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("combobox", { name: "状態", exact: true }),
+  ).toHaveValue("not_started");
 });
 
 test("関連リンクは URL よりタイトルに幅を優先し、収まらなければ URL を隠す（#322）", async ({
@@ -8942,6 +9166,8 @@ test("「未所属のスレッドを表示」がオンなら、未所属のス�
 test("左ペインを環境・スレッドの状態・アーカイブで AND／OR に絞り込み、名前を付けて保存して切り替えられる（#256）", async ({
   page,
 }) => {
+  // 手順が多く、ほかのテストのタスク・スレッドが増えた後半では 30 秒を超えることがある
+  test.setTimeout(60_000);
   await open(page);
   const tree = page.getByRole("navigation", { name: "スレッド一覧" });
   const thread = (name: string) =>
@@ -9762,20 +9988,26 @@ test("入力欄は読むために開いた会話では閉じておき、「メ�
   await expect(box).toHaveValue("書きかけ");
   await main.getByRole("button", { name: "入力欄を閉じる" }).click();
 
-  // 末尾の回答の「ここから分岐」は、メニューからこの会話の続きを書ける（アイコンだけ。#287）
+  // 末尾の回答の「ここから分岐」も、途中の回答と同じくメニューを挟まずに新しい分岐として書き始める
+  // （アイコンだけ。#287, #459）
   const lastAnswer = main.locator("[data-assistant-message]").last();
   const branchLast = lastAnswer.getByRole("button", { name: "ここから分岐" });
   await expect(branchLast).toHaveText("");
+  await expect(branchLast).not.toHaveAttribute("aria-haspopup", "dialog");
   await expect(
     main.locator("[data-assistant-message]").getByRole("button", {
       name: "メッセージを追加",
     }),
   ).toHaveCount(0);
   await branchLast.click();
-  await page
-    .getByRole("dialog", { name: "ここから分岐" })
-    .getByRole("button", { name: "この会話の続きを書く" })
-    .click();
+  await expect(notice).toBeVisible();
+  await expect(box).toBeFocused();
+  await main.getByRole("button", { name: "取り消す" }).click();
+  await expect(notice).toHaveCount(0);
+
+  // この会話の続きは「メッセージを追加」から書く（#459）
+  await main.getByRole("button", { name: "入力欄を閉じる" }).click();
+  await opener.click();
   await expect(box).toBeFocused();
   await expect(box).toHaveValue("書きかけ");
   await expect(notice).toHaveCount(0);
@@ -10565,6 +10797,164 @@ test("会話のタスクツールで、承認のうえでタスクを作成で�
   await expect(card(page, "二次面接の準備")).toHaveCount(1);
 });
 
+test("「タスク作成時に作業を開始」がオンなら、会話のツールで作ったタスクも、推奨アクションの 1 件目を新しいスレッドで始める。始められなければ理由を概要に出す（#503）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await open(page);
+  const main = page.getByRole("main");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+  const general = await openGeneralSettings(page);
+  await general
+    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
+    .check();
+  await general.getByRole("button", { name: "閉じる" }).click();
+
+  const createByTool = async (name: string) => {
+    await newUnassignedChat(page);
+    await send(page, `ツールで新しいタスクを作成して「${name}」`);
+    await approval.getByRole("button", { name: "許可", exact: true }).click();
+    await idle(page);
+    await expect(main).toContainText(`タスク「${name}」を作成しました。`);
+    // ツールの結果に、作業の開始を受け付けたことを返す
+    await main
+      .getByRole("button", { name: /タスク: 作成|作業の経過/ })
+      .first()
+      .click();
+    await expect(main).toContainText("作業の開始を受け付けました");
+    await rowAction(taskRow(page, name), `「${name}」の概要を開く`);
+    await expect(page).toHaveURL(/\/t\/[^/]+$/);
+  };
+
+  // ゴールが空なので、サーバが推奨アクションを作り、1 件目の依頼を送った新しいスレッドを作る
+  await createByTool("会話から作って始める");
+  const threads = page.getByRole("region", { name: "最近のスレッド" });
+  await expect(
+    threads.getByText(
+      /^推奨アクション: 会話から作って始める の残りの作業を洗い出して/,
+    ),
+  ).toHaveCount(1, { timeout: 15_000 });
+  const notice = main.locator("[data-auto-start-state]");
+  await expect(notice).toHaveAttribute("data-auto-start-state", "started");
+  await expect(notice).toContainText(
+    "作成時に推奨アクション「会話から作って始める の残りの作業を洗い出す」を新しいスレッドで始めました。",
+  );
+  await notice.getByRole("button", { name: "スレッドを開く" }).click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await rowAction(
+    taskRow(page, "会話から作って始める"),
+    "「会話から作って始める」の概要を開く",
+  );
+  // 閉じると消え、スレッドは 1 つのまま
+  await notice.getByRole("button", { name: "閉じる" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(
+    threads.getByText(/^推奨アクション: 会話から作って始める/),
+  ).toHaveCount(1);
+
+  // 候補が無ければタスクを残し、理由を出す
+  await createByTool("推奨なしで作成（会話）");
+  await expect(notice).toHaveAttribute("data-auto-start-state", "failed", {
+    timeout: 15_000,
+  });
+  await expect(notice).toContainText(
+    "作成時に作業を始められませんでした: 推奨アクションの候補がありませんでした",
+  );
+  await expect(threads).toContainText("まだスレッドがありません。");
+
+  // 後のテストに影響しないよう戻す
+  const settings = await openGeneralSettings(page);
+  await settings
+    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
+    .uncheck();
+  await settings.getByRole("button", { name: "閉じる" }).click();
+});
+
+test("タスクに属さないスレッドで、承認のうえで Claude がスレッドを既存のタスクに移し、次の質問から移動先のタスクの情報とツールが渡る（#494）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+
+  await createTask(page, "打ち合わせの対応");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("議事録を共有した");
+  await finishEditing(page);
+  await newUnassignedChat(page);
+  const url = page.url();
+  await send(page, "これは打ち合わせの話だった");
+  await idle(page);
+  // 未所属の会話には、所属タスクを読み書きするツールは渡らない
+  await send(page, "タスクのツールを確かめて");
+  await idle(page);
+  await expect(main).toContainText("move_thread_to_task");
+  await expect(main).not.toContainText("update_task");
+
+  // 拒否すると移さない
+  await send(page, "ツールでスレッドを移す「打ち合わせの対応」");
+  await expect(approval).toBeVisible();
+  await approval.getByRole("button", { name: "拒否", exact: true }).click();
+  await approval.getByRole("button", { name: "拒否する", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText("移動を中止しました。");
+  await expect(unassignedItem(page)).toContainText(
+    "これは打ち合わせの話だった",
+  );
+
+  // 承認のカードに、移動先のタスク名と環境名を出す。許可すると移り、再読み込みなしで左ペインに出る
+  await send(page, "ツールでスレッドを移す「打ち合わせの対応」");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("タスク: スレッドを移す");
+  await expect(approval).toContainText(
+    "移動先: タスク「打ち合わせの対応」（環境: 打ち合わせの対応）",
+  );
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(main).toContainText(
+    "スレッドを「打ち合わせの対応」に移しました。",
+  );
+  await expect(taskItem(page, "打ち合わせの対応")).toContainText(
+    "これは打ち合わせの話だった",
+  );
+  await expect(unassignedItem(page)).not.toContainText(
+    "これは打ち合わせの話だった",
+  );
+  expect(page.url()).toBe(url);
+  // 入力欄の下の環境名も、読み直さずに移動先の環境に変わる
+  await expect(
+    page.getByRole("button", {
+      name: "環境: 打ち合わせの対応（詳細を開く）",
+    }),
+  ).toBeVisible();
+  // ツールの結果で、次の質問から所属タスクのツールを使えることを Claude に伝える
+  await main
+    .getByRole("button", { name: /作業の経過/ })
+    .last()
+    .click();
+  await main
+    .getByRole("button", { name: /件の手順/ })
+    .last()
+    .click();
+  await main
+    .getByText("タスク: スレッドを移す", { exact: true })
+    .last()
+    .click();
+  await expect(main).toContainText("次の質問から");
+
+  // 次の質問から、移動先のタスクの情報と、所属タスクのツールが渡る
+  await send(page, "タスクの情報を教えて");
+  await idle(page);
+  await expect(main).toContainText("タスク名: 打ち合わせの対応");
+  await expect(main).toContainText("議事録を共有した");
+  await send(page, "タスクのツールを確かめて");
+  await idle(page);
+  await expect(
+    main.getByText(/^タスクのツール: get_task, update_task/),
+  ).toBeVisible();
+});
+
 test("タスク概要に推奨アクションを出し、「実行」でその依頼を送った新しいスレッドを開く。候補が無ければ欄ごと出さない（#437）", async ({
   page,
 }) => {
@@ -10622,6 +11012,56 @@ test("タスク概要に推奨アクションを出し、「実行」でその�
   await expect(main.getByText("推奨アクション", { exact: true })).toHaveCount(
     0,
   );
+});
+
+test("推奨アクションの候補がまだ無くても、生成中は見出しと「生成中…」を出す（#496）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const section = main.getByRole("region", { name: "推奨アクション" });
+
+  // タスク概要: 初めての生成の間は、見出しと「生成中…」を出し、終わると候補に置き換える
+  await createTask(page, "初回生成の表示");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("一次面接が終わった");
+  await finishEditing(page);
+  await expect(section).toBeVisible({ timeout: 10_000 });
+  await expect(section.getByRole("status")).toHaveText("生成中…");
+  await expect(section.getByRole("listitem")).toHaveCount(0);
+  await expect(section.getByRole("listitem")).toHaveCount(2, {
+    timeout: 10_000,
+  });
+  await expect(section.getByText("生成中…")).toHaveCount(0);
+  await expect(section.getByText("更新中…")).toHaveCount(0);
+
+  // 生成した結果が 0 件なら、生成が終わると欄ごと消える
+  await createTask(page, "推奨なしの初回生成");
+  await page
+    .getByRole("textbox", { name: "進捗メモ" })
+    .fill("推奨なし: 今は待つだけ");
+  await finishEditing(page);
+  await expect(section.getByRole("status")).toHaveText("生成中…", {
+    timeout: 10_000,
+  });
+  await expect(section).toHaveCount(0, { timeout: 10_000 });
+
+  // スレッド: 回答が終わったあとの初めての生成の間も、見出しと「生成中…」を出す
+  const chat = page.getByRole("region", { name: "メインのチャット" });
+  const threadSection = chat.getByRole("region", { name: "推奨アクション" });
+  await openTask(page, "初回生成の表示");
+  await newChat(page);
+  await send(page, "設計案を整理して");
+  await expect(chat).toContainText("了解: 設計案を整理して");
+  await idle(page);
+  await expect(threadSection.getByRole("status")).toHaveText("生成中…", {
+    timeout: 10_000,
+  });
+  await expect(threadSection.getByRole("listitem")).toHaveCount(2, {
+    timeout: 10_000,
+  });
+  await expect(threadSection.getByText("生成中…")).toHaveCount(0);
 });
 
 test("推奨アクションを既存のスレッドで実行すると、選んだスレッドの続きとして送り、生成中なら予約にする（#446）", async ({
@@ -10783,7 +11223,10 @@ test("スレッドの推奨アクションは生成中には出さず、生成�
   await send(page, "最初の確認");
   await expect(main).toContainText("了解: 最初の確認");
   await idle(page);
-  await expect(section).toBeVisible({ timeout: 10_000 });
+  // 候補が出るまで待つ（生成中は候補が無くても欄と「生成中…」を出す。#496）
+  await expect(section.getByRole("listitem")).toHaveCount(2, {
+    timeout: 10_000,
+  });
   await expect(section.getByText("更新中…")).toHaveCount(0, {
     timeout: 10_000,
   });

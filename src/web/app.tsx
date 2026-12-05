@@ -39,6 +39,7 @@ import { Button } from "./components/ui/button.tsx";
 import { UsageDialog } from "./components/usage-dialog.tsx";
 import { WikiView } from "./components/wiki-view.tsx";
 import { AgentsContext } from "./lib/agents.ts";
+import { useAnswerNotices } from "./lib/answer-notices.ts";
 import {
   type AnswerToggleTarget,
   answerToggleAvailability,
@@ -366,6 +367,17 @@ export const App = ({ api }: { api: ApiClient }) => {
     messages: ChatUIMessage[];
   }>();
   const [loadError, setLoadError] = useState<string>();
+  // 開いている会話の所属タスクが画面の外で変わったら（Claude がスレッドを移したときなど。#494）、
+  // 取り直した一覧に合わせる（入力欄の下の環境名・タスクの情報を読み直さずに変える）
+  useEffect(() => {
+    setCurrent((previous) => {
+      if (previous === undefined) return previous;
+      const listed = chats.find((chat) => chat.id === previous.chat.id);
+      return listed === undefined || listed.taskId === previous.chat.taskId
+        ? previous
+        : { ...previous, chat: { ...previous.chat, taskId: listed.taskId } };
+    });
+  }, [chats]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -504,6 +516,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     [navigate, api, refreshChats],
   );
+  // 回答完了の通知を、開いているタブからブラウザの通知で出す。クリックでそのスレッドを開く（#495）
+  useAnswerNotices(api, select);
 
   const searchChats = useCallback(
     (q: string) => api.search.query({ q }),

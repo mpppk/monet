@@ -16,13 +16,15 @@ import {
   type EnvironmentRepository,
   type EnvironmentSummary,
 } from "../db/environment-repository.ts";
-import type { TaskRow, TaskStatus } from "../db/schema.ts";
+import type { TaskAutoStartVia, TaskRow, TaskStatus } from "../db/schema.ts";
 import type {
   TagNotFoundError,
   TagRepository,
   TaskTag,
 } from "../db/tag-repository.ts";
 import {
+  ChecklistFullError,
+  ChecklistItemNotFoundError,
   TaskLinkNotFoundError,
   TaskNotFoundError,
   type TaskRepository,
@@ -93,6 +95,13 @@ export type DesktopToolDeps = {
   /** タスクを作ったときに呼ぶ（monet のスレッドのツールで作ったとき、タグの自動割り当てに使う。#436）。 */
   onTaskCreated?: (taskId: string) => void;
   /**
+   * 作ったタスクの作業の開始を待ちに入れる（「タスク作成時に作業を開始」。#503）。
+   * 設定がオフなら undefined、待ちに入れたら始める作業を返す。
+   */
+  requestAutoStart?:
+    | ((task: TaskRow) => TaskAutoStartVia | undefined)
+    | undefined;
+  /**
    * タスクの情報に、Wiki を読むツール（list_pages・read_page）の案内を添えるか。
    * これらのツールを持たない monet のスレッドから使うときは false にする（#436）。既定は true。
    */
@@ -101,6 +110,13 @@ export type DesktopToolDeps = {
 
 const fail = (reason: string) =>
   Result.fail(new DesktopToolInputError({ reason }));
+
+/** 作成時に始める作業を待ちに入れたときに、結果に添える文（#503）。 */
+const AUTO_START_TEXT: Record<TaskAutoStartVia, string> = {
+  goal: "「タスク作成時に作業を開始」がオンなので、ゴールの実行の開始を受け付けました（monet が新しいスレッドで始めます。結果はタスク概要で確認できます）。",
+  recommendation:
+    "「タスク作成時に作業を開始」がオンなので、作業の開始を受け付けました（ゴールが空なので、monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
+};
 
 /** create_task で一度に追加できる関連リンクの数（#309）。 */
 export const MAX_CREATE_LINKS = 20;
@@ -116,7 +132,8 @@ export const desktopToolErrorText = (error: DesktopToolError): string => {
     error instanceof TaskToolInputError ||
     error instanceof DirectoryNotFoundError ||
     error instanceof RelativeDirectoryError ||
-    error instanceof TaskWithoutWikiError
+    error instanceof TaskWithoutWikiError ||
+    error instanceof ChecklistFullError
   ) {
     return error.message;
   }
@@ -128,6 +145,9 @@ export const desktopToolErrorText = (error: DesktopToolError): string => {
   }
   if (error instanceof TaskLinkNotFoundError) {
     return "関連リンクが見つかりません。get_task で id を確かめてください。";
+  }
+  if (error instanceof ChecklistItemNotFoundError) {
+    return "チェック項目が見つかりません。get_task で id を確かめてください。";
   }
   return `monet のデータを読み書きできませんでした: ${error.message}`;
 };
@@ -363,8 +383,9 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     Result.pipe(
       Result.do(),
       Result.bind("links", () => tasks.listLinks(task.id)),
+      Result.bind("checklist", () => tasks.listChecklistItems(task.id)),
       Result.bind("environments", () => environmentNames()),
-      Result.map(({ links, environments: byId }) => {
+      Result.map(({ links, checklist, environments: byId }) => {
         const environment = byId.get(task.environmentId ?? "");
         const wikiId = wikiIdOf(task);
         return toJson({
@@ -379,6 +400,11 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
             id: link.id,
             label: link.label,
             url: link.url,
+          })),
+          checklist: checklist.map((item) => ({
+            id: item.id,
+            text: item.body,
+            done: item.done,
           })),
           wiki:
             wikiId === null
@@ -502,18 +528,36 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
               ),
             ),
           );
-    if (Result.isSuccess(tagged)) deps.onTaskCreated?.(tagged.value.id);
+    if (Result.isSuccess(tagged)) {
+      deps.onTaskCreated?.(tagged.value.id);
+      const via = deps.requestAutoStart?.(tagged.value);
+      if (via !== undefined) autoStartOf.set(tagged.value.id, via);
+    }
     return tagged;
+  };
+
+  /** 作成時に始める作業を待ちに入れたタスク（結果の文に添える。#503）。 */
+  const autoStartOf = new Map<string, TaskAutoStartVia>();
+  const autoStartText = (taskId: string): string | undefined => {
+    const via = autoStartOf.get(taskId);
+    autoStartOf.delete(taskId);
+    return via === undefined ? undefined : AUTO_START_TEXT[via];
   };
 
   const createAndDescribe = (input: CreateTaskInput) => {
     const links = input.links?.length ?? 0;
     return Result.pipe(
       createOne(input),
-      Result.andThen(describeTask),
-      Result.map((text) =>
+      Result.andThen((task) =>
+        Result.pipe(
+          describeTask(task),
+          Result.map((text) => ({ text, autoStart: autoStartText(task.id) })),
+        ),
+      ),
+      Result.map(({ text, autoStart }) =>
         [
           "タスクを作成しました。",
+          autoStart,
           links > 0
             ? `関連リンクを ${links} 件追加しました（id は下の関連リンクの一覧にあります）。`
             : undefined,
@@ -736,7 +780,12 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
                 ? {
                     ok: true as const,
                     taskId: created.value.id,
-                    detail: `「${created.value.name}」${(item.links?.length ?? 0) > 0 ? `（関連リンク ${item.links?.length} 件）` : ""}`,
+                    detail: [
+                      `「${created.value.name}」${(item.links?.length ?? 0) > 0 ? `（関連リンク ${item.links?.length} 件）` : ""}`,
+                      autoStartText(created.value.id),
+                    ]
+                      .filter((part) => part !== undefined)
+                      .join(" "),
                   }
                 : {
                     ok: false as const,
@@ -797,6 +846,26 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
         createTaskToolHandlers(deps, task.id).updateLink(input),
+      ),
+
+    /** チェック項目を足す（#501）。 */
+    addChecklistItems: (input: {
+      task_id?: string | undefined;
+      items: readonly string[];
+    }): Result.Result<string, DesktopToolError> =>
+      withTask(input.task_id, (task) =>
+        createTaskToolHandlers(deps, task.id).addChecklistItems(input),
+      ),
+
+    /** チェック項目にチェックを付ける・外す、本文を変える（#501）。 */
+    updateChecklistItem: (input: {
+      task_id?: string | undefined;
+      id: string;
+      done?: boolean | undefined;
+      text?: string | undefined;
+    }): Result.Result<string, DesktopToolError> =>
+      withTask(input.task_id, (task) =>
+        createTaskToolHandlers(deps, task.id).updateChecklistItem(input),
       ),
 
     listPages: (input: {

@@ -23,6 +23,7 @@ import { ColumnStack } from "./column-stack.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
 import { RecommendedActions } from "./recommended-actions.tsx";
 import { TaskTags } from "./tags.tsx";
+import { TaskChecklist } from "./task-checklist.tsx";
 import { TaskLinks } from "./task-links.tsx";
 import { TaskNotes, useTaskNotes } from "./task-notes.tsx";
 import { TaskPriorityIcon } from "./task-priority-icon.tsx";
@@ -241,6 +242,16 @@ export const TaskOverview = ({
               }}
             />
           )}
+          {task.autoStart !== undefined && (
+            <AutoStartNotice
+              autoStart={task.autoStart}
+              onOpenChat={onOpenChat}
+              onDismiss={async () => {
+                await api.tasks.dismissAutoStart({ id: task.id });
+                await onChanged();
+              }}
+            />
+          )}
           {notice !== undefined && (
             <p
               role="alert"
@@ -298,6 +309,15 @@ export const TaskOverview = ({
           task={task}
           onChanged={onChanged}
           onOpenChat={onOpenChat}
+        />
+
+        {/* チェックリスト（#501）は閲覧モードでもその場で操作できる */}
+        <TaskChecklist
+          key={`checklist:${task.id}`}
+          api={api}
+          taskId={task.id}
+          revision={`${task.checklist.total}:${String(task.checklist.updatedAt)}`}
+          onChanged={onChanged}
         />
 
         {/* 推奨アクション（#437）は閲覧モードだけに出す。候補が無ければ欄ごと出さない */}
@@ -453,6 +473,85 @@ const ArchivedNotice = ({
         </p>
       )}
     </section>
+  );
+};
+
+/** MCP で作ったときに始めた作業の状態（#503）。始めた・始められなかったら「閉じる」で消せる。 */
+const AutoStartNotice = ({
+  autoStart,
+  onOpenChat,
+  onDismiss,
+}: {
+  autoStart: NonNullable<TaskDto["autoStart"]>;
+  onOpenChat: (chatId: string) => void;
+  onDismiss: () => Promise<void>;
+}) => {
+  const dismiss = (
+    <button
+      type="button"
+      className="shrink-0 text-xs underline"
+      onClick={() => void onDismiss().catch(() => {})}
+    >
+      閉じる
+    </button>
+  );
+  if (autoStart.state === "pending" || autoStart.state === "starting") {
+    return (
+      <div
+        role="status"
+        data-auto-start-state={autoStart.state}
+        className="flex items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-muted-foreground text-sm"
+      >
+        <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+        <span>
+          {autoStart.via === "goal"
+            ? "「タスク作成時に作業を開始」で、ゴールの実行を始めています…"
+            : autoStart.via === "recommendation"
+              ? "「タスク作成時に作業を開始」で、推奨アクションを作って作業を始めています…"
+              : "「タスク作成時に作業を開始」で、作業を始めるのを待っています…（同時に生成できる数の上限に達しているときは、空くまで待ちます）"}
+        </span>
+      </div>
+    );
+  }
+  if (autoStart.state === "started") {
+    const chatId = autoStart.chatId;
+    return (
+      <div
+        role="status"
+        data-auto-start-state="started"
+        className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-sm"
+      >
+        <span className="min-w-0 flex-1 break-words">
+          {autoStart.via === "goal"
+            ? "作成時にゴールの実行を始めました。"
+            : `作成時に推奨アクション「${autoStart.actionTitle ?? ""}」を新しいスレッドで始めました。`}
+        </span>
+        {chatId !== null && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => onOpenChat(chatId)}
+          >
+            スレッドを開く
+          </Button>
+        )}
+        {dismiss}
+      </div>
+    );
+  }
+  return (
+    <div
+      role="alert"
+      data-auto-start-state="failed"
+      className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive text-sm"
+    >
+      <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1 break-words">
+        作成時に作業を始められませんでした: {autoStart.reason ?? "（理由不明）"}
+      </span>
+      {dismiss}
+    </div>
   );
 };
 

@@ -43,4 +43,69 @@ describe("monet の画面がアクティブか（#350）", () => {
     // 承認待ちでない会話は出さない
     expect(presence.claimApprovalNotice("unknown")).toBe(false);
   });
+
+  describe("回答完了の通知をタブに出させる（#495）", () => {
+    test("通知を出せるタブが無ければ、すぐにサーバの通知に任せる", async () => {
+      const presence = createPresence();
+      expect(
+        await presence.offerAnswerNotice({
+          chatId: "c",
+          title: "t",
+          body: "b",
+        }),
+      ).toBe(false);
+      // 開いていても、通知を許可していないタブだけなら任せない
+      presence.report("a", false, false);
+      expect(
+        await presence.offerAnswerNotice({
+          chatId: "c",
+          title: "t",
+          body: "b",
+        }),
+      ).toBe(false);
+      expect(presence.claimAnswerNotices()).toEqual([]);
+    });
+
+    test("通知を出せるタブがあれば、最初に問い合わせたタブにだけ渡す", async () => {
+      const presence = createPresence();
+      presence.report("a", false, true);
+      const offered = presence.offerAnswerNotice({
+        chatId: "c1",
+        title: "t",
+        body: "設計の相談",
+      });
+      expect(presence.claimAnswerNotices()).toEqual([
+        { chatId: "c1", title: "t", body: "設計の相談" },
+      ]);
+      expect(await offered).toBe(true);
+      // ほかのタブ（2 回目の問い合わせ）には渡さない
+      expect(presence.claimAnswerNotices()).toEqual([]);
+    });
+
+    test("時間内にタブが受け取らなければサーバの通知に任せ、あとから問い合わせても渡さない", async () => {
+      const presence = createPresence({ claimMs: 10 });
+      presence.report("a", false, true);
+      const offered = presence.offerAnswerNotice({
+        chatId: "c1",
+        title: "t",
+        body: "b",
+      });
+      expect(await offered).toBe(false);
+      expect(presence.claimAnswerNotices()).toEqual([]);
+    });
+
+    test("知らせが途絶えたタブは、通知を出せるタブとして数えない", async () => {
+      let now = 0;
+      const presence = createPresence({ ttlMs: 1000, now: () => now });
+      presence.report("a", false, true);
+      now = 1500;
+      expect(
+        await presence.offerAnswerNotice({
+          chatId: "c",
+          title: "t",
+          body: "b",
+        }),
+      ).toBe(false);
+    });
+  });
 });
