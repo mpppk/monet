@@ -1,6 +1,6 @@
 import path from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import { version } from "../../src/version.ts";
+import { expect, type Locator, type Page, test } from "./fixtures.ts";
 
 const TOKEN = "e2e-token";
 
@@ -28,10 +28,23 @@ const newChat = async (page: Page) => {
             .last()
         : tree.locator("li[data-unassigned]");
   const row = owner.locator(":scope > div.group");
-  await row.hover();
-  await row.getByRole("button", { name: /に新しいスレッド$/ }).click();
+  await hoverAndClick(
+    row,
+    row.getByRole("button", { name: /に新しいスレッド$/ }),
+  );
   await expect(page).not.toHaveURL(before);
   await expect(page).toHaveURL(/\/c\/.+/);
+};
+
+/**
+ * 行にマウスを乗せて、乗せている間だけ出るボタンを押す。
+ * 左ペインが描き直されて行が動くと、マウスが外れてボタンが隠れるので、乗せ直してやり直す。
+ */
+const hoverAndClick = async (row: Locator, button: Locator) => {
+  await expect(async () => {
+    await row.hover();
+    await button.click({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
 };
 
 const send = async (page: Page, text: string) => {
@@ -1282,8 +1295,10 @@ const unassignedItem = (page: Page) =>
 
 /** 行にホバーして、行の操作を押す。 */
 const rowAction = async (row: ReturnType<typeof treeRow>, label: string) => {
-  await row.hover();
-  await row.getByRole("button", { name: label, exact: true }).click();
+  await hoverAndClick(
+    row,
+    row.getByRole("button", { name: label, exact: true }),
+  );
 };
 
 /** 「未所属のスレッド」の行から新しいスレッドを作る。 */
@@ -2619,15 +2634,16 @@ test("回答中の用語から説明を開き、Wiki へ移って回答に戻れ
   // 回答のあとの処理（用語の自動作成など）で回答が描き直されると、用語のボタンが作り直されて
   // フォーカスが外れることがあるので、フォーカスからやり直す
   const openInPane = card.getByRole("button", { name: "サイドパネルで開く" });
+  const termPane = page.getByRole("complementary", { name: "ノート" });
   await expect(async () => {
     await terms.nth(1).focus();
     await expect(card).toBeVisible({ timeout: 1_000 });
     await expect(openInPane).toBeVisible({ timeout: 1_000 });
     await page.keyboard.press("Tab");
     await expect(openInPane).toBeFocused({ timeout: 1_000 });
+    await page.keyboard.press("Enter");
+    await expect(termPane).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 10_000 });
-  await page.keyboard.press("Enter");
-  const termPane = page.getByRole("complementary", { name: "ノート" });
   await expect(termPane).toContainText("主体・関係・対象の 3 つ組。");
   await expect(card).toHaveCount(0);
   expect(page.url()).toBe(chatUrl);
@@ -4182,8 +4198,13 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await expect(page.locator("[data-task-card] select")).toHaveCount(0);
 
   // ドラッグ＆ドロップで移すと保存し、再読み込みしても移動先の列に出る
-  await card(page, "カンバンA").dragTo(column(page, "保留"));
-  await expect(column(page, "保留")).toContainText("カンバンA");
+  // （失敗の通知が消えるなどして列がずれると、ドロップが外れることがあるのでやり直す）
+  await expect(async () => {
+    await card(page, "カンバンA").dragTo(column(page, "保留"));
+    await expect(column(page, "保留")).toContainText("カンバンA", {
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 10_000 });
   await page.reload();
   await expect(column(page, "保留")).toContainText("カンバンA");
   await expect(column(page, "進行中")).not.toContainText("カンバンA");
@@ -5429,7 +5450,7 @@ test("メインの現在地を維持したまま、入力欄から分岐に送�
 
   // 生成中は、生成が終わった最後の回答から分岐して、回答を待たずに次々と送れる。
   // HEAD（生成中のターン）は動かさず、予約にもしない
-  await mainInput.fill("ゆっくり数えて");
+  await mainInput.fill("じっくり数えて");
   await mainInput.press("Enter");
   const stopMain = main.getByRole("button", { name: "停止" });
   await expect(stopMain).toBeVisible();
@@ -5475,7 +5496,7 @@ test("メインの現在地を維持したまま、入力欄から分岐に送�
   await expect(
     main.getByText("メインの続き", { exact: true }).first(),
   ).toBeVisible();
-  await expect(main.getByText("ゆっくり数えて")).toHaveCount(0);
+  await expect(main.getByText("じっくり数えて")).toHaveCount(0);
 
   // 最初の回答の生成中は、生成が終わった回答が無いので送らずに理由を出す
   await newChat(page);
@@ -5519,7 +5540,7 @@ test("生成中も、生成が終わった回答の「ここから分岐」か�
   const chatUrl = page.url();
 
   // C の生成中に、A の「ここから分岐」から送る（A には分岐がまだ無いので、押すとすぐ書き始める）
-  await send(page, "ゆっくり数えて");
+  await send(page, "じっくり数えて");
   await expect(stopMain).toBeVisible();
   await main
     .getByRole("button", { name: /^回答を開く/ })
@@ -5532,7 +5553,7 @@ test("生成中も、生成が終わった回答の「ここから分岐」か�
   await expect(main.getByTestId("branch-origin")).toContainText("了解: 質問A");
   // 現在地（HEAD）と生成中の回答は隠さない
   await expect(main.getByText("質問B", { exact: true })).toBeVisible();
-  await expect(main.getByText("ゆっくり数えて")).toBeVisible();
+  await expect(main.getByText("じっくり数えて")).toBeVisible();
   await expect(stopMain).toBeVisible();
   await mainInput.fill("Aからの分岐");
   await mainInput.press("Enter");
@@ -5552,7 +5573,7 @@ test("生成中も、生成が終わった回答の「ここから分岐」か�
   await startBranch(page, fromAMenu);
   await expect(sideNotice).toBeVisible();
   await mainInput.fill("終わったあとのAからの分岐");
-  await expect(stopMain).toBeHidden({ timeout: 15_000 });
+  await expect(stopMain).toBeHidden({ timeout: 20_000 });
   await expect(sideNotice).toBeVisible();
   await mainInput.press("Enter");
   await expect(side.getByText("了解: 終わったあとのAからの分岐")).toBeVisible();
@@ -5566,7 +5587,7 @@ test("生成中も、生成が終わった回答の「ここから分岐」か�
   await expect(main.getByText("了解: Aからの分岐")).toBeVisible();
   await expect(main.getByText("質問A", { exact: true })).toBeVisible();
   await expect(main.getByText("質問B", { exact: true })).toHaveCount(0);
-  await expect(main.getByText("ゆっくり数えて")).toHaveCount(0);
+  await expect(main.getByText("じっくり数えて")).toHaveCount(0);
 });
 
 test("現在地を維持した送信が同時に生成できる数の上限を超えたら、理由を出して入力を残す（#225）", async ({
@@ -6175,6 +6196,19 @@ test("モデル選択の最初の階層にシリーズを並べ、残りは「�
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(model).toBeFocused();
+
+  // マウスを乗せて開いた第 2 階層は、続けてクリックしても閉じない。もう一度押すと閉じる
+  await model.click();
+  const othersTrigger = menu.getByRole("menuitem", { name: "その他のモデル" });
+  await othersTrigger.hover();
+  await expect(others).toBeVisible();
+  await othersTrigger.click();
+  await expect(others).toBeVisible();
+  await othersTrigger.click();
+  await expect(others).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await model.focus();
 
   // キーボードで第 2 階層のバージョン指定のモデルを選ぶ
   await page.keyboard.press("ArrowDown");
@@ -6803,7 +6837,8 @@ test("ノートの変更履歴・差分・復元、元に戻す / やり直す�
     .getByRole("dialog")
     .getByRole("button", { name: "削除", exact: true })
     .click();
-  await page.getByText("削除したノート（1）").click();
+  // 回答の取り消しで消えた「新語」と合わせて 2 件
+  await page.getByText("削除したノート（2）").click();
   await page
     .getByRole("list", { name: "削除したノート" })
     .getByRole("button", { name: "委託" })
@@ -10543,7 +10578,20 @@ test("左ペインのタスク・スレッド行はハイライト範囲全体�
     },
   ) => {
     await locator.scrollIntoViewIfNeeded();
-    const box = await locator.boundingBox();
+    // 行の上端・下端の 1px を押すので、左ペインの更新（タイトルの付与など）で位置が動いている間は待つ
+    let box = await locator.boundingBox();
+    await expect(async () => {
+      const next = await locator.boundingBox();
+      const stable =
+        box !== null &&
+        next !== null &&
+        box.x === next.x &&
+        box.y === next.y &&
+        box.width === next.width &&
+        box.height === next.height;
+      box = next;
+      expect(stable).toBe(true);
+    }).toPass({ timeout: 5_000 });
     if (box === null) throw new Error("行の位置を取れませんでした");
     const { x, y } = point(box);
     await page.mouse.click(x, y);
@@ -12164,7 +12212,14 @@ test("入力欄の下書きは、会話・タスクごとに画面を移って�
   await expect(
     side.getByText("引用への書きかけ", { exact: true }).last(),
   ).toBeVisible();
-  await idle(page);
+  // サイドチャットの生成が終わってから書く（idle はメインのチャットしか見ない）
+  await expect(side.locator("[data-assistant-message]")).toHaveCount(1);
+  await expect(
+    side
+      .getByRole("button", { name: "送信", exact: true })
+      .or(side.locator('[data-testid="open-composer"]:not([data-busy])'))
+      .first(),
+  ).toBeVisible({ timeout: 15_000 });
   // サイドチャットの会話の入力欄も、閉じて開き直すと残る
   await openSideComposer(side);
   await sideInput.fill("サイドの続きの書きかけ");

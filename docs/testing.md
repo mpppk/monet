@@ -6,6 +6,12 @@
 | E2E テスト | `bun run test:e2e` | 実行する | Playwright で本物の Web UI を動かす。Claude はモック（`test/e2e/scripted-query.ts` の台本どおりに応答する）。送信、リロード後の再開、承認、停止・再生成・編集、会話の管理を確認する |
 | 実機の結合テスト | `bun run test:live` | 実行しない | 実際の `claude` を使う。`MONET_LIVE=1` のときだけ動き、普段の `bun test` では skip される |
 
+## E2E テスト（`test/e2e/`）
+
+- テストは並列に流す（CI は 4 ワーカー）。E2E サーバ（`test/e2e/server.ts`、インメモリ DB）は `test/e2e/fixtures.ts` がワーカーごとに 1 つ起動するので、テストは `@playwright/test` ではなく `./fixtures.ts` から `test` / `expect` を import する
+- DB は同じワーカーのテストで共有する。どのテストと同じワーカーになるかは実行ごとに変わるので、ほかのテストが作ったタスク・スレッドや設定に頼らない（あっても通るように書く）
+- サーバは本番と同じ圧縮したバンドルで配信する（`NODE_ENV=production`）。開発モードのバンドルは大きく、ページを開くたびに読み込みに時間がかかる
+
 ## 実機の結合テスト（`test/live/`）
 
 前提: `claude` がインストールされていて、ログイン済みであること。haiku を使い、サブスクの利用枠を少し消費する（1 回あたり 30 秒ほど）。
