@@ -86,7 +86,8 @@ export const PromptCacheMark = ({
       title={`${label}（${new Date(expiresAt).toLocaleTimeString()} まで。目安です）`}
       data-prompt-cache={long ? "long" : "short"}
       className={cn(
-        "size-2 shrink-0 rounded-full border border-emerald-500",
+        // relative: 行全体を覆うボタンの ::before より上に出し、title を読めるようにする
+        "relative size-2 shrink-0 rounded-full border border-emerald-500",
         long
           ? "bg-emerald-500"
           : "bg-linear-to-r from-50% from-emerald-500 to-50% to-transparent",

@@ -232,13 +232,14 @@ const ChatItem = ({
             </span>
           )}
           <ChatStatusBadge status={chat.status} />
-          {/* 生成中・承認待ちは、その表示を優先する（#515） */}
-          {chat.status !== "running" && chat.status !== "awaiting_approval" && (
-            <PromptCacheMark expiresAt={cacheExpiresAt} now={now} />
-          )}
           {unread && chat.status === "idle" && <UnreadDot />}
         </span>
       </button>
+      {/* 生成中・承認待ちは、その表示を優先する。ボタンの外に置き、スレッド名（ボタンの名前）に
+          キャッシュの残りを混ぜない（#515） */}
+      {chat.status !== "running" && chat.status !== "awaiting_approval" && (
+        <PromptCacheMark expiresAt={cacheExpiresAt} now={now} />
+      )}
       <div className="relative hidden shrink-0 group-hover:flex group-focus-within:flex">
         <Button
           variant="ghost"
