@@ -8677,6 +8677,8 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await expect(details).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(usage).toContainText("未取得");
+  // まだ回答が無いので、キャッシュの内訳は出さない（#516）
+  await expect(details.getByTestId("prompt-cache-breakdown")).toHaveCount(0);
   await expect(details).toContainText("詳細の検証");
   await expect(details).toContainText("詳細を確かめる");
   await expect(details.getByRole("link", { name: "仕様" })).toHaveAttribute(
@@ -8695,6 +8697,15 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await idle(page);
   await toggle.click();
   await expect(usage).toContainText("16,500 / 200,000 トークン");
+  // 最後のリクエストのキャッシュの内訳（#516）
+  const cacheTable = details
+    .getByTestId("prompt-cache-breakdown")
+    .getByRole("table", { name: "最後のリクエストのプロンプトキャッシュ" });
+  await expect(cacheTable.getByRole("row")).toHaveText([
+    "読み込み0",
+    "書き込み（TTL 1 時間）100",
+    "キャッシュなし10",
+  ]);
   // 内訳（システム指示・ツールなど）は畳んでおき、「内訳」で開く
   const breakdown = usage.getByRole("button", { name: "内訳" });
   await expect(breakdown).toHaveAttribute("aria-expanded", "false");
@@ -12357,6 +12368,38 @@ test("会話のディレクトリの外を読む承認で「このフォルダ�
   await expect(
     main.getByText(`${tests}/d.ts: 許可`, { exact: true }),
   ).toBeVisible();
+});
+
+test("左ペインのスレッドに、プロンプトキャッシュの残りを 10 分以上・10 分以下・無しの 3 段階で出す（#515）", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  await createTask(page, "キャッシュの印");
+  await newChat(page);
+  const row = sidebarTree(page)
+    .locator("div.group")
+    .filter({
+      has: page.locator(
+        '[aria-label^="「キャッシュの印の確認"][aria-label$="」の名前を変える"]',
+      ),
+    });
+  const mark = row.getByRole("img", { name: /^キャッシュの残り/ });
+
+  // モックの Claude は 1 時間の TTL で書き込む
+  await send(page, "キャッシュの印の確認");
+  await idle(page);
+  await expect(mark).toHaveAccessibleName("キャッシュの残り: 10 分以上");
+  await expect(mark).toHaveAttribute("data-prompt-cache", "long");
+  await expect(mark).toHaveAttribute("title", /^キャッシュの残り: 10 分以上/);
+
+  // 10 分を切ると印を変え、期限を過ぎると消す
+  await page.clock.fastForward("51:00");
+  await expect(mark).toHaveAccessibleName("キャッシュの残り: 10 分以下");
+  await expect(mark).toHaveAttribute("data-prompt-cache", "short");
+  await page.clock.fastForward("10:00");
+  await expect(mark).toHaveCount(0);
+  await expect(row).toBeVisible();
 });
 
 test("長文を書くときは入力欄が書いた分だけ広がり、「入力欄を広げる」で大きくできる。送ると元に戻る（#518）", async ({

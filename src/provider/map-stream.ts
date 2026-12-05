@@ -28,6 +28,11 @@ export type PromptCacheObservation = {
   cacheWrite5mTokens: number;
   /** TTL 1 時間で書き込んだトークン。 */
   cacheWrite1hTokens: number;
+  /**
+   * キャッシュを使わずに読んだ入力トークン（message_start の usage.input_tokens。#516）。
+   * 残すようにする前の回答には無い。
+   */
+  uncachedInputTokens?: number;
 };
 
 /** finish の providerMetadata["claude-code"] に入れる値。 */
@@ -80,6 +85,7 @@ export const toModelUsageTotals = (
 };
 
 type MessageStartUsage = {
+  input_tokens?: number | null;
   cache_read_input_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
   cache_creation?: {
@@ -296,6 +302,9 @@ export class StreamMapper {
       // 内訳が無ければ TTL を決めない（5 分・1 時間の両方に入れて「混在」扱いにする）
       cacheWrite5mTokens: write5m ?? (write1h === undefined ? write : 0),
       cacheWrite1hTokens: write1h ?? (write5m === undefined ? write : 0),
+      ...(typeof usage.input_tokens === "number"
+        ? { uncachedInputTokens: usage.input_tokens }
+        : {}),
     };
   }
 
