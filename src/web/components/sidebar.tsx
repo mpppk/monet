@@ -74,7 +74,11 @@ import {
   unassignedFilterOf,
 } from "../lib/thread-filter.ts";
 import { cn } from "../lib/utils.ts";
-import { ChatStatusBadge, UnreadDot } from "./chat-status-badge.tsx";
+import {
+  ChatStatusBadge,
+  PromptCacheMark,
+  UnreadDot,
+} from "./chat-status-badge.tsx";
 import {
   type EnvironmentDialog,
   EnvironmentDialogs,
@@ -102,6 +106,16 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
+/** スレッドの会話のうち、キャッシュがいちばん長く残る期限（#515）。 */
+const latestCacheExpiry = (
+  branches: readonly ChatDto[],
+): number | undefined => {
+  const expiries = branches.flatMap((chat) =>
+    chat.promptCacheExpiresAt === undefined ? [] : [chat.promptCacheExpiresAt],
+  );
+  return expiries.length === 0 ? undefined : Math.max(...expiries);
+};
+
 const ChatItem = ({
   chat,
   selected,
@@ -111,8 +125,14 @@ const ChatItem = ({
   onArchive,
   branchCount = 1,
   unread = false,
+  cacheExpiresAt,
+  now = 0,
 }: {
   chat: ChatDto;
+  /** スレッドのプロンプトキャッシュの期限（会話のうちいちばん遅いもの。#515）。 */
+  cacheExpiresAt?: number | undefined;
+  /** キャッシュの残りを数える時刻。 */
+  now?: number;
   /** まだ見ていない回答があるか（スレッド内のどれかの会話。#234）。 */
   unread?: boolean;
   /** スレッドをアーカイブする・復元する（#256）。 */
@@ -215,6 +235,11 @@ const ChatItem = ({
           {unread && chat.status === "idle" && <UnreadDot />}
         </span>
       </button>
+      {/* 生成中・承認待ちは、その表示を優先する。ボタンの外に置き、スレッド名（ボタンの名前）に
+          キャッシュの残りを混ぜない（#515） */}
+      {chat.status !== "running" && chat.status !== "awaiting_approval" && (
+        <PromptCacheMark expiresAt={cacheExpiresAt} now={now} />
+      )}
       <div className="relative hidden shrink-0 group-hover:flex group-focus-within:flex">
         <Button
           variant="ghost"
@@ -630,6 +655,17 @@ export const Sidebar = ({
   request?: SidebarRequest | undefined;
 }) => {
   const [deleting, setDeleting] = useState<ChatDto>();
+  // スレッドのキャッシュの印（#515）。期限のある会話があれば、30 秒ごとに数え直す
+  const hasPromptCache = chats.some(
+    (chat) => chat.promptCacheExpiresAt !== undefined,
+  );
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!hasPromptCache) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [hasPromptCache]);
   const [savingPin, setSavingPin] = useState(false);
   const [pinError, setPinError] = useState<string>();
   const changePin = async (task: TaskDto, pinned: boolean) => {
@@ -931,6 +967,8 @@ export const Sidebar = ({
             <ChatItem
               chat={{ ...primary, status }}
               branchCount={branches.length}
+              cacheExpiresAt={latestCacheExpiry(branches)}
+              now={now}
               unread={branches.some((chat) => unreadChatIds.has(chat.id))}
               selected={branches.some((chat) => chat.id === selectedId)}
               onSelect={() => onSelect(primary.id)}
