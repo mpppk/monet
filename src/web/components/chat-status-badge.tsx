@@ -1,5 +1,6 @@
 import { Loader2 } from "lucide-react";
 import type { ChatDto } from "../../router.ts";
+import { cn } from "../lib/utils.ts";
 
 /**
  * 会話（スレッド）の状態の印。回答中・承認待ち・エラーのときだけ出す。
@@ -58,3 +59,38 @@ export const UnreadDot = () => (
     className="size-2 shrink-0 rounded-full bg-sky-500"
   />
 );
+
+/** キャッシュの残りが少ないとみなす時間（#515）。 */
+export const CACHE_SHORT_MS = 10 * 60 * 1000;
+
+/**
+ * 左ペインのスレッドに出す、プロンプトキャッシュの残り（#515）。10 分より多ければ塗りつぶしの丸、
+ * 10 分以下なら半分の丸。切れていれば何も出さない。段階は文言でも伝える（色だけに頼らない）。
+ */
+export const PromptCacheMark = ({
+  expiresAt,
+  now,
+}: {
+  expiresAt: number | undefined;
+  now: number;
+}) => {
+  if (expiresAt === undefined || expiresAt <= now) return null;
+  const long = expiresAt - now > CACHE_SHORT_MS;
+  const label = long
+    ? "キャッシュの残り: 10 分以上"
+    : "キャッシュの残り: 10 分以下";
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={`${label}（${new Date(expiresAt).toLocaleTimeString()} まで。目安です）`}
+      data-prompt-cache={long ? "long" : "short"}
+      className={cn(
+        "size-2 shrink-0 rounded-full border border-emerald-500",
+        long
+          ? "bg-emerald-500"
+          : "bg-linear-to-r from-50% from-emerald-500 to-50% to-transparent",
+      )}
+    />
+  );
+};

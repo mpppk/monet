@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   gte,
+  inArray,
   isNotNull,
   isNull,
   lte,
@@ -18,6 +19,7 @@ import {
   questionTextOf,
   quotesOf,
 } from "../chat/quote.ts";
+import type { PromptCacheObservation } from "../provider/map-stream.ts";
 import type { Db } from "./index.ts";
 import {
   type AgentId,
@@ -230,6 +232,55 @@ export const createChatRepository = (db: Db) => {
           .orderBy(desc(chats.updatedAt), desc(chats.createdAt))
           .all(),
       ),
+
+    /**
+     * 会話ごとの、回答のプロンプトキャッシュの観測値とモデル（古い順）。左ペインの印（#515）に使う。
+     * 回答の本文は読まず、メタデータから必要な値だけを取り出す。観測の無い回答は含めない。
+     */
+    listPromptCacheObservations: (
+      chatIds: readonly string[],
+    ): Result.Result<
+      Map<
+        string,
+        { cache: PromptCacheObservation; model: string | undefined }[]
+      >,
+      DatabaseError
+    > =>
+      run(() => {
+        const observed = new Map<
+          string,
+          { cache: PromptCacheObservation; model: string | undefined }[]
+        >();
+        if (chatIds.length === 0) return observed;
+        const cacheJson = sql<string>`json_extract(${messages.metadata}, '$.claudeCode.promptCache')`;
+        const rows = db
+          .select({
+            chatId: messages.chatId,
+            model: sql<
+              string | null
+            >`json_extract(${messages.metadata}, '$.model')`,
+            cache: cacheJson,
+          })
+          .from(messages)
+          .where(
+            and(
+              inArray(messages.chatId, [...chatIds]),
+              eq(messages.role, "assistant"),
+              sql`${cacheJson} is not null`,
+            ),
+          )
+          .orderBy(asc(messages.chatId), asc(messages.seq))
+          .all();
+        for (const row of rows) {
+          const list = observed.get(row.chatId) ?? [];
+          list.push({
+            cache: JSON.parse(row.cache) as PromptCacheObservation,
+            model: row.model ?? undefined,
+          });
+          observed.set(row.chatId, list);
+        }
+        return observed;
+      }),
 
     getChat: (
       chatId: string,

@@ -12305,3 +12305,35 @@ test("未所属のスレッドで、作業ディレクトリの表示から追�
   );
   await expect(main.getByText(`作業: ${src} / 追加: ${tests}`)).toHaveCount(2);
 });
+
+test("左ペインのスレッドに、プロンプトキャッシュの残りを 10 分以上・10 分以下・無しの 3 段階で出す（#515）", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  await createTask(page, "キャッシュの印");
+  await newChat(page);
+  const row = sidebarTree(page)
+    .locator("div.group")
+    .filter({
+      has: page.locator(
+        '[aria-label^="「キャッシュの印の確認"][aria-label$="」の名前を変える"]',
+      ),
+    });
+  const mark = row.getByRole("img", { name: /^キャッシュの残り/ });
+
+  // モックの Claude は 1 時間の TTL で書き込む
+  await send(page, "キャッシュの印の確認");
+  await idle(page);
+  await expect(mark).toHaveAccessibleName("キャッシュの残り: 10 分以上");
+  await expect(mark).toHaveAttribute("data-prompt-cache", "long");
+  await expect(mark).toHaveAttribute("title", /^キャッシュの残り: 10 分以上/);
+
+  // 10 分を切ると印を変え、期限を過ぎると消す
+  await page.clock.fastForward("51:00");
+  await expect(mark).toHaveAccessibleName("キャッシュの残り: 10 分以下");
+  await expect(mark).toHaveAttribute("data-prompt-cache", "short");
+  await page.clock.fastForward("10:00");
+  await expect(mark).toHaveCount(0);
+  await expect(row).toBeVisible();
+});

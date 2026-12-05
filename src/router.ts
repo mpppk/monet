@@ -12,6 +12,7 @@ import type { ApprovalBroker } from "./chat/approval-broker.ts";
 import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
 import type { BranchMerger } from "./chat/branch-merge.ts";
 import type { ChatService, ChatUIMessage } from "./chat/chat-service.ts";
+import { promptCacheExpiries } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
@@ -313,7 +314,14 @@ export type ChatDto = Pick<
   | "managesTaskId"
   /** 未所属のスレッドで Claude Code に渡す追加のディレクトリ（#509）。 */
   | "additionalDirectories"
-> & { hasSession: boolean };
+> & {
+  hasSession: boolean;
+  /**
+   * プロンプトキャッシュの推定の期限（エポックミリ秒。#515）。会話の一覧でだけ返し、
+   * 期限を過ぎた・推定できない会話には付けない。
+   */
+  promptCacheExpiresAt?: number;
+};
 
 /** クライアントに返すメッセージ（UIMessage の形）。 */
 export type MessageDto = {
@@ -2082,11 +2090,17 @@ export const router = {
       }),
   },
   chats: {
-    list: base.handler(async ({ context }) =>
-      (await unwrapForOrpc(context.chats.listChats(), ERROR_CODES)).map(
-        toChatDto,
-      ),
-    ),
+    list: base.handler(async ({ context }) => {
+      const rows = await unwrapForOrpc(context.chats.listChats(), ERROR_CODES);
+      // 左ペインのキャッシュの印（#515）。メッセージの本文は読まない
+      const expiries = promptCacheExpiries(context.chats, rows, Date.now());
+      return rows.map((row): ChatDto => {
+        const expiresAt = expiries.get(row.id);
+        return expiresAt === undefined
+          ? toChatDto(row)
+          : { ...toChatDto(row), promptCacheExpiresAt: expiresAt };
+      });
+    }),
     get: base.input(chatId).handler(async ({ context, input }) => {
       const { chat, messages } = await unwrapForOrpc(
         context.chats.getChat(input.id),

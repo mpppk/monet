@@ -43,10 +43,29 @@ export const estimatePromptCache = (
 ): PromptCacheEstimate => {
   const answers = messages.filter((m) => m.role === "assistant");
   if (answers.length === 0) return { state: "none" };
-  const observed = answers.flatMap((m) => {
-    const cache = m.metadata?.claudeCode?.promptCache;
-    return cache === undefined ? [] : [{ cache, model: m.metadata?.model }];
-  });
+  return estimateFromObservations(
+    answers.flatMap((m) => {
+      const cache = m.metadata?.claudeCode?.promptCache;
+      return cache === undefined ? [] : [{ cache, model: m.metadata?.model }];
+    }),
+    model,
+  );
+};
+
+/** 回答 1 件分の、キャッシュの観測値と、その回答のモデル。 */
+export type PromptCacheObserved = {
+  cache: PromptCacheObservation;
+  model: string | undefined;
+};
+
+/**
+ * 観測値（会話の古い順）から期限を見積もる。メッセージを読まずに済むよう、サーバでも使う（左ペインの印。#515）。
+ * 回答があることは呼び出し側で確かめる。
+ */
+export const estimateFromObservations = (
+  observed: readonly PromptCacheObserved[],
+  model: string,
+): Exclude<PromptCacheEstimate, { state: "none" }> => {
   const last = observed.at(-1);
   if (last === undefined) {
     return {
