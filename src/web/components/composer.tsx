@@ -6,6 +6,8 @@ import {
   GitBranch,
   ImagePlus,
   ListPlus,
+  Maximize2,
+  Minimize2,
   Square,
   X,
   Zap,
@@ -130,6 +132,8 @@ export const Composer = ({
   const [loading, setLoading] = useState(0);
   const [attachError, setAttachError] = useState<string>();
   const [dragging, setDragging] = useState(false);
+  /** 長文を書くために入力欄を広げているか（#518）。送ったら戻す。 */
+  const [expanded, setExpanded] = useState(false);
   /** 現在地を維持して送れなかった理由（ショートカットを押したとき）。 */
   const [branchNotice, setBranchNotice] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -238,6 +242,7 @@ export const Composer = ({
     setImages([]);
     setAttachError(undefined);
     setBranchNotice(undefined);
+    setExpanded(false);
   };
 
   const submit = async () => {
@@ -471,7 +476,13 @@ export const Composer = ({
       </span>
       <textarea
         ref={textarea}
-        className="max-h-48 min-h-10 w-full resize-none bg-transparent px-2 py-1.5 outline-none"
+        className={cn(
+          "min-h-10 w-full resize-none bg-transparent px-2 py-1.5 outline-none",
+          // ふだんは書いた分だけ広がり、画面の 4 割で止める。広げたときは画面の 6 割に固定する（#518）
+          expanded
+            ? "h-[60dvh] max-h-none"
+            : "field-sizing-content max-h-[40dvh]",
+        )}
         placeholder={queue ? "メッセージを予約" : "メッセージを入力"}
         aria-label={messageLabel}
         aria-describedby={hintId}
@@ -525,6 +536,24 @@ export const Composer = ({
           <ImagePlus />
         </Button>
         <div className="flex min-w-0 flex-1 items-center gap-1">{toolbar}</div>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground"
+          aria-label={expanded ? "入力欄を戻す" : "入力欄を広げる"}
+          aria-pressed={expanded}
+          title={
+            expanded
+              ? "入力欄を元の大きさに戻す"
+              : "長文を書くために入力欄を広げる（送ると元に戻ります）"
+          }
+          onClick={() => {
+            setExpanded((prev) => !prev);
+            textarea.current?.focus();
+          }}
+        >
+          {expanded ? <Minimize2 /> : <Maximize2 />}
+        </Button>
         {onCollapse !== undefined && (
           <Button
             variant="ghost"

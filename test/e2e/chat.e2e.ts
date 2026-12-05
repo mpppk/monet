@@ -12305,3 +12305,44 @@ test("未所属のスレッドで、作業ディレクトリの表示から追�
   );
   await expect(main.getByText(`作業: ${src} / 追加: ${tests}`)).toHaveCount(2);
 });
+
+test("長文を書くときは入力欄が書いた分だけ広がり、「入力欄を広げる」で大きくできる。送ると元に戻る（#518）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const expand = main.getByRole("button", { name: "入力欄を広げる" });
+  const restore = main.getByRole("button", { name: "入力欄を戻す" });
+  const heightOf = async () => (await box.boundingBox())?.height ?? 0;
+  const viewport = page.viewportSize()?.height ?? 0;
+
+  await newChat(page);
+  const initial = await heightOf();
+  expect(initial).toBeLessThan(60);
+
+  // 書いた分だけ広がり、画面の 4 割で止まる
+  await box.fill(
+    Array.from({ length: 40 }, (_, i) => `${i + 1} 行目`).join("\n"),
+  );
+  await expect.poll(heightOf).toBeGreaterThan(initial * 3);
+  expect(await heightOf()).toBeLessThanOrEqual(viewport * 0.4 + 1);
+
+  // 広げると画面の 6 割になり、戻すと元の上限に戻る
+  await expect(expand).toHaveAttribute("aria-pressed", "false");
+  await expand.click();
+  await expect(restore).toHaveAttribute("aria-pressed", "true");
+  await expect(box).toBeFocused();
+  await expect.poll(heightOf).toBeGreaterThan(viewport * 0.59);
+  await restore.click();
+  await expect.poll(heightOf).toBeLessThanOrEqual(viewport * 0.4 + 1);
+
+  // 広げたまま送ると、元の大きさに戻る
+  await expand.click();
+  await box.fill("広げて書いた質問");
+  await box.press("Enter");
+  await expect(main.getByText("了解: 広げて書いた質問")).toBeVisible();
+  await idle(page);
+  await expect(expand).toBeVisible();
+  await expect.poll(heightOf).toBeLessThan(60);
+});
