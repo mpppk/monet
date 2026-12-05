@@ -17,6 +17,10 @@ import type {
 import { branchLabel } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
+  type PromptCacheBreakdown,
+  promptCacheBreakdown,
+} from "../lib/prompt-cache.ts";
+import {
   formatDateTime,
   TASK_STATUS_CLASSES,
   TASK_STATUS_LABELS,
@@ -114,10 +118,58 @@ const ContextBreakdown = ({
   );
 };
 
+/**
+ * 最後のモデルリクエストのプロンプトキャッシュの内訳（#516）。キャッシュはプレフィックス単位なので、
+ * コンテキストの内訳（カテゴリ）とは分けて出す。
+ */
+const PromptCacheRows = ({ cache }: { cache: PromptCacheBreakdown }) => {
+  if (cache.state === "none") return null;
+  return (
+    <div className="flex flex-col gap-1" data-testid="prompt-cache-breakdown">
+      <p className="text-xs">キャッシュ（最後のリクエスト）</p>
+      {cache.state === "unknown" ? (
+        <p className="text-muted-foreground text-xs">
+          この会話ではキャッシュの情報を取得できていません。
+        </p>
+      ) : (
+        <>
+          <table className="w-full text-xs">
+            <caption className="sr-only">
+              最後のリクエストのプロンプトキャッシュ
+            </caption>
+            <tbody>
+              {cache.rows.map((row) => (
+                <tr key={`${row.label}-${row.note ?? ""}`}>
+                  <th scope="row" className="py-0.5 text-left font-normal">
+                    {row.label}
+                    {row.note !== undefined && (
+                      <span className="text-muted-foreground">
+                        （{row.note}）
+                      </span>
+                    )}
+                  </th>
+                  <td className="py-0.5 text-right tabular-nums">
+                    {formatTokens(row.tokens)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-muted-foreground text-xs">
+            最後の回答の、最後のモデルリクエストの値です（ツールを呼んで何度もリクエストした回答でも、途中の値は出しません）。
+          </p>
+        </>
+      )}
+    </div>
+  );
+};
+
 const ContextSection = ({
   usage,
+  cache,
 }: {
   usage: ContextUsage | null | undefined;
+  cache: PromptCacheBreakdown | undefined;
 }) => (
   <section aria-labelledby="details-context" className="flex flex-col gap-2">
     <h3 id="details-context" className="font-medium text-sm">
@@ -159,6 +211,7 @@ const ContextSection = ({
         </p>
       </div>
     )}
+    {cache !== undefined && <PromptCacheRows cache={cache} />}
   </section>
 );
 
@@ -193,8 +246,10 @@ export const SessionDetails = ({
     chatId: string;
     usage: ContextUsage | null;
     pages: ReturnType<typeof referencedPages>;
+    cache: PromptCacheBreakdown;
   }>();
   const usage = loaded?.chatId === chat.id ? loaded.usage : undefined;
+  const cache = loaded?.chatId === chat.id ? loaded.cache : undefined;
   const pages = loaded?.chatId === chat.id ? loaded.pages : [];
   const [links, setLinks] = useState<TaskLinkDto[]>([]);
   const updatedAt = new Date(chat.updatedAt).getTime();
@@ -217,10 +272,17 @@ export const SessionDetails = ({
           chatId,
           usage: nextUsage,
           pages: referencedPages(messages as ChatUIMessage[]),
+          cache: promptCacheBreakdown(messages as ChatUIMessage[]),
         });
       })
       .catch(() => {
-        if (!cancelled) setLoaded({ chatId, usage: null, pages: [] });
+        if (!cancelled)
+          setLoaded({
+            chatId,
+            usage: null,
+            pages: [],
+            cache: { state: "none" },
+          });
       });
     return () => {
       cancelled = true;
@@ -279,7 +341,7 @@ export const SessionDetails = ({
         </Button>
       </header>
       <div className="flex flex-1 flex-col gap-6 overflow-y-auto p-4">
-        <ContextSection usage={usage} />
+        <ContextSection usage={usage} cache={cache} />
 
         <section
           aria-labelledby="details-session"

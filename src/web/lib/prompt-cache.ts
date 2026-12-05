@@ -108,3 +108,57 @@ export const formatRemaining = (ms: number): string => {
   const s = String(total % 60).padStart(2, "0");
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 };
+
+/** セッション詳細に出す、最後のリクエストのキャッシュの内訳の 1 行（#516）。 */
+export type PromptCacheBreakdownRow = {
+  label: string;
+  tokens: number;
+  /** 書き込みの TTL（「TTL 1 時間」など）。 */
+  note?: string;
+};
+
+/**
+ * 会話の最後のモデルリクエストの、プロンプトキャッシュの内訳（#516）。
+ *
+ * - `observed`: 最後に観測できた回答の読み込み・書き込み・キャッシュなし
+ * - `unknown`: 回答はあるが、キャッシュの情報を取得できていない
+ * - `none`: まだ回答が無い（何も出さない）
+ */
+export type PromptCacheBreakdown =
+  | { state: "observed"; rows: PromptCacheBreakdownRow[] }
+  | { state: "unknown" }
+  | { state: "none" };
+
+export const promptCacheBreakdown = (
+  messages: readonly ChatUIMessage[],
+): PromptCacheBreakdown => {
+  const answers = messages.filter((m) => m.role === "assistant");
+  if (answers.length === 0) return { state: "none" };
+  const cache = answers
+    .map((m) => m.metadata?.claudeCode?.promptCache)
+    .findLast((observed) => observed !== undefined);
+  if (cache === undefined) return { state: "unknown" };
+  const rows: PromptCacheBreakdownRow[] = [
+    { label: "読み込み", tokens: cache.cacheReadTokens },
+  ];
+  const { cacheWrite5mTokens: write5m, cacheWrite1hTokens: write1h } = cache;
+  if (write5m > 0 && write5m === write1h) {
+    // 書き込みの TTL の内訳が無かったとき（両方に同じ値が入る）
+    rows.push({ label: "書き込み", tokens: write5m, note: "TTL 不明" });
+  } else if (write5m > 0 && write1h > 0) {
+    rows.push(
+      { label: "書き込み", tokens: write5m, note: "TTL 5 分" },
+      { label: "書き込み", tokens: write1h, note: "TTL 1 時間" },
+    );
+  } else if (write1h > 0) {
+    rows.push({ label: "書き込み", tokens: write1h, note: "TTL 1 時間" });
+  } else if (write5m > 0) {
+    rows.push({ label: "書き込み", tokens: write5m, note: "TTL 5 分" });
+  } else {
+    rows.push({ label: "書き込み", tokens: 0 });
+  }
+  if (cache.uncachedInputTokens !== undefined) {
+    rows.push({ label: "キャッシュなし", tokens: cache.uncachedInputTokens });
+  }
+  return { state: "observed", rows };
+};
