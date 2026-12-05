@@ -8677,6 +8677,8 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await expect(details).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(usage).toContainText("未取得");
+  // まだ回答が無いので、キャッシュの内訳は出さない（#516）
+  await expect(details.getByTestId("prompt-cache-breakdown")).toHaveCount(0);
   await expect(details).toContainText("詳細の検証");
   await expect(details).toContainText("詳細を確かめる");
   await expect(details.getByRole("link", { name: "仕様" })).toHaveAttribute(
@@ -8695,6 +8697,15 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await idle(page);
   await toggle.click();
   await expect(usage).toContainText("16,500 / 200,000 トークン");
+  // 最後のリクエストのキャッシュの内訳（#516）
+  const cacheTable = details
+    .getByTestId("prompt-cache-breakdown")
+    .getByRole("table", { name: "最後のリクエストのプロンプトキャッシュ" });
+  await expect(cacheTable.getByRole("row")).toHaveText([
+    "読み込み0",
+    "書き込み（TTL 1 時間）100",
+    "キャッシュなし10",
+  ]);
   // 内訳（システム指示・ツールなど）は畳んでおき、「内訳」で開く
   const breakdown = usage.getByRole("button", { name: "内訳" });
   await expect(breakdown).toHaveAttribute("aria-expanded", "false");

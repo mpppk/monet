@@ -70,7 +70,7 @@ describe("StreamMapper のプロンプトキャッシュ（#103）", () => {
     uuid: "u",
   } as unknown as SDKMessage;
 
-  test("最後のメインのリクエストについて、直前のメッセージの時刻と書き込みの内訳を残す", () => {
+  test("最後のメインのリクエストについて、直前のメッセージの時刻と書き込みの内訳・キャッシュなしの入力を残す（#516）", () => {
     let clock = 1_000;
     const mapper = new StreamMapper(() => clock);
     clock = 2_000;
@@ -78,6 +78,7 @@ describe("StreamMapper のプロンプトキャッシュ（#103）", () => {
     clock = 2_600;
     mapper.map(
       event({
+        input_tokens: 3,
         cache_read_input_tokens: 0,
         cache_creation_input_tokens: 2546,
         cache_creation: {
@@ -91,6 +92,7 @@ describe("StreamMapper のプロンプトキャッシュ（#103）", () => {
       cacheReadTokens: 0,
       cacheWrite5mTokens: 0,
       cacheWrite1hTokens: 2546,
+      uncachedInputTokens: 3,
     });
 
     // ツールのあとの次のリクエスト（読み込みだけ）で置き換わる。サブエージェントのものは無視する
