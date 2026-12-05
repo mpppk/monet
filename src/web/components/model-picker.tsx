@@ -204,6 +204,8 @@ const ModelMenu = ({
   /** 開いたときにフォーカスする項目（先頭 / 末尾）。 */
   const focusOnOpen = useRef<"first" | "last" | "selected">("selected");
   const focusOthersOnOpen = useRef(false);
+  /** 第 2 階層をマウスのホバーで開いたか。その直後のクリックでは閉じない。 */
+  const othersOpenedByHover = useRef(false);
 
   const { primary, others } = groupModels(models, model);
   const label = models.find((m) => m.value === model)?.displayName ?? model;
@@ -249,6 +251,7 @@ const ModelMenu = ({
 
   const openOthers = (focus: boolean) => {
     focusOthersOnOpen.current = focus;
+    othersOpenedByHover.current = !focus;
     setOthersOpen(true);
     if (focus && othersOpen) {
       // すでに開いているときは effect が動かないので、ここで移す
@@ -374,11 +377,18 @@ const ModelMenu = ({
                 data-selected={selectedInOthers}
                 className={cn(itemClass, othersOpen && "bg-accent")}
                 onClick={() => {
-                  if (othersOpen) setOthersOpen(false);
-                  else openOthers(true);
+                  // マウスを乗せて開いた直後のクリックは、閉じずに第 2 階層へフォーカスを移す。
+                  // ホバーで開く更新は遅れて描画されるので、クリックの時点で開いているかどうかは定まらない
+                  if (othersOpen && !othersOpenedByHover.current) {
+                    setOthersOpen(false);
+                  } else {
+                    openOthers(true);
+                  }
                 }}
                 onPointerEnter={(event) => {
-                  if (event.pointerType === "mouse") openOthers(false);
+                  if (event.pointerType === "mouse" && !othersOpen) {
+                    openOthers(false);
+                  }
                 }}
                 onKeyDown={(event) => {
                   if (

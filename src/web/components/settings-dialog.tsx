@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ClaudeStatus } from "../../claude/status.ts";
 import type { TaskEventSettings } from "../../task/task-events.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -60,18 +60,23 @@ const TaskEventsSection = ({
   const [saving, setSaving] = useState(false);
   const skillId = useId();
   const helpId = useId();
+  /** 変更した回数。読み込み中に変更したら、読み込んだ（古い）値で上書きしない。 */
+  const changes = useRef(0);
   useEffect(() => {
     if (!open) return;
     setError(undefined);
+    const started = changes.current;
     api.taskEvents
       .get()
       .then((loaded) => {
+        if (changes.current !== started) return;
         setSettings(loaded);
         setSkill(loaded.skill ?? "");
       })
       .catch(() => setError("設定を読み込めませんでした。"));
   }, [api, open]);
   const update = async (input: { enabled?: boolean; skill?: string }) => {
+    changes.current += 1;
     setError(undefined);
     setSaving(true);
     const previous = settings;
@@ -161,12 +166,17 @@ const StartGoalOnCreateSettings = ({
   const [enabled, setEnabled] = useState<boolean>();
   const [error, setError] = useState<string>();
   const helpId = useId();
+  /** 変更した回数。読み込み中に変更したら、読み込んだ（古い）値で上書きしない。 */
+  const changes = useRef(0);
   useEffect(() => {
     if (!open) return;
     setError(undefined);
+    const started = changes.current;
     api.preferences
       .startGoalOnCreate()
-      .then(setEnabled)
+      .then((loaded) => {
+        if (changes.current === started) setEnabled(loaded);
+      })
       .catch(() => setError("設定を読み込めませんでした。"));
   }, [api, open]);
   return (
@@ -182,6 +192,7 @@ const StartGoalOnCreateSettings = ({
           onChange={(event) => {
             const next = event.target.checked;
             const previous = enabled;
+            changes.current += 1;
             setEnabled(next);
             setError(undefined);
             api.preferences

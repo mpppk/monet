@@ -12,6 +12,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  *   同じタイトルのページがあれば update_page、無ければ create_page で書き、ツールの呼び出しとして流す
  * - 「承認」を含む: Bash の承認を求め、許可なら「許可されました」、拒否なら「拒否されました」と返す
  * - 「ゆっくり」を含む: 1〜40 を 1 行ずつ、150ms 間隔で流す（リロード・停止の確認用）
+ * - 「じっくり」を含む: 1〜40 を 1 行ずつ、300ms 間隔で流す（生成中に手順の多い操作をする確認用。
+ *   テストを並列に流して遅くなっても、操作の途中で生成が終わらないようにする）
  * - タグの自動割り当て（<task-tagging>）: 1 秒待ってから、タスク名にタイトルが含まれるタグの id を返す
  * - 用語抽出（<term-extraction>）: 回答の中の「」で囲まれた語を用語として JSON で返す
  * - 回答の要約（<answer-summary>）: 「要約（<回答の文字数> 文字の回答）」と返す
@@ -1159,10 +1161,10 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
-      } else if (text.includes("ゆっくり")) {
+      } else if (text.includes("ゆっくり") || text.includes("じっくり")) {
         yield* textMessage(
           Array.from({ length: 40 }, (_, i) => `${i + 1}\n`),
-          150,
+          text.includes("じっくり") ? 300 : 150,
         );
       } else if (cited.length > 0) {
         yield* textMessage(
