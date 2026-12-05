@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { isReadInWorkspace } from "../../src/chat/read-scope.ts";
+import {
+  CHROME_FILE_UPLOAD_TOOL,
+  directoriesToGrant,
+  isReadInWorkspace,
+} from "../../src/chat/read-scope.ts";
 
 const workspace = { cwd: "/work/repo", additionalDirectories: ["/docs"] };
 
@@ -63,5 +67,69 @@ describe("isReadInWorkspace", () => {
   test("Claude Code が外として渡した blockedPath があれば外", () => {
     expect(check("Grep", { pattern: "x" }, "/home/u/.netrc")).toBe(false);
     expect(check("Read", { file_path: "a.ts" }, "/work/repo/a.ts")).toBe(true);
+  });
+});
+
+describe("directoriesToGrant（#513）", () => {
+  const workspace = { cwd: "/work", additionalDirectories: ["/docs"] };
+  const grant = (
+    toolName: string,
+    input: Record<string, unknown>,
+    extra: Partial<Parameters<typeof directoriesToGrant>[0]> = {},
+  ) =>
+    directoriesToGrant({
+      toolName,
+      input,
+      workspace,
+      home: "/home/u",
+      ...extra,
+    });
+
+  test("Read はファイルの親。中を読むときは空", () => {
+    expect(grant("Read", { file_path: "~/Downloads/a.pdf" })).toEqual([
+      "/home/u/Downloads",
+    ]);
+    expect(grant("Read", { file_path: "/work/a.ts" })).toEqual([]);
+    expect(grant("Read", { file_path: "../other/a.ts" })).toEqual(["/other"]);
+  });
+
+  test("Grep・Glob は起点。ファイルを指す起点はその親。Glob の絶対の pattern は固定の部分", () => {
+    expect(grant("Grep", { pattern: "x", path: "/data/logs" })).toEqual([
+      "/data/logs",
+    ]);
+    expect(
+      grant(
+        "Grep",
+        { pattern: "x", path: "/data/app.log" },
+        { isFile: (target) => target.endsWith(".log") },
+      ),
+    ).toEqual(["/data"]);
+    expect(grant("Glob", { pattern: "/data/reports/**/*.csv" })).toEqual([
+      "/data/reports",
+    ]);
+    expect(grant("Glob", { pattern: "**/*.ts" })).toEqual([]);
+  });
+
+  test("Claude in Chrome の添付は、外のファイルの親（重複なし）", () => {
+    expect(
+      grant(CHROME_FILE_UPLOAD_TOOL, {
+        paths: ["/work/a.pdf", "~/Downloads/b.pdf", "~/Downloads/c.pdf"],
+      }),
+    ).toEqual(["/home/u/Downloads"]);
+  });
+
+  test("suggestions の addDirectories も足す（会話の中のものは除く）", () => {
+    expect(
+      grant(
+        "Bash",
+        { command: "ls" },
+        {
+          suggestions: [
+            { type: "addRules" },
+            { type: "addDirectories", directories: ["/srv/data", "/docs/x"] },
+          ],
+        },
+      ),
+    ).toEqual(["/srv/data"]);
   });
 });

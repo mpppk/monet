@@ -2980,6 +2980,8 @@ export const router = {
             approvalId: z.string().min(1),
             behavior: z.enum(["allow", "deny"]),
             message: z.string().max(1000).optional(),
+            /** 許可するときに、カードのフォルダを会話に足す（#513）。 */
+            grantDirectories: z.boolean().optional(),
           }),
           z.object({
             chatId: z.string().min(1),

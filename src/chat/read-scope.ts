@@ -92,3 +92,92 @@ export const isReadInWorkspace = (params: {
       return false;
   }
 };
+
+/** Claude in Chrome のファイルの添付（#513）。ツールの側で、セッションが読めるファイルかを確かめる。 */
+export const CHROME_FILE_UPLOAD_TOOL = "mcp__claude-in-chrome__file_upload";
+
+/** Glob の pattern のうち、ワイルドカードより前の固定の部分（ディレクトリ）。 */
+const staticPrefixOf = (pattern: string): string => {
+  const segments = pattern.split(/[\\/]/);
+  const fixed: string[] = [];
+  for (const segment of segments) {
+    if (/[*?[\]{}]/.test(segment)) break;
+    fixed.push(segment);
+  }
+  // 最後まで固定ならファイルを指すので、その親
+  return fixed.length === segments.length
+    ? path.dirname(fixed.join(path.sep))
+    : fixed.join(path.sep) || path.sep;
+};
+
+/**
+ * 承認のカードで「このフォルダへのアクセスを許可」として足せるディレクトリ（#513）。
+ * 会話のディレクトリの外を指す読み取り（Read・Glob・Grep）と Claude in Chrome の添付では、
+ * 対象の親ディレクトリ（Glob・Grep の起点はそのディレクトリ）を返す。Claude Code が suggestions に
+ * addDirectories を入れてきたら、そのディレクトリも足す。足すものが無ければ空。
+ *
+ * isFile は、Grep の起点がファイルかを確かめる（ファイルならその親を足す）。
+ */
+export const directoriesToGrant = (params: {
+  toolName: string;
+  input: Record<string, unknown>;
+  suggestions?: readonly { type: string; directories?: unknown }[] | undefined;
+  workspace: Workspace;
+  home?: string;
+  isFile?: (target: string) => boolean;
+}): string[] => {
+  const { toolName, input, workspace } = params;
+  const home = params.home ?? homedir();
+  const roots = [workspace.cwd, ...workspace.additionalDirectories].map(
+    (root) => path.resolve(expandHome(root, home)),
+  );
+  const resolve = (target: string) =>
+    path.resolve(workspace.cwd, expandHome(target, home));
+  const outside = (target: string) =>
+    !roots.some((root) => isInside(target, root));
+  const candidates: string[] = [];
+  const addParentOf = (target: unknown) => {
+    if (typeof target !== "string" || target === "") return;
+    const resolved = resolve(target);
+    if (outside(resolved)) candidates.push(path.dirname(resolved));
+  };
+  const addDirectory = (target: unknown) => {
+    if (typeof target !== "string" || target === "") return;
+    const resolved = resolve(target);
+    if (!outside(resolved)) return;
+    candidates.push(
+      params.isFile?.(resolved) === true ? path.dirname(resolved) : resolved,
+    );
+  };
+  switch (toolName) {
+    case "Read":
+      addParentOf(input.file_path);
+      break;
+    case "Grep":
+      addDirectory(input.path);
+      break;
+    case "Glob":
+      if (input.path !== undefined) addDirectory(input.path);
+      else if (
+        typeof input.pattern === "string" &&
+        path.isAbsolute(expandHome(input.pattern, home))
+      ) {
+        addDirectory(staticPrefixOf(expandHome(input.pattern, home)));
+      }
+      break;
+    case CHROME_FILE_UPLOAD_TOOL:
+      if (Array.isArray(input.paths)) {
+        for (const target of input.paths) addParentOf(target);
+      }
+      break;
+  }
+  for (const suggestion of params.suggestions ?? []) {
+    if (
+      suggestion.type === "addDirectories" &&
+      Array.isArray(suggestion.directories)
+    ) {
+      for (const directory of suggestion.directories) addDirectory(directory);
+    }
+  }
+  return [...new Set(candidates)];
+};

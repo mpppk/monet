@@ -45,6 +45,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  * - 「ツールでスレッドを移す「<タスク名>」」: list_tasks で探し、承認を求めてから move_thread_to_task で移す（#494）
  * - 「タスクのツールを確かめて」: 渡されたタスクのツールの名前を並べて返す（#494）
  * - 「ディレクトリを確かめて」: 渡された作業ディレクトリと追加のディレクトリを「作業: <cwd> / 追加: <dirs>」と返す（#509）
+ * - 「外のファイルを読んで: <path>|<path>…」: 順に Read の承認を求め（canUseTool）、
+ *   「<path>: 許可（フォルダを追加: <dirs>）／許可／拒否」と返す（#513）
  * - 画像付き: 「画像 <枚数> 枚: <テキスト>」と返す
  * - それ以外: 「了解: <プロンプト>」と返す
  *
@@ -1036,6 +1038,39 @@ export const createScriptedQuery = (): QueryFunction => {
         } else {
           yield* textMessage(["移動を中止しました。"], 0);
         }
+      } else if (/^外のファイルを読んで: /.test(text)) {
+        // 会話のディレクトリの外を読む（#513）。承認で足したフォルダは、次から承認を求めない
+        const lines: string[] = [];
+        for (const filePath of text
+          .replace(/^外のファイルを読んで: /, "")
+          .split("|")) {
+          const decision = await options?.canUseTool?.(
+            "Read",
+            { file_path: filePath },
+            {
+              signal: signal ?? new AbortController().signal,
+              suggestions: [],
+              toolUseID: `toolu_${crypto.randomUUID()}`,
+            } as never,
+          );
+          const added = (
+            decision?.behavior === "allow"
+              ? (decision.updatedPermissions ?? [])
+              : []
+          ).flatMap((update) =>
+            update.type === "addDirectories" ? update.directories : [],
+          );
+          lines.push(
+            `${filePath}: ${
+              decision?.behavior !== "allow"
+                ? "拒否"
+                : added.length > 0
+                  ? `許可（フォルダを追加: ${added.join(", ")}）`
+                  : "許可"
+            }`,
+          );
+        }
+        yield* textMessage([lines.join("\n\n")], 0);
       } else if (text.includes("ディレクトリを確かめて")) {
         // 渡されたディレクトリ（#509。未所属のスレッドの追加のディレクトリの確認用）
         const additional = options?.additionalDirectories ?? [];

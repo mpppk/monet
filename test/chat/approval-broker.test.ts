@@ -296,3 +296,119 @@ describe("AskUserQuestion（#422）", () => {
     broker.denyAll("c1");
   });
 });
+
+describe("このフォルダへのアクセスを許可（#513）", () => {
+  test("外を読む承認には、足せるフォルダを付ける。許可すると addDirectories を返し、同じフォルダは次から聞かない", async () => {
+    const { broker, chunks, canUseTool } = setup();
+    const first = canUseTool(
+      "Read",
+      { file_path: "/home/u/Downloads/a.pdf" },
+      context() as never,
+    );
+    const [pending] = broker.pendingFor("c1");
+    expect(pending?.grantableDirectories).toEqual(["/home/u/Downloads"]);
+    expect(
+      broker.respond({
+        chatId: "c1",
+        approvalId: pending?.approvalId ?? "",
+        behavior: "allow",
+        grantDirectories: true,
+      }),
+    ).toEqual(Result.succeed());
+    expect(await first).toEqual({
+      behavior: "allow",
+      updatedInput: { file_path: "/home/u/Downloads/a.pdf" },
+      updatedPermissions: [
+        {
+          type: "addDirectories",
+          directories: ["/home/u/Downloads"],
+          destination: "session",
+        },
+      ],
+    });
+    expect(chunks.at(-1)?.data).toMatchObject({
+      status: "allowed",
+      grantedDirectories: ["/home/u/Downloads"],
+    });
+    expect(broker.grantedDirectories("c1")).toEqual(["/home/u/Downloads"]);
+
+    // 同じ会話で、同じフォルダの別のファイルは承認なしで読める
+    expect(
+      await canUseTool(
+        "Read",
+        { file_path: "/home/u/Downloads/sub/b.pdf" },
+        context() as never,
+      ),
+    ).toMatchObject({ behavior: "allow" });
+    expect(broker.pendingFor("c1")).toEqual([]);
+
+    // 別の会話には引き継がない
+    const other = broker.createCanUseTool("c2", () => {}, {
+      cwd: "/work",
+      additionalDirectories: [],
+    });
+    void other(
+      "Read",
+      { file_path: "/home/u/Downloads/b.pdf" },
+      context() as never,
+    );
+    expect(broker.pendingFor("c2")).toHaveLength(1);
+    expect(broker.grantedDirectories("c2")).toEqual([]);
+  });
+
+  test("通常の「許可」はその 1 回だけで、フォルダは足さない", async () => {
+    const { broker, canUseTool } = setup();
+    const first = canUseTool(
+      "Read",
+      { file_path: "/home/u/Downloads/a.pdf" },
+      context() as never,
+    );
+    const [pending] = broker.pendingFor("c1");
+    broker.respond({
+      chatId: "c1",
+      approvalId: pending?.approvalId ?? "",
+      behavior: "allow",
+    });
+    expect(await first).toEqual({
+      behavior: "allow",
+      updatedInput: { file_path: "/home/u/Downloads/a.pdf" },
+    });
+    expect(broker.grantedDirectories("c1")).toEqual([]);
+    void canUseTool(
+      "Read",
+      { file_path: "/home/u/Downloads/b.pdf" },
+      context() as never,
+    );
+    expect(broker.pendingFor("c1")).toHaveLength(1);
+  });
+
+  test("Claude in Chrome の添付は、外のファイルがあれば自動で許可せずにカードを出す", async () => {
+    const broker = createApprovalBroker({ autoAllow: () => true });
+    const canUseTool = broker.createCanUseTool("c1", () => {}, {
+      cwd: "/work",
+      additionalDirectories: [],
+    });
+    const upload = "mcp__claude-in-chrome__file_upload";
+    expect(
+      await canUseTool(
+        upload,
+        { paths: ["/work/a.pdf"], ref: "r1" },
+        context() as never,
+      ),
+    ).toMatchObject({ behavior: "allow" });
+    void canUseTool(
+      upload,
+      { paths: ["/work/a.pdf", "/home/u/Downloads/b.pdf"], ref: "r1" },
+      context() as never,
+    );
+    expect(broker.pendingFor("c1").map((p) => p.grantableDirectories)).toEqual([
+      ["/home/u/Downloads"],
+    ]);
+  });
+
+  test("足せるフォルダが無い承認には付けない", () => {
+    const { broker, canUseTool } = setup();
+    void canUseTool("Bash", { command: "touch a" }, context() as never);
+    expect(broker.pendingFor("c1")[0]?.grantableDirectories).toBeUndefined();
+  });
+});

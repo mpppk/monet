@@ -12317,6 +12317,59 @@ test("未所属のスレッドで、作業ディレクトリの表示から追�
   await expect(main.getByText(`作業: ${src} / 追加: ${tests}`)).toHaveCount(2);
 });
 
+test("会話のディレクトリの外を読む承認で「このフォルダへのアクセスを許可」すると、その会話では同じフォルダを聞かずに読み、次の質問からも渡す（#513）", async ({
+  page,
+}) => {
+  const src = path.resolve("src");
+  const tests = path.resolve("test");
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const card = main.getByRole("region", { name: "ツール実行の承認" });
+  await newChat(page);
+
+  await send(page, `外のファイルを読んで: ${src}/a.ts|${src}/sub/b.ts`);
+  await expect(
+    card.getByRole("list", { name: "アクセスを許可するフォルダ" }),
+  ).toHaveText(src);
+  await card
+    .getByRole("button", { name: "このフォルダへのアクセスを許可" })
+    .click();
+  await idle(page);
+  // 2 つ目のファイルは、同じフォルダなので承認を求めない
+  await expect(
+    main.getByText(`${src}/a.ts: 許可（フォルダを追加: ${src}）`),
+  ).toBeVisible();
+  await expect(
+    main.getByText(`${src}/sub/b.ts: 許可`, { exact: true }),
+  ).toBeVisible();
+  await expect(main.getByRole("button", { name: "回答を開く" })).toHaveCount(0);
+  await expect(
+    main.getByText(
+      `Read の実行を許可しました（${src} へのアクセスも、この会話の間は許可）`,
+    ),
+  ).toBeVisible();
+
+  // 次の質問からも、足したフォルダを追加のディレクトリとして渡す
+  await send(page, "ディレクトリを確かめて");
+  await idle(page);
+  await expect(main.getByText(/作業: .* \/ 追加: /).last()).toHaveText(
+    new RegExp(` / 追加: ${src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`),
+  );
+
+  // 通常の「許可」は、その 1 回だけ（別の会話には引き継がない）
+  await newChat(page);
+  await send(page, `外のファイルを読んで: ${src}/c.ts|${tests}/d.ts`);
+  await card.getByRole("button", { name: "許可", exact: true }).click();
+  await card.getByRole("button", { name: "許可", exact: true }).click();
+  await idle(page);
+  await expect(
+    main.getByText(`${src}/c.ts: 許可`, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    main.getByText(`${tests}/d.ts: 許可`, { exact: true }),
+  ).toBeVisible();
+});
+
 test("左ペインのスレッドに、プロンプトキャッシュの残りを 10 分以上・10 分以下・無しの 3 段階で出す（#515）", async ({
   page,
 }) => {
