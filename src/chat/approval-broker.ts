@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import type {
   CanUseTool,
   PermissionResult,
@@ -11,6 +12,8 @@ import {
 import { WIKI_READ_TOOL_NAMES } from "../wiki/tool-names.ts";
 import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
 import {
+  CHROME_FILE_UPLOAD_TOOL,
+  directoriesToGrant,
   isReadInWorkspace,
   PATH_READ_TOOLS,
   type Workspace,
@@ -64,11 +67,24 @@ export type ApprovalData = {
    * 承認を求めた時点の内容をサーバで作る。
    */
   detail?: string;
+  /**
+   * 「このフォルダへのアクセスを許可」で足せるディレクトリ（#513）。会話のディレクトリの外を読むときに付ける。
+   */
+  grantableDirectories?: string[];
+  /** 「このフォルダへのアクセスを許可」で許可したときに足したディレクトリ（#513）。 */
+  grantedDirectories?: string[];
 };
 
 /** 承認要求への回答。AskUserQuestion には answers か unanswered で答える（#422）。 */
 export type ApprovalResponse =
-  | { behavior: "allow" | "deny"; message?: string | undefined }
+  | {
+      behavior: "allow" | "deny";
+      message?: string | undefined;
+      /**
+       * 許可するときに、カードの grantableDirectories を会話に足す（#513。「このフォルダへのアクセスを許可」）。
+       */
+      grantDirectories?: boolean | undefined;
+    }
   | { answers: Record<string, string> }
   | { unanswered: QuestionUnanswered };
 
@@ -83,6 +99,15 @@ export class ApprovalNotFoundError extends ErrorFactory({
   message: (fields) => `Approval not found: ${fields.approvalId}`,
   fields: ErrorFactory.fields<{ approvalId: string }>(),
 }) {}
+
+/** Grep の起点がファイルか（ファイルなら、その親ディレクトリを足す）。 */
+const isFile = (target: string): boolean => {
+  try {
+    return statSync(target).isFile();
+  } catch {
+    return false;
+  }
+};
 
 export const DEFAULT_DENY_MESSAGE = "ユーザーが拒否しました。";
 const ABORTED_MESSAGE = "生成が中断されたため、実行しませんでした。";
@@ -135,6 +160,14 @@ export const createApprovalBroker = (
   } = {},
 ) => {
   const pending = new Map<string, Pending>();
+  /**
+   * 「このフォルダへのアクセスを許可」で会話に足したディレクトリ（#513）。会話の間（monet を起動している間）だけ
+   * 覚えておき、次の質問からも Claude Code に渡す。別の会話（分岐した会話も）には引き継がない。
+   */
+  const granted = new Map<string, Set<string>>();
+  const grantedFor = (chatId: string): string[] => [
+    ...(granted.get(chatId) ?? []),
+  ];
 
   const countFor = (chatId: string) =>
     [...pending.values()].filter((p) => p.chatId === chatId).length;
@@ -143,7 +176,10 @@ export const createApprovalBroker = (
     approvalId: string,
     result: PermissionResult,
     message?: string,
-    extra: Pick<ApprovalData, "answers" | "unanswered"> = {},
+    extra: Pick<
+      ApprovalData,
+      "answers" | "unanswered" | "grantedDirectories"
+    > = {},
   ) => {
     const entry = pending.get(approvalId);
     if (entry === undefined) {
@@ -214,6 +250,14 @@ export const createApprovalBroker = (
         capabilities: () => readonly string[] = () => [],
       ): CanUseTool =>
       (toolName, input, context) => {
+        // 承認で足したディレクトリも、会話が読めるディレクトリに含める（#513）
+        const current: Workspace = {
+          cwd: workspace.cwd,
+          additionalDirectories: [
+            ...workspace.additionalDirectories,
+            ...grantedFor(chatId),
+          ],
+        };
         if (
           AUTO_ALLOWED_TOOLS.has(toolName) &&
           (!PATH_READ_TOOLS.has(toolName) ||
@@ -221,12 +265,23 @@ export const createApprovalBroker = (
               toolName,
               input,
               blockedPath: context.blockedPath,
-              workspace,
+              workspace: current,
             }))
         ) {
           return Promise.resolve({ behavior: "allow", updatedInput: input });
         }
-        if (options.autoAllow?.(chatId, toolName, input) === true) {
+        const grantable = directoriesToGrant({
+          toolName,
+          input,
+          suggestions: context.suggestions,
+          workspace: current,
+          isFile,
+        });
+        // Claude in Chrome の添付は、外のファイルがあれば自動で許可しない（ツールの側で断られるため。#513）
+        const autoAllowed =
+          options.autoAllow?.(chatId, toolName, input) === true &&
+          !(toolName === CHROME_FILE_UPLOAD_TOOL && grantable.length > 0);
+        if (autoAllowed) {
           return Promise.resolve({ behavior: "allow", updatedInput: input });
         }
         if (context.signal.aborted) {
@@ -246,6 +301,9 @@ export const createApprovalBroker = (
           input,
           status: "pending",
           ...(detail === undefined ? {} : { detail }),
+          ...(grantable.length === 0
+            ? {}
+            : { grantableDirectories: grantable }),
         };
         return new Promise<PermissionResult>((resolve) => {
           pending.set(approvalId, {
@@ -310,7 +368,29 @@ export const createApprovalBroker = (
           new ApprovalNotFoundError({ approvalId: input.approvalId }),
         );
       }
-      if (input.behavior === "allow") {
+      const directories = entry.data.grantableDirectories ?? [];
+      if (
+        input.behavior === "allow" &&
+        input.grantDirectories === true &&
+        directories.length > 0
+      ) {
+        // その会話の Claude Code のセッションに足し、monet の会話が読める範囲にも足す（#513）
+        const set = granted.get(entry.chatId) ?? new Set<string>();
+        for (const directory of directories) set.add(directory);
+        granted.set(entry.chatId, set);
+        settle(
+          input.approvalId,
+          {
+            behavior: "allow",
+            updatedInput: entry.data.input,
+            updatedPermissions: [
+              { type: "addDirectories", directories, destination: "session" },
+            ],
+          },
+          undefined,
+          { grantedDirectories: directories },
+        );
+      } else if (input.behavior === "allow") {
         settle(input.approvalId, {
           behavior: "allow",
           updatedInput: entry.data.input,
@@ -355,6 +435,9 @@ export const createApprovalBroker = (
         }
       }
     },
+
+    /** 「このフォルダへのアクセスを許可」で会話に足したディレクトリ（#513）。 */
+    grantedDirectories: grantedFor,
 
     pendingFor: (chatId: string): ApprovalData[] =>
       [...pending.values()]

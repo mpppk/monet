@@ -503,10 +503,11 @@ const MessageView = ({
           <ApprovalCard
             key={part.data.approvalId}
             approval={part.data}
-            onRespond={(behavior, reason) =>
+            onRespond={(behavior, reason, grantDirectories) =>
               onRespond(part.data.approvalId, {
                 behavior,
                 ...(reason === undefined ? {} : { message: reason }),
+                ...(grantDirectories === true ? { grantDirectories } : {}),
               })
             }
           />
@@ -2782,12 +2783,15 @@ export const ChatView = ({
                         <ApprovalCard
                           key={data.approvalId}
                           approval={data}
-                          onRespond={(behavior, reason) =>
+                          onRespond={(behavior, reason, grantDirectories) =>
                             respond(data.approvalId, {
                               behavior,
                               ...(reason === undefined
                                 ? {}
                                 : { message: reason }),
+                              ...(grantDirectories === true
+                                ? { grantDirectories }
+                                : {}),
                             })
                           }
                         />

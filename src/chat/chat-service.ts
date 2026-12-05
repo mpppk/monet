@@ -370,13 +370,20 @@ export const createChatService = (deps: {
    */
   const isDirectory = deps.isDirectory ?? isDirectoryOnDisk;
   const workspaceOf = (
-    chat: Pick<ChatRow, "cwd" | "taskId" | "additionalDirectories">,
+    chat: Pick<ChatRow, "id" | "cwd" | "taskId" | "additionalDirectories">,
   ) => ({
     cwd: chat.cwd,
-    additionalDirectories: (chat.taskId === null
-      ? chat.additionalDirectories.filter((dir) => isDirectory(dir))
-      : (deps.directoriesOf?.(chat.taskId) ?? [])
-    ).filter((dir) => dir !== chat.cwd),
+    additionalDirectories: [
+      ...new Set([
+        ...(chat.taskId === null
+          ? chat.additionalDirectories.filter((dir) => isDirectory(dir))
+          : (deps.directoriesOf?.(chat.taskId) ?? [])),
+        // 承認の「このフォルダへのアクセスを許可」で、この会話に足したディレクトリ（#513）
+        ...approvals
+          .grantedDirectories(chat.id)
+          .filter((dir) => isDirectory(dir)),
+      ]),
+    ].filter((dir) => dir !== chat.cwd),
   });
 
   /** ページにひも付く会話は、ページを参照できない場合に生成を始めない。 */

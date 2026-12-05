@@ -201,6 +201,40 @@ describe("environments", () => {
     expect(await client.system.pickDirectory()).toEqual({ path: repo });
   });
 
+  test("承認で「このフォルダへのアクセスを許可」したフォルダは、その会話の次の質問から渡す（#513）", async () => {
+    const { client, calls, approvals } = await setup();
+    const chat = await client.chats.create({});
+    const other = await client.chats.create({});
+    const canUseTool = approvals.createCanUseTool(chat.id, () => {}, {
+      cwd: "/work",
+      additionalDirectories: [],
+    });
+    const decision = canUseTool("Read", { file_path: join(docs, "a.pdf") }, {
+      signal: new AbortController().signal,
+      suggestions: [],
+      toolUseID: "toolu_1",
+    } as never);
+    const [pending] = approvals.pendingFor(chat.id);
+    await client.approvals.respond({
+      chatId: chat.id,
+      approvalId: pending?.approvalId ?? "",
+      behavior: "allow",
+      grantDirectories: true,
+    });
+    expect(await decision).toMatchObject({
+      updatedPermissions: [{ type: "addDirectories", directories: [docs] }],
+    });
+    await drain(
+      await client.chat.send({ chatId: chat.id, message: message("a") }),
+    );
+    expect(calls[0]?.options?.additionalDirectories).toEqual([docs]);
+    // 別の会話には渡さない
+    await drain(
+      await client.chat.send({ chatId: other.id, message: message("b") }),
+    );
+    expect(calls[1]?.options?.additionalDirectories ?? []).toEqual([]);
+  });
+
   describe("未所属のスレッドのディレクトリ（#509）", () => {
     test("追加したディレクトリを次の質問から渡し、外したら渡さない。タスクに移すと環境のディレクトリを使う", async () => {
       const { client, calls } = await setup();

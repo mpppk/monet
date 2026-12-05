@@ -1,4 +1,4 @@
-import { ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
+import { FolderOpen, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { useState } from "react";
 import type { ApprovalData } from "../../chat/approval-broker.ts";
 import { TASK_TOOL_NAMES, taskToolLabel } from "../../task/tool-names.ts";
@@ -20,6 +20,8 @@ export const ApprovalCard = ({
   onRespond: (
     behavior: "allow" | "deny",
     message: string | undefined,
+    /** 許可するときに、フォルダを会話に足すか（#513）。 */
+    grantDirectories?: boolean,
   ) => Promise<void>;
 }) => {
   const [reason, setReason] = useState("");
@@ -27,13 +29,17 @@ export const ApprovalCard = ({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
 
-  const respond = async (behavior: "allow" | "deny") => {
+  const respond = async (
+    behavior: "allow" | "deny",
+    grantDirectories = false,
+  ) => {
     setSending(true);
     setError(undefined);
     try {
       await onRespond(
         behavior,
         behavior === "deny" && reason.trim() !== "" ? reason.trim() : undefined,
+        grantDirectories,
       );
     } catch {
       setError("回答を送れませんでした。もう一度お試しください。");
@@ -43,6 +49,7 @@ export const ApprovalCard = ({
 
   const summary = summarizeToolInput(approval.toolName, approval.input);
   const isDestructiveDelete = approval.toolName === TASK_TOOL_NAMES.deleteTask;
+  const grantable = approval.grantableDirectories ?? [];
 
   if (approval.status !== "pending") {
     const allowed = approval.status === "allowed";
@@ -58,6 +65,11 @@ export const ApprovalCard = ({
         {!allowed &&
           approval.message !== undefined &&
           `（${approval.message}）`}
+        {allowed &&
+          approval.grantedDirectories !== undefined &&
+          approval.grantedDirectories.length > 0 &&
+          // 足したフォルダは、この会話の間は承認なしで読める（#513）
+          `（${approval.grantedDirectories.join("、")} へのアクセスも、この会話の間は許可）`}
       </p>
     );
   }
@@ -105,6 +117,27 @@ export const ApprovalCard = ({
         </div>
       </header>
       <InputView toolName={approval.toolName} input={approval.input} />
+      {grantable.length > 0 && !denying && (
+        <div className="flex flex-col gap-1 rounded-md border bg-background/60 p-2 text-xs">
+          <p className="text-muted-foreground">
+            会話のディレクトリの外です。「このフォルダへのアクセスを許可」を押すと、この会話の間は次のフォルダを承認なしで読めます。
+          </p>
+          <ul aria-label="アクセスを許可するフォルダ" className="flex flex-col">
+            {grantable.map((directory) => (
+              <li
+                key={directory}
+                className="flex items-center gap-1 break-all font-mono"
+              >
+                <FolderOpen
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+                {directory}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {denying && (
         <input
           className="rounded-md border bg-background px-2 py-1.5 text-sm"
@@ -150,13 +183,33 @@ export const ApprovalCard = ({
               拒否
             </Button>
             <Button
-              variant={isDestructiveDelete ? "destructive" : "default"}
+              variant={
+                isDestructiveDelete
+                  ? "destructive"
+                  : grantable.length > 0
+                    ? "outline"
+                    : "default"
+              }
               size="sm"
               disabled={sending}
+              title={
+                grantable.length > 0
+                  ? "今回の実行だけを許可します（フォルダは足しません）"
+                  : undefined
+              }
               onClick={() => void respond("allow")}
             >
               {isDestructiveDelete ? "削除を許可" : "許可"}
             </Button>
+            {grantable.length > 0 && (
+              <Button
+                size="sm"
+                disabled={sending}
+                onClick={() => void respond("allow", true)}
+              >
+                このフォルダへのアクセスを許可
+              </Button>
+            )}
           </>
         )}
       </div>
