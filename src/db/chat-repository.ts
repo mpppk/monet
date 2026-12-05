@@ -319,6 +319,8 @@ export const createChatRepository = (db: Db) => {
               wikiPageId: input.parent.wikiPageId,
               title: input.parent.title,
               cwd: input.parent.cwd,
+              // 未所属のスレッドの追加のディレクトリ（#509）もスレッドで共有する
+              additionalDirectories: input.parent.additionalDirectories,
               // 分岐した会話も、分岐元と同じ AI で続ける（#265）
               agent: input.parent.agent,
               model: input.model,
@@ -399,6 +401,32 @@ export const createChatRepository = (db: Db) => {
           .set({ taskId })
           .where(eq(chats.groupId, groupId))
           .run();
+      }),
+
+    /**
+     * 未所属のスレッドの追加のディレクトリ（#509）を、すべての会話で変える（更新日時は動かさない）。
+     */
+    setGroupDirectories: (
+      groupId: string,
+      additionalDirectories: string[],
+    ): Result.Result<void, DatabaseError> =>
+      run(() => {
+        db.update(chats)
+          .set({ additionalDirectories })
+          .where(eq(chats.groupId, groupId))
+          .run();
+      }),
+
+    /**
+     * スレッドの作業ディレクトリを変える（#509）。最初のメッセージを送る前だけ使う
+     * （セッションは作業ディレクトリごとに保存されるので、送ったあとに変えると resume できない）。
+     */
+    setGroupCwd: (
+      groupId: string,
+      cwd: string,
+    ): Result.Result<void, DatabaseError> =>
+      run(() => {
+        db.update(chats).set({ cwd }).where(eq(chats.groupId, groupId)).run();
       }),
 
     /**

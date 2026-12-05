@@ -215,6 +215,14 @@ export const chats = sqliteTable(
     model: text("model").notNull().default("default"),
     effort: text("effort"),
     cwd: text("cwd").notNull(),
+    /**
+     * 未所属のスレッドで Claude Code に渡す追加のディレクトリ（#509）。スレッドのすべての会話に同じ値を持つ。
+     * タスクに属している間は使わず、環境のディレクトリを渡す（未所属に戻したらまた使う）。
+     */
+    additionalDirectories: text("additional_directories", { mode: "json" })
+      .$type<string[]>()
+      .notNull()
+      .default([]),
     status: text("status", { enum: CHAT_STATUSES }).notNull().default("idle"),
     /**
      * スレッド（会話のまとまり）の ID（#76）。元の会話では自分の id。

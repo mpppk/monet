@@ -30,6 +30,7 @@ const chatDto = (id: string, title: string): ChatDto => ({
   createdAt: new Date(0),
   updatedAt: new Date(0),
   managesTaskId: null,
+  additionalDirectories: [],
   hasSession: true,
 });
 

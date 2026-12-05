@@ -1083,6 +1083,26 @@ export const App = ({ api }: { api: ApiClient }) => {
     await refreshChats();
   };
 
+  /**
+   * 開いている会話の設定（未所属のスレッドのディレクトリ。#509）を変えたあと。スレッドで共有する値を
+   * 読み直さずに反映し、一覧も取り直す。
+   */
+  const applyChatChange = (changed: ChatDto) => {
+    setCurrent((previous) =>
+      previous !== undefined && previous.chat.groupId === changed.groupId
+        ? {
+            ...previous,
+            chat: {
+              ...previous.chat,
+              cwd: changed.cwd,
+              additionalDirectories: changed.additionalDirectories,
+            },
+          }
+        : previous,
+    );
+    void refreshChats();
+  };
+
   const setTask = async (chatId: string, next: string | null) => {
     await api.chats.setTask({ id: chatId, taskId: next });
     // 開いている会話を今の一覧から外したら、一覧ごと移動せずにこのタスクに留まる
@@ -1274,6 +1294,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                           ? () => openPaletteSubmenu("move-thread")
                           : undefined
                       }
+                      onChatChange={applyChatChange}
                       unreadChatIds={unreadChatIds}
                       composerFocusRequest={composerFocusRequest}
                       onSideChatsChange={setSideChatIds}

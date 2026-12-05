@@ -149,6 +149,7 @@ import {
 import { SlackDraftCard } from "./slack-draft-card.tsx";
 import { StepGroup, WorkProcess } from "./step-group.tsx";
 import { SubagentStatusCard } from "./subagent-status.tsx";
+import { ThreadDirectoriesPopover } from "./thread-directories-popover.tsx";
 import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
@@ -1063,6 +1064,8 @@ export type ChatViewProps = {
    * （メインのチャットで、所属を変えられるスレッドだけ）。
    */
   onChangeTask?: (() => void) | undefined;
+  /** 会話の設定（未所属のスレッドのディレクトリ。#509）を変えたあとの会話。 */
+  onChatChange?: ((chat: ChatDto) => void) | undefined;
   /** 新しい回答の印が付いた会話（#234）。 */
   unreadChatIds?: ReadonlySet<string>;
   /**
@@ -1129,6 +1132,7 @@ export const ChatView = ({
   detailsOpen = false,
   onToggleDetails,
   onChangeTask,
+  onChatChange,
   unreadChatIds = NO_UNREAD,
   onLocateQuoteElsewhere,
   quoteFocus,
@@ -3055,6 +3059,13 @@ export const ChatView = ({
               />
             ) : cwd === undefined || cwd === "" ? (
               <span />
+            ) : !side && liveChat.taskId === null ? (
+              // 未所属のスレッドは、押すとディレクトリを見て足し・外せる（#509）
+              <ThreadDirectoriesPopover
+                api={api}
+                chat={liveChat}
+                onChange={onChatChange}
+              />
             ) : (
               <span
                 className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs"

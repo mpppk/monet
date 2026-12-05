@@ -1,0 +1,1 @@
+ALTER TABLE `chats` ADD `additional_directories` text DEFAULT '[]' NOT NULL;

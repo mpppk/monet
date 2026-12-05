@@ -22,6 +22,10 @@ import type {
 } from "../db/chat-repository.ts";
 import type { AgentId, ChatRow, MessageRow } from "../db/schema.ts";
 import {
+  type IsDirectory,
+  isDirectoryOnDisk,
+} from "../environment/directories.ts";
+import {
   type ClaudeCodeProviderMetadata,
   PROVIDER_NAME,
 } from "../provider/index.ts";
@@ -308,6 +312,11 @@ export const createChatService = (deps: {
   /** タスクが属する環境のディレクトリ（追加のディレクトリとして渡す）。 */
   directoriesOf?: (taskId: string) => string[] | undefined;
   /**
+   * ディレクトリがあるか（#509。未所属のスレッドの追加のディレクトリのうち、消えたものを飛ばす）。
+   * 省くとディスクを見る。
+   */
+  isDirectory?: IsDirectory;
+  /**
    * タスクの会話で回答が最後まで終わったとき（中断・エラーを除く）に呼ぶ。
    * 用語ページの自動作成（#80）に使う。回答の保存のあとに呼び、結果は待たない。
    */
@@ -356,12 +365,16 @@ export const createChatService = (deps: {
   /**
    * 会話の作業ディレクトリと、追加のディレクトリ。作業ディレクトリは会話を作ったときのまま
    * （セッションはディレクトリごとに保存されるので、変えると resume できない）。
-   * 追加のディレクトリは、送信のたびに環境の設定から読む。
+   * 追加のディレクトリは、送信のたびに読む。タスクの会話は環境の設定から、未所属のスレッドは
+   * スレッドに保存したもの（#509）から。未所属のスレッドの追加のディレクトリのうち、消えたものは飛ばす。
    */
-  const workspaceOf = (chat: Pick<ChatRow, "cwd" | "taskId">) => ({
+  const isDirectory = deps.isDirectory ?? isDirectoryOnDisk;
+  const workspaceOf = (
+    chat: Pick<ChatRow, "cwd" | "taskId" | "additionalDirectories">,
+  ) => ({
     cwd: chat.cwd,
     additionalDirectories: (chat.taskId === null
-      ? []
+      ? chat.additionalDirectories.filter((dir) => isDirectory(dir))
       : (deps.directoriesOf?.(chat.taskId) ?? [])
     ).filter((dir) => dir !== chat.cwd),
   });
