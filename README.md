@@ -189,7 +189,7 @@ claude mcp add --scope user monet -- monet mcp
 | `/monet:wiki` | Wiki のノートとタスク限定ノートを読み書きする手順（置き場所の選び方、タイトル・別名の付け方など） |
 
 - 入力欄で `/` を入力するか `/skills` で選びます。「monet のタスクを完了にして」のように頼んだときも、Claude が説明から選んで読み込みます。初めて読み込むときは許可を求めます（「Allow this version」を選ぶと、スキルの内容が変わるまで聞きません）
-- Claude Code の MCP のスキルはベータです。Pro・Max・Ultra のプランでは既定で有効で、Team・Enterprise では管理者が有効にする必要があります。`claude -p`・Agent SDK・クラウドのセッションでは読み込まれません
+- Claude Code の MCP のスキルはベータです。Pro・Max・Ultra のプランでは既定で有効で、Team・Enterprise では組織が有効にするまで使えません（monet のようにコネクタではないサーバは、管理者が managed settings で `disableDirectMcpSkills` を `false` にします）。`/mcp` の monet に「Protocol: 2026-07-28」と出ているのにスキルが無い場合は、これを確かめてください。`claude -p`・Agent SDK・クラウドのセッションでは読み込まれません
 - Claude Desktop の `claude_desktop_config.json` に登録したサーバのスキルは、Claude Desktop では使えません（ツールは使えます）
 - プロトコルの版は最初のメッセージで決めます。2026-07-28（`server/discover`）で話しかけるクライアントにも、2025 年の版（`initialize`）で話しかける Claude Desktop などにも答えます
 
