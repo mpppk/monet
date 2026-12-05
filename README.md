@@ -76,7 +76,7 @@ install monet ~/.local/bin/
 cd your-project
 monet            # ローカルサーバを起動してブラウザを開く
 monet update     # GitHub Releases の最新版に更新する（SHA-256 を検証してから置き換える）
-monet mcp        # Claude Desktop 向けの MCP サーバ（stdio）を起動する（下の「Claude Desktop から使う」）
+monet mcp        # Claude Desktop・Claude Code 向けの MCP サーバ（stdio）を起動する（下の「Claude Desktop から使う」「Claude Code で monet のスキルを使う」）
 monet --help
 ```
 
@@ -174,6 +174,24 @@ Ctrl+C で終了すると、その起動で新しく開いた PWA のウィン�
 - Claude Desktop の会話には monet の所属タスクが無いので、操作するタスクは `task_id` で指定します。Claude は `list_tasks` で候補を探し、対象が曖昧なら確かめてから書き込みます。タスクを指定しない・見つからないときは、選び方を添えたエラーを返します
 - 書き込むツールは、Claude Desktop の設定に従って実行前に許可を求めます。拒否した操作は保存されません
 - Wiki の変更は変更履歴に「Claude Desktop」として残り、Wiki 画面の「元に戻す」で取り消せます
+
+### Claude Code で monet のスキルを使う
+
+`monet mcp` は [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview)（MCP の拡張 `io.modelcontextprotocol/skills`）にも対応していて、上のツールに加えて、ツールの使い方をまとめた monet 同梱のスキルを配ります。Claude Code（v2.1.331 以降）に MCP サーバとして登録すると、スキルとして使えます（[Claude Code のドキュメント](https://code.claude.com/docs/en/mcp)）。
+
+```sh
+claude mcp add --scope user monet -- monet mcp
+```
+
+| スキル | 内容 |
+| --- | --- |
+| `/monet:tasks` | タスクを探して、状態・進捗メモ・ゴール・完了期限・関連リンクを作成・更新する手順（状態の意味、一括での同期など） |
+| `/monet:wiki` | Wiki のノートとタスク限定ノートを読み書きする手順（置き場所の選び方、タイトル・別名の付け方など） |
+
+- 入力欄で `/` を入力するか `/skills` で選びます。「monet のタスクを完了にして」のように頼んだときも、Claude が説明から選んで読み込みます。初めて読み込むときは許可を求めます（「Allow this version」を選ぶと、スキルの内容が変わるまで聞きません）
+- Claude Code の MCP のスキルはベータです。Pro・Max・Ultra のプランでは既定で有効で、Team・Enterprise では管理者が有効にする必要があります。`claude -p`・Agent SDK・クラウドのセッションでは読み込まれません
+- Claude Desktop の `claude_desktop_config.json` に登録したサーバのスキルは、Claude Desktop では使えません（ツールは使えます）
+- プロトコルの版は最初のメッセージで決めます。2026-07-28（`server/discover`）で話しかけるクライアントにも、2025 年の版（`initialize`）で話しかける Claude Desktop などにも答えます
 
 ## セキュリティ
 
