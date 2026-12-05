@@ -47,15 +47,23 @@ export const CommandPalette = ({
   open,
   onOpenChange,
   commands,
+  initialSubmenu,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   commands: readonly CommandItem[];
+  /**
+   * 開いたときに、この id の操作の 2 段目の一覧を直接出す（#510。ヘッダーの「…」から「所属タスクを変更」を選んだとき）。
+   * このときは 1 段目に戻らず、Esc でパレットを閉じる。
+   */
+  initialSubmenu?: string | undefined;
 }) => {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   /** 開いている 2 段目の一覧の元の操作（#476）。1 段目なら undefined。 */
   const [parent, setParent] = useState<CommandItem>();
+  /** 2 段目の一覧を直接開いたか（#510）。そのときは 1 段目に戻らない。 */
+  const [direct, setDirect] = useState(false);
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
   /** 閉じたあとに実行する操作。 */
@@ -66,16 +74,32 @@ export const CommandPalette = ({
   const matched = filterCommands(items, query);
   const current = matched[Math.min(active, matched.length - 1)];
 
+  // 開いた時点の一覧から 2 段目を選ぶ。一覧は描画のたびに作り直すので、依存には入れない
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 開いたときだけ決める
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setActive(0);
-    setParent(undefined);
-  }, [open]);
+    const initial =
+      initialSubmenu === undefined
+        ? undefined
+        : commands.find(
+            (command) =>
+              command.id === initialSubmenu &&
+              command.submenu !== undefined &&
+              command.disabled !== true,
+          );
+    setParent(initial);
+    setDirect(initial !== undefined);
+  }, [open, initialSubmenu]);
 
   /** 2 段目から 1 段目に戻る。元の操作を選んだ状態にする。 */
   const back = () => {
     if (parent === undefined) return;
+    if (direct) {
+      onOpenChange(false);
+      return;
+    }
     setParent(undefined);
     setQuery("");
     // 一覧は作り直されることがある（ポーリングでの更新など）ので、同じ id の操作を探す
@@ -117,8 +141,13 @@ export const CommandPalette = ({
       else onOpenChange(false);
       return;
     }
-    // 2 段目で入力が空なら、Backspace でも 1 段目に戻る（#476）
-    if (event.key === "Backspace" && parent !== undefined && query === "") {
+    // 2 段目で入力が空なら、Backspace でも 1 段目に戻る（#476）。直接開いた 2 段目（#510）では何もしない
+    if (
+      event.key === "Backspace" &&
+      parent !== undefined &&
+      !direct &&
+      query === ""
+    ) {
       event.preventDefault();
       back();
       return;
@@ -311,8 +340,13 @@ export const CommandPalette = ({
           )}
           <p className="border-t px-3 py-1.5 text-muted-foreground text-xs">
             {USE_COMMAND_SHORTCUT ? "↑↓・Ctrl+P／Ctrl+N" : "↑↓"} で選択・Enter
-            で{parent === undefined ? "実行" : "決定・Esc で戻る"}・
-            {MODIFIER_LABEL}K で開閉
+            で
+            {parent === undefined
+              ? "実行"
+              : direct
+                ? "決定・Esc で閉じる"
+                : "決定・Esc で戻る"}
+            ・{MODIFIER_LABEL}K で開閉
           </p>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
