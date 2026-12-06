@@ -573,6 +573,17 @@ export const isDefaultFilterState = (
   state.showUnassigned;
 
 /**
+ * 適用中の状態が、まだ保存されていない条件か（#534）。条件なし・既定の並び順・未所属のスレッドを表示のときや、
+ * 保存済みの絞り込みのどれかと条件・並び順・未所属のスレッドの表示が同じときは、保存済みとみなす
+ * （手動で同じ条件に戻したときも）。左ペインのフィルタのアイコンの青いドットに使う。
+ */
+export const isUnsavedFilterState = (
+  state: Pick<FilterState, "current" | "sort" | "showUnassigned" | "saved">,
+): boolean =>
+  !isDefaultFilterState(state) &&
+  !state.saved.some((saved) => sameFilterState(saved, state));
+
+/**
  * 保存済みの絞り込みを適用した状態（#256）。id が undefined なら「条件なし」に戻す
  * （条件・並び順・未所属のスレッドの表示を既定にする）。保存済みの並び順（#340）も復元する。
  * 見つからない id なら、元の状態のまま返す。フィルタパネルとコマンドパレット（#439）で同じ処理を使う。

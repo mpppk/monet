@@ -23,6 +23,7 @@ import {
   isEmptyFilter,
   isFilterGroupItem,
   isSidebarGrouping,
+  isUnsavedFilterState,
   newRule,
   SIDEBAR_GROUPING_LABELS,
   SIDEBAR_GROUPINGS,
@@ -302,7 +303,7 @@ const NameForm = ({
 
 /**
  * 左ペインの絞り込み（#256）。左ペイン上部のアイコン列の「フィルタ」から開き（#286）、条件を AND／OR で組み合わせる。
- * 条件を適用している間は、アイコンにドットを重ねる。
+ * 保存していない条件を適用している間は、アイコンにドットを重ねる（#534）。
  * 条件は変えたその場で一覧に効き、名前を付けて複数保存して切り替えられる。
  * 保存済みの絞り込みの条件は、上書き保存・新規保存を選んだときだけ書き換える。
  */
@@ -332,6 +333,8 @@ export const ThreadFilterPanel = ({
   const defaultSort = state.sort === "default";
   // 未所属のスレッドを隠している間も、フィルタが効いている扱いにする（#362）
   const empty = isDefaultFilterState(state);
+  // 青いドットは、適用中の条件がどの保存済みの絞り込みとも違うときだけ出す（#534）
+  const unsaved = isUnsavedFilterState(state);
   const conditions = describeFilter(state.current, environments, false, tags);
   const summary = state.showUnassigned
     ? conditions
@@ -520,8 +523,8 @@ export const ThreadFilterPanel = ({
         onClick={() => (open ? close(false) : setOpen(true))}
       >
         <Filter />
-        {!empty && (
-          // 条件を適用している間は、アイコンに小さなドットを重ねる（#286）
+        {unsaved && (
+          // 保存していない条件を適用している間は、アイコンに小さなドットを重ねる（#286・#534）
           <span
             aria-hidden
             data-testid="filter-dot"
