@@ -8,6 +8,7 @@ import {
   fromLegacyStatuses,
   isDefaultFilterState,
   isEmptyFilter,
+  isUnsavedFilterState,
   matchesFilter,
   nextRetainedGroupIds,
   parseFilterState,
@@ -563,6 +564,60 @@ describe("applySavedFilter（#439）", () => {
 
   test("見つからない id なら変えない", () => {
     expect(applySavedFilter(state, "missing")).toBe(state);
+  });
+});
+
+describe("isUnsavedFilterState（#534）", () => {
+  const saved = [
+    {
+      id: "a",
+      name: "開発",
+      filter: devActive,
+      sort: "priority_highest" as const,
+      showUnassigned: false,
+    },
+  ];
+  const plain = {
+    current: emptyFilter(),
+    sort: "default" as const,
+    showUnassigned: true,
+    saved,
+  };
+
+  test("条件なし・既定の並び順・未所属のスレッドを表示なら、保存していない条件とみなさない", () => {
+    expect(isUnsavedFilterState(plain)).toBe(false);
+    expect(isUnsavedFilterState({ ...plain, saved: [] })).toBe(false);
+  });
+
+  test("保存済みの絞り込みと条件・並び順・未所属のスレッドの表示が同じなら、保存済みとみなす", () => {
+    const applied = applySavedFilter({ ...plain, appliedId: undefined }, "a");
+    expect(isUnsavedFilterState(applied)).toBe(false);
+    // id の違う同じ条件に手動で戻したときも、保存済みとみなす
+    const rebuilt = {
+      ...plain,
+      current: {
+        ...devActive,
+        id: "other",
+        rules: devActive.rules.map((item) => ({ ...item, id: "x" })),
+      },
+      sort: "priority_highest" as const,
+      showUnassigned: false,
+    };
+    expect(isUnsavedFilterState(rebuilt)).toBe(false);
+  });
+
+  test("どの保存済みの絞り込みとも違えば、保存していない条件とみなす", () => {
+    expect(isUnsavedFilterState({ ...plain, sort: "due_nearest" })).toBe(true);
+    expect(isUnsavedFilterState({ ...plain, showUnassigned: false })).toBe(
+      true,
+    );
+    const applied = applySavedFilter({ ...plain, appliedId: undefined }, "a");
+    expect(isUnsavedFilterState({ ...applied, showUnassigned: true })).toBe(
+      true,
+    );
+    expect(
+      isUnsavedFilterState({ ...applied, current: emptyFilter(), saved: [] }),
+    ).toBe(true);
   });
 });
 

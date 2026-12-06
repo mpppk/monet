@@ -9196,6 +9196,88 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   ).toBeVisible();
 });
 
+test("フィルタの青いドットは、保存済みの絞り込みのどれとも違う条件を適用しているときだけ出す（#534）", async ({
+  page,
+}) => {
+  await open(page);
+  const filterButton = page.getByRole("button", { name: /^フィルタ/ });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  const sort = filter.getByRole("combobox", { name: "並び順" });
+  const flag = filter.getByRole("checkbox", { name: "未所属のスレッドを表示" });
+  const dot = filterButton.getByTestId("filter-dot");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+
+  await page.evaluate(() => {
+    const empty = { id: "g", combinator: "and", rules: [] };
+    localStorage.setItem(
+      "monet.threadFilter",
+      JSON.stringify({
+        current: empty,
+        sort: "default",
+        showUnassigned: true,
+        saved: [
+          {
+            id: "tasks-only",
+            name: "タスクだけ",
+            filter: empty,
+            sort: "default",
+            showUnassigned: false,
+          },
+        ],
+      }),
+    );
+  });
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await expect(filterButton).toHaveAccessibleName("フィルタ");
+  await expect(dot).toHaveCount(0);
+
+  // コマンドパレットから保存済みの絞り込みを適用すると、ドットは出ない
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("タスクだけ");
+  await search.press("Enter");
+  await expect(filterButton).toHaveAccessibleName(
+    "フィルタ（適用中: タスクだけ）",
+  );
+  await expect(dot).toHaveCount(0);
+
+  // 変えると出て、手動で同じ条件に戻すと消える
+  await filterButton.click();
+  await sort.selectOption("created_newest");
+  await expect(dot).toBeVisible();
+  await sort.selectOption("default");
+  await expect(dot).toHaveCount(0);
+
+  // 上書き保存で消える
+  await sort.selectOption("created_newest");
+  await expect(dot).toBeVisible();
+  await filter.getByRole("button", { name: "上書き保存" }).click();
+  await expect(dot).toHaveCount(0);
+
+  // 新しい未保存の条件で出て、名前を付けて保存すると消える
+  await flag.check();
+  await expect(dot).toBeVisible();
+  await filter.getByRole("button", { name: "名前を付けて保存" }).click();
+  await filter
+    .getByRole("textbox", { name: "絞り込みの名前" })
+    .fill("すべて新しい順");
+  await filter.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(filterButton).toHaveAccessibleName(
+    "フィルタ（適用中: すべて新しい順）",
+  );
+  await expect(dot).toHaveCount(0);
+
+  // 未保存の条件からクリアすると消える
+  await sort.selectOption("priority_highest");
+  await expect(dot).toBeVisible();
+  await filter
+    .getByRole("button", { name: "条件と表示の設定をリセット" })
+    .click();
+  await expect(filterButton).toHaveAccessibleName("フィルタ");
+  await expect(dot).toHaveCount(0);
+});
+
 test("「未所属のスレッドを表示」がオンなら、未所属のスレッドにはタスクについての条件とスレッドの状態の条件を使わず、アーカイブの条件だけを使う（#377・#472）", async ({
   page,
 }) => {
@@ -9372,8 +9454,8 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   await filter.getByRole("button", { name: "保存", exact: true }).click();
   await summary.expect("開発の未読・生成中");
   await page.keyboard.press("Escape");
-  // 保存した絞り込みを適用している間もドットを出す
-  await expect(dot).toBeVisible();
+  // 保存した絞り込みと同じ条件を適用している間は、ドットを出さない（#534）
+  await expect(dot).toHaveCount(0);
 
   // 回答が終わると未読として出続け、開いて既読になっても開いている間は一覧に残り、離れると消える（#466）
   await expect(thread("ゆっくり未読にする")).toBeVisible();
