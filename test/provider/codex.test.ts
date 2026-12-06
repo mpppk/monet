@@ -1,8 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { streamText } from "ai";
-import { probeCodex, toModelInfos } from "../../src/agents/status.ts";
-import type { AppServerProcess } from "../../src/provider/codex/app-server.ts";
+import {
+  type CodexModel,
+  codexModelSeriesOf,
+  codexVersionNotice,
+  latestCodexModels,
+  probeCodex,
+  toModelInfos,
+} from "../../src/agents/status.ts";
+import {
+  type AppServerProcess,
+  codexVersionOf,
+} from "../../src/provider/codex/app-server.ts";
 import { createCodex } from "../../src/provider/codex/codex-language-model.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: 台本の JSON-RPC メッセージは形を決めずに扱う
@@ -18,6 +28,7 @@ const fakeAppServer = (
     message: Message,
     send: (message: Message) => void,
   ) => unknown | undefined,
+  userAgent = "fake",
 ) => {
   const requests: Message[] = [];
   const responses: Message[] = [];
@@ -46,7 +57,7 @@ const fakeAppServer = (
       if (message.id === undefined) return;
       const result =
         message.method === "initialize"
-          ? { userAgent: "fake" }
+          ? { userAgent }
           : onRequest(message, send);
       queueMicrotask(() => send({ id: message.id, result: result ?? {} }));
     },
@@ -61,6 +72,20 @@ const fakeAppServer = (
   };
   return { spawn: () => process, requests, responses };
 };
+
+/** model/list の 1 件（#533）。 */
+const codexModel = (
+  model: string,
+  overrides: Partial<CodexModel> = {},
+): CodexModel => ({
+  model,
+  displayName: model.toUpperCase(),
+  description: "",
+  hidden: false,
+  isDefault: false,
+  supportedReasoningEfforts: [],
+  ...overrides,
+});
 
 const collect = async (
   model: ReturnType<ReturnType<typeof createCodex>>,
@@ -373,40 +398,21 @@ describe("Codex の状態（#265）", () => {
     });
   });
 
-  test("ログインしていれば、モデル一覧（既定のモデルを先頭、隠しモデルを除く）を返す", async () => {
+  test("ログインしていれば、各系列の最新版のモデル一覧（既定のモデルを先頭、隠しモデルを除く）を返す", async () => {
     const server = fakeAppServer((message) => {
       if (message.method === "account/read")
         return { account: { type: "chatgpt" } };
       if (message.method === "model/list") {
         return {
           data: [
-            {
-              model: "a",
-              displayName: "A",
-              description: "",
-              hidden: false,
-              isDefault: false,
+            codexModel("gpt-6.1-astra", {
               supportedReasoningEfforts: [
                 { reasoningEffort: "minimal" },
                 { reasoningEffort: "high" },
               ],
-            },
-            {
-              model: "b",
-              displayName: "B",
-              description: "",
-              hidden: false,
-              isDefault: true,
-              supportedReasoningEfforts: [],
-            },
-            {
-              model: "c",
-              displayName: "C",
-              description: "",
-              hidden: true,
-              isDefault: false,
-              supportedReasoningEfforts: [],
-            },
+            }),
+            codexModel("gpt-6.1-sol", { isDefault: true }),
+            codexModel("gpt-6.3-sol", { hidden: true }),
           ],
         };
       }
@@ -422,23 +428,145 @@ describe("Codex の状態（#265）", () => {
     expect(
       status.models.map((m) => [m.value, m.supportedEffortLevels]),
     ).toEqual([
-      ["b", []],
-      ["a", ["high"]],
+      ["gpt-6.1-sol", []],
+      ["gpt-6.1-astra", ["high"]],
     ]);
+    // userAgent からバージョンが読めなければ、案内は出さない
+    expect(status.notice).toBeUndefined();
+  });
+
+  test("model/list が nextCursor を返す間は、後続のページも読む（#533）", async () => {
+    const server = fakeAppServer((message) => {
+      if (message.method === "account/read")
+        return { account: { type: "chatgpt" } };
+      if (message.method === "model/list") {
+        return message.params?.cursor === "page-2"
+          ? { data: [codexModel("gpt-6.2-astra")], nextCursor: null }
+          : { data: [codexModel("gpt-6.2-sol")], nextCursor: "page-2" };
+      }
+      return undefined;
+    });
+    const status = await probeCodex({
+      which: () => "/bin/codex",
+      spawn: server.spawn,
+      clientVersion: "0",
+    });
+    if (status.state !== "ready") throw new Error("unreachable");
+    expect(status.models.map((m) => m.value)).toEqual([
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+    ]);
+    expect(
+      server.requests
+        .filter((m) => m.method === "model/list")
+        .map((m) => m.params),
+    ).toEqual([{}, { cursor: "page-2" }]);
+  });
+
+  test("Codex CLI が 0.166.0 より古ければ、GPT-6.2 のための更新の案内を出す（#533）", async () => {
+    const server = fakeAppServer((message) => {
+      if (message.method === "account/read")
+        return { account: { type: "chatgpt" } };
+      if (message.method === "model/list")
+        return { data: [codexModel("gpt-6.1-sol", { isDefault: true })] };
+      return undefined;
+    }, "monet/0.165.0 (Mac OS 15.0.0; arm64) vscode/1.0");
+    const status = await probeCodex({
+      which: () => "/bin/codex",
+      spawn: server.spawn,
+      clientVersion: "0",
+    });
+    if (status.state !== "ready") throw new Error("unreachable");
+    expect(status.notice).toContain("Codex CLI 0.165.0");
+    expect(status.notice).toContain("0.166.0 以降に更新");
+  });
+
+  test("Codex の userAgent からバージョンを読み、0.166.0 以降なら案内を出さない（#533）", () => {
+    expect(codexVersionOf("monet/0.174.0 (Ubuntu 24.4.0; x86_64) linux")).toBe(
+      "0.174.0",
+    );
+    expect(codexVersionOf("fake")).toBeUndefined();
+    expect(codexVersionOf(undefined)).toBeUndefined();
+    expect(codexVersionNotice("0.165.9")).toContain("0.165.9");
+    expect(codexVersionNotice("0.166.0")).toBeUndefined();
+    expect(codexVersionNotice("1.0.0")).toBeUndefined();
+    expect(codexVersionNotice(undefined)).toBeUndefined();
+  });
+
+  test("各系列（astra・sol・terra・luna）の最新版だけを選び、4 系列以外と隠しモデルは出さない（#533）", () => {
+    // Codex CLI 0.174.0 の model/list の返り値（ログインなし）
+    const listed = [
+      codexModel("gpt-6.2-sol", {
+        displayName: "GPT-6.2-Sol",
+        isDefault: true,
+      }),
+      codexModel("gpt-6.2-astra", { displayName: "GPT-6.2-Astra" }),
+      codexModel("gpt-6.1-terra", { displayName: "GPT-6.1 Terra" }),
+      codexModel("gpt-6.1-sol"),
+      codexModel("gpt-6-astra"),
+      codexModel("gpt-6-sol"),
+      codexModel("gpt-6-luna"),
+      codexModel("gpt-5.6-sol"),
+      codexModel("gpt-5.6-terra"),
+      codexModel("gpt-5.6-luna"),
+      codexModel("gpt-5.5"),
+    ];
+    expect(latestCodexModels(listed).map((m) => m.model)).toEqual([
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-terra",
+      "gpt-6-luna",
+    ]);
+    // 新しい版が出れば切り替わる。隠しモデルは数えない。バージョンは数として比べる（6.10 > 6.9）
+    expect(
+      latestCodexModels([
+        ...listed,
+        codexModel("gpt-6.10-luna"),
+        codexModel("gpt-6.9-luna"),
+        codexModel("gpt-7-astra", { hidden: true }),
+        codexModel("gpt-6.3-mini"),
+      ]).map((m) => m.model),
+    ).toEqual([
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-terra",
+      "gpt-6.10-luna",
+    ]);
+    // id が系列の形でなくても、表示名で系列とバージョンを読む
+    expect(
+      codexModelSeriesOf({ model: "codex-x", displayName: "GPT-6.3 Terra" }),
+    ).toEqual({ series: "terra", version: [6, 3] });
+    // 表示対象のモデルが無い系列は出さない。既定のモデルが選ばれなければ、系列の順に並べる
+    expect(
+      latestCodexModels([
+        codexModel("gpt-6-luna"),
+        codexModel("gpt-6-sol"),
+        codexModel("gpt-5.5", { isDefault: true }),
+      ]).map((m) => m.model),
+    ).toEqual(["gpt-6-sol", "gpt-6-luna"]);
+  });
+
+  test("4 系列のモデルが無ければ、使えない理由を返す（#533）", async () => {
+    const server = fakeAppServer((message) => {
+      if (message.method === "account/read")
+        return { account: { type: "chatgpt" } };
+      if (message.method === "model/list")
+        return { data: [codexModel("gpt-5.5", { isDefault: true })] };
+      return undefined;
+    });
+    expect(
+      await probeCodex({
+        which: () => "/bin/codex",
+        spawn: server.spawn,
+        clientVersion: "0",
+      }),
+    ).toMatchObject({ state: "unavailable" });
   });
 
   test("toModelInfos は effort の無いモデルを supportsEffort: false にする", () => {
     expect(
-      toModelInfos([
-        {
-          model: "x",
-          displayName: "X",
-          description: "",
-          hidden: false,
-          isDefault: true,
-          supportedReasoningEfforts: [],
-        },
-      ])[0]?.supportsEffort,
+      toModelInfos([codexModel("gpt-6-sol", { isDefault: true })])[0]
+        ?.supportsEffort,
     ).toBe(false);
   });
 });

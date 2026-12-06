@@ -104,7 +104,14 @@ export const AgentPicker = ({
   );
 };
 
-/** 選んだ AI が使えない理由と、使えるようにする手順。 */
+/** 選んだ AI に知らせておきたいことがあるか（古い Codex CLI など。#533）。 */
+export const hasAgentNotice = (status: AgentStatus): boolean =>
+  status.state === "ready" && status.notice !== undefined;
+
+/**
+ * 選んだ AI が使えない理由と、使えるようにする手順。使える AI に知らせておきたいこと
+ * （古い Codex CLI で新しいモデルが出ないなど。#533）があれば、それを出す。
+ */
 export const AgentUnavailableNotice = ({
   agent,
   status,
@@ -114,16 +121,19 @@ export const AgentUnavailableNotice = ({
   status: AgentStatus;
   onDismiss: () => void;
 }) =>
-  status.state === "ready" ? null : (
+  status.state === "ready" && status.notice === undefined ? null : (
     <div
       role="alert"
       className="mx-auto mb-2 flex max-w-3xl flex-col gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
     >
       <p className="font-medium">
-        {AGENT_NAMES[agent]} は使えません:{" "}
-        {status.state === "checking"
-          ? "状態を確かめています。しばらくしてから選び直してください。"
-          : status.reason}
+        {status.state === "ready"
+          ? `${AGENT_NAMES[agent]}: ${status.notice}`
+          : `${AGENT_NAMES[agent]} は使えません: ${
+              status.state === "checking"
+                ? "状態を確かめています。しばらくしてから選び直してください。"
+                : status.reason
+            }`}
       </p>
       {status.state === "unavailable" && status.setup.length > 0 && (
         <ol className="list-decimal pl-5 text-muted-foreground text-xs">

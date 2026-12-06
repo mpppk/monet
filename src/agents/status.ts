@@ -8,6 +8,8 @@ import { Result } from "@praha/byethrow";
 import type { AgentId } from "../db/schema.ts";
 import {
   type CodexAppServer,
+  type CodexAppServerError,
+  codexVersionOf,
   connectCodex,
   type SpawnAppServer,
   spawnCodexAppServer,
@@ -20,7 +22,12 @@ import {
 /** UI に返す、AI の状態。 */
 export type AgentStatus =
   | { state: "checking" }
-  | { state: "ready"; models: ModelInfo[] }
+  | {
+      state: "ready";
+      models: ModelInfo[];
+      /** 使えるが、知らせておきたいこと（古い Codex CLI で新しいモデルが出ないなど。#533）。 */
+      notice?: string | undefined;
+    }
   | {
       state: "unavailable";
       /** 使えない理由。 */
@@ -56,7 +63,7 @@ const COPILOT_INSTALL = [
 /** Codex の effort のうち、Monet で選べるもの。 */
 const EFFORTS = new Set(["low", "medium", "high", "xhigh"]);
 
-type CodexModel = {
+export type CodexModel = {
   model: string;
   displayName: string;
   description: string;
@@ -65,23 +72,128 @@ type CodexModel = {
   isDefault: boolean;
 };
 
-/** Codex のモデル一覧を、Claude Code と同じ形（ModelInfo）にする。既定のモデルを先頭にする。 */
+/** Codex で選べるモデルの系列（#533）。この順に並べる（既定のモデルは先頭）。 */
+export const CODEX_MODEL_SERIES = ["astra", "sol", "terra", "luna"] as const;
+export type CodexModelSeries = (typeof CODEX_MODEL_SERIES)[number];
+
+/** GPT-6.2 Astra・GPT-6.2 Sol を一覧に返す Codex CLI のバージョン（#533）。 */
+export const CODEX_MIN_VERSION_FOR_GPT_6_2 = "0.166.0";
+
+/** `1.2.3` を数の並びにする。 */
+const versionParts = (version: string): number[] =>
+  version.split(".").map((part) => Number.parseInt(part, 10) || 0);
+
+/** バージョン（数の並び）を比べる。a が新しければ正。 */
+const compareVersions = (a: readonly number[], b: readonly number[]) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+};
+
+/**
+ * モデルの系列とバージョン（#533）。`gpt-6.2-astra`（表示名なら `GPT-6.2 Astra`・`GPT-6.2-Astra`）を
+ * 系列 astra・バージョン 6.2 と読む。4 系列のどれでもなければ undefined。
+ */
+export const codexModelSeriesOf = (
+  model: Pick<CodexModel, "model" | "displayName">,
+): { series: CodexModelSeries; version: number[] } | undefined => {
+  for (const name of [model.model, model.displayName]) {
+    const match = /^gpt-(\d+(?:\.\d+)*)-([a-z]+)$/.exec(
+      name.trim().toLowerCase().replace(/\s+/g, "-"),
+    );
+    const series = CODEX_MODEL_SERIES.find((s) => s === match?.[2]);
+    if (match?.[1] !== undefined && series !== undefined) {
+      return { series, version: versionParts(match[1]) };
+    }
+  }
+  return undefined;
+};
+
+/**
+ * 表示対象（hidden でない）のモデルから、astra・sol・terra・luna の各系列の最新版を 1 件ずつ選ぶ（#533）。
+ * 表示対象のモデルが無い系列は出さない。4 系列以外のモデルは出さない。
+ * 既定のモデルを先頭にし、ほかは系列の順に並べる。
+ */
+export const latestCodexModels = (
+  models: readonly CodexModel[],
+): CodexModel[] => {
+  const latest = new Map<
+    CodexModelSeries,
+    { model: CodexModel; version: number[] }
+  >();
+  for (const model of models) {
+    if (model.hidden) continue;
+    const parsed = codexModelSeriesOf(model);
+    if (parsed === undefined) continue;
+    const current = latest.get(parsed.series);
+    if (
+      current === undefined ||
+      compareVersions(parsed.version, current.version) > 0
+    ) {
+      latest.set(parsed.series, { model, version: parsed.version });
+    }
+  }
+  return CODEX_MODEL_SERIES.flatMap((series) => {
+    const found = latest.get(series);
+    return found === undefined ? [] : [found.model];
+  }).sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+};
+
+/**
+ * Codex のモデル一覧を、Claude Code と同じ形（ModelInfo）にする。各系列の最新版だけを選び（#533）、
+ * 既定のモデルを先頭にする。
+ */
 export const toModelInfos = (models: readonly CodexModel[]): ModelInfo[] =>
-  [...models]
-    .filter((model) => !model.hidden)
-    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
-    .map((model) => {
-      const efforts = model.supportedReasoningEfforts
-        .map((option) => option.reasoningEffort)
-        .filter((effort) => EFFORTS.has(effort));
-      return {
-        value: model.model,
-        displayName: model.displayName,
-        description: model.description,
-        supportsEffort: efforts.length > 0,
-        supportedEffortLevels: efforts as ModelInfo["supportedEffortLevels"],
-      } as ModelInfo;
-    });
+  latestCodexModels(models).map((model) => {
+    const efforts = model.supportedReasoningEfforts
+      .map((option) => option.reasoningEffort)
+      .filter((effort) => EFFORTS.has(effort));
+    return {
+      value: model.model,
+      displayName: model.displayName,
+      description: model.description,
+      supportsEffort: efforts.length > 0,
+      supportedEffortLevels: efforts as ModelInfo["supportedEffortLevels"],
+    } as ModelInfo;
+  });
+
+/** model/list を、nextCursor が返る間は後続のページも読んで、すべて返す（#533）。 */
+const MAX_MODEL_PAGES = 20;
+const listCodexModels = async (
+  server: CodexAppServer,
+): Promise<Result.Result<CodexModel[], CodexAppServerError>> => {
+  const models: CodexModel[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_MODEL_PAGES; page++) {
+    const listed = await server.request<{
+      data: CodexModel[];
+      nextCursor?: string | null;
+    }>("model/list", cursor === undefined ? {} : { cursor });
+    if (Result.isFailure(listed)) return listed;
+    models.push(...listed.value.data);
+    const next = listed.value.nextCursor;
+    if (typeof next !== "string" || next === "" || next === cursor) break;
+    cursor = next;
+  }
+  return Result.succeed(models);
+};
+
+/**
+ * Codex CLI が古く、GPT-6.2 Astra・GPT-6.2 Sol が一覧に出ないときの案内（#533）。
+ * バージョンが読めない・十分に新しいときは undefined。
+ */
+export const codexVersionNotice = (
+  version: string | undefined,
+): string | undefined =>
+  version !== undefined &&
+  compareVersions(
+    versionParts(version),
+    versionParts(CODEX_MIN_VERSION_FOR_GPT_6_2),
+  ) < 0
+    ? `Codex CLI ${version} では GPT-6.2 Astra・GPT-6.2 Sol を選べません。${CODEX_MIN_VERSION_FOR_GPT_6_2} 以降に更新してから（例: \`npm install -g @openai/codex@latest\` または \`brew upgrade codex\`）、Monet を起動し直してください。`
+    : undefined;
 
 /** Codex を調べる（インストール・ログイン・モデル一覧）。 */
 export const probeCodex = async (deps: {
@@ -124,10 +236,7 @@ export const probeCodex = async (deps: {
         ],
       };
     }
-    const models = await server.request<{ data: CodexModel[] }>(
-      "model/list",
-      {},
-    );
+    const models = await listCodexModels(server);
     if (Result.isFailure(models)) {
       return {
         state: "unavailable",
@@ -135,14 +244,23 @@ export const probeCodex = async (deps: {
         setup: CODEX_INSTALL,
       };
     }
-    const infos = toModelInfos(models.value.data);
+    const infos = toModelInfos(models.value);
+    const notice = codexVersionNotice(codexVersionOf(server.userAgent));
     return infos.length === 0
       ? {
           state: "unavailable",
-          reason: "Codex で使えるモデルがありません。",
-          setup: ["Codex のプランと設定を確認する"],
+          reason:
+            "Codex で使えるモデル（Astra・Sol・Terra・Luna）がありません。",
+          setup: [
+            ...(notice === undefined ? [] : [notice]),
+            "Codex のプランと設定を確認する",
+          ],
         }
-      : { state: "ready", models: infos };
+      : {
+          state: "ready",
+          models: infos,
+          ...(notice === undefined ? {} : { notice }),
+        };
   } finally {
     server.close();
   }
