@@ -848,6 +848,15 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
         createTaskToolHandlers(deps, task.id).updateLink(input),
       ),
 
+    /** 関連リンクを消す（#540）。 */
+    removeLink: (input: {
+      task_id?: string | undefined;
+      id: string;
+    }): Result.Result<string, DesktopToolError> =>
+      withTask(input.task_id, (task) =>
+        createTaskToolHandlers(deps, task.id).removeLink(input),
+      ),
+
     /** チェック項目を足す（#501）。 */
     addChecklistItems: (input: {
       task_id?: string | undefined;
