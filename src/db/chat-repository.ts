@@ -5,6 +5,7 @@ import {
   asc,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -12,6 +13,7 @@ import {
   lte,
   sql,
 } from "drizzle-orm";
+import type { AutomaticCompaction } from "../chat/auto-compaction.ts";
 import {
   type AnswerQuote,
   isWikiPageQuote,
@@ -86,13 +88,38 @@ export type NewMessage = {
 };
 
 export type ChatUpdate = Partial<
-  Pick<ChatRow, "title" | "sessionId" | "model" | "effort" | "status" | "agent">
+  Pick<
+    ChatRow,
+    | "title"
+    | "sessionId"
+    | "model"
+    | "effort"
+    | "status"
+    | "agent"
+    | "autoCompact"
+  >
 >;
+
+const withoutAutomaticCompaction = (metadata: unknown): unknown => {
+  if (
+    typeof metadata !== "object" ||
+    metadata === null ||
+    !("automaticCompaction" in metadata)
+  )
+    return metadata;
+  const { automaticCompaction: _, ...rest } = metadata;
+  return rest;
+};
 
 /** 会話とメッセージの永続化。すべて同期（bun:sqlite）で、失敗は Result で返す。 */
 export const createChatRepository = (db: Db) => {
   const findChat = (chatId: string) =>
     run(() => db.select().from(chats).where(eq(chats.id, chatId)).get());
+  const getChatRow = (chatId: string) =>
+    Result.pipe(
+      findChat(chatId),
+      Result.andThen((row) => requireChat(row, chatId)),
+    );
 
   const wikiChatWhere = (taskId: string, pageId: string) =>
     and(
@@ -282,6 +309,8 @@ export const createChatRepository = (db: Db) => {
         return observed;
       }),
 
+    getChatRow,
+
     getChat: (
       chatId: string,
     ): Result.Result<
@@ -289,8 +318,7 @@ export const createChatRepository = (db: Db) => {
       ChatNotFoundError | DatabaseError
     > =>
       Result.pipe(
-        findChat(chatId),
-        Result.andThen((row) => requireChat(row, chatId)),
+        getChatRow(chatId),
         Result.andThen((chat) =>
           Result.pipe(
             run(() =>
@@ -390,7 +418,10 @@ export const createChatRepository = (db: Db) => {
                 seq,
                 role: message.role,
                 parts: message.parts,
-                metadata: message.metadata,
+                metadata:
+                  message.seq === input.upToSeq && message.metadata !== null
+                    ? withoutAutomaticCompaction(message.metadata)
+                    : message.metadata,
                 sdkUuid: message.sdkUuid,
                 createdAt: message.createdAt,
               })
@@ -665,6 +696,57 @@ export const createChatRepository = (db: Db) => {
               : {};
           tx.update(messages)
             .set({ metadata: { ...metadata, summary } })
+            .where(eq(messages.id, messageId))
+            .run();
+        }),
+      ),
+
+    /** コンパクションの結果と新しいセッションを同じトランザクションで保存する。 */
+    recordAutomaticCompaction: (
+      chatId: string,
+      messageId: string,
+      newSessionId: string,
+      record: AutomaticCompaction,
+    ): Result.Result<void, DatabaseError> =>
+      run(() =>
+        db.transaction((tx) => {
+          const row = tx
+            .select({ metadata: messages.metadata, seq: messages.seq })
+            .from(messages)
+            .where(and(eq(messages.id, messageId), eq(messages.chatId, chatId)))
+            .get();
+          if (row === undefined) return;
+          const newerQuestion = tx
+            .select({ id: messages.id })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.chatId, chatId),
+                gt(messages.seq, row.seq),
+                eq(messages.role, "user"),
+              ),
+            )
+            .get();
+          if (newerQuestion !== undefined) return;
+          const updated = tx
+            .update(chats)
+            .set({ sessionId: newSessionId, lastCompactedMessageId: messageId })
+            .where(
+              and(
+                eq(chats.id, chatId),
+                eq(chats.sessionId, record.sourceSessionId),
+              ),
+            )
+            .returning({ id: chats.id })
+            .get();
+          if (updated === undefined) return;
+          tx.update(messages)
+            .set({
+              metadata: {
+                ...((row.metadata as object) ?? {}),
+                automaticCompaction: record,
+              },
+            })
             .where(eq(messages.id, messageId))
             .run();
         }),

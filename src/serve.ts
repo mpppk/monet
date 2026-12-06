@@ -15,6 +15,7 @@ import {
   createAnswerSummarizer,
 } from "./chat/answer-summary.ts";
 import { createApprovalBroker } from "./chat/approval-broker.ts";
+import { createAutoCompactionScheduler } from "./chat/auto-compaction.ts";
 import {
   BRANCH_SUMMARY_MODEL,
   BRANCH_SUMMARY_SETTINGS,
@@ -571,10 +572,20 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onRunnerStart: (chatId) => {
           goalRuns?.onRunnerStart(chatId);
         },
-        onRunnerFinish: (chatId, outcome) => {
-          queueDispatcher?.onRunnerFinish(chatId, outcome);
+        onRunnerFinish: (chatId, outcome, automatic) => {
+          queueDispatcher?.onRunnerFinish(
+            chatId,
+            automatic ? "success" : outcome,
+          );
+          if (automatic) return;
+          if (outcome === "success") autoCompaction.refresh(chatId);
           void goalRuns?.onRunnerFinish(chatId, outcome);
         },
+      });
+      const autoCompaction = createAutoCompactionScheduler({
+        chats,
+        queue,
+        start: chatService.compactAutomatically,
       });
       const preferences = createPreferencesRepository(db);
       // タグの自動割り当て（#361）。用語抽出と同じく、Claude Code の機能を使わない軽い呼び出し
@@ -784,6 +795,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             presence,
             wikiHistory,
             chatService,
+            onAutoCompactionChanged: autoCompaction.refresh,
             approvals,
             claude,
             agents,
@@ -815,6 +827,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         });
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
+          const savedChats = chats.listChats();
+          if (Result.isSuccess(savedChats)) {
+            for (const chat of savedChats.value) {
+              if (chat.autoCompact) autoCompaction.refresh(chat.id);
+            }
+          }
           setInterval(taskCreation.poll, TASK_CREATION_POLL_MS).unref();
           // 前のサーバが始めている途中で止まった作業を始め直し、別のプロセスの MCP が待ちに入れた作業・
           // 同時生成の上限で待っている作業を拾う（#503）

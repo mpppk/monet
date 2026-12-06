@@ -12622,6 +12622,62 @@ test("会話のディレクトリの外を読む承認で「このフォルダ�
   ).toBeVisible();
 });
 
+test("キャッシュ切れの前にコンパクションし、要約前のセッションから分岐できる（#528）", async ({
+  page,
+}, testInfo) => {
+  await open(page);
+  await newUnassignedChat(page);
+  const toggle = page.getByRole("button", { name: "会話の操作", exact: true });
+  const turnOn = page.getByRole("menuitem", {
+    name: "キャッシュ切れ5分前の自動コンパクションをオンにする",
+  });
+  const turnOff = page.getByRole("menuitem", {
+    name: "自動コンパクションをオフにする",
+  });
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await toggle.click();
+  await expect(turnOn).toBeVisible();
+  await turnOn.click();
+  await toggle.click();
+  await expect(turnOff).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await send(page, "コンパクション前の質問");
+  await idle(page);
+  const originalUrl = page.url();
+  // 会話を開いていなくてもサーバーで実行する。
+  await newUnassignedChat(page);
+  const originId = new URL(originalUrl).pathname.split("/").at(-1);
+  await expect
+    .poll(async () => {
+      const response = await page.request.post("/orpc/chats/get", {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+        data: { json: { id: originId } },
+      });
+      return (await response.json()).json?.chat.lastCompactedMessageId ?? null;
+    })
+    .not.toBeNull();
+  await page.goto(originalUrl);
+  const marker = main.getByText("自動コンパクション", { exact: true });
+  const startBefore = main.getByRole("button", { name: "要約前から分岐" });
+  await expect(marker).toHaveCount(1);
+  await testInfo.attach("自動コンパクション後の会話", {
+    body: await marker.locator("..").screenshot(),
+    contentType: "image/png",
+  });
+
+  await startBefore.click();
+  await send(page, "分岐でコンパクションの履歴を確かめて");
+  await expect(main.getByText("要約前の履歴", { exact: true })).toBeVisible();
+  await idle(page);
+  await expect(marker).toHaveCount(0);
+  await toggle.click();
+  await expect(turnOn).toBeVisible();
+  await page.goto(originalUrl);
+  await send(page, "元の会話でコンパクションの履歴を確かめて");
+  await expect(main.getByText("要約済みの履歴", { exact: true })).toBeVisible();
+});
+
 test("左ペインのスレッドに、プロンプトキャッシュの残りを 10 分以上・10 分以下・無しの 3 段階で出す（#515）", async ({
   page,
 }) => {

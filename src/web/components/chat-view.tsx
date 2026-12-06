@@ -2414,6 +2414,43 @@ export const ChatView = ({
 
   // 表示中の会話を Claude Desktop で開き、外で足された発言を知らせる（#244）
   const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
+  const latestCompaction = liveChat.lastCompactedMessageId;
+  const readCompaction = useRef(chat.lastCompactedMessageId);
+  useEffect(() => {
+    if (
+      latestCompaction === null ||
+      readCompaction.current === latestCompaction
+    )
+      return;
+    let cancelled = false;
+    void api.chats
+      .get({ id: chat.id })
+      .then((result) => {
+        if (cancelled) return;
+        const saved = new Map(
+          (result.messages as ChatUIMessage[]).map((message) => [
+            message.id,
+            message.metadata?.automaticCompaction,
+          ]),
+        );
+        setMessages((current) =>
+          current.map((message) => {
+            const automaticCompaction = saved.get(message.id);
+            return automaticCompaction === undefined
+              ? message
+              : {
+                  ...message,
+                  metadata: { ...message.metadata, automaticCompaction },
+                };
+          }),
+        );
+        readCompaction.current = latestCompaction;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, chat.id, latestCompaction, setMessages]);
   const chatBusy =
     busy ||
     liveChat.status === "running" ||
@@ -2472,6 +2509,36 @@ export const ChatView = ({
   const [merging, setMerging] = useState(false);
   const [mergeNotice, setMergeNotice] = useState<string>();
   /** ヘッダーの「…」の操作。分岐した会話のマージ（#481）と、メインのスレッドの所属タスクの変更（#510）。 */
+  const [autoCompactChoice, setAutoCompactChoice] = useState<boolean>();
+  const [savingAutoCompact, setSavingAutoCompact] = useState(false);
+  const [autoCompactError, setAutoCompactError] = useState<string>();
+  const autoCompact = autoCompactChoice ?? liveChat.autoCompact;
+  useEffect(() => {
+    if (liveChat.autoCompact === autoCompactChoice)
+      setAutoCompactChoice(undefined);
+  }, [liveChat.autoCompact, autoCompactChoice]);
+
+  const toggleAutoCompact = async () => {
+    setSavingAutoCompact(true);
+    setAutoCompactError(undefined);
+    try {
+      const saved = await api.chats.setAutoCompaction({
+        id: chat.id,
+        enabled: !autoCompact,
+      });
+      setAutoCompactChoice(saved.autoCompact);
+      onActivity?.();
+    } catch (error) {
+      setAutoCompactError(
+        error instanceof Error
+          ? error.message
+          : "自動コンパクションの設定を保存できませんでした。",
+      );
+    } finally {
+      setSavingAutoCompact(false);
+    }
+  };
+
   const conversationActions: DropdownMenuItem[] = [
     ...(!side && onChangeTask !== undefined
       ? [
@@ -2501,6 +2568,17 @@ export const ChatView = ({
                 }),
           },
         ]),
+    ...(usesClaudeCode
+      ? [
+          {
+            label: autoCompact
+              ? "自動コンパクションをオフにする"
+              : "キャッシュ切れ5分前の自動コンパクションをオンにする",
+            onSelect: () => void toggleAutoCompact(),
+            disabled: savingAutoCompact,
+          },
+        ]
+      : []),
   ];
   const conversationMenu =
     conversationActions.length > 0 &&
@@ -2585,6 +2663,11 @@ export const ChatView = ({
       {branchMenu}
       {conversationMenu}
       {mergeDialog}
+      {autoCompactError !== undefined && (
+        <p role="alert" className="mx-auto px-4 py-2 text-destructive text-sm">
+          {autoCompactError}
+        </p>
+      )}
       {selection !== undefined && selectedAnswer !== undefined && (
         <SelectionPopup
           selection={selection}
@@ -2764,6 +2847,34 @@ export const ChatView = ({
                         </div>
                       </div>
                     )}
+                    {answers
+                      .filter(
+                        (message) =>
+                          message.metadata?.automaticCompaction !== undefined ||
+                          liveChat.lastCompactedMessageId === message.id,
+                      )
+                      .map((message) => (
+                        <div
+                          key={message.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-muted-foreground text-xs"
+                        >
+                          <span>自動コンパクション</span>
+                          {!side && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={
+                                createBlockerOf([message]) !== undefined
+                              }
+                              onClick={() => startBranch(message.id)}
+                            >
+                              <GitBranch aria-hidden className="size-3.5" />
+                              要約前から分岐
+                            </Button>
+                          )}
+                        </div>
+                      ))}
                     {merged.map(({ message, index }) =>
                       renderMessage(message, index),
                     )}

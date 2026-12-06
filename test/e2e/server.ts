@@ -16,6 +16,7 @@ import {
   createAnswerSummarizer,
 } from "../../src/chat/answer-summary.ts";
 import { createApprovalBroker } from "../../src/chat/approval-broker.ts";
+import { createAutoCompactionScheduler } from "../../src/chat/auto-compaction.ts";
 import {
   BRANCH_SUMMARY_MODEL,
   BRANCH_SUMMARY_SETTINGS,
@@ -303,8 +304,10 @@ const chatService = createChatService({
   onRunnerStart: (chatId) => {
     goalRuns?.onRunnerStart(chatId);
   },
-  onRunnerFinish: (chatId, outcome) => {
-    queueDispatcher?.onRunnerFinish(chatId, outcome);
+  onRunnerFinish: (chatId, outcome, automatic) => {
+    queueDispatcher?.onRunnerFinish(chatId, automatic ? "success" : outcome);
+    if (automatic) return;
+    if (outcome === "success") autoCompaction.refresh(chatId);
     void goalRuns?.onRunnerFinish(chatId, outcome);
   },
   onAnswerComplete: (event) => void writeTermPages(event),
@@ -325,6 +328,13 @@ const chatService = createChatService({
     }
   },
   onWikiChatCreated: (chat) => wikiThreadTitler.track(chat),
+});
+const autoCompaction = createAutoCompactionScheduler({
+  chats,
+  queue,
+  start: chatService.compactAutomatically,
+  // 1 時間のキャッシュの予約を E2E では約 2.5 秒後に試す。
+  now: () => Date.now() + 55 * 60 * 1000 - 2500,
 });
 queueDispatcher = createQueueDispatcher({ queue, registry, chatService });
 dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
@@ -576,6 +586,7 @@ const started = startServer({
     presence,
     wikiHistory,
     chatService,
+    onAutoCompactionChanged: autoCompaction.refresh,
     approvals,
     claude,
     agents: { get: () => TEST_AGENTS, ready: Promise.resolve() },

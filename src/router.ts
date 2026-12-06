@@ -146,6 +146,7 @@ export type RouterContext = {
   wikiHistory: WikiHistoryRepository;
   wiki: WikiRepository;
   chatService: ChatService;
+  onAutoCompactionChanged?: ((chatId: string) => void) | undefined;
   approvals: ApprovalBroker;
   claude: ClaudeStatusHolder;
   /** Claude Code 以外の AI（Codex・GitHub Copilot）の状態（#265）。 */
@@ -318,6 +319,8 @@ export type ChatDto = Pick<
   | "managesTaskId"
   /** 未所属のスレッドで Claude Code に渡す追加のディレクトリ（#509）。 */
   | "additionalDirectories"
+  | "autoCompact"
+  | "lastCompactedMessageId"
 > & {
   hasSession: boolean;
   /**
@@ -356,6 +359,8 @@ const toChatDto = (row: ChatRow): ChatDto => ({
   updatedAt: row.updatedAt,
   managesTaskId: row.managesTaskId,
   additionalDirectories: row.additionalDirectories,
+  autoCompact: row.autoCompact,
+  lastCompactedMessageId: row.lastCompactedMessageId,
   hasSession: row.sessionId !== null,
 });
 
@@ -2314,6 +2319,24 @@ export const router = {
           ),
         ),
       ),
+    setAutoCompaction: base
+      .input(chatId.extend({ enabled: z.boolean() }))
+      .handler(async ({ context, input }) => {
+        const loaded = context.chats.getChatRow(input.id);
+        if (Result.isFailure(loaded))
+          throw toOrpcError(loaded.error, ERROR_CODES);
+        if (loaded.value.agent !== "claude-code") {
+          throw new ORPCError("BAD_REQUEST", {
+            message: "自動コンパクションは Claude Code の会話で利用できます。",
+          });
+        }
+        const saved = await unwrapForOrpc(
+          context.chats.updateChat(input.id, { autoCompact: input.enabled }),
+          ERROR_CODES,
+        );
+        context.onAutoCompactionChanged?.(input.id);
+        return toChatDto(saved);
+      }),
     /**
      * スレッドのディレクトリ（#509）。作業ディレクトリと、未所属のときに渡す追加のディレクトリ、
      * それぞれがいまあるか、作業ディレクトリを変えられるか。
@@ -2909,6 +2932,10 @@ export const router = {
       )
       .output(chunkIterator)
       .handler(async ({ context, input, signal }) => {
+        const compacting = context.chatService.interruptCompaction(
+          input.chatId,
+        );
+        if (compacting !== undefined) await compacting;
         // 失敗（存在しない会話・生成中など）は、ストリームを返す前に呼び出しのエラーにする
         const runner = await unwrapForOrpc(
           context.chatService.send({
@@ -3003,6 +3030,10 @@ export const router = {
       .input(z.object({ chatId: z.string().min(1) }))
       .output(chunkIterator)
       .handler(async ({ context, input, signal }) => {
+        const compacting = context.chatService.interruptCompaction(
+          input.chatId,
+        );
+        if (compacting !== undefined) await compacting;
         const runner = await unwrapForOrpc(
           context.chatService.regenerate(input.chatId),
           ERROR_CODES,
@@ -3020,6 +3051,10 @@ export const router = {
       )
       .output(chunkIterator)
       .handler(async ({ context, input, signal }) => {
+        const compacting = context.chatService.interruptCompaction(
+          input.chatId,
+        );
+        if (compacting !== undefined) await compacting;
         const runner = await unwrapForOrpc(
           context.chatService.edit({
             chatId: input.chatId,
