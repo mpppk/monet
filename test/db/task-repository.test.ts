@@ -281,6 +281,7 @@ describe("migration 0011_tasks", () => {
       "0037_task_auto_starts",
       "0038_chat_additional_directories",
       "0039_recommendation_history",
+      "0040_task_additional_directories",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({
@@ -291,6 +292,7 @@ describe("migration 0011_tasks", () => {
       startAt: null,
       priority: null,
       description: "",
+      additionalDirectories: [],
     });
     expect(unwrap(createChatRepository(db).getChat("c1")).chat.taskId).toBe(
       "p1",

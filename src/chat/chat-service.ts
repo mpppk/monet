@@ -311,6 +311,8 @@ export const createChatService = (deps: {
   readWikiPage?: WikiPageReader;
   /** タスクが属する環境のディレクトリ（追加のディレクトリとして渡す）。 */
   directoriesOf?: (taskId: string) => string[] | undefined;
+  /** タスクだけに追加で設定したディレクトリ（#527）。 */
+  taskDirectoriesOf?: (taskId: string) => string[];
   /**
    * ディレクトリがあるか（#509。未所属のスレッドの追加のディレクトリのうち、消えたものを飛ばす）。
    * 省くとディスクを見る。
@@ -365,12 +367,15 @@ export const createChatService = (deps: {
   /**
    * 会話の作業ディレクトリと、追加のディレクトリ。作業ディレクトリは会話を作ったときのまま
    * （セッションはディレクトリごとに保存されるので、変えると resume できない）。
-   * 追加のディレクトリは、送信のたびに読む。タスクの会話は環境の設定から、未所属のスレッドは
-   * スレッドに保存したもの（#509）から。未所属のスレッドの追加のディレクトリのうち、消えたものは飛ばす。
+   * 追加のディレクトリは、送信のたびに読む。タスクの会話は環境とタスクの設定から、未所属のスレッドは
+   * スレッドの設定から読む。スレッド・タスクに追加したディレクトリのうち、消えたものは飛ばす。
    */
   const isDirectory = deps.isDirectory ?? isDirectoryOnDisk;
   const workspaceOf = (
-    chat: Pick<ChatRow, "id" | "cwd" | "taskId" | "additionalDirectories">,
+    chat: Pick<
+      ChatRow,
+      "id" | "cwd" | "taskId" | "additionalDirectories" | "agent"
+    >,
   ) => ({
     cwd: chat.cwd,
     additionalDirectories: [
@@ -378,6 +383,11 @@ export const createChatService = (deps: {
         ...(chat.taskId === null
           ? chat.additionalDirectories.filter((dir) => isDirectory(dir))
           : (deps.directoriesOf?.(chat.taskId) ?? [])),
+        ...(chat.taskId !== null && chat.agent === "claude-code"
+          ? (deps.taskDirectoriesOf?.(chat.taskId) ?? []).filter((dir) =>
+              isDirectory(dir),
+            )
+          : []),
         // 承認の「このフォルダへのアクセスを許可」で、この会話に足したディレクトリ（#513）
         ...approvals
           .grantedDirectories(chat.id)

@@ -281,6 +281,13 @@
       "when": 1796479274097,
       "tag": "0039_recommendation_history",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796562990549,
+      "tag": "0040_task_additional_directories",
+      "breakpoints": true
     }
   ]
 }

@@ -296,6 +296,10 @@ const chatService = createChatService({
     const directories = environments.directoriesOfTask(taskId);
     return Result.isSuccess(directories) ? directories.value : undefined;
   },
+  taskDirectoriesOf: (taskId) => {
+    const directories = tasks.additionalDirectoriesOf(taskId);
+    return Result.isSuccess(directories) ? directories.value : [];
+  },
   onRunnerStart: (chatId) => {
     goalRuns?.onRunnerStart(chatId);
   },

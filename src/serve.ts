@@ -564,6 +564,10 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onAnswerSaved: (event) => void notifyAnswer?.(event),
         onAnswerUsage: usageRecorder.recordAnswer,
         onWikiChatCreated: (chat) => wikiThreadTitler.track(chat),
+        taskDirectoriesOf: (taskId) => {
+          const directories = tasks.additionalDirectoriesOf(taskId);
+          return Result.isSuccess(directories) ? directories.value : [];
+        },
         onRunnerStart: (chatId) => {
           goalRuns?.onRunnerStart(chatId);
         },

@@ -55,6 +55,7 @@ export const DirectoryList = ({
     </>
   ),
   firstLocked = false,
+  additionalOnly = false,
   missing,
   keepOne = false,
   disabled = false,
@@ -71,6 +72,8 @@ export const DirectoryList = ({
   note?: ReactNode;
   /** 先頭（作業ディレクトリ）を変えられない（外す・ほかを先頭に移すを出さない。#509）。 */
   firstLocked?: boolean;
+  /** 一覧のすべてが追加のディレクトリ（タスクの設定）。 */
+  additionalOnly?: boolean;
   /** 見つからないディレクトリ（一覧に印を付ける。#509）。 */
   missing?: ReadonlySet<string> | undefined;
   /** 最後の 1 つは外せない（作業ディレクトリが無くなるので。#509）。 */
@@ -100,9 +103,11 @@ export const DirectoryList = ({
     >
       <legend className="mb-1 font-medium">{legend}</legend>
       {directories.length === 0 ? (
-        <p className="text-muted-foreground text-xs">
-          ディレクトリを 1 つ以上追加してください。
-        </p>
+        !additionalOnly && (
+          <p className="text-muted-foreground text-xs">
+            ディレクトリを 1 つ以上追加してください。
+          </p>
+        )
       ) : (
         <ul aria-label={listLabel} className="grid min-w-0 grid-cols-1 gap-1">
           {directories.map((directory, index) => (
@@ -128,30 +133,31 @@ export const DirectoryList = ({
                   </span>
                 )}
               </span>
-              {index === 0 ? (
-                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                  作業ディレクトリ
-                </span>
-              ) : (
-                !firstLocked && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6"
-                    aria-label={`${directory} を作業ディレクトリにする`}
-                    title="作業ディレクトリにする（先頭に移す）"
-                    onClick={() =>
-                      void onChange([
-                        directory,
-                        ...directories.filter((d) => d !== directory),
-                      ])
-                    }
-                  >
-                    <ArrowUp className="size-3.5" />
-                  </Button>
-                )
-              )}
+              {!additionalOnly &&
+                (index === 0 ? (
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    作業ディレクトリ
+                  </span>
+                ) : (
+                  !firstLocked && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-6"
+                      aria-label={`${directory} を作業ディレクトリにする`}
+                      title="作業ディレクトリにする（先頭に移す）"
+                      onClick={() =>
+                        void onChange([
+                          directory,
+                          ...directories.filter((d) => d !== directory),
+                        ])
+                      }
+                    >
+                      <ArrowUp className="size-3.5" />
+                    </Button>
+                  )
+                ))}
               {removable(index) && (
                 <Button
                   type="button"

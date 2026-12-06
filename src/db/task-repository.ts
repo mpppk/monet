@@ -453,6 +453,35 @@ export const createTaskRepository = (
       Result.andThen((row) => requireTask(row, taskId)),
     ),
 
+  /** Claude Code に渡す、このタスクの追加のディレクトリ（#527）。 */
+  additionalDirectoriesOf: (
+    taskId: string,
+  ): Result.Result<string[], DatabaseError> =>
+    run(
+      () =>
+        db
+          .select({ directories: tasks.additionalDirectories })
+          .from(tasks)
+          .where(eq(tasks.id, taskId))
+          .get()?.directories ?? [],
+    ),
+
+  setAdditionalDirectories: (
+    taskId: string,
+    additionalDirectories: string[],
+  ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
+    Result.pipe(
+      run(() =>
+        db
+          .update(tasks)
+          .set({ additionalDirectories, updatedAt: new Date() })
+          .where(eq(tasks.id, taskId))
+          .returning()
+          .get(),
+      ),
+      Result.andThen((row) => requireTask(row, taskId)),
+    ),
+
   /** 回答からの用語ページの自動作成を切り替える。 */
   setAutoTerms: (
     taskId: string,

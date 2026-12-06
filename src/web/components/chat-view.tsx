@@ -1052,6 +1052,7 @@ export type ChatViewProps = {
   /** スレッドが属するタスクの環境（入力欄の下に名前を出し、押すと詳細を開く。#192）。 */
   environment?: EnvironmentDto | undefined;
   /** 環境の設定を開く（入力欄の左下の環境名から。#271）。 */
+  onEditTaskSettings?: ((taskId: string) => void) | undefined;
   onEditEnvironment?: ((environmentId: string) => void) | undefined;
   /** 入力欄の下にサブスクリプションの利用枠を出す（メインのチャットだけ。#170）。 */
   showRateLimit?: boolean;
@@ -1128,6 +1129,7 @@ export const ChatView = ({
   cwd,
   environment,
   onEditEnvironment,
+  onEditTaskSettings,
   showRateLimit = false,
   headerSlot,
   detailsOpen = false,
@@ -3085,7 +3087,13 @@ export const ChatView = ({
             {environment !== undefined ? (
               <EnvironmentPopover
                 environment={environment}
-                cwd={cwd ?? ""}
+                cwd={cwd ?? chat.cwd}
+                taskDirectories={task?.additionalDirectories}
+                onEditTask={
+                  task === undefined || onEditTaskSettings === undefined
+                    ? undefined
+                    : () => onEditTaskSettings(task.id)
+                }
                 onEdit={
                   onEditEnvironment === undefined
                     ? undefined
