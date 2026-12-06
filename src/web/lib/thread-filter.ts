@@ -386,6 +386,18 @@ export const SIDEBAR_GROUPING_LABELS: Record<SidebarGrouping, string> = {
 };
 export const isSidebarGrouping = (value: string): value is SidebarGrouping =>
   (SIDEBAR_GROUPINGS as readonly string[]).includes(value);
+/** 既定のまとめ方（「条件なし」に戻したときのまとめ方）。 */
+export const DEFAULT_SIDEBAR_GROUPING: SidebarGrouping = "environment";
+/** コマンドパレットの、まとめ方を切り替える操作の名前（#537）。 */
+export const SIDEBAR_GROUPING_COMMAND_LABELS: Record<SidebarGrouping, string> =
+  {
+    environment: "環境ごとにまとめる",
+    tag: "タグごとにまとめる",
+    none: "まとめない",
+  };
+
+const isGroupingValue = (value: unknown): value is SidebarGrouping =>
+  typeof value === "string" && isSidebarGrouping(value);
 
 /** 「未所属のスレッドを表示」をオフにしているときの、条件の説明（#362）。 */
 export const UNASSIGNED_HIDDEN_LABEL = "未所属のスレッドを表示しない";
@@ -398,6 +410,11 @@ export type SavedFilter = {
   sort: TaskSort;
   /** 「未所属のスレッド」の行を出すか（#362）。この項目より前に保存したものは出す。 */
   showUnassigned?: boolean;
+  /**
+   * 左ペインのタスクのまとめ方（#537）。この項目より前に保存したものは、読み込むときに
+   * 移行時点のまとめ方（以前はブラウザに別に覚えていた）を引き継ぐ。
+   */
+  grouping: SidebarGrouping;
 };
 
 /** ブラウザに保存する絞り込みの状態。 */
@@ -411,6 +428,8 @@ export type FilterState = {
    * オフなら条件にかかわらず行ごと外す。
    */
   showUnassigned: boolean;
+  /** 左ペインのタスクのまとめ方（#361・#537）。並び順と同じく、絞り込みの設定に含めて保存する。 */
+  grouping: SidebarGrouping;
   /** 適用中の条件を読み込んだ保存済みの絞り込み（無ければ undefined）。 */
   appliedId: string | undefined;
   saved: SavedFilter[];
@@ -419,6 +438,22 @@ export type FilterState = {
 const STATE_KEY = "monet.threadFilter";
 // 改名前（#188）から使っている、進捗の複数選択（#195）の保存先
 const LEGACY_STATUS_KEY = "cc-manabu.sidebarStatusFilter";
+// 改名前（#188）の、環境ごとにまとめるか（"1" / "0"）の保存先
+const LEGACY_GROUP_BY_ENVIRONMENT_KEY = "cc-manabu.sidebarGroupByEnvironment";
+/** 絞り込みに含める前（#537 より前）の、まとめ方（#361）の保存先。 */
+const LEGACY_GROUPING_KEY = "monet.sidebarGrouping";
+
+/**
+ * 絞り込みに含める前に、ブラウザに別に覚えていたまとめ方（#361）。まだ選んでいなければ、
+ * さらに前の「環境ごとにまとめる」のオン・オフを読み替える。どちらも無ければ環境ごと。
+ */
+export const parseLegacyGrouping = (
+  grouping: string | null,
+  groupByEnvironment: string | null,
+): SidebarGrouping => {
+  if (grouping !== null && isSidebarGrouping(grouping)) return grouping;
+  return groupByEnvironment === "0" ? "none" : DEFAULT_SIDEBAR_GROUPING;
+};
 
 const isFilterGroup = (value: unknown): value is FilterGroup => {
   if (typeof value !== "object" || value === null) return false;
@@ -469,10 +504,14 @@ const parseLegacyStatuses = (raw: string | null): TaskStatus[] => {
   }
 };
 
-/** 保存した状態を読む。まだ無ければ、以前の進捗の絞り込みを引き継ぐ。 */
+/**
+ * 保存した状態を読む。まだ無ければ、以前の進捗の絞り込みを引き継ぐ。
+ * まとめ方（#537）を持たない状態・保存済みの絞り込みには、legacyGrouping（移行時点のまとめ方）を使う。
+ */
 export const parseFilterState = (
   raw: string | null,
   legacyStatuses: string | null,
+  legacyGrouping: SidebarGrouping = DEFAULT_SIDEBAR_GROUPING,
 ): FilterState => {
   try {
     const parsed = JSON.parse(raw ?? "null") as Partial<FilterState> | null;
@@ -489,6 +528,9 @@ export const parseFilterState = (
               ...item,
               sort: taskSortOf(item.sort),
               showUnassigned: item.showUnassigned !== false,
+              grouping: isGroupingValue(item.grouping)
+                ? item.grouping
+                : legacyGrouping,
             }))
         : [];
       return {
@@ -496,6 +538,9 @@ export const parseFilterState = (
         sort: taskSortOf(parsed.sort),
         // 無い・不正な値は出す（これまでと同じ表示）
         showUnassigned: parsed.showUnassigned !== false,
+        grouping: isGroupingValue(parsed.grouping)
+          ? parsed.grouping
+          : legacyGrouping,
         appliedId: saved.some((item) => item.id === parsed.appliedId)
           ? parsed.appliedId
           : undefined,
@@ -509,6 +554,7 @@ export const parseFilterState = (
     current: fromLegacyStatuses(parseLegacyStatuses(legacyStatuses)),
     sort: "default",
     showUnassigned: true,
+    grouping: legacyGrouping,
     appliedId: undefined,
     saved: [],
   };
@@ -519,12 +565,17 @@ export const loadFilterState = (): FilterState => {
     return parseFilterState(
       localStorage.getItem(STATE_KEY),
       localStorage.getItem(LEGACY_STATUS_KEY),
+      parseLegacyGrouping(
+        localStorage.getItem(LEGACY_GROUPING_KEY),
+        localStorage.getItem(LEGACY_GROUP_BY_ENVIRONMENT_KEY),
+      ),
     );
   } catch {
     return {
       current: emptyFilter(),
       sort: "default",
       showUnassigned: true,
+      grouping: DEFAULT_SIDEBAR_GROUPING,
       appliedId: undefined,
       saved: [],
     };
@@ -553,24 +604,29 @@ export const sameFilter = (a: FilterGroup, b: FilterGroup): boolean => {
 };
 
 /**
- * 保存済みの絞り込みと、適用中の状態が同じか（条件・並び順・未所属のスレッドの表示）。
+ * 保存済みの絞り込みと、適用中の状態が同じか（条件・並び順・未所属のスレッドの表示・まとめ方）。
  * 適用中の保存済みの絞り込みを変えたか（「変更あり」）を見分ける。
  */
 export const sameFilterState = (
-  saved: Pick<SavedFilter, "filter" | "sort" | "showUnassigned">,
-  state: Pick<FilterState, "current" | "sort" | "showUnassigned">,
+  saved: Pick<SavedFilter, "filter" | "sort" | "showUnassigned" | "grouping">,
+  state: Pick<FilterState, "current" | "sort" | "showUnassigned" | "grouping">,
 ): boolean =>
   saved.sort === state.sort &&
+  saved.grouping === state.grouping &&
   (saved.showUnassigned ?? true) === state.showUnassigned &&
   sameFilter(saved.filter, state.current);
 
-/** 左ペインの表示を、条件なし・既定の並び順・未所属のスレッドを表示から変えているか。 */
+/**
+ * 左ペインの表示が、条件なし・既定の並び順・未所属のスレッドを表示・環境ごとにまとめる、のままか
+ * （まとめ方は #537 から含める）。
+ */
 export const isDefaultFilterState = (
-  state: Pick<FilterState, "current" | "sort" | "showUnassigned">,
+  state: Pick<FilterState, "current" | "sort" | "showUnassigned" | "grouping">,
 ): boolean =>
   isEmptyFilter(state.current) &&
   state.sort === "default" &&
-  state.showUnassigned;
+  state.showUnassigned &&
+  state.grouping === DEFAULT_SIDEBAR_GROUPING;
 
 /**
  * 適用中の状態が、まだ保存されていない条件か（#534）。条件なし・既定の並び順・未所属のスレッドを表示のときや、
@@ -578,14 +634,18 @@ export const isDefaultFilterState = (
  * （手動で同じ条件に戻したときも）。左ペインのフィルタのアイコンの青いドットに使う。
  */
 export const isUnsavedFilterState = (
-  state: Pick<FilterState, "current" | "sort" | "showUnassigned" | "saved">,
+  state: Pick<
+    FilterState,
+    "current" | "sort" | "showUnassigned" | "grouping" | "saved"
+  >,
 ): boolean =>
   !isDefaultFilterState(state) &&
   !state.saved.some((saved) => sameFilterState(saved, state));
 
 /**
  * 保存済みの絞り込みを適用した状態（#256）。id が undefined なら「条件なし」に戻す
- * （条件・並び順・未所属のスレッドの表示を既定にする）。保存済みの並び順（#340）も復元する。
+ * （条件・並び順・未所属のスレッドの表示・まとめ方を既定にする）。保存済みの並び順（#340）と
+ * まとめ方（#537）も復元する。
  * 見つからない id なら、元の状態のまま返す。フィルタパネルとコマンドパレット（#439）で同じ処理を使う。
  */
 export const applySavedFilter = (
@@ -598,6 +658,7 @@ export const applySavedFilter = (
       current: emptyFilter(),
       sort: "default",
       showUnassigned: true,
+      grouping: DEFAULT_SIDEBAR_GROUPING,
       appliedId: undefined,
     };
   }
@@ -608,6 +669,7 @@ export const applySavedFilter = (
     current: saved.filter,
     sort: saved.sort,
     showUnassigned: saved.showUnassigned ?? true,
+    grouping: saved.grouping,
     appliedId: saved.id,
   };
 };

@@ -9,7 +9,6 @@ import {
   ChevronRight,
   FileText,
   FolderPlus,
-  FolderTree,
   GitBranch,
   LayoutDashboard,
   LayoutList,
@@ -60,10 +59,8 @@ import {
   fieldsOf,
   isDefaultFilterState,
   isEmptyFilter,
-  isSidebarGrouping,
   loadFilterState,
   nextRetainedGroupIds,
-  type SidebarGrouping,
   sameFilter,
   sameFilterState,
   saveFilterState,
@@ -328,35 +325,6 @@ const saveExpanded = (expanded: Expanded) => {
     localStorage.setItem(EXPANDED_KEY, JSON.stringify(expanded));
   } catch {
     // 覚えられなくても開閉はできる
-  }
-};
-
-// 改名前（#188）の、環境ごとにまとめるか（"1" / "0"）の保存先
-const LEGACY_GROUP_KEY = "cc-manabu.sidebarGroupByEnvironment";
-/** まとめ方（#361）の保存先。 */
-const GROUPING_KEY = "monet.sidebarGrouping";
-
-/**
- * タスクのまとめ方（ブラウザに覚える。既定は環境ごと）。まだ選んでいなければ、
- * 以前の「環境ごとにまとめる」のオン・オフを読み替えて引き継ぐ。
- */
-const loadGrouping = (): SidebarGrouping => {
-  try {
-    const saved = localStorage.getItem(GROUPING_KEY);
-    if (saved !== null && isSidebarGrouping(saved)) return saved;
-    return localStorage.getItem(LEGACY_GROUP_KEY) === "0"
-      ? "none"
-      : "environment";
-  } catch {
-    return "environment";
-  }
-};
-
-const saveGrouping = (value: SidebarGrouping) => {
-  try {
-    localStorage.setItem(GROUPING_KEY, value);
-  } catch {
-    // 覚えられなくても切り替えはできる
   }
 };
 
@@ -691,14 +659,7 @@ export const Sidebar = ({
   const searching = query.trim() !== "";
   const search = useSearch(query, onSearch);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [grouping, setGroupingState] = useState(loadGrouping);
-  const setGrouping = (next: SidebarGrouping) => {
-    setGroupingState(next);
-    saveGrouping(next);
-  };
-  const groupByEnvironment = grouping === "environment";
   const { tags: tagGroups } = useContext(TagsContext);
-  const groupByTag = grouping === "tag";
   /**
    * 絞り込み（#256）。環境・タスクの進捗・スレッドの状態・アーカイブを AND／OR で組み合わせる。
    * 以前の進捗の絞り込み（#195）は、そのどれかに当てはまる条件として引き継ぐ。
@@ -721,9 +682,17 @@ export const Sidebar = ({
           appliedId: applied?.id,
           modified: applied !== undefined && !sameFilterState(applied, state),
           isDefault: isDefaultFilterState(state),
+          grouping: state.grouping,
           apply: (id) =>
             setFilterState((prev) => {
               const next = applySavedFilter(prev, id);
+              saveFilterState(next);
+              return next;
+            }),
+          // まとめ方だけを変える（#537）。ほかの変更と同じく、未保存の変更として扱う
+          setGrouping: (grouping) =>
+            setFilterState((prev) => {
+              const next = { ...prev, grouping };
               saveFilterState(next);
               return next;
             }),
@@ -732,6 +701,10 @@ export const Sidebar = ({
     [],
   );
   const filter = filterState.current;
+  // タスクのまとめ方（#361）。並び順と同じく、絞り込みの設定に含める（#537）
+  const grouping = filterState.grouping;
+  const groupByEnvironment = grouping === "environment";
+  const groupByTag = grouping === "tag";
   const filtering = !isEmptyFilter(filter);
   const showStartTime = sortsByStartAt(filterState.sort);
   /**
@@ -1308,22 +1281,6 @@ export const Sidebar = ({
             <PackagePlus />
           </Button>
           <Button
-            variant={groupByEnvironment ? "secondary" : "ghost"}
-            size="icon"
-            aria-label="環境ごとにまとめる"
-            title={
-              groupByEnvironment
-                ? "環境ごとにまとめる（オン）"
-                : "環境ごとにまとめる（オフ）"
-            }
-            aria-pressed={groupByEnvironment}
-            onClick={() =>
-              setGrouping(groupByEnvironment ? "none" : "environment")
-            }
-          >
-            <FolderTree />
-          </Button>
-          <Button
             ref={searchButton}
             variant={searchOpen ? "secondary" : "ghost"}
             size="icon"
@@ -1345,8 +1302,6 @@ export const Sidebar = ({
             state={filterState}
             environments={environments}
             onChange={changeFilter}
-            grouping={grouping}
-            onGroupingChange={setGrouping}
           />
           <DropdownMenu
             label="設定"

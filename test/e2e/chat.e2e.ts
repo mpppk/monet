@@ -1392,6 +1392,34 @@ const openFilterForm = async (page: Page) => {
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 };
 
+/**
+ * 左ペインのタスクのまとめ方を、フィルタパネルの「まとめ方」で変えて閉じる（#537）。
+ * まとめ方は適用中の絞り込みの設定に含まれる。
+ */
+const setGrouping = async (
+  page: Page,
+  label: "環境ごと" | "タグごと" | "まとめない",
+) => {
+  await openFilterForm(page);
+  await page
+    .getByRole("dialog", { name: "絞り込み" })
+    .getByRole("combobox", { name: "まとめ方" })
+    .selectOption({ label });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "絞り込み" })).toHaveCount(0);
+};
+
+/** 適用中のまとめ方（ブラウザに保存した絞り込みの状態から読む。#537）。 */
+const currentGrouping = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        JSON.parse(localStorage.getItem("monet.threadFilter") ?? "{}") as {
+          grouping?: string;
+        }
+      ).grouping ?? "environment",
+  );
+
 const addFilterRule = async (
   scope: Locator,
   field: string,
@@ -2093,7 +2121,7 @@ test("ピン留めしたタスクはフィルタとアーカイブの条件を�
     taskItem(page, second).getByRole("img", { name: "ピン留め中" }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
+  await setGrouping(page, "まとめない");
   await expect(pins).toContainText([second, first]);
   await page.reload();
   await expect(pins).toContainText([second, first]);
@@ -2141,14 +2169,7 @@ for (const grouped of [true, false]) {
     await open(page);
     const name = grouped ? "名前で開く" : "名前で開く（フラット）";
     await createTask(page, name);
-    if (!grouped) {
-      const groupToggle = page.getByRole("button", {
-        name: "環境ごとにまとめる",
-      });
-      if ((await groupToggle.getAttribute("aria-pressed")) !== "false") {
-        await groupToggle.click();
-      }
-    }
+    if (!grouped) await setGrouping(page, "まとめない");
     const item = taskItem(page, name);
     const nameButton = item.locator(
       ":scope > div.group > button:not([aria-expanded])",
@@ -2230,12 +2251,7 @@ test("スレッド一覧を畳んだタスクは、生成中のスレッドが�
   await expect(chat).toContainText("2");
 
   for (const grouped of [true, false]) {
-    const groupToggle = page.getByRole("button", {
-      name: "環境ごとにまとめる",
-    });
-    if ((await groupToggle.getAttribute("aria-pressed")) !== String(grouped)) {
-      await groupToggle.click();
-    }
+    await setGrouping(page, grouped ? "環境ごと" : "まとめない");
     // 開いている間は、スレッドの行にだけ出す
     await expect(chevron).toHaveAttribute("aria-expanded", "true");
     await expect(thread.getByLabel("生成中", { exact: true })).toBeVisible();
@@ -2257,7 +2273,6 @@ test("スレッド一覧を畳んだタスクは、生成中のスレッドが�
   await idle(page);
   await expect(row.getByLabel("生成中", { exact: true })).toHaveCount(0);
   await chevron.click();
-  await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
 });
 
 test("「既存のスレッドを追加」で、スレッド名にマウスを乗せる・フォーカスする・タップすると会話のプレビューを出す（#383）", async ({
@@ -4278,20 +4293,21 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   // カンバンは全状態の列を出す
   await expect(column(page, "完了")).toContainText("カンバンC");
   // フラット表示でも効く。リロードしても保つ
-  await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
+  await setGrouping(page, "まとめない");
   await page.reload();
   await expect(taskRow(page, "カンバンA")).toBeVisible();
   await expect(taskRow(page, "カンバンC")).toHaveCount(0);
-  // 「条件なしに戻す」で全件に戻る
+  // 「条件と表示の設定をリセット」で全件に戻る（まとめ方も環境ごとに戻る。#537）
   await openFilterForm(page);
-  await filter.getByRole("button", { name: "条件なしに戻す" }).click();
+  await filter
+    .getByRole("button", { name: "条件と表示の設定をリセット" })
+    .click();
   await expect(filterButton).toHaveAccessibleName("フィルタ");
   await expect(taskRow(page, "カンバンC")).toBeVisible();
   // パネルの外を押すと閉じる
   await expect(filter).toBeVisible();
   await column(page, "完了").click({ position: { x: 4, y: 4 } });
   await expect(filter).toHaveCount(0);
-  await page.getByRole("button", { name: "環境ごとにまとめる" }).click();
 });
 
 test("タスク概要の閲覧モードのまま、状態のバッジから状態を変え、スヌーズを設定・変更・解除できる（#393）", async ({
@@ -7975,10 +7991,8 @@ test("環境のタスクは Wiki を共有し、サイドバーで環境ごと�
   await expect(taskNames("別の環境")).toHaveText(["別の環境"]);
 
   // まとめるのをやめると、タスクが環境の下ではなく平らに並ぶ（リロードしても保たれる）
-  const groupToggle = page.getByRole("button", { name: "環境ごとにまとめる" });
-  await expect(groupToggle).toHaveAttribute("aria-pressed", "true");
-  await groupToggle.click();
-  await expect(groupToggle).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => currentGrouping(page)).toBe("environment");
+  await setGrouping(page, "まとめない");
   await expect(environmentRow(page, "共有元")).toHaveCount(0);
   for (const name of ["共有元", "共有先", "別の環境"]) {
     await expect(
@@ -7988,9 +8002,9 @@ test("環境のタスクは Wiki を共有し、サイドバーで環境ごと�
     ).toHaveCount(1);
   }
   await page.reload();
-  await expect(groupToggle).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => currentGrouping(page)).toBe("none");
   await expect(taskRow(page, "共有先")).toBeVisible();
-  await groupToggle.click();
+  await setGrouping(page, "環境ごと");
   await expect(taskNames("共有元")).toHaveText(["共有元", "共有先"]);
 
   // 環境の行を押すと、その下のタスクを開閉する（リロードしても保たれる）
@@ -8371,12 +8385,14 @@ test("コマンドパレットから、左ペインのタスクのスレッド�
   await run(expand);
   await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
 
-  // 後のテストのために、絞り込みとまとめ方を戻す
+  // 後のテストのために、絞り込みとまとめ方を戻す（リセットでまとめ方も環境ごとに戻る。#537）
   await openFilterForm(page);
-  await filter.getByRole("button", { name: "条件なしに戻す" }).click();
   await filter
-    .getByRole("combobox", { name: "まとめ方" })
-    .selectOption({ label: "環境ごと" });
+    .getByRole("button", { name: "条件と表示の設定をリセット" })
+    .click();
+  await expect(filter.getByRole("combobox", { name: "まとめ方" })).toHaveValue(
+    "environment",
+  );
   await page.keyboard.press("Escape");
 });
 
@@ -8516,6 +8532,9 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "すべての回答を展開",
     "すべての回答を折りたたむ",
     "使用量",
+    "環境ごとにまとめる 選択中",
+    "タグごとにまとめる",
+    "まとめない",
   ]);
   await search.press("Escape");
   await expect(palette).toHaveCount(0);
@@ -9302,6 +9321,116 @@ test("フィルタパネルは条件の編集フォームを閉じた状態で�
   await expect(sort).toHaveCount(0);
   await toggle.click();
   await expect(sort).toHaveValue("created_newest");
+});
+
+test("まとめ方はフィルタの設定に含めて保存・復元し、コマンドパレットから切り替えられる（#537）", async ({
+  page,
+}) => {
+  await open(page);
+  const filterButton = page.getByRole("button", { name: /^フィルタ/ });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  const saved = filter.getByRole("combobox", { name: "保存した絞り込み" });
+  const sort = filter.getByRole("combobox", { name: "並び順" });
+  const grouping = filter.getByRole("combobox", { name: "まとめ方" });
+  const dot = filterButton.getByTestId("filter-dot");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const runCommand = async (label: string) => {
+    await page.keyboard.press("ControlOrMeta+K");
+    await search.fill(label);
+    await palette.getByRole("option", { name: label }).click();
+    await expect(palette).toHaveCount(0);
+  };
+  const progress = {
+    id: "r",
+    field: "taskStatus",
+    operator: "!=",
+    value: "done",
+  };
+
+  // 左ペイン上部の「環境ごとにまとめる」アイコンは無い
+  await expect(
+    page.getByRole("button", { name: "環境ごとにまとめる" }),
+  ).toHaveCount(0);
+
+  // まとめ方を持たない（以前に保存した）絞り込みは、移行時点のまとめ方（タグごと）を引き継ぐ
+  await page.evaluate((rule) => {
+    localStorage.setItem("monet.sidebarGrouping", "tag");
+    localStorage.setItem(
+      "monet.threadFilter",
+      JSON.stringify({
+        current: { id: "g", combinator: "and", rules: [] },
+        sort: "default",
+        showUnassigned: true,
+        saved: [
+          {
+            id: "open",
+            name: "未完了",
+            filter: { id: "h", combinator: "and", rules: [rule] },
+            sort: "created_newest",
+            showUnassigned: true,
+          },
+        ],
+      }),
+    );
+  }, progress);
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await openFilterForm(page);
+  await expect(grouping).toHaveValue("tag");
+  await saved.selectOption({ label: "未完了" });
+  await expect(grouping).toHaveValue("tag");
+  await expect(dot).toHaveCount(0);
+  // 環境ごとにして上書き保存する
+  await grouping.selectOption({ label: "環境ごと" });
+  await expect(filter.getByText("変更あり")).toBeVisible();
+  await expect(dot).toBeVisible();
+  await filter.getByRole("button", { name: "上書き保存" }).click();
+  await expect(dot).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // コマンドパレットでタグごとにすると、絞り込み・並び順を保ったまままとめ方だけが変わり、未保存の変更になる
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("まとめ");
+  await expect(palette.getByRole("option")).toHaveText([
+    "環境ごとにまとめる 選択中",
+    "タグごとにまとめる",
+    "まとめない",
+  ]);
+  await search.press("Escape");
+  await runCommand("タグごとにまとめる");
+  await expect(dot).toBeVisible();
+  await expect(filterButton).toHaveAccessibleName(
+    "フィルタ（適用中: 未完了（変更あり））",
+  );
+  await openFilterForm(page);
+  await expect(grouping).toHaveValue("tag");
+  await expect(sort).toHaveValue("created_newest");
+  await expect(
+    filter.locator("[data-filter-rule]").getByRole("combobox", { name: "値" }),
+  ).toHaveValue("done");
+  // 同じ保存済みの絞り込みを適用し直すと、保存したまとめ方（環境ごと）に戻る
+  await saved.selectOption({ label: "条件なし" });
+  await saved.selectOption({ label: "未完了" });
+  await expect(grouping).toHaveValue("environment");
+  await expect(dot).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // まとめないにして上書き保存すると、次に適用したときに復元され、再読み込みしても残る
+  await runCommand("まとめない");
+  await openFilterForm(page);
+  await expect(grouping).toHaveValue("none");
+  await filter.getByRole("button", { name: "上書き保存" }).click();
+  await saved.selectOption({ label: "条件なし" });
+  await expect(grouping).toHaveValue("environment");
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("未完了");
+  await search.press("Enter");
+  await openFilterForm(page);
+  await expect(grouping).toHaveValue("none");
 });
 
 test("フィルタの青いドットは、保存済みの絞り込みのどれとも違う条件を適用しているときだけ出す（#534）", async ({
