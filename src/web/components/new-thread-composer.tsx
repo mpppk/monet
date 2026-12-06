@@ -21,6 +21,7 @@ import {
   AgentUnavailableNotice,
   agentStatusOf,
   firstSettingsOfAgent,
+  hasAgentNotice,
   modelsOfAgent,
 } from "./agent-picker.tsx";
 import { Composer } from "./composer.tsx";
@@ -72,11 +73,13 @@ export const NewThreadComposer = ({
 
   const chooseAgent = (next: AgentId) => {
     if (next === agent) return;
-    if (agentStatusOf(agents, next).state !== "ready") {
+    const status = agentStatusOf(agents, next);
+    if (status.state !== "ready") {
       setUnavailableAgent(next);
       return;
     }
-    setUnavailableAgent(undefined);
+    // 使えても、知らせておきたいこと（古い Codex CLI など。#533）があれば出す
+    setUnavailableAgent(hasAgentNotice(status) ? next : undefined);
     setAgent(next);
     setPicked(undefined);
   };

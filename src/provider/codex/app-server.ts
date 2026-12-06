@@ -80,6 +80,11 @@ export class CodexAppServer {
     throw new Error("unsupported");
   };
   private closed = false;
+  /**
+   * initialize の応答の userAgent（例: `monet/0.174.0 (...)`。`/` の後ろが Codex CLI のバージョン）。
+   * connectCodex が入れる。古い CLI の案内に使う（#533）。
+   */
+  userAgent: string | undefined;
   /** プロセスが終わったときの説明（途中で落ちたときに使う）。 */
   private exitDetail: string | undefined;
 
@@ -235,6 +240,17 @@ export class CodexAppServer {
   }
 }
 
+/**
+ * initialize の userAgent から、Codex CLI のバージョン（`0.174.0` など）を読む（#533）。
+ * 形は `<クライアント名>/<バージョン> (...)`。読めなければ undefined。
+ */
+export const codexVersionOf = (
+  userAgent: string | undefined,
+): string | undefined =>
+  userAgent === undefined
+    ? undefined
+    : /^[^/\s]+\/(\d+\.\d+\.\d+)/.exec(userAgent)?.[1];
+
 /** 接続して initialize を済ませる。 */
 export const connectCodex = async (
   spawn: SpawnAppServer,
@@ -252,14 +268,19 @@ export const connectCodex = async (
       }),
     );
   }
-  const initialized = await server.request("initialize", {
-    clientInfo: { name: "monet", title: "Monet", version: clientVersion },
-    capabilities: null,
-  });
+  const initialized = await server.request<{ userAgent?: unknown }>(
+    "initialize",
+    {
+      clientInfo: { name: "monet", title: "Monet", version: clientVersion },
+      capabilities: null,
+    },
+  );
   if (Result.isFailure(initialized)) {
     server.close();
     return initialized;
   }
+  const userAgent = initialized.value?.userAgent;
+  server.userAgent = typeof userAgent === "string" ? userAgent : undefined;
   server.notify("initialized");
   return Result.succeed(server);
 };

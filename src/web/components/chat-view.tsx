@@ -113,6 +113,7 @@ import {
   AgentUnavailableNotice,
   agentStatusOf,
   firstSettingsOfAgent,
+  hasAgentNotice,
   modelsOfAgent,
 } from "./agent-picker.tsx";
 import { AnswerWikiUndo, changedWiki } from "./answer-wiki-undo.tsx";
@@ -1320,7 +1321,8 @@ export const ChatView = ({
       setUnavailableAgent(next);
       return;
     }
-    setUnavailableAgent(undefined);
+    // 使えても、知らせておきたいこと（古い Codex CLI など。#533）があれば出す
+    setUnavailableAgent(hasAgentNotice(status) ? next : undefined);
     const nextSettings = firstSettingsOfAgent(
       agents,
       next,
