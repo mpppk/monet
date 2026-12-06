@@ -12,6 +12,7 @@ import {
   matchesFilter,
   nextRetainedGroupIds,
   parseFilterState,
+  parseLegacyGrouping,
   sameFilter,
   sameFilterState,
   showsTaskWithoutThreads,
@@ -339,13 +340,68 @@ describe("絞り込みの条件（#256）", () => {
     expect(parseFilterState("{broken", null).showUnassigned).toBe(true);
   });
 
+  test("まとめ方を復元する。持たない状態・保存済みの絞り込みには、移行時点のまとめ方を引き継ぐ（#537）", () => {
+    const restored = parseFilterState(
+      JSON.stringify({
+        current: devActive,
+        saved: [
+          {
+            id: "tag",
+            name: "タグごと",
+            filter: devActive,
+            sort: "default",
+            grouping: "tag",
+          },
+          { id: "old", name: "以前の設定", filter: devActive, sort: "default" },
+          {
+            id: "broken",
+            name: "壊れた値",
+            filter: devActive,
+            sort: "default",
+            grouping: "by-color",
+          },
+        ],
+      }),
+      null,
+      "none",
+    );
+    expect(restored.grouping).toBe("none");
+    expect(restored.saved.map((item) => item.grouping)).toEqual([
+      "tag",
+      "none",
+      "none",
+    ]);
+    expect(
+      parseFilterState(
+        JSON.stringify({ current: devActive, grouping: "tag" }),
+        null,
+        "none",
+      ).grouping,
+    ).toBe("tag");
+    expect(parseFilterState(null, null).grouping).toBe("environment");
+    expect(parseFilterState(null, null, "tag").grouping).toBe("tag");
+  });
+
+  test("移行前のまとめ方を読み替える（#361・#537）", () => {
+    expect(parseLegacyGrouping("tag", null)).toBe("tag");
+    expect(parseLegacyGrouping("none", "1")).toBe("none");
+    expect(parseLegacyGrouping(null, "0")).toBe("none");
+    expect(parseLegacyGrouping(null, "1")).toBe("environment");
+    expect(parseLegacyGrouping("broken", null)).toBe("environment");
+  });
+
   test("保存済みの絞り込みとの比較・フィルタが効いているかに、フラグを含める（#362）", () => {
     const state = {
       current: devActive,
       sort: "default" as const,
       showUnassigned: true,
+      grouping: "environment" as const,
     };
-    const saved = { filter: devActive, sort: "default" as const };
+    const saved = {
+      filter: devActive,
+      sort: "default" as const,
+      grouping: "environment" as const,
+    };
     // フラグの無い保存済みの絞り込みは、表示するものとして比べる
     expect(sameFilterState(saved, state)).toBe(true);
     expect(sameFilterState(saved, { ...state, showUnassigned: false })).toBe(
@@ -361,8 +417,14 @@ describe("絞り込みの条件（#256）", () => {
       current: emptyFilter(),
       sort: "default" as const,
       showUnassigned: true,
+      grouping: "environment" as const,
     };
     expect(isDefaultFilterState(plain)).toBe(true);
+    // まとめ方も既定（環境ごと）から変えていれば、フィルタが効いている扱い（#537）
+    expect(isDefaultFilterState({ ...plain, grouping: "tag" })).toBe(false);
+    expect(
+      sameFilterState(saved, { ...state, grouping: "none" as const }),
+    ).toBe(false);
     expect(isDefaultFilterState({ ...plain, showUnassigned: false })).toBe(
       false,
     );
@@ -524,6 +586,7 @@ describe("applySavedFilter（#439）", () => {
     current: emptyFilter(),
     sort: "default" as const,
     showUnassigned: true,
+    grouping: "environment" as const,
     appliedId: undefined,
     saved: [
       {
@@ -532,21 +595,24 @@ describe("applySavedFilter（#439）", () => {
         filter: devActive,
         sort: "priority_highest" as const,
         showUnassigned: false,
+        grouping: "tag" as const,
       },
       {
         id: "legacy",
         name: "以前の絞り込み",
         filter: devActive,
         sort: "created_newest" as const,
+        grouping: "none" as const,
       },
     ],
   };
 
-  test("保存済みの条件・並び順・未所属のスレッドの表示を復元し、適用中にする", () => {
+  test("保存済みの条件・並び順・未所属のスレッドの表示・まとめ方を復元し、適用中にする", () => {
     const next = applySavedFilter(state, "a");
     expect(next.current).toBe(devActive);
     expect(next.sort).toBe("priority_highest");
     expect(next.showUnassigned).toBe(false);
+    expect(next.grouping).toBe("tag");
     expect(next.appliedId).toBe("a");
     expect(next.saved).toBe(state.saved);
   });
@@ -558,6 +624,7 @@ describe("applySavedFilter（#439）", () => {
   test("undefined で条件なしに戻す", () => {
     const next = applySavedFilter(applySavedFilter(state, "a"), undefined);
     expect(isDefaultFilterState(next)).toBe(true);
+    expect(next.grouping).toBe("environment");
     expect(next.appliedId).toBeUndefined();
     expect(next.saved).toBe(state.saved);
   });
@@ -575,12 +642,14 @@ describe("isUnsavedFilterState（#534）", () => {
       filter: devActive,
       sort: "priority_highest" as const,
       showUnassigned: false,
+      grouping: "environment" as const,
     },
   ];
   const plain = {
     current: emptyFilter(),
     sort: "default" as const,
     showUnassigned: true,
+    grouping: "environment" as const,
     saved,
   };
 

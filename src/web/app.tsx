@@ -9,6 +9,7 @@ import {
   FolderInput,
   FolderMinus,
   FolderPlus,
+  FolderTree,
   LayoutDashboard,
   LayoutList,
   ListChecks,
@@ -16,8 +17,17 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Tags,
+  TextAlignJustify,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { resolveChatDefaults } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
 import type { ChatDto, EnvironmentDto, TaskDto, WikiDto } from "../router.ts";
@@ -103,6 +113,11 @@ import {
   type TaskThreadToggleTarget,
 } from "./lib/task-thread-toggle.ts";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme.ts";
+import {
+  SIDEBAR_GROUPING_COMMAND_LABELS,
+  SIDEBAR_GROUPING_LABELS,
+  type SidebarGrouping,
+} from "./lib/thread-filter.ts";
 import { useUnreadChats } from "./lib/unread.ts";
 import { useWikiPages } from "./lib/use-wiki-pages.ts";
 
@@ -214,6 +229,46 @@ const savedFilterCommands = (
       },
     },
   ];
+};
+
+const GROUPING_ICONS: Record<SidebarGrouping, ReactNode> = {
+  environment: <FolderTree />,
+  tag: <Tags />,
+  none: <TextAlignJustify />,
+};
+
+/**
+ * コマンドパレットの、左ペインのタスクのまとめ方を切り替える操作（#537）。適用中の絞り込みの
+ * まとめ方だけを変え（未保存の変更になる）、左ペインを開く。いまのまとめ方には「選択中」と印を付ける。
+ */
+const groupingCommands = (
+  target: SavedFilterSwitchTarget | undefined,
+  showSidebar: () => void,
+): CommandItem[] => {
+  if (target === undefined) return [];
+  const order: readonly SidebarGrouping[] = ["environment", "tag", "none"];
+  return order.map((grouping): CommandItem => {
+    const current = grouping === target.grouping;
+    return {
+      id: `grouping:${grouping}`,
+      label: SIDEBAR_GROUPING_COMMAND_LABELS[grouping],
+      detail: current ? "選択中" : undefined,
+      keywords: [
+        "まとめ方",
+        "まとめる",
+        "グループ",
+        "左ペイン",
+        "フィルタ",
+        SIDEBAR_GROUPING_LABELS[grouping],
+        "group",
+      ],
+      icon: current ? <Check /> : GROUPING_ICONS[grouping],
+      run: () => {
+        target.setGrouping(grouping);
+        showSidebar();
+      },
+    };
+  });
 };
 
 export const App = ({ api }: { api: ApiClient }) => {
@@ -953,6 +1008,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     // 左ペインの保存済みの絞り込みの切り替え（#439）。フィルタパネルで選んだときと同じ処理で適用する
     ...savedFilterCommands(palette.filters, () => setSidebarOpen(true)),
+    // 左ペインのタスクのまとめ方の切り替え（#537）
+    ...groupingCommands(palette.filters, () => setSidebarOpen(true)),
   ];
 
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */

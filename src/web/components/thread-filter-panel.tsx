@@ -18,6 +18,7 @@ import { TagsContext } from "../lib/tags.ts";
 import { TASK_SORT_LABELS, taskSortOf } from "../lib/task-sort.ts";
 import {
   applySavedFilter,
+  DEFAULT_SIDEBAR_GROUPING,
   describeFilter,
   emptyFilter,
   FIELD_LABELS,
@@ -34,7 +35,6 @@ import {
   newRule,
   SIDEBAR_GROUPING_LABELS,
   SIDEBAR_GROUPINGS,
-  type SidebarGrouping,
   sameFilterState,
   UNASSIGNED_HIDDEN_LABEL,
   updateIn,
@@ -318,15 +318,10 @@ export const ThreadFilterPanel = ({
   state,
   environments,
   onChange,
-  grouping,
-  onGroupingChange,
 }: {
   state: FilterState;
   environments: Environments;
   onChange: (state: FilterState) => void;
-  /** 左ペインのタスクのまとめ方（#361）。絞り込みとは別に、ブラウザに覚える。 */
-  grouping?: SidebarGrouping | undefined;
-  onGroupingChange?: ((grouping: SidebarGrouping) => void) | undefined;
 }) => {
   const { tags } = useContext(TagsContext);
   const [open, setOpen] = useState(false);
@@ -355,6 +350,9 @@ export const ThreadFilterPanel = ({
     ...(noConditions ? [] : [conditions]),
     ...(defaultSort ? [] : [TASK_SORT_LABELS[state.sort]]),
     ...(state.showUnassigned ? [] : [UNASSIGNED_HIDDEN_LABEL]),
+    ...(state.grouping === DEFAULT_SIDEBAR_GROUPING
+      ? []
+      : [`まとめ方: ${SIDEBAR_GROUPING_LABELS[state.grouping]}`]),
   ].join("、");
   const name =
     applied === undefined
@@ -419,6 +417,7 @@ export const ThreadFilterPanel = ({
                 filter: state.current,
                 sort: state.sort,
                 showUnassigned: state.showUnassigned,
+                grouping: state.grouping,
               },
             ],
             appliedId: id,
@@ -465,6 +464,7 @@ export const ThreadFilterPanel = ({
                         filter: state.current,
                         sort: state.sort,
                         showUnassigned: state.showUnassigned,
+                        grouping: state.grouping,
                       }
                     : item,
                 ),
@@ -615,28 +615,24 @@ export const ThreadFilterPanel = ({
                   ))}
                 </select>
               </label>
-              {grouping !== undefined && onGroupingChange !== undefined && (
-                <label className="flex items-center gap-1.5 text-xs">
-                  <span className="shrink-0 text-muted-foreground">
-                    まとめ方
-                  </span>
-                  <select
-                    className={cn(SELECT_CLASS, "flex-1")}
-                    value={grouping}
-                    onChange={(event) => {
-                      if (isSidebarGrouping(event.target.value)) {
-                        onGroupingChange(event.target.value);
-                      }
-                    }}
-                  >
-                    {SIDEBAR_GROUPINGS.map((value) => (
-                      <option key={value} value={value}>
-                        {SIDEBAR_GROUPING_LABELS[value]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+              <label className="flex items-center gap-1.5 text-xs">
+                <span className="shrink-0 text-muted-foreground">まとめ方</span>
+                <select
+                  className={cn(SELECT_CLASS, "flex-1")}
+                  value={state.grouping}
+                  onChange={(event) => {
+                    if (isSidebarGrouping(event.target.value)) {
+                      onChange({ ...state, grouping: event.target.value });
+                    }
+                  }}
+                >
+                  {SIDEBAR_GROUPINGS.map((value) => (
+                    <option key={value} value={value}>
+                      {SIDEBAR_GROUPING_LABELS[value]}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label
                 className="flex items-center gap-1.5 text-xs"
                 title="未所属のスレッドには、スレッドのアーカイブ以外の条件を使いません"
@@ -660,7 +656,9 @@ export const ThreadFilterPanel = ({
                   onClick={() => apply("")}
                 >
                   <X className="size-3.5" />
-                  {defaultSort && state.showUnassigned
+                  {defaultSort &&
+                  state.showUnassigned &&
+                  state.grouping === DEFAULT_SIDEBAR_GROUPING
                     ? "条件なしに戻す"
                     : "条件と表示の設定をリセット"}
                 </Button>
