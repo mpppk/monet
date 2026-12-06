@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `additional_directories` text DEFAULT '[]' NOT NULL;

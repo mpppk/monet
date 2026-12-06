@@ -104,6 +104,10 @@ import recommendationHistory from "./migrations/0039_recommendation_history.sql"
   type: "text",
 };
 
+import taskAdditionalDirectories from "./migrations/0040_task_additional_directories.sql" with {
+  type: "text",
+};
+
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
  * SQL はバイナリに埋め込む（実行時に drizzle-kit は使わない）。
@@ -152,6 +156,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
     sql: chatAdditionalDirectories,
   },
   { name: "0039_recommendation_history", sql: recommendationHistory },
+  { name: "0040_task_additional_directories", sql: taskAdditionalDirectories },
 ];
 
 /**

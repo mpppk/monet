@@ -346,6 +346,12 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
   const [composerFocusRequest, setComposerFocusRequest] = useState<number>();
   const [chats, setChats] = useState<ChatDto[]>([]);
+  const editTaskSettings = (taskId: string) =>
+    setSidebarRequest((prev) => ({
+      kind: "editTask",
+      taskId,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
   const [tasks, setTasks] = useState<TaskDto[]>();
   const [pinnedTaskIds, setPinnedTaskIds] = useState<string[]>();
   useEffect(() => {
@@ -1175,6 +1181,23 @@ export const App = ({ api }: { api: ApiClient }) => {
                 onDeleteEnvironment={deleteEnvironment}
                 onPickDirectory={pickDirectory}
                 onSetTaskEnvironment={setTaskEnvironment}
+                onSetTaskAdditionalDirectories={async (id, directories) => {
+                  const saved = await api.tasks.setAdditionalDirectories({
+                    id,
+                    directories,
+                  });
+                  setTasks((current) =>
+                    current?.map((item) =>
+                      item.id === id
+                        ? {
+                            ...item,
+                            additionalDirectories: saved.additionalDirectories,
+                            updatedAt: saved.updatedAt,
+                          }
+                        : item,
+                    ),
+                  );
+                }}
                 onRenameWiki={renameWiki}
                 onRenameTask={renameTask}
                 onDeleteTask={deleteTask}
@@ -1268,6 +1291,13 @@ export const App = ({ api }: { api: ApiClient }) => {
                       cwd={workspace.chat.cwd}
                       environment={environmentOf(workspace.chat)}
                       onEditEnvironment={editEnvironment}
+                      onEditTaskSettings={editTaskSettings}
+                      taskContextFor={(chat) => ({
+                        task: tasks?.find((item) => item.id === chat.taskId),
+                        environment: environmentOf(chat),
+                        onEditEnvironment: editEnvironment,
+                        onEditTaskSettings: editTaskSettings,
+                      })}
                       onActivity={refreshAfterActivity}
                       branches={chats.filter(
                         (chat) => chat.groupId === workspace.chat.groupId,

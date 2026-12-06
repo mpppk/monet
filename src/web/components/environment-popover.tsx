@@ -10,6 +10,8 @@ import type { EnvironmentDto } from "../../router.ts";
 export const EnvironmentPopover = ({
   environment,
   cwd,
+  taskDirectories,
+  onEditTask,
   onEdit,
 }: {
   environment: Pick<
@@ -18,6 +20,8 @@ export const EnvironmentPopover = ({
   >;
   /** このスレッドの作業ディレクトリ。 */
   cwd: string;
+  taskDirectories?: readonly string[] | undefined;
+  onEditTask?: (() => void) | undefined;
   /** 環境の設定を開く。無ければ「環境を編集」を出さない。 */
   onEdit?: (() => void) | undefined;
 }) => {
@@ -71,7 +75,7 @@ export const EnvironmentPopover = ({
           role="dialog"
           aria-label={`環境「${environment.name}」の詳細`}
           tabIndex={-1}
-          className="absolute bottom-full left-0 z-40 mb-2 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-md border bg-background p-3 text-sm shadow-md outline-none"
+          className="absolute bottom-full left-0 z-40 mb-2 flex w-80 max-w-[calc(100vw-2rem)] max-h-[min(32rem,calc(100dvh-12rem))] flex-col gap-3 overflow-y-auto rounded-md border bg-background p-3 text-sm shadow-md outline-none"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
@@ -135,6 +139,33 @@ export const EnvironmentPopover = ({
                 )}
               </dd>
             </div>
+            {taskDirectories !== undefined && (
+              <div className="flex flex-col gap-0.5">
+                <dt className="text-muted-foreground">
+                  このタスクの追加ディレクトリ
+                </dt>
+                <dd>
+                  {taskDirectories.length === 0 ? (
+                    "（なし）"
+                  ) : (
+                    <ul className="flex flex-col gap-0.5">
+                      {taskDirectories.map((directory) => (
+                        <li
+                          key={directory}
+                          className="flex min-w-0 items-start gap-1 break-all"
+                        >
+                          <Folder
+                            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                            aria-hidden
+                          />
+                          {directory}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
+              </div>
+            )}
             {differentCwd && (
               <div className="flex flex-col gap-0.5">
                 <dt className="text-muted-foreground">
@@ -150,7 +181,19 @@ export const EnvironmentPopover = ({
               </div>
             )}
           </dl>
-          <div className="flex items-center justify-end gap-1">
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            {onEditTask !== undefined && (
+              <button
+                type="button"
+                className="flex items-center gap-1 rounded-sm px-2 py-1 text-xs hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  close();
+                  onEditTask();
+                }}
+              >
+                タスクの設定
+              </button>
+            )}
             {onEdit !== undefined && (
               <button
                 type="button"

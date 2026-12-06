@@ -508,6 +508,7 @@ export type SidebarRequest = (
   | { kind: "search" | "createTask" }
   /** 環境の設定を開く（入力欄の左下の環境名から。#271）。 */
   | { kind: "editEnvironment"; environmentId: string }
+  | { kind: "editTask"; taskId: string }
 ) & {
   /** 同じ操作を続けて頼んだときも反応するよう、頼むたびに変える。 */
   nonce: number;
@@ -555,6 +556,7 @@ export const Sidebar = ({
   onSetAutoTerms,
   onSetUseTaskWiki,
   onSetTaskEnvironment,
+  onSetTaskAdditionalDirectories,
   onOpenTaskList,
   onOpenGeneralSettings,
   onOpenTagSettings,
@@ -639,6 +641,10 @@ export const Sidebar = ({
   onSetTaskEnvironment: (
     taskId: string,
     environmentId: string,
+  ) => Promise<void>;
+  onSetTaskAdditionalDirectories: (
+    taskId: string,
+    directories: string[],
   ) => Promise<void>;
   onOpenTaskList: () => void;
   /** 設定の「タグ」を開く（#361）。 */
@@ -752,6 +758,7 @@ export const Sidebar = ({
   const requestKind = request?.kind;
   const requestEnvironment =
     request?.kind === "editEnvironment" ? request.environmentId : undefined;
+  const requestTask = request?.kind === "editTask" ? request.taskId : undefined;
   useEffect(() => {
     if (requestNonce === undefined) return;
     if (requestEnvironment !== undefined) {
@@ -765,6 +772,12 @@ export const Sidebar = ({
         kind: "settings",
         environmentId: requestEnvironment,
       });
+    } else if (requestTask !== undefined) {
+      taskReturnFocus.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      setTaskDialog({ kind: "settings", taskId: requestTask });
     } else if (requestKind === "search") {
       setSearchOpen(true);
       document
@@ -774,10 +787,21 @@ export const Sidebar = ({
     } else if (requestKind === "createTask") {
       setTaskDialog({ kind: "create" });
     }
-  }, [requestNonce, requestKind, requestEnvironment, searchId]);
+  }, [requestNonce, requestKind, requestEnvironment, requestTask, searchId]);
   /** 既存のスレッドを追加する先のタスク。 */
   const [addingTo, setAddingTo] = useState<TaskDto>();
   const [taskDialog, setTaskDialog] = useState<TaskDialog>();
+  const taskReturnFocus = useRef<HTMLElement | null>(null);
+  const closeTaskDialog = () => {
+    setTaskDialog(undefined);
+    const target = taskReturnFocus.current;
+    taskReturnFocus.current = null;
+    if (target !== null) {
+      requestAnimationFrame(() => {
+        if (target.isConnected) target.focus();
+      });
+    }
+  };
   const [environmentDialog, setEnvironmentDialog] =
     useState<EnvironmentDialog>();
   /** 環境のダイアログを閉じたときにフォーカスを戻す要素（サイドバーの外から開いたとき）。 */
@@ -1584,7 +1608,7 @@ export const Sidebar = ({
       )}
       <TaskDialogs
         dialog={taskDialog}
-        onClose={() => setTaskDialog(undefined)}
+        onClose={closeTaskDialog}
         tasks={tasks}
         environments={environments}
         onCreate={onCreateTask}
@@ -1595,6 +1619,8 @@ export const Sidebar = ({
         onSetAutoTerms={onSetAutoTerms}
         onSetUseTaskWiki={onSetUseTaskWiki}
         onSetEnvironment={onSetTaskEnvironment}
+        onSetAdditionalDirectories={onSetTaskAdditionalDirectories}
+        onPickDirectory={onPickDirectory}
       />
       <EnvironmentDialogs
         dialog={environmentDialog}

@@ -3,6 +3,7 @@ import type { ThreadPreview } from "../../chat/thread-preview.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import { initialTaskNameFromUrl } from "../../task/background-task-draft.ts";
 import { cn } from "../lib/utils.ts";
+import { DirectoryList } from "./environment-dialogs.tsx";
 import { TagChips } from "./tags.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -343,6 +344,57 @@ export type TaskDialog =
   | { kind: "rename" | "delete" | "settings"; taskId: string };
 
 /** タスクの作成・名前変更・設定・削除のダイアログ（サイドバーの行の操作から開く）。 */
+const TaskDirectorySettings = ({
+  task,
+  onSave,
+  onPick,
+}: {
+  task: TaskDto;
+  onSave: (taskId: string, directories: string[]) => Promise<void>;
+  onPick: () => Promise<string | null>;
+}) => {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const save = async (directories: string[]) => {
+    setSaving(true);
+    setError(undefined);
+    try {
+      await onSave(task.id, directories);
+      return true;
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "ディレクトリを保存できませんでした。",
+      );
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="grid min-w-0 gap-2">
+      <DirectoryList
+        legend="このタスクの追加ディレクトリ"
+        listLabel="このタスクの追加ディレクトリ"
+        directories={task.additionalDirectories}
+        onChange={save}
+        onPick={onPick}
+        note="このタスクのスレッドで、次の質問から Claude Code に渡します。"
+        additionalOnly
+        disabled={saving}
+      />
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+};
+
 export const TaskDialogs = ({
   dialog,
   onClose,
@@ -356,6 +408,8 @@ export const TaskDialogs = ({
   onSetAutoTerms,
   onSetUseTaskWiki,
   onSetEnvironment,
+  onSetAdditionalDirectories,
+  onPickDirectory,
 }: {
   dialog: TaskDialog | undefined;
   onClose: () => void;
@@ -376,6 +430,11 @@ export const TaskDialogs = ({
   onSetUseTaskWiki: (taskId: string, enabled: boolean) => Promise<void>;
   /** タスクを別の環境に移す。 */
   onSetEnvironment: (taskId: string, environmentId: string) => Promise<void>;
+  onSetAdditionalDirectories: (
+    taskId: string,
+    directories: string[],
+  ) => Promise<void>;
+  onPickDirectory: () => Promise<string | null>;
 }) => {
   const current =
     dialog === undefined || dialog.kind === "create"
@@ -525,6 +584,14 @@ export const TaskDialogs = ({
             </span>
           )}
         </label>
+        {current !== undefined && (
+          <TaskDirectorySettings
+            key={current.id}
+            task={current}
+            onSave={onSetAdditionalDirectories}
+            onPick={onPickDirectory}
+          />
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             閉じる

@@ -12443,6 +12443,132 @@ test("未所属のスレッドに /add-dir でディレクトリを登録する�
   await expect(list.locator("li")).toHaveCount(1);
 });
 
+test("タスクの追加ディレクトリは同じ環境の他のタスクと分け、既存・新規・分岐した会話に渡す（#527）", async ({
+  page,
+}, testInfo) => {
+  const cwd = path.resolve(".");
+  const shared = path.resolve("src");
+  const extra = path.resolve("test");
+  const rpc = async (method: string, json: object) => {
+    const response = await page.request.post(`/orpc/${method}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  await open(page);
+  const environment = await rpc("environments/create", {
+    name: "共有する環境",
+    directories: [cwd, shared],
+  });
+  const first = await rpc("tasks/create", {
+    name: "資料のあるタスク",
+    environmentId: environment.id,
+  });
+  const second = await rpc("tasks/create", {
+    name: "別のタスク",
+    environmentId: environment.id,
+  });
+  await page.goto(`/t/${first.id}`);
+  await newChat(page);
+  const originalUrl = page.url();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+
+  const checkDirectories = async (
+    question: string,
+    directories: string,
+    count: number,
+  ) => {
+    await send(page, question);
+    await idle(page);
+    await expect(
+      main.getByText(`作業: ${cwd} / 追加: ${directories}`, { exact: true }),
+    ).toHaveCount(count);
+  };
+  await checkDirectories("追加する前にディレクトリを確かめて", shared, 1);
+
+  const environmentButton = main.getByRole("button", {
+    name: /^環境: 共有する環境/,
+  });
+  const details = main.getByRole("dialog", {
+    name: "環境「共有する環境」の詳細",
+  });
+  const settings = page.getByRole("dialog", { name: "タスクの設定" });
+  const openSettings = async () => {
+    await environmentButton.click();
+    await details.getByRole("button", { name: "タスクの設定" }).click();
+    await expect(settings).toBeVisible();
+  };
+  await openSettings();
+  const input = settings.getByRole("textbox", {
+    name: "追加するディレクトリのパス",
+  });
+  const add = async (directory: string) => {
+    await input.fill(directory);
+    await settings.getByRole("button", { name: "追加", exact: true }).click();
+  };
+  await add("/no/such/directory");
+  await expect(settings.getByRole("alert")).toContainText(
+    "ディレクトリが見つかりません",
+  );
+  await add(shared);
+  await add(extra);
+  const list = settings.getByRole("list", {
+    name: "このタスクの追加ディレクトリ",
+  });
+  await expect(list.locator("li")).toHaveCount(2);
+  await testInfo.attach("タスクの追加ディレクトリ設定", {
+    body: await settings.screenshot(),
+    contentType: "image/png",
+  });
+  await settings.getByRole("button", { name: "閉じる" }).click();
+
+  await page.reload();
+  await environmentButton.click();
+  await expect(details.getByText(shared, { exact: true })).toHaveCount(1);
+  await expect(details.getByText(extra, { exact: true })).toBeVisible();
+  await testInfo.attach("環境とタスクのディレクトリ", {
+    body: await details.screenshot(),
+    contentType: "image/png",
+  });
+  await details.press("Escape");
+  const both = `${shared}, ${extra}`;
+  await checkDirectories("既存の会話でディレクトリを確かめて", both, 1);
+  await startBranch(
+    page,
+    main
+      .locator("[data-assistant-message]")
+      .last()
+      .getByRole("button", { name: "ここから分岐" }),
+  );
+  await checkDirectories("分岐した会話でディレクトリを確かめて", both, 2);
+
+  await page.goto(`/t/${first.id}`);
+  await newChat(page);
+  await checkDirectories("新規の会話でディレクトリを確かめて", both, 1);
+  await openSettings();
+  await list.getByRole("button", { name: `${shared} を外す` }).click();
+  await list.getByRole("button", { name: `${extra} を外す` }).click();
+  await expect(list).toHaveCount(0);
+  await settings.getByRole("button", { name: "閉じる" }).click();
+  await checkDirectories("外したあとにディレクトリを確かめて", shared, 1);
+
+  await page.goto(`/t/${second.id}`);
+  await newChat(page);
+  await checkDirectories("別のタスクでディレクトリを確かめて", shared, 1);
+  await rpc("tasks/setAdditionalDirectories", {
+    id: second.id,
+    directories: [extra],
+  });
+  await rpc("chats/setTask", {
+    id: new URL(originalUrl).pathname.split("/").at(-1),
+    taskId: second.id,
+  });
+  await page.goto(originalUrl);
+  await checkDirectories("移動先でディレクトリを確かめて", both, 2);
+});
+
 test("会話のディレクトリの外を読む承認で「このフォルダへのアクセスを許可」すると、その会話では同じフォルダを聞かずに読み、次の質問からも渡す（#513）", async ({
   page,
 }) => {

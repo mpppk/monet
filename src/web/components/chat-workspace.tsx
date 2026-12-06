@@ -1,5 +1,12 @@
 import { X } from "lucide-react";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type ChatDefaults,
   resolveChatDefaults,
@@ -54,6 +61,7 @@ export const SideChat = ({
   defaultAgent,
   defaultCwd,
   defaultTaskId,
+  taskContextFor,
   onChatChange,
   ...callbacks
 }: Pick<
@@ -75,6 +83,14 @@ export const SideChat = ({
   defaultAgent?: AgentId | undefined;
   defaultCwd?: string | undefined;
   defaultTaskId?: string | null | undefined;
+  taskContextFor?:
+    | ((
+        chat: ChatDto,
+      ) => Pick<
+        ChatViewProps,
+        "task" | "environment" | "onEditEnvironment" | "onEditTaskSettings"
+      >)
+    | undefined;
   /** 開いている会話が変わったとき（閉じたときは undefined。#234）。 */
   onConversation?: ((chatId: string | undefined) => void) | undefined;
   /**
@@ -304,6 +320,7 @@ export const SideChat = ({
           side
           onChatChange={onChatChange}
           composerFocusRequest={composerFocusRequest}
+          {...taskContextFor?.(conversation.chat)}
           {...(wiki === undefined
             ? {}
             : {
@@ -432,6 +449,7 @@ export const ChatWorkspace = ({
   onOpenChat?: (chatId: string) => void;
   /** 会話が属するタスク（セッション詳細に出す。#245）。 */
   task?: TaskDto | undefined;
+  taskContextFor?: ComponentProps<typeof SideChat>["taskContextFor"];
   /** タスクの概要を開く（セッション詳細から。#245）。 */
   onOpenTask?: ((taskId: string) => void) | undefined;
 }) => {
@@ -754,6 +772,7 @@ export const ChatWorkspace = ({
             defaultAgent={props.chat.agent}
             defaultCwd={props.cwd ?? props.chat.cwd}
             defaultTaskId={props.chat.taskId}
+            taskContextFor={props.taskContextFor}
             onConversation={conversationCallback(column.key)}
             onChatChange={props.onChatChange}
             onLocateQuoteElsewhere={(quote, chat) =>

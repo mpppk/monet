@@ -146,6 +146,10 @@ export const tasks = sqliteTable(
     wikiId: text("wiki_id").references(() => wikis.id),
     /** タスク限定 Wiki。設定をオフにしても Wiki と履歴は保持する。 */
     taskWikiId: text("task_wiki_id").references(() => wikis.id),
+    additionalDirectories: text("additional_directories", { mode: "json" })
+      .$type<string[]>()
+      .notNull()
+      .default([]),
     useTaskWiki: integer("use_task_wiki", { mode: "boolean" })
       .notNull()
       .default(false),

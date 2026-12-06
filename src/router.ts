@@ -374,6 +374,7 @@ export type TaskDto = Pick<
   | "description"
   | "autoTerms"
   | "useTaskWiki"
+  | "additionalDirectories"
   | "status"
   | "progressNote"
   | "nextAction"
@@ -439,6 +440,7 @@ const toTaskDto = (
   wikiId: wikiIdOf(row),
   environmentWikiId: row.wikiId,
   useTaskWiki: row.useTaskWiki,
+  additionalDirectories: row.additionalDirectories,
   autoTerms: row.autoTerms,
   status: row.status,
   progressNote: row.progressNote,
@@ -1093,6 +1095,39 @@ export const router = {
               ERROR_CODES,
             ),
       ),
+    /** このタスクの追加のディレクトリを保存する（#527）。 */
+    setAdditionalDirectories: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          directories: z.array(z.string().trim().min(1)).max(50),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const row = await unwrapForOrpc(
+          Result.pipe(
+            context.tasks.getTask(input.id),
+            Result.andThen((task) => {
+              const directories = [
+                ...new Set(
+                  input.directories.map((path) => expandDirectory(path)),
+                ),
+              ];
+              const existing = new Set(task.additionalDirectories);
+              return Result.pipe(
+                normalizeDirectories(
+                  directories.filter((path) => !existing.has(path)),
+                ),
+                Result.andThen(() =>
+                  context.tasks.setAdditionalDirectories(task.id, directories),
+                ),
+              );
+            }),
+          ),
+          ERROR_CODES,
+        );
+        return taskDtoOf(context, row);
+      }),
     /** タスクのタグを置き換える（追加・削除は画面で組み立てる。#361）。付けたタグは利用者が付けたものとして記録する。 */
     setTags: base
       .input(
