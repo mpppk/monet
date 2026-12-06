@@ -1,4 +1,11 @@
-import { Filter, Plus, Trash2, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Filter,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   type ReactNode,
   useContext,
@@ -323,6 +330,9 @@ export const ThreadFilterPanel = ({
 }) => {
   const { tags } = useContext(TagsContext);
   const [open, setOpen] = useState(false);
+  /** 条件の編集フォームを開いているか（#535）。パネルを開くたびに閉じた状態から始める。 */
+  const [editing, setEditing] = useState(false);
+  const formId = useId();
   const [naming, setNaming] = useState<"save" | "rename">();
   const panelId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -520,7 +530,14 @@ export const ThreadFilterPanel = ({
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         data-filter-active={empty ? undefined : ""}
-        onClick={() => (open ? close(false) : setOpen(true))}
+        onClick={() => {
+          if (open) {
+            close(false);
+            return;
+          }
+          setEditing(false);
+          setOpen(true);
+        }}
       >
         <Filter />
         {unsaved && (
@@ -559,82 +576,109 @@ export const ThreadFilterPanel = ({
               <span className="shrink-0 text-muted-foreground">変更あり</span>
             )}
           </label>
-          <label className="flex items-center gap-1.5 text-xs">
-            <span className="shrink-0 text-muted-foreground">並び順</span>
-            <select
-              className={cn(SELECT_CLASS, "flex-1")}
-              value={state.sort}
-              onChange={(event) =>
-                onChange({ ...state, sort: taskSortOf(event.target.value) })
-              }
-            >
-              {Object.entries(TASK_SORT_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {grouping !== undefined && onGroupingChange !== undefined && (
-            <label className="flex items-center gap-1.5 text-xs">
-              <span className="shrink-0 text-muted-foreground">まとめ方</span>
-              <select
-                className={cn(SELECT_CLASS, "flex-1")}
-                value={grouping}
-                onChange={(event) => {
-                  if (isSidebarGrouping(event.target.value)) {
-                    onGroupingChange(event.target.value);
-                  }
-                }}
-              >
-                {SIDEBAR_GROUPINGS.map((value) => (
-                  <option key={value} value={value}>
-                    {SIDEBAR_GROUPING_LABELS[value]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label
-            className="flex items-center gap-1.5 text-xs"
-            title="未所属のスレッドには、スレッドのアーカイブ以外の条件を使いません"
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 self-start px-2 text-xs"
+            aria-expanded={editing}
+            aria-controls={editing ? formId : undefined}
+            onClick={() => {
+              setEditing(!editing);
+              setNaming(undefined);
+            }}
           >
-            <input
-              type="checkbox"
-              className="size-3.5 accent-primary"
-              checked={state.showUnassigned}
-              onChange={(event) =>
-                onChange({ ...state, showUnassigned: event.target.checked })
-              }
-            />
-            未所属のスレッドを表示
-          </label>
-          {!empty && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 self-start px-2 text-xs"
-              onClick={() => apply("")}
-            >
-              <X className="size-3.5" />
-              {defaultSort && state.showUnassigned
-                ? "条件なしに戻す"
-                : "条件と表示の設定をリセット"}
-            </Button>
+            {editing ? (
+              <ChevronDown className="size-3.5" />
+            ) : (
+              <ChevronRight className="size-3.5" />
+            )}
+            条件を編集
+          </Button>
+          {editing && (
+            // 条件・並び順・まとめ方・未所属のスレッドの表示・保存は、開いたときだけ出す（#535）。
+            // 閉じても適用中の条件と未保存の変更は state に残る
+            <div id={formId} className="flex flex-col gap-2">
+              <label className="flex items-center gap-1.5 text-xs">
+                <span className="shrink-0 text-muted-foreground">並び順</span>
+                <select
+                  className={cn(SELECT_CLASS, "flex-1")}
+                  value={state.sort}
+                  onChange={(event) =>
+                    onChange({ ...state, sort: taskSortOf(event.target.value) })
+                  }
+                >
+                  {Object.entries(TASK_SORT_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {grouping !== undefined && onGroupingChange !== undefined && (
+                <label className="flex items-center gap-1.5 text-xs">
+                  <span className="shrink-0 text-muted-foreground">
+                    まとめ方
+                  </span>
+                  <select
+                    className={cn(SELECT_CLASS, "flex-1")}
+                    value={grouping}
+                    onChange={(event) => {
+                      if (isSidebarGrouping(event.target.value)) {
+                        onGroupingChange(event.target.value);
+                      }
+                    }}
+                  >
+                    {SIDEBAR_GROUPINGS.map((value) => (
+                      <option key={value} value={value}>
+                        {SIDEBAR_GROUPING_LABELS[value]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label
+                className="flex items-center gap-1.5 text-xs"
+                title="未所属のスレッドには、スレッドのアーカイブ以外の条件を使いません"
+              >
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-primary"
+                  checked={state.showUnassigned}
+                  onChange={(event) =>
+                    onChange({ ...state, showUnassigned: event.target.checked })
+                  }
+                />
+                未所属のスレッドを表示
+              </label>
+              {!empty && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 self-start px-2 text-xs"
+                  onClick={() => apply("")}
+                >
+                  <X className="size-3.5" />
+                  {defaultSort && state.showUnassigned
+                    ? "条件なしに戻す"
+                    : "条件と表示の設定をリセット"}
+                </Button>
+              )}
+              <GroupEditor
+                group={state.current}
+                environments={environments}
+                nested={false}
+                onChange={setCurrent}
+              />
+              <p className="text-muted-foreground text-xs">
+                {noConditions && state.showUnassigned
+                  ? "条件を追加すると、左ペインのスレッドを絞り込みます。アーカイブしたスレッドは、アーカイブの条件を指定したときに出ます。"
+                  : summary}
+              </p>
+              <div className="border-t pt-2">{actions}</div>
+            </div>
           )}
-          <GroupEditor
-            group={state.current}
-            environments={environments}
-            nested={false}
-            onChange={setCurrent}
-          />
-          <p className="text-muted-foreground text-xs">
-            {noConditions && state.showUnassigned
-              ? "条件を追加すると、左ペインのスレッドを絞り込みます。アーカイブしたスレッドは、アーカイブの条件を指定したときに出ます。"
-              : summary}
-          </p>
-          <div className="border-t pt-2">{actions}</div>
         </div>
       )}
     </div>
