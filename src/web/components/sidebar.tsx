@@ -147,6 +147,7 @@ const ChatItem = ({
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(chat.title);
   const label = chat.title === "" ? "新しいスレッド" : chat.title;
+  const showUnread = unread && chat.status === "idle";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -232,14 +233,15 @@ const ChatItem = ({
             </span>
           )}
           <ChatStatusBadge status={chat.status} />
-          {unread && chat.status === "idle" && <UnreadDot />}
+          {showUnread && <UnreadDot />}
         </span>
       </button>
-      {/* 生成中・承認待ちは、その表示を優先する。ボタンの外に置き、スレッド名（ボタンの名前）に
-          キャッシュの残りを混ぜない（#515） */}
-      {chat.status !== "running" && chat.status !== "awaiting_approval" && (
-        <PromptCacheMark expiresAt={cacheExpiresAt} now={now} />
-      )}
+      {/* ボタンの外に置き、スレッド名（ボタンの名前）にキャッシュの残りを混ぜない（#515） */}
+      {!showUnread &&
+        chat.status !== "running" &&
+        chat.status !== "awaiting_approval" && (
+          <PromptCacheMark expiresAt={cacheExpiresAt} now={now} />
+        )}
       <div className="relative hidden shrink-0 group-hover:flex group-focus-within:flex">
         <Button
           variant="ghost"

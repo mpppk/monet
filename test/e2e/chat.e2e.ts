@@ -5705,7 +5705,7 @@ test("ヘッダーで会話を切り替え、ほかの会話の回答中・新�
 
 test("回答し終えて、まだ見ていないスレッドとタスクには、左ペインに未読の印を出す", async ({
   page,
-}) => {
+}, testInfo) => {
   await open(page);
   await createTask(page, "未読の確認");
   await newChat(page);
@@ -5718,6 +5718,7 @@ test("回答し終えて、まだ見ていないスレッドとタスクには�
       ),
     });
   const task = taskRow(page, "未読の確認");
+  const cacheMark = threadRow.getByRole("img", { name: /^キャッシュの残り/ });
   const unreadOf = (row: Locator) =>
     row.getByRole("img", { name: "新しい回答" });
 
@@ -5731,6 +5732,11 @@ test("回答し終えて、まだ見ていないスレッドとタスクには�
   // 回答し終えると、スレッドの行とタスクの行に印が付き、再読み込みしても残る
   await expect(unreadOf(threadRow)).toBeVisible({ timeout: 15_000 });
   await expect(unreadOf(task)).toBeVisible();
+  await expect(cacheMark).toHaveCount(0);
+  await testInfo.attach("未読のドット", {
+    body: await threadRow.screenshot(),
+    contentType: "image/png",
+  });
   await page.reload();
   await expect(unreadOf(threadRow)).toBeVisible();
   await expect(unreadOf(task)).toBeVisible();
@@ -5751,6 +5757,11 @@ test("回答し終えて、まだ見ていないスレッドとタスクには�
   await expect(page).toHaveURL(/\/c\/.+/);
   await expect(unreadOf(threadRow)).toHaveCount(0);
   await expect(unreadOf(task)).toHaveCount(0);
+  await expect(cacheMark).toBeVisible();
+  await testInfo.attach("既読後のキャッシュのドット", {
+    body: await threadRow.screenshot(),
+    contentType: "image/png",
+  });
 });
 
 test("保存済みの会話をサイドで開き直し、メインの HEAD を保って続けられる", async ({
