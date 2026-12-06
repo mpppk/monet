@@ -1289,15 +1289,6 @@ export const Sidebar = ({
           <Button
             variant="ghost"
             size="icon"
-            aria-label="タスク一覧"
-            title="タスク一覧"
-            onClick={onOpenTaskList}
-          >
-            <LayoutList />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
             aria-label="新しいタスク"
             title="新しいタスク"
             onClick={() => setTaskDialog({ kind: "create" })}
@@ -1363,9 +1354,15 @@ export const Sidebar = ({
             triggerClassName="size-9"
             items={[
               {
+                label: "タスク一覧",
+                icon: <LayoutList />,
+                onSelect: onOpenTaskList,
+              },
+              {
                 label: "一般",
                 icon: <SlidersHorizontal />,
                 onSelect: onOpenGeneralSettings,
+                separatorBefore: true,
               },
               {
                 label: "タグ",

@@ -769,7 +769,7 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
   await openTaskMenu(page, "ログインの障害調査", "ピン留めを解除");
 
   // カンバンをタグで絞り込み、URL に残す
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(card(page, "検索の性能改善")).toContainText("性能改善");
   await page
     .getByRole("combobox", { name: "タグ" })
@@ -1418,6 +1418,16 @@ const card = (page: Page, name: string) =>
     .locator("[data-task-card]")
     .filter({ has: page.getByRole("button", { name, exact: true }) });
 
+/** 左ペインの「設定」から、タスク一覧（カンバン）を開く（#538）。 */
+const openTaskList = async (page: Page) => {
+  await page
+    .getByRole("complementary", { name: "サイドバー" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  await page.getByRole("menuitem", { name: "タスク一覧" }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+};
+
 /** 設定の「一般」を開く。 */
 const openGeneralSettings = async (page: Page) => {
   await page
@@ -1474,7 +1484,7 @@ test("タスク管理スレッドはタスクごとにあり、更新イベン�
   await general.getByRole("button", { name: "閉じる" }).click();
 
   // A: カンバンで状態を変える → タスク画面でゴールを変える（自動保存）。B: 状態を変える
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await card(page, "イベント元A").dragTo(column(page, "進行中"));
   await expect(column(page, "進行中")).toContainText("イベント元A");
   await openTask(page, "イベント元A");
@@ -1634,7 +1644,7 @@ test("状態の変更は monet がすぐ保存して画面に出し、AI の応�
   await expect(status).toBeEnabled();
 
   // カンバン: 応答を待っている間に動かしても、すぐ移動先の列に出る
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(column(page, "完了")).toContainText("すぐ保存");
   // （前のテストのタグの絞り込みの表示が消えて列がずれると、ドロップが外れることがあるのでやり直す。
   // どの回も、AI の応答（3 秒）を待たずに 1 秒以内に移る）
@@ -2137,7 +2147,7 @@ for (const grouped of [true, false]) {
 
     // スレッドが 0 件のタスクには矢印を出さない。名前から概要を開ける
     await expect(chevron).toHaveCount(0);
-    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await openTaskList(page);
     await expect(page).toHaveURL(/\/tasks$/);
     await nameButton.click();
     await expect(page).toHaveURL(/\/t\/[^/]+$/);
@@ -2153,7 +2163,7 @@ for (const grouped of [true, false]) {
     await expect(threads).toHaveCount(1);
 
     // 矢印で開閉しても、表示中の画面（タスク一覧）はそのまま
-    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await openTaskList(page);
     await expect(page).toHaveURL(/\/tasks$/);
     await chevron.click();
     await expect(chevron).toHaveAttribute("aria-expanded", "false");
@@ -2173,13 +2183,13 @@ for (const grouped of [true, false]) {
     await expect(chevron).toHaveAttribute("aria-expanded", "true");
     await expect(threads).toHaveCount(1);
     await expect(page).toHaveURL(overview);
-    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await openTaskList(page);
     await nameButton.click();
     await expect(page).toHaveURL(overview);
     await expect(threads).toHaveCount(1);
 
     // 行の右のアイコンからも同じ概要を開ける
-    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await openTaskList(page);
     await openTask(page, name);
     await expect(page).toHaveURL(overview);
   });
@@ -3134,7 +3144,7 @@ test("タスク概要でチェック項目を追加・チェック・編集・�
       "imari さんに観点のレポートを頼む",
       "レポートの URL を参加者に送る",
     ]);
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(
     card(page, "領域レポートの宿題").locator("[data-checklist-progress]"),
   ).toHaveAttribute("data-checklist-progress", "1/2");
@@ -3966,7 +3976,7 @@ test("タスクの進捗を記録し、一覧で状態ごとに確認できる",
   await expect(progress.getByText(/最終更新:/)).toHaveText(updatedText);
 
   // カンバンで状態ごとの列に並び、カードにゴールを出す（#195）
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(page).toHaveURL(/\/tasks$/);
   await expect(card(page, "進捗A")).toContainText("検証環境で権限モデルを試す");
   await expect(column(page, "進行中")).toContainText("進捗A");
@@ -4025,7 +4035,7 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await expect(taskRow(page, "整理A")).toHaveCount(0);
   // 開いていた会話はそのまま読める
   await expect(page.getByText("了解: アーカイブ前の質問")).toBeVisible();
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(card(page, "整理A")).toHaveCount(0);
 
   // 「アーカイブ済み」から概要と所属スレッドを見返せる。再読み込みしても残る
@@ -4078,7 +4088,7 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await expect(taskItem(page, "整理A")).toContainText("アーカイブ前の質問");
   await page.reload();
   await expect(taskRow(page, "整理A")).toBeVisible();
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(column(page, "保留")).toContainText("整理A");
   await expect(
     page.getByRole("button", { name: "アーカイブ済み（0）" }),
@@ -4136,8 +4146,7 @@ test("優先度を自動保存し、カンバンで状態を変更しても保�
   await priority.selectOption("high");
   await expectProgressSaved(page);
 
-  const kanban = page.getByRole("button", { name: "タスク一覧" });
-  await kanban.click();
+  await openTaskList(page);
   await expect(card(page, name)).toContainText("優先度: 高");
   await card(page, name).dragTo(column(page, "進行中"));
   await expect(column(page, "進行中")).toContainText(name);
@@ -4149,14 +4158,14 @@ test("優先度を自動保存し、カンバンで状態を変更しても保�
   await expect(priority).toHaveValue("high");
   await priority.selectOption("low");
   await expectProgressSaved(page);
-  await kanban.click();
+  await openTaskList(page);
   await expect(card(page, name)).toContainText("優先度: 低");
 
   await card(page, name).getByRole("button", { name, exact: true }).click();
   await editTask(page);
   await priority.selectOption("");
   await expectProgressSaved(page);
-  await kanban.click();
+  await openTaskList(page);
   await expect(card(page, name)).not.toContainText("優先度");
 });
 
@@ -4181,7 +4190,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await createTask(page, "カンバンC");
 
   // 保存に失敗すると元の列に戻り、失敗が分かる
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await page.route("**/tasks/updateProgress**", (route) =>
     route.fulfill({ status: 500, body: "{}" }),
   );
@@ -4222,7 +4231,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
       .getByRole("combobox", { name: "状態", exact: true })
       .selectOption({ label });
     await expectProgressSaved(page);
-    await page.getByRole("button", { name: "タスク一覧" }).click();
+    await openTaskList(page);
     await expect(column(page, label)).toContainText("カンバンC");
   };
   await changeStatusFromCard("進行中");
@@ -4317,7 +4326,7 @@ test("タスク概要の閲覧モードのまま、状態のバッジから状�
   // 開き直しても保存されていて、カンバンにも反映される
   await page.reload();
   await expect(field("status")).toContainText("進行中");
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(column(page, "進行中")).toContainText("閲覧モードの状態");
   await page.goBack();
 
@@ -4729,7 +4738,7 @@ test("ゴールを実行すると /goal のスレッドを作って開き、実�
   await runGoal("ゴール承認の検証", "承認が必要な作業を終える");
   const approval = page.getByRole("region", { name: "ツール実行の承認" });
   await expect(approval).toBeVisible();
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(column(page, "要確認")).toContainText("ゴール承認の検証");
   await page.goBack();
   await approval.getByRole("button", { name: "許可" }).click();
@@ -8105,7 +8114,7 @@ test("コマンドパレットの「新しいスレッド」に作成先のタ�
   await search.press("Escape");
 
   // タスク一覧から開くと「未所属」。実行すると未所属のスレッドを作る
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(page).toHaveURL(/\/tasks$/);
   await openPalette();
   await expect(option.locator("[data-command-detail]")).toHaveText(
@@ -8297,7 +8306,7 @@ test("コマンドパレットから、左ペインのタスクのスレッド�
   await send(page, "Bの質問");
   await idle(page);
   await createTask(page, "スレッドの無いタスク");
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(thread("一括開閉A", "Aの質問")).toBeVisible();
   await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
 
@@ -10491,7 +10500,7 @@ test("タスク名の先頭に優先度アイコンを表示し、変更・解�
   ).toHaveCount(0);
 
   // カンバンのカードでも各優先度のアイコンを見分けられる
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   for (const item of cases) {
     const cardIcon = card(page, item.name).getByRole("img", {
       name: item.label,
@@ -10531,7 +10540,7 @@ test("タスク名の先頭に優先度アイコンを表示し、変更・解�
     taskItem(page, "優先度アイコン高").locator("[data-task-priority]"),
   ).toHaveCount(0);
 
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(
     card(page, "優先度アイコン高").locator("[data-task-priority]"),
   ).toHaveCount(0);
@@ -10826,7 +10835,7 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
 
   // カンバン（通常一覧）には出ず、アーカイブ済みにある
   const chatUrl = page.url();
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
   await page.getByRole("button", { name: /^アーカイブ済み/ }).click();
   await expect(main).toContainText("ツール片付けタスク");
@@ -10866,7 +10875,7 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
   await expect(main).toContainText("タスクが見つかりません");
 
   // カンバンにもアーカイブ済みにも残っていない
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
 });
 
@@ -10904,7 +10913,7 @@ test("会話のタスクツールで、承認のうえでタスクを作成で�
   );
 
   // カンバンにも出る
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(card(page, "面接の日程調整")).toHaveCount(1);
   await expect(card(page, "二次面接の準備")).toHaveCount(1);
 });
@@ -11425,7 +11434,7 @@ test("会話のタスクのツールで、承認してから所属タスクを�
   await expect(main).toContainText("スヌーズを反映しました。");
 
   // 再読み込みなしで、カンバンの列が保留になる
-  await page.getByRole("button", { name: "タスク一覧" }).click();
+  await openTaskList(page);
   await expect(column(page, "保留")).toContainText(
     "ツールでスヌーズするタスク",
   );
@@ -11537,7 +11546,7 @@ test("URL でタスクを作ると完了前にダイアログが閉じて作業�
   };
 
   // タスク一覧を開いた状態で URL から作成すると、完了を待たずにダイアログが閉じる
-  await page.getByRole("button", { name: "タスク一覧", exact: true }).click();
+  await openTaskList(page);
   await expect(page).toHaveURL(/\/tasks$/);
   await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
   await dialog.getByRole("textbox", { name: "タスクの名前" }).fill(SLOW);
