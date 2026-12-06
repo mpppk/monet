@@ -27,6 +27,8 @@ const chat = (overrides: Partial<ChatDto> & { id: string }): ChatDto => ({
   updatedAt: new Date(1000),
   managesTaskId: null,
   additionalDirectories: [],
+  autoCompact: false,
+  lastCompactedMessageId: null,
   hasSession: true,
   ...overrides,
 });

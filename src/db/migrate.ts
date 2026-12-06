@@ -108,6 +108,10 @@ import taskAdditionalDirectories from "./migrations/0040_task_additional_directo
   type: "text",
 };
 
+import autoCompaction from "./migrations/0041_auto_compaction.sql" with {
+  type: "text",
+};
+
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
  * SQL はバイナリに埋め込む（実行時に drizzle-kit は使わない）。
@@ -157,6 +161,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   },
   { name: "0039_recommendation_history", sql: recommendationHistory },
   { name: "0040_task_additional_directories", sql: taskAdditionalDirectories },
+  { name: "0041_auto_compaction", sql: autoCompaction },
 ];
 
 /**

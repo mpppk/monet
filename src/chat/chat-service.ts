@@ -2,6 +2,7 @@ import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type {
   CanUseTool,
   McpServerConfig,
+  SDKCompactBoundaryMessage,
   SDKControlGetContextUsageResponse,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
@@ -41,6 +42,11 @@ import {
 import { citationsOfMessage } from "./answer-citations.ts";
 import type { AnswerFinished } from "./answer-summary.ts";
 import type { ApprovalBroker, ApprovalData } from "./approval-broker.ts";
+import {
+  type AutomaticCompaction,
+  compactionBoundary,
+  sessionBeforeCompaction,
+} from "./auto-compaction.ts";
 import {
   type BranchSummaryData,
   branchSummaryText,
@@ -93,17 +99,14 @@ export class NothingToRegenerateError extends ErrorFactory({
  * index 番目のメッセージより前で、分岐点（sdk_uuid）を持つ最後の assistant 行。
  * 無ければ会話の最初からやり直す（新しいセッション）。
  */
-const findForkPoint = (
-  messages: MessageRow[],
-  index: number,
-): string | undefined =>
+const findForkPoint = (messages: MessageRow[], index: number) =>
   messages
     .slice(0, index)
-    .findLast((m) => m.role === "assistant" && m.sdkUuid !== null)?.sdkUuid ??
-  undefined;
+    .findLast((m) => m.role === "assistant" && m.sdkUuid !== null);
 
 /** UIMessage の metadata に入れる値。 */
 export type ChatMessageMetadata = {
+  automaticCompaction?: AutomaticCompaction;
   model?: string;
   claudeCode?: ClaudeCodeProviderMetadata;
   usage?: {
@@ -356,9 +359,11 @@ export const createChatService = (deps: {
   onRunnerFinish?: (
     chatId: string,
     outcome: "success" | "aborted" | "error",
+    automaticCompaction?: boolean,
   ) => void;
 }) => {
   const { chats, registry, approvals } = deps;
+  const automaticCompactions = new Set<string>();
 
   const readWikiPage: WikiPageReader = (taskId, pageId, scope) =>
     deps.readWikiPage?.(taskId, pageId, scope) ??
@@ -434,6 +439,7 @@ export const createChatService = (deps: {
     context?: WikiContext;
     resumeSessionAt?: string;
     forkSession?: boolean;
+    compactAfter?: string;
   }): Result.Result<
     ChatRunner,
     ChatAlreadyRunningError | TooManyRunnersError
@@ -445,20 +451,27 @@ export const createChatService = (deps: {
       // 使用量の記録（#489）に使う、最後に届いた使用量と Provider の metadata
       let finishMetadata: ClaudeCodeProviderMetadata | undefined;
       let finishUsage: LanguageModelUsage | undefined;
+      let boundary: SDKCompactBoundaryMessage | undefined;
       return createUIMessageStream<ChatUIMessage>({
         generateId,
         execute: ({ writer }) => {
           /** CLI が init で知らせた機能（AskUserQuestion の未回答の理由を返せるか。#422）。 */
           let capabilities: readonly string[] = [];
-          const canUseTool = approvals.createCanUseTool(
-            params.chatId,
-            (chunk) => writer.write(chunk),
-            {
-              cwd: params.cwd,
-              additionalDirectories: params.additionalDirectories,
-            },
-            () => capabilities,
-          );
+          const canUseTool: CanUseTool =
+            params.compactAfter !== undefined
+              ? async () => ({
+                  behavior: "deny",
+                  message: "自動コンパクションではツールを実行できません。",
+                })
+              : approvals.createCanUseTool(
+                  params.chatId,
+                  (chunk) => writer.write(chunk),
+                  {
+                    cwd: params.cwd,
+                    additionalDirectories: params.additionalDirectories,
+                  },
+                  () => capabilities,
+                );
           // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
           const servers = [
             ...(params.taskId === null
@@ -543,8 +556,13 @@ export const createChatService = (deps: {
             abortSignal: signal,
             includeRawChunks: true,
             onChunk: ({ chunk }) => {
+              if (chunk.type !== "raw") return;
+              if (params.compactAfter !== undefined) {
+                boundary = compactionBoundary(chunk.rawValue) ?? boundary;
+                return;
+              }
               // 新しいセッション（fork を含む）の ID は、最初の system/init で分かる
-              if (chunk.type === "raw" && isInitMessage(chunk.rawValue)) {
+              if (isInitMessage(chunk.rawValue)) {
                 chats.updateChat(params.chatId, {
                   sessionId: chunk.rawValue.session_id,
                 });
@@ -634,6 +652,31 @@ export const createChatService = (deps: {
             });
           } catch {
             // 使用量の記録は回答に影響させない
+          }
+          if (params.compactAfter !== undefined) {
+            if (
+              !isAborted &&
+              !failed &&
+              boundary !== undefined &&
+              params.sessionId !== null &&
+              boundary.session_id !== params.sessionId
+            ) {
+              const result = chats.recordAutomaticCompaction(
+                params.chatId,
+                params.compactAfter,
+                boundary.session_id,
+                {
+                  sourceSessionId: params.sessionId,
+                  completedAt: Date.now(),
+                  preTokens: boundary.compact_metadata.pre_tokens,
+                  ...(boundary.compact_metadata.post_tokens === undefined
+                    ? {}
+                    : { postTokens: boundary.compact_metadata.post_tokens }),
+                },
+              );
+              if (Result.isFailure(result)) console.warn(result.error);
+            }
+            return;
           }
           // 本文の印に結び付いた出典を、回答と一緒に残す（再読み込み・分岐しても同じ記述に付く。#258）
           const citations = citationsOfMessage(responseMessage, params.taskId);
@@ -890,7 +933,10 @@ export const createChatService = (deps: {
             new MessageNotFoundError({ messageId: input.messageId }),
           );
         }
-        const forkSessionId = chat.sessionId ?? chat.forkSessionId;
+        const forkSessionId =
+          sessionBeforeCompaction(messages, fork.seq) ??
+          chat.sessionId ??
+          chat.forkSessionId;
         const forkFromUuid = fork.sdkUuid;
         if (forkFromUuid === null || forkSessionId === null) {
           return Result.fail(
@@ -973,7 +1019,14 @@ export const createChatService = (deps: {
     }
     const context = contextFor(chat, userMessage.parts);
     if (Result.isFailure(context)) return context;
-    const forkPoint = findForkPoint(messages, index);
+    const fork = findForkPoint(messages, index);
+    const forkPoint = fork?.sdkUuid ?? undefined;
+    const forkSessionId =
+      fork === undefined
+        ? null
+        : (sessionBeforeCompaction(messages, fork.seq) ??
+          chat.sessionId ??
+          chat.forkSessionId);
     // Claude Code 以外では、途中の地点からセッションを巻き戻せない（最初の発話からなら新しく始められる）
     if (chat.agent !== "claude-code" && forkPoint === undefined && index > 0) {
       return Result.fail(
@@ -1000,10 +1053,7 @@ export const createChatService = (deps: {
           effort: (chat.effort as Effort | null) ?? null,
           // 分岐点が無ければ（最初の発話からやり直すなら）新しいセッションにする。
           // 分岐した会話でまだ自分のセッションが無ければ、分岐元のセッションから fork する
-          sessionId:
-            forkPoint === undefined
-              ? null
-              : (chat.sessionId ?? chat.forkSessionId),
+          sessionId: forkSessionId,
           // 前の質問のあとに取り込んだ分岐の要約（#481）は、作り直す質問と一緒に渡し直す
           content: withBranchSummaries(
             pendingBranchSummaries(messages, index),
@@ -1107,6 +1157,36 @@ export const createChatService = (deps: {
     });
   };
 
+  const compactAutomatically = (
+    chat: ChatRow,
+    target: { answerId: string; sessionId: string; assistantUuid: string },
+  ): boolean => {
+    const command = "/compact";
+    const result = startGeneration({
+      chatId: chat.id,
+      agent: chat.agent,
+      model: chat.model,
+      effort: (chat.effort as Effort | null) ?? null,
+      sessionId: target.sessionId,
+      resumeSessionAt: target.assistantUuid,
+      forkSession: true,
+      taskId: chat.taskId,
+      wikiPageId: chat.wikiPageId,
+      ...workspaceOf(chat),
+      question: command,
+      content: command,
+      compactAfter: target.answerId,
+    });
+    if (Result.isFailure(result)) return false;
+    automaticCompactions.add(chat.id);
+    result.value.onFinish(() => {
+      automaticCompactions.delete(chat.id);
+      // 通常の回答の状態・未読の印は変えず、送信待ちの予約を進める。
+      setTimeout(() => deps.onRunnerFinish?.(chat.id, "success", true), 0);
+    });
+    return true;
+  };
+
   return {
     send,
     sendToWikiPage,
@@ -1116,8 +1196,16 @@ export const createChatService = (deps: {
     edit,
     startGeneration,
     trackStatus,
-    /** 生成中なら Runner を返す。無ければ undefined。 */
-    reconnect: (chatId: string): ChatRunner | undefined => registry.get(chatId),
+    compactAutomatically,
+    /** 質問の生成を購読し直す。自動コンパクションの結果は会話に保存された印で伝える。 */
+    reconnect: (chatId: string): ChatRunner | undefined =>
+      automaticCompactions.has(chatId) ? undefined : registry.get(chatId),
+    interruptCompaction: (chatId: string): Promise<void> | undefined => {
+      if (!automaticCompactions.has(chatId)) return undefined;
+      const runner = registry.get(chatId);
+      runner?.stop();
+      return runner?.done;
+    },
     stop: (chatId: string): boolean => {
       approvals.denyAll(chatId);
       return registry.stop(chatId);

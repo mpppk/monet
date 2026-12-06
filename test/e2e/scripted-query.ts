@@ -64,6 +64,7 @@ export const createScriptedQuery = (): QueryFunction => {
   let counter = 0;
   /** セッションごとのターン数（使用量の累計の作り分けに使う。#489）。モックごとに数える。 */
   const usageTurns = new Map<string, number>();
+  const compactedSessions = new Set<string>();
   return ({ prompt, options }) => {
     const sessionId =
       options?.resume !== undefined && options.forkSession !== true
@@ -304,7 +305,25 @@ export const createScriptedQuery = (): QueryFunction => {
       );
       const taskEvent =
         /<monet-task-event>\n([\s\S]*?)\n<\/monet-task-event>/.exec(text)?.[1];
-      if (text.includes("<task-snooze>")) {
+      if (text === "/compact") {
+        compactedSessions.add(sessionId);
+        yield {
+          ...base,
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: {
+            trigger: "manual",
+            pre_tokens: 2500,
+            post_tokens: 800,
+          },
+          uuid: crypto.randomUUID(),
+        };
+      } else if (text.includes("コンパクションの履歴を確かめて")) {
+        const compacted =
+          options?.resume !== undefined &&
+          compactedSessions.has(options.resume);
+        yield* textMessage([compacted ? "要約済みの履歴" : "要約前の履歴"], 0);
+      } else if (text.includes("<task-snooze>")) {
         // スヌーズの終了日時の候補（#445）。タスクの文章の「M/D（曜）HH:mm〜HH:mm」を読み取る
         const body = /<task>\n([\s\S]*?)\n<\/task>/.exec(text)?.[1] ?? "";
         const dates = [

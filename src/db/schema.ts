@@ -219,6 +219,10 @@ export const chats = sqliteTable(
     model: text("model").notNull().default("default"),
     effort: text("effort"),
     cwd: text("cwd").notNull(),
+    autoCompact: integer("auto_compact", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    lastCompactedMessageId: text("last_compacted_message_id"),
     /**
      * 未所属のスレッドで Claude Code に渡す追加のディレクトリ（#509）。スレッドのすべての会話に同じ値を持つ。
      * タスクに属している間は使わず、環境のディレクトリを渡す（未所属に戻したらまた使う）。

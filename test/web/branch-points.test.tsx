@@ -31,6 +31,8 @@ const chatDto = (id: string, title: string): ChatDto => ({
   updatedAt: new Date(0),
   managesTaskId: null,
   additionalDirectories: [],
+  autoCompact: false,
+  lastCompactedMessageId: null,
   hasSession: true,
 });
 
