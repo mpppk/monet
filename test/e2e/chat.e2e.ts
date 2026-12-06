@@ -1375,7 +1375,6 @@ const createTask = async (page: Page, name: string) => {
   await editTask(page);
 };
 
-/** 絞り込み（#256）に条件を足す。button は「条件を追加」か「グループに条件を追加」。 */
 /**
  * 左ペインのフィルタパネルを開き、条件の編集フォームを展開する（#535）。
  * パネルを開いた直後はフォームを閉じているので、条件・並び順などを触る前に使う。
@@ -1420,6 +1419,7 @@ const currentGrouping = (page: Page) =>
       ).grouping ?? "environment",
   );
 
+/** 絞り込み（#256）に条件を足す。button は「条件を追加」か「グループに条件を追加」。 */
 const addFilterRule = async (
   scope: Locator,
   field: string,
@@ -9431,6 +9431,103 @@ test("まとめ方はフィルタの設定に含めて保存・復元し、コ�
   await search.press("Enter");
   await openFilterForm(page);
   await expect(grouping).toHaveValue("none");
+});
+
+test("フィルタの「いずれかを含む」で値を複数選んで 1 行で絞り込み、ほかの条件と AND で組み合わせ、保存・再適用できる（#536）", async ({
+  page,
+}) => {
+  await open(page);
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  const saved = filter.getByRole("combobox", { name: "保存した絞り込み" });
+  const setStatus = async (label: string) => {
+    await page.getByRole("combobox", { name: "状態" }).selectOption({ label });
+    await expect(page.getByRole("region", { name: "進捗" })).not.toContainText(
+      "最終更新: —",
+    );
+  };
+  await createTask(page, "複数A未着手");
+  await createTask(page, "複数B進行中");
+  await setStatus("進行中");
+  await createTask(page, "複数C要確認");
+  await setStatus("要確認");
+  await createTask(page, "複数D完了");
+  await setStatus("完了");
+  await createTask(page, "複数E保留");
+  await setStatus("保留");
+  const names = [
+    "複数A未着手",
+    "複数B進行中",
+    "複数C要確認",
+    "複数D完了",
+    "複数E保留",
+  ];
+  const expectShown = async (shown: string[]) => {
+    for (const name of names) {
+      if (shown.includes(name)) await expect(taskRow(page, name)).toBeVisible();
+      else await expect(taskRow(page, name)).toHaveCount(0);
+    }
+  };
+
+  // タスクの進捗 → いずれかを含む → 未着手・進行中・要確認
+  await openFilterForm(page);
+  await addFilterRule(filter, "タスクの進捗", "未着手");
+  const rule = filter.locator("[data-filter-rule]").first();
+  await rule.getByRole("combobox", { name: "比較" }).selectOption({
+    label: "いずれかを含む",
+  });
+  const values = rule.getByRole("group", { name: "値" });
+  // 選んでいた値から始める
+  await expect(values.getByRole("checkbox", { name: "未着手" })).toBeChecked();
+  await values.getByRole("checkbox", { name: "進行中" }).check();
+  await values.getByRole("checkbox", { name: "要確認" }).check();
+  await expectShown(["複数A未着手", "複数B進行中", "複数C要確認"]);
+  await expect(filter).toContainText(
+    "タスクの進捗 いずれかを含む 未着手・進行中・要確認",
+  );
+
+  // 値をすべて外すと、その行は判定に含めない
+  for (const label of ["未着手", "進行中", "要確認"]) {
+    await values.getByRole("checkbox", { name: label }).uncheck();
+  }
+  await expectShown(names);
+  for (const label of ["未着手", "進行中", "要確認"]) {
+    await values.getByRole("checkbox", { name: label }).check();
+  }
+
+  // ほかの項目の条件を AND で足すと、両方を満たすものだけが出る（タスクごとに環境を作っている）
+  await addFilterRule(filter, "環境", "複数B進行中", "≠");
+  await expectShown(["複数A未着手", "複数C要確認"]);
+
+  // 保存して読み直すと、比較とすべての値を復元する
+  await filter.getByRole("button", { name: "名前を付けて保存" }).click();
+  await filter
+    .getByRole("textbox", { name: "絞り込みの名前" })
+    .fill("進行中のもの");
+  await filter.getByRole("button", { name: "保存", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await expectShown(["複数A未着手", "複数C要確認"]);
+  await openFilterForm(page);
+  await saved.selectOption({ label: "条件なし" });
+  await expectShown(names);
+  await saved.selectOption({ label: "進行中のもの" });
+  await expectShown(["複数A未着手", "複数C要確認"]);
+  await expect(rule.getByRole("combobox", { name: "比較" })).toHaveValue("in");
+  for (const label of ["未着手", "進行中", "要確認"]) {
+    await expect(values.getByRole("checkbox", { name: label })).toBeChecked();
+  }
+  await expect(
+    values.getByRole("checkbox", { name: "完了" }),
+  ).not.toBeChecked();
+  // 「=」に戻すと、選んでいた最初の値の条件になる
+  await rule
+    .getByRole("combobox", { name: "比較" })
+    .selectOption({ label: "=" });
+  await expect(rule.getByRole("combobox", { name: "値" })).toHaveValue(
+    "not_started",
+  );
+  await saved.selectOption({ label: "条件なし" });
 });
 
 test("フィルタの青いドットは、保存済みの絞り込みのどれとも違う条件を適用しているときだけ出す（#534）", async ({

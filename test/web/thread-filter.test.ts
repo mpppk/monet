@@ -581,6 +581,116 @@ describe("未所属のスレッドには、タスクについての条件とス�
   });
 });
 
+describe("いずれかを含む（#536）", () => {
+  const anyOf = (
+    field: Parameters<typeof rule>[0],
+    values: string[],
+  ): FilterGroup => ({
+    id: "root",
+    combinator: "and",
+    rules: [{ id: "r", field, operator: "in", value: "", values }],
+  });
+
+  test("選んだ値のどれかに一致すれば当てはまる", () => {
+    const filter = anyOf("taskStatus", [
+      "not_started",
+      "in_progress",
+      "needs_review",
+    ]);
+    expect(matchesFilter(filter, subject({ taskStatus: "not_started" }))).toBe(
+      true,
+    );
+    expect(matchesFilter(filter, subject({ taskStatus: "needs_review" }))).toBe(
+      true,
+    );
+    expect(matchesFilter(filter, subject({ taskStatus: "done" }))).toBe(false);
+    // 未所属（進捗が無い）は当てはまらない
+    expect(matchesFilter(filter, subject({ taskStatus: null }))).toBe(false);
+  });
+
+  test("タグは、選んだタグのどれかが付いていれば当てはまる。「タグなし」はタグの無いもの", () => {
+    const filter = anyOf("tag", ["bug", "none"]);
+    expect(matchesFilter(filter, subject({ tagIds: ["docs", "bug"] }))).toBe(
+      true,
+    );
+    expect(matchesFilter(filter, subject({ tagIds: [] }))).toBe(true);
+    expect(matchesFilter(filter, subject({ tagIds: ["docs"] }))).toBe(false);
+  });
+
+  test("ほかの条件と AND／OR で組み合わせられる", () => {
+    const filter: FilterGroup = {
+      id: "root",
+      combinator: "and",
+      rules: [
+        anyOf("taskStatus", ["not_started", "in_progress"])
+          .rules[0] as FilterGroup["rules"][number],
+        rule("environment", "dev"),
+      ],
+    };
+    expect(matchesFilter(filter, subject({ taskStatus: "not_started" }))).toBe(
+      true,
+    );
+    expect(
+      matchesFilter(
+        filter,
+        subject({ taskStatus: "not_started", environmentId: "other" }),
+      ),
+    ).toBe(false);
+    const or: FilterGroup = { ...filter, combinator: "or" };
+    expect(
+      matchesFilter(or, subject({ taskStatus: "done", environmentId: "dev" })),
+    ).toBe(true);
+  });
+
+  test("値を選んでいない条件は、判定・条件の有無・要約に含めない", () => {
+    const pending = anyOf("threadState", []);
+    expect(isEmptyFilter(pending)).toBe(true);
+    expect(matchesFilter(pending, subject({ threadState: null }))).toBe(true);
+    expect(describeFilter(pending, environments)).toBe("条件なし");
+    const withOther: FilterGroup = {
+      ...pending,
+      rules: [...pending.rules, rule("environment", "dev")],
+    };
+    expect(matchesFilter(withOther, subject())).toBe(true);
+    expect(describeFilter(withOther, environments)).toBe("環境 = 開発");
+  });
+
+  test("要約にすべての値を出す。保存して読み直すと、比較と値を復元する", () => {
+    const filter = anyOf("taskStatus", [
+      "not_started",
+      "in_progress",
+      "needs_review",
+    ]);
+    expect(describeFilter(filter, environments)).toBe(
+      "タスクの進捗 いずれかを含む 未着手・進行中・要確認",
+    );
+    const restored = parseFilterState(
+      JSON.stringify({ current: filter, sort: "default" }),
+      null,
+    );
+    expect(restored.current).toEqual(filter);
+    expect(sameFilter(restored.current, filter)).toBe(true);
+    expect(sameFilter(filter, anyOf("taskStatus", ["not_started"]))).toBe(
+      false,
+    );
+    // 値が配列でない「いずれかを含む」は読まない
+    expect(
+      parseFilterState(
+        JSON.stringify({
+          current: {
+            id: "root",
+            combinator: "and",
+            rules: [
+              { id: "r", field: "tag", operator: "in", value: "", values: "x" },
+            ],
+          },
+        }),
+        null,
+      ).current.rules,
+    ).toEqual([]);
+  });
+});
+
 describe("applySavedFilter（#439）", () => {
   const state = {
     current: emptyFilter(),

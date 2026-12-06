@@ -16,14 +16,24 @@ export type FilterField =
   | "startAt"
   | "threadState"
   | "archived";
-export type FilterOperator = "=" | "!=";
+/** 比較。`in` は「いずれかを含む」（#536）で、values のどれかに一致すれば当てはまる。 */
+export type FilterOperator = "=" | "!=" | "in";
+export const FILTER_OPERATORS: readonly FilterOperator[] = ["=", "!=", "in"];
+export const FILTER_OPERATOR_LABELS: Record<FilterOperator, string> = {
+  "=": "=",
+  "!=": "≠",
+  in: "いずれかを含む",
+};
 export type FilterCombinator = "and" | "or";
 
 export type FilterRule = {
   id: string;
   field: FilterField;
   operator: FilterOperator;
+  /** `=`・`≠` で比べる値。 */
   value: string;
+  /** 「いずれかを含む」（#536）で選んだ値。それ以外の比較では使わない。 */
+  values?: string[] | undefined;
 };
 
 export type FilterGroup = {
@@ -151,6 +161,20 @@ export const newRule = (
 const isGroup = (item: FilterRule | FilterGroup): item is FilterGroup =>
   "rules" in item;
 
+/** 「いずれかを含む」で選んだ値（#536）。 */
+export const ruleValues = (rule: FilterRule): readonly string[] =>
+  rule.values ?? [];
+
+/**
+ * 判定に使う条件か。「いずれかを含む」で値をまだ選んでいない編集中の条件は、判定に含めない（#536）。
+ */
+export const isActiveRule = (rule: FilterRule): boolean =>
+  rule.operator !== "in" || ruleValues(rule).length > 0;
+
+/** 判定に使うか（空のグループ・値を選んでいない条件は使わない）。 */
+const isActiveItem = (item: FilterRule | FilterGroup): boolean =>
+  isGroup(item) ? !isEmptyFilter(item) : isActiveRule(item);
+
 /** 絞り込みの対象（スレッド、またはスレッドの無いタスク）。 */
 export type FilterSubject = {
   /** 所属タスクの環境（未所属・環境の無いタスクは null）。 */
@@ -177,12 +201,14 @@ const matchesRule = (
   subject: FilterSubject,
   now: Date,
 ): boolean => {
-  // タグは複数持てるので、持っているか（= ）・持っていないか（≠）で比べる
+  // タグは複数持てるので、持っているか（= ）・持っていないか（≠）で比べる。
+  // 「いずれかを含む」は、選んだタグのどれかを持っていれば当てはまる（#536）
   if (rule.field === "tag") {
     const tagIds = subject.tagIds ?? [];
-    const has =
-      rule.value === NO_TAG ? tagIds.length === 0 : tagIds.includes(rule.value);
-    return rule.operator === "=" ? has : !has;
+    const has = (value: string) =>
+      value === NO_TAG ? tagIds.length === 0 : tagIds.includes(value);
+    if (rule.operator === "in") return ruleValues(rule).some(has);
+    return rule.operator === "=" ? has(rule.value) : !has(rule.value);
   }
   if (
     subject.withoutThread === true &&
@@ -207,12 +233,18 @@ const matchesRule = (
         return subject.archived ? "archived" : "active";
     }
   })();
+  if (rule.operator === "in") {
+    return actual !== null && ruleValues(rule).includes(actual);
+  }
   return rule.operator === "=" ? actual === rule.value : actual !== rule.value;
 };
 
-/** 条件が 1 つも無いグループか（中の空のグループも条件なしとみなす）。 */
+/**
+ * 条件が 1 つも無いグループか（中の空のグループと、「いずれかを含む」で値を選んでいない条件も
+ * 条件なしとみなす。#536）。
+ */
 export const isEmptyFilter = (group: FilterGroup): boolean =>
-  group.rules.every((item) => isGroup(item) && isEmptyFilter(item));
+  group.rules.every((item) => !isActiveItem(item));
 
 /**
  * 条件に当てはまるか。空のグループは条件なし（すべてに当てはまる）とみなす。
@@ -224,7 +256,7 @@ export const matchesFilter = (
   now: Date = new Date(),
 ): boolean => {
   const results = group.rules
-    .filter((item) => !(isGroup(item) && isEmptyFilter(item)))
+    .filter(isActiveItem)
     .map((item) =>
       isGroup(item)
         ? matchesFilter(item, subject, now)
@@ -236,12 +268,12 @@ export const matchesFilter = (
     : results.some(Boolean);
 };
 
-/** 条件に使っている項目。 */
+/** 条件に使っている項目（値を選んでいない「いずれかを含む」の条件は除く。#536）。 */
 export const fieldsOf = (group: FilterGroup): Set<FilterField> => {
   const fields = new Set<FilterField>();
   for (const item of group.rules) {
     if (isGroup(item)) for (const field of fieldsOf(item)) fields.add(field);
-    else fields.add(item.field);
+    else if (isActiveRule(item)) fields.add(item.field);
   }
   return fields;
 };
@@ -357,16 +389,17 @@ export const describeFilter = (
   nested = false,
   tags: readonly FilterTag[] = [],
 ): string => {
-  const parts = group.rules
-    .filter((item) => !(isGroup(item) && isEmptyFilter(item)))
-    .map((item) => {
-      if (isGroup(item)) return describeFilter(item, environments, true, tags);
-      const label =
-        valueOptions(item.field, environments, tags).find(
-          (option) => option.value === item.value,
-        )?.label ?? "（不明）";
-      return `${FIELD_LABELS[item.field]} ${item.operator === "=" ? "=" : "≠"} ${label}`;
-    });
+  const parts = group.rules.filter(isActiveItem).map((item) => {
+    if (isGroup(item)) return describeFilter(item, environments, true, tags);
+    const options = valueOptions(item.field, environments, tags);
+    const labelOf = (value: string) =>
+      options.find((option) => option.value === value)?.label ?? "（不明）";
+    const label =
+      item.operator === "in"
+        ? ruleValues(item).map(labelOf).join("・")
+        : labelOf(item.value);
+    return `${FIELD_LABELS[item.field]} ${FILTER_OPERATOR_LABELS[item.operator]} ${label}`;
+  });
   if (parts.length === 0) return "条件なし";
   const text = parts.join(group.combinator === "and" ? " かつ " : " または ");
   return nested && parts.length > 1 ? `（${text}）` : text;
@@ -455,6 +488,10 @@ export const parseLegacyGrouping = (
   return groupByEnvironment === "0" ? "none" : DEFAULT_SIDEBAR_GROUPING;
 };
 
+const isRuleValues = (values: unknown): boolean =>
+  values === undefined ||
+  (Array.isArray(values) && values.every((value) => typeof value === "string"));
+
 const isFilterGroup = (value: unknown): value is FilterGroup => {
   if (typeof value !== "object" || value === null) return false;
   const group = value as Partial<FilterGroup>;
@@ -469,9 +506,9 @@ const isFilterGroup = (value: unknown): value is FilterGroup => {
           item !== null &&
           typeof (item as FilterRule).id === "string" &&
           FIELDS.includes((item as FilterRule).field) &&
-          ((item as FilterRule).operator === "=" ||
-            (item as FilterRule).operator === "!=") &&
-          typeof (item as FilterRule).value === "string"),
+          FILTER_OPERATORS.includes((item as FilterRule).operator) &&
+          typeof (item as FilterRule).value === "string" &&
+          isRuleValues((item as FilterRule).values)),
     )
   );
 };
@@ -597,7 +634,13 @@ export const sameFilter = (a: FilterGroup, b: FilterGroup): boolean => {
     rules: group.rules.map((item) =>
       isGroup(item)
         ? strip(item)
-        : { field: item.field, operator: item.operator, value: item.value },
+        : item.operator === "in"
+          ? {
+              field: item.field,
+              operator: item.operator,
+              values: ruleValues(item),
+            }
+          : { field: item.field, operator: item.operator, value: item.value },
     ),
   });
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));

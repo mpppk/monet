@@ -23,6 +23,8 @@ import {
   emptyFilter,
   FIELD_LABELS,
   FIELDS,
+  FILTER_OPERATOR_LABELS,
+  FILTER_OPERATORS,
   type FilterField,
   type FilterGroup,
   type FilterRule,
@@ -33,6 +35,7 @@ import {
   isSidebarGrouping,
   isUnsavedFilterState,
   newRule,
+  ruleValues,
   SIDEBAR_GROUPING_LABELS,
   SIDEBAR_GROUPINGS,
   sameFilterState,
@@ -61,6 +64,8 @@ const RuleEditor = ({
   onRemove: () => void;
 }) => {
   const { tags } = useContext(TagsContext);
+  const options = valueOptions(rule.field, environments, tags);
+  const selected = ruleValues(rule);
   return (
     <li
       data-filter-rule
@@ -72,7 +77,13 @@ const RuleEditor = ({
         value={rule.field}
         onChange={(event) => {
           const field = event.target.value as FilterField;
-          onChange({ ...newRule(field, environments, tags), id: rule.id });
+          const next = { ...newRule(field, environments, tags), id: rule.id };
+          // 「いずれかを含む」のまま項目を変えたら、値を選び直す（#536）
+          onChange(
+            rule.operator === "in"
+              ? { ...next, operator: "in", values: [] }
+              : next,
+          );
         }}
       >
         {FIELDS.map((field) => (
@@ -85,28 +96,52 @@ const RuleEditor = ({
         aria-label="比較"
         className={SELECT_CLASS}
         value={rule.operator}
-        onChange={(event) =>
+        onChange={(event) => {
+          const operator = FILTER_OPERATORS.find(
+            (item) => item === event.target.value,
+          );
+          if (operator === undefined || operator === rule.operator) return;
+          if (operator === "in") {
+            // いま選んでいる値から始める（絞り込みの結果を変えない）
+            onChange({
+              ...rule,
+              operator,
+              values: rule.value === "" ? [] : [rule.value],
+            });
+            return;
+          }
+          const { values: _values, ...rest } = rule;
           onChange({
-            ...rule,
-            operator: event.target.value === "!=" ? "!=" : "=",
-          })
-        }
+            ...rest,
+            operator,
+            value:
+              rule.operator === "in"
+                ? (selected[0] ?? options[0]?.value ?? "")
+                : rule.value,
+          });
+        }}
       >
-        <option value="=">=</option>
-        <option value="!=">≠</option>
-      </select>
-      <select
-        aria-label="値"
-        className={cn(SELECT_CLASS, "flex-1")}
-        value={rule.value}
-        onChange={(event) => onChange({ ...rule, value: event.target.value })}
-      >
-        {valueOptions(rule.field, environments, tags).map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
+        {FILTER_OPERATORS.map((operator) => (
+          <option key={operator} value={operator}>
+            {FILTER_OPERATOR_LABELS[operator]}
           </option>
         ))}
       </select>
+      {rule.operator !== "in" && (
+        <select
+          aria-label="値"
+          className={cn(SELECT_CLASS, "flex-1")}
+          value={rule.value}
+          onChange={(event) => onChange({ ...rule, value: event.target.value })}
+        >
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      )}
+      {rule.operator === "in" && <span className="flex-1" />}
       <Button
         type="button"
         variant="ghost"
@@ -117,6 +152,45 @@ const RuleEditor = ({
       >
         <X className="size-3.5" />
       </Button>
+      {rule.operator === "in" && (
+        // 「いずれかを含む」（#536）は、値を複数選ぶ。選んでいない間は判定に含めない
+        <fieldset
+          aria-label="値"
+          className="flex basis-full flex-wrap gap-x-2 gap-y-1 px-1 pb-0.5"
+        >
+          {options.map((option) => (
+            <label
+              key={option.value}
+              className="flex items-center gap-1 text-xs"
+            >
+              <input
+                type="checkbox"
+                className="size-3.5 accent-primary"
+                checked={selected.includes(option.value)}
+                onChange={(event) =>
+                  onChange({
+                    ...rule,
+                    // 選択肢の順にそろえる（保存した条件の比較・要約が選んだ順に左右されない）
+                    values: options
+                      .map((item) => item.value)
+                      .filter((value) =>
+                        value === option.value
+                          ? event.target.checked
+                          : selected.includes(value),
+                      ),
+                  })
+                }
+              />
+              {option.label}
+            </label>
+          ))}
+          {selected.length === 0 && (
+            <span className="text-muted-foreground text-xs">
+              値を選ぶと絞り込みます
+            </span>
+          )}
+        </fieldset>
+      )}
     </li>
   );
 };
