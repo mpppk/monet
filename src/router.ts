@@ -74,7 +74,11 @@ import {
   normalizeDirectories,
 } from "./environment/directories.ts";
 import type { DirectoryPicker } from "./environment/directory-picker.ts";
-import { type OrpcErrorCodeMap, unwrapForOrpc } from "./errors/index.ts";
+import {
+  type OrpcErrorCodeMap,
+  toOrpcError,
+  unwrapForOrpc,
+} from "./errors/index.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
 import type { Presence } from "./server/presence.ts";
 import { createRecommendationStarter } from "./task/auto-start.ts";
@@ -774,6 +778,7 @@ const wikiPageInput = z.object({
 });
 
 const chatId = z.object({ id: z.string().min(1) });
+const MAX_THREAD_DIRECTORIES = 50;
 const wikiTarget = z.object({
   taskId: z.string().min(1),
   environmentWiki: z.boolean().optional(),
@@ -2302,7 +2307,9 @@ export const router = {
       .input(
         chatId.extend({
           cwd: z.string().trim().min(1),
-          additionalDirectories: z.array(z.string().trim().min(1)).max(50),
+          additionalDirectories: z
+            .array(z.string().trim().min(1))
+            .max(MAX_THREAD_DIRECTORIES),
         }),
       )
       .handler(async ({ context, input }) =>
@@ -2347,6 +2354,44 @@ export const router = {
           ),
         ),
       ),
+    /** 入力欄の /add-dir で、未所属のスレッドにディレクトリを 1 つ足す（#524）。 */
+    addDirectory: base
+      .input(chatId.extend({ path: z.string().trim().min(1) }))
+      .handler(async ({ context, input }) => {
+        const found = context.chats.getChat(input.id);
+        if (Result.isFailure(found))
+          throw toOrpcError(found.error, ERROR_CODES);
+        const { chat } = found.value;
+        if (chat.taskId !== null || chat.agent !== "claude-code") {
+          throw new ORPCError("BAD_REQUEST", {
+            message:
+              "/add-dir は Claude Code を使う未所属のスレッドで実行できます。",
+          });
+        }
+        const path = expandDirectory(input.path);
+        if (path === chat.cwd || chat.additionalDirectories.includes(path)) {
+          return { chat: toChatDto(chat), path, added: false };
+        }
+        if (chat.additionalDirectories.length >= MAX_THREAD_DIRECTORIES) {
+          throw new ORPCError("BAD_REQUEST", {
+            message: `追加のディレクトリは ${MAX_THREAD_DIRECTORIES} 個まで設定できます。`,
+          });
+        }
+        const saved = await unwrapForOrpc(
+          Result.pipe(
+            normalizeDirectories([path]),
+            Result.andThen(() =>
+              context.chats.setGroupDirectories(chat.groupId, [
+                ...chat.additionalDirectories,
+                path,
+              ]),
+            ),
+            Result.andThen(() => context.chats.getChat(input.id)),
+          ),
+          ERROR_CODES,
+        );
+        return { chat: toChatDto(saved.chat), path, added: true };
+      }),
     /** 会話の所属タスクを変える（null で未所属に戻す）。過去のメッセージとセッションはそのまま。 */
     setTask: base
       .input(chatId.extend({ taskId: z.string().min(1).nullable() }))
