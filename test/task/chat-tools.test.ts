@@ -92,6 +92,7 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
       "update_task",
       "add_link",
       "update_link",
+      "remove_link",
       "add_checklist_items",
       "update_checklist_item",
       "archive_task",

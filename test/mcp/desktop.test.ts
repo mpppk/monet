@@ -96,6 +96,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
         "list_pages",
         "list_tasks",
         "read_page",
+        "remove_link",
         "update_checklist_item",
         "update_link",
         "update_page",
@@ -290,6 +291,29 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
     expect(unwrap(repos.tasks.listLinks(taskId))).toMatchObject([
       { url: "https://example.com/b", label: "設計" },
     ]);
+
+    // 消すと、消したリンクの表示名と URL を返す。ほかのタスクのリンクは消せない（#540）
+    const otherId = idOf(
+      (await call("create_task", { name: "別のタスク" })).text,
+      "task_id",
+    );
+    const foreign = await call("remove_link", { task_id: otherId, id: linkId });
+    expect(foreign.isError).toBe(true);
+    expect(foreign.text).toContain("このタスクにありません");
+    expect(unwrap(repos.tasks.listLinks(taskId))).toHaveLength(1);
+    const removed = await call("remove_link", { task_id: taskId, id: linkId });
+    expect(removed.isError).toBeFalsy();
+    expect(removed.text).toContain("関連リンクを消しました。");
+    expect(removed.text).toContain("表示名: 設計 / URL: https://example.com/b");
+    expect(unwrap(repos.tasks.listLinks(taskId))).toEqual([]);
+  });
+
+  test("関連リンクを消すツールは、破壊的な操作として出す（#540）", async () => {
+    const { client } = await connect(reposOf(":memory:"), tempDir());
+    const { tools } = await client.listTools();
+    expect(
+      tools.find((t) => t.name === "remove_link")?.annotations,
+    ).toMatchObject({ readOnlyHint: false, destructiveHint: true });
   });
 
   test("標準入力が閉じたら（Claude Desktop が終了したら）`monet mcp` も終了する", async () => {

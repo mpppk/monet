@@ -14,6 +14,8 @@ export const TASK_TOOL_NAMES = {
   updateTask: toolName("update_task"),
   addLink: toolName("add_link"),
   updateLink: toolName("update_link"),
+  /** 関連リンクの削除（#540）。 */
+  removeLink: toolName("remove_link"),
   /** チェック項目の追加（#501）。 */
   addChecklistItems: toolName("add_checklist_items"),
   /** チェック項目のチェック・本文の変更（#501）。 */
@@ -53,6 +55,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 関連リンクを追加";
     case TASK_TOOL_NAMES.updateLink:
       return "タスク: 関連リンクを編集";
+    case TASK_TOOL_NAMES.removeLink:
+      return "タスク: 関連リンクを削除";
     case TASK_TOOL_NAMES.addChecklistItems:
       return "タスク: チェック項目を追加";
     case TASK_TOOL_NAMES.updateChecklistItem:

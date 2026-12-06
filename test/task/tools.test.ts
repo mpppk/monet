@@ -165,6 +165,58 @@ describe("タスクのツール（#187）", () => {
     ).toContain("http または https");
   });
 
+  test("属するタスクの関連リンクを消し、消したリンクの表示名と URL を返す。ない id・ほかのタスクのリンクは消せない（#540）", () => {
+    const { tasks, task, other, handlers } = setup();
+    const link = unwrap(
+      tasks.createLink({
+        taskId: task.id,
+        url: "https://calendar.example.com/event/1",
+        label: "別件の予定",
+      }),
+    );
+    const kept = unwrap(
+      tasks.createLink({
+        taskId: task.id,
+        url: "https://example.com/spec",
+        label: null,
+      }),
+    );
+    const foreign = unwrap(
+      tasks.createLink({
+        taskId: other.id,
+        url: "https://example.com/other",
+        label: "別タスク",
+      }),
+    );
+
+    const removed = unwrap(handlers.removeLink({ id: link.id }));
+    expect(removed).toContain("関連リンクを消しました。");
+    expect(removed).toContain(
+      "表示名: 別件の予定 / URL: https://calendar.example.com/event/1",
+    );
+    expect(unwrap(tasks.listLinks(task.id))).toMatchObject([{ id: kept.id }]);
+
+    // 表示名の無いリンクは「（なし）」と返す
+    expect(unwrap(handlers.removeLink({ id: kept.id }))).toContain(
+      "表示名: （なし） / URL: https://example.com/spec",
+    );
+    expect(unwrap(tasks.listLinks(task.id))).toEqual([]);
+
+    // ない id（消したものを含む）・ほかのタスクのリンクは消さずに理由を返す
+    expect(reason(handlers.removeLink({ id: link.id }))).toContain(
+      "このタスクにありません",
+    );
+    expect(reason(handlers.removeLink({ id: "missing" }))).toContain(
+      "get_task で id を確かめてください",
+    );
+    expect(reason(handlers.removeLink({ id: foreign.id }))).toContain(
+      "このタスクにありません",
+    );
+    expect(unwrap(tasks.listLinks(other.id))).toMatchObject([
+      { id: foreign.id },
+    ]);
+  });
+
   test("属するタスクをアーカイブ・復元でき、ほかのタスクには影響しない（#415）", () => {
     const { tasks, task, other, handlers } = setup();
     expect(unwrap(handlers.archiveTask({}))).toContain("アーカイブしました");
@@ -220,6 +272,7 @@ describe("タスクのツール（#187）", () => {
       handlers.updateTask({ status: "done" }),
       handlers.addLink({ url: "https://example.com/new" }),
       handlers.updateLink({ id: link.id, label: "更新" }),
+      handlers.removeLink({ id: link.id }),
       handlers.archiveTask({ archived: true }),
       handlers.deleteTask(),
     ]) {
