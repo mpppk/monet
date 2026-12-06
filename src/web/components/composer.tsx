@@ -80,6 +80,7 @@ export const Composer = ({
   draftKey,
   slashCommands = EMPTY_SLASH_COMMANDS,
   slashMenuPlacement = "above",
+  localCommand,
 }: {
   busy: boolean;
   /**
@@ -120,6 +121,12 @@ export const Composer = ({
   slashCommands?: readonly AgentSlashCommand[] | undefined;
   /** スラッシュコマンド候補ポップアップを開く向き。 */
   slashMenuPlacement?: "above" | "below" | undefined;
+  /** 入力欄で設定を変えるコマンド。会話には送らず、結果を入力欄で伝える。 */
+  localCommand?:
+    | (AgentSlashCommand & {
+        run: (argument: string) => Promise<string>;
+      })
+    | undefined;
 }) => {
   const [restored] = useState(() =>
     draftKey === undefined ? undefined : loadDraft(draftKey),
@@ -136,6 +143,12 @@ export const Composer = ({
   const [expanded, setExpanded] = useState(false);
   /** 現在地を維持して送れなかった理由（ショートカットを押したとき）。 */
   const [branchNotice, setBranchNotice] = useState<string>();
+  const [commandNotice, setCommandNotice] = useState<{
+    message: string;
+    error: boolean;
+  }>();
+  const [runningCommand, setRunningCommand] = useState(false);
+  const commandInFlight = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const slashOptionRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -166,10 +179,19 @@ export const Composer = ({
   }, [draftKey, input, cursor]);
 
   const slashQuery = slashDismissed ? null : extractSlashQuery(input, cursor);
+  const commands =
+    localCommand === undefined
+      ? slashCommands
+      : [
+          ...slashCommands.filter(
+            (command) => command.name !== localCommand.name,
+          ),
+          localCommand,
+        ];
   const slashCandidates =
     slashQuery === null
       ? EMPTY_SLASH_COMMANDS
-      : filterSlashCommands(slashCommands, slashQuery.query);
+      : filterSlashCommands(commands, slashQuery.query);
   const slashOpen = slashQuery !== null && slashCandidates.length > 0;
   const safeActiveIndex =
     slashCandidates.length === 0
@@ -177,10 +199,16 @@ export const Composer = ({
       : Math.min(slashActiveIndex, slashCandidates.length - 1);
 
   const slashQueryText = slashQuery?.query;
+  const localCommandName = localCommand?.name;
   useEffect(() => {
-    if (slashQueryText === undefined && slashCommands.length === 0) return;
+    if (
+      slashQueryText === undefined &&
+      slashCommands.length === 0 &&
+      localCommandName === undefined
+    )
+      return;
     setSlashActiveIndex(0);
-  }, [slashQueryText, slashCommands]);
+  }, [slashQueryText, slashCommands, localCommandName]);
 
   useEffect(() => {
     if (!slashOpen) return;
@@ -227,10 +255,24 @@ export const Composer = ({
     }
   };
 
-  const queue = queueing && onQueue !== undefined && !sendWhileBusy;
+  const commandToken = input.trim().split(/\s/, 1)[0] ?? "";
+  const command =
+    commandToken === `/${localCommand?.name}` ? localCommand : undefined;
+  const queue =
+    command === undefined &&
+    queueing &&
+    onQueue !== undefined &&
+    !sendWhileBusy;
+  const showSendMenu =
+    command === undefined &&
+    (branchSend !== undefined || (queue && onSendNow !== undefined));
   const hasContent =
-    !pending && loading === 0 && (input.trim() !== "" || images.length > 0);
-  const canSend = hasContent && (!busy || queue || sendWhileBusy);
+    !pending &&
+    !runningCommand &&
+    loading === 0 &&
+    (input.trim() !== "" || images.length > 0);
+  const canSend =
+    hasContent && (command !== undefined || !busy || queue || sendWhileBusy);
 
   const clear = () => {
     // 送ったあとすぐに画面を移ると state の変更が保存に届かないので、ここで消す
@@ -246,8 +288,40 @@ export const Composer = ({
   };
 
   const submit = async () => {
-    if (!canSend) return;
-    if (queue) {
+    if (!canSend || commandInFlight.current) return;
+    if (command !== undefined) {
+      if (images.length > 0) {
+        setCommandNotice({
+          message: "コマンドを実行するには画像の添付を外してください。",
+          error: true,
+        });
+        return;
+      }
+      commandInFlight.current = true;
+      setRunningCommand(true);
+      setCommandNotice(undefined);
+      try {
+        const message = await command.run(
+          input.trim().slice(commandToken.length).trim(),
+        );
+        clear();
+        setCommandNotice({ message, error: false });
+      } catch (error) {
+        setCommandNotice({
+          message:
+            error instanceof Error
+              ? error.message
+              : "コマンドを実行できませんでした。",
+          error: true,
+        });
+      } finally {
+        commandInFlight.current = false;
+        setRunningCommand(false);
+      }
+      return;
+    }
+    setCommandNotice(undefined);
+    if (queue && onQueue !== undefined) {
       onQueue(input.trim(), images);
     } else {
       const sent = onSubmit(input.trim(), images);
@@ -265,6 +339,7 @@ export const Composer = ({
 
   /** 現在地を維持して、分岐に送る。送れなければ、通常の送信や予約にはせずに理由を出す。 */
   const submitToBranch = async () => {
+    if (command !== undefined) return submit();
     if (branchSend === undefined) return;
     if (branchSend.blocker !== undefined) {
       setBranchNotice(branchSend.blocker);
@@ -486,18 +561,20 @@ export const Composer = ({
         placeholder={queue ? "メッセージを予約" : "メッセージを入力"}
         aria-label={messageLabel}
         aria-describedby={hintId}
-        aria-autocomplete={slashCommands.length > 0 ? "list" : undefined}
+        aria-autocomplete={commands.length > 0 ? "list" : undefined}
         aria-controls={slashOpen ? slashListboxId : undefined}
         aria-activedescendant={
           slashOpen ? `${slashListboxId}-${safeActiveIndex}` : undefined
         }
         rows={1}
         value={input}
+        readOnly={runningCommand}
         onChange={(event) => {
           setInput(event.target.value);
           setCursor(event.target.selectionStart ?? event.target.value.length);
           setSlashDismissed(false);
           setBranchNotice(undefined);
+          setCommandNotice(undefined);
         }}
         onSelect={(event) => {
           setCursor(event.currentTarget.selectionStart ?? input.length);
@@ -511,6 +588,17 @@ export const Composer = ({
         onKeyDown={onKeyDown}
         onPaste={onPaste}
       />
+      {commandNotice !== undefined && (
+        <p
+          role={commandNotice.error ? "alert" : "status"}
+          className={cn(
+            "break-all px-2 text-xs",
+            commandNotice.error ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {commandNotice.message}
+        </p>
+      )}
       <div className="flex items-center gap-1">
         <input
           ref={fileInput}
@@ -590,19 +678,23 @@ export const Composer = ({
             <Square className="fill-current" />
           </Button>
         )}
-        {(busy && !sendWhileBusy) || queue ? null : (
+        {(busy && !sendWhileBusy && command === undefined) || queue ? null : (
           <Button
             size="icon"
             className="size-8 rounded-full"
-            aria-label="送信"
-            title="送信（Enter。Shift+Enter で改行）"
+            aria-label={command === undefined ? "送信" : "コマンドを実行"}
+            title={
+              command === undefined
+                ? "送信（Enter。Shift+Enter で改行）"
+                : "コマンドを実行"
+            }
             onClick={submit}
             disabled={!canSend}
           >
             <ArrowUp />
           </Button>
         )}
-        {(branchSend !== undefined || (queue && onSendNow !== undefined)) && (
+        {showSendMenu && (
           <DropdownMenu
             label="送信のメニュー"
             icon={<ChevronUp />}

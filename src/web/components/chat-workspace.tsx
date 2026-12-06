@@ -54,12 +54,14 @@ export const SideChat = ({
   defaultAgent,
   defaultCwd,
   defaultTaskId,
+  onChatChange,
   ...callbacks
 }: Pick<
   ChatViewProps,
   | "api"
   | "models"
   | "onActivity"
+  | "onChatChange"
   | "onOpenWikiPage"
   | "onOpenWikiPane"
   | "onWikiPageCreated"
@@ -300,6 +302,7 @@ export const SideChat = ({
           environmentWiki={wiki?.environmentWiki}
           headerSlot={actionsSlot}
           side
+          onChatChange={onChatChange}
           composerFocusRequest={composerFocusRequest}
           {...(wiki === undefined
             ? {}
@@ -752,6 +755,7 @@ export const ChatWorkspace = ({
             defaultCwd={props.cwd ?? props.chat.cwd}
             defaultTaskId={props.chat.taskId}
             onConversation={conversationCallback(column.key)}
+            onChatChange={props.onChatChange}
             onLocateQuoteElsewhere={(quote, chat) =>
               locateInMain(quote, chat, column.key)
             }

@@ -41,7 +41,7 @@ test.describe("スラッシュコマンド補完（#404）", () => {
     // 先頭に / を入力すると選択中（Claude Code）のコマンド候補が出る
     await input.fill("/");
     await expect(listbox).toBeVisible();
-    await expect(listbox.getByRole("option")).toHaveCount(3);
+    await expect(listbox.getByRole("option")).toHaveCount(4);
     await expect(
       listbox.getByRole("option", { name: /\/compact/ }),
     ).toBeVisible();

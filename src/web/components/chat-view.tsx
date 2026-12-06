@@ -3013,6 +3013,32 @@ export const ChatView = ({
             pending={creatingBranch}
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
             slashCommands={slashCommands}
+            localCommand={
+              agent === "claude-code" && liveChat.taskId === null
+                ? {
+                    name: "add-dir",
+                    argumentHint: "<path>",
+                    description: "このスレッドに追加のディレクトリを登録する",
+                    run: async (argument) => {
+                      const path = argument
+                        .replace(/^(["'])(.+)\1$/, "$2")
+                        .trim();
+                      if (path === "")
+                        throw new Error(
+                          "追加するディレクトリのパスを指定してください。",
+                        );
+                      const saved = await api.chats.addDirectory({
+                        id: chat.id,
+                        path,
+                      });
+                      onChatChange?.(saved.chat);
+                      return saved.added
+                        ? `ディレクトリを追加しました: ${saved.path}`
+                        : `このスレッドで指定済みのディレクトリです: ${saved.path}`;
+                    },
+                  }
+                : undefined
+            }
             branchSend={
               !side && onOpenSideBranch !== undefined
                 ? { blocker: branchSendBlocker, onSubmit: sendToBranch }

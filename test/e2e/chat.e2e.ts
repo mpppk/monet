@@ -12372,6 +12372,66 @@ test("未所属のスレッドで、作業ディレクトリの表示から追�
   await expect(main.getByText(`作業: ${src} / 追加: ${tests}`)).toHaveCount(2);
 });
 
+test("未所属のスレッドに /add-dir でディレクトリを登録する（#524）", async ({
+  page,
+}, testInfo) => {
+  const src = path.resolve("src");
+  await open(page);
+  await newUnassignedChat(page);
+  await openComposer(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const composer = main.getByRole("region", { name: "入力欄" });
+  const trigger = main.getByRole("button", { name: /^作業ディレクトリ: / });
+  const panel = main.getByRole("dialog", { name: "スレッドのディレクトリ" });
+  const run = async (command: string) => {
+    await input.fill(command);
+    await composer.getByRole("button", { name: "コマンドを実行" }).click();
+  };
+
+  await input.fill("/add-d");
+  await page.getByRole("option", { name: /add-dir.*<path>/ }).click();
+  await expect(input).toHaveValue("/add-dir ");
+  await input.press("Enter");
+  await expect(composer.getByRole("alert")).toContainText(
+    "パスを指定してください",
+  );
+
+  await run("/add-dir /no/such/directory");
+  await expect(composer.getByRole("alert")).toContainText(
+    "ディレクトリが見つかりません",
+  );
+  await expect(input).toHaveValue("/add-dir /no/such/directory");
+
+  await run(`/add-dir "${src}"`);
+  await expect(composer.getByRole("status")).toHaveText(
+    `ディレクトリを追加しました: ${src}`,
+  );
+  await expect(input).toHaveValue("");
+  await expect(trigger).toContainText("+1");
+  await expect(main.locator("[data-assistant-message]")).toHaveCount(0);
+  await testInfo.attach("入力欄に表示される追加結果", {
+    body: await composer.screenshot(),
+    contentType: "image/png",
+  });
+
+  await run(`/add-dir ${src}/`);
+  await expect(composer.getByRole("status")).toContainText("指定済み");
+  await expect(trigger).toContainText("+1");
+  await trigger.click();
+  const list = panel.getByRole("list", { name: "スレッドのディレクトリ" });
+  await expect(list.locator("li")).toHaveCount(2);
+  await expect(list.locator("li").last()).toContainText(src);
+  await panel.press("Escape");
+
+  await send(page, "ディレクトリを確かめて");
+  await expect(main.getByText(`作業: /e2e / 追加: ${src}`)).toBeVisible();
+  await idle(page);
+  await trigger.click();
+  await list.getByRole("button", { name: `${src} を外す` }).click();
+  await expect(list.locator("li")).toHaveCount(1);
+});
+
 test("会話のディレクトリの外を読む承認で「このフォルダへのアクセスを許可」すると、その会話では同じフォルダを聞かずに読み、次の質問からも渡す（#513）", async ({
   page,
 }) => {
