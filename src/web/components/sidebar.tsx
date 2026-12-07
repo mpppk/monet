@@ -110,14 +110,27 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
-/** スレッドの会話のうち、キャッシュがいちばん長く残る期限（#515）。 */
-const latestCacheExpiry = (
-  branches: readonly ChatDto[],
-): number | undefined => {
-  const expiries = branches.flatMap((chat) =>
-    chat.promptCacheExpiresAt === undefined ? [] : [chat.promptCacheExpiresAt],
-  );
-  return expiries.length === 0 ? undefined : Math.max(...expiries);
+type PromptCacheLifetime = { expiresAt: number; ttlSeconds: number };
+
+/** 会話のうち、キャッシュがいちばん長く残る期限と TTL。 */
+const latestPromptCache = (
+  chats: readonly ChatDto[],
+): PromptCacheLifetime | undefined => {
+  let latest: PromptCacheLifetime | undefined;
+  for (const chat of chats) {
+    const { promptCacheExpiresAt, promptCacheTtlSeconds } = chat;
+    if (
+      promptCacheExpiresAt !== undefined &&
+      promptCacheTtlSeconds !== undefined &&
+      (latest === undefined || promptCacheExpiresAt > latest.expiresAt)
+    ) {
+      latest = {
+        expiresAt: promptCacheExpiresAt,
+        ttlSeconds: promptCacheTtlSeconds,
+      };
+    }
+  }
+  return latest;
 };
 
 const ChatItem = ({
@@ -129,12 +142,12 @@ const ChatItem = ({
   onArchive,
   branchCount = 1,
   unread = false,
-  cacheExpiresAt,
+  cache,
   now = 0,
 }: {
   chat: ChatDto;
   /** スレッドのプロンプトキャッシュの期限（会話のうちいちばん遅いもの。#515）。 */
-  cacheExpiresAt?: number | undefined;
+  cache?: PromptCacheLifetime | undefined;
   /** キャッシュの残りを数える時刻。 */
   now?: number;
   /** まだ見ていない回答があるか（スレッド内のどれかの会話。#234）。 */
@@ -243,9 +256,8 @@ const ChatItem = ({
       {/* ボタンの外に置き、スレッド名（ボタンの名前）にキャッシュの残りを混ぜない（#515） */}
       {!showUnread &&
         chat.status !== "running" &&
-        chat.status !== "awaiting_approval" && (
-          <PromptCacheMark expiresAt={cacheExpiresAt} now={now} />
-        )}
+        chat.status !== "awaiting_approval" &&
+        cache !== undefined && <PromptCacheMark {...cache} now={now} />}
       <div className="relative hidden shrink-0 group-hover:flex group-focus-within:flex">
         <Button
           variant="ghost"
@@ -382,6 +394,7 @@ const TreeRow = ({
   prefix,
   label,
   badge,
+  trailing,
   selected = false,
   actions,
 }: {
@@ -395,6 +408,7 @@ const TreeRow = ({
   prefix?: ReactNode;
   label: string;
   badge?: ReactNode;
+  trailing?: ReactNode;
   selected?: boolean;
   actions?: ReactNode;
 }) => {
@@ -466,6 +480,7 @@ const TreeRow = ({
           </button>
         </>
       )}
+      {trailing}
       {actions !== undefined && (
         <div className="relative hidden shrink-0 items-center group-focus-within:flex group-hover:flex">
           {actions}
@@ -1017,7 +1032,7 @@ export const Sidebar = ({
             <ChatItem
               chat={{ ...primary, status }}
               branchCount={branches.length}
-              cacheExpiresAt={latestCacheExpiry(branches)}
+              cache={latestPromptCache(branches)}
               now={now}
               unread={branches.some((chat) => unreadChatIds.has(chat.id))}
               selected={branches.some((chat) => chat.id === selectedId)}
@@ -1104,6 +1119,13 @@ export const Sidebar = ({
         ) &&
         group.branches.some((chat) => unreadChatIds.has(chat.id)),
     );
+    const cache = open
+      ? undefined
+      : latestPromptCache(
+          groups
+            .filter((group) => group.primary.taskId === item.id)
+            .flatMap((group) => group.branches),
+        );
     const pinned = pinnedIds.has(item.id);
     const snoozeExpiry = snoozeNotices.has(item.id)
       ? item.snoozeExpiry
@@ -1229,6 +1251,11 @@ export const Sidebar = ({
           label={item.name}
           selected={openTaskId === item.id}
           {...(badges.length > 0 ? { badge: badges } : {})}
+          trailing={
+            cache === undefined ? undefined : (
+              <PromptCacheMark {...cache} now={now} />
+            )
+          }
           actions={
             <>
               <RowAction

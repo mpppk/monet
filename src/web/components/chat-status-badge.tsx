@@ -75,38 +75,30 @@ export const SidebarActivityDot = ({
   );
 };
 
-/** キャッシュの残りが少ないとみなす時間（#515）。 */
-export const CACHE_SHORT_MS = 10 * 60 * 1000;
-
-/**
- * 左ペインのスレッドに出す、プロンプトキャッシュの残り（#515）。10 分より多ければ塗りつぶしの丸、
- * 10 分以下なら半分の丸。切れていれば何も出さない。段階は文言でも伝える（色だけに頼らない）。
- */
+/** プロンプトキャッシュの残りを、元の TTL に対する 4 段階で出す。 */
 export const PromptCacheMark = ({
   expiresAt,
+  ttlSeconds,
   now,
 }: {
-  expiresAt: number | undefined;
+  expiresAt: number;
+  ttlSeconds: number;
   now: number;
 }) => {
-  if (expiresAt === undefined || expiresAt <= now) return null;
-  const long = expiresAt - now > CACHE_SHORT_MS;
-  const label = long
-    ? "キャッシュの残り: 10 分以上"
-    : "キャッシュの残り: 10 分以下";
+  if (expiresAt <= now) return null;
+  const remaining = (expiresAt - now) / (ttlSeconds * 1000);
+  const quarters = Math.ceil(Math.min(1, remaining) * 4);
+  const label = `キャッシュの残り: ${quarters}/4`;
   return (
     <span
       role="img"
       aria-label={label}
       title={`${label}（${new Date(expiresAt).toLocaleTimeString()} まで。目安です）`}
-      data-prompt-cache={long ? "long" : "short"}
-      className={cn(
-        // relative: 行全体を覆うボタンの ::before より上に出し、title を読めるようにする
-        "relative size-2 shrink-0 rounded-full border border-emerald-500",
-        long
-          ? "bg-emerald-500"
-          : "bg-linear-to-r from-50% from-emerald-500 to-50% to-transparent",
-      )}
+      data-prompt-cache={quarters}
+      className="relative size-2.5 shrink-0 rounded-full border border-current text-emerald-500"
+      style={{
+        backgroundImage: `conic-gradient(currentColor ${quarters * 25}%, transparent 0)`,
+      }}
     />
   );
 };

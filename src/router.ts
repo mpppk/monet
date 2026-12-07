@@ -12,7 +12,7 @@ import type { ApprovalBroker } from "./chat/approval-broker.ts";
 import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
 import type { BranchMerger } from "./chat/branch-merge.ts";
 import type { ChatService, ChatUIMessage } from "./chat/chat-service.ts";
-import { promptCacheExpiries } from "./chat/prompt-cache-expiry.ts";
+import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
@@ -343,6 +343,7 @@ export type ChatDto = Pick<
    * 期限を過ぎた・推定できない会話には付けない。
    */
   promptCacheExpiresAt?: number;
+  promptCacheTtlSeconds?: number;
 };
 
 /** クライアントに返すメッセージ（UIMessage の形）。 */
@@ -2249,12 +2250,16 @@ export const router = {
     list: base.handler(async ({ context }) => {
       const rows = await unwrapForOrpc(context.chats.listChats(), ERROR_CODES);
       // 左ペインのキャッシュの印（#515）。メッセージの本文は読まない
-      const expiries = promptCacheExpiries(context.chats, rows, Date.now());
+      const activeCaches = activePromptCaches(context.chats, rows, Date.now());
       return rows.map((row): ChatDto => {
-        const expiresAt = expiries.get(row.id);
-        return expiresAt === undefined
+        const cache = activeCaches.get(row.id);
+        return cache === undefined
           ? toChatDto(row)
-          : { ...toChatDto(row), promptCacheExpiresAt: expiresAt };
+          : {
+              ...toChatDto(row),
+              promptCacheExpiresAt: cache.expiresAt,
+              promptCacheTtlSeconds: cache.ttlSeconds,
+            };
       });
     }),
     get: base.input(chatId).handler(async ({ context, input }) => {
