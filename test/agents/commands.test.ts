@@ -94,6 +94,7 @@ describe("probeCopilotCommands", () => {
     let stopped = false;
     let disconnected = false;
     let receivedWorkingDir: string | undefined;
+    let receivedConfigDiscovery: boolean | undefined;
     let receivedListParams:
       | { includeBuiltins?: boolean; includeSkills?: boolean }
       | undefined;
@@ -111,8 +112,12 @@ describe("probeCopilotCommands", () => {
           forceStop: async () => {},
           getAuthStatus: async () => ({ isAuthenticated: true }),
           listModels: async () => [],
-          createSession: async (opts: { workingDirectory?: string }) => {
+          createSession: async (opts: {
+            workingDirectory?: string;
+            enableConfigDiscovery?: boolean;
+          }) => {
             receivedWorkingDir = opts.workingDirectory;
+            receivedConfigDiscovery = opts.enableConfigDiscovery;
             return {
               rpc: {
                 commands: {
@@ -145,6 +150,7 @@ describe("probeCopilotCommands", () => {
     expect(disconnected).toBe(true);
     expect(stopped).toBe(true);
     expect(receivedWorkingDir).toBe("/repo/copilot");
+    expect(receivedConfigDiscovery).toBe(true);
     expect(receivedListParams).toEqual({
       includeBuiltins: false,
       includeSkills: true,

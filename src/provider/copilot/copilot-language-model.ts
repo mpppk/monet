@@ -47,6 +47,16 @@ const permissionTool = (
       };
     case "url":
       return { name: "WebFetch", input: { ...request } };
+    case "mcp":
+      return {
+        name: `${request.serverDisplayName ?? request.serverName}: ${request.toolTitle || request.toolName}`,
+        input:
+          typeof request.args === "object" &&
+          request.args !== null &&
+          !Array.isArray(request.args)
+            ? (request.args as Record<string, unknown>)
+            : { ...request },
+      };
     default:
       return { name: `Copilot (${request.kind})`, input: { ...request } };
   }
@@ -241,6 +251,28 @@ const reasoningEffort = (
   }
 };
 
+/**
+ * Copilot CLI で接続済みの GitHub Copilot Connectors（Slack 等）をセッションの MCP サーバに反映する（#580）。
+ * コネクタ非対応の環境や通信エラーでも会話自体は続けられるよう、失敗は握りつぶす。
+ */
+const reconcileConnectors = async (
+  session: CopilotSession,
+  signal: AbortSignal,
+): Promise<void> => {
+  if (signal.aborted) return;
+  try {
+    const connectors = session.rpc?.connectors;
+    if (connectors === undefined) return;
+    const capabilities = await connectors.getCapabilities();
+    if (signal.aborted || capabilities.availability !== "enabled") return;
+    const account = await connectors.getAccount();
+    if (signal.aborted || account === null) return;
+    await connectors.reconcile({ accountId: account.accountId });
+  } catch {
+    // コネクタ非対応の CLI や通信エラーでも会話自体は続けられるようにする
+  }
+};
+
 export class CopilotLanguageModel implements LanguageModelV4 {
   readonly specificationVersion = "v4";
   readonly provider = "copilot";
@@ -337,6 +369,10 @@ export class CopilotLanguageModel implements LanguageModelV4 {
       const reasoning = reasoningEffort(options.reasoning);
       const config: SessionOptionsBase = {
         clientName: "monet",
+        // ローカルの Copilot CLI 設定（MCP サーバ・スキル・プラグイン等）を読み込む（#580）
+        enableConfigDiscovery: true,
+        // Copilot CLI で接続済みの Connectors（管理対象 MCP サーバ）を有効にする（#580）
+        experiments: { flags: { MANAGED_MCP_SERVERS: true } },
         ...(this.modelId === "default" ? {} : { model: this.modelId }),
         ...(reasoning === undefined
           ? {}
@@ -355,17 +391,19 @@ export class CopilotLanguageModel implements LanguageModelV4 {
                 content: this.settings.appendSystemPrompt,
               },
             }),
-        ...(this.settings.mcpServers === undefined
-          ? {}
-          : {
-              mcp: {
+        mcp: {
+          // 対話 CLI で OS キーチェーンに保存したリモート MCP の OAuth トークンを引き継ぐ（#580）
+          oauthTokenStorage: "persistent",
+          ...(this.settings.mcpServers === undefined
+            ? {}
+            : {
                 servers: Object.fromEntries(
                   Object.entries(this.settings.mcpServers).map(
                     ([name, server]) => [name, { type: "stdio", ...server }],
                   ),
                 ),
-              },
-            }),
+              }),
+        },
         events: { streaming: true, includeSubAgentStreamingEvents: false },
         permissions: {
           mode: "manual",
@@ -383,6 +421,8 @@ export class CopilotLanguageModel implements LanguageModelV4 {
             "Copilot のツール承認を手動に設定できませんでした。Copilot CLI のバージョンと権限設定を確認してください。",
         });
       }
+      await reconcileConnectors(session, signal);
+      signal.throwIfAborted();
       if (options.includeRawChunks === true) {
         emit({
           type: "raw",
