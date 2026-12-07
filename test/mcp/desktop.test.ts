@@ -1091,3 +1091,49 @@ test("MCP でチェック項目を読み、追加・チェックできる。全�
   expect(wrong.isError).toBe(true);
   expect(unwrap(repos.tasks.listChecklistItems(taskId))[0]?.done).toBe(true);
 });
+
+test("MCP の単件・一括作成で複数行の説明を保存し、get_task で読める（#589）", async () => {
+  const dbPath = path.join(tempDir(), "monet.sqlite");
+  const repos = reposOf(dbPath);
+  const client = new Client({ name: "test", version: "1.0.0" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [path.join(import.meta.dir, "../../src/binary.ts"), "mcp"],
+    env: { MONET_DB: dbPath },
+  });
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = (await client.callTool({
+      name,
+      arguments: args,
+    })) as CallResult;
+    return {
+      text: result.content.map((content) => content.text).join("\n"),
+      isError: result.isError === true,
+    };
+  };
+  try {
+    await client.connect(transport);
+    const description =
+      "切り戻しの背景を整理する。\n運用担当の手順を確認する。";
+    const created = await call("create_task", {
+      name: "切り戻しの確認",
+      description,
+    });
+    expect(created.isError).toBe(false);
+    const batch = await call("create_tasks", {
+      tasks: [{ name: "リリースの確認", description }, { name: "担当の確認" }],
+    });
+    expect(batch.isError).toBe(false);
+    const names = unwrap(repos.tasks.listTasks());
+    expect(names).toHaveLength(3);
+    for (const { id, name } of names) {
+      const result = await call("get_task", { task_id: id, format: "json" });
+      expect(JSON.parse(result.text)).toMatchObject({
+        description: name === "担当の確認" ? "" : description,
+      });
+    }
+  } finally {
+    await client.close();
+    repos.sqlite.close();
+  }
+});

@@ -30,6 +30,7 @@ import { createWikiRepository } from "../db/wiki-repository.ts";
 import { createAutoStartRequester } from "../task/auto-start.ts";
 import {
   MAX_TASK_NAME_LENGTH,
+  taskDescription,
   taskDueDate,
   taskUpdateFields,
 } from "../task/inputs.ts";
@@ -150,6 +151,9 @@ export const createTaskFields = {
   status: statusSchema
     .optional()
     .describe(`最初の状態（省略すると not_started）。${STATUS_CODES}`),
+  description: taskDescription
+    .optional()
+    .describe("タスクの背景や作業範囲。複数行を指定できる"),
   progress_note: z.string().optional().describe("最初の進捗メモ"),
   goal: z.string().optional().describe("ゴール（達成の条件）"),
   due_date: taskDueDate.optional().describe("完了期限（YYYY-MM-DD）"),
@@ -266,7 +270,7 @@ export const createDesktopMcpServer = (
     {
       title: "タスクを作成",
       description:
-        "monet にタスクを作る。environment_id を指定するとその環境に入れ、指定しなければタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。状態・進捗メモ・ゴール・完了期限・関連リンクも一緒に指定できる（省略した項目は初期値）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
+        "monet にタスクを作る。environment_id を指定するとその環境に入れ、指定しなければタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。説明・状態・進捗メモ・ゴール・完了期限・関連リンクも一緒に指定できる（省略した項目は初期値）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
       inputSchema: z.object(createTaskFields),
       annotations: WRITE,
     },
