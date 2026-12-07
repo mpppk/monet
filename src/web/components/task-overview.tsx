@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArchiveRestore,
   BookOpen,
+  Boxes,
   Check,
   ChevronDown,
   ClipboardList,
@@ -53,6 +54,7 @@ type NoteColumn =
 export const TaskOverview = ({
   api,
   task,
+  environmentName,
   relatedLinkPatterns,
   threads,
   sendTargets,
@@ -79,6 +81,7 @@ export const TaskOverview = ({
   onManageTags?: (() => void) | undefined;
   api: ApiClient;
   task: TaskDto;
+  environmentName?: string | undefined;
   relatedLinkPatterns: readonly string[];
   /** 進捗を保存したあと、タスクを取り直す。 */
   onChanged: () => Promise<void>;
@@ -264,6 +267,15 @@ export const TaskOverview = ({
               {task.name}
             </span>
           </h1>
+          {environmentName !== undefined && (
+            <p className="flex items-center gap-2 text-muted-foreground text-sm">
+              <Boxes aria-hidden className="size-4 shrink-0" />
+              <span className="sr-only">環境</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {environmentName}
+              </span>
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               ref={newThreadButton}

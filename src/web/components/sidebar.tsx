@@ -1347,18 +1347,6 @@ export const Sidebar = ({
             <FolderPlus />
           </Button>
           <Button
-            variant="ghost"
-            size="icon"
-            aria-label="新しい環境"
-            title="新しい環境"
-            onClick={() => {
-              environmentReturnFocus.current = null;
-              setEnvironmentDialog({ kind: "create" });
-            }}
-          >
-            <PackagePlus />
-          </Button>
-          <Button
             ref={searchButton}
             variant={searchOpen ? "secondary" : "ghost"}
             size="icon"
@@ -1384,12 +1372,21 @@ export const Sidebar = ({
           <DropdownMenu
             label="設定"
             icon={<Settings />}
+            align="start"
             triggerClassName="size-9"
             items={[
               {
                 label: "タスク一覧",
                 icon: <LayoutList />,
                 onSelect: onOpenTaskList,
+              },
+              {
+                label: "新しい環境",
+                icon: <PackagePlus />,
+                onSelect: () => {
+                  environmentReturnFocus.current = null;
+                  setEnvironmentDialog({ kind: "create" });
+                },
               },
               {
                 label: "一般",
