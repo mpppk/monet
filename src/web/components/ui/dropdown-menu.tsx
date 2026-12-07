@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   Fragment,
   type KeyboardEvent,
   type ReactNode,
@@ -25,12 +26,14 @@ export type DropdownMenuItem = {
   shortcut?: string;
 };
 
-/** アイコンボタンから開くメニュー（WAI-ARIA の menu button パターン）。 */
+/** ボタンから開くメニュー（WAI-ARIA の menu button パターン）。 */
 export const DropdownMenu = ({
   label,
   icon,
   items,
   triggerClassName = "size-8",
+  triggerVariant = "ghost",
+  triggerSize = "icon",
   placement = "below",
   align = "end",
   menuLabel,
@@ -42,6 +45,8 @@ export const DropdownMenu = ({
   icon: ReactNode;
   items: DropdownMenuItem[];
   triggerClassName?: string;
+  triggerVariant?: ComponentProps<typeof Button>["variant"];
+  triggerSize?: ComponentProps<typeof Button>["size"];
   /** メニューをボタンの下・上のどちらに開くか。 */
   placement?: "below" | "above";
   /** メニューをボタンの右端（end）・左端（start）のどちらに揃えるか。 */
@@ -112,8 +117,8 @@ export const DropdownMenu = ({
     <div ref={rootRef} className="relative">
       <Button
         ref={triggerRef}
-        variant="ghost"
-        size="icon"
+        variant={triggerVariant}
+        size={triggerSize}
         className={triggerClassName}
         aria-label={label}
         title={label}

@@ -403,10 +403,7 @@ const TreeRow = ({
   );
   const name = (
     <>
-      <span
-        aria-hidden
-        className="shrink-0 text-muted-foreground [&_svg]:size-3.5"
-      >
+      <span className="shrink-0 text-muted-foreground [&_svg]:size-3.5">
         {icon}
       </span>
       {prefix}
@@ -1067,16 +1064,6 @@ export const Sidebar = ({
         </time>
       ) : undefined;
     const badges = [
-      ...(pinned
-        ? [
-            <Pin
-              key="pinned"
-              role="img"
-              aria-label="ピン留め中"
-              className="size-3 shrink-0 text-muted-foreground"
-            />,
-          ]
-        : []),
       ...(item.urlDraft?.status === "running"
         ? [
             <span
@@ -1153,7 +1140,13 @@ export const Sidebar = ({
           onToggle={() => toggleTask(key)}
           // 名前を押すとタスクの概要を開く（開閉の状態は変えない。#312）
           onOpen={() => onOpenTask(item.id)}
-          icon={<LayoutDashboard />}
+          icon={
+            pinned ? (
+              <Pin role="img" aria-label="ピン留め中" />
+            ) : (
+              <LayoutDashboard aria-hidden />
+            )
+          }
           {...(item.priority !== null || startTime !== undefined
             ? {
                 prefix: (
@@ -1402,7 +1395,7 @@ export const Sidebar = ({
                         level={0}
                         expanded={open}
                         onToggle={() => toggle(group.key)}
-                        icon={<Tag />}
+                        icon={<Tag aria-hidden />}
                         label={group.label}
                         actions={
                           // 実在するタグの行だけ（「タグなし」には出さない）
@@ -1459,7 +1452,7 @@ export const Sidebar = ({
                       level={0}
                       expanded={open}
                       onToggle={() => toggle(key)}
-                      icon={<Boxes />}
+                      icon={<Boxes aria-hidden />}
                       label={environment.name}
                       selected={openWikiEnvironmentId === environment.id}
                       actions={
@@ -1546,7 +1539,7 @@ export const Sidebar = ({
                     level={0}
                     expanded={unassignedOpen}
                     onToggle={() => toggle("unassigned")}
-                    icon={<MessagesSquare />}
+                    icon={<MessagesSquare aria-hidden />}
                     label="未所属のスレッド"
                     actions={
                       <RowAction

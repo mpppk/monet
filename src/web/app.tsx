@@ -27,6 +27,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -723,6 +724,20 @@ export const App = ({ api }: { api: ApiClient }) => {
               ? "新しいスレッド"
               : selectedChat.title
           : (task?.name ?? "");
+  const headerTitleRef = useRef<HTMLSpanElement>(null);
+  const [headerTitleTruncated, setHeaderTitleTruncated] = useState(false);
+  const showThreadTitleTooltip = selectedChat !== undefined && !showWiki;
+  useLayoutEffect(() => {
+    const title = headerTitleRef.current;
+    if (title === null || !showThreadTitleTooltip || headerTitle === "") return;
+    const measure = () => {
+      setHeaderTitleTruncated(title.scrollWidth > title.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(title);
+    return () => observer.disconnect();
+  }, [headerTitle, showThreadTitleTooltip]);
   // Wiki のページ一覧（サイドバーの一覧とメインのページ表示で共有する）
   const wiki = useWikiPages(
     api,
@@ -1494,9 +1509,23 @@ export const App = ({ api }: { api: ApiClient }) => {
                     {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
                   </Button>
                   <div className="flex min-w-0 flex-1 items-center gap-1">
-                    <span className="truncate font-medium text-sm">
-                      {headerTitle}
-                    </span>
+                    <div className="group/header-title relative min-w-0">
+                      <span
+                        ref={headerTitleRef}
+                        className="block truncate font-medium text-sm"
+                      >
+                        {headerTitle}
+                      </span>
+                      {showThreadTitleTooltip && headerTitleTruncated && (
+                        <span
+                          role="tooltip"
+                          aria-hidden
+                          className="pointer-events-none invisible absolute top-full left-0 z-40 mt-1 w-max max-w-full rounded-md border bg-popover px-2 py-1 text-popover-foreground text-sm shadow-md [overflow-wrap:anywhere] group-hover/header-title:visible"
+                        >
+                          {headerTitle}
+                        </span>
+                      )}
+                    </div>
                     {headerTitleJob !== undefined &&
                       titleTarget !== undefined &&
                       (headerTitleJob.state === "running" ? (
