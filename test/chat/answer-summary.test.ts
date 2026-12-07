@@ -1,9 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { Result } from "@praha/byethrow";
 import {
   buildAnswerSummaryPrompt,
+  createAnswerSummarizer,
   MAX_ANSWER_SUMMARY_LENGTH,
   parseAnswerSummary,
 } from "../../src/chat/answer-summary.ts";
+import {
+  DatabaseError,
+  type MessageSummaryOutcome,
+} from "../../src/db/chat-repository.ts";
 
 describe("parseAnswerSummary", () => {
   test("前後の空白を落として、そのまま要約にする", () => {
@@ -56,4 +62,33 @@ describe("buildAnswerSummaryPrompt", () => {
     });
     expect(prompt.length).toBeLessThan(10_000);
   });
+});
+
+test("要約を保存できなかった場合も失敗理由を回答に書き、会話を止めない", async () => {
+  const outcomes: MessageSummaryOutcome[] = [];
+  const summarize = createAnswerSummarizer({
+    chats: {
+      setMessageSummary: (_, outcome) => {
+        outcomes.push(outcome);
+        return outcome.summary === undefined
+          ? Result.succeed(undefined)
+          : Result.fail(new DatabaseError());
+      },
+    },
+    summarize: async () => "回答の要点",
+    onError: () => {},
+  });
+
+  await expect(
+    summarize({
+      chatId: "chat",
+      messageId: "answer",
+      question: "質問",
+      answer: "回答",
+    }),
+  ).resolves.toBeUndefined();
+  expect(outcomes).toEqual([
+    { summary: "回答の要点" },
+    { summaryError: "要約を保存できませんでした。" },
+  ]);
 });

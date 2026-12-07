@@ -136,6 +136,7 @@ export type ChatMessageMetadata = {
   };
   /** 回答の要約（閉じた回答に出す）。回答のあとに作るので、後から付く。 */
   summary?: string;
+  summaryError?: string;
   /** 本文の印に番号を付けた出典（#258）。回答を保存するときに付ける。 */
   citations?: AnswerCitations;
 };

@@ -2315,11 +2315,22 @@ export const router = {
       );
       return { title: chat.title, ...threadPreviewOf(chat.title, messages) };
     }),
-    summaries: base
+    summaries: base.input(chatId).handler(async ({ context, input }) => {
+      const outcomes = await unwrapForOrpc(
+        context.chats.listMessageSummaryOutcomes(input.id),
+        ERROR_CODES,
+      );
+      return Object.fromEntries(
+        Object.entries(outcomes).flatMap(([id, { summary }]) =>
+          summary === undefined ? [] : [[id, summary]],
+        ),
+      ) as Record<string, string>;
+    }),
+    summaryOutcomes: base
       .input(chatId)
       .handler(async ({ context, input }) =>
         unwrapForOrpc(
-          context.chats.listMessageSummaries(input.id),
+          context.chats.listMessageSummaryOutcomes(input.id),
           ERROR_CODES,
         ),
       ),
