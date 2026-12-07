@@ -753,7 +753,9 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
   await expect(tags).toContainText("性能改善", { timeout: 15_000 });
   await createTask(page, "タグ検証の雑務");
   // タスクを切り替えても、説明の欄は 1 つだけ（兄弟の key が重なっていた不具合）
-  await expect(page.getByRole("textbox", { name: "説明" })).toHaveCount(1);
+  await expect(
+    page.getByRole("textbox", { name: "説明", exact: true }),
+  ).toHaveCount(1);
   await page.waitForTimeout(1500);
   await expect(
     page.getByText("タグはありません。", { exact: true }),
@@ -12144,7 +12146,7 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
   await expect(main.locator('[data-url-draft-status="running"]')).toBeVisible();
   await editTask(page);
   await main
-    .getByRole("textbox", { name: "説明" })
+    .getByRole("textbox", { name: "説明", exact: true })
     .fill("生成中に手で書いた説明");
   await main
     .getByRole("textbox", { name: "URL" })
