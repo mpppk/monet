@@ -95,17 +95,24 @@ export const createWikiContextBuilder =
         onError(pagesResult.error);
         return undefined;
       }
-      const pinned = pinnedPageIds.flatMap((id) => {
+      const pinned = [...new Set(pinnedPageIds)].flatMap((id) => {
         const page = pagesResult.value.find((row) => row.id === id);
         return page === undefined ? [] : [page];
       });
       const pinnedIds = new Set(pinned.map((page) => page.id));
+      const pinnedTitles = new Set(
+        pinned.map((page) => normalizeTerm(page.title)),
+      );
       const candidates = dedupeByPriority(
-        pagesResult.value.filter((page) => !pinnedIds.has(page.id)),
+        pagesResult.value.filter(
+          (page) =>
+            !pinnedIds.has(page.id) &&
+            !pinnedTitles.has(normalizeTerm(page.title)),
+        ),
       );
       if (candidates.length === 0 && pinned.length === 0) return undefined;
       const reference = buildReferenceText([
-        ...dedupeByPriority(pinned),
+        ...pinned,
         ...selectRelevantPages(candidates, question).slice(
           0,
           Math.max(0, MAX_RELEVANT_PAGES - pinned.length),

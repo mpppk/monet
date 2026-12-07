@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
-import { quotesOf } from "../../chat/quote.ts";
+import { noteRefsOf, quotesOf } from "../../chat/quote.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
 
@@ -25,7 +25,12 @@ const extrasOf = (parts: unknown[]): string => {
   const typed = parts as ChatUIMessage["parts"];
   const images = typed.filter((part) => part.type === "file").length;
   const quotes = quotesOf(typed).length;
-  return [images > 0 ? `画像 ${images} 枚` : "", quotes > 0 ? "引用あり" : ""]
+  const noteRefs = noteRefsOf(typed);
+  return [
+    images > 0 ? `画像 ${images} 枚` : "",
+    quotes > 0 ? "引用あり" : "",
+    ...noteRefs.map((ref) => `ノート「${ref.title}」`),
+  ]
     .filter((s) => s !== "")
     .join("・");
 };

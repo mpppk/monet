@@ -59,6 +59,9 @@ import { toContextUsage } from "./context-usage.ts";
 import { toUserErrorMessage } from "./error-messages.ts";
 import {
   isWikiPageQuote,
+  type NoteRefData,
+  noteRefsOf,
+  noteRefText,
   type QuoteData,
   quotesOf,
   quoteText,
@@ -144,6 +147,8 @@ export type ChatDataParts = {
   subagent: SubagentData;
   /** 質問の対象として選んだ回答の一部（ユーザー発話に付ける）。 */
   quote: QuoteData;
+  /** 質問の対象として明示的に指定したノート（ユーザー発話に付ける。#557）。 */
+  "note-ref": NoteRefData;
   /** 分岐から取り込んだ要約（#481。要約だけを持つ assistant のメッセージとして保存する）。 */
   "branch-summary": BranchSummaryData;
 };
@@ -207,6 +212,10 @@ const titleOf = (parts: ChatUIMessage["parts"]): string => {
 export const toUserContent = (parts: ChatUIMessage["parts"]): UserContent => {
   const text = textOf(parts);
   return [
+    ...noteRefsOf(parts).map((ref) => ({
+      type: "text" as const,
+      text: noteRefText(ref),
+    })),
     ...quotesOf(parts).map((quote) => ({
       type: "text" as const,
       text: quoteText(quote),
@@ -421,23 +430,37 @@ export const createChatService = (deps: {
   const contextFor = (chat: ChatRow, parts: ChatUIMessage["parts"]) => {
     const { taskId, wikiPageId } = chat;
     const question = textOf(parts);
-    if (wikiPageId === null) {
-      // 質問に引用したノートは、ID で特定して参照資料に必ず入れる（#556）
-      const quotedPageIds = quotesOf(parts).flatMap((quote) =>
+    // 質問に引用したノート・参照に指定したノートは、ID で特定して参照資料に必ず入れる（#556, #557）
+    const pinnedPageIds = [
+      ...noteRefsOf(parts).map((ref) => ref.pageId),
+      ...quotesOf(parts).flatMap((quote) =>
         isWikiPageQuote(quote) ? [quote.sourcePage.id] : [],
-      );
+      ),
+    ];
+    if (wikiPageId === null) {
       return Result.succeed(
         deps.wikiContext?.(
           { groupId: chat.groupId, taskId },
           question,
-          quotedPageIds,
+          pinnedPageIds,
         ),
       );
     }
     if (taskId === null) return Result.fail(new WikiPageUnavailableError());
     return Result.pipe(
       readWikiPage(taskId, wikiPageId, "page"),
-      Result.map((page) => wikiPageContext(taskId, page, question)),
+      Result.map((page) => {
+        const extraIds = pinnedPageIds.filter((id) => id !== wikiPageId);
+        if (extraIds.length > 0) {
+          const combined = deps.wikiContext?.(
+            { groupId: chat.groupId, taskId },
+            question,
+            [...extraIds, wikiPageId],
+          );
+          if (combined !== undefined) return combined;
+        }
+        return wikiPageContext(taskId, page, question);
+      }),
     );
   };
 

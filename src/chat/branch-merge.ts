@@ -12,7 +12,7 @@ import {
   type BranchSummaryData,
   branchSummaryOf,
 } from "./branch-summary.ts";
-import { questionTextOf, quotesOf } from "./quote.ts";
+import { noteRefsOf, questionTextOf, quotesOf } from "./quote.ts";
 
 /**
  * 分岐のマージ（#481）。分岐した会話のやり取りのうち、取り込み先と共有している履歴より後ろを AI で要約し、
@@ -164,10 +164,13 @@ export const buildBranchTranscript = (
   const entries = messages.flatMap((message) => {
     const parts = message.parts as { type: string; data?: unknown }[];
     if (message.role === "user") {
+      const noteRefs = noteRefsOf(parts).map(
+        (ref) => `（参照ノート: ${ref.title}）`,
+      );
       const quotes = quotesOf(parts).map(
         (quote) => `（引用: ${truncate(quote.text, 500)}）`,
       );
-      const text = [...quotes, questionTextOf(parts)]
+      const text = [...noteRefs, ...quotes, questionTextOf(parts)]
         .filter((line) => line !== "")
         .join("\n");
       return text === ""

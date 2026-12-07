@@ -99,6 +99,15 @@ const pickModel = async (scope: Page | Locator, name: string) => {
   await item.click();
 };
 
+/** 「このノートについて質問」メニューから「新しいチャットで質問」を選ぶ（#557）。 */
+const askNoteNew = async (scope: Page | Locator) => {
+  await scope.getByRole("button", { name: "このノートについて質問" }).click();
+  await scope
+    .getByRole("menu", { name: "質問先を選択" })
+    .getByRole("menuitem", { name: "新しいチャットで質問" })
+    .click();
+};
+
 /** 生成が終わるまで待つ（入力欄を閉じていれば、「メッセージを追加」が生成中でなくなるまで。#272）。 */
 const idle = (page: Page) =>
   expect(
@@ -2844,7 +2853,7 @@ test("ノートの本文の用語から、説明と同じ Wiki の別のノー�
     .getByRole("navigation", { name: "ノート一覧" })
     .getByRole("button", { name: "認可", exact: true })
     .click();
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   const wikiSide = page.getByRole("complementary", { name: "サイドチャット" });
   const wikiSideInput = wikiSide.getByRole("textbox", {
     name: "サイドチャットのメッセージ",
@@ -6188,7 +6197,7 @@ test("最後に選んだモデルと effort を、新規スレッドの初期値
   await page.getByRole("textbox", { name: "ノートのタイトル" }).fill("初期値");
   await page.getByRole("textbox", { name: "本文（Markdown）" }).fill("本文。");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   await expect(modelButton(side)).toHaveAttribute("data-model", "haiku");
   const request = page.waitForRequest((r) => r.url().includes("/wiki/ask"));
@@ -6332,7 +6341,7 @@ test("Wiki ページから始めたスレッドに、最初の回答のあとで
   const threads = taskItem(page, "タイトル生成の検証");
 
   await createPage("個人情報の取扱い");
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   await ask("委託先に渡すと第三者提供？");
   // 生成中はページ名を仮のタイトルにする
   await expect(threads.getByText("個人情報の取扱い")).toBeVisible();
@@ -6356,7 +6365,7 @@ test("Wiki ページから始めたスレッドに、最初の回答のあとで
 
   // 生成に失敗しても、仮のタイトルのまま開ける
   await createPage("委託契約");
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   await ask("タイトル失敗の質問");
   await page.waitForTimeout(1500);
   await page.reload();
@@ -6384,7 +6393,7 @@ test("ノートから質問したスレッドを開くと、元のノートを�
   await expect(
     page.getByRole("heading", { name: "データ保持方針" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   const composer = side.getByRole("textbox", {
     name: "サイドチャットのメッセージ",
@@ -6550,7 +6559,7 @@ test("サイドチャットの用語もサイドパネルで開き、閉じる�
 
   // Wiki ページから質問したサイドチャット: 1 列目に出ているノートの用語を押すと、
   // 開き直さずに 1 列目に戻って見出しを強調する（#248）。サイドチャットの入力は残る
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   await sideInput.fill("方式B とは");
   await sideInput.press("Enter");
   const sideTerm = side.locator("button[data-wiki-term]", {
@@ -6627,7 +6636,7 @@ test("Wiki ページへの質問と回答から Q&A を作り、ページの下�
   await createPage("委託");
   const pageUrl = page.url();
   await expect(qas).toHaveCount(0);
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   await ask("委託先に渡すと第三者提供？");
   await expect(qas).toHaveCount(1, { timeout: 10_000 });
   await expect(qas.first()).toContainText("Q: 委託先に渡すと第三者提供？");
@@ -6694,7 +6703,7 @@ test("ノートの Q&A は質問だけを並べ、項目ごとに回答と元の
   const toggleOf = (index: number) =>
     qas.nth(index).getByRole("button", { name: /^回答を(開く|閉じる)$/ });
 
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   await ask("第三者提供にあたる？");
   await expect(qas).toHaveCount(1, { timeout: 10_000 });
 
@@ -7516,7 +7525,7 @@ test("Wiki の個別ページで質問し、リロードやページ削除のあ
     await composer.fill(text);
     await composer.press("Enter");
   };
-  await ask.click();
+  await askNoteNew(page);
   await expect(side.getByText(title, { exact: true })).toBeVisible();
   await expect(
     page.getByText("管理者に確認する。", { exact: true }),
@@ -7530,7 +7539,7 @@ test("Wiki の個別ページで質問し、リロードやページ削除のあ
   await expect(ask).toBeFocused();
 
   await page.reload();
-  await ask.click();
+  await askNoteNew(page);
   await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
     `出典 1: Wiki「${title}」`,
   );
@@ -7587,12 +7596,11 @@ test("サイドパネルの Wiki ノートから質問し、Wiki 本画面で履
     .click();
 
   const note = page.getByRole("complementary", { name: "ノート" });
-  const ask = note.getByRole("button", { name: "このノートについて質問" });
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   const composer = side.getByRole("textbox", {
     name: "サイドチャットのメッセージ",
   });
-  await ask.click();
+  await askNoteNew(note);
   await expect(composer).toBeFocused();
   await expect(note).toBeVisible();
 
@@ -7603,12 +7611,12 @@ test("サイドパネルの Wiki ノートから質問し、Wiki 本画面で履
     `出典 1: Wiki「${title}」`,
   );
   await expect(side.getByText(question, { exact: true })).toBeVisible();
-  await ask.click();
+  await askNoteNew(note);
   await expect(composer).toBeFocused();
   await expect(side).toHaveCount(1);
 
   await note.getByRole("button", { name: "Wiki で開く" }).click();
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   await expect(composer).toBeFocused();
   await expect(side.getByText(question, { exact: true })).toBeVisible();
   await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
@@ -7867,7 +7875,7 @@ test("タスク限定 Wiki を使い、環境の Wiki と切り替えられる�
   await expect(notes.getByRole("button", { name: "検証メモ" })).toHaveCount(0);
 
   await notes.getByRole("button", { name: "チーム共有" }).click();
-  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await askNoteNew(page);
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   const composer = side.getByRole("textbox", {
     name: "サイドチャットのメッセージ",
@@ -10156,7 +10164,6 @@ test("右側のペインの幅をドラッグとキーボードで変え、開�
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByRole("heading", { name: "幅の検証" })).toBeVisible();
 
-  const ask = page.getByRole("button", { name: "このノートについて質問" });
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   const handle = page.getByRole("separator", { name: "右側のペインの幅" });
   const widthOf = async (locator: Locator) =>
@@ -10168,7 +10175,7 @@ test("右側のペインの幅をドラッグとキーボードで変え、開�
 
   // 閉じている間はハンドルを出さない。保存していなければ既定の幅（並べる領域の 42%）
   await expect(handle).toHaveCount(0);
-  await ask.click();
+  await askNoteNew(page);
   await expect(side).toBeVisible();
   // 並べる領域 = 1600 - サイドバー 256 - ノートの一覧 240 = 1104
   await expect.poll(() => widthOf(side)).toBe(Math.round(1104 * 0.42));
@@ -10198,10 +10205,10 @@ test("右側のペインの幅をドラッグとキーボードで変え、開�
   // 閉じて開き直しても、再読み込みしても戻る
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
   await expect(handle).toHaveCount(0);
-  await ask.click();
+  await askNoteNew(page);
   await expect.poll(() => widthOf(side)).toBe(548);
   await page.reload();
-  await ask.click();
+  await askNoteNew(page);
   await expect.poll(() => widthOf(side)).toBe(548);
 
   // 左サイドバーを広げきっても、ノートの本文と右側のペインの幅を残す
@@ -10226,7 +10233,7 @@ test("右側のペインの幅をドラッグとキーボードで変え、開�
 
   // 狭い画面では右側のペインを単独で、画面幅に合わせて表示する（ハンドルは出さない）
   await page.setViewportSize({ width: 800, height: 900 });
-  await ask.click();
+  await askNoteNew(page);
   await expect(side).toBeVisible();
   await expect(handle).toBeHidden();
 });

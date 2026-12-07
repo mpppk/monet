@@ -477,16 +477,23 @@ test("Wiki の無いタスクでも、タスク限定ノートについて質問
     });
     await expect(term).toBeVisible();
 
-    // ヘッダーの「このノートについて質問」で、ノートを開いたまま右にサイドチャットを開く
+    // ヘッダーの「このノートについて質問」メニューから、ノートを開いたまま右にサイドチャットを開く
     await term.click();
     const note = page.getByRole("complementary", { name: "ノート" });
     await expect(note).toContainText("タスク限定ノート");
     const ask = note.getByRole("button", { name: "このノートについて質問" });
+    const askNew = async () => {
+      await ask.click();
+      await note
+        .getByRole("menu", { name: "質問先を選択" })
+        .getByRole("menuitem", { name: "新しいチャットで質問" })
+        .click();
+    };
     const side = page.getByRole("complementary", { name: "サイドチャット" });
     const composer = side.getByRole("textbox", {
       name: "サイドチャットのメッセージ",
     });
-    await ask.click();
+    await askNew();
     await expect(composer).toBeFocused();
     await expect(note).toBeVisible();
 
@@ -498,7 +505,7 @@ test("Wiki の無いタスクでも、タスク限定ノートについて質問
     await expect(side.getByLabel("出典 1: Wiki「冪等性キー」")).toBeVisible();
 
     // すでに開いていれば、同じカラムに移る
-    await ask.click();
+    await askNew();
     await expect(composer).toBeFocused();
     await expect(side).toHaveCount(1);
 
@@ -514,7 +521,7 @@ test("Wiki の無いタスクでも、タスク限定ノートについて質問
       .last()
       .click();
     await expect(note).toContainText("タスク限定ノート");
-    await ask.click();
+    await askNew();
     await expect(composer).toBeFocused();
     await expect(side.getByText(question, { exact: true })).toBeVisible();
   } finally {
@@ -753,6 +760,10 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
       page.getByRole("heading", { name: "決済フロー" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "このノートについて質問" }).click();
+    await page
+      .getByRole("menu", { name: "質問先を選択" })
+      .getByRole("menuitem", { name: "新しいチャットで質問" })
+      .click();
     const sides = page.getByRole("complementary", { name: "サイドチャット" });
     const composer = sides
       .first()
@@ -789,5 +800,249 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
       side.getByText("どうやって？", { exact: true }).first(),
     ).toBeVisible();
     await expect(side.getByLabel("出典 1: Wiki「べき等キー」")).toBeVisible();
+  });
+});
+
+test.describe("「このノートについて質問」の質問先メニュー（#557）", () => {
+  test("回答内のノートリンクから開いたノートで、新規・元のチャットに追加・元のチャットから分岐の 3 つを選べる", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1560, height: 900 });
+    await open(page);
+    const headers = { Authorization: `Bearer ${TOKEN}` };
+    const taskRes = await page.request.post("/orpc/tasks/create", {
+      headers,
+      data: { json: { name: `質問先タスク-${Date.now()}` } },
+    });
+    expect(taskRes.ok()).toBe(true);
+    const { json: task } = await taskRes.json();
+    const noteRes = await page.request.post("/orpc/wiki/create", {
+      headers,
+      data: {
+        json: {
+          taskId: task.id,
+          title: "認証トークン",
+          aliases: [],
+          body: "認証トークンの有効期限は 15 分。",
+        },
+      },
+    });
+    expect(noteRes.ok()).toBe(true);
+    await page.reload();
+    await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+
+    const owner = `li[data-task-id="${task.id}"]`;
+    await createNewThreadFor(page, owner);
+    const main = page.getByRole("main");
+
+    // 1 ターン目（認証トークンへの用語リンクが出る）と 2 ターン目を送る
+    await send(page, "認証トークン を確認して");
+    await expect(
+      main.locator("[data-assistant-message]").first(),
+    ).toContainText("認証トークン");
+    await send(page, "2 ターン目の確認");
+    await expect(main.locator("[data-assistant-message]").nth(1)).toContainText(
+      "2 ターン目の確認",
+    );
+    const originalUrl = page.url();
+
+    // 1 ターン目の回答（2 ターン目を送ると折りたたまれるので展開）の用語リンクからノートペインを開く
+    await main
+      .getByRole("button", { name: /^回答を開く/ })
+      .first()
+      .click();
+    const firstAnswer = main.locator("[data-assistant-message]").first();
+    await firstAnswer
+      .locator("button[data-wiki-term]", { hasText: "認証トークン" })
+      .first()
+      .click();
+    const note = page.getByRole("complementary", { name: "ノート" });
+    await expect(note).toContainText("認証トークンの有効期限は 15 分。");
+
+    const askButton = note.getByRole("button", {
+      name: "このノートについて質問",
+    });
+    const menu = note.getByRole("menu", { name: "質問先を選択" });
+
+    // 1. 新しいチャットで質問
+    await askButton.click();
+    await expect(
+      menu.getByRole("menuitem", { name: "新しいチャットで質問" }),
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("menuitem", { name: "元のチャットに追加" }),
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("menuitem", { name: "元のチャットから分岐" }),
+    ).toBeVisible();
+    await menu.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    const sideComposer = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    await expect(sideComposer).toBeFocused();
+    await expect(side.getByTestId("note-ref-chip")).toContainText(
+      "認証トークン",
+    );
+    await sideComposer.fill("新規チャットでの質問");
+    await sideComposer.press("Enter");
+    await expect(
+      side.getByText("新規チャットでの質問", { exact: true }),
+    ).toBeVisible();
+    await expect(side.getByLabel("出典 1: Wiki「認証トークン」")).toBeVisible();
+    await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+
+    // 2. 元のチャットに追加（元の会話の末尾に続き、URL も変わらない）
+    await askButton.click();
+    await menu.getByRole("menuitem", { name: "元のチャットに追加" }).click();
+    const mainComposer = main.getByRole("textbox", { name: "メッセージ" });
+    await expect(mainComposer).toBeFocused();
+    await expect(main.getByTestId("note-ref-chip")).toContainText(
+      "認証トークン",
+    );
+    // 質問文にノート名を書かなくても、参照ノートとして本文が渡る
+    await mainComposer.fill("有効期限だけ教えて");
+    await mainComposer.press("Enter");
+    await expect(main.locator("[data-assistant-message]").last()).toContainText(
+      "有効期限だけ教えて",
+    );
+    await expect(
+      main
+        .locator("[data-assistant-message]")
+        .last()
+        .getByLabel("出典 1: Wiki「認証トークン」"),
+    ).toBeVisible();
+    await expect(page).toHaveURL(originalUrl);
+
+    // 3. 元のチャットから分岐（1 ターン目の回答を起点に別会話として続く）
+    await askButton.click();
+    await menu.getByRole("menuitem", { name: "元のチャットから分岐" }).click();
+    await expect(mainComposer).toBeFocused();
+    await expect(main.getByTestId("note-ref-chip")).toContainText(
+      "認証トークン",
+    );
+    await expect(main.getByTestId("branch-origin")).toBeVisible();
+    await mainComposer.fill("別方式を検討したい");
+    await mainComposer.press("Enter");
+    await expect(page).not.toHaveURL(originalUrl);
+    await expect(main.locator("[data-assistant-message]").last()).toContainText(
+      "別方式を検討したい",
+    );
+    await expect(
+      main
+        .locator("[data-assistant-message]")
+        .last()
+        .getByLabel("出典 1: Wiki「認証トークン」"),
+    ).toBeVisible();
+    // 1 ターン目からの分岐なので、2 ターン目のやり取りは含まれない
+    await expect(main.getByText("2 ターン目の確認")).toHaveCount(0);
+  });
+
+  test("スレッド限定ノートでは元のチャットに追加・分岐が使え、Wiki 一覧の元の会話がないノートでは新しいチャットで質問を使える", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1560, height: 900 });
+    await open(page);
+    const headers = { Authorization: `Bearer ${TOKEN}` };
+
+    // 未所属スレッドでスレッド限定ノートを作る
+    await createNewThreadFor(page, "li[data-unassigned]");
+    await send(page, "ステートマシン の概要");
+    const main = page.getByRole("main");
+    await expect(main.locator("[data-assistant-message]").last()).toContainText(
+      "ステートマシン",
+    );
+    const answer = main.locator("[data-assistant-message]").last();
+    await selectTextIn(answer, "ステートマシン");
+    const popup = main.getByRole("toolbar", { name: "選択範囲の操作" });
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    await popup
+      .getByRole("menu", { name: "ノートの作成先" })
+      .getByRole("menuitem", { name: "このスレッドだけに作成" })
+      .click();
+    const term = main.locator("button[data-wiki-term]", {
+      hasText: "ステートマシン",
+    });
+    await expect(term).toBeVisible();
+    await term.click();
+
+    const note = page.getByRole("complementary", { name: "ノート" });
+    await expect(note).toContainText("スレッド限定ノート");
+    await note.getByRole("button", { name: "このノートについて質問" }).click();
+    const menu = note.getByRole("menu", { name: "質問先を選択" });
+    // スレッド限定ノートは別スレッドからは参照できないので「新しいチャットで質問」は出さない
+    await expect(
+      menu.getByRole("menuitem", { name: "新しいチャットで質問" }),
+    ).toHaveCount(0);
+    await expect(
+      menu.getByRole("menuitem", { name: "元のチャットに追加" }),
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("menuitem", { name: "元のチャットから分岐" }),
+    ).toBeVisible();
+    await menu.getByRole("menuitem", { name: "元のチャットに追加" }).click();
+    const mainComposer = main.getByRole("textbox", { name: "メッセージ" });
+    await expect(mainComposer).toBeFocused();
+    await expect(main.getByTestId("note-ref-chip")).toContainText(
+      "ステートマシン",
+    );
+    await mainComposer.fill("具体例を出して");
+    await mainComposer.press("Enter");
+    await expect(main.locator("[data-assistant-message]").last()).toContainText(
+      "具体例を出して",
+    );
+    await expect(
+      main
+        .locator("[data-assistant-message]")
+        .last()
+        .getByLabel("出典 1: Wiki「ステートマシン」"),
+    ).toBeVisible();
+
+    // Wiki の一覧から直接開いたノート（元の会話なし）は「新しいチャットで質問」のみ使える
+    const taskRes = await page.request.post("/orpc/tasks/create", {
+      headers,
+      data: { json: { name: `直接開くタスク-${Date.now()}` } },
+    });
+    const { json: task } = await taskRes.json();
+    const noteRes = await page.request.post("/orpc/wiki/create", {
+      headers,
+      data: {
+        json: {
+          taskId: task.id,
+          title: "直接ノート",
+          aliases: [],
+          body: "直接開いた本文。",
+        },
+      },
+    });
+    const { json: directPage } = await noteRes.json();
+    await page.goto(`/t/${task.id}/wiki/${directPage.id}`);
+    await expect(
+      page.getByRole("heading", { name: "直接ノート" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "このノートについて質問" }).click();
+    const wikiMenu = page.getByRole("menu", { name: "質問先を選択" });
+    await expect(
+      wikiMenu.getByRole("menuitem", { name: "新しいチャットで質問" }),
+    ).toBeVisible();
+    await expect(
+      wikiMenu.getByRole("menuitem", { name: "元のチャットに追加" }),
+    ).toHaveCount(0);
+    await expect(
+      wikiMenu.getByRole("menuitem", { name: "元のチャットから分岐" }),
+    ).toHaveCount(0);
+    await wikiMenu
+      .getByRole("menuitem", { name: "新しいチャットで質問" })
+      .click();
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    const sideComposer = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    await expect(sideComposer).toBeFocused();
+    await expect(side.getByTestId("note-ref-chip")).toContainText("直接ノート");
+    await sideComposer.fill("概要を教えて");
+    await sideComposer.press("Enter");
+    await expect(side.getByLabel("出典 1: Wiki「直接ノート」")).toBeVisible();
   });
 });

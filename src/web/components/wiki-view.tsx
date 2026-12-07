@@ -18,13 +18,15 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import type { WikiPageQuote } from "../../chat/quote.ts";
+import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { WikiPageDto, WikiVersionDto } from "../../router.ts";
 import { searchPages } from "../../wiki/match.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { MIN_SIDE_PANEL_WIDTH } from "../lib/side-panel-width.ts";
 import { cn } from "../lib/utils.ts";
+import { AskNoteMenu } from "./ask-note-menu.tsx";
+import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
@@ -233,7 +235,9 @@ export const WikiView = ({
   onNavigate,
   onOpenChat,
   returnTo,
+  noteSource,
   onReturn,
+  onAskInSourceChat,
   onOpenAnswer,
 }: {
   /** ページの一覧（サイドバーと共有する）。undefined は読み込み中。 */
@@ -259,7 +263,11 @@ export const WikiView = ({
   onOpenChat: (chatId: string) => void;
   /** 回答から開いたときの戻り先（回答のある会話のパス）。 */
   returnTo?: string | undefined;
+  /** チャットから「Wiki で開く」で遷移してきたときの元の会話・回答（#557）。 */
+  noteSource?: WikiPaneOpenSource | undefined;
   onReturn: (path: string) => void;
+  /** 元の会話へ移動して「追加」「分岐」の入力欄を開く（#557）。 */
+  onAskInSourceChat?: ((request: NoteAskRequest) => void) | undefined;
   /** 開いているページ。undefined なら一覧。 */
   pageId: string | undefined;
   models: ModelInfo[];
@@ -292,11 +300,18 @@ export const WikiView = ({
     pageId === undefined ? [] : [`page:${pageId}`],
   );
   const { open: openColumn, close: closeColumn } = stack;
+  type SideNoteSource = WikiPaneOpenSource & { columnKey: string };
+  const [paneSources, setPaneSources] = useState<
+    Readonly<Record<string, SideNoteSource | undefined>>
+  >({});
+  const [sideNoteAsks, setSideNoteAsks] = useState<
+    Readonly<Record<string, NoteAskRequest | undefined>>
+  >({});
   /** 用語のノートを、from のカラム（メインなら MAIN_COLUMN）のすぐ右に開く。 */
   const openTermPane = useCallback(
-    (termPageId: string, from: string) => {
+    (termPageId: string, from: string, source?: SideNoteSource) => {
       const active = document.activeElement;
-      openColumn(
+      const key = openColumn(
         [`page:${termPageId}`],
         {
           kind: "page",
@@ -308,9 +323,33 @@ export const WikiView = ({
         },
         from,
       );
+      if (source !== undefined) {
+        setPaneSources((current) => ({ ...current, [key]: source }));
+      }
     },
     [openColumn],
   );
+  const askInSideChat = (
+    source: SideNoteSource,
+    mode: "append" | "branch",
+    note: NoteRefData,
+  ) => {
+    const request: NoteAskRequest = {
+      chatId: source.chatId,
+      mode,
+      messageId: mode === "branch" ? source.messageId : undefined,
+      note,
+      nonce: Date.now() + Math.random(),
+    };
+    const visible = stack.columns.find((item) => item.key === source.columnKey);
+    if (visible !== undefined) {
+      stack.show(visible.key, false);
+    } else {
+      const hidden = stack.all.find((item) => item.key === source.columnKey);
+      if (hidden !== undefined) stack.switchToPath(hidden.key);
+    }
+    setSideNoteAsks((current) => ({ ...current, [source.columnKey]: request }));
+  };
   const closeTermPane = (key: string, returnFocus: HTMLElement | null) => {
     closeColumn(key);
     requestAnimationFrame(() => {
@@ -591,7 +630,41 @@ export const WikiView = ({
             </Button>
           )}
           <div className="flex-1" />
-          {openChatButton("このノートについて質問")}
+          <AskNoteMenu
+            triggerRef={askButton}
+            actions={{
+              onAskNew: () => askNote(page.id),
+              onAskAppend:
+                noteSource !== undefined && onAskInSourceChat !== undefined
+                  ? () =>
+                      onAskInSourceChat({
+                        chatId: noteSource.chatId,
+                        mode: "append",
+                        note: { pageId: page.id, title: page.title },
+                        nonce: Date.now() + Math.random(),
+                      })
+                  : undefined,
+              onAskBranch:
+                noteSource?.messageId !== undefined &&
+                noteSource.branchable !== false &&
+                onAskInSourceChat !== undefined
+                  ? () =>
+                      onAskInSourceChat({
+                        chatId: noteSource.chatId,
+                        mode: "branch",
+                        messageId: noteSource.messageId,
+                        note: { pageId: page.id, title: page.title },
+                        nonce: Date.now() + Math.random(),
+                      })
+                  : undefined,
+              branchDisabledReason:
+                noteSource?.messageId !== undefined &&
+                noteSource.branchable === false &&
+                onAskInSourceChat !== undefined
+                  ? "この回答からは分岐できません。回答が終わってから選んでください。"
+                  : undefined,
+            }}
+          />
           {historyButton}
           <Button variant="outline" size="sm" onClick={() => setMode("edit")}>
             <Pencil className="size-3.5" />
@@ -752,6 +825,7 @@ export const WikiView = ({
                       ? composerFocus.request
                       : undefined
                   }
+                  noteAskRequest={sideNoteAsks[column.key]}
                   request={{
                     kind: "wiki",
                     taskId,
@@ -770,26 +844,60 @@ export const WikiView = ({
                   }}
                   onClose={() => closeChat(column.key, column.pageId)}
                   onOpenWikiPage={(_, id) => onNavigate(id)}
-                  onOpenWikiPane={(_, id) => openTermPane(id, column.key)}
+                  onOpenWikiPane={(_, id, origin) =>
+                    openTermPane(
+                      id,
+                      column.key,
+                      origin === undefined
+                        ? undefined
+                        : { columnKey: column.key, ...origin },
+                    )
+                  }
                   onWikiPageCreated={() => void refresh()}
                 />
               ) : (
-                <WikiPane
-                  api={api}
-                  taskId={taskId}
-                  environmentWiki={environmentWiki}
-                  pageId={column.pageId}
-                  onClose={() => closeTermPane(column.key, column.returnFocus)}
-                  onOpenFull={() => onNavigate(column.pageId)}
-                  onOpenPage={(id) => openTermPane(id, column.key)}
-                  onAskNote={() => askNote(column.pageId, column.key)}
-                  onAskSelection={(selected) => {
-                    // 右側のペインで開いたノートからも、引用して質問する（#556）
-                    setQuote(column.pageId, selected);
-                    ask(column.pageId, column.key);
-                  }}
-                  onWikiPageCreated={() => void refresh()}
-                />
+                (() => {
+                  const paneSource = paneSources[column.key];
+                  return (
+                    <WikiPane
+                      api={api}
+                      taskId={taskId}
+                      environmentWiki={environmentWiki}
+                      pageId={column.pageId}
+                      onClose={() =>
+                        closeTermPane(column.key, column.returnFocus)
+                      }
+                      onOpenFull={() => onNavigate(column.pageId)}
+                      onOpenPage={(id) =>
+                        openTermPane(id, column.key, paneSource)
+                      }
+                      onAskNote={() => askNote(column.pageId, column.key)}
+                      onAskAppend={
+                        paneSource === undefined
+                          ? undefined
+                          : (note) => askInSideChat(paneSource, "append", note)
+                      }
+                      onAskBranch={
+                        paneSource?.messageId !== undefined &&
+                        paneSource.branchable !== false
+                          ? (note) => askInSideChat(paneSource, "branch", note)
+                          : undefined
+                      }
+                      branchDisabledReason={
+                        paneSource?.messageId !== undefined &&
+                        paneSource.branchable === false
+                          ? "この回答からは分岐できません。回答が終わってから選んでください。"
+                          : undefined
+                      }
+                      onAskSelection={(selected) => {
+                        // 右側のペインで開いたノートからも、引用して質問する（#556）
+                        setQuote(column.pageId, selected);
+                        ask(column.pageId, column.key);
+                      }}
+                      onWikiPageCreated={() => void refresh()}
+                    />
+                  );
+                })()
               ),
           };
         })}
