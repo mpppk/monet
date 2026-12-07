@@ -18,7 +18,11 @@ export type StdioMcpServer = {
  */
 export const monetMcpServer = (
   dbPath: string,
-  options: { argv?: readonly string[]; execPath?: string } = {},
+  options: {
+    argv?: readonly string[];
+    execPath?: string;
+    taskThreads?: { chatId: string; origin: string };
+  } = {},
 ): StdioMcpServer => {
   const argv = options.argv ?? process.argv;
   const execPath = options.execPath ?? process.execPath;
@@ -32,6 +36,14 @@ export const monetMcpServer = (
   return {
     command: execPath,
     args: isScript ? [script, "mcp"] : ["mcp"],
-    env: { MONET_DB: dbPath },
+    env: {
+      MONET_DB: dbPath,
+      ...(options.taskThreads === undefined
+        ? {}
+        : {
+            MONET_TASK_THREADS_CHAT_ID: options.taskThreads.chatId,
+            MONET_TASK_THREADS_ORIGIN: options.taskThreads.origin,
+          }),
+    },
   };
 };

@@ -342,6 +342,17 @@ export const messages = sqliteTable(
   (table) => [uniqueIndex("messages_chat_seq_idx").on(table.chatId, table.seq)],
 );
 
+/** 会話ごとの作業サマリと、反映済み履歴の範囲（#581）。 */
+export const threadWorkSummaries = sqliteTable("thread_work_summaries", {
+  chatId: text("chat_id")
+    .primaryKey()
+    .references(() => chats.id, { onDelete: "cascade" }),
+  summary: text("summary").notNull(),
+  messageCount: integer("message_count").notNull(),
+  historyHash: text("history_hash").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 /** Wiki のページ（Markdown）。Wiki を消すと一緒に消える。 */
 export const wikiPages = sqliteTable(
   "wiki_pages",

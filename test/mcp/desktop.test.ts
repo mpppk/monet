@@ -5,6 +5,7 @@ import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Result } from "@praha/byethrow";
+import { createThreadWorkSummaries } from "../../src/chat/thread-work-summary.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
@@ -15,6 +16,7 @@ import { createTaskAutoStartRepository } from "../../src/db/task-auto-start-repo
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
+import { monetMcpServer } from "../../src/mcp/command.ts";
 import {
   createDesktopMcpServer,
   runDesktopMcpServer,
@@ -78,6 +80,66 @@ afterEach(() => {
 
 const idOf = (text: string, key: string) =>
   new RegExp(`${key}: ([\\w-]+)`).exec(text)?.[1] ?? "";
+
+test("会話から起動した stdio MCP には同じタスクの作業サマリを読むツールだけがある（#581）", async () => {
+  const dbPath = path.join(tempDir(), "monet.sqlite");
+  const { db, sqlite } = unwrap(openDatabase(dbPath));
+  const chats = createChatRepository(db);
+  const task = unwrap(
+    createTaskRepository(db).createTask({ name: "作業を共有するタスク" }),
+  );
+  const source = unwrap(chats.createChat({ cwd: "/e2e", taskId: task.id }));
+  const viewer = unwrap(chats.createChat({ cwd: "/e2e", taskId: task.id }));
+  unwrap(chats.setGroupTitle(source.groupId, "CI の確認"));
+  unwrap(
+    chats.saveMessage(source.id, {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      parts: [{ type: "text", text: "CI が通過" }],
+    }),
+  );
+  const summaries = createThreadWorkSummaries({
+    db,
+    chats,
+    origin: () => "",
+    summarize: async () => "CI を確認した。",
+  });
+  await summaries.refresh(source.id);
+  const transport = new StdioClientTransport(
+    monetMcpServer(dbPath, {
+      argv: [
+        process.execPath,
+        path.resolve(import.meta.dir, "../../src/binary.ts"),
+      ],
+      taskThreads: { chatId: viewer.id, origin: "http://127.0.0.1:4321" },
+    }),
+  );
+  const client = new Client({ name: "test", version: "1.0.0" });
+  try {
+    await client.connect(transport);
+    const { tools } = await client.listTools();
+    expect(
+      tools.map(({ name, annotations }) => [name, annotations?.readOnlyHint]),
+    ).toEqual([["list_task_threads", true]]);
+    const result = (await client.callTool({
+      name: "list_task_threads",
+      arguments: {},
+    })) as CallResult;
+    expect(result.isError).not.toBe(true);
+    expect(JSON.parse(result.content[0]?.text ?? "{}")).toMatchObject({
+      conversations: [
+        {
+          title: "CI の確認",
+          summary: "CI を確認した。",
+          url: `http://127.0.0.1:4321/c/${source.id}`,
+        },
+      ],
+    });
+  } finally {
+    await client.close();
+    sqlite.close();
+  }
+});
 
 describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
   test("ツールの一覧に、読むツールは readOnlyHint を付けて出す", async () => {

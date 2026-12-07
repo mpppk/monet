@@ -24,6 +24,7 @@ import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
 import { rehypeCosenseLinks } from "../lib/rehype-cosense-links.ts";
 import { isPendingTermId, rehypeWikiTerms } from "../lib/rehype-wiki-terms.ts";
+import { chatIdFromPath } from "../lib/route.ts";
 import type { TaskLinks } from "../lib/task-links.ts";
 import { CitationBadge } from "./citation-badge.tsx";
 import { CosenseBlock } from "./cosense-block.tsx";
@@ -234,6 +235,23 @@ export const Markdown = ({
         const pageId = pageIdFromHref(props.href);
         const links = linksRef.current;
         if (pageId === undefined || links === undefined) {
+          const local = URL.parse(props.href ?? "", window.location.href);
+          if (
+            local?.origin === window.location.origin &&
+            local.search === "" &&
+            local.hash === "" &&
+            chatIdFromPath(local.pathname) !== undefined
+          ) {
+            // 同じタブで開くと、起動時に受け取ったトークンを引き継げる。
+            return (
+              <a
+                href={local.pathname}
+                className="font-medium text-primary underline"
+              >
+                {props.children}
+              </a>
+            );
+          }
           const service = linkServiceOf(props.href);
           return service === undefined ? (
             <DefaultLink {...props} />

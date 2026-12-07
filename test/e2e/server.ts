@@ -33,6 +33,11 @@ import {
 } from "../../src/chat/rate-limit.ts";
 import { RunnerRegistry } from "../../src/chat/runner-registry.ts";
 import { createSessionSync } from "../../src/chat/session-sync.ts";
+import {
+  createThreadWorkSummaries,
+  THREAD_WORK_SUMMARY_MODEL,
+  THREAD_WORK_SUMMARY_SETTINGS,
+} from "../../src/chat/thread-work-summary.ts";
 
 /** E2E のサーバで同時に生成できる会話の数。 */
 const E2E_MAX_CONCURRENT = 3;
@@ -258,6 +263,18 @@ const summarizeAnswer = createAnswerSummarizer({
   summarize: async (prompt) =>
     (await generateText({ model: summaryModel, prompt })).text,
 });
+const workSummaryModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...THREAD_WORK_SUMMARY_SETTINGS,
+})(THREAD_WORK_SUMMARY_MODEL);
+const workSummaries = createThreadWorkSummaries({
+  db: opened.value.db,
+  chats,
+  origin: () => `http://127.0.0.1:${E2E_PORT}`,
+  summarize: async (prompt) =>
+    (await generateText({ model: workSummaryModel, prompt })).text,
+});
 const pageModel = createClaudeCode({
   cwd: "/e2e",
   query,
@@ -320,6 +337,7 @@ const chatService = createChatService({
     tasks,
     environments,
     chats,
+    workSummaries,
     wiki,
     tags: createTagRepository(opened.value.db),
     // 「タスク作成時に作業を開始」を、会話のツールで作ったタスクにも適用する（#503）
@@ -364,6 +382,7 @@ const chatService = createChatService({
   onAnswerSaved: (event) => void notifyAnswer(event),
   onAnswerFinish: (event) => {
     void summarizeAnswer(event);
+    void workSummaries.refresh(event.chatId);
     void wikiThreadTitler.onAnswerFinish(event);
     void writePageQa(event);
     if (event.question.includes("バックグラウンド完了通知")) {

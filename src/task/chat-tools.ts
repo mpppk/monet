@@ -16,6 +16,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import * as z from "zod";
+import type { ThreadWorkSummaries } from "../chat/thread-work-summary.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
 import { TaskNotFoundError } from "../db/task-repository.ts";
 import {
@@ -29,6 +30,12 @@ import {
   type DesktopToolError,
   DesktopToolInputError,
 } from "../mcp/desktop-tools.ts";
+import {
+  LIST_TASK_THREADS_DESCRIPTION,
+  LIST_TASK_THREADS_NAME,
+  listTaskThreads,
+  listTaskThreadsFields,
+} from "../mcp/thread-work-summary-tools.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -40,6 +47,7 @@ import {
 export type ChatTaskToolDeps = Omit<DesktopToolDeps, "wikiToolHint"> & {
   /** スレッドの所属タスクを変える（move_thread_to_task。#494）。 */
   chats: Pick<ChatRepository, "getChat" | "setGroupTask">;
+  workSummaries?: ThreadWorkSummaries;
 };
 
 /** read_task の結果を囲むタグ（#497）。中身はほかのタスクの保存内容で、利用者の発言ではない。 */
@@ -338,6 +346,19 @@ export const createChatTaskMcpServer = (
             }),
           )),
       ...globalTaskTools(global, scope.taskId !== null),
+      ...(scope.taskId !== null &&
+      scope.chatId !== undefined &&
+      deps.workSummaries !== undefined
+        ? [
+            tool(
+              LIST_TASK_THREADS_NAME,
+              LIST_TASK_THREADS_DESCRIPTION,
+              listTaskThreadsFields,
+              listTaskThreads(deps.workSummaries, scope.chatId),
+              { annotations: { readOnlyHint: true } },
+            ),
+          ]
+        : []),
       ...(scope.taskId === null && scope.chatId !== undefined
         ? [moveThreadTool(createMoveThreadHandler(deps, scope.chatId))]
         : []),

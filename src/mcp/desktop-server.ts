@@ -9,6 +9,7 @@
  * 標準出力は MCP のメッセージだけに使うので、ログは標準エラーに出す。
  */
 
+import { existsSync } from "node:fs";
 import { McpServer, type Transport } from "@modelcontextprotocol/server";
 import type { SkillsExtension } from "@modelcontextprotocol/server/ext/skills";
 import {
@@ -16,9 +17,17 @@ import {
   serveStdio,
 } from "@modelcontextprotocol/server/stdio";
 import { Result } from "@praha/byethrow";
+import { generateText } from "ai";
 import * as z from "zod";
+import {
+  createThreadWorkSummaries,
+  THREAD_WORK_SUMMARY_MODEL,
+  THREAD_WORK_SUMMARY_SETTINGS,
+} from "../chat/thread-work-summary.ts";
+import { resolveClaudePath } from "../claude/detect.ts";
+import { createChatRepository } from "../db/chat-repository.ts";
 import { createEnvironmentRepository } from "../db/environment-repository.ts";
-import { openDatabase } from "../db/index.ts";
+import { type Db, openDatabase } from "../db/index.ts";
 import { resolveDbPath } from "../db/path.ts";
 import { createPreferencesRepository } from "../db/preferences-repository.ts";
 import { createQueueRepository } from "../db/queue-repository.ts";
@@ -26,7 +35,11 @@ import { TASK_STATUSES } from "../db/schema.ts";
 import { createTagRepository } from "../db/tag-repository.ts";
 import { createTaskAutoStartRepository } from "../db/task-auto-start-repository.ts";
 import { createTaskRepository } from "../db/task-repository.ts";
+import { createUsageRepository } from "../db/usage-repository.ts";
 import { createWikiRepository } from "../db/wiki-repository.ts";
+import { readEnv } from "../env.ts";
+import { createClaudeCode, PROVIDER_NAME } from "../provider/index.ts";
+import type { ClaudeCodeProviderMetadata } from "../provider/map-stream.ts";
 import { createAutoStartRequester } from "../task/auto-start.ts";
 import {
   MAX_TASK_NAME_LENGTH,
@@ -38,6 +51,7 @@ import {
   createTaskEventSettingsRepository,
 } from "../task/task-events.ts";
 import { taskToolDescription } from "../task/tools.ts";
+import { createUsageRecorder } from "../usage/recorder.ts";
 import { version } from "../version.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { wikiNoteScopeField } from "../wiki/tools.ts";
@@ -50,6 +64,7 @@ import {
   MAX_CREATE_LINKS,
 } from "./desktop-tools.ts";
 import { loadMonetSkills, MONET_SKILL_PREFIX } from "./skills.ts";
+import { createThreadWorkSummaryMcpServer } from "./thread-work-summary-tools.ts";
 
 /** MCP サーバの名前（Claude Desktop の設定のキーにも使う）。 */
 export const DESKTOP_MCP_SERVER_NAME = "monet";
@@ -513,12 +528,7 @@ export const createDesktopMcpServer = (
  * （`server/discover`）で話しかけたサーバからだけスキルを読み、Claude Desktop などは
  * 2025 年の版（`initialize`）で話しかけるので、どちらにも答える。
  */
-export const runDesktopMcpServer = async (
-  options: { dbPath?: string; transport?: Transport } = {},
-): Promise<Result.Result<void, Error>> => {
-  const opened = openDatabase(options.dbPath ?? resolveDbPath());
-  if (Result.isFailure(opened)) return opened;
-  const { db, sqlite } = opened.value;
+const desktopServerFactory = async (db: Db) => {
   const settings = createTaskEventSettingsRepository(db);
   // タスクの更新イベント（#313）は、monet のサーバが送るよう、そのタスクのタスク管理スレッド（#391）の予約に積む
   const publishTaskEvent = createTaskEventPublisherForDb(db, {
@@ -550,9 +560,67 @@ export const runDesktopMcpServer = async (
     }),
     skills: Result.isSuccess(skills) ? skills.value : undefined,
   };
+  return () => createDesktopMcpServer(deps);
+};
+
+const taskThreadsServerFactory = (db: Db, chatId: string, origin: string) => {
+  const path = resolveClaudePath({
+    env: process.env,
+    which: Bun.which,
+    exists: existsSync,
+  });
+  const model = createClaudeCode({
+    cwd: process.cwd(),
+    pathToClaudeCodeExecutable: Result.isSuccess(path) ? path.value : undefined,
+    ...THREAD_WORK_SUMMARY_SETTINGS,
+  })(THREAD_WORK_SUMMARY_MODEL);
+  const usage = createUsageRecorder({ repository: createUsageRepository(db) });
+  const summaries = createThreadWorkSummaries({
+    db,
+    chats: createChatRepository(db),
+    origin: () => origin,
+    summarize: async (prompt, scope) => {
+      const result = await generateText({
+        model,
+        prompt,
+        abortSignal: AbortSignal.timeout(25_000),
+        reasoning: "none",
+      });
+      usage.recordCall({
+        kind: "thread-work-summary",
+        model: THREAD_WORK_SUMMARY_MODEL,
+        usage: result.usage,
+        scope,
+        metadata: result.providerMetadata?.[PROVIDER_NAME] as
+          | ClaudeCodeProviderMetadata
+          | undefined,
+      });
+      return result.text;
+    },
+    onError: (error) =>
+      console.error("作業サマリを更新できませんでした:", error),
+  });
+  return () => createThreadWorkSummaryMcpServer(summaries, chatId);
+};
+
+export const runDesktopMcpServer = async (
+  options: { dbPath?: string; transport?: Transport } = {},
+): Promise<Result.Result<void, Error>> => {
+  const opened = openDatabase(options.dbPath ?? resolveDbPath());
+  if (Result.isFailure(opened)) return opened;
+  const { db, sqlite } = opened.value;
+  const scopedChatId = readEnv(process.env, "TASK_THREADS_CHAT_ID");
+  const factory =
+    scopedChatId === undefined
+      ? await desktopServerFactory(db)
+      : taskThreadsServerFactory(
+          db,
+          scopedChatId,
+          readEnv(process.env, "TASK_THREADS_ORIGIN") ?? "",
+        );
   const wire = options.transport ?? new StdioServerTransport();
   // 版を決めるまでに複数のインスタンスを作ることがあるので、工場として渡す
-  const handle = serveStdio(() => createDesktopMcpServer(deps), {
+  const handle = serveStdio(factory, {
     transport: wire,
     onerror: (error) => console.error(error),
   });
