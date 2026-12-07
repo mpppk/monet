@@ -159,3 +159,45 @@ test("古い履歴の編集と分岐を区別し、遅れて終わった生成�
   expect(inputs[2]?.transcript).toContain("方式 A で進める");
   expect(inputs[2]?.transcript).toContain("方式 C に変更する");
 });
+
+test("保存済みの履歴を編集すると全体を要約し直し、失敗時は前回の保存内容を使う（#581）", async () => {
+  const { db, chats, turn, source, reader } = setup();
+  let fail = false;
+  const inputs: ReturnType<typeof unpack>[] = [];
+  const summaries = createThreadWorkSummaries({
+    db,
+    chats,
+    origin: () => "",
+    summarize: async (prompt) => {
+      const input = unpack(prompt);
+      inputs.push(input);
+      if (fail) throw new Error("作業サマリの生成に失敗");
+      return input.transcript.includes("修正後")
+        ? "修正後の作業サマリ"
+        : "最初の作業サマリ";
+    },
+  });
+  turn(source.id, "最初の質問", "最初の回答");
+  const original = await summaries.refresh(source.id);
+  expect(original?.summary).toBe("最初の作業サマリ");
+
+  unwrap(chats.deleteMessagesFrom(source.id, 0));
+  turn(source.id, "修正後の質問", "修正後の回答");
+  fail = true;
+  await summaries.refresh(source.id);
+  expect(await summaries.list(reader.id, 0, 6)).toMatchObject({
+    conversations: [
+      {
+        summary: original?.summary,
+        summaryUpdatedAt: original?.updatedAt.toISOString(),
+      },
+    ],
+  });
+  await summaries.refresh(source.id);
+  fail = false;
+  expect((await summaries.refresh(source.id))?.summary).toBe(
+    "修正後の作業サマリ",
+  );
+  expect(inputs.at(-1)).toMatchObject({ previousSummary: null });
+  expect(inputs.at(-1)?.transcript).not.toContain("最初の回答");
+});

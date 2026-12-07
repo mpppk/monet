@@ -235,9 +235,15 @@ export const Markdown = ({
         const pageId = pageIdFromHref(props.href);
         const links = linksRef.current;
         if (pageId === undefined || links === undefined) {
-          const local = URL.parse(props.href ?? "", window.location.href);
+          const origin =
+            typeof window === "undefined" ? undefined : window.location.origin;
+          const local =
+            origin === undefined || props.href === undefined
+              ? null
+              : URL.parse(props.href, origin);
           if (
-            local?.origin === window.location.origin &&
+            local !== null &&
+            local.origin === origin &&
             local.search === "" &&
             local.hash === "" &&
             chatIdFromPath(local.pathname) !== undefined
