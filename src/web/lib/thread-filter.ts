@@ -421,7 +421,7 @@ export const isSidebarGrouping = (value: string): value is SidebarGrouping =>
   (SIDEBAR_GROUPINGS as readonly string[]).includes(value);
 /** 既定のまとめ方（「条件なし」に戻したときのまとめ方）。 */
 export const DEFAULT_SIDEBAR_GROUPING: SidebarGrouping = "environment";
-/** コマンドパレットの、まとめ方を切り替える操作の名前（#537）。 */
+/** コマンドパレットの、まとめ方を切り替える操作の別名（#537。#548 からは「タスクのグルーピング」の 2 段目で検索に使う）。 */
 export const SIDEBAR_GROUPING_COMMAND_LABELS: Record<SidebarGrouping, string> =
   {
     environment: "環境ごとにまとめる",

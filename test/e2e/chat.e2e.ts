@@ -8480,6 +8480,7 @@ test("macOS のコマンドパレットでは、Ctrl+P／Ctrl+N で検索欄か�
     "所属タスクを変更",
     "タスクのスレッド一覧をすべて展開",
     "タスクのスレッド一覧をすべて折りたたむ",
+    "タスクのグルーピング 環境ごと",
   ]);
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
   await search.press("Control+n");
@@ -8533,9 +8534,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "すべての回答を展開",
     "すべての回答を折りたたむ",
     "使用量",
-    "環境ごとにまとめる 選択中",
-    "タグごとにまとめる",
-    "まとめない",
+    "タスクのグルーピング 環境ごと",
   ]);
   await search.press("Escape");
   await expect(palette).toHaveCount(0);
@@ -8554,6 +8553,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "所属タスクを変更",
     "タスクのスレッド一覧をすべて展開",
     "タスクのスレッド一覧をすべて折りたたむ",
+    "タスクのグルーピング 環境ごと",
   ]);
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
   // macOS 以外では Ctrl+P／Ctrl+N で動かさず、案内にも出さない（#396）
@@ -9324,7 +9324,7 @@ test("フィルタパネルは条件の編集フォームを閉じた状態で�
   await expect(sort).toHaveValue("created_newest");
 });
 
-test("まとめ方はフィルタの設定に含めて保存・復元し、コマンドパレットから切り替えられる（#537）", async ({
+test("まとめ方はフィルタの設定に含めて保存・復元し、コマンドパレットの「タスクのグルーピング」から切り替えられる（#537・#548）", async ({
   page,
 }) => {
   await open(page);
@@ -9336,12 +9336,7 @@ test("まとめ方はフィルタの設定に含めて保存・復元し、コ�
   const dot = filterButton.getByTestId("filter-dot");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   const search = palette.getByRole("combobox", { name: "コマンドを検索" });
-  const runCommand = async (label: string) => {
-    await page.keyboard.press("ControlOrMeta+K");
-    await search.fill(label);
-    await palette.getByRole("option", { name: label }).click();
-    await expect(palette).toHaveCount(0);
-  };
+
   const progress = {
     id: "r",
     field: "taskStatus",
@@ -9390,16 +9385,33 @@ test("まとめ方はフィルタの設定に含めて保存・復元し、コ�
   await expect(dot).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  // コマンドパレットでタグごとにすると、絞り込み・並び順を保ったまままとめ方だけが変わり、未保存の変更になる
+  // コマンドパレットのトップレベルには「タスクのグルーピング」を 1 件だけ出し、選ぶと 2 段目でまとめ方を選ぶ（#548）
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("まとめ");
   await expect(palette.getByRole("option")).toHaveText([
-    "環境ごとにまとめる 選択中",
-    "タグごとにまとめる",
+    "タスクのグルーピング 環境ごと",
+  ]);
+  await search.press("Enter");
+  // 2 段目の検索欄
+  const subSearch = palette.getByRole("combobox", {
+    name: "タスクのグルーピング: 候補を検索",
+  });
+  await expect(subSearch).toHaveAttribute(
+    "placeholder",
+    "まとめ方を入力（例: タグ）",
+  );
+  await expect(palette.getByRole("option")).toHaveText([
+    "環境ごと 選択中",
+    "タグごと",
     "まとめない",
   ]);
-  await search.press("Escape");
-  await runCommand("タグごとにまとめる");
+  // 2 段目でも絞り込める
+  await subSearch.fill("タグ");
+  await expect(palette.getByRole("option")).toHaveText(["タグごと"]);
+  await subSearch.fill("");
+  // コマンドパレットでタグごとにすると、絞り込み・並び順を保ったまままとめ方だけが変わり、未保存の変更になる
+  await palette.getByRole("option", { name: "タグごと" }).click();
+  await expect(palette).toHaveCount(0);
   await expect(dot).toBeVisible();
   await expect(filterButton).toHaveAccessibleName(
     "フィルタ（適用中: 未完了（変更あり））",
@@ -9417,8 +9429,18 @@ test("まとめ方はフィルタの設定に含めて保存・復元し、コ�
   await expect(dot).toHaveCount(0);
   await page.keyboard.press("Escape");
 
+  // 2 段目では、いまのまとめ方（タグごと → 環境ごとに戻した）に「選択中」と出る
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("グルーピング");
+  await search.press("Enter");
+  await expect(palette.getByRole("option")).toHaveText([
+    "環境ごと 選択中",
+    "タグごと",
+    "まとめない",
+  ]);
   // まとめないにして上書き保存すると、次に適用したときに復元され、再読み込みしても残る
-  await runCommand("まとめない");
+  await palette.getByRole("option", { name: "まとめない" }).click();
+  await expect(palette).toHaveCount(0);
   await openFilterForm(page);
   await expect(grouping).toHaveValue("none");
   await filter.getByRole("button", { name: "上書き保存" }).click();
