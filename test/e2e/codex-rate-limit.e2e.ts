@@ -1,3 +1,4 @@
+import type { RateLimitSnapshot } from "../../src/chat/rate-limit.ts";
 import { expect, type Page, test } from "./fixtures.ts";
 
 const TOKEN = "e2e-token";
@@ -49,29 +50,50 @@ test.describe("選択中のエージェントごとの利用枠表示（#549）"
     await expect(dialog).toContainText("Claude Code");
     await page.keyboard.press("Escape");
 
-    // 2. 新しいスレッドを作り、Codex に切り替えると Codex の利用枠（25%）に切り替わる
+    // ワーカー内でサーバを共有するので、先に別のテストが進めた利用枠も基準にできるようにする
+    const limitsRes = await page.request.post("/orpc/limits/get", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json: { agent: "codex" } },
+    });
+    expect(limitsRes.ok()).toBe(true);
+    const { json: baseline } = (await limitsRes.json()) as {
+      json: RateLimitSnapshot;
+    };
+    const utilization = (duration: number) =>
+      Math.round(
+        100 *
+          (baseline.windows.find(
+            (window) => window.windowDurationMins === duration,
+          )?.utilization ?? -1),
+      );
+    const beforeFiveHours = utilization(300);
+    const beforeSevenDays = utilization(10080);
+    expect(beforeFiveHours).toBeGreaterThanOrEqual(25);
+    expect(beforeSevenDays).toBeGreaterThanOrEqual(40);
+
+    // 2. 新しいスレッドを作り、Codex に切り替えると Codex の利用枠に切り替わる
     await createUnassignedThread(page);
     await main.getByRole("combobox", { name: "AI" }).selectOption("codex");
     await expect(badge).toBeVisible();
     await expect(badge).toHaveAttribute("data-rate-limit-agent", "codex");
-    await expect(badge).toContainText("25%");
+    await expect(badge).toContainText(`${beforeFiveHours}%`);
     const beforeCodexText = await badge.textContent();
 
     // 詳細に Codex のサービス名と枠が表示される
     await badge.click();
     await expect(dialog).toContainText("Codex");
-    await expect(dialog).toContainText("5 時間枠: 25%");
-    await expect(dialog).toContainText("7 日間枠: 40%");
+    await expect(dialog).toContainText(`5 時間枠: ${beforeFiveHours}%`);
+    await expect(dialog).toContainText(`7 日間枠: ${beforeSevenDays}%`);
     await page.keyboard.press("Escape");
 
-    // 3. Codex の会話で回答完了すると、バッジの利用率とリセット時刻が最新値（32%）に更新される
+    // 3. Codex の会話で回答完了すると、バッジの利用率とリセット時刻が最新値に更新される
     await box.fill("Codex の質問");
     await box.press("Enter");
     await expect(main.locator("[data-assistant-message]").last()).toContainText(
       "了解: Codex の質問",
     );
-    await expect(badge).toContainText("32%");
-    expect(await badge.textContent()).not.toBe(beforeCodexText);
+    await expect(badge).toContainText(`${Math.min(95, beforeFiveHours + 7)}%`);
+    await expect(badge).not.toHaveText(beforeCodexText ?? "");
     const codexUrl = page.url();
 
     // 4. SPA で会話を切り替えたとき、取得待ちの間に切り替え前の値が表示されないことを確認する
@@ -85,7 +107,7 @@ test.describe("選択中のエージェントごとの利用枠表示（#549）"
     });
 
     const nav = page.getByRole("navigation", { name: "スレッド一覧" });
-    // Claude の会話へ切り替える（取得待ちの間は Codex の 32% が表示されない）
+    // Claude の会話へ切り替える（取得待ちの間は Codex の利用枠が表示されない）
     limitsHold = new Promise<void>((resolve) => {
       releaseLimits = resolve;
     });
