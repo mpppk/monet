@@ -13356,6 +13356,70 @@ test("コマンドパレットは、サブメニューに入ったあとも Esc 
   await expect(mainInput).toHaveValue("書きかけの下書き");
 });
 
+test("タスク概要の「タスクの設定」から、左ペインを閉じていても設定を開いて追加ディレクトリを保存できる（#553）", async ({
+  page,
+}) => {
+  const cwd = path.resolve(".");
+  const extra = path.resolve("test");
+  const rpc = async (method: string, json: object) => {
+    const response = await page.request.post(`/orpc/${method}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  await open(page);
+  const environment = await rpc("environments/create", {
+    name: "概要から設定する環境",
+    directories: [cwd],
+  });
+  const task = await rpc("tasks/create", {
+    name: "概要から設定するタスク",
+    environmentId: environment.id,
+  });
+  await page.goto(`/t/${task.id}`);
+  const overview = page.getByRole("main");
+  const button = overview.getByRole("button", {
+    name: "タスクの設定",
+    exact: true,
+  });
+  const settings = page.getByRole("dialog", { name: "タスクの設定" });
+  const list = settings.getByRole("list", {
+    name: "このタスクの追加ディレクトリ",
+  });
+
+  // 左ペインを閉じても、ホバーなしでキーボードから開ける
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  await expect(
+    page.getByRole("complementary", { name: "サイドバー" }),
+  ).toBeHidden();
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(settings).toBeVisible();
+  // 表示中のタスクが対象
+  await expect(
+    settings
+      .getByRole("combobox", { name: "タスクの環境" })
+      .locator("option:checked"),
+  ).toHaveText(/概要から設定する環境/);
+  await settings
+    .getByRole("textbox", { name: "追加するディレクトリのパス" })
+    .fill(extra);
+  await settings.getByRole("button", { name: "追加", exact: true }).click();
+  await expect(list.locator("li")).toHaveCount(1);
+  await settings.getByRole("button", { name: "閉じる" }).click();
+  await expect(settings).toHaveCount(0);
+  // 閉じると押したボタンに戻る
+  await expect(button).toBeFocused();
+
+  // 保存されていて、読み直してもクリックで開ける
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await button.click();
+  await expect(list.getByText(extra, { exact: true })).toBeVisible();
+});
+
 test("コマンドパレットで既定の AI とモデルを選ぶと、新しいスレッド・タスク管理スレッド・推奨アクションの自動実行に使い、再読み込み後も引き継ぐ（#554）", async ({
   page,
 }) => {

@@ -1663,6 +1663,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                     onChanged={refreshTasks}
                     onRestore={() => setTaskArchived(task.id, false)}
                     onManageTags={() => setTagsOpen(true)}
+                    onEditSettings={() => editTaskSettings(task.id)}
                   />
                 ) : (
                   <section className="flex flex-1 items-center justify-center text-muted-foreground">

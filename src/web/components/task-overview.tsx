@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Pencil,
   RotateCw,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatDto, TaskDto } from "../../router.ts";
@@ -55,7 +56,13 @@ export const TaskOverview = ({
   onChanged,
   onRestore,
   onManageTags,
+  onEditSettings,
 }: {
+  /**
+   * このタスクの「タスクの設定」（左ペインのタスク行のメニューと同じダイアログ）を開く（#553）。
+   * 左ペインを閉じていても開ける。
+   */
+  onEditSettings?: (() => void) | undefined;
   /** タグの管理（設定の「タグ」）を開く（#361）。 */
   onManageTags?: (() => void) | undefined;
   api: ApiClient;
@@ -209,6 +216,12 @@ export const TaskOverview = ({
               </Button>
             )}
             <span className="flex-1" />
+            {onEditSettings !== undefined && (
+              <Button size="sm" variant="outline" onClick={onEditSettings}>
+                <SlidersHorizontal className="size-4" />
+                タスクの設定
+              </Button>
+            )}
             {editing ? (
               <Button
                 size="sm"
