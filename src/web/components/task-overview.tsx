@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { WikiPageQuote } from "../../chat/quote.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import { hasDraft, taskDraftKey } from "../lib/composer-drafts.ts";
@@ -20,6 +21,7 @@ import type { ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
+import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
 import { RecommendedActions } from "./recommended-actions.tsx";
@@ -32,12 +34,17 @@ import { TaskDescription, TaskProgress } from "./task-progress.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiPane } from "./wiki-pane.tsx";
 
-/** タスク概要の右側のペインで開いたノート（#447）。 */
-type NoteColumn = {
-  pageId: string;
-  /** 閉じたときにフォーカスを戻す要素（押した一覧の行・用語）。 */
-  returnFocus: HTMLElement | null;
-};
+/**
+ * タスク概要の右側のペインで開いたノート（#447）と、ノートについてのサイドチャット（#556）。
+ */
+type NoteColumn =
+  | {
+      kind: "page";
+      pageId: string;
+      /** 閉じたときにフォーカスを戻す要素（押した一覧の行・用語）。 */
+      returnFocus: HTMLElement | null;
+    }
+  | { kind: "chat"; pageId: string; title: string };
 
 /** タスク画面（`/t/<id>`）。スレッド・Wiki への入口と関連リンク。 */
 export const TaskOverview = ({
@@ -144,6 +151,7 @@ export const TaskOverview = ({
       stack.open(
         [`page:${pageId}`],
         {
+          kind: "page",
           pageId,
           returnFocus:
             active instanceof HTMLElement && active !== document.body
@@ -160,6 +168,36 @@ export const TaskOverview = ({
     requestAnimationFrame(() => {
       if (returnFocus?.isConnected) returnFocus.focus();
     });
+  };
+  /**
+   * ノートについて質問するサイドチャット（#556）。選択範囲から開いたときは、引用を入力欄に添える
+   * （引用はノートごとに持ち、すでに開いているサイドチャットにも添える）。
+   */
+  const [quotes, setQuotes] = useState<
+    Readonly<Record<string, WikiPageQuote | undefined>>
+  >({});
+  const [composerFocus, setComposerFocus] = useState<{
+    key: string;
+    request: number;
+  }>();
+  const askNote = (
+    pageId: string,
+    title: string,
+    from: string,
+    quote?: WikiPageQuote,
+  ) => {
+    setQuotes((current) => ({ ...current, [pageId]: quote }));
+    const key = stack.open(
+      [`wikichat:${pageId}`],
+      { kind: "chat", pageId, title },
+      from,
+    );
+    if (quote === undefined) {
+      setComposerFocus((current) => ({
+        key,
+        request: (current?.request ?? 0) + 1,
+      }));
+    }
   };
   // 一覧が変わったら（ノートが作られた・更新された）、開いているノートも読み直す
   const [noteRevision, setNoteRevision] = useState(0);
@@ -396,7 +434,9 @@ export const TaskOverview = ({
 
         <TaskNotes
           pages={notes}
-          openPageIds={stack.columns.map((column) => column.pageId)}
+          openPageIds={stack.columns.flatMap((column) =>
+            column.kind === "page" ? [column.pageId] : [],
+          )}
           onOpen={(pageId) => openNote(pageId, MAIN_COLUMN)}
         />
       </div>
@@ -416,23 +456,63 @@ export const TaskOverview = ({
             key: column.key,
             position: position < 0 ? undefined : position,
             origin: column.origin,
-            node: (
-              <WikiPane
-                api={api}
-                taskId={task.id}
-                taskWikiId={task.wikiId}
-                pageId={column.pageId}
-                revision={noteRevision}
-                onClose={() => closeNote(column.key, column.returnFocus)}
-                onOpenPage={(pageId) => openNote(pageId, column.key)}
-                onOpenChat={onOpenChat}
-                onOpenFull={
-                  onOpenWikiPage === undefined
-                    ? undefined
-                    : () => onOpenWikiPage(column.pageId)
-                }
-              />
-            ),
+            node:
+              column.kind === "chat" ? (
+                <SideChat
+                  request={{
+                    kind: "wiki",
+                    taskId: task.id,
+                    pageId: column.pageId,
+                    title: column.title,
+                    quote: quotes[column.pageId],
+                  }}
+                  composerFocusRequest={
+                    composerFocus?.key === column.key
+                      ? composerFocus.request
+                      : undefined
+                  }
+                  api={api}
+                  models={models}
+                  taskWikiId={task.wikiId}
+                  onActivity={() => setNoteRevision((revision) => revision + 1)}
+                  onClose={() => {
+                    stack.close(column.key);
+                    setQuotes((current) => ({
+                      ...current,
+                      [column.pageId]: undefined,
+                    }));
+                  }}
+                  onOpenWikiPane={(_, pageId) => openNote(pageId, column.key)}
+                />
+              ) : (
+                <WikiPane
+                  api={api}
+                  taskId={task.id}
+                  taskWikiId={task.wikiId}
+                  pageId={column.pageId}
+                  revision={noteRevision}
+                  onClose={() => closeNote(column.key, column.returnFocus)}
+                  onOpenPage={(pageId) => openNote(pageId, column.key)}
+                  onOpenChat={onOpenChat}
+                  onOpenFull={
+                    onOpenWikiPage === undefined
+                      ? undefined
+                      : () => onOpenWikiPage(column.pageId)
+                  }
+                  // ノート全体や選択範囲について、右側のサイドチャットで質問する（#556）
+                  onAskNote={(title) =>
+                    askNote(column.pageId, title, column.key)
+                  }
+                  onAskSelection={(quote) =>
+                    askNote(
+                      column.pageId,
+                      quote.sourcePage.title,
+                      column.key,
+                      quote,
+                    )
+                  }
+                />
+              ),
           };
         })}
       />

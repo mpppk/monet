@@ -2101,11 +2101,22 @@ export const router = {
      */
     generateFromPage: base
       .input(
-        wikiChatTarget.extend({
-          term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
-          /** ページの Q&A の中で選んだときの Q&A（#205）。その Q&A を資料にする。 */
-          qaId: z.string().min(1).optional(),
-        }),
+        z.union([
+          wikiChatTarget.extend({
+            term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
+            /** ページの Q&A の中で選んだときの Q&A（#205）。その Q&A を資料にする。 */
+            qaId: z.string().min(1).optional(),
+          }),
+          /**
+           * スレッド限定ノートの本文で選んだ語句（#556）。chatId はノートを開いたスレッドの会話。
+           * 作ったノートは、同じスレッドのスレッド限定ノートにする。
+           */
+          z.object({
+            chatId: z.string().min(1),
+            pageId: z.string().min(1),
+            term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
+          }),
+        ]),
       )
       .handler(async ({ context, input }) => {
         const { page, created, scope } = await unwrapForOrpc(

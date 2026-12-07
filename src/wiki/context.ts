@@ -11,7 +11,7 @@ import {
   WikiPageNotFoundError,
   type WikiRepository,
 } from "../db/wiki-repository.ts";
-import { selectRelevantPages } from "./match.ts";
+import { MAX_RELEVANT_PAGES, selectRelevantPages } from "./match.ts";
 import { buildReferenceText } from "./reference.ts";
 
 import { normalizeTerm } from "./terms.ts";
@@ -35,6 +35,11 @@ export type WikiContextTarget =
 export type WikiContextBuilder = (
   target: WikiContextTarget,
   question: string,
+  /**
+   * 必ず参照資料に入れるノート（質問に引用したノート。#556）。会話から参照できる範囲
+   * （スレッド限定・タスク限定・利用中の Wiki）にあるものだけを、ほかのノートより先に入れる。
+   */
+  pinnedPageIds?: readonly string[],
 ) => WikiContext | undefined;
 
 /** 同名のノート（タイトルの正規化一致）があるときは先の要素（範囲が狭いノート）を優先する。 */
@@ -62,7 +67,7 @@ export const createWikiContextBuilder =
     onError: (error: unknown) => void = (error) =>
       console.warn("Wiki の参照資料を作れませんでした:", error),
   ): WikiContextBuilder =>
-  (target, question) => {
+  (target, question, pinnedPageIds = []) => {
     try {
       const groupId = typeof target === "string" ? undefined : target.groupId;
       const taskId = typeof target === "string" ? target : target.taskId;
@@ -90,11 +95,22 @@ export const createWikiContextBuilder =
         onError(pagesResult.error);
         return undefined;
       }
-      const candidates = dedupeByPriority(pagesResult.value);
-      if (candidates.length === 0) return undefined;
-      const reference = buildReferenceText(
-        selectRelevantPages(candidates, question),
+      const pinned = pinnedPageIds.flatMap((id) => {
+        const page = pagesResult.value.find((row) => row.id === id);
+        return page === undefined ? [] : [page];
+      });
+      const pinnedIds = new Set(pinned.map((page) => page.id));
+      const candidates = dedupeByPriority(
+        pagesResult.value.filter((page) => !pinnedIds.has(page.id)),
       );
+      if (candidates.length === 0 && pinned.length === 0) return undefined;
+      const reference = buildReferenceText([
+        ...dedupeByPriority(pinned),
+        ...selectRelevantPages(candidates, question).slice(
+          0,
+          Math.max(0, MAX_RELEVANT_PAGES - pinned.length),
+        ),
+      ]);
       return reference === undefined
         ? undefined
         : {

@@ -35,7 +35,10 @@ import { WikiPane } from "./wiki-pane.tsx";
 
 type SideDraft = {
   parentId: string;
-  quote: AnswerQuote;
+  /** 分岐点の回答。回答の引用なら引用元の回答、ノートの引用（#556）なら会話の最後の回答。 */
+  messageId: string;
+  /** 回答の一部か、スレッド限定ノートの本文の一部（#556）。 */
+  quote: AnswerQuote | WikiPageQuote;
   settings: SendSettings;
 };
 type BranchRequest = { kind: "branch"; id: string; draft?: SideDraft };
@@ -210,7 +213,7 @@ export const SideChat = ({
           : draft !== undefined && branchId !== undefined
             ? await api.chat.branch({
                 parentId: draft.parentId,
-                messageId: draft.quote.sourceMessageId,
+                messageId: draft.messageId,
                 branchId,
                 message: {
                   ...message,
@@ -383,10 +386,7 @@ export const SideChat = ({
                 wiki !== undefined
                   ? wikiDraftKey(wiki.pageId)
                   : draft !== undefined
-                    ? quoteDraftKey(
-                        draft.quote.sourceMessageId,
-                        draft.quote.text,
-                      )
+                    ? quoteDraftKey(draft.messageId, draft.quote.text)
                     : undefined
               }
               {...(wiki === undefined
@@ -636,6 +636,29 @@ export const ChatWorkspace = ({
     }
   };
 
+  /**
+   * スレッド限定ノートの選択範囲から質問する（#556）。ノートはこのスレッドだけのものなので、
+   * メインの会話の最後の回答から分岐して、引用を添えたサイドチャットを開く（質問の履歴もスレッドに残る）。
+   */
+  const askThreadNote = async (quote: WikiPageQuote, from: string) => {
+    const parentId = props.chat.id;
+    const loaded = await props.api.chats
+      .get({ id: parentId })
+      .catch(() => undefined);
+    const answer = loaded?.messages.findLast(
+      (message) => message.role === "assistant",
+    );
+    if (answer === undefined) return;
+    openBranch(
+      {
+        kind: "branch",
+        id: crypto.randomUUID(),
+        draft: { parentId, messageId: answer.id, quote, settings: {} },
+      },
+      from,
+    );
+  };
+
   /** 経路の切り替えに出す、カラムの名前（#254）。 */
   const [pageTitles, setPageTitles] = useState<Record<string, string>>({});
   const labelOf = (column: (typeof stack.all)[number]): string => {
@@ -710,6 +733,7 @@ export const ChatWorkspace = ({
           <WikiPane
             api={props.api}
             taskId={columnTaskId}
+            chatId={props.chat.id}
             pageId={column.pageId}
             revision={wikiRevision}
             taskWikiId={task?.wikiId}
@@ -730,18 +754,19 @@ export const ChatWorkspace = ({
                 : (title) =>
                     askWikiNote(columnTaskId, column.pageId, column.key, title)
             }
-            onAskSelection={
-              columnTaskId === null
-                ? undefined
-                : (quote) =>
-                    askWikiNote(
-                      columnTaskId,
-                      column.pageId,
-                      column.key,
-                      quote.sourcePage.title,
-                      quote,
-                    )
-            }
+            onAskSelection={(quote, scope) => {
+              if (scope === "thread") {
+                void askThreadNote(quote, column.key);
+              } else if (columnTaskId !== null) {
+                askWikiNote(
+                  columnTaskId,
+                  column.pageId,
+                  column.key,
+                  quote.sourcePage.title,
+                  quote,
+                );
+              }
+            }}
             {...(props.onWikiPageCreated === undefined
               ? {}
               : { onWikiPageCreated: props.onWikiPageCreated })}
@@ -838,7 +863,12 @@ export const ChatWorkspace = ({
                   {
                     kind: "branch",
                     id: crypto.randomUUID(),
-                    draft: { parentId: props.chat.id, quote, settings },
+                    draft: {
+                      parentId: props.chat.id,
+                      messageId: quote.sourceMessageId,
+                      quote,
+                      settings,
+                    },
                   },
                   MAIN_COLUMN,
                 )
