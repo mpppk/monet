@@ -434,6 +434,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
   const [composerFocusRequest, setComposerFocusRequest] = useState<number>();
   const [chats, setChats] = useState<ChatDto[]>([]);
+  const [chatsLoaded, setChatsLoaded] = useState(false);
   /** スレッドのタイトルの AI での付け直し（#547）。スレッド（groupId）ごとの、生成中・失敗の状態。 */
   const [titleJobs, setTitleJobs] = useState<ReadonlyMap<string, TitleJob>>(
     () => new Map(),
@@ -538,6 +539,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       drafted,
     );
     setChats(next);
+    setChatsLoaded(true);
   }, [api]);
 
   useEffect(() => {
@@ -1399,6 +1401,11 @@ export const App = ({ api }: { api: ApiClient }) => {
                 width={sidebarWidth}
                 chats={listedChats(chats, selectedId)}
                 tasks={tasks ?? []}
+                snoozeNoticesReady={tasks !== undefined && chatsLoaded}
+                onAcknowledgeSnoozeExpiry={async (id, expiredAt) => {
+                  await api.tasks.acknowledgeSnoozeExpiry({ id, expiredAt });
+                  await refreshTasks();
+                }}
                 pinnedTaskIds={pinnedTaskIds}
                 onSetTaskPinned={setTaskPinned}
                 environments={environments}

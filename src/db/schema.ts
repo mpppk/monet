@@ -9,7 +9,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { TASK_PRIORITIES } from "../task/priority.ts";
-import { SNOOZE_TARGETS } from "../task/snooze.ts";
+import { SNOOZE_TARGETS, type SnoozeTarget } from "../task/snooze.ts";
 
 /** 会話のコンテキストの使用量（#245）。getContextUsage({ detail: "summary" }) の答えから、表示に使う部分。 */
 export type ContextUsage = {
@@ -50,6 +50,12 @@ export const TASK_STATUSES = [
   "done",
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export type SnoozeExpiry = {
+  from: TaskStatus;
+  to: SnoozeTarget;
+  expiredAt: number;
+};
 
 /** ノートの公開範囲（#407）。wiki は通常の Wiki、task はタスク限定、thread はスレッド限定。 */
 export const WIKI_SCOPES = ["wiki", "task", "thread"] as const;
@@ -175,6 +181,8 @@ export const tasks = sqliteTable(
     /** スヌーズの終了日時と終了後の状態（#325）。予約がなければ null。 */
     snoozedUntil: integer("snoozed_until", { mode: "timestamp_ms" }),
     snoozeTarget: text("snooze_target", { enum: SNOOZE_TARGETS }),
+    /** 満了時の進捗変更。確認済みになるまで保持する（#582）。 */
+    snoozeExpiry: text("snooze_expiry", { mode: "json" }).$type<SnoozeExpiry>(),
     /** 進捗メモ（任意）。 */
     progressNote: text("progress_note").notNull().default(""),
     /** ゴール（任意）。 */

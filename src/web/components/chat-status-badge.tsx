@@ -47,18 +47,33 @@ export const ChatStatusBadge = ({
 };
 
 /**
- * 左ペインの、まだ見ていない回答の印（ドット）。回答し終えた会話を開くまで出す（#234）。
- * スレッドの行と、そのスレッドを持つタスクの行に出す。
+ * 左ペインの未読・スヌーズ終了の印（#234・#582）。両方に当てはまってもドットは一つ。
  */
-export const UnreadDot = () => (
-  <span
-    role="img"
-    aria-label="新しい回答"
-    title="まだ見ていない回答があります"
-    data-unread
-    className="size-2 shrink-0 rounded-full bg-sky-500"
-  />
-);
+export const SidebarActivityDot = ({
+  unread = true,
+  snoozeAwaiting = false,
+}: {
+  unread?: boolean;
+  snoozeAwaiting?: boolean;
+}) => {
+  const reasons: string[] = [];
+  if (snoozeAwaiting) reasons.push("スヌーズ終了 · 対応待ち");
+  if (unread) reasons.push("新しい回答");
+  const label = reasons.join("。");
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={snoozeAwaiting ? label : "まだ見ていない回答があります"}
+      data-unread={unread || undefined}
+      data-snooze-awaiting={snoozeAwaiting || undefined}
+      className={cn(
+        "size-2 shrink-0 rounded-full",
+        snoozeAwaiting ? "bg-amber-500" : "bg-sky-500",
+      )}
+    />
+  );
+};
 
 /** キャッシュの残りが少ないとみなす時間（#515）。 */
 export const CACHE_SHORT_MS = 10 * 60 * 1000;
