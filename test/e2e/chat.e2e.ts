@@ -903,7 +903,7 @@ test("左ペインのタグの行から、そのタグを付けた新しいタ�
   // A の行から作ると、ダイアログで付くタグが分かり、作ったタスクに手動のタグとして付く
   const dialog = page.getByRole("dialog", { name: "新しいタスク" });
   await addTo("行から作るA");
-  await expect(dialog).toContainText("タグ「行から作るA」を付けます");
+  await expect(dialog.getByText("付けるタグ", { exact: true })).toBeVisible();
   await expect(dialog.locator('[data-tag="行から作るA"]')).toBeVisible();
   await dialog
     .getByRole("textbox", { name: "タスクの名前" })
@@ -3156,7 +3156,9 @@ test("タスクに関連リンクを登録し、開き、編集・削除でき�
   await page.reload();
   await expect(links.getByRole("link", { name: /設計資料/ })).toBeVisible();
   await createTask(page, "別のリンク");
-  await expect(page.getByText("よく開く URL を登録できます")).toBeVisible();
+  await expect(
+    page.getByText("関連リンクはありません。", { exact: true }),
+  ).toBeVisible();
   await openTask(page, "リンクの検証");
   await expect(links.getByRole("link")).toHaveCount(1);
 });
@@ -8034,9 +8036,7 @@ test("環境のタスクは Wiki を共有し、サイドバーで環境ごと�
   const header = page.locator("main > header");
   await header.getByRole("button", { name: "Wiki の概要" }).click();
   const overview = page.getByRole("dialog", { name: "Wiki の概要" });
-  await expect(overview).toContainText(
-    "回答からの用語ノートの自動作成: オン（タスクの設定で変更できます）",
-  );
+  await expect(overview).toContainText("回答からの用語ノートの自動作成: オン");
   const referencing = overview.getByRole("list", {
     name: "この Wiki を参照しているタスク",
   });
@@ -12466,7 +12466,7 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await dialog.getByRole("button", { name: "要約を作成" }).click();
   await expect(summary).toHaveValue(/D: 決めて/);
   await summary.fill("### 結論\n\n- 非同期で進めると決めた（直した）");
-  await dialog.getByRole("button", { name: "マージ" }).click();
+  await dialog.getByRole("button", { name: "マージ", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(side.getByRole("status")).toContainText(
     "「元の会話」にマージしました",
