@@ -86,6 +86,7 @@ import {
   createCodex,
   readCodexRateLimits,
 } from "./provider/codex/codex-language-model.ts";
+import { readLegacyCodexTurns } from "./provider/codex/legacy-turns.ts";
 import { createCopilotClient } from "./provider/copilot/client.ts";
 import { CopilotLanguageModel } from "./provider/copilot/copilot-language-model.ts";
 import {
@@ -596,6 +597,14 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             Result.isSuccess(claudePath) ? claudePath.value : undefined,
           ),
         }),
+        readLegacyCodexTurns: (threadId) =>
+          codexPath === null
+            ? Promise.resolve([])
+            : readLegacyCodexTurns(
+                spawnCodexAppServer(codexPath),
+                version,
+                threadId,
+              ),
         languageModel: (modelId, { agent, stdioMcpServers, ...options }) => {
           if (agent === "codex") {
             return createCodex({

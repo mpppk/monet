@@ -12,6 +12,12 @@ export type BranchPoint = {
   onCreate: (() => void) | undefined;
 };
 
+/** 保存された分岐点を持つ回答だけが分岐できる。 */
+export const canBranchFrom = (message: ChatUIMessage | undefined): boolean =>
+  message?.role === "assistant" &&
+  (message.metadata?.codex !== undefined ||
+    message.metadata?.claudeCode?.lastAssistantUuid !== undefined);
+
 /** 回答の本文の書き出し（「…」で括る）。本文が無ければ空。分岐の起点を示すのに使う（#242）。 */
 export const snippetOf = (message: ChatUIMessage, max: number): string => {
   const text = message.parts
@@ -42,7 +48,7 @@ export const branchPointsOf = (
     .filter((message) => message.role === "assistant")
     .map((message) => ({
       message,
-      branchable: message.metadata?.claudeCode?.lastAssistantUuid !== undefined,
+      branchable: canBranchFrom(message),
       forks: options.forksOf(message.id),
     }))
     .filter(({ branchable, forks }) => branchable || forks.length > 0)

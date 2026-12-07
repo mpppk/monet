@@ -2263,10 +2263,18 @@ export const router = {
       });
     }),
     get: base.input(chatId).handler(async ({ context, input }) => {
-      const { chat, messages } = await unwrapForOrpc(
+      let { chat, messages } = await unwrapForOrpc(
         context.chats.getChat(input.id),
         ERROR_CODES,
       );
+      const recovery = context.chatService.recoverCodexAnchors(chat, messages);
+      if (recovery !== undefined) {
+        await recovery;
+        ({ chat, messages } = await unwrapForOrpc(
+          context.chats.getChat(input.id),
+          ERROR_CODES,
+        ));
+      }
       return { chat: toChatDto(chat), messages: messages.map(toMessageDto) };
     }),
     /**
@@ -3175,6 +3183,15 @@ export const router = {
         }),
       )
       .handler(async ({ context, input }) => {
+        const { chat, messages } = await unwrapForOrpc(
+          context.chats.getChat(input.parentId),
+          ERROR_CODES,
+        );
+        if (
+          messages.find((row) => row.id === input.messageId)?.sdkUuid === null
+        ) {
+          await context.chatService.recoverCodexAnchors(chat, messages);
+        }
         await unwrapForOrpc(
           context.chatService.branch({
             parentId: input.parentId,
