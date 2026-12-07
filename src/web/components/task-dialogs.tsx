@@ -8,6 +8,7 @@ import { DirectoryList } from "./environment-dialogs.tsx";
 import { TagChips } from "./tags.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 /** タスクの名前を入力するダイアログ（作成・名前変更）。 */
 const NameDialog = ({
@@ -217,12 +218,10 @@ const CreateTaskDialog = ({
         if (!next) onClose();
       }}
       title="新しいタスク"
-      description={
-        tag === undefined
-          ? draftFromUrl === undefined
-            ? undefined
-            : "名前の欄に URL を貼って作成すると、リンク先をバックグラウンドで読み取って項目を自動入力します。"
-          : `作ったタスクに、タグ「${tag.title}」を付けます。`
+      help={
+        draftFromUrl === undefined
+          ? undefined
+          : "名前の欄に URL を貼って作成すると、リンク先をバックグラウンドで読み取って項目を自動入力します。"
       }
     >
       <form className="grid gap-4" onSubmit={submit}>
@@ -281,8 +280,19 @@ const CreateTaskDialog = ({
             </span>
           )}
         </label>
-        <label className="grid gap-2 text-sm">
-          <span className="font-medium">環境</span>
+        <div className="grid gap-2 text-sm">
+          <div className="flex items-center gap-1.5">
+            <span className="font-medium">環境</span>
+            <HelpTooltip label="タスクの環境">
+              {chosen === undefined
+                ? "タスクと同じ名前の環境と Wiki を作ります。ディレクトリはあとで環境の設定から追加できます。"
+                : `${chosen.directories.join("、")} で Claude Code が動き、${
+                    chosen.wikiName === null
+                      ? "Wiki は参照しません。"
+                      : `Wiki「${chosen.wikiName}」を参照します。`
+                  }`}
+            </HelpTooltip>
+          </div>
           <select
             className="rounded-md border bg-background px-2 py-1.5"
             aria-label="タスクの環境"
@@ -301,16 +311,7 @@ const CreateTaskDialog = ({
               新しい環境を作る（起動したディレクトリ）
             </option>
           </select>
-          <span className="text-muted-foreground text-xs">
-            {chosen === undefined
-              ? "タスクと同じ名前の環境と Wiki を作ります。ディレクトリはあとで環境の設定から追加できます。"
-              : `${chosen.directories.join("、")} で Claude Code が動き、${
-                  chosen.wikiName === null
-                    ? "Wiki は参照しません。"
-                    : `Wiki「${chosen.wikiName}」を参照します。`
-                }`}
-          </span>
-        </label>
+        </div>
         {error !== undefined && (
           <p role="alert" className="text-destructive text-sm">
             {error}
@@ -531,27 +532,27 @@ export const TaskDialogs = ({
               },
             ] as const
           ).map((option) => (
-            <label
+            <div
               key={option.value}
-              className="flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2 text-sm has-[:checked]:border-primary has-[:checked]:bg-accent/40"
+              className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm has-[:checked]:border-primary has-[:checked]:bg-accent/40"
             >
-              <input
-                type="radio"
-                name="task-wiki-mode"
-                aria-label={option.label}
-                className="mt-1 size-4"
-                value={option.value}
-                checked={activeWikiMode === option.value}
-                disabled={pendingWiki !== undefined || current === undefined}
-                onChange={() => changeWikiMode(option.value)}
-              />
-              <span className="flex flex-col gap-0.5">
+              <label className="flex cursor-pointer items-center gap-2.5">
+                <input
+                  type="radio"
+                  name="task-wiki-mode"
+                  aria-label={option.label}
+                  className="mt-1 size-4"
+                  value={option.value}
+                  checked={activeWikiMode === option.value}
+                  disabled={pendingWiki !== undefined || current === undefined}
+                  onChange={() => changeWikiMode(option.value)}
+                />
                 <span className="font-medium">{option.label}</span>
-                <span className="text-muted-foreground text-xs">
-                  {option.description}
-                </span>
-              </span>
-            </label>
+              </label>
+              <HelpTooltip label={option.label}>
+                {option.description}
+              </HelpTooltip>
+            </div>
           ))}
         </fieldset>
         {wikiErrorTaskId !== undefined && wikiErrorTaskId === current?.id && (
@@ -559,35 +560,51 @@ export const TaskDialogs = ({
             Wiki の設定を保存できませんでした。
           </p>
         )}
-        <label className="flex items-start gap-3">
-          <input
-            type="checkbox"
-            className="mt-1 size-4"
-            checked={autoTerms ?? current?.autoTerms ?? false}
-            onChange={(event) => {
-              if (current === undefined) return;
-              const enabled = event.target.checked;
-              // 保存を待たずに表示を変え、失敗したら戻す
-              setAutoTerms(enabled);
-              onSetAutoTerms(current.id, enabled)
-                .catch(() => {})
-                .finally(() => setAutoTerms(undefined));
-            }}
-          />
-          <span className="flex flex-col gap-1">
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center gap-3">
+            <input
+              type="checkbox"
+              className="mt-1 size-4"
+              checked={autoTerms ?? current?.autoTerms ?? false}
+              onChange={(event) => {
+                if (current === undefined) return;
+                const enabled = event.target.checked;
+                // 保存を待たずに表示を変え、失敗したら戻す
+                setAutoTerms(enabled);
+                onSetAutoTerms(current.id, enabled)
+                  .catch(() => {})
+                  .finally(() => setAutoTerms(undefined));
+              }}
+            />
             <span className="font-medium text-sm">
               回答から用語ノートを自動で作る
             </span>
-            <span className="text-muted-foreground text-xs">
-              このタスクのスレッドで回答が終わるたびに、Claude（haiku）を追加で
-              1 回呼び出して重要な用語を取り出し、Wiki
-              に用語ノートを作ります。その分、サブスクリプションの利用枠（API
-              キーの場合は料金）を少し消費します。既存のノートは書き換えません。
-            </span>
-          </span>
-        </label>
-        <label className="grid gap-2 text-sm">
-          <span className="font-medium">環境</span>
+          </label>
+          <HelpTooltip label="用語ノートの自動作成">
+            このタスクのスレッドで回答が終わるたびに、Claude（haiku）を追加で 1
+            回呼び出して重要な用語を取り出し、Wiki
+            に用語ノートを作ります。その分、サブスクリプションの利用枠（API
+            キーの場合は料金）を少し消費します。既存のノートは書き換えません。
+          </HelpTooltip>
+        </div>
+        <div className="grid gap-2 text-sm">
+          <div className="flex items-center gap-1.5">
+            <span className="font-medium">環境</span>
+            {currentEnvironment !== undefined && (
+              <HelpTooltip label="タスクの環境">
+                {activeWikiMode === "task"
+                  ? "別の環境に移しても、タスク限定 Wiki を使い続けます。"
+                  : activeWikiMode === "both"
+                    ? currentEnvironment.wikiName === null
+                      ? "この環境は Wiki を使っていないため、現在はタスク限定 Wiki を利用します。Wiki のある環境に移すと、環境の Wiki も併用できます。"
+                      : `環境の Wiki「${currentEnvironment.wikiName}」とタスク限定 Wiki を併用します。別の環境に移すと、環境の Wiki は移った環境のものに切り替わります。`
+                    : currentEnvironment.wikiName === null
+                      ? "この環境は Wiki を使っていません。"
+                      : `Wiki「${currentEnvironment.wikiName}」を参照します。別の環境に移すと、移った環境の Wiki を使います。`}
+                作ったスレッドの作業ディレクトリはそのままです。
+              </HelpTooltip>
+            )}
+          </div>
           <select
             className="rounded-md border bg-background px-2 py-1.5"
             aria-label="タスクの環境"
@@ -609,26 +626,12 @@ export const TaskDialogs = ({
               </option>
             ))}
           </select>
-          {currentEnvironment !== undefined && (
-            <span className="text-muted-foreground text-xs">
-              {activeWikiMode === "task"
-                ? "別の環境に移しても、タスク限定 Wiki を使い続けます。"
-                : activeWikiMode === "both"
-                  ? currentEnvironment.wikiName === null
-                    ? "この環境は Wiki を使っていないため、現在はタスク限定 Wiki を利用します。Wiki のある環境に移すと、環境の Wiki も併用できます。"
-                    : `環境の Wiki「${currentEnvironment.wikiName}」とタスク限定 Wiki を併用します。別の環境に移すと、環境の Wiki は移った環境のものに切り替わります。`
-                  : currentEnvironment.wikiName === null
-                    ? "この環境は Wiki を使っていません。"
-                    : `Wiki「${currentEnvironment.wikiName}」を参照します。別の環境に移すと、移った環境の Wiki を使います。`}
-              作ったスレッドの作業ディレクトリはそのままです。
-            </span>
-          )}
           {moveError !== undefined && (
             <span role="alert" className="text-destructive text-xs">
               {moveError}
             </span>
           )}
-        </label>
+        </div>
         {current !== undefined && (
           <TaskDirectorySettings
             key={current.id}
@@ -773,7 +776,7 @@ export const AddThreadsDialog = ({
         }
       }}
       title="既存のスレッドを追加"
-      description={`未所属のスレッドを「${taskName}」に追加します。過去のメッセージはそのまま引き継がれます。`}
+      help={`未所属のスレッドを「${taskName}」に追加します。過去のメッセージはそのまま引き継がれます。`}
     >
       {candidates.length === 0 ? (
         <p className="text-muted-foreground text-sm">

@@ -1,0 +1,131 @@
+import { CircleHelp } from "lucide-react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+
+const VIEWPORT_MARGIN = 8;
+
+/** 機能の説明を見出しや入力欄の横から開く。 */
+export const HelpTooltip = ({
+  label,
+  children,
+  descriptionId,
+}: {
+  label: string;
+  children: ReactNode;
+  descriptionId?: string | undefined;
+}) => {
+  const id = useId();
+  const tooltipId = descriptionId ?? id;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const tooltip = useRef<HTMLSpanElement>(null);
+  const leave = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const open = (hovered || focused) && !dismissed;
+
+  const enter = () => {
+    clearTimeout(leave.current);
+    setDismissed(false);
+    setHovered(true);
+  };
+  const exit = () => {
+    clearTimeout(leave.current);
+    leave.current = setTimeout(() => setHovered(false), 150);
+  };
+  useEffect(() => () => clearTimeout(leave.current), []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      if (trigger.current === null || tooltip.current === null) return;
+      const anchor = trigger.current.getBoundingClientRect();
+      const panel = tooltip.current;
+      const { height, width } = panel.getBoundingClientRect();
+      const scroller = trigger.current.closest('[role="dialog"]');
+      const clip = scroller?.getBoundingClientRect();
+      panel.style.visibility =
+        clip !== undefined &&
+        (anchor.bottom <= clip.top || anchor.top >= clip.bottom)
+          ? "hidden"
+          : "visible";
+      const left = Math.max(
+        VIEWPORT_MARGIN,
+        Math.min(anchor.left, window.innerWidth - width - VIEWPORT_MARGIN),
+      );
+      const below = anchor.bottom + VIEWPORT_MARGIN;
+      const top =
+        below + height <= window.innerHeight - VIEWPORT_MARGIN
+          ? below
+          : Math.max(VIEWPORT_MARGIN, anchor.top - height - VIEWPORT_MARGIN);
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    if (tooltip.current !== null) observer.observe(tooltip.current);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      event.preventDefault();
+      setDismissed(true);
+    };
+    window.addEventListener("keydown", dismiss, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("keydown", dismiss, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={`${label}の説明`}
+        aria-describedby={tooltipId}
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        onMouseEnter={enter}
+        onMouseLeave={exit}
+        onFocus={() => {
+          setFocused(true);
+          setDismissed(false);
+        }}
+        onBlur={() => setFocused(false)}
+        onClick={() => setDismissed(false)}
+      >
+        <CircleHelp className="size-4" aria-hidden />
+      </button>
+      {open ? (
+        createPortal(
+          <span
+            id={tooltipId}
+            ref={tooltip}
+            role="tooltip"
+            className="pointer-events-auto fixed z-[60] w-max max-w-[min(22rem,calc(100vw-1rem))] whitespace-normal rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg"
+            onMouseEnter={enter}
+            onMouseLeave={exit}
+          >
+            {children}
+          </span>,
+          document.body,
+        )
+      ) : (
+        <span id={tooltipId} hidden>
+          {children}
+        </span>
+      )}
+    </>
+  );
+};

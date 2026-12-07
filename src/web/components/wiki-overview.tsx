@@ -3,6 +3,7 @@ import { useState } from "react";
 import { cn } from "../lib/utils.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 /** この Wiki を参照しているタスク。 */
 export type WikiReferencingTask = { id: string; name: string };
@@ -45,6 +46,11 @@ export const WikiOverviewButton = ({
         onOpenChange={setOpen}
         title="Wiki の概要"
         description={`Wiki: ${wikiName}`}
+        help={
+          tasks.length > 1
+            ? "ノートの変更は、参照しているすべてのタスクに反映されます。"
+            : undefined
+        }
       >
         <div className="flex flex-col gap-3 text-sm">
           <div className="flex flex-col gap-1">
@@ -86,18 +92,15 @@ export const WikiOverviewButton = ({
                 ))}
               </ul>
             )}
-            {tasks.length > 1 && (
-              <p className="text-muted-foreground text-xs">
-                ノートの変更は、参照しているすべてのタスクに反映されます。
-              </p>
-            )}
           </div>
-          <p>
-            回答からの用語ノートの自動作成: {autoTerms ? "オン" : "オフ"}
-            <span className="text-muted-foreground">
-              （タスクの設定で変更できます）
+          <div className="flex items-center gap-1.5">
+            <span>
+              回答からの用語ノートの自動作成: {autoTerms ? "オン" : "オフ"}
             </span>
-          </p>
+            <HelpTooltip label="用語ノートの自動作成">
+              タスクの設定で変更できます。
+            </HelpTooltip>
+          </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>

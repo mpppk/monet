@@ -5,6 +5,7 @@ import { branchLabel } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 type Draft = {
   summary: string;
@@ -148,7 +149,7 @@ export const MergeBranchDialog = ({
         onOpenChange(next);
       }}
       title="分岐をマージ"
-      description={`「${branchLabel(source)}」のやり取りを AI で要約し、取り込み先の会話の末尾に足します。取り込み先と共有している履歴は要約しません。`}
+      help={`「${branchLabel(source)}」のやり取りを AI で要約し、取り込み先の会話の末尾に足します。取り込み先と共有している履歴は要約しません。`}
       className="max-w-2xl"
     >
       <div className="flex flex-col gap-1.5">
@@ -192,9 +193,16 @@ export const MergeBranchDialog = ({
 
       {draft !== undefined && (
         <div className="flex flex-col gap-1.5">
-          <label htmlFor={summaryId} className="font-medium text-sm">
-            要約（{draft.questionCount} 件の質問。直してからマージできます）
-          </label>
+          <div className="flex items-center gap-1.5">
+            <label htmlFor={summaryId} className="font-medium text-sm">
+              要約（{draft.questionCount} 件の質問。直してからマージできます）
+            </label>
+            <HelpTooltip label="マージした要約">
+              マージすると「{target === undefined ? "" : branchLabel(target)}
+              」の末尾に足し、その会話で次に送るときに Claude
+              へ渡します。回答の生成は始めません。
+            </HelpTooltip>
+          </div>
           <textarea
             id={summaryId}
             className="min-h-56 w-full resize-y rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -202,11 +210,6 @@ export const MergeBranchDialog = ({
             disabled={phase.kind === "merging"}
             onChange={(event) => setSummary(event.target.value)}
           />
-          <p className="text-muted-foreground text-xs">
-            マージすると「{target === undefined ? "" : branchLabel(target)}
-            」の末尾に足し、その会話で次に送るときに Claude
-            へ渡します。回答の生成は始めません。
-          </p>
         </div>
       )}
 

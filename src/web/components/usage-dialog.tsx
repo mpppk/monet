@@ -239,7 +239,7 @@ export const UsageDialog = ({
         if (!next) onClose();
       }}
       title="使用量"
-      description="Claude などを呼んだときのトークンの使用量を、処理の種類・モデルごとに出します。費用はサブスクリプションでは実際の請求ではなく、SDK が返す目安です。"
+      help="Claude などを呼んだときのトークンの使用量を、処理の種類・モデルごとに出します。費用はサブスクリプションでは実際の請求ではなく、SDK が返す目安です。"
       className="max-w-5xl"
     >
       <label className="flex items-center gap-2 text-sm">

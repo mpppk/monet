@@ -297,7 +297,7 @@ const CheckpointDialog = ({
         if (!next) onClose();
       }}
       title="チェックポイント"
-      description="Wiki 全体の状態を残しておき、あとでその時点に戻せます。Claude が Wiki を変更する回答の前にも、自動で作ります。"
+      help="Wiki 全体の状態を残しておき、あとでその時点に戻せます。Claude が Wiki を変更する回答の前にも、自動で作ります。"
     >
       <form className="flex items-center gap-2" onSubmit={create}>
         <input

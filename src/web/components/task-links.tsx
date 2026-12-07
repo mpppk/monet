@@ -6,6 +6,7 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { RelatedLinkWithPreview } from "./link-preview.tsx";
 import { RelatedLinksList } from "./related-links-list.tsx";
 import { Button } from "./ui/button.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 /** http / https の URL か（サーバでも同じ検証をする）。 */
 export const isHttpUrl = (value: string): boolean =>
@@ -220,18 +221,23 @@ export const TaskLinks = ({
 
   return (
     <section aria-labelledby="task-links" className="flex flex-col gap-3">
-      <h2
-        id="task-links"
-        className="flex items-center gap-2 font-semibold text-base"
-      >
-        <Link2 className="size-4" />
-        関連リンク
-      </h2>
+      <div className="flex items-center gap-1.5">
+        <h2
+          id="task-links"
+          className="flex items-center gap-2 font-semibold text-base"
+        >
+          <Link2 className="size-4" />
+          関連リンク
+        </h2>
+        <HelpTooltip label="関連リンク">
+          リポジトリや設計資料など、よく開く URL を登録できます。
+        </HelpTooltip>
+      </div>
       {links === undefined ? (
         <p className="text-muted-foreground text-sm">読み込み中…</p>
       ) : links.length === 0 ? (
         <p className="text-muted-foreground text-sm">
-          リポジトリや設計資料など、よく開く URL を登録できます。
+          関連リンクはありません。
         </p>
       ) : (
         <RelatedLinksList

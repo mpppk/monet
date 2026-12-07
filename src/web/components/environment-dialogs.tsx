@@ -3,6 +3,7 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import type { EnvironmentDto, WikiDto } from "../../router.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 /**
  * 環境の作成・変更で送る値。wikiId が null なら Wiki を使わない（#232）。
@@ -101,7 +102,14 @@ export const DirectoryList = ({
       className="grid min-w-0 grid-cols-1 gap-2 text-sm"
       disabled={disabled}
     >
-      <legend className="mb-1 font-medium">{legend}</legend>
+      <legend className="mb-1 font-medium">
+        <span className="flex items-center gap-1.5">
+          {legend}
+          {note !== undefined && (
+            <HelpTooltip label={legend}>{note}</HelpTooltip>
+          )}
+        </span>
+      </legend>
       {directories.length === 0 ? (
         !additionalOnly && (
           <p className="text-muted-foreground text-xs">
@@ -228,7 +236,6 @@ export const DirectoryList = ({
           {pickError}
         </p>
       )}
-      <span className="text-muted-foreground text-xs">{note}</span>
     </fieldset>
   );
 };
@@ -333,7 +340,7 @@ const EnvironmentFormDialog = ({
         if (!next) onClose();
       }}
       title={editing ? "環境の設定" : "新しい環境"}
-      description="環境は、Claude Code が作業するディレクトリと、回答で参照する Wiki（使わないこともできます）の組み合わせです。タスクは 1 つの環境に属します。"
+      help="環境は、Claude Code が作業するディレクトリと、回答で参照する Wiki（使わないこともできます）の組み合わせです。タスクは 1 つの環境に属します。"
     >
       <form className="grid min-w-0 grid-cols-1 gap-4" onSubmit={submit}>
         <input
@@ -349,8 +356,13 @@ const EnvironmentFormDialog = ({
           onChange={setDirectories}
           onPick={onPickDirectory}
         />
-        <label className="grid min-w-0 grid-cols-1 gap-1 text-sm">
-          <span className="font-medium">説明（任意）</span>
+        <div className="grid min-w-0 grid-cols-1 gap-1 text-sm">
+          <div className="flex items-center gap-1.5">
+            <span className="font-medium">説明（任意）</span>
+            <HelpTooltip label="環境の目的">
+              環境の目的や扱うテーマ。回答から用語ノートを自動作成するとき、このテーマに沿った語を選びます。
+            </HelpTooltip>
+          </div>
           <textarea
             className="min-h-16 resize-y rounded-md border bg-background px-3 py-2 text-sm"
             aria-label="環境の説明"
@@ -360,12 +372,20 @@ const EnvironmentFormDialog = ({
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
-          <span className="text-muted-foreground text-xs">
-            環境の目的や扱うテーマ。回答から用語ノートを自動作成するとき、このテーマに沿った語を選びます。
-          </span>
-        </label>
+        </div>
         <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-sm">
-          <legend className="mb-1 font-medium">Wiki</legend>
+          <legend className="mb-1 font-medium">
+            <span className="flex items-center gap-1.5">
+              Wiki
+              <HelpTooltip label="環境の Wiki">
+                {wikiMode === "none"
+                  ? editing && environment.wikiId !== null
+                    ? "環境のタスクのスレッドは、Wiki を参照せず、用語ノートも作りません。今の Wiki とノートは消えずに残り、あとで選び直せます。"
+                    : "環境のタスクのスレッドは、Wiki を参照せず、用語ノートも作りません。あとから Wiki を使うように変えられます。"
+                  : "環境のタスクのスレッドは、この Wiki のノートを回答の参照資料に使い、用語ノートもこの Wiki に作ります。同じ Wiki をほかの環境と共有することもできます。"}
+              </HelpTooltip>
+            </span>
+          </legend>
           <label className="flex items-center gap-2">
             <input
               type="radio"
@@ -435,13 +455,6 @@ const EnvironmentFormDialog = ({
             />
             Wiki を使わない
           </label>
-          <span className="text-muted-foreground text-xs">
-            {wikiMode === "none"
-              ? editing && environment.wikiId !== null
-                ? "環境のタスクのスレッドは、Wiki を参照せず、用語ノートも作りません。今の Wiki とノートは消えずに残り、あとで選び直せます。"
-                : "環境のタスクのスレッドは、Wiki を参照せず、用語ノートも作りません。あとから Wiki を使うように変えられます。"
-              : "環境のタスクのスレッドは、この Wiki のノートを回答の参照資料に使い、用語ノートもこの Wiki に作ります。同じ Wiki をほかの環境と共有することもできます。"}
-          </span>
         </fieldset>
         {error !== undefined && (
           <p role="alert" className="text-destructive text-sm">
