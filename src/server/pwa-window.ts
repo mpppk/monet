@@ -170,24 +170,3 @@ export const trackPwaWindow = async (
     },
   };
 };
-
-/**
- * Ctrl+C（SIGINT）・SIGTERM で終了するとき、今回開いた PWA のウィンドウを閉じてから終了する。
- * 閉じられなくても終了する。2 回目のシグナルでは待たずに終了する。
- */
-export const closePwaOnExit = (
-  tracker: Pick<PwaWindowTracker, "close">,
-  target: Pick<NodeJS.Process, "on" | "exit"> = process,
-) => {
-  let closing = false;
-  const onSignal = (code: number) => () => {
-    if (closing) target.exit(code);
-    closing = true;
-    void tracker
-      .close()
-      .catch(() => 0)
-      .finally(() => target.exit(code));
-  };
-  target.on("SIGINT", onSignal(130));
-  target.on("SIGTERM", onSignal(143));
-};
