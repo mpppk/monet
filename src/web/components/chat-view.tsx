@@ -3465,6 +3465,7 @@ export const ChatView = ({
               {showRateLimit && (
                 <RateLimitBadge
                   api={api}
+                  agent={agent}
                   activity={`${messages.length}:${status}`}
                 />
               )}

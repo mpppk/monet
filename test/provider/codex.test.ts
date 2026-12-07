@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
+import { Result } from "@praha/byethrow";
 import { streamText } from "ai";
 import {
   type CodexModel,
@@ -9,11 +10,15 @@ import {
   probeCodex,
   toModelInfos,
 } from "../../src/agents/status.ts";
+import type { RateLimitSnapshot } from "../../src/chat/rate-limit.ts";
 import {
   type AppServerProcess,
   codexVersionOf,
 } from "../../src/provider/codex/app-server.ts";
-import { createCodex } from "../../src/provider/codex/codex-language-model.ts";
+import {
+  createCodex,
+  readCodexRateLimits,
+} from "../../src/provider/codex/codex-language-model.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: 台本の JSON-RPC メッセージは形を決めずに扱う
 type Json = any;
@@ -605,5 +610,105 @@ describe("Codex の状態（#265）", () => {
       toModelInfos([codexModel("gpt-6-sol", { isDefault: true })])[0]
         ?.supportsEffort,
     ).toBe(false);
+  });
+});
+
+describe("Codex の利用枠（#549）", () => {
+  test("readCodexRateLimits は account/rateLimits/read の応答を RateLimitSnapshot に変換する", async () => {
+    const server = fakeAppServer((message) => {
+      if (message.method === "account/rateLimits/read") {
+        return {
+          rateLimits: {
+            limitId: "codex",
+            primary: {
+              usedPercent: 30,
+              windowDurationMins: 300,
+              resetsAt: 1795494000,
+            },
+            secondary: {
+              usedPercent: 55,
+              windowDurationMins: 10080,
+              resetsAt: 1795633200,
+            },
+          },
+        };
+      }
+      return undefined;
+    });
+    const result = await readCodexRateLimits({
+      spawn: server.spawn,
+      clientVersion: "0",
+      now: () => 1000,
+    });
+    expect(Result.isSuccess(result)).toBe(true);
+    if (Result.isFailure(result)) return;
+    expect(result.value).toEqual({
+      observedAt: 1000,
+      status: "allowed",
+      rateLimitType: "five_hour",
+      resetsAt: 1795494000_000,
+      windows: [
+        {
+          type: "five_hour",
+          windowDurationMins: 300,
+          utilization: 0.3,
+          resetsAt: 1795494000_000,
+          status: "allowed",
+        },
+        {
+          type: "seven_day",
+          windowDurationMins: 10080,
+          utilization: 0.55,
+          resetsAt: 1795633200_000,
+          status: "allowed",
+        },
+      ],
+    });
+    expect(server.requests.map((r) => r.method)).toContain(
+      "account/rateLimits/read",
+    );
+  });
+
+  test("回答完了後に account/rateLimits/read を読んで onRateLimit を呼ぶ", async () => {
+    const observed: RateLimitSnapshot[] = [];
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "thread/start") return { thread: { id: "th" } };
+      if (message.method === "turn/start") {
+        setTimeout(() => {
+          send({
+            method: "turn/completed",
+            params: {
+              threadId: "th",
+              turn: { id: "t1", status: "completed", error: null },
+            },
+          });
+        }, 0);
+        return { turn: { id: "t1" } };
+      }
+      if (message.method === "account/rateLimits/read") {
+        return {
+          rateLimits: {
+            primary: {
+              usedPercent: 48,
+              windowDurationMins: 180,
+              resetsAt: 1795494000,
+            },
+          },
+        };
+      }
+      return undefined;
+    });
+    await collect(
+      createCodex({
+        spawn: server.spawn,
+        onRateLimit: (snapshot) => observed.push(snapshot),
+      })("gpt-test"),
+    );
+    expect(observed).toHaveLength(1);
+    expect(observed[0]?.windows[0]).toMatchObject({
+      type: "mins_180",
+      windowDurationMins: 180,
+      utilization: 0.48,
+    });
   });
 });

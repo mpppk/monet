@@ -6,6 +6,8 @@ export type RateLimitStatus = "allowed" | "allowed_warning" | "rejected";
 export type RateLimitWindow = {
   /** five_hour / seven_day / seven_day_opus など。 */
   type: string;
+  /** 枠の時間幅（分）。Codex のように応答で時間幅が返る場合に保持する（#549）。 */
+  windowDurationMins?: number | null;
   /** 使った割合（0〜1）。分からなければ null。 */
   utilization: number | null;
   /** リセットされる時刻（エポックミリ秒）。分からなければ null。 */
@@ -83,6 +85,92 @@ export const normalizeRateLimit = (
     status: statusOf(info.status) ?? "allowed",
     rateLimitType: info.rateLimitType ?? null,
     resetsAt: toMs(info.resetsAt),
+    windows,
+  };
+};
+
+const CODEX_WARNING_PERCENT = 80;
+
+const codexWindowTypeOf = (
+  slot: "primary" | "secondary",
+  durationMins: number | null,
+): string => {
+  if (durationMins === 300) return "five_hour";
+  if (durationMins === 10080) return "seven_day";
+  return durationMins !== null && durationMins > 0
+    ? `mins_${durationMins}`
+    : slot;
+};
+
+const parseCodexWindow = (
+  slot: "primary" | "secondary",
+  raw: unknown,
+): RateLimitWindow | undefined => {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const record = raw as Record<string, unknown>;
+  const usedPercent = numberOf(record.usedPercent);
+  const rawDuration = numberOf(record.windowDurationMins);
+  const durationMins =
+    rawDuration !== null && rawDuration > 0 ? Math.round(rawDuration) : null;
+  const resetsAt = toMs(record.resetsAt);
+  if (usedPercent === null && resetsAt === null && durationMins === null) {
+    return undefined;
+  }
+  const utilization =
+    usedPercent === null ? null : Math.max(0, usedPercent) / 100;
+  const status: RateLimitStatus | null =
+    usedPercent === null
+      ? null
+      : usedPercent >= 100
+        ? "rejected"
+        : usedPercent >= CODEX_WARNING_PERCENT
+          ? "allowed_warning"
+          : "allowed";
+  return {
+    type: codexWindowTypeOf(slot, durationMins),
+    windowDurationMins: durationMins,
+    utilization,
+    resetsAt,
+    status,
+  };
+};
+
+/**
+ * Codex App Server の `account/rateLimits/read` の応答（または `account/rateLimits/updated` 通知）を、
+ * 共通の RateLimitSnapshot に変換する（#549）。
+ * 枠が 1 つも読めなければ null。
+ */
+export const normalizeCodexRateLimits = (
+  raw: unknown,
+  observedAt: number,
+): RateLimitSnapshot | null => {
+  if (typeof raw !== "object" || raw === null) return null;
+  const root = raw as Record<string, unknown>;
+  const bucket =
+    typeof root.rateLimits === "object" && root.rateLimits !== null
+      ? (root.rateLimits as Record<string, unknown>)
+      : root;
+  const windows = [
+    parseCodexWindow("primary", bucket.primary),
+    parseCodexWindow("secondary", bucket.secondary),
+  ].filter((window): window is RateLimitWindow => window !== undefined);
+  if (windows.length === 0) return null;
+
+  const ordinaryDisallowed = root.ordinaryUsageAllowed === false;
+  const rejectedWindow = windows.find((w) => w.status === "rejected");
+  const warningWindow = windows.find((w) => w.status === "allowed_warning");
+  const status: RateLimitStatus =
+    ordinaryDisallowed || rejectedWindow !== undefined
+      ? "rejected"
+      : warningWindow !== undefined
+        ? "allowed_warning"
+        : "allowed";
+  const focus = rejectedWindow ?? windows[0];
+  return {
+    observedAt,
+    status,
+    rateLimitType: focus?.type ?? null,
+    resetsAt: focus?.resetsAt ?? null,
     windows,
   };
 };
