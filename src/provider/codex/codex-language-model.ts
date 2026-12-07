@@ -30,7 +30,7 @@ import { extractLatestUserPrompt } from "../convert-prompt.ts";
 import { PROVIDER_NAME } from "../types.ts";
 import {
   type CodexAppServer,
-  type CodexAppServerError,
+  CodexAppServerError,
   connectCodex,
   type SpawnAppServer,
   spawnCodexAppServer,
@@ -389,7 +389,11 @@ export class CodexLanguageModel implements LanguageModelV4 {
             }
             case "turn/completed": {
               const turn = params.turn as
-                | { status?: string; error?: { message?: string } | null }
+                | {
+                    id?: string;
+                    status?: string;
+                    error?: { message?: string } | null;
+                  }
                 | undefined;
               for (const id of [...open.keys()]) close(id);
               if (turn?.status === "failed" && !failed) {
@@ -410,7 +414,12 @@ export class CodexLanguageModel implements LanguageModelV4 {
                   },
                   usage,
                   providerMetadata: {
-                    [CODEX_PROVIDER_NAME]: { threadId: threadId ?? null },
+                    [CODEX_PROVIDER_NAME]: {
+                      threadId: threadId ?? null,
+                      ...(turn?.status === "completed" && turn.id !== undefined
+                        ? { turnId: turn.id }
+                        : {}),
+                    },
                   },
                 });
               }
@@ -505,15 +514,30 @@ export class CodexLanguageModel implements LanguageModelV4 {
                   },
                 }),
           };
-          const thread = await (call.sessionId === undefined
-            ? app.request<{ thread: { id: string } }>(
-                "thread/start",
-                threadParams,
-              )
-            : app.request<{ thread: { id: string } }>("thread/resume", {
-                threadId: call.sessionId,
-                ...threadParams,
-              }));
+          const method =
+            call.sessionId === undefined
+              ? "thread/start"
+              : call.forkSession
+                ? "thread/fork"
+                : "thread/resume";
+          if (method === "thread/fork" && call.resumeSessionAt === undefined) {
+            enqueue({
+              type: "error",
+              error: new CodexAppServerError({
+                detail: "Codex の分岐点を特定できませんでした。",
+              }),
+            });
+            return;
+          }
+          const thread = await app.request<{ thread: { id: string } }>(method, {
+            ...threadParams,
+            ...(call.sessionId === undefined
+              ? {}
+              : { threadId: call.sessionId }),
+            ...(method === "thread/fork"
+              ? { lastTurnId: call.resumeSessionAt, excludeTurns: true }
+              : {}),
+          });
           if (Result.isFailure(thread)) {
             if (!signal?.aborted) {
               enqueue({ type: "error", error: thread.error });
@@ -521,7 +545,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
             return;
           }
           threadId = thread.value.thread.id;
-          if (includeRaw && call.sessionId === undefined) {
+          if (includeRaw && method !== "thread/resume") {
             // ChatService は system/init のセッション ID を会話に保存する
             enqueue({
               type: "raw",

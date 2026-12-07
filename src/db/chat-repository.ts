@@ -21,6 +21,7 @@ import {
   questionTextOf,
   quotesOf,
 } from "../chat/quote.ts";
+import type { CodexTurnAnchor } from "../provider/codex/turn-anchor.ts";
 import type { PromptCacheObservation } from "../provider/map-stream.ts";
 import type { Db } from "./index.ts";
 import {
@@ -631,6 +632,30 @@ export const createChatRepository = (db: Db) => {
           }),
         ),
         Result.andThen((row) => requireChat(row, chatId)),
+      ),
+
+    /** 内容を照合できた既存の Codex の回答に分岐点を保存する（#562）。 */
+    saveCodexAnchor: (
+      chatId: string,
+      messageId: string,
+      anchor: CodexTurnAnchor,
+    ): Result.Result<MessageRow | undefined, DatabaseError> =>
+      run(() =>
+        db
+          .update(messages)
+          .set({
+            sdkUuid: anchor.turnId,
+            metadata: sql`json_set(coalesce(${messages.metadata}, '{}'), '$.codex', json(${JSON.stringify(anchor)}))`,
+          })
+          .where(
+            and(
+              eq(messages.chatId, chatId),
+              eq(messages.id, messageId),
+              isNull(messages.sdkUuid),
+            ),
+          )
+          .returning()
+          .get(),
       ),
 
     /**

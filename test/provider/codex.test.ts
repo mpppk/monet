@@ -217,6 +217,55 @@ describe("Codex の LanguageModel（#265）", () => {
     expect(parts.some((p) => p.type === "raw")).toBe(false);
   });
 
+  test("指定した完了ターンから fork し、分岐先の ID でターンを始める", async () => {
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "thread/fork") {
+        return { thread: { id: "forked" } };
+      }
+      if (message.method === "turn/start") {
+        setTimeout(
+          () =>
+            send({
+              method: "turn/completed",
+              params: {
+                threadId: "forked",
+                turn: { id: "new-turn", status: "completed" },
+              },
+            }),
+          0,
+        );
+        return { turn: { id: "new-turn" } };
+      }
+      return undefined;
+    });
+    const parts = await collect(
+      createCodex({ spawn: server.spawn })("default"),
+      {
+        sessionId: "source",
+        resumeSessionAt: "source-turn",
+        forkSession: true,
+      },
+    );
+    expect(
+      server.requests.find((r) => r.method === "thread/fork")?.params,
+    ).toMatchObject({
+      threadId: "source",
+      lastTurnId: "source-turn",
+      excludeTurns: true,
+    });
+    expect(
+      server.requests.find((r) => r.method === "turn/start")?.params.threadId,
+    ).toBe("forked");
+    expect(parts.find((p) => p.type === "raw")?.rawValue).toMatchObject({
+      type: "system",
+      subtype: "init",
+      session_id: "forked",
+    });
+    expect(parts.find((p) => p.type === "finish-step")).toMatchObject({
+      providerMetadata: { codex: { threadId: "forked", turnId: "new-turn" } },
+    });
+  });
+
   test("タスク管理スレッドの monet のツール（#554）を、thread/resume の config で MCP サーバとして渡す", async () => {
     const server = fakeAppServer((message, send) => {
       if (message.method === "thread/resume") {

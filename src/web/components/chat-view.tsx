@@ -71,6 +71,7 @@ import {
 } from "../lib/answer-toggle.ts";
 import {
   branchPointsOf,
+  canBranchFrom,
   forkOriginOf,
   snippetOf,
 } from "../lib/branch-points.ts";
@@ -419,10 +420,7 @@ const MessageView = ({
   // 回答の中のタスクへのリンク（#363）
   const taskLinks = useContext(TaskLinksContext);
   const parentWikiTerms = useContext(WikiTermsContext);
-  const answerBranchable =
-    message.role === "assistant" &&
-    !streaming &&
-    message.metadata?.claudeCode?.lastAssistantUuid !== undefined;
+  const answerBranchable = !streaming && canBranchFrom(message);
   const openSource = useMemo<WikiPaneOpenSource>(
     () => ({
       chatId,
@@ -1648,9 +1646,7 @@ export const ChatView = ({
       ? selectedTurn?.answers.find((m) => m.id === selectedMessageId)
       : undefined;
   /** 選んだ回答から分岐できるか（分岐元の回答の位置が分かるか）。 */
-  const branchable =
-    selection !== undefined &&
-    selectedAnswer?.metadata?.claudeCode?.lastAssistantUuid !== undefined;
+  const branchable = selection !== undefined && canBranchFrom(selectedAnswer);
   const selectedQuote = (): AnswerQuote | undefined =>
     selection === undefined
       ? undefined
@@ -1972,7 +1968,7 @@ export const ChatView = ({
       ? busy
         ? "生成が終わった回答がまだありません。最初の回答が終わってから送ってください。"
         : "分岐元の回答がまだありません。回答が届いてから送ってください。"
-      : branchBase.metadata?.claudeCode?.lastAssistantUuid === undefined
+      : !canBranchFrom(branchBase)
         ? "この回答からは分岐できません。"
         : creatingBranch
           ? "分岐を作成しています。"

@@ -28,6 +28,14 @@ import {
 } from "../environment/directories.ts";
 import type { StdioMcpServer } from "../mcp/command.ts";
 import {
+  legacyCodexAnchors,
+  type ReadLegacyCodexTurns,
+} from "../provider/codex/legacy-turns.ts";
+import {
+  type CodexTurnAnchor,
+  codexTurnAnchorOf,
+} from "../provider/codex/turn-anchor.ts";
+import {
   type ClaudeCodeProviderMetadata,
   PROVIDER_NAME,
 } from "../provider/index.ts";
@@ -118,6 +126,7 @@ export type ChatMessageMetadata = {
   automaticCompaction?: AutomaticCompaction;
   model?: string;
   claudeCode?: ClaudeCodeProviderMetadata;
+  codex?: CodexTurnAnchor;
   usage?: {
     inputTokens: number | undefined;
     outputTokens: number | undefined;
@@ -342,6 +351,7 @@ export const createChatService = (deps: {
    */
   taskContext?: TaskContextBuilder;
   readWikiPage?: WikiPageReader;
+  readLegacyCodexTurns?: ReadLegacyCodexTurns;
   /** タスクが属する環境のディレクトリ（追加のディレクトリとして渡す）。 */
   directoriesOf?: (taskId: string) => string[] | undefined;
   /** タスクだけに追加で設定したディレクトリ（#527）。 */
@@ -691,7 +701,10 @@ export const createChatService = (deps: {
                   finishMetadata = part.providerMetadata?.[PROVIDER_NAME] as
                     | ClaudeCodeProviderMetadata
                     | undefined;
-                  return { claudeCode: finishMetadata };
+                  const codex = codexTurnAnchorOf(part.providerMetadata?.codex);
+                  return codex === undefined
+                    ? { claudeCode: finishMetadata }
+                    : { codex };
                 }
                 if (part.type === "finish") {
                   finishUsage = part.totalUsage;
@@ -777,7 +790,10 @@ export const createChatService = (deps: {
               role: "assistant",
               parts: responseMessage.parts,
               metadata,
-              sdkUuid: metadata.claudeCode?.lastAssistantUuid ?? null,
+              sdkUuid:
+                metadata.codex?.turnId ??
+                metadata.claudeCode?.lastAssistantUuid ??
+                null,
             });
           }
           if (!isAborted && !failed && responseMessage.parts.length > 0) {
@@ -1018,11 +1034,15 @@ export const createChatService = (deps: {
             new MessageNotFoundError({ messageId: input.messageId }),
           );
         }
+        const codex = (fork.metadata as ChatMessageMetadata | null)?.codex;
         const forkSessionId =
-          sessionBeforeCompaction(messages, fork.seq) ??
-          chat.sessionId ??
-          chat.forkSessionId;
-        const forkFromUuid = fork.sdkUuid;
+          chat.agent === "codex"
+            ? (codex?.threadId ?? null)
+            : (sessionBeforeCompaction(messages, fork.seq) ??
+              chat.sessionId ??
+              chat.forkSessionId);
+        const forkFromUuid =
+          chat.agent === "codex" ? (codex?.turnId ?? null) : fork.sdkUuid;
         if (forkFromUuid === null || forkSessionId === null) {
           return Result.fail(
             new NotBranchableError({ messageId: input.messageId }),
@@ -1104,7 +1124,8 @@ export const createChatService = (deps: {
     }
     const context = contextFor(chat, userMessage.parts);
     if (Result.isFailure(context)) return context;
-    const fork = findForkPoint(messages, index);
+    const fork =
+      chat.agent === "claude-code" ? findForkPoint(messages, index) : undefined;
     const forkPoint = fork?.sdkUuid ?? undefined;
     const forkSessionId =
       fork === undefined
@@ -1272,7 +1293,43 @@ export const createChatService = (deps: {
     return true;
   };
 
+  const legacyLookups = new Map<string, Promise<void>>();
+  const recoverCodexAnchors = (chat: ChatRow, messages: MessageRow[]) => {
+    const read = deps.readLegacyCodexTurns;
+    const threadId = chat.sessionId;
+    if (
+      read === undefined ||
+      chat.agent !== "codex" ||
+      threadId === null ||
+      !messages.some((row) => row.role === "assistant" && row.sdkUuid === null)
+    )
+      return undefined;
+    const lookup = legacyLookups.get(threadId);
+    if (lookup !== undefined) return lookup;
+    const next = read(threadId)
+      .then((history) => {
+        const latest = chats.getChat(chat.id);
+        if (
+          Result.isFailure(latest) ||
+          latest.value.chat.sessionId !== threadId
+        )
+          return;
+        for (const [messageId, anchor] of legacyCodexAnchors(
+          latest.value.messages,
+          history,
+          threadId,
+        )) {
+          chats.saveCodexAnchor(chat.id, messageId, anchor);
+        }
+      })
+      .catch(() => {})
+      .finally(() => legacyLookups.delete(threadId));
+    legacyLookups.set(threadId, next);
+    return next;
+  };
+
   return {
+    recoverCodexAnchors,
     send,
     sendToWikiPage,
     startInTask,
