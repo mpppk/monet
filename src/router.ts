@@ -852,6 +852,26 @@ const userMessage = z.object({
           });
         }
       }
+      for (const noteRef of parts.filter(
+        (part) => part.type === "data-note-ref",
+      )) {
+        const data = noteRef.data as {
+          pageId?: unknown;
+          title?: unknown;
+        };
+        if (
+          typeof data?.pageId !== "string" ||
+          data.pageId.trim() === "" ||
+          typeof data?.title !== "string" ||
+          data.title.trim() === "" ||
+          data.title.length > 200
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            message: "参照するノートの形式が正しくありません。",
+          });
+        }
+      }
       if (!hasText && files.length === 0) {
         ctx.addIssue({
           code: "custom",

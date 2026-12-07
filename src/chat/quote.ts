@@ -65,3 +65,21 @@ export const quoteText = (quote: QuoteData): string =>
     stripQuoteTags(quote.text),
     "</quote>",
   ].join("\n");
+
+/** 質問の対象として明示的に指定したノート（#557）。同名のノートを区別するため id を持つ。 */
+export type NoteRefData = {
+  pageId: string;
+  title: string;
+};
+
+/** ユーザー発話に付いた参照ノート（#557）。 */
+export const noteRefsOf = (
+  parts: readonly { type: string; data?: unknown }[],
+): NoteRefData[] =>
+  parts.flatMap((part) =>
+    part.type === "data-note-ref" ? [part.data as NoteRefData] : [],
+  );
+
+/** 参照ノートを、質問とは区別してモデルに渡すテキスト（#557）。 */
+export const noteRefText = (ref: NoteRefData): string =>
+  `以下は、ノート「${stripQuoteTags(ref.title).replace(/\n/g, " ")}」（id: ${ref.pageId}）についての質問です。参照資料にあるこのノートの本文を踏まえて回答してください。`;

@@ -45,6 +45,8 @@ import { linkCitations } from "../../chat/citations.ts";
 import {
   type AnswerQuote,
   isWikiPageQuote,
+  type NoteRefData,
+  noteRefsOf,
   type QuoteData,
   type QuoteRange,
   quotesOf,
@@ -309,6 +311,17 @@ const UserMessage = ({
         </Button>
       )}
       <div className="flex max-w-[80%] flex-col items-end gap-2">
+        {noteRefsOf(message.parts).map((ref, i) => (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: パーツの順番は変わらない
+            key={`${ref.pageId}-${i}`}
+            data-note-ref={ref.pageId}
+            className="flex max-w-full items-center gap-1.5 rounded-md border bg-muted/50 px-2.5 py-1 text-muted-foreground text-xs"
+          >
+            <BookOpen className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">参照するノート: {ref.title}</span>
+          </div>
+        ))}
         {quotesOf(message.parts).map((quote, i) => (
           <QuoteBlock
             // biome-ignore lint/suspicious/noArrayIndexKey: パーツの順番は変わらない
@@ -356,6 +369,8 @@ const LinkifiedText = ({ text }: { text: string }) => (
 );
 
 const MessageView = ({
+  chatId,
+  chatTaskId,
   message,
   streaming,
   canAct,
@@ -371,6 +386,8 @@ const MessageView = ({
   interrupted = false,
   onSendFollowUp,
 }: {
+  chatId: string;
+  chatTaskId: string | null;
   message: ChatUIMessage;
   streaming: boolean;
   /** 中断・エラーで終わった（作業の経過を畳まない。#300）。 */
@@ -381,7 +398,11 @@ const MessageView = ({
   onRespond: (approvalId: string, response: ApprovalResponse) => Promise<void>;
   onEdit: (messageId: string, text: string) => void;
   onRegenerate: () => void;
-  onOpenWikiPage?: (taskId: string | null, pageId: string) => void;
+  onOpenWikiPage?: (
+    taskId: string | null,
+    pageId: string,
+    source?: WikiPaneOpenSource,
+  ) => void;
   /** 本文の用語をノートに結び付ける（スレッド限定・タスク限定・Wiki。#407）。 */
   termMatcher?: (text: string) => TermMatch[];
   /** 「ここから分岐」（新しい分岐の作成と、この回答から分岐した会話。#242）。 */
@@ -397,6 +418,33 @@ const MessageView = ({
 }) => {
   // 回答の中のタスクへのリンク（#363）
   const taskLinks = useContext(TaskLinksContext);
+  const parentWikiTerms = useContext(WikiTermsContext);
+  const answerBranchable =
+    message.role === "assistant" &&
+    !streaming &&
+    message.metadata?.claudeCode?.lastAssistantUuid !== undefined;
+  const openSource = useMemo<WikiPaneOpenSource>(
+    () => ({
+      chatId,
+      messageId: message.id,
+      branchable: answerBranchable,
+    }),
+    [chatId, message.id, answerBranchable],
+  );
+  // 回答本文の用語リンクからノートを開いたとき、この回答を元の会話・分岐点として伝える（#557）
+  const messageWikiTerms = useMemo<WikiTermsContextValue | undefined>(
+    () =>
+      parentWikiTerms === undefined
+        ? undefined
+        : onOpenWikiPage === undefined || parentWikiTerms.openPane === undefined
+          ? parentWikiTerms
+          : {
+              ...parentWikiTerms,
+              openPane: (pageId) =>
+                onOpenWikiPage(chatTaskId, pageId, openSource),
+            },
+    [parentWikiTerms, onOpenWikiPage, chatTaskId, openSource],
+  );
   if (message.role === "user") {
     return (
       <UserMessage
@@ -422,7 +470,8 @@ const MessageView = ({
       : {
           href: (pageId) =>
             wikiTaskId === undefined ? "#" : pathForWiki(wikiTaskId, pageId),
-          onOpen: (pageId) => onOpenWikiPage(wikiTaskId ?? null, pageId),
+          onOpen: (pageId) =>
+            onOpenWikiPage(wikiTaskId ?? null, pageId, openSource),
         };
   const cited = citedPageIds(
     message.parts
@@ -591,94 +640,96 @@ const MessageView = ({
   const work =
     finalStart === undefined ? [] : message.parts.slice(0, finalStart);
   return (
-    <div className="flex flex-col gap-2" data-assistant-message={message.id}>
-      {finalStart === undefined ? (
-        renderSegments(message.parts, 0, streaming)
-      ) : (
-        <>
-          <WorkProcess
-            breakdown={describeSteps(
-              work.flatMap((part) =>
-                part.type === "text" && part.text.trim() !== ""
-                  ? ["コメント"]
-                  : part.type === "dynamic-tool"
-                    ? [part.toolName]
-                    : part.type === "data-subagent"
-                      ? ["サブエージェント"]
-                      : part.type === "reasoning" && part.text.trim() !== ""
-                        ? ["思考"]
-                        : [],
-              ),
-            )}
-          >
-            {renderSegments(work, 0, false, true)}
-          </WorkProcess>
-          {/* 作業の経過に畳んだ Slack の下書き（#477）は、畳まずにカードで出す */}
-          {work.flatMap((part) => {
-            const draft = slackDraftPart(part);
-            return part.type === "dynamic-tool" && draft !== undefined
-              ? [slackDraftCard(part, draft)]
-              : [];
-          })}
-          {renderSegments(message.parts.slice(finalStart), finalStart, false)}
-        </>
-      )}
-      {!streaming && cited.length > 0 && wikiLinks !== undefined && (
-        <nav
-          aria-label="参照した Wiki"
-          className="flex flex-wrap items-center gap-1.5 text-xs"
-        >
-          <span className="text-muted-foreground">参照した Wiki:</span>
-          {cited.map((page) => (
-            <a
-              key={page.id}
-              href={wikiLinks.href(page.id)}
-              className="rounded-full border px-2 py-0.5 hover:bg-accent"
-              onClick={(event) => {
-                event.preventDefault();
-                wikiLinks.onOpen(page.id);
-              }}
+    <WikiTermsContext.Provider value={messageWikiTerms}>
+      <div className="flex flex-col gap-2" data-assistant-message={message.id}>
+        {finalStart === undefined ? (
+          renderSegments(message.parts, 0, streaming)
+        ) : (
+          <>
+            <WorkProcess
+              breakdown={describeSteps(
+                work.flatMap((part) =>
+                  part.type === "text" && part.text.trim() !== ""
+                    ? ["コメント"]
+                    : part.type === "dynamic-tool"
+                      ? [part.toolName]
+                      : part.type === "data-subagent"
+                        ? ["サブエージェント"]
+                        : part.type === "reasoning" && part.text.trim() !== ""
+                          ? ["思考"]
+                          : [],
+                ),
+              )}
             >
-              {page.title}
-            </a>
-          ))}
-        </nav>
-      )}
-      {wiki?.excerpted === true && (
-        <p className="text-muted-foreground text-xs">
-          ノートの抜粋を参照しました。
-        </p>
-      )}
-      <div className="flex items-center gap-2">
-        {usage !== undefined && (
+              {renderSegments(work, 0, false, true)}
+            </WorkProcess>
+            {/* 作業の経過に畳んだ Slack の下書き（#477）は、畳まずにカードで出す */}
+            {work.flatMap((part) => {
+              const draft = slackDraftPart(part);
+              return part.type === "dynamic-tool" && draft !== undefined
+                ? [slackDraftCard(part, draft)]
+                : [];
+            })}
+            {renderSegments(message.parts.slice(finalStart), finalStart, false)}
+          </>
+        )}
+        {!streaming && cited.length > 0 && wikiLinks !== undefined && (
+          <nav
+            aria-label="参照した Wiki"
+            className="flex flex-wrap items-center gap-1.5 text-xs"
+          >
+            <span className="text-muted-foreground">参照した Wiki:</span>
+            {cited.map((page) => (
+              <a
+                key={page.id}
+                href={wikiLinks.href(page.id)}
+                className="rounded-full border px-2 py-0.5 hover:bg-accent"
+                onClick={(event) => {
+                  event.preventDefault();
+                  wikiLinks.onOpen(page.id);
+                }}
+              >
+                {page.title}
+              </a>
+            ))}
+          </nav>
+        )}
+        {wiki?.excerpted === true && (
           <p className="text-muted-foreground text-xs">
-            {[message.metadata?.model, formatUsage(usage)]
-              .filter(Boolean)
-              .join("・")}
-            {message.metadata?.aborted === true && "・中断"}
+            ノートの抜粋を参照しました。
           </p>
         )}
-        {isLast && canAct && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-muted-foreground text-xs"
-            onClick={onRegenerate}
-          >
-            <RotateCcw className="size-3.5" />
-            再生成
-          </Button>
-        )}
-        {branch}
-        {!streaming && wikiUndo !== undefined && changedWiki(message) && (
-          <AnswerWikiUndo
-            api={wikiUndo.api}
-            messageId={message.id}
-            onChanged={wikiUndo.onChanged}
-          />
-        )}
+        <div className="flex items-center gap-2">
+          {usage !== undefined && (
+            <p className="text-muted-foreground text-xs">
+              {[message.metadata?.model, formatUsage(usage)]
+                .filter(Boolean)
+                .join("・")}
+              {message.metadata?.aborted === true && "・中断"}
+            </p>
+          )}
+          {isLast && canAct && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-muted-foreground text-xs"
+              onClick={onRegenerate}
+            >
+              <RotateCcw className="size-3.5" />
+              再生成
+            </Button>
+          )}
+          {branch}
+          {!streaming && wikiUndo !== undefined && changedWiki(message) && (
+            <AnswerWikiUndo
+              api={wikiUndo.api}
+              messageId={message.id}
+              onChanged={wikiUndo.onChanged}
+            />
+          )}
+        </div>
       </div>
-    </div>
+    </WikiTermsContext.Provider>
   );
 };
 
@@ -732,6 +783,40 @@ export const QuoteBlock = ({
       </button>
     </div>
   );
+
+/** 入力欄の上に表示する「参照するノート」（#557）。onClear があれば外せる。 */
+export const NoteRefBlock = ({
+  note,
+  onClear,
+}: {
+  note: NoteRefData;
+  onClear?: (() => void) | undefined;
+}) => (
+  <div
+    data-testid="note-ref-chip"
+    data-note-ref-id={note.pageId}
+    className="flex w-full items-center gap-2 rounded-md border bg-muted/50 px-3 py-1.5 text-sm"
+  >
+    <BookOpen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+    <span className="shrink-0 text-muted-foreground text-xs">
+      参照するノート:
+    </span>
+    <span className="min-w-0 flex-1 truncate font-medium" title={note.title}>
+      {note.title}
+    </span>
+    {onClear !== undefined && (
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-6 shrink-0"
+        aria-label="参照するノートを外す"
+        onClick={onClear}
+      >
+        <X className="size-3.5" aria-hidden />
+      </Button>
+    )}
+  </div>
+);
 
 /**
  * ノートから質問して始めたスレッドで、元のノートを示す。
@@ -1000,6 +1085,22 @@ const useQueue = (
   return { state, refresh, forget, track };
 };
 
+/** 回答中のリンク・用語からノートを開いたときの、元の会話と回答の情報（#557）。 */
+export type WikiPaneOpenSource = {
+  chatId: string;
+  messageId?: string | undefined;
+  branchable?: boolean | undefined;
+};
+
+/** ノートから「元のチャットに追加」「元のチャットから分岐」で送る指示（#557）。 */
+export type NoteAskRequest = {
+  chatId: string;
+  mode: "append" | "branch";
+  messageId?: string | undefined;
+  note: NoteRefData;
+  nonce: number;
+};
+
 export type ChatViewProps = {
   /**
    * 渡すと、回答の選択範囲から Wiki のページを AI で作れる（タスクの会話だけ、#121）。
@@ -1033,10 +1134,18 @@ export type ChatViewProps = {
    * あれば、用語や引用リンクのクリックは Wiki 画面へ移らずにこちらを使う。
    */
   /** 用語・引用のノートを右側のペインで開く（未所属スレッドの限定ノートは taskId: null。#407）。 */
-  onOpenWikiPane?: (taskId: string | null, pageId: string) => void;
+  onOpenWikiPane?: (
+    taskId: string | null,
+    pageId: string,
+    source?: WikiPaneOpenSource,
+  ) => void;
   side?: boolean;
   /** 値が変わったら入力欄を開いてフォーカスする。 */
   composerFocusRequest?: number | undefined;
+  /** ノートから「元のチャットに追加」「元のチャットから分岐」を選んだときの指示（#557）。 */
+  noteAskRequest?: NoteAskRequest | undefined;
+  /** ノートにひもづくサイドチャットなど、入力欄に常時表示する参照ノート（#557）。 */
+  fixedNoteRef?: NoteRefData | undefined;
   environmentWiki?: boolean | undefined;
   /** スレッドが属するタスク（スレッドの推奨アクションの更新検知に使う。#457）。 */
   task?: TaskDto | undefined;
@@ -1121,6 +1230,8 @@ export const ChatView = ({
   onWikiPageCreated,
   side = false,
   composerFocusRequest,
+  noteAskRequest,
+  fixedNoteRef,
   environmentWiki = false,
   task,
   taskWikiId,
@@ -1211,7 +1322,12 @@ export const ChatView = ({
   );
   // 引用リンクは、ペインがあればペインで開く
   const openWikiPage = useMemo<
-    ((taskId: string | null, pageId: string) => void) | undefined
+    | ((
+        taskId: string | null,
+        pageId: string,
+        source?: WikiPaneOpenSource,
+      ) => void)
+    | undefined
   >(() => {
     if (onOpenWikiPane !== undefined) return onOpenWikiPane;
     if (onOpenWikiPage === undefined) return undefined;
@@ -1231,15 +1347,16 @@ export const ChatView = ({
               if (chat.taskId !== null && onOpenWikiPage !== undefined) {
                 onOpenWikiPage(chat.taskId, pageId);
               } else {
-                onOpenWikiPane?.(chat.taskId, pageId);
+                onOpenWikiPane?.(chat.taskId, pageId, { chatId: chat.id });
               }
             },
             openPane:
               onOpenWikiPane === undefined
                 ? undefined
-                : (pageId) => onOpenWikiPane(chat.taskId, pageId),
+                : (pageId) =>
+                    onOpenWikiPane(chat.taskId, pageId, { chatId: chat.id }),
           },
-    [api, chat.taskId, onOpenWikiPage, onOpenWikiPane],
+    [api, chat.id, chat.taskId, onOpenWikiPage, onOpenWikiPane],
   );
   const { summaryOf, waitFor: waitForSummary } = useAnswerSummaries(
     api,
@@ -1462,6 +1579,8 @@ export const ChatView = ({
     quote: AnswerQuote;
     branch: boolean;
   }>();
+  /** ノートから「元のチャットに追加」「元のチャットから分岐」で添えた参照ノート（#557）。 */
+  const [pendingNoteRef, setPendingNoteRef] = useState<NoteRefData>();
   const transcript = useRef<HTMLDivElement>(null);
   // 回答の選択範囲は、どの会話でも引用して質問できる（#222）
   const selection = useTextSelection(
@@ -1760,6 +1879,7 @@ export const ChatView = ({
         message: { id: crypto.randomUUID(), role: "user", parts },
         model,
         ...(effort === undefined ? {} : { effort }),
+        ...(side ? { selectBranch: false } : {}),
       });
       cancelBranch();
       onActivity?.();
@@ -1800,11 +1920,14 @@ export const ChatView = ({
     if (ownQuote?.branch === true) cancelBranch();
     setOwnQuote(undefined);
   };
-  /** 送るメッセージの parts（添える引用・画像・本文）。 */
+  /** 送るメッセージの parts（添える参照ノート・引用・画像・本文）。 */
   const partsOf = (
     text: string,
     images: ImageAttachment[],
   ): ChatUIMessage["parts"] => [
+    ...(pendingNoteRef === undefined
+      ? []
+      : [{ type: "data-note-ref" as const, data: pendingNoteRef }]),
     ...(quote === undefined
       ? []
       : [{ type: "data-quote" as const, data: quote }]),
@@ -1897,10 +2020,11 @@ export const ChatView = ({
     }
   };
 
-  /** 送ったので、添えた引用を外す（分岐の取り消しはしない）。 */
+  /** 送ったので、添えた引用・参照ノートを外す（分岐の取り消しはしない）。 */
   const quoteSent = () => {
     onClearQuote?.();
     setOwnQuote(undefined);
+    setPendingNoteRef(undefined);
   };
 
   const enqueue = (text: string, images: ImageAttachment[]) => {
@@ -2030,6 +2154,39 @@ export const ChatView = ({
     setBranchToSide(busy);
     openComposer();
   };
+  // ノートから「元のチャットに追加」「元のチャットから分岐」が選ばれたら、入力欄を開いて参照ノートを添える（#557）
+  const handledNoteAsk = useRef<number | undefined>(undefined);
+  const applyNoteAskRef = useRef((request: NoteAskRequest) => {
+    setPendingNoteRef(request.note);
+    if (request.mode === "branch" && request.messageId !== undefined) {
+      startBranch(request.messageId);
+    } else {
+      cancelBranch();
+      openComposer();
+    }
+    requestAnimationFrame(() => focusComposerIn(composerArea));
+  });
+  applyNoteAskRef.current = (request: NoteAskRequest) => {
+    setPendingNoteRef(request.note);
+    if (request.mode === "branch" && request.messageId !== undefined) {
+      startBranch(request.messageId);
+    } else {
+      cancelBranch();
+      openComposer();
+    }
+    requestAnimationFrame(() => focusComposerIn(composerArea));
+  };
+  useEffect(() => {
+    if (
+      noteAskRequest === undefined ||
+      noteAskRequest.chatId !== chat.id ||
+      handledNoteAsk.current === noteAskRequest.nonce
+    ) {
+      return;
+    }
+    handledNoteAsk.current = noteAskRequest.nonce;
+    applyNoteAskRef.current(noteAskRequest);
+  }, [noteAskRequest, chat.id]);
   /** 生成中のターン（最後の質問とその回答）のメッセージ。生成中だけ。 */
   const lastQuestionIndex = messages.findLastIndex(
     (message) => message.role === "user",
@@ -2159,6 +2316,8 @@ export const ChatView = ({
       >
         {renderBranchSummary(message, index) ?? (
           <MessageView
+            chatId={chat.id}
+            chatTaskId={chat.taskId}
             message={message}
             {...(chat.taskId === null
               ? {}
@@ -2804,7 +2963,9 @@ export const ChatView = ({
                     ? undefined
                     : () => {
                         if (chat.taskId !== null && chat.wikiPageId !== null) {
-                          openWikiPage(chat.taskId, chat.wikiPageId);
+                          openWikiPage(chat.taskId, chat.wikiPageId, {
+                            chatId: chat.id,
+                          });
                         }
                       }
                 }
@@ -3116,6 +3277,18 @@ export const ChatView = ({
             >
               {queueError}
             </p>
+          )}
+          {(pendingNoteRef ?? fixedNoteRef) !== undefined && (
+            <div className="mx-auto mb-2 max-w-3xl">
+              <NoteRefBlock
+                note={(pendingNoteRef ?? fixedNoteRef) as NoteRefData}
+                onClear={
+                  pendingNoteRef === undefined
+                    ? undefined
+                    : () => setPendingNoteRef(undefined)
+                }
+              />
+            </div>
           )}
           {quote !== undefined && (
             <div className="mx-auto mb-2 flex max-w-3xl items-start gap-1">

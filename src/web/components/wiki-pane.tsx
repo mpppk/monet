@@ -1,4 +1,4 @@
-import { BookOpen, MessageCircle, X } from "lucide-react";
+import { BookOpen, X } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -7,13 +7,18 @@ import {
   useRef,
   useState,
 } from "react";
-import type { WikiPageQuote } from "../../chat/quote.ts";
+import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { WikiPageDto } from "../../router.ts";
 import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { useWikiPages } from "../lib/use-wiki-pages.ts";
 import { cn } from "../lib/utils.ts";
 import { useNoteTermMatcher } from "../lib/wiki-terms.ts";
+import {
+  type AskNoteActions,
+  AskNoteMenu,
+  hasAskNoteActions,
+} from "./ask-note-menu.tsx";
 import { Markdown } from "./markdown.tsx";
 import { NoteOutline } from "./note-outline.tsx";
 import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
@@ -381,6 +386,9 @@ export const WikiPane = ({
   onOpenChat,
   onOpenPage,
   onAskNote,
+  onAskAppend,
+  onAskBranch,
+  branchDisabledReason,
   onAskSelection,
   onWikiPageCreated,
   revision = 0,
@@ -404,8 +412,14 @@ export const WikiPane = ({
   onOpenChat?: ((chatId: string) => void) | undefined;
   /** 選択範囲から作ったページを、このペインで開く。 */
   onOpenPage?: ((pageId: string) => void) | undefined;
-  /** ノート全体について質問する。 */
+  /** ノート全体について新しいチャット（サイドチャット）で質問する。 */
   onAskNote?: ((title: string) => void) | undefined;
+  /** ノートの参照を開いた元の会話の末尾に追加して質問する（#557）。 */
+  onAskAppend?: ((note: NoteRefData) => void) | undefined;
+  /** ノートの参照を開いた回答から分岐して質問する（#557）。 */
+  onAskBranch?: ((note: NoteRefData) => void) | undefined;
+  /** 分岐点は分かっているが一時的に分岐できない理由（#557）。 */
+  branchDisabledReason?: string | undefined;
   /**
    * 本文の選んだ部分を引用して、このページについて質問する。scope はノートの公開範囲で、
    * スレッド限定ノート（#556）なら、スレッドの会話から分岐して質問する。
@@ -526,6 +540,25 @@ export const WikiPane = ({
             onOpenPage,
           };
 
+  const noteRef: NoteRefData | undefined =
+    state.status === "ready"
+      ? { pageId: state.page.id, title: state.page.title }
+      : undefined;
+  const askActions: AskNoteActions | undefined =
+    noteRef === undefined
+      ? undefined
+      : {
+          onAskNew:
+            askable && onAskNote !== undefined
+              ? () => onAskNote(noteRef.title)
+              : undefined,
+          onAskAppend:
+            onAskAppend === undefined ? undefined : () => onAskAppend(noteRef),
+          onAskBranch:
+            onAskBranch === undefined ? undefined : () => onAskBranch(noteRef),
+          branchDisabledReason,
+        };
+
   return (
     <aside
       ref={panel}
@@ -549,15 +582,8 @@ export const WikiPane = ({
           )}
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
-          {askable && title !== undefined && onAskNote !== undefined && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onAskNote(title)}
-            >
-              <MessageCircle className="size-3.5" />
-              このノートについて質問
-            </Button>
+          {askActions !== undefined && hasAskNoteActions(askActions) && (
+            <AskNoteMenu actions={askActions} />
           )}
           {isWikiScope && onOpenFull !== undefined && (
             <Button variant="outline" size="sm" onClick={onOpenFull}>
