@@ -54,16 +54,19 @@ const computePosition = (anchor: HTMLElement): Position => {
 export const RelatedLinkWithPreview = ({
   api,
   url,
+  description,
   className,
   linkClassName,
   children,
 }: {
   api: ApiClient;
   url: string;
+  description?: string | null | undefined;
   className?: string | undefined;
   linkClassName?: string | undefined;
   children: ReactNode;
 }) => {
+  const savedDescription = description?.trim() || null;
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<Position>();
   const [state, setState] = useState<PreviewState>({ status: "idle" });
@@ -93,12 +96,12 @@ export const RelatedLinkWithPreview = ({
     if (anchor.current !== null) {
       setPosition(computePosition(anchor.current));
     }
-    const cached = peekLinkPreview(url);
+    const cached = savedDescription === null ? peekLinkPreview(url) : undefined;
     if (cached !== undefined) {
       setState(cached);
     }
     setOpen(true);
-  }, [popoverId, url]);
+  }, [popoverId, savedDescription, url]);
 
   const scheduleOpen = () => {
     clearTimeout(timer.current);
@@ -111,7 +114,7 @@ export const RelatedLinkWithPreview = ({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || savedDescription !== null) return;
     const cached = peekLinkPreview(url);
     if (cached !== undefined) {
       setState(cached);
@@ -125,7 +128,7 @@ export const RelatedLinkWithPreview = ({
     return () => {
       cancelled = true;
     };
-  }, [api, open, url]);
+  }, [api, open, savedDescription, url]);
 
   useEffect(() => {
     if (!open) return;
@@ -187,17 +190,19 @@ export const RelatedLinkWithPreview = ({
           onMouseEnter={() => clearTimeout(timer.current)}
           onMouseLeave={scheduleClose}
         >
-          {state.status === "loading" && (
+          {savedDescription !== null ? (
+            <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-muted-foreground text-xs leading-relaxed">
+              {savedDescription}
+            </p>
+          ) : state.status === "loading" ? (
             <p role="status" className="text-muted-foreground text-xs">
               読み込み中…
             </p>
-          )}
-          {state.status === "unavailable" && (
+          ) : state.status === "unavailable" ? (
             <p className="text-muted-foreground text-xs">
               概要を取得できません
             </p>
-          )}
-          {state.status === "ready" && (
+          ) : state.status === "ready" ? (
             <>
               {state.preview.title !== null && (
                 <p className="line-clamp-2 font-semibold leading-snug">
@@ -208,7 +213,7 @@ export const RelatedLinkWithPreview = ({
                 {state.preview.summary}
               </p>
             </>
-          )}
+          ) : null}
           <p className="truncate text-[11px] text-muted-foreground/80">{url}</p>
         </div>
       )}

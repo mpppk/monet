@@ -16,6 +16,7 @@ describe("関連リンク", () => {
       taskId: task.id,
       url: " https://github.com/example/authz ",
       label: " リポジトリ ",
+      description: "  リリース時に参照する。  ",
     });
     await Bun.sleep(2);
     const doc = await client.links.create({
@@ -26,9 +27,11 @@ describe("関連リンク", () => {
     expect(repo).toMatchObject({
       url: "https://github.com/example/authz",
       label: "リポジトリ",
+      description: "リリース時に参照する。",
     });
     // 表示名を省略すると null（URL を表示する）
     expect(doc.label).toBeNull();
+    expect(doc.description).toBeNull();
     expect(
       (await client.links.list({ taskId: task.id })).map((l) => l.id),
     ).toEqual([repo.id, doc.id]);
@@ -42,6 +45,14 @@ describe("関連リンク", () => {
       url: "http://example.com/design/v2",
       label: "設計資料",
     });
+    const preserved = await client.links.update({ id: repo.id, url: repo.url });
+    expect(preserved.description).toBe("リリース時に参照する。");
+    const cleared = await client.links.update({
+      id: repo.id,
+      url: repo.url,
+      description: " \n ",
+    });
+    expect(cleared.description).toBeNull();
     await client.links.delete({ id: repo.id });
     expect(await client.links.list({ taskId: task.id })).toEqual([edited]);
   });

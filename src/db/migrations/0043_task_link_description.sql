@@ -1,0 +1,1 @@
+ALTER TABLE `task_links` ADD `description` text;

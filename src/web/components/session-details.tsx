@@ -414,6 +414,7 @@ export const SessionDetails = ({
                       <RelatedLinkWithPreview
                         api={api}
                         url={link.url}
+                        description={link.description}
                         className="block"
                         linkClassName="flex items-center gap-1 break-all text-primary hover:underline"
                       >

@@ -533,6 +533,8 @@ export const taskLinks = sqliteTable(
     url: text("url").notNull(),
     /** 表示名。無ければ URL を表示する。 */
     label: text("label"),
+    /** 利用者が保存したプレビュー用の説明。 */
+    description: text("description"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .default(sql`(unixepoch('subsec') * 1000)`),

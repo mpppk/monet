@@ -284,6 +284,7 @@ describe("migration 0011_tasks", () => {
       "0040_task_additional_directories",
       "0041_auto_compaction",
       "0042_task_wiki_mode",
+      "0043_task_link_description",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({
@@ -299,9 +300,9 @@ describe("migration 0011_tasks", () => {
     expect(unwrap(createChatRepository(db).getChat("c1")).chat.taskId).toBe(
       "p1",
     );
-    expect(sqlite.query("SELECT task_id, label FROM task_links").all()).toEqual(
-      [{ task_id: "p1", label: "設計資料" }],
-    );
+    expect(
+      sqlite.query("SELECT task_id, label, description FROM task_links").all(),
+    ).toEqual([{ task_id: "p1", label: "設計資料", description: null }]);
 
     // 外部キーも新しい名前を指す（タスクを消すと会話は未所属に、リンクは消える）
     sqlite.exec("DELETE FROM tasks WHERE id = 'p1'");

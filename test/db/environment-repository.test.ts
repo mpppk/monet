@@ -242,6 +242,7 @@ describe("migration 0012_environments", () => {
       "0040_task_additional_directories",
       "0041_auto_compaction",
       "0042_task_wiki_mode",
+      "0043_task_link_description",
     ]);
     const db = drizzle(sqlite, { schema });
     const repo = createEnvironmentRepository(db);
@@ -373,6 +374,7 @@ describe("Wiki を使わない環境（#232）", () => {
       "0040_task_additional_directories",
       "0041_auto_compaction",
       "0042_task_wiki_mode",
+      "0043_task_link_description",
     ]);
     expect(
       sqlite.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get(),

@@ -302,6 +302,13 @@
       "when": 1796617857611,
       "tag": "0042_task_wiki_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1796635507648,
+      "tag": "0043_task_link_description",
+      "breakpoints": true
     }
   ]
 }

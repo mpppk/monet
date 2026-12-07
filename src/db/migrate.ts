@@ -114,6 +114,9 @@ import autoCompaction from "./migrations/0041_auto_compaction.sql" with {
 import taskWikiMode from "./migrations/0042_task_wiki_mode.sql" with {
   type: "text",
 };
+import taskLinkDescription from "./migrations/0043_task_link_description.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -166,6 +169,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0040_task_additional_directories", sql: taskAdditionalDirectories },
   { name: "0041_auto_compaction", sql: autoCompaction },
   { name: "0042_task_wiki_mode", sql: taskWikiMode },
+  { name: "0043_task_link_description", sql: taskLinkDescription },
 ];
 
 /**

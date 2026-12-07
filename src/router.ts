@@ -683,13 +683,26 @@ const requireTask = (
       );
 
 /** クライアントに返す関連リンク。 */
-export type TaskLinkDto = Pick<TaskLinkRow, "id" | "taskId" | "url" | "label">;
+export type TaskLinkDto = Pick<
+  TaskLinkRow,
+  "id" | "taskId" | "url" | "label" | "description"
+>;
 
 const toTaskLinkDto = (row: TaskLinkRow): TaskLinkDto => ({
   id: row.id,
   taskId: row.taskId,
   url: row.url,
   label: row.label,
+  description: row.description,
+});
+
+const storedTaskLinkInput = taskLinkInput.extend({
+  description: z
+    .string()
+    .trim()
+    .max(4000)
+    .optional()
+    .transform((value) => (value === "" ? null : value)),
 });
 
 /** クライアントに返すチェック項目（#501）。 */
@@ -1703,7 +1716,7 @@ export const router = {
       ),
     /** 表示名が空なら、保存したあとに AI で付ける（#400）。 */
     create: base
-      .input(taskLinkInput.extend({ taskId: z.string().min(1) }))
+      .input(storedTaskLinkInput.extend({ taskId: z.string().min(1) }))
       .handler(async ({ context, input }) => {
         const link = await unwrapForOrpc(
           Result.pipe(
@@ -1713,6 +1726,7 @@ export const router = {
                 taskId: input.taskId,
                 url: input.url,
                 label: input.label,
+                description: input.description,
               }),
             ),
           ),
@@ -1723,12 +1737,13 @@ export const router = {
       }),
     /** 表示名を空にして保存したら、保存したあとに AI で付ける（#400）。 */
     update: base
-      .input(taskLinkInput.extend({ id: z.string().min(1) }))
+      .input(storedTaskLinkInput.extend({ id: z.string().min(1) }))
       .handler(async ({ context, input }) => {
         const link = await unwrapForOrpc(
           context.tasks.updateLink(input.id, {
             url: input.url,
             label: input.label,
+            description: input.description,
           }),
           ERROR_CODES,
         );

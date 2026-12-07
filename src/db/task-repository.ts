@@ -818,6 +818,7 @@ export const createTaskRepository = (
     taskId: string;
     url: string;
     label: string | null;
+    description?: string | null | undefined;
   }): Result.Result<TaskLinkRow, DatabaseError> =>
     run(() => {
       const now = new Date();
@@ -828,6 +829,7 @@ export const createTaskRepository = (
           taskId: input.taskId,
           url: input.url,
           label: input.label,
+          description: input.description ?? null,
           createdAt: now,
           updatedAt: now,
         })
@@ -837,7 +839,11 @@ export const createTaskRepository = (
 
   updateLink: (
     linkId: string,
-    input: { url: string; label: string | null },
+    input: {
+      url: string;
+      label: string | null;
+      description?: string | null | undefined;
+    },
   ): Result.Result<TaskLinkRow, TaskLinkNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() =>

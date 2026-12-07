@@ -14,7 +14,9 @@ export const isHttpUrl = (value: string): boolean =>
 
 const URL_ERROR = "http または https の URL を入力してください。";
 
-/** URL と表示名の入力（追加・編集で共用）。 */
+type LinkFields = { url: string; label: string; description: string };
+
+/** URL・表示名・説明の入力（追加・編集で共用）。 */
 const LinkForm = ({
   initial,
   submitLabel,
@@ -22,18 +24,21 @@ const LinkForm = ({
   onCancel,
   onDirtyChange,
 }: {
-  initial: { url: string; label: string };
+  initial: LinkFields;
   submitLabel: string;
-  onSubmit: (link: { url: string; label: string }) => Promise<void>;
+  onSubmit: (link: LinkFields) => Promise<void>;
   onCancel?: (() => void) | undefined;
   /** 保存していない入力があるかが変わったとき（#375。「編集を終了」の前に確かめる）。 */
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
 }) => {
   const [url, setUrl] = useState(initial.url);
   const [label, setLabel] = useState(initial.label);
+  const [description, setDescription] = useState(initial.description);
   const [error, setError] = useState<string>();
   const dirty =
-    url.trim() !== initial.url.trim() || label.trim() !== initial.label.trim();
+    url.trim() !== initial.url.trim() ||
+    label.trim() !== initial.label.trim() ||
+    description.trim() !== initial.description.trim();
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -46,15 +51,21 @@ const LinkForm = ({
       return;
     }
     setError(undefined);
-    const value = { url: url.trim(), label: label.trim() };
+    const value = {
+      url: url.trim(),
+      label: label.trim(),
+      description: description.trim(),
+    };
     // 保存を待つ間に次の入力を始められるよう、先に空にする（失敗したら戻す）
     setUrl(initial.url);
     setLabel(initial.label);
+    setDescription(initial.description);
     try {
       await onSubmit(value);
     } catch {
       setUrl(value.url);
       setLabel(value.label);
+      setDescription(value.description);
       setError("保存できませんでした。");
     }
   };
@@ -76,6 +87,17 @@ const LinkForm = ({
           maxLength={200}
           value={label}
           onChange={(event) => setLabel(event.target.value)}
+        />
+      </div>
+      <div className="flex flex-wrap items-start gap-2">
+        <textarea
+          className="min-w-48 flex-1 rounded-md border bg-background px-3 py-1.5 text-sm"
+          aria-label="説明（任意）"
+          placeholder="説明（任意）"
+          maxLength={4000}
+          rows={2}
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
         />
         <Button type="submit" size="sm" disabled={url.trim() === ""}>
           {submitLabel}
@@ -219,13 +241,17 @@ export const TaskLinks = ({
             editMode && editing === link.id ? (
               <li key={link.id} className="rounded-md border p-2">
                 <LinkForm
-                  initial={{ url: link.url, label: link.label ?? "" }}
+                  initial={{
+                    url: link.url,
+                    label: link.label ?? "",
+                    description: link.description ?? "",
+                  }}
                   submitLabel="保存"
                   onDirtyChange={editDirty}
                   onCancel={() => setEditing(undefined)}
-                  onSubmit={async ({ url, label }) => {
+                  onSubmit={async (fields) => {
                     awaitLabel(
-                      await api.links.update({ id: link.id, url, label }),
+                      await api.links.update({ id: link.id, ...fields }),
                     );
                     setEditing(undefined);
                     await refresh();
@@ -240,6 +266,7 @@ export const TaskLinks = ({
                 <RelatedLinkWithPreview
                   api={api}
                   url={link.url}
+                  description={link.description}
                   className="flex flex-1"
                   linkClassName="flex min-w-0 flex-1 items-center gap-2"
                 >
@@ -309,14 +336,14 @@ export const TaskLinks = ({
           <div className="flex-1">
             <LinkForm
               key={addKey}
-              initial={{ url: "", label: "" }}
+              initial={{ url: "", label: "", description: "" }}
               submitLabel="追加"
               onDirtyChange={addDirty}
               onCancel={
                 dirty.has("add") ? () => setAddKey((key) => key + 1) : undefined
               }
-              onSubmit={async ({ url, label }) => {
-                awaitLabel(await api.links.create({ taskId, url, label }));
+              onSubmit={async (fields) => {
+                awaitLabel(await api.links.create({ taskId, ...fields }));
                 await refresh();
               }}
             />
