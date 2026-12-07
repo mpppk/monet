@@ -7526,7 +7526,9 @@ test("Wiki の個別ページで質問し、リロードやページ削除のあ
     await composer.press("Enter");
   };
   await askNoteNew(page);
-  await expect(side.getByText(title, { exact: true })).toBeVisible();
+  await expect(
+    side.locator("header").getByText(title, { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByText("管理者に確認する。", { exact: true }),
   ).toBeVisible();
