@@ -10,6 +10,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { TASK_PRIORITIES } from "../task/priority.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget } from "../task/snooze.ts";
+import type { TaskEventSource } from "../task/task-events.ts";
 
 /** 会話のコンテキストの使用量（#245）。getContextUsage({ detail: "summary" }) の答えから、表示に使う部分。 */
 export type ContextUsage = {
@@ -137,6 +138,17 @@ export const environments = sqliteTable("environments", {
 export const TASK_WIKI_MODES = ["environment", "task", "both"] as const;
 export type TaskWikiMode = (typeof TASK_WIKI_MODES)[number];
 
+/** タスクの文章欄を最後に書いた経路・名前・日時。 */
+export type TaskFieldEdit = {
+  source: TaskEventSource;
+  edited_by: string | null;
+  edited_at: string;
+};
+
+export type TaskFieldEdits = Partial<
+  Record<"description" | "progress_note" | "goal", TaskFieldEdit>
+>;
+
 /** 複数のスレッドをまとめる単位。1 つの環境に属する。 */
 export const tasks = sqliteTable(
   "tasks",
@@ -187,6 +199,7 @@ export const tasks = sqliteTable(
     progressNote: text("progress_note").notNull().default(""),
     /** ゴール（任意）。 */
     nextAction: text("next_action").notNull().default(""),
+    fieldEdits: text("field_edits", { mode: "json" }).$type<TaskFieldEdits>(),
     /** 完了期限。時刻を持たない YYYY-MM-DD の日付（#305）。 */
     dueDate: text("due_date"),
     /** 開始日時（#443）。その日に取り組むタスクを予定として時刻順に見るのに使う。未設定は null。 */

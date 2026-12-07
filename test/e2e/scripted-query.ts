@@ -823,6 +823,44 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
+      } else if (text === "同期の担当と内容を記録して") {
+        const fields = [
+          {
+            description: "外部のタスクから同期した説明",
+            edited_by: "todo-sync",
+          },
+          { progress_note: "同期を確認済み", edited_by: "todo-sync" },
+          { goal: "リリース手順の確認を完了する", edited_by: "release-sync" },
+        ];
+        const result = await callTool("task", "update_tasks", {
+          tasks: fields,
+        });
+        yield* textMessage(
+          [result?.content[0]?.text ?? "更新できませんでした。"],
+          0,
+        );
+      } else if (text === "各欄を最後に書いた人を確認して") {
+        const result = await callTool("task", "get_task", {});
+        const output = result?.content[0]?.text ?? "";
+        const raw = /^各欄の最後の書き手: (.*)$/m.exec(output)?.[1];
+        const edits = JSON.parse(raw ?? "{}");
+        yield* textMessage(
+          [
+            [
+              "### 各欄の最後の書き手",
+              "",
+              ...[
+                ["説明", edits.description],
+                ["進捗メモ", edits.progress_note],
+                ["ゴール", edits.goal],
+              ].map(
+                ([label, edit]) =>
+                  `- ${label}：${edit?.source ?? "不明"} / ${edit?.edited_by ?? "名前なし"}`,
+              ),
+            ].join("\n"),
+          ],
+          0,
+        );
       } else if (text.includes("タスクの情報を教えて")) {
         yield* textMessage(
           [taskContext === "" ? "タスクの情報はありません" : taskContext],

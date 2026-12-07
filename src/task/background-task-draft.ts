@@ -146,7 +146,9 @@ export const createBackgroundTaskDraftService = (deps: {
       current.description === entry.baseline.description &&
       nextDescription !== ""
     ) {
-      const updated = deps.tasks.updateDescription(taskId, nextDescription);
+      const updated = deps.tasks.updateDescription(taskId, nextDescription, {
+        source: "auto",
+      });
       if (Result.isFailure(updated)) onError(updated.error);
     }
     const nextGoal = draft.goal.trim();
@@ -155,9 +157,11 @@ export const createBackgroundTaskDraftService = (deps: {
       current.nextAction === entry.baseline.goal &&
       nextGoal !== ""
     ) {
-      const updated = deps.tasks.updateProgress(taskId, {
-        nextAction: nextGoal,
-      });
+      const updated = deps.tasks.updateProgress(
+        taskId,
+        { nextAction: nextGoal },
+        { source: "auto" },
+      );
       if (Result.isFailure(updated)) onError(updated.error);
     }
     if (

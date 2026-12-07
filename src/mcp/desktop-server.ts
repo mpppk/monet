@@ -45,6 +45,7 @@ import {
   MAX_TASK_NAME_LENGTH,
   taskDescription,
   taskDueDate,
+  taskEditedBy,
   taskUpdateFields,
 } from "../task/inputs.ts";
 import {
@@ -152,6 +153,7 @@ export const listTasksFields = {
 
 /** create_task の項目（create_tasks の各要素と、monet のスレッドの create_task にも使う。#436）。 */
 export const createTaskFields = {
+  edited_by: taskEditedBy,
   name: z.string().describe(`タスクの名前（${MAX_TASK_NAME_LENGTH} 文字まで）`),
   environment_id: z
     .string()
@@ -192,6 +194,7 @@ export const createTaskFields = {
 
 /** update_task の項目（update_tasks の各要素にも使う）。 */
 const updateTaskFields = {
+  edited_by: taskEditedBy,
   task_id: taskId,
   name: z
     .string()
@@ -225,6 +228,30 @@ const batchStatus = z
   .string()
   .optional()
   .describe(`状態のコード。${STATUS_CODES}`);
+
+export const createTasksFields = {
+  tasks: z
+    .array(
+      z.object({
+        ...createTaskFields,
+        status: batchStatus,
+        due_date: z.string().optional(),
+      }),
+    )
+    .describe(`作るタスク（${MAX_BATCH_TASKS} 件まで）`),
+};
+
+export const updateTasksFields = {
+  tasks: z
+    .array(
+      z.object({
+        ...updateTaskFields,
+        status: batchStatus,
+        due_date: z.string().nullable().optional(),
+      }),
+    )
+    .describe(`更新するタスク（${MAX_BATCH_TASKS} 件まで）`),
+};
 
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
 const WRITE = {
@@ -307,17 +334,7 @@ export const createDesktopMcpServer = (
     {
       title: "タスクをまとめて作成",
       description: `複数のタスクを 1 回で作る（${MAX_BATCH_TASKS} 件まで。超えたら何も作らずにエラーを返す）。各要素は create_task と同じ項目。要素ごとに処理し、1 件が失敗してもほかの要素は作る（失敗した要素は作らない）。結果に、要素ごとの成否と task_id、失敗した理由を返す。外部のタスク管理との同期など、多くのタスクを作るときに使う。`,
-      inputSchema: z.object({
-        tasks: z
-          .array(
-            z.object({
-              ...createTaskFields,
-              status: batchStatus,
-              due_date: z.string().optional(),
-            }),
-          )
-          .describe(`作るタスク（${MAX_BATCH_TASKS} 件まで）`),
-      }),
+      inputSchema: z.object(createTasksFields),
       annotations: WRITE,
     },
     async (args) => toCallToolResult(handlers.createTasks(args)),
@@ -327,17 +344,7 @@ export const createDesktopMcpServer = (
     {
       title: "タスクをまとめて編集",
       description: `複数のタスクを 1 回で更新する（${MAX_BATCH_TASKS} 件まで。超えたら何も変えずにエラーを返す）。各要素は task_id と、update_task と同じ項目（指定した項目だけを変える）。要素ごとに処理し、1 件が失敗してもほかの要素は更新する。結果に、要素ごとの成否と task_id、失敗した理由を返す。`,
-      inputSchema: z.object({
-        tasks: z
-          .array(
-            z.object({
-              ...updateTaskFields,
-              status: batchStatus,
-              due_date: z.string().nullable().optional(),
-            }),
-          )
-          .describe(`更新するタスク（${MAX_BATCH_TASKS} 件まで）`),
-      }),
+      inputSchema: z.object(updateTasksFields),
       annotations: WRITE,
     },
     async (args) => toCallToolResult(handlers.updateTasks(args)),

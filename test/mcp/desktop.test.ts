@@ -763,6 +763,15 @@ describe("list_tasks・get_task の JSON（#308）", () => {
       description: "",
       progress_note: "メモ",
       goal: "ゴール",
+      field_edits: {
+        description: null,
+        progress_note: {
+          source: "mcp",
+          edited_by: null,
+          edited_at: expect.any(String),
+        },
+        goal: { source: "mcp", edited_by: null, edited_at: expect.any(String) },
+      },
       tags: [],
       links: [{ id: link?.id, label: "A", url: "https://example.com/a" }],
       checklist: [],
@@ -1154,7 +1163,7 @@ test("MCP でチェック項目を読み、追加・チェックできる。全�
   expect(unwrap(repos.tasks.listChecklistItems(taskId))[0]?.done).toBe(true);
 });
 
-test("MCP の単件・一括作成で複数行の説明を保存し、get_task で読める（#589）", async () => {
+test("MCP の単件・一括作成と更新で、複数行の説明と欄ごとの書き手を保存する（#589、#593）", async () => {
   const dbPath = path.join(tempDir(), "monet.sqlite");
   const repos = reposOf(dbPath);
   const client = new Client({ name: "test", version: "1.0.0" });
@@ -1180,10 +1189,19 @@ test("MCP の単件・一括作成で複数行の説明を保存し、get_task �
     const created = await call("create_task", {
       name: "切り戻しの確認",
       description,
+      edited_by: "todo-sync",
     });
     expect(created.isError).toBe(false);
     const batch = await call("create_tasks", {
-      tasks: [{ name: "リリースの確認", description }, { name: "担当の確認" }],
+      tasks: [
+        {
+          name: "リリースの確認",
+          description,
+          goal: "リリースする",
+          edited_by: "batch-sync",
+        },
+        { name: "担当の確認" },
+      ],
     });
     expect(batch.isError).toBe(false);
     const names = unwrap(repos.tasks.listTasks());
@@ -1194,6 +1212,59 @@ test("MCP の単件・一括作成で複数行の説明を保存し、get_task �
         description: name === "担当の確認" ? "" : description,
       });
     }
+    const single = names.find((item) => item.name === "切り戻しの確認");
+    const multiple = names.find((item) => item.name === "リリースの確認");
+    const blank = names.find((item) => item.name === "担当の確認");
+    if (!single || !multiple || !blank)
+      throw new Error("タスクが見つかりません");
+    const getEdits = async (id: string) =>
+      JSON.parse((await call("get_task", { task_id: id, format: "json" })).text)
+        .field_edits;
+    const first = await getEdits(single.id);
+    expect(first).toEqual({
+      description: {
+        source: "mcp",
+        edited_by: "todo-sync",
+        edited_at: expect.any(String),
+      },
+      progress_note: null,
+      goal: null,
+    });
+    expect(await getEdits(blank.id)).toEqual({
+      description: null,
+      progress_note: null,
+      goal: null,
+    });
+
+    await call("update_task", {
+      task_id: single.id,
+      description,
+      progress_note: "同期済み",
+      edited_by: "second-sync",
+    });
+    await call("update_tasks", {
+      tasks: [
+        {
+          task_id: multiple.id,
+          goal: "リリースを検証する",
+          edited_by: "new-batch",
+        },
+        { task_id: single.id, goal: "完了する" },
+      ],
+    });
+    expect(await getEdits(single.id)).toEqual({
+      description: first.description,
+      progress_note: {
+        source: "mcp",
+        edited_by: "second-sync",
+        edited_at: expect.any(String),
+      },
+      goal: { source: "mcp", edited_by: null, edited_at: expect.any(String) },
+    });
+    expect(await getEdits(multiple.id)).toMatchObject({
+      description: { source: "mcp", edited_by: "batch-sync" },
+      goal: { source: "mcp", edited_by: "new-batch" },
+    });
   } finally {
     await client.close();
     repos.sqlite.close();

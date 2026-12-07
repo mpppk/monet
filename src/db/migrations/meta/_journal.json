@@ -330,6 +330,13 @@
       "when": 1796637659437,
       "tag": "0046_goal_run_cleared_session",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796654451914,
+      "tag": "0047_task_field_edits",
+      "breakpoints": true
     }
   ]
 }

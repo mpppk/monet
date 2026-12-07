@@ -28,6 +28,7 @@ import {
   checklistItemBody,
   MAX_CHECKLIST_ITEMS,
   taskDescription,
+  taskEditedBy,
   taskLinkInput,
   taskName,
   taskUpdateFields,
@@ -116,6 +117,12 @@ const snoozeText = (task: TaskRow) =>
     ? "（なし）"
     : `${toOffsetIso(task.snoozedUntil)} まで（終了後の状態: ${statusText(task.snoozeTarget)}）`;
 
+export const taskFieldEditsOf = (task: Pick<TaskRow, "fieldEdits">) => ({
+  description: task.fieldEdits?.description ?? null,
+  progress_note: task.fieldEdits?.progress_note ?? null,
+  goal: task.fieldEdits?.goal ?? null,
+});
+
 const taskText = (
   task: TaskRow,
   links: readonly TaskLinkRow[],
@@ -134,6 +141,7 @@ const taskText = (
     multiline(task.progressNote),
     "ゴール:",
     multiline(task.nextAction),
+    `各欄の最後の書き手: ${JSON.stringify(taskFieldEditsOf(task))}`,
     "関連リンク:",
     ...(links.length === 0 ? ["（なし）"] : links.map(linkText)),
     ...checklistText(checklist),
@@ -307,6 +315,7 @@ export const createTaskToolHandlers = (
       progress_note?: string | undefined;
       goal?: string | undefined;
       due_date?: string | null | undefined;
+      edited_by?: string | undefined;
     }): Result.Result<string, TaskToolError> => {
       if (
         input.name === undefined &&
@@ -340,13 +349,16 @@ export const createTaskToolHandlers = (
             "進捗",
           ),
         ),
+        Result.bind("editedBy", () =>
+          parse(taskEditedBy, input.edited_by, "edited_by"),
+        ),
         Result.bind("before", () => tasks.getTask(taskId)),
         Result.bind("renamed", ({ name, before }) =>
           name === undefined
             ? Result.succeed(before)
             : tasks.renameTask(taskId, name),
         ),
-        Result.andThen(({ progress, before, renamed }) => {
+        Result.andThen(({ progress, before, renamed, editedBy }) => {
           const hasChanges = Object.values(progress).some(
             (value) => value !== undefined,
           );
@@ -371,7 +383,7 @@ export const createTaskToolHandlers = (
                       ? {}
                       : { dueDate: progress.dueDate }),
                   },
-                  origin,
+                  { ...origin, editedBy: editedBy || undefined },
                 )
               : Result.succeed(renamed),
             Result.map((after) => {
@@ -663,7 +675,7 @@ export const TASK_GLOBAL_TOOL_INSTRUCTIONS = [
 export const taskScopedTools = (handlers: TaskToolHandlers) => [
   tool(
     "get_task",
-    "この会話が属するタスクの名前・状態・スヌーズ・説明・進捗メモ・ゴール・完了期限と、関連リンク（id・表示名・URL）、チェックリスト（id・本文・完了したか）、現在日時を返す。",
+    "この会話が属するタスクの名前・状態・スヌーズ・説明・進捗メモ・ゴール・各欄の最後の書き手・完了期限と、関連リンク、チェックリスト、現在日時を返す。",
     {},
     async () => toTaskToolResult(handlers.getTask()),
     { annotations: { readOnlyHint: true } },
@@ -680,6 +692,7 @@ export const taskScopedTools = (handlers: TaskToolHandlers) => [
           `状態。${TASK_STATUSES.map((s) => `${s}=${TASK_STATUS_LABELS[s]}`).join(", ")}`,
         ),
       description: taskToolDescription,
+      edited_by: taskEditedBy,
       progress_note: z
         .string()
         .optional()

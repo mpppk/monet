@@ -73,3 +73,13 @@ export const checklistItemBody = z
 
 /** 1 つのタスクに持てるチェック項目の数（#501）。 */
 export const MAX_CHECKLIST_ITEMS = 200;
+
+/** AI が文章欄を書いたときに記録する任意の名前。 */
+export const taskEditedBy = z
+  .string()
+  .trim()
+  .max(200)
+  .optional()
+  .describe(
+    "説明・進捗メモ・ゴールを書いた名前（例: todo-sync）。変更した欄にだけ記録する",
+  );
