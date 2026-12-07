@@ -1002,11 +1002,13 @@ const SUMMARY_POLL_MS = 1500;
 const SUMMARY_POLL_TRIES = 10;
 
 /**
- * 回答の要約（メッセージ id → 要約）。読み込んだメッセージの metadata にあればそれを使い、
- * 回答が終わったら、その回答の要約が届くまで少しのあいだ取り直す。
+ * 回答の要約結果。読み込んだメッセージの metadata にあればそれを使い、
+ * 回答が終わったら、その回答の要約結果が届くまで少しのあいだ取り直す。
  */
 const useAnswerSummaries = (api: ApiClient, chatId: string) => {
-  const [summaries, setSummaries] = useState<Record<string, string>>({});
+  const [outcomes, setOutcomes] = useState<
+    Awaited<ReturnType<ApiClient["chats"]["summaryOutcomes"]>>
+  >({});
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const waitFor = useCallback(
@@ -1020,8 +1022,8 @@ const useAnswerSummaries = (api: ApiClient, chatId: string) => {
             timer.current = setTimeout(poll, SUMMARY_POLL_MS);
           }
         };
-        api.chats.summaries({ id: chatId }).then((next) => {
-          setSummaries((current) => ({ ...current, ...next }));
+        api.chats.summaryOutcomes({ id: chatId }).then((next) => {
+          setOutcomes((current) => ({ ...current, ...next }));
           if (next[messageId] === undefined) retry();
         }, retry);
       };
@@ -1029,11 +1031,14 @@ const useAnswerSummaries = (api: ApiClient, chatId: string) => {
     },
     [api, chatId],
   );
-  const summaryOf = (answers: ChatUIMessage[]): string | undefined =>
+  const outcomeOf = (answers: ChatUIMessage[]) =>
     answers
-      .map((message) => summaries[message.id] ?? message.metadata?.summary)
-      .findLast((summary) => summary !== undefined);
-  return { summaryOf, waitFor };
+      .map(({ id, metadata }) => outcomes[id] ?? metadata)
+      .findLast(
+        (outcome) =>
+          outcome?.summary !== undefined || outcome?.summaryError !== undefined,
+      );
+  return { outcomeOf, waitFor };
 };
 
 /** 予約（#102）を取り直す間隔。 */
@@ -1368,7 +1373,7 @@ export const ChatView = ({
           },
     [api, chat.id, chat.taskId, onOpenWikiPage, onOpenWikiPane],
   );
-  const { summaryOf, waitFor: waitForSummary } = useAnswerSummaries(
+  const { outcomeOf, waitFor: waitForSummary } = useAnswerSummaries(
     api,
     chat.id,
   );
@@ -3017,7 +3022,8 @@ export const ChatView = ({
                 const hasAnswer =
                   answers.length > 0 || (busy && turn === latestTurn);
                 // 閉じている回答は、「回答を開く」の代わりに要約を出す
-                const summary = open ? undefined : summaryOf(answers);
+                const outcome = outcomeOf(answers);
+                const summary = open ? undefined : outcome?.summary;
                 return (
                   <div
                     key={question?.id ?? visibleAnswers[0]?.id}
@@ -3060,6 +3066,11 @@ export const ChatView = ({
                             "回答を開く"
                           )}
                         </Button>
+                      )}
+                      {outcome?.summaryError !== undefined && (
+                        <p className="text-destructive text-xs" role="status">
+                          回答の要約に失敗しました。{outcome.summaryError}
+                        </p>
                       )}
                       {/* 閉じている回答からも分岐を作り、そこから分岐した会話を開ける（#235、#242）。要約の下に出す */}
                       {!open && (

@@ -1,6 +1,8 @@
 import { Result } from "@praha/byethrow";
 import type { ChatRepository } from "../db/chat-repository.ts";
+import { ClaudeCodeExecutionError } from "../provider/errors.ts";
 import type { UsageScope } from "../usage/kinds.ts";
+import { toUserErrorMessage } from "./error-messages.ts";
 
 /**
  * 回答の要約。閉じた回答の開閉ボタンに、「回答を開く」の代わりに 1〜2 行で出す。
@@ -104,9 +106,19 @@ export const createAnswerSummarizer =
     const onError =
       deps.onError ??
       ((error: unknown) => console.warn("回答を要約できませんでした:", error));
+    if (event.answer.trim() === "") return undefined;
+
+    const recordFailure = (reason: string, error: unknown) => {
+      onError(error);
+      const saved = deps.chats.setMessageSummary(event.messageId, {
+        summaryError: reason,
+      });
+      if (Result.isFailure(saved)) onError(saved.error);
+    };
+
+    let summary: string | undefined;
     try {
-      if (event.answer.trim() === "") return undefined;
-      const summary = parseAnswerSummary(
+      summary = parseAnswerSummary(
         await deps.summarize(
           buildAnswerSummaryPrompt({
             question: event.question,
@@ -115,15 +127,24 @@ export const createAnswerSummarizer =
           { chatId: event.chatId },
         ),
       );
-      if (summary === undefined) return undefined;
-      const saved = deps.chats.setMessageSummary(event.messageId, summary);
-      if (Result.isFailure(saved)) {
-        onError(saved.error);
-        return undefined;
-      }
-      return summary;
     } catch (error) {
-      onError(error);
+      const reason =
+        error instanceof ClaudeCodeExecutionError &&
+        error.subtype === "error_max_turns"
+          ? "要約の生成がターン数の上限に達しました。"
+          : toUserErrorMessage(error);
+      recordFailure(reason, error);
       return undefined;
     }
+    if (summary === undefined) {
+      const reason = "要約の生成結果が空でした。";
+      recordFailure(reason, new Error(reason));
+      return undefined;
+    }
+    const saved = deps.chats.setMessageSummary(event.messageId, { summary });
+    if (Result.isFailure(saved)) {
+      recordFailure("要約を保存できませんでした。", saved.error);
+      return undefined;
+    }
+    return summary;
   };

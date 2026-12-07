@@ -1346,6 +1346,20 @@ export const createScriptedQuery = (): QueryFunction => {
       }
 
       if (signal?.aborted) return;
+      if (
+        text.includes("<answer-summary>") &&
+        text.includes("<question>\n要約が上限に達する質問\n</question>")
+      ) {
+        yield {
+          ...base,
+          type: "result",
+          subtype: "error_max_turns",
+          errors: ["Reached maximum number of turns (1)"],
+          is_error: true,
+          uuid: crypto.randomUUID(),
+        } as unknown as SDKMessage;
+        return;
+      }
       // 実機と同じく、回答のたびに利用枠の情報が届く（docs/spikes/rate-limits.md）
       const resetsAt = Math.floor(Date.now() / 1000) + 2 * 60 * 60;
       yield {

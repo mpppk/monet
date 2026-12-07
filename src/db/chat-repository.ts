@@ -50,6 +50,10 @@ export class WikiChatTaskError extends ErrorFactory({
   message: "Wiki ページの会話は別のタスクに移動できません。",
 }) {}
 
+export type MessageSummaryOutcome =
+  | { summary: string; summaryError?: never }
+  | { summary?: never; summaryError: string };
+
 /** 会話の中の分岐点（#235）と、そこから回答を引用して分岐した会話の引用（#239）。 */
 export type ForkPoint = {
   /** 分岐点の回答（この会話のメッセージ）の id。 */
@@ -677,10 +681,10 @@ export const createChatRepository = (db: Db) => {
         }),
       ),
 
-    /** 回答の要約を metadata に書き足す。メッセージが無ければ何もしない。 */
+    /** 回答の要約または失敗理由を metadata に書く。メッセージが無ければ何もしない。 */
     setMessageSummary: (
       messageId: string,
-      summary: string,
+      outcome: MessageSummaryOutcome,
     ): Result.Result<void, DatabaseError> =>
       run(() =>
         db.transaction((tx) => {
@@ -695,7 +699,13 @@ export const createChatRepository = (db: Db) => {
               ? row.metadata
               : {};
           tx.update(messages)
-            .set({ metadata: { ...metadata, summary } })
+            .set({
+              metadata: {
+                ...metadata,
+                summary: outcome.summary,
+                summaryError: outcome.summaryError,
+              },
+            })
             .where(eq(messages.id, messageId))
             .run();
         }),
@@ -752,10 +762,10 @@ export const createChatRepository = (db: Db) => {
         }),
       ),
 
-    /** 会話の回答の要約（メッセージ id → 要約）。要約の無い回答は含めない。 */
-    listMessageSummaries: (
+    /** 会話の回答の要約結果。未処理の回答は含めない。 */
+    listMessageSummaryOutcomes: (
       chatId: string,
-    ): Result.Result<Record<string, string>, DatabaseError> =>
+    ): Result.Result<Record<string, MessageSummaryOutcome>, DatabaseError> =>
       run(() => {
         const rows = db
           .select({ id: messages.id, metadata: messages.metadata })
@@ -764,15 +774,19 @@ export const createChatRepository = (db: Db) => {
             and(eq(messages.chatId, chatId), eq(messages.role, "assistant")),
           )
           .all();
-        const summaries: Record<string, string> = {};
+        const outcomes: Record<string, MessageSummaryOutcome> = {};
         for (const row of rows) {
-          const summary =
-            typeof row.metadata === "object" && row.metadata !== null
-              ? (row.metadata as { summary?: unknown }).summary
-              : undefined;
-          if (typeof summary === "string") summaries[row.id] = summary;
+          if (typeof row.metadata !== "object" || row.metadata === null)
+            continue;
+          const { summary, summaryError } = row.metadata as {
+            summary?: unknown;
+            summaryError?: unknown;
+          };
+          if (typeof summary === "string") outcomes[row.id] = { summary };
+          else if (typeof summaryError === "string")
+            outcomes[row.id] = { summaryError };
         }
-        return summaries;
+        return outcomes;
       }),
 
     /**
