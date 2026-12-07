@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
-import { promptCacheExpiries } from "../../src/chat/prompt-cache-expiry.ts";
+import { activePromptCaches } from "../../src/chat/prompt-cache-expiry.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import type { PromptCacheObservation } from "../../src/provider/map-stream.ts";
@@ -46,7 +46,7 @@ const setup = () => {
   return { repo, answer };
 };
 
-describe("promptCacheExpiries（#515）", () => {
+describe("activePromptCaches（#515）", () => {
   test("会話ごとに、回答の下のタイマーと同じ考え方で期限を見積もる", () => {
     const { repo, answer } = setup();
     const now = Date.now();
@@ -89,10 +89,18 @@ describe("promptCacheExpiries（#515）", () => {
         .map((chat) => chat.id)
         .sort(),
     );
-    const expiries = promptCacheExpiries(repo, chats, now);
+    const expiries = activePromptCaches(repo, chats, now);
     expect(Object.fromEntries(expiries)).toEqual({
-      [write1h.id]: now + 40 * MINUTE,
-      [readOnly.id]: now + 58 * MINUTE,
+      [write1h.id]: {
+        state: "active",
+        expiresAt: now + 40 * MINUTE,
+        ttlSeconds: 3600,
+      },
+      [readOnly.id]: {
+        state: "active",
+        expiresAt: now + 58 * MINUTE,
+        ttlSeconds: 3600,
+      },
     });
   });
 
@@ -111,16 +119,18 @@ describe("promptCacheExpiries（#515）", () => {
     const [row] = unwrap(repo.listChats());
     if (row === undefined) throw new Error("会話がありません");
     expect(
-      promptCacheExpiries(
+      activePromptCaches(
         counting,
         [{ ...row, updatedAt: new Date(now - 61 * MINUTE) }],
         now,
       ).size,
     ).toBe(0);
     expect(read).toEqual([]);
-    expect(promptCacheExpiries(counting, [row], now).get(chat.id)).toBe(
-      now + 60 * MINUTE,
-    );
+    expect(activePromptCaches(counting, [row], now).get(chat.id)).toEqual({
+      state: "active",
+      expiresAt: now + 60 * MINUTE,
+      ttlSeconds: 3600,
+    });
     expect(read).toEqual([[chat.id]]);
   });
 });

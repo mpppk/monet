@@ -13204,7 +13204,7 @@ test("キャッシュ切れの前にコンパクションし、要約前のセ�
   await expect(main.getByText("要約済みの履歴", { exact: true })).toBeVisible();
 });
 
-test("左ペインのスレッドに、プロンプトキャッシュの残りを 10 分以上・10 分以下・無しの 3 段階で出す（#515）", async ({
+test("左ペインでプロンプトキャッシュの残りを 4 段階で出し、畳むとタスク行に出す（#594）", async ({
   page,
 }) => {
   await page.clock.install();
@@ -13223,15 +13223,28 @@ test("左ペインのスレッドに、プロンプトキャッシュの残り�
   // モックの Claude は 1 時間の TTL で書き込む
   await send(page, "キャッシュの印の確認");
   await idle(page);
-  await expect(mark).toHaveAccessibleName("キャッシュの残り: 10 分以上");
-  await expect(mark).toHaveAttribute("data-prompt-cache", "long");
-  await expect(mark).toHaveAttribute("title", /^キャッシュの残り: 10 分以上/);
+  const task = taskRow(page, "キャッシュの印");
+  const taskMark = task.getByRole("img", { name: /^キャッシュの残り/ });
+  const toggle = task.getByRole("button", {
+    name: "「キャッシュの印」のスレッド一覧",
+  });
+  await expect(mark).toHaveAccessibleName("キャッシュの残り: 4/4");
+  await expect(mark).toHaveAttribute("title", /^キャッシュの残り: 4\/4/);
+  await expect(taskMark).toHaveCount(0);
 
-  // 10 分を切ると印を変え、期限を過ぎると消す
-  await page.clock.fastForward("51:00");
-  await expect(mark).toHaveAccessibleName("キャッシュの残り: 10 分以下");
-  await expect(mark).toHaveAttribute("data-prompt-cache", "short");
-  await page.clock.fastForward("10:00");
+  await toggle.click();
+  await expect(mark).toHaveCount(0);
+  await expect(taskMark).toHaveAccessibleName("キャッシュの残り: 4/4");
+  await page.clock.fastForward("16:00");
+  await expect(taskMark).toHaveAccessibleName("キャッシュの残り: 3/4");
+  await page.clock.fastForward("15:00");
+  await expect(taskMark).toHaveAccessibleName("キャッシュの残り: 2/4");
+  await toggle.click();
+  await expect(taskMark).toHaveCount(0);
+  await expect(mark).toHaveAccessibleName("キャッシュの残り: 2/4");
+  await page.clock.fastForward("15:00");
+  await expect(mark).toHaveAccessibleName("キャッシュの残り: 1/4");
+  await page.clock.fastForward("15:00");
   await expect(mark).toHaveCount(0);
   await expect(row).toBeVisible();
 });
