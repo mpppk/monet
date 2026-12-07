@@ -8197,18 +8197,16 @@ test("コマンドパレットの「所属タスクを変更」で、開いて�
   await expect(target(/^移動元/)).toContainText("現在の所属");
   await expect(target(/^移動先の候補/)).not.toContainText("現在の所属");
   await expect(target("未所属にする")).toBeVisible();
-  // Esc で操作の一覧に戻る（パレットは閉じない）。元の操作を選んだまま
-  await targets.press("Escape");
+  // 入力が空のときの Backspace で操作の一覧に戻る。元の操作を選んだまま
+  await targets.press("Backspace");
   await expect(palette).toBeVisible();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");
   await expect(command).toHaveAttribute("aria-selected", "true");
-  // もう一度選び、入力が空のときの Backspace でも戻る
+  // 2 段目の Esc は、一覧に戻らずにパレットごと閉じる（#555）
   await search.press("Enter");
   await expect(targets).toBeVisible();
-  await targets.press("Backspace");
-  await expect(search).toBeFocused();
-  await search.press("Escape");
+  await targets.press("Escape");
   await expect(palette).toHaveCount(0);
 
   // タスク名で絞り込んで Enter で移す。スレッドは開いたまま
@@ -8227,7 +8225,7 @@ test("コマンドパレットの「所属タスクを変更」で、開いて�
   await openMove();
   await expect(target(/^移動先の候補/)).toContainText("現在の所属");
   await targets.press("Escape");
-  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
 
   // 「未所属にする」で未所属のスレッドになる
   await openMove();
@@ -8241,7 +8239,7 @@ test("コマンドパレットの「所属タスクを変更」で、開いて�
   await openMove();
   await expect(target("未所属にする 現在の所属")).toBeVisible();
   await targets.press("Escape");
-  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
 
   // ヘッダーの「…」の「所属タスクを変更」からも、同じ移動先の一覧を直接開ける（#510）
   const headerMenu = page
@@ -13301,6 +13299,60 @@ test("コマンドパレットの「スレッドのタイトルをAIで更新」
     .click();
   await expect(alert).toHaveCount(0);
 });
+
+test("コマンドパレットは、サブメニューに入ったあとも Esc 1 回で閉じ、元の入力欄に下書きを残したまま戻る（#555）", async ({
+  page,
+}) => {
+  await open(page);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const submenu = palette.getByRole("combobox", {
+    name: "タスクのグルーピング: 候補を検索",
+  });
+  const mainInput = page
+    .getByRole("region", { name: "メインのチャット" })
+    .getByRole("textbox", { name: "メッセージ", exact: true });
+  await newChat(page);
+  await mainInput.fill("書きかけの下書き");
+
+  // 開いた直後
+  await mainInput.press("ControlOrMeta+K");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(mainInput).toBeFocused();
+
+  // 検索したあと
+  await mainInput.press("ControlOrMeta+K");
+  await search.fill("グルーピング");
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(mainInput).toBeFocused();
+
+  // サブメニューに入ったあと（検索欄が空でも、文字があっても）
+  for (const text of ["", "タグ"]) {
+    await mainInput.press("ControlOrMeta+K");
+    await search.fill("グルーピング");
+    await search.press("Enter");
+    await expect(submenu).toBeFocused();
+    await expect(palette).toContainText("Backspace で戻る・Esc で閉じる");
+    await submenu.fill(text);
+    await submenu.press("Escape");
+    await expect(palette).toHaveCount(0);
+    await expect(mainInput).toBeFocused();
+    await expect(mainInput).toHaveValue("書きかけの下書き");
+  }
+
+  // サブメニューから一覧へは、検索欄が空のときの Backspace で戻る
+  await mainInput.press("ControlOrMeta+K");
+  await search.fill("グルーピング");
+  await search.press("Enter");
+  await submenu.press("Backspace");
+  await expect(search).toBeFocused();
+  await expect(palette).toBeVisible();
+  await search.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(mainInput).toHaveValue("書きかけの下書き");
 
 test("タスク概要の「タスクの設定」から、左ペインを閉じていても設定を開いて追加ディレクトリを保存できる（#553）", async ({
   page,
