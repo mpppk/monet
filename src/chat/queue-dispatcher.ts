@@ -119,7 +119,7 @@ export const createQueueDispatcher = (deps: {
       dispatchAll();
     },
     /**
-     * 先頭に足した予約を、すぐに送る（#444）。生成中なら今の回答を止め、止まったらこの予約を送る
+     * 指定した予約をすぐに送る。生成中なら今の回答を止め、止まったらこの予約を送る
      * （ほかの予約はそのまま残り、この回答のあとに順に送る）。生成中でなければ、一時停止中でもすぐ送る。
      */
     sendNow: (chatId: string, itemId: string) => {

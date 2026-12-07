@@ -3026,6 +3026,23 @@ export const router = {
         context.queueDispatcher.sendNow(input.chatId, item.id);
         return { id: item.id };
       }),
+    /** 送信待ちの予約を先に送る。生成中・承認待ちなら現在の回答を止める。 */
+    sendItemNow: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const item = await unwrapForOrpc(
+          context.queue.get(input.id),
+          ERROR_CODES,
+        );
+        if (item.status !== "pending") {
+          throw new ORPCError("CONFLICT", {
+            message: "送信待ちの予約だけをすぐに送れます。",
+          });
+        }
+        context.approvals.dismissQuestions(item.chatId, "replied_in_chat");
+        context.queueDispatcher.sendNow(item.chatId, item.id);
+        return { id: item.id };
+      }),
     /**
      * 予約をマージする（#444）。選んだ予約のうち最初のものの位置に、本文を空行でつなぎ、
      * 画像・引用をすべて引き継いだ 1 件にする。

@@ -6,6 +6,7 @@ import {
   Pencil,
   Play,
   X,
+  Zap,
 } from "lucide-react";
 import { useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
@@ -42,6 +43,9 @@ const QueueRow = ({
   onUpdate,
   onRemove,
   onRelease,
+  sendNowLabel,
+  sendingNow,
+  onSendNow,
 }: {
   item: QueueItem;
   index: number;
@@ -52,6 +56,9 @@ const QueueRow = ({
   onUpdate: (text: string) => Promise<void>;
   onRemove: () => Promise<void>;
   onRelease: () => Promise<void>;
+  sendNowLabel: string;
+  sendingNow: boolean;
+  onSendNow: () => Promise<void>;
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -94,6 +101,19 @@ const QueueRow = ({
         )}
         {!editing && !sending && selection === undefined && (
           <span className="flex shrink-0 gap-1">
+            {item.status === "pending" && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label={sendNowLabel}
+                title={sendNowLabel}
+                disabled={sendingNow}
+                onClick={() => void onSendNow()}
+              >
+                <Zap className="size-3.5" />
+              </Button>
+            )}
             {text !== "" && (
               <Button
                 variant="ghost"
@@ -168,6 +188,7 @@ export const QueuePanel = ({
   onRemove,
   onRelease,
   onResume,
+  onSendNow,
   onMerge,
 }: {
   state: QueueState;
@@ -175,11 +196,13 @@ export const QueuePanel = ({
   onRemove: (id: string) => Promise<void>;
   onRelease: (id: string) => Promise<void>;
   onResume: () => Promise<void>;
+  onSendNow: (id: string) => Promise<void>;
   /** 選んだ予約をマージする（#444）。 */
   onMerge?: ((ids: string[]) => Promise<void>) | undefined;
 }) => {
   /** マージする予約を選んでいる間は、選んだ予約の id。選んでいないときは undefined。 */
   const [selected, setSelected] = useState<ReadonlySet<string>>();
+  const [sendingNow, setSendingNow] = useState(false);
   if (state.items.length === 0) return null;
   const held = state.items.some((item) => item.status === "held");
   const mergeable = state.items.filter((item) => item.status === "pending");
@@ -187,6 +210,9 @@ export const QueuePanel = ({
   const chosen = mergeable.filter((item) => selected?.has(item.id) === true);
   const canChoose = onMerge !== undefined && mergeable.length >= 2;
   const selecting = selected !== undefined && canChoose;
+  const sendNowLabel = state.active
+    ? "今の回答を止めてすぐに送る"
+    : "すぐに送る";
   return (
     <section
       aria-label="予約したメッセージ"
@@ -292,6 +318,16 @@ export const QueuePanel = ({
             onUpdate={(text) => onUpdate(item.id, text)}
             onRemove={() => onRemove(item.id)}
             onRelease={() => onRelease(item.id)}
+            sendNowLabel={sendNowLabel}
+            sendingNow={sendingNow}
+            onSendNow={async () => {
+              setSendingNow(true);
+              try {
+                await onSendNow(item.id);
+              } finally {
+                setSendingNow(false);
+              }
+            }}
           />
         ))}
       </ol>
