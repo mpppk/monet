@@ -8526,6 +8526,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "タスク一覧",
     "新しいタスク",
     "進捗の状態を変更…",
+    "スレッドのタイトルをAIで更新",
     "所属タスクを変更",
     "タスクのスレッド一覧をすべて展開",
     "タスクのスレッド一覧をすべて折りたたむ",
@@ -13171,4 +13172,110 @@ test("長文を書くときは入力欄が書いた分だけ広がり、「入�
   await idle(page);
   await expect(expand).toBeVisible();
   await expect.poll(heightOf).toBeLessThan(60);
+});
+
+test("コマンドパレットの「スレッドのタイトルをAIで更新」で、開いている会話の今の話題からスレッドのタイトルを付け直す（#547）", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("main");
+  const header = main.locator("header").first();
+  const nav = page.getByRole("navigation", { name: "スレッド一覧" });
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const command = palette.getByRole("option", {
+    name: "スレッドのタイトルをAIで更新",
+  });
+  const runRetitle = async () => {
+    await page.keyboard.press("ControlOrMeta+K");
+    await search.fill("タイトル");
+    await expect(command).not.toHaveAttribute("aria-disabled", "true");
+    await command.click();
+    await expect(palette).toHaveCount(0);
+  };
+  const threadRow = (title: string) =>
+    nav.locator("li:not(:has(li))").filter({ hasText: title });
+
+  // スレッドを開いていなければ出さない
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("タイトル");
+  await expect(command).toHaveCount(0);
+  await search.press("Escape");
+
+  // メッセージのない会話では押せない
+  await newChat(page);
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("タイトル");
+  await expect(command).toHaveAttribute("aria-disabled", "true");
+  await search.press("Escape");
+
+  // 最初の質問から話題が進んだスレッドで実行すると、今の話題のタイトルになる。生成中はヘッダーに出す
+  await send(page, "改題A ログインの不具合");
+  await idle(page);
+  await send(page, "改題A 料金プランの比較");
+  await idle(page);
+  await expect(header).toContainText("改題A ログインの不具合");
+  await runRetitle();
+  await expect(header.getByRole("status")).toHaveText("タイトルを生成中…");
+  await expect(header).toContainText("改題A 料金プランの比較 の話");
+  await expect(header.getByRole("status")).toHaveCount(0);
+  await expect(threadRow("改題A 料金プランの比較 の話")).toHaveCount(1);
+  await expect(threadRow("改題A ログインの不具合")).toHaveCount(0);
+
+  // 分岐した会話で実行しても、属するスレッドの共有タイトルが変わる
+  await main
+    .getByRole("button", { name: "ここから分岐", exact: true })
+    .first()
+    .click();
+  await send(page, "改題A 分岐の話題");
+  await expect(main.getByText("了解: 改題A 分岐の話題")).toBeVisible();
+  await idle(page);
+  await runRetitle();
+  await expect(header).toContainText("改題A 分岐の話題 の話");
+  await expect(threadRow("改題A 分岐の話題 の話")).toHaveCount(1);
+
+  // 生成中にほかのスレッドへ移っても、実行したときのスレッドに反映する
+  await newChat(page);
+  await send(page, "改題B 別のスレッド");
+  await idle(page);
+  await threadRow("改題A 分岐の話題 の話").getByRole("button").first().click();
+  await expect(header).toContainText("改題A 分岐の話題 の話");
+  await send(page, "改題A 移動中の話題");
+  await idle(page);
+  await runRetitle();
+  await threadRow("改題B 別のスレッド").getByRole("button").first().click();
+  await expect(header).toContainText("改題B 別のスレッド");
+  // 開いているスレッドの生成ではないので、ヘッダーには出さない
+  await expect(header.getByRole("status")).toHaveCount(0);
+  await expect(threadRow("改題A 移動中の話題 の話")).toHaveCount(1);
+  await expect(header).toContainText("改題B 別のスレッド");
+  await expect(threadRow("改題B 別のスレッド")).toHaveCount(1);
+
+  // 生成中に手で名前を変えたら、手で付けた名前を残す
+  await runRetitle();
+  const row = threadRow("改題B 別のスレッド");
+  await row.hover();
+  await row.getByRole("button", { name: /の名前を変える/ }).click();
+  await nav
+    .getByRole("textbox", { name: "スレッドの名前" })
+    .fill("改題B 手で付けた名前");
+  await nav.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(header).toContainText("改題B 手で付けた名前");
+  await expect(header.getByRole("status")).toHaveCount(0, { timeout: 10_000 });
+  await expect(header).toContainText("改題B 手で付けた名前");
+  await expect(threadRow("改題B 別のスレッド の話")).toHaveCount(0);
+
+  // 失敗したらタイトルを変えず、ヘッダーに理由を出す
+  await send(page, "改題B タイトル失敗");
+  await idle(page);
+  await runRetitle();
+  const alert = header.getByRole("alert");
+  await expect(alert).toContainText(
+    "スレッドのタイトルを生成できませんでした。",
+  );
+  await expect(header).toContainText("改題B 手で付けた名前");
+  await alert
+    .getByRole("button", { name: "タイトルの生成のエラーを閉じる" })
+    .click();
+  await expect(alert).toHaveCount(0);
 });

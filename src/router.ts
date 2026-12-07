@@ -16,6 +16,7 @@ import { promptCacheExpiries } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
+import type { ThreadRetitler } from "./chat/thread-title.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
 import {
   type ChatRepository,
@@ -180,6 +181,8 @@ export type RouterContext = {
   snoozeSuggestions?: SnoozeSuggestionService | undefined;
   /** 分岐のマージ（#481）。無ければ要約を作れない。 */
   branchMerger?: BranchMerger | undefined;
+  /** スレッドのタイトルを AI で付け直す（#547）。無ければ付け直せない。 */
+  threadRetitler?: ThreadRetitler | undefined;
 };
 
 export const base = os.$context<RouterContext>();
@@ -281,6 +284,8 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   MergeTargetBusyError: "CONFLICT",
   MergeSourceChangedError: "CONFLICT",
   BranchSummaryError: "SERVICE_UNAVAILABLE",
+  NothingToTitleError: "BAD_REQUEST",
+  ThreadTitleError: "SERVICE_UNAVAILABLE",
 };
 
 /** クライアントに流すチャンク（承認要求の data パーツを含む）。 */
@@ -2492,6 +2497,19 @@ export const router = {
           ),
         ),
       ),
+    /**
+     * 会話の質問と回答から、その会話が属するスレッドのタイトルを AI で付け直す（#547）。
+     * 生成している間に利用者が名前を変えていたら、変えた名前を残す（saved: false）。
+     */
+    generateTitle: base.input(chatId).handler(async ({ context, input }) => {
+      const retitle = context.threadRetitler;
+      if (retitle === undefined) {
+        throw new ORPCError("SERVICE_UNAVAILABLE", {
+          message: "この環境ではスレッドのタイトルを生成できません。",
+        });
+      }
+      return unwrapForOrpc(await retitle(input.id), ERROR_CODES);
+    }),
     /** スレッドをすべての会話ごと消す。生成中の会話は止めてから消す。 */
     delete: base.input(chatId).handler(async ({ context, input }) => {
       const { chat } = await unwrapForOrpc(
