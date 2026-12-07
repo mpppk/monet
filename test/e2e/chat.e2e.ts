@@ -13353,6 +13353,7 @@ test("コマンドパレットは、サブメニューに入ったあとも Esc 
   await search.press("Escape");
   await expect(palette).toHaveCount(0);
   await expect(mainInput).toHaveValue("書きかけの下書き");
+});
 
 test("タスク概要の「タスクの設定」から、左ペインを閉じていても設定を開いて追加ディレクトリを保存できる（#553）", async ({
   page,
