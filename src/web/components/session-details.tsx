@@ -27,6 +27,7 @@ import {
 } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
 import { RelatedLinkWithPreview } from "./link-preview.tsx";
+import { RelatedLinksList } from "./related-links-list.tsx";
 import { Button } from "./ui/button.tsx";
 
 const formatTokens = (tokens: number) => tokens.toLocaleString("ja-JP");
@@ -223,6 +224,7 @@ export const SessionDetails = ({
   api,
   chat,
   task,
+  relatedLinkPatterns,
   environment,
   onClose,
   onOpenTask,
@@ -232,6 +234,7 @@ export const SessionDetails = ({
   /** 表示中の会話（メインの会話。分岐を切り替えるとその会話）。 */
   chat: ChatDto;
   task: TaskDto | undefined;
+  relatedLinkPatterns: readonly string[];
   environment: EnvironmentDto | undefined;
   onClose: () => void;
   onOpenTask?: ((taskId: string) => void) | undefined;
@@ -402,8 +405,11 @@ export const SessionDetails = ({
                 {task.nextAction === "" ? "—" : task.nextAction}
               </p>
               {links.length > 0 && (
-                <ul aria-label="関連リンク" className="flex flex-col gap-1">
-                  {links.map((link) => (
+                <RelatedLinksList
+                  key={chat.id}
+                  links={links}
+                  patterns={relatedLinkPatterns}
+                  renderLink={(link) => (
                     <li key={link.id}>
                       <RelatedLinkWithPreview
                         api={api}
@@ -418,8 +424,8 @@ export const SessionDetails = ({
                         {link.label ?? link.url}
                       </RelatedLinkWithPreview>
                     </li>
-                  ))}
-                </ul>
+                  )}
+                />
               )}
             </div>
           )}

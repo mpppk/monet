@@ -6,6 +6,7 @@ import {
   agentDefaultsOf,
   type ChatDefaults,
 } from "../chat/chat-defaults.ts";
+import { relatedLinkPatterns } from "../task/related-link-patterns.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import { appState, tasks } from "./schema.ts";
@@ -14,6 +15,7 @@ const CHAT_DEFAULTS_KEY = "chat_defaults";
 const AGENT_DEFAULTS_KEY = "agent_defaults";
 const PINNED_TASKS_KEY = "pinned_tasks";
 const AUTO_TAGS_KEY = "auto_tags";
+const RELATED_LINK_PATTERNS_KEY = "related_link_patterns";
 const START_GOAL_ON_CREATE_KEY = "start_goal_on_create";
 
 /** サイドバーでの並び順。先頭が直近にピン留めしたタスク。 */
@@ -180,6 +182,43 @@ export const createPreferencesRepository = (db: Db) => ({
             set: { value: enabled, updatedAt },
           })
           .run();
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  /** タスクの関連リンクを折りたたむ、アプリ共通の URL パターン（#564）。 */
+  relatedLinkPatterns: (): Result.Result<string[], DatabaseError> =>
+    Result.try({
+      try: () => {
+        const row = db
+          .select({ value: appState.value })
+          .from(appState)
+          .where(eq(appState.key, RELATED_LINK_PATTERNS_KEY))
+          .get();
+        const parsed = relatedLinkPatterns.safeParse(row?.value);
+        return parsed.success ? parsed.data : [];
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  setRelatedLinkPatterns: (
+    patterns: string[],
+  ): Result.Result<string[], DatabaseError> =>
+    Result.try({
+      try: () => {
+        const updatedAt = new Date();
+        db.insert(appState)
+          .values({
+            key: RELATED_LINK_PATTERNS_KEY,
+            value: patterns,
+            updatedAt,
+          })
+          .onConflictDoUpdate({
+            target: appState.key,
+            set: { value: patterns, updatedAt },
+          })
+          .run();
+        return patterns;
       },
       catch: (cause) => new DatabaseError({ cause }),
     }),
