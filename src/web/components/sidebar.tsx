@@ -37,7 +37,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { TaskWikiMode } from "../../db/schema.ts";
+import type {
+  SnoozeExpiry,
+  TaskStatus,
+  TaskWikiMode,
+} from "../../db/schema.ts";
 import type {
   ChatDto,
   EnvironmentDto,
@@ -48,6 +52,7 @@ import { formatStartTime } from "../lib/date-time.ts";
 import { type ChatGroup, groupChats } from "../lib/groups.ts";
 import { registerSavedFilterSwitch } from "../lib/saved-filter-switch.ts";
 import { TagsContext } from "../lib/tags.ts";
+import { useTaskSnoozeNotices } from "../lib/task-snooze-notices.ts";
 import { sortsByStartAt, sortTasks } from "../lib/task-sort.ts";
 import {
   registerTaskThreadToggle,
@@ -55,6 +60,7 @@ import {
 } from "../lib/task-thread-toggle.ts";
 import {
   applySavedFilter,
+  type FilterGroup,
   type FilterState,
   type FilterSubject,
   fieldsOf,
@@ -75,7 +81,7 @@ import { cn } from "../lib/utils.ts";
 import {
   ChatStatusBadge,
   PromptCacheMark,
-  UnreadDot,
+  SidebarActivityDot,
 } from "./chat-status-badge.tsx";
 import {
   type EnvironmentDialog,
@@ -231,7 +237,7 @@ const ChatItem = ({
             </span>
           )}
           <ChatStatusBadge status={chat.status} />
-          {showUnread && <UnreadDot />}
+          {showUnread && <SidebarActivityDot />}
         </span>
       </button>
       {/* ボタンの外に置き、スレッド名（ボタンの名前）にキャッシュの残りを混ぜない（#515） */}
@@ -488,6 +494,8 @@ export const Sidebar = ({
   tasks,
   pinnedTaskIds,
   onSetTaskPinned,
+  snoozeNoticesReady,
+  onAcknowledgeSnoozeExpiry,
   environments,
   wikis,
   defaultDirectory,
@@ -542,6 +550,11 @@ export const Sidebar = ({
   tasks: TaskDto[];
   pinnedTaskIds: readonly string[] | undefined;
   onSetTaskPinned: (taskId: string, pinned: boolean) => Promise<void>;
+  snoozeNoticesReady: boolean;
+  onAcknowledgeSnoozeExpiry: (
+    taskId: string,
+    expiredAt: number,
+  ) => Promise<void>;
   /** 環境。サイドバーでは環境 → タスク → スレッドの順に入れ子にする。 */
   environments: EnvironmentDto[];
   /** Wiki（環境の設定で選ぶ）。 */
@@ -641,14 +654,14 @@ export const Sidebar = ({
     return () => clearInterval(timer);
   }, [hasPromptCache]);
   const [savingPin, setSavingPin] = useState(false);
-  const [pinError, setPinError] = useState<string>();
+  const [taskActionError, setTaskActionError] = useState<string>();
   const changePin = async (task: TaskDto, pinned: boolean) => {
-    setPinError(undefined);
+    setTaskActionError(undefined);
     setSavingPin(true);
     try {
       await onSetTaskPinned(task.id, pinned);
     } catch {
-      setPinError(`「${task.name}」のピン留めを変更できませんでした。`);
+      setTaskActionError(`「${task.name}」のピン留めを変更できませんでした。`);
     } finally {
       setSavingPin(false);
     }
@@ -890,6 +903,51 @@ export const Sidebar = ({
   );
   const threadsOf = (owner: string | null) =>
     shownGroups.filter((group) => group.primary.taskId === owner);
+  const matchesTask = (
+    item: TaskDto,
+    snapshot: FilterGroup,
+    status: TaskStatus = item.status,
+  ) =>
+    showsTaskWithoutThreads(snapshot, {
+      environmentId: item.environmentId,
+      taskStatus: status,
+      tagIds: item.tags.map((tag) => tag.id),
+      startAt: item.startAt,
+    });
+  const wasRevealed = (
+    item: TaskDto,
+    expiry: SnoozeExpiry,
+    snapshot: FilterGroup,
+  ) => {
+    if (
+      item.archivedAt !== null ||
+      expiry.to === "done" ||
+      isEmptyFilter(snapshot)
+    )
+      return false;
+    const taskGroups = groups.filter(
+      (group) => group.primary.taskId === item.id,
+    );
+    if (
+      sameFilter(filter, snapshot) &&
+      taskGroups.some((group) => retainedGroupIds.has(group.groupId))
+    ) {
+      return false;
+    }
+    const subjects = taskGroups.map(subjectOf);
+    const matches = (status: TaskStatus) =>
+      matchesTask(item, snapshot, status) ||
+      subjects.some((subject) =>
+        showsThread(snapshot, { ...subject, taskStatus: status }),
+      );
+    return !matches(expiry.from) && matches(expiry.to);
+  };
+  const snoozeNotices = useTaskSnoozeNotices(
+    tasks,
+    snoozeNoticesReady,
+    filter,
+    wasRevealed,
+  );
   /**
    * 出すタスク。当てはまるスレッドがあるタスクと、スレッドが無くても条件の式に合うタスク（#482）。
    * 絞り込んでいなければ、すべて。
@@ -899,12 +957,7 @@ export const Sidebar = ({
       (item) =>
         !filtering ||
         threadsOf(item.id).length > 0 ||
-        showsTaskWithoutThreads(filter, {
-          environmentId: item.environmentId,
-          taskStatus: item.status,
-          tagIds: item.tags.map((tag) => tag.id),
-          startAt: item.startAt,
-        }),
+        matchesTask(item, filter),
     ),
     filterState.sort,
   );
@@ -1052,6 +1105,9 @@ export const Sidebar = ({
         group.branches.some((chat) => unreadChatIds.has(chat.id)),
     );
     const pinned = pinnedIds.has(item.id);
+    const snoozeExpiry = snoozeNotices.has(item.id)
+      ? item.snoozeExpiry
+      : undefined;
     // 開始日時の順に並べている間は、名前の前に開始時刻を出す（#443）
     const startTime =
       showStartTime && item.startAt !== null ? (
@@ -1101,7 +1157,15 @@ export const Sidebar = ({
       ...(runningWhileCollapsed
         ? [<ChatStatusBadge key="running" status="running" />]
         : []),
-      ...(unread ? [<UnreadDot key="unread" />] : []),
+      ...(unread || snoozeExpiry !== undefined
+        ? [
+            <SidebarActivityDot
+              key="activity"
+              unread={unread}
+              snoozeAwaiting={snoozeExpiry !== undefined}
+            />,
+          ]
+        : []),
       // タグ（#361）。行が狭いので 1 つだけ出し、残りは「+N」にまとめる。
       // タグごとにまとめているときは、見出しでタグが分かるので出さない（ピン留めの行も。#378）
       ...(item.tags.length > 0 && !groupByTag
@@ -1184,6 +1248,25 @@ export const Sidebar = ({
                 triggerClassName="size-6"
                 icon={<Settings className="size-3.5" />}
                 items={[
+                  ...(snoozeExpiry === undefined
+                    ? []
+                    : [
+                        {
+                          label: "確認済みにする",
+                          icon: <Check />,
+                          onSelect: () => {
+                            setTaskActionError(undefined);
+                            void onAcknowledgeSnoozeExpiry(
+                              item.id,
+                              snoozeExpiry.expiredAt,
+                            ).catch(() => {
+                              setTaskActionError(
+                                `「${item.name}」を確認済みにできませんでした。`,
+                              );
+                            });
+                          },
+                        },
+                      ]),
                   {
                     label: pinned ? "ピン留めを解除" : "ピン留め",
                     icon: pinned ? <PinOff /> : <Pin />,
@@ -1357,9 +1440,9 @@ export const Sidebar = ({
           className="flex-1 overflow-y-auto px-2 pb-2"
           aria-label="スレッド一覧"
         >
-          {pinError !== undefined && (
+          {taskActionError !== undefined && (
             <p role="alert" className="py-1 text-destructive text-xs">
-              {pinError}
+              {taskActionError}
             </p>
           )}
           <ul className="flex flex-col gap-0.5">

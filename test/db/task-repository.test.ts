@@ -109,9 +109,39 @@ describe("タスクのスヌーズ（#325）", () => {
         status: "needs_review",
         snoozedUntil: null,
         snoozeTarget: null,
+        snoozeExpiry: {
+          from: "on_hold",
+          to: "needs_review",
+          expiredAt: later.getTime(),
+        },
       },
     ]);
     expect(unwrap(tasks.applyExpiredSnoozes(later))).toEqual([]);
+  });
+
+  test("満了の確認済み操作はその満了だけに適用し、進捗変更や再スヌーズで解除する（#582）", () => {
+    const task = unwrap(tasks.createTask({ name: "対応待ちを確認" }));
+    const snooze = { until: original, target: "needs_review" as const };
+    const saved = () => unwrap(tasks.getTask(task.id)).snoozeExpiry;
+    unwrap(tasks.setSnooze(task.id, snooze));
+    unwrap(tasks.applyExpiredSnoozes(original));
+    unwrap(tasks.acknowledgeSnoozeExpiry(task.id, original.getTime() - 1));
+    expect(saved()?.expiredAt).toBe(original.getTime());
+    unwrap(tasks.updateProgress(task.id, { progressNote: "メモ" }));
+    expect(saved()?.expiredAt).toBe(original.getTime());
+
+    unwrap(tasks.setSnooze(task.id, snooze));
+    expect(saved()).toBeNull();
+    unwrap(tasks.applyExpiredSnoozes(later));
+    unwrap(tasks.acknowledgeSnoozeExpiry(task.id, original.getTime()));
+    expect(saved()?.expiredAt).toBe(later.getTime());
+    unwrap(tasks.acknowledgeSnoozeExpiry(task.id, later.getTime()));
+    expect(saved()).toBeNull();
+
+    unwrap(tasks.setSnooze(task.id, snooze));
+    unwrap(tasks.applyExpiredSnoozes(later));
+    unwrap(tasks.updateProgress(task.id, { status: "in_progress" }));
+    expect(saved()).toBeNull();
   });
 
   test("予約解除で状態を保持し、保留から変更すると古い予約は発動しない", () => {
@@ -285,6 +315,7 @@ describe("migration 0011_tasks", () => {
       "0041_auto_compaction",
       "0042_task_wiki_mode",
       "0043_task_link_description",
+      "0044_task_snooze_expiry",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({

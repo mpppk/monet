@@ -105,6 +105,7 @@ import {
   RECOMMENDATION_MODEL,
   RECOMMENDATION_SETTINGS,
 } from "../../src/task/recommendations.ts";
+import { startSnoozeExpiry } from "../../src/task/snooze.ts";
 import {
   createSnoozeSuggestionRepository,
   createSnoozeSuggestionService,
@@ -170,6 +171,7 @@ const publishTaskEvent = createTaskEventPublisherForDb(opened.value.db, {
 const tasks = createTaskRepository(opened.value.db, {
   onProgressSaved: publishTaskEvent,
 });
+startSnoozeExpiry(tasks);
 const environments = createEnvironmentRepository(opened.value.db);
 const wiki = createWikiRepository(opened.value.db);
 const wikiHistory = createWikiHistoryRepository(opened.value.db);

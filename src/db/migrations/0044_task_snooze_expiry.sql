@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `snooze_expiry` text;

@@ -669,7 +669,7 @@ export const createTaskRepository = (
           .set({
             ...(progress.status === undefined
               ? {}
-              : { status: progress.status }),
+              : { status: progress.status, snoozeExpiry: null }),
             ...(progress.status !== undefined && progress.status !== "on_hold"
               ? { snoozedUntil: null, snoozeTarget: null }
               : {}),
@@ -737,7 +737,9 @@ export const createTaskRepository = (
               .set({
                 snoozedUntil: snooze?.until ?? null,
                 snoozeTarget: snooze?.target ?? null,
-                ...(snooze === null ? {} : { status: "on_hold" as const }),
+                ...(snooze === null
+                  ? {}
+                  : { status: "on_hold" as const, snoozeExpiry: null }),
                 ...(snooze !== null && before.status !== "on_hold"
                   ? { progressUpdatedAt: now }
                   : {}),
@@ -776,6 +778,7 @@ export const createTaskRepository = (
           .update(tasks)
           .set({
             status: sql`${tasks.snoozeTarget}`,
+            snoozeExpiry: sql`json_object('from', ${tasks.status}, 'to', ${tasks.snoozeTarget}, 'expiredAt', ${now.getTime()})`,
             snoozedUntil: null,
             snoozeTarget: null,
             progressUpdatedAt: now,
@@ -802,6 +805,23 @@ export const createTaskRepository = (
         }
       }),
     ),
+
+  /** 表示していた満了だけを確認済みにする。再スヌーズ後の満了を消さない。 */
+  acknowledgeSnoozeExpiry: (
+    taskId: string,
+    expiredAt: number,
+  ): Result.Result<void, DatabaseError> =>
+    run(() => {
+      db.update(tasks)
+        .set({ snoozeExpiry: null })
+        .where(
+          and(
+            eq(tasks.id, taskId),
+            sql`json_extract(${tasks.snoozeExpiry}, '$.expiredAt') = ${expiredAt}`,
+          ),
+        )
+        .run();
+    }),
 
   /** タスクの関連リンク（登録した順）。 */
   listLinks: (taskId: string): Result.Result<TaskLinkRow[], DatabaseError> =>

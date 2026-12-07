@@ -117,6 +117,9 @@ import taskWikiMode from "./migrations/0042_task_wiki_mode.sql" with {
 import taskLinkDescription from "./migrations/0043_task_link_description.sql" with {
   type: "text",
 };
+import taskSnoozeExpiry from "./migrations/0044_task_snooze_expiry.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -170,6 +173,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0041_auto_compaction", sql: autoCompaction },
   { name: "0042_task_wiki_mode", sql: taskWikiMode },
   { name: "0043_task_link_description", sql: taskLinkDescription },
+  { name: "0044_task_snooze_expiry", sql: taskSnoozeExpiry },
 ];
 
 /**

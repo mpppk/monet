@@ -419,6 +419,8 @@ export type TaskDto = Pick<
   taskWikiId: string | null;
   /** 割り当てたタグ（タイトル順。#361）。 */
   tags: TaskTag[];
+  /** 未確認のスヌーズ満了（#582）。 */
+  snoozeExpiry?: NonNullable<TaskRow["snoozeExpiry"]>;
   /** タスク管理スレッド（#391）。まだ作っていなければ null。 */
   managerChatId: string | null;
   /** URL からのバックグラウンド自動入力の状態（#465）。完了済み・対象外は undefined。 */
@@ -475,6 +477,7 @@ const toTaskDto = (
   priority: row.priority,
   snoozedUntil: row.snoozedUntil,
   snoozeTarget: row.snoozeTarget,
+  ...(row.snoozeExpiry === null ? {} : { snoozeExpiry: row.snoozeExpiry }),
   progressUpdatedAt: row.progressUpdatedAt,
   archivedAt: row.archivedAt,
   createdAt: row.createdAt,
@@ -1558,6 +1561,15 @@ export const router = {
           ),
         ),
       ),
+    acknowledgeSnoozeExpiry: base
+      .input(z.object({ id: z.string().min(1), expiredAt: z.number().int() }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.tasks.acknowledgeSnoozeExpiry(input.id, input.expiredAt),
+          ERROR_CODES,
+        );
+        return { ok: true as const };
+      }),
     /** タスクの最新のゴールの実行（#198）。無ければ null。 */
     goalRun: base
       .input(z.object({ id: z.string().min(1) }))
