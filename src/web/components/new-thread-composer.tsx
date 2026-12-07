@@ -20,6 +20,7 @@ import {
   AgentPicker,
   AgentUnavailableNotice,
   agentStatusOf,
+  defaultAgentOf,
   firstSettingsOfAgent,
   hasAgentNotice,
   modelsOfAgent,
@@ -51,13 +52,25 @@ export const NewThreadComposer = ({
 }) => {
   const agents = useContext(AgentsContext);
   const chatDefaults = useContext(ChatDefaultsContext);
-  const [agent, setAgent] = useState<AgentId>("claude-code");
+  /** 利用者が選んだ AI。選ぶまでは既定の AI（#554。使えなければ Claude Code）を使う。 */
+  const [pickedAgent, setAgent] = useState<AgentId>();
+  const agent =
+    pickedAgent ?? defaultAgentOf(agents, chatDefaults.agentDefaults);
   const slashCommands = useSlashCommands(api, { agent, taskId });
-  /** 利用者が選んだモデルと effort。選ぶまでは最後に選んだもの（#164）を使う。 */
+  /**
+   * 利用者が選んだモデルと effort。選ぶまでは既定の AI とモデル（#554）、
+   * なければ最後に選んだもの（#164）を使う。
+   */
   const [picked, setPicked] = useState<ChatDefaults>();
   const settings =
     picked ??
-    firstSettingsOfAgent(agents, agent, chatDefaults.defaults, models);
+    firstSettingsOfAgent(
+      agents,
+      agent,
+      chatDefaults.defaults,
+      models,
+      chatDefaults.agentDefaults,
+    );
   const [unavailableAgent, setUnavailableAgent] = useState<AgentId>();
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);

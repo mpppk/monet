@@ -14,7 +14,12 @@
  */
 import { Result } from "@praha/byethrow";
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
-import { createChatRepository, DatabaseError } from "../db/chat-repository.ts";
+import type { AgentDefaults } from "../chat/chat-defaults.ts";
+import {
+  type ChatRepository,
+  createChatRepository,
+  DatabaseError,
+} from "../db/chat-repository.ts";
 import { createEnvironmentRepository } from "../db/environment-repository.ts";
 import type { Db } from "../db/index.ts";
 import {
@@ -256,6 +261,62 @@ export const createTaskEventPublisher = (deps: {
 };
 
 export type TaskEventPublisher = ReturnType<typeof createTaskEventPublisher>;
+
+/**
+ * タスク管理スレッドで自動で送る（イベント・変更の依頼）直前に、会話の AI とモデルを、その時点の既定の AI と
+ * モデル（#554）に合わせる。生成中には呼ばないので、実行中の処理は始めたときの設定で終わる。
+ * - 同じ AI ならモデルと effort だけ変える（セッションはそのまま続ける）
+ * - AI が変わったら、新しい AI の新しいセッションで始める（スレッドのやり取りはそのまま残す）。
+ *   タスクの情報は送るたびに渡し、管理の操作は AI ごとのツールで使えるようにする
+ * - 既定の AI が使えなければ、いまの AI とモデルのまま送る（理由は onUnavailable に渡す）
+ */
+export const createManagerChatDefaults = (deps: {
+  chats: Pick<ChatRepository, "getChatRow" | "updateChat">;
+  /** 実行に使う AI とモデル（既定の AI とモデル。未設定なら Claude Code と最後に選んだモデル）。 */
+  defaults: () => Result.Result<AgentDefaults, unknown>;
+  /** 既定の AI が使えるか確かめ、モデルを一覧に合わせる。 */
+  resolve: (defaults: AgentDefaults) => Result.Result<AgentDefaults, string>;
+  onUnavailable?: (chatId: string, reason: string) => void;
+  onError?: (error: unknown) => void;
+}) => {
+  const onError =
+    deps.onError ??
+    ((error: unknown) =>
+      console.warn(
+        "タスク管理スレッドに既定の AI とモデルを当てられませんでした:",
+        error,
+      ));
+  return (chatId: string): void => {
+    const chat = deps.chats.getChatRow(chatId);
+    if (Result.isFailure(chat)) {
+      onError(chat.error);
+      return;
+    }
+    if (chat.value.managesTaskId === null) return;
+    const defaults = deps.defaults();
+    if (Result.isFailure(defaults)) {
+      onError(defaults.error);
+      return;
+    }
+    const resolved = deps.resolve(defaults.value);
+    if (Result.isFailure(resolved)) {
+      deps.onUnavailable?.(chatId, resolved.error);
+      return;
+    }
+    const next = resolved.value;
+    const { agent, model, effort } = chat.value;
+    if (agent === next.agent && model === next.model && effort === next.effort)
+      return;
+    const updated = deps.chats.updateChat(chatId, {
+      agent: next.agent,
+      model: next.model,
+      effort: next.effort,
+      // AI のセッションは AI ごとなので、AI が変わったら新しいセッションで始める
+      ...(agent === next.agent ? {} : { sessionId: null }),
+    });
+    if (Result.isFailure(updated)) onError(updated.error);
+  };
+};
 
 /** タスク管理スレッドの会話の id（すべてのタスクの）。 */
 export const listManagerChatIds =

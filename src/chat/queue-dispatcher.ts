@@ -14,6 +14,10 @@ export const createQueueDispatcher = (deps: {
   queue: QueueRepository;
   registry: Pick<RunnerRegistry, "get">;
   chatService: Pick<ChatService, "send" | "stop">;
+  /**
+   * 予約を送る直前（生成中でないとき）に呼ぶ。タスク管理スレッドの AI とモデルを、その時点の既定に合わせる（#554）。
+   */
+  beforeSend?: (chatId: string) => void;
   onError?: (error: unknown) => void;
 }) => {
   const { queue, registry } = deps;
@@ -56,6 +60,7 @@ export const createQueueDispatcher = (deps: {
       return itemId === undefined ? dispatch(chatId) : false;
     }
     queue.setStatus(next.id, "sending");
+    deps.beforeSend?.(chatId);
     const result = deps.chatService.send({
       chatId,
       message: {

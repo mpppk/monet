@@ -14,7 +14,7 @@ import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import { branchLabel, type ThreadSendTarget } from "../lib/groups.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
-import { firstSettingsOfAgent } from "./agent-picker.tsx";
+import { defaultRunOf } from "./agent-picker.tsx";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -99,18 +99,19 @@ export const RecommendedActions = ({
     setRunning(action.id);
     setError(undefined);
     requestNotificationPermission();
-    const settings = firstSettingsOfAgent(
+    // 新しいスレッドは、既定の AI とモデル（#554。使えなければ Claude Code）で始める
+    const settings = defaultRunOf(
       agents,
-      "claude-code",
       chatDefaults.defaults,
       models,
+      chatDefaults.agentDefaults,
     );
     const chatId = crypto.randomUUID();
     try {
       await api.chats.start({
         taskId,
         chatId,
-        agent: "claude-code",
+        agent: settings.agent,
         message: {
           id: crypto.randomUUID(),
           role: "user",

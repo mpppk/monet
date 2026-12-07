@@ -3,7 +3,9 @@ import { Bot } from "lucide-react";
 import { useId } from "react";
 import type { AgentStatus, AgentStatuses } from "../../agents/status.ts";
 import {
+  type AgentDefaults,
   type ChatDefaults,
+  FALLBACK_CHAT_DEFAULTS,
   resolveChatDefaults,
 } from "../../chat/chat-defaults.ts";
 import type { AgentId } from "../../db/schema.ts";
@@ -38,22 +40,87 @@ export const modelsOfAgent = (
 };
 
 /**
- * 新規スレッドで AI を選んだときのモデルと effort。Claude Code は最後に選んだもの（#164）、
- * ほかの AI はその AI の先頭のモデルにする。
+ * 保存したモデルと effort を、その AI でいま選べるモデルに合わせる。モデルが一覧に無くなっていれば
+ * fallback にし、effort がそのモデルで使えなければ既定の effort にする。一覧がまだ無ければ保存値のまま。
+ */
+const resolveSettings = (
+  saved: ChatDefaults,
+  models: readonly ModelInfo[],
+  fallback: ChatDefaults,
+): ChatDefaults => {
+  if (models.length === 0) return saved;
+  const model = models.find((m) => m.value === saved.model);
+  if (model === undefined) return fallback;
+  const efforts =
+    model.supportsEffort === true ? (model.supportedEffortLevels ?? []) : [];
+  return {
+    model: model.value,
+    effort:
+      saved.effort !== null && (efforts as string[]).includes(saved.effort)
+        ? saved.effort
+        : null,
+  };
+};
+
+/**
+ * 新規スレッドで AI を選んだときのモデルと effort。既定の AI とモデル（#554）がその AI のものなら、それを使う。
+ * それ以外は、Claude Code は最後に選んだもの（#164）、ほかの AI はその AI の先頭のモデルにする。
  */
 export const firstSettingsOfAgent = (
   agents: AgentStatuses | undefined,
   agent: AgentId,
   defaults: ChatDefaults | null | undefined,
   claudeModels: ModelInfo[],
-): ChatDefaults =>
-  agent === "claude-code"
+  agentDefaults?: AgentDefaults | null | undefined,
+): ChatDefaults => {
+  const models = modelsOfAgent(agents, agent, claudeModels);
+  const fallback =
+    agent === "claude-code"
+      ? FALLBACK_CHAT_DEFAULTS
+      : { model: models[0]?.value ?? "default", effort: null };
+  if (agentDefaults != null && agentDefaults.agent === agent) {
+    return resolveSettings(
+      { model: agentDefaults.model, effort: agentDefaults.effort },
+      models,
+      fallback,
+    );
+  }
+  return agent === "claude-code"
     ? resolveChatDefaults(defaults, claudeModels)
-    : {
-        model:
-          modelsOfAgent(agents, agent, claudeModels)[0]?.value ?? "default",
-        effort: null,
-      };
+    : fallback;
+};
+
+/**
+ * 新規スレッドで初めに選んでおく AI（#554）。既定の AI が使えなければ（確認中も）Claude Code にする。
+ */
+export const defaultAgentOf = (
+  agents: AgentStatuses | undefined,
+  agentDefaults: AgentDefaults | null | undefined,
+): AgentId =>
+  agentDefaults != null &&
+  agentStatusOf(agents, agentDefaults.agent).state === "ready"
+    ? agentDefaults.agent
+    : "claude-code";
+
+/** 新規スレッドで初めに選んでおく AI とモデル（#554）。 */
+export const defaultRunOf = (
+  agents: AgentStatuses | undefined,
+  defaults: ChatDefaults | null | undefined,
+  claudeModels: ModelInfo[],
+  agentDefaults: AgentDefaults | null | undefined,
+): AgentDefaults => {
+  const agent = defaultAgentOf(agents, agentDefaults);
+  return {
+    agent,
+    ...firstSettingsOfAgent(
+      agents,
+      agent,
+      defaults,
+      claudeModels,
+      agentDefaults,
+    ),
+  };
+};
 
 /**
  * 新規スレッドの最初の送信の前に、会話に使う AI を選ぶ（#265）。

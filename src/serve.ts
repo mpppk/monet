@@ -9,6 +9,7 @@ import {
   probeCodex,
   probeCopilot,
 } from "./agents/status.ts";
+import { resolveAgentDefaults } from "./chat/agent-defaults.ts";
 import {
   ANSWER_SUMMARY_MODEL,
   ANSWER_SUMMARY_SETTINGS,
@@ -70,6 +71,7 @@ import {
   LINK_PREVIEW_SETTINGS,
   parseAuthenticatedLinkJson,
 } from "./links/preview.ts";
+import { monetMcpServer } from "./mcp/command.ts";
 import { spawnCodexAppServer } from "./provider/codex/app-server.ts";
 import { createCodex } from "./provider/codex/codex-language-model.ts";
 import { createCopilotClient } from "./provider/copilot/client.ts";
@@ -151,6 +153,7 @@ import {
 } from "./task/task-draft.ts";
 import {
   chatIsManager,
+  createManagerChatDefaults,
   createTaskEventPublisherForDb,
   createTaskEventService,
   createTaskEventSettingsRepository,
@@ -510,7 +513,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         chats,
         registry,
         approvals,
-        languageModel: (modelId, { agent, ...options }) => {
+        languageModel: (modelId, { agent, stdioMcpServers, ...options }) => {
           if (agent === "codex") {
             return createCodex({
               spawn: spawnCodexAppServer(codexPath ?? "codex"),
@@ -519,6 +522,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               ...(options.appendSystemPrompt === undefined
                 ? {}
                 : { appendSystemPrompt: options.appendSystemPrompt }),
+              ...(stdioMcpServers === undefined
+                ? {}
+                : { mcpServers: stdioMcpServers }),
             })(modelId);
           }
           if (agent === "copilot") {
@@ -526,6 +532,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               createClient: () => createCopilotClient(copilotPath ?? "copilot"),
               canUseTool: options.canUseTool,
               appendSystemPrompt: options.appendSystemPrompt,
+              mcpServers: stdioMcpServers,
             });
           }
           return createClaudeCode({
@@ -553,6 +560,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             onRequested: (taskId) => startAutoStart?.(taskId),
           }),
         }),
+        // Codex・GitHub Copilot のタスク管理スレッドには、monet のツールを `monet mcp` で渡す（#554）
+        stdioTools: ({ chatId }) => {
+          const dbPath = resolveDbPath();
+          return dbPath !== ":memory:" && chatIsManager(db)(chatId)
+            ? { monet: monetMcpServer(dbPath) }
+            : undefined;
+        },
         // タスク管理スレッドに、任意のタスクの進捗を読み書きするツールを渡す（#372）
         chatTools: createTaskManagerToolServers({
           tasks,
@@ -729,6 +743,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         startRecommendation: createRecommendationStarter({
           recommendations,
           preferences,
+          agents,
           chatService,
           environments,
           cwd: process.cwd(),
@@ -750,6 +765,16 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         queue,
         registry,
         chatService,
+        // タスク管理スレッドは、送る時点の既定の AI とモデルで送る（#554）
+        beforeSend: createManagerChatDefaults({
+          chats,
+          defaults: preferences.runDefaults,
+          resolve: (defaults) => resolveAgentDefaults(defaults, agents.get()),
+          onUnavailable: (_chatId, reason) =>
+            console.warn(
+              `タスク管理スレッドは、いまの AI とモデルのまま送ります。${reason}`,
+            ),
+        }),
       });
       const dispatcher = queueDispatcher;
       dispatchTaskEvents = (chatId) => dispatcher.dispatch(chatId);

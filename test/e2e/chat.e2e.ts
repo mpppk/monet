@@ -658,7 +658,7 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
   await open(page);
   const sidebar = page.getByRole("complementary", { name: "サイドバー" });
   const openTags = async () => {
-    await sidebar.getByRole("button", { name: "設定" }).click();
+    await sidebar.getByRole("button", { name: "設定", exact: true }).click();
     await page.getByRole("menuitem", { name: "タグ" }).click();
     return page.getByRole("dialog", { name: "タグ" });
   };
@@ -807,7 +807,7 @@ test("左ペインのタグの行から、そのタグを付けた新しいタ�
   await open(page);
   const sidebar = page.getByRole("complementary", { name: "サイドバー" });
   const openTags = async () => {
-    await sidebar.getByRole("button", { name: "設定" }).click();
+    await sidebar.getByRole("button", { name: "設定", exact: true }).click();
     await page.getByRole("menuitem", { name: "タグ" }).click();
     return page.getByRole("dialog", { name: "タグ" });
   };
@@ -1466,7 +1466,7 @@ const card = (page: Page, name: string) =>
 const openTaskList = async (page: Page) => {
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "タスク一覧" }).click();
   await expect(page).toHaveURL(/\/tasks$/);
@@ -1476,7 +1476,7 @@ const openTaskList = async (page: Page) => {
 const openGeneralSettings = async (page: Page) => {
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
   return page.getByRole("dialog", { name: "一般" });
@@ -7099,7 +7099,7 @@ test("左上の「設定」→「一般」で Claude Code の情報とテーマ�
 
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
   const general = page.getByRole("dialog", { name: "一般" });
@@ -7119,7 +7119,7 @@ test("左上の「設定」→「一般」で Claude Code の情報とテーマ�
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
   await expect(general.getByRole("radio", { name: "ダーク" })).toBeChecked();
@@ -8526,6 +8526,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "新しいタスク",
     "進捗の状態を変更…",
     "スレッドのタイトルをAIで更新",
+    /^デフォルトで使うAI・モデルを設定 現在: Claude Code \/ .+（初期値）$/,
     "所属タスクを変更",
     "タスクのスレッド一覧をすべて展開",
     "タスクのスレッド一覧をすべて折りたたむ",
@@ -10991,7 +10992,7 @@ test("左ペインのタスク・スレッド行はハイライト範囲全体�
   const main = page.getByRole("main");
 
   // タグを作って、環境ごと・タグごと・フラット表示のすべてで確かめる
-  await sidebar.getByRole("button", { name: "設定" }).click();
+  await sidebar.getByRole("button", { name: "設定", exact: true }).click();
   await page.getByRole("menuitem", { name: "タグ" }).click();
   const tagDialog = page.getByRole("dialog", { name: "タグ" });
   await tagDialog
@@ -12483,7 +12484,7 @@ test("使用量の画面で、処理の種類・モデルごとのトークン�
   // 設定のメニューから開く
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "使用量" }).click();
   const dialog = page.getByRole("dialog", { name: "使用量" });
@@ -13417,4 +13418,164 @@ test("タスク概要の「タスクの設定」から、左ペインを閉じ�
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await button.click();
   await expect(list.getByText(extra, { exact: true })).toBeVisible();
+});
+
+test("コマンドパレットで既定の AI とモデルを選ぶと、新しいスレッド・タスク管理スレッド・推奨アクションの自動実行に使い、再読み込み後も引き継ぐ（#554）", async ({
+  page,
+}) => {
+  await open(page);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const command = palette.getByRole("option", {
+    name: /^デフォルトで使うAI・モデルを設定/,
+  });
+  const aiSearch = palette.getByRole("combobox", {
+    name: "デフォルトで使うAI・モデルを設定: 候補を検索",
+  });
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const notice = page
+    .getByRole("status")
+    .filter({ hasText: "デフォルトで使うAI・モデル" });
+  const openAgents = async () => {
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(palette).toBeVisible();
+    await search.fill("デフォルトで使うAI");
+    await command.click();
+    await expect(aiSearch).toBeFocused();
+  };
+
+  // タスク管理スレッドを Claude Code で作っておく
+  await createTask(page, "既定のAIで管理");
+  await setTaskEvents(page, true);
+  await openTask(page, "既定のAIで管理");
+  await page
+    .getByRole("combobox", { name: "状態", exact: true })
+    .selectOption({ label: "進行中" });
+  await expectProgressSaved(page);
+  await openManagerThread(page);
+  const questions = page.locator("[data-user-message]");
+  await expect(questions).toHaveCount(1, { timeout: 15_000 });
+  await idle(page);
+  await expect(main.locator("[data-agent]")).toHaveCount(0);
+
+  // 未設定なら、Claude Code と最後に選んだモデルを初期値として出す
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("デフォルトで使うAI");
+  await expect(command).toContainText("現在: Claude Code");
+  await expect(command).toContainText("（初期値）");
+  await command.click();
+  // AI を選ぶ。使えない AI は理由を出して選べない
+  const agentsList = palette.getByRole("listbox", {
+    name: "デフォルトで使うAI・モデルを設定",
+  });
+  await expect(agentsList.getByRole("option")).toHaveText([
+    /^Claude Code 現在の設定/,
+    /^Codex 1 個のモデル/,
+    /^GitHub Copilot 使えません: GitHub Copilot CLI（`copilot`）が見つかりません。/,
+  ]);
+  await expect(
+    agentsList.getByRole("option", { name: /^GitHub Copilot/ }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await aiSearch.fill("codex");
+  await aiSearch.press("Enter");
+  // その AI で使えるモデルを選ぶ（AI の一覧に Backspace で戻れる）
+  const modelSearch = palette.getByRole("combobox", {
+    name: "Codex: 候補を検索",
+  });
+  await expect(modelSearch).toBeFocused();
+  await expect(palette.locator("[data-palette-parent]")).toHaveText([
+    "デフォルトで使うAI・モデルを設定",
+    "Codex",
+  ]);
+  await modelSearch.press("Backspace");
+  await expect(aiSearch).toBeFocused();
+  await expect(
+    agentsList.getByRole("option", { name: /^Codex/ }),
+  ).toHaveAttribute("aria-selected", "true");
+  await aiSearch.press("Enter");
+  await expect(palette.getByRole("option")).toHaveText(["GPT Test"]);
+  await modelSearch.press("Enter");
+  await expect(palette).toHaveCount(0);
+  await expect(notice).toHaveText(
+    /デフォルトで使うAI・モデルを「Codex \/ GPT Test」にしました。/,
+  );
+
+  // 新しいスレッドは、Codex と GPT Test を初期選択にする
+  await openTask(page, "既定のAIで管理");
+  await newChat(page);
+  await expect(main.getByRole("combobox", { name: "AI" })).toHaveValue("codex");
+  await expect(modelButton(main)).toHaveAttribute("data-model", "gpt-test");
+  await send(page, "既定の AI で質問");
+  await expect(main.getByText("了解: 既定の AI で質問")).toBeVisible();
+  await idle(page);
+  await expect(main.locator('[data-agent="codex"]')).toHaveText("Codex");
+
+  // タスク管理スレッドは、次のイベントから既定の AI とモデルで送る（それまでのやり取りは残す）
+  await openTask(page, "既定のAIで管理");
+  await page
+    .getByRole("combobox", { name: "状態", exact: true })
+    .selectOption({ label: "保留" });
+  await expectProgressSaved(page);
+  await openManagerThread(page);
+  await expect(questions).toHaveCount(2, { timeout: 15_000 });
+  await idle(page);
+  await expect(questions.nth(0)).toContainText('"after": "in_progress"');
+  await expect(questions.nth(1)).toContainText('"after": "on_hold"');
+  await expect(main.locator('[data-agent="codex"]')).toHaveText("Codex");
+  await expect(modelButton(main)).toHaveAttribute("data-model", "gpt-test");
+
+  // 推奨アクションの自動実行も、既定の AI とモデルで新しいスレッドを始める
+  const general = await openGeneralSettings(page);
+  await general
+    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
+    .check();
+  await general.getByRole("button", { name: "閉じる" }).click();
+  const dialog = page.getByRole("dialog", { name: "新しいタスク" });
+  await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
+  await dialog
+    .getByRole("textbox", { name: "タスクの名前" })
+    .fill("既定のAIで自動実行");
+  await dialog
+    .getByRole("combobox", { name: "タスクの環境" })
+    .selectOption({ label: "新しい環境を作る（起動したディレクトリ）" });
+  await dialog.getByRole("button", { name: "作成" }).click();
+  await expect(page).toHaveURL(/\/t\/.+/);
+  const threads = page.getByRole("region", { name: "最近のスレッド" });
+  const started = threads.getByText(
+    /^推奨アクション: 既定のAIで自動実行 の残りの作業を洗い出して/,
+  );
+  await expect(started).toHaveCount(1, { timeout: 10_000 });
+  await started.click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await idle(page);
+  await expect(main.locator('[data-agent="codex"]')).toHaveText("Codex");
+  await expect(modelButton(main)).toHaveAttribute("data-model", "gpt-test");
+
+  // 再読み込みしても設定を引き継ぐ
+  await page.reload();
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("デフォルトで使うAI");
+  await expect(command).toContainText("現在: Codex / GPT Test");
+  await expect(command).not.toContainText("（初期値）");
+  await page.keyboard.press("Escape");
+
+  // 初期値に戻す（後のテストに影響しないよう、ほかの設定も戻す）
+  await openAgents();
+  await aiSearch.fill("初期値");
+  await aiSearch.press("Enter");
+  await expect(notice).toContainText(
+    "初期値（Claude Code と、最後に選んだモデル）に戻しました",
+  );
+  await openTask(page, "既定のAIで管理");
+  await newChat(page);
+  await expect(main.getByRole("combobox", { name: "AI" })).toHaveValue(
+    "claude-code",
+  );
+  const settings = await openGeneralSettings(page);
+  await settings
+    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
+    .uncheck();
+  await settings.getByRole("button", { name: "閉じる" }).click();
+  await setTaskEvents(page, false);
 });

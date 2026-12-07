@@ -1,11 +1,17 @@
 import { Result } from "@praha/byethrow";
 import { eq } from "drizzle-orm";
-import type { ChatDefaults } from "../chat/chat-defaults.ts";
+import { parseAgentDefaults } from "../chat/agent-defaults.ts";
+import {
+  type AgentDefaults,
+  agentDefaultsOf,
+  type ChatDefaults,
+} from "../chat/chat-defaults.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import { appState, tasks } from "./schema.ts";
 
 const CHAT_DEFAULTS_KEY = "chat_defaults";
+const AGENT_DEFAULTS_KEY = "agent_defaults";
 const PINNED_TASKS_KEY = "pinned_tasks";
 const AUTO_TAGS_KEY = "auto_tags";
 const START_GOAL_ON_CREATE_KEY = "start_goal_on_create";
@@ -79,6 +85,71 @@ export const createPreferencesRepository = (db: Db) => ({
           .from(appState)
           .where(eq(appState.key, CHAT_DEFAULTS_KEY))
           .get()?.value as ChatDefaults | undefined) ?? null,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  /** コマンドパレットで選んだ既定の AI とモデル（#554）。まだ選んでいなければ null。 */
+  agentDefaults: (): Result.Result<AgentDefaults | null, DatabaseError> =>
+    Result.try({
+      try: () =>
+        parseAgentDefaults(
+          db
+            .select({ value: appState.value })
+            .from(appState)
+            .where(eq(appState.key, AGENT_DEFAULTS_KEY))
+            .get()?.value,
+        ),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  saveAgentDefaults: (
+    defaults: AgentDefaults,
+  ): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const updatedAt = new Date();
+        const value = {
+          agent: defaults.agent,
+          model: defaults.model,
+          effort: defaults.effort,
+        };
+        db.insert(appState)
+          .values({ key: AGENT_DEFAULTS_KEY, value, updatedAt })
+          .onConflictDoUpdate({
+            target: appState.key,
+            set: { value, updatedAt },
+          })
+          .run();
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  /** 既定の AI とモデルを未設定に戻す（Claude Code と最後に選んだモデルを使う。#554）。 */
+  clearAgentDefaults: (): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        db.delete(appState).where(eq(appState.key, AGENT_DEFAULTS_KEY)).run();
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  /**
+   * 実行に使う AI とモデル（#554）。既定の AI とモデルが無ければ、Claude Code と最後に選んだモデル（#164）。
+   */
+  runDefaults: (): Result.Result<AgentDefaults, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const read = (key: string) =>
+          db
+            .select({ value: appState.value })
+            .from(appState)
+            .where(eq(appState.key, key))
+            .get()?.value;
+        return agentDefaultsOf(
+          parseAgentDefaults(read(AGENT_DEFAULTS_KEY)),
+          (read(CHAT_DEFAULTS_KEY) as ChatDefaults | undefined) ?? null,
+        );
+      },
       catch: (cause) => new DatabaseError({ cause }),
     }),
 

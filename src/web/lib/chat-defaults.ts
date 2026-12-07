@@ -1,23 +1,34 @@
 import { createContext, useCallback, useEffect, useState } from "react";
-import type { ChatDefaults } from "../../chat/chat-defaults.ts";
+import type { AgentDefaults, ChatDefaults } from "../../chat/chat-defaults.ts";
 import type { ApiClient } from "./orpc.ts";
 
 export type ChatDefaultsState = {
-  /** 最後に選んだモデルと effort。undefined は読み込み中、null は未設定。 */
+  /** 最後に選んだモデルと effort（Claude Code）。undefined は読み込み中、null は未設定。 */
   defaults: ChatDefaults | null | undefined;
   /** 利用者がモデルか effort を選び直したときに呼ぶ。自動で選ばれた値では呼ばない。 */
   choose: (next: ChatDefaults) => void;
+  /**
+   * コマンドパレットで選んだ既定の AI とモデル（#554）。undefined は読み込み中、null は未設定
+   * （未設定なら Claude Code と、最後に選んだモデルと effort を使う）。
+   */
+  agentDefaults: AgentDefaults | null | undefined;
+  /** 既定の AI とモデルを変える（null で未設定に戻す）。保存できなければ例外にする（画面に理由を出す）。 */
+  setAgentDefaults: (next: AgentDefaults | null) => Promise<void>;
 };
 
-/** 新規スレッドの初期値（#164）。 */
+/** 新規スレッドの初期値（#164・#554）。 */
 export const ChatDefaultsContext = createContext<ChatDefaultsState>({
   defaults: null,
   choose: () => {},
+  agentDefaults: null,
+  setAgentDefaults: async () => {},
 });
 
 /** 新規スレッドの初期値を読み込み、選び直したら保存する。 */
 export const useChatDefaultsState = (api: ApiClient): ChatDefaultsState => {
   const [defaults, setDefaults] = useState<ChatDefaults | null>();
+  const [agentDefaults, setAgentDefaultsState] =
+    useState<AgentDefaults | null>();
   useEffect(() => {
     let active = true;
     api.preferences.chatDefaults().then(
@@ -27,6 +38,14 @@ export const useChatDefaultsState = (api: ApiClient): ChatDefaultsState => {
       },
       () => {
         if (active) setDefaults((current) => current ?? null);
+      },
+    );
+    api.preferences.agentDefaults().then(
+      (loaded) => {
+        if (active) setAgentDefaultsState((current) => current ?? loaded);
+      },
+      () => {
+        if (active) setAgentDefaultsState((current) => current ?? null);
       },
     );
     return () => {
@@ -41,5 +60,13 @@ export const useChatDefaultsState = (api: ApiClient): ChatDefaultsState => {
     },
     [api],
   );
-  return { defaults, choose };
+  const setAgentDefaults = useCallback(
+    async (next: AgentDefaults | null) => {
+      if (next === null) await api.preferences.clearAgentDefaults();
+      else await api.preferences.setAgentDefaults(next);
+      setAgentDefaultsState(next);
+    },
+    [api],
+  );
+  return { defaults, choose, agentDefaults, setAgentDefaults };
 };

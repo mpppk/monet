@@ -11,7 +11,7 @@ import {
 import type { Effort } from "../../chat/chat-service.ts";
 import { cn } from "../lib/utils.ts";
 
-const EFFORT_LABELS: Record<Effort, string> = {
+export const EFFORT_LABELS: Record<Effort, string> = {
   low: "低",
   medium: "中",
   high: "高",

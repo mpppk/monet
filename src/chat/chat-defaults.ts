@@ -1,4 +1,5 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentId } from "../db/schema.ts";
 import type { Effort } from "./chat-service.ts";
 
 /** 新規スレッドの初期値にする、最後に選んだモデルと effort（#164）。 */
@@ -34,3 +35,23 @@ export const resolveChatDefaults = (
         : null,
   };
 };
+
+/**
+ * コマンドパレットで選んだ、既定の AI とモデル（#554）。新規スレッド・タスク管理スレッド・
+ * 推奨アクションの自動実行に使う。
+ */
+export type AgentDefaults = {
+  agent: AgentId;
+  model: string;
+  effort: Effort | null;
+};
+
+/**
+ * 実行に使う AI とモデル。既定の AI とモデルを設定していなければ、Claude Code と、
+ * 最後に選んだモデルと effort（#164）を使う。
+ */
+export const agentDefaultsOf = (
+  saved: AgentDefaults | null | undefined,
+  claude: ChatDefaults | null | undefined,
+): AgentDefaults =>
+  saved ?? { agent: "claude-code", ...(claude ?? FALLBACK_CHAT_DEFAULTS) };
