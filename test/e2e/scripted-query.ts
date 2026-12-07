@@ -764,10 +764,54 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
+      } else if (text.includes("<thread-work-summary>")) {
+        const payload =
+          /<thread-work-summary>\n(.+?)\n<\/thread-work-summary>/.exec(
+            text,
+          )?.[1] ?? "{}";
+        const { previousSummary, transcript } = JSON.parse(payload) as {
+          previousSummary: string | null;
+          transcript: string;
+        };
+        const questions = [
+          ...transcript.matchAll(/<turn role="user">\n([\s\S]*?)\n<\/turn>/g),
+        ].map((match) => `- ${match[1]}`);
+        yield* textMessage(
+          [[previousSummary, ...questions].filter(Boolean).join("\n")],
+          0,
+        );
       } else if (text.includes("<answer-summary>")) {
         const answer = /<answer>\n([\s\S]*?)\n<\/answer>/.exec(text)?.[1] ?? "";
         // 回答の文言を繰り返すと、画面上で回答の本文と区別できなくなるので文字数だけ使う
         yield* textMessage([`要約（${[...answer].length} 文字の回答）`], 0);
+      } else if (text === "同じタスクの作業サマリを読む") {
+        const result = await callTool("task", "list_task_threads", {});
+        if (result === undefined || result.isError === true) {
+          yield* textMessage(["作業サマリを取得できませんでした。"], 0);
+        } else {
+          const { conversations } = JSON.parse(
+            result.content[0]?.text ?? "{}",
+          ) as {
+            conversations: {
+              url: string;
+              title: string;
+              conversation: string;
+              status: string;
+              summary: string | null;
+            }[];
+          };
+          yield* textMessage(
+            conversations.map((entry) =>
+              [
+                `### ${entry.title}\n\n`,
+                `[${entry.conversation}を開く](${entry.url}) · ${entry.status === "running" ? "生成中" : "回答完了"}\n\n`,
+                entry.summary ?? "作業サマリはまだありません。",
+                "\n\n",
+              ].join(""),
+            ),
+            0,
+          );
+        }
       } else if (text.includes("タスクへのリンク")) {
         const name = /^タスク名: (.*)$/m.exec(taskContext)?.[1] ?? "";
         const id = /^タスク ID: (.*)$/m.exec(taskContext)?.[1] ?? "";

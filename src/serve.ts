@@ -41,6 +41,11 @@ import {
   THREAD_TITLE_MODEL,
   THREAD_TITLE_SETTINGS,
 } from "./chat/thread-title.ts";
+import {
+  createThreadWorkSummaries,
+  THREAD_WORK_SUMMARY_MODEL,
+  THREAD_WORK_SUMMARY_SETTINGS,
+} from "./chat/thread-work-summary.ts";
 import { resolveClaudePath } from "./claude/detect.ts";
 import { createDesktopLauncher, sdkSessionReader } from "./claude/sessions.ts";
 import { createClaudeStatus } from "./claude/status.ts";
@@ -213,6 +218,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
     }
   }
   const registry = new RunnerRegistry();
+  let monetOrigin = "";
   const result = Result.pipe(
     openDatabase(resolveDbPath()),
     Result.andThen(({ db }) => {
@@ -414,6 +420,22 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           { reasoning: "none" },
         ),
       });
+      const workSummaries = createThreadWorkSummaries({
+        db,
+        chats,
+        origin: () => monetOrigin,
+        summarize: generateWith(
+          "thread-work-summary",
+          THREAD_WORK_SUMMARY_MODEL,
+          createClaudeCode({
+            ...providerSettings,
+            ...THREAD_WORK_SUMMARY_SETTINGS,
+          })(THREAD_WORK_SUMMARY_MODEL),
+          { reasoning: "none", timeoutMs: 25_000 },
+        ),
+        onError: (error) =>
+          console.warn("作業サマリを更新できませんでした:", error),
+      });
       // 分岐のマージの要約も同じく軽い呼び出し（#481）
       const branchSummaryModel = createClaudeCode({
         ...providerSettings,
@@ -598,6 +620,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           tasks,
           environments,
           chats,
+          workSummaries,
           wiki,
           tags: tagRepository,
           onTaskCreated: (taskId) => markTaskCreated?.(taskId),
@@ -614,9 +637,23 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         // Codex・GitHub Copilot のタスク管理スレッドには、monet のツールを `monet mcp` で渡す（#554）
         stdioTools: ({ chatId }) => {
           const dbPath = resolveDbPath();
-          return dbPath !== ":memory:" && chatIsManager(db)(chatId)
-            ? { monet: monetMcpServer(dbPath) }
-            : undefined;
+          if (dbPath === ":memory:") return undefined;
+          const chat = chats.getChatRow(chatId);
+          if (Result.isFailure(chat)) return undefined;
+          if (chat.value.taskId === null && chat.value.managesTaskId === null)
+            return undefined;
+          return {
+            ...(chat.value.managesTaskId !== null
+              ? { monet: monetMcpServer(dbPath) }
+              : {}),
+            ...(chat.value.taskId !== null
+              ? {
+                  task: monetMcpServer(dbPath, {
+                    taskThreads: { chatId, origin: monetOrigin },
+                  }),
+                }
+              : {}),
+          };
         },
         // タスク管理スレッドに、任意のタスクの進捗を読み書きするツールを渡す（#372）
         chatTools: createTaskManagerToolServers({
@@ -640,6 +677,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onAnswerComplete: (event) => void writeTermPages(event),
         onAnswerFinish: (event) => {
           void summarizeAnswer(event);
+          void workSummaries.refresh(event.chatId);
           void wikiThreadTitler.onAnswerFinish(event);
           void writePageQa(event);
         },
@@ -966,6 +1004,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
     throw new CliExit({ code: 1 });
   }
   const server = result.value;
+  monetOrigin = new URL(server.url).origin;
   let pwaWindow: PwaWindowTracker | undefined;
   installShutdownHandlers({
     hasActiveSessions: () => registry.runningChatIds().length > 0,
