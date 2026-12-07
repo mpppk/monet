@@ -916,6 +916,7 @@ export type RecommendedAction = {
   id: string;
   title: string;
   prompt: string;
+  reason?: string;
 };
 
 /**

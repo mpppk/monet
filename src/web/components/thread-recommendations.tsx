@@ -2,6 +2,7 @@ import { Loader2, Play, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { RecommendedAction } from "../../db/schema.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { RecommendedActionTitle } from "./recommended-action-title.tsx";
 import { Button } from "./ui/button.tsx";
 
 /** 作り直している間に取り直す間隔。 */
@@ -114,9 +115,7 @@ export const ThreadRecommendedActions = ({
               key={action.id}
               className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
             >
-              <span className="min-w-0 flex-1 text-sm" title={action.prompt}>
-                {action.title}
-              </span>
+              <RecommendedActionTitle action={action} />
               <Button
                 type="button"
                 size="sm"

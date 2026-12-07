@@ -44,6 +44,7 @@ export class RecommendationUnavailableError extends ErrorFactory({
 export const MAX_RECOMMENDED_ACTIONS = 3;
 const MAX_TITLE_LENGTH = 40;
 const MAX_PROMPT_LENGTH = 2000;
+export const MAX_REASON_LENGTH = 240;
 /** モデルに渡すやりとりの数と、1 件・全体の文字数の上限（呼び出しを軽く保つ）。 */
 const MAX_EXCHANGE_MESSAGES = 30;
 const MAX_MESSAGE_LENGTH = 800;
@@ -57,9 +58,10 @@ export const RECOMMENDATION_SYSTEM_PROMPT = [
   "- すでに終わっている作業・やりとりで断られた作業は提案しない",
   `- title: 画面のボタンの横に出す短い名前（${MAX_TITLE_LENGTH} 文字まで）。「〜する」の形で、やることが分かるようにする`,
   "- prompt: 新しいスレッドの最初のメッセージとして AI にそのまま送る依頼の本文。前のスレッドの内容を知らない AI が読んでも分かるよう、必要な背景（決まったこと・対象・前提）を含めて具体的に書く。タスクの進捗メモとゴールは別に渡るので、繰り返さなくてよい",
+  `- reason: 既知の状況に照らして、なぜ今この作業を推奨するのか（${MAX_REASON_LENGTH} 文字まで）`,
   "- 利用者の確認や判断が要る作業は、AI が調べて案を出すところまでを依頼にする",
   ...ENVIRONMENT_RULES,
-  '- 出力形式: {"actions": [{"title": "", "prompt": ""}]}',
+  '- 出力形式: {"actions": [{"title": "", "prompt": "", "reason": ""}]}',
 ].join("\n");
 
 /** 推奨アクションの生成に使うモデル（安く速いもの）。 */
@@ -180,12 +182,23 @@ export const parseRecommendations = (
   const result: Omit<RecommendedAction, "id">[] = [];
   for (const item of actions) {
     if (typeof item !== "object" || item === null) continue;
-    const { title, prompt } = item as { title?: unknown; prompt?: unknown };
+    const { title, prompt, reason } = item as {
+      title?: unknown;
+      prompt?: unknown;
+      reason?: unknown;
+    };
     if (typeof title !== "string" || typeof prompt !== "string") continue;
     if (title.trim() === "" || prompt.trim() === "") continue;
+    const normalizedReason =
+      typeof reason === "string"
+        ? [...reason.trim().replace(/\s+/g, " ")]
+            .slice(0, MAX_REASON_LENGTH)
+            .join("")
+        : "";
     result.push({
       title: truncate(title.trim().replace(/\s+/g, " "), MAX_TITLE_LENGTH),
       prompt: truncate(prompt.trim(), MAX_PROMPT_LENGTH),
+      ...(normalizedReason === "" ? {} : { reason: normalizedReason }),
     });
     if (result.length >= MAX_RECOMMENDED_ACTIONS) break;
   }
