@@ -1,4 +1,6 @@
 import {
+  ArrowLeft,
+  ArrowRight,
   ChartColumn,
   Check,
   ChevronsDownUp,
@@ -85,6 +87,7 @@ import {
   listedChats,
   threadSendTargets,
 } from "./lib/groups.ts";
+import { useNavigationHistory } from "./lib/navigation-history.ts";
 import {
   newlyAwaiting,
   notifyAwaitingApproval,
@@ -463,6 +466,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     setPinnedTaskIds(await api.preferences.setTaskPinned({ id, pinned }));
   };
   const [path, setPath] = useState(() => window.location.pathname);
+  const { targets: historyTargets, traverse } = useNavigationHistory();
   const selectedId = chatIdFromPath(path);
   const wikiRoute = wikiFromPath(path);
   const wikiState = window.history.state as {
@@ -1515,6 +1519,32 @@ export const App = ({ api }: { api: ApiClient }) => {
                   >
                     {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
                   </Button>
+                  <div className="flex shrink-0 items-center">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 text-muted-foreground"
+                      aria-label="戻る"
+                      title="戻る"
+                      disabled={historyTargets?.back === undefined}
+                      onClick={() => traverse(historyTargets?.back)}
+                    >
+                      <ArrowLeft aria-hidden />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 text-muted-foreground"
+                      aria-label="進む"
+                      title="進む"
+                      disabled={historyTargets?.forward === undefined}
+                      onClick={() => traverse(historyTargets?.forward)}
+                    >
+                      <ArrowRight aria-hidden />
+                    </Button>
+                  </div>
                   <div className="flex min-w-0 flex-1 items-center gap-1">
                     <div className="group/header-title relative min-w-0">
                       <span
