@@ -14,7 +14,7 @@ import {
 } from "../db/task-repository.ts";
 import type { WikiRepository } from "../db/wiki-repository.ts";
 import type { UsageScope } from "../usage/kinds.ts";
-import type { WikiPageReader, WikiPageUnavailableError } from "./context.ts";
+import { type WikiPageReader, WikiPageUnavailableError } from "./context.ts";
 import {
   isPageTerm,
   MAX_PAGE_TERM_LENGTH,
@@ -234,6 +234,16 @@ export type PageTermInput = {
   qaId?: string | undefined;
 };
 
+/**
+ * スレッド限定ノートの本文で選んだ語句（#556）。chatId はノートを開いたスレッドの会話で、
+ * ノートがそのスレッドのスレッド限定ノートのときだけ作る（作ったノートも同じスレッドに置く）。
+ */
+export type ThreadPageTermInput = {
+  chatId: string;
+  pageId: string;
+  term: string;
+};
+
 /** 語句を書くための資料と、作るページの置き場所。 */
 type Prepared = {
   wikiId: string;
@@ -253,7 +263,13 @@ export const createWikiPageGenerator = (deps: {
   chats: Pick<ChatRepository, "getChat">;
   wiki: Pick<WikiRepository, "listPages" | "createTermPages" | "listQas"> &
     Partial<
-      Pick<WikiRepository, "ensureThreadScopeWiki" | "ensureTaskScopeWiki">
+      Pick<
+        WikiRepository,
+        | "ensureThreadScopeWiki"
+        | "ensureTaskScopeWiki"
+        | "findTaskScopeWiki"
+        | "listThreadScopePages"
+      >
     >;
   /** Wiki ページから作るときに、ページがタスクの Wiki に属するか確かめて読む。 */
   readWikiPage?: WikiPageReader;
@@ -352,11 +368,20 @@ export const createWikiPageGenerator = (deps: {
     );
     if (Result.isFailure(page)) return page;
     const { wikiId, title, body } = page.value;
+    // タスク限定ノートから作ったノートは、同じタスクのタスク限定ノートにする（#556）
+    const taskScopeWikiId = deps.wiki.findTaskScopeWiki?.(input.taskId);
+    if (taskScopeWikiId !== undefined && Result.isFailure(taskScopeWikiId)) {
+      return taskScopeWikiId;
+    }
+    const scope: NoteTarget =
+      taskScopeWikiId !== undefined && taskScopeWikiId.value === wikiId
+        ? "task"
+        : "wiki";
     const { qaId } = input;
     if (qaId === undefined) {
       return Result.succeed({
         wikiId,
-        scope: "wiki",
+        scope,
         source: { page: { title, body } },
         origin: null,
       });
@@ -370,7 +395,7 @@ export const createWikiPageGenerator = (deps: {
           ? Result.fail(new WikiPageQaNotFoundError({ qaId }))
           : Result.succeed({
               wikiId,
-              scope: "wiki" as const,
+              scope,
               source: { question: qa.question, answer: qa.answer },
               origin: { chatId: qa.chatId, messageId: qa.messageId },
             });
@@ -378,14 +403,44 @@ export const createWikiPageGenerator = (deps: {
     );
   };
 
+  /** スレッド限定ノートから作るときは、そのスレッドのスレッド限定ノートにする（#556）。 */
+  const fromThreadPage = (
+    input: ThreadPageTermInput,
+  ): Result.Result<Prepared, GenerateWikiPageError> => {
+    const listThreadPages = deps.wiki.listThreadScopePages;
+    if (listThreadPages === undefined) {
+      return Result.fail(new WikiPageGenerationError());
+    }
+    return Result.pipe(
+      deps.chats.getChat(input.chatId),
+      Result.andThen(({ chat }) => listThreadPages(chat.groupId)),
+      Result.andThen((pages) => {
+        const page = pages.find((row) => row.id === input.pageId);
+        return page === undefined
+          ? Result.fail(new WikiPageUnavailableError())
+          : Result.succeed({
+              wikiId: page.wikiId,
+              scope: "thread" as const,
+              source: { page: { title: page.title, body: page.body } },
+              origin: null,
+            });
+      }),
+    );
+  };
+
   return async (
-    input: AnswerTermInput | PageTermInput,
+    input: AnswerTermInput | PageTermInput | ThreadPageTermInput,
   ): Promise<Result.Result<GeneratedWikiPage, GenerateWikiPageError>> => {
     const term = input.term.trim();
     if (!isPageTerm(term)) {
       return Result.fail(new InvalidPageTermError());
     }
-    const prepared = "pageId" in input ? fromPage(input) : fromAnswer(input);
+    const prepared =
+      "taskId" in input
+        ? fromPage(input)
+        : "pageId" in input
+          ? fromThreadPage(input)
+          : fromAnswer(input);
     if (Result.isFailure(prepared)) return prepared;
     const { wikiId, scope, source, origin } = prepared.value;
     const findExisting = () =>

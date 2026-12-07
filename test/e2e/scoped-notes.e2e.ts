@@ -592,3 +592,202 @@ test("Wiki の無いタスクでも、会話の Wiki ツールでタスク限定
     rmSync(customDir, { recursive: true, force: true });
   }
 });
+
+test.describe("すべてのノートで、選択範囲から質問・ノート作成ができる（#556）", () => {
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+
+  test("スレッド限定ノートの選択範囲から、同じスレッドにノートを作り、引用してサイドチャットで質問できる", async ({
+    page,
+  }) => {
+    await open(page);
+    await createNewThreadFor(page, "li[data-unassigned]");
+    await send(page, "スレッド限定の整合性モデルについて");
+    const main = page.getByRole("main");
+    const answer = main.locator("[data-assistant-message]").last();
+    await expect(answer).toContainText("整合性モデルについて");
+    await selectTextIn(answer, "整合性モデル");
+    const popup = page.getByRole("toolbar", { name: "選択範囲の操作" });
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    await popup
+      .getByRole("menuitem", { name: "このスレッドだけに作成" })
+      .click();
+    const term = main.locator("button[data-wiki-term]", {
+      hasText: "整合性モデル",
+    });
+    await expect(term).toBeVisible();
+    await term.click();
+    const notes = page.getByRole("complementary", { name: "ノート" });
+    const note = notes.first();
+    await expect(note).toContainText("スレッド限定ノート");
+    const body = note.locator("[data-wiki-page-body]");
+    await expect(body).toContainText("整合性モデル は回答に出てきた語。");
+
+    // 選んだ語句のノートを、同じスレッドのスレッド限定ノートとして作る
+    await selectTextIn(body, "生成したページ");
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    const created = note
+      .getByRole("status")
+      .filter({ hasText: "「生成したページ」のノートを作成しました。" });
+    await expect(created).toBeVisible();
+    await created.getByRole("button", { name: "開く" }).click();
+    await expect(notes).toHaveCount(2);
+    await expect(notes.last()).toContainText("スレッド限定ノート");
+    await expect(notes.last()).toContainText(
+      "生成したページ は回答に出てきた語。",
+    );
+    await notes.last().getByRole("button", { name: "ノートを閉じる" }).click();
+
+    // 選んだ部分を引用して質問すると、ノートを開いたままサイドチャットを開き、入力欄に移る
+    await selectTextIn(body, "回答に出てきた語");
+    await popup.getByRole("button", { name: "質問", exact: true }).click();
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    const composer = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    await expect(side.locator("blockquote")).toHaveText("回答に出てきた語");
+    await expect(composer).toBeFocused();
+    await expect(note).toBeVisible();
+
+    // 質問に出てこなくても、引用元のノートを参照資料にして回答する
+    await composer.fill("これはどういう意味？");
+    await composer.press("Enter");
+    await expect(
+      side.getByText("これはどういう意味？", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      side.getByRole("navigation", { name: "参照した Wiki" }),
+    ).toContainText("整合性モデル");
+    await expect(side.locator("blockquote").first()).toHaveText(
+      "回答に出てきた語",
+    );
+  });
+
+  test("タスク概要から開いたタスク限定ノートの選択範囲から、質問・ノート作成ができる", async ({
+    page,
+  }) => {
+    await open(page);
+    const taskRes = await page.request.post("/orpc/tasks/create", {
+      headers,
+      data: { json: { name: `選択範囲タスク-${Date.now()}` } },
+    });
+    expect(taskRes.ok()).toBe(true);
+    const { json: task } = await taskRes.json();
+    await page.reload();
+    await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+
+    await createNewThreadFor(page, `li[data-task-id="${task.id}"]`);
+    await send(page, "リトライ戦略について");
+    const main = page.getByRole("main");
+    const answer = main.locator("[data-assistant-message]").last();
+    await expect(answer).toContainText("リトライ戦略について");
+    await selectTextIn(answer, "リトライ戦略");
+    const popup = page.getByRole("toolbar", { name: "選択範囲の操作" });
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    await popup.getByRole("menuitem", { name: "このタスクだけに作成" }).click();
+    await expect(
+      main.locator("button[data-wiki-term]", { hasText: "リトライ戦略" }),
+    ).toBeVisible();
+
+    await page.goto(`/t/${task.id}`);
+    const list = page.getByRole("list", { name: "このタスクのノート" });
+    await list.getByRole("button", { name: /リトライ戦略/ }).click();
+    const note = page.getByRole("complementary", { name: "ノート" });
+    await expect(note).toContainText("タスク限定ノート");
+    const body = note.locator("[data-wiki-page-body]");
+    await expect(body).toContainText("リトライ戦略 は回答に出てきた語。");
+
+    // 引用して質問すると、ノートを開いたまま右にサイドチャットを開く
+    await selectTextIn(body, "回答に出てきた語");
+    await popup.getByRole("button", { name: "質問", exact: true }).click();
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    const composer = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    await expect(side.locator("blockquote")).toHaveText("回答に出てきた語");
+    await expect(composer).toBeFocused();
+    await expect(note).toBeVisible();
+    await composer.fill("これはどういう意味？");
+    await composer.press("Enter");
+    await expect(
+      side.getByText("これはどういう意味？", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(side.getByLabel("出典 1: Wiki「リトライ戦略」")).toBeVisible();
+
+    // 選んだ語句のノートは、同じタスクのタスク限定ノートとして作る
+    await selectTextIn(body, "生成したページ");
+    await popup.getByRole("button", { name: "ノートを作成" }).click();
+    await expect(
+      note
+        .getByRole("status")
+        .filter({ hasText: "「生成したページ」のノートを作成しました。" }),
+    ).toBeVisible();
+    await expect(list.getByRole("button")).toHaveCount(2, { timeout: 10_000 });
+    await expect(
+      list.getByRole("button", { name: /生成したページ/ }),
+    ).toBeVisible();
+  });
+
+  test("Wiki 画面で右側のペインに開いたノートからも、選んだ部分を引用して質問できる", async ({
+    page,
+  }) => {
+    await open(page);
+    const taskRes = await page.request.post("/orpc/tasks/create", {
+      headers,
+      data: { json: { name: `右側のノート-${Date.now()}` } },
+    });
+    expect(taskRes.ok()).toBe(true);
+    const { json: task } = await taskRes.json();
+    const createNote = async (title: string, body: string) => {
+      const res = await page.request.post("/orpc/wiki/create", {
+        headers,
+        data: { json: { taskId: task.id, title, aliases: [], body } },
+      });
+      expect(res.ok()).toBe(true);
+      return (await res.json()).json as { id: string };
+    };
+    const payment = await createNote("決済フロー", "決済フローの説明。");
+    await createNote("べき等キー", "べき等キーは再送を見分けるための値。");
+
+    await page.goto(`/t/${task.id}/wiki/${payment.id}`);
+    await expect(
+      page.getByRole("heading", { name: "決済フロー" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "このノートについて質問" }).click();
+    const sides = page.getByRole("complementary", { name: "サイドチャット" });
+    const composer = sides
+      .first()
+      .getByRole("textbox", { name: "サイドチャットのメッセージ" });
+    await expect(composer).toBeFocused();
+    await composer.fill("べき等キーとの関係は？");
+    await composer.press("Enter");
+
+    // 回答の用語から、別のノートを右側のペインで開く
+    const term = sides
+      .first()
+      .locator("button[data-wiki-term]", { hasText: "べき等キー" })
+      .last();
+    await expect(term).toBeVisible();
+    await term.click();
+    const pane = page.getByRole("complementary", { name: "ノート" });
+    await expect(pane).toContainText("べき等キーは再送を見分けるための値。");
+
+    const popup = page.getByRole("toolbar", { name: "選択範囲の操作" });
+    await selectTextIn(pane.locator("[data-wiki-page-body]"), "再送を見分ける");
+    await popup.getByRole("button", { name: "質問", exact: true }).click();
+    await expect(sides).toHaveCount(2);
+    const side = sides.last();
+    await expect(side).toContainText("べき等キー");
+    await expect(side.locator("blockquote")).toHaveText("再送を見分ける");
+    const second = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    await expect(second).toBeFocused();
+    await expect(pane).toBeVisible();
+    await second.fill("どうやって？");
+    await second.press("Enter");
+    await expect(
+      side.getByText("どうやって？", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(side.getByLabel("出典 1: Wiki「べき等キー」")).toBeVisible();
+  });
+});

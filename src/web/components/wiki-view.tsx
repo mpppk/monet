@@ -271,8 +271,17 @@ export const WikiView = ({
 }) => {
   const [mode, setMode] = useState<"view" | "new" | "edit">("view");
   const [deleting, setDeleting] = useState(false);
-  /** 本文から選んで、次の質問に添える引用。 */
-  const [quote, setQuote] = useState<WikiPageQuote>();
+  /**
+   * 本文から選んで、次の質問に添える引用（引用元のノート ID ごと）。右側のペインで開いた
+   * 別のノートからも引用して質問できる（#556）。
+   */
+  const [quotes, setQuotes] = useState<
+    Readonly<Record<string, WikiPageQuote | undefined>>
+  >({});
+  const setQuote = (id: string, quote: WikiPageQuote | undefined) =>
+    setQuotes((current) =>
+      current[id] === quote ? current : { ...current, [id]: quote },
+    );
   const askButton = useRef<HTMLButtonElement>(null);
   /**
    * ノートの右に開くカラム（#248）。このノートについてのサイドチャットと、用語から開いたノート。
@@ -329,9 +338,9 @@ export const WikiView = ({
   }, [api, taskId, environmentWiki, historyRevision]);
   /** サイドチャットで質問・回答があるたびに増やす（Q&A を読み直す。#159）。 */
   const [qaRevision, setQaRevision] = useState(0);
-  const closeChat = (key: string) => {
+  const closeChat = (key: string, id: string) => {
     closeColumn(key);
-    setQuote(undefined);
+    setQuote(id, undefined);
     requestAnimationFrame(() => askButton.current?.focus());
   };
   /** このノートについてのサイドチャットを開く（開いていればそのカラムに移る）。 */
@@ -342,7 +351,7 @@ export const WikiView = ({
     request: number;
   }>();
   const askNote = (id: string, from = MAIN_COLUMN) => {
-    if (id === pageId) setQuote(undefined);
+    setQuote(id, undefined);
     const key = ask(id, from);
     setComposerFocus((current) => ({
       key,
@@ -356,7 +365,7 @@ export const WikiView = ({
     if (openedPageId.current === pageId) return;
     openedPageId.current = pageId;
     setMode("view");
-    setQuote(undefined);
+    setQuotes({});
     stack.clear();
     setHistoryOpen(false);
   }, [pageId, stack.clear]);
@@ -387,7 +396,7 @@ export const WikiView = ({
     taskId,
     environmentWiki,
     onAsk: (selected) => {
-      setQuote(selected);
+      setQuote(id, selected);
       ask(id);
     },
     onPageCreated: () => void refresh(),
@@ -749,7 +758,7 @@ export const WikiView = ({
                     environmentWiki,
                     pageId: column.pageId,
                     title: pages?.find((p) => p.id === column.pageId)?.title,
-                    quote: column.pageId === pageId ? quote : undefined,
+                    quote: quotes[column.pageId],
                   }}
                   api={api}
                   models={models}
@@ -759,7 +768,7 @@ export const WikiView = ({
                     // Claude が Wiki のページを編集・作成していれば反映する
                     void refresh();
                   }}
-                  onClose={() => closeChat(column.key)}
+                  onClose={() => closeChat(column.key, column.pageId)}
                   onOpenWikiPage={(_, id) => onNavigate(id)}
                   onOpenWikiPane={(_, id) => openTermPane(id, column.key)}
                   onWikiPageCreated={() => void refresh()}
@@ -774,6 +783,11 @@ export const WikiView = ({
                   onOpenFull={() => onNavigate(column.pageId)}
                   onOpenPage={(id) => openTermPane(id, column.key)}
                   onAskNote={() => askNote(column.pageId, column.key)}
+                  onAskSelection={(selected) => {
+                    // 右側のペインで開いたノートからも、引用して質問する（#556）
+                    setQuote(column.pageId, selected);
+                    ask(column.pageId, column.key);
+                  }}
                   onWikiPageCreated={() => void refresh()}
                 />
               ),

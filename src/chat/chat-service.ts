@@ -57,7 +57,12 @@ import type { ChatRunner } from "./chat-runner.ts";
 import { type AnswerCitations, CITATION_INSTRUCTIONS } from "./citations.ts";
 import { toContextUsage } from "./context-usage.ts";
 import { toUserErrorMessage } from "./error-messages.ts";
-import { type QuoteData, quotesOf, quoteText } from "./quote.ts";
+import {
+  isWikiPageQuote,
+  type QuoteData,
+  quotesOf,
+  quoteText,
+} from "./quote.ts";
 import type {
   ChatAlreadyRunningError,
   RunnerRegistry,
@@ -417,8 +422,16 @@ export const createChatService = (deps: {
     const { taskId, wikiPageId } = chat;
     const question = textOf(parts);
     if (wikiPageId === null) {
+      // 質問に引用したノートは、ID で特定して参照資料に必ず入れる（#556）
+      const quotedPageIds = quotesOf(parts).flatMap((quote) =>
+        isWikiPageQuote(quote) ? [quote.sourcePage.id] : [],
+      );
       return Result.succeed(
-        deps.wikiContext?.({ groupId: chat.groupId, taskId }, question),
+        deps.wikiContext?.(
+          { groupId: chat.groupId, taskId },
+          question,
+          quotedPageIds,
+        ),
       );
     }
     if (taskId === null) return Result.fail(new WikiPageUnavailableError());

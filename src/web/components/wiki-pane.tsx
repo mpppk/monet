@@ -24,9 +24,17 @@ import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 /** 本文の選択範囲から、質問やページの作成をするための設定。 */
 export type WikiSelectionActions = {
   api: ApiClient;
-  /** ページを作る Wiki のタスク。 */
-  taskId: string;
+  /**
+   * ページを作る Wiki のタスク（Wiki のノート・タスク限定ノート）。
+   * スレッド限定ノートでは代わりに chatId を渡す。
+   */
+  taskId: string | null;
   environmentWiki?: boolean | undefined;
+  /**
+   * スレッド限定ノートを開いたスレッドの会話（#556）。あれば、選んだ語句のノートを
+   * 同じスレッドのスレッド限定ノートとして作る。
+   */
+  chatId?: string | undefined;
   /** 選んだ部分を引用して、このページについて質問する。 */
   onAsk?: ((quote: WikiPageQuote) => void) | undefined;
   /** 選んだ語句のページを作ったあとに呼ぶ（一覧を読み直す）。 */
@@ -119,16 +127,24 @@ export const WikiSelectionArea = ({
 
   const generatePage = async (term: string, qaId: string | undefined) => {
     if (actions === undefined) return;
+    const { chatId, taskId } = actions;
+    const input =
+      chatId !== undefined
+        ? { chatId, pageId: page.id, term }
+        : taskId !== null
+          ? {
+              taskId,
+              environmentWiki: actions.environmentWiki,
+              pageId: page.id,
+              term,
+              ...(qaId === undefined ? {} : { qaId }),
+            }
+          : undefined;
+    if (input === undefined) return;
     setNotice(undefined);
     setGenerating((current) => [...current, term]);
     try {
-      const result = await actions.api.wiki.generateFromPage({
-        taskId: actions.taskId,
-        environmentWiki: actions.environmentWiki,
-        pageId: page.id,
-        term,
-        ...(qaId === undefined ? {} : { qaId }),
-      });
+      const result = await actions.api.wiki.generateFromPage(input);
       actions.onPageCreated?.();
       setNotice({
         tone: "info",
@@ -356,6 +372,7 @@ type State =
 export const WikiPane = ({
   api,
   taskId,
+  chatId,
   environmentWiki = false,
   taskWikiId,
   pageId,
@@ -372,6 +389,11 @@ export const WikiPane = ({
   api: ApiClient;
   /** ページを開いた会話のタスク（未所属スレッド限定ノートでは null。#407）。 */
   taskId: string | null;
+  /**
+   * ページを開いたスレッドの会話（#556）。スレッド限定ノートの選択範囲から、
+   * 同じスレッドにノートを作るのに使う。
+   */
+  chatId?: string | undefined;
   environmentWiki?: boolean | undefined;
   taskWikiId?: string | null | undefined;
   pageId: string;
@@ -384,8 +406,13 @@ export const WikiPane = ({
   onOpenPage?: ((pageId: string) => void) | undefined;
   /** ノート全体について質問する。 */
   onAskNote?: ((title: string) => void) | undefined;
-  /** 本文の選んだ部分を引用して、このページについて質問する。 */
-  onAskSelection?: ((quote: WikiPageQuote) => void) | undefined;
+  /**
+   * 本文の選んだ部分を引用して、このページについて質問する。scope はノートの公開範囲で、
+   * スレッド限定ノート（#556）なら、スレッドの会話から分岐して質問する。
+   */
+  onAskSelection?:
+    | ((quote: WikiPageQuote, scope: WikiPageDto["scope"]) => void)
+    | undefined;
   /** 選択範囲からページを作ったあとに呼ぶ。 */
   onWikiPageCreated?: ((taskId: string) => void) | undefined;
   /**
@@ -465,6 +492,39 @@ export const WikiPane = ({
   useEffect(() => {
     if (title !== undefined) onTitle?.(title);
   }, [title, onTitle]);
+  /**
+   * 本文の選択範囲から質問・ノートの作成をするための設定（#556）。Wiki のノートとタスク限定ノートは
+   * タスクの範囲で、スレッド限定ノートは開いたスレッドの範囲で扱う。
+   */
+  const onAsk =
+    onAskSelection === undefined
+      ? undefined
+      : (quote: WikiPageQuote) => onAskSelection(quote, pageScope);
+  const selectionActions: WikiSelectionActions | undefined =
+    pageScope === "thread"
+      ? chatId === undefined
+        ? undefined
+        : {
+            api,
+            taskId: null,
+            chatId,
+            onAsk,
+            onPageCreated: () => void refreshPages(),
+            onOpenPage,
+          }
+      : taskId === null
+        ? undefined
+        : {
+            api,
+            taskId,
+            environmentWiki,
+            onAsk,
+            onPageCreated: () => {
+              void refreshPages();
+              onWikiPageCreated?.(taskId);
+            },
+            onOpenPage,
+          };
 
   return (
     <aside
@@ -542,24 +602,10 @@ export const WikiPane = ({
               page={state.page}
               onOpenChat={onOpenChat}
               compact
-              selectionActions={
-                isWikiScope && taskId !== null
-                  ? {
-                      api,
-                      taskId,
-                      environmentWiki,
-                      onAsk: onAskSelection,
-                      onPageCreated: () => {
-                        void refreshPages();
-                        onWikiPageCreated?.(taskId);
-                      },
-                      onOpenPage,
-                    }
-                  : undefined
-              }
+              selectionActions={selectionActions}
               terms={isWikiScope ? terms : undefined}
               quoteMarks={
-                isWikiScope && taskId !== null
+                askable && taskId !== null
                   ? {
                       api,
                       taskId,
