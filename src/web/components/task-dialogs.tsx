@@ -1,5 +1,6 @@
 import { type FormEvent, useId, useRef, useState } from "react";
 import type { ThreadPreview } from "../../chat/thread-preview.ts";
+import type { TaskWikiMode } from "../../db/schema.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import { initialTaskNameFromUrl } from "../../task/background-task-draft.ts";
 import { cn } from "../lib/utils.ts";
@@ -406,7 +407,7 @@ export const TaskDialogs = ({
   onRename,
   onDelete,
   onSetAutoTerms,
-  onSetUseTaskWiki,
+  onSetWikiMode,
   onSetEnvironment,
   onSetAdditionalDirectories,
   onPickDirectory,
@@ -427,7 +428,7 @@ export const TaskDialogs = ({
   onRename: (taskId: string, name: string) => Promise<void>;
   onDelete: (taskId: string) => Promise<void>;
   onSetAutoTerms: (taskId: string, enabled: boolean) => Promise<void>;
-  onSetUseTaskWiki: (taskId: string, enabled: boolean) => Promise<void>;
+  onSetWikiMode: (taskId: string, mode: TaskWikiMode) => Promise<void>;
   /** タスクを別の環境に移す。 */
   onSetEnvironment: (taskId: string, environmentId: string) => Promise<void>;
   onSetAdditionalDirectories: (
@@ -444,13 +445,26 @@ export const TaskDialogs = ({
   const [autoTerms, setAutoTerms] = useState<boolean>();
   const [pendingWiki, setPendingWiki] = useState<{
     taskId: string;
-    enabled: boolean;
+    mode: TaskWikiMode;
   }>();
   const [wikiErrorTaskId, setWikiErrorTaskId] = useState<string>();
   const currentEnvironment = environments.find(
     (environment) => environment.id === current?.environmentId,
   );
   const [moveError, setMoveError] = useState<string>();
+  const activeWikiMode: TaskWikiMode =
+    pendingWiki !== undefined && pendingWiki.taskId === current?.id
+      ? pendingWiki.mode
+      : (current?.wikiMode ?? (current?.useTaskWiki ? "task" : "environment"));
+
+  const changeWikiMode = (mode: TaskWikiMode) => {
+    if (current === undefined) return;
+    setPendingWiki({ taskId: current.id, mode });
+    setWikiErrorTaskId(undefined);
+    void onSetWikiMode(current.id, mode)
+      .catch(() => setWikiErrorTaskId(current.id))
+      .finally(() => setPendingWiki(undefined));
+  };
 
   return (
     <>
@@ -489,30 +503,57 @@ export const TaskDialogs = ({
         title="タスクの設定"
         description={current?.name}
       >
-        <label className="flex items-start gap-3">
-          <input
-            type="checkbox"
-            className="mt-1 size-4"
-            checked={
-              pendingWiki !== undefined && pendingWiki.taskId === current?.id
-                ? pendingWiki.enabled
-                : (current?.useTaskWiki ?? false)
-            }
-            disabled={pendingWiki !== undefined || current === undefined}
-            onChange={(event) => {
-              if (current === undefined) return;
-              const enabled = event.target.checked;
-              setPendingWiki({ taskId: current.id, enabled });
-              setWikiErrorTaskId(undefined);
-              void onSetUseTaskWiki(current.id, enabled)
-                .catch(() => setWikiErrorTaskId(current.id))
-                .finally(() => setPendingWiki(undefined));
-            }}
-          />
-          <span className="font-medium text-sm">
-            このタスク限定のWikiを利用する
-          </span>
-        </label>
+        <fieldset className="grid gap-2">
+          <legend className="font-medium text-sm">利用する Wiki</legend>
+          {(
+            [
+              {
+                value: "environment",
+                label: "環境の Wiki",
+                description:
+                  currentEnvironment?.wikiName === null
+                    ? "この環境には Wiki が設定されていません。"
+                    : currentEnvironment?.wikiName !== undefined
+                      ? `環境で共有する Wiki「${currentEnvironment.wikiName}」を利用します。`
+                      : "所属する環境で共有する Wiki を利用します。",
+              },
+              {
+                value: "task",
+                label: "タスク限定 Wiki",
+                description:
+                  "このタスク専用の Wiki のみを利用します。別の環境に移しても使い続けます。",
+              },
+              {
+                value: "both",
+                label: "両方",
+                description:
+                  "環境の Wiki とタスク限定 Wiki を併用します。AI がノートを作るときは内容に応じて作成先を選びます。",
+              },
+            ] as const
+          ).map((option) => (
+            <label
+              key={option.value}
+              className="flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2 text-sm has-[:checked]:border-primary has-[:checked]:bg-accent/40"
+            >
+              <input
+                type="radio"
+                name="task-wiki-mode"
+                aria-label={option.label}
+                className="mt-1 size-4"
+                value={option.value}
+                checked={activeWikiMode === option.value}
+                disabled={pendingWiki !== undefined || current === undefined}
+                onChange={() => changeWikiMode(option.value)}
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">{option.label}</span>
+                <span className="text-muted-foreground text-xs">
+                  {option.description}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
         {wikiErrorTaskId !== undefined && wikiErrorTaskId === current?.id && (
           <p role="alert" className="text-destructive text-sm">
             Wiki の設定を保存できませんでした。
@@ -570,11 +611,15 @@ export const TaskDialogs = ({
           </select>
           {currentEnvironment !== undefined && (
             <span className="text-muted-foreground text-xs">
-              {current?.useTaskWiki
-                ? "別の環境に移しても、タスク限定の Wiki を使い続けます。"
-                : currentEnvironment.wikiName === null
-                  ? "この環境は Wiki を使っていません。"
-                  : `Wiki「${currentEnvironment.wikiName}」を参照します。別の環境に移すと、移った環境の Wiki を使います。`}
+              {activeWikiMode === "task"
+                ? "別の環境に移しても、タスク限定 Wiki を使い続けます。"
+                : activeWikiMode === "both"
+                  ? currentEnvironment.wikiName === null
+                    ? "この環境は Wiki を使っていないため、現在はタスク限定 Wiki を利用します。Wiki のある環境に移すと、環境の Wiki も併用できます。"
+                    : `環境の Wiki「${currentEnvironment.wikiName}」とタスク限定 Wiki を併用します。別の環境に移すと、環境の Wiki は移った環境のものに切り替わります。`
+                  : currentEnvironment.wikiName === null
+                    ? "この環境は Wiki を使っていません。"
+                    : `Wiki「${currentEnvironment.wikiName}」を参照します。別の環境に移すと、移った環境の Wiki を使います。`}
               作ったスレッドの作業ディレクトリはそのままです。
             </span>
           )}

@@ -302,6 +302,12 @@ export const createScriptedQuery = (): QueryFunction => {
       } as unknown as SDKMessage;
 
       const wikiWrite = /Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
+      const envWikiWrite = /環境の Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
+      const taskPrivateWikiWrite =
+        /タスク限定 Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
+      const contextWikiWrite = /文脈で Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(
+        text,
+      );
       const taskNoteWrite = /タスク限定ノートに書く: ([^|\n]+)\|([^\n]+)/.exec(
         text,
       );
@@ -460,6 +466,37 @@ export const createScriptedQuery = (): QueryFunction => {
           ? wikiToolCall("create_page", { title, body, scope: "task" })
           : wikiToolCall("update_page", { id: existing, body });
         yield* textMessage([`タスク限定ノートの「${title}」に書きました。`], 0);
+      } else if (envWikiWrite !== null && !text.includes("<")) {
+        const [, title = "", body = ""] = envWikiWrite;
+        yield* wikiToolCall("create_page", {
+          title,
+          body,
+          scope: "environment_wiki",
+        });
+        yield* textMessage([`環境の Wiki の「${title}」に書きました。`], 0);
+      } else if (taskPrivateWikiWrite !== null && !text.includes("<")) {
+        const [, title = "", body = ""] = taskPrivateWikiWrite;
+        yield* wikiToolCall("create_page", {
+          title,
+          body,
+          scope: "task_wiki",
+        });
+        yield* textMessage([`タスク限定 Wiki の「${title}」に書きました。`], 0);
+      } else if (contextWikiWrite !== null && !text.includes("<")) {
+        const [, title = "", body = ""] = contextWikiWrite;
+        const isShared = /共通|手順|仕様|チーム|規約/.test(`${title} ${body}`);
+        const scope = isShared ? "environment_wiki" : "task_wiki";
+        yield* wikiToolCall("create_page", { title, body, scope });
+        yield* textMessage(
+          [
+            `${isShared ? "環境の Wiki" : "タスク限定 Wiki"} の「${title}」に書きました。`,
+          ],
+          0,
+        );
+      } else if (text.includes("Wiki を一覧して") && !text.includes("<")) {
+        const listed =
+          (await callWikiTool("list_pages", {}))?.content[0]?.text ?? "";
+        yield* textMessage([listed], 0);
       } else if (wikiWrite !== null && !text.includes("<")) {
         const [, title = "", body = ""] = wikiWrite;
         const listed = await callWikiTool("list_pages", {});
@@ -644,8 +681,20 @@ export const createScriptedQuery = (): QueryFunction => {
         yield* textMessage([JSON.stringify(chosen)], 0);
       } else if (text.includes("<term-extraction>")) {
         const answer = /<answer>\n([\s\S]*?)\n<\/answer>/.exec(text)?.[1] ?? "";
+        const wantsDestination = text.includes('"destination"');
         const terms = [...answer.matchAll(/「([^」]{2,20})」/g)].map(
-          ([, term]) => ({ term, aliases: [], summary: `${term} の説明。` }),
+          ([, term = ""]) => ({
+            term,
+            aliases: [],
+            summary: `${term} の説明。`,
+            ...(wantsDestination
+              ? {
+                  destination: /共通|手順|仕様|規約/.test(term)
+                    ? "environment"
+                    : "task",
+                }
+              : {}),
+          }),
         );
         yield* textMessage([JSON.stringify(terms)], 0);
       } else if (text.includes("<wiki-page-generation>")) {

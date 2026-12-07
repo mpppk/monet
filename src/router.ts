@@ -38,6 +38,7 @@ import {
   type ChatRow,
   type GoalRunRow,
   type MessageRow,
+  TASK_WIKI_MODES,
   type TagRow,
   type TaskAutoStartRow,
   type TaskChecklistItemRow,
@@ -56,10 +57,12 @@ import {
 } from "./db/tag-repository.ts";
 import type { TaskAutoStartRepository } from "./db/task-auto-start-repository.ts";
 import {
+  activeWikiIdsOf,
   type ChecklistProgress,
   requireWikiId,
   type TaskNotFoundError,
   type TaskRepository,
+  usesTaskWiki,
   wikiIdOf,
 } from "./db/task-repository.ts";
 import type { UsageRepository } from "./db/usage-repository.ts";
@@ -69,7 +72,7 @@ import {
   type WikiHistoryRepository,
   WikiVersionNotFoundError,
 } from "./db/wiki-history-repository.ts";
-import type { WikiRepository } from "./db/wiki-repository.ts";
+import type { WikiKind, WikiRepository } from "./db/wiki-repository.ts";
 import {
   expandDirectory,
   isDirectoryOnDisk,
@@ -389,6 +392,7 @@ export type TaskDto = Pick<
   | "description"
   | "autoTerms"
   | "useTaskWiki"
+  | "wikiMode"
   | "additionalDirectories"
   | "status"
   | "progressNote"
@@ -405,10 +409,12 @@ export type TaskDto = Pick<
 > & {
   /** 所属する環境。 */
   environmentId: string | null;
-  /** タスクが参照する Wiki（未設定の場合は null）。 */
+  /** タスクが参照する代表 Wiki（未設定の場合は null）。 */
   wikiId: string | null;
   /** 所属する環境の共有 Wiki。 */
   environmentWikiId: string | null;
+  /** タスク限定 Wiki（まだ作っていなければ null。#550）。 */
+  taskWikiId: string | null;
   /** 割り当てたタグ（タイトル順。#361）。 */
   tags: TaskTag[];
   /** タスク管理スレッド（#391）。まだ作っていなければ null。 */
@@ -454,7 +460,9 @@ const toTaskDto = (
   environmentId: row.environmentId,
   wikiId: wikiIdOf(row),
   environmentWikiId: row.wikiId,
+  taskWikiId: row.taskWikiId,
   useTaskWiki: row.useTaskWiki,
+  wikiMode: row.wikiMode,
   additionalDirectories: row.additionalDirectories,
   autoTerms: row.autoTerms,
   status: row.status,
@@ -710,11 +718,14 @@ export type WikiPageDto = Pick<
 > & {
   /** 公開範囲（#407）。通常 Wiki は "wiki"、タスク限定は "task"、スレッド限定は "thread"。 */
   scope: WikiScope;
+  /** 通常 Wiki のときの種別（環境の Wiki / タスク限定 Wiki。#550）。 */
+  wikiKind?: WikiKind | undefined;
 };
 
 const toWikiPageDto = (
-  row: WikiPageRow & { scope?: WikiScope },
+  row: WikiPageRow & { scope?: WikiScope; wikiKind?: WikiKind | undefined },
   scope: WikiScope = row.scope ?? "wiki",
+  wikiKind: WikiKind | undefined = row.wikiKind,
 ): WikiPageDto => ({
   id: row.id,
   wikiId: row.wikiId,
@@ -726,6 +737,7 @@ const toWikiPageDto = (
   sourceMessageId: row.sourceMessageId,
   updatedAt: row.updatedAt,
   scope,
+  ...(wikiKind === undefined ? {} : { wikiKind }),
 });
 
 /** 版（#166）。本文は含めない（一覧に使う）。 */
@@ -1430,6 +1442,23 @@ export const router = {
           ),
         ),
       ),
+    /** タスクが利用する Wiki の設定（環境の Wiki / タスク限定 Wiki / 両方）を切り替える（#550）。 */
+    setWikiMode: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          wikiMode: z.enum(TASK_WIKI_MODES),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        taskDtoOf(
+          context,
+          await unwrapForOrpc(
+            context.tasks.setWikiMode(input.id, input.wikiMode),
+            ERROR_CODES,
+          ),
+        ),
+      ),
     /** 進捗・完了期限・優先度のうち、指定した項目だけを更新する。 */
     updateProgress: base
       .input(
@@ -1993,23 +2022,29 @@ export const router = {
         };
       }),
     /** タスクが参照する Wiki のページ（タイトル順）。 */
-    list: base.input(wikiTarget).handler(async ({ context, input }) =>
-      (
-        await unwrapForOrpc(
-          Result.pipe(
-            context.tasks.getTask(input.taskId),
-            // Wiki を使わない環境のタスクには、ページが無いものとして返す（#232）
-            Result.andThen((task) => {
-              const wikiId = wikiIdOf(task, input.environmentWiki);
-              return wikiId === null
-                ? Result.succeed([])
-                : context.wiki.listPages(wikiId);
-            }),
-          ),
-          ERROR_CODES,
-        )
-      ).map((row) => toWikiPageDto(row, "wiki")),
-    ),
+    list: base.input(wikiTarget).handler(async ({ context, input }) => {
+      const { pages, wikiKind } = await unwrapForOrpc(
+        Result.pipe(
+          context.tasks.getTask(input.taskId),
+          // Wiki を使わない環境のタスクには、ページが無いものとして返す（#232）
+          Result.andThen((task) => {
+            const wikiId = wikiIdOf(task, input.environmentWiki);
+            const wikiKind: WikiKind =
+              !input.environmentWiki && usesTaskWiki(task)
+                ? "task"
+                : "environment";
+            return wikiId === null
+              ? Result.succeed({ pages: [] as WikiPageRow[], wikiKind })
+              : Result.pipe(
+                  context.wiki.listPages(wikiId),
+                  Result.map((pages) => ({ pages, wikiKind })),
+                );
+          }),
+        ),
+        ERROR_CODES,
+      );
+      return pages.map((row) => toWikiPageDto(row, "wiki", wikiKind));
+    }),
     /**
      * タスク限定ノートの一覧（タイトル順。#447）。タスク概要の「このタスクのノート」に出す。
      * 別のタスクのタスク限定ノート・スレッド限定ノート・Wiki のノートは含めない。
@@ -2030,7 +2065,7 @@ export const router = {
         ).map((row) => toWikiPageDto(row, "task")),
       ),
     /**
-     * 会話から参照できるノート一覧（スレッド限定 → タスク限定 → 利用中の Wiki の優先順。#407）。
+     * 会話から参照できるノート一覧（スレッド限定 → タスク限定 → タスク限定 Wiki / 環境の Wiki の優先順。#407、#550）。
      * 回答本文の用語リンク照合に使う。
      */
     chatPages: base
@@ -2055,19 +2090,24 @@ export const router = {
                 }
                 return Result.pipe(
                   context.tasks.getTask(chat.taskId),
-                  Result.andThen((task) =>
-                    context.wiki.listAccessiblePages({
+                  Result.andThen((task) => {
+                    const activeWikiIds = activeWikiIdsOf(
+                      task,
+                      input.environmentWiki,
+                    );
+                    return context.wiki.listAccessiblePages({
                       groupId: chat.groupId,
                       taskId: chat.taskId,
-                      activeWikiId: wikiIdOf(task, input.environmentWiki),
-                    }),
-                  ),
+                      activeWikiId: activeWikiIds[0] ?? null,
+                      activeWikiIds,
+                    });
+                  }),
                 );
               }),
             ),
             ERROR_CODES,
           )
-        ).map((row) => toWikiPageDto(row, row.scope)),
+        ).map((row) => toWikiPageDto(row, row.scope, row.wikiKind)),
       ),
     get: base
       .input(z.object({ id: z.string().min(1) }))

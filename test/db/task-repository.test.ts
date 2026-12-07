@@ -283,6 +283,7 @@ describe("migration 0011_tasks", () => {
       "0039_recommendation_history",
       "0040_task_additional_directories",
       "0041_auto_compaction",
+      "0042_task_wiki_mode",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({

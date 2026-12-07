@@ -184,12 +184,20 @@ export const WikiTerm = ({
             <>
               <span className="flex items-center gap-1.5">
                 <span className="font-semibold">{state.page.title}</span>
-                {state.page.scope !== "wiki" && (
+                {state.page.scope !== "wiki" ? (
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                     {state.page.scope === "thread"
                       ? "スレッド限定"
                       : "タスク限定"}
                   </span>
+                ) : (
+                  state.page.wikiKind !== undefined && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {state.page.wikiKind === "task"
+                        ? "タスク限定 Wiki"
+                        : "環境の Wiki"}
+                    </span>
+                  )
                 )}
               </span>
               <span className="text-muted-foreground">

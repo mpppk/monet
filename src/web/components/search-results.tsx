@@ -339,7 +339,9 @@ export const SearchResults = ({
                 </span>
               </span>
               <span className="truncate pl-5 text-[11px] text-muted-foreground">
-                {owner?.useTaskWiki ? owner.name : wikiLabel(hit.wikiId)}
+                {owner !== undefined && owner.wikiMode !== "environment"
+                  ? `${owner.name}${owner.wikiMode === "both" ? "（タスク限定 Wiki）" : ""}`
+                  : wikiLabel(hit.wikiId)}
                 {task === undefined &&
                   "・この Wiki を参照するタスクが無いため開けません"}
               </span>

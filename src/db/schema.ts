@@ -127,6 +127,10 @@ export const environments = sqliteTable("environments", {
     .default(sql`(unixepoch('subsec') * 1000)`),
 });
 
+/** タスクが利用する Wiki の選び方（#550）。 */
+export const TASK_WIKI_MODES = ["environment", "task", "both"] as const;
+export type TaskWikiMode = (typeof TASK_WIKI_MODES)[number];
+
 /** 複数のスレッドをまとめる単位。1 つの環境に属する。 */
 export const tasks = sqliteTable(
   "tasks",
@@ -153,6 +157,13 @@ export const tasks = sqliteTable(
     useTaskWiki: integer("use_task_wiki", { mode: "boolean" })
       .notNull()
       .default(false),
+    /**
+     * 利用する Wiki の設定（#550）。
+     * environment: 環境の Wiki / task: タスク限定 Wiki / both: 両方を併用。
+     */
+    wikiMode: text("wiki_mode", { enum: TASK_WIKI_MODES })
+      .notNull()
+      .default("environment"),
     /** 回答から用語ページを自動で作るか（回答ごとに Claude を追加で呼び出す）。 */
     autoTerms: integer("auto_terms", { mode: "boolean" })
       .notNull()

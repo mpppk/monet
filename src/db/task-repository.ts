@@ -5,6 +5,7 @@ import {
   asc,
   count,
   eq,
+  inArray,
   isNotNull,
   isNull,
   lte,
@@ -28,6 +29,7 @@ import {
   type TaskLinkRow,
   type TaskRow,
   type TaskStatus,
+  type TaskWikiMode,
   taskChecklistItems,
   taskLinks,
   tasks,
@@ -43,16 +45,70 @@ export class TaskWithoutWikiError extends ErrorFactory({
   message: "このタスクの環境は Wiki を使っていません。",
 }) {}
 
-/** タスクが使う Wiki。環境の Wiki を明示的に開くときだけ、環境の設定を使う。 */
+export type TaskWikiFields = Pick<
+  TaskRow,
+  "wikiId" | "taskWikiId" | "useTaskWiki"
+> & { wikiMode?: TaskWikiMode | undefined };
+
+/** タスクが利用する Wiki の設定（#550）。旧データ・テストでは useTaskWiki から補う。 */
+export const taskWikiModeOf = (
+  task: Pick<TaskRow, "useTaskWiki"> & { wikiMode?: TaskWikiMode | undefined },
+): TaskWikiMode => task.wikiMode ?? (task.useTaskWiki ? "task" : "environment");
+
+/** タスクが環境の Wiki を利用するか（#550）。 */
+export const usesEnvironmentWiki = (
+  task: Pick<TaskRow, "useTaskWiki"> & { wikiMode?: TaskWikiMode | undefined },
+): boolean => {
+  const mode = taskWikiModeOf(task);
+  return mode === "environment" || mode === "both";
+};
+
+/** タスクがタスク限定 Wiki を利用するか（#550）。 */
+export const usesTaskWiki = (
+  task: Pick<TaskRow, "useTaskWiki"> & { wikiMode?: TaskWikiMode | undefined },
+): boolean => {
+  const mode = taskWikiModeOf(task);
+  return mode === "task" || mode === "both";
+};
+
+/**
+ * タスクが使う代表 Wiki。環境の Wiki を明示的に開くとき（environmentWiki: true）は環境の設定を使う。
+ * 「両方」では `/wiki` がタスク限定 Wiki、`/environment-wiki` が環境の Wiki に対応する（#550）。
+ */
 export const wikiIdOf = (
-  task: Pick<TaskRow, "wikiId" | "taskWikiId" | "useTaskWiki">,
+  task: TaskWikiFields,
   environmentWiki = false,
 ): string | null =>
-  !environmentWiki && task.useTaskWiki ? task.taskWikiId : task.wikiId;
+  !environmentWiki && usesTaskWiki(task) ? task.taskWikiId : task.wikiId;
+
+/**
+ * タスクの会話で参照できる Wiki ID の一覧（優先順: タスク限定 Wiki → 環境の Wiki。#550）。
+ * environmentWiki: true は環境の Wiki を明示的に開いている場合で、環境の Wiki だけを返す。
+ */
+export const activeWikiIdsOf = (
+  task: TaskWikiFields,
+  environmentWiki = false,
+): string[] => {
+  if (environmentWiki) {
+    return task.wikiId === null ? [] : [task.wikiId];
+  }
+  const ids: string[] = [];
+  if (usesTaskWiki(task) && task.taskWikiId !== null) {
+    ids.push(task.taskWikiId);
+  }
+  if (
+    usesEnvironmentWiki(task) &&
+    task.wikiId !== null &&
+    !ids.includes(task.wikiId)
+  ) {
+    ids.push(task.wikiId);
+  }
+  return ids;
+};
 
 /** タスクが参照する Wiki。環境が Wiki を使っていなければ TaskWithoutWikiError。 */
 export const requireWikiId = (
-  task: Pick<TaskRow, "wikiId" | "taskWikiId" | "useTaskWiki">,
+  task: TaskWikiFields,
   environmentWiki = false,
 ): Result.Result<string, TaskWithoutWikiError> => {
   const id = wikiIdOf(task, environmentWiki);
@@ -294,7 +350,64 @@ export const createTaskRepository = (
       ),
     ),
 
-  /** タスク限定 Wiki を切り替える。初回だけ、空の Wiki を同時に作成する。 */
+  /**
+   * タスクが利用する Wiki の設定を切り替える（#550）。
+   * タスク限定 Wiki を初めて有効（task / both）にするときだけ、空のタスク限定 Wiki を同時に作成する。
+   */
+  setWikiMode: (
+    taskId: string,
+    mode: TaskWikiMode,
+  ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
+    Result.pipe(
+      run(() =>
+        db.transaction(
+          (tx) => {
+            const row = tx
+              .select()
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get();
+            if (row === undefined) return row;
+            const needsTaskWiki = mode === "task" || mode === "both";
+            if (
+              row.wikiMode === mode &&
+              (!needsTaskWiki || row.taskWikiId !== null)
+            ) {
+              return row;
+            }
+            const now = new Date();
+            let taskWikiId = row.taskWikiId;
+            if (needsTaskWiki && taskWikiId === null) {
+              taskWikiId = crypto.randomUUID();
+              tx.insert(wikis)
+                .values({
+                  id: taskWikiId,
+                  name: row.name,
+                  taskPrivate: true,
+                  createdAt: now,
+                  updatedAt: now,
+                })
+                .run();
+            }
+            return tx
+              .update(tasks)
+              .set({
+                taskWikiId,
+                useTaskWiki: mode === "task",
+                wikiMode: mode,
+                updatedAt: now,
+              })
+              .where(eq(tasks.id, taskId))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
+      ),
+      Result.andThen((row) => requireTask(row, taskId)),
+    ),
+
+  /** タスク限定 Wiki を切り替える（後方互換 API。setWikiMode のラッパー）。 */
   setUseTaskWiki: (
     taskId: string,
     enabled: boolean,
@@ -308,7 +421,13 @@ export const createTaskRepository = (
               .from(tasks)
               .where(eq(tasks.id, taskId))
               .get();
-            if (row === undefined || row.useTaskWiki === enabled) return row;
+            const mode: TaskWikiMode = enabled ? "task" : "environment";
+            if (
+              row === undefined ||
+              (row.wikiMode === mode && (!enabled || row.taskWikiId !== null))
+            ) {
+              return row;
+            }
             const now = new Date();
             let taskWikiId = row.taskWikiId;
             if (enabled && taskWikiId === null) {
@@ -328,6 +447,7 @@ export const createTaskRepository = (
               .set({
                 taskWikiId,
                 useTaskWiki: enabled,
+                wikiMode: mode,
                 updatedAt: now,
               })
               .where(eq(tasks.id, taskId))
@@ -347,7 +467,7 @@ export const createTaskRepository = (
         db
           .select({ wikiId: tasks.wikiId, n: count() })
           .from(tasks)
-          .where(eq(tasks.useTaskWiki, false))
+          .where(inArray(tasks.wikiMode, ["environment", "both"]))
           .groupBy(tasks.wikiId)
           .all()
           .map((row) => [row.wikiId, row.n]),

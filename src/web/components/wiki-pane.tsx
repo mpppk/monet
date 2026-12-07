@@ -407,7 +407,7 @@ export const WikiPane = ({
   pageId: string;
   onClose: () => void;
   /** Wiki 画面でページを開く。 */
-  onOpenFull?: (() => void) | undefined;
+  onOpenFull?: ((environmentWiki?: boolean) => void) | undefined;
   /** 自動作成の元になった会話を開く。 */
   onOpenChat?: ((chatId: string) => void) | undefined;
   /** 選択範囲から作ったページを、このペインで開く。 */
@@ -494,6 +494,8 @@ export const WikiPane = ({
 
   const title = state.status === "ready" ? state.page.title : undefined;
   const pageScope = state.status === "ready" ? state.page.scope : "wiki";
+  const pageWikiKind =
+    state.status === "ready" ? state.page.wikiKind : undefined;
   const isWikiScope = pageScope === "wiki";
   // Wiki のノートとタスク限定ノート（#442）は、タスクの会話で質問できる
   const askable = pageScope === "wiki" || pageScope === "task";
@@ -502,7 +504,11 @@ export const WikiPane = ({
       ? "スレッド限定ノート"
       : pageScope === "task"
         ? "タスク限定ノート"
-        : "Wiki";
+        : pageWikiKind === "task"
+          ? "タスク限定 Wiki"
+          : pageWikiKind === "environment"
+            ? "環境の Wiki"
+            : "Wiki";
   useEffect(() => {
     if (title !== undefined) onTitle?.(title);
   }, [title, onTitle]);
@@ -531,7 +537,8 @@ export const WikiPane = ({
         : {
             api,
             taskId,
-            environmentWiki,
+            environmentWiki:
+              pageWikiKind === "environment" ? true : environmentWiki,
             onAsk,
             onPageCreated: () => {
               void refreshPages();
@@ -586,7 +593,11 @@ export const WikiPane = ({
             <AskNoteMenu actions={askActions} />
           )}
           {isWikiScope && onOpenFull !== undefined && (
-            <Button variant="outline" size="sm" onClick={onOpenFull}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenFull(pageWikiKind === "environment")}
+            >
               <BookOpen className="size-3.5" />
               Wiki で開く
             </Button>

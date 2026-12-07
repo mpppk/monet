@@ -295,6 +295,13 @@
       "when": 1796563576532,
       "tag": "0041_auto_compaction",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1796617857611,
+      "tag": "0042_task_wiki_mode",
+      "breakpoints": true
     }
   ]
 }

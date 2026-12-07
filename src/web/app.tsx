@@ -33,6 +33,7 @@ import {
 } from "react";
 import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
+import type { TaskWikiMode } from "../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto, WikiDto } from "../router.ts";
 import {
   agentDefaultsCommand,
@@ -1249,8 +1250,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     await refreshTasks();
   };
 
-  const setUseTaskWiki = async (id: string, enabled: boolean) => {
-    await api.tasks.setUseTaskWiki({ id, enabled });
+  const setWikiMode = async (id: string, wikiMode: TaskWikiMode) => {
+    await api.tasks.setWikiMode({ id, wikiMode });
     await refreshTasks();
   };
 
@@ -1434,7 +1435,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 }
                 onSetTask={setTask}
                 onSetAutoTerms={setAutoTerms}
-                onSetUseTaskWiki={setUseTaskWiki}
+                onSetWikiMode={setWikiMode}
                 onOpenTaskList={() => navigate(TASK_LIST_PATH)}
                 onOpenGeneralSettings={() => setSettingsOpen(true)}
                 onOpenTagSettings={() => setTagsOpen(true)}
@@ -1564,12 +1565,16 @@ export const App = ({ api }: { api: ApiClient }) => {
                       {...(focus?.chatId === workspace.chat.id
                         ? { focusMessage: focus }
                         : {})}
-                      onOpenWikiPage={(taskId, pageId, noteSource) =>
-                        navigate(pathForWiki(taskId, pageId), {
+                      onOpenWikiPage={(taskId, pageId, noteSource, envWiki) => {
+                        const targetTask = tasks?.find((t) => t.id === taskId);
+                        const openEnv =
+                          envWiki === true &&
+                          targetTask?.wikiMode !== "environment";
+                        navigate(pathForWiki(taskId, pageId, openEnv), {
                           returnTo: path,
                           ...(noteSource === undefined ? {} : { noteSource }),
-                        })
-                      }
+                        });
+                      }}
                       headerSlot={showWiki ? null : headerActions}
                       task={tasks?.find(
                         (item) => item.id === workspace.chat.taskId,
@@ -1624,8 +1629,29 @@ export const App = ({ api }: { api: ApiClient }) => {
                     taskName={task.name}
                     wikiName={wikiName}
                     environmentWiki={environmentWiki}
+                    dualWiki={
+                      task.wikiMode === "both"
+                        ? {
+                            active: environmentWiki ? "environment" : "task",
+                            hasEnvironmentWiki: task.environmentWikiId !== null,
+                            onSwitch: (target) =>
+                              navigate(
+                                pathForWiki(
+                                  task.id,
+                                  undefined,
+                                  target === "environment",
+                                ),
+                              ),
+                          }
+                        : undefined
+                    }
                     referencingTasks={(tasks ?? [])
-                      .filter((p) => p.wikiId === wikiId)
+                      .filter(
+                        (p) =>
+                          p.wikiId === wikiId ||
+                          (p.wikiMode === "both" &&
+                            p.environmentWikiId === wikiId),
+                      )
                       .map((p) => ({ id: p.id, name: p.name }))}
                     autoTerms={task.autoTerms}
                     headerActions={headerActions}
@@ -1670,8 +1696,17 @@ export const App = ({ api }: { api: ApiClient }) => {
                     onDismissNotice={() => setCreateNotice(undefined)}
                     onOpenChat={select}
                     onOpenWiki={() => navigate(pathForWiki(task.id))}
-                    onOpenWikiPage={(pageId) =>
-                      navigate(pathForWiki(task.id, pageId))
+                    onOpenEnvironmentWiki={() =>
+                      navigate(pathForWiki(task.id, undefined, true))
+                    }
+                    onOpenWikiPage={(pageId, envWiki) =>
+                      navigate(
+                        pathForWiki(
+                          task.id,
+                          pageId,
+                          envWiki === true && task.wikiMode !== "environment",
+                        ),
+                      )
                     }
                     models={models}
                     onStarted={(chatId) => {

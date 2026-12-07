@@ -134,6 +134,7 @@ const WikiPageList = ({
   pages,
   loadError,
   pageId,
+  showWikiKind = false,
   onNavigate,
 }: {
   /** undefined は読み込み中。 */
@@ -141,6 +142,8 @@ const WikiPageList = ({
   loadError: string | undefined;
   /** 開いているページ。 */
   pageId: string | undefined;
+  /** 両方の Wiki を併用しているとき、各ノートの所属 Wiki を示す（#550）。 */
+  showWikiKind?: boolean | undefined;
   onNavigate: (pageId: string) => void;
 }) => {
   const [query, setQuery] = useState("");
@@ -195,7 +198,16 @@ const WikiPageList = ({
                   aria-current={p.id === pageId ? "page" : undefined}
                   onClick={() => onNavigate(p.id)}
                 >
-                  <span className="w-full truncate">{p.title}</span>
+                  <span className="flex w-full items-center gap-1.5">
+                    <span className="min-w-0 flex-1 truncate">{p.title}</span>
+                    {showWikiKind && p.wikiKind !== undefined && (
+                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-normal text-[10px] text-muted-foreground">
+                        {p.wikiKind === "task"
+                          ? "タスク限定 Wiki"
+                          : "環境の Wiki"}
+                      </span>
+                    )}
+                  </span>
                   {p.aliases.length > 0 && (
                     <span className="w-full truncate font-normal text-muted-foreground text-xs">
                       別名: {p.aliases.join("、")}
@@ -215,6 +227,13 @@ const WikiPageList = ({
 /** ノートの一覧の幅（w-60）。 */
 const WIKI_PAGE_LIST_WIDTH = 240;
 
+/** 環境の Wiki とタスク限定 Wiki を併用しているときの切り替え設定（#550）。 */
+export type DualWikiSwitcher = {
+  active: "environment" | "task";
+  hasEnvironmentWiki: boolean;
+  onSwitch: (target: "environment" | "task") => void;
+};
+
 export const WikiView = ({
   api,
   pages,
@@ -222,6 +241,7 @@ export const WikiView = ({
   refresh,
   taskId,
   environmentWiki = false,
+  dualWiki,
   taskName,
   wikiName,
   referencingTasks,
@@ -248,6 +268,8 @@ export const WikiView = ({
   api: ApiClient;
   taskId: string;
   environmentWiki?: boolean | undefined;
+  /** 両方の Wiki を併用しているときの切り替え操作（#550）。 */
+  dualWiki?: DualWikiSwitcher | undefined;
   taskName: string;
   /** Wiki の名前（無ければタスク名を使う）。 */
   wikiName?: string | undefined;
@@ -734,10 +756,50 @@ export const WikiView = ({
         className="flex shrink-0 flex-col border-r pt-3"
         style={{ width: WIKI_PAGE_LIST_WIDTH }}
       >
+        {dualWiki !== undefined && (
+          <fieldset
+            aria-label="表示する Wiki の切り替え"
+            className="mx-3 mb-2 grid grid-cols-2 gap-1 rounded-md bg-muted p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              aria-pressed={dualWiki.active === "environment"}
+              disabled={!dualWiki.hasEnvironmentWiki}
+              title={
+                dualWiki.hasEnvironmentWiki
+                  ? "環境の Wiki を開く"
+                  : "この環境には Wiki が設定されていません"
+              }
+              className={cn(
+                "truncate rounded px-2 py-1 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                dualWiki.active === "environment"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => dualWiki.onSwitch("environment")}
+            >
+              環境の Wiki
+            </button>
+            <button
+              type="button"
+              aria-pressed={dualWiki.active === "task"}
+              className={cn(
+                "truncate rounded px-2 py-1 font-medium transition-colors",
+                dualWiki.active === "task"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => dualWiki.onSwitch("task")}
+            >
+              タスク限定 Wiki
+            </button>
+          </fieldset>
+        )}
         <WikiPageList
           pages={pages}
           loadError={loadError}
           pageId={pageId}
+          showWikiKind={dualWiki !== undefined}
           onNavigate={onNavigate}
         />
         {deletedPages.length > 0 && (

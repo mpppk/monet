@@ -37,6 +37,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { TaskWikiMode } from "../../db/schema.ts";
 import type {
   ChatDto,
   EnvironmentDto,
@@ -522,7 +523,7 @@ export const Sidebar = ({
   onSetTask,
   onLoadThreadPreview,
   onSetAutoTerms,
-  onSetUseTaskWiki,
+  onSetWikiMode,
   onSetTaskEnvironment,
   onSetTaskAdditionalDirectories,
   onOpenTaskList,
@@ -605,7 +606,7 @@ export const Sidebar = ({
     | ((chatId: string) => Promise<ThreadPreviewDto>)
     | undefined;
   onSetAutoTerms: (taskId: string, enabled: boolean) => Promise<void>;
-  onSetUseTaskWiki: (taskId: string, enabled: boolean) => Promise<void>;
+  onSetWikiMode: (taskId: string, mode: TaskWikiMode) => Promise<void>;
   onSetTaskEnvironment: (
     taskId: string,
     environmentId: string,
@@ -1239,7 +1240,8 @@ export const Sidebar = ({
 
   const openWikiEnvironmentId =
     openEnvironmentWikiId ??
-    tasks.find((p) => p.id === openWikiTaskId && !p.useTaskWiki)?.environmentId;
+    tasks.find((p) => p.id === openWikiTaskId && p.wikiMode === "environment")
+      ?.environmentId;
   const orphans = unpinnedTasks.filter(
     (p) =>
       !environments.some((environment) => environment.id === p.environmentId),
@@ -1438,9 +1440,10 @@ export const Sidebar = ({
                 );
                 const first =
                   allMembers.find(
-                    (p) => !p.useTaskWiki && p.archivedAt === null,
+                    (p) =>
+                      p.wikiMode === "environment" && p.archivedAt === null,
                   ) ??
-                  allMembers.find((p) => !p.useTaskWiki) ??
+                  allMembers.find((p) => p.wikiMode === "environment") ??
                   allMembers.find((p) => p.archivedAt === null) ??
                   allMembers[0];
                 const members = visibleTasks.filter(
@@ -1466,7 +1469,10 @@ export const Sidebar = ({
                               <RowAction
                                 label={`環境「${environment.name}」の Wiki を開く`}
                                 onClick={() =>
-                                  onOpenWiki(first.id, first.useTaskWiki)
+                                  onOpenWiki(
+                                    first.id,
+                                    first.wikiMode !== "environment",
+                                  )
                                 }
                               >
                                 <BookOpen className="size-3.5" />
@@ -1569,7 +1575,7 @@ export const Sidebar = ({
         onRename={onRenameTask}
         onDelete={onDeleteTask}
         onSetAutoTerms={onSetAutoTerms}
-        onSetUseTaskWiki={onSetUseTaskWiki}
+        onSetWikiMode={onSetWikiMode}
         onSetEnvironment={onSetTaskEnvironment}
         onSetAdditionalDirectories={onSetTaskAdditionalDirectories}
         onPickDirectory={onPickDirectory}
