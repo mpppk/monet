@@ -927,7 +927,7 @@ test("左ペインのタグの行から、そのタグを付けた新しいタ�
 
   // 別のタグの行から作ると、そのタグが付く。あとで普通に作ると、タグは付かない
   await addTo("行から作るB");
-  await expect(dialog).toContainText("タグ「行から作るB」を付けます");
+  await expect(dialog.locator('[data-tag="行から作るB"]')).toBeVisible();
   await dialog
     .getByRole("textbox", { name: "タスクの名前" })
     .fill("Bの行の新規");
