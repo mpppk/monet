@@ -1204,6 +1204,24 @@ export const App = ({ api }: { api: ApiClient }) => {
   }, [api]);
   useEffect(() => refreshStartGoalOnCreate(), [refreshStartGoalOnCreate]);
 
+  const [relatedLinkPatterns, setRelatedLinkPatterns] = useState<
+    string[] | null
+  >();
+  useEffect(() => {
+    let cancelled = false;
+    api.preferences
+      .relatedLinkPatterns()
+      .then((patterns) => {
+        if (!cancelled) setRelatedLinkPatterns(patterns);
+      })
+      .catch(() => {
+        if (!cancelled) setRelatedLinkPatterns(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
   const createEnvironment = async (input: EnvironmentInput) => {
     await api.environments.create(input);
     await refreshTasks();
@@ -1541,6 +1559,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                     <ChatWorkspace
                       key={workspaceGroup || workspace.chat.id}
                       api={api}
+                      relatedLinkPatterns={relatedLinkPatterns ?? []}
                       chat={workspace.chat}
                       initialMessages={workspace.messages}
                       loading={workspace.chat.id !== chatViewId}
@@ -1683,6 +1702,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                     key={task.id}
                     api={api}
                     task={task}
+                    relatedLinkPatterns={relatedLinkPatterns ?? []}
                     threads={taskGroups.map((group) => group.primary)}
                     sendTargets={threadSendTargets(taskGroups)}
                     managerChat={chats.find(
@@ -1772,6 +1792,8 @@ export const App = ({ api }: { api: ApiClient }) => {
               claude={status?.claude}
               theme={theme}
               onThemeChange={setTheme}
+              relatedLinkPatterns={relatedLinkPatterns}
+              onRelatedLinkPatternsChange={setRelatedLinkPatterns}
               api={api}
             />
             <TaskStatusDialog

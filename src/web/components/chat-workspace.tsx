@@ -469,6 +469,7 @@ export const ChatWorkspace = ({
   onSideChatsChange,
   task,
   onOpenTask,
+  relatedLinkPatterns,
   ...props
 }: Omit<ChatViewProps, "onOpenWikiPage"> & {
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
@@ -487,6 +488,7 @@ export const ChatWorkspace = ({
     | undefined;
   /** 会話が属するタスク（セッション詳細に出す。#245）。 */
   task?: TaskDto | undefined;
+  relatedLinkPatterns: readonly string[];
   taskContextFor?: ComponentProps<typeof SideChat>["taskContextFor"];
   /** タスクの概要を開く（セッション詳細から。#245）。 */
   onOpenTask?: ((taskId: string) => void) | undefined;
@@ -832,6 +834,7 @@ export const ChatWorkspace = ({
             api={props.api}
             chat={liveChat}
             task={task}
+            relatedLinkPatterns={relatedLinkPatterns}
             environment={props.environment}
             onClose={() => closeColumn(column.key)}
             onOpenTask={onOpenTask}

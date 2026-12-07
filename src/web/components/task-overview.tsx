@@ -51,6 +51,7 @@ type NoteColumn =
 export const TaskOverview = ({
   api,
   task,
+  relatedLinkPatterns,
   threads,
   sendTargets,
   managerChat,
@@ -76,6 +77,7 @@ export const TaskOverview = ({
   onManageTags?: (() => void) | undefined;
   api: ApiClient;
   task: TaskDto;
+  relatedLinkPatterns: readonly string[];
   /** 進捗を保存したあと、タスクを取り直す。 */
   onChanged: () => Promise<void>;
   /** このタスクのスレッド（更新日時の新しい順）。 */
@@ -452,6 +454,7 @@ export const TaskOverview = ({
 
         <TaskLinks
           key={`links:${task.id}`}
+          patterns={relatedLinkPatterns}
           api={api}
           taskId={task.id}
           revision={`${String(task.updatedAt)}:${task.urlDraft?.status ?? ""}`}

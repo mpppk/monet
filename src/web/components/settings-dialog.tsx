@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ClaudeStatus } from "../../claude/status.ts";
+import { relatedLinkPatterns } from "../../task/related-link-patterns.ts";
 import type { TaskEventSettings } from "../../task/task-events.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import type { Theme } from "../lib/theme.ts";
@@ -221,6 +222,88 @@ const StartGoalOnCreateSettings = ({
   );
 };
 
+const RelatedLinkPatternsSettings = ({
+  api,
+  saved,
+  onSaved,
+}: {
+  api: ApiClient;
+  saved: string[] | null | undefined;
+  onSaved: (patterns: string[]) => void;
+}) => {
+  const id = useId();
+  const hintId = useId();
+  const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const initial = saved?.join("\n") ?? "";
+  const value = draft ?? initial;
+  const save = async () => {
+    const parsed = relatedLinkPatterns.safeParse(
+      value
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+    );
+    if (!parsed.success) {
+      setError("各行に http または https で始まる URL を入力してください。");
+      return;
+    }
+    setError(undefined);
+    setSaving(true);
+    try {
+      const patterns = await api.preferences.setRelatedLinkPatterns({
+        patterns: parsed.data,
+      });
+      onSaved(patterns);
+      setDraft(undefined);
+    } catch {
+      setError("設定を保存できませんでした。");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <section aria-label="関連リンクの折りたたみ" className="grid gap-2 text-sm">
+      <label htmlFor={id} className="font-medium">
+        関連リンクを折りたたむ URL パターン
+      </label>
+      <p id={hintId} className="text-muted-foreground text-xs">
+        1 行に 1 件。* は任意の文字列に一致します。# を省くと同じ URL
+        の行リンクなども対象になります。
+      </p>
+      <textarea
+        id={id}
+        aria-describedby={hintId}
+        className="min-h-16 resize-y rounded-md border bg-background px-3 py-2"
+        rows={2}
+        placeholder="https://scrapbox.io/プロジェクト/TODO"
+        value={value}
+        disabled={saved == null || saving}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setError(undefined);
+        }}
+      />
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="justify-self-start"
+        disabled={saved == null || saving || value === initial}
+        onClick={() => void save()}
+      >
+        URL パターンを保存
+      </Button>
+      {(error !== undefined || saved === null) && (
+        <p role="alert" className="text-destructive text-xs">
+          {error ?? "設定を読み込めませんでした。"}
+        </p>
+      )}
+    </section>
+  );
+};
+
 /**
  * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。タスク管理スレッド（#313）も設定する。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
@@ -232,6 +315,8 @@ export const GeneralSettingsDialog = ({
   claude,
   theme,
   onThemeChange,
+  relatedLinkPatterns: linkPatterns,
+  onRelatedLinkPatternsChange,
   api,
 }: {
   open: boolean;
@@ -240,6 +325,8 @@ export const GeneralSettingsDialog = ({
   claude: ClaudeStatus | undefined;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
+  relatedLinkPatterns: string[] | null | undefined;
+  onRelatedLinkPatternsChange: (patterns: string[]) => void;
   api: ApiClient;
 }) => (
   <Dialog
@@ -273,6 +360,11 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    <RelatedLinkPatternsSettings
+      api={api}
+      saved={linkPatterns}
+      onSaved={onRelatedLinkPatternsChange}
+    />
     <StartGoalOnCreateSettings api={api} open={open} />
     <TaskEventsSection api={api} open={open} />
     <DialogFooter>

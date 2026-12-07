@@ -102,6 +102,7 @@ import {
   taskUpdateFields,
 } from "./task/inputs.ts";
 import type { RecommendationService } from "./task/recommendations.ts";
+import { relatedLinkPatterns } from "./task/related-link-patterns.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import type { SnoozeSuggestionService } from "./task/snooze-suggestions.ts";
 import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
@@ -2751,6 +2752,17 @@ export const router = {
       }),
   },
   preferences: {
+    relatedLinkPatterns: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.relatedLinkPatterns(), ERROR_CODES),
+    ),
+    setRelatedLinkPatterns: base
+      .input(z.object({ patterns: relatedLinkPatterns }))
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.setRelatedLinkPatterns(input.patterns),
+          ERROR_CODES,
+        ),
+      ),
     /** 作成ダイアログでゴール付きのタスクを作ったら、ゴールの実行を始めるか（#402）。 */
     startGoalOnCreate: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.startGoalOnCreate(), ERROR_CODES),

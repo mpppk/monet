@@ -4,6 +4,7 @@ import type { TaskLinkDto } from "../../router.ts";
 import { useEditSession, useFlushOnFinish } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { RelatedLinkWithPreview } from "./link-preview.tsx";
+import { RelatedLinksList } from "./related-links-list.tsx";
 import { Button } from "./ui/button.tsx";
 
 /** http / https の URL か（サーバでも同じ検証をする）。 */
@@ -103,9 +104,11 @@ export const TaskLinks = ({
   api,
   taskId,
   revision,
+  patterns,
 }: {
   api: ApiClient;
   taskId: string;
+  patterns: readonly string[];
   /** 外部でリンクが追加されたとき（URL からの自動入力など）に読み直すための印（#465）。 */
   revision?: string | number | undefined;
 }) => {
@@ -209,8 +212,10 @@ export const TaskLinks = ({
           リポジトリや設計資料など、よく開く URL を登録できます。
         </p>
       ) : (
-        <ul aria-label="関連リンク" className="flex flex-col gap-1">
-          {links.map((link) =>
+        <RelatedLinksList
+          links={links}
+          patterns={patterns}
+          renderLink={(link) =>
             editMode && editing === link.id ? (
               <li key={link.id} className="rounded-md border p-2">
                 <LinkForm
@@ -294,9 +299,9 @@ export const TaskLinks = ({
                   </>
                 )}
               </li>
-            ),
-          )}
-        </ul>
+            )
+          }
+        />
       )}
       {editMode && (
         <div className="flex items-start gap-2">
