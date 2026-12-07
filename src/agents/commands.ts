@@ -161,6 +161,8 @@ export const probeCopilotCommands = async (params: {
         await client.start();
         const created = (await client.createSession({
           clientName: "monet",
+          // ユーザースキル・プロジェクトスキルを検出する（#580）
+          enableConfigDiscovery: true,
           workingDirectory: params.cwd,
           permissions: {
             mode: "manual",
