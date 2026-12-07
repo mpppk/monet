@@ -1686,7 +1686,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               <div
                 role={agentDefaultsNotice.tone === "error" ? "alert" : "status"}
                 className={cn(
-                  "fixed bottom-4 left-1/2 z-50 flex max-w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm shadow-lg",
+                  "fixed top-14 left-1/2 z-50 flex max-w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm shadow-lg",
                   agentDefaultsNotice.tone === "error" &&
                     "border-destructive/50 text-destructive",
                 )}
