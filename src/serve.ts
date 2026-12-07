@@ -27,7 +27,10 @@ import {
   createQueueDispatcher,
   type QueueDispatcher,
 } from "./chat/queue-dispatcher.ts";
-import { normalizeRateLimit } from "./chat/rate-limit.ts";
+import {
+  normalizeRateLimit,
+  type RateLimitSnapshot,
+} from "./chat/rate-limit.ts";
 import { RunnerRegistry } from "./chat/runner-registry.ts";
 import { createSessionSync } from "./chat/session-sync.ts";
 import { createTaskContextBuilder } from "./chat/task-context.ts";
@@ -49,6 +52,7 @@ import { resolveDbPath } from "./db/path.ts";
 import { createPreferencesRepository } from "./db/preferences-repository.ts";
 import { createQueueRepository } from "./db/queue-repository.ts";
 import { createRateLimitRepository } from "./db/rate-limit-repository.ts";
+import type { AgentId } from "./db/schema.ts";
 import { createSearchRepository } from "./db/search-repository.ts";
 import { createTagRepository } from "./db/tag-repository.ts";
 import { createTaskAutoStartRepository } from "./db/task-auto-start-repository.ts";
@@ -73,7 +77,10 @@ import {
 } from "./links/preview.ts";
 import { monetMcpServer } from "./mcp/command.ts";
 import { spawnCodexAppServer } from "./provider/codex/app-server.ts";
-import { createCodex } from "./provider/codex/codex-language-model.ts";
+import {
+  createCodex,
+  readCodexRateLimits,
+} from "./provider/codex/codex-language-model.ts";
 import { createCopilotClient } from "./provider/copilot/client.ts";
 import { CopilotLanguageModel } from "./provider/copilot/copilot-language-model.ts";
 import {
@@ -263,7 +270,17 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           return result.text;
         };
       const onRateLimit = (info: SDKRateLimitInfo) => {
-        rateLimits.save(normalizeRateLimit(info, Date.now()));
+        rateLimits.save(normalizeRateLimit(info, Date.now()), "claude-code");
+      };
+      // Codex の利用枠（#549）。回答完了時の更新と、会話を開いたときの account/rateLimits/read の両方を扱う
+      const CODEX_RATE_LIMIT_FRESH_MS = 3_000;
+      let lastCodexLimit:
+        | { snapshot: RateLimitSnapshot; at: number }
+        | undefined;
+      let codexLimitInFlight: Promise<RateLimitSnapshot | null> | undefined;
+      const onCodexRateLimit = (snapshot: RateLimitSnapshot) => {
+        lastCodexLimit = { snapshot, at: Date.now() };
+        rateLimits.save(snapshot, "codex");
       };
       // 前回の終了時に送信中だった予約を復元する（#102）
       queue.recover();
@@ -292,6 +309,38 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           probeCodex({ which: () => codexPath, clientVersion: version }),
         copilot: () => probeCopilot({ which: () => copilotPath }),
       });
+      const readAgentRateLimits = async (
+        agent: AgentId,
+      ): Promise<RateLimitSnapshot | null> => {
+        if (agent !== "codex") return null;
+        if (agents.get().codex.state !== "ready") {
+          lastCodexLimit = undefined;
+          return null;
+        }
+        if (
+          lastCodexLimit !== undefined &&
+          Date.now() - lastCodexLimit.at < CODEX_RATE_LIMIT_FRESH_MS
+        ) {
+          return lastCodexLimit.snapshot;
+        }
+        if (codexLimitInFlight !== undefined) return codexLimitInFlight;
+        codexLimitInFlight = readCodexRateLimits({
+          spawn: spawnCodexAppServer(codexPath ?? "codex"),
+          clientVersion: version,
+        })
+          .then((result) => {
+            if (Result.isFailure(result) || result.value === null) {
+              lastCodexLimit = undefined;
+              return null;
+            }
+            onCodexRateLimit(result.value);
+            return result.value;
+          })
+          .finally(() => {
+            codexLimitInFlight = undefined;
+          });
+        return codexLimitInFlight;
+      };
       // 会話のターンでは MCP サーバの接続を待つ（#414）。要約などの軽い呼び出しには付けない
       const chatEnv = waitForMcpConnections(process.env);
       const providerSettings = {
@@ -519,6 +568,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               spawn: spawnCodexAppServer(codexPath ?? "codex"),
               clientVersion: version,
               canUseTool: options.canUseTool,
+              onRateLimit: onCodexRateLimit,
               ...(options.appendSystemPrompt === undefined
                 ? {}
                 : { appendSystemPrompt: options.appendSystemPrompt }),
@@ -820,6 +870,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             queueDispatcher,
             search: createSearchRepository(db),
             rateLimits,
+            readAgentRateLimits,
             usage,
             preferences,
             autoStarts,

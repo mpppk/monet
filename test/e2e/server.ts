@@ -27,7 +27,10 @@ import {
   createQueueDispatcher,
   type QueueDispatcher,
 } from "../../src/chat/queue-dispatcher.ts";
-import { normalizeRateLimit } from "../../src/chat/rate-limit.ts";
+import {
+  normalizeCodexRateLimits,
+  normalizeRateLimit,
+} from "../../src/chat/rate-limit.ts";
 import { RunnerRegistry } from "../../src/chat/runner-registry.ts";
 import { createSessionSync } from "../../src/chat/session-sync.ts";
 
@@ -176,7 +179,32 @@ const rateLimits = createRateLimitRepository(opened.value.db);
 const usage = createUsageRepository(opened.value.db);
 const usageRecorder = createUsageRecorder({ repository: usage });
 const onRateLimit = (info: SDKRateLimitInfo) => {
-  rateLimits.save(normalizeRateLimit(info, Date.now()));
+  rateLimits.save(normalizeRateLimit(info, Date.now()), "claude-code");
+};
+// Codex の利用枠モック（#549）。回答完了ごとに利用率とリセット時刻を進める
+let codexRateLimitStep = 0;
+const codexRateLimitSnapshot = (step: number) => {
+  const now = Date.now();
+  const baseResetSec = Math.floor((now + 3 * 60 * 60 * 1000) / 1000);
+  const weeklyResetSec = Math.floor((now + 5 * 24 * 60 * 60 * 1000) / 1000);
+  return normalizeCodexRateLimits(
+    {
+      rateLimits: {
+        limitId: "codex",
+        primary: {
+          usedPercent: Math.min(95, 25 + step * 7),
+          windowDurationMins: 300,
+          resetsAt: baseResetSec + step * 600,
+        },
+        secondary: {
+          usedPercent: Math.min(95, 40 + step * 5),
+          windowDurationMins: 10080,
+          resetsAt: weeklyResetSec,
+        },
+      },
+    },
+    now,
+  );
 };
 let queueDispatcher: QueueDispatcher | undefined;
 let goalRuns: GoalRuns | undefined;
@@ -275,7 +303,17 @@ const chatService = createChatService({
   registry,
   approvals,
   languageModel: (modelId, options) =>
-    createClaudeCode({ cwd: "/e2e", query, onRateLimit, ...options })(modelId),
+    createClaudeCode({
+      cwd: "/e2e",
+      query,
+      onRateLimit:
+        options?.agent === "codex"
+          ? () => {
+              codexRateLimitStep += 1;
+            }
+          : onRateLimit,
+      ...options,
+    })(modelId),
   taskTools: createTaskToolServers({
     tasks,
     environments,
@@ -576,6 +614,8 @@ const started = startServer({
     queueDispatcher,
     search: createSearchRepository(opened.value.db),
     rateLimits,
+    readAgentRateLimits: async (agent) =>
+      agent === "codex" ? codexRateLimitSnapshot(codexRateLimitStep) : null,
     usage,
     preferences,
     autoStarts,

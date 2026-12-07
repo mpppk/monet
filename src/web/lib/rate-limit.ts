@@ -2,6 +2,7 @@ import type {
   RateLimitSnapshot,
   RateLimitWindow,
 } from "../../chat/rate-limit.ts";
+import type { AgentId } from "../../db/schema.ts";
 
 const WINDOW_LABELS: Record<string, string> = {
   five_hour: "5 時間",
@@ -10,10 +11,44 @@ const WINDOW_LABELS: Record<string, string> = {
   seven_day_sonnet: "7 日間（Sonnet）",
   seven_day_overage_included: "7 日間",
   overage: "追加利用",
+  primary: "主要",
+  secondary: "補助",
 };
 
-export const windowLabel = (type: string): string =>
-  WINDOW_LABELS[type] ?? type;
+const AGENT_SERVICE_NAMES: Record<AgentId, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  copilot: "GitHub Copilot",
+};
+
+/** 利用枠の詳細に表示するサービス名（#549）。 */
+export const agentServiceName = (agent: AgentId): string =>
+  AGENT_SERVICE_NAMES[agent];
+
+/** 枠の時間幅（分）から日本語の表記を作る（#549）。 */
+export const formatWindowDuration = (minutes: number): string => {
+  if (minutes % (24 * 60) === 0) return `${minutes / (24 * 60)} 日間`;
+  if (minutes % 60 === 0) return `${minutes / 60} 時間`;
+  return `${minutes} 分`;
+};
+
+export const windowLabel = (
+  type: string,
+  windowDurationMins?: number | null,
+): string => {
+  if (
+    windowDurationMins !== undefined &&
+    windowDurationMins !== null &&
+    windowDurationMins > 0
+  ) {
+    return formatWindowDuration(windowDurationMins);
+  }
+  const minsMatch = /^mins_(\d+)$/.exec(type);
+  if (minsMatch !== null) {
+    return formatWindowDuration(Number(minsMatch[1]));
+  }
+  return WINDOW_LABELS[type] ?? type;
+};
 
 /** この割合以上なら注意を促す。 */
 const WARNING_UTILIZATION = 0.8;
@@ -52,7 +87,7 @@ export const describeRateLimit = (
   now: number,
 ): RateLimitView => {
   const details = snapshot.windows.map((window) => {
-    const name = `${windowLabel(window.type)}枠`;
+    const name = `${windowLabel(window.type, window.windowDurationMins)}枠`;
     if (!isCurrent(window, now)) return `${name}: リセット済み`;
     const used =
       window.utilization === null ? "利用率不明" : percent(window.utilization);
@@ -110,7 +145,7 @@ export const describeRateLimit = (
     );
   return {
     short: percent(top.utilization),
-    label: `${windowLabel(top.type)}枠 ${percent(top.utilization)}${
+    label: `${windowLabel(top.type, top.windowDurationMins)}枠 ${percent(top.utilization)}${
       top.resetsAt === null
         ? ""
         : `・${formatResetTime(top.resetsAt, now)} にリセット`
@@ -163,5 +198,58 @@ export const describeFiveHourRateLimit = (
     }`,
     tone: overall.tone === "danger" ? "danger" : warning ? "warning" : "normal",
     details: overall.details,
+  };
+};
+
+/**
+ * 選択中のエージェントに合わせた利用枠の表示を作る（#549）。
+ * - Claude Code: 従来どおり 5 時間枠を表示する。
+ * - Codex: App Server が返した最初の枠（primary）を、その時間幅に従って表示する。
+ * 詳細の先頭にサービス名を含め、どのサービスの利用枠か分かるようにする。
+ */
+export const describeAgentRateLimit = (
+  snapshot: RateLimitSnapshot,
+  now: number,
+  agent: AgentId,
+): RateLimitView => {
+  const service = agentServiceName(agent);
+  if (agent === "claude-code") {
+    const view = describeFiveHourRateLimit(snapshot, now);
+    return {
+      ...view,
+      details: [`サービス: ${service}`, ...view.details],
+    };
+  }
+  const overall = describeRateLimit(snapshot, now);
+  const primary = snapshot.windows[0];
+  const primaryName =
+    primary === undefined
+      ? "利用枠"
+      : `${windowLabel(primary.type, primary.windowDurationMins)}枠`;
+  const current = primary !== undefined && isCurrent(primary, now);
+  const used =
+    current && primary.utilization !== null
+      ? percent(primary.utilization)
+      : MISSING;
+  const reset =
+    current && primary.resetsAt !== null
+      ? primary.resetsAt - now < 24 * 60 * 60 * 1000
+        ? formatClock(primary.resetsAt)
+        : formatResetTime(primary.resetsAt, now)
+      : MISSING;
+  const warning = snapshot.windows.some(
+    (w) =>
+      isCurrent(w, now) &&
+      ((w.utilization ?? 0) >= WARNING_UTILIZATION ||
+        w.status === "allowed_warning" ||
+        w.status === "rejected"),
+  );
+  return {
+    short: `${used} ${reset}`,
+    label: `${service} ${primaryName} ${used === MISSING ? "利用率不明" : used}・${
+      reset === MISSING ? "リセット時刻不明" : `${reset} にリセット`
+    }`,
+    tone: overall.tone === "danger" ? "danger" : warning ? "warning" : "normal",
+    details: [`サービス: ${service}`, ...overall.details],
   };
 };

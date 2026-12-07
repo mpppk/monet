@@ -14,6 +14,7 @@ import type { BranchMerger } from "./chat/branch-merge.ts";
 import type { ChatService, ChatUIMessage } from "./chat/chat-service.ts";
 import { promptCacheExpiries } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
+import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
@@ -138,6 +139,10 @@ export type RouterContext = {
   queueDispatcher: QueueDispatcher;
   search: SearchRepository;
   rateLimits: RateLimitRepository;
+  /** Claude Code 以外の AI（Codex 等）の利用枠を取得する（#549）。取得できないときは null。 */
+  readAgentRateLimits?:
+    | ((agent: AgentId) => Promise<RateLimitSnapshot | null>)
+    | undefined;
   /** 処理の種類・モデルごとの使用量の記録（#489）。 */
   usage: UsageRepository;
   preferences: PreferencesRepository;
@@ -2846,10 +2851,22 @@ export const router = {
       }),
   },
   limits: {
-    /** 最後に観測したサブスクリプションの利用枠（#116）。まだ無ければ null。 */
-    get: base.handler(async ({ context }) =>
-      unwrapForOrpc(context.rateLimits.latest(), ERROR_CODES),
-    ),
+    /** 選択中の AI の利用枠（#116、#549）。取得できない・まだ無ければ null。 */
+    get: base
+      .input(z.object({ agent: z.enum(AGENT_IDS).optional() }).optional())
+      .handler(async ({ context, input }) => {
+        const agent = input?.agent ?? "claude-code";
+        if (agent === "claude-code") {
+          return unwrapForOrpc(
+            context.rateLimits.latest("claude-code"),
+            ERROR_CODES,
+          );
+        }
+        if (context.readAgentRateLimits !== undefined) {
+          return await context.readAgentRateLimits(agent);
+        }
+        return null;
+      }),
   },
   search: {
     /** スレッドのタイトルと発言の本文を部分一致で探す（#115）。 */

@@ -19,6 +19,10 @@ import type {
 } from "@ai-sdk/provider";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
+import {
+  normalizeCodexRateLimits,
+  type RateLimitSnapshot,
+} from "../../chat/rate-limit.ts";
 import type { StdioMcpServer } from "../../mcp/command.ts";
 import { readCallOptions } from "../call-options.ts";
 import { collectStream } from "../collect-stream.ts";
@@ -26,6 +30,7 @@ import { extractLatestUserPrompt } from "../convert-prompt.ts";
 import { PROVIDER_NAME } from "../types.ts";
 import {
   type CodexAppServer,
+  type CodexAppServerError,
   connectCodex,
   type SpawnAppServer,
   spawnCodexAppServer,
@@ -44,6 +49,8 @@ export type CodexProviderSettings = {
   appendSystemPrompt?: string;
   /** 標準入出力でつなぐ MCP サーバ（タスク管理スレッドの monet のツール。#554）。 */
   mcpServers?: Record<string, StdioMcpServer>;
+  /** 利用枠を取得・更新したときに呼ぶ（#549）。 */
+  onRateLimit?: (snapshot: RateLimitSnapshot) => void;
 };
 
 type Item = { type: string; id: string } & Record<string, unknown>;
@@ -375,6 +382,11 @@ export class CodexLanguageModel implements LanguageModelV4 {
               });
               return;
             }
+            case "account/rateLimits/updated": {
+              const snapshot = normalizeCodexRateLimits(params, Date.now());
+              if (snapshot !== null) settings.onRateLimit?.(snapshot);
+              return;
+            }
             case "turn/completed": {
               const turn = params.turn as
                 | { status?: string; error?: { message?: string } | null }
@@ -544,6 +556,21 @@ export class CodexLanguageModel implements LanguageModelV4 {
           }
           turnId ??= turn.value.turn.id;
           await done.promise;
+          if (!signal?.aborted && settings.onRateLimit !== undefined) {
+            const limits = await Promise.race([
+              app.request<unknown>("account/rateLimits/read", {}),
+              new Promise<undefined>((resolve) =>
+                setTimeout(() => resolve(undefined), 5_000),
+              ),
+            ]);
+            if (limits !== undefined && Result.isSuccess(limits)) {
+              const snapshot = normalizeCodexRateLimits(
+                limits.value,
+                Date.now(),
+              );
+              if (snapshot !== null) settings.onRateLimit(snapshot);
+            }
+          }
         } finally {
           signal?.removeEventListener("abort", onAbort);
           for (const id of [...open.keys()]) close(id);
@@ -582,3 +609,39 @@ export const createCodex =
   (settings: CodexProviderSettings = {}) =>
   (modelId: string) =>
     new CodexLanguageModel(modelId, settings);
+
+/**
+ * Codex App Server に接続して `account/rateLimits/read` で最新の利用枠を取得する（#549）。
+ * 取得できない場合（枠が空など）は成功値 null、接続・要求に失敗した場合は失敗を返す。
+ */
+export const readCodexRateLimits = async (
+  options: {
+    spawn?: SpawnAppServer;
+    clientVersion?: string;
+    now?: () => number;
+    timeoutMs?: number;
+  } = {},
+): Promise<Result.Result<RateLimitSnapshot | null, CodexAppServerError>> => {
+  const spawn = options.spawn ?? spawnCodexAppServer();
+  const connected = await connectCodex(spawn, options.clientVersion ?? "0");
+  if (Result.isFailure(connected)) return connected;
+  const app = connected.value;
+  try {
+    const timeoutMs = options.timeoutMs ?? 8_000;
+    const response = await Promise.race([
+      app.request<unknown>("account/rateLimits/read", {}),
+      new Promise<undefined>((resolve) =>
+        setTimeout(() => resolve(undefined), timeoutMs),
+      ),
+    ]);
+    if (response === undefined) {
+      return Result.succeed(null);
+    }
+    if (Result.isFailure(response)) return response;
+    return Result.succeed(
+      normalizeCodexRateLimits(response.value, (options.now ?? Date.now)()),
+    );
+  } finally {
+    app.close();
+  }
+};
