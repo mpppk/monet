@@ -6494,7 +6494,11 @@ test("環境に説明を付けて、設定で確かめて変えられる（#160�
   page,
 }) => {
   await open(page);
-  await page.getByRole("button", { name: "新しい環境", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "新しい環境", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "設定", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新しい環境", exact: true }).click();
   const create = page.getByRole("dialog", { name: "新しい環境" });
   await create.getByRole("textbox", { name: "環境の名前" }).fill("個人情報");
   await create
@@ -6527,7 +6531,8 @@ test("Wiki を使わない環境を作り、あとから Wiki を使うように
   page,
 }) => {
   await open(page);
-  await page.getByRole("button", { name: "新しい環境", exact: true }).click();
+  await page.getByRole("button", { name: "設定", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新しい環境", exact: true }).click();
   const create = page.getByRole("dialog", { name: "新しい環境" });
   await create.getByRole("textbox", { name: "環境の名前" }).fill("下調べ");
   await create.getByRole("button", { name: "/e2e を外す" }).click();
@@ -13456,6 +13461,10 @@ test("タスク概要の「タスクの設定」から、左ペインを閉じ�
     name: "概要から設定する環境",
     directories: [cwd],
   });
+  const otherEnvironment = await rpc("environments/create", {
+    name: "移動先の環境",
+    directories: [cwd],
+  });
   const task = await rpc("tasks/create", {
     name: "概要から設定するタスク",
     environmentId: environment.id,
@@ -13476,6 +13485,9 @@ test("タスク概要の「タスクの設定」から、左ペインを閉じ�
   await expect(
     page.getByRole("complementary", { name: "サイドバー" }),
   ).toBeHidden();
+  await expect(
+    overview.getByText("概要から設定する環境", { exact: true }),
+  ).toBeVisible();
   await button.focus();
   await page.keyboard.press("Enter");
   await expect(settings).toBeVisible();
@@ -13500,6 +13512,13 @@ test("タスク概要の「タスクの設定」から、左ペインを閉じ�
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await button.click();
   await expect(list.getByText(extra, { exact: true })).toBeVisible();
+  await settings
+    .getByRole("combobox", { name: "タスクの環境" })
+    .selectOption(otherEnvironment.id);
+  await settings.getByRole("button", { name: "閉じる" }).first().click();
+  await expect(
+    overview.getByText("移動先の環境", { exact: true }),
+  ).toBeVisible();
 });
 
 test("コマンドパレットで既定の AI とモデルを選ぶと、新しいスレッド・タスク管理スレッド・推奨アクションの自動実行に使い、再読み込み後も引き継ぐ（#554）", async ({

@@ -1738,6 +1738,11 @@ export const App = ({ api }: { api: ApiClient }) => {
                     key={task.id}
                     api={api}
                     task={task}
+                    environmentName={
+                      environments.find(
+                        (item) => item.id === task.environmentId,
+                      )?.name
+                    }
                     relatedLinkPatterns={relatedLinkPatterns ?? []}
                     threads={taskGroups.map((group) => group.primary)}
                     sendTargets={threadSendTargets(taskGroups)}
