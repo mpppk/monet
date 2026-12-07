@@ -7,6 +7,7 @@
  * サーバの通知（osascript）と違い、クリックしてもスクリプトエディタは起動しない。
  */
 import { useEffect, useRef } from "react";
+import { NOTIFICATION_ICON } from "./notify.ts";
 import type { ApiClient } from "./orpc.ts";
 import { canNotifyNow } from "./presence.ts";
 
@@ -23,6 +24,7 @@ export const showAnswerNotification = (
   if (!canNotifyNow()) return;
   const notification = new Notification(notice.title, {
     body: notice.body,
+    icon: NOTIFICATION_ICON,
     tag: `monet-answer-${notice.chatId}`,
   });
   notification.onclick = (event) => {

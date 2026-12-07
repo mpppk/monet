@@ -1,3 +1,6 @@
+/** ブラウザ通知に表示する monet のアイコン。 */
+export const NOTIFICATION_ICON = "/pwa/icon-192.png";
+
 /** 承認待ちを知らせるためのブラウザ通知。送信時（ユーザー操作の中）に許可を求める。 */
 export const requestNotificationPermission = (): void => {
   if (
@@ -38,6 +41,7 @@ export const notifyAwaitingApproval = (chatTitle: string): void => {
   }
   new Notification("monet: ツールの承認待ち", {
     body: `「${chatTitle || "新しいスレッド"}」で Claude がツールの実行を待っています。`,
+    icon: NOTIFICATION_ICON,
     tag: "monet-approval",
   });
 };
