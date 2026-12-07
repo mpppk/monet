@@ -20,6 +20,7 @@ import {
   createTaskToolHandlers,
   type TaskToolError,
   TaskToolInputError,
+  taskToolDescription,
 } from "./tools.ts";
 
 type Deps = Parameters<typeof createTaskToolHandlers>[0];
@@ -59,6 +60,7 @@ export const createTaskManagerToolHandlers = (deps: Deps, chatId: string) => {
     updateTask: (input: {
       task_id: string;
       status?: (typeof TASK_STATUSES)[number] | undefined;
+      description?: string | undefined;
       progress_note?: string | undefined;
       goal?: string | undefined;
     }) => {
@@ -114,14 +116,14 @@ export const createTaskManagerMcpServer = (
     tools: [
       tool(
         "get_task",
-        "task_id のタスクの名前・状態・進捗メモ・ゴール・完了期限と、関連リンクを返す。",
+        "task_id のタスクの名前・状態・説明・進捗メモ・ゴール・完了期限と、関連リンクを返す。",
         { task_id: taskId },
         async (args) => toCallToolResult(handlers.getTask(args)),
         { annotations: { readOnlyHint: true } },
       ),
       tool(
         "update_task",
-        "task_id のタスクの状態・進捗メモ・ゴールを更新する。指定した項目だけを変える。",
+        "task_id のタスクの状態・説明・進捗メモ・ゴールを更新する。指定した項目だけを変える。",
         {
           task_id: taskId,
           status: z
@@ -130,6 +132,7 @@ export const createTaskManagerMcpServer = (
             .describe(
               `状態。${TASK_STATUSES.map((s) => `${s}=${TASK_STATUS_LABELS[s]}`).join(", ")}`,
             ),
+          description: taskToolDescription,
           progress_note: z
             .string()
             .optional()

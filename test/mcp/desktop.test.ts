@@ -615,6 +615,36 @@ describe("list_tasks の絞り込み（#311）", () => {
   });
 });
 
+test("外部 MCP で説明を進捗メモと一緒に更新し、テキストと JSON で取得できる", async () => {
+  const { call } = await connect(reposOf(":memory:"), tempDir());
+  const task_id = idOf(
+    (await call("create_task", { name: "外部 MCP" })).text,
+    "task_id",
+  );
+  const description = "調査の背景\n実装の範囲";
+  expect(
+    await call("update_task", {
+      task_id,
+      description,
+      progress_note: "調査済み",
+    }),
+  ).toMatchObject({ isError: false });
+  await call("update_task", { task_id, goal: "作業完了" });
+
+  const detail = await call("get_task", { task_id });
+  expect(detail.text).toContain(`説明:\n${description}\n進捗メモ:\n調査済み`);
+  expect(
+    JSON.parse((await call("get_task", { task_id, format: "json" })).text),
+  ).toMatchObject({ description, progress_note: "調査済み", goal: "作業完了" });
+
+  expect(
+    (await call("update_task", { task_id, description: "" })).isError,
+  ).toBe(false);
+  expect(
+    JSON.parse((await call("get_task", { task_id, format: "json" })).text),
+  ).toMatchObject({ description: "", progress_note: "調査済み" });
+});
+
 describe("list_tasks・get_task の JSON（#308）", () => {
   test("format: json なら、そのまま JSON.parse できる結果を返し、省略すると今までの文章を返す", async () => {
     const repos = reposOf(":memory:");
@@ -668,6 +698,7 @@ describe("list_tasks・get_task の JSON（#308）", () => {
         environment_id: task.environmentId,
         name: environment?.name,
       },
+      description: "",
       progress_note: "メモ",
       goal: "ゴール",
       tags: [],

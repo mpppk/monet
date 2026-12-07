@@ -96,6 +96,7 @@ import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import type { GoalRuns } from "./task/goal-runs.ts";
 import {
   checklistItemBody,
+  taskDescription,
   taskLinkInput,
   taskName,
   taskPriority,
@@ -1421,7 +1422,7 @@ export const router = {
         ),
       ),
     updateDescription: base
-      .input(z.object({ id: z.string().min(1), description: z.string() }))
+      .input(z.object({ id: z.string().min(1), description: taskDescription }))
       .handler(async ({ context, input }) =>
         taskDtoOf(
           context,

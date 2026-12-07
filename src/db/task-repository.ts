@@ -632,13 +632,14 @@ export const createTaskRepository = (
     ),
 
   /**
-   * 進捗・完了期限・優先度のうち、指定した項目だけを更新する。
+   * 説明・進捗・完了期限・優先度のうち、指定した項目だけを更新する。
    * 進捗の最終更新日時と更新イベントは、状態・進捗メモ・ゴールの更新に限る。
    */
   updateProgress: (
     taskId: string,
     progress: {
       status?: TaskStatus;
+      description?: string;
       progressNote?: string;
       nextAction?: string;
       dueDate?: string | null;
@@ -653,7 +654,8 @@ export const createTaskRepository = (
       run(() => {
         const now = new Date();
         const updatesProgress =
-          (progress.dueDate === undefined &&
+          (progress.description === undefined &&
+            progress.dueDate === undefined &&
             progress.startAt === undefined &&
             progress.priority === undefined) ||
           progress.status !== undefined ||
@@ -671,6 +673,9 @@ export const createTaskRepository = (
             ...(progress.status !== undefined && progress.status !== "on_hold"
               ? { snoozedUntil: null, snoozeTarget: null }
               : {}),
+            ...(progress.description === undefined
+              ? {}
+              : { description: progress.description }),
             ...(progress.progressNote === undefined
               ? {}
               : { progressNote: progress.progressNote }),
