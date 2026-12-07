@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import {
-  closePwaOnExit,
   closeWindowsScript,
   LIST_WINDOWS_SCRIPT,
   PwaWindowError,
@@ -96,27 +95,5 @@ describe("PWA のウィンドウ（#182）", () => {
     await untracked.findLaunched();
     expect(await untracked.close()).toBe(0);
     expect(denied.closed).toEqual([]);
-  });
-
-  test("Ctrl+C で閉じてから終了し、閉じられなくても終了する", async () => {
-    const handlers = new Map<string, () => void>();
-    const exits: number[] = [];
-    const exited = new Promise<void>((resolve) => {
-      closePwaOnExit(
-        { close: () => Promise.reject(new Error("failed")) },
-        {
-          on: ((event: string, handler: () => void) => {
-            handlers.set(event, handler);
-          }) as never,
-          exit: ((code: number) => {
-            exits.push(code);
-            resolve();
-          }) as never,
-        },
-      );
-    });
-    handlers.get("SIGINT")?.();
-    await exited;
-    expect(exits).toEqual([130]);
   });
 });

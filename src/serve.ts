@@ -102,9 +102,10 @@ import {
   openPwa,
 } from "./server/open-pwa.ts";
 import { createPresence } from "./server/presence.ts";
-import { closePwaOnExit, trackPwaWindow } from "./server/pwa-window.ts";
+import { type PwaWindowTracker, trackPwaWindow } from "./server/pwa-window.ts";
 import { openBrowser, PortInUseError, startServer } from "./server/server.ts";
 import { createSlackIconCache } from "./server/service-icons.ts";
+import { installShutdownHandlers } from "./server/shutdown.ts";
 import {
   createAutoStartRequester,
   createRecommendationStarter,
@@ -211,6 +212,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       console.warn(`${found.error.message} 通常のブラウザで開きます。`);
     }
   }
+  const registry = new RunnerRegistry();
   const result = Result.pipe(
     openDatabase(resolveDbPath()),
     Result.andThen(({ db }) => {
@@ -549,7 +551,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
                 ),
             })
           : undefined;
-      const registry = new RunnerRegistry();
       let queueDispatcher: QueueDispatcher | undefined;
       // タグ（#361）。スレッドのツールでタスクを作るときにも使う（#436）
       const tagRepository = createTagRepository(db);
@@ -965,6 +966,18 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
     throw new CliExit({ code: 1 });
   }
   const server = result.value;
+  let pwaWindow: PwaWindowTracker | undefined;
+  installShutdownHandlers({
+    hasActiveSessions: () => registry.runningChatIds().length > 0,
+    shutdown: async () => {
+      await Promise.allSettled([
+        server.stop(),
+        registry.stopAll(),
+        pwaWindow?.close(),
+      ]);
+    },
+    terminal: process.stdin,
+  });
   if (!config.requireToken) {
     console.warn(
       "警告: MONET_NO_AUTH=1 のため、アクセストークンなしで API を呼べます（デバッグ用）。このマシンの他のプロセスやユーザーからも、Claude にファイル編集やコマンド実行をさせられます。",
@@ -987,8 +1000,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
     const launch = await openPwa(server.url, pwa);
     if (Result.isSuccess(launch)) {
       if (tracker !== undefined) {
+        pwaWindow = tracker;
         void tracker.findLaunched();
-        closePwaOnExit(tracker);
       }
       return;
     }
