@@ -11410,7 +11410,10 @@ test("会話のタスクツールで、承認のうえでタスクを作成で�
   // 2) タスクのスレッド: 環境を省くと、そのタスクと同じ環境に作る（新しい環境を作らない）
   await createTask(page, "採用活動");
   await newChat(page);
-  await send(page, "ツールで新しいタスクを作成して「二次面接の準備」");
+  await send(
+    page,
+    "ツールで新しいタスクを作成して「二次面接の準備」\n説明: 候補者と面接の日程を調整する。\n面接官と評価項目を共有する。",
+  );
   await expect(approval).toBeVisible();
   await approval.getByRole("button", { name: "許可", exact: true }).click();
   await idle(page);
@@ -11420,6 +11423,13 @@ test("会話のタスクツールで、承認のうえでタスクを作成で�
   await expect(environmentItem(page, "採用活動")).toContainText(
     "二次面接の準備",
   );
+  await rowAction(
+    taskRow(page, "二次面接の準備"),
+    "「二次面接の準備」の概要を開く",
+  );
+  const description = main.locator('[data-task-field="description"]');
+  await expect(description).toContainText("候補者と面接の日程を調整する。");
+  await expect(description).toContainText("面接官と評価項目を共有する。");
 
   // カンバンにも出る
   await openTaskList(page);

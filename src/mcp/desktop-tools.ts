@@ -40,6 +40,7 @@ import {
   RelativeDirectoryError,
 } from "../environment/directories.ts";
 import {
+  taskDescription,
   taskDueDate,
   taskLinkInput,
   taskName,
@@ -159,6 +160,7 @@ type CreateTaskInput = {
   directory?: string | undefined;
   /** 不正なコードは、要素ごとの失敗として返す（create_tasks で 1 件の誤りが全体を止めないように）。 */
   status?: string | undefined;
+  description?: string | undefined;
   progress_note?: string | undefined;
   goal?: string | undefined;
   due_date?: string | undefined;
@@ -483,6 +485,10 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       return undefined;
     };
     const name = check("name", taskName.safeParse(input.name));
+    const description = check(
+      "description",
+      taskDescription.optional().safeParse(input.description),
+    );
     const status = check(
       "status",
       taskProgressFields.status.safeParse(input.status),
@@ -526,6 +532,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       );
     }
     const extra = {
+      description: description?.trim(),
       progress: { status, progressNote, nextAction: goal },
       dueDate,
       links,
