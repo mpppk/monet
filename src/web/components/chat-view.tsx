@@ -2050,16 +2050,20 @@ export const ChatView = ({
     });
   };
 
+  const markInterruptedAnswer = () => {
+    const last = messages.at(-1);
+    if ((busy || queueState?.active) && last?.role === "assistant") {
+      setInterrupted((current) => new Set(current).add(last.id));
+    }
+  };
+
   /** 予約にせず、すぐに送る（#444）。生成中ならサーバが今の回答を止めて、先に送る。 */
   const sendNow = (text: string, images: ImageAttachment[]) => {
     requestNotificationPermission();
     const parts = partsOf(text, images);
     quoteSent();
     // 止める回答は、停止したときと同じく作業の経過を畳まない（#300）
-    const last = messages.at(-1);
-    if (busy && last?.role === "assistant") {
-      setInterrupted((current) => new Set(current).add(last.id));
-    }
+    markInterruptedAnswer();
     void queueAction(async () => {
       const { id } = await api.queue.sendNow({
         chatId: chat.id,
@@ -3267,6 +3271,14 @@ export const ChatView = ({
                 return queueAction(() => api.queue.remove({ id }));
               }}
               onRelease={(id) => queueAction(() => api.queue.release({ id }))}
+              onSendNow={(id) =>
+                queueAction(async () => {
+                  requestNotificationPermission();
+                  const sent = await api.queue.sendItemNow({ id });
+                  markInterruptedAnswer();
+                  queue.track(sent.id);
+                })
+              }
               onResume={() =>
                 queueAction(() => api.queue.resume({ chatId: chat.id }))
               }

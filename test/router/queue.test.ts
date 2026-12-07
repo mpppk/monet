@@ -298,6 +298,38 @@ describe("すぐに送る・予約のマージ（#444）", () => {
     expect(await textsOf(client, chat.id)).not.toContain("A");
   }, 20_000);
 
+  test("送信待ちの予約だけを指定して一時停止中に送れる", async () => {
+    const { client, queue } = setup();
+    const chat = await client.chats.create({});
+    const q = queue as QueueRepository;
+    q.setPaused(chat.id, true);
+    const add = (text: string) =>
+      client.queue.add({ chatId: chat.id, message: message(text) });
+    const first = await add("待ち");
+    const urgent = await add("急ぎ");
+    const held = await add("保留");
+    const sending = await add("送信中");
+    q.setStatus(held.id, "held");
+    q.setStatus(sending.id, "sending");
+
+    for (const id of [held.id, sending.id]) {
+      await expect(client.queue.sendItemNow({ id })).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+    }
+    await client.queue.sendItemNow({ id: urgent.id });
+    await waitFor(
+      async () => (await textsOf(client, chat.id)).at(-1) === "了解: 急ぎ",
+    );
+    const after = await client.queue.list({ chatId: chat.id });
+    expect(after.paused).toBe(true);
+    expect(after.items.map((item) => [item.id, item.status])).toEqual([
+      [first.id, "pending"],
+      [held.id, "held"],
+      [sending.id, "sending"],
+    ]);
+  });
+
   test("予約 A・B・C の A と B をマージすると「A＋B」「C」になり、1 つの質問として送ってから C を送る", async () => {
     const { client } = setup();
     const chat = await client.chats.create({});
