@@ -828,6 +828,12 @@ export const createScriptedQuery = (): QueryFunction => {
           [taskContext === "" ? "タスクの情報はありません" : taskContext],
           0,
         );
+      } else if (text === "/goal clear") {
+        const hadGoal = goalVerdicts.delete(sessionId);
+        yield* textMessage(
+          [hadGoal ? "Goal cleared: 停止したゴール" : "No goal set"],
+          0,
+        );
       } else if (text.startsWith("/goal ")) {
         // 「/goal <ゴール>」（#198）。ゴールの文言で評価の結果を変える
         const goal = text.slice("/goal ".length);

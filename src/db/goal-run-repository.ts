@@ -37,6 +37,19 @@ export const createGoalRunRepository = (db: Db) => {
         .get(),
     );
 
+  const latestForChat = (
+    chatId: string,
+  ): Result.Result<GoalRunRow | undefined, DatabaseError> =>
+    run(() =>
+      db
+        .select()
+        .from(goalRuns)
+        .where(eq(goalRuns.chatId, chatId))
+        .orderBy(desc(goalRuns.createdAt))
+        .limit(1)
+        .get(),
+    );
+
   return {
     /**
      * 実行を始める。同じタスクに進行中の実行があれば（同時に押した場合も含め）
@@ -75,6 +88,18 @@ export const createGoalRunRepository = (db: Db) => {
     },
 
     latestForTask,
+    latestForChat,
+
+    recordClearedSession: (
+      id: string,
+      sessionId: string,
+    ): Result.Result<void, DatabaseError> =>
+      run(() => {
+        db.update(goalRuns)
+          .set({ clearedSessionId: sessionId })
+          .where(eq(goalRuns.id, id))
+          .run();
+      }),
 
     /**
      * その会話がタスクの**最新の**実行のスレッドなら、その実行。
@@ -84,15 +109,7 @@ export const createGoalRunRepository = (db: Db) => {
       chatId: string,
     ): Result.Result<GoalRunRow | undefined, DatabaseError> =>
       Result.pipe(
-        run(() =>
-          db
-            .select()
-            .from(goalRuns)
-            .where(eq(goalRuns.chatId, chatId))
-            .orderBy(desc(goalRuns.createdAt))
-            .limit(1)
-            .get(),
-        ),
+        latestForChat(chatId),
         Result.andThen((row) =>
           row === undefined
             ? Result.succeed(undefined)

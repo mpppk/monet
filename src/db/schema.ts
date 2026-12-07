@@ -781,6 +781,8 @@ export const goalRuns = sqliteTable(
       .references(() => chats.id, { onDelete: "cascade" }),
     /** 実行したときのゴール（あとでタスクのゴールを変えても残す）。 */
     goal: text("goal").notNull(),
+    /** 停止したゴールを解除した Claude Code セッション（#584）。 */
+    clearedSessionId: text("cleared_session_id"),
     state: text("state", { enum: GOAL_RUN_STATES })
       .notNull()
       .default("running"),

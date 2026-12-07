@@ -296,6 +296,10 @@ export const createChatService = (deps: {
     chatId: string;
     agent: AgentId;
   }) => Record<string, StdioMcpServer> | undefined;
+  /** 停止したタスクのゴールが再開しないよう、Claude Code のセッションを再開する前に解除する。 */
+  clearStoppedGoal?: (
+    context: import("../task/clear-stopped-goal.ts").GoalClearContext,
+  ) => Promise<void>;
   /**
    * タスクの会話で、Claude がタスクの Wiki を読み書きする MCP サーバ。
    * Wiki ページにひも付く会話なら pageId を渡す。無い・undefined を返すときは、ツールなしで生成する。
@@ -501,7 +505,35 @@ export const createChatService = (deps: {
       let boundary: SDKCompactBoundaryMessage | undefined;
       return createUIMessageStream<ChatUIMessage>({
         generateId,
-        execute: ({ writer }) => {
+        execute: async ({ writer }) => {
+          const agent = params.agent ?? "claude-code";
+          if (
+            agent === "claude-code" &&
+            params.sessionId !== null &&
+            !params.forkSession &&
+            params.resumeSessionAt === undefined &&
+            deps.clearStoppedGoal !== undefined
+          ) {
+            try {
+              await deps.clearStoppedGoal({
+                chatId: params.chatId,
+                sessionId: params.sessionId,
+                cwd: params.cwd,
+                model: params.model,
+                signal,
+              });
+            } catch {
+              if (signal.aborted) return;
+              failed = true;
+              writer.write({
+                type: "error",
+                errorText:
+                  "停止したゴールを解除できませんでした。メッセージを再送してください。",
+              });
+              return;
+            }
+            if (signal.aborted) return;
+          }
           /** CLI が init で知らせた機能（AskUserQuestion の未回答の理由を返せるか。#422）。 */
           let capabilities: readonly string[] = [];
           const canUseTool: CanUseTool =
@@ -555,7 +587,6 @@ export const createChatService = (deps: {
                 .filter((text) => text !== undefined && text.trim() !== "")
                 .join("\n\n");
           const subagents = new SubagentTracker();
-          const agent = params.agent ?? "claude-code";
           const stdioMcpServers =
             agent === "claude-code"
               ? undefined

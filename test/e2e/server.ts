@@ -38,6 +38,7 @@ import {
   THREAD_WORK_SUMMARY_MODEL,
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "../../src/chat/thread-work-summary.ts";
+import { createStoppedGoalClearer } from "../../src/task/clear-stopped-goal.ts";
 
 /** E2E のサーバで同時に生成できる会話の数。 */
 const E2E_MAX_CONCURRENT = 3;
@@ -164,6 +165,7 @@ const NO_AUTH = process.env.E2E_NO_AUTH === "1";
 const opened = openDatabase(":memory:");
 if (Result.isFailure(opened)) throw opened.error;
 const chats = createChatRepository(opened.value.db);
+const goalRunRepository = createGoalRunRepository(opened.value.db);
 // タスクの更新イベント（#313）
 const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
 let dispatchTaskEvents: ((chatId: string) => void) | undefined;
@@ -321,6 +323,18 @@ const chatService = createChatService({
   chats,
   registry,
   approvals,
+  clearStoppedGoal: createStoppedGoalClearer({
+    runs: goalRunRepository,
+    clear: async ({ model, cwd, sessionId, signal }) =>
+      (
+        await generateText({
+          model: createClaudeCode({ cwd, query })(model),
+          prompt: "/goal clear",
+          providerOptions: { "claude-code": { sessionId } },
+          abortSignal: signal,
+        })
+      ).text,
+  }),
   languageModel: (modelId, options) =>
     createClaudeCode({
       cwd: "/e2e",
@@ -541,7 +555,7 @@ goalRuns = createGoalRuns({
   tasks,
   chats,
   environments,
-  goalRuns: createGoalRunRepository(opened.value.db),
+  goalRuns: goalRunRepository,
   preferences,
   chatService,
   readVerdict: async (sessionId) =>

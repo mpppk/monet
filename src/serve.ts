@@ -135,6 +135,10 @@ import {
   createTaskToolServers,
   describeTaskToolApproval,
 } from "./task/chat-tools.ts";
+import {
+  createClaudeGoalClearCommand,
+  createStoppedGoalClearer,
+} from "./task/clear-stopped-goal.ts";
 import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
 import { readGoalVerdict } from "./task/goal-verdict.ts";
 import {
@@ -581,10 +585,17 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       // MCP で作ったタスクの、作成時の作業の開始（#503）。会話のツールで作ったら、待ちに入れてすぐに始める
       const autoStarts = createTaskAutoStartRepository(db);
       let startAutoStart: ((taskId: string) => void) | undefined;
+      const goalRunRepository = createGoalRunRepository(db);
       const chatService = createChatService({
         chats,
         registry,
         approvals,
+        clearStoppedGoal: createStoppedGoalClearer({
+          runs: goalRunRepository,
+          clear: createClaudeGoalClearCommand(
+            Result.isSuccess(claudePath) ? claudePath.value : undefined,
+          ),
+        }),
         languageModel: (modelId, { agent, stdioMcpServers, ...options }) => {
           if (agent === "codex") {
             return createCodex({
@@ -816,7 +827,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         tasks,
         chats,
         environments,
-        goalRuns: createGoalRunRepository(db),
+        goalRuns: goalRunRepository,
         preferences,
         chatService,
         readVerdict: readGoalVerdict,
