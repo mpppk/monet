@@ -27,6 +27,8 @@ export const taskProgressFields = {
 
 export const taskPriority = z.enum(TASK_PRIORITIES);
 
+export const taskDescription = z.string();
+
 export const taskUpdateFields = {
   ...taskProgressFields,
   dueDate: taskDueDate.nullable().optional(),

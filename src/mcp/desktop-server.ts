@@ -8,6 +8,7 @@
  *
  * 標準出力は MCP のメッセージだけに使うので、ログは標準エラーに出す。
  */
+
 import { McpServer, type Transport } from "@modelcontextprotocol/server";
 import type { SkillsExtension } from "@modelcontextprotocol/server/ext/skills";
 import {
@@ -36,6 +37,7 @@ import {
   createTaskEventPublisherForDb,
   createTaskEventSettingsRepository,
 } from "../task/task-events.ts";
+import { taskToolDescription } from "../task/tools.ts";
 import { version } from "../version.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { wikiNoteScopeField } from "../wiki/tools.ts";
@@ -177,6 +179,7 @@ const updateTaskFields = {
     .optional()
     .describe(`タスクの名前（${MAX_TASK_NAME_LENGTH} 文字まで）`),
   status: statusSchema.optional().describe(`状態。${STATUS_CODES}`),
+  description: taskToolDescription,
   progress_note: z.string().optional().describe("進捗メモ全体（置き換える）"),
   goal: z.string().optional().describe("ゴール（置き換える）"),
   due_date: taskUpdateFields.dueDate.describe(
@@ -252,7 +255,7 @@ export const createDesktopMcpServer = (
     {
       title: "タスクの情報",
       description:
-        "タスクの名前・状態・進捗メモ・ゴール・完了期限・関連リンク（id・表示名・URL）・チェックリスト（id・本文・完了したか）と、所属の環境・参照する Wiki を返す。",
+        "タスクの名前・状態・説明・進捗メモ・ゴール・完了期限・関連リンク（id・表示名・URL）・チェックリスト（id・本文・完了したか）と、所属の環境・参照する Wiki を返す。",
       inputSchema: z.object({ task_id: taskId, format: formatSchema }),
       annotations: READ_ONLY,
     },
@@ -274,7 +277,7 @@ export const createDesktopMcpServer = (
     {
       title: "タスクを編集",
       description:
-        "タスクの名前・状態・進捗メモ・ゴール・完了期限・所属の環境を更新する。指定した項目だけを変える。環境を変えると、参照する Wiki も移った環境のものになる。",
+        "タスクの名前・状態・説明・進捗メモ・ゴール・完了期限・所属の環境を更新する。指定した項目だけを変える。環境を変えると、参照する Wiki も移った環境のものになる。",
       inputSchema: z.object(updateTaskFields),
       annotations: WRITE,
     },

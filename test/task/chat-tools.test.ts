@@ -329,6 +329,33 @@ describe("会話のタスクのツールで、ほかのタスクの詳細を読�
     expect(text).toContain("領収書を 3 枚まで登録した。");
   });
 
+  test("会話のタスクの説明を読み書きし、進捗メモと一緒に更新できる", async () => {
+    const { deps, tasks, task } = prepare();
+    const server = createTaskToolServers(deps)({ taskId: task.id }).task;
+    const description = "背景を整理する\n対象範囲を確かめる";
+    const updated = await callTool(server, "update_task", {
+      description,
+      progress_note: "調査中",
+    });
+    expect(updated.isError).toBeUndefined();
+    expect(updated.content[0]?.text).toContain(
+      `説明: （なし） → ${description}`,
+    );
+    expect((await callTool(server, "get_task", {})).content[0]?.text).toContain(
+      `説明:\n${description}\n進捗メモ:\n調査中`,
+    );
+
+    await callTool(server, "update_task", { progress_note: "確認済み" });
+    const before = unwrap(tasks.getTask(task.id));
+    expect(before.description).toBe(description);
+    await callTool(server, "update_task", { description: "" });
+    expect(unwrap(tasks.getTask(task.id))).toMatchObject({
+      description: "",
+      progressNote: "確認済み",
+      progressUpdatedAt: before.progressUpdatedAt,
+    });
+  });
+
   test("見つからない task_id には、list_tasks で探すよう案内するエラーを返す", async () => {
     const { deps } = setup();
     const server = createTaskToolServers(deps)({ taskId: null }).task;

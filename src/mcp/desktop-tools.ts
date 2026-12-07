@@ -171,6 +171,7 @@ type UpdateTaskInput = {
   task_id?: string | undefined;
   name?: string | undefined;
   status?: string | undefined;
+  description?: string | undefined;
   progress_note?: string | undefined;
   goal?: string | undefined;
   due_date?: string | null | undefined;
@@ -404,6 +405,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
         const wikiId = wikiIdOf(task);
         return toJson({
           ...taskJson(task, environment),
+          description: task.description,
           progress_note: task.progressNote,
           goal: task.nextAction,
           tags: tagsOf(task.id).map((tag) => ({
@@ -631,7 +633,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
         tagTitles === undefined
       ) {
         return fail(
-          "変える項目がありません。name・status・progress_note・goal・due_date・environment_id・tags のうち、変えるものだけを指定してください。",
+          "変える項目がありません。name・status・description・progress_note・goal・due_date・environment_id・tags のうち、変えるものだけを指定してください。",
         );
       }
       return Result.pipe(
