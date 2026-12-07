@@ -300,6 +300,7 @@ describe("URL からのバックグラウンド自動入力（#465）", () => {
               taskId,
               chatId: "chat-1",
               goal: latest.nextAction,
+              clearedSessionId: null,
               state: "running",
               reason: "",
               createdAt: new Date(),
