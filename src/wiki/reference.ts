@@ -98,16 +98,21 @@ const neutralize = (value: string): string =>
 const attribute = (value: string): string =>
   neutralize(value).replace(/"/g, "&quot;").replace(/\n/g, " ");
 
+export type ReferencePage = WikiPageLike & {
+  /** 複数の Wiki を併用するときに、どの Wiki に属するかを示すラベル（#550）。 */
+  sourceLabel?: string | undefined;
+};
+
 /**
  * 参照資料のテキスト。ページが無ければ undefined（何も送らない）。
  * 合計が上限を超えるページは入れない。
  */
 export const buildReferenceText = (
-  pages: readonly WikiPageLike[],
+  pages: readonly ReferencePage[],
   question?: string,
-): { text: string; pages: WikiPageLike[]; excerpted: boolean } | undefined => {
+): { text: string; pages: ReferencePage[]; excerpted: boolean } | undefined => {
   const blocks: string[] = [];
-  const included: WikiPageLike[] = [];
+  const included: ReferencePage[] = [];
   let total = 0;
   let excerpted = false;
   for (const page of pages) {
@@ -120,7 +125,11 @@ export const buildReferenceText = (
       page.aliases.length > 0
         ? ` aliases="${attribute(page.aliases.join(", "))}"`
         : "";
-    const block = `<wiki-page id="${attribute(page.id)}" title="${attribute(page.title)}"${aliases}>\n${excerpt.text}\n</wiki-page>`;
+    const wikiAttr =
+      page.sourceLabel === undefined
+        ? ""
+        : ` wiki="${attribute(page.sourceLabel)}"`;
+    const block = `<wiki-page id="${attribute(page.id)}" title="${attribute(page.title)}"${wikiAttr}${aliases}>\n${excerpt.text}\n</wiki-page>`;
     if (included.length > 0 && total + block.length > MAX_REFERENCE_CHARS) {
       break;
     }

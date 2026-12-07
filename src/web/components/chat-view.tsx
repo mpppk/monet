@@ -948,8 +948,15 @@ const useChatTerms = (
   generating: readonly string[],
   environmentWiki: boolean,
   taskWikiId?: string | null,
+  taskWikiScope?: string,
 ) => {
-  const scope = JSON.stringify([chatId, taskId, environmentWiki, taskWikiId]);
+  const scope = JSON.stringify([
+    chatId,
+    taskId,
+    environmentWiki,
+    taskWikiId,
+    taskWikiScope,
+  ]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const [terms, setTerms] = useState<{ scope: string; entries: TermEntry[] }>();
@@ -1319,6 +1326,9 @@ export const ChatView = ({
     generatingTerms,
     environmentWiki,
     taskWikiId,
+    task === undefined
+      ? undefined
+      : `${task.wikiMode}:${task.environmentWikiId ?? ""}:${task.taskWikiId ?? ""}`,
   );
   // 引用リンクは、ペインがあればペインで開く
   const openWikiPage = useMemo<

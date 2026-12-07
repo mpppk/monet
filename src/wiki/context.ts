@@ -3,16 +3,19 @@ import { ErrorFactory } from "@praha/error-factory";
 import type { DatabaseError } from "../db/chat-repository.ts";
 import type { WikiPageRow } from "../db/schema.ts";
 import {
+  activeWikiIdsOf,
   TaskNotFoundError,
   type TaskRepository,
+  taskWikiModeOf,
   wikiIdOf,
 } from "../db/task-repository.ts";
 import {
+  type ScopedWikiPage,
   WikiPageNotFoundError,
   type WikiRepository,
 } from "../db/wiki-repository.ts";
 import { MAX_RELEVANT_PAGES, selectRelevantPages } from "./match.ts";
-import { buildReferenceText } from "./reference.ts";
+import { buildReferenceText, type ReferencePage } from "./reference.ts";
 
 import { normalizeTerm } from "./terms.ts";
 
@@ -42,21 +45,42 @@ export type WikiContextBuilder = (
   pinnedPageIds?: readonly string[],
 ) => WikiContext | undefined;
 
-/** 同名のノート（タイトルの正規化一致）があるときは先の要素（範囲が狭いノート）を優先する。 */
-const dedupeByPriority = (pages: readonly WikiPageRow[]): WikiPageRow[] => {
-  const seen = new Set<string>();
-  const unique: WikiPageRow[] = [];
+type CandidatePage = WikiPageRow & {
+  scope?: ScopedWikiPage["scope"] | undefined;
+  sourceLabel?: string | undefined;
+};
+
+/**
+ * 同名のノート（タイトルの正規化一致）があるときは先の要素（範囲が狭いノート）を優先する。
+ * ただし、環境の Wiki とタスク限定 Wiki を併用しているときは、それぞれの同名ノートを別々に見分けられるよう両方残す（#550）。
+ */
+const dedupeByPriority = (
+  pages: readonly CandidatePage[],
+  dualWiki: boolean,
+): CandidatePage[] => {
+  const seenNonWiki = new Set<string>();
+  const seenByWiki = new Set<string>();
+  const unique: CandidatePage[] = [];
   for (const page of pages) {
-    const key = normalizeTerm(page.title);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const titleKey = normalizeTerm(page.title);
+    const isWikiScope = page.scope === undefined || page.scope === "wiki";
+    if (!isWikiScope) {
+      if (seenNonWiki.has(titleKey)) continue;
+      seenNonWiki.add(titleKey);
+      unique.push(page);
+      continue;
+    }
+    if (seenNonWiki.has(titleKey)) continue;
+    const wikiKey = dualWiki ? `${page.wikiId}:${titleKey}` : titleKey;
+    if (seenByWiki.has(wikiKey)) continue;
+    seenByWiki.add(wikiKey);
     unique.push(page);
   }
   return unique;
 };
 
 /**
- * 質問に関係するノート（スレッド限定・タスク限定・利用中の Wiki）を選び、参照資料にする（#407）。
+ * 質問に関係するノート（スレッド限定・タスク限定・利用中の Wiki）を選び、参照資料にする（#407、#550）。
  * 関係するページが無いとき、読み込みに失敗したときは undefined（通常どおり生成する）。
  */
 export const createWikiContextBuilder =
@@ -71,53 +95,90 @@ export const createWikiContextBuilder =
     try {
       const groupId = typeof target === "string" ? undefined : target.groupId;
       const taskId = typeof target === "string" ? target : target.taskId;
-      let activeWikiId: string | null = null;
+      let activeWikiIds: string[] = [];
+      let dualWiki = false;
+      let taskPrivateWikiId: string | null = null;
+      let environmentWikiId: string | null = null;
       if (taskId !== null) {
         const task = tasks.getTask(taskId);
         if (Result.isFailure(task)) {
           onError(task.error);
           return undefined;
         }
-        activeWikiId = wikiIdOf(task.value);
+        activeWikiIds = activeWikiIdsOf(task.value);
+        dualWiki =
+          taskWikiModeOf(task.value) === "both" && activeWikiIds.length > 1;
+        taskPrivateWikiId = task.value.taskWikiId;
+        environmentWikiId = task.value.wikiId;
       }
-      let pagesResult: Result.Result<WikiPageRow[], DatabaseError>;
+      let pagesResult: Result.Result<CandidatePage[], DatabaseError>;
       if (groupId !== undefined && wiki.listAccessiblePages !== undefined) {
         pagesResult = wiki.listAccessiblePages({
           groupId,
           taskId,
-          activeWikiId,
+          activeWikiId: activeWikiIds[0] ?? null,
+          activeWikiIds,
         });
       } else {
-        if (activeWikiId === null) return undefined;
-        pagesResult = wiki.listPages(activeWikiId);
+        if (activeWikiIds.length === 0) return undefined;
+        const collected: CandidatePage[] = [];
+        for (const wikiId of activeWikiIds) {
+          const listed = wiki.listPages(wikiId);
+          if (Result.isFailure(listed)) {
+            onError(listed.error);
+            return undefined;
+          }
+          collected.push(...listed.value);
+        }
+        pagesResult = Result.succeed(collected);
       }
       if (Result.isFailure(pagesResult)) {
         onError(pagesResult.error);
         return undefined;
       }
+      const labeled: CandidatePage[] = dualWiki
+        ? pagesResult.value.map((page) => {
+            if (page.scope !== undefined && page.scope !== "wiki") return page;
+            const sourceLabel =
+              page.wikiId === taskPrivateWikiId
+                ? "タスク限定 Wiki"
+                : page.wikiId === environmentWikiId
+                  ? "環境の Wiki"
+                  : undefined;
+            return sourceLabel === undefined ? page : { ...page, sourceLabel };
+          })
+        : pagesResult.value;
       const pinned = [...new Set(pinnedPageIds)].flatMap((id) => {
-        const page = pagesResult.value.find((row) => row.id === id);
+        const page = labeled.find((row) => row.id === id);
         return page === undefined ? [] : [page];
       });
       const pinnedIds = new Set(pinned.map((page) => page.id));
       const pinnedTitles = new Set(
         pinned.map((page) => normalizeTerm(page.title)),
       );
+      const pinnedByWiki = new Set(
+        pinned.map((page) => `${page.wikiId}:${normalizeTerm(page.title)}`),
+      );
       const candidates = dedupeByPriority(
-        pagesResult.value.filter(
-          (page) =>
-            !pinnedIds.has(page.id) &&
-            !pinnedTitles.has(normalizeTerm(page.title)),
-        ),
+        labeled.filter((page) => {
+          if (pinnedIds.has(page.id)) return false;
+          const titleKey = normalizeTerm(page.title);
+          if (dualWiki && (page.scope === undefined || page.scope === "wiki")) {
+            return !pinnedByWiki.has(`${page.wikiId}:${titleKey}`);
+          }
+          return !pinnedTitles.has(titleKey);
+        }),
+        dualWiki,
       );
       if (candidates.length === 0 && pinned.length === 0) return undefined;
-      const reference = buildReferenceText([
+      const selected: ReferencePage[] = [
         ...pinned,
         ...selectRelevantPages(candidates, question).slice(
           0,
           Math.max(0, MAX_RELEVANT_PAGES - pinned.length),
         ),
-      ]);
+      ];
+      const reference = buildReferenceText(selected);
       return reference === undefined
         ? undefined
         : {
@@ -144,7 +205,7 @@ export type WikiPageReader = (
 ) => Result.Result<WikiPageRow, DatabaseError | WikiPageUnavailableError>;
 
 /**
- * 明示的な参照は、送信時点でページがタスクの Wiki か、そのタスクのタスク限定ノート（#442）に
+ * 明示的な参照は、送信時点でページがタスクの利用する Wiki か、そのタスクのタスク限定ノート（#442）に
  * 属するときだけ許可する。タスク限定ノートは、タスクが Wiki を使っていなくても読める。
  */
 export const createWikiPageReader =
@@ -159,7 +220,7 @@ export const createWikiPageReader =
       Result.bind("page", () => wiki.getPage(pageId)),
       Result.bind("taskScopeWikiId", () => wiki.findTaskScopeWiki(taskId)),
       Result.andThen(({ task, page, taskScopeWikiId }) =>
-        page.wikiId === wikiIdOf(task, scope === "environment") ||
+        activeWikiIdsOf(task, scope === "environment").includes(page.wikiId) ||
         (scope === "page" && page.wikiId === wikiIdOf(task, true)) ||
         (scope !== "environment" && page.wikiId === taskScopeWikiId)
           ? Result.succeed(page)

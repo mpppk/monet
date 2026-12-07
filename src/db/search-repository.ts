@@ -183,7 +183,7 @@ export const createSearchRepository = (db: Db) => ({
             JOIN wikis w ON w.id = p.wiki_id
             WHERE w.scope = 'wiki' AND (w.task_private = 0 OR EXISTS (
               SELECT 1 FROM tasks t
-              WHERE t.task_wiki_id = p.wiki_id AND t.use_task_wiki = 1
+              WHERE t.task_wiki_id = p.wiki_id AND t.wiki_mode IN ('task', 'both')
             ))
           )
           WHERE rank < 3

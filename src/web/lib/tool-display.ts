@@ -67,9 +67,12 @@ export const summarizeToolInput = (
     case WIKI_TOOL_NAMES.editPage:
       return pick("id");
     case WIKI_TOOL_NAMES.createPage: {
-      // 作成先がタスク限定ノートなら、そうと分かるようにする（#456）
+      // 作成先が分かるように添える（#456、#550）
       const title = pick("title");
-      return record.scope === "task" ? `${title}（タスク限定ノート）` : title;
+      if (record.scope === "task") return `${title}（タスク限定ノート）`;
+      if (record.scope === "task_wiki") return `${title}（タスク限定 Wiki）`;
+      if (record.scope === "environment_wiki") return `${title}（環境の Wiki）`;
+      return title;
     }
     case WIKI_TOOL_NAMES.updatePage:
       return pick("title", "id");

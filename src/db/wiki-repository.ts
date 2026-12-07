@@ -41,8 +41,14 @@ export type WikiPageInput = {
   body: string;
 };
 
-/** 公開範囲（wiki / task / thread）を含めたページ行（#407）。 */
-export type ScopedWikiPage = WikiPageRow & { scope: WikiScope };
+/** Wiki の種別（環境の Wiki / タスク限定 Wiki。#550）。 */
+export type WikiKind = "environment" | "task";
+
+/** 公開範囲（wiki / task / thread）と Wiki の種別を含めたページ行（#407、#550）。 */
+export type ScopedWikiPage = WikiPageRow & {
+  scope: WikiScope;
+  wikiKind?: WikiKind | undefined;
+};
 
 /** Wiki ページの永続化。ページは Wiki（複数のタスクで共有できる）に属する。 */
 export const createWikiRepository = (db: Db) => ({
@@ -199,13 +205,15 @@ export const createWikiRepository = (db: Db) => ({
     ),
 
   /**
-   * 会話から参照できるノートを優先順（スレッド限定 → タスク限定 → Wiki）で返す（#407）。
+   * 会話から参照できるノートを優先順（スレッド限定 → タスク限定 → タスク限定 Wiki / 環境の Wiki）で返す（#407、#550）。
    * 同じ名前が複数範囲にあるときは、先の要素（範囲が狭いノート）が優先される。
    */
   listAccessiblePages: (input: {
     groupId: string;
     taskId: string | null;
-    activeWikiId: string | null;
+    activeWikiId?: string | null | undefined;
+    /** 参照できる Wiki ID の一覧（優先順。#550）。指定時は activeWikiId より優先する。 */
+    activeWikiIds?: readonly string[] | undefined;
   }): Result.Result<ScopedWikiPage[], DatabaseError> =>
     run(() => {
       const threadPages = db
@@ -234,16 +242,30 @@ export const createWikiRepository = (db: Db) => ({
               .orderBy(asc(wikiPages.title))
               .all()
               .map((row): ScopedWikiPage => ({ ...row.page, scope: "task" }));
-      const wikiPageRows =
-        input.activeWikiId === null
-          ? []
-          : db
-              .select()
-              .from(wikiPages)
-              .where(eq(wikiPages.wikiId, input.activeWikiId))
-              .orderBy(asc(wikiPages.title))
-              .all()
-              .map((row): ScopedWikiPage => ({ ...row, scope: "wiki" }));
+      const wikiIds =
+        input.activeWikiIds !== undefined
+          ? [...new Set(input.activeWikiIds)]
+          : input.activeWikiId !== undefined && input.activeWikiId !== null
+            ? [input.activeWikiId]
+            : [];
+      const wikiPageRows: ScopedWikiPage[] = [];
+      for (const wikiId of wikiIds) {
+        const rows = db
+          .select({ page: wikiPages, taskPrivate: wikis.taskPrivate })
+          .from(wikiPages)
+          .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
+          .where(eq(wikiPages.wikiId, wikiId))
+          .orderBy(asc(wikiPages.title))
+          .all()
+          .map(
+            (row): ScopedWikiPage => ({
+              ...row.page,
+              scope: "wiki",
+              wikiKind: row.taskPrivate ? "task" : "environment",
+            }),
+          );
+        wikiPageRows.push(...rows);
+      }
       return [...threadPages, ...taskPages, ...wikiPageRows];
     }),
 
@@ -257,21 +279,35 @@ export const createWikiRepository = (db: Db) => ({
       Result.andThen((row) => requirePage(row, pageId)),
     ),
 
-  /** ページと公開範囲（wiki / task / thread）を返す（#407）。 */
+  /** ページと公開範囲（wiki / task / thread）および Wiki の種別を返す（#407、#550）。 */
   getPageWithScope: (
     pageId: string,
   ): Result.Result<ScopedWikiPage, WikiPageNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() => {
         const row = db
-          .select({ page: wikiPages, scope: wikis.scope })
+          .select({
+            page: wikiPages,
+            scope: wikis.scope,
+            taskPrivate: wikis.taskPrivate,
+          })
           .from(wikiPages)
           .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
           .where(eq(wikiPages.id, pageId))
           .get();
         return row === undefined
           ? undefined
-          : { ...row.page, scope: row.scope };
+          : ({
+              ...row.page,
+              scope: row.scope,
+              ...(row.scope === "wiki"
+                ? {
+                    wikiKind: (row.taskPrivate
+                      ? "task"
+                      : "environment") as WikiKind,
+                  }
+                : {}),
+            } satisfies ScopedWikiPage);
       }),
       Result.andThen((row) => requirePage(row, pageId)),
     ),

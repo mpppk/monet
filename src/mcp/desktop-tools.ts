@@ -29,6 +29,7 @@ import {
   TaskNotFoundError,
   type TaskRepository,
   TaskWithoutWikiError,
+  taskWikiModeOf,
   wikiIdOf,
 } from "../db/task-repository.ts";
 import type { WikiRepository } from "../db/wiki-repository.ts";
@@ -366,14 +367,26 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       Result.bind("environments", () => environmentNames()),
       Result.map(({ text, environments: byId }) => {
         const environment = byId.get(task.environmentId ?? "");
+        const mode = taskWikiModeOf(task);
+        const hint =
+          deps.wikiToolHint === false
+            ? ""
+            : "（list_pages・read_page で読めます）";
+        const wikiLine =
+          mode === "both"
+            ? environment?.wikiName !== null &&
+              environment?.wikiName !== undefined
+              ? `Wiki: 環境の Wiki「${environment.wikiName}」とタスク限定 Wiki「${task.name}」を併用${hint}`
+              : `Wiki: タスク限定 Wiki「${task.name}」（環境には Wiki 未設定）${hint}`
+            : wikiIdOf(task) === null
+              ? "Wiki: （このタスクは Wiki を使っていません）"
+              : `Wiki: ${mode === "task" ? task.name : (environment?.wikiName ?? "（不明）")}${hint}`;
         return [
           `task_id: ${task.id}`,
           text,
           `タグ: ${tagsText(tagsOf(task.id))}`,
           `環境: ${environment === undefined ? "（不明）" : `${environment.name}（environment_id: ${environment.id}）`}`,
-          wikiIdOf(task) === null
-            ? "Wiki: （このタスクは Wiki を使っていません）"
-            : `Wiki: ${task.useTaskWiki ? task.name : (environment?.wikiName ?? "（不明）")}${deps.wikiToolHint === false ? "" : "（list_pages・read_page で読めます）"}`,
+          wikiLine,
         ].join("\n");
       }),
     );
@@ -387,6 +400,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       Result.bind("environments", () => environmentNames()),
       Result.map(({ links, checklist, environments: byId }) => {
         const environment = byId.get(task.environmentId ?? "");
+        const mode = taskWikiModeOf(task);
         const wikiId = wikiIdOf(task);
         return toJson({
           ...taskJson(task, environment),
@@ -411,10 +425,30 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
               ? null
               : {
                   wiki_id: wikiId,
-                  name: task.useTaskWiki
-                    ? task.name
-                    : (environment?.wikiName ?? null),
+                  name:
+                    mode === "environment"
+                      ? (environment?.wikiName ?? null)
+                      : task.name,
                 },
+          ...(mode === "both"
+            ? {
+                wiki_mode: mode,
+                environment_wiki:
+                  task.wikiId === null
+                    ? null
+                    : {
+                        wiki_id: task.wikiId,
+                        name: environment?.wikiName ?? null,
+                      },
+                task_wiki:
+                  task.taskWikiId === null
+                    ? null
+                    : {
+                        wiki_id: task.taskWikiId,
+                        name: task.name,
+                      },
+              }
+            : {}),
         });
       }),
     );
@@ -629,8 +663,14 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
                 Result.andThen(() => environments.listEnvironments()),
                 Result.map((list) => {
                   const summary = list.find((e) => e.id === environment.id);
-                  if (task.useTaskWiki) {
+                  const mode = taskWikiModeOf(task);
+                  if (mode === "task") {
                     return `環境を「${environment.name}」に移しました。タスク限定 Wiki を使い続けます。`;
+                  }
+                  if (mode === "both") {
+                    return summary !== undefined && summary.wikiName === null
+                      ? `環境を「${environment.name}」に移しました。この環境は Wiki を使っていないため、タスク限定 Wiki を利用します。`
+                      : `環境を「${environment.name}」に移しました。環境の Wiki は「${summary?.wikiName ?? "（不明）"}」になり、タスク限定 Wiki と併用します。`;
                   }
                   return summary !== undefined && summary.wikiName === null
                     ? `環境を「${environment.name}」に移しました。この環境は Wiki を使っていません。`

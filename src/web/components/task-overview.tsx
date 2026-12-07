@@ -58,6 +58,7 @@ export const TaskOverview = ({
   onDismissNotice,
   onOpenChat,
   onOpenWiki,
+  onOpenEnvironmentWiki,
   onOpenWikiPage,
   models,
   onStarted,
@@ -91,8 +92,12 @@ export const TaskOverview = ({
   onDismissNotice?: (() => void) | undefined;
   onOpenChat: (chatId: string) => void;
   onOpenWiki: () => void;
+  /** 両方の Wiki を併用しているときに、環境の Wiki を開く（#550）。 */
+  onOpenEnvironmentWiki?: (() => void) | undefined;
   /** Wiki 画面でノートを開く（右側のペインで開いた Wiki のノートの「Wiki で開く」）。 */
-  onOpenWikiPage?: ((pageId: string) => void) | undefined;
+  onOpenWikiPage?:
+    | ((pageId: string, environmentWiki?: boolean) => void)
+    | undefined;
   /** 新しいスレッドの最初の質問で選べる Claude Code のモデル（#371）。 */
   models: ModelInfo[];
   /** 「新しいスレッド」の入力欄から送信して、会話を作ったとき（#371）。 */
@@ -261,12 +266,34 @@ export const TaskOverview = ({
               <MessageSquare className="size-4" />
               新しいスレッド
             </Button>
-            {/* Wiki を使わない環境のタスクには出さない（#232） */}
-            {task.wikiId !== null && (
-              <Button size="sm" variant="outline" onClick={onOpenWiki}>
-                <BookOpen className="size-4" />
-                Wiki を開く
-              </Button>
+            {/* Wiki を使わない環境のタスクには出さない（#232）。併用時は両方を開ける（#550） */}
+            {task.wikiMode === "both" ? (
+              <>
+                {task.environmentWikiId !== null &&
+                  onOpenEnvironmentWiki !== undefined && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={onOpenEnvironmentWiki}
+                    >
+                      <BookOpen className="size-4" />
+                      環境の Wiki を開く
+                    </Button>
+                  )}
+                {task.taskWikiId !== null && (
+                  <Button size="sm" variant="outline" onClick={onOpenWiki}>
+                    <BookOpen className="size-4" />
+                    タスク限定 Wiki を開く
+                  </Button>
+                )}
+              </>
+            ) : (
+              task.wikiId !== null && (
+                <Button size="sm" variant="outline" onClick={onOpenWiki}>
+                  <BookOpen className="size-4" />
+                  Wiki を開く
+                </Button>
+              )
             )}
             {/* タスク管理スレッド（#391）は、通常のスレッドの一覧に出さず、ここから開く */}
             {task.managerChatId !== null && (
@@ -543,7 +570,7 @@ export const TaskOverview = ({
                       onOpenFull={
                         onOpenWikiPage === undefined
                           ? undefined
-                          : () => onOpenWikiPage(column.pageId)
+                          : (envWiki) => onOpenWikiPage(column.pageId, envWiki)
                       }
                       // ノート全体や選択範囲について、右側のサイドチャットで質問する（#556）
                       onAskNote={(title) =>

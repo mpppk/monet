@@ -476,9 +476,14 @@ export const ChatWorkspace = ({
   loading: boolean;
   /** 別のスレッドの会話を開く（Wiki ページの「元の回答を開く」）。 */
   onOpenChat?: (chatId: string) => void;
-  /** 回答・ノートペインから Wiki 画面でノートを開く（元の会話・回答も伝える。#557）。 */
+  /** 回答・ノートペインから Wiki 画面でノートを開く（元の会話・回答も伝える。#557、#550）。 */
   onOpenWikiPage?:
-    | ((taskId: string, pageId: string, source?: WikiPaneOpenSource) => void)
+    | ((
+        taskId: string,
+        pageId: string,
+        source?: WikiPaneOpenSource,
+        environmentWiki?: boolean,
+      ) => void)
     | undefined;
   /** 会話が属するタスク（セッション詳細に出す。#245）。 */
   task?: TaskDto | undefined;
@@ -899,7 +904,7 @@ export const ChatWorkspace = ({
             onOpenFull={
               onOpenWikiPage === undefined || columnTaskId === null
                 ? undefined
-                : () =>
+                : (envWiki) =>
                     onOpenWikiPage(
                       columnTaskId,
                       column.pageId,
@@ -910,6 +915,7 @@ export const ChatWorkspace = ({
                             messageId: source.messageId,
                             branchable: source.branchable,
                           },
+                      envWiki,
                     )
             }
             onOpenChat={onOpenChat}

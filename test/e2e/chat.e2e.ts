@@ -7847,13 +7847,12 @@ test("タスク限定 Wiki を使い、環境の Wiki と切り替えられる�
   const switchWiki = async (enabled: boolean) => {
     await openTaskMenu(page, "リリース", "タスクの設定");
     const settings = page.getByRole("dialog", { name: "タスクの設定" });
-    const useTaskWiki = settings.getByRole("checkbox", {
-      name: "このタスク限定のWikiを利用する",
+    const radio = settings.getByRole("radio", {
+      name: enabled ? "タスク限定 Wiki" : "環境の Wiki",
     });
-    await useTaskWiki.setChecked(enabled);
-    if (enabled) await expect(useTaskWiki).toBeChecked();
-    else await expect(useTaskWiki).not.toBeChecked();
-    await expect(useTaskWiki).toBeEnabled();
+    await radio.check();
+    await expect(radio).toBeChecked();
+    await expect(radio).toBeEnabled();
     await settings.getByRole("button", { name: "閉じる" }).first().click();
   };
   await switchWiki(true);
