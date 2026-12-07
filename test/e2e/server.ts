@@ -36,7 +36,9 @@ const E2E_MAX_CONCURRENT = 3;
 
 import { createTaskContextBuilder } from "../../src/chat/task-context.ts";
 import {
+  createThreadRetitler,
   createWikiThreadTitler,
+  THREAD_RETITLE_SETTINGS,
   THREAD_TITLE_MODEL,
   THREAD_TITLE_SETTINGS,
 } from "../../src/chat/thread-title.ts";
@@ -247,6 +249,11 @@ const wikiThreadTitler = createWikiThreadTitler({
   generate: async (prompt) =>
     (await generateText({ model: threadTitleModel, prompt })).text,
 });
+const threadRetitleModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...THREAD_RETITLE_SETTINGS,
+})(THREAD_TITLE_MODEL);
 const pageQaModel = createClaudeCode({
   cwd: "/e2e",
   query,
@@ -580,6 +587,11 @@ const started = startServer({
           })
         ).text,
       isRunning: (chatId) => registry.get(chatId) !== undefined,
+    }),
+    threadRetitler: createThreadRetitler({
+      chats,
+      generate: async (prompt) =>
+        (await generateText({ model: threadRetitleModel, prompt })).text,
     }),
     goalRuns: goalRunService,
     taskEvents,

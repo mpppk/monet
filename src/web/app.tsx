@@ -13,12 +13,15 @@ import {
   LayoutDashboard,
   LayoutList,
   ListChecks,
+  Loader2,
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Sparkles,
   Tags,
   TextAlignJustify,
+  X,
 } from "lucide-react";
 import {
   type ReactNode,
@@ -176,6 +179,9 @@ const useViewportWidth = (): number => {
   }, []);
   return width;
 };
+
+/** スレッドのタイトルの AI での付け直し（#547）の状態。終わったら消す。 */
+type TitleJob = { state: "running" } | { state: "failed"; message: string };
 
 const SIDEBAR_SHORTCUT = USE_COMMAND_SHORTCUT ? "⌘B" : "Ctrl+B";
 
@@ -416,6 +422,10 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
   const [composerFocusRequest, setComposerFocusRequest] = useState<number>();
   const [chats, setChats] = useState<ChatDto[]>([]);
+  /** スレッドのタイトルの AI での付け直し（#547）。スレッド（groupId）ごとの、生成中・失敗の状態。 */
+  const [titleJobs, setTitleJobs] = useState<ReadonlyMap<string, TitleJob>>(
+    () => new Map(),
+  );
   const editTaskSettings = (taskId: string) =>
     setSidebarRequest((prev) => ({
       kind: "editTask",
@@ -799,6 +809,15 @@ export const App = ({ api }: { api: ApiClient }) => {
     selectedChat.wikiPageId === null
       ? selectedChat
       : undefined;
+  /**
+   * コマンドパレットの「スレッドのタイトルをAIで更新」（#547）の対象。メインのチャットで開いている会話。
+   * Wiki・タスク概要などを開いているときは undefined（操作を出さない）。
+   */
+  const titleTarget =
+    selectedChat !== undefined && !showWiki ? selectedChat : undefined;
+  /** ヘッダーに出す、開いているスレッドのタイトルの生成の状態（#547）。 */
+  const headerTitleJob =
+    titleTarget === undefined ? undefined : titleJobs.get(titleTarget.groupId);
   const isManagerThread = selectedChat?.managesTaskId != null;
   /** 「所属タスクを変更」の移動先（#476）。アーカイブしていないタスクと「未所属にする」。 */
   const moveTargets = (chat: ChatDto): CommandItem[] => {
@@ -913,6 +932,36 @@ export const App = ({ api }: { api: ApiClient }) => {
       disabled: task === undefined,
       run: () => setStatusRequestOpen(true),
     },
+    // 開いているスレッドのタイトルを AI で付け直す（#547）。スレッドを開いているときだけ出す
+    ...(titleTarget === undefined
+      ? []
+      : [
+          {
+            id: "regenerate-thread-title",
+            label: "スレッドのタイトルをAIで更新",
+            detail:
+              titleJobs.get(titleTarget.groupId)?.state === "running"
+                ? "生成中…"
+                : undefined,
+            keywords: [
+              "スレッド",
+              "タイトル",
+              "名前",
+              "AI",
+              "更新",
+              "付け直す",
+              "生成",
+              "title",
+              "rename",
+            ],
+            icon: <Sparkles />,
+            // 会話にメッセージがないとき・生成中は押せない
+            disabled:
+              isBlankChat(titleTarget) ||
+              titleJobs.get(titleTarget.groupId)?.state === "running",
+            run: () => void regenerateTitle(titleTarget),
+          } satisfies CommandItem,
+        ]),
     // 開いているスレッドの所属タスクを変える（#476）。タスク管理スレッドでは出さない
     ...(isManagerThread
       ? []
@@ -1195,6 +1244,43 @@ export const App = ({ api }: { api: ApiClient }) => {
     await refreshChats();
   };
 
+  /**
+   * 開いている会話の質問と回答から、スレッドのタイトルを AI で付け直す（#547）。結果は実行したときのスレッドに
+   * 反映する（サーバがスレッドを決めるので、生成中にほかのスレッドへ移ってもよい）。生成中に利用者が名前を
+   * 変えていたら、サーバが変えた名前を残す。
+   */
+  const regenerateTitle = async (chat: ChatDto) => {
+    const groupId = chat.groupId;
+    setTitleJobs((previous) =>
+      new Map(previous).set(groupId, { state: "running" }),
+    );
+    try {
+      await api.chats.generateTitle({ id: chat.id });
+      setTitleJobs((previous) => {
+        const next = new Map(previous);
+        next.delete(groupId);
+        return next;
+      });
+    } catch (error) {
+      setTitleJobs((previous) =>
+        new Map(previous).set(groupId, {
+          state: "failed",
+          message:
+            error instanceof Error && error.message !== ""
+              ? error.message
+              : "スレッドのタイトルを生成できませんでした。",
+        }),
+      );
+    }
+    await refreshChats();
+  };
+  const dismissTitleJob = (groupId: string) =>
+    setTitleJobs((previous) => {
+      const next = new Map(previous);
+      next.delete(groupId);
+      return next;
+    });
+
   const remove = async (id: string) => {
     await api.chats.delete({ id });
     if (id === selectedId) {
@@ -1328,6 +1414,40 @@ export const App = ({ api }: { api: ApiClient }) => {
                     <span className="truncate font-medium text-sm">
                       {headerTitle}
                     </span>
+                    {headerTitleJob !== undefined &&
+                      titleTarget !== undefined &&
+                      (headerTitleJob.state === "running" ? (
+                        <span
+                          role="status"
+                          className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
+                        >
+                          <Loader2
+                            aria-hidden
+                            className="size-3 animate-spin"
+                          />
+                          タイトルを生成中…
+                        </span>
+                      ) : (
+                        <span
+                          role="alert"
+                          className="flex min-w-0 items-center gap-1 text-destructive text-xs"
+                          title={headerTitleJob.message}
+                        >
+                          <span className="truncate">
+                            {headerTitleJob.message}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-6 shrink-0 text-muted-foreground"
+                            aria-label="タイトルの生成のエラーを閉じる"
+                            onClick={() => dismissTitleJob(titleTarget.groupId)}
+                          >
+                            <X aria-hidden />
+                          </Button>
+                        </span>
+                      ))}
                     {selectedId !== undefined && task !== undefined && (
                       <Button
                         type="button"

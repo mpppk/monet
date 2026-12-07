@@ -24,6 +24,8 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  *   質問に「Q&A失敗」を含むと JSON でない文字列を返す（作成の失敗）
  * - スレッドのタイトル（<thread-title>）: 1 秒待ってから「<質問> の論点」と返す。
  *   質問に「タイトル失敗」を含むと空を返す（生成の失敗）
+ * - スレッドのタイトルの付け直し（<thread-retitle>。#547）: 2 秒待ってから「<最後の質問> の話」と返す。
+ *   最後の質問に「タイトル失敗」を含むとエラーで終わる（生成の失敗）
  * - 選択範囲からのページ生成（<wiki-page-generation>）: 1 秒待ってから「<語句> は…」の本文を返す。
  *   語句に「失敗」を含むと空の本文を返す（生成の失敗）
  * - Wiki の参照資料付き: 「参照: [タイトル](wiki:ID)…」と、渡していないページへの偽の引用を返す
@@ -674,6 +676,17 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
+      } else if (text.includes("<thread-retitle>")) {
+        const questions = [
+          ...text.matchAll(/<turn role="user">\n([\s\S]*?)\n<\/turn>/g),
+        ].map(([, question]) => question ?? "");
+        const last = questions.at(-1) ?? "";
+        // 生成中の表示・ほかのスレッドへの移動・手動の変更を確かめられるように、少し待つ
+        await sleep(2000);
+        if (last.includes("タイトル失敗")) {
+          throw new Error("タイトルの生成に失敗しました（台本）");
+        }
+        yield* textMessage([`${last} の話`], 0);
       } else if (text.includes("<thread-title>")) {
         const question =
           /<question>\n([\s\S]*?)\n<\/question>/.exec(text)?.[1] ?? "";

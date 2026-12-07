@@ -13,6 +13,7 @@ import { normalizeRateLimit } from "../../src/chat/rate-limit.ts";
 import { RunnerRegistry } from "../../src/chat/runner-registry.ts";
 import { createSessionSync } from "../../src/chat/session-sync.ts";
 import { createTaskContextBuilder } from "../../src/chat/task-context.ts";
+import { createThreadRetitler } from "../../src/chat/thread-title.ts";
 import { createClaudeStatus } from "../../src/claude/status.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
@@ -130,6 +131,8 @@ export const createTestContext = (
     agents?: AgentStatuses;
     /** 分岐のマージの要約のモデル呼び出し（#481）。省略すると、呼ばれたら失敗する。 */
     summarizeBranch?: (prompt: string) => Promise<string>;
+    /** スレッドのタイトルの付け直しのモデル呼び出し（#547）。省略すると、呼ばれたら失敗する。 */
+    generateThreadTitle?: (prompt: string) => Promise<string>;
     /** タスクの推奨アクションのモデル呼び出し（#437・#483）。省略すると推奨アクションを使わない。 */
     recommend?: (prompt: string) => Promise<string>;
   } = {},
@@ -440,6 +443,14 @@ export const createTestContext = (
           throw new Error("summarizeBranch is not configured in this test");
         }),
       isRunning: (chatId) => registry.get(chatId) !== undefined,
+    }),
+    threadRetitler: createThreadRetitler({
+      chats,
+      generate:
+        options.generateThreadTitle ??
+        (() => {
+          throw new Error("generateThreadTitle is not configured in this test");
+        }),
     }),
   };
   return {

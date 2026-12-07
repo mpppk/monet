@@ -31,7 +31,9 @@ import { RunnerRegistry } from "./chat/runner-registry.ts";
 import { createSessionSync } from "./chat/session-sync.ts";
 import { createTaskContextBuilder } from "./chat/task-context.ts";
 import {
+  createThreadRetitler,
   createWikiThreadTitler,
+  THREAD_RETITLE_SETTINGS,
   THREAD_TITLE_MODEL,
   THREAD_TITLE_SETTINGS,
 } from "./chat/thread-title.ts";
@@ -380,6 +382,20 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           "thread-title",
           THREAD_TITLE_MODEL,
           threadTitleModel,
+          { reasoning: "none" },
+        ),
+      });
+      // コマンドパレットからのスレッドのタイトルの付け直しも、同じモデルの軽い呼び出し（#547）
+      const threadRetitleModel = createClaudeCode({
+        ...providerSettings,
+        ...THREAD_RETITLE_SETTINGS,
+      })(THREAD_TITLE_MODEL);
+      const retitleThread = createThreadRetitler({
+        chats,
+        generate: generateWith(
+          "thread-title",
+          THREAD_TITLE_MODEL,
+          threadRetitleModel,
           { reasoning: "none" },
         ),
       });
@@ -823,6 +839,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               summarize: summarizeBranch,
               isRunning: (chatId) => registry.get(chatId) !== undefined,
             }),
+            threadRetitler: retitleThread,
           },
         });
         if (Result.isSuccess(started)) {
