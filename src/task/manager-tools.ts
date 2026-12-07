@@ -14,7 +14,7 @@ import * as z from "zod";
 import { TASK_STATUSES } from "../db/schema.ts";
 import { TaskNotFoundError } from "../db/task-repository.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
-import { taskUpdateFields } from "./inputs.ts";
+import { taskEditedBy, taskUpdateFields } from "./inputs.ts";
 import { TASK_MANAGER_MCP_SERVER_NAME } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -63,6 +63,7 @@ export const createTaskManagerToolHandlers = (deps: Deps, chatId: string) => {
       description?: string | undefined;
       progress_note?: string | undefined;
       goal?: string | undefined;
+      edited_by?: string | undefined;
     }) => {
       const { task_id, ...fields } = input;
       return withTask(deps, task_id, () =>
@@ -133,6 +134,7 @@ export const createTaskManagerMcpServer = (
               `状態。${TASK_STATUSES.map((s) => `${s}=${TASK_STATUS_LABELS[s]}`).join(", ")}`,
             ),
           description: taskToolDescription,
+          edited_by: taskEditedBy,
           progress_note: z
             .string()
             .optional()

@@ -41,12 +41,14 @@ export const TASK_EVENT_SOURCES = [
   "goal_run",
   "chat",
   "snooze",
+  "auto",
 ] as const;
 export type TaskEventSource = (typeof TASK_EVENT_SOURCES)[number];
 
 /** 更新の出どころ（経路と、会話のツールからの更新ならその会話）。 */
 export type TaskUpdateOrigin = {
   source: TaskEventSource;
+  editedBy?: string | undefined;
   chatId?: string | undefined;
   /** 変更の理由（コマンドパレットで入力したとき。#391）。イベントにも載せる。 */
   reason?: string | undefined;

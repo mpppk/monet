@@ -120,7 +120,10 @@ test("画面を閉じていた間の満了を判定し、手動変更や条件�
   await snooze(page, earlier, "needs_review");
   await snooze(page, done, "done");
   await page.goto("about:blank");
-  await awaitExpiry(page, earlier, "needs_review");
+  await Promise.all([
+    awaitExpiry(page, earlier, "needs_review"),
+    awaitExpiry(page, done, "done"),
+  ]);
   await open(page);
   await expect(
     rowFor(page, earlier).getByRole("img", { name: WAITING, exact: true }),

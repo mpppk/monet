@@ -42,14 +42,17 @@ import {
 import {
   taskDescription,
   taskDueDate,
+  taskEditedBy,
   taskLinkInput,
   taskName,
   taskProgressFields,
 } from "../task/inputs.ts";
+import type { TaskUpdateOrigin } from "../task/task-events.ts";
 import {
   createTaskToolHandlers,
   type TaskToolError,
   TaskToolInputError,
+  taskFieldEditsOf,
 } from "../task/tools.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import {
@@ -155,6 +158,7 @@ export const desktopToolErrorText = (error: DesktopToolError): string => {
 };
 
 type CreateTaskInput = {
+  edited_by?: string | undefined;
   name: string;
   environment_id?: string | undefined;
   directory?: string | undefined;
@@ -170,6 +174,7 @@ type CreateTaskInput = {
 };
 
 type UpdateTaskInput = {
+  edited_by?: string | undefined;
   task_id?: string | undefined;
   name?: string | undefined;
   status?: string | undefined;
@@ -291,7 +296,10 @@ const conditionsText = (
     .filter((text) => text !== undefined)
     .join("、");
 
-export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
+export const createDesktopToolHandlers = (
+  deps: DesktopToolDeps,
+  origin: TaskUpdateOrigin = { source: "mcp" },
+) => {
   const { tasks, environments } = deps;
 
   /** タグのタイトルを id にする（#361）。無いタイトルがあれば、使えるタグを添えたエラーにする。 */
@@ -410,6 +418,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
           description: task.description,
           progress_note: task.progressNote,
           goal: task.nextAction,
+          field_edits: taskFieldEditsOf(task),
           tags: tagsOf(task.id).map((tag) => ({
             title: tag.title,
             origin: tag.origin,
@@ -485,6 +494,10 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
       return undefined;
     };
     const name = check("name", taskName.safeParse(input.name));
+    const editedBy = check(
+      "edited_by",
+      taskEditedBy.safeParse(input.edited_by),
+    );
     const description = check(
       "description",
       taskDescription.optional().safeParse(input.description),
@@ -533,6 +546,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     }
     const extra = {
       description: description?.trim(),
+      origin: { ...origin, editedBy: editedBy || undefined },
       progress: { status, progressNote, nextAction: goal },
       dueDate,
       links,
@@ -622,6 +636,7 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
         environment_id,
         status: rawStatus,
         tags: tagTitles,
+        edited_by,
         ...rest
       } = input;
       const status = taskProgressFields.status.safeParse(rawStatus);
@@ -659,9 +674,10 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
         ),
         Result.bind("updated", () =>
           changesFields
-            ? createTaskToolHandlers(deps, task.id, {
-                source: "mcp",
-              }).updateTask(fields)
+            ? createTaskToolHandlers(deps, task.id, origin).updateTask({
+                ...fields,
+                edited_by,
+              })
             : Result.succeed(undefined),
         ),
         Result.bind("moved", ({ environment }) =>
@@ -851,17 +867,21 @@ export const createDesktopToolHandlers = (deps: DesktopToolDeps) => {
     ): Result.Result<string, DesktopToolError> => updateOne(input),
 
     /** 複数のタスクを更新する。1 件の失敗で、ほかの要素の処理は止めない（#310）。 */
-    updateTasks: (input: {
-      tasks: readonly UpdateTaskInput[];
-    }): Result.Result<string, DesktopToolError> =>
+    updateTasks: (
+      input: { tasks: readonly UpdateTaskInput[] },
+      allowedTaskId?: string,
+    ): Result.Result<string, DesktopToolError> =>
       Result.pipe(
         checkBatchSize("update_tasks", input.tasks.length),
         Result.andThen(() =>
           batchText(
             "更新",
             input.tasks.map((item) => {
-              const updated = updateOne(item);
-              const taskId = item.task_id?.trim() || undefined;
+              const taskId = item.task_id?.trim() || allowedTaskId;
+              const updated =
+                allowedTaskId !== undefined && taskId !== allowedTaskId
+                  ? fail("この会話が属するタスクだけを更新できます。")
+                  : updateOne({ ...item, task_id: taskId });
               return Result.isSuccess(updated)
                 ? {
                     ok: true as const,

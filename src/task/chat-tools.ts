@@ -21,8 +21,10 @@ import type { ChatRepository } from "../db/chat-repository.ts";
 import { TaskNotFoundError } from "../db/task-repository.ts";
 import {
   createTaskFields,
+  createTasksFields,
   listTasksFields,
   toCallToolResult,
+  updateTasksFields,
 } from "../mcp/desktop-server.ts";
 import {
   createDesktopToolHandlers,
@@ -84,9 +86,13 @@ export const createGlobalTaskToolHandlers = (
   deps: ChatTaskToolDeps,
   /** 会話が属するタスク（無ければ null）。create_task の環境の既定に使う。 */
   taskId: string | null,
+  chatId?: string,
 ) => {
   // monet のスレッドには Wiki を読むツール（list_pages など）が無いので、その案内は出さない
-  const handlers = createDesktopToolHandlers({ ...deps, wikiToolHint: false });
+  const handlers = createDesktopToolHandlers(
+    { ...deps, wikiToolHint: false },
+    { source: "chat", chatId },
+  );
 
   /** 会話が属するタスクの環境。タスクに属さない・見つからない・環境が無いときは undefined。 */
   const environmentOfChatTask = (): string | undefined => {
@@ -95,6 +101,16 @@ export const createGlobalTaskToolHandlers = (
     return Result.isSuccess(task)
       ? (task.value.environmentId ?? undefined)
       : undefined;
+  };
+
+  const assignEnvironment = (input: CreateTaskInput): CreateTaskInput => {
+    const environmentId =
+      input.environment_id === undefined && input.directory === undefined
+        ? environmentOfChatTask()
+        : undefined;
+    return environmentId === undefined
+      ? input
+      : { ...input, environment_id: environmentId };
   };
 
   return {
@@ -125,17 +141,18 @@ export const createGlobalTaskToolHandlers = (
      */
     createTask: (
       input: CreateTaskInput,
-    ): Result.Result<string, DesktopToolError> => {
-      const environmentId =
-        input.environment_id === undefined && input.directory === undefined
-          ? environmentOfChatTask()
-          : undefined;
-      return handlers.createTask(
-        environmentId === undefined
-          ? input
-          : { ...input, environment_id: environmentId },
-      );
-    },
+    ): Result.Result<string, DesktopToolError> =>
+      handlers.createTask(assignEnvironment(input)),
+    createTasks: (input: Parameters<typeof handlers.createTasks>[0]) =>
+      handlers.createTasks({ tasks: input.tasks.map(assignEnvironment) }),
+    updateTasks: (input: Parameters<typeof handlers.updateTasks>[0]) =>
+      taskId === null
+        ? Result.fail(
+            new DesktopToolInputError({
+              reason: "この会話はタスクに属していません。",
+            }),
+          )
+        : handlers.updateTasks(input, taskId),
   };
 };
 
@@ -319,6 +336,28 @@ const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
     createTaskFields,
     async (args) => toCallToolResult(handlers.createTask(args)),
   ),
+  tool(
+    "create_tasks",
+    "複数のタスクを作る。各要素は create_task と同じ項目で、要素ごとの成否を返す。",
+    createTasksFields,
+    async (args) => toCallToolResult(handlers.createTasks(args)),
+  ),
+  ...(inTask
+    ? [
+        tool(
+          "update_tasks",
+          "この会話に所属するタスクの変更をまとめて実行する。各要素に変更項目と書き手を指定でき、要素ごとの成否を返す。",
+          {
+            tasks: z.array(
+              updateTasksFields.tasks.element
+                .omit({ environment_id: true, tags: true })
+                .extend({ task_id: z.string().optional() }),
+            ),
+          },
+          async (args) => toCallToolResult(handlers.updateTasks(args)),
+        ),
+      ]
+    : []),
 ];
 
 /** タスクのツールを持つ in-process の MCP サーバ。query() の mcpServers に渡す。 */
@@ -326,7 +365,7 @@ export const createChatTaskMcpServer = (
   deps: ChatTaskToolDeps,
   scope: { taskId: string | null; chatId?: string | undefined },
 ): McpServerConfig => {
-  const global = createGlobalTaskToolHandlers(deps, scope.taskId);
+  const global = createGlobalTaskToolHandlers(deps, scope.taskId, scope.chatId);
   return createSdkMcpServer({
     name: TASK_MCP_SERVER_NAME,
     version: "1.0.0",

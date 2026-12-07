@@ -26,6 +26,7 @@ import type { Db } from "./index.ts";
 import {
   environments,
   type TaskChecklistItemRow,
+  type TaskFieldEdits,
   type TaskLinkRow,
   type TaskRow,
   type TaskStatus,
@@ -206,6 +207,36 @@ const notifyProgressSaved = (
 };
 
 /** タスクの永続化。会話の所属は chats.task_id に持つ。 */
+const fieldEditsAfter = (
+  before: TaskRow | undefined,
+  values: {
+    description?: string | undefined;
+    progressNote?: string | undefined;
+  },
+  origin: TaskUpdateOrigin,
+  now: Date,
+): TaskFieldEdits | null => {
+  const edit = {
+    source: origin.source,
+    edited_by: origin.editedBy ?? null,
+    edited_at: now.toISOString(),
+  };
+  const changed: TaskFieldEdits = {};
+  if (
+    values.description !== undefined &&
+    values.description !== before?.description
+  )
+    changed.description = edit;
+  if (
+    values.progressNote !== undefined &&
+    values.progressNote !== before?.progressNote
+  )
+    changed.progress_note = edit;
+  return Object.keys(changed).length === 0
+    ? (before?.fieldEdits ?? null)
+    : { ...before?.fieldEdits, ...changed };
+};
+
 export const createTaskRepository = (
   db: Db,
   options: {
@@ -235,6 +266,7 @@ export const createTaskRepository = (
     dueDate?: string | undefined;
     /** タスクの説明（URL からの下書きなど。#402）。 */
     description?: string | undefined;
+    origin?: TaskUpdateOrigin | undefined;
     /** 最初の関連リンク（#309）。タスクと同じトランザクションで作る。 */
     links?: readonly { url: string; label: string | null }[];
   }): Result.Result<TaskRow, EnvironmentNotFoundError | DatabaseError> =>
@@ -278,6 +310,12 @@ export const createTaskRepository = (
               ...(progress.nextAction === undefined
                 ? {}
                 : { nextAction: progress.nextAction }),
+              fieldEdits: fieldEditsAfter(
+                undefined,
+                { description: input.description, ...progress },
+                input.origin ?? { source: "task_screen" },
+                now,
+              ),
               dueDate: input.dueDate ?? null,
               ...(hasProgress ? { progressUpdatedAt: now } : {}),
               createdAt: now,
@@ -533,15 +571,38 @@ export const createTaskRepository = (
   updateDescription: (
     taskId: string,
     description: string,
+    origin: TaskUpdateOrigin = { source: "task_screen" },
   ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() =>
-        db
-          .update(tasks)
-          .set({ description, updatedAt: new Date() })
-          .where(eq(tasks.id, taskId))
-          .returning()
-          .get(),
+        db.transaction(
+          (tx) => {
+            const before = tx
+              .select()
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get();
+            if (before === undefined || before.description === description)
+              return before;
+            const now = new Date();
+            return tx
+              .update(tasks)
+              .set({
+                description,
+                fieldEdits: fieldEditsAfter(
+                  before,
+                  { description },
+                  origin,
+                  now,
+                ),
+                updatedAt: now,
+              })
+              .where(eq(tasks.id, taskId))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
       ),
       Result.andThen((row) => requireTask(row, taskId)),
     ),
@@ -651,54 +712,64 @@ export const createTaskRepository = (
     origin: TaskUpdateOrigin = { source: "task_screen" },
   ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
     Result.pipe(
-      run(() => {
-        const now = new Date();
-        const updatesProgress =
-          (progress.description === undefined &&
-            progress.dueDate === undefined &&
-            progress.startAt === undefined &&
-            progress.priority === undefined) ||
-          progress.status !== undefined ||
-          progress.progressNote !== undefined ||
-          progress.nextAction !== undefined;
-        const before = updatesProgress
-          ? db.select().from(tasks).where(eq(tasks.id, taskId)).get()
-          : undefined;
-        const after = db
-          .update(tasks)
-          .set({
-            ...(progress.status === undefined
-              ? {}
-              : { status: progress.status, snoozeExpiry: null }),
-            ...(progress.status !== undefined && progress.status !== "on_hold"
-              ? { snoozedUntil: null, snoozeTarget: null }
-              : {}),
-            ...(progress.description === undefined
-              ? {}
-              : { description: progress.description }),
-            ...(progress.progressNote === undefined
-              ? {}
-              : { progressNote: progress.progressNote }),
-            ...(progress.nextAction === undefined
-              ? {}
-              : { nextAction: progress.nextAction }),
-            ...(progress.dueDate === undefined
-              ? {}
-              : { dueDate: progress.dueDate }),
-            ...(progress.startAt === undefined
-              ? {}
-              : { startAt: progress.startAt }),
-            ...(progress.priority === undefined
-              ? {}
-              : { priority: progress.priority }),
-            ...(updatesProgress ? { progressUpdatedAt: now } : {}),
-            updatedAt: now,
-          })
-          .where(eq(tasks.id, taskId))
-          .returning()
-          .get();
-        return { before, after };
-      }),
+      run(() =>
+        db.transaction(
+          (tx) => {
+            const now = new Date();
+            const updatesProgress =
+              (progress.description === undefined &&
+                progress.dueDate === undefined &&
+                progress.startAt === undefined &&
+                progress.priority === undefined) ||
+              progress.status !== undefined ||
+              progress.progressNote !== undefined ||
+              progress.nextAction !== undefined;
+            const before = tx
+              .select()
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get();
+            if (before === undefined) return { before, after: undefined };
+            const after = tx
+              .update(tasks)
+              .set({
+                ...(progress.status === undefined
+                  ? {}
+                  : { status: progress.status, snoozeExpiry: null }),
+                ...(progress.status !== undefined &&
+                progress.status !== "on_hold"
+                  ? { snoozedUntil: null, snoozeTarget: null }
+                  : {}),
+                ...(progress.description === undefined
+                  ? {}
+                  : { description: progress.description }),
+                ...(progress.progressNote === undefined
+                  ? {}
+                  : { progressNote: progress.progressNote }),
+                ...(progress.nextAction === undefined
+                  ? {}
+                  : { nextAction: progress.nextAction }),
+                ...(progress.dueDate === undefined
+                  ? {}
+                  : { dueDate: progress.dueDate }),
+                ...(progress.startAt === undefined
+                  ? {}
+                  : { startAt: progress.startAt }),
+                ...(progress.priority === undefined
+                  ? {}
+                  : { priority: progress.priority }),
+                fieldEdits: fieldEditsAfter(before, progress, origin, now),
+                ...(updatesProgress ? { progressUpdatedAt: now } : {}),
+                updatedAt: now,
+              })
+              .where(eq(tasks.id, taskId))
+              .returning()
+              .get();
+            return { before, after };
+          },
+          { behavior: "immediate" },
+        ),
+      ),
       Result.andThen(({ before, after }) =>
         Result.pipe(
           requireTask(after, taskId),

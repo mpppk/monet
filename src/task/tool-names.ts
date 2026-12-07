@@ -12,6 +12,7 @@ const toolName = (name: string) => `mcp__${TASK_MCP_SERVER_NAME}__${name}`;
 export const TASK_TOOL_NAMES = {
   getTask: toolName("get_task"),
   updateTask: toolName("update_task"),
+  updateTasks: toolName("update_tasks"),
   addLink: toolName("add_link"),
   updateLink: toolName("update_link"),
   /** 関連リンクの削除（#540）。 */
@@ -30,6 +31,7 @@ export const TASK_TOOL_NAMES = {
   listEnvironments: toolName("list_environments"),
   /** タスクの作成（#436）。 */
   createTask: toolName("create_task"),
+  createTasks: toolName("create_tasks"),
   /** task_id を指定して、ほかのタスクの詳細を読む（#497。読むだけ）。 */
   readTask: toolName("read_task"),
   listTaskThreads: toolName("list_task_threads"),
@@ -52,6 +54,7 @@ export const taskToolLabel = (name: string): string | undefined => {
     case TASK_TOOL_NAMES.getTask:
       return "タスク: 情報を読む";
     case TASK_TOOL_NAMES.updateTask:
+    case TASK_TOOL_NAMES.updateTasks:
       return "タスク: 進捗を更新";
     case TASK_TOOL_NAMES.addLink:
       return "タスク: 関連リンクを追加";
@@ -75,6 +78,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 環境の一覧を読む";
     case TASK_TOOL_NAMES.createTask:
       return "タスク: 作成";
+    case TASK_TOOL_NAMES.createTasks:
+      return "タスク: 一括作成";
     case TASK_TOOL_NAMES.readTask:
       return "タスク: ほかのタスクを読む";
     case TASK_TOOL_NAMES.listTaskThreads:

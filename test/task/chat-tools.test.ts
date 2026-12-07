@@ -102,12 +102,15 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
       "list_environments",
       "read_task",
       "create_task",
+      "create_tasks",
+      "update_tasks",
     ]);
     expect(toolNamesOf(servers({ taskId: null }).task)).toEqual([
       "list_tasks",
       "list_environments",
       "read_task",
       "create_task",
+      "create_tasks",
     ]);
   });
 
@@ -433,6 +436,7 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
       "list_environments",
       "read_task",
       "create_task",
+      "create_tasks",
       "move_thread_to_task",
     ]);
     expect(
