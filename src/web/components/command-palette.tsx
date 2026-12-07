@@ -20,7 +20,7 @@ export type CommandItem = PaletteCommand & {
   icon: ReactNode;
   /**
    * 選ぶと、パレットを閉じずにこの一覧（2 段目）に切り替える（#476）。run は使わない。
-   * 2 段目でも同じように絞り込み・上下キー・Enter で選び、Esc か、入力が空のときの Backspace で戻る。
+   * 2 段目でも同じように絞り込み・上下キー・Enter で選び、入力が空のときの Backspace で戻る。Esc はパレットを閉じる（#555）。
    */
   submenu?: CommandSubmenu;
 };
@@ -133,12 +133,11 @@ export const CommandPalette = ({
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (isImeEvent(event.nativeEvent)) return;
-    // Esc は（ほかの処理より先に）パレットで受けて、1 回で閉じる（#398）。2 段目なら 1 段目に戻る（#476）
+    // Esc は（ほかの処理より先に）パレットで受けて、1 回で閉じる（#398）。2 段目でも 1 段目に戻らずに閉じる（#555）
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      if (parent !== undefined) back();
-      else onOpenChange(false);
+      onOpenChange(false);
       return;
     }
     // 2 段目で入力が空なら、Backspace でも 1 段目に戻る（#476）。直接開いた 2 段目（#510）では何もしない
@@ -188,11 +187,7 @@ export const CommandPalette = ({
               event.preventDefault();
               return;
             }
-            // 2 段目では閉じずに 1 段目に戻る（#476）。この Esc は下で止めるので、検索欄には届かない
-            if (parent !== undefined) {
-              event.preventDefault();
-              back();
-            }
+            // 2 段目でもそのまま閉じる（#555。1 段目に戻るのは、入力が空のときの Backspace）
             // 背後の画面（絞り込みのパネルなど）に同じ Esc を伝えない。1 回で閉じる
             event.stopPropagation();
           }}
@@ -345,7 +340,7 @@ export const CommandPalette = ({
               ? "実行"
               : direct
                 ? "決定・Esc で閉じる"
-                : "決定・Esc で戻る"}
+                : "決定・Backspace で戻る・Esc で閉じる"}
             ・{MODIFIER_LABEL}K で開閉
           </p>
         </DialogPrimitive.Content>
