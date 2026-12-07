@@ -212,7 +212,6 @@ const fieldEditsAfter = (
   values: {
     description?: string | undefined;
     progressNote?: string | undefined;
-    nextAction?: string | undefined;
   },
   origin: TaskUpdateOrigin,
   now: Date,
@@ -233,11 +232,6 @@ const fieldEditsAfter = (
     values.progressNote !== before?.progressNote
   )
     changed.progress_note = edit;
-  if (
-    values.nextAction !== undefined &&
-    values.nextAction !== before?.nextAction
-  )
-    changed.goal = edit;
   return Object.keys(changed).length === 0
     ? (before?.fieldEdits ?? null)
     : { ...before?.fieldEdits, ...changed };

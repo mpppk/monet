@@ -830,7 +830,6 @@ export const createScriptedQuery = (): QueryFunction => {
             edited_by: "todo-sync",
           },
           { progress_note: "同期を確認済み", edited_by: "todo-sync" },
-          { goal: "リリース手順の確認を完了する", edited_by: "release-sync" },
         ];
         const result = await callTool("task", "update_tasks", {
           tasks: fields,
@@ -852,7 +851,6 @@ export const createScriptedQuery = (): QueryFunction => {
               ...[
                 ["説明", edits.description],
                 ["進捗メモ", edits.progress_note],
-                ["ゴール", edits.goal],
               ].map(
                 ([label, edit]) =>
                   `- ${label}：${edit?.source ?? "不明"} / ${edit?.edited_by ?? "名前なし"}`,

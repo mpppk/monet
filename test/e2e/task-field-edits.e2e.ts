@@ -23,7 +23,7 @@ test("タスク画面で説明を書き換えると、その欄だけが利用�
   await input.fill("同期の担当と内容を記録して");
   await input.press("Enter");
   await expect(
-    chat.getByText("3 件中 3 件を更新しました", { exact: false }),
+    chat.getByText("2 件中 2 件を更新しました", { exact: false }),
   ).toBeVisible();
 
   await page.goto(`/t/${task.id}`);
@@ -48,5 +48,4 @@ test("タスク画面で説明を書き換えると、その欄だけが利用�
   await input.press("Enter");
   await expect(chat.getByText("説明：task_screen / 名前なし")).toBeVisible();
   await expect(chat.getByText("進捗メモ：chat / todo-sync")).toBeVisible();
-  await expect(chat.getByText("ゴール：chat / release-sync")).toBeVisible();
 });

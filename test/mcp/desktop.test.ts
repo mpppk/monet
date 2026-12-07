@@ -770,7 +770,6 @@ describe("list_tasks・get_task の JSON（#308）", () => {
           edited_by: null,
           edited_at: expect.any(String),
         },
-        goal: { source: "mcp", edited_by: null, edited_at: expect.any(String) },
       },
       tags: [],
       links: [{ id: link?.id, label: "A", url: "https://example.com/a" }],
@@ -1197,7 +1196,7 @@ test("MCP の単件・一括作成と更新で、複数行の説明と欄ごと�
         {
           name: "リリースの確認",
           description,
-          goal: "リリースする",
+          progress_note: "リリース前",
           edited_by: "batch-sync",
         },
         { name: "担当の確認" },
@@ -1228,12 +1227,10 @@ test("MCP の単件・一括作成と更新で、複数行の説明と欄ごと�
         edited_at: expect.any(String),
       },
       progress_note: null,
-      goal: null,
     });
     expect(await getEdits(blank.id)).toEqual({
       description: null,
       progress_note: null,
-      goal: null,
     });
 
     await call("update_task", {
@@ -1246,10 +1243,10 @@ test("MCP の単件・一括作成と更新で、複数行の説明と欄ごと�
       tasks: [
         {
           task_id: multiple.id,
-          goal: "リリースを検証する",
+          progress_note: "リリースを検証する",
           edited_by: "new-batch",
         },
-        { task_id: single.id, goal: "完了する" },
+        { task_id: blank.id, description: "担当者を確認する" },
       ],
     });
     expect(await getEdits(single.id)).toEqual({
@@ -1259,11 +1256,18 @@ test("MCP の単件・一括作成と更新で、複数行の説明と欄ごと�
         edited_by: "second-sync",
         edited_at: expect.any(String),
       },
-      goal: { source: "mcp", edited_by: null, edited_at: expect.any(String) },
     });
     expect(await getEdits(multiple.id)).toMatchObject({
       description: { source: "mcp", edited_by: "batch-sync" },
-      goal: { source: "mcp", edited_by: "new-batch" },
+      progress_note: { source: "mcp", edited_by: "new-batch" },
+    });
+    expect(await getEdits(blank.id)).toMatchObject({
+      description: {
+        source: "mcp",
+        edited_by: null,
+        edited_at: expect.any(String),
+      },
+      progress_note: null,
     });
   } finally {
     await client.close();

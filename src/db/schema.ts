@@ -146,7 +146,7 @@ export type TaskFieldEdit = {
 };
 
 export type TaskFieldEdits = Partial<
-  Record<"description" | "progress_note" | "goal", TaskFieldEdit>
+  Record<"description" | "progress_note", TaskFieldEdit>
 >;
 
 /** 複数のスレッドをまとめる単位。1 つの環境に属する。 */

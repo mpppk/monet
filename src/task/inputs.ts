@@ -81,5 +81,5 @@ export const taskEditedBy = z
   .max(200)
   .optional()
   .describe(
-    "説明・進捗メモ・ゴールを書いた名前（例: todo-sync）。変更した欄にだけ記録する",
+    "説明・進捗メモを書いた名前（例: todo-sync）。変更した欄にだけ記録する",
   );

@@ -120,7 +120,6 @@ const snoozeText = (task: TaskRow) =>
 export const taskFieldEditsOf = (task: Pick<TaskRow, "fieldEdits">) => ({
   description: task.fieldEdits?.description ?? null,
   progress_note: task.fieldEdits?.progress_note ?? null,
-  goal: task.fieldEdits?.goal ?? null,
 });
 
 const taskText = (
