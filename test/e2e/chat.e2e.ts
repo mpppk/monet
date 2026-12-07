@@ -136,6 +136,47 @@ test("トークンを URL から消し、送信した発話に回答がストリ
   ).toBeVisible();
 });
 
+test("省略されたスレッド名にホバーすると全文を読める（#579）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  await send(page, "短いスレッド名");
+  await idle(page);
+  await newChat(page);
+  const longTitle =
+    "本番環境へのリリース手順と障害時の切り戻し手順について、担当者と確認項目を整理する".repeat(
+      2,
+    );
+  const id = new URL(page.url()).pathname.split("/").at(-1);
+  const response = await page.request.post("/orpc/chats/rename", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: { json: { id, title: longTitle } },
+  });
+  expect(response.ok()).toBe(true);
+  await page.reload();
+  await page.setViewportSize({ width: 980, height: 800 });
+  const header = page.getByRole("main").locator(":scope > header");
+  const title = header.locator(".truncate").filter({ hasText: longTitle });
+  const tooltip = header.locator('[role="tooltip"]');
+  await expect(tooltip).toHaveCount(1);
+  await expect(tooltip).toBeHidden();
+  await title.hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText(longTitle);
+
+  await page.setViewportSize({ width: 2300, height: 800 });
+  await expect(tooltip).toHaveCount(0);
+  await page.setViewportSize({ width: 980, height: 800 });
+  await expect(tooltip).toHaveCount(1);
+  await page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .getByRole("button", { name: "短いスレッド名", exact: true })
+    .click();
+  await header.getByText("短いスレッド名", { exact: true }).hover();
+  await expect(tooltip).toHaveCount(0);
+});
+
 test("質問の本文の URL をリンクにし、長い URL は吹き出しの幅で折り返す（#399）", async ({
   page,
 }) => {
@@ -2127,11 +2168,30 @@ test("ピン留めしたタスクはフィルタとアーカイブの条件を�
   await expect(pins).toContainText([second, first]);
   await expect(taskItem(page, second)).toHaveCount(1);
   await expect(
-    taskItem(page, second).getByRole("img", { name: "ピン留め中" }),
+    taskItem(page, second)
+      .getByRole("button", { name: /後からピン留めするタスク/, exact: false })
+      .getByRole("img", { name: "ピン留め中" }),
   ).toBeVisible();
+  await expect(
+    taskItem(page, second).locator("svg.lucide-layout-dashboard"),
+  ).toHaveCount(0);
+
+  await setGrouping(page, "タグごと");
+  await openTaskMenu(page, second, "ピン留めを解除");
+  await expect(
+    taskItem(page, second).locator("svg.lucide-layout-dashboard"),
+  ).toBeVisible();
+  await expect(
+    taskItem(page, second).getByRole("img", { name: "ピン留め中" }),
+  ).toHaveCount(0);
+  await openTaskMenu(page, second, "ピン留め");
+  await expect(pins).toContainText([second, first]);
 
   await setGrouping(page, "まとめない");
   await expect(pins).toContainText([second, first]);
+  await expect(
+    taskItem(page, second).getByRole("img", { name: "ピン留め中" }),
+  ).toBeVisible();
   await page.reload();
   await expect(pins).toContainText([second, first]);
 
@@ -8771,6 +8831,8 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
 
   // 新しい会話は未取得。開くだけでは送信しない
   await mainInput.fill("書きかけの質問");
+  await expect(toggle).toHaveText("");
+  await expect(toggle.locator("svg")).toBeVisible();
   await toggle.click();
   await expect(details).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");

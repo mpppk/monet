@@ -2860,16 +2860,15 @@ export const ChatView = ({
           <Button
             type="button"
             variant={detailsOpen ? "secondary" : "outline"}
-            size="sm"
-            className="gap-1.5 px-2"
+            size="icon"
+            className="size-8"
             data-session-details-toggle
+            aria-label="セッション詳細"
             aria-pressed={detailsOpen}
-            title="コンテキストの使用量・環境・タスクを右側に表示します"
+            title="セッション詳細"
             onClick={onToggleDetails}
           >
-            <Info className="size-4 text-muted-foreground" />
-            <span className="hidden sm:inline">セッション詳細</span>
-            <span className="sr-only sm:hidden">セッション詳細</span>
+            <Info className="text-muted-foreground" aria-hidden />
           </Button>
         )}
         {branches.length > 1 && (

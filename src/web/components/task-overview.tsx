@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   BookOpen,
   Check,
+  ChevronDown,
   ClipboardList,
   Loader2,
   MessageSquare,
@@ -33,6 +34,7 @@ import { TaskNotes, useTaskNotes } from "./task-notes.tsx";
 import { TaskPriorityIcon } from "./task-priority-icon.tsx";
 import { TaskDescription, TaskProgress } from "./task-progress.tsx";
 import { Button } from "./ui/button.tsx";
+import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 import { WikiPane } from "./wiki-pane.tsx";
 
 /**
@@ -242,6 +244,11 @@ export const TaskOverview = ({
   const [noteRevision, setNoteRevision] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 一覧が変わるたびに読み直す
   useEffect(() => setNoteRevision((revision) => revision + 1), [notes]);
+  const openAdditionalWiki =
+    task.wikiMode === "both" && task.environmentWikiId !== null
+      ? onOpenEnvironmentWiki
+      : undefined;
+  const openSingleWiki = task.wikiId !== null ? onOpenWiki : openAdditionalWiki;
   const overview = (
     <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
@@ -268,31 +275,29 @@ export const TaskOverview = ({
               <MessageSquare className="size-4" />
               新しいスレッド
             </Button>
-            {/* Wiki を使わない環境のタスクには出さない（#232）。併用時は両方を開ける（#550） */}
-            {task.wikiMode === "both" ? (
-              <>
-                {task.environmentWikiId !== null &&
-                  onOpenEnvironmentWiki !== undefined && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={onOpenEnvironmentWiki}
-                    >
-                      <BookOpen className="size-4" />
-                      環境の Wiki を開く
-                    </Button>
-                  )}
-                {task.taskWikiId !== null && (
-                  <Button size="sm" variant="outline" onClick={onOpenWiki}>
-                    <BookOpen className="size-4" />
-                    タスク限定 Wiki を開く
-                  </Button>
-                )}
-              </>
+            {openAdditionalWiki !== undefined && task.wikiId !== null ? (
+              <DropdownMenu
+                label="Wiki を開く"
+                icon={
+                  <>
+                    <BookOpen aria-hidden />
+                    Wiki を開く
+                    <ChevronDown aria-hidden />
+                  </>
+                }
+                align="start"
+                triggerClassName=""
+                triggerSize="sm"
+                triggerVariant="outline"
+                items={[
+                  { label: "環境の Wiki", onSelect: openAdditionalWiki },
+                  { label: "タスク限定 Wiki", onSelect: onOpenWiki },
+                ]}
+              />
             ) : (
-              task.wikiId !== null && (
-                <Button size="sm" variant="outline" onClick={onOpenWiki}>
-                  <BookOpen className="size-4" />
+              openSingleWiki !== undefined && (
+                <Button size="sm" variant="outline" onClick={openSingleWiki}>
+                  <BookOpen aria-hidden />
                   Wiki を開く
                 </Button>
               )

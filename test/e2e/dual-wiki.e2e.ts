@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { expect, type Page, test } from "./fixtures.ts";
 
 const TOKEN = "e2e-token";
@@ -61,14 +62,14 @@ test.describe("環境の Wiki とタスク限定 Wiki の併用（#550）", () =
     await settings.getByRole("button", { name: "閉じる" }).first().click();
 
     // 2. タスク概要から両方の Wiki を開け、それぞれに同名ノート「デプロイ手順」を作成できる
+    const openWiki = main.getByRole("button", { name: "Wiki を開く" });
+    const wikiMenu = main.getByRole("menu", { name: "Wiki を開く" });
+    await expect(openWiki).toHaveCount(1);
+    await openWiki.press("ArrowDown");
     await expect(
-      main.getByRole("button", { name: "環境の Wiki を開く" }),
-    ).toBeVisible();
-    await expect(
-      main.getByRole("button", { name: "タスク限定 Wiki を開く" }),
-    ).toBeVisible();
-
-    await main.getByRole("button", { name: "環境の Wiki を開く" }).click();
+      wikiMenu.getByRole("menuitem", { name: "環境の Wiki" }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/environment-wiki$/);
     await page.getByRole("button", { name: "新しいノート" }).click();
     await page
@@ -84,10 +85,18 @@ test.describe("環境の Wiki とタスク限定 Wiki の併用（#550）", () =
     const notesList = page.getByRole("navigation", { name: "ノート一覧" });
     await expect(notesList).toContainText("環境の Wiki");
 
-    // Wiki 画面内の切り替えボタンでタスク限定 Wiki へ移動し、同名ノートを作成
+    // 概要の編集モードからもタスク限定 Wiki を開ける
+    await page.goto(`/t/${taskA.id}#token=${TOKEN}`);
+    await main.getByRole("button", { name: "編集", exact: true }).click();
+    await openWiki.click();
+    await wikiMenu.getByRole("menuitem", { name: "タスク限定 Wiki" }).click();
+    await expect(page).toHaveURL(/\/wiki$/);
+    // Wiki 画面内の切り替えボタンも両方向に使える（#550）
     const switcher = page.getByRole("group", {
       name: "表示する Wiki の切り替え",
     });
+    await switcher.getByRole("button", { name: "環境の Wiki" }).click();
+    await expect(page).toHaveURL(/\/environment-wiki$/);
     await switcher.getByRole("button", { name: "タスク限定 Wiki" }).click();
     await expect(page).toHaveURL(/\/wiki$/);
     await page.getByRole("button", { name: "新しいノート" }).click();
@@ -197,4 +206,42 @@ test.describe("環境の Wiki とタスク限定 Wiki の併用（#550）", () =
       notesList.getByRole("button", { name: "暫定調査ログ" }),
     ).toHaveCount(0);
   });
+});
+
+test("Wiki が一つなら概要から直接開き、利用できる Wiki がなければボタンを出さない（#576）", async ({
+  page,
+}) => {
+  await open(page);
+  const environment = await apiPost<{ id: string }>(
+    page,
+    "environments/create",
+    {
+      name: "Wiki なしの環境",
+      directories: [tmpdir()],
+      wikiId: null,
+    },
+  );
+  const shared = await apiPost<{ id: string }>(page, "tasks/create", {
+    name: "環境の Wiki のみ",
+  });
+  const scoped = await apiPost<{ id: string }>(page, "tasks/create", {
+    name: "タスク限定 Wiki のみ",
+    environmentId: environment.id,
+  });
+  const openWiki = page
+    .getByRole("main")
+    .getByRole("button", { name: "Wiki を開く" });
+  await page.goto(`/t/${shared.id}#token=${TOKEN}`);
+  await openWiki.click();
+  await expect(page).toHaveURL(new RegExp(`/t/${shared.id}/wiki$`));
+
+  await page.goto(`/t/${scoped.id}#token=${TOKEN}`);
+  await expect(
+    page.getByRole("heading", { name: "タスク限定 Wiki のみ" }),
+  ).toBeVisible();
+  await expect(openWiki).toHaveCount(0);
+  await apiPost(page, "tasks/setWikiMode", { id: scoped.id, wikiMode: "task" });
+  await page.reload();
+  await openWiki.click();
+  await expect(page).toHaveURL(new RegExp(`/t/${scoped.id}/wiki$`));
 });
