@@ -6550,7 +6550,13 @@ test("Wiki を使わない環境を作り、あとから Wiki を使うように
   await page
     .getByRole("combobox", { name: "タスクの環境" })
     .selectOption({ label: "下調べ" });
-  await expect(page.getByText("Wiki は参照しません。")).toBeVisible();
+  const environmentHelp = page.getByRole("button", {
+    name: "タスクの環境の説明",
+  });
+  await environmentHelp.hover();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Wiki は参照しません。",
+  );
   await page.getByRole("button", { name: "作成" }).click();
   await expect(page).toHaveURL(/\/t\/.+/);
 
@@ -6592,9 +6598,11 @@ test("Wiki を使わない環境を作り、あとから Wiki を使うように
     settings.getByRole("radio", { name: "既存の Wiki を使う" }),
   ).toBeChecked();
   await settings.getByRole("radio", { name: "Wiki を使わない" }).check();
-  await expect(
-    settings.getByText("今の Wiki とノートは消えずに残り"),
-  ).toBeVisible();
+  await settings.getByRole("button", { name: "環境の Wikiの説明" }).hover();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "今の Wiki とノートは消えずに残り",
+  );
+  await page.mouse.move(0, 0);
   await settings.getByRole("button", { name: "保存", exact: true }).click();
   await expect(settings).toHaveCount(0);
   await environmentRow(page, "下調べ").hover();

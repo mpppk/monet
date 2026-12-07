@@ -156,7 +156,7 @@ export const PathGraphDialog = ({
     open={open}
     onOpenChange={onOpenChange}
     title="経路をグラフで表示"
-    description="メインから開いたカラムの経路です。塗りつぶした線とノードが、いま表示している経路です。ノードを選ぶと、その経路に切り替えます。"
+    help="メインから開いたカラムの経路です。塗りつぶした線とノードが、いま表示している経路です。ノードを選ぶと、その経路に切り替えます。"
     className="max-w-xl"
   >
     <div className="max-h-[60dvh] overflow-auto">

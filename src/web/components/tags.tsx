@@ -370,7 +370,7 @@ export const TagsDialog = ({
         if (!next) onClose();
       }}
       title="タグ"
-      description="タスクを環境をまたいで分類するタグです。タグの説明は、タスクを作ったときの自動割り当ての判断材料になります。"
+      help="タスクを環境をまたいで分類するタグです。タグの説明は、タスクを作ったときの自動割り当ての判断材料になります。"
       className="max-w-xl"
     >
       <label className="flex items-center gap-2 text-sm">

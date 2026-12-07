@@ -6,6 +6,7 @@ import type { ApiClient } from "../lib/orpc.ts";
 import type { Theme } from "../lib/theme.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 const THEMES: { value: Theme; label: string }[] = [
   { value: "light", label: "ライト" },
@@ -111,14 +112,16 @@ const TaskEventsSection = ({
   };
   return (
     <section aria-label="タスク管理スレッド" className="grid gap-2 text-sm">
-      <h3 className="font-medium">タスク管理スレッド</h3>
-      <p id={helpId} className="text-muted-foreground text-xs">
-        {[
-          "タスクの状態・進捗メモ・ゴールを保存するたびに、変更の前後の値を、そのタスクのタスク管理スレッドへ Claude Code の入力として自動で送ります（タスク画面・カンバン・コマンドパレット・MCP・ゴールの実行のどれから変えても送ります）。",
-          "タスク管理スレッドはタスクごとに作り、タスクの概要の「タスク管理スレッドを開く」から開けます。",
-          "Claude Code の UserPromptSubmit フックや、下のスキルで後処理できます。",
-        ].join("")}
-      </p>
+      <div className="flex items-center gap-1.5">
+        <h3 className="font-medium">タスク管理スレッド</h3>
+        <HelpTooltip label="タスク管理スレッド" descriptionId={helpId}>
+          {[
+            "タスクの状態・進捗メモ・ゴールを保存するたびに、変更の前後の値を、そのタスクのタスク管理スレッドへ Claude Code の入力として自動で送ります（タスク画面・カンバン・コマンドパレット・MCP・ゴールの実行のどれから変えても送ります）。",
+            "タスク管理スレッドはタスクごとに作り、タスクの概要の「タスク管理スレッドを開く」から開けます。",
+            "Claude Code の UserPromptSubmit フックや、下のスキルで後処理できます。",
+          ].join("")}
+        </HelpTooltip>
+      </div>
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
@@ -183,36 +186,36 @@ const StartGoalOnCreateSettings = ({
   return (
     <section aria-label="タスクの作成" className="grid gap-2 text-sm">
       <h3 className="font-medium">タスクの作成</h3>
-      <label className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={enabled ?? false}
-          disabled={enabled === undefined}
-          aria-describedby={helpId}
-          onChange={(event) => {
-            const next = event.target.checked;
-            const previous = enabled;
-            changes.current += 1;
-            setEnabled(next);
-            setError(undefined);
-            api.preferences
-              .setStartGoalOnCreate({ enabled: next })
-              .catch(() => {
-                setEnabled(previous);
-                setError("設定を保存できませんでした。");
-              });
-          }}
-        />
-        <span className="grid gap-0.5">
+      <div className="flex items-center gap-1.5">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={enabled ?? false}
+            disabled={enabled === undefined}
+            aria-describedby={helpId}
+            onChange={(event) => {
+              const next = event.target.checked;
+              const previous = enabled;
+              changes.current += 1;
+              setEnabled(next);
+              setError(undefined);
+              api.preferences
+                .setStartGoalOnCreate({ enabled: next })
+                .catch(() => {
+                  setEnabled(previous);
+                  setError("設定を保存できませんでした。");
+                });
+            }}
+          />
           タスク作成時に作業を開始
-          <span id={helpId} className="text-muted-foreground text-xs">
-            作成ダイアログでゴール付きのタスクを作ると、そのタスクのスレッドを作り、ゴールに向けて
-            Claude Code
-            が作業を始めます（ゴールの「実行」と同じ）。ゴールが空ならタスクだけを作ります。
-          </span>
-        </span>
-      </label>
+        </label>
+        <HelpTooltip label="タスク作成時に作業を開始" descriptionId={helpId}>
+          作成ダイアログでゴール付きのタスクを作ると、そのタスクのスレッドを作り、ゴールに向けて
+          Claude Code
+          が作業を始めます（ゴールの「実行」と同じ）。ゴールが空ならタスクだけを作ります。
+        </HelpTooltip>
+      </div>
       {error !== undefined && (
         <p role="alert" className="text-destructive text-xs">
           {error}
@@ -265,13 +268,18 @@ const RelatedLinkPatternsSettings = ({
   };
   return (
     <section aria-label="関連リンクの折りたたみ" className="grid gap-2 text-sm">
-      <label htmlFor={id} className="font-medium">
-        関連リンクを折りたたむ URL パターン
-      </label>
-      <p id={hintId} className="text-muted-foreground text-xs">
-        1 行に 1 件。* は任意の文字列に一致します。# を省くと同じ URL
-        の行リンクなども対象になります。
-      </p>
+      <div className="flex items-center gap-1.5">
+        <label htmlFor={id} className="font-medium">
+          関連リンクを折りたたむ URL パターン
+        </label>
+        <HelpTooltip
+          label="関連リンクを折りたたむ URL パターン"
+          descriptionId={hintId}
+        >
+          1 行に 1 件。* は任意の文字列に一致します。# を省くと同じ URL
+          の行リンクなども対象になります。
+        </HelpTooltip>
+      </div>
       <textarea
         id={id}
         aria-describedby={hintId}
@@ -335,7 +343,6 @@ export const GeneralSettingsDialog = ({
       if (!next) onClose();
     }}
     title="一般"
-    description="monet 全体の設定です。"
   >
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 text-sm">
       <dt className="text-muted-foreground">monet バージョン</dt>

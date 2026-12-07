@@ -88,10 +88,9 @@ export const TaskStatusDialog = ({
       }}
       title="進捗の状態を変更"
       description={
-        task === undefined
-          ? undefined
-          : `「${task.name}」の状態を変更します。更新イベントを送る設定なら、変更のあとに理由を添えてタスク管理スレッドへ送ります。`
+        task === undefined ? undefined : `「${task.name}」の状態を変更します。`
       }
+      help="更新イベントを送る設定なら、変更のあとに理由を添えてタスク管理スレッドへ送ります。"
     >
       {/* ⌘/Ctrl+Enter で送る（中の入力欄からのキー入力を受ける） */}
       <form className="grid gap-4" onSubmit={onSubmit} onKeyDown={onKeyDown}>

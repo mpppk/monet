@@ -34,6 +34,7 @@ import { cn } from "../lib/utils.ts";
 import { TaskSnooze } from "./task-snooze.tsx";
 import { Button } from "./ui/button.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 export const TaskStatusBadge = ({ status }: { status: TaskStatus }) => (
   <span
@@ -453,9 +454,13 @@ export const TaskProgress = ({
         )}
       </div>
       <div className="flex flex-col gap-3">
-        <label className="flex items-start gap-3 text-sm">
-          <span className="mt-2 w-24 shrink-0 text-muted-foreground">
+        <div className="flex items-start gap-3 text-sm">
+          <span className="mt-2 flex w-24 shrink-0 items-center gap-1 text-muted-foreground">
             ゴール
+            <HelpTooltip label="ゴール" descriptionId="task-goal-help">
+              達成したかを判定できる条件を書きます（入力は自動で保存します）。編集を終えると、ゴールの横の「実行」で
+              Claude がこのゴールに向けて作業します。
+            </HelpTooltip>
           </span>
           <span className="flex flex-1 flex-col gap-1">
             <textarea
@@ -471,13 +476,8 @@ export const TaskProgress = ({
               }}
               onBlur={() => void saver.flush()}
             />
-            <span id="task-goal-help" className="text-muted-foreground text-xs">
-              {
-                "達成したかを判定できる条件を書きます（入力は自動で保存します）。編集を終えると、ゴールの横の「実行」で Claude がこのゴールに向けて作業します。"
-              }
-            </span>
           </span>
-        </label>
+        </div>
         {/* 編集モードでは「実行」「再実行」を出さず、実行中の停止とスレッドへの移動だけを出す（#392） */}
         <div className="pl-27">
           <GoalRun goalRun={goalRun} canRun={false} onOpenChat={onOpenChat} />
