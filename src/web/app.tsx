@@ -238,8 +238,9 @@ const GROUPING_ICONS: Record<SidebarGrouping, ReactNode> = {
 };
 
 /**
- * コマンドパレットの、左ペインのタスクのまとめ方を切り替える操作（#537）。適用中の絞り込みの
- * まとめ方だけを変え（未保存の変更になる）、左ペインを開く。いまのまとめ方には「選択中」と印を付ける。
+ * コマンドパレットの、左ペインのタスクのまとめ方を切り替える操作（#537）。トップレベルには
+ * 「タスクのグルーピング」を 1 件だけ出し、選ぶと 2 段目の一覧でまとめ方を選ぶ（#548）。
+ * 適用中の絞り込みのまとめ方だけを変え（未保存の変更になる）、左ペインを開く。いまのまとめ方には「選択中」と印を付ける。
  */
 const groupingCommands = (
   target: SavedFilterSwitchTarget | undefined,
@@ -247,28 +248,42 @@ const groupingCommands = (
 ): CommandItem[] => {
   if (target === undefined) return [];
   const order: readonly SidebarGrouping[] = ["environment", "tag", "none"];
-  return order.map((grouping): CommandItem => {
-    const current = grouping === target.grouping;
-    return {
-      id: `grouping:${grouping}`,
-      label: SIDEBAR_GROUPING_COMMAND_LABELS[grouping],
-      detail: current ? "選択中" : undefined,
-      keywords: [
-        "まとめ方",
-        "まとめる",
-        "グループ",
-        "左ペイン",
-        "フィルタ",
-        SIDEBAR_GROUPING_LABELS[grouping],
-        "group",
-      ],
-      icon: current ? <Check /> : GROUPING_ICONS[grouping],
-      run: () => {
-        target.setGrouping(grouping);
-        showSidebar();
+  const keywords = [
+    "グルーピング",
+    "グループ",
+    "まとめ方",
+    "まとめる",
+    "左ペイン",
+    "フィルタ",
+    "group",
+  ];
+  return [
+    {
+      id: "grouping",
+      label: "タスクのグルーピング",
+      detail: SIDEBAR_GROUPING_LABELS[target.grouping],
+      keywords: [...keywords, ...order.map((g) => SIDEBAR_GROUPING_LABELS[g])],
+      icon: GROUPING_ICONS[target.grouping],
+      submenu: {
+        placeholder: "まとめ方を入力（例: タグ）",
+        items: order.map((grouping): CommandItem => {
+          const current = grouping === target.grouping;
+          return {
+            id: `grouping:${grouping}`,
+            label: SIDEBAR_GROUPING_LABELS[grouping],
+            detail: current ? "選択中" : undefined,
+            keywords: [SIDEBAR_GROUPING_COMMAND_LABELS[grouping], ...keywords],
+            icon: current ? <Check /> : GROUPING_ICONS[grouping],
+            run: () => {
+              target.setGrouping(grouping);
+              showSidebar();
+            },
+          };
+        }),
       },
-    };
-  });
+      run: () => {},
+    },
+  ];
 };
 
 export const App = ({ api }: { api: ApiClient }) => {
