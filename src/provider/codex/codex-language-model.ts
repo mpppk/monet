@@ -19,6 +19,7 @@ import type {
 } from "@ai-sdk/provider";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
+import type { StdioMcpServer } from "../../mcp/command.ts";
 import { readCallOptions } from "../call-options.ts";
 import { collectStream } from "../collect-stream.ts";
 import { extractLatestUserPrompt } from "../convert-prompt.ts";
@@ -41,6 +42,8 @@ export type CodexProviderSettings = {
   canUseTool?: CanUseTool;
   /** 開発者向けの指示（出典の付け方など）。 */
   appendSystemPrompt?: string;
+  /** 標準入出力でつなぐ MCP サーバ（タスク管理スレッドの monet のツール。#554）。 */
+  mcpServers?: Record<string, StdioMcpServer>;
 };
 
 type Item = { type: string; id: string } & Record<string, unknown>;
@@ -472,13 +475,21 @@ export class CodexLanguageModel implements LanguageModelV4 {
             ...(settings.appendSystemPrompt === undefined
               ? {}
               : { developerInstructions: settings.appendSystemPrompt }),
-            ...(call.additionalDirectories === undefined
+            ...(call.additionalDirectories === undefined &&
+            settings.mcpServers === undefined
               ? {}
               : {
                   config: {
-                    sandbox_workspace_write: {
-                      writable_roots: call.additionalDirectories,
-                    },
+                    ...(call.additionalDirectories === undefined
+                      ? {}
+                      : {
+                          sandbox_workspace_write: {
+                            writable_roots: call.additionalDirectories,
+                          },
+                        }),
+                    ...(settings.mcpServers === undefined
+                      ? {}
+                      : { mcp_servers: settings.mcpServers }),
                   },
                 }),
           };

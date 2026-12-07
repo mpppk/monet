@@ -21,6 +21,7 @@ export type CommandItem = PaletteCommand & {
   /**
    * 選ぶと、パレットを閉じずにこの一覧（2 段目）に切り替える（#476）。run は使わない。
    * 2 段目でも同じように絞り込み・上下キー・Enter で選び、入力が空のときの Backspace で戻る。Esc はパレットを閉じる（#555）。
+   * 2 段目の候補も submenu を持てる（AI を選んでからモデルを選ぶなど。#554）。
    */
   submenu?: CommandSubmenu;
 };
@@ -60,12 +61,14 @@ export const CommandPalette = ({
 }) => {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  /** 開いている 2 段目の一覧の元の操作（#476）。1 段目なら undefined。 */
-  const [parent, setParent] = useState<CommandItem>();
+  /** 開いている 2 段目以降の一覧の元の操作（#476・#554）。浅い順。1 段目なら空。 */
+  const [path, setPath] = useState<readonly CommandItem[]>([]);
+  const parent = path.at(-1);
   /** 2 段目の一覧を直接開いたか（#510）。そのときは 1 段目に戻らない。 */
   const [direct, setDirect] = useState(false);
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   /** 閉じたあとに実行する操作。 */
   const pending = useRef<CommandItem | undefined>(undefined);
   /** 開く前にフォーカスしていた要素（何もせずに閉じたら戻す）。 */
@@ -89,24 +92,29 @@ export const CommandPalette = ({
               command.submenu !== undefined &&
               command.disabled !== true,
           );
-    setParent(initial);
+    setPath(initial === undefined ? [] : [initial]);
     setDirect(initial !== undefined);
   }, [open, initialSubmenu]);
 
-  /** 2 段目から 1 段目に戻る。元の操作を選んだ状態にする。 */
+  /** 直接開いた 2 段目（#510）にいるか。そこからは 1 段目に戻らない。 */
+  const atDirectRoot = direct && path.length === 1;
+
+  /** 1 つ浅い一覧に戻る。元の操作を選んだ状態にする。 */
   const back = () => {
     if (parent === undefined) return;
-    if (direct) {
+    if (atDirectRoot) {
       onOpenChange(false);
       return;
     }
-    setParent(undefined);
+    const rest = path.slice(0, -1);
+    setPath(rest);
     setQuery("");
     // 一覧は作り直されることがある（ポーリングでの更新など）ので、同じ id の操作を探す
+    const siblings = rest.at(-1)?.submenu?.items ?? commands;
     setActive(
       Math.max(
         0,
-        commands.findIndex((command) => command.id === parent.id),
+        siblings.findIndex((command) => command.id === parent.id),
       ),
     );
   };
@@ -122,9 +130,11 @@ export const CommandPalette = ({
   const run = (command: CommandItem) => {
     if (command.disabled === true) return;
     if (command.submenu !== undefined) {
-      setParent(command);
+      setPath((current) => [...current, command]);
       setQuery("");
       setActive(0);
+      // クリックで選んでも、続けて候補を絞り込めるよう検索欄に戻す
+      input.current?.focus();
       return;
     }
     pending.current = command;
@@ -140,11 +150,11 @@ export const CommandPalette = ({
       onOpenChange(false);
       return;
     }
-    // 2 段目で入力が空なら、Backspace でも 1 段目に戻る（#476）。直接開いた 2 段目（#510）では何もしない
+    // 2 段目以降で入力が空なら、Backspace で 1 つ浅い一覧に戻る（#476）。直接開いた 2 段目（#510）では何もしない
     if (
       event.key === "Backspace" &&
       parent !== undefined &&
-      !direct &&
+      !atDirectRoot &&
       query === ""
     ) {
       event.preventDefault();
@@ -227,16 +237,18 @@ export const CommandPalette = ({
               aria-hidden
               className="size-4 shrink-0 text-muted-foreground"
             />
-            {parent !== undefined && (
+            {path.map((item) => (
               <span
+                key={item.id}
                 data-palette-parent
-                className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-xs"
+                className="flex min-w-0 shrink items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-xs"
               >
-                {parent.label}
-                <ChevronRight aria-hidden className="size-3" />
+                <span className="truncate">{item.label}</span>
+                <ChevronRight aria-hidden className="size-3 shrink-0" />
               </span>
-            )}
+            ))}
             <input
+              ref={input}
               type="text"
               role="combobox"
               aria-label={
@@ -338,7 +350,7 @@ export const CommandPalette = ({
             で
             {parent === undefined
               ? "実行"
-              : direct
+              : atDirectRoot
                 ? "決定・Esc で閉じる"
                 : "決定・Backspace で戻る・Esc で閉じる"}
             ・{MODIFIER_LABEL}K で開閉

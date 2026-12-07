@@ -26,6 +26,7 @@ import {
   type IsDirectory,
   isDirectoryOnDisk,
 } from "../environment/directories.ts";
+import type { StdioMcpServer } from "../mcp/command.ts";
 import {
   type ClaudeCodeProviderMetadata,
   PROVIDER_NAME,
@@ -269,8 +270,18 @@ export const createChatService = (deps: {
       onSubagentEvent?: (event: SubagentSdkEvent) => void;
       /** システムプロンプトに足す指示（出典の付け方。#258）。 */
       appendSystemPrompt?: string;
+      /** Claude Code 以外の AI に渡す、標準入出力の MCP サーバ（#554）。 */
+      stdioMcpServers?: Record<string, StdioMcpServer>;
     },
   ) => LanguageModelV4;
+  /**
+   * Claude Code 以外の AI の会話に渡す、標準入出力の MCP サーバ（#554。タスク管理スレッドの monet のツール）。
+   * in-process の MCP サーバ（taskTools・chatTools など）は Claude Code にしか渡せないので、その代わりに使う。
+   */
+  stdioTools?: (scope: {
+    chatId: string;
+    agent: AgentId;
+  }) => Record<string, StdioMcpServer> | undefined;
   /**
    * タスクの会話で、Claude がタスクの Wiki を読み書きする MCP サーバ。
    * Wiki ページにひも付く会話なら pageId を渡す。無い・undefined を返すときは、ツールなしで生成する。
@@ -508,11 +519,17 @@ export const createChatService = (deps: {
                 .filter((text) => text !== undefined && text.trim() !== "")
                 .join("\n\n");
           const subagents = new SubagentTracker();
+          const agent = params.agent ?? "claude-code";
+          const stdioMcpServers =
+            agent === "claude-code"
+              ? undefined
+              : deps.stdioTools?.({ chatId: params.chatId, agent });
           const result = streamText({
             model: deps.languageModel(params.model, {
-              agent: params.agent ?? "claude-code",
+              agent,
               canUseTool,
               ...(mcpServers === undefined ? {} : { mcpServers }),
+              ...(stdioMcpServers === undefined ? {} : { stdioMcpServers }),
               // 根拠にした資料を、本文の該当箇所に出典として付けてもらう（#258）。
               // タスクに触れるときは、そのタスクへのリンクにしてもらう（#363）
               appendSystemPrompt: `${CITATION_INSTRUCTIONS}\n${TASK_LINK_INSTRUCTIONS}`,

@@ -34,6 +34,7 @@ import { createSessionSync } from "../../src/chat/session-sync.ts";
 /** E2E のサーバで同時に生成できる会話の数。 */
 const E2E_MAX_CONCURRENT = 3;
 
+import { resolveAgentDefaults } from "../../src/chat/agent-defaults.ts";
 import { createTaskContextBuilder } from "../../src/chat/task-context.ts";
 import {
   createThreadRetitler,
@@ -114,6 +115,7 @@ import {
 } from "../../src/task/task-draft.ts";
 import {
   chatIsManager,
+  createManagerChatDefaults,
   createTaskEventPublisherForDb,
   createTaskEventService,
   createTaskEventSettingsRepository,
@@ -343,7 +345,18 @@ const autoCompaction = createAutoCompactionScheduler({
   // 1 時間のキャッシュの予約を E2E では約 2.5 秒後に試す。
   now: () => Date.now() + 55 * 60 * 1000 - 2500,
 });
-queueDispatcher = createQueueDispatcher({ queue, registry, chatService });
+queueDispatcher = createQueueDispatcher({
+  queue,
+  registry,
+  chatService,
+  // タスク管理スレッドは、送る時点の既定の AI とモデルで送る（#554）
+  beforeSend: createManagerChatDefaults({
+    chats,
+    // preferences は下で作る（送るときに読む）
+    defaults: () => preferences.runDefaults(),
+    resolve: (defaults) => resolveAgentDefaults(defaults, TEST_AGENTS),
+  }),
+});
 dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
 const taskEvents = createTaskEventService({
   settings: taskEventSettings,
@@ -485,6 +498,7 @@ autoStarter = createTaskAutoStarter({
   startRecommendation: createRecommendationStarter({
     recommendations,
     preferences,
+    agents: { get: () => TEST_AGENTS, ready: Promise.resolve() },
     chatService,
     environments,
     cwd: "/e2e",

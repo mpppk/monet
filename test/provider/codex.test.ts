@@ -212,6 +212,43 @@ describe("Codex の LanguageModel（#265）", () => {
     expect(parts.some((p) => p.type === "raw")).toBe(false);
   });
 
+  test("タスク管理スレッドの monet のツール（#554）を、thread/resume の config で MCP サーバとして渡す", async () => {
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "thread/resume") {
+        return { thread: { id: message.params.threadId } };
+      }
+      if (message.method === "turn/start") {
+        setTimeout(
+          () =>
+            send({
+              method: "turn/completed",
+              params: {
+                threadId: "saved",
+                turn: { id: "t", status: "completed", error: null },
+              },
+            }),
+          0,
+        );
+        return { turn: { id: "t" } };
+      }
+      return undefined;
+    });
+    const monet = {
+      command: "/usr/local/bin/monet",
+      args: ["mcp"],
+      env: { MONET_DB: "/data/db.sqlite" },
+    };
+    await collect(
+      createCodex({ spawn: server.spawn, mcpServers: { monet } })("default"),
+      { sessionId: "saved", additionalDirectories: ["/extra"] },
+    );
+    const resume = server.requests.find((r) => r.method === "thread/resume");
+    expect(resume?.params.config).toEqual({
+      sandbox_workspace_write: { writable_roots: ["/extra"] },
+      mcp_servers: { monet },
+    });
+  });
+
   test("コマンド実行の承認を Monet の承認に回し、Bash のツールとして出す", async () => {
     const asked: { toolName: string; input: unknown }[] = [];
     const canUseTool: CanUseTool = async (toolName, input) => {

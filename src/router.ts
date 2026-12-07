@@ -599,7 +599,7 @@ const environmentDto = (
  */
 /**
  * 推奨アクションを作り、1 件目を新しいスレッドで実行する（#483）。推奨アクションを使えない構成なら始めない。
- * 新しいスレッドのモデルと effort は、最後に選んだもの（ゴールの実行と同じ）。
+ * 新しいスレッドの AI とモデルは、始める時点の既定の AI とモデル（#554）。
  */
 const startRecommendedAction = async (
   context: RouterContext,
@@ -610,6 +610,7 @@ const startRecommendedAction = async (
   const started = await createRecommendationStarter({
     recommendations,
     preferences: context.preferences,
+    agents: context.agents,
     chatService: context.chatService,
     environments: context.environments,
     cwd: context.cwd,
@@ -2719,6 +2720,35 @@ export const router = {
     chatDefaults: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.chatDefaults(), ERROR_CODES),
     ),
+    /** コマンドパレットで選んだ既定の AI とモデル（#554）。まだ選んでいなければ null。 */
+    agentDefaults: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.agentDefaults(), ERROR_CODES),
+    ),
+    /** 既定の AI とモデルを変える（#554）。使えない AI は選べない。 */
+    setAgentDefaults: base
+      .input(
+        z.object({
+          agent: z.enum(AGENT_IDS),
+          model: sendSettings.model.unwrap(),
+          effort: sendSettings.effort.unwrap(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          Result.pipe(
+            requireAgent(context, input.agent),
+            Result.andThen(() => context.preferences.saveAgentDefaults(input)),
+          ),
+          ERROR_CODES,
+        );
+      }),
+    /** 既定の AI とモデルを未設定に戻す（#554）。 */
+    clearAgentDefaults: base.handler(async ({ context }) => {
+      await unwrapForOrpc(
+        context.preferences.clearAgentDefaults(),
+        ERROR_CODES,
+      );
+    }),
     /** モデルか effort を利用者が選び直したときに呼ぶ。 */
     setChatDefaults: base
       .input(

@@ -10,6 +10,10 @@
  * - 始められなくてもタスクは残し、理由をタスク概要に出す
  */
 import { Result } from "@praha/byethrow";
+import { ErrorFactory } from "@praha/error-factory";
+import type { AgentStatuses } from "../agents/status.ts";
+import { resolveAgentDefaults } from "../chat/agent-defaults.ts";
+import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatService } from "../chat/chat-service.ts";
 import type { EnvironmentRepository } from "../db/environment-repository.ts";
 import type { PreferencesRepository } from "../db/preferences-repository.ts";
@@ -54,9 +58,17 @@ export type AutoStartRequester = ReturnType<typeof createAutoStartRequester>;
 /** 同時生成の上限に当たった（待ちに戻して、あとで始め直す）。 */
 const isBusy = (error: Error) => error.name === "TooManyRunnersError";
 
+/** 既定の AI（#554）が使えないので、推奨アクションの自動実行を始めなかった。 */
+export class AutoStartAgentUnavailableError extends ErrorFactory({
+  name: "AutoStartAgentUnavailableError",
+  message: (fields) => fields.detail,
+  fields: ErrorFactory.fields<{ detail: string }>(),
+}) {}
+
 /**
  * 推奨アクションを作り、1 件目を新しいスレッドで送る（#483）。画面からの作成と MCP からの作成で共用する。
- * 新しいスレッドのモデルと effort は、最後に選んだもの（ゴールの実行と同じ）。
+ * 新しいスレッドの AI とモデルは、始める時点の既定の AI とモデル（#554。未設定なら Claude Code と
+ * 最後に選んだモデル）。既定の AI が使えなければ、推奨アクションを作らずに理由を返す。
  */
 export const createRecommendationStarter =
   (deps: {
@@ -64,18 +76,30 @@ export const createRecommendationStarter =
       RecommendationService,
       "generateNow" | "keepForCurrentMaterial" | "recordRun"
     >;
-    preferences: Pick<PreferencesRepository, "chatDefaults">;
+    preferences: Pick<PreferencesRepository, "runDefaults">;
+    /** AI の状態（既定の AI が使えるか・モデルが一覧にあるかを確かめる）。起動直後は調べ終わるのを待つ。 */
+    agents?: { get: () => AgentStatuses; ready: Promise<unknown> } | undefined;
     chatService: Pick<ChatService, "startInTask">;
     environments: Pick<EnvironmentRepository, "directoriesOfTask">;
     /** タスクの環境にディレクトリが無いときの作業ディレクトリ。 */
     cwd: string;
   }) =>
   async (taskId: string) => {
-    const defaults = deps.preferences.chatDefaults();
-    const saved =
-      Result.isSuccess(defaults) && defaults.value !== null
-        ? defaults.value
-        : undefined;
+    const loaded = deps.preferences.runDefaults();
+    const saved: AgentDefaults = Result.isSuccess(loaded)
+      ? loaded.value
+      : agentDefaultsOf(null, null);
+    if (saved.agent !== "claude-code") await deps.agents?.ready;
+    const resolved =
+      deps.agents === undefined
+        ? Result.succeed(saved)
+        : resolveAgentDefaults(saved, deps.agents.get());
+    if (Result.isFailure(resolved)) {
+      return Result.fail(
+        new AutoStartAgentUnavailableError({ detail: resolved.error }),
+      );
+    }
+    const settings = resolved.value;
     const started = await startWithRecommendation({
       generate: () => deps.recommendations.generateNow(taskId),
       startChat: (prompt) =>
@@ -87,14 +111,14 @@ export const createRecommendationStarter =
               chatId: crypto.randomUUID(),
               taskId,
               cwd,
+              agent: settings.agent,
               message: {
                 id: crypto.randomUUID(),
                 role: "user",
                 parts: [{ type: "text", text: prompt }],
               },
-              ...(saved === undefined
-                ? {}
-                : { model: saved.model, effort: saved.effort }),
+              model: settings.model,
+              effort: settings.effort,
             }),
           ),
           Result.map((runner) => ({ chatId: runner.chatId })),

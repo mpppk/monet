@@ -15,6 +15,7 @@ import {
   type SessionOptionsBase,
 } from "@microsoft/copilot-sdk";
 import { Result } from "@praha/byethrow";
+import type { StdioMcpServer } from "../../mcp/command.ts";
 import { readCallOptions } from "../call-options.ts";
 import { collectStream } from "../collect-stream.ts";
 import { extractLatestUserPrompt } from "../convert-prompt.ts";
@@ -24,6 +25,8 @@ type CopilotSettings = {
   createClient: CreateCopilotClient;
   canUseTool?: CanUseTool | undefined;
   appendSystemPrompt?: string | undefined;
+  /** 標準入出力でつなぐ MCP サーバ（タスク管理スレッドの monet のツール。#554）。 */
+  mcpServers?: Record<string, StdioMcpServer> | undefined;
 };
 
 type StreamPart = LanguageModelV4StreamPart;
@@ -350,6 +353,17 @@ export class CopilotLanguageModel implements LanguageModelV4 {
               systemMessage: {
                 mode: "append",
                 content: this.settings.appendSystemPrompt,
+              },
+            }),
+        ...(this.settings.mcpServers === undefined
+          ? {}
+          : {
+              mcp: {
+                servers: Object.fromEntries(
+                  Object.entries(this.settings.mcpServers).map(
+                    ([name, server]) => [name, { type: "stdio", ...server }],
+                  ),
+                ),
               },
             }),
         events: { streaming: true, includeSubAgentStreamingEvents: false },

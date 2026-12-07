@@ -31,9 +31,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { resolveChatDefaults } from "../chat/chat-defaults.ts";
+import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
 import type { ChatDto, EnvironmentDto, TaskDto, WikiDto } from "../router.ts";
+import {
+  agentDefaultsCommand,
+  agentDefaultsLabel,
+} from "./components/agent-defaults-command.tsx";
+import { defaultRunOf } from "./components/agent-picker.tsx";
 import { ChatWorkspace } from "./components/chat-workspace.tsx";
 import {
   type CommandItem,
@@ -123,6 +128,7 @@ import {
 } from "./lib/thread-filter.ts";
 import { useUnreadChats } from "./lib/unread.ts";
 import { useWikiPages } from "./lib/use-wiki-pages.ts";
+import { cn } from "./lib/utils.ts";
 
 type Status = Awaited<ReturnType<ApiClient["system"]["status"]>>;
 
@@ -763,9 +769,15 @@ export const App = ({ api }: { api: ApiClient }) => {
       select(blank.id);
       return blank.id;
     }
+    // 既定の AI とモデル（#554。使えなければ Claude Code と最後に選んだモデル）で作る
     const chat = await api.chats.create({
       taskId: owner,
-      ...resolveChatDefaults(chatDefaults.defaults, models),
+      ...defaultRunOf(
+        status?.agents,
+        chatDefaults.defaults,
+        models,
+        chatDefaults.agentDefaults,
+      ),
     });
     await refreshChats();
     select(chat.id);
@@ -860,6 +872,35 @@ export const App = ({ api }: { api: ApiClient }) => {
     ];
   };
   /** コマンドパレットの操作（#243）。どれも画面にある同じ操作と同じ処理を使う。 */
+  /** 既定の AI とモデル（#554）を保存した・保存できなかったことを、少しのあいだ画面の下に出す。 */
+  const [agentDefaultsNotice, setAgentDefaultsNotice] = useState<{
+    tone: "info" | "error";
+    text: string;
+  }>();
+  useEffect(() => {
+    if (agentDefaultsNotice === undefined) return;
+    const timer = setTimeout(() => setAgentDefaultsNotice(undefined), 6000);
+    return () => clearTimeout(timer);
+  }, [agentDefaultsNotice]);
+  const chooseAgentDefaults = async (next: AgentDefaults | null) => {
+    try {
+      await chatDefaults.setAgentDefaults(next);
+      setAgentDefaultsNotice({
+        tone: "info",
+        text:
+          next === null
+            ? "デフォルトで使うAI・モデルを初期値（Claude Code と、最後に選んだモデル）に戻しました。"
+            : `デフォルトで使うAI・モデルを「${agentDefaultsLabel(next, status?.agents, models)}」にしました。`,
+      });
+    } catch (failure) {
+      setAgentDefaultsNotice({
+        tone: "error",
+        text: `デフォルトで使うAI・モデルを保存できませんでした: ${
+          failure instanceof Error ? failure.message : String(failure)
+        }`,
+      });
+    }
+  };
   const commands: CommandItem[] = [
     {
       id: "new-thread",
@@ -962,6 +1003,17 @@ export const App = ({ api }: { api: ApiClient }) => {
             run: () => void regenerateTitle(titleTarget),
           } satisfies CommandItem,
         ]),
+    // 新規スレッド・タスク管理スレッド・推奨アクションの自動実行に使う AI とモデル（#554）
+    agentDefaultsCommand({
+      current: agentDefaultsOf(
+        chatDefaults.agentDefaults,
+        chatDefaults.defaults,
+      ),
+      explicit: chatDefaults.agentDefaults != null,
+      agents: status?.agents,
+      claudeModels: models,
+      onChoose: (next) => void chooseAgentDefaults(next),
+    }),
     // 開いているスレッドの所属タスクを変える（#476）。タスク管理スレッドでは出さない
     ...(isManagerThread
       ? []
@@ -1630,6 +1682,30 @@ export const App = ({ api }: { api: ApiClient }) => {
               commands={commands}
               initialSubmenu={palette.submenu}
             />
+            {agentDefaultsNotice !== undefined && (
+              <div
+                role={agentDefaultsNotice.tone === "error" ? "alert" : "status"}
+                className={cn(
+                  "fixed bottom-4 left-1/2 z-50 flex max-w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm shadow-lg",
+                  agentDefaultsNotice.tone === "error" &&
+                    "border-destructive/50 text-destructive",
+                )}
+              >
+                <span className="min-w-0 flex-1">
+                  {agentDefaultsNotice.text}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-6 shrink-0 text-muted-foreground"
+                  aria-label="お知らせを閉じる"
+                  onClick={() => setAgentDefaultsNotice(undefined)}
+                >
+                  <X />
+                </Button>
+              </div>
+            )}
             <GeneralSettingsDialog
               open={settingsOpen}
               onClose={() => {

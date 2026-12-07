@@ -40,7 +40,6 @@ import {
   branchSummaryOf,
   isBranchSummaryMessage,
 } from "../../chat/branch-summary.ts";
-import { resolveChatDefaults } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
 import {
@@ -1162,14 +1161,26 @@ export const ChatView = ({
     taskId: chat.taskId,
   });
   const agentModels = modelsOfAgent(agents, agent, models);
+  /**
+   * 送る前の新規スレッドで、初期値（既定の AI とモデル。#554）を当てる AI か。既定の AI のスレッドか、
+   * Claude Code（最後に選んだモデル。#164）のスレッド。
+   */
+  const usesDefaults = (target: AgentId) =>
+    target === "claude-code" || chatDefaults.agentDefaults?.agent === target;
   /** 選ぼうとした AI が使えなかったとき、その理由を出す。 */
   const [unavailableAgent, setUnavailableAgent] = useState<AgentId>();
   const [settings, setSettings] = useState<{
     model: string;
     effort: Effort | null;
   }>(() =>
-    fresh && chat.agent === "claude-code"
-      ? resolveChatDefaults(chatDefaults.defaults, models)
+    fresh && usesDefaults(chat.agent)
+      ? firstSettingsOfAgent(
+          agents,
+          chat.agent,
+          chatDefaults.defaults,
+          models,
+          chatDefaults.agentDefaults,
+        )
       : { model: chat.model, effort: (chat.effort as Effort | null) ?? null },
   );
   /** この会話で利用者がモデルか effort を選んだか。選んだら初期値で上書きしない。 */
@@ -1310,9 +1321,53 @@ export const ChatView = ({
   const unsent = messages.length === 0;
   useEffect(() => {
     if (!fresh || !unsent || pickedSettings.current) return;
-    if (agent !== "claude-code") return;
-    setSettings(resolveChatDefaults(chatDefaults.defaults, models));
-  }, [fresh, unsent, chatDefaults.defaults, models, agent]);
+    if (agent !== "claude-code" && chatDefaults.agentDefaults?.agent !== agent)
+      return;
+    setSettings(
+      firstSettingsOfAgent(
+        agents,
+        agent,
+        chatDefaults.defaults,
+        models,
+        chatDefaults.agentDefaults,
+      ),
+    );
+  }, [
+    fresh,
+    unsent,
+    chatDefaults.defaults,
+    chatDefaults.agentDefaults,
+    agents,
+    models,
+    agent,
+  ]);
+  // 既定の AI（#554）が使えずに Claude Code で作った新規スレッドでは、使えない理由を出す
+  const notifiedDefaultAgent = useRef(false);
+  useEffect(() => {
+    const preferred = chatDefaults.agentDefaults?.agent;
+    if (
+      notifiedDefaultAgent.current ||
+      !fresh ||
+      !unsent ||
+      preferred === undefined ||
+      preferred === agent
+    ) {
+      return;
+    }
+    if (agentStatusOf(agents, preferred).state !== "unavailable") return;
+    notifiedDefaultAgent.current = true;
+    setUnavailableAgent(preferred);
+  }, [fresh, unsent, chatDefaults.agentDefaults, agents, agent]);
+  // 送信済みの会話の AI とモデルが、ほかの所で変わったら（タスク管理スレッドの自動送信で既定の AI に
+  // 切り替わったなど。#554）合わせる
+  useEffect(() => {
+    if (fresh) return;
+    setAgent(chat.agent);
+    setSettings({
+      model: chat.model,
+      effort: (chat.effort as Effort | null) ?? null,
+    });
+  }, [fresh, chat.agent, chat.model, chat.effort]);
   /** 新規スレッドの AI を選び直す（#265）。使えなければ理由を出し、切り替えない。 */
   const chooseAgent = async (next: AgentId) => {
     if (next === agent) return;
@@ -1328,6 +1383,7 @@ export const ChatView = ({
       next,
       chatDefaults.defaults,
       models,
+      chatDefaults.agentDefaults,
     );
     try {
       await api.chats.setAgent({ id: chat.id, agent: next, ...nextSettings });
