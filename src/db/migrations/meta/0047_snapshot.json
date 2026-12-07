@@ -74,12 +74,8 @@
           "name": "chat_recommendations_chat_id_chats_id_fk",
           "tableFrom": "chat_recommendations",
           "tableTo": "chats",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -296,39 +292,28 @@
       "indexes": {
         "chats_updated_at_idx": {
           "name": "chats_updated_at_idx",
-          "columns": [
-            "updated_at"
-          ],
+          "columns": ["updated_at"],
           "isUnique": false
         },
         "chats_task_id_idx": {
           "name": "chats_task_id_idx",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": false
         },
         "chats_group_id_idx": {
           "name": "chats_group_id_idx",
-          "columns": [
-            "group_id"
-          ],
+          "columns": ["group_id"],
           "isUnique": false
         },
         "chats_manages_task_idx": {
           "name": "chats_manages_task_idx",
-          "columns": [
-            "manages_task_id"
-          ],
+          "columns": ["manages_task_id"],
           "isUnique": true,
           "where": "\"chats\".\"manages_task_id\" IS NOT NULL"
         },
         "chats_task_wiki_page_idx": {
           "name": "chats_task_wiki_page_idx",
-          "columns": [
-            "task_id",
-            "wiki_page_id"
-          ],
+          "columns": ["task_id", "wiki_page_id"],
           "isUnique": true,
           "where": "\"chats\".\"parent_id\" IS NULL AND \"chats\".\"wiki_page_id\" IS NOT NULL"
         }
@@ -338,12 +323,8 @@
           "name": "chats_task_id_tasks_id_fk",
           "tableFrom": "chats",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -351,12 +332,8 @@
           "name": "chats_manages_task_id_tasks_id_fk",
           "tableFrom": "chats",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "manages_task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["manages_task_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -428,12 +405,8 @@
           "name": "environments_wiki_id_wikis_id_fk",
           "tableFrom": "environments",
           "tableTo": "wikis",
-          "columnsFrom": [
-            "wiki_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wiki_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -516,23 +489,17 @@
       "indexes": {
         "goal_runs_task_id_idx": {
           "name": "goal_runs_task_id_idx",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": false
         },
         "goal_runs_chat_id_idx": {
           "name": "goal_runs_chat_id_idx",
-          "columns": [
-            "chat_id"
-          ],
+          "columns": ["chat_id"],
           "isUnique": false
         },
         "goal_runs_active_task_idx": {
           "name": "goal_runs_active_task_idx",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": true,
           "where": "\"goal_runs\".\"state\" in ('running', 'needs_review')"
         }
@@ -542,12 +509,8 @@
           "name": "goal_runs_task_id_tasks_id_fk",
           "tableFrom": "goal_runs",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -555,12 +518,8 @@
           "name": "goal_runs_chat_id_chats_id_fk",
           "tableFrom": "goal_runs",
           "tableTo": "chats",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -633,10 +592,7 @@
       "indexes": {
         "messages_chat_seq_idx": {
           "name": "messages_chat_seq_idx",
-          "columns": [
-            "chat_id",
-            "seq"
-          ],
+          "columns": ["chat_id", "seq"],
           "isUnique": true
         }
       },
@@ -645,12 +601,8 @@
           "name": "messages_chat_id_chats_id_fk",
           "tableFrom": "messages",
           "tableTo": "chats",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -718,9 +670,7 @@
       "indexes": {
         "queued_messages_chat_id_idx": {
           "name": "queued_messages_chat_id_idx",
-          "columns": [
-            "chat_id"
-          ],
+          "columns": ["chat_id"],
           "isUnique": false
         }
       },
@@ -729,12 +679,8 @@
           "name": "queued_messages_chat_id_chats_id_fk",
           "tableFrom": "queued_messages",
           "tableTo": "chats",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -800,16 +746,12 @@
       "indexes": {
         "recommendation_history_task_id_idx": {
           "name": "recommendation_history_task_id_idx",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": false
         },
         "recommendation_history_chat_id_idx": {
           "name": "recommendation_history_chat_id_idx",
-          "columns": [
-            "chat_id"
-          ],
+          "columns": ["chat_id"],
           "isUnique": false
         }
       },
@@ -818,12 +760,8 @@
           "name": "recommendation_history_task_id_tasks_id_fk",
           "tableFrom": "recommendation_history",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -831,12 +769,8 @@
           "name": "recommendation_history_chat_id_chats_id_fk",
           "tableFrom": "recommendation_history",
           "tableTo": "chats",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -887,9 +821,7 @@
       "indexes": {
         "recommendation_runs_history_id_idx": {
           "name": "recommendation_runs_history_id_idx",
-          "columns": [
-            "history_id"
-          ],
+          "columns": ["history_id"],
           "isUnique": false
         }
       },
@@ -898,12 +830,8 @@
           "name": "recommendation_runs_history_id_recommendation_history_id_fk",
           "tableFrom": "recommendation_runs",
           "tableTo": "recommendation_history",
-          "columnsFrom": [
-            "history_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["history_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -911,12 +839,8 @@
           "name": "recommendation_runs_chat_id_chats_id_fk",
           "tableFrom": "recommendation_runs",
           "tableTo": "chats",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -970,9 +894,7 @@
       "indexes": {
         "tags_title_idx": {
           "name": "tags_title_idx",
-          "columns": [
-            "title"
-          ],
+          "columns": ["title"],
           "isUnique": true
         }
       },
@@ -1047,9 +969,7 @@
       "indexes": {
         "task_auto_starts_state_idx": {
           "name": "task_auto_starts_state_idx",
-          "columns": [
-            "state"
-          ],
+          "columns": ["state"],
           "isUnique": false
         }
       },
@@ -1058,12 +978,8 @@
           "name": "task_auto_starts_task_id_tasks_id_fk",
           "tableFrom": "task_auto_starts",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1138,9 +1054,7 @@
       "indexes": {
         "task_checklist_items_task_id_idx": {
           "name": "task_checklist_items_task_id_idx",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": false
         }
       },
@@ -1149,12 +1063,8 @@
           "name": "task_checklist_items_task_id_tasks_id_fk",
           "tableFrom": "task_checklist_items",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1221,9 +1131,7 @@
       "indexes": {
         "task_links_task_id_idx": {
           "name": "task_links_task_id_idx",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": false
         }
       },
@@ -1232,12 +1140,8 @@
           "name": "task_links_task_id_tasks_id_fk",
           "tableFrom": "task_links",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1285,12 +1189,8 @@
           "name": "task_recommendations_task_id_tasks_id_fk",
           "tableFrom": "task_recommendations",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1338,12 +1238,8 @@
           "name": "task_snooze_suggestions_task_id_tasks_id_fk",
           "tableFrom": "task_snooze_suggestions",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1432,16 +1328,12 @@
       "indexes": {
         "task_status_requests_task_id_idx": {
           "name": "task_status_requests_task_id_idx",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": false
         },
         "task_status_requests_active_task_idx": {
           "name": "task_status_requests_active_task_idx",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": true,
           "where": "\"task_status_requests\".\"state\" in ('queued', 'sent')"
         }
@@ -1451,12 +1343,8 @@
           "name": "task_status_requests_task_id_tasks_id_fk",
           "tableFrom": "task_status_requests",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1502,9 +1390,7 @@
       "indexes": {
         "task_tags_tag_id_idx": {
           "name": "task_tags_tag_id_idx",
-          "columns": [
-            "tag_id"
-          ],
+          "columns": ["tag_id"],
           "isUnique": false
         }
       },
@@ -1513,12 +1399,8 @@
           "name": "task_tags_task_id_tasks_id_fk",
           "tableFrom": "task_tags",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1526,22 +1408,15 @@
           "name": "task_tags_tag_id_tags_id_fk",
           "tableFrom": "task_tags",
           "tableTo": "tags",
-          "columnsFrom": [
-            "tag_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tag_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "task_tags_task_id_tag_id_pk": {
-          "columns": [
-            "task_id",
-            "tag_id"
-          ],
+          "columns": ["task_id", "tag_id"],
           "name": "task_tags_task_id_tag_id_pk"
         }
       },
@@ -1733,16 +1608,12 @@
       "indexes": {
         "tasks_environment_id_idx": {
           "name": "tasks_environment_id_idx",
-          "columns": [
-            "environment_id"
-          ],
+          "columns": ["environment_id"],
           "isUnique": false
         },
         "tasks_snoozed_until_idx": {
           "name": "tasks_snoozed_until_idx",
-          "columns": [
-            "snoozed_until"
-          ],
+          "columns": ["snoozed_until"],
           "isUnique": false
         }
       },
@@ -1751,12 +1622,8 @@
           "name": "tasks_environment_id_environments_id_fk",
           "tableFrom": "tasks",
           "tableTo": "environments",
-          "columnsFrom": [
-            "environment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["environment_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1764,12 +1631,8 @@
           "name": "tasks_wiki_id_wikis_id_fk",
           "tableFrom": "tasks",
           "tableTo": "wikis",
-          "columnsFrom": [
-            "wiki_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wiki_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1777,12 +1640,8 @@
           "name": "tasks_task_wiki_id_wikis_id_fk",
           "tableFrom": "tasks",
           "tableTo": "wikis",
-          "columnsFrom": [
-            "task_wiki_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_wiki_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1836,12 +1695,8 @@
           "name": "thread_work_summaries_chat_id_chats_id_fk",
           "tableFrom": "thread_work_summaries",
           "tableTo": "chats",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1928,16 +1783,12 @@
       "indexes": {
         "usage_records_created_at_idx": {
           "name": "usage_records_created_at_idx",
-          "columns": [
-            "created_at"
-          ],
+          "columns": ["created_at"],
           "isUnique": false
         },
         "usage_records_session_idx": {
           "name": "usage_records_session_idx",
-          "columns": [
-            "session_id"
-          ],
+          "columns": ["session_id"],
           "isUnique": false
         }
       },
@@ -2011,9 +1862,7 @@
       "indexes": {
         "wiki_checkpoints_wiki_idx": {
           "name": "wiki_checkpoints_wiki_idx",
-          "columns": [
-            "wiki_id"
-          ],
+          "columns": ["wiki_id"],
           "isUnique": false
         }
       },
@@ -2022,12 +1871,8 @@
           "name": "wiki_checkpoints_wiki_id_wikis_id_fk",
           "tableFrom": "wiki_checkpoints",
           "tableTo": "wikis",
-          "columnsFrom": [
-            "wiki_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wiki_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2100,17 +1945,12 @@
       "indexes": {
         "wiki_page_qas_message_idx": {
           "name": "wiki_page_qas_message_idx",
-          "columns": [
-            "message_id"
-          ],
+          "columns": ["message_id"],
           "isUnique": true
         },
         "wiki_page_qas_task_page_idx": {
           "name": "wiki_page_qas_task_page_idx",
-          "columns": [
-            "task_id",
-            "wiki_page_id"
-          ],
+          "columns": ["task_id", "wiki_page_id"],
           "isUnique": false
         }
       },
@@ -2119,12 +1959,8 @@
           "name": "wiki_page_qas_task_id_tasks_id_fk",
           "tableFrom": "wiki_page_qas",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2132,12 +1968,8 @@
           "name": "wiki_page_qas_chat_id_chats_id_fk",
           "tableFrom": "wiki_page_qas",
           "tableTo": "chats",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2291,32 +2123,22 @@
       "indexes": {
         "wiki_page_versions_page_idx": {
           "name": "wiki_page_versions_page_idx",
-          "columns": [
-            "page_id",
-            "seq"
-          ],
+          "columns": ["page_id", "seq"],
           "isUnique": false
         },
         "wiki_page_versions_wiki_idx": {
           "name": "wiki_page_versions_wiki_idx",
-          "columns": [
-            "wiki_id",
-            "seq"
-          ],
+          "columns": ["wiki_id", "seq"],
           "isUnique": false
         },
         "wiki_page_versions_batch_idx": {
           "name": "wiki_page_versions_batch_idx",
-          "columns": [
-            "batch_id"
-          ],
+          "columns": ["batch_id"],
           "isUnique": false
         },
         "wiki_page_versions_message_idx": {
           "name": "wiki_page_versions_message_idx",
-          "columns": [
-            "message_id"
-          ],
+          "columns": ["message_id"],
           "isUnique": false
         }
       },
@@ -2325,12 +2147,8 @@
           "name": "wiki_page_versions_wiki_id_wikis_id_fk",
           "tableFrom": "wiki_page_versions",
           "tableTo": "wikis",
-          "columnsFrom": [
-            "wiki_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wiki_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2421,9 +2239,7 @@
       "indexes": {
         "wiki_pages_wiki_id_idx": {
           "name": "wiki_pages_wiki_id_idx",
-          "columns": [
-            "wiki_id"
-          ],
+          "columns": ["wiki_id"],
           "isUnique": false
         }
       },
@@ -2432,12 +2248,8 @@
           "name": "wiki_pages_wiki_id_wikis_id_fk",
           "tableFrom": "wiki_pages",
           "tableTo": "wikis",
-          "columnsFrom": [
-            "wiki_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wiki_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2445,12 +2257,8 @@
           "name": "wiki_pages_source_chat_id_chats_id_fk",
           "tableFrom": "wiki_pages",
           "tableTo": "chats",
-          "columnsFrom": [
-            "source_chat_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_chat_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -2526,17 +2334,13 @@
       "indexes": {
         "wikis_scope_task_idx": {
           "name": "wikis_scope_task_idx",
-          "columns": [
-            "scope_task_id"
-          ],
+          "columns": ["scope_task_id"],
           "isUnique": true,
           "where": "\"wikis\".\"scope\" = 'task' AND \"wikis\".\"scope_task_id\" IS NOT NULL"
         },
         "wikis_scope_group_idx": {
           "name": "wikis_scope_group_idx",
-          "columns": [
-            "scope_group_id"
-          ],
+          "columns": ["scope_group_id"],
           "isUnique": true,
           "where": "\"wikis\".\"scope\" = 'thread' AND \"wikis\".\"scope_group_id\" IS NOT NULL"
         }
@@ -2546,12 +2350,8 @@
           "name": "wikis_scope_task_id_tasks_id_fk",
           "tableFrom": "wikis",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "scope_task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["scope_task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
