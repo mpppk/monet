@@ -382,6 +382,8 @@ export const createScriptedQuery = (): QueryFunction => {
                 : [
                     {
                       title: `${name} の残りの作業を洗い出す`,
+                      reason:
+                        "完了までに必要な作業がまだ整理されていないため。",
                       prompt: `推奨アクション: ${name} の残りの作業を洗い出して`,
                     },
                     {
@@ -426,6 +428,8 @@ export const createScriptedQuery = (): QueryFunction => {
                 actions: [
                   {
                     title: `${name} の続きを進める`,
+                    reason:
+                      "直前の回答で確認した内容をもとに、次の作業に進めるため。",
                     prompt: `続きの依頼: ${lastUser || name} の次を進めて`,
                   },
                   {

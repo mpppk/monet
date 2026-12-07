@@ -16,6 +16,7 @@ import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { defaultRunOf } from "./agent-picker.tsx";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
+import { RecommendedActionTitle } from "./recommended-action-title.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
@@ -206,9 +207,7 @@ export const RecommendedActions = ({
               key={action.id}
               className="flex items-center gap-2 rounded-md border px-3 py-2"
             >
-              <span className="min-w-0 flex-1 text-sm" title={action.prompt}>
-                {action.title}
-              </span>
+              <RecommendedActionTitle action={action} />
               <Button
                 size="sm"
                 variant="outline"

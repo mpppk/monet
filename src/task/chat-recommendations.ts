@@ -35,6 +35,7 @@ import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
 import {
+  MAX_REASON_LENGTH,
   MAX_RECOMMENDED_ACTIONS,
   parseRecommendations,
   RECOMMENDATION_MODEL,
@@ -55,9 +56,10 @@ export const CHAT_RECOMMENDATION_SYSTEM_PROMPT = [
   "- すでに終わっている作業・やりとりで断られた作業は提案しない",
   `- title: 画面のボタンの横に出す短い名前（${MAX_TITLE_LENGTH} 文字まで）。「〜する」の形で、やることが分かるようにする`,
   "- prompt: この会話の続きとして AI にそのまま送る依頼の本文。これまでのやりとりは会話に残っているので、すでに済んだ背景は繰り返さず、次にやってほしいことを簡潔に具体的に書く",
+  `- reason: 既知の状況に照らして、なぜ今この作業を推奨するのか（${MAX_REASON_LENGTH} 文字まで）`,
   "- 利用者の確認や判断が要る作業は、AI が調べて案を出すところまでを依頼にする",
   ...ENVIRONMENT_RULES,
-  '- 出力形式: {"actions": [{"title": "", "prompt": ""}]}',
+  '- 出力形式: {"actions": [{"title": "", "prompt": "", "reason": ""}]}',
 ].join("\n");
 
 /** スレッドの推奨アクションの生成に使うモデル。 */

@@ -11632,6 +11632,24 @@ test("タスク概要に推奨アクションを出し、「実行」でその�
   await expect(section.getByRole("listitem")).toHaveCount(2);
   await expect(section).toContainText("推奨の確認 の残りの作業を洗い出す");
   await expect(section).toContainText("推奨の確認 の進捗を報告用にまとめる");
+  const action = section.getByRole("button", {
+    name: "推奨の確認 の残りの作業を洗い出す",
+    exact: true,
+  });
+  await action.hover();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toContainText(
+    "完了までに必要な作業がまだ整理されていないため。",
+  );
+  await expect(tooltip).toContainText(
+    "推奨アクション: 推奨の確認 の残りの作業を洗い出して",
+  );
+  await expect(
+    section.getByText("推奨の確認 の進捗を報告用にまとめる", { exact: true }),
+  ).toHaveAttribute(
+    "title",
+    "推奨アクション: 推奨の確認 の進捗を報告用にまとめて",
+  );
   // 編集モードでは出さない
   await editTask(page);
   await expect(section).toHaveCount(0);
@@ -11825,6 +11843,21 @@ test("スレッドで回答が終わるとそのスレッドの推奨アクシ�
   await expect(section).toContainText("スレッド推奨の確認 の続きを進める");
   await expect(section).toContainText("スレッド推奨の確認 の結果を検証する");
 
+  await section
+    .getByRole("button", {
+      name: "スレッド推奨の確認 の続きを進める",
+      exact: true,
+    })
+    .focus();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toContainText(
+    "直前の回答で確認した内容をもとに、次の作業に進めるため。",
+  );
+  await expect(tooltip).toContainText(
+    "続きの依頼: 設計案を整理して の次を進めて",
+  );
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toHaveCount(0);
   // 実行を押すと、新しいスレッドを作らず同じ会話の続きとして送られる
   await section
     .getByRole("button", {

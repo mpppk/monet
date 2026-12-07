@@ -8,6 +8,7 @@ import {
   buildRecommendationPrompt,
   createRecommendationRepository,
   createRecommendationService,
+  MAX_REASON_LENGTH,
   MAX_RECOMMENDED_ACTIONS,
   parseRecommendations,
   RECOMMENDATION_SYSTEM_PROMPT,
@@ -101,6 +102,31 @@ describe("推奨アクション（#437）", () => {
     );
     expect(parseRecommendations('{"actions": []}')).toEqual([]);
     expect(parseRecommendations("JSON ではない")).toBeUndefined();
+  });
+
+  test("理由は空白を詰めて上限で切り、未指定・不正でも候補を残す", () => {
+    const actions = parseRecommendations(
+      JSON.stringify({
+        actions: [
+          {
+            title: "候補1",
+            prompt: "依頼1",
+            reason: " 理由です。\n  引き続き作業します。",
+          },
+          {
+            title: "候補2",
+            prompt: "依頼2",
+            reason: "理由".repeat(MAX_REASON_LENGTH),
+          },
+          { title: "候補3", prompt: "依頼3", reason: 3 },
+        ],
+      }),
+    );
+    expect(actions?.map((action) => action.reason)).toEqual([
+      "理由です。 引き続き作業します。",
+      "理由".repeat(MAX_REASON_LENGTH / 2),
+      undefined,
+    ]);
   });
 
   test("プロンプトにタスクの情報とやりとりを入れ、区切りタグを閉じられないようにする", () => {
