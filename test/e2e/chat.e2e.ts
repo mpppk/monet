@@ -658,7 +658,7 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
   await open(page);
   const sidebar = page.getByRole("complementary", { name: "サイドバー" });
   const openTags = async () => {
-    await sidebar.getByRole("button", { name: "設定" }).click();
+    await sidebar.getByRole("button", { name: "設定", exact: true }).click();
     await page.getByRole("menuitem", { name: "タグ" }).click();
     return page.getByRole("dialog", { name: "タグ" });
   };
@@ -807,7 +807,7 @@ test("左ペインのタグの行から、そのタグを付けた新しいタ�
   await open(page);
   const sidebar = page.getByRole("complementary", { name: "サイドバー" });
   const openTags = async () => {
-    await sidebar.getByRole("button", { name: "設定" }).click();
+    await sidebar.getByRole("button", { name: "設定", exact: true }).click();
     await page.getByRole("menuitem", { name: "タグ" }).click();
     return page.getByRole("dialog", { name: "タグ" });
   };
@@ -1466,7 +1466,7 @@ const card = (page: Page, name: string) =>
 const openTaskList = async (page: Page) => {
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "タスク一覧" }).click();
   await expect(page).toHaveURL(/\/tasks$/);
@@ -1476,7 +1476,7 @@ const openTaskList = async (page: Page) => {
 const openGeneralSettings = async (page: Page) => {
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
   return page.getByRole("dialog", { name: "一般" });
@@ -7099,7 +7099,7 @@ test("左上の「設定」→「一般」で Claude Code の情報とテーマ�
 
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
   const general = page.getByRole("dialog", { name: "一般" });
@@ -7119,7 +7119,7 @@ test("左上の「設定」→「一般」で Claude Code の情報とテーマ�
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "一般" }).click();
   await expect(general.getByRole("radio", { name: "ダーク" })).toBeChecked();
@@ -10992,7 +10992,7 @@ test("左ペインのタスク・スレッド行はハイライト範囲全体�
   const main = page.getByRole("main");
 
   // タグを作って、環境ごと・タグごと・フラット表示のすべてで確かめる
-  await sidebar.getByRole("button", { name: "設定" }).click();
+  await sidebar.getByRole("button", { name: "設定", exact: true }).click();
   await page.getByRole("menuitem", { name: "タグ" }).click();
   const tagDialog = page.getByRole("dialog", { name: "タグ" });
   await tagDialog
@@ -12484,7 +12484,7 @@ test("使用量の画面で、処理の種類・モデルごとのトークン�
   // 設定のメニューから開く
   await page
     .getByRole("complementary", { name: "サイドバー" })
-    .getByRole("button", { name: "設定" })
+    .getByRole("button", { name: "設定", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "使用量" }).click();
   const dialog = page.getByRole("dialog", { name: "使用量" });
