@@ -21,12 +21,16 @@ export const OpenInDesktopButton = ({
   <Button
     type="button"
     variant="outline"
-    size="sm"
-    className="gap-1.5 px-2"
+    size="icon"
+    className="size-8"
+    aria-label="Claude Desktopで開く"
     aria-disabled={blocker !== undefined || opening}
+    aria-busy={opening}
     title={
       blocker ??
-      "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます"
+      (opening
+        ? "開いています…"
+        : "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます")
     }
     onClick={() => {
       if (opening) return;
@@ -34,11 +38,14 @@ export const OpenInDesktopButton = ({
       else onOpen();
     }}
   >
-    <MonitorUp className="size-4 text-muted-foreground" />
-    <span className="hidden sm:inline">
-      {opening ? "開いています…" : "Claude Desktopで開く"}
-    </span>
-    <span className="sr-only sm:hidden">Claude Desktopで開く</span>
+    {opening ? (
+      <RefreshCw
+        aria-hidden
+        className="size-4 animate-spin text-muted-foreground"
+      />
+    ) : (
+      <MonitorUp aria-hidden className="size-4 text-muted-foreground" />
+    )}
   </Button>
 );
 
