@@ -58,6 +58,7 @@ import { createPreferencesRepository } from "./db/preferences-repository.ts";
 import { createQueueRepository } from "./db/queue-repository.ts";
 import { createRateLimitRepository } from "./db/rate-limit-repository.ts";
 import { createRecommendationFeedbackRepository } from "./db/recommendation-feedback-repository.ts";
+import { createRoutineRepository } from "./db/routine-repository.ts";
 import type { AgentId } from "./db/schema.ts";
 import { createSearchRepository } from "./db/search-repository.ts";
 import { createTagRepository } from "./db/tag-repository.ts";
@@ -97,6 +98,7 @@ import {
 } from "./provider/index.ts";
 import { waitForMcpConnections } from "./provider/mcp-env.ts";
 import { router } from "./router.ts";
+import { createRoutineScheduler } from "./routine/scheduler.ts";
 import type { RuntimeConfig } from "./runtime-config.ts";
 import { generateToken } from "./server/access-control.ts";
 import {
@@ -220,6 +222,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
   }
   const registry = new RunnerRegistry();
   let monetOrigin = "";
+  let stopRoutines: (() => void) | undefined;
   const result = Result.pipe(
     openDatabase(resolveDbPath()),
     Result.andThen(({ db }) => {
@@ -758,6 +761,14 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         start: chatService.compactAutomatically,
       });
       const preferences = createPreferencesRepository(db);
+      const routineRepository = createRoutineRepository(db);
+      const routineScheduler = createRoutineScheduler({
+        repository: routineRepository,
+        chats,
+        chatService,
+        environments,
+        cwd: process.cwd(),
+      });
       // タグの自動割り当て（#361）。用語抽出と同じく、Claude Code の機能を使わない軽い呼び出し
       const tagModel = createClaudeCode({
         ...providerSettings,
@@ -962,6 +973,10 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             wikiHistory,
             chatService,
             autoCompaction,
+            routines: {
+              repository: routineRepository,
+              scheduler: routineScheduler,
+            },
             approvals,
             claude,
             agents,
@@ -994,6 +1009,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         });
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
+          stopRoutines = routineScheduler.begin();
           const savedChats = chats.listChats();
           if (Result.isSuccess(savedChats)) {
             for (const chat of savedChats.value) {
@@ -1044,6 +1060,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
   installShutdownHandlers({
     hasActiveSessions: () => registry.runningChatIds().length > 0,
     shutdown: async () => {
+      stopRoutines?.();
       await Promise.allSettled([
         server.stop(),
         registry.stopAll(),

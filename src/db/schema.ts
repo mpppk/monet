@@ -8,6 +8,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { ROUTINE_FREQUENCIES } from "../routine/schedule.ts";
 import { TASK_PRIORITIES } from "../task/priority.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget } from "../task/snooze.ts";
 import type { TaskEventSource } from "../task/task-events.ts";
@@ -749,6 +750,73 @@ export type WikiPageRow = typeof wikiPages.$inferSelect;
 export type WikiRow = typeof wikis.$inferSelect;
 export type ChatRow = typeof chats.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
+
+export const ROUTINE_RUN_STATUSES = [
+  "running",
+  "succeeded",
+  "failed",
+  "interrupted",
+  "skipped",
+] as const;
+
+export const routines = sqliteTable(
+  "routines",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    prompt: text("prompt").notNull(),
+    frequency: text("frequency", { enum: ROUTINE_FREQUENCIES }).notNull(),
+    localStart: text("local_start").notNull(),
+    timeZone: text("time_zone").notNull(),
+    environmentId: text("environment_id").references(() => environments.id, {
+      onDelete: "set null",
+    }),
+    model: text("model").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    nextRunAt: integer("next_run_at"),
+  },
+  (table) => [index("routines_next_run_idx").on(table.nextRunAt)],
+);
+
+export type RoutineSnapshot = {
+  name: string;
+  prompt: string;
+  timeZone: string;
+  environmentId: string | null;
+  model: string;
+};
+
+export const routineRuns = sqliteTable(
+  "routine_runs",
+  {
+    /** 実行で作る会話にもこの ID を使う。会話を削除しても履歴を残す。 */
+    id: text("id").primaryKey(),
+    routineId: text("routine_id")
+      .notNull()
+      .references(() => routines.id, { onDelete: "cascade" }),
+    scheduledAt: integer("scheduled_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    manual: integer("manual", { mode: "boolean" }).notNull(),
+    status: text("status", { enum: ROUTINE_RUN_STATUSES }).notNull(),
+    detail: text("detail"),
+    ownerPid: integer("owner_pid"),
+    settings: text("settings", { mode: "json" })
+      .$type<RoutineSnapshot>()
+      .notNull(),
+  },
+  (table) => [
+    index("routine_runs_routine_idx").on(table.routineId, table.createdAt),
+    uniqueIndex("routine_runs_scheduled_idx")
+      .on(table.routineId, table.scheduledAt)
+      .where(sql`${table.manual} = 0`),
+    uniqueIndex("routine_runs_active_idx")
+      .on(table.routineId)
+      .where(sql`${table.status} = 'running'`),
+  ],
+);
+
+export type RoutineRow = typeof routines.$inferSelect;
+export type RoutineRunRow = typeof routineRuns.$inferSelect;
 
 /**
  * アプリ全体で 1 つだけ持つ値（キーごとに JSON）。

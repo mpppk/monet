@@ -1,0 +1,209 @@
+import { expect, test } from "bun:test";
+import { Result } from "@praha/byethrow";
+import type { UIMessageChunk } from "ai";
+import { ChatRunner } from "../../src/chat/chat-runner.ts";
+import type { ChatService } from "../../src/chat/chat-service.ts";
+import { createChatRepository } from "../../src/db/chat-repository.ts";
+import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
+import { openDatabase } from "../../src/db/index.ts";
+import { createRoutineRepository } from "../../src/db/routine-repository.ts";
+import { nextRoutineOccurrence } from "../../src/routine/schedule.ts";
+import { createRoutineScheduler } from "../../src/routine/scheduler.ts";
+
+const FIRST = Date.parse("2026-01-01T00:01:00Z");
+const DAY = 86_400_000;
+
+const unwrap = <T>(result: Result.Result<T, unknown>): T => {
+  if (Result.isFailure(result)) throw result.error;
+  return result.value;
+};
+
+const setup = () => {
+  const { db } = unwrap(openDatabase(":memory:"));
+  const repository = createRoutineRepository(db);
+  const chats = createChatRepository(db);
+  const environments = createEnvironmentRepository(db);
+  const environment = unwrap(
+    environments.createEnvironment({
+      name: "社内 Wiki",
+      directories: ["/root", "/notes"],
+    }),
+  );
+  let time = FIRST - 60_000;
+  const requests: Parameters<ChatService["send"]>[0][] = [];
+  let active:
+    | {
+        runner: ChatRunner;
+        stream: ReadableStreamDefaultController<UIMessageChunk>;
+      }
+    | undefined;
+  const chatService: Pick<ChatService, "send"> = {
+    send: (input) => {
+      let output: ReadableStreamDefaultController<UIMessageChunk> | undefined;
+      const runner = new ChatRunner(
+        input.chatId,
+        (signal) =>
+          new ReadableStream<UIMessageChunk>({
+            start(controller) {
+              output = controller;
+              signal.addEventListener("abort", () => controller.close(), {
+                once: true,
+              });
+            },
+          }),
+      );
+      if (output === undefined) throw new Error("ストリームがありません");
+      active = { runner, stream: output };
+      requests.push(input);
+      return Result.succeed(runner);
+    },
+  };
+  const newScheduler = (ownerPid: number, ownerAlive = () => false) =>
+    createRoutineScheduler({
+      repository,
+      chats,
+      chatService,
+      environments,
+      cwd: "/default",
+      now: () => time,
+      ownerPid,
+      processExists: ownerAlive,
+    });
+  const scheduler = newScheduler(123);
+  const input = {
+    name: "朝会",
+    prompt: "昨日の作業を整理",
+    frequency: "daily" as const,
+    localStart: "2026-01-01T09:01",
+    timeZone: "Asia/Tokyo",
+    environmentId: environment.id,
+    model: "sonnet",
+  };
+  const routine = unwrap(repository.create(input, time));
+  return {
+    routine,
+    input,
+    requests,
+    repository,
+    chats,
+    scheduler,
+    newScheduler,
+    active: () => {
+      if (active === undefined) throw new Error("実行がありません");
+      return active;
+    },
+    history: () => unwrap(repository.history(routine.id)),
+    at: (next: number) => {
+      time = next;
+    },
+  };
+};
+
+test("日次・週次は夏時間が変わっても同じ現地時刻を使う", () => {
+  const localStart = "2026-03-07T09:00";
+  const timeZone = "America/New_York";
+  const first = Date.parse("2026-03-07T14:00Z");
+  expect(
+    nextRoutineOccurrence({ frequency: "daily", localStart, timeZone }, first),
+  ).toBe(Date.parse("2026-03-08T13:00Z"));
+  expect(
+    nextRoutineOccurrence({ frequency: "weekly", localStart, timeZone }, first),
+  ).toBe(Date.parse("2026-03-14T13:00Z"));
+});
+
+test("同じ予定は一度だけ起動し、前回の実行が残っている次回分はスキップする", async () => {
+  const testState = setup();
+  const {
+    routine,
+    repository,
+    scheduler,
+    newScheduler,
+    requests,
+    chats,
+    history,
+    at,
+  } = testState;
+  const another = newScheduler(456, () => true);
+  expect(routine.nextRunAt).toBe(FIRST);
+
+  at(FIRST + 100);
+  scheduler.poll();
+  another.poll();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.message.parts).toEqual([
+    { type: "text", text: "昨日の作業を整理" },
+  ]);
+  expect(requests[0]?.model).toBe("sonnet");
+  const firstRun = history()[0]?.run;
+  expect(firstRun?.status).toBe("running");
+  expect(unwrap(chats.getChatRow(firstRun?.id ?? ""))).toMatchObject({
+    cwd: "/root",
+    environmentId: routine.environmentId,
+  });
+
+  at(FIRST + DAY + 100);
+  another.poll();
+  scheduler.poll();
+  expect(requests).toHaveLength(1);
+  expect(history().map(({ run }) => run.status)).toEqual([
+    "skipped",
+    "running",
+  ]);
+  expect(history()[0]?.run.detail).toContain("前回の実行");
+  const { runner, stream } = testState.active();
+  stream.close();
+  await runner.done;
+  expect(history().map(({ run }) => run.status)).toEqual([
+    "skipped",
+    "succeeded",
+  ]);
+  expect(unwrap(repository.list())[0]?.nextRunAt).toBe(FIRST + 2 * DAY);
+});
+
+test("停止中に過ぎた予定を自動で起動せず、保存済みの設定で手動再実行できる", async () => {
+  const testState = setup();
+  const { repository, routine, input, newScheduler, history, at, requests } =
+    testState;
+  at(FIRST + DAY + 500);
+  const restarted = newScheduler(456);
+  restarted.poll();
+  expect(requests).toHaveLength(0);
+  expect(history().map(({ run }) => run.status)).toEqual([
+    "skipped",
+    "skipped",
+  ]);
+  const skipped = history()[0]?.run;
+  unwrap(
+    repository.update(
+      routine.id,
+      { ...input, prompt: "更新したプロンプト" },
+      FIRST + DAY + 500,
+    ),
+  );
+  unwrap(repository.update(routine.id, { enabled: false }, FIRST + DAY + 500));
+  unwrap(restarted.retry(skipped?.id ?? ""));
+  expect(requests[0]?.message.parts).toEqual([
+    { type: "text", text: input.prompt },
+  ]);
+  const { runner } = testState.active();
+  runner.stop();
+  await runner.done;
+  expect(
+    history()
+      .filter(({ run }) => run.manual)
+      .map(({ run }) => run.status),
+  ).toEqual(["interrupted"]);
+});
+
+test("終了したプロセスの実行を再開時に中断として記録する", () => {
+  const { scheduler, newScheduler, history, at, chats } = setup();
+  at(FIRST + 100);
+  scheduler.poll();
+  expect(history()[0]?.run.status).toBe("running");
+  unwrap(chats.setStatus(history()[0]?.run.id ?? "", "awaiting_approval"));
+  newScheduler(456).poll();
+  expect(history()[0]).toMatchObject({
+    run: { status: "interrupted" },
+    chatStatus: "idle",
+  });
+});

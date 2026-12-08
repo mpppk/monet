@@ -37,6 +37,7 @@ import type {
   RecommendationFeedbackEntry,
   RecommendationFeedbackRepository,
 } from "./db/recommendation-feedback-repository.ts";
+import type { RoutineRepository } from "./db/routine-repository.ts";
 import {
   AGENT_IDS,
   type AgentId,
@@ -90,6 +91,12 @@ import {
   unwrapForOrpc,
 } from "./errors/index.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
+import {
+  ROUTINE_FREQUENCIES,
+  validLocalStart,
+  validTimeZone,
+} from "./routine/schedule.ts";
+import type { RoutineScheduler } from "./routine/scheduler.ts";
 import type { Presence } from "./server/presence.ts";
 import { createRecommendationStarter } from "./task/auto-start.ts";
 import {
@@ -157,6 +164,9 @@ export type RouterContext = {
   /** 推奨アクションへのフィードバック（#611）。 */
   recommendationFeedback: RecommendationFeedbackRepository;
   preferences: PreferencesRepository;
+  routines?:
+    | { repository: RoutineRepository; scheduler: RoutineScheduler }
+    | undefined;
   /** MCP で作ったタスクの、作成時の作業の開始（#503）。 */
   autoStarts?: TaskAutoStartRepository | undefined;
   /** Wiki の変更履歴・元に戻す・チェックポイント（#166）。 */
@@ -248,6 +258,7 @@ export class ChatCwdLockedError extends ErrorFactory({
 
 const ERROR_CODES: OrpcErrorCodeMap = {
   AgentUnavailableError: "BAD_REQUEST",
+  RoutineStateError: "BAD_REQUEST",
   ChatCwdLockedError: "BAD_REQUEST",
   TaskUrlDraftRetryUnavailableError: "BAD_REQUEST",
   ChatNotFoundError: "NOT_FOUND",
@@ -708,6 +719,31 @@ const workspaceForNewThread = (
       environmentId: environment?.id ?? null,
     })),
   );
+};
+
+const routineInput = z.object({
+  name: z.string().trim().min(1).max(200),
+  prompt: z.string().trim().min(1).max(60_000),
+  frequency: z.enum(ROUTINE_FREQUENCIES),
+  localStart: z
+    .string()
+    .refine(validLocalStart, "有効な実行日時を指定してください。"),
+  timeZone: z
+    .string()
+    .trim()
+    .max(120)
+    .refine(validTimeZone, "有効なタイムゾーンを指定してください。"),
+  environmentId: z.string().min(1).nullable(),
+  model: z.string().trim().min(1).max(200),
+});
+
+const routineServices = (context: RouterContext) => {
+  if (context.routines === undefined) {
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "ルーティンを利用できません。",
+    });
+  }
+  return context.routines;
 };
 
 /** クライアントに返す Wiki（複数のタスクで共有できる）。 */
@@ -2904,6 +2940,83 @@ export const router = {
       .input(z.object({ id: z.string().min(1) }))
       .handler(async ({ context, input }) => {
         await unwrapForOrpc(context.tags.deleteTag(input.id), ERROR_CODES);
+      }),
+  },
+  routines: {
+    list: base.handler(async ({ context }) =>
+      unwrapForOrpc(routineServices(context).repository.list(), ERROR_CODES),
+    ),
+    create: base.input(routineInput).handler(async ({ context, input }) =>
+      unwrapForOrpc(
+        Result.pipe(
+          optionalEnvironment(context, input.environmentId),
+          Result.andThen(() =>
+            routineServices(context).repository.create(input, Date.now()),
+          ),
+        ),
+        ERROR_CODES,
+      ),
+    ),
+    update: base
+      .input(routineInput.extend({ id: z.string().uuid() }))
+      .handler(async ({ context, input }) => {
+        const { id, ...settings } = input;
+        return unwrapForOrpc(
+          Result.pipe(
+            optionalEnvironment(context, settings.environmentId),
+            Result.andThen(() =>
+              routineServices(context).repository.update(
+                id,
+                settings,
+                Date.now(),
+              ),
+            ),
+          ),
+          ERROR_CODES,
+        );
+      }),
+    setEnabled: base
+      .input(z.object({ id: z.string().uuid(), enabled: z.boolean() }))
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          routineServices(context).repository.update(
+            input.id,
+            { enabled: input.enabled },
+            Date.now(),
+          ),
+          ERROR_CODES,
+        ),
+      ),
+    history: base
+      .input(z.object({ id: z.string().uuid() }))
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            routineServices(context).repository.history(input.id),
+            ERROR_CODES,
+          )
+        ).map(({ run, chatId, chatStatus }) => ({
+          id: run.id,
+          scheduledAt: run.scheduledAt,
+          createdAt: run.createdAt,
+          timeZone: run.settings.timeZone,
+          manual: run.manual,
+          status:
+            run.status === "running" && chatStatus === "awaiting_approval"
+              ? ("awaiting_approval" as const)
+              : run.status,
+          detail: run.detail,
+          chatId,
+        })),
+      ),
+    retry: base
+      .input(z.object({ id: z.string().uuid() }))
+      .handler(async ({ context, input }) => {
+        const retried = await unwrapForOrpc(
+          routineServices(context).scheduler.retry(input.id),
+          ERROR_CODES,
+        );
+        return { id: retried.id };
       }),
   },
   preferences: {
