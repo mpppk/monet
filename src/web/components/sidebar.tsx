@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   BookOpen,
   Boxes,
+  CalendarClock,
   ChartColumn,
   Check,
   ChevronRight,
@@ -549,6 +550,7 @@ export const Sidebar = ({
   onSetTaskAdditionalDirectories,
   onOpenTaskList,
   onOpenGeneralSettings,
+  onOpenRoutines,
   onOpenTagSettings,
   onOpenUsage,
   onOpenRecommendationFeedback,
@@ -651,6 +653,7 @@ export const Sidebar = ({
   onOpenRecommendationFeedback?: () => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
+  onOpenRoutines: () => void;
   /** スレッド・タスク・ノートを検索する（#115, #365）。 */
   onSearch: (q: string) => Promise<SearchResult>;
   /** 検索結果を開く。messageId があればその発言へ移動する。 */
@@ -1424,6 +1427,11 @@ export const Sidebar = ({
                 icon: <SlidersHorizontal />,
                 onSelect: onOpenGeneralSettings,
                 separatorBefore: true,
+              },
+              {
+                label: "ルーティン",
+                icon: <CalendarClock aria-hidden />,
+                onSelect: onOpenRoutines,
               },
               {
                 label: "タグ",

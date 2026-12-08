@@ -60,6 +60,7 @@ import {
   RecommendationFeedbackContext,
   RecommendationFeedbackListDialog,
 } from "./components/recommendation-feedback-dialog.tsx";
+import { RoutinesDialog } from "./components/routines-dialog.tsx";
 import { GeneralSettingsDialog } from "./components/settings-dialog.tsx";
 import { Sidebar, type SidebarRequest } from "./components/sidebar.tsx";
 import { TagsDialog } from "./components/tags.tsx";
@@ -320,6 +321,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const chatDefaults = useChatDefaultsState(api);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [routinesOpen, setRoutinesOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const [feedbackList, setFeedbackList] = useState<{
@@ -1533,6 +1535,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetWikiMode={setWikiMode}
                   onOpenTaskList={() => navigate(TASK_LIST_PATH)}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
+                  onOpenRoutines={() => setRoutinesOpen(true)}
                   onOpenTagSettings={() => setTagsOpen(true)}
                   onOpenUsage={() => setUsageOpen(true)}
                   onOpenRecommendationFeedback={() => openFeedbackList()}
@@ -1920,6 +1923,14 @@ export const App = ({ api }: { api: ApiClient }) => {
                   </Button>
                 </div>
               )}
+              <RoutinesDialog
+                api={api}
+                open={routinesOpen}
+                onClose={() => setRoutinesOpen(false)}
+                environments={environments}
+                models={models}
+                onOpenChat={select}
+              />
               <GeneralSettingsDialog
                 open={settingsOpen}
                 onClose={() => {
