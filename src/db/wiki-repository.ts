@@ -1,6 +1,6 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { normalizeTerm, type TermCandidate } from "../wiki/terms.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
@@ -214,14 +214,23 @@ export const createWikiRepository = (db: Db) => ({
     activeWikiId?: string | null | undefined;
     /** 参照できる Wiki ID の一覧（優先順。#550）。指定時は activeWikiId より優先する。 */
     activeWikiIds?: readonly string[] | undefined;
+    pageIds?: readonly string[] | undefined;
   }): Result.Result<ScopedWikiPage[], DatabaseError> =>
     run(() => {
+      const pageFilter =
+        input.pageIds === undefined
+          ? undefined
+          : inArray(wikiPages.id, input.pageIds);
       const threadPages = db
         .select({ page: wikiPages })
         .from(wikiPages)
         .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
         .where(
-          and(eq(wikis.scope, "thread"), eq(wikis.scopeGroupId, input.groupId)),
+          and(
+            eq(wikis.scope, "thread"),
+            eq(wikis.scopeGroupId, input.groupId),
+            pageFilter,
+          ),
         )
         .orderBy(asc(wikiPages.title))
         .all()
@@ -237,6 +246,7 @@ export const createWikiRepository = (db: Db) => ({
                 and(
                   eq(wikis.scope, "task"),
                   eq(wikis.scopeTaskId, input.taskId),
+                  pageFilter,
                 ),
               )
               .orderBy(asc(wikiPages.title))
@@ -254,7 +264,7 @@ export const createWikiRepository = (db: Db) => ({
           .select({ page: wikiPages, taskPrivate: wikis.taskPrivate })
           .from(wikiPages)
           .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
-          .where(eq(wikiPages.wikiId, wikiId))
+          .where(and(eq(wikiPages.wikiId, wikiId), pageFilter))
           .orderBy(asc(wikiPages.title))
           .all()
           .map(

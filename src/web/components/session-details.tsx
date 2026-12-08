@@ -14,6 +14,7 @@ import type {
   TaskDto,
   TaskLinkDto,
 } from "../../router.ts";
+import type { SessionWikiNote, WikiUseKind } from "../../wiki/usage.ts";
 import { branchLabel } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
@@ -32,20 +33,10 @@ import { Button } from "./ui/button.tsx";
 
 const formatTokens = (tokens: number) => tokens.toLocaleString("ja-JP");
 
-/** 回答で参照資料として渡した Wiki ノート（新しく参照した順、重複なし）。 */
-const referencedPages = (
-  messages: readonly ChatUIMessage[],
-): { taskId: string; id: string; title: string }[] => {
-  const seen = new Map<string, { taskId: string; id: string; title: string }>();
-  for (const message of [...messages].reverse()) {
-    const wiki = message.metadata?.wiki;
-    const taskId = wiki?.taskId ?? wiki?.projectId;
-    if (taskId === undefined) continue;
-    for (const page of wiki?.pages ?? []) {
-      if (!seen.has(page.id)) seen.set(page.id, { taskId, ...page });
-    }
-  }
-  return [...seen.values()];
+const WIKI_USE_LABELS: Record<WikiUseKind, string> = {
+  reference: "参照資料として渡した",
+  read: "Claude が読んだ",
+  write: "Claude が作成・編集した",
 };
 
 /** カテゴリの表示名。SDK の英語名は、id が分かるものだけ日本語にする。 */
@@ -226,6 +217,7 @@ export const SessionDetails = ({
   task,
   relatedLinkPatterns,
   environment,
+  wikiRevision,
   onClose,
   onOpenTask,
   onOpenWikiPage,
@@ -236,24 +228,39 @@ export const SessionDetails = ({
   task: TaskDto | undefined;
   relatedLinkPatterns: readonly string[];
   environment: EnvironmentDto | undefined;
+  wikiRevision: number;
   onClose: () => void;
   onOpenTask?: ((taskId: string) => void) | undefined;
-  onOpenWikiPage?: ((taskId: string, pageId: string) => void) | undefined;
+  onOpenWikiPage?:
+    | ((taskId: string | null, pageId: string) => void)
+    | undefined;
 }) => {
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     panel.current?.focus();
   }, []);
+  const wikiScope = JSON.stringify([
+    chat.taskId,
+    chat.environmentId,
+    task?.wikiMode,
+    task?.environmentWikiId,
+    task?.taskWikiId,
+    environment?.wikiId,
+  ]);
   /** 読み込んだ会話と、その使用量・参照したノート。別の会話のものは出さない。 */
   const [loaded, setLoaded] = useState<{
     chatId: string;
+    wikiScope: string;
     usage: ContextUsage | null;
-    pages: ReturnType<typeof referencedPages>;
+    pages: SessionWikiNote[];
     cache: PromptCacheBreakdown;
   }>();
   const usage = loaded?.chatId === chat.id ? loaded.usage : undefined;
   const cache = loaded?.chatId === chat.id ? loaded.cache : undefined;
-  const pages = loaded?.chatId === chat.id ? loaded.pages : [];
+  const pages =
+    loaded?.chatId === chat.id && loaded.wikiScope === wikiScope
+      ? loaded.pages
+      : [];
   const [links, setLinks] = useState<TaskLinkDto[]>([]);
   const updatedAt = new Date(chat.updatedAt).getTime();
   const idle = chat.status === "idle" || chat.status === "error";
@@ -265,16 +272,18 @@ export const SessionDetails = ({
     // 生成が終わったときにも読み直す（idle は依存に入れて、変わったら走らせる）
     void idle;
     void updatedAt;
+    void wikiRevision;
     Promise.all([
       api.chats.contextUsage({ id: chatId }),
-      api.chats.get({ id: chatId }),
+      api.chats.get({ id: chatId, includeWikiUsage: true }),
     ])
-      .then(([nextUsage, { messages }]) => {
+      .then(([nextUsage, { messages, wikiUsage }]) => {
         if (cancelled) return;
         setLoaded({
           chatId,
+          wikiScope,
           usage: nextUsage,
-          pages: referencedPages(messages as ChatUIMessage[]),
+          pages: wikiUsage ?? [],
           cache: promptCacheBreakdown(messages as ChatUIMessage[]),
         });
       })
@@ -282,6 +291,7 @@ export const SessionDetails = ({
         if (!cancelled)
           setLoaded({
             chatId,
+            wikiScope,
             usage: null,
             pages: [],
             cache: { state: "none" },
@@ -290,7 +300,7 @@ export const SessionDetails = ({
     return () => {
       cancelled = true;
     };
-  }, [api, chatId, updatedAt, idle]);
+  }, [api, chatId, updatedAt, idle, wikiRevision, wikiScope]);
 
   const taskId = task?.id;
   useEffect(() => {
@@ -428,26 +438,34 @@ export const SessionDetails = ({
           )}
           <div className="flex flex-col gap-1 text-sm">
             <p className="text-muted-foreground text-xs">
-              この会話で参照した Wiki ノート
+              この会話で使った Wiki ノート
             </p>
             {pages.length === 0 ? (
               <p className="text-muted-foreground text-sm">まだありません。</p>
             ) : (
               <ul
-                aria-label="参照した Wiki ノート"
+                aria-label="この会話で使った Wiki ノート"
                 className="flex flex-col gap-1"
               >
                 {pages.map((page) => (
-                  <li key={page.id}>
+                  <li
+                    key={page.id}
+                    className="flex flex-col items-start gap-0.5"
+                  >
                     <button
                       type="button"
                       className="flex items-center gap-1 text-left text-primary hover:underline disabled:text-foreground disabled:no-underline"
                       disabled={onOpenWikiPage === undefined}
-                      onClick={() => onOpenWikiPage?.(page.taskId, page.id)}
+                      onClick={() => onOpenWikiPage?.(chat.taskId, page.id)}
                     >
                       <BookOpen aria-hidden className="size-3.5 shrink-0" />
                       {page.title}
                     </button>
+                    <span className="pl-[1.125rem] text-muted-foreground text-xs">
+                      {page.kinds
+                        .map((kind) => WIKI_USE_LABELS[kind])
+                        .join("・")}
+                    </span>
                   </li>
                 ))}
               </ul>

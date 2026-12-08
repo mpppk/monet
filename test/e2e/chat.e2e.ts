@@ -8658,7 +8658,7 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await expect(breakdown).toHaveAttribute("aria-expanded", "true");
   await expect(usage).toContainText("会話履歴");
   await expect(
-    details.getByRole("list", { name: "参照した Wiki ノート" }),
+    details.getByRole("list", { name: "この会話で使った Wiki ノート" }),
   ).toContainText("方式B");
   await send(page, "続けて");
   await idle(page);
@@ -8684,7 +8684,7 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
 
   // 参照した Wiki ノートを右側のペインで開ける
   await details
-    .getByRole("list", { name: "参照した Wiki ノート" })
+    .getByRole("list", { name: "この会話で使った Wiki ノート" })
     .getByRole("button", { name: "方式B" })
     .click();
   const note = page.getByRole("complementary", { name: "ノート" });

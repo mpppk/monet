@@ -34,6 +34,7 @@ import {
 import type { WikiChange } from "../db/wiki-versions.ts";
 import { normalizeTerm } from "./terms.ts";
 import { WIKI_MCP_SERVER_NAME } from "./tool-names.ts";
+import type { WikiToolUse } from "./usage.ts";
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_ALIASES = 20;
@@ -81,6 +82,8 @@ export type WikiToolScope = {
   question?: string | undefined;
   /** 版に残す出どころ。既定は Claude（monet のスレッド）。 */
   actor?: Extract<WikiVersionActor, "claude" | "claude_desktop"> | undefined;
+  /** 読み書きに成功したノートを、この会話の回答に記録する。 */
+  onUse?: ((use: WikiToolUse) => void) | undefined;
 };
 
 /** 自動のチェックポイントの名前。 */
@@ -328,7 +331,13 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
           );
         }
         checkpointOnce(page.wikiId);
-        return deps.wiki.updatePage(page.id, fields, changeOf(tool));
+        return Result.pipe(
+          deps.wiki.updatePage(page.id, fields, changeOf(tool)),
+          Result.map((updated) => {
+            scope.onUse?.({ pageId: updated.id, kind: "write" });
+            return updated;
+          }),
+        );
       }),
     );
   return {
@@ -388,7 +397,13 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
       ),
 
     readPage: (input: { id: string }): Result.Result<string, WikiToolError> =>
-      Result.pipe(pageOf(input.id), Result.map(pageText)),
+      Result.pipe(
+        pageOf(input.id),
+        Result.map((scoped) => {
+          scope.onUse?.({ pageId: scoped.page.id, kind: "read" });
+          return pageText(scoped);
+        }),
+      ),
 
     createPage: (input: {
       title: string;
@@ -516,8 +531,9 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
                   { wikiId, title, aliases, body: input.body },
                   changeOf("create_page"),
                 ),
-                Result.andThen((page) =>
-                  Result.pipe(
+                Result.andThen((page) => {
+                  scope.onUse?.({ pageId: page.id, kind: "write" });
+                  return Result.pipe(
                     findShadowed(otherWikiIds),
                     Result.map((otherPage) => {
                       const lines = [
@@ -540,8 +556,8 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
                       }
                       return lines.join("\n");
                     }),
-                  ),
-                ),
+                  );
+                }),
               );
             }),
           ),

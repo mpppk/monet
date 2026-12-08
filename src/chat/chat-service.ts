@@ -49,6 +49,7 @@ import {
   WikiPageUnavailableError,
   wikiPageContext,
 } from "../wiki/context.ts";
+import type { WikiToolUse } from "../wiki/usage.ts";
 import { citationsOfMessage } from "./answer-citations.ts";
 import type { AnswerFinished } from "./answer-summary.ts";
 import type { ApprovalBroker, ApprovalData } from "./approval-broker.ts";
@@ -145,6 +146,8 @@ export type ChatMessageMetadata = {
     /** 「プロジェクト」を「タスク」に改名する前に保存した回答の taskId。 */
     projectId?: string;
   };
+  /** この回答で Wiki ツールが読み書きしたノート。 */
+  wikiToolUses?: WikiToolUse[];
   /** 回答の要約（閉じた回答に出す）。回答のあとに作るので、後から付く。 */
   summary?: string;
   summaryError?: string;
@@ -329,6 +332,7 @@ export const createChatService = (deps: {
     chatId: string;
     batchId: string;
     question: string;
+    onUse: (use: WikiToolUse) => void;
   }) => Record<string, McpServerConfig> | undefined;
   /**
    * 回答が終わったとき（中断・エラーを含む）に、その回答で Claude が Wiki に加えた変更
@@ -539,6 +543,7 @@ export const createChatService = (deps: {
       let failed = false;
       /** この回答で Claude が Wiki に加えた変更のまとまり。 */
       const wikiBatchId = crypto.randomUUID();
+      const wikiToolUses = new Map<string, WikiToolUse>();
       // 使用量の記録（#489）に使う、最後に届いた使用量と Provider の metadata
       let finishMetadata: ClaudeCodeProviderMetadata | undefined;
       let finishUsage: LanguageModelUsage | undefined;
@@ -575,6 +580,9 @@ export const createChatService = (deps: {
                     chatId: params.chatId,
                     batchId: wikiBatchId,
                     question: params.question,
+                    onUse: (use) => {
+                      wikiToolUses.set(`${use.kind}:${use.pageId}`, use);
+                    },
                   }),
                 ]),
             // タスクに属さない会話にも、タスクを一覧・作成するツールを渡す（#436）
@@ -800,6 +808,9 @@ export const createChatService = (deps: {
             ...(isAborted ? { aborted: true } : {}),
             ...(failed ? { failed: true } : {}),
             ...(citations.sources.length > 0 ? { citations } : {}),
+            ...(wikiToolUses.size > 0
+              ? { wikiToolUses: [...wikiToolUses.values()] }
+              : {}),
           };
           if (responseMessage.parts.length > 0) {
             chats.saveMessage(params.chatId, {
