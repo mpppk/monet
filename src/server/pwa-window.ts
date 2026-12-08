@@ -29,11 +29,13 @@ const NOT_RUNNING = "NOT_RUNNING";
  * Chrome が動いていなければ起動せずに NOT_RUNNING を返す。
  */
 export const LIST_WINDOWS_SCRIPT = `if application "Google Chrome" is running then
+  set sep to tab
+  set lf to linefeed
   tell application "Google Chrome"
     set out to ""
     repeat with w in windows
       try
-        set out to out & (id of w as text) & tab & ((count of tabs of w) as text) & tab & (URL of active tab of w) & linefeed
+        set out to out & (id of w as text) & sep & ((count of tabs of w) as text) & sep & (URL of active tab of w) & lf
       end try
     end repeat
     return out
@@ -145,28 +147,52 @@ export const trackPwaWindow = async (
   }
   const existing = new Set(pwaWindowsOf(before, origin).map((w) => w.id));
   let launched: string[] = [];
+  let searching = false;
+  let closed = false;
+
+  const findNew = async () => {
+    const now = await list();
+    if (now === "unknown") return undefined;
+    return pwaWindowsOf(now, origin)
+      .map((w) => w.id)
+      .filter((id) => !existing.has(id));
+  };
 
   return {
     findLaunched: async () => {
-      for (let waited = 0; waited <= timeoutMs; waited += intervalMs) {
-        const now = await list();
-        if (now === "unknown") return;
-        const added = pwaWindowsOf(now, origin)
-          .map((w) => w.id)
-          .filter((id) => !existing.has(id));
-        if (added.length > 0) {
-          launched = added;
-          return;
+      searching = true;
+      try {
+        for (
+          let waited = 0;
+          waited <= timeoutMs && !closed;
+          waited += intervalMs
+        ) {
+          const added = await findNew();
+          if (added === undefined || closed) return;
+          if (added.length > 0) {
+            launched = added;
+            return;
+          }
+          await sleep(intervalMs);
         }
-        await sleep(intervalMs);
+      } finally {
+        searching = false;
       }
     },
     close: async () => {
+      const wasSearching = searching;
+      closed = true;
+      if (launched.length === 0 && wasSearching) {
+        const added = await findNew();
+        if (added !== undefined && added.length > 0) {
+          launched = added;
+        }
+      }
       if (launched.length === 0) return 0;
       const ids = launched;
       launched = [];
-      const closed = await run(closeWindowsScript(ids));
-      return Result.isSuccess(closed) ? ids.length : 0;
+      const result = await run(closeWindowsScript(ids));
+      return Result.isSuccess(result) ? ids.length : 0;
     },
   };
 };

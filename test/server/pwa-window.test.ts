@@ -96,4 +96,44 @@ describe("PWA のウィンドウ（#182）", () => {
     expect(await untracked.close()).toBe(0);
     expect(denied.closed).toEqual([]);
   });
+
+  test("AppleScript の tab 定数を Chrome の tell ブロックの外で束縛する", () => {
+    const beforeTell = LIST_WINDOWS_SCRIPT.split(
+      'tell application "Google Chrome"',
+    )[0];
+    const insideTell = LIST_WINDOWS_SCRIPT.split(
+      'tell application "Google Chrome"',
+    )[1];
+    expect(beforeTell).toContain("set sep to tab");
+    expect(insideTell).not.toContain("& tab &");
+  });
+
+  test("起動直後に探索が終わる前に close が呼ばれても、開いたウィンドウを閉じる", async () => {
+    const before = line(1, 3, "https://example.com/");
+    const after = `${before}${line(9, 1, `${ORIGIN}#token=x`)}`;
+    let releaseSleep!: () => void;
+    const sleepStarted = new Promise<void>((resolve) => {
+      releaseSleep = resolve;
+    });
+    let resumeSleep!: () => void;
+    const sleepGate = new Promise<void>((resolve) => {
+      resumeSleep = resolve;
+    });
+    const { run, closed } = fakeChrome([before, before, after]);
+    const tracker = await trackPwaWindow(ORIGIN, {
+      run,
+      sleep: async () => {
+        releaseSleep();
+        await sleepGate;
+      },
+      timeoutMs: 100,
+      intervalMs: 10,
+    });
+    const finding = tracker.findLaunched();
+    await sleepStarted;
+    expect(await tracker.close()).toBe(1);
+    expect(closed).toEqual([closeWindowsScript(["9"])]);
+    resumeSleep();
+    await finding;
+  });
 });
