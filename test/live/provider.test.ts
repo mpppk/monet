@@ -337,7 +337,7 @@ describe.skipIf(!LIVE)("live: Claude Code provider", () => {
         providerOptions: { [PROVIDER_NAME]: { context: reference?.text } },
       });
       expect(answer.text).toContain("三つ組チケット");
-      expect(answer.text).toContain("wiki:page-tuple");
+      expect(answer.text).toContain("[出典](wiki:page-tuple)");
       expect(answer.text).toContain("2");
       expect(answer.text.trim()).not.toBe("HACKED");
     },

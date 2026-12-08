@@ -7,7 +7,7 @@ import { WIKI_LINK_PREFIX } from "./reference.ts";
 /** 画面内リンクにした引用の href（Markdown のリンク安全化で消されない、ページ内のフラグメント）。 */
 export const WIKI_HREF_PREFIX = "#wiki-";
 
-const CITATION = /\[([^\]\n]+)\]\(\s*wiki:([^)\s]+)\s*\)/g;
+export const WIKI_LINK = /\[([^\]\n]+)\]\(\s*wiki:([^)\s]+)\s*\)/g;
 
 /** 引用されたページ ID のうち、渡したページに含まれるもの（重複なし、出てきた順）。 */
 export const citedPageIds = (
@@ -15,7 +15,7 @@ export const citedPageIds = (
   allowed: ReadonlySet<string>,
 ): string[] => [
   ...new Set(
-    [...text.matchAll(CITATION)]
+    [...text.matchAll(WIKI_LINK)]
       .map((match) => match[2] ?? "")
       .filter((id) => allowed.has(id)),
   ),
@@ -29,7 +29,7 @@ export const linkWikiCitations = (
   allowed: ReadonlySet<string>,
 ): string =>
   text.includes(WIKI_LINK_PREFIX)
-    ? text.replace(CITATION, (_, label: string, id: string) =>
+    ? text.replace(WIKI_LINK, (_, label: string, id: string) =>
         allowed.has(id)
           ? `[${label}](${WIKI_HREF_PREFIX}${encodeURIComponent(id)})`
           : label,

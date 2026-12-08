@@ -82,7 +82,7 @@ describe("出典（#258）", () => {
       "Bun はランタイムです。[出典](https://bun.sh/docs)",
       "- 金曜にデプロイ [出典](https://example.slack.com/archives/C123/p1700000000000100)[出典](https://cosen.se/team/認可_設計)",
       "- もう一度 [出典](https://bun.sh/docs/)",
-      "- ノートによると [認可](wiki:w1)",
+      "- ノートによると [出典](wiki:w1)",
     ].join("\n");
     const citations = buildCitations({
       text,
@@ -119,6 +119,31 @@ describe("出典（#258）", () => {
     expect(linked).toContain("作った URL [出典](https://bun.sh)");
     expect(linked).toContain("別のノート 他。");
     expect(linked).toContain("結果の URL [1](#cite-1)");
+  });
+
+  test("同じノートの名前付きリンクと出典を区別する", () => {
+    const text =
+      "[会議メモ](wiki:w1)を更新しました。決定は金曜です。[出典](wiki:w1) 関連は[議題](wiki:w2)、[不明](wiki:missing)。";
+    const citations = buildCitations({
+      text,
+      calls: [],
+      wikiPages: new Map([
+        ["w1", "会議メモ"],
+        ["w2", "議題"],
+      ]),
+    });
+    expect(citations.sources.map((source) => source.pageId)).toEqual(["w1"]);
+    expect(linkCitations(text, citations, new Set(["w1", "w2"]))).toBe(
+      "[会議メモ](#wiki-w1)を更新しました。決定は金曜です。[1](#cite-1) 関連は[議題](#wiki-w2)、不明。",
+    );
+  });
+
+  test("保存済みの Wiki 出典は以前の番号で表示する", () => {
+    expect(
+      linkCitations("[会議メモ](wiki:w1)を参照。", {
+        sources: [{ n: 3, kind: "wiki", url: "wiki:w1", pageId: "w1" }],
+      }),
+    ).toBe("[3](#cite-3)を参照。");
   });
 
   test("画面内のリンクから番号を取り出す", () => {

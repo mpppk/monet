@@ -55,7 +55,6 @@ import type { AgentId, RecommendedAction } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
 import { TASK_TOOL_NAMES } from "../../task/tool-names.ts";
-import { citedPageIds } from "../../wiki/citations.ts";
 import type { NoteTarget } from "../../wiki/page-generation.ts";
 import {
   createTermMatcher,
@@ -380,6 +379,7 @@ const MessageView = ({
   onEdit,
   onRegenerate,
   onOpenWikiPage,
+  knownWikiPages,
   termMatcher,
   branch,
   wikiUndo,
@@ -404,6 +404,7 @@ const MessageView = ({
     pageId: string,
     source?: WikiPaneOpenSource,
   ) => void;
+  knownWikiPages: ReadonlySet<string>;
   /** 本文の用語をノートに結び付ける（スレッド限定・タスク限定・Wiki。#407）。 */
   termMatcher?: (text: string) => TermMatch[];
   /** 「ここから分岐」（新しい分岐の作成と、この回答から分岐した会話。#242）。 */
@@ -454,29 +455,24 @@ const MessageView = ({
     );
   }
   const usage = streaming ? undefined : usageOf(message);
-  // このターンで参照資料として渡したノート。引用されたものだけをリンクにする
   const wiki = message.metadata?.wiki;
-  const wikiIds = new Set(wiki?.pages.map((page) => page.id) ?? []);
   // 本文の出典（#258）。保存した回答はそのまま、生成中は今ある本文とツールの結果から求める
   const citations = message.metadata?.citations ?? citationsOfMessage(message);
   // 改名前（プロジェクト）に保存した回答は projectId に入っている
-  const wikiTaskId = wiki?.taskId ?? wiki?.projectId;
+  const wikiTaskId = wiki?.taskId ?? wiki?.projectId ?? chatTaskId;
   const wikiLinks: WikiLinks | undefined =
-    onOpenWikiPage === undefined ||
-    (wikiTaskId === undefined && wikiIds.size === 0)
+    onOpenWikiPage === undefined
       ? undefined
       : {
           href: (pageId) =>
-            wikiTaskId === undefined ? "#" : pathForWiki(wikiTaskId, pageId),
-          onOpen: (pageId) =>
-            onOpenWikiPage(wikiTaskId ?? null, pageId, openSource),
+            wikiTaskId === null ? "#" : pathForWiki(wikiTaskId, pageId),
+          onOpen: (pageId) => onOpenWikiPage(wikiTaskId, pageId, openSource),
         };
-  const cited = citedPageIds(
-    message.parts
-      .map((part) => (part.type === "text" ? part.text : ""))
-      .join("\n"),
-    wikiIds,
-  ).flatMap((id) => wiki?.pages.filter((page) => page.id === id) ?? []);
+  const cited = citations.sources.flatMap((source) =>
+    source.kind === "wiki"
+      ? (wiki?.pages.filter((page) => page.id === source.pageId) ?? [])
+      : [],
+  );
   /** Slack の下書きツールの結果（#477）。下書きのカードにするものだけ。 */
   const slackDraftPart = (part: (typeof message.parts)[number]) =>
     part.type === "dynamic-tool" ? slackDraftOf(part) : undefined;
@@ -505,7 +501,11 @@ const MessageView = ({
           <div key={i} data-answer-text>
             <Markdown
               text={linkTaskMentions(
-                linkCitations(part.text, citations),
+                linkCitations(
+                  part.text,
+                  citations,
+                  wikiLinks === undefined ? undefined : knownWikiPages,
+                ),
                 taskLinks?.known ?? NO_TASKS,
               )}
               {...(citations.sources.length === 0
@@ -992,7 +992,14 @@ const useChatTerms = (
     ];
     return all.length === 0 ? undefined : createTermMatcher(all);
   }, [terms, scope, generating]);
-  return { termMatcher, refreshTerms };
+  const knownWikiPages = useMemo(
+    () =>
+      new Set(
+        terms?.scope === scope ? terms.entries.map((term) => term.pageId) : [],
+      ),
+    [terms, scope],
+  );
+  return { termMatcher, knownWikiPages, refreshTerms };
 };
 
 /** 回答の要約を取り直す間隔と回数（要約は回答のあとにサーバが作る）。 */
@@ -1322,7 +1329,7 @@ export const ChatView = ({
     const timer = setTimeout(() => setTermNotice(undefined), 8000);
     return () => clearTimeout(timer);
   }, [termNotice]);
-  const { termMatcher, refreshTerms } = useChatTerms(
+  const { termMatcher, knownWikiPages, refreshTerms } = useChatTerms(
     api,
     chat.id,
     chat.taskId,
@@ -1410,6 +1417,8 @@ export const ChatView = ({
       }
       // 予約があれば、サーバが次を送る
       setTimeout(() => void queue.refresh(), 200);
+      // 回答中に Wiki ツールが作成・削除したノートを、本文のリンクに反映する。
+      void refreshTerms();
       // 回答のあとに用語ページが自動で作られるので、少し待ってから取り直す
       setTimeout(() => void refreshTerms(), 3000);
     },
@@ -2371,6 +2380,7 @@ export const ChatView = ({
             {...(openWikiPage === undefined
               ? {}
               : { onOpenWikiPage: openWikiPage })}
+            knownWikiPages={knownWikiPages}
             {...(termMatcher === undefined ? {} : { termMatcher })}
             onRespond={respond}
             locateQuote={quoteLocator}
