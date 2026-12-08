@@ -2563,6 +2563,47 @@ test("Wiki ページを作り、タスクのスレッドの回答から参照・
   ).toBeVisible();
 });
 
+test("Wiki のノート名はリンクとして残り、根拠には番号を付ける（#633）", async ({
+  page,
+}) => {
+  const title = "会議メモの整理";
+  await open(page);
+  await createTask(page, "Wiki リンクの検証");
+  await newChat(page);
+  const answer = page
+    .getByRole("region", { name: "メインのチャット" })
+    .locator("[data-answer-text]");
+  const pane = page.getByRole("complementary", { name: "ノート" });
+
+  await send(page, `Wiki に書く: ${title}|議事録は金曜日に共有します。`);
+  await idle(page);
+  await expect(
+    answer.getByRole("link", { name: title, exact: true }),
+  ).toBeVisible();
+  await expect(answer.locator("[data-citation]")).toHaveCount(0);
+
+  await send(page, `${title}のノート名と出典を表示して`);
+  await idle(page);
+  const mentionedNote = answer
+    .last()
+    .getByRole("link", { name: title, exact: true });
+  const citation = answer.last().getByLabel(`出典 1: Wiki「${title}」`);
+  await expect(mentionedNote).toBeVisible();
+  await expect(citation).toHaveText("1");
+  await expect(answer.last().locator("[data-citation]")).toHaveCount(1);
+  await expect(answer.last().getByText(/未登録ノートへの参照/)).toBeVisible();
+  await expect(
+    answer.last().getByRole("link", { name: "未登録ノート" }),
+  ).toHaveCount(0);
+
+  await page.reload();
+  await expect(mentionedNote).toBeVisible();
+  await expect(citation).toHaveText("1");
+  await mentionedNote.click();
+  await expect(pane.getByRole("heading", { name: title })).toBeVisible();
+  await expect(pane.getByText("議事録は金曜日に共有します。")).toBeVisible();
+});
+
 test("回答から用語ノートが自動で作られ、編集を保ち、設定で止められる", async ({
   page,
 }) => {

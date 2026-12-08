@@ -96,7 +96,7 @@ describe("buildReferenceText", () => {
     ]);
     expect(result?.pages.map((p) => p.id)).toEqual(["p1"]);
     expect(result?.text).toContain("ユーザーの発言ではありません");
-    expect(result?.text).toContain("[ページのタイトル](wiki:ページID)");
+    expect(result?.text).toContain("[出典](wiki:ページID)");
     expect(result?.text).toContain(
       '<wiki-page id="p1" title="関係タプル" aliases="tuple">\n本文\n</wiki-page>',
     );
