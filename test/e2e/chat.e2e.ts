@@ -11307,11 +11307,12 @@ test("タスクに属さないスレッドで、承認のうえで Claude がス
   const url = page.url();
   await send(page, "これは打ち合わせの話だった");
   await idle(page);
-  // 未所属の会話には、所属タスクを読み書きするツールは渡らない
+  // 未所属の会話には、所属タスク専用のツール（get_task 等）は渡らず、move_thread_to_task や task_id 指定の update_task が渡る（#494・#614）
   await send(page, "タスクのツールを確かめて");
   await idle(page);
   await expect(main).toContainText("move_thread_to_task");
-  await expect(main).not.toContainText("update_task");
+  await expect(main).toContainText("update_task");
+  await expect(main).not.toContainText("get_task");
 
   // 拒否すると移さない
   await send(page, "ツールでスレッドを移す「打ち合わせの対応」");
