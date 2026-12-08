@@ -147,6 +147,9 @@ import chatEnvironment from "./migrations/0051_chat_environment.sql" with {
 import localRoutines from "./migrations/0052_routines.sql" with {
   type: "text",
 };
+import taskLinkPins from "./migrations/0053_task_link_pins.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -215,6 +218,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   },
   { name: "0051_chat_environment", sql: chatEnvironment },
   { name: "0052_routines", sql: localRoutines },
+  { name: "0053_task_link_pins", sql: taskLinkPins },
 ];
 
 /**

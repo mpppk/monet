@@ -12,6 +12,7 @@ import {
   max,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { MAX_CHECKLIST_ITEMS } from "../task/inputs.ts";
 import type { TaskPriority } from "../task/priority.ts";
 import type { SnoozeTarget } from "../task/snooze.ts";
@@ -936,6 +937,31 @@ export const createTaskRepository = (
           .returning()
           .get(),
       ),
+      Result.andThen((row) => requireLink(row, linkId)),
+    ),
+
+  setLinkPinned: (
+    linkId: string,
+    pinned: boolean,
+  ): Result.Result<TaskLinkRow, TaskLinkNotFoundError | DatabaseError> =>
+    Result.pipe(
+      run(() => {
+        const otherLinks = alias(taskLinks, "other_links");
+        const nextPin = db
+          .select({ order: sql`coalesce(${max(otherLinks.pinOrder)}, 0) + 1` })
+          .from(otherLinks)
+          .where(eq(otherLinks.taskId, taskLinks.taskId));
+        return db
+          .update(taskLinks)
+          .set({
+            pinOrder: pinned
+              ? sql`coalesce(${taskLinks.pinOrder}, (${nextPin}))`
+              : null,
+          })
+          .where(eq(taskLinks.id, linkId))
+          .returning()
+          .get();
+      }),
       Result.andThen((row) => requireLink(row, linkId)),
     ),
 

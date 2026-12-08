@@ -570,6 +570,8 @@ export const taskLinks = sqliteTable(
     label: text("label"),
     /** 利用者が保存したプレビュー用の説明。 */
     description: text("description"),
+    /** 同じタスクの中で、最近ピン留めしたリンクほど大きい。 */
+    pinOrder: integer("pin_order"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .default(sql`(unixepoch('subsec') * 1000)`),

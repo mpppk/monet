@@ -136,6 +136,41 @@ describe("アーカイブ（#241）", () => {
   });
 });
 
+describe("関連リンクのピン留め", () => {
+  test("ピン留めを保存し、同じ要求を繰り返しても順序を変えない", async () => {
+    const { client } = await setup();
+    const task = await client.tasks.create({ name: "タスク" });
+    const first = await client.links.create({
+      taskId: task.id,
+      url: "https://example.com/first",
+    });
+    const second = await client.links.create({
+      taskId: task.id,
+      url: "https://example.com/second",
+    });
+    expect(first.pinOrder).toBeNull();
+    expect(second.pinOrder).toBeNull();
+    const a = await client.links.setPinned({ id: first.id, pinned: true });
+    const b = await client.links.setPinned({ id: second.id, pinned: true });
+    expect(a.pinOrder).toBe(1);
+    expect(b.pinOrder).toBe(2);
+    expect(
+      await client.links.setPinned({ id: first.id, pinned: true }),
+    ).toEqual(a);
+    await client.links.setPinned({ id: first.id, pinned: false });
+    expect(
+      (await client.links.list({ taskId: task.id })).find(
+        ({ id }) => id === first.id,
+      )?.pinOrder,
+    ).toBeNull();
+    expect(
+      await client.links.setPinned({ id: first.id, pinned: true }),
+    ).toMatchObject({
+      pinOrder: 3,
+    });
+  });
+});
+
 describe("会話の所属", () => {
   test("タスクに会話を作ると、一覧で taskId が分かる", async () => {
     const { client } = await setup();
