@@ -5,11 +5,13 @@
  * （実機で確認した。docs/spikes/citations.md）。そのため、出典と本文の対応は Claude が本文に付けた印から決める。
  *
  * - Web 検索・Web ページ・Cosense・Slack: 根拠にした文・項目の末尾の `[出典](URL)`
- * - Monet の Wiki: これまでどおりの `[タイトル](wiki:ページID)`（#79）
+ * - Monet の Wiki: 根拠にした文・項目の末尾の `[出典](wiki:ページID)`（#633）
  *
  * 印の URL・ページが、その回答のツールの結果（検索結果・取得したページ・読んだノートなど）や
  * 渡した参照資料に実際にあるときだけ、出典として番号を付ける。無い URL は通常のリンクのままにする。
  */
+
+import { WIKI_HREF_PREFIX, WIKI_LINK } from "../wiki/citations.ts";
 
 export type CitationKind = "web" | "cosense" | "slack" | "wiki";
 
@@ -36,19 +38,24 @@ export type CitationSource = {
 };
 
 /** 回答に保存する出典（回答の metadata.citations）。 */
-export type AnswerCitations = { sources: CitationSource[] };
+export type AnswerCitations = {
+  sources: CitationSource[];
+  /** 省略されている保存済みの出典では、ノート名を付けたリンクにも番号を表示する。 */
+  wikiFormat?: "explicit";
+};
 
 /** Claude に出典の付け方を伝える指示（システムプロンプトに足す）。 */
 export const CITATION_INSTRUCTIONS = [
   "Web 検索・Web ページの取得・Cosense・Slack などのツールで取得した資料を根拠に書いた文や箇条書きの項目では、その末尾に `[出典](URL)` の形で根拠にした資料の URL を付けてください。",
   "URL はツールの結果に含まれていたもの（検索結果の URL、取得したページの URL、Slack のメッセージのパーマリンク、Cosense のページの URL）をそのまま使い、推測で作らないでください。",
+  "Wiki のノートを根拠にした文や項目の末尾には、`[出典](wiki:ページID)` を付けてください。ノートを名前で示すときは `[タイトル](wiki:ページID)` と書いてください。名前で示すリンクは出典になりません。",
   "根拠が複数あれば `[出典](URL1)[出典](URL2)` のように並べます。根拠にしていない文には付けません。",
 ].join("\n");
 
 /** 外部の出典の印。 */
 const SOURCE_MARKER = /\[出典\]\(\s*<?(https?:\/\/[^)\s>]+)>?\s*\)/g;
 /** Wiki の引用（#79）。 */
-const WIKI_MARKER = /\[([^\]\n]+)\]\(\s*wiki:([^)\s]+)\s*\)/g;
+const WIKI_MARKER = /\[出典\]\(\s*wiki:([^)\s]+)\s*\)/g;
 
 const COSENSE_HOSTS = new Set(["scrapbox.io", "cosen.se"]);
 
@@ -279,8 +286,7 @@ export const buildCitations = (input: {
     ...[...input.text.matchAll(WIKI_MARKER)].map((match) => ({
       index: match.index,
       kind: "wiki" as const,
-      value: match[2] ?? "",
-      label: match[1] ?? "",
+      value: match[1] ?? "",
     })),
   ].sort((a, b) => a.index - b.index);
   const sources: CitationSource[] = [];
@@ -295,7 +301,7 @@ export const buildCitations = (input: {
         n,
         kind: "wiki",
         url: key,
-        title: wikiPages.get(marker.value) ?? marker.label,
+        title: wikiPages.get(marker.value) ?? "ノート",
         pageId: marker.value,
         ...(input.wikiTaskId === undefined ? {} : { taskId: input.wikiTaskId }),
       });
@@ -315,7 +321,7 @@ export const buildCitations = (input: {
       ...(found.excerpt === undefined ? {} : { excerpt: found.excerpt }),
     });
   }
-  return { sources };
+  return { sources, wikiFormat: "explicit" };
 };
 
 /** 画面内の出典のリンク（Markdown の安全化で消されない、ページ内のフラグメント）。 */
@@ -323,11 +329,12 @@ export const CITATION_HREF_PREFIX = "#cite-";
 
 /**
  * 本文の印を、出典のバッジ（`[n](#cite-n)`）に書き換える。
- * 出典にできなかった印のうち、外部の印は通常のリンクのまま、Wiki の印は文字だけ残す。
+ * Wiki の名前付きリンクは、現在の会話から開けるノートだけを画面内リンクにする。
  */
 export const linkCitations = (
   text: string,
   citations: AnswerCitations,
+  knownWikiPages?: ReadonlySet<string>,
 ): string => {
   const byKey = new Map(
     citations.sources.map((source) => [
@@ -340,9 +347,17 @@ export const linkCitations = (
       const n = byKey.get(normalizeUrl(url));
       return n === undefined ? whole : `[${n}](${CITATION_HREF_PREFIX}${n})`;
     })
-    .replace(WIKI_MARKER, (_, label: string, id: string) => {
+    .replace(WIKI_LINK, (_, label: string, id: string) => {
       const n = byKey.get(`wiki:${id}`);
-      return n === undefined ? label : `[${n}](${CITATION_HREF_PREFIX}${n})`;
+      if (
+        n !== undefined &&
+        (label === "出典" || citations.wikiFormat === undefined)
+      ) {
+        return `[${n}](${CITATION_HREF_PREFIX}${n})`;
+      }
+      return label !== "出典" && knownWikiPages?.has(id) === true
+        ? `[${label}](${WIKI_HREF_PREFIX}${encodeURIComponent(id)})`
+        : label;
     });
 };
 

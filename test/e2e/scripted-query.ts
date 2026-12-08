@@ -27,7 +27,7 @@ import type { QueryFunction } from "../../src/provider/types.ts";
  *   最後の質問に「タイトル失敗」を含むとエラーで終わる（生成の失敗）
  * - 選択範囲からのページ生成（<wiki-page-generation>）: 1 秒待ってから「<語句> は…」の本文を返す。
  *   語句に「失敗」を含むと空の本文を返す（生成の失敗）
- * - Wiki の参照資料付き: 「参照: [タイトル](wiki:ID)…」と、渡していないページへの偽の引用を返す
+ * - Wiki の参照資料付き: 「参照: [出典](wiki:ID)…」と、渡していないページへの偽の引用を返す
  * - 「タスクへのリンク」を含む: 参照情報のタスクへのリンク（`[名前](task:<ID>)`）と、存在しない
  *   タスクへのリンク、コードの中の書き方の例を返す（#363）
  * - タスクの更新イベント（<monet-task-event>。#313・#391）: 「イベントを受け取りました: <タスク名>」と返す。
@@ -180,7 +180,7 @@ export const createScriptedQuery = (): QueryFunction => {
       serverName: string,
       name: string,
       args: Record<string, unknown>,
-    ): AsyncGenerator<SDKMessage> {
+    ): AsyncGenerator<SDKMessage, string | undefined> {
       const id = `toolu_${crypto.randomUUID()}`;
       yield {
         ...base,
@@ -215,6 +215,7 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
         },
       } as unknown as SDKMessage;
+      return result?.isError === true ? undefined : result?.content[0]?.text;
     }
 
     const wikiToolCall = (name: string, args: Record<string, unknown>) =>
@@ -285,7 +286,7 @@ export const createScriptedQuery = (): QueryFunction => {
       }
       const cited = [
         ...reference.matchAll(/<wiki-page id="([^"]+)" title="([^"]+)"/g),
-      ].map(([, id, title]) => `[${title}](wiki:${id})`);
+      ].map(([, id]) => `[出典](wiki:${id})`);
 
       yield {
         ...base,
@@ -534,10 +535,12 @@ export const createScriptedQuery = (): QueryFunction => {
         const existing = new RegExp(
           `- ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}（id: ([^、）]+)`,
         ).exec(listed?.content[0]?.text ?? "")?.[1];
-        yield* existing === undefined
+        const result = yield* existing === undefined
           ? wikiToolCall("create_page", { title, body })
           : wikiToolCall("update_page", { id: existing, body });
-        yield* textMessage([`Wiki の「${title}」に書きました。`], 0);
+        const id = /（id: ([^）]+)）。/.exec(result ?? "")?.[1];
+        const name = id === undefined ? title : `[${title}](wiki:${id})`;
+        yield* textMessage([`Wiki の「${name}」に書きました。`], 0);
       } else if (text.includes("Claude の作業手順を表示して")) {
         const add = (id: string, subject: string, activeForm: string) =>
           fakeToolCall(
@@ -1384,6 +1387,18 @@ export const createScriptedQuery = (): QueryFunction => {
         yield* textMessage(
           Array.from({ length: 40 }, (_, i) => `${i + 1}\n`),
           text.includes("じっくり") ? 300 : 150,
+        );
+      } else if (
+        text.includes("ノート名と出典を表示して") &&
+        cited.length > 0
+      ) {
+        const [, id, title] =
+          /<wiki-page id="([^"]+)" title="([^"]+)"/.exec(reference) ?? [];
+        yield* textMessage(
+          [
+            `ノート「[${title}](wiki:${id})」を確認しました。\n議事録は金曜日に共有します。${cited[0]}\n[未登録ノート](wiki:fake)への参照も確認しました。`,
+          ],
+          0,
         );
       } else if (cited.length > 0) {
         yield* textMessage(
