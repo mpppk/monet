@@ -962,6 +962,51 @@ export const recommendationRuns = sqliteTable(
 
 export type RecommendationRunRow = typeof recommendationRuns.$inferSelect;
 
+/**
+ * 推奨アクションへのフィードバック（#611）。候補ごとに「どう提案してほしかったか」を記録する。
+ * 提案履歴（#508・#612）とひも付け、履歴が無い既存候補でも送信時の提案内容を保持する。
+ */
+export const recommendationFeedback = sqliteTable(
+  "recommendation_feedback",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", { enum: RECOMMENDATION_KINDS }).notNull(),
+    /** 対応する提案履歴の行（履歴が無い既存候補や削除後は null）。 */
+    historyId: text("history_id").references(() => recommendationHistory.id, {
+      onDelete: "set null",
+    }),
+    /** フィードバック対象の候補 id。 */
+    actionId: text("action_id").notNull(),
+    /** 対象のタスク（スレッドの推奨アクションでは、送信時に会話が属していたタスク）。 */
+    taskId: text("task_id").references(() => tasks.id, {
+      onDelete: "set null",
+    }),
+    /** 対象の会話（スレッドの推奨アクションのとき）。 */
+    chatId: text("chat_id").references(() => chats.id, {
+      onDelete: "set null",
+    }),
+    /** 送信時点の提案タイトル（再生成後や履歴なし候補でも比較できるよう保持する）。 */
+    actionTitle: text("action_title").notNull(),
+    /** 送信時点の依頼本文。 */
+    actionPrompt: text("action_prompt").notNull(),
+    /** 送信時点の推奨理由（無ければ null）。 */
+    actionReason: text("action_reason"),
+    /** 利用者が入力した「どう提案してほしかったか」の本文。 */
+    comment: text("comment").notNull(),
+    /** 送信日時。 */
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("recommendation_feedback_task_id_idx").on(table.taskId),
+    index("recommendation_feedback_chat_id_idx").on(table.chatId),
+    index("recommendation_feedback_history_id_idx").on(table.historyId),
+    index("recommendation_feedback_created_at_idx").on(table.createdAt),
+  ],
+);
+
+export type RecommendationFeedbackRow =
+  typeof recommendationFeedback.$inferSelect;
+
 /** 使用量の 1 モデル分（呼び出し 1 回で使った量。#489）。 */
 export type UsageAmount = {
   inputTokens: number;

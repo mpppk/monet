@@ -57,6 +57,7 @@ import { resolveDbPath } from "./db/path.ts";
 import { createPreferencesRepository } from "./db/preferences-repository.ts";
 import { createQueueRepository } from "./db/queue-repository.ts";
 import { createRateLimitRepository } from "./db/rate-limit-repository.ts";
+import { createRecommendationFeedbackRepository } from "./db/recommendation-feedback-repository.ts";
 import type { AgentId } from "./db/schema.ts";
 import { createSearchRepository } from "./db/search-repository.ts";
 import { createTagRepository } from "./db/tag-repository.ts";
@@ -245,6 +246,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const rateLimits = createRateLimitRepository(db);
       // 使用量の記録（#489）。古い記録は起動時に消す
       const usage = createUsageRepository(db);
+      const recommendationFeedback = createRecommendationFeedbackRepository(db);
       usage.pruneBefore(new Date(Date.now() - USAGE_RETENTION_MS));
       const usageRecorder = createUsageRecorder({ repository: usage });
       /** 裏の処理の呼び出し。使用量を記録し、出力の文字列と実際に使ったモデル ID を返す（#489・#612）。 */
@@ -940,6 +942,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             rateLimits,
             readAgentRateLimits,
             usage,
+            recommendationFeedback,
             preferences,
             autoStarts,
             tags: tagRepository,

@@ -15,6 +15,7 @@ import {
   ListPlus,
   Loader2,
   MessageSquarePlus,
+  MessageSquareText,
   MessagesSquare,
   PackagePlus,
   Pencil,
@@ -550,6 +551,7 @@ export const Sidebar = ({
   onOpenGeneralSettings,
   onOpenTagSettings,
   onOpenUsage,
+  onOpenRecommendationFeedback,
   onSearch,
   onOpenSearchHit,
   request,
@@ -645,6 +647,8 @@ export const Sidebar = ({
   onOpenTagSettings: () => void;
   /** 使用量の画面を開く（#489）。 */
   onOpenUsage: () => void;
+  /** 推奨アクションのフィードバック一覧を開く（#611）。 */
+  onOpenRecommendationFeedback?: () => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
   /** スレッド・タスク・ノートを検索する（#115, #365）。 */
@@ -1431,6 +1435,15 @@ export const Sidebar = ({
                 icon: <ChartColumn />,
                 onSelect: onOpenUsage,
               },
+              ...(onOpenRecommendationFeedback === undefined
+                ? []
+                : [
+                    {
+                      label: "推奨アクションのフィードバック",
+                      icon: <MessageSquareText />,
+                      onSelect: onOpenRecommendationFeedback,
+                    },
+                  ]),
             ]}
           />
         </div>
