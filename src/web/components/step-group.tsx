@@ -62,13 +62,16 @@ export const StepGroup = ({
  */
 export const WorkProcess = ({
   breakdown,
+  live = false,
   children,
 }: {
   /** 内訳（「コメント 1・Read 2」）。 */
   breakdown: string;
+  live?: boolean;
   children: ReactNode;
 }) => {
-  const [open, setOpen] = useState(false);
+  const [chosen, setChosen] = useState<boolean>();
+  const open = chosen ?? live;
   const id = useId();
   return (
     <div className="text-sm" data-work-process>
@@ -77,7 +80,7 @@ export const WorkProcess = ({
         aria-expanded={open}
         aria-controls={id}
         className="flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-muted-foreground text-xs hover:bg-accent/60 hover:text-foreground"
-        onClick={() => setOpen(!open)}
+        onClick={() => setChosen(!open)}
       >
         <ChevronRight
           className={cn(

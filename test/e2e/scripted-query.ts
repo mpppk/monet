@@ -225,6 +225,7 @@ export const createScriptedQuery = (): QueryFunction => {
       name: string,
       args: Record<string, unknown>,
       result: string,
+      structuredResult?: unknown,
     ): AsyncGenerator<SDKMessage> {
       const id = `toolu_${crypto.randomUUID()}`;
       yield {
@@ -244,6 +245,7 @@ export const createScriptedQuery = (): QueryFunction => {
           role: "user",
           content: [{ type: "tool_result", tool_use_id: id, content: result }],
         },
+        tool_use_result: structuredResult,
       } as unknown as SDKMessage;
     }
 
@@ -536,6 +538,41 @@ export const createScriptedQuery = (): QueryFunction => {
           ? wikiToolCall("create_page", { title, body })
           : wikiToolCall("update_page", { id: existing, body });
         yield* textMessage([`Wiki の「${title}」に書きました。`], 0);
+      } else if (text.includes("Claude の作業手順を表示して")) {
+        const add = (id: string, subject: string, activeForm: string) =>
+          fakeToolCall(
+            "TaskCreate",
+            { subject, activeForm },
+            `Task #${id} created successfully: ${subject}`,
+            { task: { id, subject } },
+          );
+        const update = (
+          taskId: string,
+          change: { status?: string; subject?: string },
+        ) =>
+          fakeToolCall(
+            "TaskUpdate",
+            { taskId, ...change },
+            `Updated task #${taskId}`,
+            { success: true, taskId },
+          );
+        yield* add("1", "資料を確認", "資料を確認中");
+        yield* add("2", "要点をまとめる", "要点を整理中");
+        await sleep(900);
+        yield* update("1", { status: "in_progress" });
+        if (text.includes("途中で停止")) {
+          await sleep(8_000);
+          if (signal?.aborted) return;
+        }
+        await sleep(1_200);
+        yield* add("3", "参考リンクを追加", "リンクを追加中");
+        yield* update("1", { status: "completed" });
+        yield* update("2", { status: "in_progress" });
+        yield* update("2", { subject: "議事録の要点をまとめる" });
+        await sleep(900);
+        yield* update("3", { status: "deleted" });
+        yield* update("2", { status: "completed" });
+        yield* textMessage(["資料を確認し、議事録の要点をまとめました。"], 0);
       } else if (text.includes("作業の経過")) {
         // 途中のコメント → ツールの実行 → 最終回答（#300）。
         // 「ツールで終わる」なら最終回答を出さず、「ゆっくり」なら最終回答をゆっくり流す（停止の確認用）

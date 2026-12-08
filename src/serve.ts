@@ -672,7 +672,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           return createClaudeCode({
             ...providerSettings,
             // ターンの開始時に、claude.ai のコネクタなどの MCP サーバの接続を待つ（#414）
-            env: chatEnv,
+            // 作業手順を表示する会話では、新しいモデルでも Task ツールを利用できるようにする（#635）。
+            env: { ...chatEnv, CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" },
             ...options,
           })(modelId);
         },

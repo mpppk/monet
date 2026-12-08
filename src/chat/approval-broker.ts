@@ -11,6 +11,7 @@ import {
 } from "../task/tool-names.ts";
 import { WIKI_READ_TOOL_NAMES } from "../wiki/tool-names.ts";
 import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
+import { CLAUDE_WORK_PLAN_TOOLS } from "./claude-work-plan.ts";
 import {
   CHROME_FILE_UPLOAD_TOOL,
   directoriesToGrant,
@@ -30,7 +31,7 @@ export const AUTO_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   "Glob",
   "Grep",
   "WebSearch",
-  "TodoWrite",
+  ...CLAUDE_WORK_PLAN_TOOLS,
   ...WIKI_READ_TOOL_NAMES,
   ...TASK_READ_TOOL_NAMES,
   ...TASK_MANAGER_READ_TOOL_NAMES,

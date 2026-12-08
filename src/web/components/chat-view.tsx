@@ -43,6 +43,10 @@ import {
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
 import {
+  CLAUDE_WORK_PLAN_TOOLS,
+  claudeWorkPlanOf,
+} from "../../chat/claude-work-plan.ts";
+import {
   type AnswerQuote,
   isWikiPageQuote,
   type NoteRefData,
@@ -122,6 +126,7 @@ import { AnswerWikiUndo, changedWiki } from "./answer-wiki-undo.tsx";
 import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
 import { BranchSummaryItem } from "./branch-summary-item.tsx";
+import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import { Composer } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
@@ -372,6 +377,7 @@ const LinkifiedText = ({ text }: { text: string }) => (
 const MessageView = ({
   chatId,
   chatTaskId,
+  agent,
   message,
   streaming,
   canAct,
@@ -389,6 +395,7 @@ const MessageView = ({
 }: {
   chatId: string;
   chatTaskId: string | null;
+  agent: AgentId;
   message: ChatUIMessage;
   streaming: boolean;
   /** 中断・エラーで終わった（作業の経過を畳まない。#300）。 */
@@ -454,6 +461,12 @@ const MessageView = ({
     );
   }
   const usage = streaming ? undefined : usageOf(message);
+  const planItems =
+    agent === "claude-code" ? claudeWorkPlanOf(message.parts) : [];
+  const plan =
+    planItems.length > 0 ? (
+      <ClaudeWorkPlan items={planItems} streaming={streaming} />
+    ) : undefined;
   // このターンで参照資料として渡したノート。引用されたものだけをリンクにする
   const wiki = message.metadata?.wiki;
   const wikiIds = new Set(wiki?.pages.map((page) => page.id) ?? []);
@@ -572,7 +585,13 @@ const MessageView = ({
     (part.type === "dynamic-tool" && slackDraftPart(part) === undefined) ||
     (part.type === "reasoning" &&
       (part.text.trim() !== "" || (streaming && part.state === "streaming")));
+  const isRepresentedInPlan = (part: (typeof message.parts)[number]) =>
+    plan !== undefined &&
+    part.type === "dynamic-tool" &&
+    part.state === "output-available" &&
+    CLAUDE_WORK_PLAN_TOOLS.has(part.toolName);
   const isSkippedPart = (part: (typeof message.parts)[number]) =>
+    isRepresentedInPlan(part) ||
     part.type === "step-start" ||
     (part.type === "reasoning" &&
       part.text.trim() === "" &&
@@ -641,24 +660,35 @@ const MessageView = ({
     <WikiTermsContext.Provider value={messageWikiTerms}>
       <div className="flex flex-col gap-2" data-assistant-message={message.id}>
         {finalStart === undefined ? (
-          renderSegments(message.parts, 0, streaming)
+          <>
+            {plan !== undefined && (
+              <WorkProcess breakdown="作業手順" live={streaming}>
+                {plan}
+              </WorkProcess>
+            )}
+            {renderSegments(message.parts, 0, streaming)}
+          </>
         ) : (
           <>
             <WorkProcess
-              breakdown={describeSteps(
-                work.flatMap((part) =>
-                  part.type === "text" && part.text.trim() !== ""
-                    ? ["コメント"]
-                    : part.type === "dynamic-tool"
-                      ? [part.toolName]
-                      : part.type === "data-subagent"
-                        ? ["サブエージェント"]
-                        : part.type === "reasoning" && part.text.trim() !== ""
-                          ? ["思考"]
-                          : [],
-                ),
-              )}
+              breakdown={describeSteps([
+                ...(plan === undefined ? [] : ["作業手順"]),
+                ...work
+                  .filter((part) => !isRepresentedInPlan(part))
+                  .flatMap((part) =>
+                    part.type === "text" && part.text.trim() !== ""
+                      ? ["コメント"]
+                      : part.type === "dynamic-tool"
+                        ? [part.toolName]
+                        : part.type === "data-subagent"
+                          ? ["サブエージェント"]
+                          : part.type === "reasoning" && part.text.trim() !== ""
+                            ? ["思考"]
+                            : [],
+                  ),
+              ])}
             >
+              {plan}
               {renderSegments(work, 0, false, true)}
             </WorkProcess>
             {/* 作業の経過に畳んだ Slack の下書き（#477）は、畳まずにカードで出す */}
@@ -2331,6 +2361,7 @@ export const ChatView = ({
       >
         {renderBranchSummary(message, index) ?? (
           <MessageView
+            agent={agent}
             chatId={chat.id}
             chatTaskId={chat.taskId}
             message={message}
