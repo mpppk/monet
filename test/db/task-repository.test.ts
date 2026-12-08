@@ -319,6 +319,7 @@ describe("migration 0011_tasks", () => {
       "0045_thread_work_summaries",
       "0046_goal_run_cleared_session",
       "0047_task_field_edits",
+      "0048_remove_task_goals",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({
@@ -346,6 +347,47 @@ describe("migration 0011_tasks", () => {
     expect(sqlite.query("SELECT count(*) AS n FROM task_links").get()).toEqual({
       n: 0,
     });
+  });
+
+  test("migration 0048_remove_task_goals は既存の next_action を description へ退避し、列と goal_runs 表を削除する", () => {
+    const sqlite = new Database(":memory:");
+    sqlite.exec("PRAGMA foreign_keys = ON;");
+    const beforeRemove = MIGRATIONS.slice(
+      0,
+      MIGRATIONS.findIndex((m) => m.name === "0048_remove_task_goals"),
+    );
+    runMigrations(sqlite, beforeRemove);
+    sqlite.exec(
+      "INSERT INTO tasks (id, name, description, next_action) VALUES ('t1', '説明なし', '', '  テストがすべて通る  ')",
+    );
+    sqlite.exec(
+      "INSERT INTO tasks (id, name, description, next_action) VALUES ('t2', '説明あり', '背景の説明\n', 'PR をマージする')",
+    );
+    sqlite.exec(
+      "INSERT INTO tasks (id, name, description, next_action) VALUES ('t3', 'ゴール空', 'そのまま残る', '   ')",
+    );
+    expect(runMigrations(sqlite)).toEqual(["0048_remove_task_goals"]);
+    const rows = sqlite
+      .query<{ id: string; description: string }, []>(
+        "SELECT id, description FROM tasks ORDER BY id",
+      )
+      .all();
+    expect(rows).toEqual([
+      { id: "t1", description: "テストがすべて通る" },
+      { id: "t2", description: "背景の説明\n\nゴール:\nPR をマージする" },
+      { id: "t3", description: "そのまま残る" },
+    ]);
+    const columns = sqlite
+      .query<{ name: string }, []>("PRAGMA table_info(tasks)")
+      .all()
+      .map((c) => c.name);
+    expect(columns).not.toContain("next_action");
+    const goalRunsTable = sqlite
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'goal_runs'",
+      )
+      .get();
+    expect(goalRunsTable).toBeNull();
   });
 });
 

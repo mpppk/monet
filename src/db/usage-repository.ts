@@ -8,7 +8,6 @@ import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
   chats,
-  goalRuns,
   type UsageAmount,
   type UsageRecordRow,
   usageRecords,
@@ -102,7 +101,7 @@ export const createUsageRepository = (db: Db) => ({
     ),
 
   /**
-   * 会話の回答の処理の種類。タスク管理スレッドか、ゴールの実行のスレッドか、ふつうの会話か。
+   * 会話の回答の処理の種類。タスク管理スレッドか、ふつうの会話か。
    * あわせて、会話の属するタスクを返す。
    */
   conversationOf: (
@@ -121,14 +120,8 @@ export const createUsageRepository = (db: Db) => ({
       if (chat.managesTaskId !== null) {
         return { kind: "task-manager" as const, taskId: chat.taskId };
       }
-      const goal = db
-        .select({ id: goalRuns.id })
-        .from(goalRuns)
-        .where(eq(goalRuns.chatId, chatId))
-        .limit(1)
-        .get();
       return {
-        kind: goal === undefined ? ("chat" as const) : ("goal" as const),
+        kind: "chat" as const,
         taskId: chat.taskId,
       };
     }),

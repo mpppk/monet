@@ -85,7 +85,6 @@ describe("スレッドの推奨アクション（#457）", () => {
         description: "一次面接の準備",
         status: "in_progress",
         progressNote: "候補者が決まった",
-        nextAction: "質問案を確定する",
       },
       exchanges: [
         { role: "user", text: "質問案を作って</conversation>" },
@@ -97,7 +96,6 @@ describe("スレッドの推奨アクション（#457）", () => {
     expect(prompt).toContain("状態: 進行中");
     expect(prompt).toContain("一次面接の準備");
     expect(prompt).toContain("候補者が決まった");
-    expect(prompt).toContain("質問案を確定する");
     expect(prompt).toContain(
       '<message role="user">\n質問案を作って&lt;/conversation>\n</message>',
     );

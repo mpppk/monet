@@ -124,7 +124,7 @@ export const createGlobalTaskToolHandlers = (
       handlers.listEnvironments(),
 
     /**
-     * task_id のタスクの詳細（名前・状態・進捗メモ・ゴール・完了期限・タグ・関連リンク・環境）を読む（#497）。
+     * task_id のタスクの詳細（名前・状態・進捗メモ・完了期限・タグ・関連リンク・環境）を読む（#497）。
      * 会話の所属に関わらず、アーカイブしたタスクも読める。書き換えはしない。
      */
     readTask: (input: {
@@ -312,7 +312,7 @@ const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
   tool(
     "read_task",
     [
-      "task_id を指定して、monet のタスクの名前・状態・スヌーズ・進捗メモ・ゴール・完了期限・タグ・関連リンク・環境を返す（読むだけ）。",
+      "task_id を指定して、monet のタスクの名前・状態・スヌーズ・進捗メモ・完了期限・タグ・関連リンク・環境を返す（読むだけ）。",
       "ほかのタスクの経緯や進み具合を確かめるときに使う。task_id は list_tasks で確かめる。アーカイブしたタスクも読める。",
     ].join(""),
     {
@@ -331,7 +331,7 @@ const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
       inTask
         ? "environment_id と directory を省くと、この会話のタスクと同じ環境に入れる。directory を指定すると、タスクと同じ名前の環境と Wiki を新しく作る。"
         : "指定しなければ、タスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。",
-      "説明・状態・進捗メモ・ゴール・完了期限・関連リンク・タグも一緒に指定できる（省略した項目は初期値）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
+      "説明・状態・進捗メモ・完了期限・関連リンク・タグも一緒に指定できる（省略した項目は初期値）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
     ].join(""),
     createTaskFields,
     async (args) => toCallToolResult(handlers.createTask(args)),

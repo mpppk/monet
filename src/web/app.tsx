@@ -1164,7 +1164,7 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
   /**
-   * 作成と同時にゴールの実行を始めて、始められなかったときの理由（#402）。作ったタスクの概要に出す。
+   * 作成と同時に作業を始めて、始められなかったときの理由（#402・#483・#607）。作ったタスクの概要に出す。
    */
   const [createNotice, setCreateNotice] = useState<{
     taskId: string;
@@ -1172,7 +1172,6 @@ export const App = ({ api }: { api: ApiClient }) => {
   }>();
   const createTask = async (input: NewTaskInput) => {
     const description = input.description?.trim() ?? "";
-    const goal = input.goal?.trim() ?? "";
     const task = await api.tasks.create({
       name: input.name,
       ...(input.environmentId === undefined
@@ -1180,7 +1179,6 @@ export const App = ({ api }: { api: ApiClient }) => {
         : { environmentId: input.environmentId }),
       ...(input.tagId === undefined ? {} : { tagIds: [input.tagId] }),
       ...(description === "" ? {} : { description }),
-      ...(goal === "" ? {} : { nextAction: goal }),
       ...(input.links === undefined || input.links.length === 0
         ? {}
         : { links: input.links }),
@@ -1188,13 +1186,10 @@ export const App = ({ api }: { api: ApiClient }) => {
       ...(input.urlDraft === undefined ? {} : { urlDraft: input.urlDraft }),
     });
     setCreateNotice(
-      task.goalRun !== null && "error" in task.goalRun
+      task.autoStartRun !== null && "error" in task.autoStartRun
         ? {
             taskId: task.id,
-            message:
-              task.goalRun.via === "recommendation"
-                ? `タスクを作成しましたが、推奨アクションで作業を始められませんでした: ${task.goalRun.error}`
-                : `タスクを作成しましたが、ゴールの実行を始められませんでした: ${task.goalRun.error}`,
+            message: `タスクを作成しましたが、推奨アクションで作業を始められませんでした: ${task.autoStartRun.error}`,
           }
         : undefined,
     );
@@ -1215,7 +1210,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     }, 1_500);
     return () => clearInterval(timer);
   }, [hasRunningUrlDraft, refreshTasks, refreshChats]);
-  /** 作成ダイアログでゴール付きのタスクを作ったら、ゴールの実行を始めるか（#402）。 */
+  /** タスク作成時に推奨アクションで作業を始めるか（#402・#483・#607）。 */
   const [startGoalOnCreate, setStartGoalOnCreate] = useState(false);
   const refreshStartGoalOnCreate = useCallback(() => {
     api.preferences

@@ -3178,7 +3178,6 @@ export const ChatView = ({
                     task.description,
                     task.status,
                     task.progressNote,
-                    task.nextAction,
                   ])}
                   onRun={runRecommendation}
                 />

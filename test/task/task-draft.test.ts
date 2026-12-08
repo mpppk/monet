@@ -78,7 +78,6 @@ describe("下書きのプロンプトと出力（#402）", () => {
       JSON.stringify({
         title: "500 エラーを直す",
         description: "説明",
-        goal: "エラーが出ない",
         links: [
           { url: "https://example.com/42", label: "再現手順" },
           { url: "https://slack.example.com/p1", label: "元" },
@@ -95,7 +94,6 @@ describe("下書きのプロンプトと出力（#402）", () => {
     expect(draft).toEqual({
       title: "500 エラーを直す",
       description: "説明",
-      goal: "エラーが出ない",
       links: [
         { url: "https://slack.example.com/p1", label: null },
         { url: "https://example.com/42", label: "再現手順" },

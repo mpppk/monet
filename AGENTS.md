@@ -17,13 +17,11 @@ DB・API の名前（`chats`, `groupId`, `branchTitle` など）は、用語を�
 | --- | --- | --- |
 | 環境 | Claude Code に渡すディレクトリと、参照する Wiki のまとまり（Wiki は使わないこともできる） | `environments` |
 | タスク | 複数のスレッドをまとめる単位。1 つの環境に属する | `tasks` |
-| ゴール | タスクの達成の条件。「実行」で Claude Code の `/goal` に渡す。以前の「次にやること」 | `tasks.nextAction` |
-| ゴールの実行 | ゴールに向けて Claude が作業する 1 回分。実行ごとにタスクのスレッドを 1 つ作る | `goalRuns`, `api.tasks.runGoal` |
-| チェックリスト | タスクの中の小さな作業の一覧。状態・ゴール・スレッドを持つタスクと違い、本文と完了だけを持つ。全部チェックしてもタスクの状態は変えない | `task_checklist_items`, `api.checklist` |
+| チェックリスト | タスクの中の小さな作業の一覧。状態・スレッドを持つタスクと違い、本文と完了だけを持つ。全部チェックしてもタスクの状態は変えない | `task_checklist_items`, `api.checklist` |
 | チェック項目 | チェックリストの 1 行（「サブタスク」とは呼ばない） | `TaskChecklistItemRow`, `ChecklistItemDto` |
 | タグ | タスクを環境をまたいで分類する印。タイトルと説明（どんなタスクに付けるか）を持ち、monet 全体で 1 つの一覧を共有する | `tags`, `task_tags` |
 | 自動割り当て | タスクを作ったときに、内容とタグの説明から合うタグを AI で選んで付けること。利用者が付けたタグと区別して記録する | `origin: "auto"`, `createAutoTagger` |
-| 要確認 | タスクの状態の 1 つ。ゴールの実行が、利用者の確認・判断・ツールの承認を待っている | `needs_review` |
+| 要確認 | タスクの状態の 1 つ。利用者の確認・判断を待っている | `needs_review` |
 | タスク管理スレッド | 設定で有効にする専用のスレッド。タスクの更新イベントと変更の依頼を、Claude Code の入力として受け取る | `chats.managesTaskId`, `TaskEventSettings` |
 | 変更の依頼 | 進捗の状態の変更を、タスク管理スレッドの AI に頼むこと。AI がスキルなどに沿って前後の処理を行い、ツールで状態を変える | `task_status_requests`, `api.tasks.requestStatusChange` |
 | スレッド | サイドバーの 1 行。会話のまとまりで、タイトル・タスク・作業ディレクトリを共有する | `chats.groupId`, `ChatGroup` |

@@ -1,14 +1,14 @@
 /**
- * URL からのタスク項目のバックグラウンド自動入力（#465）。
+ * URL からのタスク項目のバックグラウンド自動入力（#465・#607）。
  *
  * 「新しいタスク」ダイアログでタイトル欄に URL を入れて「作成」を押したとき、
  * 先に元の URL を関連リンクに持つタスクを保存してダイアログを閉じ、リンク先の読み取りと
- * 項目（タイトル・説明・ゴール・関連リンク・環境）の提案をバックグラウンドで続けて反映する。
+ * 項目（タイトル・説明・関連リンク・環境）の提案をバックグラウンドで続けて反映する。
  *
  * - 作成時に指定した項目・生成中に手動で編集した項目は上書きしない
  * - 元の URL と手動で追加した関連リンクは保持する
  * - 失敗しても作成済みタスクと元の URL を残し、同じタスクに対して再試行できる
- * - 「タスク作成時に作業を開始」がオンなら、環境とゴールを反映したあとで 1 回だけゴールを実行する
+ * - 「タスク作成時に作業を開始」がオンなら、環境と説明を反映したあとで 1 回だけ推奨アクションの自動実行を始める
  */
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
@@ -16,7 +16,6 @@ import type {
   TaskNotFoundError,
   TaskRepository,
 } from "../db/task-repository.ts";
-import type { GoalRuns } from "./goal-runs.ts";
 import { MAX_TASK_NAME_LENGTH } from "./inputs.ts";
 import type { TaskDrafter } from "./task-draft.ts";
 
@@ -36,14 +35,12 @@ export class TaskUrlDraftRetryUnavailableError extends ErrorFactory({
 export type TaskDraftBaseline = {
   name: string;
   description: string;
-  goal: string;
   environmentId: string | null;
 };
 
 /** 作成時点で利用者が指定済みだった項目（上書きしない）。 */
 export type TaskDraftLockedFields = {
   description: boolean;
-  goal: boolean;
   environment: boolean;
 };
 
@@ -53,7 +50,7 @@ type Entry = {
   reason?: string | undefined;
   baseline: TaskDraftBaseline;
   locked: TaskDraftLockedFields;
-  goalStarted: boolean;
+  workStarted: boolean;
 };
 
 const clipTaskName = (value: string): string => {
@@ -74,14 +71,12 @@ export const createBackgroundTaskDraftService = (deps: {
     | "getTask"
     | "renameTask"
     | "updateDescription"
-    | "updateProgress"
     | "setEnvironment"
     | "listLinks"
     | "createLink"
   >;
   draftTask: TaskDrafter | undefined;
-  goalRuns?: Pick<GoalRuns, "start"> | undefined;
-  startGoalOnCreate?: (() => boolean) | undefined;
+  requestAutoStart?: ((task: { id: string }) => unknown) | undefined;
   onTaskUpdated?: ((taskId: string) => void) | undefined;
   onUnlabeledLink?:
     | ((link: { id: string; taskId: string; url: string }) => void)
@@ -151,19 +146,6 @@ export const createBackgroundTaskDraftService = (deps: {
       });
       if (Result.isFailure(updated)) onError(updated.error);
     }
-    const nextGoal = draft.goal.trim();
-    if (
-      !entry.locked.goal &&
-      current.nextAction === entry.baseline.goal &&
-      nextGoal !== ""
-    ) {
-      const updated = deps.tasks.updateProgress(
-        taskId,
-        { nextAction: nextGoal },
-        { source: "auto" },
-      );
-      if (Result.isFailure(updated)) onError(updated.error);
-    }
     if (
       !entry.locked.environment &&
       current.environmentId === entry.baseline.environmentId &&
@@ -196,18 +178,10 @@ export const createBackgroundTaskDraftService = (deps: {
 
     deps.onTaskUpdated?.(taskId);
 
-    // 「タスク作成時に作業を開始」がオンなら、環境とゴールを反映したあとで 1 回だけ実行する
-    if (
-      !entry.goalStarted &&
-      deps.goalRuns !== undefined &&
-      deps.startGoalOnCreate?.() === true
-    ) {
-      const latest = deps.tasks.getTask(taskId);
-      if (Result.isSuccess(latest) && latest.value.nextAction.trim() !== "") {
-        entry.goalStarted = true;
-        const started = deps.goalRuns.start(taskId);
-        if (Result.isFailure(started)) onError(started.error);
-      }
+    // 「タスク作成時に作業を開始」がオンなら、環境と説明を反映したあとで 1 回だけ推奨アクションの自動実行を始める
+    if (!entry.workStarted && deps.requestAutoStart !== undefined) {
+      entry.workStarted = true;
+      deps.requestAutoStart({ id: taskId });
     }
 
     entries.delete(taskId);
@@ -228,7 +202,7 @@ export const createBackgroundTaskDraftService = (deps: {
       url: string;
       baseline: TaskDraftBaseline;
       locked: TaskDraftLockedFields;
-      goalStarted: boolean;
+      workStarted?: boolean | undefined;
     }) => {
       if (running.has(input.taskId)) return;
       launch(input.taskId, {
@@ -236,7 +210,7 @@ export const createBackgroundTaskDraftService = (deps: {
         status: "running",
         baseline: input.baseline,
         locked: input.locked,
-        goalStarted: input.goalStarted,
+        workStarted: input.workStarted ?? false,
       });
     },
 
@@ -283,15 +257,13 @@ export const createBackgroundTaskDraftService = (deps: {
         baseline: {
           name: task.name,
           description: task.description,
-          goal: task.nextAction,
           environmentId: task.environmentId,
         },
         locked: {
           description: task.description.trim() !== "",
-          goal: task.nextAction.trim() !== "",
           environment: false,
         },
-        goalStarted: false,
+        workStarted: false,
       };
       launch(taskId, next);
       return Result.succeed({ status: "running", url: next.url });

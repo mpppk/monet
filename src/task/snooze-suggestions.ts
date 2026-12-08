@@ -55,7 +55,7 @@ export const SNOOZE_SUGGESTION_SETTINGS = {
 /** 候補の材料。 */
 export type SnoozeSuggestionSource = Pick<
   TaskRow,
-  "name" | "description" | "progressNote" | "nextAction"
+  "name" | "description" | "progressNote"
 >;
 
 /** 区切りタグを、タスクの文章で閉じられないようにする。 */
@@ -83,8 +83,6 @@ export const buildSnoozeSuggestionPrompt = (
     `名前: ${block(task.name)}`,
     "説明:",
     block(task.description),
-    "ゴール:",
-    block(task.nextAction),
     "進捗メモ:",
     block(task.progressNote),
     "</task>",
@@ -94,9 +92,7 @@ export const buildSnoozeSuggestionPrompt = (
 /** 日時の記述が書いてありそうか（数字か、今日からの相対的な語）。無ければ AI を呼ばない。 */
 export const mayContainDate = (task: SnoozeSuggestionSource): boolean =>
   /[0-9０-９一二三四五六七八九十]|今日|明日|明後日|あさって|今週|来週|再来週|来月|曜/.test(
-    [task.name, task.description, task.progressNote, task.nextAction].join(
-      "\n",
-    ),
+    [task.name, task.description, task.progressNote].join("\n"),
   );
 
 const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
@@ -142,7 +138,6 @@ const basisOf = (task: SnoozeSuggestionSource, now: Date): string =>
         task.name,
         task.description,
         task.progressNote,
-        task.nextAction,
         todayLabel(now),
       ]),
     )

@@ -400,10 +400,6 @@ export const SessionDetails = ({
                   {TASK_STATUS_LABELS[task.status]}
                 </span>
               </div>
-              <p className="whitespace-pre-wrap break-words">
-                <span className="text-muted-foreground">ゴール: </span>
-                {task.nextAction === "" ? "—" : task.nextAction}
-              </p>
               {links.length > 0 && (
                 <RelatedLinksList
                   key={chat.id}

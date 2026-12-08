@@ -261,7 +261,6 @@ export const createTaskRepository = (
     progress?: {
       status?: TaskStatus | undefined;
       progressNote?: string | undefined;
-      nextAction?: string | undefined;
     };
     dueDate?: string | undefined;
     /** タスクの説明（URL からの下書きなど。#402）。 */
@@ -307,9 +306,6 @@ export const createTaskRepository = (
               ...(progress.progressNote === undefined
                 ? {}
                 : { progressNote: progress.progressNote }),
-              ...(progress.nextAction === undefined
-                ? {}
-                : { nextAction: progress.nextAction }),
               fieldEdits: fieldEditsAfter(
                 undefined,
                 { description: input.description, ...progress },
@@ -608,7 +604,7 @@ export const createTaskRepository = (
     ),
 
   /**
-   * タスクをアーカイブする・復元する（#241）。進捗の状態・環境・ゴールなどは変えず、
+   * タスクをアーカイブする・復元する（#241）。進捗の状態や環境などは変えず、
    * アーカイブした日時だけを付け外しする。すでにその状態なら日時も変えない。
    */
   setArchived: (
@@ -694,7 +690,7 @@ export const createTaskRepository = (
 
   /**
    * 説明・進捗・完了期限・優先度のうち、指定した項目だけを更新する。
-   * 進捗の最終更新日時と更新イベントは、状態・進捗メモ・ゴールの更新に限る。
+   * 進捗の最終更新日時と更新イベントは、状態・進捗メモの更新に限る。
    */
   updateProgress: (
     taskId: string,
@@ -702,7 +698,6 @@ export const createTaskRepository = (
       status?: TaskStatus;
       description?: string;
       progressNote?: string;
-      nextAction?: string;
       dueDate?: string | null;
       /** 開始日時（#443）。完了期限と同じく、進捗の最終更新日時・更新イベントの対象にしない。 */
       startAt?: Date | null;
@@ -722,8 +717,7 @@ export const createTaskRepository = (
                 progress.startAt === undefined &&
                 progress.priority === undefined) ||
               progress.status !== undefined ||
-              progress.progressNote !== undefined ||
-              progress.nextAction !== undefined;
+              progress.progressNote !== undefined;
             const before = tx
               .select()
               .from(tasks)
@@ -746,9 +740,6 @@ export const createTaskRepository = (
                 ...(progress.progressNote === undefined
                   ? {}
                   : { progressNote: progress.progressNote }),
-                ...(progress.nextAction === undefined
-                  ? {}
-                  : { nextAction: progress.nextAction }),
                 ...(progress.dueDate === undefined
                   ? {}
                   : { dueDate: progress.dueDate }),

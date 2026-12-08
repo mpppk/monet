@@ -60,7 +60,6 @@ export const TAG_ASSIGNMENT_SETTINGS = {
 export type TaggingSource = {
   task: {
     name: string;
-    nextAction: string;
     progressNote: string;
     description: string;
   };
@@ -93,8 +92,6 @@ export const buildTagAssignmentPrompt = ({
     `名前: ${neutralize(task.name)}`,
     "説明:",
     block(task.description),
-    "ゴール:",
-    block(task.nextAction),
     "進捗メモ:",
     block(task.progressNote),
     "</task>",

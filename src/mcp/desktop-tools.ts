@@ -118,9 +118,9 @@ const fail = (reason: string) =>
 
 /** 作成時に始める作業を待ちに入れたときに、結果に添える文（#503）。 */
 const AUTO_START_TEXT: Record<TaskAutoStartVia, string> = {
-  goal: "「タスク作成時に作業を開始」がオンなので、ゴールの実行の開始を受け付けました（monet が新しいスレッドで始めます。結果はタスク概要で確認できます）。",
+  goal: "「タスク作成時に作業を開始」がオンなので、作業の開始を受け付けました（monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
   recommendation:
-    "「タスク作成時に作業を開始」がオンなので、作業の開始を受け付けました（ゴールが空なので、monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
+    "「タスク作成時に作業を開始」がオンなので、作業の開始を受け付けました（monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
 };
 
 /** create_task で一度に追加できる関連リンクの数（#309）。 */
@@ -166,7 +166,6 @@ type CreateTaskInput = {
   status?: string | undefined;
   description?: string | undefined;
   progress_note?: string | undefined;
-  goal?: string | undefined;
   due_date?: string | undefined;
   links?: readonly { url: string; label?: string | undefined }[] | undefined;
   /** 付けるタグのタイトル（#361）。指定すると自動割り当てはしない。 */
@@ -180,7 +179,6 @@ type UpdateTaskInput = {
   status?: string | undefined;
   description?: string | undefined;
   progress_note?: string | undefined;
-  goal?: string | undefined;
   due_date?: string | null | undefined;
   environment_id?: string | undefined;
   /** タグのタイトル（置き換える。空の配列ですべて外す。#361）。 */
@@ -417,7 +415,6 @@ export const createDesktopToolHandlers = (
           ...taskJson(task, environment),
           description: task.description,
           progress_note: task.progressNote,
-          goal: task.nextAction,
           field_edits: taskFieldEditsOf(task),
           tags: tagsOf(task.id).map((tag) => ({
             title: tag.title,
@@ -510,10 +507,6 @@ export const createDesktopToolHandlers = (
       "progress_note",
       taskProgressFields.progressNote.safeParse(input.progress_note),
     );
-    const goal = check(
-      "goal",
-      taskProgressFields.nextAction.safeParse(input.goal),
-    );
     const dueDate = check(
       "due_date",
       taskDueDate.optional().safeParse(input.due_date),
@@ -547,7 +540,7 @@ export const createDesktopToolHandlers = (
     const extra = {
       description: description?.trim(),
       origin: { ...origin, editedBy: editedBy || undefined },
-      progress: { status, progressNote, nextAction: goal },
+      progress: { status, progressNote },
       dueDate,
       links,
     };
@@ -655,7 +648,7 @@ export const createDesktopToolHandlers = (
         tagTitles === undefined
       ) {
         return fail(
-          "変える項目がありません。name・status・description・progress_note・goal・due_date・environment_id・tags のうち、変えるものだけを指定してください。",
+          "変える項目がありません。name・status・description・progress_note・due_date・environment_id・tags のうち、変えるものだけを指定してください。",
         );
       }
       return Result.pipe(

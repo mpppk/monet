@@ -36,7 +36,6 @@ import {
   AGENT_IDS,
   type AgentId,
   type ChatRow,
-  type GoalRunRow,
   type MessageRow,
   TASK_WIKI_MODES,
   type TagRow,
@@ -93,7 +92,6 @@ import {
   type TaskUrlDraftStatus,
 } from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
-import type { GoalRuns } from "./task/goal-runs.ts";
 import {
   checklistItemBody,
   taskDescription,
@@ -173,8 +171,6 @@ export type RouterContext = {
   cwd: string;
   /** OS のフォルダを選ぶダイアログを開く。 */
   pickDirectory: DirectoryPicker;
-  /** タスクのゴールの実行（#198）。 */
-  goalRuns: GoalRuns;
   /** タスクの更新イベントを送るタスク管理スレッドの設定（#313）。 */
   taskEvents: TaskEventService;
   /** monet の画面がアクティブか（通知を省くかの判断。#350）。 */
@@ -262,9 +258,6 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   ChecklistItemNotFoundError: "NOT_FOUND",
   ChecklistOrderMismatchError: "CONFLICT",
   ChecklistFullError: "BAD_REQUEST",
-  GoalNotSetError: "BAD_REQUEST",
-  GoalRunAlreadyActiveError: "CONFLICT",
-  GoalRunNotActiveError: "CONFLICT",
   QueuedMessageNotFoundError: "NOT_FOUND",
   QueueMergeError: "CONFLICT",
   WikiPageNotFoundError: "NOT_FOUND",
@@ -399,7 +392,6 @@ export type TaskDto = Pick<
   | "additionalDirectories"
   | "status"
   | "progressNote"
-  | "nextAction"
   | "dueDate"
   | "startAt"
   | "priority"
@@ -472,7 +464,6 @@ const toTaskDto = (
   autoTerms: row.autoTerms,
   status: row.status,
   progressNote: row.progressNote,
-  nextAction: row.nextAction,
   dueDate: row.dueDate,
   startAt: row.startAt,
   priority: row.priority,
@@ -492,18 +483,17 @@ const toTaskDto = (
     : { autoStart: toTaskAutoStartDto(autoStart) }),
 });
 
-/** 作成と同時に始めたゴールの実行（#402）。始めなければ null、始められなければ理由。 */
 /**
- * 作成と同時に始めた作業（#402・#483）。via はゴールの実行か、推奨アクションの 1 件目か。
- * 推奨アクションで始めたときは、実行した候補の名前（actionTitle）も返す。
+ * 作成と同時に始めた作業（#483・#607）。推奨アクションの 1 件目を実行する。
+ * 始めたときは実行した候補の名前（actionTitle）も返す。始めなければ null、始められなければ理由。
  */
-export type CreatedTaskGoalRun =
+export type CreatedTaskAutoStart =
   | {
       chatId: string;
-      via: "goal" | "recommendation";
+      via: "recommendation";
       actionTitle?: string | undefined;
     }
-  | { error: string; via: "goal" | "recommendation" }
+  | { error: string; via: "recommendation" }
   | null;
 
 /**
@@ -515,7 +505,7 @@ const createdTasks = new Map<
   {
     taskId: string;
     /** 推奨アクションで始めるときは、作り終えるまで待つ Promise（送り直しも同じ結果を待つ）。 */
-    goalRun: CreatedTaskGoalRun | Promise<CreatedTaskGoalRun>;
+    autoStartRun: CreatedTaskAutoStart | Promise<CreatedTaskAutoStart>;
     at: number;
   }
 >();
@@ -524,7 +514,7 @@ const rememberCreatedTask = (
   requestId: string,
   result: {
     taskId: string;
-    goalRun: CreatedTaskGoalRun | Promise<CreatedTaskGoalRun>;
+    autoStartRun: CreatedTaskAutoStart | Promise<CreatedTaskAutoStart>;
   },
 ) => {
   const now = Date.now();
@@ -623,7 +613,7 @@ const environmentDto = (
 const startRecommendedAction = async (
   context: RouterContext,
   taskId: string,
-): Promise<CreatedTaskGoalRun> => {
+): Promise<CreatedTaskAutoStart> => {
   const recommendations = context.recommendations;
   if (recommendations === undefined) return null;
   const started = await createRecommendationStarter({
@@ -653,23 +643,6 @@ const cwdForTask = (
         context.environments.directoriesOfTask(taskId),
         Result.map((directories) => directories?.[0] ?? context.cwd),
       );
-
-/** クライアントに返すゴールの実行（#198）。 */
-export type GoalRunDto = Pick<
-  GoalRunRow,
-  "id" | "taskId" | "chatId" | "goal" | "state" | "reason"
-> & { createdAt: string; updatedAt: string };
-
-const toGoalRunDto = (row: GoalRunRow): GoalRunDto => ({
-  id: row.id,
-  taskId: row.taskId,
-  chatId: row.chatId,
-  goal: row.goal,
-  state: row.state,
-  reason: row.reason,
-  createdAt: row.createdAt.toISOString(),
-  updatedAt: row.updatedAt.toISOString(),
-});
 
 /** クライアントに返す Wiki（複数のタスクで共有できる）。 */
 export type WikiDto = { id: string; name: string; taskCount: number };
@@ -1148,7 +1121,7 @@ export const router = {
         return { ok: true as const };
       }),
     /**
-     * スヌーズの終了日時の候補（#445）。タスクの名前・説明・進捗メモ・ゴールに書いてある日時を AI で読み取る。
+     * スヌーズの終了日時の候補（#445）。タスクの名前・説明・進捗メモに書いてある日時を AI で読み取る。
      * タスクの文章か日付が前に作ったときから変わっていれば、裏で作り直しを始めて generating: true を返す
      * （作り終えるまでは前の候補を返す）。返すのは読み取った記述で、日時にするのは画面（ローカル時刻で決める）。
      */
@@ -1224,13 +1197,12 @@ export const router = {
           environmentId: z.string().min(1).optional(),
           /** 作るときに付けるタグ（左ペインのタグの行から作るとき。#395）。利用者が付けたタグとして記録する。 */
           tagIds: z.array(z.string().min(1)).max(50).optional(),
-          /** 説明・ゴール・関連リンク（URL からの下書きなど。#402）。 */
+          /** 説明・関連リンク（URL からの下書きなど。#402）。 */
           description: z.string().max(20_000).optional(),
-          nextAction: z.string().trim().max(4000).optional(),
           links: z.array(taskLinkInput).max(20).optional(),
           /**
            * 作成の操作ごとの id（#402）。同じ id で送り直したら、作り直さずに最初の結果を返す
-           * （ゴールの実行のスレッドを重複して作らない）。
+           * （推奨アクションの実行スレッドを重複して作らない）。
            */
           requestId: z.string().min(1).max(100).optional(),
           /**
@@ -1260,7 +1232,7 @@ export const router = {
                 ERROR_CODES,
               ),
             ),
-            goalRun: await cached.goalRun,
+            autoStartRun: await cached.autoStartRun,
           };
         }
         // 知らないタグなら、タスクを作らずに失敗する
@@ -1279,7 +1251,6 @@ export const router = {
             );
           }
         }
-        const goal = input.nextAction ?? "";
         const description = input.description?.trim() ?? "";
         const initialLinks = (() => {
           const baseLinks = input.links ?? [];
@@ -1296,7 +1267,6 @@ export const router = {
               ? { directories: [context.cwd] }
               : { environmentId: input.environmentId }),
             ...(description === "" ? {} : { description }),
-            ...(goal === "" ? {} : { progress: { nextAction: goal } }),
             ...(initialLinks.length === 0 ? {} : { links: initialLinks }),
           }),
           ERROR_CODES,
@@ -1321,26 +1291,19 @@ export const router = {
             }
           }
         }
-        // 設定がオンでゴールがあれば、作ったあとすぐゴールの実行を始める（#402）。
-        // ゴールが空なら、推奨アクションを作って 1 件目を新しいスレッドで実行する（#483）。
-        // URL からの自動入力を使うときは、環境とゴールを反映したあとで 1 回だけ始める（#465）。
+        // 設定がオンなら、推奨アクションを作って 1 件目を新しいスレッドで実行する（#483・#607）。
+        // URL からの自動入力を使うときは、環境と説明を反映したあとで 1 回だけ始める（#465）。
         // 始められなくてもタスクは残し、理由を返す
-        const startGoal = context.preferences.startGoalOnCreate();
+        const startOnCreate = context.preferences.startGoalOnCreate();
         const starts =
           input.urlDraft === undefined &&
-          Result.isSuccess(startGoal) &&
-          startGoal.value;
-        const goalRun: CreatedTaskGoalRun | Promise<CreatedTaskGoalRun> =
-          !starts
-            ? null
-            : goal !== ""
-              ? ((started): CreatedTaskGoalRun =>
-                  Result.isSuccess(started)
-                    ? { chatId: started.value.chatId, via: "goal" }
-                    : { error: started.error.message, via: "goal" })(
-                  context.goalRuns.start(task.id),
-                )
-              : startRecommendedAction(context, task.id);
+          Result.isSuccess(startOnCreate) &&
+          startOnCreate.value;
+        const autoStartRun:
+          | CreatedTaskAutoStart
+          | Promise<CreatedTaskAutoStart> = !starts
+          ? null
+          : startRecommendedAction(context, task.id);
         if (input.urlDraft !== undefined) {
           context.backgroundTaskDraft?.start({
             taskId: task.id,
@@ -1348,22 +1311,26 @@ export const router = {
             baseline: {
               name: task.name,
               description: task.description,
-              goal: task.nextAction,
               environmentId: task.environmentId,
             },
             locked: {
               description: description !== "",
-              goal: goal !== "",
               environment: input.urlDraft.lockEnvironment === true,
             },
-            goalStarted: goalRun !== null,
+            workStarted: autoStartRun !== null,
           });
         }
         // 推奨アクションを作っている間に送り直されても、同じ結果を待つ（スレッドを重複して作らない）
         if (input.requestId !== undefined) {
-          rememberCreatedTask(input.requestId, { taskId: task.id, goalRun });
+          rememberCreatedTask(input.requestId, {
+            taskId: task.id,
+            autoStartRun,
+          });
         }
-        return { ...taskDtoOf(context, task), goalRun: await goalRun };
+        return {
+          ...taskDtoOf(context, task),
+          autoStartRun: await autoStartRun,
+        };
       }),
     /**
      * 失敗した URL からの自動入力を、同じタスクに対して再試行する（#465）。
@@ -1392,7 +1359,7 @@ export const router = {
         );
       }),
     /**
-     * URL からタスクの下書きを作る（#402）。リンク先を読み、タイトル・説明・ゴール・関連リンク・環境の候補を
+     * URL からタスクの下書きを作る（#402・#607）。リンク先を読み、タイトル・説明・関連リンク・環境の候補を
      * 返す。保存はしない。読めなければ draft は null で、理由を返す（元の URL を関連リンクにして手入力で作れる）。
      */
     draftFromUrl: base
@@ -1506,9 +1473,6 @@ export const router = {
                 ...(input.progressNote === undefined
                   ? {}
                   : { progressNote: input.progressNote }),
-                ...(input.nextAction === undefined
-                  ? {}
-                  : { nextAction: input.nextAction }),
                 ...(input.dueDate === undefined
                   ? {}
                   : { dueDate: input.dueDate }),
@@ -1571,37 +1535,6 @@ export const router = {
         );
         return { ok: true as const };
       }),
-    /** タスクの最新のゴールの実行（#198）。無ければ null。 */
-    goalRun: base
-      .input(z.object({ id: z.string().min(1) }))
-      .handler(async ({ context, input }) => {
-        const run = await unwrapForOrpc(
-          Result.pipe(
-            requireTask(context, input.id),
-            Result.andThen(() => context.goalRuns.latest(input.id)),
-          ),
-          ERROR_CODES,
-        );
-        return run === undefined ? null : toGoalRunDto(run);
-      }),
-    /** 保存済みのゴールで実行を始める。作ったスレッドを返す（#198）。 */
-    runGoal: base
-      .input(z.object({ id: z.string().min(1) }))
-      .handler(async ({ context, input }) => {
-        const started = await unwrapForOrpc(
-          context.goalRuns.start(input.id),
-          ERROR_CODES,
-        );
-        return { chatId: started.chatId, run: toGoalRunDto(started.run) };
-      }),
-    /** 進行中のゴールの実行を止める（#198）。 */
-    stopGoal: base
-      .input(z.object({ id: z.string().min(1) }))
-      .handler(async ({ context, input }) =>
-        toGoalRunDto(
-          await unwrapForOrpc(context.goalRuns.stop(input.id), ERROR_CODES),
-        ),
-      ),
     /**
      * タスクをアーカイブする・復元する（#241）。進捗の状態・環境・スレッドの所属はそのまま。
      * アーカイブしたタスクは通常の一覧から隠れるが、直接のリンクからは開ける。
@@ -2815,7 +2748,7 @@ export const router = {
           ERROR_CODES,
         ),
       ),
-    /** 作成ダイアログでゴール付きのタスクを作ったら、ゴールの実行を始めるか（#402）。 */
+    /** タスク作成時に推奨アクションの自動実行を始めるか（#402・#483・#607）。 */
     startGoalOnCreate: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.startGoalOnCreate(), ERROR_CODES),
     ),

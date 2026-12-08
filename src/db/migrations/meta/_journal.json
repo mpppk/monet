@@ -337,6 +337,13 @@
       "when": 1796654451914,
       "tag": "0047_task_field_edits",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796682953492,
+      "tag": "0048_remove_task_goals",
+      "breakpoints": true
     }
   ]
 }

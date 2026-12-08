@@ -197,8 +197,6 @@ export const tasks = sqliteTable(
     snoozeExpiry: text("snooze_expiry", { mode: "json" }).$type<SnoozeExpiry>(),
     /** 進捗メモ（任意）。 */
     progressNote: text("progress_note").notNull().default(""),
-    /** ゴール（任意）。 */
-    nextAction: text("next_action").notNull().default(""),
     fieldEdits: text("field_edits", { mode: "json" }).$type<TaskFieldEdits>(),
     /** 完了期限。時刻を持たない YYYY-MM-DD の日付（#305）。 */
     dueDate: text("due_date"),
@@ -206,7 +204,7 @@ export const tasks = sqliteTable(
     startAt: integer("start_at", { mode: "timestamp_ms" }),
     /** 優先度（#316）。未設定は null。 */
     priority: text("priority", { enum: TASK_PRIORITIES }),
-    /** 状態・進捗メモ・ゴールを最後に変えた日時。まだ変えていなければ null。 */
+    /** 状態・進捗メモを最後に変えた日時。まだ変えていなければ null。 */
     progressUpdatedAt: integer("progress_updated_at", { mode: "timestamp_ms" }),
     /**
      * アーカイブした日時。アーカイブしていなければ null（#241）。
@@ -592,7 +590,7 @@ export const TASK_AUTO_START_STATES = [
 ] as const;
 export type TaskAutoStartState = (typeof TASK_AUTO_START_STATES)[number];
 
-/** 作成時に始める作業。ゴールがあればゴールの実行、空なら推奨アクションの 1 件目（#402・#483）。 */
+/** 作成時に始める作業（推奨アクションの 1 件目。#483・#503・#607）。既存の DB 行の互換のため "goal" も型に残す。 */
 export const TASK_AUTO_START_VIAS = ["goal", "recommendation"] as const;
 export type TaskAutoStartVia = (typeof TASK_AUTO_START_VIAS)[number];
 
@@ -627,7 +625,7 @@ export const taskAutoStarts = sqliteTable(
 export type TaskAutoStartRow = typeof taskAutoStarts.$inferSelect;
 
 /**
- * タスクのチェックリストのチェック項目（#501）。状態・ゴール・スレッドを持たない、本文と完了だけの小さな作業。
+ * タスクのチェックリストのチェック項目（#501）。状態・スレッドを持たない、本文と完了だけの小さな作業。
  * 入れ子は持たない。タスクを削除したら一緒に削除する。
  */
 export const taskChecklistItems = sqliteTable(
@@ -758,66 +756,6 @@ export const appState = sqliteTable("app_state", {
   value: text("value", { mode: "json" }).notNull().$type<unknown>(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
-
-/**
- * ゴールの実行の状態（#198）。
- * - `running`: Claude がゴールに向けて作業している
- * - `needs_review`: 利用者の確認・判断・ツールの承認を待っている
- * - `achieved`: `/goal` の評価で達成を確認した
- * - `failed`: 達成不能・失敗
- * - `stopped`: 利用者が止めた
- */
-export const GOAL_RUN_STATES = [
-  "running",
-  "needs_review",
-  "achieved",
-  "failed",
-  "stopped",
-] as const;
-export type GoalRunState = (typeof GOAL_RUN_STATES)[number];
-
-/**
- * タスクのゴールの実行（#198）。実行ごとにタスクに属するスレッドを 1 つ作り、
- * そのスレッドで Claude Code のネイティブの `/goal` を走らせる。
- * 同じタスクで進行中（running / needs_review）の実行は 1 つだけ（多重起動を防ぐ）。
- */
-export const goalRuns = sqliteTable(
-  "goal_runs",
-  {
-    id: text("id").primaryKey(),
-    taskId: text("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    /** 実行のために作ったスレッド（元の会話）。 */
-    chatId: text("chat_id")
-      .notNull()
-      .references(() => chats.id, { onDelete: "cascade" }),
-    /** 実行したときのゴール（あとでタスクのゴールを変えても残す）。 */
-    goal: text("goal").notNull(),
-    /** 停止したゴールを解除した Claude Code セッション（#584）。 */
-    clearedSessionId: text("cleared_session_id"),
-    state: text("state", { enum: GOAL_RUN_STATES })
-      .notNull()
-      .default("running"),
-    /** 状態の理由（評価の理由・停止や失敗の理由・確認してほしいこと）。 */
-    reason: text("reason").notNull().default(""),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .notNull()
-      .default(sql`(unixepoch('subsec') * 1000)`),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-      .notNull()
-      .default(sql`(unixepoch('subsec') * 1000)`),
-  },
-  (table) => [
-    index("goal_runs_task_id_idx").on(table.taskId),
-    index("goal_runs_chat_id_idx").on(table.chatId),
-    uniqueIndex("goal_runs_active_task_idx")
-      .on(table.taskId)
-      .where(sql`${table.state} in ('running', 'needs_review')`),
-  ],
-);
-
-export type GoalRunRow = typeof goalRuns.$inferSelect;
 
 /** 進捗の状態の変更の依頼の状態（#372）。 */
 export const TASK_STATUS_REQUEST_STATES = [

@@ -1,5 +1,5 @@
 /**
- * タスクの更新イベント（#313・#391）。タスクの状態・進捗メモ・ゴールが実際に保存されて変わったら、
+ * タスクの更新イベント（#313・#391）。タスクの状態・進捗メモが実際に保存されて変わったら、
  * 設定で有効にしたとき、そのタスクの「タスク管理スレッド」へ、Claude Code の入力として自動で送る。
  *
  * - タスク管理スレッドはタスクごとに 1 本（chats.manages_task_id）。最初のイベントのときに作り、以後は使い回す
@@ -38,7 +38,6 @@ export const TASK_EVENT_SOURCES = [
   /** コマンドパレットの「進捗の状態を変更…」（#372）。 */
   "command_palette",
   "mcp",
-  "goal_run",
   "chat",
   "snooze",
   "auto",
@@ -137,11 +136,10 @@ export type TaskUpdatedEvent = {
   changes: {
     status?: Change<TaskStatus>;
     progress_note?: Change<string>;
-    goal?: Change<string>;
   };
 };
 
-/** 保存の前後で変わった、対象の項目（状態・進捗メモ・ゴール）。 */
+/** 保存の前後で変わった、対象の項目（状態・進捗メモ）。 */
 export const changesOf = (
   before: TaskRow,
   after: TaskRow,
@@ -157,9 +155,6 @@ export const changesOf = (
           after: after.progressNote,
         },
       }),
-  ...(before.nextAction === after.nextAction
-    ? {}
-    : { goal: { before: before.nextAction, after: after.nextAction } }),
 });
 
 /** 自動送信の目印。UserPromptSubmit フックはこの行やタグで見分けられる。 */

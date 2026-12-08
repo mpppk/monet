@@ -51,7 +51,6 @@ import { createDesktopLauncher, sdkSessionReader } from "./claude/sessions.ts";
 import { createClaudeStatus } from "./claude/status.ts";
 import { createChatRepository } from "./db/chat-repository.ts";
 import { createEnvironmentRepository } from "./db/environment-repository.ts";
-import { createGoalRunRepository } from "./db/goal-run-repository.ts";
 import { openDatabase } from "./db/index.ts";
 import { resolveDbPath } from "./db/path.ts";
 import { createPreferencesRepository } from "./db/preferences-repository.ts";
@@ -136,12 +135,6 @@ import {
   createTaskToolServers,
   describeTaskToolApproval,
 } from "./task/chat-tools.ts";
-import {
-  createClaudeGoalClearCommand,
-  createStoppedGoalClearer,
-} from "./task/clear-stopped-goal.ts";
-import { createGoalRuns, type GoalRuns } from "./task/goal-runs.ts";
-import { readGoalVerdict } from "./task/goal-verdict.ts";
 import {
   createLinkLabeler,
   fetchPageTitle,
@@ -363,15 +356,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           ? claudePath.value
           : undefined,
       };
-      // ゴールの実行（#198）。送信に chatService を使うので、あとで作る
-      let goalRuns: GoalRuns | undefined;
       // monet の画面がアクティブか（アクティブなら通知を省く。#350）
       const presence = createPresence();
       const approvals = createApprovalBroker({
         onPendingChange: (chatId, count) => {
           chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
           presence.onApprovalCount(chatId, count);
-          goalRuns?.onPendingChange(chatId, count);
         },
         // スレッドを移すツールの承認に、移動先のタスク名と環境名を添える（#494）
         describe: describeTaskToolApproval({ tasks, environments }),
@@ -586,17 +576,18 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       // MCP で作ったタスクの、作成時の作業の開始（#503）。会話のツールで作ったら、待ちに入れてすぐに始める
       const autoStarts = createTaskAutoStartRepository(db);
       let startAutoStart: ((taskId: string) => void) | undefined;
-      const goalRunRepository = createGoalRunRepository(db);
+      const requestAutoStart = createAutoStartRequester({
+        enabled: () => {
+          const enabled = createPreferencesRepository(db).startGoalOnCreate();
+          return Result.isSuccess(enabled) && enabled.value;
+        },
+        autoStarts,
+        onRequested: (taskId) => startAutoStart?.(taskId),
+      });
       const chatService = createChatService({
         chats,
         registry,
         approvals,
-        clearStoppedGoal: createStoppedGoalClearer({
-          runs: goalRunRepository,
-          clear: createClaudeGoalClearCommand(
-            Result.isSuccess(claudePath) ? claudePath.value : undefined,
-          ),
-        }),
         readLegacyCodexTurns: (threadId) =>
           codexPath === null
             ? Promise.resolve([])
@@ -644,15 +635,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           wiki,
           tags: tagRepository,
           onTaskCreated: (taskId) => markTaskCreated?.(taskId),
-          requestAutoStart: createAutoStartRequester({
-            enabled: () => {
-              const enabled =
-                createPreferencesRepository(db).startGoalOnCreate();
-              return Result.isSuccess(enabled) && enabled.value;
-            },
-            autoStarts,
-            onRequested: (taskId) => startAutoStart?.(taskId),
-          }),
+          requestAutoStart,
         }),
         // Codex・GitHub Copilot のタスク管理スレッドには、monet のツールを `monet mcp` で渡す（#554）
         stdioTools: ({ chatId }) => {
@@ -708,9 +691,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           const directories = tasks.additionalDirectoriesOf(taskId);
           return Result.isSuccess(directories) ? directories.value : [];
         },
-        onRunnerStart: (chatId) => {
-          goalRuns?.onRunnerStart(chatId);
-        },
         onRunnerFinish: (chatId, outcome, automatic) => {
           queueDispatcher?.onRunnerFinish(
             chatId,
@@ -718,7 +698,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           );
           if (automatic) return;
           if (outcome === "success") autoCompaction.refresh(chatId);
-          void goalRuns?.onRunnerFinish(chatId, outcome);
         },
       });
       const autoCompaction = createAutoCompactionScheduler({
@@ -832,23 +811,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onCreated: (taskId) => void autoTag(taskId),
       });
       markTaskCreated = taskCreation.mark;
-      goalRuns = createGoalRuns({
-        tasks,
-        chats,
-        environments,
-        goalRuns: goalRunRepository,
-        preferences,
-        chatService,
-        readVerdict: readGoalVerdict,
-        cwd: process.cwd(),
-      });
-      const goalRunService = goalRuns;
       const autoStarter = createTaskAutoStarter({
         autoStarts,
         tasks,
         hasCapacity: () =>
           Result.isSuccess(registry.canStart(crypto.randomUUID())),
-        startGoal: (taskId) => goalRunService.start(taskId),
         startRecommendation: createRecommendationStarter({
           recommendations,
           preferences,
@@ -862,11 +829,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const backgroundTaskDraft = createBackgroundTaskDraftService({
         tasks,
         draftTask,
-        goalRuns: goalRunService,
-        startGoalOnCreate: () => {
-          const enabled = preferences.startGoalOnCreate();
-          return Result.isSuccess(enabled) && enabled.value;
-        },
+        requestAutoStart,
         onTaskUpdated: taskCreation.mark,
         onUnlabeledLink: (link) => void labelLink(link),
       });
@@ -941,7 +904,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             recommendations,
             chatRecommendations,
             snoozeSuggestions,
-            goalRuns: goalRunService,
             taskEvents,
             presence,
             wikiHistory,

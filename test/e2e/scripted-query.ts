@@ -3,7 +3,6 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryFunction } from "../../src/provider/types.ts";
-import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
 
 /**
  * E2E 用のモック query()。プロンプトの内容で振る舞いを変える（台本）。
@@ -56,12 +55,6 @@ import type { GoalVerdict } from "../../src/task/goal-verdict.ts";
  *
  * resume / fork を受け取ったセッション ID はそのまま（fork なら新しい ID を）返す。
  */
-/**
- * `/goal` の評価の結果（#198）。実機ではセッションの記録に残るので、E2E ではここに置いて
- * サーバの readVerdict から読む（セッション ID → 最後の評価）。
- */
-export const goalVerdicts = new Map<string, GoalVerdict>();
-
 export const createScriptedQuery = (): QueryFunction => {
   let counter = 0;
   /** セッションごとのターン数（使用量の累計の作り分けに使う。#489）。モックごとに数える。 */
@@ -599,13 +592,13 @@ export const createScriptedQuery = (): QueryFunction => {
           0,
         );
       } else if (/^タスクを更新: /.test(text)) {
-        // 「タスクを更新: 状態|ゴール」。#187
-        const [status = "", nextAction = ""] = text
+        // 「タスクを更新: 状態|進捗メモ」。#187
+        const [status = "", progressNote = ""] = text
           .replace(/^タスクを更新: /, "")
           .split("|");
         yield* toolCall("task", "update_task", {
           status,
-          goal: nextAction,
+          progress_note: progressNote,
         });
         yield* textMessage(["進捗を反映しました。"], 0);
       } else if (/^リンクを追加: /.test(text)) {
@@ -644,8 +637,7 @@ export const createScriptedQuery = (): QueryFunction => {
                 ? {
                     title: "ログイン失敗時の 500 エラーを直す",
                     description:
-                      "パスワードを間違えると 500 エラーになると、Slack で依頼があった。",
-                    goal: "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
+                      "パスワードを間違えると 500 エラーになると、Slack で依頼があった。パスワードを間違えたとき、500 ではなくエラーメッセージが表示される状態にする。",
                     links:
                       link === undefined
                         ? []
@@ -655,7 +647,6 @@ export const createScriptedQuery = (): QueryFunction => {
                 : {
                     title: "",
                     description: "",
-                    goal: "",
                     links: [],
                     environmentId: null,
                   },
@@ -868,55 +859,6 @@ export const createScriptedQuery = (): QueryFunction => {
           [taskContext === "" ? "タスクの情報はありません" : taskContext],
           0,
         );
-      } else if (text === "/goal clear") {
-        const hadGoal = goalVerdicts.delete(sessionId);
-        yield* textMessage(
-          [hadGoal ? "Goal cleared: 停止したゴール" : "No goal set"],
-          0,
-        );
-      } else if (text.startsWith("/goal ")) {
-        // 「/goal <ゴール>」（#198）。ゴールの文言で評価の結果を変える
-        const goal = text.slice("/goal ".length);
-        yield* textMessage([`Goal set: ${goal}\n\n`], 0);
-        if (goal.includes("要確認")) {
-          yield* textMessage(["どちらの方針で進めますか？"], 0);
-          goalVerdicts.set(sessionId, {
-            kind: "none",
-            reason: "利用者の判断を待っています",
-          });
-        } else if (goal.includes("不可能")) {
-          yield* textMessage(["このゴールは達成できません。"], 0);
-          goalVerdicts.set(sessionId, {
-            kind: "failed",
-            reason: "条件が矛盾しているため達成できません",
-          });
-        } else {
-          if (goal.includes("承認")) {
-            await options?.canUseTool?.(
-              "Bash",
-              { command: "touch goal.txt", description: "Create goal.txt" },
-              {
-                signal: signal ?? new AbortController().signal,
-                suggestions: [],
-                toolUseID: "toolu_goal",
-                displayName: "Bash",
-                description: "Create goal.txt",
-              } as never,
-            );
-          }
-          yield* textMessage(["ゴールに向けた作業が終わりました。"], 0);
-          goalVerdicts.set(sessionId, {
-            kind: "met",
-            reason: "条件を満たしました",
-          });
-        }
-      } else if (
-        goalVerdicts.get(sessionId)?.kind === "none" &&
-        text.includes("方針A")
-      ) {
-        // 要確認のあと、利用者が答えて再開した
-        yield* textMessage(["方針A で進めて、ゴールを達成しました。"], 0);
-        goalVerdicts.set(sessionId, { kind: "met", reason: "方針A で達成" });
       } else if (text.includes("サブエージェント並行")) {
         // 2 つのサブエージェントを並行起動し、片方が先に完了しても他方は実行中のまま残る（#416）
         yield {

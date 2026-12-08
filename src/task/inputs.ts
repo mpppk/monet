@@ -21,8 +21,6 @@ export const taskDueDate = z.iso
 export const taskProgressFields = {
   status: z.enum(TASK_STATUSES).optional(),
   progressNote: z.string().max(20_000).optional(),
-  /** ゴール（達成の条件）。Claude Code の `/goal` の条件の上限にそろえる（#198）。 */
-  nextAction: z.string().trim().max(4000).optional(),
 };
 
 export const taskPriority = z.enum(TASK_PRIORITIES);

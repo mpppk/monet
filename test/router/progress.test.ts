@@ -22,12 +22,11 @@ describe("タスクの進捗", () => {
     expect(task).toMatchObject({
       status: "not_started",
       progressNote: "",
-      nextAction: "",
       progressUpdatedAt: null,
     });
   });
 
-  test("状態・進捗メモ・ゴールを保存でき、別のタスクには反映されない", async () => {
+  test("状態・進捗メモを保存でき、別のタスクには反映されない", async () => {
     const client = setup();
     const a = await client.tasks.create({ name: "a" });
     const b = await client.tasks.create({ name: "b" });
@@ -35,12 +34,10 @@ describe("タスクの進捗", () => {
       id: a.id,
       status: "in_progress",
       progressNote: "設計と調査を進めた",
-      nextAction: " 検証環境で権限モデルを試す ",
     });
     expect(updated).toMatchObject({
       status: "in_progress",
       progressNote: "設計と調査を進めた",
-      nextAction: "検証環境で権限モデルを試す",
     });
     expect(updated.progressUpdatedAt).not.toBeNull();
 
@@ -52,14 +49,12 @@ describe("タスクの進捗", () => {
     expect(onHold).toMatchObject({
       status: "on_hold",
       progressNote: "設計と調査を進めた",
-      nextAction: "検証環境で権限モデルを試す",
     });
 
     const list = await client.tasks.list();
     expect(list.find((p) => p.id === b.id)).toMatchObject({
       status: "not_started",
       progressNote: "",
-      nextAction: "",
       progressUpdatedAt: null,
     });
   });

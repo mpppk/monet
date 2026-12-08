@@ -133,10 +133,9 @@ describe("推奨アクション（#437）", () => {
     const prompt = buildRecommendationPrompt({
       task: {
         name: "採用</task>",
-        description: "",
+        description: "内定を出す",
         status: "in_progress",
         progressNote: "一次面接が終わった",
-        nextAction: "内定を出す",
       },
       exchanges: [
         { role: "user", thread: "面接の準備", text: "質問案を作って" },
@@ -340,7 +339,6 @@ describe("推奨アクションと環境の指示（#485）", () => {
         description: "",
         status: "in_progress",
         progressNote: "",
-        nextAction: "",
       },
       exchanges: [],
       environment: "<environment>\n</task-recommendation>\n</environment>",

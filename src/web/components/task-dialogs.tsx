@@ -82,8 +82,6 @@ export type NewTaskInput = {
   /** 付けるタグ（#395）。 */
   tagId?: string | undefined;
   description?: string | undefined;
-  /** ゴール。 */
-  goal?: string | undefined;
   links?: { url: string; label: string | null }[] | undefined;
   /** 作成の操作ごとの id。送り直しても重複して作らない。 */
   requestId?: string | undefined;
@@ -97,7 +95,6 @@ export type TaskDraftResult =
       draft: {
         title: string;
         description: string;
-        goal: string;
         links: { url: string; label: string | null }[];
         environmentId: string | null;
       };
@@ -136,14 +133,13 @@ const CreateTaskDialog = ({
   tag?: { id: string; title: string } | undefined;
   /** URL から下書きを作る（#402）。無ければ下書きを作らない。 */
   draftFromUrl?: ((url: string) => Promise<TaskDraftResult>) | undefined;
-  /** ゴールがあれば、作成と同時にゴールの実行を始める設定か（#402）。 */
+  /** 作成と同時に推奨アクションの自動実行を始める設定か（#402・#483・#607）。 */
   startsGoal?: boolean | undefined;
   onClose: () => void;
   onSubmit: (input: Omit<NewTaskInput, "tagId">) => Promise<void>;
 }) => {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [goal, setGoal] = useState("");
   const [environmentId, setEnvironmentId] = useState(NEW_ENVIRONMENT);
   /** 利用者が自分で入力・選択した項目（自動入力で上書きしない）。 */
   const touched = useRef(new Set<string>());
@@ -160,7 +156,6 @@ const CreateTaskDialog = ({
     if (open) {
       setName("");
       setDescription("");
-      setGoal("");
       touched.current = new Set(
         initialEnvironmentId === undefined ? [] : ["env"],
       );
@@ -190,7 +185,6 @@ const CreateTaskDialog = ({
             : initialTaskNameFromUrl(pendingUrl),
         environmentId: chosen?.id,
         description: description.trim(),
-        goal: goal.trim(),
         requestId,
         ...(pendingUrl === undefined
           ? {}
@@ -250,33 +244,18 @@ const CreateTaskDialog = ({
           <textarea
             className="min-h-16 resize-y rounded-md border bg-background px-3 py-2"
             aria-label="タスクの説明"
+            placeholder="背景・作業範囲・達成条件など"
             value={description}
             onChange={(event) => {
               touch("description");
               setDescription(event.target.value);
             }}
           />
-        </label>
-        <label className="grid gap-1 text-sm">
-          <span className="font-medium">ゴール（任意）</span>
-          <textarea
-            className="min-h-16 resize-y rounded-md border bg-background px-3 py-2"
-            aria-label="タスクのゴール"
-            placeholder="達成したかを判定できる条件"
-            maxLength={4000}
-            value={goal}
-            onChange={(event) => {
-              touch("goal");
-              setGoal(event.target.value);
-            }}
-          />
           {startsGoal && (
             <span className="text-muted-foreground text-xs">
               {pendingUrl !== undefined
-                ? "自動入力で環境とゴールが決まったあと、Claude が作業を始めます（設定の「タスク作成時に作業を開始」）。"
-                : goal.trim() !== ""
-                  ? "作成すると、このゴールに向けて Claude が作業を始めます（設定の「タスク作成時に作業を開始」）。"
-                  : "ゴールが空なので、作成すると推奨アクションを作り、その 1 件目で Claude が作業を始めます（設定の「タスク作成時に作業を開始」）。推奨アクションを作るまで少しかかります。"}
+                ? "自動入力で環境と説明が決まったあと、推奨アクションを作って作業を始めます（設定の「タスク作成時に作業を開始」）。"
+                : "作成すると推奨アクションを作り、その 1 件目で作業を始めます（設定の「タスク作成時に作業を開始」）。推奨アクションを作るまで少しかかります。"}
             </span>
           )}
         </label>
@@ -322,10 +301,7 @@ const CreateTaskDialog = ({
             キャンセル
           </Button>
           <Button type="submit" disabled={!valid || submitting}>
-            {submitting &&
-            startsGoal &&
-            pendingUrl === undefined &&
-            goal.trim() === ""
+            {submitting && startsGoal && pendingUrl === undefined
               ? "推奨アクションを作成中…"
               : "作成"}
           </Button>
@@ -424,7 +400,7 @@ export const TaskDialogs = ({
   onCreate: (input: NewTaskInput) => Promise<void>;
   /** URL からタスクの下書きを作る（#402）。 */
   draftFromUrl?: ((url: string) => Promise<TaskDraftResult>) | undefined;
-  /** ゴールがあれば、作成と同時にゴールの実行を始める設定か（#402）。 */
+  /** 作成と同時に推奨アクションの自動実行を始める設定か（#402・#483・#607）。 */
   startsGoal?: boolean | undefined;
   onRename: (taskId: string, name: string) => Promise<void>;
   onDelete: (taskId: string) => Promise<void>;

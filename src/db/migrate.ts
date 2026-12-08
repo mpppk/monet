@@ -130,6 +130,9 @@ import goalRunClearedSession from "./migrations/0046_goal_run_cleared_session.sq
 import taskFieldEdits from "./migrations/0047_task_field_edits.sql" with {
   type: "text",
 };
+import removeTaskGoals from "./migrations/0048_remove_task_goals.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -187,6 +190,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0045_thread_work_summaries", sql: threadWorkSummaries },
   { name: "0046_goal_run_cleared_session", sql: goalRunClearedSession },
   { name: "0047_task_field_edits", sql: taskFieldEdits },
+  { name: "0048_remove_task_goals", sql: removeTaskGoals },
 ];
 
 /**
