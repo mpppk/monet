@@ -6,12 +6,15 @@ import { createRecommendationHistoryRepository } from "../../src/db/recommendati
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import {
   buildRecommendationPrompt,
+  computeRecommendationPromptVersion,
   createRecommendationRepository,
   createRecommendationService,
   MAX_REASON_LENGTH,
   MAX_RECOMMENDED_ACTIONS,
   parseRecommendations,
+  RECOMMENDATION_PROMPT_VERSION,
   RECOMMENDATION_SYSTEM_PROMPT,
+  resolveRecommendationModelId,
 } from "../../src/task/recommendations.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
@@ -419,5 +422,124 @@ describe("推奨アクションの履歴（#508）", () => {
     // タスクを消すと、そのタスクの履歴も消える
     unwrap(tasks.deleteTask(task.id));
     expect(unwrap(history.list({ kind: "task", taskId: task.id }))).toEqual([]);
+  });
+
+  test("生成に使ったモデル ID とプロンプトバージョンを履歴に残し、変更後も過去分を保持する（#612）", async () => {
+    const opened = openDatabase(":memory:");
+    if (Result.isFailure(opened)) throw opened.error;
+    const { db, sqlite } = opened.value;
+    const tasks = createTaskRepository(db);
+    const repository = createRecommendationRepository(db);
+    const history = createRecommendationHistoryRepository(db);
+    const task = unwrap(
+      tasks.createTask({ name: "採用", directories: ["/w"] }),
+    );
+
+    // 既存履歴（メタデータ未記録）は null としてそのまま読める
+    sqlite
+      .query(
+        `INSERT INTO recommendation_history (id, kind, task_id, chat_id, basis, actions, generated_at)
+         VALUES (?, 'task', ?, NULL, 'legacy-basis', '[]', ?)`,
+      )
+      .run("legacy-1", task.id, Date.now() - 10_000);
+
+    // 1 回目（v1 + haiku、候補あり）
+    const serviceV1 = createRecommendationService({
+      tasks,
+      repository,
+      promptVersion: RECOMMENDATION_PROMPT_VERSION,
+      generate: async () => ({
+        text: TWO,
+        model: "claude-haiku-4-5-20251001",
+      }),
+    });
+    unwrap(tasks.updateProgress(task.id, { progressNote: "一次面接" }));
+    unwrap(serviceV1.get(task.id));
+    await serviceV1.settled();
+
+    // 2 回目（モデルとプロンプトバージョンを変更、候補 0 件）
+    const serviceV2 = createRecommendationService({
+      tasks,
+      repository,
+      promptVersion: "v2-custom-ver",
+      generate: async () => ({
+        text: '{"actions": []}',
+        model: "claude-sonnet-4-6",
+      }),
+    });
+    unwrap(tasks.updateProgress(task.id, { progressNote: "二次面接" }));
+    unwrap(serviceV2.get(task.id));
+    await serviceV2.settled();
+
+    const entries = unwrap(history.list({ kind: "task", taskId: task.id }));
+    expect(entries).toHaveLength(3);
+    expect(entries[0]).toMatchObject({
+      id: "legacy-1",
+      model: null,
+      promptVersion: null,
+      actions: [],
+    });
+    expect(entries[1]).toMatchObject({
+      model: "claude-haiku-4-5-20251001",
+      promptVersion: RECOMMENDATION_PROMPT_VERSION,
+    });
+    expect(entries[1]?.actions).toHaveLength(2);
+    expect(entries[2]).toMatchObject({
+      model: "claude-sonnet-4-6",
+      promptVersion: "v2-custom-ver",
+      actions: [],
+    });
+
+    // タスク内容が違うだけの生成では同じプロンプトバージョンになる
+    const task2 = unwrap(
+      tasks.createTask({ name: "別タスク", directories: ["/w"] }),
+    );
+    unwrap(tasks.updateProgress(task2.id, { progressNote: "別メモ" }));
+    unwrap(serviceV1.get(task2.id));
+    await serviceV1.settled();
+    const otherEntries = unwrap(
+      history.list({ kind: "task", taskId: task2.id }),
+    );
+    expect(otherEntries[0]?.promptVersion).toBe(RECOMMENDATION_PROMPT_VERSION);
+  });
+
+  test("プロンプトバージョンは指示・テンプレートが変わると変化し、resolveRecommendationModelId は実モデルを優先する（#612）", () => {
+    const base = computeRecommendationPromptVersion(
+      RECOMMENDATION_SYSTEM_PROMPT,
+      buildRecommendationPrompt,
+    );
+    const differentSystem = computeRecommendationPromptVersion(
+      `${RECOMMENDATION_SYSTEM_PROMPT}\n追加ルール`,
+      buildRecommendationPrompt,
+    );
+    const differentTemplate = computeRecommendationPromptVersion(
+      RECOMMENDATION_SYSTEM_PROMPT,
+      (source) => `PREFIX\n${buildRecommendationPrompt(source)}`,
+    );
+    expect(base).toBe(RECOMMENDATION_PROMPT_VERSION);
+    expect(differentSystem).not.toBe(base);
+    expect(differentTemplate).not.toBe(base);
+
+    expect(
+      resolveRecommendationModelId({
+        modelUsage: {
+          "claude-haiku-4-5-20251001": { outputTokens: 120 },
+          "claude-sonnet-4-6": { outputTokens: 20 },
+        },
+        responseModelId: "claude-other",
+        fallbackModel: "haiku",
+      }),
+    ).toBe("claude-haiku-4-5-20251001");
+    expect(
+      resolveRecommendationModelId({
+        responseModelId: "claude-haiku-4-5-20251001",
+        fallbackModel: "haiku",
+      }),
+    ).toBe("claude-haiku-4-5-20251001");
+    expect(
+      resolveRecommendationModelId({
+        fallbackModel: "haiku",
+      }),
+    ).toBe("haiku");
   });
 });

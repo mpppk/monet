@@ -320,6 +320,7 @@ describe("migration 0011_tasks", () => {
       "0046_goal_run_cleared_session",
       "0047_task_field_edits",
       "0048_remove_task_goals",
+      "0049_recommendation_history_metadata",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({
@@ -366,7 +367,10 @@ describe("migration 0011_tasks", () => {
     sqlite.exec(
       "INSERT INTO tasks (id, name, description, next_action) VALUES ('t3', 'ゴール空', 'そのまま残る', '   ')",
     );
-    expect(runMigrations(sqlite)).toEqual(["0048_remove_task_goals"]);
+    expect(runMigrations(sqlite)).toEqual([
+      "0048_remove_task_goals",
+      "0049_recommendation_history_metadata",
+    ]);
     const rows = sqlite
       .query<{ id: string; description: string }, []>(
         "SELECT id, description FROM tasks ORDER BY id",

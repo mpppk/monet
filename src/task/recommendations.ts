@@ -64,6 +64,46 @@ export const RECOMMENDATION_SYSTEM_PROMPT = [
   '- 出力形式: {"actions": [{"title": "", "prompt": "", "reason": ""}]}',
 ].join("\n");
 
+/** 推奨アクションの生成関数が返す結果（本文だけ、または実際に使ったモデル ID 付き。#612）。 */
+export type RecommendationGenerationResult =
+  | string
+  | { text: string; model?: string | null };
+
+const nonEmpty = (value: string | null | undefined): string | null => {
+  const trimmed = value?.trim();
+  return trimmed === undefined || trimmed === "" ? null : trimmed;
+};
+
+/** 生成関数の返り値から本文と実際に使ったモデル ID を取り出す。 */
+export const normalizeRecommendationGenerationResult = (
+  result: RecommendationGenerationResult,
+  fallbackModel?: string | null,
+): { text: string; model: string | null } =>
+  typeof result === "string"
+    ? { text: result, model: nonEmpty(fallbackModel) }
+    : {
+        text: result.text,
+        model: nonEmpty(result.model) ?? nonEmpty(fallbackModel),
+      };
+
+/**
+ * モデルの呼び出し結果から実際に使ったモデル ID を取り出す（#612）。
+ * SDK の modelUsage（出力トークンが最も多いモデル）→ response.modelId → 指定したモデルの順に採用する。
+ */
+export const resolveRecommendationModelId = (input: {
+  modelUsage?: Record<string, { outputTokens: number }> | undefined;
+  responseModelId?: string | undefined;
+  fallbackModel: string;
+}): string => {
+  if (input.modelUsage !== undefined) {
+    const used = Object.entries(input.modelUsage)
+      .filter(([id]) => id.trim() !== "")
+      .sort(([, a], [, b]) => b.outputTokens - a.outputTokens)[0]?.[0];
+    if (used !== undefined) return used;
+  }
+  return nonEmpty(input.responseModelId) ?? input.fallbackModel;
+};
+
 /** 推奨アクションの生成に使うモデル（安く速いもの）。 */
 export const RECOMMENDATION_MODEL = "haiku";
 
@@ -157,6 +197,41 @@ export const buildRecommendationPrompt = ({
     "</task-recommendation>",
   ].join("\n");
 
+/**
+ * タスク概要の推奨アクション生成テンプレートのバージョンを算出する（#612）。
+ * システムプロンプトやユーザープロンプトのテンプレート構成が変わったときだけ値が変わる。
+ * 同じテンプレートでタスクや会話の内容だけが異なる場合は同じ値になる。
+ */
+export const computeRecommendationPromptVersion = (
+  systemPrompt: string,
+  buildPrompt: (source: RecommendationSource) => string,
+): string => {
+  const template = buildPrompt({
+    task: {
+      name: "{{name}}",
+      description: "{{description}}",
+      status: "in_progress",
+      progressNote: "{{progressNote}}",
+    },
+    exchanges: [
+      { role: "user", thread: "{{thread}}", text: "{{userText}}" },
+      { role: "assistant", thread: "{{thread}}", text: "{{assistantText}}" },
+    ],
+    links: [{ url: "{{url}}", label: "{{label}}" }],
+    environment: "<environment>{{environment}}</environment>",
+  });
+  return createHash("sha256")
+    .update(JSON.stringify(["task-recommendation", systemPrompt, template]))
+    .digest("hex")
+    .slice(0, 12);
+};
+
+/** 現在のタスク概要の推奨アクション生成プロンプトのバージョン（#612）。 */
+export const RECOMMENDATION_PROMPT_VERSION = computeRecommendationPromptVersion(
+  RECOMMENDATION_SYSTEM_PROMPT,
+  buildRecommendationPrompt,
+);
+
 /** モデルの出力から候補を取り出す。読めなければ undefined（前の候補を残す）。 */
 export const parseRecommendations = (
   output: string,
@@ -236,7 +311,11 @@ export const createRecommendationRepository = (db: Db) => ({
     taskId: string,
     actions: RecommendedAction[],
     basis: string,
-    options: { record?: boolean } = {},
+    options: {
+      record?: boolean;
+      model?: string | null;
+      promptVersion?: string | null;
+    } = {},
   ): Result.Result<void, DatabaseError> =>
     run(() => {
       const generatedAt = new Date();
@@ -257,6 +336,8 @@ export const createRecommendationRepository = (db: Db) => ({
               chatId: null,
               basis,
               actions,
+              model: nonEmpty(options.model),
+              promptVersion: nonEmpty(options.promptVersion),
               generatedAt,
             })
             .run();
@@ -267,6 +348,10 @@ export const createRecommendationRepository = (db: Db) => ({
   /** 候補を実行したことを履歴に記録する（#508）。履歴に無い候補なら false。 */
   recordRun: (actionId: string, chatId: string) =>
     createRecommendationHistoryRepository(db).recordRun(actionId, chatId),
+
+  /** タスクの推奨アクション履歴（古い順。#508・#612）。 */
+  listHistory: (taskId: string) =>
+    createRecommendationHistoryRepository(db).list({ kind: "task", taskId }),
 
   /**
    * タスクのスレッドの、最近のやりとり（古い順）と、最後のメッセージの id。
@@ -349,14 +434,27 @@ export const createRecommendationService = (deps: {
   tasks: Pick<TaskRepository, "getTask"> &
     Partial<Pick<TaskRepository, "listLinks">>;
   repository: RecommendationRepository;
-  /** プロンプトを渡して、モデルの出力を返す。 */
+  /** プロンプトを渡して、モデルの出力（と実際に使ったモデル ID）を返す。 */
   generate:
-    | ((prompt: string, scope?: UsageScope) => Promise<string>)
+    | ((
+        prompt: string,
+        scope?: UsageScope,
+      ) => Promise<RecommendationGenerationResult>)
     | undefined;
+  /** `generate` がモデル ID を返さなかったときに履歴へ記録する既定のモデル ID（#612）。 */
+  model?: string | null;
+  /** 履歴へ記録する生成プロンプトのバージョン（省略時は現在のテンプレートから算出。#612）。 */
+  promptVersion?: string | null;
   /** タスクの環境の指示の `<environment>` ブロック（#485）。省略すると渡さない。 */
   environmentOf?: ((taskId: string) => string) | undefined;
   onError?: (error: unknown) => void;
 }) => {
+  const defaultModel =
+    deps.model === undefined ? RECOMMENDATION_MODEL : deps.model;
+  const promptVersion =
+    deps.promptVersion === undefined
+      ? RECOMMENDATION_PROMPT_VERSION
+      : deps.promptVersion;
   const onError =
     deps.onError ??
     ((error: unknown) =>
@@ -386,9 +484,9 @@ export const createRecommendationService = (deps: {
     if (deps.generate === undefined) {
       return fail("推奨アクションを作れない設定です。");
     }
-    let output: string;
+    let raw: RecommendationGenerationResult;
     try {
-      output = await deps.generate(buildRecommendationPrompt(source), {
+      raw = await deps.generate(buildRecommendationPrompt(source), {
         taskId,
       });
     } catch (error) {
@@ -397,6 +495,10 @@ export const createRecommendationService = (deps: {
         error,
       );
     }
+    const { text: output, model } = normalizeRecommendationGenerationResult(
+      raw,
+      defaultModel,
+    );
     const parsed = parseRecommendations(output);
     if (parsed === undefined) {
       return fail(
@@ -410,6 +512,8 @@ export const createRecommendationService = (deps: {
     }));
     const saved = deps.repository.save(taskId, actions, basis, {
       record: true,
+      model,
+      promptVersion,
     });
     if (Result.isFailure(saved)) {
       return fail("推奨アクションを保存できませんでした。", saved.error);
@@ -556,6 +660,8 @@ export const createRecommendationService = (deps: {
       const recorded = deps.repository.recordRun(actionId, chatId);
       if (Result.isFailure(recorded)) onError(recorded.error);
     },
+    /** タスクの推奨アクション履歴（古い順。#508・#612）。 */
+    listHistory: (taskId: string) => deps.repository.listHistory(taskId),
     /** 作り直しを待つ（テスト用）。 */
     settled: async () => {
       await Promise.all(running.values());

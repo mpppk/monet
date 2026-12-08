@@ -149,6 +149,7 @@ import {
   createRecommendationService,
   RECOMMENDATION_MODEL,
   RECOMMENDATION_SETTINGS,
+  resolveRecommendationModelId,
 } from "./task/recommendations.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
@@ -246,8 +247,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const usage = createUsageRepository(db);
       usage.pruneBefore(new Date(Date.now() - USAGE_RETENTION_MS));
       const usageRecorder = createUsageRecorder({ repository: usage });
-      /** 裏の処理の呼び出し。使用量を記録して、出力の文字列を返す（#489）。 */
-      const generateWith =
+      /** 裏の処理の呼び出し。使用量を記録し、出力の文字列と実際に使ったモデル ID を返す（#489・#612）。 */
+      const generateWithModel =
         (
           kind: UsageKind,
           modelId: string,
@@ -265,17 +266,42 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               ? {}
               : { abortSignal: AbortSignal.timeout(options.timeoutMs) }),
           });
+          const metadata = result.providerMetadata?.[PROVIDER_NAME] as
+            | ClaudeCodeProviderMetadata
+            | undefined;
           usageRecorder.recordCall({
             kind,
             model: modelId,
-            metadata: result.providerMetadata?.[PROVIDER_NAME] as
-              | ClaudeCodeProviderMetadata
-              | undefined,
+            metadata,
             usage: result.usage,
             scope,
           });
-          return result.text;
+          return {
+            text: result.text,
+            model: resolveRecommendationModelId({
+              modelUsage: metadata?.modelUsage,
+              responseModelId: result.response?.modelId,
+              fallbackModel: modelId,
+            }),
+          };
         };
+      /** 裏の処理の呼び出し。使用量を記録して、出力の文字列を返す（#489）。 */
+      const generateWith =
+        (
+          kind: UsageKind,
+          modelId: string,
+          model: LanguageModel,
+          options: { reasoning?: "none"; timeoutMs?: number } = {},
+        ) =>
+        async (prompt: string, scope?: UsageScope) =>
+          (
+            await generateWithModel(
+              kind,
+              modelId,
+              model,
+              options,
+            )(prompt, scope)
+          ).text;
       const onRateLimit = (info: SDKRateLimitInfo) => {
         rateLimits.save(normalizeRateLimit(info, Date.now()), "claude-code");
       };
@@ -774,7 +800,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const recommendations = createRecommendationService({
         tasks,
         repository: createRecommendationRepository(db),
-        generate: generateWith(
+        generate: generateWithModel(
           "recommendation",
           RECOMMENDATION_MODEL,
           recommendationModel,
@@ -790,7 +816,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         chats,
         tasks,
         repository: createChatRecommendationRepository(db),
-        generate: generateWith(
+        generate: generateWithModel(
           "recommendation",
           CHAT_RECOMMENDATION_MODEL,
           chatRecommendationModel,
