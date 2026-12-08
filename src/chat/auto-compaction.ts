@@ -9,11 +9,20 @@ import type { ChatMessageMetadata } from "./chat-service.ts";
 const LEAD_MS = 5 * 60 * 1000;
 const RETRY_MS = 3000;
 
+const isBusy = (chat: ChatRow) =>
+  chat.status === "running" || chat.status === "awaiting_approval";
+
 type CompactionTarget = {
   answerId: string;
   assistantUuid: string;
   sessionId: string;
   expiresAt: number;
+};
+
+type CompactionReservation = {
+  target: CompactionTarget;
+  startsAt: number;
+  immediate: boolean;
 };
 
 export type AutomaticCompaction = {
@@ -62,11 +71,12 @@ const targetOf = (
     return undefined;
   const question = messages.findLastIndex((message) => message.role === "user");
   if (question < 0) return undefined;
-  const answer = messages
-    .slice(question + 1)
-    .findLast(
-      (message) => message.role === "assistant" && message.sdkUuid !== null,
-    );
+  const answer = messages.findLast(
+    (message, index) =>
+      (index > question || isBusy(chat)) &&
+      message.role === "assistant" &&
+      message.sdkUuid !== null,
+  );
   if (answer === undefined || answer.sdkUuid === null) return undefined;
   const metadata = metadataOf(answer);
   if (
@@ -85,9 +95,7 @@ const targetOf = (
     }),
     chat.model,
   );
-  if (estimate.state !== "active" || estimate.ttlSeconds * 1000 <= LEAD_MS) {
-    return undefined;
-  }
+  if (estimate.state !== "active") return undefined;
   return {
     answerId: answer.id,
     assistantUuid: answer.sdkUuid,
@@ -115,20 +123,33 @@ export const createAutoCompactionScheduler = ({
   now?: () => number;
   after?: typeof waitUntil;
 }) => {
-  const timers = new Map<string, () => void>();
-  const schedule = (chatId: string, delay: number, callback: () => void) => {
-    timers.get(chatId)?.();
-    timers.set(
-      chatId,
-      after(delay, () => {
+  const timers = new Map<
+    string,
+    CompactionReservation & { cancel: () => void }
+  >();
+  const clear = (chatId: string) => {
+    const previous = timers.get(chatId);
+    previous?.cancel();
+    timers.delete(chatId);
+    return previous;
+  };
+  const schedule = (
+    chatId: string,
+    reservation: CompactionReservation,
+    delay: number,
+  ) => {
+    timers.set(chatId, {
+      ...reservation,
+      cancel: after(delay, () => {
         timers.delete(chatId);
-        callback();
+        run(chatId, reservation);
       }),
-    );
+    });
   };
 
-  const run = (chatId: string, original: CompactionTarget) => {
+  const run = (chatId: string, reservation: CompactionReservation) => {
     const currentTime = now();
+    const original = reservation.target;
     if (currentTime >= original.expiresAt) return;
     const loaded = chats.getChat(chatId);
     if (Result.isFailure(loaded)) return;
@@ -137,15 +158,10 @@ export const createAutoCompactionScheduler = ({
     const pending = queue.list(chatId);
     const retry = () => {
       if (currentTime + RETRY_MS < original.expiresAt) {
-        schedule(chatId, RETRY_MS, () => run(chatId, original));
+        schedule(chatId, reservation, RETRY_MS);
       }
     };
-    if (
-      chat.status === "running" ||
-      chat.status === "awaiting_approval" ||
-      Result.isFailure(pending) ||
-      pending.value.length > 0
-    ) {
+    if (isBusy(chat) || Result.isFailure(pending) || pending.value.length > 0) {
       retry();
       return;
     }
@@ -160,17 +176,36 @@ export const createAutoCompactionScheduler = ({
   };
 
   return {
-    refresh: (chatId: string) => {
-      timers.get(chatId)?.();
-      timers.delete(chatId);
+    startsAt: (chatId: string) => {
+      const at = timers.get(chatId)?.startsAt;
+      return at !== undefined && at > now() ? at : undefined;
+    },
+    refresh: (chatId: string, enabledFromMenu = false) => {
+      const previous = clear(chatId);
       const row = chats.getChatRow(chatId);
       if (Result.isFailure(row) || !row.value.autoCompact) return;
       const loaded = chats.getChat(chatId);
       if (Result.isFailure(loaded)) return;
       const target = targetOf(loaded.value.chat, loaded.value.messages);
-      if (target === undefined) return;
-      const delay = target.expiresAt - LEAD_MS - now();
-      if (delay > 0) schedule(chatId, delay, () => run(chatId, target));
+      const currentTime = now();
+      if (target === undefined || target.expiresAt <= currentTime) return;
+      const startsAt = target.expiresAt - LEAD_MS;
+      if (startsAt > currentTime) {
+        schedule(
+          chatId,
+          { target, startsAt, immediate: false },
+          startsAt - currentTime,
+        );
+      } else if (
+        enabledFromMenu ||
+        (previous?.immediate && previous.target.expiresAt > currentTime)
+      ) {
+        run(chatId, { target, startsAt: currentTime, immediate: true });
+      }
     },
   };
 };
+
+export type AutoCompactionScheduler = ReturnType<
+  typeof createAutoCompactionScheduler
+>;

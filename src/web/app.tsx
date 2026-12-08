@@ -1693,6 +1693,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                         branches={chats.filter(
                           (chat) => chat.groupId === workspace.chat.groupId,
                         )}
+                        chatById={(id) => chats.find((chat) => chat.id === id)}
                         onSelectBranch={select}
                         onOpenChat={select}
                         onWikiPageCreated={() => void wiki.refresh()}

@@ -77,6 +77,7 @@ export const SideChat = ({
   defaultCwd,
   defaultTaskId,
   taskContextFor,
+  liveConversation,
   onChatChange,
   ...callbacks
 }: Pick<
@@ -100,6 +101,7 @@ export const SideChat = ({
   defaultAgent?: AgentId | undefined;
   defaultCwd?: string | undefined;
   defaultTaskId?: string | null | undefined;
+  liveConversation?: ChatDto | undefined;
   taskContextFor?:
     | ((
         chat: ChatDto,
@@ -328,6 +330,9 @@ export const SideChat = ({
           key={conversation.chat.id}
           api={api}
           chat={conversation.chat}
+          {...(liveConversation?.id === conversation.chat.id
+            ? { branches: [liveConversation] }
+            : {})}
           // 回答から分岐して質問したら（#222）、このサイドチャットで新しい会話を開く
           onSelectBranch={setSubmittedId}
           initialMessages={conversation.messages}
@@ -470,6 +475,7 @@ export const ChatWorkspace = ({
   task,
   onOpenTask,
   relatedLinkPatterns,
+  chatById,
   ...props
 }: Omit<ChatViewProps, "onOpenWikiPage"> & {
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
@@ -489,6 +495,7 @@ export const ChatWorkspace = ({
   /** 会話が属するタスク（セッション詳細に出す。#245）。 */
   task?: TaskDto | undefined;
   relatedLinkPatterns: readonly string[];
+  chatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
   taskContextFor?: ComponentProps<typeof SideChat>["taskContextFor"];
   /** タスクの概要を開く（セッション詳細から。#245）。 */
   onOpenTask?: ((taskId: string) => void) | undefined;
@@ -945,6 +952,7 @@ export const ChatWorkspace = ({
             defaultCwd={props.cwd ?? props.chat.cwd}
             defaultTaskId={props.chat.taskId}
             taskContextFor={props.taskContextFor}
+            liveConversation={chatById?.(sideChats[column.key])}
             onConversation={conversationCallback(column.key)}
             onChatChange={props.onChatChange}
             onLocateQuoteElsewhere={(quote, chat) =>

@@ -84,7 +84,7 @@ const setup = () => {
   };
   const setEnabled = (autoCompact: boolean) => {
     unwrap(chats.updateChat(chat.id, { autoCompact }));
-    scheduler.refresh(chat.id);
+    scheduler.refresh(chat.id, autoCompact);
   };
   return {
     chat,
@@ -94,18 +94,29 @@ const setup = () => {
     tick,
     starts,
     setEnabled,
+    startsAt: () => scheduler.startsAt(chat.id),
     refresh: () => scheduler.refresh(chat.id),
   };
 };
 
 test("新しい回答で自動コンパクションの予約を延長し、生成中や予約待ちがなくなるまで実行しない", () => {
-  const { chat, chats, queue, addTurn, tick, starts, setEnabled, refresh } =
-    setup();
+  const {
+    chat,
+    chats,
+    queue,
+    addTurn,
+    tick,
+    starts,
+    setEnabled,
+    startsAt,
+    refresh,
+  } = setup();
   addTurn("最初の回答");
   refresh();
   tick(INITIAL_TIME + 54 * MINUTE);
   expect(starts).toEqual([]);
   setEnabled(true);
+  expect(startsAt()).toBe(INITIAL_TIME + 55 * MINUTE);
 
   addTurn("新しい回答");
   refresh();
@@ -113,9 +124,11 @@ test("新しい回答で自動コンパクションの予約を延長し、生�
   expect(starts).toEqual([]);
 
   const due = INITIAL_TIME + 109 * MINUTE;
+  expect(startsAt()).toBe(due);
   unwrap(chats.setStatus(chat.id, "awaiting_approval"));
   tick(due);
   expect(starts).toEqual([]);
+  expect(startsAt()).toBeUndefined();
   unwrap(chats.setStatus(chat.id, "idle"));
   unwrap(
     queue.add({
@@ -143,7 +156,7 @@ test("新しい回答で自動コンパクションの予約を延長し、生�
 });
 
 test("設定オフ・予約時刻を過ぎた観測・TTL が 5 分・期限不明では実行しない", () => {
-  const { addTurn, tick, starts, setEnabled, refresh } = setup();
+  const { addTurn, tick, starts, setEnabled, startsAt, refresh } = setup();
   addTurn("期限不明", "unknown");
   setEnabled(true);
   tick(INITIAL_TIME + 56 * MINUTE);
@@ -160,6 +173,56 @@ test("設定オフ・予約時刻を過ぎた観測・TTL が 5 分・期限不�
   addTurn("取り消す予約");
   refresh();
   setEnabled(false);
+  expect(startsAt()).toBeUndefined();
   tick(INITIAL_TIME + 118 * MINUTE);
   expect(starts).toEqual([]);
+});
+
+test.each(["1h", "5m"] as const)(
+  "会話の操作からオンにすると、残り 4 分のキャッシュ（TTL %s）をその場でコンパクションする",
+  (ttl) => {
+    const { addTurn, tick, starts, setEnabled, startsAt } = setup();
+    addTurn("有効なキャッシュ", ttl);
+    tick(INITIAL_TIME + (ttl === "1h" ? 56 : 1) * MINUTE);
+    setEnabled(true);
+    expect(starts).toEqual(["有効なキャッシュ"]);
+    expect(startsAt()).toBeUndefined();
+  },
+);
+
+test("承認待ちなら実行を待ち、キャッシュの期限切れ後にオンにしても開始しない", () => {
+  const { chat, chats, addTurn, tick, starts, setEnabled } = setup();
+  addTurn("承認待ち", "5m");
+  tick(INITIAL_TIME + MINUTE);
+  unwrap(chats.setStatus(chat.id, "awaiting_approval"));
+  setEnabled(true);
+  expect(starts).toEqual([]);
+  unwrap(chats.setStatus(chat.id, "idle"));
+  tick(INITIAL_TIME + MINUTE + 3000);
+  expect(starts).toEqual(["承認待ち"]);
+
+  setEnabled(false);
+  tick(INITIAL_TIME + 5 * MINUTE);
+  setEnabled(true);
+  expect(starts).toEqual(["承認待ち"]);
+});
+
+test("別の質問の生成中にオンにすると、完了した最新の回答で予約し直す", () => {
+  const { chat, chats, addTurn, tick, starts, setEnabled, refresh } = setup();
+  addTurn("前の回答", "5m");
+  tick(INITIAL_TIME + MINUTE);
+  unwrap(
+    chats.saveMessage(chat.id, {
+      id: "送信した質問",
+      role: "user",
+      parts: [{ type: "text", text: "送信した質問" }],
+    }),
+  );
+  unwrap(chats.setStatus(chat.id, "running"));
+  setEnabled(true);
+  expect(starts).toEqual([]);
+  addTurn("新しく完了した回答", "5m");
+  unwrap(chats.setStatus(chat.id, "idle"));
+  refresh();
+  expect(starts).toEqual(["新しく完了した回答"]);
 });

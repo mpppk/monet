@@ -10,6 +10,7 @@ import type {
 import { AGENT_LABELS, type AgentStatusHolder } from "./agents/status.ts";
 import type { ApprovalBroker } from "./chat/approval-broker.ts";
 import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
+import type { AutoCompactionScheduler } from "./chat/auto-compaction.ts";
 import type { BranchMerger } from "./chat/branch-merge.ts";
 import type { ChatService, ChatUIMessage } from "./chat/chat-service.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
@@ -162,7 +163,7 @@ export type RouterContext = {
   wikiHistory: WikiHistoryRepository;
   wiki: WikiRepository;
   chatService: ChatService;
-  onAutoCompactionChanged?: ((chatId: string) => void) | undefined;
+  autoCompaction?: AutoCompactionScheduler | undefined;
   approvals: ApprovalBroker;
   claude: ClaudeStatusHolder;
   /** Claude Code 以外の AI（Codex・GitHub Copilot）の状態（#265）。 */
@@ -361,6 +362,8 @@ export type ChatDto = Pick<
    */
   promptCacheExpiresAt?: number;
   promptCacheTtlSeconds?: number;
+  autoCompactionStartsAt?: number;
+  autoCompacting?: true;
 };
 
 /** クライアントに返すメッセージ（UIMessage の形）。 */
@@ -396,6 +399,17 @@ const toChatDto = (row: ChatRow): ChatDto => ({
   lastCompactedMessageId: row.lastCompactedMessageId,
   hasSession: row.sessionId !== null,
 });
+
+const toLiveChatDto = (context: RouterContext, row: ChatRow): ChatDto => {
+  const chat = toChatDto(row);
+  if (context.chatService.isAutomaticallyCompacting(row.id)) {
+    return { ...chat, autoCompacting: true };
+  }
+  const startsAt = context.autoCompaction?.startsAt(row.id);
+  return startsAt === undefined
+    ? chat
+    : { ...chat, autoCompactionStartsAt: startsAt };
+};
 
 const toMessageDto = (row: MessageRow): MessageDto => ({
   id: row.id,
@@ -1807,7 +1821,10 @@ export const router = {
         context.chats.getChat(row.id),
         ERROR_CODES,
       );
-      return { chat: toChatDto(chat), messages: messages.map(toMessageDto) };
+      return {
+        chat: toLiveChatDto(context, chat),
+        messages: messages.map(toMessageDto),
+      };
     }),
     /**
      * このタスクでページについて質問した回答から作った Q&A（作った順。#159）。
@@ -2240,10 +2257,11 @@ export const router = {
       const activeCaches = activePromptCaches(context.chats, rows, Date.now());
       return rows.map((row): ChatDto => {
         const cache = activeCaches.get(row.id);
+        const chat = toLiveChatDto(context, row);
         return cache === undefined
-          ? toChatDto(row)
+          ? chat
           : {
-              ...toChatDto(row),
+              ...chat,
               promptCacheExpiresAt: cache.expiresAt,
               promptCacheTtlSeconds: cache.ttlSeconds,
             };
@@ -2326,7 +2344,7 @@ export const router = {
       );
       return (
         await unwrapForOrpc(context.chats.listGroup(chat.groupId), ERROR_CODES)
-      ).map(toChatDto);
+      ).map((row) => toLiveChatDto(context, row));
     }),
     /** 会話の中の分岐点と、そこから分岐した同じスレッドの会話（#235）。 */
     forkPoints: base
@@ -2486,8 +2504,10 @@ export const router = {
           context.chats.updateChat(input.id, { autoCompact: input.enabled }),
           ERROR_CODES,
         );
-        context.onAutoCompactionChanged?.(input.id);
-        return toChatDto(saved);
+        if (input.enabled !== loaded.value.autoCompact) {
+          context.autoCompaction?.refresh(input.id, input.enabled);
+        }
+        return toLiveChatDto(context, saved);
       }),
     /**
      * スレッドのディレクトリ（#509）。作業ディレクトリと、未所属のときに渡す追加のディレクトリ、
