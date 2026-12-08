@@ -323,7 +323,7 @@ const DefaultAutoCompactionSettings = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const helpId = useId();
-  const label = "新しい会話で自動コンパクションを有効にする";
+  const label = "新しい Claude Code の会話で自動コンパクションを有効にする";
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -423,7 +423,6 @@ export const GeneralSettingsDialog = ({
     <section aria-label="Claude Code" className="grid gap-2 text-sm">
       <h3 className="font-medium">Claude Code</h3>
       <ClaudeInfo claude={claude} />
-      <DefaultAutoCompactionSettings api={api} open={open} />
     </section>
     <fieldset className="grid gap-2 text-sm">
       <legend className="mb-1 font-medium">テーマ</legend>
@@ -440,6 +439,7 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    <DefaultAutoCompactionSettings api={api} open={open} />
     <RelatedLinkPatternsSettings
       api={api}
       saved={linkPatterns}
