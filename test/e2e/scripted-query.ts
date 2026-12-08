@@ -60,6 +60,7 @@ export const createScriptedQuery = (): QueryFunction => {
   /** セッションごとのターン数（使用量の累計の作り分けに使う。#489）。モックごとに数える。 */
   const usageTurns = new Map<string, number>();
   const compactedSessions = new Set<string>();
+  const slowCompactionSessions = new Set<string>();
   return ({ prompt, options }) => {
     const sessionId =
       options?.resume !== undefined && options.forkSession !== true
@@ -306,7 +307,17 @@ export const createScriptedQuery = (): QueryFunction => {
       );
       const taskEvent =
         /<monet-task-event>\n([\s\S]*?)\n<\/monet-task-event>/.exec(text)?.[1];
+      if (text.includes("処理中を確認する質問")) {
+        slowCompactionSessions.add(sessionId);
+      }
       if (text === "/compact") {
+        if (
+          options?.resume !== undefined &&
+          slowCompactionSessions.has(options.resume)
+        ) {
+          await sleep(8000);
+          if (signal?.aborted) return;
+        }
         compactedSessions.add(sessionId);
         yield {
           ...base,

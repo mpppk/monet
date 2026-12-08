@@ -3501,6 +3501,10 @@ export const ChatView = ({
                 messages={messages}
                 model={settings.model}
                 busy={busy}
+                autoCompacting={liveChat.autoCompacting ?? false}
+                autoCompactionStartsAt={
+                  autoCompact ? liveChat.autoCompactionStartsAt : undefined
+                }
               />
               <UsageTotal messages={messages} />
             </span>

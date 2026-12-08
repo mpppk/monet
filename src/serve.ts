@@ -957,7 +957,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             presence,
             wikiHistory,
             chatService,
-            onAutoCompactionChanged: autoCompaction.refresh,
+            autoCompaction,
             approvals,
             claude,
             agents,

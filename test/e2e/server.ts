@@ -653,7 +653,7 @@ const started = startServer({
     presence,
     wikiHistory,
     chatService,
-    onAutoCompactionChanged: autoCompaction.refresh,
+    autoCompaction,
     approvals,
     claude,
     agents: { get: () => TEST_AGENTS, ready: Promise.resolve() },

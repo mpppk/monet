@@ -1335,6 +1335,8 @@ export const createChatService = (deps: {
     startGeneration,
     trackStatus,
     compactAutomatically,
+    isAutomaticallyCompacting: (chatId: string) =>
+      automaticCompactions.has(chatId),
     /** 質問の生成を購読し直す。自動コンパクションの結果は会話に保存された印で伝える。 */
     reconnect: (chatId: string): ChatRunner | undefined =>
       automaticCompactions.has(chatId) ? undefined : registry.get(chatId),
