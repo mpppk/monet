@@ -11903,10 +11903,7 @@ test("URL でタスクを作ると完了前にダイアログが閉じて作業�
   await expect(page).toHaveURL(workingTaskUrl);
   await openTaskOverview(createdItem);
   await expect(main.locator('[data-task-field="description"]')).toHaveText(
-    "パスワードを間違えると 500 エラーになると、Slack で依頼があった。",
-  );
-  await expect(main.locator('[data-task-field="goal"]')).toHaveText(
-    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
+    "パスワードを間違えると 500 エラーになると、Slack で依頼があった。パスワードを間違えたとき、500 ではなくエラーメッセージが表示される状態にする。",
   );
   await expect(
     page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
@@ -11955,7 +11952,7 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
     return tree.locator(`li[data-task-id="${createdId}"]`);
   };
 
-  // 1. 生成中に手動で編集した説明と手動追加リンクが保持され、未編集のゴールと候補リンクは反映される
+  // 1. 生成中に手動で編集した説明と手動追加リンクが保持され、候補リンクは反映される
   const SLOW_EDIT =
     "https://slack.example.com/archives/C1/slow?case=edit&ms=4000";
   const editItem = await createFromUrl(SLOW_EDIT);
