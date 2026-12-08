@@ -339,6 +339,7 @@ export type ChatDto = Pick<
   | "lastSelectedAt"
   | "archivedAt"
   | "taskId"
+  | "environmentId"
   | "wikiPageId"
   | "title"
   | "agent"
@@ -384,6 +385,7 @@ const toChatDto = (row: ChatRow): ChatDto => ({
   lastSelectedAt: row.lastSelectedAt,
   archivedAt: row.archivedAt,
   taskId: row.taskId,
+  environmentId: row.environmentId,
   wikiPageId: row.wikiPageId,
   title: row.title,
   agent: row.agent,
@@ -681,6 +683,32 @@ const cwdForTask = (
         context.environments.directoriesOfTask(taskId),
         Result.map((directories) => directories?.[0] ?? context.cwd),
       );
+
+const optionalEnvironment = (context: RouterContext, id: string | null) =>
+  id === null ? Result.succeed(null) : context.environments.getEnvironment(id);
+
+const workspaceForNewThread = (
+  context: RouterContext,
+  taskId: string | null | undefined,
+  environmentId: string | null | undefined,
+) => {
+  if (taskId != null) {
+    return Result.pipe(
+      cwdForTask(context, taskId),
+      Result.map((cwd) => ({ cwd, environmentId: null })),
+    );
+  }
+  return Result.pipe(
+    environmentId === undefined
+      ? context.preferences.defaultUnassignedEnvironmentId()
+      : Result.succeed(environmentId),
+    Result.andThen((id) => optionalEnvironment(context, id)),
+    Result.map((environment) => ({
+      cwd: environment?.directories[0] ?? context.cwd,
+      environmentId: environment?.id ?? null,
+    })),
+  );
+};
 
 /** クライアントに返す Wiki（複数のタスクで共有できる）。 */
 export type WikiDto = { id: string; name: string; taskCount: number };
@@ -2116,11 +2144,16 @@ export const router = {
               context.chats.getChat(input.chatId),
               Result.andThen(({ chat }) => {
                 if (chat.taskId === null) {
-                  return context.wiki.listAccessiblePages({
-                    groupId: chat.groupId,
-                    taskId: null,
-                    activeWikiId: null,
-                  });
+                  return Result.pipe(
+                    optionalEnvironment(context, chat.environmentId),
+                    Result.andThen((environment) =>
+                      context.wiki.listAccessiblePages({
+                        groupId: chat.groupId,
+                        taskId: null,
+                        activeWikiId: environment?.wikiId ?? null,
+                      }),
+                    ),
+                  );
                 }
                 return Result.pipe(
                   context.tasks.getTask(chat.taskId),
@@ -2386,6 +2419,7 @@ export const router = {
       .input(
         z.object({
           taskId: z.string().min(1).nullable().optional(),
+          environmentId: z.string().min(1).nullable().optional(),
           /** 会話に使う AI（#265）。省くと Claude Code。 */
           agent: z.enum(AGENT_IDS).optional(),
           model: z.string().min(1).optional(),
@@ -2398,10 +2432,16 @@ export const router = {
             Result.pipe(
               requireAgent(context, input.agent),
               Result.andThen(() => requireTask(context, input.taskId)),
-              Result.andThen(() => cwdForTask(context, input.taskId)),
-              Result.andThen((cwd) =>
+              Result.andThen(() =>
+                workspaceForNewThread(
+                  context,
+                  input.taskId,
+                  input.environmentId,
+                ),
+              ),
+              Result.andThen((workspace) =>
                 context.chats.createChat({
-                  cwd,
+                  ...workspace,
                   taskId: input.taskId ?? null,
                   model: input.model,
                   effort: input.effort,
@@ -2621,6 +2661,32 @@ export const router = {
           ERROR_CODES,
         );
         return { chat: toChatDto(saved.chat), path, added: true };
+      }),
+    setEnvironment: base
+      .input(chatId.extend({ environmentId: z.string().min(1).nullable() }))
+      .handler(async ({ context, input }) => {
+        const row = context.chats.getChatRow(input.id);
+        if (Result.isFailure(row)) throw toOrpcError(row.error, ERROR_CODES);
+        if (row.value.taskId !== null) {
+          throw new ORPCError("BAD_REQUEST", {
+            message: "タスクに所属するスレッドは、タスクの環境を使います。",
+          });
+        }
+        return toChatDto(
+          await unwrapForOrpc(
+            Result.pipe(
+              optionalEnvironment(context, input.environmentId),
+              Result.andThen((environment) =>
+                context.chats.setGroupEnvironment(
+                  input.id,
+                  input.environmentId,
+                  environment?.directories[0] ?? context.cwd,
+                ),
+              ),
+            ),
+            ERROR_CODES,
+          ),
+        );
       }),
     /** 会話の所属タスクを変える（null で未所属に戻す）。過去のメッセージとセッションはそのまま。 */
     setTask: base
@@ -2849,6 +2915,27 @@ export const router = {
       .handler(async ({ context, input }) =>
         unwrapForOrpc(
           context.preferences.setDefaultAutoCompaction(input.enabled),
+          ERROR_CODES,
+        ),
+      ),
+    defaultUnassignedEnvironment: base.handler(async ({ context }) =>
+      unwrapForOrpc(
+        context.preferences.defaultUnassignedEnvironmentId(),
+        ERROR_CODES,
+      ),
+    ),
+    setDefaultUnassignedEnvironment: base
+      .input(z.object({ environmentId: z.string().min(1).nullable() }))
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          Result.pipe(
+            optionalEnvironment(context, input.environmentId),
+            Result.andThen(() =>
+              context.preferences.setDefaultUnassignedEnvironmentId(
+                input.environmentId,
+              ),
+            ),
+          ),
           ERROR_CODES,
         ),
       ),

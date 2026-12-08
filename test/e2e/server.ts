@@ -359,6 +359,10 @@ const chatService = createChatService({
   onWikiBatchFinish: (batchId, messageId) =>
     wikiHistory.attachAnswer(batchId, messageId),
   wikiContext: createWikiContextBuilder(wiki, tasks),
+  unassignedEnvironmentOf: (id) => {
+    const found = environments.getEnvironment(id);
+    return Result.isSuccess(found) ? found.value : undefined;
+  },
   taskContext: createTaskContextBuilder(tasks, environments),
   readWikiPage: createWikiPageReader(wiki, tasks),
   directoriesOf: (taskId) => {

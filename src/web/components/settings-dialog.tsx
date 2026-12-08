@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ClaudeStatus } from "../../claude/status.ts";
+import type { EnvironmentDto } from "../../router.ts";
 import { relatedLinkPatterns } from "../../task/related-link-patterns.ts";
 import type { TaskEventSettings } from "../../task/task-events.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -384,6 +385,89 @@ const DefaultAutoCompactionSettings = ({
   );
 };
 
+const UnassignedEnvironmentSettings = ({
+  api,
+  open,
+  environments,
+}: {
+  api: ApiClient;
+  open: boolean;
+  environments: readonly EnvironmentDto[];
+}) => {
+  const [environmentId, setEnvironmentId] = useState<string | null>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const id = useId();
+  const helpId = useId();
+  const label = "タスク未所属スレッドのデフォルト環境";
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setEnvironmentId(undefined);
+    setError(undefined);
+    api.preferences.defaultUnassignedEnvironment().then(
+      (loaded) => {
+        if (active) setEnvironmentId(loaded);
+      },
+      () => {
+        if (active) setError("設定を読み込めませんでした。");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, open]);
+
+  const save = async (next: string | null) => {
+    const previous = environmentId;
+    setEnvironmentId(next);
+    setSaving(true);
+    setError(undefined);
+    try {
+      await api.preferences.setDefaultUnassignedEnvironment({
+        environmentId: next,
+      });
+    } catch {
+      setEnvironmentId(previous);
+      setError("設定を保存できませんでした。");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <section className="grid gap-2 text-sm">
+      <div className="flex items-center gap-1.5">
+        <label htmlFor={id} className="font-medium">
+          {label}
+        </label>
+        <HelpTooltip label={label} descriptionId={helpId}>
+          新しく作るタスク未所属のスレッドに適用します。会話の入力欄付近から環境を個別に選べます。
+        </HelpTooltip>
+      </div>
+      <select
+        id={id}
+        className="w-full rounded-md border bg-background px-2 py-1"
+        aria-describedby={helpId}
+        disabled={environmentId === undefined || saving}
+        value={environmentId ?? ""}
+        onChange={(event) => void save(event.target.value || null)}
+      >
+        <option value="">環境なし</option>
+        {environments.map((environment) => (
+          <option key={environment.id} value={environment.id}>
+            {environment.name}
+          </option>
+        ))}
+      </select>
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+};
+
 /**
  * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。タスク管理スレッド（#313）も設定する。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
@@ -397,6 +481,7 @@ export const GeneralSettingsDialog = ({
   onThemeChange,
   relatedLinkPatterns: linkPatterns,
   onRelatedLinkPatternsChange,
+  environments,
   api,
 }: {
   open: boolean;
@@ -407,6 +492,7 @@ export const GeneralSettingsDialog = ({
   onThemeChange: (theme: Theme) => void;
   relatedLinkPatterns: string[] | null | undefined;
   onRelatedLinkPatternsChange: (patterns: string[]) => void;
+  environments: readonly EnvironmentDto[];
   api: ApiClient;
 }) => (
   <Dialog
@@ -444,6 +530,11 @@ export const GeneralSettingsDialog = ({
       api={api}
       saved={linkPatterns}
       onSaved={onRelatedLinkPatternsChange}
+    />
+    <UnassignedEnvironmentSettings
+      api={api}
+      open={open}
+      environments={environments}
     />
     <StartGoalOnCreateSettings api={api} open={open} />
     <TaskEventsSection api={api} open={open} />

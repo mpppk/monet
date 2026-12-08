@@ -10,8 +10,9 @@ import { relatedLinkPatterns } from "../task/related-link-patterns.ts";
 import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
-import { appState, tasks } from "./schema.ts";
+import { appState, environments, tasks } from "./schema.ts";
 
+const DEFAULT_UNASSIGNED_ENVIRONMENT_KEY = "default_unassigned_environment";
 const CHAT_DEFAULTS_KEY = "chat_defaults";
 const AGENT_DEFAULTS_KEY = "agent_defaults";
 const PINNED_TASKS_KEY = "pinned_tasks";
@@ -101,6 +102,43 @@ export const createPreferencesRepository = (db: Db) => ({
           .onConflictDoUpdate({
             target: appState.key,
             set: { value: enabled, updatedAt },
+          })
+          .run();
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  /** 新しいタスク未所属スレッドの環境。削除された環境は未設定として扱う。 */
+  defaultUnassignedEnvironmentId: (): Result.Result<
+    string | null,
+    DatabaseError
+  > =>
+    Result.try({
+      try: () => {
+        const value = readAppState(db, DEFAULT_UNASSIGNED_ENVIRONMENT_KEY);
+        if (typeof value !== "string") return null;
+        return (
+          db
+            .select({ id: environments.id })
+            .from(environments)
+            .where(eq(environments.id, value))
+            .get()?.id ?? null
+        );
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  setDefaultUnassignedEnvironmentId: (
+    value: string | null,
+  ): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const updatedAt = new Date();
+        db.insert(appState)
+          .values({ key: DEFAULT_UNASSIGNED_ENVIRONMENT_KEY, value, updatedAt })
+          .onConflictDoUpdate({
+            target: appState.key,
+            set: { value, updatedAt },
           })
           .run();
       },

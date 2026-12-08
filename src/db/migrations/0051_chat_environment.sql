@@ -1,0 +1,1 @@
+ALTER TABLE `chats` ADD `environment_id` text REFERENCES `environments`(`id`) ON DELETE SET NULL;

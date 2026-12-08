@@ -800,11 +800,12 @@ export const App = ({ api }: { api: ApiClient }) => {
   ].filter((id): id is string => id !== undefined);
   const unreadChatIds = useUnreadChats(chats, openChatIds);
   const workspace = chatViewId === undefined ? undefined : current;
-  /** 会話が属するタスクの環境（未所属なら undefined）。 */
+  /** タスクに所属している間はタスクの環境を使う。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {
-    const environmentId = tasks?.find(
-      (item) => item.id === chat.taskId,
-    )?.environmentId;
+    const environmentId =
+      chat.taskId === null
+        ? chat.environmentId
+        : tasks?.find((item) => item.id === chat.taskId)?.environmentId;
     return environments.find((environment) => environment.id === environmentId);
   };
   const workspaceGroup =
@@ -829,7 +830,12 @@ export const App = ({ api }: { api: ApiClient }) => {
     const blank = chats.find(
       (chat) => chat.taskId === owner && isBlankChat(chat),
     );
-    if (blank !== undefined) {
+    if (
+      blank !== undefined &&
+      (owner !== null ||
+        blank.environmentId ===
+          (await api.preferences.defaultUnassignedEnvironment()))
+    ) {
       select(blank.id);
       return blank.id;
     }
@@ -1366,6 +1372,7 @@ export const App = ({ api }: { api: ApiClient }) => {
             chat: {
               ...previous.chat,
               cwd: changed.cwd,
+              environmentId: changed.environmentId,
               additionalDirectories: changed.additionalDirectories,
             },
           }
@@ -1926,6 +1933,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 onThemeChange={setTheme}
                 relatedLinkPatterns={relatedLinkPatterns}
                 onRelatedLinkPatternsChange={setRelatedLinkPatterns}
+                environments={environments}
                 api={api}
               />
               <TaskStatusDialog
