@@ -1,4 +1,5 @@
 import type {
+  JSONObject,
   LanguageModelV4FinishReason,
   LanguageModelV4StreamPart,
   LanguageModelV4Usage,
@@ -8,6 +9,7 @@ import type {
   SDKMessage,
   SDKResultMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { CLAUDE_WORK_PLAN_TOOLS } from "../chat/claude-work-plan.ts";
 import { ClaudeCodeApiError, ClaudeCodeExecutionError } from "./errors.ts";
 import { PROVIDER_NAME } from "./types.ts";
 
@@ -426,13 +428,25 @@ export class StreamMapper {
       return [];
     }
     const parts: LanguageModelV4StreamPart[] = [];
+    const singleResult =
+      content.filter((block) => block.type === "tool_result").length === 1;
     for (const block of content) {
       if (block.type === "tool_result") {
+        const toolName = this.toolNames.get(block.tool_use_id) ?? "unknown";
+        // TaskCreate が払い出した ID など、Claude Code の構造化した結果を保存する。
+        const structuredResult =
+          singleResult &&
+          block.is_error !== true &&
+          CLAUDE_WORK_PLAN_TOOLS.has(toolName) &&
+          typeof message.tool_use_result === "object" &&
+          message.tool_use_result !== null
+            ? (message.tool_use_result as JSONObject)
+            : undefined;
         parts.push({
           type: "tool-result",
           toolCallId: block.tool_use_id,
-          toolName: this.toolNames.get(block.tool_use_id) ?? "unknown",
-          result: toToolResultValue(block.content),
+          toolName,
+          result: structuredResult ?? toToolResultValue(block.content),
           ...(block.is_error === true ? { isError: true } : {}),
           dynamic: true,
         });
