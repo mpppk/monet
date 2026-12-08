@@ -23,6 +23,7 @@ import {
 } from "../chat/quote.ts";
 import type { CodexTurnAnchor } from "../provider/codex/turn-anchor.ts";
 import type { PromptCacheObservation } from "../provider/map-stream.ts";
+import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import type { Db } from "./index.ts";
 import {
   type AgentId,
@@ -133,19 +134,27 @@ export const createChatRepository = (db: Db) => {
       isNull(chats.parentId),
     );
 
-  const newChatValues = (input: {
-    cwd: string;
-    taskId?: string | null;
-    wikiPageId?: string;
-    model?: string;
-    effort?: string | null;
-    title?: string;
-    id?: string;
-    agent?: AgentId;
-    managesTaskId?: string;
-  }) => {
+  const initialAutoCompaction = (store: Pick<Db, "select">, agent: AgentId) =>
+    agent === "claude-code" &&
+    readAppState(store, DEFAULT_AUTO_COMPACTION_KEY) === true;
+
+  const newChatValues = (
+    input: {
+      cwd: string;
+      taskId?: string | null;
+      wikiPageId?: string;
+      model?: string;
+      effort?: string | null;
+      title?: string;
+      id?: string;
+      agent?: AgentId;
+      managesTaskId?: string;
+    },
+    store: Pick<Db, "select"> = db,
+  ) => {
     const now = new Date();
     const id = input.id ?? crypto.randomUUID();
+    const agent = input.agent ?? "claude-code";
     return {
       id,
       groupId: id,
@@ -155,7 +164,8 @@ export const createChatRepository = (db: Db) => {
       model: input.model ?? "default",
       effort: input.effort ?? null,
       title: input.title ?? "",
-      agent: input.agent ?? "claude-code",
+      agent,
+      autoCompact: initialAutoCompaction(store, agent),
       managesTaskId: input.managesTaskId ?? null,
       createdAt: now,
       updatedAt: now,
@@ -191,7 +201,7 @@ export const createChatRepository = (db: Db) => {
               .from(chats)
               .where(wikiChatWhere(input.taskId, input.wikiPageId))
               .get() ??
-            tx.insert(chats).values(newChatValues(input)).returning().get(),
+            tx.insert(chats).values(newChatValues(input, tx)).returning().get(),
           { behavior: "immediate" },
         ),
       ),
@@ -224,12 +234,15 @@ export const createChatRepository = (db: Db) => {
             tx
               .insert(chats)
               .values(
-                newChatValues({
-                  cwd: input.cwd,
-                  taskId: input.taskId,
-                  managesTaskId: input.taskId,
-                  title: input.title,
-                }),
+                newChatValues(
+                  {
+                    cwd: input.cwd,
+                    taskId: input.taskId,
+                    managesTaskId: input.taskId,
+                    title: input.title,
+                  },
+                  tx,
+                ),
               )
               .returning()
               .get(),
@@ -407,6 +420,7 @@ export const createChatRepository = (db: Db) => {
               additionalDirectories: input.parent.additionalDirectories,
               // 分岐した会話も、分岐元と同じ AI で続ける（#265）
               agent: input.parent.agent,
+              autoCompact: initialAutoCompaction(tx, input.parent.agent),
               model: input.model,
               effort: input.effort,
               lastSelectedAt: input.selectBranch ? now : null,

@@ -312,6 +312,78 @@ const RelatedLinkPatternsSettings = ({
   );
 };
 
+const DefaultAutoCompactionSettings = ({
+  api,
+  open,
+}: {
+  api: ApiClient;
+  open: boolean;
+}) => {
+  const [enabled, setEnabled] = useState<boolean>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const helpId = useId();
+  const label = "新しい Claude Code の会話で自動コンパクションを有効にする";
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setEnabled(undefined);
+    setError(undefined);
+    api.preferences.defaultAutoCompaction().then(
+      (loaded) => {
+        if (active) setEnabled(loaded);
+      },
+      () => {
+        if (active) setError("設定を読み込めませんでした。");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, open]);
+
+  const save = async (next: boolean) => {
+    const previous = enabled;
+    setEnabled(next);
+    setSaving(true);
+    setError(undefined);
+    try {
+      await api.preferences.setDefaultAutoCompaction({ enabled: next });
+    } catch {
+      setEnabled(previous);
+      setError("設定を保存できませんでした。");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="flex items-center gap-1.5">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={enabled ?? false}
+            disabled={enabled === undefined || saving}
+            aria-describedby={helpId}
+            onChange={(event) => void save(event.target.checked)}
+          />
+          {label}
+        </label>
+        <HelpTooltip label={label} descriptionId={helpId}>
+          新しい Claude Code
+          の会話で、キャッシュ切れの5分前に自動でコンパクションします。会話の操作メニューで個別に変更できます。
+        </HelpTooltip>
+      </div>
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </>
+  );
+};
+
 /**
  * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。タスク管理スレッド（#313）も設定する。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
@@ -367,6 +439,7 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    <DefaultAutoCompactionSettings api={api} open={open} />
     <RelatedLinkPatternsSettings
       api={api}
       saved={linkPatterns}
