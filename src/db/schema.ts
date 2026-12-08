@@ -922,6 +922,10 @@ export const recommendationHistory = sqliteTable(
       .$type<RecommendedAction[]>()
       .notNull()
       .default(sql`'[]'`),
+    /** 候補を生成した呼び出しで実際に使ったモデル ID（未記録の既存履歴は null。#612）。 */
+    model: text("model"),
+    /** 候補を生成したテンプレートを識別するプロンプトバージョン（未記録の既存履歴は null。#612）。 */
+    promptVersion: text("prompt_version"),
     /** 生成し終えた日時。 */
     generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
   },

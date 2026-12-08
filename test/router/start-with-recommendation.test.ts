@@ -125,6 +125,14 @@ describe("「タスク作成時に作業を開始」でゴールが空なら推�
     expect(
       recorded.type === "Success" && recorded.value[0]?.runs[second?.id ?? ""],
     ).toEqual([{ chatId, executedAt: expect.any(Date) }]);
+    const viaRpc = await client.tasks.recommendationHistory({ id: task.id });
+    expect(viaRpc).toHaveLength(1);
+    expect(viaRpc[0]).toMatchObject({
+      kind: "task",
+      taskId: task.id,
+      model: expect.any(String),
+      promptVersion: expect.any(String),
+    });
   });
 
   test("推奨アクションを作っている間に送り直しても、タスクもスレッドも 1 つだけ", async () => {

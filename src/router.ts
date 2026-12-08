@@ -1120,6 +1120,36 @@ export const router = {
         context.recommendations?.recordRun(input.actionId, input.chatId);
         return { ok: true as const };
       }),
+    /** タスク概要の推奨アクション履歴（生成時のモデル ID・プロンプトバージョンを含む。#508・#612）。 */
+    recommendationHistory: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        if (context.recommendations === undefined) return [];
+        const entries = await unwrapForOrpc(
+          context.recommendations.listHistory(input.id),
+          ERROR_CODES,
+        );
+        return entries.map((entry) => ({
+          id: entry.id,
+          kind: entry.kind,
+          taskId: entry.taskId,
+          chatId: entry.chatId,
+          basis: entry.basis,
+          actions: entry.actions,
+          model: entry.model,
+          promptVersion: entry.promptVersion,
+          generatedAt: entry.generatedAt.toISOString(),
+          runs: Object.fromEntries(
+            Object.entries(entry.runs).map(([actionId, items]) => [
+              actionId,
+              items.map((item) => ({
+                chatId: item.chatId,
+                executedAt: item.executedAt.toISOString(),
+              })),
+            ]),
+          ),
+        }));
+      }),
     /**
      * スヌーズの終了日時の候補（#445）。タスクの名前・説明・進捗メモに書いてある日時を AI で読み取る。
      * タスクの文章か日付が前に作ったときから変わっていれば、裏で作り直しを始めて generating: true を返す
@@ -2232,6 +2262,36 @@ export const router = {
       .handler(({ context, input }) => {
         context.chatRecommendations?.recordRun(input.actionId, input.id);
         return { ok: true as const };
+      }),
+    /** スレッドの推奨アクション履歴（生成時のモデル ID・プロンプトバージョンを含む。#508・#612）。 */
+    recommendationHistory: base
+      .input(chatId)
+      .handler(async ({ context, input }) => {
+        if (context.chatRecommendations === undefined) return [];
+        const entries = await unwrapForOrpc(
+          context.chatRecommendations.listHistory(input.id),
+          ERROR_CODES,
+        );
+        return entries.map((entry) => ({
+          id: entry.id,
+          kind: entry.kind,
+          taskId: entry.taskId,
+          chatId: entry.chatId,
+          basis: entry.basis,
+          actions: entry.actions,
+          model: entry.model,
+          promptVersion: entry.promptVersion,
+          generatedAt: entry.generatedAt.toISOString(),
+          runs: Object.fromEntries(
+            Object.entries(entry.runs).map(([actionId, items]) => [
+              actionId,
+              items.map((item) => ({
+                chatId: item.chatId,
+                executedAt: item.executedAt.toISOString(),
+              })),
+            ]),
+          ),
+        }));
       }),
     /** 会話の回答の要約（メッセージ id → 要約）。回答のあとに作られるので取り直して使う。 */
     /** 同じスレッドの会話（作った順）。分岐のマージの取り込み先を選ぶのに使う（#481）。 */

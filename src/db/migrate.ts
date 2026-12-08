@@ -133,6 +133,9 @@ import taskFieldEdits from "./migrations/0047_task_field_edits.sql" with {
 import removeTaskGoals from "./migrations/0048_remove_task_goals.sql" with {
   type: "text",
 };
+import recommendationHistoryMetadata from "./migrations/0049_recommendation_history_metadata.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -191,6 +194,10 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0046_goal_run_cleared_session", sql: goalRunClearedSession },
   { name: "0047_task_field_edits", sql: taskFieldEdits },
   { name: "0048_remove_task_goals", sql: removeTaskGoals },
+  {
+    name: "0049_recommendation_history_metadata",
+    sql: recommendationHistoryMetadata,
+  },
 ];
 
 /**

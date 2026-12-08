@@ -36,13 +36,38 @@ export const createRecommendationHistoryRepository = (db: Db) => ({
     chatId: string | null;
     basis: string;
     actions: RecommendedAction[];
+    /** 候補を生成した呼び出しで実際に使ったモデル ID（不明・未記録なら null。#612）。 */
+    model?: string | null;
+    /** 候補を生成したプロンプトテンプレートのバージョン（不明・未記録なら null。#612）。 */
+    promptVersion?: string | null;
     generatedAt: Date;
   }): Result.Result<void, DatabaseError> =>
     run(() => {
       db.insert(recommendationHistory)
-        .values({ id: crypto.randomUUID(), ...entry })
+        .values({
+          id: crypto.randomUUID(),
+          ...entry,
+          model: entry.model ?? null,
+          promptVersion: entry.promptVersion ?? null,
+        })
         .run();
     }),
+
+  /** 候補 id から、その候補を作った履歴の行を 1 件探す（無ければ undefined）。 */
+  findByActionId: (
+    actionId: string,
+  ): Result.Result<RecommendationHistoryRow | undefined, DatabaseError> =>
+    run(() =>
+      db
+        .select()
+        .from(recommendationHistory)
+        .where(
+          sql`exists (select 1 from json_each(${recommendationHistory.actions}) where json_extract(value, '$.id') = ${actionId})`,
+        )
+        .orderBy(desc(recommendationHistory.generatedAt))
+        .limit(1)
+        .get(),
+    ),
 
   /**
    * 候補を実行したことを記録する。候補の id から、その候補を作った履歴の行を探して書き込む。

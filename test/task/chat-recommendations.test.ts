@@ -6,7 +6,9 @@ import { createRecommendationHistoryRepository } from "../../src/db/recommendati
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import {
   buildChatRecommendationPrompt,
+  CHAT_RECOMMENDATION_PROMPT_VERSION,
   CHAT_RECOMMENDATION_SYSTEM_PROMPT,
+  computeChatRecommendationPromptVersion,
   createChatRecommendationRepository,
   createChatRecommendationService,
 } from "../../src/task/chat-recommendations.ts";
@@ -347,5 +349,86 @@ describe("スレッドの推奨アクションの履歴（#508）", () => {
 
     unwrap(chats.deleteGroup(chat.groupId));
     expect(unwrap(history.list({ kind: "chat", chatId: chat.id }))).toEqual([]);
+  });
+
+  test("スレッドの推奨アクション履歴にもモデル ID とプロンプトバージョンを残し、0 件や既存履歴も扱える（#612）", async () => {
+    const opened = openDatabase(":memory:");
+    if (Result.isFailure(opened)) throw opened.error;
+    const { db, sqlite } = opened.value;
+    const tasks = createTaskRepository(db);
+    const chats = createChatRepository(db);
+    const repository = createChatRecommendationRepository(db);
+    const history = createRecommendationHistoryRepository(db);
+    const task = unwrap(
+      tasks.createTask({ name: "採用", directories: ["/w"] }),
+    );
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    const say = (role: "user" | "assistant", text: string) =>
+      unwrap(
+        chats.saveMessage(chat.id, {
+          id: crypto.randomUUID(),
+          role,
+          parts: [{ type: "text", text }],
+        }),
+      );
+
+    sqlite
+      .query(
+        `INSERT INTO recommendation_history (id, kind, task_id, chat_id, basis, actions, generated_at)
+         VALUES (?, 'chat', ?, ?, 'legacy-basis', '[]', ?)`,
+      )
+      .run("legacy-chat-1", task.id, chat.id, Date.now() - 10_000);
+
+    const serviceV1 = createChatRecommendationService({
+      chats,
+      tasks,
+      repository,
+      generate: async () => ({
+        text: TWO,
+        model: "claude-haiku-4-5-20251001",
+      }),
+    });
+    say("user", "質問案を作って");
+    say("assistant", "作りました");
+    unwrap(serviceV1.get(chat.id));
+    await serviceV1.settled();
+
+    const serviceV2 = createChatRecommendationService({
+      chats,
+      tasks,
+      repository,
+      promptVersion: "chat-v2",
+      generate: async () => ({
+        text: '{"actions": []}',
+        model: "claude-sonnet-4-6",
+      }),
+    });
+    say("user", "終わり");
+    say("assistant", "了解です");
+    unwrap(serviceV2.get(chat.id));
+    await serviceV2.settled();
+
+    const entries = unwrap(history.list({ kind: "chat", chatId: chat.id }));
+    expect(entries).toHaveLength(3);
+    expect(entries[0]).toMatchObject({
+      id: "legacy-chat-1",
+      model: null,
+      promptVersion: null,
+    });
+    expect(entries[1]).toMatchObject({
+      model: "claude-haiku-4-5-20251001",
+      promptVersion: CHAT_RECOMMENDATION_PROMPT_VERSION,
+    });
+    expect(entries[2]).toMatchObject({
+      model: "claude-sonnet-4-6",
+      promptVersion: "chat-v2",
+      actions: [],
+    });
+
+    const changed = computeChatRecommendationPromptVersion(
+      `${CHAT_RECOMMENDATION_SYSTEM_PROMPT}\n追加ルール`,
+      buildChatRecommendationPrompt,
+    );
+    expect(changed).not.toBe(CHAT_RECOMMENDATION_PROMPT_VERSION);
   });
 });

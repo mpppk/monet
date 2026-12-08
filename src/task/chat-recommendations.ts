@@ -37,8 +37,10 @@ import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
 import {
   MAX_REASON_LENGTH,
   MAX_RECOMMENDED_ACTIONS,
+  normalizeRecommendationGenerationResult,
   parseRecommendations,
   RECOMMENDATION_MODEL,
+  type RecommendationGenerationResult,
   type TaskRecommendations,
 } from "./recommendations.ts";
 
@@ -138,6 +140,41 @@ export const buildChatRecommendationPrompt = ({
     "</chat-recommendation>",
   ].join("\n");
 
+/**
+ * スレッドの推奨アクション生成テンプレートのバージョンを算出する（#612）。
+ * システムプロンプトやユーザープロンプトのテンプレート構成が変わったときだけ値が変わる。
+ * 同じテンプレートでタスクや会話の内容だけが異なる場合は同じ値になる。
+ */
+export const computeChatRecommendationPromptVersion = (
+  systemPrompt: string,
+  buildPrompt: (source: ChatRecommendationSource) => string,
+): string => {
+  const template = buildPrompt({
+    task: {
+      name: "{{name}}",
+      description: "{{description}}",
+      status: "in_progress",
+      progressNote: "{{progressNote}}",
+    },
+    exchanges: [
+      { role: "user", text: "{{userText}}" },
+      { role: "assistant", text: "{{assistantText}}" },
+    ],
+    environment: "<environment>{{environment}}</environment>",
+  });
+  return createHash("sha256")
+    .update(JSON.stringify(["chat-recommendation", systemPrompt, template]))
+    .digest("hex")
+    .slice(0, 12);
+};
+
+/** 現在のスレッドの推奨アクション生成プロンプトのバージョン（#612）。 */
+export const CHAT_RECOMMENDATION_PROMPT_VERSION =
+  computeChatRecommendationPromptVersion(
+    CHAT_RECOMMENDATION_SYSTEM_PROMPT,
+    buildChatRecommendationPrompt,
+  );
+
 /** UIMessage の parts から本文（text パーツ）だけを取り出す。 */
 const textOfParts = (parts: unknown[]): string =>
   parts
@@ -174,7 +211,11 @@ export const createChatRecommendationRepository = (db: Db) => ({
     chatId: string,
     actions: RecommendedAction[],
     basis: string,
-    options: { record?: boolean } = {},
+    options: {
+      record?: boolean;
+      model?: string | null;
+      promptVersion?: string | null;
+    } = {},
   ): Result.Result<void, DatabaseError> =>
     run(() => {
       const generatedAt = new Date();
@@ -192,6 +233,8 @@ export const createChatRecommendationRepository = (db: Db) => ({
             .from(chats)
             .where(eq(chats.id, chatId))
             .get();
+          const model = options.model?.trim() || null;
+          const promptVersion = options.promptVersion?.trim() || null;
           tx.insert(recommendationHistory)
             .values({
               id: crypto.randomUUID(),
@@ -200,6 +243,8 @@ export const createChatRecommendationRepository = (db: Db) => ({
               chatId,
               basis,
               actions,
+              model,
+              promptVersion,
               generatedAt,
             })
             .run();
@@ -210,6 +255,10 @@ export const createChatRecommendationRepository = (db: Db) => ({
   /** 候補を実行したことを履歴に記録する（#508）。履歴に無い候補なら false。 */
   recordRun: (actionId: string, chatId: string) =>
     createRecommendationHistoryRepository(db).recordRun(actionId, chatId),
+
+  /** 会話の推奨アクション履歴（古い順。#508・#612）。 */
+  listHistory: (chatId: string) =>
+    createRecommendationHistoryRepository(db).list({ kind: "chat", chatId }),
 
   /**
    * 会話の最近のやりとり（古い順）と、最後のメッセージの id・本文、回答があるか。
@@ -294,10 +343,17 @@ export const createChatRecommendationService = (deps: {
   chats: Pick<ChatRepository, "getChat">;
   tasks: Pick<TaskRepository, "getTask">;
   repository: ChatRecommendationRepository;
-  /** プロンプトを渡して、モデルの出力を返す。 */
+  /** プロンプトを渡して、モデルの出力（と実際に使ったモデル ID）を返す。 */
   generate:
-    | ((prompt: string, scope?: UsageScope) => Promise<string>)
+    | ((
+        prompt: string,
+        scope?: UsageScope,
+      ) => Promise<RecommendationGenerationResult>)
     | undefined;
+  /** `generate` がモデル ID を返さなかったときに履歴へ記録する既定のモデル ID（#612）。 */
+  model?: string | null;
+  /** 履歴へ記録する生成プロンプトのバージョン（省略時は現在のテンプレートから算出。#612）。 */
+  promptVersion?: string | null;
   /**
    * 環境の指示の `<environment>` ブロック（#485）。スレッドの作業ディレクトリ（cwd）の指示を読む。
    * 省略すると渡さない。
@@ -307,6 +363,12 @@ export const createChatRecommendationService = (deps: {
     | undefined;
   onError?: (error: unknown) => void;
 }) => {
+  const defaultModel =
+    deps.model === undefined ? CHAT_RECOMMENDATION_MODEL : deps.model;
+  const promptVersion =
+    deps.promptVersion === undefined
+      ? CHAT_RECOMMENDATION_PROMPT_VERSION
+      : deps.promptVersion;
   const onError =
     deps.onError ??
     ((error: unknown) =>
@@ -325,11 +387,14 @@ export const createChatRecommendationService = (deps: {
     basis: string,
   ) => {
     try {
-      const output = await deps.generate?.(
-        buildChatRecommendationPrompt(source),
-        { chatId },
+      const raw = await deps.generate?.(buildChatRecommendationPrompt(source), {
+        chatId,
+      });
+      if (raw === undefined) return;
+      const { text: output, model } = normalizeRecommendationGenerationResult(
+        raw,
+        defaultModel,
       );
-      if (output === undefined) return;
       const parsed = parseRecommendations(output);
       if (parsed === undefined) {
         failedBases.set(chatId, basis);
@@ -340,7 +405,7 @@ export const createChatRecommendationService = (deps: {
         chatId,
         parsed.map((action) => ({ id: crypto.randomUUID(), ...action })),
         basis,
-        { record: true },
+        { record: true, model, promptVersion },
       );
       if (Result.isFailure(saved)) {
         failedBases.set(chatId, basis);
@@ -455,6 +520,8 @@ export const createChatRecommendationService = (deps: {
       const recorded = deps.repository.recordRun(actionId, chatId);
       if (Result.isFailure(recorded)) onError(recorded.error);
     },
+    /** 会話の推奨アクション履歴（古い順。#508・#612）。 */
+    listHistory: (chatId: string) => deps.repository.listHistory(chatId),
     /** 作り直しを待つ（テスト用）。 */
     settled: async () => {
       await Promise.all(running.values());
