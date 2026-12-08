@@ -1,7 +1,11 @@
-import { Loader2, Play, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Loader2, MessageSquareText, Play, Sparkles } from "lucide-react";
+import { useContext, useEffect, useState } from "react";
 import type { RecommendedAction } from "../../db/schema.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import {
+  RecommendationFeedbackContext,
+  RecommendationFeedbackDialog,
+} from "./recommendation-feedback-dialog.tsx";
 import { RecommendedActionTitle } from "./recommended-action-title.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -17,24 +21,42 @@ const POLL_MS = 2_000;
 export const ThreadRecommendedActions = ({
   api,
   chatId,
+  taskId,
   enabled,
   basis,
   onRun,
+  onOpenFeedbackList,
 }: {
   api: ApiClient;
   chatId: string;
+  /** この会話が属するタスクの id（フィードバックにひも付ける。#611）。 */
+  taskId?: string | null;
   /** 回答が終わったタスクのスレッドのときだけ true。false の間は表示せず、取得もしない。 */
   enabled: boolean;
   /** 会話のやりとりやタスク情報が変わったら変わる値。変わったら取り直す（作り直しはサーバが決める）。 */
   basis: string;
   /** 「実行」を押したとき。この会話の続きとして送る（生成中・承認待ちなら予約に入れる）。 */
   onRun: (action: RecommendedAction) => Promise<void>;
+  /** このスレッドのフィードバック一覧を開く（#611）。 */
+  onOpenFeedbackList?: () => void;
 }) => {
   const [actions, setActions] = useState<RecommendedAction[]>([]);
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
   const [error, setError] = useState<string>();
+  /** フィードバックを入力している候補（#611）。 */
+  const [feedbackAction, setFeedbackAction] = useState<RecommendedAction>();
+  /** フィードバックの保存完了メッセージ（#611）。 */
+  const [feedbackSaved, setFeedbackSaved] = useState<string>();
+  /** このスレッドに保存されているフィードバック件数。 */
+  const [feedbackCount, setFeedbackCount] = useState(0);
+  const openFeedbackListFromContext = useContext(RecommendationFeedbackContext);
+  const openFeedbackList =
+    onOpenFeedbackList ??
+    (openFeedbackListFromContext === undefined
+      ? undefined
+      : () => openFeedbackListFromContext({ kind: "chat", chatId }));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: basis が変わったら取り直す
   useEffect(() => {
@@ -63,7 +85,25 @@ export const ThreadRecommendedActions = ({
     };
   }, [api, chatId, enabled, basis]);
 
-  if (!enabled || (actions.length === 0 && !generating)) return null;
+  useEffect(() => {
+    let cancelled = false;
+    void api.recommendationFeedback
+      .list({ chatId })
+      .then((list) => {
+        if (!cancelled) setFeedbackCount(list.length);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, chatId]);
+
+  if (
+    !enabled ||
+    (actions.length === 0 && !generating && feedbackCount === 0)
+  ) {
+    return null;
+  }
 
   const run = async (action: RecommendedAction) => {
     if (running !== undefined) return;
@@ -87,27 +127,47 @@ export const ThreadRecommendedActions = ({
       aria-labelledby="thread-recommendations"
       className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3"
     >
-      <h2
-        id="thread-recommendations"
-        className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs"
-      >
-        <Sparkles className="size-3.5" aria-hidden />
-        推奨アクション
-        {generating && actions.length > 0 && (
-          <span className="flex items-center gap-1 font-normal">
-            <Loader2 className="size-3 animate-spin" aria-hidden />
-            更新中…
-          </span>
-        )}
-      </h2>
-      {actions.length === 0 ? (
-        <p
-          role="status"
-          className="flex items-center gap-1.5 text-muted-foreground text-sm"
+      <div className="flex items-center justify-between gap-2">
+        <h2
+          id="thread-recommendations"
+          className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs"
         >
-          <Loader2 className="size-4 animate-spin" aria-hidden />
-          生成中…
-        </p>
+          <Sparkles className="size-3.5" aria-hidden />
+          推奨アクション
+          {generating && actions.length > 0 && (
+            <span className="flex items-center gap-1 font-normal">
+              <Loader2 className="size-3 animate-spin" aria-hidden />
+              更新中…
+            </span>
+          )}
+        </h2>
+        {openFeedbackList !== undefined && feedbackCount > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-6 gap-1 px-2 text-muted-foreground text-xs"
+            onClick={openFeedbackList}
+          >
+            <MessageSquareText className="size-3" aria-hidden />
+            フィードバック一覧（{feedbackCount}）
+          </Button>
+        )}
+      </div>
+      {actions.length === 0 ? (
+        generating ? (
+          <p
+            role="status"
+            className="flex items-center gap-1.5 text-muted-foreground text-sm"
+          >
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+            生成中…
+          </p>
+        ) : (
+          <p className="text-muted-foreground text-xs">
+            現在の推奨アクションはありません。
+          </p>
+        )
       ) : (
         <ul className="flex flex-col gap-1.5">
           {actions.map((action) => (
@@ -116,6 +176,21 @@ export const ThreadRecommendedActions = ({
               className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
             >
               <RecommendedActionTitle action={action} />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="shrink-0 text-muted-foreground"
+                aria-label={`「${action.title}」にフィードバックを送る`}
+                title="フィードバックを送る"
+                onClick={() => {
+                  setFeedbackSaved(undefined);
+                  setFeedbackAction(action);
+                }}
+              >
+                <MessageSquareText className="size-4" aria-hidden />
+                フィードバック
+              </Button>
               <Button
                 type="button"
                 size="sm"
@@ -136,11 +211,45 @@ export const ThreadRecommendedActions = ({
           ))}
         </ul>
       )}
+      {feedbackSaved !== undefined && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-md border bg-background px-3 py-1.5 text-sm"
+        >
+          <span>{feedbackSaved}</span>
+          {openFeedbackList !== undefined && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              onClick={openFeedbackList}
+            >
+              振り返る
+            </Button>
+          )}
+        </div>
+      )}
       {error !== undefined && (
         <p role="alert" className="text-destructive text-sm">
           {error}
         </p>
       )}
+      <RecommendationFeedbackDialog
+        api={api}
+        target={
+          feedbackAction === undefined
+            ? undefined
+            : { kind: "chat", chatId, taskId, action: feedbackAction }
+        }
+        onClose={() => setFeedbackAction(undefined)}
+        onSubmitted={(entry) => {
+          setFeedbackCount((count) => count + 1);
+          setFeedbackSaved(
+            `「${entry.actionTitle}」のフィードバックを保存しました。`,
+          );
+        }}
+      />
     </section>
   );
 };

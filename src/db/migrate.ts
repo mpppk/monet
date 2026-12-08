@@ -136,6 +136,9 @@ import removeTaskGoals from "./migrations/0048_remove_task_goals.sql" with {
 import recommendationHistoryMetadata from "./migrations/0049_recommendation_history_metadata.sql" with {
   type: "text",
 };
+import recommendationFeedback from "./migrations/0050_recommendation_feedback.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -197,6 +200,10 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   {
     name: "0049_recommendation_history_metadata",
     sql: recommendationHistoryMetadata,
+  },
+  {
+    name: "0050_recommendation_feedback",
+    sql: recommendationFeedback,
   },
 ];
 

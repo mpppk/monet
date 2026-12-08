@@ -21,6 +21,7 @@ import { openDatabase } from "../../src/db/index.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
+import { createRecommendationFeedbackRepository } from "../../src/db/recommendation-feedback-repository.ts";
 import { createSearchRepository } from "../../src/db/search-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
@@ -156,6 +157,9 @@ export const createTestContext = (
   const rateLimits = createRateLimitRepository(opened.value.db);
   // 使用量の記録（#489）。会話の回答を記録する
   const usage = createUsageRepository(opened.value.db);
+  const recommendationFeedback = createRecommendationFeedbackRepository(
+    opened.value.db,
+  );
   const usageRecorder = createUsageRecorder({ repository: usage });
   const onRateLimit = (info: SDKRateLimitInfo) => {
     rateLimits.save(normalizeRateLimit(info, Date.now()));
@@ -342,6 +346,7 @@ export const createTestContext = (
     search: createSearchRepository(opened.value.db),
     rateLimits,
     usage,
+    recommendationFeedback,
     preferences,
     tags,
     ...(autoTag === undefined
@@ -439,6 +444,7 @@ export const createTestContext = (
     queue,
     rateLimits,
     usage,
+    recommendationFeedback,
     termJobs,
     summaryJobs,
     tags,

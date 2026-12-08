@@ -249,6 +249,7 @@ describe("migration 0012_environments", () => {
       "0047_task_field_edits",
       "0048_remove_task_goals",
       "0049_recommendation_history_metadata",
+      "0050_recommendation_feedback",
     ]);
     const db = drizzle(sqlite, { schema });
     const repo = createEnvironmentRepository(db);
@@ -387,6 +388,7 @@ describe("Wiki を使わない環境（#232）", () => {
       "0047_task_field_edits",
       "0048_remove_task_goals",
       "0049_recommendation_history_metadata",
+      "0050_recommendation_feedback",
     ]);
     expect(
       sqlite.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get(),

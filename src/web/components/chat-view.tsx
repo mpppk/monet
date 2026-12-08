@@ -3161,6 +3161,7 @@ export const ChatView = ({
                   key={`thread-recommendations:${chat.id}`}
                   api={api}
                   chatId={chat.id}
+                  taskId={chat.taskId}
                   enabled={
                     task.archivedAt === null &&
                     !chatBusy &&

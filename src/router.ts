@@ -32,11 +32,16 @@ import {
 import type { PreferencesRepository } from "./db/preferences-repository.ts";
 import type { QueueRepository } from "./db/queue-repository.ts";
 import type { RateLimitRepository } from "./db/rate-limit-repository.ts";
+import type {
+  RecommendationFeedbackEntry,
+  RecommendationFeedbackRepository,
+} from "./db/recommendation-feedback-repository.ts";
 import {
   AGENT_IDS,
   type AgentId,
   type ChatRow,
   type MessageRow,
+  RECOMMENDATION_KINDS,
   TASK_WIKI_MODES,
   type TagRow,
   type TaskAutoStartRow,
@@ -148,6 +153,8 @@ export type RouterContext = {
     | undefined;
   /** 処理の種類・モデルごとの使用量の記録（#489）。 */
   usage: UsageRepository;
+  /** 推奨アクションへのフィードバック（#611）。 */
+  recommendationFeedback: RecommendationFeedbackRepository;
   preferences: PreferencesRepository;
   /** MCP で作ったタスクの、作成時の作業の開始（#503）。 */
   autoStarts?: TaskAutoStartRepository | undefined;
@@ -289,6 +296,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   BranchSummaryError: "SERVICE_UNAVAILABLE",
   NothingToTitleError: "BAD_REQUEST",
   ThreadTitleError: "SERVICE_UNAVAILABLE",
+  EmptyFeedbackCommentError: "BAD_REQUEST",
 };
 
 /** クライアントに流すチャンク（承認要求の data パーツを含む）。 */
@@ -301,6 +309,22 @@ const subscribe = (
   runner: { subscribe: (signal?: AbortSignal) => AsyncGenerator<unknown> },
   signal: AbortSignal | undefined,
 ) => runner.subscribe(signal) as AsyncGenerator<ChatChunk, void>;
+
+export type RecommendationFeedbackDto = Omit<
+  RecommendationFeedbackEntry,
+  "createdAt" | "generatedAt"
+> & {
+  createdAt: string;
+  generatedAt: string | null;
+};
+
+const toRecommendationFeedbackDto = (
+  entry: RecommendationFeedbackEntry,
+): RecommendationFeedbackDto => ({
+  ...entry,
+  createdAt: entry.createdAt.toISOString(),
+  generatedAt: entry.generatedAt?.toISOString() ?? null,
+});
 
 /** クライアントに返す会話。 */
 export type ChatDto = Pick<
@@ -2946,6 +2970,51 @@ export const router = {
           })),
         };
       }),
+  },
+  recommendationFeedback: {
+    /** 推奨アクションの候補ごとに「どう提案してほしかったか」を保存する（#611）。 */
+    submit: base
+      .input(
+        z.object({
+          kind: z.enum(RECOMMENDATION_KINDS),
+          taskId: z.string().min(1).nullable().optional(),
+          chatId: z.string().min(1).nullable().optional(),
+          action: z.object({
+            id: z.string().min(1),
+            title: z.string().min(1).max(200),
+            prompt: z.string().min(1).max(4000),
+            reason: z.string().max(1000).optional(),
+          }),
+          comment: z.string().trim().min(1).max(4000),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        toRecommendationFeedbackDto(
+          await unwrapForOrpc(
+            context.recommendationFeedback.submit(input),
+            ERROR_CODES,
+          ),
+        ),
+      ),
+    /** 保存したフィードバック一覧（新しい順。元の提案・モデル・プロンプト版付き。#611・#612）。 */
+    list: base
+      .input(
+        z
+          .object({
+            kind: z.enum(RECOMMENDATION_KINDS).optional(),
+            taskId: z.string().min(1).optional(),
+            chatId: z.string().min(1).optional(),
+          })
+          .optional(),
+      )
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            context.recommendationFeedback.list(input ?? {}),
+            ERROR_CODES,
+          )
+        ).map(toRecommendationFeedbackDto),
+      ),
   },
   limits: {
     /** 選択中の AI の利用枠（#116、#549）。取得できない・まだ無ければ null。 */
