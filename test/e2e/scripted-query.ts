@@ -305,6 +305,7 @@ export const createScriptedQuery = (): QueryFunction => {
       const taskNoteWrite = /タスク限定ノートに書く: ([^|\n]+)\|([^\n]+)/.exec(
         text,
       );
+      const wikiUse = /^ノート利用の確認: (\S+) (\S+) (.+)$/.exec(text);
       const taskEvent =
         /<monet-task-event>\n([\s\S]*?)\n<\/monet-task-event>/.exec(text)?.[1];
       if (text.includes("処理中を確認する質問")) {
@@ -461,6 +462,26 @@ export const createScriptedQuery = (): QueryFunction => {
           throw new Error("タスク管理スレッドの後処理に失敗しました");
         }
         yield* textMessage([`イベントを受け取りました: ${event.task.name}`], 0);
+      } else if (wikiUse !== null) {
+        const [, readId = "", editId = "", referenceTitle = ""] = wikiUse;
+        yield* wikiToolCall("list_pages", {});
+        yield* wikiToolCall("read_page", { id: readId });
+        yield* wikiToolCall("read_page", { id: readId });
+        yield* wikiToolCall("create_page", {
+          title: "チェック結果",
+          body: "確認内容を記録しました。",
+          scope: "task",
+        });
+        yield* wikiToolCall("update_page", { id: editId, body: "確認中" });
+        yield* wikiToolCall("edit_page", {
+          id: editId,
+          old_string: "確認中",
+          new_string: "確認済み",
+        });
+        yield* textMessage(
+          [`${referenceTitle}をもとにノートを確認しました。`],
+          0,
+        );
       } else if (taskNoteWrite !== null && !text.includes("<")) {
         // 会話の Wiki ツールでタスク限定ノートを書く（#456）。一覧のタスク限定ノートの欄に同じタイトルがあれば更新する
         const [, title = "", body = ""] = taskNoteWrite;

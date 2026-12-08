@@ -843,6 +843,7 @@ export const ChatWorkspace = ({
             task={task}
             relatedLinkPatterns={relatedLinkPatterns}
             environment={props.environment}
+            wikiRevision={wikiRevision}
             onClose={() => closeColumn(column.key)}
             onOpenTask={onOpenTask}
             onOpenWikiPage={(taskId, pageId) =>

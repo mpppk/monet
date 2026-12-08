@@ -78,7 +78,11 @@ import {
   type WikiHistoryRepository,
   WikiVersionNotFoundError,
 } from "./db/wiki-history-repository.ts";
-import type { WikiKind, WikiRepository } from "./db/wiki-repository.ts";
+import type {
+  ScopedWikiPage,
+  WikiKind,
+  WikiRepository,
+} from "./db/wiki-repository.ts";
 import {
   expandDirectory,
   isDirectoryOnDisk,
@@ -130,6 +134,7 @@ import {
   type WikiPageGenerator,
 } from "./wiki/page-generation.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
+import { type SessionWikiNote, wikiUsesOf } from "./wiki/usage.ts";
 
 /** oRPC ハンドラに渡すコンテキスト。 */
 export type RouterContext = {
@@ -697,6 +702,57 @@ const cwdForTask = (
 
 const optionalEnvironment = (context: RouterContext, id: string | null) =>
   id === null ? Result.succeed(null) : context.environments.getEnvironment(id);
+
+const accessibleWikiPages = (
+  context: RouterContext,
+  chat: ChatRow,
+  options: {
+    environmentWiki?: boolean | undefined;
+    pageIds?: readonly string[] | undefined;
+    includeBoundEnvironmentWiki?: boolean | undefined;
+  },
+): Result.Result<
+  ScopedWikiPage[],
+  DatabaseError | EnvironmentNotFoundError | TaskNotFoundError
+> => {
+  const scope = {
+    groupId: chat.groupId,
+    taskId: chat.taskId,
+    pageIds: options.pageIds,
+  };
+  if (chat.taskId === null) {
+    return Result.pipe(
+      optionalEnvironment(context, chat.environmentId),
+      Result.andThen((environment) =>
+        context.wiki.listAccessiblePages({
+          ...scope,
+          activeWikiId: environment?.wikiId ?? null,
+        }),
+      ),
+    );
+  }
+  return Result.pipe(
+    context.tasks.getTask(chat.taskId),
+    Result.andThen((task) => {
+      const activeWikiIds = activeWikiIdsOf(task, options.environmentWiki);
+      if (
+        options.includeBoundEnvironmentWiki &&
+        chat.wikiPageId !== null &&
+        task.wikiId !== null &&
+        !activeWikiIds.includes(task.wikiId)
+      ) {
+        const boundPage = context.wiki.getPage(chat.wikiPageId);
+        if (
+          Result.isSuccess(boundPage) &&
+          boundPage.value.wikiId === task.wikiId
+        ) {
+          activeWikiIds.push(task.wikiId);
+        }
+      }
+      return context.wiki.listAccessiblePages({ ...scope, activeWikiIds });
+    }),
+  );
+};
 
 const workspaceForNewThread = (
   context: RouterContext,
@@ -2189,35 +2245,9 @@ export const router = {
           await unwrapForOrpc(
             Result.pipe(
               context.chats.getChat(input.chatId),
-              Result.andThen(({ chat }) => {
-                if (chat.taskId === null) {
-                  return Result.pipe(
-                    optionalEnvironment(context, chat.environmentId),
-                    Result.andThen((environment) =>
-                      context.wiki.listAccessiblePages({
-                        groupId: chat.groupId,
-                        taskId: null,
-                        activeWikiId: environment?.wikiId ?? null,
-                      }),
-                    ),
-                  );
-                }
-                return Result.pipe(
-                  context.tasks.getTask(chat.taskId),
-                  Result.andThen((task) => {
-                    const activeWikiIds = activeWikiIdsOf(
-                      task,
-                      input.environmentWiki,
-                    );
-                    return context.wiki.listAccessiblePages({
-                      groupId: chat.groupId,
-                      taskId: chat.taskId,
-                      activeWikiId: activeWikiIds[0] ?? null,
-                      activeWikiIds,
-                    });
-                  }),
-                );
-              }),
+              Result.andThen(({ chat }) =>
+                accessibleWikiPages(context, chat, input),
+              ),
             ),
             ERROR_CODES,
           )
@@ -2347,21 +2377,51 @@ export const router = {
             };
       });
     }),
-    get: base.input(chatId).handler(async ({ context, input }) => {
-      let { chat, messages } = await unwrapForOrpc(
-        context.chats.getChat(input.id),
-        ERROR_CODES,
-      );
-      const recovery = context.chatService.recoverCodexAnchors(chat, messages);
-      if (recovery !== undefined) {
-        await recovery;
-        ({ chat, messages } = await unwrapForOrpc(
+    get: base
+      .input(chatId.extend({ includeWikiUsage: z.boolean().optional() }))
+      .handler(async ({ context, input }) => {
+        let { chat, messages } = await unwrapForOrpc(
           context.chats.getChat(input.id),
           ERROR_CODES,
-        ));
-      }
-      return { chat: toChatDto(chat), messages: messages.map(toMessageDto) };
-    }),
+        );
+        const recovery = context.chatService.recoverCodexAnchors(
+          chat,
+          messages,
+        );
+        if (recovery !== undefined) {
+          await recovery;
+          ({ chat, messages } = await unwrapForOrpc(
+            context.chats.getChat(input.id),
+            ERROR_CODES,
+          ));
+        }
+        const result: {
+          chat: ChatDto;
+          messages: MessageDto[];
+          wikiUsage?: SessionWikiNote[];
+        } = {
+          chat: toChatDto(chat),
+          messages: messages.map(toMessageDto),
+        };
+        if (!input.includeWikiUsage) return result;
+        const usage = wikiUsesOf(result.messages as ChatUIMessage[]);
+        const pages =
+          usage.size === 0
+            ? []
+            : await unwrapForOrpc(
+                accessibleWikiPages(context, chat, {
+                  pageIds: [...usage.keys()],
+                  includeBoundEnvironmentWiki: true,
+                }),
+                ERROR_CODES,
+              );
+        const byId = new Map(pages.map((page) => [page.id, page.title]));
+        const wikiUsage = [...usage].flatMap(([id, kinds]) => {
+          const title = byId.get(id);
+          return title === undefined ? [] : [{ id, title, kinds: [...kinds] }];
+        });
+        return { ...result, wikiUsage };
+      }),
     /**
      * スレッド（会話）の推奨アクション（#457）。やりとりかタスク情報が前に作ったときから変わっていれば、
      * 裏で作り直しを始めて generating: true を返す（作り終えるまでは前の候補を返す）。
