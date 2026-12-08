@@ -111,6 +111,7 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
       "read_task",
       "create_task",
       "create_tasks",
+      "update_task",
     ]);
   });
 
@@ -435,6 +436,7 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
       "read_task",
       "create_task",
       "create_tasks",
+      "update_task",
       "move_thread_to_task",
     ]);
     expect(
@@ -534,9 +536,65 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
     expect(
       detailOf(TASK_TOOL_NAMES.moveThreadToTask, { task_id: "missing" }),
     ).toBe("移動先のタスクが見つかりません（task_id: missing）");
+    expect(detailOf(TASK_TOOL_NAMES.updateTask, { task_id: other.id })).toBe(
+      "対象: タスク「経費精算」（環境: 経費精算）",
+    );
     expect(
-      detailOf(TASK_TOOL_NAMES.updateTask, { task_id: other.id }),
+      detailOf(TASK_TOOL_NAMES.updateTask, { progress_note: "所属タスク更新" }),
     ).toBeUndefined();
+    expect(
+      detailOf(TASK_TOOL_NAMES.createTask, { name: "新規" }),
+    ).toBeUndefined();
+  });
+
+  test("タスクに属さない会話から task_id を指定して既存タスクを更新でき、経路と書き手が残る（#614）", async () => {
+    const context = setup();
+    const { chat } = unassigned(context);
+    const server = createTaskToolServers(context.deps)({
+      taskId: null,
+      chatId: chat.id,
+    }).task;
+
+    // list_tasks で確かめた task_id を使って状態・進捗メモ・完了期限・名前を更新できる
+    const listed = await callTool(server, "list_tasks", { query: "経費" });
+    const targetId = taskIdIn(listed.content[0]?.text ?? "");
+    expect(targetId).toBe(context.other.id);
+
+    const updated = await callTool(server, "update_task", {
+      task_id: targetId,
+      status: "done",
+      progress_note: "承認キューから完了にした",
+      due_date: "2026-12-31",
+      name: "経費精算（完了）",
+      edited_by: "承認担当",
+    });
+    expect(updated.isError).toBeUndefined();
+
+    const after = unwrap(context.tasks.getTask(targetId));
+    expect(after).toMatchObject({
+      name: "経費精算（完了）",
+      status: "done",
+      progressNote: "承認キューから完了にした",
+      dueDate: "2026-12-31",
+    });
+    // 最後に書いた経路と書き手（#593）が残る
+    expect(after.fieldEdits?.progress_note).toMatchObject({
+      source: "chat",
+      edited_by: "承認担当",
+    });
+    expect(typeof after.fieldEdits?.progress_note?.edited_at).toBe("string");
+
+    // 存在しない task_id はエラーを返す
+    const missing = await callTool(server, "update_task", {
+      task_id: "missing-task-id",
+      status: "done",
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0]?.text).toContain("タスクが見つかりません");
+
+    // 承認が必要で、使い方に update_task が含まれる
+    expect(AUTO_ALLOWED_TOOLS.has(TASK_TOOL_NAMES.updateTask)).toBe(false);
+    expect(TASK_GLOBAL_TOOL_INSTRUCTIONS).toContain("update_task");
   });
 
   test("承認が必要で、表示名と使い方を持つ", () => {

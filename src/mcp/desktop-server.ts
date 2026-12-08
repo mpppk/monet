@@ -192,7 +192,7 @@ export const createTaskFields = {
 };
 
 /** update_task の項目（update_tasks の各要素にも使う）。 */
-const updateTaskFields = {
+export const updateTaskFields = {
   edited_by: taskEditedBy,
   task_id: taskId,
   name: z
