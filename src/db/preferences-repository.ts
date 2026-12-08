@@ -7,6 +7,7 @@ import {
   type ChatDefaults,
 } from "../chat/chat-defaults.ts";
 import { relatedLinkPatterns } from "../task/related-link-patterns.ts";
+import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import { appState, tasks } from "./schema.ts";
@@ -75,6 +76,34 @@ export const createPreferencesRepository = (db: Db) => ({
           },
           { behavior: "immediate" },
         ),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  /** 新しい Claude Code の会話の自動コンパクションの初期値（#620）。 */
+  defaultAutoCompaction: (): Result.Result<boolean, DatabaseError> =>
+    Result.try({
+      try: () => readAppState(db, DEFAULT_AUTO_COMPACTION_KEY) === true,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  setDefaultAutoCompaction: (
+    enabled: boolean,
+  ): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const updatedAt = new Date();
+        db.insert(appState)
+          .values({
+            key: DEFAULT_AUTO_COMPACTION_KEY,
+            value: enabled,
+            updatedAt,
+          })
+          .onConflictDoUpdate({
+            target: appState.key,
+            set: { value: enabled, updatedAt },
+          })
+          .run();
+      },
       catch: (cause) => new DatabaseError({ cause }),
     }),
 

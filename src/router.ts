@@ -2821,6 +2821,17 @@ export const router = {
       }),
   },
   preferences: {
+    defaultAutoCompaction: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.defaultAutoCompaction(), ERROR_CODES),
+    ),
+    setDefaultAutoCompaction: base
+      .input(z.object({ enabled: z.boolean() }))
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.setDefaultAutoCompaction(input.enabled),
+          ERROR_CODES,
+        ),
+      ),
     relatedLinkPatterns: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.relatedLinkPatterns(), ERROR_CODES),
     ),
