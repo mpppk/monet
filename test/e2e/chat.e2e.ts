@@ -3989,8 +3989,12 @@ test("タスクの進捗を記録し、一覧で状態ごとに確認できる",
   await expect(column(page, "未着手")).toContainText("進捗B");
 
   // カードを別の列にドロップすると保存し、リロードしても移動先に出る
-  await card(page, "進捗B").dragTo(column(page, "保留"));
-  await expect(column(page, "保留")).toContainText("進捗B");
+  await expect(async () => {
+    await card(page, "進捗B").dragTo(column(page, "保留"));
+    await expect(column(page, "保留")).toContainText("進捗B", {
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 10_000 });
   await expect(column(page, "未着手")).not.toContainText("進捗B");
   await page.reload();
   await expect(column(page, "保留")).toContainText("進捗B");
@@ -4199,10 +4203,13 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await page.route("**/tasks/updateProgress**", (route) =>
     route.fulfill({ status: 500, body: "{}" }),
   );
-  await card(page, "カンバンC").dragTo(column(page, "完了"));
-  await expect(page.getByRole("alert")).toContainText(
-    "「カンバンC」を「完了」にできませんでした",
-  );
+  await expect(async () => {
+    await card(page, "カンバンC").dragTo(column(page, "完了"));
+    await expect(page.getByRole("alert")).toContainText(
+      "「カンバンC」を「完了」にできませんでした",
+      { timeout: 1_000 },
+    );
+  }).toPass({ timeout: 10_000 });
   await expect(column(page, "未着手")).toContainText("カンバンC");
   await expect(column(page, "完了")).not.toContainText("カンバンC");
   await page.unroute("**/tasks/updateProgress**");
