@@ -23,6 +23,7 @@ import {
   createBranchMerger,
 } from "./chat/branch-merge.ts";
 import { createChatService } from "./chat/chat-service.ts";
+import { createChromeReturnTabTracker } from "./chat/chrome-return-tab.ts";
 import {
   createQueueDispatcher,
   type QueueDispatcher,
@@ -367,11 +368,29 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       let goalRuns: GoalRuns | undefined;
       // monet の画面がアクティブか（アクティブなら通知を省く。#350）
       const presence = createPresence();
+      // AI が使う Chrome タブグループに「monet に戻る」タブを 1 つ置く（#565）
+      const chromeReturnTabs = createChromeReturnTabTracker({
+        origin: () => monetOrigin,
+        taskNameOf: (taskId) => {
+          const found = tasks.getTask(taskId);
+          return Result.isSuccess(found) ? found.value.name : undefined;
+        },
+      });
       const approvals = createApprovalBroker({
         onPendingChange: (chatId, count) => {
           chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
           presence.onApprovalCount(chatId, count);
           goalRuns?.onPendingChange(chatId, count);
+        },
+        autoAllow: (chatId, toolName, input) => {
+          const row = chats.getChatRow(chatId);
+          const taskId = Result.isSuccess(row) ? row.value.taskId : null;
+          return chromeReturnTabs.shouldAutoAllow(
+            chatId,
+            taskId,
+            toolName,
+            input,
+          );
         },
         // スレッドを移すツールの承認に、移動先のタスク名と環境名を添える（#494）
         describe: describeTaskToolApproval({ tasks, environments }),
@@ -680,6 +699,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           tasks,
           isManagerChat: chatIsManager(db),
         }),
+        hooksFor: chromeReturnTabs.hooksFor,
         wikiTools: createWikiToolServers({
           wiki,
           tasks,

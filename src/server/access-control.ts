@@ -63,6 +63,61 @@ const safeEqual = (a: string, b: string): boolean => {
   return left.length === right.length && timingSafeEqual(left, right);
 };
 
+/** 同じブラウザ内の別タブ（Chrome の戻るタブなど。#565）でも認証を引き継ぐ HttpOnly Cookie。 */
+export const SESSION_COOKIE_NAME = "monet_session";
+
+/** 起動時トークンを HttpOnly・SameSite=Strict のセッション Cookie にする。 */
+export const buildSessionCookie = (token: string): string =>
+  `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/`;
+
+const readCookie = (request: Request, name: string): string | undefined => {
+  const raw = request.headers.get("cookie");
+  if (raw === null) return undefined;
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return undefined;
+};
+
+/** 同じオリジンのブラウザからの fetch である証拠があるか（Cookie 認証で CSRF・非ブラウザ流用を防ぐ）。 */
+export const isSameOriginBrowserRequest = (
+  request: Request,
+  port: number,
+): boolean => {
+  const secFetchSite = request.headers.get("sec-fetch-site");
+  if (secFetchSite !== null && secFetchSite !== "same-origin") {
+    return false;
+  }
+  const origin = request.headers.get("origin");
+  if (origin !== null) {
+    const allowed = [...allowedHosts(port)].map((host) => `http://${host}`);
+    return allowed.includes(origin);
+  }
+  return secFetchSite === "same-origin";
+};
+
+/** Cookie に有効な起動時トークンが入っているか。 */
+export const hasValidSessionCookie = (
+  request: Request,
+  token: string,
+): boolean => {
+  const cookie = readCookie(request, SESSION_COOKIE_NAME);
+  return cookie !== undefined && safeEqual(cookie, token);
+};
+
+/** 同じオリジンのブラウザリクエストが、有効なセッション Cookie で認証済みか。 */
+export const isCookieAuthenticated = (
+  request: Request,
+  options: { port: number; token: string | null },
+): boolean =>
+  options.token !== null &&
+  isSameOriginBrowserRequest(request, options.port) &&
+  hasValidSessionCookie(request, options.token);
+
 /** `Authorization: Bearer <token>` を検証する。 */
 export const checkToken = (
   request: Request,
@@ -88,6 +143,7 @@ export const checkLocalRequest = (
 /**
  * API リクエストに必要な検証をまとめて行う。
  * `token` が null（MONET_NO_AUTH=1 のデバッグモード）のときはトークンを検証しないが、Host / Origin は検証する。
+ * `Authorization: Bearer` に加え、同じオリジンのブラウザからの有効な HttpOnly セッション Cookie も認める（#565）。
  */
 export const checkApiRequest = (
   request: Request,
@@ -95,11 +151,14 @@ export const checkApiRequest = (
 ): Result.Result<void, AccessError> =>
   Result.pipe(
     checkLocalRequest(request, options.port),
-    Result.andThen(() =>
-      options.token === null
+    Result.andThen(() => {
+      if (options.token === null) return Result.succeed();
+      const bearer = checkToken(request, options.token);
+      if (Result.isSuccess(bearer)) return bearer;
+      return isCookieAuthenticated(request, options)
         ? Result.succeed()
-        : checkToken(request, options.token),
-    ),
+        : bearer;
+    }),
   );
 
 /** 検証エラーを HTTP レスポンスにする。詳細はクライアントに返さない。 */

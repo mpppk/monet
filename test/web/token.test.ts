@@ -57,6 +57,15 @@ describe("resolveAccess", () => {
     ).toEqual({ kind: "open" });
   });
 
+  test("トークンが無くても、セッション Cookie で認証済みなら open（#565）", async () => {
+    expect(
+      await resolveAccess(undefined, async () => ({
+        tokenRequired: true,
+        cookieAuthenticated: true,
+      })),
+    ).toEqual({ kind: "open" });
+  });
+
   test.each([
     ["要求する", async () => ({ tokenRequired: true })],
     ["応答が不正", async () => ({ tokenRequired: "false" })],

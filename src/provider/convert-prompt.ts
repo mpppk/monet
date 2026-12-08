@@ -227,6 +227,7 @@ export const buildQueryOptions = (params: {
     ...(settings.mcpServers === undefined
       ? {}
       : { mcpServers: settings.mcpServers }),
+    ...(settings.hooks === undefined ? {} : { hooks: settings.hooks }),
     ...(settings.permissionMode === undefined
       ? {}
       : { permissionMode: settings.permissionMode }),

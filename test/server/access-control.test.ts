@@ -82,6 +82,49 @@ describe("checkApiRequest", () => {
       ),
     ).toBe("InvalidTokenError");
   });
+
+  test("同じオリジンのブラウザからの有効なセッション Cookie は通す（#565）", () => {
+    expect(
+      errorName({
+        host: `127.0.0.1:${PORT}`,
+        origin: `http://127.0.0.1:${PORT}`,
+        "sec-fetch-site": "same-origin",
+        cookie: `monet_session=${TOKEN}`,
+      }),
+    ).toBe("ok");
+    expect(
+      errorName({
+        host: `127.0.0.1:${PORT}`,
+        "sec-fetch-site": "same-origin",
+        cookie: `other=1; monet_session=${TOKEN}`,
+      }),
+    ).toBe("ok");
+  });
+
+  test("セッション Cookie は非ブラウザや別サイトからのリクエストでは通さない", () => {
+    expect(
+      errorName({
+        host: `127.0.0.1:${PORT}`,
+        cookie: `monet_session=${TOKEN}`,
+      }),
+    ).toBe("InvalidTokenError");
+    expect(
+      errorName({
+        host: `127.0.0.1:${PORT}`,
+        origin: `http://127.0.0.1:${PORT}`,
+        "sec-fetch-site": "cross-site",
+        cookie: `monet_session=${TOKEN}`,
+      }),
+    ).toBe("InvalidTokenError");
+    expect(
+      errorName({
+        host: `127.0.0.1:${PORT}`,
+        origin: `http://127.0.0.1:${PORT}`,
+        "sec-fetch-site": "same-origin",
+        cookie: "monet_session=wrong",
+      }),
+    ).toBe("InvalidTokenError");
+  });
 });
 
 describe("checkApiRequest（MONET_NO_AUTH=1: token が null）", () => {

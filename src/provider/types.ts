@@ -43,6 +43,8 @@ export type ClaudeCodeProviderSettings = {
   canUseTool?: CanUseTool;
   /** Claude に渡す MCP サーバ（in-process のサーバを含む）。 */
   mcpServers?: Record<string, McpServerConfig>;
+  /** Claude Agent SDK のフック（PostToolUse など。#565）。 */
+  hooks?: Options["hooks"];
   /** 既定の permission mode。 */
   permissionMode?: PermissionMode;
   /** Claude Code に渡す環境変数。省略時は process.env。 */
