@@ -142,6 +142,7 @@ export const createChatRepository = (db: Db) => {
     input: {
       cwd: string;
       taskId?: string | null;
+      environmentId?: string | null;
       wikiPageId?: string;
       model?: string;
       effort?: string | null;
@@ -159,6 +160,7 @@ export const createChatRepository = (db: Db) => {
       id,
       groupId: id,
       taskId: input.taskId ?? null,
+      environmentId: input.environmentId ?? null,
       wikiPageId: input.wikiPageId ?? null,
       cwd: input.cwd,
       model: input.model ?? "default",
@@ -411,6 +413,7 @@ export const createChatRepository = (db: Db) => {
               forkSessionId: input.forkSessionId,
               forkFromUuid: input.forkFromUuid,
               taskId: input.parent.taskId,
+              environmentId: input.parent.environmentId,
               // アーカイブしたスレッドで分岐しても、スレッドの状態をそろえる（#256）
               archivedAt: input.parent.archivedAt,
               wikiPageId: input.parent.wikiPageId,
@@ -503,6 +506,55 @@ export const createChatRepository = (db: Db) => {
           .where(eq(chats.groupId, groupId))
           .run();
       }),
+
+    /**
+     * 未所属のスレッドの会話で環境を共有する。最初の送信までは新しい環境の作業ディレクトリを使う。
+     */
+    setGroupEnvironment: (
+      chatId: string,
+      environmentId: string | null,
+      cwd: string,
+    ): Result.Result<ChatRow, ChatNotFoundError | DatabaseError> =>
+      Result.pipe(
+        run(() =>
+          db.transaction(
+            (tx) => {
+              const chat = tx
+                .select()
+                .from(chats)
+                .where(eq(chats.id, chatId))
+                .get();
+              if (
+                chat === undefined ||
+                chat.taskId !== null ||
+                chat.environmentId === environmentId
+              ) {
+                return chat;
+              }
+              const sent =
+                tx
+                  .select({ id: messages.id })
+                  .from(messages)
+                  .where(eq(messages.chatId, chatId))
+                  .get() !== undefined;
+              return tx
+                .update(chats)
+                .set({
+                  environmentId,
+                  ...(sent || chat.sessionId !== null || chat.parentId !== null
+                    ? {}
+                    : { cwd }),
+                })
+                .where(eq(chats.groupId, chat.groupId))
+                .returning()
+                .all()
+                .find((row) => row.id === chatId);
+            },
+            { behavior: "immediate" },
+          ),
+        ),
+        Result.andThen((row) => requireChat(row, chatId)),
+      ),
 
     /**
      * 未所属のスレッドの追加のディレクトリ（#509）を、すべての会話で変える（更新日時は動かさない）。

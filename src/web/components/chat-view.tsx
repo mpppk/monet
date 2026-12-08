@@ -1330,7 +1330,7 @@ export const ChatView = ({
     environmentWiki,
     taskWikiId,
     task === undefined
-      ? undefined
+      ? (environment?.wikiId ?? undefined)
       : `${task.wikiMode}:${task.environmentWikiId ?? ""}:${task.taskWikiId ?? ""}`,
   );
   // 引用リンクは、ペインがあればペインで開く
@@ -3455,7 +3455,20 @@ export const ChatView = ({
             onStop={onStop}
           />
           <div className="mx-auto mt-1.5 flex max-w-3xl items-center justify-between gap-3 px-2">
-            {environment !== undefined ? (
+            {!side && liveChat.taskId === null ? (
+              <ThreadDirectoriesPopover
+                api={api}
+                chat={liveChat}
+                environment={environment}
+                onChange={onChatChange}
+                onOpenWikiPage={
+                  onOpenWikiPane === undefined
+                    ? undefined
+                    : (pageId) =>
+                        onOpenWikiPane(null, pageId, { chatId: chat.id })
+                }
+              />
+            ) : environment !== undefined ? (
               <EnvironmentPopover
                 environment={environment}
                 cwd={cwd ?? chat.cwd}
@@ -3473,13 +3486,6 @@ export const ChatView = ({
               />
             ) : cwd === undefined || cwd === "" ? (
               <span />
-            ) : !side && liveChat.taskId === null ? (
-              // 未所属のスレッドは、押すとディレクトリを見て足し・外せる（#509）
-              <ThreadDirectoriesPopover
-                api={api}
-                chat={liveChat}
-                onChange={onChatChange}
-              />
             ) : (
               <span
                 className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs"

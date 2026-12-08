@@ -4,6 +4,7 @@ import {
   type ChatRepository,
   createChatRepository,
 } from "../../src/db/chat-repository.ts";
+import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { runMigrations } from "../../src/db/migrate.ts";
 import { resolveDbPath } from "../../src/db/path.ts";
@@ -88,6 +89,47 @@ describe("chats", () => {
     expect(unwrap(repo.listChats()).map((c) => c.title)).toEqual([
       "最初の会話",
     ]);
+  });
+
+  test("未所属スレッドの環境は変更でき、送信済みなら作業ディレクトリを保つ", () => {
+    const { db } = unwrap(openDatabase(":memory:"));
+    const chats = createChatRepository(db);
+    const environments = createEnvironmentRepository(db);
+    const first = unwrap(
+      environments.createEnvironment({
+        name: "設計",
+        directories: ["/design"],
+      }),
+    );
+    const second = unwrap(
+      environments.createEnvironment({ name: "検証", directories: ["/test"] }),
+    );
+    const chat = unwrap(chats.createChat({ cwd: "/work" }));
+
+    expect(
+      unwrap(chats.setGroupEnvironment(chat.id, first.id, "/design")),
+    ).toMatchObject({
+      environmentId: first.id,
+      cwd: "/design",
+    });
+    unwrap(
+      chats.saveMessage(chat.id, {
+        id: "first-message",
+        role: "user",
+        parts: [],
+      }),
+    );
+    expect(
+      unwrap(chats.setGroupEnvironment(chat.id, second.id, "/test")),
+    ).toMatchObject({
+      environmentId: second.id,
+      cwd: "/design",
+    });
+    unwrap(environments.deleteEnvironment(second.id));
+    expect(unwrap(chats.getChatRow(chat.id))).toMatchObject({
+      environmentId: null,
+      cwd: "/design",
+    });
   });
 
   test("存在しない会話は ChatNotFoundError", () => {

@@ -33,7 +33,11 @@ export type WikiContext = {
 /** 参照資料の取得対象（#407）。文字列は後方互換のため taskId として扱う。 */
 export type WikiContextTarget =
   | string
-  | { groupId: string; taskId: string | null };
+  | {
+      groupId: string;
+      taskId: string | null;
+      environmentWikiId?: string | null | undefined;
+    };
 
 export type WikiContextBuilder = (
   target: WikiContextTarget,
@@ -110,6 +114,11 @@ export const createWikiContextBuilder =
           taskWikiModeOf(task.value) === "both" && activeWikiIds.length > 1;
         taskPrivateWikiId = task.value.taskWikiId;
         environmentWikiId = task.value.wikiId;
+      } else if (
+        typeof target !== "string" &&
+        target.environmentWikiId != null
+      ) {
+        activeWikiIds = [target.environmentWikiId];
       }
       let pagesResult: Result.Result<CandidatePage[], DatabaseError>;
       if (groupId !== undefined && wiki.listAccessiblePages !== undefined) {

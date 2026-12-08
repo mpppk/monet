@@ -353,6 +353,9 @@ export const createChatService = (deps: {
   }) => Record<string, McpServerConfig> | undefined;
   /** タスクの会話で、質問に関係する Wiki ページを参照資料にする。 */
   wikiContext?: WikiContextBuilder;
+  unassignedEnvironmentOf?: (
+    id: string,
+  ) => { directories: string[]; wikiId: string | null } | undefined;
   /**
    * タスクの会話で、タスクと環境の保存情報を参照情報にする（#186）。
    * 生成を始めるたびに、その時点で会話が属するタスクから読み直す。
@@ -427,14 +430,25 @@ export const createChatService = (deps: {
   const workspaceOf = (
     chat: Pick<
       ChatRow,
-      "id" | "cwd" | "taskId" | "additionalDirectories" | "agent"
+      | "id"
+      | "cwd"
+      | "taskId"
+      | "environmentId"
+      | "additionalDirectories"
+      | "agent"
     >,
   ) => ({
     cwd: chat.cwd,
     additionalDirectories: [
       ...new Set([
         ...(chat.taskId === null
-          ? chat.additionalDirectories.filter((dir) => isDirectory(dir))
+          ? [
+              ...(chat.environmentId === null
+                ? []
+                : (deps.unassignedEnvironmentOf?.(chat.environmentId)
+                    ?.directories ?? [])),
+              ...chat.additionalDirectories,
+            ].filter((dir) => isDirectory(dir))
           : (deps.directoriesOf?.(chat.taskId) ?? [])),
         ...(chat.taskId !== null && chat.agent === "claude-code"
           ? (deps.taskDirectoriesOf?.(chat.taskId) ?? []).filter((dir) =>
@@ -463,7 +477,14 @@ export const createChatService = (deps: {
     if (wikiPageId === null) {
       return Result.succeed(
         deps.wikiContext?.(
-          { groupId: chat.groupId, taskId },
+          {
+            groupId: chat.groupId,
+            taskId,
+            environmentWikiId:
+              taskId === null && chat.environmentId !== null
+                ? deps.unassignedEnvironmentOf?.(chat.environmentId)?.wikiId
+                : undefined,
+          },
           question,
           pinnedPageIds,
         ),

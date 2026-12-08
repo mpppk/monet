@@ -140,6 +140,10 @@ import recommendationFeedback from "./migrations/0050_recommendation_feedback.sq
   type: "text",
 };
 
+import chatEnvironment from "./migrations/0051_chat_environment.sql" with {
+  type: "text",
+};
+
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
  * SQL はバイナリに埋め込む（実行時に drizzle-kit は使わない）。
@@ -205,6 +209,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
     name: "0050_recommendation_feedback",
     sql: recommendationFeedback,
   },
+  { name: "0051_chat_environment", sql: chatEnvironment },
 ];
 
 /**

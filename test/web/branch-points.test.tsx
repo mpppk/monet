@@ -20,6 +20,7 @@ const chatDto = (id: string, title: string): ChatDto => ({
   lastSelectedAt: null,
   archivedAt: null,
   taskId: null,
+  environmentId: null,
   wikiPageId: null,
   title,
   agent: "claude-code",

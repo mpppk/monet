@@ -236,6 +236,10 @@ export const chats = sqliteTable(
     taskId: text("task_id").references(() => tasks.id, {
       onDelete: "set null",
     }),
+    /** 未所属のときの環境。タスクに属している間はタスクの環境を使う。 */
+    environmentId: text("environment_id").references(() => environments.id, {
+      onDelete: "set null",
+    }),
     /** ページを削除した後も履歴を開けるよう、外部キーにはしない。 */
     wikiPageId: text("wiki_page_id"),
     title: text("title").notNull().default(""),
