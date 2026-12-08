@@ -99,10 +99,12 @@ import {
   ARCHIVED_TASK_LIST_PATH,
   chatIdFromPath,
   isArchivedTaskListPath,
+  isChromeReturnTab,
   isTaskListPath,
   pathForChat,
   pathForTask,
   pathForWiki,
+  returnTabTitle,
   TASK_LIST_PATH,
   taskIdFromPath,
   wikiFromPath,
@@ -466,6 +468,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     setPinnedTaskIds(await api.preferences.setTaskPinned({ id, pinned }));
   };
   const [path, setPath] = useState(() => window.location.pathname);
+  const [search, setSearch] = useState(() => window.location.search);
   const { targets: historyTargets, traverse } = useNavigationHistory();
   const selectedId = chatIdFromPath(path);
   const wikiRoute = wikiFromPath(path);
@@ -546,11 +549,23 @@ export const App = ({ api }: { api: ApiClient }) => {
     setChatsLoaded(true);
   }, [api]);
 
+  const returnTaskId = isChromeReturnTab(search)
+    ? taskIdFromPath(path)
+    : undefined;
+  const returnTaskName =
+    returnTaskId === undefined
+      ? undefined
+      : tasks?.find((task) => task.id === returnTaskId)?.name;
+
   useEffect(() => {
+    if (returnTaskId !== undefined) {
+      document.title = returnTabTitle(returnTaskName);
+      return;
+    }
     document.title = titleFor(
       chats.filter((chat) => chat.status === "awaiting_approval").length,
     );
-  }, [chats]);
+  }, [chats, returnTaskId, returnTaskName]);
 
   // 一覧は定期的に取り直す（別の会話の生成中・承認待ちを表示するため）
   useEffect(() => {
@@ -613,6 +628,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         window.history.pushState(state ?? null, "", next);
       }
       setPath(next);
+      setSearch(window.location.search);
     },
     [],
   );
@@ -658,6 +674,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     const onPopState = () => {
       setFocus(undefined);
       setPath(window.location.pathname);
+      setSearch(window.location.search);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);

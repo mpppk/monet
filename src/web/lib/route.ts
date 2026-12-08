@@ -23,6 +23,21 @@ export const pathForChat = (chatId: string | undefined): string =>
 export const pathForTask = (taskId: string | null): string =>
   taskId === null ? "/" : `/t/${encodeURIComponent(taskId)}`;
 
+/** AI が使う Chrome のタブグループに置く「monet に戻る」タブのクエリ（#565）。 */
+export const CHROME_RETURN_PARAM = "return";
+export const CHROME_RETURN_VALUE = "chrome";
+
+export const pathForTaskReturnTab = (taskId: string): string =>
+  `${pathForTask(taskId)}?${CHROME_RETURN_PARAM}=${CHROME_RETURN_VALUE}`;
+
+export const isChromeReturnTab = (search: string): boolean =>
+  new URLSearchParams(search).get(CHROME_RETURN_PARAM) === CHROME_RETURN_VALUE;
+
+export const returnTabTitle = (taskName: string | undefined): string => {
+  const trimmed = taskName?.trim() ?? "";
+  return trimmed === "" ? "monet に戻る" : `monet に戻る — ${trimmed}`;
+};
+
 /** `/t/<taskId>/wiki` と `/t/<taskId>/wiki/<pageId>`。 */
 export const wikiFromPath = (
   pathname: string,

@@ -46,7 +46,7 @@ export const resolveAccess = async (
   const open =
     typeof mode === "object" &&
     mode !== null &&
-    "tokenRequired" in mode &&
-    mode.tokenRequired === false;
+    (("tokenRequired" in mode && mode.tokenRequired === false) ||
+      ("cookieAuthenticated" in mode && mode.cookieAuthenticated === true));
   return open ? { kind: "open" } : { kind: "missing" };
 };

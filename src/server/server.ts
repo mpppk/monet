@@ -4,8 +4,12 @@ import { ErrorFactory } from "@praha/error-factory";
 import type { Router, RouterContext } from "../router.ts";
 import {
   accessErrorResponse,
+  buildSessionCookie,
   checkApiRequest,
   checkLocalRequest,
+  checkToken,
+  hasValidSessionCookie,
+  isCookieAuthenticated,
 } from "./access-control.ts";
 import { AUTH_MODE_PATH, type AuthMode } from "./auth-mode.ts";
 import { pwaRoutes } from "./pwa-assets.ts";
@@ -84,9 +88,25 @@ export const startServer = (
                 prefix: "/orpc",
                 context: options.context,
               });
-              return matched
-                ? response
-                : new Response("Not found", { status: 404 });
+              if (!matched) {
+                return new Response("Not found", { status: 404 });
+              }
+              // Bearer 認証で通った初回レスポンスで HttpOnly セッション Cookie を配り、
+              // 同じブラウザの別タブ（Chrome の戻るタブなど。#565）でもトークン文字列を出さずに開けるようにする
+              if (
+                options.token !== null &&
+                Result.isSuccess(checkToken(request, options.token)) &&
+                !hasValidSessionCookie(request, options.token)
+              ) {
+                const headers = new Headers(response.headers);
+                headers.append("set-cookie", buildSessionCookie(options.token));
+                return new Response(response.body, {
+                  status: response.status,
+                  statusText: response.statusText,
+                  headers,
+                });
+              }
+              return response;
             },
             // 本文リンクの Slack のアイコン（#297）。<img> で読むのでトークンは付かない。
             // 中身は公開されているマークなので、ホストだけ確かめる
@@ -108,9 +128,17 @@ export const startServer = (
               if (Result.isFailure(access)) {
                 return accessErrorResponse(access.error);
               }
-              return Response.json({
-                tokenRequired: options.token !== null,
-              } satisfies AuthMode);
+              const cookieAuthenticated = isCookieAuthenticated(request, {
+                port: actualPort,
+                token: options.token,
+              });
+              return Response.json(
+                {
+                  tokenRequired: options.token !== null,
+                  ...(cookieAuthenticated ? { cookieAuthenticated: true } : {}),
+                } satisfies AuthMode,
+                { headers: { "cache-control": "no-store" } },
+              );
             },
             "/*": options.index ?? placeholderIndex,
           },

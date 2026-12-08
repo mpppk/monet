@@ -34,8 +34,49 @@ describe("startServer", () => {
     expect(s.url).toBe(`http://127.0.0.1:${s.port}/#token=${TOKEN}`);
   });
 
-  test("正しいトークンなら oRPC を呼べる", async () => {
+  test("正しいトークンなら oRPC を呼べ、HttpOnly セッション Cookie を返す（#565）", async () => {
     const s = start();
+    const first = await fetch(`http://127.0.0.1:${s.port}/orpc/system/ping`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ json: {} }),
+    });
+    expect(first.status).toBe(200);
+    const setCookie = first.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain(`monet_session=${TOKEN}`);
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Strict");
+
+    const cookiePair = setCookie.split(";")[0] ?? "";
+    const authMode = await fetch(`http://127.0.0.1:${s.port}/auth-mode`, {
+      headers: {
+        cookie: cookiePair,
+        "sec-fetch-site": "same-origin",
+      },
+    });
+    expect(await authMode.json()).toEqual({
+      tokenRequired: true,
+      cookieAuthenticated: true,
+    });
+
+    const viaCookie = await fetch(
+      `http://127.0.0.1:${s.port}/orpc/system/ping`,
+      {
+        method: "POST",
+        headers: {
+          cookie: cookiePair,
+          origin: `http://127.0.0.1:${s.port}`,
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ json: {} }),
+      },
+    );
+    expect(viaCookie.status).toBe(200);
+
     const client: RouterClient<Router> = createORPCClient(
       new RPCLink({
         url: `http://127.0.0.1:${s.port}/orpc`,

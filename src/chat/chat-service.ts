@@ -2,6 +2,7 @@ import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type {
   CanUseTool,
   McpServerConfig,
+  Options,
   SDKCompactBoundaryMessage,
   SDKControlGetContextUsageResponse,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -62,6 +63,7 @@ import {
   pendingBranchSummaries,
 } from "./branch-summary.ts";
 import type { ChatRunner } from "./chat-runner.ts";
+import { CHROME_RETURN_TAB_INSTRUCTIONS } from "./chrome-return-tab.ts";
 import { type AnswerCitations, CITATION_INSTRUCTIONS } from "./citations.ts";
 import { toContextUsage } from "./context-usage.ts";
 import { toUserErrorMessage } from "./error-messages.ts";
@@ -288,6 +290,8 @@ export const createChatService = (deps: {
       agent: AgentId;
       canUseTool: CanUseTool;
       mcpServers?: Record<string, McpServerConfig>;
+      /** Claude Agent SDK のフック（Chrome の戻るタブなど。#565）。 */
+      hooks?: Options["hooks"];
       /** 回答のあとに取れたコンテキストの使用量（#245）。 */
       onContextUsage?: (usage: SDKControlGetContextUsageResponse) => void;
       /** サブエージェントの開始・進捗・終了イベント（#416）。 */
@@ -306,6 +310,14 @@ export const createChatService = (deps: {
     chatId: string;
     agent: AgentId;
   }) => Record<string, StdioMcpServer> | undefined;
+  /**
+   * 会話ごとの Claude Agent SDK フック（#565: Chrome タブグループの「monet に戻る」タブなど）。
+   * Claude Code 以外の AI には渡さない。
+   */
+  hooksFor?: (scope: {
+    chatId: string;
+    taskId: string | null;
+  }) => Options["hooks"] | undefined;
   /**
    * タスクの会話で、Claude がタスクの Wiki を読み書きする MCP サーバ。
    * Wiki ページにひも付く会話なら pageId を渡す。無い・undefined を返すときは、ツールなしで生成する。
@@ -571,15 +583,30 @@ export const createChatService = (deps: {
             agent === "claude-code"
               ? undefined
               : deps.stdioTools?.({ chatId: params.chatId, agent });
+          const hooks =
+            agent === "claude-code"
+              ? deps.hooksFor?.({
+                  chatId: params.chatId,
+                  taskId: params.taskId,
+                })
+              : undefined;
           const result = streamText({
             model: deps.languageModel(params.model, {
               agent,
               canUseTool,
               ...(mcpServers === undefined ? {} : { mcpServers }),
+              ...(hooks === undefined ? {} : { hooks }),
               ...(stdioMcpServers === undefined ? {} : { stdioMcpServers }),
               // 根拠にした資料を、本文の該当箇所に出典として付けてもらう（#258）。
-              // タスクに触れるときは、そのタスクへのリンクにしてもらう（#363）
-              appendSystemPrompt: `${CITATION_INSTRUCTIONS}\n${TASK_LINK_INSTRUCTIONS}`,
+              // タスクに触れるときは、そのタスクへのリンクにしてもらう（#363）。
+              // タスクの会話で Chrome を使うときは、戻るタブのフック指示を正当な指示として扱う（#565）
+              appendSystemPrompt: [
+                CITATION_INSTRUCTIONS,
+                TASK_LINK_INSTRUCTIONS,
+                ...(hooks === undefined
+                  ? []
+                  : [CHROME_RETURN_TAB_INSTRUCTIONS]),
+              ].join("\n"),
               // 最後に取れた使用量を会話ごとに残し、開き直しても見られるようにする（#245）
               onContextUsage: (usage) => {
                 chats.setContextUsage(
