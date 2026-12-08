@@ -73,11 +73,11 @@ describe("「タスク作成時に作業を開始」でゴールが空なら推�
       requestId: "r-1",
     });
     const chatId =
-      task.goalRun !== null && "chatId" in task.goalRun
-        ? task.goalRun.chatId
+      task.autoStartRun !== null && "chatId" in task.autoStartRun
+        ? task.autoStartRun.chatId
         : "";
     expect(chatId).not.toBe("");
-    expect(task.goalRun).toEqual({
+    expect(task.autoStartRun).toEqual({
       chatId,
       via: "recommendation",
       actionTitle: "再現手順を確かめる",
@@ -138,7 +138,7 @@ describe("「タスク作成時に作業を開始」でゴールが空なら推�
     release();
     const [a, b] = await Promise.all([first, second]);
     expect(b.id).toBe(a.id);
-    expect(b.goalRun).toEqual(a.goalRun);
+    expect(b.autoStartRun).toEqual(a.autoStartRun);
     expect(prompts).toHaveLength(1);
     expect(
       (await client.tasks.list()).filter((t) => t.name === input.name),
@@ -152,7 +152,7 @@ describe("「タスク作成時に作業を開始」でゴールが空なら推�
 
     setOutput('{"actions": []}');
     const empty = await client.tasks.create({ name: "候補なし" });
-    expect(empty.goalRun).toEqual({
+    expect(empty.autoStartRun).toEqual({
       error: expect.stringContaining("推奨アクションの候補がありませんでした"),
       via: "recommendation",
     });
@@ -160,7 +160,7 @@ describe("「タスク作成時に作業を開始」でゴールが空なら推�
 
     setOutput(new Error("rate limited"));
     const failed = await client.tasks.create({ name: "生成に失敗" });
-    expect(failed.goalRun).toEqual({
+    expect(failed.autoStartRun).toEqual({
       error: expect.stringContaining("rate limited"),
       via: "recommendation",
     });
@@ -170,30 +170,10 @@ describe("「タスク作成時に作業を開始」でゴールが空なら推�
     );
   });
 
-  test("ゴールがあればゴールの実行を始め、設定がオフならどちらも始めない", async () => {
+  test("設定がオフなら始めない", async () => {
     const { client, prompts } = setup();
     const off = await client.tasks.create({ name: "オフ" });
-    expect(off.goalRun).toBeNull();
-    const offWithGoal = await client.tasks.create({
-      name: "オフでゴールあり",
-      nextAction: "テストが通る",
-    });
-    expect(offWithGoal.goalRun).toBeNull();
-
-    await client.preferences.setStartGoalOnCreate({ enabled: true });
-    const withGoal = await client.tasks.create({
-      name: "ゴールあり",
-      nextAction: "テストが通る",
-    });
-    const chatId =
-      withGoal.goalRun !== null && "chatId" in withGoal.goalRun
-        ? withGoal.goalRun.chatId
-        : "";
-    expect(withGoal.goalRun).toEqual({ chatId, via: "goal" });
-    expect(await firstQuestionOf(client, chatId)).toEqual([
-      "/goal テストが通る",
-    ]);
-    // 推奨アクションは使わない
+    expect(off.autoStartRun).toBeNull();
     expect(prompts).toHaveLength(0);
   });
 });

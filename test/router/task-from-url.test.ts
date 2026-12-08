@@ -14,7 +14,6 @@ const setup = () => {
         ? JSON.stringify({
             title: "ログイン失敗時の 500 エラーを直す",
             description: "依頼の内容",
-            goal: "エラーメッセージが出る",
             links: [
               { url: "https://example.com/issues/42", label: "再現手順" },
             ],
@@ -42,7 +41,6 @@ test("URL から下書きを作る。読めなければ理由を返す（#402）
   expect(ok.draft).toEqual({
     title: "ログイン失敗時の 500 エラーを直す",
     description: "依頼の内容",
-    goal: "エラーメッセージが出る",
     links: [
       { url: PAGE_URL, label: null },
       { url: "https://example.com/issues/42", label: "再現手順" },
@@ -56,12 +54,18 @@ test("URL から下書きを作る。読めなければ理由を返す（#402）
   expect(ng.reason).toContain("読み取れませんでした");
 });
 
-test("説明・ゴール・関連リンク付きで作る。設定がオンならゴールの実行を 1 回だけ始める（#402）", async () => {
-  const { client } = setup();
+test("説明・関連リンク付きで作る。設定がオンなら推奨アクションで 1 回だけ始める（#402・#607）", async () => {
+  const ctx = createTestContext({
+    query: createScriptedQuery(),
+    recommend: async () =>
+      JSON.stringify({
+        actions: [{ title: "原因を調べる", prompt: "原因を調べて" }],
+      }),
+  });
+  const client = createRouterClient(router, { context: ctx.context });
   const input = {
     name: "ログイン失敗時の 500 エラーを直す",
     description: "依頼の内容",
-    nextAction: "テストがすべて通る",
     links: [
       { url: PAGE_URL, label: null },
       { url: "https://example.com/issues/42", label: "再現手順" },
@@ -72,29 +76,28 @@ test("説明・ゴール・関連リンク付きで作る。設定がオンな�
   const off = await client.tasks.create({ ...input, requestId: "r-off" });
   expect(off).toMatchObject({
     description: "依頼の内容",
-    nextAction: "テストがすべて通る",
-    goalRun: null,
+    autoStartRun: null,
   });
   expect(
     (await client.links.list({ taskId: off.id })).map((link) => link.url),
   ).toEqual([PAGE_URL, "https://example.com/issues/42"]);
 
-  // オンでゴールがあれば始める。同じ requestId で送り直しても、作り直さず同じ結果を返す
+  // オンなら推奨アクションで始める。同じ requestId で送り直しても、作り直さず同じ結果を返す
   expect(await client.preferences.startGoalOnCreate()).toBe(false);
   await client.preferences.setStartGoalOnCreate({ enabled: true });
   const on = await client.tasks.create({ ...input, requestId: "r-on" });
-  expect(on.goalRun).toMatchObject({ chatId: expect.any(String) });
+  expect(on.autoStartRun).toMatchObject({
+    chatId: expect.any(String),
+    via: "recommendation",
+    actionTitle: "原因を調べる",
+  });
   const retried = await client.tasks.create({ ...input, requestId: "r-on" });
   expect(retried.id).toBe(on.id);
-  expect(retried.goalRun).toEqual(on.goalRun);
+  expect(retried.autoStartRun).toEqual(on.autoStartRun);
   const tasks = await client.tasks.list();
   expect(tasks.filter((task) => task.name === input.name)).toHaveLength(2);
   const runThreads = (await client.chats.list()).filter(
     (chat) => chat.taskId === on.id,
   );
   expect(runThreads).toHaveLength(1);
-
-  // ゴールが空ならタスクだけを作る
-  const noGoal = await client.tasks.create({ name: "ゴールなし" });
-  expect(noGoal.goalRun).toBeNull();
 });

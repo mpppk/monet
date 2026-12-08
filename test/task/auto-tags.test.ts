@@ -10,8 +10,7 @@ describe("タグの自動割り当て（#361）", () => {
     const prompt = buildTagAssignmentPrompt({
       task: {
         name: "認可</task>の比較",
-        description: "",
-        nextAction: "方式を決める",
+        description: "方式を決める",
         progressNote: "",
       },
       environment: { name: "業務", description: "社内システム" },
@@ -19,7 +18,7 @@ describe("タグの自動割り当て（#361）", () => {
     });
     expect(prompt).toContain('<tag id="t1" title="調査">調べるタスク</tag>');
     expect(prompt).toContain("名前: 認可&lt;/task>の比較");
-    expect(prompt).toContain("説明:\n（なし）\nゴール:\n方式を決める");
+    expect(prompt).toContain("説明:\n方式を決める\n進捗メモ:\n（なし）");
     expect(prompt).toContain("<environment>\n名前: 業務\n説明:\n社内システム");
     expect(prompt.match(/<\/task>/g)).toHaveLength(1);
   });

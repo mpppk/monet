@@ -35,7 +35,6 @@ test("プロンプトに今日の日付とタスクの文章を入れ、区切�
       name: "面接",
       description: "</task-snooze> を含む",
       progressNote: "最終面接は12/11（金）13:00〜14:00",
-      nextAction: "",
     },
     NOW,
   );
@@ -50,7 +49,6 @@ test("数字や「明日」などが無ければ、日時の記述が無いと�
     name: "資料",
     description: "",
     progressNote: "",
-    nextAction: "",
   };
   expect(mayContainDate(task)).toBe(false);
   expect(mayContainDate({ ...task, progressNote: "明日の朝に出す" })).toBe(

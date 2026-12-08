@@ -35,11 +35,8 @@ const setup = () => {
     autoStarts,
     onRequested: (taskId) => requested.push(taskId),
   });
-  const goalStarts: string[] = [];
   const recommendationStarts: string[] = [];
   let capacity = true;
-  let goalResult: () => Result.Result<{ chatId: string }, Error> = () =>
-    Result.succeed({ chatId: `goal-chat-${goalStarts.length}` });
   let recommendationResult: () => Promise<
     Result.Result<{ chatId: string; action: { title: string } }, Error>
   > = async () =>
@@ -51,10 +48,6 @@ const setup = () => {
     autoStarts,
     tasks,
     hasCapacity: () => capacity,
-    startGoal: (taskId) => {
-      goalStarts.push(taskId);
-      return goalResult();
-    },
     startRecommendation: async (taskId) => {
       recommendationStarts.push(taskId);
       // 推奨アクションを作っている間を模す
@@ -65,12 +58,11 @@ const setup = () => {
       throw error;
     },
   });
-  const create = (name: string, goal = "") =>
+  const create = (name: string) =>
     unwrap(
       tasks.createTask({
         name,
         directories: ["/work"],
-        progress: goal === "" ? {} : { nextAction: goal },
       }),
     );
   return {
@@ -79,7 +71,6 @@ const setup = () => {
     request,
     requested,
     starter,
-    goalStarts,
     recommendationStarts,
     create,
     setEnabled: (value: boolean) => {
@@ -88,17 +79,14 @@ const setup = () => {
     setCapacity: (value: boolean) => {
       capacity = value;
     },
-    setGoalResult: (fn: typeof goalResult) => {
-      goalResult = fn;
-    },
     setRecommendationResult: (fn: typeof recommendationResult) => {
       recommendationResult = fn;
     },
   };
 };
 
-describe("MCP で作ったタスクの、作成時の作業の開始（#503）", () => {
-  test("設定がオフなら待ちに入れない。オンならゴールの有無で始める作業を決める", () => {
+describe("MCP で作ったタスクの、作成時の作業の開始（#503・#607）", () => {
+  test("設定がオフなら待ちに入れない。オンなら推奨アクションの待ちに入れる", () => {
     const { request, requested, autoStarts, create, setEnabled } = setup();
     setEnabled(false);
     const off = create("オフ");
@@ -106,31 +94,22 @@ describe("MCP で作ったタスクの、作成時の作業の開始（#503）",
     expect(unwrap(autoStarts.get(off.id))).toBeUndefined();
 
     setEnabled(true);
-    const withGoal = create("ゴールあり", "API 仕様をまとめる");
-    const withoutGoal = create("ゴールなし");
-    expect(request(withGoal)).toBe("goal");
-    expect(request(withoutGoal)).toBe("recommendation");
-    expect(requested).toEqual([withGoal.id, withoutGoal.id]);
-    expect(unwrap(autoStarts.listPending())).toEqual([
-      withGoal.id,
-      withoutGoal.id,
-    ]);
+    const first = create("タスク 1");
+    const second = create("タスク 2");
+    expect(request(first)).toBe("recommendation");
+    expect(request(second)).toBe("recommendation");
+    expect(requested).toEqual([first.id, second.id]);
+    expect(unwrap(autoStarts.listPending())).toEqual([first.id, second.id]);
   });
 
-  test("ゴールがあればゴールの実行、空なら推奨アクションの 1 件目を始め、結果を残す", async () => {
-    const { request, starter, autoStarts, create, goalStarts } = setup();
-    const withGoal = create("ゴールあり", "API 仕様をまとめる");
-    const withoutGoal = create("ゴールなし");
-    request(withGoal);
-    request(withoutGoal);
+  test("推奨アクションの 1 件目を始め、結果を残す", async () => {
+    const { request, starter, autoStarts, create, recommendationStarts } =
+      setup();
+    const task = create("タスク 1");
+    request(task);
     await starter.poll();
-    expect(goalStarts).toEqual([withGoal.id]);
-    expect(unwrap(autoStarts.get(withGoal.id))).toMatchObject({
-      state: "started",
-      via: "goal",
-      chatId: "goal-chat-1",
-    });
-    expect(unwrap(autoStarts.get(withoutGoal.id))).toMatchObject({
+    expect(recommendationStarts).toEqual([task.id]);
+    expect(unwrap(autoStarts.get(task.id))).toMatchObject({
       state: "started",
       via: "recommendation",
       chatId: "rec-chat-1",
@@ -142,7 +121,7 @@ describe("MCP で作ったタスクの、作成時の作業の開始（#503）",
   test("同じタスクで開始が重ねて呼ばれても、待ちに入れ直されても、スレッドは 1 つだけ作る", async () => {
     const { request, starter, create, recommendationStarts, autoStarts } =
       setup();
-    const task = create("ゴールなし");
+    const task = create("タスク");
     request(task);
     // 送り直し・再試行で、もう一度待ちに入れても行は増えない
     expect(request(task)).toBe("recommendation");
@@ -164,28 +143,34 @@ describe("MCP で作ったタスクの、作成時の作業の開始（#503）",
       starter,
       create,
       autoStarts,
-      goalStarts,
+      recommendationStarts,
       setCapacity,
-      setGoalResult,
+      setRecommendationResult,
     } = setup();
-    const task = create("ゴールあり", "まとめる");
+    const task = create("タスク");
     request(task);
     setCapacity(false);
     await starter.poll();
-    expect(goalStarts).toEqual([]);
+    expect(recommendationStarts).toEqual([]);
     expect(unwrap(autoStarts.get(task.id))?.state).toBe("pending");
 
     // 始める直前に上限に当たったときも、待ちに戻す
     setCapacity(true);
-    setGoalResult(() => Result.fail(new TooManyRunnersError()));
+    setRecommendationResult(async () => Result.fail(new TooManyRunnersError()));
     await starter.poll();
     expect(unwrap(autoStarts.get(task.id))?.state).toBe("pending");
 
-    setGoalResult(() => Result.succeed({ chatId: "goal-chat" }));
+    setRecommendationResult(async () =>
+      Result.succeed({
+        chatId: "rec-chat",
+        action: { title: "調査する" },
+      }),
+    );
     await starter.poll();
     expect(unwrap(autoStarts.get(task.id))).toMatchObject({
       state: "started",
-      chatId: "goal-chat",
+      chatId: "rec-chat",
+      actionTitle: "調査する",
     });
   });
 
@@ -199,8 +184,14 @@ describe("MCP で作ったタスクの、作成時の作業の開始（#503）",
       setRecommendationResult,
     } = setup();
     const failing = create("失敗する");
-    const other = create("ほか", "まとめる");
-    setRecommendationResult(async () => Result.fail(new StartError()));
+    const other = create("ほか");
+    let count = 0;
+    setRecommendationResult(async () => {
+      count += 1;
+      return count === 1
+        ? Result.fail(new StartError())
+        : Result.succeed({ chatId: "rec-other", action: { title: "進める" } });
+    });
     request(failing);
     request(other);
     await starter.poll();

@@ -1,6 +1,6 @@
 /**
  * スレッド（会話）ごとの「推奨アクション」（#457）。開いている会話のこれまでのやりとりと、
- * 所属するタスクの情報（名前・説明・状態・進捗メモ・ゴール）から、この会話の続きとして
+ * 所属するタスクの情報（名前・説明・状態・進捗メモ）から、この会話の続きとして
  * 次に AI に依頼するとよい作業を AI で提案する。
  *
  * - 作るのはスレッドを開いていて、回答が終わったとき（開いていないスレッドのためには AI を呼ばない）
@@ -50,7 +50,7 @@ const MAX_EXCHANGES_LENGTH = 10_000;
 
 /** スレッドの推奨アクションを作るシステムプロンプト。 */
 export const CHAT_RECOMMENDATION_SYSTEM_PROMPT = [
-  "あなたはタスクを進める相棒です。与えられたタスクの情報（名前・説明・状態・進捗メモ・ゴール）と、この会話での利用者と AI のこれまでのやりとりを読み、この会話の続きとして次に AI（Claude Code）に依頼するとよい具体的な作業を提案します。JSON だけを出力します。",
+  "あなたはタスクを進める相棒です。与えられたタスクの情報（名前・説明・状態・進捗メモ）と、この会話での利用者と AI のこれまでのやりとりを読み、この会話の続きとして次に AI（Claude Code）に依頼するとよい具体的な作業を提案します。JSON だけを出力します。",
   "ルール:",
   `- 候補は 0〜${MAX_RECOMMENDED_ACTIONS} 件。役に立つものだけを、優先度の高い順に並べる。提案できることが無ければ空配列`,
   "- すでに終わっている作業・やりとりで断られた作業は提案しない",
@@ -85,10 +85,7 @@ export type ChatExchange = {
 
 /** 提案の材料。 */
 export type ChatRecommendationSource = {
-  task: Pick<
-    TaskRow,
-    "name" | "description" | "status" | "progressNote" | "nextAction"
-  >;
+  task: Pick<TaskRow, "name" | "description" | "status" | "progressNote">;
   /** 古い順。 */
   exchanges: readonly ChatExchange[];
   /** 環境の指示の `<environment>` ブロック（#485）。無ければ空か省略。 */
@@ -127,8 +124,6 @@ export const buildChatRecommendationPrompt = ({
     `状態: ${TASK_STATUS_LABELS[task.status]}`,
     "説明:",
     block(task.description),
-    "ゴール:",
-    block(task.nextAction),
     "進捗メモ:",
     block(task.progressNote),
     "</task>",
@@ -285,7 +280,6 @@ const basisOf = (
         task.description,
         task.status,
         task.progressNote,
-        task.nextAction,
         latestMessageId,
         latestMessageText,
         // 環境の指示が無いときは、前からの印のままにする（作り直さない）

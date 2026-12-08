@@ -51,24 +51,20 @@ describe("タスクのツール（#187）", () => {
     unwrap(
       tasks.updateProgress(task.id, {
         progressNote: "設計を進めた",
-        nextAction: "調査する",
       }),
     );
     const text = unwrap(
       handlers.updateTask({
         status: "in_progress",
-        goal: " API 仕様をレビューする ",
       }),
     );
     expect(text).toContain("状態: 未着手 → 進行中");
-    expect(text).toContain("ゴール: 調査する → API 仕様をレビューする");
     expect(text).not.toContain("進捗メモ");
     const updated = unwrap(tasks.getTask(task.id));
     expect(updated).toMatchObject({
       name: "認可基盤",
       status: "in_progress",
       progressNote: "設計を進めた",
-      nextAction: "API 仕様をレビューする",
     });
 
     expect(unwrap(handlers.updateTask({ name: " 認可基盤 v2 " }))).toContain(
@@ -81,12 +77,12 @@ describe("タスクのツール（#187）", () => {
     const { tasks, task, handlers } = setup();
     expect(reason(handlers.updateTask({}))).toContain("変える項目がありません");
     expect(reason(handlers.updateTask({ name: "  " }))).toContain("name:");
-    expect(reason(handlers.updateTask({ goal: "あ".repeat(4001) }))).toContain(
-      "進捗:",
-    );
+    expect(
+      reason(handlers.updateTask({ progress_note: "あ".repeat(20_001) })),
+    ).toContain("進捗:");
     expect(unwrap(tasks.getTask(task.id))).toMatchObject({
       name: "認可基盤",
-      nextAction: "",
+      progressNote: "",
     });
   });
 

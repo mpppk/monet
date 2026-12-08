@@ -2,7 +2,7 @@
  * タスク概要の「推奨アクション」（#437）。タスクの進捗メモと、タスクのスレッドでのこれまでのやりとりから、
  * 次に AI に依頼するとよい作業を AI で提案する。
  *
- * - 作るのは概要を開いたとき。タスク（名前・説明・状態・進捗メモ・ゴール）かスレッドのやりとりが、
+ * - 作るのは概要を開いたとき。タスク（名前・説明・状態・進捗メモ）かスレッドのやりとりが、
  *   前に作ったときから変わっていれば作り直す（開いていないタスクのために AI を呼ばない）
  * - 作っている間は前の候補を返し、作り終えたら保存する。生成は概要の表示と切り離し、失敗しても
  *   例外を投げない（警告をログに出すだけ。前の候補を残す）
@@ -52,12 +52,12 @@ const MAX_EXCHANGES_LENGTH = 12_000;
 
 /** 推奨アクションを作るシステムプロンプト。 */
 export const RECOMMENDATION_SYSTEM_PROMPT = [
-  "あなたはタスクを進める相棒です。与えられたタスクの情報（進捗メモ・ゴールなど）と、タスクのスレッドでの利用者と AI のこれまでのやりとりを読み、次に AI（Claude Code）に依頼するとよい具体的な作業を提案します。JSON だけを出力します。",
+  "あなたはタスクを進める相棒です。与えられたタスクの情報（説明・進捗メモなど）と、タスクのスレッドでの利用者と AI のこれまでのやりとりを読み、次に AI（Claude Code）に依頼するとよい具体的な作業を提案します。JSON だけを出力します。",
   "ルール:",
   `- 候補は 0〜${MAX_RECOMMENDED_ACTIONS} 件。役に立つものだけを、優先度の高い順に並べる。提案できることが無ければ空配列`,
   "- すでに終わっている作業・やりとりで断られた作業は提案しない",
   `- title: 画面のボタンの横に出す短い名前（${MAX_TITLE_LENGTH} 文字まで）。「〜する」の形で、やることが分かるようにする`,
-  "- prompt: 新しいスレッドの最初のメッセージとして AI にそのまま送る依頼の本文。前のスレッドの内容を知らない AI が読んでも分かるよう、必要な背景（決まったこと・対象・前提）を含めて具体的に書く。タスクの進捗メモとゴールは別に渡るので、繰り返さなくてよい",
+  "- prompt: 新しいスレッドの最初のメッセージとして AI にそのまま送る依頼の本文。前のスレッドの内容を知らない AI が読んでも分かるよう、必要な背景（決まったこと・対象・前提）を含めて具体的に書く。タスクの進捗メモは別に渡るので、繰り返さなくてよい",
   `- reason: 既知の状況に照らして、なぜ今この作業を推奨するのか（${MAX_REASON_LENGTH} 文字まで）`,
   "- 利用者の確認や判断が要る作業は、AI が調べて案を出すところまでを依頼にする",
   ...ENVIRONMENT_RULES,
@@ -89,10 +89,7 @@ export type Exchange = {
 
 /** 提案の材料。 */
 export type RecommendationSource = {
-  task: Pick<
-    TaskRow,
-    "name" | "description" | "status" | "progressNote" | "nextAction"
-  >;
+  task: Pick<TaskRow, "name" | "description" | "status" | "progressNote">;
   /** 古い順。 */
   exchanges: readonly Exchange[];
   /** タスクの関連リンク（#483）。 */
@@ -134,8 +131,6 @@ export const buildRecommendationPrompt = ({
     `状態: ${TASK_STATUS_LABELS[task.status]}`,
     "説明:",
     block(task.description),
-    "ゴール:",
-    block(task.nextAction),
     "進捗メモ:",
     block(task.progressNote),
     ...(links.length === 0
@@ -336,7 +331,6 @@ const basisOf = (
         task.description,
         task.status,
         task.progressNote,
-        task.nextAction,
         latestMessageId,
         // 環境の指示が無いときは、前からの印のままにする（作り直さない）
         ...(environment === "" ? [] : [hashOf(environment)]),

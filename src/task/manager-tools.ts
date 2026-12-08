@@ -14,7 +14,7 @@ import * as z from "zod";
 import { TASK_STATUSES } from "../db/schema.ts";
 import { TaskNotFoundError } from "../db/task-repository.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
-import { taskEditedBy, taskUpdateFields } from "./inputs.ts";
+import { taskEditedBy } from "./inputs.ts";
 import { TASK_MANAGER_MCP_SERVER_NAME } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -62,7 +62,6 @@ export const createTaskManagerToolHandlers = (deps: Deps, chatId: string) => {
       status?: (typeof TASK_STATUSES)[number] | undefined;
       description?: string | undefined;
       progress_note?: string | undefined;
-      goal?: string | undefined;
       edited_by?: string | undefined;
     }) => {
       const { task_id, ...fields } = input;
@@ -117,14 +116,14 @@ export const createTaskManagerMcpServer = (
     tools: [
       tool(
         "get_task",
-        "task_id のタスクの名前・状態・説明・進捗メモ・ゴール・完了期限と、関連リンクを返す。",
+        "task_id のタスクの名前・状態・説明・進捗メモ・完了期限と、関連リンクを返す。",
         { task_id: taskId },
         async (args) => toCallToolResult(handlers.getTask(args)),
         { annotations: { readOnlyHint: true } },
       ),
       tool(
         "update_task",
-        "task_id のタスクの状態・説明・進捗メモ・ゴールを更新する。指定した項目だけを変える。",
+        "task_id のタスクの状態・説明・進捗メモを更新する。指定した項目だけを変える。",
         {
           task_id: taskId,
           status: z
@@ -139,7 +138,6 @@ export const createTaskManagerMcpServer = (
             .string()
             .optional()
             .describe("進捗メモ全体（置き換える）"),
-          goal: taskUpdateFields.nextAction.describe("ゴール（置き換える）"),
         },
         async (args) => toCallToolResult(handlers.updateTask(args)),
       ),

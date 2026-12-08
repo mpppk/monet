@@ -38,7 +38,6 @@ import {
   THREAD_WORK_SUMMARY_MODEL,
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "../../src/chat/thread-work-summary.ts";
-import { createStoppedGoalClearer } from "../../src/task/clear-stopped-goal.ts";
 
 /** E2E のサーバで同時に生成できる会話の数。 */
 const E2E_MAX_CONCURRENT = 3;
@@ -55,7 +54,6 @@ import {
 import { createClaudeStatus } from "../../src/claude/status.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
-import { createGoalRunRepository } from "../../src/db/goal-run-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
@@ -98,7 +96,6 @@ import {
   createTaskToolServers,
   describeTaskToolApproval,
 } from "../../src/task/chat-tools.ts";
-import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
 import {
   createLinkLabeler,
   LINK_LABEL_MODEL,
@@ -155,7 +152,7 @@ import {
 import { createWikiToolServers } from "../../src/wiki/tools.ts";
 import { TEST_AGENTS } from "../helpers/context.ts";
 import { createFakeSessions } from "../helpers/fake-sessions.ts";
-import { createScriptedQuery, goalVerdicts } from "./scripted-query.ts";
+import { createScriptedQuery } from "./scripted-query.ts";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 45200);
 export const E2E_TOKEN = "e2e-token";
@@ -165,7 +162,6 @@ const NO_AUTH = process.env.E2E_NO_AUTH === "1";
 const opened = openDatabase(":memory:");
 if (Result.isFailure(opened)) throw opened.error;
 const chats = createChatRepository(opened.value.db);
-const goalRunRepository = createGoalRunRepository(opened.value.db);
 // タスクの更新イベント（#313）
 const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
 let dispatchTaskEvents: ((chatId: string) => void) | undefined;
@@ -216,9 +212,16 @@ const codexRateLimitSnapshot = (step: number) => {
   );
 };
 let queueDispatcher: QueueDispatcher | undefined;
-let goalRuns: GoalRuns | undefined;
 const autoStarts = createTaskAutoStartRepository(opened.value.db);
 let autoStarter: TaskAutoStarter | undefined;
+const requestAutoStart = createAutoStartRequester({
+  enabled: () => {
+    const enabled = preferences.startGoalOnCreate();
+    return Result.isSuccess(enabled) && enabled.value;
+  },
+  autoStarts,
+  onRequested: (taskId) => void autoStarter?.start(taskId),
+});
 // タブの知らせが短い間隔で切れるようにし、前のテストのタブをすぐにアクティブでないとみなす（#350）
 const presence = createPresence({ ttlMs: 3000 });
 const notifyAnswer = createAnswerNotifier({
@@ -230,7 +233,6 @@ const approvals = createApprovalBroker({
   onPendingChange: (chatId, count) => {
     chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
     presence.onApprovalCount(chatId, count);
-    goalRuns?.onPendingChange(chatId, count);
   },
   describe: describeTaskToolApproval({ tasks, environments }),
 });
@@ -323,18 +325,6 @@ const chatService = createChatService({
   chats,
   registry,
   approvals,
-  clearStoppedGoal: createStoppedGoalClearer({
-    runs: goalRunRepository,
-    clear: async ({ model, cwd, sessionId, signal }) =>
-      (
-        await generateText({
-          model: createClaudeCode({ cwd, query })(model),
-          prompt: "/goal clear",
-          providerOptions: { "claude-code": { sessionId } },
-          abortSignal: signal,
-        })
-      ).text,
-  }),
   languageModel: (modelId, options) =>
     createClaudeCode({
       cwd: "/e2e",
@@ -355,14 +345,7 @@ const chatService = createChatService({
     wiki,
     tags: createTagRepository(opened.value.db),
     // 「タスク作成時に作業を開始」を、会話のツールで作ったタスクにも適用する（#503）
-    requestAutoStart: createAutoStartRequester({
-      enabled: () => {
-        const enabled = preferences.startGoalOnCreate();
-        return Result.isSuccess(enabled) && enabled.value;
-      },
-      autoStarts,
-      onRequested: (taskId) => void autoStarter?.start(taskId),
-    }),
+    requestAutoStart,
   }),
   chatTools: createTaskManagerToolServers({
     tasks,
@@ -382,14 +365,10 @@ const chatService = createChatService({
     const directories = tasks.additionalDirectoriesOf(taskId);
     return Result.isSuccess(directories) ? directories.value : [];
   },
-  onRunnerStart: (chatId) => {
-    goalRuns?.onRunnerStart(chatId);
-  },
   onRunnerFinish: (chatId, outcome, automatic) => {
     queueDispatcher?.onRunnerFinish(chatId, automatic ? "success" : outcome);
     if (automatic) return;
     if (outcome === "success") autoCompaction.refresh(chatId);
-    void goalRuns?.onRunnerFinish(chatId, outcome);
   },
   onAnswerComplete: (event) => void writeTermPages(event),
   // 回答完了の通知（#495）。E2E ではサーバの通知（osascript）は出さず、タブのブラウザ通知だけを確かめる
@@ -551,23 +530,10 @@ const draftTask = createTaskDrafter({
   generate: async (prompt) =>
     (await generateText({ model: taskDraftModel, prompt })).text,
 });
-goalRuns = createGoalRuns({
-  tasks,
-  chats,
-  environments,
-  goalRuns: goalRunRepository,
-  preferences,
-  chatService,
-  readVerdict: async (sessionId) =>
-    goalVerdicts.get(sessionId) ?? { kind: "none", reason: "" },
-  cwd: "/e2e",
-});
-const goalRunService = goalRuns;
 autoStarter = createTaskAutoStarter({
   autoStarts,
   tasks,
   hasCapacity: () => Result.isSuccess(registry.canStart(crypto.randomUUID())),
-  startGoal: (taskId) => goalRunService.start(taskId),
   startRecommendation: createRecommendationStarter({
     recommendations,
     preferences,
@@ -582,11 +548,7 @@ setInterval(() => void startedAutoStarter.poll(), 1_000).unref();
 const backgroundTaskDraft = createBackgroundTaskDraftService({
   tasks,
   draftTask,
-  goalRuns: goalRunService,
-  startGoalOnCreate: () => {
-    const enabled = preferences.startGoalOnCreate();
-    return Result.isSuccess(enabled) && enabled.value;
-  },
+  requestAutoStart,
   onTaskUpdated: (taskId) => void autoTag(taskId),
   onUnlabeledLink: (link) => void labelLink(link),
 });
@@ -682,7 +644,6 @@ const started = startServer({
       generate: async (prompt) =>
         (await generateText({ model: threadRetitleModel, prompt })).text,
     }),
-    goalRuns: goalRunService,
     taskEvents,
     presence,
     wikiHistory,

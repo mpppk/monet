@@ -79,14 +79,13 @@ describe("tasks", () => {
 });
 
 describe("アーカイブ（#241）", () => {
-  test("アーカイブして復元しても、状態・環境・ゴール・リンク・スレッドの所属が残る", async () => {
+  test("アーカイブして復元しても、状態・環境・リンク・スレッドの所属が残る", async () => {
     const { client } = await setup();
     const task = await client.tasks.create({ name: "認可基盤" });
     await client.tasks.updateProgress({
       id: task.id,
       status: "on_hold",
       progressNote: "レビュー待ち",
-      nextAction: "PR を出す",
     });
     await client.links.create({
       taskId: task.id,
@@ -118,7 +117,6 @@ describe("アーカイブ（#241）", () => {
       archivedAt: null,
       status: "on_hold",
       progressNote: "レビュー待ち",
-      nextAction: "PR を出す",
       environmentId: task.environmentId,
       wikiId: task.wikiId,
     });

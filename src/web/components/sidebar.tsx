@@ -601,11 +601,11 @@ export const Sidebar = ({
     pageId: string,
     environmentWiki?: boolean,
   ) => void;
-  /** タスクを作る（タグ・説明・ゴール・関連リンクも。#395・#402）。 */
+  /** タスクを作る（タグ・説明・関連リンクも。#395・#402）。 */
   onCreateTask: (input: NewTaskInput) => Promise<void>;
   /** URL からタスクの下書きを作る（#402）。 */
   onDraftTaskFromUrl?: ((url: string) => Promise<TaskDraftResult>) | undefined;
-  /** ゴールがあれば、作成と同時にゴールの実行を始める設定か（#402）。 */
+  /** 作成と同時に推奨アクションの自動実行を始める設定か（#402・#483・#607）。 */
   startGoalOnCreate?: boolean | undefined;
   onCreateEnvironment: (input: EnvironmentInput) => Promise<void>;
   onUpdateEnvironment: (

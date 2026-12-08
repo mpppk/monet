@@ -1579,12 +1579,12 @@ test("タスク管理スレッドはタスクごとにあり、更新イベン�
   ).toHaveCount(0);
   await general.getByRole("button", { name: "閉じる" }).click();
 
-  // A: カンバンで状態を変える → タスク画面でゴールを変える（自動保存）。B: 状態を変える
+  // A: カンバンで状態を変える → タスク画面で進捗メモを変える（自動保存）。B: 状態を変える
   await openTaskList(page);
   await card(page, "イベント元A").dragTo(column(page, "進行中"));
   await expect(column(page, "進行中")).toContainText("イベント元A");
   await openTask(page, "イベント元A");
-  await page.getByRole("textbox", { name: "ゴール" }).fill("同期が終わる");
+  await page.getByRole("textbox", { name: "進捗メモ" }).fill("同期が終わる");
   await expectProgressSaved(page);
   await openTask(page, "イベント元B");
   await page
@@ -1661,43 +1661,6 @@ test("タスク管理スレッドはタスクごとにあり、更新イベン�
   await openManagerThread(page);
   await idle(page);
   await expect(questions).toHaveCount(3);
-});
-
-test("ゴールの実行による状態の変化も、そのタスクのタスク管理スレッドに届く（#313・#391）", async ({
-  page,
-}) => {
-  await open(page);
-  await setTaskEvents(page, true);
-  await createTask(page, "ゴールのイベント");
-  await page
-    .getByRole("textbox", { name: "ゴール" })
-    .fill("テストがすべて通る");
-  await expectProgressSaved(page);
-  await finishEditing(page);
-  const panel = page.getByRole("region", { name: "ゴールの実行" });
-  await panel.getByRole("button", { name: "実行" }).click();
-  await expect(
-    page.getByText("ゴールに向けた作業が終わりました。"),
-  ).toBeVisible();
-  await idle(page);
-  await openTask(page, "ゴールのイベント");
-  await expect(page.getByRole("combobox", { name: "状態" })).toHaveValue(
-    "done",
-  );
-
-  // ゴール（タスク画面）→ 進行中（ゴールの実行）→ 完了（ゴールの実行）が順に届く
-  await openManagerThread(page);
-  const questions = page.locator("[data-user-message]");
-  await expect(questions).toHaveCount(3, { timeout: 15_000 });
-  await idle(page);
-  await expect(questions.nth(0)).toContainText('"source": "task_screen"');
-  await expect(questions.nth(1)).toContainText('"source": "goal_run"');
-  await expect(questions.nth(1)).toContainText('"after": "in_progress"');
-  await expect(questions.nth(2)).toContainText('"source": "goal_run"');
-  await expect(questions.nth(2)).toContainText('"after": "done"');
-
-  // 後のテストに影響しないよう止める（E2E のサーバは DB を共有する）
-  await setTaskEvents(page, false);
 });
 
 test("状態の変更は monet がすぐ保存して画面に出し、AI の応答を待たない。後処理が失敗しても保存した状態は残る（#391）", async ({
@@ -3352,7 +3315,7 @@ test("タスク内のスレッドでは、保存したタスクの情報が Clau
     label: "進行中",
   });
   await page
-    .getByRole("textbox", { name: "ゴール" })
+    .getByRole("textbox", { name: "進捗メモ" })
     .fill("API 仕様をレビューする");
   await expectProgressSaved(page);
   await page
@@ -3371,7 +3334,7 @@ test("タスク内のスレッドでは、保存したタスクの情報が Clau
   await newChat(page);
   await send(
     page,
-    "このタスクのゴールと、関連リンクを教えて。タスクの情報を教えて",
+    "このタスクの進捗メモと、関連リンクを教えて。タスクの情報を教えて",
   );
   const answer = page.locator("[data-assistant-message]").last();
   await expect(answer).toContainText("タスク名: タスク情報の検証");
@@ -3395,9 +3358,9 @@ test("チャットからタスクの進捗と関連リンクを更新し、タ�
   await open(page);
   await createTask(page, "ツール更新の検証");
   const status = page.getByRole("combobox", { name: "状態" });
-  const nextAction = page.getByRole("textbox", { name: "ゴール" });
+  const note = page.getByRole("textbox", { name: "進捗メモ" });
   const links = page.getByRole("list", { name: "関連リンク" });
-  await page.getByRole("textbox", { name: "進捗メモ" }).fill("設計を進めた");
+  await note.fill("設計を進めた");
   await expectProgressSaved(page);
 
   await newChat(page);
@@ -3415,10 +3378,7 @@ test("チャットからタスクの進捗と関連リンクを更新し、タ�
   // 指定した項目だけがタスク画面に反映される
   await openTask(page, "ツール更新の検証");
   await expect(status).toHaveValue("in_progress");
-  await expect(nextAction).toHaveValue("API 仕様をレビューする");
-  await expect(page.getByRole("textbox", { name: "進捗メモ" })).toHaveValue(
-    "設計を進めた",
-  );
+  await expect(note).toHaveValue("API 仕様をレビューする");
   await expect(links.getByRole("link")).toHaveCount(1);
   await expect(links.getByRole("link", { name: /仕様書/ })).toHaveAttribute(
     "href",
@@ -3543,31 +3503,28 @@ test("入力欄の左下の環境名から、左ペインを閉じていても�
   ).toBeVisible();
 });
 
-/** ゴール・進捗メモの自動保存（#301）が終わるまで待つ。 */
+/** 進捗メモの自動保存（#301）が終わるまで待つ。 */
 const expectProgressSaved = (page: Page) =>
   expect(
     page.getByRole("region", { name: "進捗" }).locator("[data-save-state]"),
   ).toHaveText("保存しました");
 
-test("ゴールと進捗メモは保存ボタンなしで自動保存し、移動・状態変更・実行の前にも保存する（#301）", async ({
+test("進捗メモは保存ボタンなしで自動保存し、移動・状態変更の前にも保存する（#301）", async ({
   page,
 }) => {
   await open(page);
   const progress = page.getByRole("region", { name: "進捗" });
-  const goal = page.getByRole("textbox", { name: "ゴール" });
   const note = page.getByRole("textbox", { name: "進捗メモ" });
   const status = page.getByRole("combobox", { name: "状態" });
-  const panel = page.getByRole("region", { name: "ゴールの実行" });
   await createTask(page, "自動保存");
   await expect(page.getByRole("button", { name: "進捗を保存" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "ゴール" })).toHaveCount(0);
 
   // 入力が止まると保存し、開き直しても残る
-  await goal.fill("自動保存のゴール");
   await note.fill("自動保存のメモ");
   await expectProgressSaved(page);
   await page.reload();
   await editTask(page);
-  await expect(goal).toHaveValue("自動保存のゴール");
   await expect(note).toHaveValue("自動保存のメモ");
 
   // 空欄にしたのも保存する
@@ -3584,12 +3541,12 @@ test("ゴールと進捗メモは保存ボタンなしで自動保存し、移�
   await expect(note).toHaveValue("移動する直前のメモ");
 
   // 編集してすぐ状態を変えても、両方とも保存している
-  await goal.fill("状態を変える直前のゴール");
+  await note.fill("状態を変える直前のメモ");
   await status.selectOption({ label: "保留" });
   await expectProgressSaved(page);
   await page.reload();
   await editTask(page);
-  await expect(goal).toHaveValue("状態を変える直前のゴール");
+  await expect(note).toHaveValue("状態を変える直前のメモ");
   await expect(status).toHaveValue("on_hold");
 
   // 保存に失敗したら入力を残し、再試行で保存する
@@ -3607,18 +3564,6 @@ test("ゴールと進捗メモは保存ボタンなしで自動保存し、移�
   await page.reload();
   await editTask(page);
   await expect(note).toHaveValue("失敗しても残るメモ");
-
-  // 編集モードでは実行できない（#392）。ゴールを編集してすぐ「編集を終了」すると、
-  // 保存してから閲覧モードに戻り、編集後のゴールで実行できる
-  await goal.fill("すぐに実行するゴール");
-  await expect(panel.getByRole("button", { name: /実行$/ })).toHaveCount(0);
-  await finishEditing(page);
-  await panel.getByRole("button", { name: "実行" }).click();
-  await expect(page).toHaveURL(/\/c\/.+/);
-  await expect(page.getByText("Goal set: すぐに実行するゴール")).toBeVisible();
-  await idle(page);
-  await openTask(page, "自動保存");
-  await expect(goal).toHaveValue("すぐに実行するゴール");
 });
 
 test("新しいタスクの名前に URL を入れて作成するとバックグラウンドで項目を自動入力し、読めなくても URL を残して手入力できる（#402・#465）", async ({
@@ -3672,16 +3617,13 @@ test("新しいタスクの名前に URL を入れて作成するとバックグ
     .getAttribute("data-task-id");
   expect(firstId).toBeTruthy();
   const firstItem = tree.locator(`li[data-task-id="${firstId}"]`);
-  // バックグラウンドでタイトル・説明・ゴール・関連リンク・環境が反映される
+  // バックグラウンドでタイトル・説明・関連リンク・環境が反映される
   await expect(firstItem).toContainText("ログイン失敗時の 500 エラーを直す", {
     timeout: 10_000,
   });
   await openTaskOverview(firstItem);
   await expect(field("description")).toHaveText(
-    "パスワードを間違えると 500 エラーになると、Slack で依頼があった。",
-  );
-  await expect(field("goal")).toHaveText(
-    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
+    "パスワードを間違えると 500 エラーになると、Slack で依頼があった。パスワードを間違えたとき、500 ではなくエラーメッセージが表示される状態にする。",
   );
   await expect(
     page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
@@ -3741,9 +3683,6 @@ test("新しいタスクの名前に URL を入れて作成するとバックグ
   });
   await openTaskOverview(secondItem);
   await expect(field("description")).toHaveText("自分で書いた説明");
-  await expect(field("goal")).toHaveText(
-    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
-  );
 
   // 読めないリンクは、作成済みタスクと元の URL を残し、タスク概要で理由を出して手入力できる
   const PRIVATE = "https://private.example.com/x";
@@ -3763,7 +3702,7 @@ test("新しいタスクの名前に URL を入れて作成するとバックグ
   ).toHaveAttribute("href", PRIVATE);
 });
 
-test("「タスク作成時に作業を開始」がオンなら、ゴール付きのタスクはゴールの実行を、ゴールが空のタスクは推奨アクションの 1 件目を、作った直後に始める（#402・#483）", async ({
+test("「タスク作成時に作業を開始」がオンなら、タスクを作った直後に推奨アクションの 1 件目を始める（#402・#483・#607）", async ({
   page,
 }) => {
   await open(page);
@@ -3776,52 +3715,40 @@ test("「タスク作成時に作業を開始」がオンなら、ゴール付�
   await general.getByRole("button", { name: "閉じる" }).click();
 
   const dialog = page.getByRole("dialog", { name: "新しいタスク" });
-  const create = async (taskName: string, goal: string) => {
+  const create = async (taskName: string) => {
     await page
       .getByRole("button", { name: "新しいタスク", exact: true })
       .click();
+    await expect(
+      dialog.getByRole("textbox", { name: "タスクのゴール" }),
+    ).toHaveCount(0);
     await dialog.getByRole("textbox", { name: "タスクの名前" }).fill(taskName);
     await dialog
       .getByRole("combobox", { name: "タスクの環境" })
       .selectOption({ label: "新しい環境を作る（起動したディレクトリ）" });
-    await dialog.getByRole("textbox", { name: "タスクのゴール" }).fill(goal);
     await expect(dialog).toContainText(
-      goal !== ""
-        ? "作成すると、このゴールに向けて Claude が作業を始めます"
-        : "ゴールが空なので、作成すると推奨アクションを作り、その 1 件目で Claude が作業を始めます",
+      "作成すると推奨アクションを作り、その 1 件目で作業を始めます",
     );
     await dialog.getByRole("button", { name: "作成" }).click();
     await expect(page).toHaveURL(/\/t\/.+/);
   };
 
-  // ゴールがあれば、作ったあとすぐにタスクのスレッドで /goal が始まる
-  await create("作成と同時に実行", "テストがすべて通る");
-  const runState = page.getByTestId("goal-run-state");
-  await expect(runState).toBeVisible({ timeout: 10_000 });
-  await expect(runState).toHaveText("達成", { timeout: 15_000 });
   const threads = page.getByRole("region", { name: "最近のスレッド" });
-  await expect(threads.getByText(/^\/goal テストがすべて通る/)).toHaveCount(1);
-
-  // ゴールが空なら、推奨アクションを作り、1 件目の依頼を送った新しいスレッドを作る（#483）
-  await create("ゴールなしで作成", "");
+  // 推奨アクションを作り、1 件目の依頼を送った新しいスレッドを作る（#483）
+  await create("自動で作成");
+  await expect(page.getByRole("heading", { name: "自動で作成" })).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "ゴールなしで作成" }),
-  ).toBeVisible();
-  await expect(runState).toHaveCount(0);
-  await expect(
-    threads.getByText(
-      /^推奨アクション: ゴールなしで作成 の残りの作業を洗い出して/,
-    ),
+    threads.getByText(/^推奨アクション: 自動で作成 の残りの作業を洗い出して/),
   ).toHaveCount(1, { timeout: 10_000 });
   // 作った候補は概要の推奨アクションにも出す
   await expect(
     page.getByRole("main").getByRole("region", { name: "推奨アクション" }),
-  ).toContainText("ゴールなしで作成 の残りの作業を洗い出す", {
+  ).toContainText("自動で作成 の残りの作業を洗い出す", {
     timeout: 10_000,
   });
 
   // 候補が無ければタスクだけを残し、始められなかった理由を出す
-  await create("推奨なしで作成", "");
+  await create("推奨なしで作成");
   await expect(
     page.getByRole("heading", { name: "推奨なしで作成" }),
   ).toBeVisible();
@@ -3905,9 +3832,6 @@ test("タスクの概要は閲覧モードで開き、「編集」で入力欄�
     .getByRole("combobox", { name: "状態", exact: true })
     .selectOption({ label: "進行中" });
   await page.getByRole("combobox", { name: "優先度" }).selectOption("high");
-  await page
-    .getByRole("textbox", { name: "ゴール" })
-    .fill("設計資料がレビューされる");
   await page.getByRole("textbox", { name: "進捗メモ" }).fill("案を 2 つ出した");
   await page
     .getByRole("textbox", { name: "URL" })
@@ -3931,12 +3855,11 @@ test("タスクの概要は閲覧モードで開き、「編集」で入力欄�
   );
   await expect(field("status")).toContainText("進行中");
   await expect(field("priority")).toHaveText("高");
-  await expect(field("goal")).toHaveText("設計資料がレビューされる");
   await expect(field("progressNote")).toHaveText("案を 2 つ出した");
   await expect(field("dueDate")).toHaveCount(0);
   await expect(main.getByRole("button", { name: /を編集$/ })).toHaveCount(0);
   await expect(main.getByRole("button", { name: /を削除$/ })).toHaveCount(0);
-  // リンク・新しいスレッド・Wiki・ゴールの実行は閲覧モードでも使える
+  // リンク・新しいスレッド・Wiki は閲覧モードでも使える
   await expect(page.getByRole("link", { name: /設計資料/ })).toHaveAttribute(
     "href",
     "https://example.com/design",
@@ -3945,16 +3868,11 @@ test("タスクの概要は閲覧モードで開き、「編集」で入力欄�
     main.getByRole("button", { name: "新しいスレッド", exact: true }),
   ).toBeEnabled();
   await expect(main.getByRole("button", { name: "Wiki を開く" })).toBeVisible();
-  await expect(
-    page
-      .getByRole("region", { name: "ゴールの実行" })
-      .getByRole("button", { name: "実行" }),
-  ).toBeEnabled();
 
   // 開き直しても閲覧モード
   await page.reload();
   await expect(edit).toBeVisible();
-  await expect(field("goal")).toHaveText("設計資料がレビューされる");
+  await expect(field("progressNote")).toHaveText("案を 2 つ出した");
   await expect(inputs).toHaveCount(0);
 
   // 保存に失敗したら編集モードのまま、入力と再試行を出す
@@ -3994,17 +3912,6 @@ test("タスクの概要は閲覧モードで開き、「編集」で入力欄�
   await finish.click();
   await expect(edit).toBeVisible();
 
-  // 閲覧モードのまま、保存済みのゴールで実行できる
-  await page
-    .getByRole("region", { name: "ゴールの実行" })
-    .getByRole("button", { name: "実行" })
-    .click();
-  await expect(page).toHaveURL(/\/c\/.+/);
-  await expect(
-    page.getByText("Goal set: 設計資料がレビューされる"),
-  ).toBeVisible();
-  await idle(page);
-
   // 空の任意の項目は、閲覧モードでは省く
   await createTask(page, "まだ空のタスク");
   await finish.click();
@@ -4014,7 +3921,6 @@ test("タスクの概要は閲覧モードで開き、「編集」で入力欄�
     0,
   );
   await expect(main.getByRole("heading", { name: "タグ" })).toHaveCount(0);
-  await expect(field("goal")).toHaveCount(0);
   await expect(field("progressNote")).toHaveCount(0);
   await expect(field("priority")).toHaveCount(0);
   await expect(field("status")).toContainText("未着手");
@@ -4029,16 +3935,13 @@ test("タスクの進捗を記録し、一覧で状態ごとに確認できる",
   await expect(status).toHaveValue("not_started");
   await expect(progress).toContainText("最終更新: —");
 
-  // 状態はすぐ保存、ゴール・進捗メモは入力が止まったら自動で保存（#301）
+  // 状態はすぐ保存、進捗メモは入力が止まったら自動で保存（#301）
   await status.selectOption({ label: "進行中" });
   await expect(progress).not.toContainText("最終更新: —");
   await page
-    .getByRole("textbox", { name: "ゴール" })
-    .fill("検証環境で権限モデルを試す");
-  await page
     .getByRole("textbox", { name: "進捗メモ" })
     .fill("設計と調査を複数のスレッドで進めた");
-  // 状態の保存で「保存しました」がすでに出ているので、ゴール・進捗メモの自動保存が終わったことは
+  // 状態の保存で「保存しました」がすでに出ているので、進捗メモの自動保存が終わったことは
   // サーバで確かめ、その最終更新が画面に出るのを待つ（表示を先に読むと、状態の保存の時刻を読むことがある）
   const taskId = /\/t\/([^/]+)$/.exec(new URL(page.url()).pathname)?.[1];
   let savedAt: string | undefined;
@@ -4068,7 +3971,7 @@ test("タスクの進捗を記録し、一覧で状態ごとに確認できる",
   // 別のタスクには反映されない
   await createTask(page, "進捗B");
   await expect(status).toHaveValue("not_started");
-  await expect(page.getByRole("textbox", { name: "ゴール" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "進捗メモ" })).toHaveValue("");
 
   // スレッドで会話を続けても、状態と最終更新は変わらない
   await openTask(page, "進捗A");
@@ -4079,10 +3982,9 @@ test("タスクの進捗を記録し、一覧で状態ごとに確認できる",
   await expect(status).toHaveValue("in_progress");
   await expect(progress.getByText(/最終更新:/)).toHaveText(updatedText);
 
-  // カンバンで状態ごとの列に並び、カードにゴールを出す（#195）
+  // カンバンで状態ごとの列に並ぶ（#195）
   await openTaskList(page);
   await expect(page).toHaveURL(/\/tasks$/);
-  await expect(card(page, "進捗A")).toContainText("検証環境で権限モデルを試す");
   await expect(column(page, "進行中")).toContainText("進捗A");
   await expect(column(page, "未着手")).toContainText("進捗B");
 
@@ -4119,7 +4021,7 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
 
   await createTask(page, "整理A");
   await status.selectOption({ label: "保留" });
-  await page.getByRole("textbox", { name: "ゴール" }).fill("リリースを待つ");
+  await page.getByRole("textbox", { name: "進捗メモ" }).fill("リリースを待つ");
   await expectProgressSaved(page);
   await page
     .getByRole("textbox", { name: "URL" })
@@ -4151,7 +4053,6 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await expect(item).toContainText("整理A");
   await expect(item).toContainText("保留");
   await expect(item).toContainText("スレッド 1 件");
-  await expect(item).toContainText("リリースを待つ");
   await item.getByRole("button", { name: "整理A", exact: true }).click();
   await expect(page).toHaveURL(/\/t\/[^/]+$/);
   const taskUrl = page.url();
@@ -4160,7 +4061,7 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await expect(page.locator('[data-task-field="status"]')).toContainText(
     "保留",
   );
-  await expect(page.locator('[data-task-field="goal"]')).toHaveText(
+  await expect(page.locator('[data-task-field="progressNote"]')).toHaveText(
     "リリースを待つ",
   );
   await editTask(page);
@@ -4186,7 +4087,7 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await expect(taskRow(page, "整理A")).toBeVisible();
   await editTask(page);
   await expect(status).toHaveValue("on_hold");
-  await expect(page.getByRole("textbox", { name: "ゴール" })).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "進捗メモ" })).toHaveValue(
     "リリースを待つ",
   );
   await expect(taskItem(page, "整理A")).toContainText("アーカイブ前の質問");
@@ -4716,143 +4617,6 @@ test("スヌーズを開くと、タスクに書いてある日時を終了日�
     await snooze.getByRole("button", { name: "スヌーズを保存" }).click();
     await expect(snooze).toContainText("2099/1/2 9:30:00 に「未着手」へ変更");
   }
-});
-
-test("ゴールの「実行」「停止」は閲覧モードでゴールの本文の横に出し、編集モードでは「実行」を出さない（#392）", async ({
-  page,
-}) => {
-  const main = page.getByRole("main");
-  const goalRow = main.locator("dd", {
-    has: page.locator('[data-task-field="goal"]'),
-  });
-  const run = page.getByRole("region", { name: "ゴールの実行" });
-
-  await open(page);
-  await createTask(page, "ゴールの横の実行");
-  await page
-    .getByRole("textbox", { name: "ゴール" })
-    .fill("要確認が必要な作業を終える");
-  await expectProgressSaved(page);
-  // 編集モードでは「実行」「再実行」を出さない
-  await expect(main.getByRole("button", { name: /実行$/ })).toHaveCount(0);
-
-  // 閲覧モードに戻ると、保存済みのゴールの横に「実行」が出る。独立した見出しは無い
-  await finishEditing(page);
-  await expect(goalRow.getByRole("button", { name: "実行" })).toBeVisible();
-  await expect(main.getByText("ゴールの実行", { exact: true })).toHaveCount(0);
-  await goalRow.getByRole("button", { name: "実行" }).click();
-  await expect(page).toHaveURL(/\/c\/.+/);
-  await expect(page.getByText("どちらの方針で進めますか？")).toBeVisible();
-  await idle(page);
-
-  // 実行中は、ゴールの近くから停止・スレッドへの移動ができる
-  await rowAction(
-    taskRow(page, "ゴールの横の実行"),
-    "「ゴールの横の実行」の概要を開く",
-  );
-  await expect(goalRow.getByTestId("goal-run-state")).toHaveText("要確認");
-  await expect(goalRow.getByRole("button", { name: "停止" })).toBeVisible();
-  await expect(
-    goalRow.getByRole("button", { name: "実行中のスレッドを開く" }),
-  ).toBeVisible();
-  // 編集モードでも停止はできるが、「実行」「再実行」は出さない
-  await editTask(page);
-  await expect(run.getByRole("button", { name: "停止" })).toBeVisible();
-  await expect(main.getByRole("button", { name: /実行$/ })).toHaveCount(0);
-  await run.getByRole("button", { name: "停止" }).click();
-  await expect(run.getByTestId("goal-run-state")).toHaveText("停止");
-  await expect(main.getByRole("button", { name: /実行$/ })).toHaveCount(0);
-  // 閲覧モードに戻ると「再実行」できる
-  await finishEditing(page);
-  await expect(goalRow.getByRole("button", { name: "再実行" })).toBeEnabled();
-});
-
-test("ゴールを実行すると /goal のスレッドを作って開き、実行状況でタスクの進捗を自動で更新する（#198）", async ({
-  page,
-}) => {
-  const status = page.getByRole("combobox", { name: "状態" });
-  const panel = page.getByRole("region", { name: "ゴールの実行" });
-  const runState = panel.getByTestId("goal-run-state");
-  /** ゴールを保存して実行し、作られたスレッドに移る。 */
-  const runGoal = async (task: string, goal: string) => {
-    await createTask(page, task);
-    await page.getByRole("textbox", { name: "ゴール" }).fill(goal);
-    await expectProgressSaved(page);
-    await finishEditing(page);
-    await panel.getByRole("button", { name: "実行" }).click();
-    await expect(page).toHaveURL(/\/c\/.+/);
-    await expect(page.getByText(`Goal set: ${goal}`)).toBeVisible();
-  };
-
-  await open(page);
-  // 達成を確認すると完了
-  await runGoal("ゴール達成の検証", "テストがすべて通る");
-  await expect(
-    page.getByText("ゴールに向けた作業が終わりました。"),
-  ).toBeVisible();
-  await idle(page);
-  await openTask(page, "ゴール達成の検証");
-  await expect(runState).toHaveText("達成");
-  await expect(status).toHaveValue("done");
-  await expect(panel.getByTestId("goal-run-reason")).toHaveText(
-    "条件を満たしました",
-  );
-  // 実行のスレッドはタスクに属し、タスクから開ける
-  await panel
-    .getByRole("button", { name: "直近の実行のスレッドを開く" })
-    .click();
-  await expect(page.getByText("Goal set: テストがすべて通る")).toBeVisible();
-
-  // 判定できないまま止まると要確認。スレッドで答えて再開すると進行中に戻り、達成で完了
-  await runGoal("ゴール要確認の検証", "要確認が必要な作業を終える");
-  await expect(page.getByText("どちらの方針で進めますか？")).toBeVisible();
-  await idle(page);
-  await openTask(page, "ゴール要確認の検証");
-  await expect(runState).toHaveText("要確認");
-  await expect(status).toHaveValue("needs_review");
-  await expect(panel.getByTestId("goal-run-reason")).toContainText(
-    "判定できないまま止まりました",
-  );
-  // 要確認の間も多重に起動しない
-  await expect(panel.getByRole("button", { name: "停止" })).toBeVisible();
-  await expect(panel.getByRole("button", { name: /実行$/ })).toHaveCount(0);
-  await panel.getByRole("button", { name: "実行中のスレッドを開く" }).click();
-  await send(page, "方針A で進めて");
-  await expect(
-    page.getByText("方針A で進めて、ゴールを達成しました。"),
-  ).toBeVisible();
-  await idle(page);
-  await openTask(page, "ゴール要確認の検証");
-  await expect(runState).toHaveText("達成");
-  await expect(status).toHaveValue("done");
-
-  // 達成不能なら保留にして理由を出し、再実行できる
-  await runGoal("ゴール不能の検証", "不可能な条件を満たす");
-  await idle(page);
-  await openTask(page, "ゴール不能の検証");
-  await expect(runState).toHaveText("達成できず");
-  await expect(status).toHaveValue("on_hold");
-  await expect(panel.getByTestId("goal-run-reason")).toHaveText(
-    "条件が矛盾しているため達成できません",
-  );
-  await finishEditing(page);
-  await expect(panel.getByRole("button", { name: "再実行" })).toBeEnabled();
-
-  // ツールの承認待ちは要確認。カンバンの要確認の列にも出る。承認すると進み、達成で完了
-  await runGoal("ゴール承認の検証", "承認が必要な作業を終える");
-  const approval = page.getByRole("region", { name: "ツール実行の承認" });
-  await expect(approval).toBeVisible();
-  await openTaskList(page);
-  await expect(column(page, "要確認")).toContainText("ゴール承認の検証");
-  await page.goBack();
-  await approval.getByRole("button", { name: "許可" }).click();
-  await expect(
-    page.getByText("ゴールに向けた作業が終わりました。"),
-  ).toBeVisible();
-  await idle(page);
-  await openTask(page, "ゴール承認の検証");
-  await expect(runState).toHaveText("達成");
-  await expect(status).toHaveValue("done");
 });
 
 test("回答から分岐し、同じスレッドの中で会話を切り替えて続けられる", async ({
@@ -8821,10 +8585,8 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   });
   const branches = branchMenu(page);
 
-  // タスク・ゴール・関連リンク・Wiki ノートを用意する
+  // タスク・関連リンク・Wiki ノートを用意する
   await createTask(page, "詳細の検証");
-  await page.getByRole("textbox", { name: "ゴール" }).fill("詳細を確かめる");
-  await expectProgressSaved(page);
   await page
     .getByRole("textbox", { name: "URL" })
     .last()
@@ -8855,7 +8617,6 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   // まだ回答が無いので、キャッシュの内訳は出さない（#516）
   await expect(details.getByTestId("prompt-cache-breakdown")).toHaveCount(0);
   await expect(details).toContainText("詳細の検証");
-  await expect(details).toContainText("詳細を確かめる");
   await expect(details.getByRole("link", { name: "仕様" })).toHaveAttribute(
     "href",
     "https://example.com/spec",
@@ -12152,7 +11913,7 @@ test("URL でタスクを作ると完了前にダイアログが閉じて作業�
   ).toHaveCount(2);
 });
 
-test("URL 自動入力中の手動編集を保持し、失敗後の再試行でも重複せず、自動開始オンなら保存後にゴールを 1 回実行する（#465）", async ({
+test("URL 自動入力中の手動編集を保持し、失敗後の再試行でも重複せず、自動開始オンなら保存後に推奨アクションを 1 回実行する（#465・#607）", async ({
   page,
 }) => {
   await open(page);
@@ -12217,7 +11978,7 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
     page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
   ).toHaveCount(2);
   await finishEditing(page);
-  // 完了を待つと、手動の説明・手動リンク・元の URL は残り、タイトル・ゴール・候補リンクが反映される
+  // 完了を待つと、手動の説明・手動リンク・元の URL は残り、タイトル・候補リンクが反映される
   await expect(main.locator("[data-url-draft-status]")).toHaveCount(0, {
     timeout: 10_000,
   });
@@ -12226,9 +11987,6 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
   ).toBeVisible();
   await expect(main.locator('[data-task-field="description"]')).toHaveText(
     "生成中に手で書いた説明",
-  );
-  await expect(main.locator('[data-task-field="goal"]')).toHaveText(
-    "パスワードを間違えたとき、500 ではなくエラーメッセージが表示される",
   );
   await expect(
     page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
@@ -12263,7 +12021,7 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
     page.getByRole("list", { name: "関連リンク" }).getByRole("link"),
   ).toHaveCount(2);
 
-  // 3. 「タスク作成時に作業を開始」がオンなら、保存された環境とゴールで 1 回だけ自動実行する
+  // 3. 「タスク作成時に作業を開始」がオンなら、保存された環境と説明で推奨アクションを 1 回だけ自動実行する
   const general = await openGeneralSettings(page);
   await general
     .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
@@ -12277,13 +12035,15 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
     await expect(
       main.getByRole("heading", { name: "ログイン失敗時の 500 エラーを直す" }),
     ).toBeVisible({ timeout: 10_000 });
-    const runState = page.getByTestId("goal-run-state");
-    await expect(runState).toBeVisible({ timeout: 10_000 });
-    await expect(runState).toHaveText("達成", { timeout: 15_000 });
+    await expect(main.locator('[data-auto-start-state="started"]')).toBeVisible(
+      { timeout: 15_000 },
+    );
     const threads = page.getByRole("region", { name: "最近のスレッド" });
     await expect(
-      threads.getByText(/^\/goal パスワードを間違えたとき、500 ではなく/),
-    ).toHaveCount(1);
+      threads.getByText(
+        /^推奨アクション: ログイン失敗時の 500 エラーを直す の残りの作業を洗い出/,
+      ),
+    ).toHaveCount(1, { timeout: 10_000 });
     // 保存した環境（ログイン基盤）が使われている
     await autoItem.locator(":scope > div.group").hover();
     await autoItem

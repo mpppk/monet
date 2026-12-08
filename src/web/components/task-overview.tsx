@@ -94,7 +94,7 @@ export const TaskOverview = ({
    * まだ読み込んでいなければ undefined。
    */
   managerChat?: ChatDto | undefined;
-  /** 作成と同時にゴールの実行を始められなかったときの理由など（#402）。 */
+  /** 作成と同時に作業を始められなかったときの理由など（#402・#483・#607）。 */
   notice?: string | undefined;
   onDismissNotice?: (() => void) | undefined;
   onOpenChat: (chatId: string) => void;
@@ -433,12 +433,7 @@ export const TaskOverview = ({
           onChanged={onChanged}
         />
 
-        <TaskProgress
-          api={api}
-          task={task}
-          onChanged={onChanged}
-          onOpenChat={onOpenChat}
-        />
+        <TaskProgress api={api} task={task} onChanged={onChanged} />
 
         {/* チェックリスト（#501）は閲覧モードでもその場で操作できる */}
         <TaskChecklist
@@ -460,7 +455,6 @@ export const TaskOverview = ({
               task.description,
               task.status,
               task.progressNote,
-              task.nextAction,
               threads[0]?.updatedAt ?? null,
             ])}
             models={models}
@@ -709,11 +703,9 @@ const AutoStartNotice = ({
       >
         <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
         <span>
-          {autoStart.via === "goal"
-            ? "「タスク作成時に作業を開始」で、ゴールの実行を始めています…"
-            : autoStart.via === "recommendation"
-              ? "「タスク作成時に作業を開始」で、推奨アクションを作って作業を始めています…"
-              : "「タスク作成時に作業を開始」で、作業を始めるのを待っています…（同時に生成できる数の上限に達しているときは、空くまで待ちます）"}
+          {autoStart.via === "recommendation"
+            ? "「タスク作成時に作業を開始」で、推奨アクションを作って作業を始めています…"
+            : "「タスク作成時に作業を開始」で、作業を始めるのを待っています…（同時に生成できる数の上限に達しているときは、空くまで待ちます）"}
         </span>
       </div>
     );
@@ -727,9 +719,9 @@ const AutoStartNotice = ({
         className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-sm"
       >
         <span className="min-w-0 flex-1 break-words">
-          {autoStart.via === "goal"
-            ? "作成時にゴールの実行を始めました。"
-            : `作成時に推奨アクション「${autoStart.actionTitle ?? ""}」を新しいスレッドで始めました。`}
+          {autoStart.actionTitle
+            ? `作成時に推奨アクション「${autoStart.actionTitle}」を新しいスレッドで始めました。`
+            : "作成時に作業を新しいスレッドで始めました。"}
         </span>
         {chatId !== null && (
           <Button

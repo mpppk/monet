@@ -1,10 +1,10 @@
 /**
- * MCP で作ったタスクにも「タスク作成時に作業を開始」を適用する（#503）。
+ * MCP で作ったタスクにも「タスク作成時に作業を開始」を適用する（#503・#607）。
  *
  * - MCP のツール（Claude Desktop の `monet mcp`・monet 内の会話の create_task）は、設定がオンなら
  *   タスクを保存したあとに作業の開始を待ちに入れ（requester）、すぐにタスク ID を返す
- * - monet のサーバは待ちを拾い（starter）、ゴールがあればゴールの実行を、空なら推奨アクションを作って
- *   1 件目を新しいスレッドで始める。ブラウザで monet を開いていなくても始まる
+ * - monet のサーバは待ちを拾い（starter）、推奨アクションを作って 1 件目を新しいスレッドで始める。
+ *   ブラウザで monet を開いていなくても始まる
  * - タスクごとに 1 行で、条件付きの更新で取るので、同じタスクの作業を重ねて始めない。
  *   同時生成の上限に当たったら待ちに戻し、あとで始め直す
  * - 始められなくてもタスクは残し、理由をタスク概要に出す
@@ -23,15 +23,9 @@ import type { TaskRepository } from "../db/task-repository.ts";
 import type { RecommendationService } from "./recommendations.ts";
 import { startWithRecommendation } from "./start-with-recommendation.ts";
 
-/** ゴールがあればゴールの実行、空なら推奨アクション。 */
-export const autoStartViaOf = (
-  task: Pick<TaskRow, "nextAction">,
-): TaskAutoStartVia =>
-  task.nextAction.trim() === "" ? "recommendation" : "goal";
-
 /**
- * 作ったタスクの作業の開始を待ちに入れる（MCP のツールから呼ぶ）。設定がオフなら何もしない。
- * 待ちに入れたら、始める作業（ゴールの実行か推奨アクション）を返す。
+ * 作ったタスクの作業の開始を待ちに入れる（MCP のツールなどから呼ぶ）。設定がオフなら何もしない。
+ * 待ちに入れたら、始める作業（推奨アクション）を返す。
  */
 export const createAutoStartRequester =
   (deps: {
@@ -42,7 +36,7 @@ export const createAutoStartRequester =
     onRequested?: ((taskId: string) => void) | undefined;
     onError?: ((error: unknown) => void) | undefined;
   }) =>
-  (task: TaskRow): TaskAutoStartVia | undefined => {
+  (task: Pick<TaskRow, "id">): TaskAutoStartVia | undefined => {
     if (!deps.enabled()) return undefined;
     const requested = deps.autoStarts.request(task.id);
     if (Result.isFailure(requested)) {
@@ -50,7 +44,7 @@ export const createAutoStartRequester =
       return undefined;
     }
     deps.onRequested?.(task.id);
-    return autoStartViaOf(task);
+    return "recommendation";
   };
 
 export type AutoStartRequester = ReturnType<typeof createAutoStartRequester>;
@@ -145,8 +139,6 @@ export const createTaskAutoStarter = (deps: {
   tasks: Pick<TaskRepository, "getTask">;
   /** 新しい生成を始められるか（同時生成の上限）。 */
   hasCapacity: () => boolean;
-  /** ゴールの実行を始める（#198）。 */
-  startGoal: (taskId: string) => Result.Result<{ chatId: string }, Error>;
   /** 推奨アクションの 1 件目を新しいスレッドで始める（#483）。使えない構成なら undefined。 */
   startRecommendation?:
     | ((
@@ -169,8 +161,7 @@ export const createTaskAutoStarter = (deps: {
     const task = deps.tasks.getTask(taskId);
     // タスクを消したら、行も一緒に消える
     if (Result.isFailure(task)) return;
-    const via = autoStartViaOf(task.value);
-    const claimed = deps.autoStarts.claim(taskId, via);
+    const claimed = deps.autoStarts.claim(taskId, "recommendation");
     if (Result.isFailure(claimed)) {
       onError(claimed.error);
       return;
@@ -179,22 +170,11 @@ export const createTaskAutoStarter = (deps: {
     const record = (result: Result.Result<void, unknown>) => {
       if (Result.isFailure(result)) onError(result.error);
     };
-    if (via === "goal") {
-      const started = deps.startGoal(taskId);
-      if (Result.isSuccess(started)) {
-        record(deps.autoStarts.started(taskId, started.value));
-      } else if (isBusy(started.error)) {
-        record(deps.autoStarts.release(taskId));
-      } else {
-        record(deps.autoStarts.failed(taskId, started.error.message));
-      }
-      return;
-    }
     if (deps.startRecommendation === undefined) {
       record(
         deps.autoStarts.failed(
           taskId,
-          "推奨アクションを作れない構成のため、作業を始めませんでした。ゴールを書くか、スレッドを作って始めてください。",
+          "推奨アクションを作れない構成のため、作業を始めませんでした。スレッドを作って始めてください。",
         ),
       );
       return;

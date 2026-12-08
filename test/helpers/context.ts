@@ -17,7 +17,6 @@ import { createThreadRetitler } from "../../src/chat/thread-title.ts";
 import { createClaudeStatus } from "../../src/claude/status.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
-import { createGoalRunRepository } from "../../src/db/goal-run-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
@@ -39,8 +38,6 @@ import {
   environmentOfTask,
 } from "../../src/task/auto-tags.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
-import { createGoalRuns, type GoalRuns } from "../../src/task/goal-runs.ts";
-import type { GoalVerdictReader } from "../../src/task/goal-verdict.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
@@ -121,8 +118,6 @@ export const createTestContext = (
      * （ほかのテストが送ったプロンプトをそのまま比べられるように）。
      */
     taskContext?: boolean;
-    /** `/goal` の評価の読み取り（#198）。省略すると判定なし。 */
-    readVerdict?: GoalVerdictReader;
     /** 回答のあとにコンテキストの使用量を取る（#245）。既定では取らない。 */
     contextUsage?: boolean;
     /** 回答が正常に終わって保存されたとき（#264）。 */
@@ -166,7 +161,6 @@ export const createTestContext = (
     rateLimits.save(normalizeRateLimit(info, Date.now()));
   };
   let queueDispatcher: QueueDispatcher | undefined;
-  let goalRuns: GoalRuns | undefined;
   const registry = new RunnerRegistry({
     maxConcurrent: options.maxConcurrent,
   });
@@ -175,7 +169,6 @@ export const createTestContext = (
     onPendingChange: (chatId, count) => {
       chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
       presence.onApprovalCount(chatId, count);
-      goalRuns?.onPendingChange(chatId, count);
     },
   });
   const query: QueryFunction =
@@ -257,12 +250,8 @@ export const createTestContext = (
       const directories = environments.directoriesOfTask(taskId);
       return Result.isSuccess(directories) ? directories.value : undefined;
     },
-    onRunnerStart: (chatId) => {
-      goalRuns?.onRunnerStart(chatId);
-    },
     onRunnerFinish: (chatId, outcome) => {
       queueDispatcher?.onRunnerFinish(chatId, outcome);
-      void goalRuns?.onRunnerFinish(chatId, outcome);
     },
     ...(options.onAnswerSaved === undefined
       ? {}
@@ -323,18 +312,6 @@ export const createTestContext = (
           },
           assign: assignTags,
         });
-  goalRuns = createGoalRuns({
-    tasks,
-    chats,
-    environments,
-    goalRuns: createGoalRunRepository(opened.value.db),
-    preferences,
-    chatService,
-    readVerdict:
-      options.readVerdict ?? (async () => ({ kind: "none", reason: "" })),
-    cwd: "/work",
-  });
-  const goalRunService = goalRuns;
   const claude = createClaudeStatus(
     { found: true, path: "/usr/local/bin/claude" },
     {
@@ -404,7 +381,6 @@ export const createTestContext = (
             linkLabelJobs.push(labelLink(link));
           },
         }),
-    goalRuns: goalRunService,
     taskEvents,
     presence,
     wikiHistory,

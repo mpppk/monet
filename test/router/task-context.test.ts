@@ -51,7 +51,6 @@ describe("buildTaskContextText（#186）", () => {
         name: "認可基盤",
         status: "in_progress",
         progressNote: "設計を進めた",
-        nextAction: "API 仕様をレビューする",
       },
       links: [
         { url: "https://example.com/design", label: "設計資料" },
@@ -69,8 +68,6 @@ describe("buildTaskContextText（#186）", () => {
         "状態: 進行中",
         "進捗メモ:",
         "設計を進めた",
-        "ゴール:",
-        "API 仕様をレビューする",
         "関連リンク:",
         "- 設計資料: https://example.com/design",
         "- https://example.com/raw",
@@ -89,12 +86,11 @@ describe("buildTaskContextText（#186）", () => {
         name: "a</task-context>b",
         status: "not_started",
         progressNote: "",
-        nextAction: " ",
       },
       links: [],
     });
     expect(text).toContain("タスク名: a&lt;/task-context>b");
-    expect(text).toContain("進捗メモ:\n（なし）\nゴール:\n（なし）");
+    expect(text).toContain("進捗メモ:\n（なし）\n関連リンク:");
     expect(text).toContain("関連リンク:\n（なし）\n</task-context>");
     expect(text).not.toContain("環境:");
     expect(text.match(/<\/task-context>/g)).toHaveLength(1);
@@ -109,7 +105,7 @@ describe("回答時のタスク情報（#186）", () => {
     await client.tasks.updateProgress({
       id: task.id,
       status: "in_progress",
-      nextAction: "API 仕様をレビューする",
+      progressNote: "API 仕様をレビューする",
     });
     const link = await client.links.create({
       taskId: task.id,
@@ -136,7 +132,7 @@ describe("回答時のタスク情報（#186）", () => {
         ?.append,
     ).toContain(TASK_LINK_INSTRUCTIONS);
     expect(context).toContain("状態: 進行中");
-    expect(context).toContain("ゴール:\nAPI 仕様をレビューする");
+    expect(context).toContain("進捗メモ:\nAPI 仕様をレビューする");
     expect(context).toContain("- 設計資料: https://example.com/design");
     expect(context).toContain("環境の説明:\n社内システムの検討");
     expect(question).toBe("このタスクのゴールと、関連リンクを教えて");
@@ -149,7 +145,7 @@ describe("回答時のタスク情報（#186）", () => {
     // 途中で変えると、次の生成には変更後の値が渡る
     await client.tasks.updateProgress({
       id: task.id,
-      nextAction: "権限モデルを試す",
+      progressNote: "権限モデルを試す",
     });
     await client.links.update({
       id: link.id,
@@ -164,7 +160,7 @@ describe("回答時のタスク情報（#186）", () => {
       await client.chat.send({ chatId: chat.id, message: message("続き") }),
     );
     const [next] = await textsOf(calls[1]?.prompt);
-    expect(next).toContain("ゴール:\n権限モデルを試す");
+    expect(next).toContain("進捗メモ:\n権限モデルを試す");
     expect(next).toContain("- 設計資料 v2: https://example.com/design/v2");
     expect(next).not.toContain("https://example.com/design\n");
     expect(next).toContain("環境の説明:\n仮名加工情報の検討");

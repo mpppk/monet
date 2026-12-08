@@ -286,20 +286,6 @@ export const TaskList = ({
                             </p>
                           )}
                           <TagChips tags={task.tags} />
-                          <p className="whitespace-pre-wrap break-words text-xs">
-                            {task.nextAction === "" ? (
-                              <span className="text-muted-foreground">
-                                ゴール: —
-                              </span>
-                            ) : (
-                              <>
-                                <span className="text-muted-foreground">
-                                  ゴール:{" "}
-                                </span>
-                                {task.nextAction}
-                              </>
-                            )}
-                          </p>
                           {task.priority !== null && (
                             <span className="text-muted-foreground text-xs">
                               優先度: {TASK_PRIORITY_LABELS[task.priority]}
@@ -445,12 +431,6 @@ export const ArchivedTaskList = ({
                   <span>スレッド {threadCounts.get(task.id) ?? 0} 件</span>
                   <span>アーカイブ: {formatDateTime(task.archivedAt)}</span>
                 </div>
-                {task.nextAction !== "" && (
-                  <p className="whitespace-pre-wrap break-words text-xs">
-                    <span className="text-muted-foreground">ゴール: </span>
-                    {task.nextAction}
-                  </p>
-                )}
               </li>
             ))}
           </ul>

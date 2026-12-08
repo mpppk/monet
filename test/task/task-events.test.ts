@@ -102,7 +102,7 @@ describe("タスクの更新イベント（#313・#391）", () => {
     unwrap(service.update({ enabled: true }));
     unwrap(tasks.updateProgress(a.id, { status: "done" }));
     unwrap(tasks.updateProgress(b.id, { progressNote: "メモ" }));
-    unwrap(tasks.updateProgress(a.id, { nextAction: "仕上げる" }));
+    unwrap(tasks.updateProgress(a.id, { progressNote: "仕上げる" }));
     const chatA = managerOf(a.id) ?? "";
     const chatB = managerOf(b.id) ?? "";
     expect(chatA).not.toBe("");
@@ -134,7 +134,7 @@ describe("タスクの更新イベント（#313・#391）", () => {
     expect(recreated).not.toBe(chatA);
   });
 
-  test("保存して変わった状態・進捗メモ・ゴールを、経路・理由・変更前後の値とともに予約に積む", () => {
+  test("保存して変わった状態・進捗メモを、経路・理由・変更前後の値とともに予約に積む", () => {
     const { queue, service, tasks, managerOf } = setup();
     const task = unwrap(tasks.createTask({ name: "同期" }));
     unwrap(tasks.updateProgress(task.id, { status: "in_progress" }));
@@ -142,7 +142,7 @@ describe("タスクの更新イベント（#313・#391）", () => {
     unwrap(
       tasks.updateProgress(
         task.id,
-        { status: "done", progressNote: "終わった", nextAction: "in_progress" },
+        { status: "done", progressNote: "終わった" },
         { source: "command_palette", reason: "  リリースした  " },
       ),
     );
@@ -166,7 +166,6 @@ describe("タスクの更新イベント（#313・#391）", () => {
       changes: {
         status: { before: "in_progress", after: "done" },
         progress_note: { before: "", after: "終わった" },
-        goal: { before: "", after: "in_progress" },
       },
     });
     // 理由が無ければ省く

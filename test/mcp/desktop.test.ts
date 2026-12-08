@@ -246,17 +246,14 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
       name: "個人情報管理",
       status: "not_started",
       progressNote: "棚卸しを始めた",
-      nextAction: "",
     });
     await call("update_task", {
       task_id: taskId,
       status: "in_progress",
-      goal: "台帳を作る",
     });
     expect(unwrap(repos.tasks.getTask(taskId))).toMatchObject({
       status: "in_progress",
       progressNote: "棚卸しを始めた",
-      nextAction: "台帳を作る",
     });
 
     // 環境を移すと、移った先の Wiki を参照する
@@ -519,14 +516,13 @@ describe("タスクの更新イベント（#313）", () => {
 });
 
 describe("create_task で進捗と関連リンクも指定する（#309）", () => {
-  test("1 回の呼び出しで、状態・進捗メモ・ゴール・関連リンクを持つタスクを作る", async () => {
+  test("1 回の呼び出しで、状態・進捗メモ・関連リンクを持つタスクを作る", async () => {
     const repos = reposOf(":memory:");
     const { call } = await connect(repos, tempDir());
     const created = await call("create_task", {
       name: "外部の同期",
       status: "in_progress",
       progress_note: "初回の同期を始めた",
-      goal: "  すべてのタスクが monet にある  ",
       links: [
         { url: "https://example.com/board", label: "ボード" },
         { url: "https://example.com/doc" },
@@ -539,7 +535,6 @@ describe("create_task で進捗と関連リンクも指定する（#309）", () 
     expect(task).toMatchObject({
       status: "in_progress",
       progressNote: "初回の同期を始めた",
-      nextAction: "すべてのタスクが monet にある",
     });
     expect(task.progressUpdatedAt).not.toBeNull();
     const links = unwrap(repos.tasks.listLinks(taskId));
@@ -561,7 +556,6 @@ describe("create_task で進捗と関連リンクも指定する（#309）", () 
     const before = counts();
     const invalid = await call("create_task", {
       name: "あ".repeat(101),
-      goal: "g",
       links: [
         { url: "https://example.com/ok" },
         { url: "ftp://example.com/file" },
@@ -601,7 +595,6 @@ describe("create_task で進捗と関連リンクも指定する（#309）", () 
     expect(task).toMatchObject({
       status: "not_started",
       progressNote: "",
-      nextAction: "",
       progressUpdatedAt: null,
     });
     expect(unwrap(repos.tasks.listLinks(task.id))).toEqual([]);
@@ -691,13 +684,12 @@ test("外部 MCP で説明を進捗メモと一緒に更新し、テキストと
       progress_note: "調査済み",
     }),
   ).toMatchObject({ isError: false });
-  await call("update_task", { task_id, goal: "作業完了" });
 
   const detail = await call("get_task", { task_id });
   expect(detail.text).toContain(`説明:\n${description}\n進捗メモ:\n調査済み`);
   expect(
     JSON.parse((await call("get_task", { task_id, format: "json" })).text),
-  ).toMatchObject({ description, progress_note: "調査済み", goal: "作業完了" });
+  ).toMatchObject({ description, progress_note: "調査済み" });
 
   expect(
     (await call("update_task", { task_id, description: "" })).isError,
@@ -715,7 +707,6 @@ describe("list_tasks・get_task の JSON（#308）", () => {
       name: "同期するタスク",
       status: "in_progress",
       progress_note: "メモ",
-      goal: "ゴール",
       links: [{ url: "https://example.com/a", label: "A" }],
     });
     const taskId = idOf(created.text, "task_id");
@@ -762,7 +753,6 @@ describe("list_tasks・get_task の JSON（#308）", () => {
       },
       description: "",
       progress_note: "メモ",
-      goal: "ゴール",
       field_edits: {
         description: null,
         progress_note: {
@@ -913,7 +903,11 @@ describe("create_tasks・update_tasks で複数のタスクを一度に扱う（
           links: [{ url: "https://example.com/a", label: "A" }],
         },
         { name: "あ".repeat(101) },
-        { name: "同期C", environment_id: environmentId, goal: "テストが通る" },
+        {
+          name: "同期C",
+          environment_id: environmentId,
+          description: "テストが通る",
+        },
         { name: "状態が不正", status: "finished" },
         { name: "環境が無い", environment_id: "missing" },
       ],
@@ -938,7 +932,7 @@ describe("create_tasks・update_tasks で複数のタスクを一度に扱う（
     });
     expect(unwrap(repos.tasks.listLinks(a.id))).toHaveLength(1);
     const c = unwrap(repos.tasks.getTask(idOf(lines[3] ?? "", "task_id")));
-    expect(c).toMatchObject({ environmentId, nextAction: "テストが通る" });
+    expect(c).toMatchObject({ environmentId, description: "テストが通る" });
     expect(
       unwrap(repos.tasks.listTasks())
         .map((task) => task.name)
@@ -960,7 +954,7 @@ describe("create_tasks・update_tasks で複数のタスクを一度に扱う（
       tasks: [
         { task_id: a, status: "done", progress_note: "終わった" },
         { task_id: "missing", status: "done" },
-        { task_id: b, goal: "レビューを通す", status: "needs_review" },
+        { task_id: b, progress_note: "レビューを通す", status: "needs_review" },
         { task_id: b, status: "later" },
         { task_id: a },
         { status: "done" },
@@ -988,7 +982,7 @@ describe("create_tasks・update_tasks で複数のタスクを一度に扱う（
     // 失敗した要素（[3]）は、成功した [2] の変更を上書きしない
     expect(unwrap(repos.tasks.getTask(b))).toMatchObject({
       status: "needs_review",
-      nextAction: "レビューを通す",
+      progressNote: "レビューを通す",
     });
   });
 
@@ -1068,7 +1062,7 @@ describe("「タスク作成時に作業を開始」を MCP で作ったタス�
 
     const mcp = await runMcp(dbPath);
     const one = await mcp.call("create_task", {
-      name: "ゴールなし",
+      name: "タスク1",
       directory: tempDir(),
     });
     expect(one).toContain(
@@ -1076,25 +1070,31 @@ describe("「タスク作成時に作業を開始」を MCP で作ったタス�
     );
     const batch = await mcp.call("create_tasks", {
       tasks: [
-        { name: "ゴールあり", goal: "仕様をまとめる", directory: tempDir() },
+        {
+          name: "タスク2",
+          description: "仕様をまとめる",
+          directory: tempDir(),
+        },
         { name: "不正", status: "unknown", directory: tempDir() },
       ],
     });
-    expect(batch).toContain("ゴールの実行の開始を受け付けました");
+    expect(batch).toContain(
+      "推奨アクションを作り、1 件目を新しいスレッドで始めます",
+    );
     const tasks = createTaskRepository(db);
     const byName = new Map(
       unwrap(tasks.listTasks()).map((task) => [task.name, task.id]),
     );
-    expect([...byName.keys()].sort()).toEqual(["ゴールあり", "ゴールなし"]);
+    expect([...byName.keys()].sort()).toEqual(["タスク1", "タスク2"]);
     expect(unwrap(autoStarts.listPending()).sort()).toEqual(
-      [byName.get("ゴールあり") ?? "", byName.get("ゴールなし") ?? ""].sort(),
+      [byName.get("タスク1") ?? "", byName.get("タスク2") ?? ""].sort(),
     );
 
     // オフならタスクを保存するだけ
     unwrap(preferences.setStartGoalOnCreate(false));
     const off = await mcp.call("create_task", {
       name: "オフ",
-      goal: "まとめる",
+      description: "まとめる",
       directory: tempDir(),
     });
     expect(off).not.toContain("受け付けました");

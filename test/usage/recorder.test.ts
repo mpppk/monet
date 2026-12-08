@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import type { LanguageModelUsage } from "ai";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
-import { createGoalRunRepository } from "../../src/db/goal-run-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import type { UsageAmount } from "../../src/db/schema.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
@@ -74,7 +73,6 @@ let usage: UsageRepository;
 let recorder: UsageRecorder;
 let taskId: string;
 let chatId: string;
-let goalChatId: string;
 let managerChatId: string;
 const errors: unknown[] = [];
 
@@ -90,14 +88,6 @@ beforeEach(() => {
   const chats = createChatRepository(db);
   taskId = unwrap(tasks.createTask({ name: "使用量", directories: ["/w"] })).id;
   chatId = unwrap(chats.createChat({ cwd: "/w", taskId })).id;
-  goalChatId = unwrap(chats.createChat({ cwd: "/w", taskId })).id;
-  unwrap(
-    createGoalRunRepository(db).start({
-      taskId,
-      chatId: goalChatId,
-      goal: "テストが通る",
-    }),
-  );
   managerChatId = unwrap(
     chats.getOrCreateManagerChat({ taskId, title: "管理", cwd: "/w" }),
   ).id;
@@ -185,16 +175,16 @@ describe("使用量の記録（#489）", () => {
     });
   });
 
-  test("ゴールの実行・タスク管理スレッド・Codex の会話を分けて記録する", () => {
-    for (const id of [goalChatId, managerChatId]) {
-      recorder.recordAnswer({
-        chatId: id,
-        agent: "claude-code",
-        model: "default",
-        metadata: metadata(`s-${id}`, "u", { opus: totals(1, 1, 0, 0, 0.01) }),
-        usage: sdkUsage(1, 1, 0, 0),
-      });
-    }
+  test("タスク管理スレッド・Codex の会話を分けて記録する", () => {
+    recorder.recordAnswer({
+      chatId: managerChatId,
+      agent: "claude-code",
+      model: "default",
+      metadata: metadata(`s-${managerChatId}`, "u", {
+        opus: totals(1, 1, 0, 0, 0.01),
+      }),
+      usage: sdkUsage(1, 1, 0, 0),
+    });
     recorder.recordAnswer({
       chatId,
       agent: "codex",
@@ -203,11 +193,10 @@ describe("使用量の記録（#489）", () => {
       usage: sdkUsage(100, 20, 300, 0),
     });
     expect(all().map((row) => [row.kind, row.agent])).toEqual([
-      ["goal", "claude-code"],
       ["task-manager", "claude-code"],
       ["chat", "codex"],
     ]);
-    expect(modelsOf(2)).toEqual({
+    expect(modelsOf(1)).toEqual({
       "gpt-5": {
         inputTokens: 100,
         outputTokens: 20,
