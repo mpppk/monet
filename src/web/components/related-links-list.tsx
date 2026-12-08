@@ -1,6 +1,20 @@
+import { ExternalLink, Pin } from "lucide-react";
 import type { ReactNode } from "react";
 import type { TaskLinkDto } from "../../router.ts";
 import { createRelatedLinkMatcher } from "../../task/related-link-patterns.ts";
+
+export const RelatedLinkIcon = ({
+  link,
+  className,
+}: {
+  link: TaskLinkDto;
+  className: string;
+}) =>
+  link.pinOrder === null ? (
+    <ExternalLink aria-hidden className={className} />
+  ) : (
+    <Pin aria-hidden className={className} />
+  );
 
 export const RelatedLinksList = ({
   links,
@@ -12,14 +26,18 @@ export const RelatedLinksList = ({
   renderLink: (link: TaskLinkDto) => ReactNode;
 }) => {
   const isFolded = createRelatedLinkMatcher(patterns);
+  const pinned: TaskLinkDto[] = [];
   const visible: TaskLinkDto[] = [];
   const folded: TaskLinkDto[] = [];
   for (const link of links) {
-    (isFolded(link.url) ? folded : visible).push(link);
+    if (link.pinOrder !== null) pinned.push(link);
+    else (isFolded(link.url) ? folded : visible).push(link);
   }
+  pinned.sort((a, b) => (b.pinOrder ?? 0) - (a.pinOrder ?? 0));
 
   return (
     <ul aria-label="関連リンク" className="flex flex-col gap-1">
+      {pinned.map(renderLink)}
       {visible.map(renderLink)}
       {folded.length > 0 && (
         <li>

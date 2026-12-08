@@ -764,7 +764,7 @@ const requireTask = (
 /** クライアントに返す関連リンク。 */
 export type TaskLinkDto = Pick<
   TaskLinkRow,
-  "id" | "taskId" | "url" | "label" | "description"
+  "id" | "taskId" | "url" | "label" | "description" | "pinOrder"
 >;
 
 const toTaskLinkDto = (row: TaskLinkRow): TaskLinkDto => ({
@@ -773,6 +773,7 @@ const toTaskLinkDto = (row: TaskLinkRow): TaskLinkDto => ({
   url: row.url,
   label: row.label,
   description: row.description,
+  pinOrder: row.pinOrder,
 });
 
 const storedTaskLinkInput = taskLinkInput.extend({
@@ -1828,6 +1829,16 @@ export const router = {
         if (link.label === null) context.onUnlabeledLink?.(link);
         return toTaskLinkDto(link);
       }),
+    setPinned: base
+      .input(z.object({ id: z.string().min(1), pinned: z.boolean() }))
+      .handler(async ({ context, input }) =>
+        toTaskLinkDto(
+          await unwrapForOrpc(
+            context.tasks.setLinkPinned(input.id, input.pinned),
+            ERROR_CODES,
+          ),
+        ),
+      ),
     /** リンクの登録を消す（リンク先には何もしない）。 */
     delete: base
       .input(z.object({ id: z.string().min(1) }))

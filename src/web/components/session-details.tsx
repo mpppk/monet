@@ -1,10 +1,4 @@
-import {
-  BookOpen,
-  ChevronRight,
-  ExternalLink,
-  LayoutDashboard,
-  X,
-} from "lucide-react";
+import { BookOpen, ChevronRight, LayoutDashboard, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type { ContextUsage } from "../../db/schema.ts";
@@ -27,7 +21,7 @@ import {
 } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
 import { RelatedLinkWithPreview } from "./link-preview.tsx";
-import { RelatedLinksList } from "./related-links-list.tsx";
+import { RelatedLinkIcon, RelatedLinksList } from "./related-links-list.tsx";
 import { Button } from "./ui/button.tsx";
 
 const formatTokens = (tokens: number) => tokens.toLocaleString("ja-JP");
@@ -414,8 +408,8 @@ export const SessionDetails = ({
                         className="block"
                         linkClassName="flex items-center gap-1 break-all text-primary hover:underline"
                       >
-                        <ExternalLink
-                          aria-hidden
+                        <RelatedLinkIcon
+                          link={link}
                           className="size-3.5 shrink-0"
                         />
                         {link.label ?? link.url}

@@ -1,10 +1,10 @@
-import { ExternalLink, Link2, Pencil, Plus, Trash2 } from "lucide-react";
+import { Link2, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { TaskLinkDto } from "../../router.ts";
 import { useEditSession, useFlushOnFinish } from "../lib/edit-session.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { RelatedLinkWithPreview } from "./link-preview.tsx";
-import { RelatedLinksList } from "./related-links-list.tsx";
+import { RelatedLinkIcon, RelatedLinksList } from "./related-links-list.tsx";
 import { Button } from "./ui/button.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
@@ -137,6 +137,8 @@ export const TaskLinks = ({
 }) => {
   const [links, setLinks] = useState<TaskLinkDto[]>();
   const [editing, setEditing] = useState<string>();
+  const [savingPin, setSavingPin] = useState(false);
+  const [pinError, setPinError] = useState<string>();
   /** 概要の編集モードか（#375）。閲覧モードでは追加・編集・削除の操作を出さない。 */
   const { editing: editMode } = useEditSession();
   /** 保存していない入力がある欄（追加・編集）。 */
@@ -176,6 +178,26 @@ export const TaskLinks = ({
   const refresh = useCallback(async () => {
     setLinks(await api.links.list({ taskId }).catch(() => []));
   }, [api, taskId]);
+
+  const togglePin = async (link: TaskLinkDto) => {
+    setSavingPin(true);
+    setPinError(undefined);
+    try {
+      const { pinOrder } = await api.links.setPinned({
+        id: link.id,
+        pinned: link.pinOrder === null,
+      });
+      setLinks((current) =>
+        current?.map((item) =>
+          item.id === link.id ? { ...item, pinOrder } : item,
+        ),
+      );
+    } catch {
+      setPinError("関連リンクのピン留めを変更できませんでした。");
+    } finally {
+      setSavingPin(false);
+    }
+  };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision が変わったら一覧を取り直す
   useEffect(() => {
@@ -276,7 +298,10 @@ export const TaskLinks = ({
                   className="flex flex-1"
                   linkClassName="flex min-w-0 flex-1 items-center gap-2"
                 >
-                  <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
+                  <RelatedLinkIcon
+                    link={link}
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                  />
                   {/*
                    * タイトルに幅を優先して割り当てる（#322）。URL は残りの幅に出し、
                    * 最小幅すら残らなければ 2 行目に折り返して、1 行分の高さで隠す。
@@ -306,6 +331,21 @@ export const TaskLinks = ({
                     )}
                   </span>
                 </RelatedLinkWithPreview>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 text-muted-foreground"
+                  aria-label={`「${link.label ?? link.url}」の${link.pinOrder === null ? "ピン留め" : "ピン留めを解除"}`}
+                  title={link.pinOrder === null ? "ピン留め" : "ピン留めを解除"}
+                  disabled={savingPin}
+                  onClick={() => void togglePin(link)}
+                >
+                  {link.pinOrder === null ? (
+                    <Pin aria-hidden className="size-3.5" />
+                  ) : (
+                    <PinOff aria-hidden className="size-3.5" />
+                  )}
+                </Button>
                 {editMode && (
                   <>
                     <Button
@@ -335,6 +375,11 @@ export const TaskLinks = ({
             )
           }
         />
+      )}
+      {pinError !== undefined && (
+        <p role="alert" className="text-destructive text-sm">
+          {pinError}
+        </p>
       )}
       {editMode && (
         <div className="flex items-start gap-2">
