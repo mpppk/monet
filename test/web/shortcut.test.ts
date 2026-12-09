@@ -1,0 +1,160 @@
+import { describe, expect, test } from "bun:test";
+import {
+  type EditableTargetLike,
+  isNewUnassignedThreadShortcut,
+  isTextInputTarget,
+} from "../../src/web/lib/shortcut.ts";
+
+const keyEvent = (
+  key: string,
+  overrides: Partial<{
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    isComposing: boolean;
+    repeat: boolean;
+    defaultPrevented: boolean;
+    target: EditableTargetLike | null;
+  }> = {},
+) => ({
+  key,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  isComposing: false,
+  repeat: false,
+  defaultPrevented: false,
+  target: null,
+  ...overrides,
+});
+
+describe("isTextInputTarget（#656）", () => {
+  test("textarea・テキスト系 input・contenteditable をテキスト入力中とみなす", () => {
+    expect(isTextInputTarget({ tagName: "TEXTAREA" })).toBe(true);
+    expect(isTextInputTarget({ tagName: "INPUT" })).toBe(true);
+    expect(isTextInputTarget({ tagName: "INPUT", type: "text" })).toBe(true);
+    expect(isTextInputTarget({ tagName: "INPUT", type: "search" })).toBe(true);
+    expect(isTextInputTarget({ tagName: "INPUT", type: "email" })).toBe(true);
+    expect(isTextInputTarget({ tagName: "DIV", isContentEditable: true })).toBe(
+      true,
+    );
+    expect(
+      isTextInputTarget({
+        parentElement: { tagName: "DIV", isContentEditable: true },
+      }),
+    ).toBe(true);
+  });
+
+  test("ボタンやチェックボックスなどの非テキスト要素は対象外", () => {
+    expect(isTextInputTarget(null)).toBe(false);
+    expect(isTextInputTarget(undefined)).toBe(false);
+    expect(isTextInputTarget({ tagName: "BODY" })).toBe(false);
+    expect(isTextInputTarget({ tagName: "BUTTON" })).toBe(false);
+    expect(isTextInputTarget({ tagName: "INPUT", type: "checkbox" })).toBe(
+      false,
+    );
+    expect(isTextInputTarget({ tagName: "INPUT", type: "radio" })).toBe(false);
+    expect(isTextInputTarget({ tagName: "INPUT", type: "button" })).toBe(false);
+  });
+});
+
+describe("isNewUnassignedThreadShortcut（#656）", () => {
+  test("Ctrl+N（大文字 N を含む）に一致する", () => {
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("n", { ctrlKey: true }), {
+        paletteOpen: false,
+      }),
+    ).toBe(true);
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("N", { ctrlKey: true }), {
+        paletteOpen: false,
+      }),
+    ).toBe(true);
+  });
+
+  test("ほかの修飾キー併用・修飾キーなし・別のキーでは一致しない", () => {
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("n"), { paletteOpen: false }),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("n", { metaKey: true }), {
+        paletteOpen: false,
+      }),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(
+        keyEvent("n", { ctrlKey: true, shiftKey: true }),
+        { paletteOpen: false },
+      ),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(
+        keyEvent("n", { ctrlKey: true, altKey: true }),
+        { paletteOpen: false },
+      ),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(
+        keyEvent("n", { ctrlKey: true, metaKey: true }),
+        { paletteOpen: false },
+      ),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("p", { ctrlKey: true }), {
+        paletteOpen: false,
+      }),
+    ).toBe(false);
+  });
+
+  test("変換中・リピート・既に処理済み・コマンドパレット表示中は一致しない", () => {
+    expect(
+      isNewUnassignedThreadShortcut(
+        keyEvent("n", { ctrlKey: true, isComposing: true }),
+        { paletteOpen: false },
+      ),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(
+        keyEvent("n", { ctrlKey: true, repeat: true }),
+        { paletteOpen: false },
+      ),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(
+        keyEvent("n", { ctrlKey: true, defaultPrevented: true }),
+        { paletteOpen: false },
+      ),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("n", { ctrlKey: true }), {
+        paletteOpen: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("テキスト入力欄にフォーカスがあるときは発火しない", () => {
+    expect(
+      isNewUnassignedThreadShortcut(
+        keyEvent("n", { ctrlKey: true, target: { tagName: "TEXTAREA" } }),
+        { paletteOpen: false },
+      ),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("n", { ctrlKey: true }), {
+        paletteOpen: false,
+        activeElement: { tagName: "INPUT", type: "text" },
+      }),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(
+        keyEvent("n", {
+          ctrlKey: true,
+          target: { tagName: "INPUT", type: "checkbox" },
+        }),
+        { paletteOpen: false },
+      ),
+    ).toBe(true);
+  });
+});

@@ -362,10 +362,12 @@ const threadIndent = (level: number, extra = 0): string =>
 /** 行の右端に出す操作（ホバー・フォーカス中だけ表示）。 */
 const RowAction = ({
   label,
+  title,
   onClick,
   children,
 }: {
   label: string;
+  title?: string;
   onClick: () => void;
   children: ReactNode;
 }) => (
@@ -374,7 +376,7 @@ const RowAction = ({
     size="icon"
     className="size-6"
     aria-label={label}
-    title={label}
+    title={title ?? label}
     onClick={onClick}
   >
     {children}
@@ -1678,6 +1680,7 @@ export const Sidebar = ({
                     actions={
                       <RowAction
                         label="未所属に新しいスレッド"
+                        title="未所属に新しいスレッド（Ctrl+N）"
                         onClick={() => onNewInTask(null)}
                       >
                         <MessageSquarePlus className="size-3.5" />

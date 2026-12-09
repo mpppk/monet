@@ -120,7 +120,12 @@ import {
   currentSavedFilterSwitch,
   type SavedFilterSwitchTarget,
 } from "./lib/saved-filter-switch.ts";
-import { hasShortcutModifier, USE_COMMAND_SHORTCUT } from "./lib/shortcut.ts";
+import {
+  type EditableTargetLike,
+  hasShortcutModifier,
+  isNewUnassignedThreadShortcut,
+  USE_COMMAND_SHORTCUT,
+} from "./lib/shortcut.ts";
 import {
   SIDE_BY_SIDE_MIN_VIEWPORT,
   useReservedMainWidth,
@@ -856,7 +861,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     return chat.id;
   };
 
-  // 左ペインやコマンドパレットの「新しいスレッド」で開いた会話は、表示できたら入力欄に移る（#243・#468）
+  // 左ペインやコマンドパレットの「新しいスレッド」・Ctrl+N で開いた会話は、表示できたら入力欄に移る（#243・#468・#656）
   const shownChatId =
     current?.chat.id === chatViewId && !showWiki ? chatViewId : undefined;
   useEffect(() => {
@@ -869,6 +874,53 @@ export const App = ({ api }: { api: ApiClient }) => {
     });
     return () => cancelAnimationFrame(frame);
   }, [focusComposerOf, shownChatId]);
+
+  // Ctrl+N で未所属の新しいスレッド（または未送信の未所属スレッド）を開き、入力欄にフォーカスする（#656）
+  const creatingUnassignedRef = useRef(false);
+  const openUnassignedThreadRef = useRef<() => void>(() => {});
+  openUnassignedThreadRef.current = () => {
+    if (creatingUnassignedRef.current) return;
+    creatingUnassignedRef.current = true;
+    void newChat(null)
+      .then(setFocusComposerOf)
+      .finally(() => {
+        creatingUnassignedRef.current = false;
+      });
+  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target =
+        event.target instanceof Node
+          ? (event.target as EditableTargetLike)
+          : null;
+      const activeElement =
+        document.activeElement instanceof Node
+          ? (document.activeElement as EditableTargetLike)
+          : null;
+      if (
+        !isNewUnassignedThreadShortcut(
+          {
+            key: event.key,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            altKey: event.altKey,
+            shiftKey: event.shiftKey,
+            isComposing: event.isComposing,
+            repeat: event.repeat,
+            defaultPrevented: event.defaultPrevented,
+            target,
+          },
+          { paletteOpen, activeElement },
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openUnassignedThreadRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [paletteOpen]);
 
   /** 回答の一括開閉（#285）。パレットを開いた時点の対象の会話で、できる操作だけを有効にする。 */
   const answerToggles = answerToggleAvailability(palette.answers);
