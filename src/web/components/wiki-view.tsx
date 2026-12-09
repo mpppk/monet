@@ -380,10 +380,14 @@ export const WikiView = ({
   };
   /** 変更履歴を開いているか（#166）。 */
   const [historyOpen, setHistoryOpen] = useState(false);
-  /** Wiki が変わるたびに増やす（元に戻せる変更・履歴・削除したノートを読み直す）。 */
+  /** Wiki が変わるたびに増やす（元に戻せる変更・履歴・削除したノート・右側のノートを読み直す）。 */
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [paneRevision, setPaneRevision] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: ノートの一覧が変わったら読み直す
-  useEffect(() => setHistoryRevision((revision) => revision + 1), [pages]);
+  useEffect(() => {
+    setHistoryRevision((revision) => revision + 1);
+    setPaneRevision((revision) => revision + 1);
+  }, [pages]);
   /** 削除したノート（版から復元できる）。 */
   const [deletedPages, setDeletedPages] = useState<WikiVersionDto[]>([]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Wiki が変わったら読み直す
@@ -901,7 +905,8 @@ export const WikiView = ({
                   onActivity={() => {
                     onChatActivity();
                     setQaRevision((revision) => revision + 1);
-                    // Claude が Wiki のページを編集・作成していれば反映する
+                    // Claude が Wiki のページを編集・作成していれば、メインと右側のノートへ反映する（#646）
+                    setPaneRevision((revision) => revision + 1);
                     void refresh();
                   }}
                   onClose={() => closeChat(column.key, column.pageId)}
@@ -916,7 +921,10 @@ export const WikiView = ({
                         : { columnKey: column.key, ...origin },
                     )
                   }
-                  onWikiPageCreated={() => void refresh()}
+                  onWikiPageCreated={() => {
+                    setPaneRevision((revision) => revision + 1);
+                    void refresh();
+                  }}
                 />
               ) : (
                 (() => {
@@ -927,6 +935,7 @@ export const WikiView = ({
                       taskId={taskId}
                       environmentWiki={environmentWiki}
                       pageId={column.pageId}
+                      revision={paneRevision}
                       onClose={() =>
                         closeTermPane(column.key, column.returnFocus)
                       }
