@@ -1828,18 +1828,21 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
   await expect(columns).toHaveCount(2);
   await expect(notes).toHaveCount(0);
 
-  // 「グラフで表示」で、メインを根に 2 つの経路を確かめる
+  // 「グラフで表示」で、元の会話を根に 2 つの経路と分岐を確かめる（#351・#644）
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
-  const dialog = page.getByRole("dialog", { name: "経路をグラフで表示" });
+  const dialog = page.getByRole("dialog", { name: "分岐・経路グラフ" });
   const graph = dialog.getByRole("list", { name: "経路のグラフ" });
-  const nodes = graph.locator("[data-graph-node]");
+  const nodes = graph.locator(
+    '[data-graph-kind="side-chat"], [data-graph-kind="wiki"]',
+  );
   await expect(nodes).toHaveCount(4);
   await expect(nodes.nth(0)).toContainText("会話");
-  await expect(nodes.nth(1)).toHaveText("ノート「認可」");
-  await expect(nodes.nth(2)).toHaveText("ノート「ロール」");
+  await expect(nodes.nth(1)).toContainText("ノート「認可」");
+  await expect(nodes.nth(2)).toContainText("ノート「ロール」");
   // 表示している経路（経路 2 のサイドチャット）を強調し、ほかは隠した経路
   await expect(nodes.nth(3)).toContainText("（表示している経路）");
+  await expect(nodes.nth(3)).toHaveAttribute("aria-current", "location");
   await expect(nodes.nth(2)).not.toContainText("（表示している経路）");
   // ノード名はポインターでも確かめられる
   await expect(nodes.nth(2)).toHaveAttribute("title", "ノート「ロール」");

@@ -1244,6 +1244,8 @@ export type ChatViewProps = {
     | undefined;
   /** quoteFocus の引用元が、この会話の中で見つかったか。 */
   onQuoteFocusResult?: ((nonce: number, found: boolean) => void) | undefined;
+  /** 分岐選択メニューから分岐・経路グラフを開く（#644）。 */
+  onOpenGraph?: (() => void) | undefined;
 };
 
 /** 引用元を示すときのハイライト（CSS Custom Highlight API の名前。#239）。 */
@@ -1305,6 +1307,7 @@ export const ChatView = ({
   onLocateQuoteElsewhere,
   quoteFocus,
   onQuoteFocusResult,
+  onOpenGraph,
 }: ChatViewProps) => {
   const chatDefaults = useContext(ChatDefaultsContext);
   /**
@@ -2946,6 +2949,7 @@ export const ChatView = ({
             onSelect={(id) => onSelectBranch?.(id)}
             onOpenSide={onOpenSideBranch}
             onArchive={onArchiveBranch}
+            onOpenGraph={onOpenGraph}
           />
         )}
       </>,

@@ -1,0 +1,255 @@
+import type { GroupForkPoint } from "../../db/chat-repository.ts";
+import type { ChatDto } from "../../router.ts";
+import type { PathGraphItem } from "../components/path-graph.tsx";
+import { branchLabel } from "./groups.ts";
+
+/** グラフに組み込むサイドカラムの情報（#644）。 */
+export type ConversationGraphColumn = {
+  key: string;
+  /** 親カラムの key（メインの会話から直接開いたカラムなら undefined）。 */
+  parentKey: string | undefined;
+  /** このカラム経路を開いた起点の会話 ID。 */
+  openedFromChatId: string;
+  kind: "side-chat" | "wiki";
+  label: string;
+  /** 現在表示しているサイドカラムの経路にあるか。 */
+  onPath: boolean;
+};
+
+/** グラフのノードを選んだときの移動先（#644）。 */
+export type ConversationGraphDestination =
+  | { kind: "conversation"; chatId: string }
+  | { kind: "fork"; chatId: string; messageId: string }
+  | { kind: "column"; chatId: string; columnKey: string };
+
+/** 会話ノードの key。 */
+export const conversationNode = (chatId: string) => `conversation:${chatId}`;
+
+const byCreatedAt = (a: ChatDto, b: ChatDto) =>
+  new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+
+/**
+ * スレッド内の会話の分岐（元の会話・分岐点・分岐先の会話）と、
+ * 各会話から開いたサイドカラム（サイドチャット・Wikiノート）を 1 つの木にまとめる（#644）。
+ */
+export const buildConversationGraph = ({
+  chats,
+  currentChat,
+  columns,
+  points,
+}: {
+  chats: readonly ChatDto[];
+  currentChat: ChatDto;
+  columns: readonly ConversationGraphColumn[];
+  points: readonly GroupForkPoint[];
+}): {
+  root: PathGraphItem;
+  items: PathGraphItem[];
+  targets: Map<string, ConversationGraphDestination>;
+} => {
+  const byId = new Map(chats.map((chat) => [chat.id, chat]));
+  byId.set(currentChat.id, currentChat);
+  const rootChat =
+    byId.get(currentChat.groupId) ??
+    [...byId.values()].find((chat) => chat.parentId === null) ??
+    currentChat;
+
+  const pointsByBranch = new Map(
+    points.map((point) => [point.branchId, point]),
+  );
+
+  // カラムを親ノード（親カラム key または起点会話の node key）ごとにまとめる
+  const columnsByParent = new Map<string, ConversationGraphColumn[]>();
+  const chatsWithColumns = new Set<string>();
+  const activeOriginChats = new Set<string>();
+  for (const column of columns) {
+    const ownerId = byId.has(column.openedFromChatId)
+      ? column.openedFromChatId
+      : currentChat.id;
+    chatsWithColumns.add(ownerId);
+    if (column.onPath && column.parentKey === undefined) {
+      activeOriginChats.add(ownerId);
+    }
+    const parent = column.parentKey ?? conversationNode(ownerId);
+    const list = columnsByParent.get(parent);
+    if (list === undefined) columnsByParent.set(parent, [column]);
+    else list.push(column);
+  }
+
+  // 表示する会話を決める（非アーカイブ・現在表示中・カラム起点、およびそれらの祖先）
+  const visibleChats = new Set<string>();
+  for (const chat of byId.values()) {
+    if (
+      chat.branchArchivedAt !== null &&
+      chat.id !== currentChat.id &&
+      !chatsWithColumns.has(chat.id)
+    ) {
+      continue;
+    }
+    for (
+      let cursor: ChatDto | undefined = chat;
+      cursor !== undefined && !visibleChats.has(cursor.id);
+    ) {
+      visibleChats.add(cursor.id);
+      cursor = cursor.parentId === null ? undefined : byId.get(cursor.parentId);
+    }
+  }
+  visibleChats.add(rootChat.id);
+
+  const sortedChats = [...byId.values()]
+    .filter((chat) => visibleChats.has(chat.id))
+    .sort(byCreatedAt);
+
+  const childrenByParent = new Map<string, ChatDto[]>();
+  for (const chat of sortedChats) {
+    if (chat.parentId === null || chat.id === rootChat.id) continue;
+    const list = childrenByParent.get(chat.parentId);
+    if (list === undefined) childrenByParent.set(chat.parentId, [chat]);
+    else list.push(chat);
+  }
+
+  const items: PathGraphItem[] = [];
+  const targets = new Map<string, ConversationGraphDestination>();
+  const visitedColumns = new Set<string>();
+
+  const visitColumns = (parentKey: string, depth: number, ownerId: string) => {
+    for (const column of columnsByParent.get(parentKey) ?? []) {
+      if (visitedColumns.has(column.key)) continue;
+      visitedColumns.add(column.key);
+      items.push({
+        key: column.key,
+        parentKey,
+        depth,
+        kind: column.kind,
+        label: column.label,
+        onPath: column.onPath,
+        branchEdge: false,
+      });
+      targets.set(column.key, {
+        kind: "column",
+        chatId: ownerId,
+        columnKey: column.key,
+      });
+      visitColumns(column.key, depth + 1, ownerId);
+    }
+  };
+
+  const visitedChats = new Set<string>();
+  const visitChat = (
+    chat: ChatDto,
+    parentKey: string | undefined,
+    depth: number,
+  ): PathGraphItem => {
+    const key = conversationNode(chat.id);
+    const isRoot = parentKey === undefined;
+    const label = isRoot
+      ? chat.title && chat.title !== "新しいスレッド"
+        ? chat.title
+        : branchLabel(chat)
+      : branchLabel(chat);
+    const node: PathGraphItem = {
+      key,
+      parentKey,
+      depth,
+      kind: isRoot ? "root" : "branch",
+      label,
+      onPath: activeOriginChats.has(chat.id),
+      branchEdge: !isRoot,
+      archived: chat.branchArchivedAt !== null,
+    };
+    visitedChats.add(chat.id);
+    targets.set(key, { kind: "conversation", chatId: chat.id });
+    if (!isRoot) items.push(node);
+
+    // この会話から開いたサイドカラムの経路
+    visitColumns(key, depth + 1, chat.id);
+
+    // この会話の分岐点ごとに子会話をまとめる
+    const directChildren = (childrenByParent.get(chat.id) ?? []).filter(
+      (child) => !visitedChats.has(child.id),
+    );
+    const forkGroups = new Map<
+      string,
+      {
+        forkKey: string;
+        messageId: string | null;
+        seq: number | null;
+        question: string;
+        branches: ChatDto[];
+      }
+    >();
+    for (const branch of directChildren) {
+      const point = pointsByBranch.get(branch.id);
+      const messageId =
+        point !== undefined ? point.messageId : branch.forkMessageId;
+      const groupId = messageId ?? branch.forkMessageId ?? branch.id;
+      const existing = forkGroups.get(groupId);
+      if (existing === undefined) {
+        forkGroups.set(groupId, {
+          forkKey: `fork:${chat.id}:${groupId}`,
+          messageId: messageId ?? null,
+          seq: point?.seq ?? null,
+          question: point?.question ?? "",
+          branches: [branch],
+        });
+      } else {
+        existing.branches.push(branch);
+        if (existing.question === "" && point?.question) {
+          existing.question = point.question;
+        }
+        if (existing.messageId === null && messageId != null) {
+          existing.messageId = messageId;
+        }
+        if (existing.seq === null && point?.seq != null) {
+          existing.seq = point.seq;
+        }
+      }
+    }
+
+    // 分岐点は親会話内のメッセージ順（seq 昇順）、不明なものは最初の分岐の作成順
+    const orderedForks = [...forkGroups.values()].sort((a, b) => {
+      if (a.seq !== null && b.seq !== null && a.seq !== b.seq) {
+        return a.seq - b.seq;
+      }
+      if (a.seq !== null && b.seq === null) return -1;
+      if (a.seq === null && b.seq !== null) return 1;
+      const firstA = a.branches[0];
+      const firstB = b.branches[0];
+      return firstA !== undefined && firstB !== undefined
+        ? byCreatedAt(firstA, firstB)
+        : 0;
+    });
+
+    for (const fork of orderedForks) {
+      const pending = fork.branches.filter(
+        (branch) => !visitedChats.has(branch.id),
+      );
+      if (pending.length === 0) continue;
+      const forkLabel = fork.question ? `「${fork.question}」` : "分岐元の回答";
+      items.push({
+        key: fork.forkKey,
+        parentKey: key,
+        depth: depth + 1,
+        kind: "fork",
+        label: forkLabel,
+        onPath: false,
+        branchEdge: true,
+        disabled: fork.messageId === null,
+      });
+      if (fork.messageId !== null) {
+        targets.set(fork.forkKey, {
+          kind: "fork",
+          chatId: chat.id,
+          messageId: fork.messageId,
+        });
+      }
+      for (const branch of pending) {
+        visitChat(branch, fork.forkKey, depth + 2);
+      }
+    }
+    return node;
+  };
+
+  const root = visitChat(rootChat, undefined, 0);
+  return { root, items, targets };
+};

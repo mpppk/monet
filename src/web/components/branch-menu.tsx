@@ -4,6 +4,7 @@ import {
   ChevronDown,
   GitBranch,
   Loader2,
+  Network,
   PanelRight,
   Plus,
 } from "lucide-react";
@@ -69,6 +70,7 @@ const BranchPopover = ({
   onSelect,
   onOpenSide,
   onArchive,
+  onOpenGraph,
 }: {
   /** ポップアップを開くボタン。 */
   trigger: (props: {
@@ -95,6 +97,8 @@ const BranchPopover = ({
   onArchive?:
     | ((chatId: string, archived: boolean) => Promise<void>)
     | undefined;
+  /** 分岐・経路グラフを開く（#644）。 */
+  onOpenGraph?: (() => void) | undefined;
 }) => {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -297,6 +301,25 @@ const BranchPopover = ({
               </div>
             ))}
           </div>
+          {onOpenGraph !== undefined && (
+            <div className="border-t pt-1">
+              <button
+                type="button"
+                data-branch-action
+                className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  close(false);
+                  onOpenGraph();
+                }}
+              >
+                <Network
+                  aria-hidden
+                  className="size-3.5 text-muted-foreground"
+                />
+                分岐・経路グラフを表示
+              </button>
+            </div>
+          )}
           {error !== undefined && (
             <p role="alert" className="px-2 text-destructive text-xs">
               {error}
@@ -342,6 +365,7 @@ export const BranchMenu = (
     onArchive?:
       | ((chatId: string, archived: boolean) => Promise<void>)
       | undefined;
+    onOpenGraph?: (() => void) | undefined;
   },
 ) => {
   const { current, branches, unread } = props;
