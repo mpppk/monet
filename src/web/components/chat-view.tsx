@@ -1162,6 +1162,7 @@ export type ChatViewProps = {
   branches?: ChatDto[];
   /** 会話を開く（分岐して作った会話を開くのにも使う）。 */
   onSelectBranch?: (chatId: string) => void;
+  onOpenBranchGraph?: (() => void) | undefined;
   onArchiveBranch?: (chatId: string, archived: boolean) => Promise<void>;
   /**
    * メインで開いている会話を保ったまま、同じスレッドの別の会話をサイドで開く。
@@ -1272,6 +1273,7 @@ export const ChatView = ({
   onOpenWikiPane,
   branches = [],
   onSelectBranch,
+  onOpenBranchGraph,
   onArchiveBranch,
   onOpenSideBranch,
   sideQuoteOrigins,
@@ -2924,7 +2926,7 @@ export const ChatView = ({
             <Info className="text-muted-foreground" aria-hidden />
           </Button>
         )}
-        {branches.length > 1 && (
+        {(branches.length > 1 || onOpenBranchGraph !== undefined) && (
           <BranchMenu
             current={liveChat}
             branches={branches}
@@ -2933,6 +2935,7 @@ export const ChatView = ({
             onSelect={(id) => onSelectBranch?.(id)}
             onOpenSide={onOpenSideBranch}
             onArchive={onArchiveBranch}
+            onOpenGraph={onOpenBranchGraph}
           />
         )}
       </>,

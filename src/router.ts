@@ -2509,6 +2509,18 @@ export const router = {
         await unwrapForOrpc(context.chats.listGroup(chat.groupId), ERROR_CODES)
       ).map((row) => toLiveChatDto(context, row));
     }),
+    branchGraphPoints: base
+      .input(chatId)
+      .handler(async ({ context, input }) => {
+        const chat = await unwrapForOrpc(
+          context.chats.getChatRow(input.id),
+          ERROR_CODES,
+        );
+        return unwrapForOrpc(
+          context.chats.branchGraphPoints(chat.groupId || chat.id),
+          ERROR_CODES,
+        );
+      }),
     /** 会話の中の分岐点と、そこから分岐した同じスレッドの会話（#235）。 */
     forkPoints: base
       .input(chatId)

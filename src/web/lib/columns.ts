@@ -407,6 +407,18 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
     [show, update],
   );
 
+  /** 表示中のカラムを隠す。記録した経路は、元の会話に戻ったときに開き直せる。 */
+  const hidePathAt = useCallback(
+    (key: string) => {
+      const tree = current.current;
+      const node = tree.nodes.find((column) => column.key === key);
+      if (node === undefined || tree.active[node.parent] !== key) return;
+      const { [node.parent]: _, ...active } = tree.active;
+      update({ ...tree, active });
+    },
+    [update],
+  );
+
   const closeWhere = useCallback(
     (predicate: (column: ColumnNode<T>) => boolean) => {
       let next = current.current;
@@ -463,6 +475,7 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
     /** 経路のグラフ（#351）。 */
     graph: pathGraph(tree),
     closeWhere,
+    hidePathAt,
     addIdentity,
     clear,
     /** メイン（1 列目）に戻る。emphasize なら見出しを強調する。 */

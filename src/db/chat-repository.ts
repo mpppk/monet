@@ -10,6 +10,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   sql,
 } from "drizzle-orm";
@@ -21,6 +22,7 @@ import {
   questionTextOf,
   quotesOf,
 } from "../chat/quote.ts";
+import { excerptOf } from "../chat/thread-preview.ts";
 import type { CodexTurnAnchor } from "../provider/codex/turn-anchor.ts";
 import type { PromptCacheObservation } from "../provider/map-stream.ts";
 import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
@@ -891,6 +893,59 @@ export const createChatRepository = (db: Db) => {
             outcomes[row.id] = { summaryError };
         }
         return outcomes;
+      }),
+
+    /** 分岐点の回答と、その直前の質問の抜粋（#644）。 */
+    branchGraphPoints: (groupId: string) =>
+      run(() => {
+        const group = db
+          .select({
+            id: chats.id,
+            parentId: chats.parentId,
+            forkMessageId: chats.forkMessageId,
+            inheritedCount: chats.inheritedCount,
+          })
+          .from(chats)
+          .where(eq(chats.groupId, groupId))
+          .all();
+
+        return group.flatMap((branch) => {
+          if (branch.parentId === null || branch.forkMessageId === null)
+            return [];
+          const origin = db
+            .select({ seq: messages.seq })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.chatId, branch.parentId),
+                eq(messages.id, branch.forkMessageId),
+              ),
+            )
+            .get();
+          // 分岐元で回答が消えていたら、分岐先が保存した質問の写しから表示する。
+          const question = db
+            .select({ parts: messages.parts })
+            .from(messages)
+            .where(
+              and(
+                eq(
+                  messages.chatId,
+                  origin === undefined ? branch.id : branch.parentId,
+                ),
+                eq(messages.role, "user"),
+                lt(messages.seq, origin?.seq ?? branch.inheritedCount - 1),
+              ),
+            )
+            .orderBy(desc(messages.seq))
+            .get();
+          return [
+            {
+              branchId: branch.id,
+              messageId: origin === undefined ? null : branch.forkMessageId,
+              question: excerptOf(questionTextOf(question?.parts ?? []), 72),
+            },
+          ];
+        });
       }),
 
     /**

@@ -18,6 +18,7 @@ import {
   Loader2,
   MessageSquarePlus,
   MessageSquareText,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -405,6 +406,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     [],
   );
   const paletteOpen = palette.open;
+  const [graphRequest, setGraphRequest] = useState(0);
   /** 操作の 2 段目の一覧を直接開く（#510。ヘッダーの「…」の「所属タスクを変更」）。 */
   const openPaletteSubmenu = (submenu: string) =>
     setPalette({
@@ -994,6 +996,17 @@ export const App = ({ api }: { api: ApiClient }) => {
         void newChat(taskId).then(setFocusComposerOf);
       },
     },
+    ...(selectedId === undefined || showWiki
+      ? []
+      : [
+          {
+            id: "conversation-path-graph",
+            label: "分岐・経路グラフを表示",
+            keywords: ["会話", "分岐", "経路", "カラム", "branch", "graph"],
+            icon: <Network />,
+            run: () => setGraphRequest((request) => request + 1),
+          },
+        ]),
     {
       id: "search-threads",
       label: "スレッド・タスク・ノートを検索",
@@ -1717,6 +1730,8 @@ export const App = ({ api }: { api: ApiClient }) => {
                           }
                           await refreshChats();
                         }}
+                        graphRequest={graphRequest}
+                        onOpenBranchPoint={openSearchHit}
                         onSelectBranch={select}
                         onOpenChat={select}
                         onWikiPageCreated={() => void wiki.refresh()}

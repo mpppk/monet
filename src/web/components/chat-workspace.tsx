@@ -25,6 +25,12 @@ import { type ColumnOrigin, originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import { quoteDraftKey, wikiDraftKey } from "../lib/composer-drafts.ts";
 import { markComposing } from "../lib/composer-open.ts";
+import {
+  type BranchGraphPoint,
+  type ConversationGraphColumn,
+  conversationGraph,
+  conversationNode,
+} from "../lib/conversation-graph.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
@@ -40,6 +46,7 @@ import {
 import { ColumnStack } from "./column-stack.tsx";
 import { Composer } from "./composer.tsx";
 import { ModelPicker } from "./model-picker.tsx";
+import { PathGraphDialog } from "./path-graph.tsx";
 import { SessionDetails } from "./session-details.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiPane } from "./wiki-pane.tsx";
@@ -476,11 +483,15 @@ export const ChatWorkspace = ({
   onOpenTask,
   relatedLinkPatterns,
   chatById,
+  graphRequest,
+  onOpenBranchPoint,
   ...props
 }: Omit<ChatViewProps, "onOpenWikiPage"> & {
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
   onSideChatsChange?: ((chatIds: string[]) => void) | undefined;
   loading: boolean;
+  graphRequest?: number | undefined;
+  onOpenBranchPoint?: ((chatId: string, messageId: string) => void) | undefined;
   /** 別のスレッドの会話を開く（Wiki ページの「元の回答を開く」）。 */
   onOpenChat?: (chatId: string) => void;
   /** 回答・ノートペインから Wiki 画面でノートを開く（元の会話・回答も伝える。#557、#550）。 */
@@ -501,13 +512,50 @@ export const ChatWorkspace = ({
   onOpenTask?: ((taskId: string) => void) | undefined;
 }) => {
   const mainChatId = props.chat.id;
-  const stack = useColumns<WorkspaceColumn>([`chat:${mainChatId}`]);
-  const { columns, open, close, closeWhere, addIdentity } = stack;
-  // メインで開いた会話をカラムでも開いていたら、そのカラムは閉じる
+  const stack = useColumns<WorkspaceColumn & { openedFromChatId: string }>([
+    `chat:${mainChatId}`,
+  ]);
+  const {
+    columns,
+    open: openColumn,
+    close,
+    closeWhere,
+    hidePathAt,
+    addIdentity,
+    switchToPath,
+  } = stack;
+  const currentMain = useRef(mainChatId);
+  currentMain.current = mainChatId;
+  const open = useCallback(
+    (
+      identities: readonly string[],
+      value: WorkspaceColumn,
+      from: string,
+      options?: Parameters<typeof openColumn>[3],
+    ) =>
+      openColumn(
+        identities,
+        { ...value, openedFromChatId: currentMain.current },
+        from,
+        options,
+      ),
+    [openColumn],
+  );
+  const graphNavigation = useRef<string | undefined>(undefined);
+  const duplicateColumn = columns.find((column) =>
+    column.identities.includes(`chat:${mainChatId}`),
+  )?.key;
+  // グラフからメインへ移した会話のカラムは隠し、元の会話からの経路をグラフに残す。
+  // ふだんの会話切り替えでは、メインと同じ会話を開いていたカラムを閉じる。
   useEffect(() => {
     if (loading) return;
+    if (graphNavigation.current === mainChatId) {
+      if (duplicateColumn !== undefined) hidePathAt(duplicateColumn);
+      return;
+    }
+    graphNavigation.current = undefined;
     closeWhere((column) => column.identities.includes(`chat:${mainChatId}`));
-  }, [loading, mainChatId, closeWhere]);
+  }, [loading, mainChatId, duplicateColumn, closeWhere, hidePathAt]);
 
   const main = useRef<HTMLElement>(null);
   const focusComposer = () =>
@@ -833,6 +881,103 @@ export const ChatWorkspace = ({
   const liveChat =
     props.branches?.find((branch) => branch.id === props.chat.id) ?? props.chat;
 
+  const [graphColumn, setGraphColumn] = useState<string>();
+  const lastActiveColumn = useRef(MAIN_COLUMN);
+  const lastGraphRequest = useRef(graphRequest);
+  useEffect(() => {
+    if (lastGraphRequest.current === graphRequest) return;
+    lastGraphRequest.current = graphRequest;
+    const active = columns.find(
+      (column) => column.key === lastActiveColumn.current,
+    );
+    setGraphColumn(
+      active !== undefined && active.kind !== "details"
+        ? active.key
+        : MAIN_COLUMN,
+    );
+  }, [columns, graphRequest]);
+
+  const [graphPoints, setGraphPoints] = useState<BranchGraphPoint[]>([]);
+  const graphOpen = graphColumn !== undefined;
+  const graphApi = props.api;
+  const graphGroupId = liveChat.groupId || liveChat.id;
+  useEffect(() => {
+    if (!graphOpen) return;
+    let cancelled = false;
+    void graphApi.chats
+      .branchGraphPoints({ id: graphGroupId })
+      .then((points) => {
+        if (!cancelled) setGraphPoints(points);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [graphApi, graphGroupId, graphOpen]);
+
+  const [pendingGraphPath, setPendingGraphPath] = useState<{
+    chatId: string;
+    columnKey: string;
+  }>();
+  useEffect(() => {
+    if (loading || pendingGraphPath?.chatId !== mainChatId) return;
+    switchToPath(pendingGraphPath.columnKey);
+    setPendingGraphPath(undefined);
+  }, [loading, mainChatId, pendingGraphPath, switchToPath]);
+
+  // 経路の末端で一時表示しているノートは、そこから開いたときだけ現在地として表示する。
+  const activeGraphColumn = stack.all.find(
+    (column) => column.key === graphColumn && column.kind !== "details",
+  );
+  const graphKeys = new Set(stack.graph.map(({ node }) => node.key));
+  const routeColumns = stack.graph;
+  const graph = graphOpen
+    ? conversationGraph({
+        chats: props.branches ?? [],
+        currentChat: liveChat,
+        points: graphPoints,
+        columns: [
+          ...routeColumns,
+          ...(activeGraphColumn !== undefined &&
+          !graphKeys.has(activeGraphColumn.key)
+            ? [{ node: activeGraphColumn, onPath: true }]
+            : []),
+        ].map(
+          ({ node, onPath }): ConversationGraphColumn => ({
+            key: node.key,
+            parentKey: node.parent === MAIN_COLUMN ? undefined : node.parent,
+            openedFromChatId: node.openedFromChatId,
+            kind: node.kind === "page" ? "wiki" : "side-chat",
+            label: labelOf(node),
+            onPath,
+          }),
+        ),
+      })
+    : undefined;
+
+  const selectGraphNode = (key: string) => {
+    const target = graph?.targets.get(key);
+    if (target === undefined) return;
+    if (target.chatId !== mainChatId) graphNavigation.current = target.chatId;
+    if ("columnKey" in target) {
+      if (target.chatId === mainChatId) {
+        switchToPath(target.columnKey);
+      } else {
+        setPendingGraphPath(target);
+        props.onSelectBranch?.(target.chatId);
+      }
+      lastActiveColumn.current = target.columnKey;
+      return;
+    }
+    lastActiveColumn.current = MAIN_COLUMN;
+    stack.backToMain();
+    if (target.messageId !== undefined && onOpenBranchPoint !== undefined) {
+      onOpenBranchPoint(target.chatId, target.messageId);
+    } else if (target.chatId !== mainChatId) {
+      props.onSelectBranch?.(target.chatId);
+    }
+  };
+
   const renderColumn = (column: (typeof columns)[number]) => {
     switch (column.kind) {
       case "details":
@@ -1007,8 +1152,11 @@ export const ChatWorkspace = ({
     }
   };
 
-  return (
+  const renderedStack = (
     <ColumnStack
+      onColumnActivity={(key) => {
+        lastActiveColumn.current = key;
+      }}
       reveal={stack.reveal}
       highlight={stack.highlight}
       main={
@@ -1055,6 +1203,11 @@ export const ChatWorkspace = ({
               onOpenSideBranch={(id, origin) =>
                 openBranch({ kind: "branch", id }, MAIN_COLUMN, origin)
               }
+              onOpenBranchGraph={
+                (props.branches?.length ?? 0) > 1 || graphKeys.size > 0
+                  ? () => setGraphColumn(MAIN_COLUMN)
+                  : undefined
+              }
               sideQuoteOrigins={sideQuoteOrigins}
               onOpenWikiPane={(taskId, pageId, origin) =>
                 openWikiPane(taskId, pageId, MAIN_COLUMN, {
@@ -1090,28 +1243,36 @@ export const ChatWorkspace = ({
           position: position < 0 ? undefined : position,
           origin: column.origin,
           paths:
-            siblings.length > 1
+            siblings.length > 1 || graphKeys.has(column.key)
               ? {
                   options: siblings.map((sibling) => ({
                     key: sibling.key,
                     label: labelOf(sibling),
                   })),
                   onSwitch: stack.switchTo,
-                  graph: {
-                    items: stack.graph.map(({ node, depth, onPath }) => ({
-                      key: node.key,
-                      parentKey:
-                        node.parent === MAIN_COLUMN ? undefined : node.parent,
-                      depth,
-                      onPath,
-                      label: labelOf(node),
-                    })),
-                    onSelect: stack.switchToPath,
-                  },
+                  onOpenGraph: setGraphColumn,
                 }
               : undefined,
         };
       })}
     />
+  );
+
+  return (
+    <>
+      {graph !== undefined && (
+        <PathGraphDialog
+          open
+          root={graph.root}
+          items={graph.items}
+          current={activeGraphColumn?.key ?? conversationNode(mainChatId)}
+          onOpenChange={(open) => {
+            if (!open) setGraphColumn(undefined);
+          }}
+          onSelect={selectGraphNode}
+        />
+      )}
+      {renderedStack}
+    </>
   );
 };

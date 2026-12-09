@@ -62,6 +62,7 @@ export type ColumnPaths = {
   /** 同じカラムから開いたカラム（開いた順）。 */
   options: readonly { key: string; label: string }[];
   onSwitch: (key: string) => void;
+  onOpenGraph?: ((key: string) => void) | undefined;
   /** 経路のグラフ（#351）。あれば、切り替えのメニューに「グラフで表示」を出す。 */
   graph?: {
     items: readonly PathGraphItem[];
@@ -83,33 +84,40 @@ const PathSwitcher = ({
   const { graph } = paths;
   return (
     <div
-      data-path-switcher
+      data-path-switcher={paths.options.length > 1 ? "" : undefined}
       className="flex shrink-0 items-center gap-1 border-b bg-muted/40 px-3 py-0.5 text-muted-foreground text-xs lg:border-l"
     >
       <GitBranch aria-hidden className="size-3.5 shrink-0" />
       <span className="min-w-0 flex-1 truncate">
-        経路 {index + 1} / {paths.options.length}
-        （同じところから開いた別の経路があります）
+        {paths.options.length > 1
+          ? `経路 ${index + 1} / ${paths.options.length} （同じところから開いた別の経路があります）`
+          : "経路"}
       </span>
       <DropdownMenu
-        label="別の経路に切り替える"
+        label={paths.options.length > 1 ? "別の経路に切り替える" : "経路の操作"}
         icon={<ChevronDown className="size-3.5" />}
         triggerClassName="size-6"
         items={[
-          ...paths.options.map((option, i) => ({
-            label: `${i + 1}. ${option.label}`,
-            icon: option.key === current ? <Check /> : <span />,
-            disabled: option.key === current,
-            onSelect: () => paths.onSwitch(option.key),
-          })),
-          ...(graph === undefined
+          ...(paths.options.length < 2
+            ? []
+            : paths.options.map((option, i) => ({
+                label: `${i + 1}. ${option.label}`,
+                icon: option.key === current ? <Check /> : <span />,
+                disabled: option.key === current,
+                onSelect: () => paths.onSwitch(option.key),
+              }))),
+          ...(graph === undefined && paths.onOpenGraph === undefined
             ? []
             : [
                 {
                   label: "グラフで表示",
                   icon: <Network />,
-                  separatorBefore: true,
-                  onSelect: () => setGraphOpen(true),
+                  separatorBefore: paths.options.length > 1,
+                  onSelect: () => {
+                    if (paths.onOpenGraph !== undefined)
+                      paths.onOpenGraph(current);
+                    else setGraphOpen(true);
+                  },
                 },
               ]),
         ]}
@@ -162,6 +170,7 @@ export const ColumnStack = ({
   className,
   mainClassName,
   reserveMainWidth = MIN_SIDE_PANEL_WIDTH,
+  onColumnActivity,
 }: {
   /** 1 列目（メインのチャット・Wiki のノート）。 */
   main: ReactNode;
@@ -185,6 +194,7 @@ export const ColumnStack = ({
   mainClassName?: string;
   /** カラムを開いている間、左サイドバーを広げても残しておく幅。 */
   reserveMainWidth?: number;
+  onColumnActivity?: (key: string) => void;
 }) => {
   const container = useRef<HTMLDivElement>(null);
   const containerWidth = useElementWidth(container);
@@ -295,6 +305,8 @@ export const ColumnStack = ({
       <div
         ref={register(MAIN_COLUMN)}
         data-column={MAIN_COLUMN}
+        onFocusCapture={() => onColumnActivity?.(MAIN_COLUMN)}
+        onPointerDownCapture={() => onColumnActivity?.(MAIN_COLUMN)}
         data-highlighted={highlight === MAIN_COLUMN ? "" : undefined}
         className={cn(
           "flex min-h-0 min-w-0 flex-col max-lg:w-full max-lg:shrink-0 max-lg:snap-start",
@@ -325,6 +337,8 @@ export const ColumnStack = ({
               ref={register(column.key)}
               data-column={shown ? column.key : undefined}
               data-hidden-column={shown ? undefined : column.key}
+              onFocusCapture={() => onColumnActivity?.(column.key)}
+              onPointerDownCapture={() => onColumnActivity?.(column.key)}
               data-highlighted={highlight === column.key ? "" : undefined}
               aria-hidden={shown ? undefined : true}
               inert={!shown}

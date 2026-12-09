@@ -4,6 +4,7 @@ import {
   ChevronDown,
   GitBranch,
   Loader2,
+  Network,
   PanelRight,
   Plus,
 } from "lucide-react";
@@ -342,9 +343,10 @@ export const BranchMenu = (
     onArchive?:
       | ((chatId: string, archived: boolean) => Promise<void>)
       | undefined;
+    onOpenGraph?: (() => void) | undefined;
   },
 ) => {
-  const { current, branches, unread } = props;
+  const { current, branches, unread, onOpenGraph } = props;
   const active = activeBranchesOf(branches);
   const archived = branches.filter((chat) => chat.branchArchivedAt !== null);
   const summary = summaryOf(
@@ -365,6 +367,31 @@ export const BranchMenu = (
                 heading: "アーカイブ済みの分岐",
                 listLabel: "アーカイブ済みの分岐",
                 chats: archived,
+              },
+            ]),
+        ...(onOpenGraph === undefined
+          ? []
+          : [
+              {
+                key: "graph",
+                chats: [],
+                action: (close: () => void) => (
+                  <button
+                    type="button"
+                    data-branch-action
+                    className="flex items-center gap-2 rounded-md border-t px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => {
+                      close();
+                      onOpenGraph();
+                    }}
+                  >
+                    <Network
+                      aria-hidden
+                      className="size-3.5 text-muted-foreground"
+                    />
+                    分岐・経路グラフを表示
+                  </button>
+                ),
               },
             ]),
       ]}
