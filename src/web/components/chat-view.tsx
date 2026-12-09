@@ -2129,10 +2129,11 @@ export const ChatView = ({
    * この会話の続きとして送る（推奨アクション #457・Slack の下書きの「送る」#477）。
    * 予約として足すので、生成中・承認待ちなら今の回答のあとに、そうでなければすぐ送られる（#446 と同じ）。
    */
-  const sendFollowUp = async (text: string) => {
+  const sendFollowUp = async (text: string, clarificationOf?: string) => {
     requestNotificationPermission();
     const { id } = await api.queue.add({
       chatId: chat.id,
+      ...(clarificationOf === undefined ? {} : { clarificationOf }),
       message: {
         id: crypto.randomUUID(),
         role: "user",
@@ -3194,36 +3195,45 @@ export const ChatView = ({
                   </div>
                 );
               })}
-            {!side &&
-              chat.taskId !== null &&
-              chat.managesTaskId === null &&
-              task !== undefined && (
-                <ThreadRecommendedActions
-                  key={`thread-recommendations:${chat.id}`}
-                  api={api}
-                  chatId={chat.id}
-                  taskId={chat.taskId}
-                  enabled={
-                    task.archivedAt === null &&
-                    !chatBusy &&
-                    !queueing &&
-                    branchFrom === undefined &&
-                    messages.some((message) => message.role === "assistant")
-                  }
-                  basis={JSON.stringify([
-                    chat.id,
-                    messages.at(-1)?.id ?? null,
-                    messages.length,
-                    liveChat.status,
-                    liveChat.updatedAt,
-                    task.name,
-                    task.description,
-                    task.status,
-                    task.progressNote,
-                  ])}
-                  onRun={runRecommendation}
-                />
-              )}
+            <ThreadRecommendedActions
+              key={`thread-recommendations:${chat.id}`}
+              api={api}
+              chatId={chat.id}
+              taskId={side || chat.managesTaskId !== null ? null : chat.taskId}
+              enabled={
+                !side &&
+                chat.taskId !== null &&
+                chat.managesTaskId === null &&
+                task?.archivedAt === null &&
+                !chatBusy &&
+                !queueing &&
+                branchFrom === undefined &&
+                messages.some((message) => message.role === "assistant")
+              }
+              basis={JSON.stringify([
+                chat.id,
+                messages.at(-1)?.id ?? null,
+                messages.length,
+                liveChat.status,
+                liveChat.updatedAt,
+                task?.name,
+                task?.description,
+                task?.status,
+                task?.progressNote,
+              ])}
+              clarificationAnswerId={
+                liveChat.status === "idle" &&
+                !chatBusy &&
+                !queueing &&
+                queueState?.items.length === 0 &&
+                branchFrom === undefined &&
+                messages.at(-1)?.role === "assistant"
+                  ? messages.at(-1)?.id
+                  : undefined
+              }
+              onClarify={sendFollowUp}
+              onRun={runRecommendation}
+            />
             {branchFrom !== undefined && (
               <div
                 role="status"

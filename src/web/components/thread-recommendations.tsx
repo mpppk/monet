@@ -1,13 +1,21 @@
-import { Loader2, MessageSquareText, Play, Sparkles } from "lucide-react";
-import { useContext, useEffect, useState } from "react";
+import {
+  Loader2,
+  MessageCircleQuestion,
+  MessageSquareText,
+  Play,
+  Sparkles,
+} from "lucide-react";
+import { useContext, useEffect, useId, useState } from "react";
 import type { RecommendedAction } from "../../db/schema.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { type Question, QuestionForm } from "./question-card.tsx";
 import {
   RecommendationFeedbackContext,
   RecommendationFeedbackDialog,
 } from "./recommendation-feedback-dialog.tsx";
 import { RecommendedActionTitle } from "./recommended-action-title.tsx";
 import { Button } from "./ui/button.tsx";
+import { Dialog } from "./ui/dialog.tsx";
 
 /** 作り直している間に取り直す間隔。 */
 const POLL_MS = 2_000;
@@ -24,6 +32,8 @@ export const ThreadRecommendedActions = ({
   taskId,
   enabled,
   basis,
+  clarificationAnswerId,
+  onClarify,
   onRun,
   onOpenFeedbackList,
 }: {
@@ -37,6 +47,8 @@ export const ThreadRecommendedActions = ({
   basis: string;
   /** 「実行」を押したとき。この会話の続きとして送る（生成中・承認待ちなら予約に入れる）。 */
   onRun: (action: RecommendedAction) => Promise<void>;
+  clarificationAnswerId: string | undefined;
+  onClarify: (text: string, answerId: string) => Promise<void>;
   /** このスレッドのフィードバック一覧を開く（#611）。 */
   onOpenFeedbackList?: () => void;
 }) => {
@@ -51,6 +63,37 @@ export const ThreadRecommendedActions = ({
   const [feedbackSaved, setFeedbackSaved] = useState<string>();
   /** このスレッドに保存されているフィードバック件数。 */
   const [feedbackCount, setFeedbackCount] = useState(0);
+  const headingId = useId();
+  const [clarification, setClarification] = useState<{
+    answerId: string;
+    questions: Question[];
+  }>();
+  const [openAnswerId, setOpenAnswerId] = useState<string>();
+  const [submittedAnswerId, setSubmittedAnswerId] = useState<string>();
+  const pendingClarification =
+    clarification !== undefined &&
+    clarification.answerId === clarificationAnswerId &&
+    clarification.questions.length > 0 &&
+    clarificationAnswerId !== submittedAnswerId
+      ? clarification
+      : undefined;
+
+  useEffect(() => {
+    if (clarificationAnswerId === undefined) return;
+    let cancelled = false;
+    void api.chats
+      .clarificationQuestions({ id: chatId, answerId: clarificationAnswerId })
+      .then((questions) => {
+        if (!cancelled) {
+          setClarification({ answerId: clarificationAnswerId, questions });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, chatId, clarificationAnswerId]);
+
   const openFeedbackListFromContext = useContext(RecommendationFeedbackContext);
   const openFeedbackList =
     onOpenFeedbackList ??
@@ -86,6 +129,7 @@ export const ThreadRecommendedActions = ({
   }, [api, chatId, enabled, basis]);
 
   useEffect(() => {
+    if (taskId == null) return;
     let cancelled = false;
     void api.recommendationFeedback
       .list({ chatId })
@@ -96,11 +140,11 @@ export const ThreadRecommendedActions = ({
     return () => {
       cancelled = true;
     };
-  }, [api, chatId]);
+  }, [api, chatId, taskId]);
 
   if (
-    !enabled ||
-    (actions.length === 0 && !generating && feedbackCount === 0)
+    pendingClarification === undefined &&
+    (!enabled || (actions.length === 0 && !generating && feedbackCount === 0))
   ) {
     return null;
   }
@@ -124,24 +168,24 @@ export const ThreadRecommendedActions = ({
 
   return (
     <section
-      aria-labelledby="thread-recommendations"
+      aria-labelledby={headingId}
       className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3"
     >
       <div className="flex items-center justify-between gap-2">
         <h2
-          id="thread-recommendations"
+          id={headingId}
           className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs"
         >
           <Sparkles className="size-3.5" aria-hidden />
           推奨アクション
-          {generating && actions.length > 0 && (
+          {enabled && generating && actions.length > 0 && (
             <span className="flex items-center gap-1 font-normal">
               <Loader2 className="size-3 animate-spin" aria-hidden />
               更新中…
             </span>
           )}
         </h2>
-        {openFeedbackList !== undefined && feedbackCount > 0 && (
+        {enabled && openFeedbackList !== undefined && feedbackCount > 0 && (
           <Button
             type="button"
             size="sm"
@@ -154,63 +198,114 @@ export const ThreadRecommendedActions = ({
           </Button>
         )}
       </div>
-      {actions.length === 0 ? (
-        generating ? (
-          <p
-            role="status"
-            className="flex items-center gap-1.5 text-muted-foreground text-sm"
+      {pendingClarification !== undefined && (
+        <div className="flex items-center justify-between gap-2 rounded-md border bg-background px-3 py-1.5 text-sm">
+          <span className="flex items-center gap-2">
+            <MessageCircleQuestion
+              className="size-4 shrink-0 text-sky-600"
+              aria-hidden
+            />
+            AIからの確認事項（{pendingClarification.questions.length}件）
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => setOpenAnswerId(pendingClarification.answerId)}
           >
-            <Loader2 className="size-4 animate-spin" aria-hidden />
-            生成中…
-          </p>
-        ) : (
-          <p className="text-muted-foreground text-xs">
-            現在の推奨アクションはありません。
-          </p>
-        )
-      ) : (
-        <ul className="flex flex-col gap-1.5">
-          {actions.map((action) => (
-            <li
-              key={action.id}
-              className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
-            >
-              <RecommendedActionTitle action={action} />
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="shrink-0 text-muted-foreground"
-                aria-label={`「${action.title}」にフィードバックを送る`}
-                title="フィードバックを送る"
-                onClick={() => {
-                  setFeedbackSaved(undefined);
-                  setFeedbackAction(action);
-                }}
-              >
-                <MessageSquareText className="size-4" aria-hidden />
-                フィードバック
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="shrink-0"
-                aria-label={`「${action.title}」を実行`}
-                disabled={running !== undefined}
-                onClick={() => void run(action)}
-              >
-                {running === action.id ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden />
-                ) : (
-                  <Play className="size-4" aria-hidden />
-                )}
-                実行
-              </Button>
-            </li>
-          ))}
-        </ul>
+            確認事項に回答する
+          </Button>
+        </div>
       )}
+      {pendingClarification !== undefined && (
+        <Dialog
+          open={openAnswerId === pendingClarification.answerId}
+          onOpenChange={(open) => {
+            if (!open) setOpenAnswerId(undefined);
+          }}
+          title="AIからの確認事項"
+          description="すべての回答をまとめて、この会話に1件のメッセージとして送信します。"
+        >
+          <QuestionForm
+            key={pendingClarification.answerId}
+            questions={pendingClarification.questions}
+            clarification
+            dismissLabel="閉じる"
+            onDismiss={async () => setOpenAnswerId(undefined)}
+            onAnswer={async (answers) => {
+              const message = pendingClarification.questions
+                .map(
+                  ({ question }, index) =>
+                    `${index + 1}. ${question}
+   回答：${answers[question]}`,
+                )
+                .join("\n\n");
+              await onClarify(message, pendingClarification.answerId);
+              setSubmittedAnswerId(pendingClarification.answerId);
+              setOpenAnswerId(undefined);
+            }}
+          />
+        </Dialog>
+      )}
+      {enabled &&
+        (actions.length === 0 ? (
+          generating ? (
+            <p
+              role="status"
+              className="flex items-center gap-1.5 text-muted-foreground text-sm"
+            >
+              <Loader2 className="size-4 animate-spin" aria-hidden />
+              生成中…
+            </p>
+          ) : pendingClarification === undefined ? (
+            <p className="text-muted-foreground text-xs">
+              現在の推奨アクションはありません。
+            </p>
+          ) : null
+        ) : (
+          <ul className="flex flex-col gap-1.5">
+            {actions.map((action) => (
+              <li
+                key={action.id}
+                className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
+              >
+                <RecommendedActionTitle action={action} />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 text-muted-foreground"
+                  aria-label={`「${action.title}」にフィードバックを送る`}
+                  title="フィードバックを送る"
+                  onClick={() => {
+                    setFeedbackSaved(undefined);
+                    setFeedbackAction(action);
+                  }}
+                >
+                  <MessageSquareText className="size-4" aria-hidden />
+                  フィードバック
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  aria-label={`「${action.title}」を実行`}
+                  disabled={running !== undefined}
+                  onClick={() => void run(action)}
+                >
+                  {running === action.id ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden />
+                  ) : (
+                    <Play className="size-4" aria-hidden />
+                  )}
+                  実行
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ))}
       {feedbackSaved !== undefined && (
         <div
           role="status"

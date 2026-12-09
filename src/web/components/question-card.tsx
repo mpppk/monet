@@ -4,7 +4,7 @@ import type { ApprovalData } from "../../chat/approval-broker.ts";
 import { Button } from "./ui/button.tsx";
 
 /** AskUserQuestion の質問（Agent SDK の入力の questions の 1 つ）。 */
-type Question = {
+export type Question = {
   question: string;
   header: string;
   options: { label: string; description: string }[];
@@ -79,12 +79,6 @@ export const QuestionCard = ({
   onDismiss: () => Promise<void>;
 }) => {
   const questions = questionsOf(approval.input);
-  const [selected, setSelected] = useState<Record<string, string[]>>({});
-  const [others, setOthers] = useState<Record<string, string>>({});
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string>();
-  const id = useId();
-
   if (approval.status !== "pending") {
     const answers = approval.answers ?? {};
     return (
@@ -109,26 +103,65 @@ export const QuestionCard = ({
     );
   }
 
+  return (
+    <QuestionForm
+      questions={questions}
+      onAnswer={onAnswer}
+      onDismiss={onDismiss}
+      dismissLabel="答えずに閉じる"
+      dismissTitle="答えずに閉じます（Claude には未回答として伝わります）"
+    />
+  );
+};
+
+/** 質問カードと、回答本文から取り出した確認事項の入力欄で共有する。 */
+export const QuestionForm = ({
+  questions,
+  onAnswer,
+  onDismiss,
+  dismissLabel,
+  dismissTitle,
+  clarification = false,
+}: {
+  questions: Question[];
+  onAnswer: (answers: Record<string, string>) => Promise<void>;
+  onDismiss: () => Promise<void>;
+  dismissLabel: string;
+  dismissTitle?: string;
+  clarification?: boolean;
+}) => {
+  const [selected, setSelected] = useState<Record<string, string[]>>({});
+  const [others, setOthers] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string>();
+  const id = useId();
+
   const answers = Object.fromEntries(
     questions.flatMap((question) => {
       const answer = answerOf(
-        selected[question.question] ?? [],
+        clarification && question.options.length === 0
+          ? [OTHER]
+          : (selected[question.question] ?? []),
         others[question.question] ?? "",
       );
       return answer === undefined ? [] : [[question.question, answer]];
     }),
   );
-  const complete = questions.every(
-    (question) => answers[question.question] !== undefined,
-  );
+  const complete =
+    questions.length > 0 &&
+    questions.every((question) => answers[question.question] !== undefined);
 
   const send = async (action: () => Promise<void>) => {
     setSending(true);
     setError(undefined);
     try {
       await action();
-    } catch {
-      setError("回答を送れませんでした。もう一度お試しください。");
+    } catch (failure) {
+      setError(
+        clarification && failure instanceof Error
+          ? failure.message
+          : "回答を送れませんでした。もう一度お試しください。",
+      );
       setSending(false);
     }
   };
@@ -148,8 +181,12 @@ export const QuestionCard = ({
 
   return (
     <section
-      className="flex flex-col gap-3 rounded-lg border border-sky-500/50 bg-sky-500/5 p-3 text-sm"
-      aria-label="Claude からの質問"
+      className={
+        clarification
+          ? "flex flex-col gap-4 text-sm"
+          : "flex flex-col gap-3 rounded-lg border border-sky-500/50 bg-sky-500/5 p-3 text-sm"
+      }
+      aria-label={clarification ? "回答フォーム" : "Claude からの質問"}
     >
       {questions.map((question, index) => {
         const name = `${id}-${index}`;
@@ -165,53 +202,70 @@ export const QuestionCard = ({
               )}
               {question.question}
             </legend>
-            {[...question.options, { label: OTHER, description: "" }].map(
-              (option) => (
-                <label
-                  key={option.label}
-                  className="flex items-start gap-2 rounded-md px-2 py-1 hover:bg-accent"
-                >
-                  <input
-                    type={question.multiSelect ? "checkbox" : "radio"}
-                    name={name}
-                    className="mt-1"
-                    checked={chosen.includes(option.label)}
-                    disabled={sending}
-                    onChange={(event) =>
-                      toggle(question, option.label, event.target.checked)
-                    }
-                  />
-                  {option.label === OTHER ? (
-                    <span className="flex flex-1 flex-col gap-1">
-                      その他
-                      {chosen.includes(OTHER) && (
-                        <input
-                          className="rounded-md border bg-background px-2 py-1 text-sm"
-                          aria-label={`「${question.question}」の答え（その他）`}
-                          placeholder="答えを書く"
-                          value={others[question.question] ?? ""}
-                          disabled={sending}
-                          onChange={(event) =>
-                            setOthers((current) => ({
-                              ...current,
-                              [question.question]: event.target.value,
-                            }))
-                          }
-                        />
-                      )}
-                    </span>
-                  ) : (
-                    <span className="flex flex-col">
-                      {option.label}
-                      {option.description !== "" && (
-                        <span className="text-muted-foreground text-xs">
-                          {option.description}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </label>
-              ),
+            {clarification && question.options.length === 0 ? (
+              <textarea
+                className="rounded-md border bg-background px-2 py-1.5 text-sm"
+                aria-label={`「${question.question}」の答え`}
+                placeholder="答えを書く"
+                value={others[question.question] ?? ""}
+                disabled={sending}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setOthers((current) => ({
+                    ...current,
+                    [question.question]: value,
+                  }));
+                }}
+              />
+            ) : (
+              [...question.options, { label: OTHER, description: "" }].map(
+                (option) => (
+                  <label
+                    key={option.label}
+                    className="flex items-start gap-2 rounded-md px-2 py-1 hover:bg-accent"
+                  >
+                    <input
+                      type={question.multiSelect ? "checkbox" : "radio"}
+                      name={name}
+                      className="mt-1"
+                      checked={chosen.includes(option.label)}
+                      disabled={sending}
+                      onChange={(event) =>
+                        toggle(question, option.label, event.target.checked)
+                      }
+                    />
+                    {option.label === OTHER ? (
+                      <span className="flex flex-1 flex-col gap-1">
+                        その他
+                        {chosen.includes(OTHER) && (
+                          <input
+                            className="rounded-md border bg-background px-2 py-1 text-sm"
+                            aria-label={`「${question.question}」の答え（その他）`}
+                            placeholder="答えを書く"
+                            value={others[question.question] ?? ""}
+                            disabled={sending}
+                            onChange={(event) =>
+                              setOthers((current) => ({
+                                ...current,
+                                [question.question]: event.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </span>
+                    ) : (
+                      <span className="flex flex-col">
+                        {option.label}
+                        {option.description !== "" && (
+                          <span className="text-muted-foreground text-xs">
+                            {option.description}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </label>
+                ),
+              )
             )}
           </fieldset>
         );
@@ -226,17 +280,17 @@ export const QuestionCard = ({
           variant="outline"
           size="sm"
           disabled={sending}
-          title="答えずに閉じます（Claude には未回答として伝わります）"
+          title={dismissTitle}
           onClick={() => void send(onDismiss)}
         >
-          答えずに閉じる
+          {dismissLabel}
         </Button>
         <Button
           size="sm"
           disabled={sending || !complete}
           onClick={() => void send(() => onAnswer(answers))}
         >
-          回答する
+          {clarification ? "回答を送信" : "回答する"}
         </Button>
       </div>
     </section>

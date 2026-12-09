@@ -25,6 +25,10 @@ import {
 import { createChatService } from "./chat/chat-service.ts";
 import { createChromeReturnTabTracker } from "./chat/chrome-return-tab.ts";
 import {
+  CLARIFICATION_QUESTION_SETTINGS,
+  createClarificationQuestionExtractor,
+} from "./chat/clarification-questions.ts";
+import {
   createQueueDispatcher,
   type QueueDispatcher,
 } from "./chat/queue-dispatcher.ts";
@@ -847,6 +851,20 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         ),
         environmentOf: environmentContext,
       });
+      const clarificationModel = createClaudeCode({
+        ...providerSettings,
+        ...CLARIFICATION_QUESTION_SETTINGS,
+      })(CHAT_RECOMMENDATION_MODEL);
+      const clarificationQuestions = createClarificationQuestionExtractor(
+        generateWith(
+          "recommendation",
+          CHAT_RECOMMENDATION_MODEL,
+          clarificationModel,
+          {
+            timeoutMs: 20_000,
+          },
+        ),
+      );
       // スヌーズの終了日時の候補（#445）。推奨アクションと同じく軽い呼び出し
       const snoozeSuggestionModel = createClaudeCode({
         ...providerSettings,
@@ -974,6 +992,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             backgroundTaskDraft,
             recommendations,
             chatRecommendations,
+            clarificationQuestions,
             snoozeSuggestions,
             taskEvents,
             presence,
