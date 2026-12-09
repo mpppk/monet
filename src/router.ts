@@ -2519,6 +2519,17 @@ export const router = {
       .handler(async ({ context, input }) =>
         unwrapForOrpc(context.chats.listForkPoints(input.id), ERROR_CODES),
       ),
+    /** スレッド全体の分岐点と元の質問の短い抜粋（#644。分岐・経路グラフで使う）。 */
+    groupForkPoints: base.input(chatId).handler(async ({ context, input }) => {
+      const { chat } = await unwrapForOrpc(
+        context.chats.getChat(input.id),
+        ERROR_CODES,
+      );
+      return unwrapForOrpc(
+        context.chats.listGroupForkPoints(chat.groupId),
+        ERROR_CODES,
+      );
+    }),
     /**
      * 会話のプレビュー（#383。「既存のスレッドを追加」で出す）。URL 以外の本文がある最初の質問と、
      * 最近の回答（保存済みの要約、無ければ抜粋）。

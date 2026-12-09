@@ -286,12 +286,21 @@ export type PathGraphNode<T> = {
  * 経路に登録しない一時表示の末端のノート（#342）と、経路をたどらずに右端に足したカラム
  * （セッション詳細など）は含めない。
  */
-export const pathGraph = <T>(tree: ColumnTree<T>): PathGraphNode<T>[] => {
+export const pathGraph = <T>(
+  tree: ColumnTree<T>,
+  options?: { includeVisibleTransient?: boolean },
+): PathGraphNode<T>[] => {
   const onPath = new Set(pathOf(tree).map((node) => node.key));
   const parents = new Set(tree.nodes.map((node) => node.parent));
+  const includeVisibleTransient = options?.includeVisibleTransient === true;
   const included = tree.nodes.filter(
     (node) =>
-      !node.auxiliary && !(node.transient === true && !parents.has(node.key)),
+      !node.auxiliary &&
+      !(
+        node.transient === true &&
+        !parents.has(node.key) &&
+        !(includeVisibleTransient && onPath.has(node.key))
+      ),
   );
   const result: PathGraphNode<T>[] = [];
   const visit = (parent: string, depth: number) => {
@@ -462,6 +471,8 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
     switchToPath: switchToPathOf,
     /** 経路のグラフ（#351）。 */
     graph: pathGraph(tree),
+    /** 表示中の一時表示ノートも含めた経路のグラフ（#644）。 */
+    fullGraph: pathGraph(tree, { includeVisibleTransient: true }),
     closeWhere,
     addIdentity,
     clear,

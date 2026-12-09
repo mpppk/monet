@@ -18,6 +18,7 @@ import {
   Loader2,
   MessageSquarePlus,
   MessageSquareText,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -458,6 +459,8 @@ export const App = ({ api }: { api: ApiClient }) => {
   /** 開いたらメインの入力欄にフォーカスする会話（左ペイン・コマンドパレットの「新しいスレッド」。#243・#468）。 */
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
   const [composerFocusRequest, setComposerFocusRequest] = useState<number>();
+  /** コマンドパレットから分岐・経路グラフを開く要求（#644）。 */
+  const [graphOpenRequest, setGraphOpenRequest] = useState(0);
   const [chats, setChats] = useState<ChatDto[]>([]);
   const [chatsLoaded, setChatsLoaded] = useState(false);
   /** スレッドのタイトルの AI での付け直し（#547）。スレッド（groupId）ごとの、生成中・失敗の状態。 */
@@ -1096,6 +1099,26 @@ export const App = ({ api }: { api: ApiClient }) => {
       // 今開いているタスク（タスク画面か、タスクに属するスレッド）があるときだけ（#372）
       disabled: task === undefined,
       run: () => setStatusRequestOpen(true),
+    },
+    {
+      id: "conversation-path-graph",
+      label: "分岐・経路グラフを表示",
+      keywords: [
+        "分岐",
+        "経路",
+        "グラフ",
+        "会話",
+        "サイドチャット",
+        "カラム",
+        "Wiki",
+        "branch",
+        "path",
+        "graph",
+      ],
+      icon: <Network />,
+      // スレッドを開いているときだけ（#644）
+      disabled: workspace === undefined || showWiki,
+      run: () => setGraphOpenRequest((count) => count + 1),
     },
     // 開いているスレッドのタイトルを AI で付け直す（#547）。スレッドを開いているときだけ出す
     ...(titleTarget === undefined
@@ -1771,6 +1794,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                         }}
                         onSelectBranch={select}
                         onOpenChat={select}
+                        onFocusMessage={openSearchHit}
                         onWikiPageCreated={() => void wiki.refresh()}
                         {...(focus?.chatId === workspace.chat.id
                           ? { focusMessage: focus }
@@ -1806,6 +1830,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                         onChatChange={applyChatChange}
                         unreadChatIds={unreadChatIds}
                         composerFocusRequest={composerFocusRequest}
+                        graphOpenRequest={graphOpenRequest}
                         noteAskRequest={pendingNoteAsk}
                         onSideChatsChange={setSideChatIds}
                       />

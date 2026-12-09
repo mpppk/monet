@@ -62,12 +62,17 @@ export type ColumnPaths = {
   /** 同じカラムから開いたカラム（開いた順）。 */
   options: readonly { key: string; label: string }[];
   onSwitch: (key: string) => void;
-  /** 経路のグラフ（#351）。あれば、切り替えのメニューに「グラフで表示」を出す。 */
-  graph?: {
-    items: readonly PathGraphItem[];
-    /** そのカラムまでの経路に切り替えて、そのカラムまでスクロールする。 */
-    onSelect: (key: string) => void;
-  };
+  /** 経路のグラフ（#351・#644）。あれば、切り替えのメニューに「グラフで表示」を出す。 */
+  graph?:
+    | {
+        items: readonly PathGraphItem[];
+        /** そのカラムまでの経路に切り替えて、そのカラムまでスクロールする。 */
+        onSelect: (key: string) => void;
+      }
+    | {
+        /** 親側が統一グラフを開くときのコールバック（#644）。 */
+        onOpen: () => void;
+      };
 };
 
 /** カラムの上に出す、経路の切り替え（#254）。同じカラムから別のものを開いていると出る。 */
@@ -81,6 +86,11 @@ const PathSwitcher = ({
   const index = paths.options.findIndex((option) => option.key === current);
   const [graphOpen, setGraphOpen] = useState(false);
   const { graph } = paths;
+  const openGraph = () => {
+    if (graph === undefined) return;
+    if ("onOpen" in graph) graph.onOpen();
+    else setGraphOpen(true);
+  };
   return (
     <div
       data-path-switcher
@@ -109,12 +119,12 @@ const PathSwitcher = ({
                   label: "グラフで表示",
                   icon: <Network />,
                   separatorBefore: true,
-                  onSelect: () => setGraphOpen(true),
+                  onSelect: openGraph,
                 },
               ]),
         ]}
       />
-      {graph !== undefined && (
+      {graph !== undefined && !("onOpen" in graph) && (
         <PathGraphDialog
           open={graphOpen}
           onOpenChange={setGraphOpen}
@@ -159,6 +169,7 @@ export const ColumnStack = ({
   columns,
   reveal,
   highlight,
+  onColumnActivate,
   className,
   mainClassName,
   reserveMainWidth = MIN_SIDE_PANEL_WIDTH,
@@ -181,6 +192,8 @@ export const ColumnStack = ({
   reveal: { key: string; nonce: number } | undefined;
   /** 見出しを強調しているカラム。 */
   highlight: string | undefined;
+  /** 操作中（クリック・フォーカス）のカラムが変わったときに呼ぶ（#644）。 */
+  onColumnActivate?: ((key: string) => void) | undefined;
   className?: string;
   mainClassName?: string;
   /** カラムを開いている間、左サイドバーを広げても残しておく幅。 */
@@ -296,6 +309,8 @@ export const ColumnStack = ({
         ref={register(MAIN_COLUMN)}
         data-column={MAIN_COLUMN}
         data-highlighted={highlight === MAIN_COLUMN ? "" : undefined}
+        onPointerDownCapture={() => onColumnActivate?.(MAIN_COLUMN)}
+        onFocusCapture={() => onColumnActivate?.(MAIN_COLUMN)}
         className={cn(
           "flex min-h-0 min-w-0 flex-col max-lg:w-full max-lg:shrink-0 max-lg:snap-start",
           open ? "lg:w-(--main-column-width) lg:shrink-0" : "flex-1",
@@ -328,6 +343,8 @@ export const ColumnStack = ({
               data-highlighted={highlight === column.key ? "" : undefined}
               aria-hidden={shown ? undefined : true}
               inert={!shown}
+              onPointerDownCapture={() => onColumnActivate?.(column.key)}
+              onFocusCapture={() => onColumnActivate?.(column.key)}
               className={cn(
                 "flex min-h-0 min-w-0 shrink-0 flex-col bg-background max-lg:w-full lg:w-(--side-column-width)",
                 shown

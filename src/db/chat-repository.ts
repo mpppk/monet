@@ -74,6 +74,32 @@ export type ForkPoint = {
   }[];
 };
 
+/** スレッド全体の分岐・経路グラフに出す分岐点の情報（#644）。 */
+export type GroupForkPoint = {
+  branchId: string;
+  parentId: string;
+  /** 分岐元の会話に現在も存在する分岐点の回答メッセージ ID。編集等で消えていれば null。 */
+  messageId: string | null;
+  /** 分岐元の会話内での位置（並び順用。不明なら null）。 */
+  seq: number | null;
+  /** 分岐元の質問の短い抜粋（空なら ""）。 */
+  question: string;
+};
+
+const FORK_QUESTION_MAX_LENGTH = 32;
+
+const forkQuestionExcerpt = (parts: readonly unknown[]): string => {
+  const normalized = questionTextOf(parts)
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const chars = [...normalized];
+  if (chars.length === 0) return "";
+  return chars.length > FORK_QUESTION_MAX_LENGTH
+    ? `${chars.slice(0, FORK_QUESTION_MAX_LENGTH - 1).join("")}…`
+    : normalized;
+};
+
 const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
 
@@ -997,6 +1023,99 @@ export const createChatRepository = (db: Db) => {
           }),
         ),
       ),
+
+    /**
+     * スレッド内の全分岐について、分岐元の回答 ID・並び順・元の質問の短い抜粋を返す（#644）。
+     * 分岐元の会話が後から編集されて回答が消えていても、分岐側が写した履歴から質問の抜粋を引く。
+     */
+    listGroupForkPoints: (
+      groupId: string,
+    ): Result.Result<GroupForkPoint[], DatabaseError> =>
+      run(() => {
+        const groupChats = db
+          .select()
+          .from(chats)
+          .where(eq(chats.groupId, groupId))
+          .orderBy(asc(chats.createdAt))
+          .all();
+        const branches = groupChats.filter((chat) => chat.parentId !== null);
+        if (branches.length === 0) return [];
+        const chatIds = groupChats.map((chat) => chat.id);
+        const allMessages = db
+          .select()
+          .from(messages)
+          .where(inArray(messages.chatId, chatIds))
+          .orderBy(asc(messages.seq))
+          .all();
+        const byChat = new Map<string, MessageRow[]>();
+        for (const message of allMessages) {
+          const list = byChat.get(message.chatId);
+          if (list === undefined) byChat.set(message.chatId, [message]);
+          else list.push(message);
+        }
+        const nearestUserQuestion = (
+          list: readonly MessageRow[],
+          beforeIndex: number,
+        ): string => {
+          for (let i = beforeIndex; i >= 0; i--) {
+            const msg = list[i];
+            if (msg?.role === "user") {
+              return forkQuestionExcerpt(msg.parts as readonly unknown[]);
+            }
+          }
+          return "";
+        };
+        return branches.map((branch): GroupForkPoint => {
+          const parentId = branch.parentId as string;
+          const parentMessages = byChat.get(parentId) ?? [];
+          const branchMessages = byChat.get(branch.id) ?? [];
+          let parentForkIndex =
+            branch.forkMessageId === null
+              ? -1
+              : parentMessages.findIndex((m) => m.id === branch.forkMessageId);
+          if (
+            parentForkIndex < 0 &&
+            branch.forkMessageId === null &&
+            branch.inheritedCount > 0
+          ) {
+            const copiedFork = branchMessages.find(
+              (m) => m.seq === branch.inheritedCount - 1,
+            );
+            if (copiedFork !== undefined) {
+              parentForkIndex = parentMessages.findIndex(
+                (m) =>
+                  m.seq === copiedFork.seq &&
+                  m.role === copiedFork.role &&
+                  m.sdkUuid === copiedFork.sdkUuid &&
+                  m.createdAt.getTime() === copiedFork.createdAt.getTime(),
+              );
+            }
+          }
+          if (parentForkIndex >= 0) {
+            const parentFork = parentMessages[parentForkIndex] as MessageRow;
+            return {
+              branchId: branch.id,
+              parentId,
+              messageId: parentFork.id,
+              seq: parentFork.seq,
+              question: nearestUserQuestion(
+                parentMessages,
+                parentForkIndex - 1,
+              ),
+            };
+          }
+          const inheritedLastIndex = branchMessages.findLastIndex(
+            (m) => m.seq < branch.inheritedCount,
+          );
+          return {
+            branchId: branch.id,
+            parentId,
+            messageId: null,
+            seq: null,
+            question: nearestUserQuestion(branchMessages, inheritedLastIndex),
+          };
+        });
+      }),
 
     /** seq 以降のメッセージを消す（再生成・編集で使う）。消した件数を返す。 */
     deleteMessagesFrom: (
