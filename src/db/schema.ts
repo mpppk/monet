@@ -286,6 +286,8 @@ export const chats = sqliteTable(
      */
     forkSessionId: text("fork_session_id"),
     forkFromUuid: text("fork_from_uuid"),
+    /** この分岐だけをアーカイブした日時（#643）。元の会話では null。 */
+    branchArchivedAt: integer("branch_archived_at", { mode: "timestamp_ms" }),
     /** 最後にこの会話を開いた日時（スレッドを開き直したときに表示する会話）。 */
     lastSelectedAt: integer("last_selected_at", { mode: "timestamp_ms" }),
     /**

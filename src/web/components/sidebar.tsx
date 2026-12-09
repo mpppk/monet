@@ -51,7 +51,7 @@ import type {
   WikiDto,
 } from "../../router.ts";
 import { formatStartTime } from "../lib/date-time.ts";
-import { type ChatGroup, groupChats } from "../lib/groups.ts";
+import { activeBranchesOf, type ChatGroup, groupChats } from "../lib/groups.ts";
 import { registerSavedFilterSwitch } from "../lib/saved-filter-switch.ts";
 import { TagsContext } from "../lib/tags.ts";
 import { useTaskSnoozeNotices } from "../lib/task-snooze-notices.ts";
@@ -879,7 +879,10 @@ export const Sidebar = ({
       taskStatus: owner?.status ?? null,
       tagIds: owner?.tags.map((tag) => tag.id) ?? [],
       startAt: owner?.startAt ?? null,
-      threadState: threadStateOf(group.branches, unreadChatIds),
+      threadState: threadStateOf(
+        activeBranchesOf(group.branches),
+        unreadChatIds,
+      ),
       archived: group.branches.some((chat) => chat.archivedAt !== null),
     };
   };
@@ -1114,24 +1117,27 @@ export const Sidebar = ({
     const runningWhileCollapsed =
       !open &&
       threads.some((group) =>
-        group.branches.some((chat) => chat.status === "running"),
+        activeBranchesOf(group.branches).some(
+          (chat) => chat.status === "running",
+        ),
       );
     // まだ見ていない回答のあるスレッドがあれば、タスクの行にも印を出す（絞り込みで隠れたスレッドも数える）
-    const unread = groups.some(
-      (group) =>
-        group.primary.taskId === item.id &&
-        group.branches.every(
+    const unread = groups.some((group) => {
+      if (group.primary.taskId !== item.id) return false;
+      const active = activeBranchesOf(group.branches);
+      return (
+        active.every(
           (chat) =>
             chat.status !== "running" && chat.status !== "awaiting_approval",
-        ) &&
-        group.branches.some((chat) => unreadChatIds.has(chat.id)),
-    );
+        ) && active.some((chat) => unreadChatIds.has(chat.id))
+      );
+    });
     const cache = open
       ? undefined
       : latestPromptCache(
           groups
             .filter((group) => group.primary.taskId === item.id)
-            .flatMap((group) => group.branches),
+            .flatMap((group) => activeBranchesOf(group.branches)),
         );
     const pinned = pinnedIds.has(item.id);
     const snoozeExpiry = snoozeNotices.has(item.id)

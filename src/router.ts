@@ -359,6 +359,7 @@ export type ChatDto = Pick<
   | "inheritedCount"
   | "branchTitle"
   | "lastSelectedAt"
+  | "branchArchivedAt"
   | "archivedAt"
   | "taskId"
   | "environmentId"
@@ -405,6 +406,7 @@ const toChatDto = (row: ChatRow): ChatDto => ({
   inheritedCount: row.inheritedCount,
   branchTitle: row.branchTitle,
   lastSelectedAt: row.lastSelectedAt,
+  branchArchivedAt: row.branchArchivedAt,
   archivedAt: row.archivedAt,
   taskId: row.taskId,
   environmentId: row.environmentId,
@@ -2921,6 +2923,25 @@ export const router = {
           ERROR_CODES,
         );
         return { id: input.id };
+      }),
+    /** 元の会話と子の分岐を残し、指定した分岐だけをアーカイブ・復元する（#643）。 */
+    setBranchArchived: base
+      .input(chatId.extend({ archived: z.boolean() }))
+      .handler(async ({ context, input }) => {
+        const chat = await unwrapForOrpc(
+          context.chats.getChatRow(input.id),
+          ERROR_CODES,
+        );
+        if (chat.parentId === null) {
+          throw new ORPCError("BAD_REQUEST", {
+            message: "元の会話は分岐としてアーカイブできません。",
+          });
+        }
+        await unwrapForOrpc(
+          context.chats.setBranchArchived(input.id, input.archived),
+          ERROR_CODES,
+        );
+        return { id: input.id, rootId: chat.groupId || chat.id };
       }),
     /**
      * 会話の最後に取れたコンテキストの使用量（#245）。まだ取れていなければ null。

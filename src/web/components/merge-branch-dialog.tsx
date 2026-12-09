@@ -65,7 +65,9 @@ export const MergeBranchDialog = ({
       .group({ id: source.id })
       .then((chats) => {
         if (cancelled) return;
-        const candidates = chats.filter((chat) => chat.id !== source.id);
+        const candidates = chats.filter(
+          (chat) => chat.id !== source.id && chat.branchArchivedAt === null,
+        );
         setTargets(candidates);
         setTargetId(
           (

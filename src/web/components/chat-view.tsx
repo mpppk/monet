@@ -1162,6 +1162,7 @@ export type ChatViewProps = {
   branches?: ChatDto[];
   /** 会話を開く（分岐して作った会話を開くのにも使う）。 */
   onSelectBranch?: (chatId: string) => void;
+  onArchiveBranch?: (chatId: string, archived: boolean) => Promise<void>;
   /**
    * メインで開いている会話を保ったまま、同じスレッドの別の会話をサイドで開く。
    * origin は開いた起点（#267。省くと今の操作から決め、null なら付けない）。
@@ -1271,6 +1272,7 @@ export const ChatView = ({
   onOpenWikiPane,
   branches = [],
   onSelectBranch,
+  onArchiveBranch,
   onOpenSideBranch,
   sideQuoteOrigins,
   focusMessage,
@@ -2198,7 +2200,11 @@ export const ChatView = ({
   const forksOf = (messageIds: readonly string[]): ChatDto[] =>
     messageIds
       .flatMap((id) => forkPoints.get(id) ?? [])
-      .flatMap((id) => branches.filter((branch) => branch.id === id));
+      .flatMap((id) =>
+        branches.filter(
+          (branch) => branch.id === id && branch.branchArchivedAt === null,
+        ),
+      );
   /**
    * 「ここから分岐」で、この回答から新しい分岐を作り始める（#242）。HEAD をこの回答に移す。
    * 生成中なら HEAD は動かさず、送るとサイドチャットで生成する（#423）。
@@ -2920,12 +2926,13 @@ export const ChatView = ({
         )}
         {branches.length > 1 && (
           <BranchMenu
-            current={chat}
+            current={liveChat}
             branches={branches}
             unread={unreadChatIds}
             disabled={branchFrom !== undefined}
             onSelect={(id) => onSelectBranch?.(id)}
             onOpenSide={onOpenSideBranch}
+            onArchive={onArchiveBranch}
           />
         )}
       </>,
