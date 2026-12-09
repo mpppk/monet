@@ -22,6 +22,12 @@ const start = async (page: Page, prompt: string) => {
 test("Claude の作業手順を生成中に更新し、完了後も一覧を開ける（#635）", async ({
   page,
 }) => {
+  const sidebar = page.getByRole("navigation", { name: "スレッド一覧" });
+  // 別のテストが同じワーカーで先に作ったスレッドを再現する（#640）。
+  await start(page, "作業の経過を見せて");
+  await expect(
+    sidebar.getByRole("button", { name: "作業の経過を見せて", exact: true }),
+  ).toBeVisible();
   await start(page, "Claude の作業手順を表示して");
   const plan = page.getByRole("list", { name: "Claude の作業手順" });
   const first = plan.getByRole("listitem").nth(0);
@@ -37,9 +43,10 @@ test("Claude の作業手順を生成中に更新し、完了後も一覧を開�
     page.getByText("資料を確認し、議事録の要点をまとめました。"),
   ).toBeVisible();
 
-  const work = page.getByRole("button", {
-    name: /^作業の経過（作業手順/,
-  });
+  const work = page
+    .getByRole("region", { name: "メインのチャット" })
+    .locator("[data-work-process]")
+    .getByRole("button", { name: /作業の経過/ });
   await expect(work).toHaveAttribute("aria-expanded", "false");
   await work.click();
   await expect(plan.getByRole("listitem")).toHaveCount(2);
@@ -67,9 +74,10 @@ test("生成を中断すると作業手順のローディングが止まる（#6
   await expect(
     page.getByRole("button", { name: "停止", exact: true }),
   ).toHaveCount(0);
-  const work = page.getByRole("button", {
-    name: /^作業の経過（作業手順/,
-  });
+  const work = page
+    .getByRole("region", { name: "メインのチャット" })
+    .locator("[data-work-process]")
+    .getByRole("button", { name: /作業の経過/ });
   await work.click();
   await expect(plan.getByLabel("途中まで実行")).toBeVisible();
   await expect(plan.locator(".animate-spin")).toHaveCount(0);
