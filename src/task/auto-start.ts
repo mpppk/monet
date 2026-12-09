@@ -24,7 +24,8 @@ import type { RecommendationService } from "./recommendations.ts";
 import { startWithRecommendation } from "./start-with-recommendation.ts";
 
 /**
- * 作ったタスクの作業の開始を待ちに入れる（MCP のツールなどから呼ぶ）。設定がオフなら何もしない。
+ * 作ったタスクの作業の開始を待ちに入れる（MCP のツールなどから呼ぶ）。
+ * options.startWork が指定されていれば設定を上書きし、省略時は設定（enabled()）に従う（#503・#660）。
  * 待ちに入れたら、始める作業（推奨アクション）を返す。
  */
 export const createAutoStartRequester =
@@ -36,8 +37,12 @@ export const createAutoStartRequester =
     onRequested?: ((taskId: string) => void) | undefined;
     onError?: ((error: unknown) => void) | undefined;
   }) =>
-  (task: Pick<TaskRow, "id">): TaskAutoStartVia | undefined => {
-    if (!deps.enabled()) return undefined;
+  (
+    task: Pick<TaskRow, "id">,
+    options?: { startWork?: boolean | undefined },
+  ): TaskAutoStartVia | undefined => {
+    const shouldStart = options?.startWork ?? deps.enabled();
+    if (!shouldStart) return undefined;
     const requested = deps.autoStarts.request(task.id);
     if (Result.isFailure(requested)) {
       (deps.onError ?? console.warn)(requested.error);

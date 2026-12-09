@@ -1106,6 +1106,77 @@ describe("「タスク作成時に作業を開始」を MCP で作ったタス�
     await mcp.close();
     sqlite.close();
   });
+
+  test("start_work でタスクごとに自動開始を上書きできる（#660）", async () => {
+    const dbPath = path.join(tempDir(), "db.sqlite");
+    const { db, sqlite } = unwrap(openDatabase(dbPath));
+    const preferences = createPreferencesRepository(db);
+    const autoStarts = createTaskAutoStartRepository(db);
+    const tasks = createTaskRepository(db);
+    const mcp = await runMcp(dbPath);
+
+    // 設定オン: start_work: false で止められる（create_task・create_tasks）
+    unwrap(preferences.setStartGoalOnCreate(true));
+    const skipped = await mcp.call("create_task", {
+      name: "マージ待ちタスク",
+      directory: tempDir(),
+      start_work: false,
+    });
+    expect(skipped).toContain(
+      "start_work: false の指定により、作成時の作業開始は行っていません。",
+    );
+    expect(skipped).not.toContain("受け付けました");
+
+    const batchOn = await mcp.call("create_tasks", {
+      tasks: [
+        { name: "設定どおり開始", directory: tempDir() },
+        { name: "一括で起票だけ", directory: tempDir(), start_work: false },
+      ],
+    });
+    expect(batchOn).toContain("「タスク作成時に作業を開始」がオンなので");
+    expect(batchOn).toContain(
+      "start_work: false の指定により、作成時の作業開始は行っていません。",
+    );
+
+    // 設定オフ: start_work: true で開始できる（create_task・create_tasks）
+    unwrap(preferences.setStartGoalOnCreate(false));
+    const forced = await mcp.call("create_task", {
+      name: "オフでも開始",
+      directory: tempDir(),
+      start_work: true,
+    });
+    expect(forced).toContain(
+      "start_work: true の指定により、作業の開始を受け付けました",
+    );
+    expect(forced).not.toContain("「タスク作成時に作業を開始」がオンなので");
+
+    const batchOff = await mcp.call("create_tasks", {
+      tasks: [
+        { name: "オフで省略", directory: tempDir() },
+        { name: "オフで強制開始", directory: tempDir(), start_work: true },
+        { name: "オフで明示停止", directory: tempDir(), start_work: false },
+      ],
+    });
+    expect(batchOff).toContain(
+      "start_work: true の指定により、作業の開始を受け付けました",
+    );
+    expect(batchOff).toContain(
+      "start_work: false の指定により、作成時の作業開始は行っていません。",
+    );
+
+    const byName = new Map(
+      unwrap(tasks.listTasks()).map((task) => [task.name, task.id]),
+    );
+    expect(unwrap(autoStarts.listPending()).sort()).toEqual(
+      [
+        byName.get("設定どおり開始") ?? "",
+        byName.get("オフでも開始") ?? "",
+        byName.get("オフで強制開始") ?? "",
+      ].sort(),
+    );
+    await mcp.close();
+    sqlite.close();
+  });
 });
 
 test("MCP でチェック項目を読み、追加・チェックできる。全部チェックしてもタスクの状態は変えない（#501）", async () => {
