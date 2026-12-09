@@ -70,6 +70,7 @@ export const SideChat = ({
   api,
   models,
   onConversation,
+  onClearWikiQuote,
   composerFocusRequest,
   noteAskRequest,
   quoteNotice,
@@ -94,6 +95,8 @@ export const SideChat = ({
 > & {
   request: BranchRequest | WikiRequest;
   onClose: () => void;
+  /** Wiki ページの引用を消費・解除したときに親へ知らせる（#651）。 */
+  onClearWikiQuote?: (() => void) | undefined;
   composerFocusRequest?: number | undefined;
   /** ノートから「元のチャットに追加」「元のチャットから分岐」を選んだときの指示（#557）。 */
   noteAskRequest?: NoteAskRequest | undefined;
@@ -131,6 +134,10 @@ export const SideChat = ({
   // Wiki ページの本文から選んだ引用。開いたまま別の部分を選んだら差し替える
   const requestedQuote = wiki?.quote;
   const [wikiQuote, setWikiQuote] = useState(requestedQuote);
+  const clearWikiQuote = useCallback(() => {
+    setWikiQuote(undefined);
+    onClearWikiQuote?.();
+  }, [onClearWikiQuote]);
   useEffect(() => setWikiQuote(requestedQuote), [requestedQuote]);
   useEffect(() => {
     if (composerFocusRequest !== undefined) setWikiQuote(undefined);
@@ -157,14 +164,19 @@ export const SideChat = ({
   // 引用を添えたら、続けて質問を書けるよう入力欄に移る（回答の選択範囲からの質問も。#220）。
   // 会話があれば ChatView が移すので、ここでは最初の質問の入力欄（会話が無いと分かってから出る）だけを扱う
   const composingFirst = conversation === null;
-  const quoted = wikiQuote !== undefined || draft !== undefined;
   useEffect(() => {
-    if ((!quoted && composerFocusRequest === undefined) || !composingFirst)
+    if (
+      (wikiQuote === undefined &&
+        draft === undefined &&
+        composerFocusRequest === undefined) ||
+      !composingFirst
+    ) {
       return;
+    }
     panel.current
       ?.querySelector<HTMLTextAreaElement>("textarea:not([disabled])")
       ?.focus();
-  }, [quoted, composingFirst, composerFocusRequest]);
+  }, [wikiQuote, draft, composingFirst, composerFocusRequest]);
 
   const chatId = submittedId ?? (draft === undefined ? branchId : undefined);
   const loadConversation = useCallback(async () => {
@@ -245,7 +257,7 @@ export const SideChat = ({
       if (result === undefined) return false;
       // 質問した先の会話でも、続けて書けるよう入力欄を開いておく（#272）
       markComposing(result.chatId);
-      setWikiQuote(undefined);
+      clearWikiQuote();
       setConversation(undefined);
       setSubmittedId(result.chatId);
     } catch (failure) {
@@ -351,7 +363,7 @@ export const SideChat = ({
             ? {}
             : {
                 pendingQuote: wikiQuote,
-                onClearQuote: () => setWikiQuote(undefined),
+                onClearQuote: clearWikiQuote,
               })}
           {...callbacks}
         />
@@ -386,7 +398,7 @@ export const SideChat = ({
                   size="icon"
                   className="size-7 shrink-0"
                   aria-label="引用を外す"
-                  onClick={() => setWikiQuote(undefined)}
+                  onClick={clearWikiQuote}
                 >
                   <X className="size-3.5" aria-hidden />
                 </Button>
@@ -532,6 +544,12 @@ export const ChatWorkspace = ({
   const closeColumn = (key: string) => {
     const column = columns.find((item) => item.key === key);
     close(key);
+    if (column?.kind === "wiki") {
+      setWikiQuotes((current) => ({
+        ...current,
+        [column.request.pageId]: undefined,
+      }));
+    }
     setQuoteFocus((current) =>
       current?.columnKey === key ? undefined : current,
     );
@@ -729,6 +747,10 @@ export const ChatWorkspace = ({
     );
     setSideNoteAsks((current) => ({ ...current, [reopened]: request }));
   };
+  /** ノートから開いたサイドチャットに渡す引用（ノート ID ごと。#651）。 */
+  const [wikiQuotes, setWikiQuotes] = useState<
+    Readonly<Record<string, WikiPageQuote | undefined>>
+  >({});
   const [composerFocus, setComposerFocus] = useState<{
     key: string;
     request: number;
@@ -740,9 +762,10 @@ export const ChatWorkspace = ({
     title: string,
     quote?: WikiPageQuote,
   ) => {
+    setWikiQuotes((current) => ({ ...current, [pageId]: quote }));
     const key = open(
       [`wikichat:${pageId}`],
-      { kind: "wiki", request: { kind: "wiki", taskId, pageId, title, quote } },
+      { kind: "wiki", request: { kind: "wiki", taskId, pageId, title } },
       from,
     );
     if (quote === undefined) {
@@ -937,7 +960,23 @@ export const ChatWorkspace = ({
       case "wiki":
         return (
           <SideChat
-            request={column.request}
+            request={
+              column.kind === "wiki"
+                ? {
+                    ...column.request,
+                    quote: wikiQuotes[column.request.pageId],
+                  }
+                : column.request
+            }
+            onClearWikiQuote={
+              column.kind === "wiki"
+                ? () =>
+                    setWikiQuotes((current) => ({
+                      ...current,
+                      [column.request.pageId]: undefined,
+                    }))
+                : undefined
+            }
             taskWikiId={
               task?.id === props.chat.taskId ? task?.wikiId : undefined
             }

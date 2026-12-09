@@ -905,6 +905,7 @@ export const WikiView = ({
                     void refresh();
                   }}
                   onClose={() => closeChat(column.key, column.pageId)}
+                  onClearWikiQuote={() => setQuote(column.pageId, undefined)}
                   onOpenWikiPage={(_, id) => onNavigate(id)}
                   onOpenWikiPane={(_, id, origin) =>
                     openTermPane(

@@ -556,6 +556,12 @@ export const TaskOverview = ({
                       [column.pageId]: undefined,
                     }));
                   }}
+                  onClearWikiQuote={() =>
+                    setQuotes((current) => ({
+                      ...current,
+                      [column.pageId]: undefined,
+                    }))
+                  }
                   onOpenWikiPane={(_, pageId, origin) =>
                     openNote(
                       pageId,
