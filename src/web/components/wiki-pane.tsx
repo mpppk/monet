@@ -1,5 +1,6 @@
-import { BookOpen, X } from "lucide-react";
+import { BookOpen, Pencil, X } from "lucide-react";
 import {
+  type FormEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -467,8 +468,16 @@ export const WikiPane = ({
     panel.current?.focus();
   }, []);
 
+  const [editing, setEditing] = useState(false);
+  const [draftBody, setDraftBody] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+
   const load = useCallback(async () => {
     setState({ status: "loading" });
+    setEditing(false);
+    setSaveError(undefined);
     try {
       setState({ status: "ready", page: await api.wiki.get({ id: pageId }) });
     } catch (failure) {
@@ -479,6 +488,9 @@ export const WikiPane = ({
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (editing) editorRef.current?.focus();
+  }, [editing]);
   const loaded = useRef(revision);
   useEffect(() => {
     if (loaded.current === revision) return;
@@ -504,6 +516,41 @@ export const WikiPane = ({
   const pageWikiKind =
     state.status === "ready" ? state.page.wikiKind : undefined;
   const isWikiScope = pageScope === "wiki";
+  // タスク限定ノート・スレッド限定ノートはこのパネルで直接編集する（#648）
+  const editable =
+    state.status === "ready" &&
+    (pageScope === "task" || pageScope === "thread");
+  const startEditing = () => {
+    if (state.status !== "ready") return;
+    setDraftBody(state.page.body);
+    setSaveError(undefined);
+    setEditing(true);
+  };
+  const cancelEditing = () => {
+    if (saving) return;
+    setEditing(false);
+    setSaveError(undefined);
+  };
+  const saveEdit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (state.status !== "ready" || saving) return;
+    setSaving(true);
+    setSaveError(undefined);
+    try {
+      const updated = await api.wiki.update({
+        id: state.page.id,
+        title: state.page.title,
+        aliases: state.page.aliases,
+        body: draftBody,
+      });
+      setState({ status: "ready", page: updated });
+      setEditing(false);
+    } catch {
+      setSaveError("保存できませんでした。もう一度お試しください。");
+    } finally {
+      setSaving(false);
+    }
+  };
   // Wiki のノートとタスク限定ノート（#442）は、タスクの会話で質問できる
   const askable = pageScope === "wiki" || pageScope === "task";
   const headerLabel =
@@ -580,15 +627,15 @@ export const WikiPane = ({
       aria-label="ノート"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none lg:border-l"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) {
+        if (event.key === "Escape" && !event.defaultPrevented && !editing) {
           event.preventDefault();
           onClose();
         }
       }}
     >
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-        <div className="min-w-20 flex-1">
-          <p className="font-medium text-sm">{headerLabel}</p>
+        <div className="min-w-36 flex-1">
+          <p className="truncate font-medium text-sm">{headerLabel}</p>
           {title !== undefined && (
             <p className="truncate text-muted-foreground text-xs" title={title}>
               {title}
@@ -596,8 +643,16 @@ export const WikiPane = ({
           )}
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
-          {askActions !== undefined && hasAskNoteActions(askActions) && (
-            <AskNoteMenu actions={askActions} />
+          {!editing &&
+            askActions !== undefined &&
+            hasAskNoteActions(askActions) && (
+              <AskNoteMenu actions={askActions} />
+            )}
+          {editable && !editing && (
+            <Button variant="outline" size="sm" onClick={startEditing}>
+              <Pencil className="size-3.5" />
+              編集
+            </Button>
           )}
           {isWikiScope && onOpenFull !== undefined && (
             <Button
@@ -641,28 +696,60 @@ export const WikiPane = ({
               </Button>
             </div>
           )}
-          {state.status === "ready" && (
-            <WikiPageContent
-              page={state.page}
-              onOpenChat={onOpenChat}
-              compact
-              selectionActions={selectionActions}
-              terms={isWikiScope ? terms : undefined}
-              quoteMarks={
-                askable && taskId !== null
-                  ? {
-                      api,
-                      taskId,
-                      revision,
-                      onOpen:
-                        onAskNote === undefined
-                          ? undefined
-                          : () => onAskNote(state.page.title),
-                    }
-                  : undefined
-              }
-            />
-          )}
+          {state.status === "ready" &&
+            (editing ? (
+              <form className="flex flex-col gap-3" onSubmit={saveEdit}>
+                <h2 className="font-bold text-xl">{state.page.title}</h2>
+                <textarea
+                  ref={editorRef}
+                  className="min-h-80 resize-y rounded-md border bg-background px-3 py-2 font-mono text-sm"
+                  aria-label="本文（Markdown）"
+                  placeholder="本文（Markdown）"
+                  disabled={saving}
+                  value={draftBody}
+                  onChange={(event) => setDraftBody(event.target.value)}
+                />
+                {saveError !== undefined && (
+                  <p className="text-destructive text-sm" role="alert">
+                    {saveError}
+                  </p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={cancelEditing}
+                  >
+                    キャンセル
+                  </Button>
+                  <Button type="submit" disabled={saving}>
+                    保存
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <WikiPageContent
+                page={state.page}
+                onOpenChat={onOpenChat}
+                compact
+                selectionActions={selectionActions}
+                terms={isWikiScope ? terms : undefined}
+                quoteMarks={
+                  askable && taskId !== null
+                    ? {
+                        api,
+                        taskId,
+                        revision,
+                        onOpen:
+                          onAskNote === undefined
+                            ? undefined
+                            : () => onAskNote(state.page.title),
+                      }
+                    : undefined
+                }
+              />
+            ))}
         </div>
       </div>
     </aside>
