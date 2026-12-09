@@ -1073,13 +1073,18 @@ export const createChatRepository = (db: Db) => {
             branch.forkMessageId === null
               ? -1
               : parentMessages.findIndex((m) => m.id === branch.forkMessageId);
-          if (parentForkIndex < 0 && branch.inheritedCount > 0) {
+          if (
+            parentForkIndex < 0 &&
+            branch.forkMessageId === null &&
+            branch.inheritedCount > 0
+          ) {
             const copiedFork = branchMessages.find(
               (m) => m.seq === branch.inheritedCount - 1,
             );
             if (copiedFork !== undefined) {
               parentForkIndex = parentMessages.findIndex(
                 (m) =>
+                  m.seq === copiedFork.seq &&
                   m.role === copiedFork.role &&
                   m.sdkUuid === copiedFork.sdkUuid &&
                   m.createdAt.getTime() === copiedFork.createdAt.getTime(),
