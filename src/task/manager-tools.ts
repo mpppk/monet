@@ -11,6 +11,8 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import * as z from "zod";
+import { DatabaseError } from "../db/chat-repository.ts";
+import { describeDatabaseError } from "../db/database-error.ts";
 import { TASK_STATUSES } from "../db/schema.ts";
 import { TaskNotFoundError } from "../db/task-repository.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
@@ -82,7 +84,11 @@ const toCallToolResult = (result: Result.Result<string, TaskToolError>) =>
             text:
               result.error instanceof TaskToolInputError
                 ? result.error.message
-                : `タスクを読み書きできませんでした: ${result.error.message}`,
+                : `タスクを読み書きできませんでした: ${
+                    result.error instanceof DatabaseError
+                      ? describeDatabaseError(result.error)
+                      : result.error.message
+                  }`,
           },
         ],
         isError: true,

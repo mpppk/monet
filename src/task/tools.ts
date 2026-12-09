@@ -9,6 +9,7 @@ import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import * as z from "zod";
 import type { DatabaseError } from "../db/chat-repository.ts";
+import { describeDatabaseError } from "../db/database-error.ts";
 import {
   TASK_STATUSES,
   type TaskChecklistItemRow,
@@ -599,7 +600,7 @@ export const toTaskToolResult = (
                       ? "チェック項目が見つかりません。get_task で id を確かめてください。"
                       : result.error instanceof ChecklistFullError
                         ? result.error.message
-                        : `タスクを読み書きできませんでした: ${result.error.message}`,
+                        : `タスクを読み書きできませんでした: ${describeDatabaseError(result.error)}`,
           },
         ],
         isError: true,

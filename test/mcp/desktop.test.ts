@@ -6,9 +6,13 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Result } from "@praha/byethrow";
 import { createThreadWorkSummaries } from "../../src/chat/thread-work-summary.ts";
-import { createChatRepository } from "../../src/db/chat-repository.ts";
+import {
+  createChatRepository,
+  type DatabaseError,
+} from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
+import { findUnknownMigrations } from "../../src/db/migrate.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
@@ -1273,4 +1277,108 @@ test("MCP の単件・一括作成と更新で、複数行の説明と欄ごと�
     await client.close();
     repos.sqlite.close();
   }
+});
+
+describe("MCP の DB エラーで原因と対処方法を返す（#634）", () => {
+  test("DB がロックされているときはロックと再試行可能であることを返し、フックへ通知する", async () => {
+    const dbPath = path.join(tempDir(), "locked.sqlite");
+    const locker = unwrap(openDatabase(dbPath));
+    const repos = reposOf(dbPath);
+    repos.sqlite.exec("PRAGMA busy_timeout = 30;");
+    const recorded: DatabaseError[] = [];
+    const server = createDesktopMcpServer({
+      ...repos,
+      defaultDirectory: tempDir(),
+      unknownMigrations: () => findUnknownMigrations(repos.sqlite),
+      onDatabaseError: (error) => recorded.push(error),
+    });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: "test", version: "1.0.0" });
+    await client.connect(clientTransport);
+    try {
+      const seed = unwrap(
+        createTaskRepository(locker.db).createTask({ name: "既存のタスク" }),
+      );
+      locker.sqlite.exec("BEGIN IMMEDIATE;");
+      locker.sqlite.exec(
+        `UPDATE tasks SET updated_at = ${Date.now()} WHERE id = '${seed.id}';`,
+      );
+      const single = (await client.callTool({
+        name: "create_task",
+        arguments: {
+          name: "ロック中の作成",
+          environment_id: seed.environmentId ?? "",
+        },
+      })) as CallResult;
+      expect(single.isError).toBe(true);
+      const singleText = single.content.map((c) => c.text).join("\n");
+      expect(singleText).toContain("ロック");
+      expect(singleText).toContain("SQLITE_BUSY");
+      expect(singleText).toContain("再試行");
+      expect(singleText).not.toContain("A database error occurred");
+      expect(recorded).toHaveLength(1);
+
+      const batch = (await client.callTool({
+        name: "create_tasks",
+        arguments: {
+          tasks: [
+            {
+              name: "一括ロック中の作成",
+              environment_id: seed.environmentId ?? "",
+            },
+          ],
+        },
+      })) as CallResult;
+      expect(batch.isError).toBe(true);
+      const batchText = batch.content.map((c) => c.text).join("\n");
+      expect(batchText).toContain("SQLITE_BUSY");
+      expect(batchText).toContain("再試行");
+      expect(recorded).toHaveLength(2);
+    } finally {
+      locker.sqlite.exec("ROLLBACK;");
+      await client.close();
+      repos.sqlite.close();
+      locker.sqlite.close();
+    }
+  });
+
+  test("DB に未対応のマイグレーションがありスキーマ不整合が起きたら、再起動の案内を返す", async () => {
+    const dbPath = path.join(tempDir(), "stale.sqlite");
+    const repos = reposOf(dbPath);
+    const server = createDesktopMcpServer({
+      ...repos,
+      defaultDirectory: tempDir(),
+      unknownMigrations: () => findUnknownMigrations(repos.sqlite),
+    });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: "test", version: "1.0.0" });
+    await client.connect(clientTransport);
+    try {
+      const env = unwrap(
+        repos.environments.createEnvironment({ name: "仕事", directories: [] }),
+      );
+      repos.sqlite
+        .query("INSERT INTO __migrations (name, applied_at) VALUES (?, ?)")
+        .run("9999_drop_due_date", Date.now());
+      repos.sqlite.exec("ALTER TABLE tasks DROP COLUMN due_date;");
+
+      const result = (await client.callTool({
+        name: "create_task",
+        arguments: { name: "新タスク", environment_id: env.id },
+      })) as CallResult;
+      expect(result.isError).toBe(true);
+      const text = result.content.map((c) => c.text).join("\n");
+      expect(text).toContain("9999_drop_due_date");
+      expect(text).toContain("table tasks has no column named due_date");
+      expect(text).toContain("再起動");
+      expect(text).not.toContain("A database error occurred");
+    } finally {
+      await client.close();
+      repos.sqlite.close();
+    }
+  });
 });

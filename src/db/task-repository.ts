@@ -272,68 +272,71 @@ export const createTaskRepository = (
   }): Result.Result<TaskRow, EnvironmentNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() =>
-        db.transaction((tx) => {
-          const now = new Date();
-          const environment =
-            input.environmentId === undefined
-              ? insertEnvironment(
-                  tx,
-                  { name: input.name, directories: input.directories ?? [] },
-                  now,
-                )
-              : tx
-                  .select()
-                  .from(environments)
-                  .where(eq(environments.id, input.environmentId))
-                  .get();
-          if (environment === undefined) return undefined;
-          const progress = input.progress ?? {};
-          const hasProgress = Object.values(progress).some(
-            (value) => value !== undefined,
-          );
-          const task = tx
-            .insert(tasks)
-            .values({
-              id: input.id ?? crypto.randomUUID(),
-              name: input.name,
-              ...(input.description === undefined
-                ? {}
-                : { description: input.description }),
-              environmentId: environment.id,
-              wikiId: environment.wikiId,
-              ...(progress.status === undefined
-                ? {}
-                : { status: progress.status }),
-              ...(progress.progressNote === undefined
-                ? {}
-                : { progressNote: progress.progressNote }),
-              fieldEdits: fieldEditsAfter(
-                undefined,
-                { description: input.description, ...progress },
-                input.origin ?? { source: "task_screen" },
-                now,
-              ),
-              dueDate: input.dueDate ?? null,
-              ...(hasProgress ? { progressUpdatedAt: now } : {}),
-              createdAt: now,
-              updatedAt: now,
-            })
-            .returning()
-            .get();
-          for (const link of input.links ?? []) {
-            tx.insert(taskLinks)
+        db.transaction(
+          (tx) => {
+            const now = new Date();
+            const environment =
+              input.environmentId === undefined
+                ? insertEnvironment(
+                    tx,
+                    { name: input.name, directories: input.directories ?? [] },
+                    now,
+                  )
+                : tx
+                    .select()
+                    .from(environments)
+                    .where(eq(environments.id, input.environmentId))
+                    .get();
+            if (environment === undefined) return undefined;
+            const progress = input.progress ?? {};
+            const hasProgress = Object.values(progress).some(
+              (value) => value !== undefined,
+            );
+            const task = tx
+              .insert(tasks)
               .values({
-                id: crypto.randomUUID(),
-                taskId: task.id,
-                url: link.url,
-                label: link.label,
+                id: input.id ?? crypto.randomUUID(),
+                name: input.name,
+                ...(input.description === undefined
+                  ? {}
+                  : { description: input.description }),
+                environmentId: environment.id,
+                wikiId: environment.wikiId,
+                ...(progress.status === undefined
+                  ? {}
+                  : { status: progress.status }),
+                ...(progress.progressNote === undefined
+                  ? {}
+                  : { progressNote: progress.progressNote }),
+                fieldEdits: fieldEditsAfter(
+                  undefined,
+                  { description: input.description, ...progress },
+                  input.origin ?? { source: "task_screen" },
+                  now,
+                ),
+                dueDate: input.dueDate ?? null,
+                ...(hasProgress ? { progressUpdatedAt: now } : {}),
                 createdAt: now,
                 updatedAt: now,
               })
-              .run();
-          }
-          return task;
-        }),
+              .returning()
+              .get();
+            for (const link of input.links ?? []) {
+              tx.insert(taskLinks)
+                .values({
+                  id: crypto.randomUUID(),
+                  taskId: task.id,
+                  url: link.url,
+                  label: link.label,
+                  createdAt: now,
+                  updatedAt: now,
+                })
+                .run();
+            }
+            return task;
+          },
+          { behavior: "immediate" },
+        ),
       ),
       Result.andThen((row) =>
         row === undefined
@@ -356,27 +359,30 @@ export const createTaskRepository = (
   > =>
     Result.pipe(
       run(() =>
-        db.transaction((tx) => {
-          const environment = tx
-            .select()
-            .from(environments)
-            .where(eq(environments.id, environmentId))
-            .get();
-          if (environment === undefined) {
-            return { kind: "environment-not-found" as const };
-          }
-          const row = tx
-            .update(tasks)
-            .set({
-              environmentId,
-              wikiId: environment.wikiId,
-              updatedAt: new Date(),
-            })
-            .where(eq(tasks.id, taskId))
-            .returning()
-            .get();
-          return { kind: "updated" as const, row };
-        }),
+        db.transaction(
+          (tx) => {
+            const environment = tx
+              .select()
+              .from(environments)
+              .where(eq(environments.id, environmentId))
+              .get();
+            if (environment === undefined) {
+              return { kind: "environment-not-found" as const };
+            }
+            const row = tx
+              .update(tasks)
+              .set({
+                environmentId,
+                wikiId: environment.wikiId,
+                updatedAt: new Date(),
+              })
+              .where(eq(tasks.id, taskId))
+              .returning()
+              .get();
+            return { kind: "updated" as const, row };
+          },
+          { behavior: "immediate" },
+        ),
       ),
       Result.andThen((result) =>
         result.kind === "environment-not-found"
@@ -614,19 +620,26 @@ export const createTaskRepository = (
   ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() =>
-        db.transaction((tx) => {
-          const row = tx.select().from(tasks).where(eq(tasks.id, taskId)).get();
-          if (row === undefined || (row.archivedAt !== null) === archived) {
-            return row;
-          }
-          const now = new Date();
-          return tx
-            .update(tasks)
-            .set({ archivedAt: archived ? now : null, updatedAt: now })
-            .where(eq(tasks.id, taskId))
-            .returning()
-            .get();
-        }),
+        db.transaction(
+          (tx) => {
+            const row = tx
+              .select()
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get();
+            if (row === undefined || (row.archivedAt !== null) === archived) {
+              return row;
+            }
+            const now = new Date();
+            return tx
+              .update(tasks)
+              .set({ archivedAt: archived ? now : null, updatedAt: now })
+              .where(eq(tasks.id, taskId))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
       ),
       Result.andThen((row) => requireTask(row, taskId)),
     ),
@@ -1053,41 +1066,44 @@ export const createTaskRepository = (
   > =>
     Result.pipe(
       run(() =>
-        db.transaction((tx) => {
-          const task = tx
-            .select({ id: tasks.id })
-            .from(tasks)
-            .where(eq(tasks.id, taskId))
-            .get();
-          if (task === undefined) return undefined;
-          const last = tx
-            .select({
-              position: max(taskChecklistItems.position),
-              total: count(),
-            })
-            .from(taskChecklistItems)
-            .where(eq(taskChecklistItems.taskId, taskId))
-            .get();
-          if ((last?.total ?? 0) + bodies.length > MAX_CHECKLIST_ITEMS) {
-            return "full" as const;
-          }
-          const start = (last?.position ?? -1) + 1;
-          const now = new Date();
-          return bodies.map((body, index) =>
-            tx
-              .insert(taskChecklistItems)
-              .values({
-                id: crypto.randomUUID(),
-                taskId,
-                body,
-                position: start + index,
-                createdAt: now,
-                updatedAt: now,
+        db.transaction(
+          (tx) => {
+            const task = tx
+              .select({ id: tasks.id })
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get();
+            if (task === undefined) return undefined;
+            const last = tx
+              .select({
+                position: max(taskChecklistItems.position),
+                total: count(),
               })
-              .returning()
-              .get(),
-          );
-        }),
+              .from(taskChecklistItems)
+              .where(eq(taskChecklistItems.taskId, taskId))
+              .get();
+            if ((last?.total ?? 0) + bodies.length > MAX_CHECKLIST_ITEMS) {
+              return "full" as const;
+            }
+            const start = (last?.position ?? -1) + 1;
+            const now = new Date();
+            return bodies.map((body, index) =>
+              tx
+                .insert(taskChecklistItems)
+                .values({
+                  id: crypto.randomUUID(),
+                  taskId,
+                  body,
+                  position: start + index,
+                  createdAt: now,
+                  updatedAt: now,
+                })
+                .returning()
+                .get(),
+            );
+          },
+          { behavior: "immediate" },
+        ),
       ),
       Result.andThen((rows) =>
         rows === undefined
@@ -1108,32 +1124,35 @@ export const createTaskRepository = (
   > =>
     Result.pipe(
       run(() =>
-        db.transaction((tx) => {
-          const before = tx
-            .select()
-            .from(taskChecklistItems)
-            .where(eq(taskChecklistItems.id, itemId))
-            .get();
-          if (before === undefined) return undefined;
-          const now = new Date();
-          const doneChanged =
-            input.done !== undefined && input.done !== before.done;
-          const bodyChanged =
-            input.body !== undefined && input.body !== before.body;
-          if (!doneChanged && !bodyChanged) return before;
-          return tx
-            .update(taskChecklistItems)
-            .set({
-              ...(bodyChanged ? { body: input.body } : {}),
-              ...(doneChanged
-                ? { done: input.done, completedAt: input.done ? now : null }
-                : {}),
-              updatedAt: now,
-            })
-            .where(eq(taskChecklistItems.id, itemId))
-            .returning()
-            .get();
-        }),
+        db.transaction(
+          (tx) => {
+            const before = tx
+              .select()
+              .from(taskChecklistItems)
+              .where(eq(taskChecklistItems.id, itemId))
+              .get();
+            if (before === undefined) return undefined;
+            const now = new Date();
+            const doneChanged =
+              input.done !== undefined && input.done !== before.done;
+            const bodyChanged =
+              input.body !== undefined && input.body !== before.body;
+            if (!doneChanged && !bodyChanged) return before;
+            return tx
+              .update(taskChecklistItems)
+              .set({
+                ...(bodyChanged ? { body: input.body } : {}),
+                ...(doneChanged
+                  ? { done: input.done, completedAt: input.done ? now : null }
+                  : {}),
+                updatedAt: now,
+              })
+              .where(eq(taskChecklistItems.id, itemId))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
       ),
       Result.andThen((row) => requireChecklistItem(row, itemId)),
     ),
@@ -1168,34 +1187,37 @@ export const createTaskRepository = (
   > =>
     Result.pipe(
       run(() =>
-        db.transaction((tx) => {
-          const current = tx
-            .select({ id: taskChecklistItems.id })
-            .from(taskChecklistItems)
-            .where(eq(taskChecklistItems.taskId, taskId))
-            .all();
-          const ids = new Set(current.map((row) => row.id));
-          if (
-            new Set(itemIds).size !== itemIds.length ||
-            itemIds.length !== ids.size ||
-            itemIds.some((id) => !ids.has(id))
-          ) {
-            return undefined;
-          }
-          const now = new Date();
-          itemIds.forEach((id, position) => {
-            tx.update(taskChecklistItems)
-              .set({ position, updatedAt: now })
-              .where(eq(taskChecklistItems.id, id))
-              .run();
-          });
-          return tx
-            .select()
-            .from(taskChecklistItems)
-            .where(eq(taskChecklistItems.taskId, taskId))
-            .orderBy(asc(taskChecklistItems.position))
-            .all();
-        }),
+        db.transaction(
+          (tx) => {
+            const current = tx
+              .select({ id: taskChecklistItems.id })
+              .from(taskChecklistItems)
+              .where(eq(taskChecklistItems.taskId, taskId))
+              .all();
+            const ids = new Set(current.map((row) => row.id));
+            if (
+              new Set(itemIds).size !== itemIds.length ||
+              itemIds.length !== ids.size ||
+              itemIds.some((id) => !ids.has(id))
+            ) {
+              return undefined;
+            }
+            const now = new Date();
+            itemIds.forEach((id, position) => {
+              tx.update(taskChecklistItems)
+                .set({ position, updatedAt: now })
+                .where(eq(taskChecklistItems.id, id))
+                .run();
+            });
+            return tx
+              .select()
+              .from(taskChecklistItems)
+              .where(eq(taskChecklistItems.taskId, taskId))
+              .orderBy(asc(taskChecklistItems.position))
+              .all();
+          },
+          { behavior: "immediate" },
+        ),
       ),
       Result.andThen((rows) =>
         rows === undefined

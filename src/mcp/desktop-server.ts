@@ -9,6 +9,7 @@
  * 標準出力は MCP のメッセージだけに使うので、ログは標準エラーに出す。
  */
 
+import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { McpServer, type Transport } from "@modelcontextprotocol/server";
 import type { SkillsExtension } from "@modelcontextprotocol/server/ext/skills";
@@ -25,9 +26,10 @@ import {
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "../chat/thread-work-summary.ts";
 import { resolveClaudePath } from "../claude/detect.ts";
-import { createChatRepository } from "../db/chat-repository.ts";
+import { createChatRepository, DatabaseError } from "../db/chat-repository.ts";
 import { createEnvironmentRepository } from "../db/environment-repository.ts";
 import { type Db, openDatabase } from "../db/index.ts";
+import { findUnknownMigrations } from "../db/migrate.ts";
 import { resolveDbPath } from "../db/path.ts";
 import { createPreferencesRepository } from "../db/preferences-repository.ts";
 import { createQueueRepository } from "../db/queue-repository.ts";
@@ -98,18 +100,29 @@ export const DESKTOP_TOOL_INSTRUCTIONS = [
 /** Result を MCP のツールの結果にする（MCP との境界）。 */
 export const toCallToolResult = (
   result: Result.Result<string, DesktopToolError>,
-) =>
-  Result.isSuccess(result)
-    ? { content: [{ type: "text" as const, text: result.value }] }
-    : {
-        content: [
-          {
-            type: "text" as const,
-            text: desktopToolErrorText(result.error),
-          },
-        ],
-        isError: true,
-      };
+  options: {
+    unknownMigrations?: () => readonly string[];
+    onDatabaseError?: (error: DatabaseError) => void;
+  } = {},
+) => {
+  if (Result.isSuccess(result)) {
+    return { content: [{ type: "text" as const, text: result.value }] };
+  }
+  if (result.error instanceof DatabaseError) {
+    options.onDatabaseError?.(result.error);
+  }
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: desktopToolErrorText(result.error, {
+          unknownMigrations: options.unknownMigrations,
+        }),
+      },
+    ],
+    isError: true,
+  };
+};
 
 const taskId = z
   .string()
@@ -266,6 +279,11 @@ export const createDesktopMcpServer = (
   deps: DesktopToolDeps & { skills?: SkillsExtension | undefined },
 ): McpServer => {
   const handlers = createDesktopToolHandlers(deps);
+  const toResult = (result: Result.Result<string, DesktopToolError>) =>
+    toCallToolResult(result, {
+      unknownMigrations: deps.unknownMigrations,
+      onDatabaseError: deps.onDatabaseError,
+    });
   const server = new McpServer(
     { name: DESKTOP_MCP_SERVER_NAME, version },
     { instructions: DESKTOP_TOOL_INSTRUCTIONS },
@@ -281,7 +299,7 @@ export const createDesktopMcpServer = (
       inputSchema: z.object({ ...listTasksFields, format: formatSchema }),
       annotations: READ_ONLY,
     },
-    async (args) => toCallToolResult(handlers.listTasks(args)),
+    async (args) => toResult(handlers.listTasks(args)),
   );
   server.registerTool(
     "list_environments",
@@ -292,7 +310,7 @@ export const createDesktopMcpServer = (
       inputSchema: z.object({}),
       annotations: READ_ONLY,
     },
-    async () => toCallToolResult(handlers.listEnvironments()),
+    async () => toResult(handlers.listEnvironments()),
   );
   server.registerTool(
     "get_task",
@@ -303,7 +321,7 @@ export const createDesktopMcpServer = (
       inputSchema: z.object({ task_id: taskId, format: formatSchema }),
       annotations: READ_ONLY,
     },
-    async (args) => toCallToolResult(handlers.getTask(args)),
+    async (args) => toResult(handlers.getTask(args)),
   );
   server.registerTool(
     "create_task",
@@ -314,7 +332,7 @@ export const createDesktopMcpServer = (
       inputSchema: z.object(createTaskFields),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.createTask(args)),
+    async (args) => toResult(handlers.createTask(args)),
   );
   server.registerTool(
     "update_task",
@@ -325,7 +343,7 @@ export const createDesktopMcpServer = (
       inputSchema: z.object(updateTaskFields),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.updateTask(args)),
+    async (args) => toResult(handlers.updateTask(args)),
   );
   server.registerTool(
     "create_tasks",
@@ -335,7 +353,7 @@ export const createDesktopMcpServer = (
       inputSchema: z.object(createTasksFields),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.createTasks(args)),
+    async (args) => toResult(handlers.createTasks(args)),
   );
   server.registerTool(
     "update_tasks",
@@ -345,7 +363,7 @@ export const createDesktopMcpServer = (
       inputSchema: z.object(updateTasksFields),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.updateTasks(args)),
+    async (args) => toResult(handlers.updateTasks(args)),
   );
   server.registerTool(
     "add_link",
@@ -359,7 +377,7 @@ export const createDesktopMcpServer = (
       }),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.addLink(args)),
+    async (args) => toResult(handlers.addLink(args)),
   );
   server.registerTool(
     "update_link",
@@ -375,7 +393,7 @@ export const createDesktopMcpServer = (
       }),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.updateLink(args)),
+    async (args) => toResult(handlers.updateLink(args)),
   );
   server.registerTool(
     "remove_link",
@@ -394,7 +412,7 @@ export const createDesktopMcpServer = (
         openWorldHint: false,
       },
     },
-    async (args) => toCallToolResult(handlers.removeLink(args)),
+    async (args) => toResult(handlers.removeLink(args)),
   );
   server.registerTool(
     "add_checklist_items",
@@ -411,7 +429,7 @@ export const createDesktopMcpServer = (
       }),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.addChecklistItems(args)),
+    async (args) => toResult(handlers.addChecklistItems(args)),
   );
   server.registerTool(
     "update_checklist_item",
@@ -433,7 +451,7 @@ export const createDesktopMcpServer = (
       }),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.updateChecklistItem(args)),
+    async (args) => toResult(handlers.updateChecklistItem(args)),
   );
   server.registerTool(
     "list_pages",
@@ -444,7 +462,7 @@ export const createDesktopMcpServer = (
       inputSchema: z.object({ task_id: taskId }),
       annotations: READ_ONLY,
     },
-    async (args) => toCallToolResult(handlers.listPages(args)),
+    async (args) => toResult(handlers.listPages(args)),
   );
   server.registerTool(
     "read_page",
@@ -458,7 +476,7 @@ export const createDesktopMcpServer = (
       }),
       annotations: READ_ONLY,
     },
-    async (args) => toCallToolResult(handlers.readPage(args)),
+    async (args) => toResult(handlers.readPage(args)),
   );
   server.registerTool(
     "create_page",
@@ -482,7 +500,7 @@ export const createDesktopMcpServer = (
       }),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.createPage(args)),
+    async (args) => toResult(handlers.createPage(args)),
   );
   server.registerTool(
     "update_page",
@@ -507,7 +525,7 @@ export const createDesktopMcpServer = (
       }),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.updatePage(args)),
+    async (args) => toResult(handlers.updatePage(args)),
   );
   server.registerTool(
     "edit_page",
@@ -524,7 +542,7 @@ export const createDesktopMcpServer = (
       }),
       annotations: WRITE,
     },
-    async (args) => toCallToolResult(handlers.editPage(args)),
+    async (args) => toResult(handlers.editPage(args)),
   );
   return server;
 };
@@ -537,7 +555,7 @@ export const createDesktopMcpServer = (
  * （`server/discover`）で話しかけたサーバからだけスキルを読み、Claude Desktop などは
  * 2025 年の版（`initialize`）で話しかけるので、どちらにも答える。
  */
-const desktopServerFactory = async (db: Db) => {
+const desktopServerFactory = async (db: Db, sqlite: Database) => {
   const settings = createTaskEventSettingsRepository(db);
   // タスクの更新イベント（#313）は、monet のサーバが送るよう、そのタスクのタスク管理スレッド（#391）の予約に積む
   const publishTaskEvent = createTaskEventPublisherForDb(db, {
@@ -568,6 +586,9 @@ const desktopServerFactory = async (db: Db) => {
       autoStarts: createTaskAutoStartRepository(db),
     }),
     skills: Result.isSuccess(skills) ? skills.value : undefined,
+    unknownMigrations: () => findUnknownMigrations(sqlite),
+    onDatabaseError: (error: DatabaseError) =>
+      console.error("monet の DB 操作に失敗しました:", error.cause ?? error),
   };
   return () => createDesktopMcpServer(deps);
 };
@@ -621,7 +642,7 @@ export const runDesktopMcpServer = async (
   const scopedChatId = readEnv(process.env, "TASK_THREADS_CHAT_ID");
   const factory =
     scopedChatId === undefined
-      ? await desktopServerFactory(db)
+      ? await desktopServerFactory(db, sqlite)
       : taskThreadsServerFactory(
           db,
           scopedChatId,
