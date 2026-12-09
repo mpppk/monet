@@ -13,6 +13,11 @@ import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
 import type { AutoCompactionScheduler } from "./chat/auto-compaction.ts";
 import type { BranchMerger } from "./chat/branch-merge.ts";
 import type { ChatService, ChatUIMessage } from "./chat/chat-service.ts";
+import {
+  type ClarificationQuestionExtractor,
+  canAnswerClarification,
+  clarificationAnswerId,
+} from "./chat/clarification-questions.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
@@ -206,6 +211,7 @@ export type RouterContext = {
   recommendations?: RecommendationService | undefined;
   /** スレッド（会話）の推奨アクション（#457）。無ければ候補は出さない。 */
   chatRecommendations?: ChatRecommendationService | undefined;
+  clarificationQuestions?: ClarificationQuestionExtractor | undefined;
   /** スヌーズの終了日時の候補（#445）。無ければ候補を出さない。 */
   snoozeSuggestions?: SnoozeSuggestionService | undefined;
   /** 分岐のマージ（#481）。無ければ要約を作れない。 */
@@ -2436,6 +2442,21 @@ export const router = {
               ERROR_CODES,
             ),
       ),
+    clarificationQuestions: base
+      .input(chatId.extend({ answerId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        if (context.clarificationQuestions === undefined) return [];
+        const { chat, messages } = await unwrapForOrpc(
+          context.chats.getChat(input.id),
+          ERROR_CODES,
+        );
+        const queued = await unwrapForOrpc(
+          context.queue.list(chat.id),
+          ERROR_CODES,
+        );
+        if (queued.length > 0) return [];
+        return context.clarificationQuestions(chat, messages, input.answerId);
+      }),
     /**
      * スレッドの推奨アクションの候補を実行したことを記録する（#508）。id は送り先の会話（推奨アクションを出した会話）。
      */
@@ -3378,12 +3399,48 @@ export const router = {
      * 生成中でなければすぐ送る（一時停止中なら再開を待つ）。
      */
     add: base
-      .input(z.object({ chatId: z.string().min(1), message: userMessage }))
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          message: userMessage,
+          clarificationOf: z.string().min(1).optional(),
+        }),
+      )
       .handler(async ({ context, input }) => {
-        await unwrapForOrpc(context.chats.getChat(input.chatId), ERROR_CODES);
+        const { chat, messages } = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
+        const answerId = input.clarificationOf;
+        const id =
+          answerId === undefined
+            ? input.message.id
+            : clarificationAnswerId(answerId);
+        if (answerId !== undefined) {
+          const result = context.queue.list(chat.id);
+          if (Result.isFailure(result))
+            await unwrapForOrpc(result, ERROR_CODES);
+          const queued = Result.isSuccess(result) ? result.value : [];
+          if (
+            messages.some((message) => message.id === id) ||
+            queued.some((item) => item.id === id)
+          )
+            return { id };
+          const last = messages.at(-1);
+          if (
+            last?.id !== answerId ||
+            last.role !== "assistant" ||
+            !canAnswerClarification(chat) ||
+            queued.length > 0
+          ) {
+            throw new ORPCError("CONFLICT", {
+              message: "会話が更新されました。最新の回答を確認してください。",
+            });
+          }
+        }
         const item = await unwrapForOrpc(
           context.queue.add({
-            id: input.message.id,
+            id,
             chatId: input.chatId,
             parts: input.message.parts,
           }),

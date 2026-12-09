@@ -541,6 +541,19 @@ export const createScriptedQuery = (): QueryFunction => {
         const id = /（id: ([^）]+)）。/.exec(result ?? "")?.[1];
         const name = id === undefined ? title : `[${title}](wiki:${id})`;
         yield* textMessage([`Wiki の「${name}」に書きました。`], 0);
+      } else if (text === "納品前の確認事項を教えて") {
+        yield* textMessage(
+          [
+            "1. どの形式で共有しますか？ PDF または Markdown から選べます。\n",
+            "2. いつまでに必要ですか？",
+          ],
+          0,
+        );
+      } else if (
+        text.includes("回答：") &&
+        text.includes("いつまでに必要ですか？")
+      ) {
+        yield* textMessage(["形式と期限を受け取りました。"], 0);
       } else if (text.includes("Claude の作業手順を表示して")) {
         const add = (id: string, subject: string, activeForm: string) =>
           fakeToolCall(

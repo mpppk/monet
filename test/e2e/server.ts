@@ -23,6 +23,7 @@ import {
   createBranchMerger,
 } from "../../src/chat/branch-merge.ts";
 import { createChatService } from "../../src/chat/chat-service.ts";
+import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
 import {
   createQueueDispatcher,
   type QueueDispatcher,
@@ -486,6 +487,22 @@ const chatRecommendations = createChatRecommendationService({
   generate: async (prompt) =>
     (await generateText({ model: chatRecommendationModel, prompt })).text,
 });
+const clarificationQuestions = createClarificationQuestionExtractor(
+  async (answer) =>
+    JSON.stringify({
+      questions:
+        answer.includes("どの形式で共有しますか？") &&
+        answer.includes("いつまでに必要ですか？")
+          ? [
+              {
+                question: "どの形式で共有しますか？",
+                options: [{ label: "PDF" }, { label: "Markdown" }],
+              },
+              { question: "いつまでに必要ですか？" },
+            ]
+          : [],
+    }),
+);
 // スヌーズの終了日時の候補（#445）
 const snoozeSuggestionModel = createClaudeCode({
   cwd: "/e2e",
@@ -632,6 +649,7 @@ const started = startServer({
     backgroundTaskDraft,
     recommendations,
     chatRecommendations,
+    clarificationQuestions,
     snoozeSuggestions,
     branchMerger: createBranchMerger({
       chats,
