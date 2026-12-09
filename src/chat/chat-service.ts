@@ -124,6 +124,24 @@ const findForkPoint = (messages: MessageRow[], index: number) =>
     .slice(0, index)
     .findLast((m) => m.role === "assistant" && m.sdkUuid !== null);
 
+/**
+ * Codex の会話で、index 番目のメッセージより前の、完了したターン（スレッド ID とターン ID）を持つ
+ * 最後の回答のターン。再生成・編集では、このターンまでを thread/fork で複製してやり直す。
+ */
+const findCodexForkPoint = (
+  messages: MessageRow[],
+  index: number,
+): CodexTurnAnchor | undefined => {
+  for (const message of messages.slice(0, index).reverse()) {
+    if (message.role !== "assistant") continue;
+    const anchor = codexTurnAnchorOf(
+      (message.metadata as ChatMessageMetadata | null)?.codex,
+    );
+    if (anchor !== undefined) return anchor;
+  }
+  return undefined;
+};
+
 /** UIMessage の metadata に入れる値。 */
 export type ChatMessageMetadata = {
   automaticCompaction?: AutomaticCompaction;
@@ -1154,14 +1172,19 @@ export const createChatService = (deps: {
     if (Result.isFailure(context)) return context;
     const fork =
       chat.agent === "claude-code" ? findForkPoint(messages, index) : undefined;
-    const forkPoint = fork?.sdkUuid ?? undefined;
+    // Codex は、直前の完了したターンまでを thread/fork で複製してやり直す
+    const codexFork =
+      chat.agent === "codex" ? findCodexForkPoint(messages, index) : undefined;
+    const forkPoint = codexFork?.turnId ?? fork?.sdkUuid ?? undefined;
     const forkSessionId =
-      fork === undefined
-        ? null
-        : (sessionBeforeCompaction(messages, fork.seq) ??
-          chat.sessionId ??
-          chat.forkSessionId);
-    // Claude Code 以外では、途中の地点からセッションを巻き戻せない（最初の発話からなら新しく始められる）
+      codexFork !== undefined
+        ? codexFork.threadId
+        : fork === undefined
+          ? null
+          : (sessionBeforeCompaction(messages, fork.seq) ??
+            chat.sessionId ??
+            chat.forkSessionId);
+    // 分岐点の無い AI（Copilot など）は、途中の地点からセッションを巻き戻せない（最初の発話からなら新しく始められる）
     if (chat.agent !== "claude-code" && forkPoint === undefined && index > 0) {
       return Result.fail(
         new UnsupportedForAgentError({
