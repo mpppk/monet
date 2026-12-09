@@ -19,6 +19,7 @@ const chatDto = (id: string, title: string): ChatDto => ({
   branchTitle: title,
   lastSelectedAt: null,
   archivedAt: null,
+  branchArchivedAt: null,
   taskId: null,
   environmentId: null,
   wikiPageId: null,

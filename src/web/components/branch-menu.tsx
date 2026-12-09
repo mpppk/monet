@@ -1,4 +1,6 @@
 import {
+  Archive,
+  ArchiveRestore,
   ChevronDown,
   GitBranch,
   Loader2,
@@ -16,7 +18,7 @@ import {
 } from "react";
 import type { ChatDto } from "../../router.ts";
 import type { BranchPoint } from "../lib/branch-points.ts";
-import { branchLabel } from "../lib/groups.ts";
+import { activeBranchesOf, branchLabel } from "../lib/groups.ts";
 import { cn } from "../lib/utils.ts";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
 import { Button } from "./ui/button.tsx";
@@ -36,6 +38,7 @@ type PopoverSection = {
   chats: readonly ChatDto[];
   /** 一覧の後ろに出す操作（「新しい分岐を作成」など）。close でポップアップを閉じる。 */
   action?: (close: () => void) => ReactNode;
+  listLabel?: string;
 };
 
 /** 会話の名前。分岐した会話には分岐元を添える（読み上げと、一覧の行の名前に使う）。 */
@@ -65,6 +68,7 @@ const BranchPopover = ({
   align,
   onSelect,
   onOpenSide,
+  onArchive,
 }: {
   /** ポップアップを開くボタン。 */
   trigger: (props: {
@@ -88,8 +92,13 @@ const BranchPopover = ({
   align: "left" | "right";
   onSelect: (chatId: string) => void;
   onOpenSide?: ((chatId: string) => void) | undefined;
+  onArchive?:
+    | ((chatId: string, archived: boolean) => Promise<void>)
+    | undefined;
 }) => {
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
   const popupId = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -98,6 +107,19 @@ const BranchPopover = ({
   const close = (restoreFocus: boolean) => {
     setOpen(false);
     if (restoreFocus) trigger.current?.focus();
+  };
+
+  const toggleArchive = async (chat: ChatDto) => {
+    if (onArchive === undefined || saving) return;
+    setSaving(true);
+    setError(undefined);
+    try {
+      await onArchive(chat.id, chat.branchArchivedAt === null);
+    } catch {
+      setError("分岐の状態を変更できませんでした。もう一度お試しください。");
+    } finally {
+      setSaving(false);
+    }
   };
 
   useEffect(() => {
@@ -174,9 +196,10 @@ const BranchPopover = ({
                 {section.chats.length > 0 && (
                   <ul
                     aria-label={
-                      section.heading === undefined
+                      section.listLabel ??
+                      (section.heading === undefined
                         ? listLabel
-                        : `${section.heading}から分岐した会話`
+                        : `${section.heading}から分岐した会話`)
                     }
                     className="flex flex-col gap-0.5"
                   >
@@ -185,6 +208,8 @@ const BranchPopover = ({
                         (b) => b.id === chat.parentId,
                       );
                       const selected = chat.id === current.id;
+                      const archived = chat.branchArchivedAt !== null;
+                      const archiveLabel = archived ? "復元" : "アーカイブ";
                       return (
                         <li
                           key={chat.id}
@@ -223,22 +248,46 @@ const BranchPopover = ({
                             status={chat.status}
                             unread={unread.has(chat.id)}
                           />
-                          {onOpenSide !== undefined && !selected && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 shrink-0 text-muted-foreground"
-                              aria-label={`「${branchLabel(chat)}」をサイドで開く`}
-                              title="メインはそのままで、サイドで開く"
-                              onClick={() => {
-                                close(false);
-                                onOpenSide(chat.id);
-                              }}
-                            >
-                              <PanelRight className="size-3.5" />
-                            </Button>
-                          )}
+                          {onOpenSide !== undefined &&
+                            !selected &&
+                            !archived && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="size-7 shrink-0 text-muted-foreground"
+                                aria-label={`「${branchLabel(chat)}」をサイドで開く`}
+                                title="メインはそのままで、サイドで開く"
+                                onClick={() => {
+                                  close(false);
+                                  onOpenSide(chat.id);
+                                }}
+                              >
+                                <PanelRight className="size-3.5" />
+                              </Button>
+                            )}
+                          {onArchive !== undefined &&
+                            chat.parentId !== null && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="size-7 shrink-0 text-muted-foreground"
+                                aria-label={`「${branchLabel(chat)}」を${archiveLabel}`}
+                                title={archiveLabel}
+                                disabled={saving}
+                                onClick={() => void toggleArchive(chat)}
+                              >
+                                {archived ? (
+                                  <ArchiveRestore
+                                    className="size-3.5"
+                                    aria-hidden
+                                  />
+                                ) : (
+                                  <Archive className="size-3.5" aria-hidden />
+                                )}
+                              </Button>
+                            )}
                         </li>
                       );
                     })}
@@ -248,6 +297,11 @@ const BranchPopover = ({
               </div>
             ))}
           </div>
+          {error !== undefined && (
+            <p role="alert" className="px-2 text-destructive text-xs">
+              {error}
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -283,17 +337,37 @@ type MenuProps = {
  * どこまでスクロールしていても切り替えられるようにする（#234）。
  * 各会話の状態（回答中・承認待ち・エラー・新しい回答）も出す。
  */
-export const BranchMenu = (props: MenuProps) => {
+export const BranchMenu = (
+  props: MenuProps & {
+    onArchive?:
+      | ((chatId: string, archived: boolean) => Promise<void>)
+      | undefined;
+  },
+) => {
   const { current, branches, unread } = props;
+  const active = activeBranchesOf(branches);
+  const archived = branches.filter((chat) => chat.branchArchivedAt !== null);
   const summary = summaryOf(
-    branches.filter((chat) => chat.id !== current.id),
+    active.filter((chat) => chat.id !== current.id),
     unread,
   );
   const label = branchLabel(current);
   return (
     <BranchPopover
       {...props}
-      sections={[{ key: "all", chats: branches }]}
+      sections={[
+        { key: "active", chats: active },
+        ...(archived.length === 0
+          ? []
+          : [
+              {
+                key: "archived",
+                heading: "アーカイブ済みの分岐",
+                listLabel: "アーカイブ済みの分岐",
+                chats: archived,
+              },
+            ]),
+      ]}
       label="会話"
       listLabel="スレッドの会話"
       align="right"
@@ -315,6 +389,11 @@ export const BranchMenu = (props: MenuProps) => {
           <span className="min-w-0 truncate" data-testid="current-branch">
             {label}
           </span>
+          {current.branchArchivedAt !== null && (
+            <span className="shrink-0 text-muted-foreground text-xs">
+              アーカイブ済み
+            </span>
+          )}
           {summary.approval > 0 && (
             <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-400">
               承認待ち {summary.approval}

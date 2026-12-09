@@ -597,6 +597,19 @@ export const createChatRepository = (db: Db) => {
           .run();
       }),
 
+    /** この分岐だけのアーカイブを切り替える（#643）。履歴・子の分岐・更新日時はそのまま。 */
+    setBranchArchived: (chatId: string, archived: boolean) =>
+      run(() => {
+        db.update(chats)
+          .set(
+            archived
+              ? { branchArchivedAt: new Date(), lastSelectedAt: null }
+              : { branchArchivedAt: null },
+          )
+          .where(and(eq(chats.id, chatId), isNotNull(chats.parentId)))
+          .run();
+      }),
+
     /** スレッドをすべての会話ごと消す。消した会話の id を返す。 */
     deleteGroup: (groupId: string): Result.Result<string[], DatabaseError> =>
       run(() =>
@@ -621,7 +634,7 @@ export const createChatRepository = (db: Db) => {
       run(() => {
         db.update(chats)
           .set({ lastSelectedAt: new Date() })
-          .where(eq(chats.id, chatId))
+          .where(and(eq(chats.id, chatId), isNull(chats.branchArchivedAt)))
           .run();
       }),
 

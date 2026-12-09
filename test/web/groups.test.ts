@@ -15,6 +15,7 @@ const chat = (overrides: Partial<ChatDto> & { id: string }): ChatDto => ({
   branchTitle: "",
   lastSelectedAt: null,
   archivedAt: null,
+  branchArchivedAt: null,
   taskId: null,
   environmentId: null,
   wikiPageId: null,

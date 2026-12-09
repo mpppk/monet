@@ -1704,6 +1704,19 @@ export const App = ({ api }: { api: ApiClient }) => {
                           (chat) => chat.groupId === workspace.chat.groupId,
                         )}
                         chatById={(id) => chats.find((chat) => chat.id === id)}
+                        onArchiveBranch={async (id, archived) => {
+                          const { rootId } = await api.chats.setBranchArchived({
+                            id,
+                            archived,
+                          });
+                          if (
+                            archived &&
+                            window.location.pathname === pathForChat(id)
+                          ) {
+                            select(rootId);
+                          }
+                          await refreshChats();
+                        }}
                         onSelectBranch={select}
                         onOpenChat={select}
                         onWikiPageCreated={() => void wiki.refresh()}

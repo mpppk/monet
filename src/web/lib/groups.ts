@@ -63,7 +63,8 @@ export const groupChats = (chats: readonly ChatDto[]): ChatGroup[] => {
       (a, b) => time(a.createdAt) - time(b.createdAt),
     );
     const root = branches.find((chat) => chat.id === groupId) ?? branches[0];
-    const primary = branches.reduce<ChatDto | undefined>(
+    const active = activeBranchesOf(branches);
+    const primary = active.reduce<ChatDto | undefined>(
       (best, chat) =>
         best === undefined ||
         time(chat.lastSelectedAt) > time(best.lastSelectedAt)
@@ -72,7 +73,7 @@ export const groupChats = (chats: readonly ChatDto[]): ChatGroup[] => {
       undefined,
     );
     const status =
-      STATUS_PRIORITY.find((s) => branches.some((chat) => chat.status === s)) ??
+      STATUS_PRIORITY.find((s) => active.some((chat) => chat.status === s)) ??
       "idle";
     return {
       groupId,
@@ -85,6 +86,10 @@ export const groupChats = (chats: readonly ChatDto[]): ChatGroup[] => {
     };
   });
 };
+
+/** 通常の会話の切り替えやスレッドの状態に使う会話。分岐元を引くときは全会話を使う。 */
+export const activeBranchesOf = (branches: readonly ChatDto[]): ChatDto[] =>
+  branches.filter((chat) => chat.branchArchivedAt === null);
 
 /** 会話の表示名。元の会話は「元の会話」、分岐した会話は最初の発言から作った名前。 */
 export const branchLabel = (chat: ChatDto): string =>
@@ -113,8 +118,11 @@ export const threadSendTargets = (
   groups
     .filter((group) => group.branches.every((chat) => chat.archivedAt === null))
     .map((group) => {
-      const chat = group.branches.reduce((latest, candidate) =>
-        time(candidate.updatedAt) > time(latest.updatedAt) ? candidate : latest,
+      const chat = activeBranchesOf(group.branches).reduce(
+        (latest, candidate) =>
+          time(candidate.updatedAt) > time(latest.updatedAt)
+            ? candidate
+            : latest,
       );
       return {
         groupId: group.groupId,
