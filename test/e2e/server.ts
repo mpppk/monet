@@ -5,8 +5,9 @@
  *
  *   bun test/e2e/server.ts   （playwright.config.ts の webServer から起動される）
  */
-import { realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
+import path from "node:path";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import { generateText } from "ai";
@@ -53,6 +54,10 @@ import {
   THREAD_TITLE_SETTINGS,
 } from "../../src/chat/thread-title.ts";
 import { createClaudeStatus } from "../../src/claude/status.ts";
+import {
+  createAutoBackupService,
+  defaultBackupDirectory,
+} from "../../src/db/backup.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
@@ -161,8 +166,19 @@ export const E2E_TOKEN = "e2e-token";
 /** E2E_NO_AUTH=1 なら、トークンを要求しないモード（MONET_NO_AUTH=1 相当）で起動する。 */
 const NO_AUTH = process.env.E2E_NO_AUTH === "1";
 
-const opened = openDatabase(":memory:");
+const dbPath = process.env.E2E_DB_PATH || ":memory:";
+const opened = openDatabase(dbPath);
 if (Result.isFailure(opened)) throw opened.error;
+const defaultBackupDir =
+  process.env.E2E_BACKUP_DIR ||
+  (dbPath === ":memory:"
+    ? mkdtempSync(path.join(realpathSync(tmpdir()), "monet-e2e-backups-"))
+    : defaultBackupDirectory(dbPath));
+const autoBackup = createAutoBackupService({
+  db: opened.value.db,
+  sqlite: opened.value.sqlite,
+  defaultDirectory: defaultBackupDir,
+});
 const chats = createChatRepository(opened.value.db);
 // タスクの更新イベント（#313）
 const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
@@ -757,7 +773,9 @@ const started = startServer({
         });
       },
     }),
+    autoBackup,
   },
 });
 if (Result.isFailure(started)) throw started.error;
+autoBackup.begin();
 console.log(`e2e server: ${started.value.url}`);
