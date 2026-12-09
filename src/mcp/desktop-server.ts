@@ -87,6 +87,7 @@ export const DESKTOP_TOOL_INSTRUCTIONS = [
   "- Wiki は、そのタスクが参照するものを使う。編集の前に read_page で最新の本文を読む。一部の書き換えは edit_page、全体は update_page、新しいノートは create_page。",
   '- 利用者がタスク限定ノートを求めたときや、そのタスクだけで扱う内容は、create_page の scope を "task" にしてタスク限定ノート（そのタスクだけに見えるノート）に作る。',
   "- タスクの作成では、既存の環境に入れるなら list_environments で environment_id を確かめる。指定しなければ、タスクと同じ名前の環境と Wiki を新しく作る。",
+  "- 起票だけで済むタスク（残りの作業が無い・利用者が起票だけを求めた など）を作るときは、create_task・create_tasks の start_work に false を指定して作成時の作業自動開始を止める。",
   "- 完了期限（due_date）は YYYY-MM-DD。update_task で解除するときは null を指定する。",
   `- 多くのタスクを作る・更新するときは create_tasks・update_tasks で ${MAX_BATCH_TASKS} 件ずつまとめる。結果の要素ごとの成否を確かめ、失敗した要素は理由を直して呼び直す。`,
   "- update_task では、利用者が変えるように求めた項目だけを指定する（指定しなかった項目は変わらない）。environment_id を変えると、参照する Wiki も移った環境のものになる。",
@@ -201,6 +202,12 @@ export const createTaskFields = {
     .optional()
     .describe(
       "付けるタグのタイトル（monet にあるタグだけ。get_task で付いているタグを確かめられる）。指定すると、タグの自動割り当てはしない",
+    ),
+  start_work: z
+    .boolean()
+    .optional()
+    .describe(
+      "「タスク作成時に作業を開始」の設定をこのタスクだけ上書きする（省略すると設定に従う）。起票だけで済むとき（残りの作業が無い・利用者が起票だけを求めた など）は false を指定して自動開始を止める。設定がオフでもすぐ作業を始めたいときは true を指定する",
     ),
 };
 
@@ -328,7 +335,7 @@ export const createDesktopMcpServer = (
     {
       title: "タスクを作成",
       description:
-        "monet にタスクを作る。environment_id を指定するとその環境に入れ、指定しなければタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。説明・状態・進捗メモ・完了期限・関連リンクも一緒に指定できる（省略した項目は初期値）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
+        "monet にタスクを作る。environment_id を指定するとその環境に入れ、指定しなければタスクと同じ名前の環境と Wiki を新しく作る（作業ディレクトリは directory、既定はホームディレクトリ）。説明・状態・進捗メモ・完了期限・関連リンクも一緒に指定できる（省略した項目は初期値）。起票だけで済むとき（作業が残っていない・利用者が起票だけを求めた など）は start_work: false を指定すると「タスク作成時に作業を開始」の設定がオンでも作業を始めない（start_work: true で設定がオフでも開始できる）。値のどれかが不正なら、タスクは作らずにエラーを返す。結果に task_id と、追加した関連リンクの id を返す。",
       inputSchema: z.object(createTaskFields),
       annotations: WRITE,
     },

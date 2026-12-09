@@ -1332,15 +1332,21 @@ export const createScriptedQuery = (): QueryFunction => {
           0,
         );
       } else if (text.includes("ツールで新しいタスクを作成")) {
-        // 会話のツールでタスクを作る（#436）。一覧は承認なし、作成は承認を求める
+        // 会話のツールでタスクを作る（#436・#660）。一覧は承認なし、作成は承認を求める
         const name = /「(.+?)」/.exec(text)?.[1] ?? "ツールで作ったタスク";
         const description = /説明: ([\s\S]+)$/.exec(text)?.[1];
+        const startWork = text.includes("（作業は始めない）")
+          ? false
+          : text.includes("（作業を始める）")
+            ? true
+            : undefined;
         yield* toolCall("task", "list_tasks", { query: name });
         const input = {
           name,
           ...(description === undefined ? {} : { description }),
           progress_note: "会話から起票した",
           links: [{ url: "https://example.com/interview", label: "日程" }],
+          ...(startWork === undefined ? {} : { start_work: startWork }),
         };
         const decision = await options?.canUseTool?.(
           "mcp__task__create_task",

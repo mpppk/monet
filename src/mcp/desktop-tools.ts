@@ -101,11 +101,15 @@ export type DesktopToolDeps = {
   /** タスクを作ったときに呼ぶ（monet のスレッドのツールで作ったとき、タグの自動割り当てに使う。#436）。 */
   onTaskCreated?: (taskId: string) => void;
   /**
-   * 作ったタスクの作業の開始を待ちに入れる（「タスク作成時に作業を開始」。#503）。
-   * 設定がオフなら undefined、待ちに入れたら始める作業を返す。
+   * 作ったタスクの作業の開始を待ちに入れる（「タスク作成時に作業を開始」。#503・#660）。
+   * options.startWork が指定されていれば設定を上書きし、省略時は設定に従う。
+   * 開始しない場合は undefined、待ちに入れたら始める作業を返す。
    */
   requestAutoStart?:
-    | ((task: TaskRow) => TaskAutoStartVia | undefined)
+    | ((
+        task: TaskRow,
+        options?: { startWork?: boolean | undefined },
+      ) => TaskAutoStartVia | undefined)
     | undefined;
   /**
    * タスクの情報に、Wiki を読むツール（list_pages・read_page）の案内を添えるか。
@@ -124,12 +128,23 @@ export type DesktopToolDeps = {
 const fail = (reason: string) =>
   Result.fail(new DesktopToolInputError({ reason }));
 
-/** 作成時に始める作業を待ちに入れたときに、結果に添える文（#503）。 */
+/** 作成時に始める作業を待ちに入れたときに、結果に添える文（#503・#660）。 */
 const AUTO_START_TEXT: Record<TaskAutoStartVia, string> = {
   goal: "「タスク作成時に作業を開始」がオンなので、作業の開始を受け付けました（monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
   recommendation:
     "「タスク作成時に作業を開始」がオンなので、作業の開始を受け付けました（monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
 };
+
+/** start_work: true で明示的に作業を開始したときに、結果に添える文（#660）。 */
+const AUTO_START_OVERRIDE_TEXT: Record<TaskAutoStartVia, string> = {
+  goal: "start_work: true の指定により、作業の開始を受け付けました（monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
+  recommendation:
+    "start_work: true の指定により、作業の開始を受け付けました（monet が推奨アクションを作り、1 件目を新しいスレッドで始めます。結果はタスク概要で確認できます）。",
+};
+
+/** start_work: false で明示的に作業を開始しなかったときに、結果に添える文（#660）。 */
+const AUTO_START_SKIPPED_TEXT =
+  "start_work: false の指定により、作成時の作業開始は行っていません。";
 
 /** create_task で一度に追加できる関連リンクの数（#309）。 */
 export const MAX_CREATE_LINKS = 20;
@@ -187,6 +202,8 @@ type CreateTaskInput = {
   links?: readonly { url: string; label?: string | undefined }[] | undefined;
   /** 付けるタグのタイトル（#361）。指定すると自動割り当てはしない。 */
   tags?: readonly string[] | undefined;
+  /** 「タスク作成時に作業を開始」の設定をこのタスクだけ上書きする（#660）。 */
+  start_work?: boolean | undefined;
 };
 
 type UpdateTaskInput = {
@@ -606,18 +623,36 @@ export const createDesktopToolHandlers = (
           );
     if (Result.isSuccess(tagged)) {
       deps.onTaskCreated?.(tagged.value.id);
-      const via = deps.requestAutoStart?.(tagged.value);
-      if (via !== undefined) autoStartOf.set(tagged.value.id, via);
+      const via = deps.requestAutoStart?.(tagged.value, {
+        startWork: input.start_work,
+      });
+      if (via !== undefined) {
+        autoStartOf.set(tagged.value.id, {
+          kind: "started",
+          via,
+          override: input.start_work === true,
+        });
+      } else if (input.start_work === false) {
+        autoStartOf.set(tagged.value.id, { kind: "skipped" });
+      }
     }
     return tagged;
   };
 
-  /** 作成時に始める作業を待ちに入れたタスク（結果の文に添える。#503）。 */
-  const autoStartOf = new Map<string, TaskAutoStartVia>();
+  /** 作成時の作業開始の結果（結果の文に添える。#503・#660）。 */
+  const autoStartOf = new Map<
+    string,
+    | { kind: "started"; via: TaskAutoStartVia; override: boolean }
+    | { kind: "skipped" }
+  >();
   const autoStartText = (taskId: string): string | undefined => {
-    const via = autoStartOf.get(taskId);
+    const note = autoStartOf.get(taskId);
     autoStartOf.delete(taskId);
-    return via === undefined ? undefined : AUTO_START_TEXT[via];
+    if (note === undefined) return undefined;
+    if (note.kind === "skipped") return AUTO_START_SKIPPED_TEXT;
+    return note.override
+      ? AUTO_START_OVERRIDE_TEXT[note.via]
+      : AUTO_START_TEXT[note.via];
   };
 
   const createAndDescribe = (input: CreateTaskInput) => {

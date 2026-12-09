@@ -102,6 +102,24 @@ describe("MCP で作ったタスクの、作成時の作業の開始（#503・#6
     expect(unwrap(autoStarts.listPending())).toEqual([first.id, second.id]);
   });
 
+  test("startWork を指定すると、タスクごとに設定を上書きできる（#660）", () => {
+    const { request, requested, autoStarts, create, setEnabled } = setup();
+
+    // 設定がオンでも startWork: false なら待ちに入れない
+    setEnabled(true);
+    const skipped = create("起票だけ");
+    expect(request(skipped, { startWork: false })).toBeUndefined();
+    expect(unwrap(autoStarts.get(skipped.id))).toBeUndefined();
+    expect(requested).toEqual([]);
+
+    // 設定がオフでも startWork: true なら待ちに入れる
+    setEnabled(false);
+    const forced = create("すぐ始める");
+    expect(request(forced, { startWork: true })).toBe("recommendation");
+    expect(requested).toEqual([forced.id]);
+    expect(unwrap(autoStarts.listPending())).toEqual([forced.id]);
+  });
+
   test("推奨アクションの 1 件目を始め、結果を残す", async () => {
     const { request, starter, autoStarts, create, recommendationStarts } =
       setup();
