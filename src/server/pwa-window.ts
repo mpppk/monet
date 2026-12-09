@@ -77,7 +77,7 @@ export const pwaWindowsOf = (
 ): ChromeWindow[] =>
   windows.filter((w) => w.tabs === 1 && w.url.startsWith(origin));
 
-const defaultRunAppleScript: RunAppleScript = async (script) => {
+export const runAppleScript: RunAppleScript = async (script) => {
   try {
     const child = Bun.spawn(["osascript", "-e", script], {
       stdin: "ignore",
@@ -130,7 +130,7 @@ export const trackPwaWindow = async (
     intervalMs?: number;
   } = {},
 ): Promise<PwaWindowTracker> => {
-  const run = deps.run ?? defaultRunAppleScript;
+  const run = deps.run ?? runAppleScript;
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const timeoutMs = deps.timeoutMs ?? 10_000;
   const intervalMs = deps.intervalMs ?? 500;

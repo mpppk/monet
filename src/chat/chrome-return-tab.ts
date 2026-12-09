@@ -98,6 +98,71 @@ export const responseContainsTaskReturnTab = (
   return false;
 };
 
+type ChromeTab = { tabId: number; url: string };
+
+const isTabId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+const tabIdFromInput = (input: unknown): number | undefined => {
+  const id = (input as { tabId?: unknown } | null)?.tabId;
+  return isTabId(id) ? id : undefined;
+};
+
+const readTabGroup = (
+  response: unknown,
+): { tabGroupId: number; tabs: ChromeTab[] } | undefined => {
+  const texts: string[] = [];
+  collectStrings(response, texts);
+  for (const value of [response, ...texts]) {
+    let payload = value;
+    if (typeof value === "string") {
+      try {
+        payload = JSON.parse(value);
+      } catch {
+        continue;
+      }
+    }
+    const group = payload as {
+      tabGroupId?: unknown;
+      availableTabs?: unknown;
+    } | null;
+    if (!isTabId(group?.tabGroupId) || !Array.isArray(group.availableTabs)) {
+      continue;
+    }
+    const tabs = group.availableTabs.flatMap((tab) =>
+      isTabId(tab?.tabId) && typeof tab.url === "string"
+        ? [{ tabId: tab.tabId, url: tab.url }]
+        : [],
+    );
+    return { tabGroupId: group.tabGroupId, tabs };
+  }
+  return undefined;
+};
+
+const readCreatedTabId = (response: unknown): number | undefined => {
+  const texts: string[] = [];
+  collectStrings(response, texts);
+  for (const text of texts) {
+    const id = Number(
+      /^Created new tab\. Tab ID: (\d+)$/.exec(text.trim())?.[1],
+    );
+    if (isTabId(id)) return id;
+  }
+  return undefined;
+};
+
+export type WatchedChromeReturnTab = {
+  returnTab: ChromeTab;
+  workTabIds: readonly number[];
+};
+
+type ChromeTabGroup = {
+  taskId: string;
+  groupId?: number;
+  returnTab?: ChromeTab | undefined;
+  workTabIds: Set<number>;
+};
+
 const buildReturnTabInstruction = (
   returnUrl: string,
   taskName: string | undefined,
@@ -128,13 +193,131 @@ const urlFromNavigateInput = (input: unknown): string | undefined =>
 export const createChromeReturnTabTracker = (deps: {
   origin: () => string;
   taskNameOf: (taskId: string) => string | undefined;
+  cleanup?: (
+    tabs: readonly WatchedChromeReturnTab[],
+  ) => Promise<ReadonlySet<number> | undefined>;
+  cleanupIntervalMs?: number;
 }) => {
   /** chatId -> 戻るタブがあることを確認済みの taskId。 */
   const presentTasks = new Map<string, string>();
   /** chatId -> 戻るタブ作成を指示して完了待ちの taskId（tabs_create_mcp の自動許可に使う）。 */
   const pendingCreate = new Map<string, string>();
 
+  const tabGroups = new Map<string, ChromeTabGroup>();
+  let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
+  let cleaning = false;
+  let stopped = false;
+
+  const scheduleCleanup = (delay = deps.cleanupIntervalMs ?? 1500): void => {
+    const cleanup = deps.cleanup;
+    if (
+      cleanup === undefined ||
+      cleanupTimer !== undefined ||
+      cleaning ||
+      stopped
+    ) {
+      return;
+    }
+    if (
+      ![...tabGroups.values()].some(
+        (group) => group.returnTab && group.workTabIds.size > 0,
+      )
+    ) {
+      return;
+    }
+    cleanupTimer = setTimeout(async () => {
+      cleanupTimer = undefined;
+      cleaning = true;
+      const watched = [...tabGroups.entries()].flatMap(([chatId, group]) =>
+        group.returnTab !== undefined && group.workTabIds.size > 0
+          ? [
+              {
+                chatId,
+                returnTab: group.returnTab,
+                workTabIds: [...group.workTabIds],
+              },
+            ]
+          : [],
+      );
+      const finished =
+        watched.length > 0 ? await cleanup(watched) : new Set<number>();
+      cleaning = false;
+      for (const { chatId, returnTab } of watched) {
+        const current = tabGroups.get(chatId);
+        if (
+          finished?.has(returnTab.tabId) &&
+          current?.returnTab?.tabId === returnTab.tabId
+        ) {
+          tabGroups.delete(chatId);
+          presentTasks.delete(chatId);
+        }
+      }
+      scheduleCleanup(finished === undefined ? 10_000 : undefined);
+    }, delay);
+    cleanupTimer.unref();
+  };
+
+  const rememberChromeTabs = (
+    chatId: string,
+    taskId: string,
+    origin: string,
+    input: Parameters<HookCallback>[0] & { hook_event_name: "PostToolUse" },
+  ): void => {
+    if (deps.cleanup === undefined || stopped) return;
+
+    const context =
+      input.tool_name === CHROME_TABS_CONTEXT_TOOL
+        ? readTabGroup(input.tool_response)
+        : undefined;
+    let group = tabGroups.get(chatId);
+    if (
+      group?.taskId !== taskId ||
+      (context !== undefined &&
+        group.groupId !== undefined &&
+        group.groupId !== context.tabGroupId)
+    ) {
+      group = { taskId, workTabIds: new Set() };
+      tabGroups.set(chatId, group);
+    }
+
+    const returnUrl = buildChromeReturnTabUrl(origin, taskId);
+    if (context !== undefined) {
+      group.groupId = context.tabGroupId;
+      group.returnTab = context.tabs.find(({ url }) => url === returnUrl);
+      const workTabIds = context.tabs
+        .filter(({ url }) => !isTaskReturnUrl(url, origin, taskId))
+        .map(({ tabId }) => tabId);
+      // 戻るタブだけになったときも、閉じた作業用タブの ID を照合できるようにする。
+      if (workTabIds.length > 0) group.workTabIds = new Set(workTabIds);
+      if (group.returnTab !== undefined) {
+        group.workTabIds.delete(group.returnTab.tabId);
+      }
+    } else if (input.tool_name === CHROME_TABS_CREATE_TOOL) {
+      const id = readCreatedTabId(input.tool_response);
+      if (id !== undefined) group.workTabIds.add(id);
+    } else {
+      const id = tabIdFromInput(input.tool_input);
+      if (id !== undefined && id !== group.returnTab?.tabId) {
+        if (
+          input.tool_name === CHROME_NAVIGATE_TOOL &&
+          urlFromNavigateInput(input.tool_input) === returnUrl
+        ) {
+          group.returnTab = { tabId: id, url: returnUrl };
+          group.workTabIds.delete(id);
+        } else {
+          group.workTabIds.add(id);
+        }
+      }
+    }
+    scheduleCleanup();
+  };
+
   return {
+    stop: () => {
+      stopped = true;
+      clearTimeout(cleanupTimer);
+      tabGroups.clear();
+    },
     hooksFor: ({
       chatId,
       taskId,
@@ -190,6 +373,8 @@ export const createChromeReturnTabTracker = (deps: {
 
         const origin = deps.origin();
         if (origin === "") return {};
+
+        rememberChromeTabs(chatId, taskId, origin, input);
 
         if (input.tool_name === CHROME_NAVIGATE_TOOL) {
           const url = urlFromNavigateInput(input.tool_input);

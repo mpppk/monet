@@ -105,6 +105,7 @@ import {
   createAnswerNotifier,
   notifyWithOsascript,
 } from "./server/answer-notification.ts";
+import { cleanupChromeReturnTabs } from "./server/chrome-return-tab-cleanup.ts";
 import {
   findInstalledPwa,
   type InstalledPwa,
@@ -222,6 +223,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
   }
   const registry = new RunnerRegistry();
   let monetOrigin = "";
+  let stopChromeReturnTabs: (() => void) | undefined;
   let stopRoutines: (() => void) | undefined;
   const result = Result.pipe(
     openDatabase(resolveDbPath()),
@@ -397,7 +399,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           const found = tasks.getTask(taskId);
           return Result.isSuccess(found) ? found.value.name : undefined;
         },
+        ...(process.platform === "darwin"
+          ? { cleanup: cleanupChromeReturnTabs }
+          : {}),
       });
+      stopChromeReturnTabs = chromeReturnTabs.stop;
       const approvals = createApprovalBroker({
         onPendingChange: (chatId, count) => {
           chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
@@ -1062,6 +1068,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
     hasActiveSessions: () => registry.runningChatIds().length > 0,
     shutdown: async () => {
       stopRoutines?.();
+      stopChromeReturnTabs?.();
       await Promise.allSettled([
         server.stop(),
         registry.stopAll(),

@@ -313,3 +313,84 @@ describe("createChromeReturnTabTracker", () => {
     });
   });
 });
+
+describe("戻るタブを閉じるための追跡", () => {
+  test("タブ一覧、作成結果、遷移先から作業用タブと戻るタブを区別する", async () => {
+    const checked = Promise.withResolvers<void>();
+    const returnUrl = buildChromeReturnTabUrl(ORIGIN, "task-1");
+    const tracker = createChromeReturnTabTracker({
+      origin: () => ORIGIN,
+      taskNameOf: () => undefined,
+      cleanupIntervalMs: 1,
+      cleanup: async (watched) => {
+        try {
+          expect(watched).toMatchObject([
+            {
+              returnTab: { tabId: 2, url: returnUrl },
+              workTabIds: [1, 3],
+            },
+          ]);
+          checked.resolve();
+        } catch (error) {
+          checked.reject(error);
+        }
+        return new Set([2]);
+      },
+    });
+    const scope = { chatId: "c1", taskId: "task-1" };
+    try {
+      await runPostToolUse(
+        tracker,
+        scope,
+        postToolUse(
+          CHROME_TABS_CONTEXT_TOOL,
+          {},
+          {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  tabGroupId: 42,
+                  availableTabs: [{ tabId: 1, url: "about:blank" }],
+                }),
+              },
+            ],
+          },
+        ),
+      );
+      for (const id of [2, 3]) {
+        await runPostToolUse(
+          tracker,
+          scope,
+          postToolUse(CHROME_TABS_CREATE_TOOL, {}, [
+            { type: "text", text: `Created new tab. Tab ID: ${id}` },
+          ]),
+        );
+      }
+      await runPostToolUse(
+        tracker,
+        scope,
+        postToolUse(CHROME_NAVIGATE_TOOL, { tabId: 2, url: returnUrl }, "ok"),
+      );
+      await checked.promise;
+      await Bun.sleep(0);
+      const reopened = await runPostToolUse(
+        tracker,
+        scope,
+        postToolUse(
+          CHROME_NAVIGATE_TOOL,
+          { tabId: 4, url: "https://example.com" },
+          "ok",
+        ),
+      );
+      expect(reopened).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: expect.stringContaining(returnUrl),
+        },
+      });
+    } finally {
+      tracker.stop();
+    }
+  });
+});
