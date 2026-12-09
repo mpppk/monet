@@ -23,7 +23,7 @@ test("Ctrl+N で未所属の新しいスレッドを開き、競合条件では�
 
   // 2. タスクを作成してタスク概要とタスク所属スレッドを開き、そこから Ctrl+N を押すと
   //    既存の未送信の未所属スレッドが開いて入力欄にフォーカスする
-  await page.getByRole("button", { name: "新しいタスク" }).click();
+  await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "新しいタスク" });
   await dialog.getByLabel("名前").fill("CtrlN確認タスク");
   await dialog.getByRole("button", { name: "作成" }).click();
@@ -46,6 +46,8 @@ test("Ctrl+N で未所属の新しいスレッドを開き、競合条件では�
   await expect(
     main.getByRole("button", { name: "停止", exact: true }),
   ).toHaveCount(0);
+  const unassignedThreads = tree.locator("li[data-unassigned] ul li");
+  const unassignedCountBefore = await unassignedThreads.count();
 
   // タスク所属スレッドを開く
   const taskRowGroup = tree
@@ -89,18 +91,17 @@ test("Ctrl+N で未所属の新しいスレッドを開き、競合条件では�
   await expect(page).not.toHaveURL(taskChatUrl);
   await expect(page).not.toHaveURL(firstBlankUrl);
   await expect(page).toHaveURL(/\/c\/.+/);
+  const secondBlankUrl = page.url();
   await expect(composer).toBeFocused();
-  // 新しく開いたスレッドは未所属配下に表示される
-  const unassignedThreads = tree.locator("li[data-unassigned] ul li");
-  await expect(unassignedThreads).toHaveCount(2);
+  // 新しく開いたスレッドは未所属配下に増えている
+  await expect(unassignedThreads).toHaveCount(unassignedCountBefore + 1);
 
-  // タスク概要へ戻ったあとでも Ctrl+N は未所属スレッドへ移る
+  // タスク概要へ戻ったあとでも Ctrl+N は未所属の未送信スレッドへ移る
   await page.goto(taskOverviewUrl);
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await page.getByRole("heading", { name: "CtrlN確認タスク" }).click();
   await page.keyboard.press("Control+n");
-  await expect(page).not.toHaveURL(taskOverviewUrl);
-  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(page).toHaveURL(secondBlankUrl);
   await expect(composer).toBeFocused();
 });
 
