@@ -282,3 +282,26 @@ export const runMigrations = (
   }
   return newlyApplied;
 };
+
+/**
+ * このプロセスが知らないマイグレーションが DB に適用済みなら、その名前を返す（#634）。
+ * `monet` 本体の更新後に古い `monet mcp` が起動したまま残っていると、
+ * 列削除などのマイグレーションでスキーマ不整合が起きることがある。
+ */
+export const findUnknownMigrations = (
+  sqlite: Database,
+  migrations: readonly { name: string }[] = MIGRATIONS,
+): string[] => {
+  const known = new Set(migrations.map((migration) => migration.name));
+  try {
+    return sqlite
+      .query<{ name: string }, []>(
+        "SELECT name FROM __migrations ORDER BY name ASC",
+      )
+      .all()
+      .map((row) => row.name)
+      .filter((name) => !known.has(name));
+  } catch {
+    return [];
+  }
+};

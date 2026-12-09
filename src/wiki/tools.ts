@@ -10,7 +10,8 @@ import {
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import * as z from "zod";
-import type { DatabaseError } from "../db/chat-repository.ts";
+import { DatabaseError } from "../db/chat-repository.ts";
+import { describeDatabaseError } from "../db/database-error.ts";
 import type {
   TaskWikiMode,
   WikiPageRow,
@@ -664,7 +665,11 @@ const toCallToolResult = (result: Result.Result<string, WikiToolError>) =>
             text:
               result.error instanceof WikiToolInputError
                 ? result.error.message
-                : `Wiki を読み書きできませんでした: ${result.error.message}`,
+                : `Wiki を読み書きできませんでした: ${
+                    result.error instanceof DatabaseError
+                      ? describeDatabaseError(result.error)
+                      : result.error.message
+                  }`,
           },
         ],
         isError: true,

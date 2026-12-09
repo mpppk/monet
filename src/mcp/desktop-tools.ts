@@ -10,7 +10,8 @@ import { homedir } from "node:os";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import type * as z from "zod";
-import type { DatabaseError } from "../db/chat-repository.ts";
+import { DatabaseError } from "../db/chat-repository.ts";
+import { describeDatabaseError } from "../db/database-error.ts";
 import {
   EnvironmentNotFoundError,
   type EnvironmentRepository,
@@ -111,6 +112,13 @@ export type DesktopToolDeps = {
    * これらのツールを持たない monet のスレッドから使うときは false にする（#436）。既定は true。
    */
   wikiToolHint?: boolean;
+  /**
+   * DB エラー時に、このプロセスが知らないマイグレーションが DB に適用済みか調べる（#634）。
+   * monet 本体の更新後に古い `monet mcp` が残っている場合の原因案内に使う。
+   */
+  unknownMigrations?: () => readonly string[];
+  /** DB エラー発生時にログ出力などを行うフック（#634）。 */
+  onDatabaseError?: (error: DatabaseError) => void;
 };
 
 const fail = (reason: string) =>
@@ -130,7 +138,10 @@ export const MAX_CREATE_LINKS = 20;
 export const MAX_BATCH_TASKS = 50;
 
 /** ツールのエラーを、Claude に返す文にする。 */
-export const desktopToolErrorText = (error: DesktopToolError): string => {
+export const desktopToolErrorText = (
+  error: DesktopToolError,
+  options: { unknownMigrations?: () => readonly string[] } = {},
+): string => {
   if (
     error instanceof DesktopToolInputError ||
     error instanceof WikiToolInputError ||
@@ -153,6 +164,12 @@ export const desktopToolErrorText = (error: DesktopToolError): string => {
   }
   if (error instanceof ChecklistItemNotFoundError) {
     return "チェック項目が見つかりません。get_task で id を確かめてください。";
+  }
+  if (error instanceof DatabaseError) {
+    return `monet のデータを読み書きできませんでした: ${describeDatabaseError(
+      error,
+      { unknownMigrations: options.unknownMigrations?.() },
+    )}`;
   }
   return `monet のデータを読み書きできませんでした: ${error.message}`;
 };
@@ -299,6 +316,15 @@ export const createDesktopToolHandlers = (
   origin: TaskUpdateOrigin = { source: "mcp" },
 ) => {
   const { tasks, environments } = deps;
+
+  const formatToolError = (error: DesktopToolError): string => {
+    if (error instanceof DatabaseError) {
+      deps.onDatabaseError?.(error);
+    }
+    return desktopToolErrorText(error, {
+      unknownMigrations: deps.unknownMigrations,
+    });
+  };
 
   /** タグのタイトルを id にする（#361）。無いタイトルがあれば、使えるタグを添えたエラーにする。 */
   const tagIdsOf = (
@@ -527,7 +553,7 @@ export const createDesktopToolHandlers = (
     }
     const tagIds = input.tags === undefined ? undefined : tagIdsOf(input.tags);
     if (tagIds !== undefined && Result.isFailure(tagIds)) {
-      problems.push(desktopToolErrorText(tagIds.error));
+      problems.push(formatToolError(tagIds.error));
     }
     if (problems.length > 0 || name === undefined) {
       return fail(
@@ -848,7 +874,7 @@ export const createDesktopToolHandlers = (
                 : {
                     ok: false as const,
                     taskId: undefined,
-                    reason: desktopToolErrorText(created.error),
+                    reason: formatToolError(created.error),
                   };
             }),
           ),
@@ -884,7 +910,7 @@ export const createDesktopToolHandlers = (
                 : {
                     ok: false as const,
                     taskId,
-                    reason: desktopToolErrorText(updated.error),
+                    reason: formatToolError(updated.error),
                   };
             }),
           ),
