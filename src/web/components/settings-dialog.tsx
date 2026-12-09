@@ -1,5 +1,7 @@
+import { FolderOpen } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ClaudeStatus } from "../../claude/status.ts";
+import type { AutoBackupStatus } from "../../db/backup.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import { relatedLinkPatterns } from "../../task/related-link-patterns.ts";
 import type { TaskEventSettings } from "../../task/task-events.ts";
@@ -469,6 +471,241 @@ const UnassignedEnvironmentSettings = ({
 };
 
 /**
+ * 自動バックアップ（#649）。Monet の SQLite データを 1 日 1 回バックアップし、直近 7 世代を保持する。
+ */
+const AutoBackupSection = ({
+  api,
+  open,
+}: {
+  api: ApiClient;
+  open: boolean;
+}) => {
+  const [status, setStatus] = useState<AutoBackupStatus>();
+  const [directoryDraft, setDirectoryDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [error, setError] = useState<string>();
+  const directoryId = useId();
+  const helpId = useId();
+  const changes = useRef(0);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setError(undefined);
+    const started = changes.current;
+    api.backup
+      .status()
+      .then((loaded) => {
+        if (!active || changes.current !== started) return;
+        setStatus(loaded);
+        setDirectoryDraft(loaded.directory ?? "");
+      })
+      .catch(() => {
+        if (active) setError("バックアップの設定を読み込めませんでした。");
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, open]);
+
+  const applyUpdate = async (input: {
+    enabled?: boolean;
+    directory?: string | null;
+  }) => {
+    changes.current += 1;
+    setError(undefined);
+    setSaving(true);
+    const previous = status;
+    if (input.enabled !== undefined) {
+      const nextEnabled = input.enabled;
+      setStatus((current) =>
+        current === undefined ? current : { ...current, enabled: nextEnabled },
+      );
+    }
+    try {
+      const updated = await api.backup.update(input);
+      setStatus(updated);
+      setDirectoryDraft(updated.directory ?? "");
+    } catch (failure) {
+      setStatus(previous);
+      setError(
+        failure instanceof Error && failure.message !== ""
+          ? failure.message
+          : "バックアップの設定を保存できませんでした。",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runNow = async () => {
+    changes.current += 1;
+    setError(undefined);
+    setSaving(true);
+    try {
+      const updated = await api.backup.runNow();
+      setStatus(updated);
+    } catch (failure) {
+      setError(
+        failure instanceof Error && failure.message !== ""
+          ? failure.message
+          : "バックアップを作成できませんでした。",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const pickFolder = async () => {
+    setPicking(true);
+    setError(undefined);
+    try {
+      const { path } = await api.system.pickDirectory();
+      if (path !== null) {
+        setDirectoryDraft(path);
+        await applyUpdate({ directory: path });
+      }
+    } catch {
+      setError(
+        "フォルダ選択ダイアログを開けませんでした。保存先のパスを直接入力してください。",
+      );
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const savedDirectory = status?.directory ?? "";
+  const directoryDirty = directoryDraft.trim() !== savedDirectory;
+
+  return (
+    <section aria-label="自動バックアップ" className="grid gap-2 text-sm">
+      <div className="flex items-center gap-1.5">
+        <h3 className="font-medium">自動バックアップ</h3>
+        <HelpTooltip label="自動バックアップ" descriptionId={helpId}>
+          有効にすると、Monet の起動中に 1 日 1 回 SQLite
+          データ（タスク・会話履歴・Wiki
+          ノート・設定など）をバックアップし、直近 {status?.retentionCount ?? 7}{" "}
+          世代を保持します。未実行のまま Monet
+          を終了していた場合は、次回起動時に 1
+          回作成します。復元手順と各エージェントのセッションの扱いは README
+          を参照してください。
+        </HelpTooltip>
+      </div>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={status?.enabled ?? false}
+          disabled={status === undefined || saving}
+          aria-describedby={helpId}
+          onChange={(event) =>
+            void applyUpdate({ enabled: event.target.checked })
+          }
+        />
+        自動バックアップを有効にする
+      </label>
+      <div className="grid gap-1">
+        <label htmlFor={directoryId} className="text-xs text-muted-foreground">
+          保存先フォルダ（空欄で初期値を使用）
+        </label>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            id={directoryId}
+            aria-label="バックアップの保存先"
+            className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 font-mono text-xs"
+            placeholder={status?.defaultDirectory ?? ""}
+            value={directoryDraft}
+            disabled={status === undefined || saving || picking}
+            onChange={(event) => {
+              setDirectoryDraft(event.target.value);
+              setError(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && directoryDirty) {
+                event.preventDefault();
+                void applyUpdate({ directory: directoryDraft });
+              }
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={status === undefined || saving || picking}
+            onClick={() => void pickFolder()}
+          >
+            <FolderOpen className="size-3.5" aria-hidden />
+            選択
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={status === undefined || saving || !directoryDirty}
+            onClick={() => void applyUpdate({ directory: directoryDraft })}
+          >
+            保存先を変更
+          </Button>
+          {status?.directory !== null && status !== undefined && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={saving}
+              onClick={() => void applyUpdate({ directory: null })}
+            >
+              初期値に戻す
+            </Button>
+          )}
+        </div>
+      </div>
+      {status !== undefined && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+          <dt className="text-muted-foreground">保存先</dt>
+          <dd className="break-all font-mono">{status.resolvedDirectory}</dd>
+          <dt className="text-muted-foreground">前回の成功</dt>
+          <dd>
+            {status.lastSuccessAt === null
+              ? "まだ作成されていません"
+              : new Date(status.lastSuccessAt).toLocaleString("ja-JP")}
+          </dd>
+        </dl>
+      )}
+      {status?.lastError !== null && status !== undefined && (
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive text-xs"
+        >
+          <p className="font-medium">
+            前回のバックアップに失敗しました（
+            {new Date(status.lastError.at).toLocaleString("ja-JP")}）
+          </p>
+          <p className="mt-0.5 break-all">{status.lastError.message}</p>
+        </div>
+      )}
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={status === undefined || saving || status.running}
+          onClick={() => void runNow()}
+        >
+          {saving || status?.running
+            ? "バックアップを作成中…"
+            : "今すぐバックアップ"}
+        </Button>
+      </div>
+    </section>
+  );
+};
+
+/**
  * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。タスク管理スレッド（#313）も設定する。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
  */
@@ -538,6 +775,7 @@ export const GeneralSettingsDialog = ({
     />
     <StartGoalOnCreateSettings api={api} open={open} />
     <TaskEventsSection api={api} open={open} />
+    <AutoBackupSection api={api} open={open} />
     <DialogFooter>
       <Button variant="outline" onClick={onClose}>
         閉じる

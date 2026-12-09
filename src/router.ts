@@ -25,6 +25,7 @@ import type { SessionSync } from "./chat/session-sync.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
+import type { AutoBackupService } from "./db/backup.ts";
 import {
   type ChatRepository,
   type DatabaseError,
@@ -218,6 +219,8 @@ export type RouterContext = {
   branchMerger?: BranchMerger | undefined;
   /** スレッドのタイトルを AI で付け直す（#547）。無ければ付け直せない。 */
   threadRetitler?: ThreadRetitler | undefined;
+  /** SQLite データの定期自動バックアップ（#649）。 */
+  autoBackup?: AutoBackupService | undefined;
 };
 
 export const base = os.$context<RouterContext>();
@@ -282,6 +285,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   TaskWithoutWikiError: "BAD_REQUEST",
   DirectoryNotFoundError: "BAD_REQUEST",
   RelativeDirectoryError: "BAD_REQUEST",
+  BackupDirectoryInvalidError: "BAD_REQUEST",
   DirectoryPickerUnavailableError: "SERVICE_UNAVAILABLE",
   DirectoryPickerError: "INTERNAL_SERVER_ERROR",
   TaskLinkNotFoundError: "NOT_FOUND",
@@ -3012,6 +3016,43 @@ export const router = {
       .handler(async ({ context, input }) =>
         unwrapForOrpc(context.taskEvents.update(input), ERROR_CODES),
       ),
+  },
+  /** Monet の SQLite データの定期自動バックアップ（#649）。 */
+  backup: {
+    status: base.handler(async ({ context }) => {
+      if (context.autoBackup === undefined) {
+        throw new ORPCError("SERVICE_UNAVAILABLE", {
+          message: "この環境では自動バックアップを利用できません。",
+        });
+      }
+      return unwrapForOrpc(context.autoBackup.getStatus(), ERROR_CODES);
+    }),
+    update: base
+      .input(
+        z.object({
+          enabled: z.boolean().optional(),
+          directory: z.string().nullable().optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        if (context.autoBackup === undefined) {
+          throw new ORPCError("SERVICE_UNAVAILABLE", {
+            message: "この環境では自動バックアップを利用できません。",
+          });
+        }
+        return unwrapForOrpc(
+          context.autoBackup.updateSettings(input),
+          ERROR_CODES,
+        );
+      }),
+    runNow: base.handler(async ({ context }) => {
+      if (context.autoBackup === undefined) {
+        throw new ORPCError("SERVICE_UNAVAILABLE", {
+          message: "この環境では自動バックアップを利用できません。",
+        });
+      }
+      return unwrapForOrpc(context.autoBackup.runNow(), ERROR_CODES);
+    }),
   },
   tags: {
     /** タグの一覧（タイトル順。#361）。 */

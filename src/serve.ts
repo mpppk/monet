@@ -54,6 +54,10 @@ import {
 import { resolveClaudePath } from "./claude/detect.ts";
 import { createDesktopLauncher, sdkSessionReader } from "./claude/sessions.ts";
 import { createClaudeStatus } from "./claude/status.ts";
+import {
+  createAutoBackupService,
+  defaultBackupDirectory,
+} from "./db/backup.ts";
 import { createChatRepository } from "./db/chat-repository.ts";
 import { createEnvironmentRepository } from "./db/environment-repository.ts";
 import { openDatabase } from "./db/index.ts";
@@ -229,9 +233,16 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
   let monetOrigin = "";
   let stopChromeReturnTabs: (() => void) | undefined;
   let stopRoutines: (() => void) | undefined;
+  let stopAutoBackup: (() => void) | undefined;
+  const dbPath = resolveDbPath();
   const result = Result.pipe(
-    openDatabase(resolveDbPath()),
-    Result.andThen(({ db }) => {
+    openDatabase(dbPath),
+    Result.andThen(({ db, sqlite }) => {
+      const autoBackup = createAutoBackupService({
+        db,
+        sqlite,
+        defaultDirectory: defaultBackupDirectory(dbPath),
+      });
       const chats = createChatRepository(db);
       const queue = createQueueRepository(db);
       // タスクの更新イベント（#313）。積んだらすぐ送る（送る仕組みは下で作る）
@@ -955,7 +966,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             for (const id of ids.value) deliverTaskEvents(id);
         },
       });
-      const dbPath = resolveDbPath();
       const slackIcon = createSlackIconCache({
         cacheDir:
           dbPath === ":memory:"
@@ -1031,11 +1041,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               isRunning: (chatId) => registry.get(chatId) !== undefined,
             }),
             threadRetitler: retitleThread,
+            autoBackup,
           },
         });
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
           stopRoutines = routineScheduler.begin();
+          stopAutoBackup = autoBackup.begin();
           const savedChats = chats.listChats();
           if (Result.isSuccess(savedChats)) {
             for (const chat of savedChats.value) {
@@ -1086,6 +1098,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
   installShutdownHandlers({
     hasActiveSessions: () => registry.runningChatIds().length > 0,
     shutdown: async () => {
+      stopAutoBackup?.();
       stopRoutines?.();
       stopChromeReturnTabs?.();
       await Promise.allSettled([
