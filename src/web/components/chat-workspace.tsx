@@ -178,6 +178,8 @@ export const SideChat = ({
       ?.focus();
   }, [wikiQuote, draft, composingFirst, composerFocusRequest]);
 
+  const onActivityRef = useRef(callbacks.onActivity);
+  onActivityRef.current = callbacks.onActivity;
   const chatId = submittedId ?? (draft === undefined ? branchId : undefined);
   const loadConversation = useCallback(async () => {
     setError(undefined);
@@ -196,10 +198,13 @@ export const SideChat = ({
               messages: result.messages as ChatUIMessage[],
             },
       );
+      if (submittedId !== undefined && result !== null) {
+        onActivityRef.current?.();
+      }
     } catch {
       setError("サイドチャットを読み込めませんでした。");
     }
-  }, [api, chatId, pageId, taskId]);
+  }, [api, chatId, pageId, submittedId, taskId]);
 
   useEffect(() => {
     if (chatId !== undefined || pageId !== undefined) void loadConversation();

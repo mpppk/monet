@@ -483,13 +483,20 @@ export const WikiPane = ({
   useEffect(() => {
     if (loaded.current === revision) return;
     loaded.current = revision;
+    let active = true;
     api.wiki.get({ id: pageId }).then(
-      (page) => setState({ status: "ready", page }),
+      (page) => {
+        if (active) setState({ status: "ready", page });
+      },
       (failure) => {
+        if (!active) return;
         const code = (failure as { code?: unknown } | undefined)?.code;
         if (code === "NOT_FOUND") setState({ status: "missing" });
       },
     );
+    return () => {
+      active = false;
+    };
   }, [api, pageId, revision]);
 
   const title = state.status === "ready" ? state.page.title : undefined;

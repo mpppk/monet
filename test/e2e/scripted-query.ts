@@ -299,6 +299,10 @@ export const createScriptedQuery = (): QueryFunction => {
       } as unknown as SDKMessage;
 
       const wikiWrite = /Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
+      const wikiEditThenContinue =
+        /Wiki を部分編集して続ける: ([^|\n]+)\|([^|\n]+)\|([^\n]+)/.exec(text);
+      const wikiUpdateThenContinue =
+        /Wiki を全体更新して続ける: ([^|\n]+)\|([^\n]+)/.exec(text);
       const envWikiWrite = /環境の Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
       const taskPrivateWikiWrite =
         /タスク限定 Wiki に書く: ([^|\n]+)\|([^\n]+)/.exec(text);
@@ -529,6 +533,40 @@ export const createScriptedQuery = (): QueryFunction => {
         const listed =
           (await callWikiTool("list_pages", {}))?.content[0]?.text ?? "";
         yield* textMessage([listed], 0);
+      } else if (wikiEditThenContinue !== null && !text.includes("<")) {
+        const [, title = "", oldString = "", newString = ""] =
+          wikiEditThenContinue;
+        const listed = await callWikiTool("list_pages", {});
+        const existing = new RegExp(
+          `- ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}（id: ([^、）]+)`,
+        ).exec(listed?.content[0]?.text ?? "")?.[1];
+        if (existing !== undefined) {
+          yield* wikiToolCall("edit_page", {
+            id: existing,
+            old_string: oldString,
+            new_string: newString,
+          });
+        }
+        yield* textMessage(["書き換えました。補足を確認しています…\n\n"], 0);
+        await sleep(2500);
+        if (signal?.aborted) return;
+        yield* textMessage(["補足の確認が終わりました。"], 0);
+      } else if (wikiUpdateThenContinue !== null && !text.includes("<")) {
+        const [, title = "", body = ""] = wikiUpdateThenContinue;
+        const listed = await callWikiTool("list_pages", {});
+        const existing = new RegExp(
+          `- ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}（id: ([^、）]+)`,
+        ).exec(listed?.content[0]?.text ?? "")?.[1];
+        if (existing !== undefined) {
+          yield* wikiToolCall("update_page", { id: existing, body });
+        }
+        yield* textMessage(
+          ["本文を更新しました。補足を確認しています…\n\n"],
+          0,
+        );
+        await sleep(2500);
+        if (signal?.aborted) return;
+        yield* textMessage(["補足の確認が終わりました。"], 0);
       } else if (wikiWrite !== null && !text.includes("<")) {
         const [, title = "", body = ""] = wikiWrite;
         const listed = await callWikiTool("list_pages", {});

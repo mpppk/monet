@@ -22,6 +22,13 @@ export const WIKI_READ_TOOL_NAMES: readonly string[] = [
   WIKI_TOOL_NAMES.readPage,
 ];
 
+/** ノートを作成・更新・編集するツール。完了時に開いているノートへ即座に反映する（#646）。 */
+export const WIKI_WRITE_TOOL_NAMES: readonly string[] = [
+  WIKI_TOOL_NAMES.createPage,
+  WIKI_TOOL_NAMES.updatePage,
+  WIKI_TOOL_NAMES.editPage,
+];
+
 /** 画面に出す、Wiki のツールの名前。Wiki のツールでなければ undefined。 */
 export const wikiToolLabel = (name: string): string | undefined => {
   switch (name) {

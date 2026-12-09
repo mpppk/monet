@@ -66,6 +66,7 @@ import {
   type TermMatch,
 } from "../../wiki/term-matcher.ts";
 import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
+import { WIKI_WRITE_TOOL_NAMES } from "../../wiki/tool-names.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import {
   type AnswerToggleTarget,
@@ -178,6 +179,9 @@ const TASK_CHANGING_TOOLS: ReadonlySet<string> = new Set([
   TASK_TOOL_NAMES.archiveTask,
   TASK_TOOL_NAMES.deleteTask,
 ]);
+
+/** 保存成功したら開いているノートへ即座に反映する、Wiki を変えるツール（#646）。 */
+const WIKI_CHANGING_TOOLS: ReadonlySet<string> = new Set(WIKI_WRITE_TOOL_NAMES);
 
 const textOf = (message: ChatUIMessage): string =>
   message.parts
@@ -1455,14 +1459,15 @@ export const ChatView = ({
       setTimeout(() => void refreshTerms(), 3000);
     },
   });
-  // タスクを作成・更新・アーカイブ・削除するツールが完了したら、回答の完了を待たずに左ペインとカンバンへ反映する（#415・#436）
-  const handledTaskTools = useRef(
+  // タスクや Wiki を変更するツールが成功したら、回答の完了を待たずに画面へ反映する（#415・#436・#646）
+  const handledTools = useRef(
     new Set(
       initialMessages.flatMap((message) =>
         message.parts.flatMap((part) =>
           part.type === "dynamic-tool" &&
           part.state === "output-available" &&
-          TASK_CHANGING_TOOLS.has(part.toolName)
+          (TASK_CHANGING_TOOLS.has(part.toolName) ||
+            WIKI_CHANGING_TOOLS.has(part.toolName))
             ? [part.toolCallId]
             : [],
         ),
@@ -1471,22 +1476,30 @@ export const ChatView = ({
   );
   const onActivityRef = useRef(onActivity);
   onActivityRef.current = onActivity;
+  const refreshTermsRef = useRef(refreshTerms);
+  refreshTermsRef.current = refreshTerms;
   useEffect(() => {
-    let changed = false;
+    let taskChanged = false;
+    let wikiChanged = false;
     for (const message of messages) {
       for (const part of message.parts) {
         if (
           part.type === "dynamic-tool" &&
           part.state === "output-available" &&
-          TASK_CHANGING_TOOLS.has(part.toolName) &&
-          !handledTaskTools.current.has(part.toolCallId)
+          !handledTools.current.has(part.toolCallId)
         ) {
-          handledTaskTools.current.add(part.toolCallId);
-          changed = true;
+          if (TASK_CHANGING_TOOLS.has(part.toolName)) {
+            handledTools.current.add(part.toolCallId);
+            taskChanged = true;
+          } else if (WIKI_CHANGING_TOOLS.has(part.toolName)) {
+            handledTools.current.add(part.toolCallId);
+            wikiChanged = true;
+          }
         }
       }
     }
-    if (changed) onActivityRef.current?.();
+    if (taskChanged || wikiChanged) onActivityRef.current?.();
+    if (wikiChanged) void refreshTermsRef.current();
   }, [messages]);
   // 初期値や選べるモデルを読み込み終えたら、送る前の新規スレッドに反映する
   const unsent = messages.length === 0;
