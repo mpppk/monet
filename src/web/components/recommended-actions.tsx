@@ -263,9 +263,9 @@ export const RecommendedActions = ({
               <RecommendedActionTitle action={action} />
               <Button
                 type="button"
-                size="sm"
+                size="icon"
                 variant="ghost"
-                className="shrink-0 text-muted-foreground"
+                className="size-8 shrink-0 text-muted-foreground"
                 aria-label={`「${action.title}」にフィードバックを送る`}
                 title="フィードバックを送る"
                 onClick={() => {
@@ -274,7 +274,6 @@ export const RecommendedActions = ({
                 }}
               >
                 <MessageSquareText className="size-4" aria-hidden />
-                フィードバック
               </Button>
               <Button
                 size="sm"
