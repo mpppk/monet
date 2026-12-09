@@ -14,3 +14,88 @@ export const hasShortcutModifier = (event: {
   USE_COMMAND_SHORTCUT
     ? event.metaKey && !event.ctrlKey
     : event.ctrlKey && !event.metaKey;
+
+/** テキスト編集を行わない input の type。 */
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+export type EditableTargetLike = {
+  tagName?: string | undefined;
+  type?: string | undefined;
+  isContentEditable?: boolean | undefined;
+  parentElement?: EditableTargetLike | null | undefined;
+};
+
+/**
+ * テキスト入力欄（textarea・テキスト系 input・contenteditable）またはその中の要素か。
+ * macOS のテキスト編集では Ctrl+N が下行移動に使われるため、入力中はショートカットを抑止する（#656）。
+ */
+export const isTextInputTarget = (
+  target: EditableTargetLike | null | undefined,
+): boolean => {
+  let current: EditableTargetLike | null | undefined = target;
+  while (current != null) {
+    if (current.isContentEditable === true) return true;
+    const tag = current.tagName?.toUpperCase();
+    if (tag === "TEXTAREA") return true;
+    if (tag === "INPUT") {
+      const type = (current.type ?? "text").toLowerCase();
+      return !NON_TEXT_INPUT_TYPES.has(type);
+    }
+    current = current.parentElement;
+  }
+  return false;
+};
+
+/**
+ * 未所属に新しいスレッドを立ち上げる Ctrl+N ショートカットに一致するか（#656）。
+ * 変換中・ほかの修飾キー併用・長押しリピート・コマンドパレット表示中・テキスト入力中は発火しない。
+ */
+export const isNewUnassignedThreadShortcut = (
+  event: {
+    key: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    isComposing: boolean;
+    repeat?: boolean | undefined;
+    defaultPrevented?: boolean | undefined;
+    target?: EditableTargetLike | null | undefined;
+  },
+  options: {
+    paletteOpen: boolean;
+    activeElement?: EditableTargetLike | null | undefined;
+  },
+): boolean => {
+  if (
+    options.paletteOpen ||
+    event.isComposing ||
+    event.repeat === true ||
+    event.defaultPrevented === true ||
+    !event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey ||
+    event.key.toLowerCase() !== "n"
+  ) {
+    return false;
+  }
+  if (
+    isTextInputTarget(event.target) ||
+    isTextInputTarget(options.activeElement)
+  ) {
+    return false;
+  }
+  return true;
+};
