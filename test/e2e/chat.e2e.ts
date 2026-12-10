@@ -9024,7 +9024,7 @@ test("フィルタの「未所属のスレッドを表示」をオフにする�
   await expect(unassigned).toHaveCount(1);
 });
 
-test("コマンドパレットから、左ペインの保存済みの絞り込みを名前で選んで切り替え、「条件なし」に戻せる（#439）", async ({
+test("コマンドパレットから、左ペインの保存済みの絞り込みを2 段目で切り替え、「条件なし」に戻せる（#690）", async ({
   page,
 }) => {
   await open(page);
@@ -9036,6 +9036,10 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   const sort = filter.getByRole("combobox", { name: "並び順" });
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const command = palette.getByRole("option", { name: /^フィルタを変更…/ });
+  const subsearch = palette.getByRole("combobox", {
+    name: "フィルタを変更…: 候補を検索",
+  });
 
   await newUnassignedChat(page);
   await send(page, "未所属の質問");
@@ -9045,9 +9049,7 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   // 保存した絞り込みが無く、絞り込んでもいなければ、切り替えの項目は出さない
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("フィルタ");
-  await expect(palette.getByRole("option", { name: /^フィルタ:/ })).toHaveCount(
-    0,
-  );
+  await expect(command).toHaveCount(0);
   await search.press("Escape");
 
   // 保存済みの絞り込みを 2 つ用意する（未所属のスレッドを隠し、並び順を変えたもの）
@@ -9085,12 +9087,21 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   // 名前で絞り込み、上下キーと Enter で選ぶ。条件（未所属を隠す）と並び順が左ペインに効く
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("タスクだけ");
-  const tasksOnly = palette.getByRole("option", {
-    name: /フィルタ: タスクだけ/,
-  });
-  await expect(tasksOnly).toHaveAttribute("aria-selected", "true");
-  await expect(tasksOnly.locator("[data-command-detail]")).toHaveCount(0);
+  await expect(command).toHaveAttribute("aria-selected", "true");
+  await expect(command.locator("[data-command-detail]")).toHaveText("条件なし");
+  await expect(palette.getByRole("option", { name: /^フィルタ:/ })).toHaveCount(
+    0,
+  );
+  await expect(
+    palette.getByRole("option", { name: "タスクだけ", exact: true }),
+  ).toHaveCount(0);
   await search.press("Enter");
+  await expect(subsearch).toBeFocused();
+  await subsearch.fill("タスクだけ");
+  await expect(
+    palette.getByRole("option", { name: "タスクだけ", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await subsearch.press("Enter");
   await expect(palette).toHaveCount(0);
   await expect(filterButton).toHaveAccessibleName(
     "フィルタ（適用中: タスクだけ）",
@@ -9101,20 +9112,24 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   await expect(sort).toHaveValue("priority_highest");
   await page.keyboard.press("Escape");
 
-  // パレットでも適用中のものが分かる。別の絞り込みへは上下キーで移って Enter
+  // 適用中のフィルタを変更すると、1 段目の詳細と 2 段目の印に反映する
+  await openFilterForm(page);
+  await sort.selectOption("created_newest");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+K");
-  await search.fill("フィルタ");
+  await search.fill("タスクだけ");
+  await expect(command.locator("[data-command-detail]")).toHaveText(
+    "タスクだけ（変更あり）",
+  );
+  await command.click();
   await expect(
-    palette.getByRole("option", { name: "フィルタ: タスクだけ 適用中" }),
+    palette.getByRole("option", { name: "タスクだけ 適用中（変更あり）" }),
   ).toBeVisible();
+  await subsearch.press("ArrowDown");
   await expect(
-    palette.getByRole("option", { name: "フィルタ: 新しい順", exact: true }),
-  ).toBeVisible();
-  await search.press("ArrowDown");
-  await expect(
-    palette.getByRole("option", { name: "フィルタ: 新しい順" }),
+    palette.getByRole("option", { name: "新しい順", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
-  await search.press("Enter");
+  await subsearch.press("Enter");
   await expect(filterButton).toHaveAccessibleName(
     "フィルタ（適用中: 新しい順）",
   );
@@ -9134,7 +9149,8 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   // 「条件なし」に戻す
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("条件なし");
-  await palette.getByRole("option", { name: "フィルタ: 条件なし" }).click();
+  await command.click();
+  await palette.getByRole("option", { name: "条件なし", exact: true }).click();
   await expect(palette).toHaveCount(0);
   await expect(filterButton).toHaveAccessibleName("フィルタ");
   await openFilterForm(page);
@@ -9143,8 +9159,9 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("条件なし");
+  await command.click();
   await expect(
-    palette.getByRole("option", { name: "フィルタ: 条件なし 適用中" }),
+    palette.getByRole("option", { name: "条件なし 適用中" }),
   ).toBeVisible();
 });
 
@@ -9369,6 +9386,11 @@ test("まとめ方はフィルタの設定に含めて保存・復元し、コ�
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("未完了");
   await search.press("Enter");
+  const filterSearch = palette.getByRole("combobox", {
+    name: "フィルタを変更…: 候補を検索",
+  });
+  await filterSearch.fill("未完了");
+  await filterSearch.press("Enter");
   await openFilterForm(page);
   await expect(grouping).toHaveValue("none");
 });
@@ -9511,6 +9533,11 @@ test("フィルタの青いドットは、保存済みの絞り込みのどれ�
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("タスクだけ");
   await search.press("Enter");
+  const filterSearch = palette.getByRole("combobox", {
+    name: "フィルタを変更…: 候補を検索",
+  });
+  await filterSearch.fill("タスクだけ");
+  await filterSearch.press("Enter");
   await expect(filterButton).toHaveAccessibleName(
     "フィルタ（適用中: タスクだけ）",
   );

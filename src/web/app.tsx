@@ -256,15 +256,11 @@ const TitleJobStatus = ({
 
 const SIDEBAR_SHORTCUT = USE_COMMAND_SHORTCUT ? "⌘B" : "Ctrl+B";
 
-/**
- * コマンドパレットの、左ペインの保存済みの絞り込みを切り替える操作（#439）。保存済みの絞り込みごとに 1 つと、
- * 「条件なし」に戻す操作。適用中のものには「適用中」と印を付ける。適用したら左ペインを開く。
- */
+/** 左ペインの保存済みの絞り込みを、コマンドパレットの 2 段目で切り替える（#690）。 */
 const savedFilterCommands = (
   target: SavedFilterSwitchTarget | undefined,
   showSidebar: () => void,
 ): CommandItem[] => {
-  // 保存したフィルタが無く、絞り込みもしていなければ、切り替える先が無いので出さない
   if (target === undefined || (target.saved.length === 0 && target.isDefault))
     return [];
   const keywords = [
@@ -275,35 +271,66 @@ const savedFilterCommands = (
     "左ペイン",
     "filter",
   ];
+  const clearKeywords = [
+    "条件なし",
+    "解除",
+    "リセット",
+    "クリア",
+    "なし",
+    "clear",
+  ];
+  const appliedName = target.saved.find(
+    (item) => item.id === target.appliedId,
+  )?.name;
+  const apply = (id: string | undefined) => {
+    target.apply(id);
+    showSidebar();
+  };
   return [
-    ...target.saved.map((item): CommandItem => {
-      const applied = item.id === target.appliedId;
-      return {
-        id: `saved-filter:${item.id}`,
-        label: `フィルタ: ${item.name}`,
-        detail: applied
-          ? target.modified
-            ? "適用中（変更あり）"
-            : "適用中"
-          : undefined,
-        keywords,
-        icon: applied ? <Check /> : <Filter />,
-        run: () => {
-          target.apply(item.id);
-          showSidebar();
-        },
-      };
-    }),
     {
-      id: "saved-filter:none",
-      label: "フィルタ: 条件なし",
-      detail: target.isDefault ? "適用中" : undefined,
-      keywords: [...keywords, "解除", "リセット", "クリア", "なし", "clear"],
-      icon: target.isDefault ? <Check /> : <FilterX />,
-      run: () => {
-        target.apply(undefined);
-        showSidebar();
+      id: "change-filter",
+      label: "フィルタを変更…",
+      detail:
+        appliedName === undefined
+          ? target.isDefault
+            ? "条件なし"
+            : "未保存の絞り込み"
+          : `${appliedName}${target.modified ? "（変更あり）" : ""}`,
+      keywords: [
+        ...keywords,
+        ...clearKeywords,
+        ...target.saved.map((item) => item.name),
+      ],
+      icon: <Filter />,
+      submenu: {
+        placeholder: "フィルタ名を入力",
+        items: [
+          ...target.saved.map((item): CommandItem => {
+            const applied = item.id === target.appliedId;
+            return {
+              id: `saved-filter:${item.id}`,
+              label: item.name,
+              keywords,
+              detail: applied
+                ? target.modified
+                  ? "適用中（変更あり）"
+                  : "適用中"
+                : undefined,
+              icon: applied ? <Check /> : <Filter />,
+              run: () => apply(item.id),
+            };
+          }),
+          {
+            id: "saved-filter:none",
+            label: "条件なし",
+            detail: target.isDefault ? "適用中" : undefined,
+            keywords: clearKeywords,
+            icon: target.isDefault ? <Check /> : <FilterX />,
+            run: () => apply(undefined),
+          },
+        ],
       },
+      run: () => {},
     },
   ];
 };
