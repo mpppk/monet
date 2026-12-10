@@ -41,6 +41,12 @@ import {
   RelativeDirectoryError,
 } from "../environment/directories.ts";
 import {
+  linkRef,
+  type RecordTaskChange,
+  recordTaskUpdates,
+  taskRef,
+} from "../task/changes.ts";
+import {
   taskDescription,
   taskDueDate,
   taskEditedBy,
@@ -80,6 +86,7 @@ export type DesktopToolError =
   | TaskNotFoundError;
 
 export type DesktopToolDeps = {
+  recordChange?: RecordTaskChange | undefined;
   tasks: TaskRepository;
   environments: Pick<
     EnvironmentRepository,
@@ -608,6 +615,21 @@ export const createDesktopToolHandlers = (
               }),
             ),
           );
+    if (deps.recordChange !== undefined && Result.isSuccess(created)) {
+      const task = taskRef(created.value);
+      deps.recordChange({ kind: "task", action: "create", task });
+      const savedLinks = tasks.listLinks(task.id);
+      if (Result.isSuccess(savedLinks)) {
+        for (const link of savedLinks.value) {
+          deps.recordChange({
+            kind: "link",
+            action: "add",
+            task,
+            link: linkRef(link),
+          });
+        }
+      }
+    }
     // 指定したタグは利用者が付けたものとして記録する。タグがあれば、monet のサーバは自動割り当てをしない
     const tagged =
       tagIds === undefined || Result.isFailure(tagIds)
@@ -739,6 +761,9 @@ export const createDesktopToolHandlers = (
             ? Result.succeed(undefined)
             : Result.pipe(
                 tasks.setEnvironment(task.id, environment.id),
+                Result.inspect((after) =>
+                  recordTaskUpdates(deps.recordChange, task, after),
+                ),
                 Result.andThen(() => environments.listEnvironments()),
                 Result.map((list) => {
                   const summary = list.find((e) => e.id === environment.id);
@@ -757,14 +782,33 @@ export const createDesktopToolHandlers = (
                 }),
               ),
         ),
-        Result.bind("tagged", ({ tagIds }) =>
-          tagIds === undefined
-            ? Result.succeed(undefined)
-            : Result.pipe(
-                deps.tags.setTaskTags(task.id, tagIds, "user"),
-                Result.map((tags) => `タグ: ${tagsText(tags)}`),
-              ),
-        ),
+        Result.bind("tagged", ({ tagIds }) => {
+          if (tagIds === undefined) return Result.succeed(undefined);
+          const before =
+            deps.recordChange === undefined
+              ? undefined
+              : deps.tags.tagsOfTask(task.id);
+          return Result.pipe(
+            deps.tags.setTaskTags(task.id, tagIds, "user"),
+            Result.inspect((tags) => {
+              if (before === undefined || Result.isFailure(before)) return;
+              if (
+                before.value.map((tag) => tag.id).join(",") ===
+                tags.map((tag) => tag.id).join(",")
+              )
+                return;
+              const current = tasks.getTask(task.id);
+              if (Result.isSuccess(current)) {
+                deps.recordChange?.({
+                  kind: "task",
+                  action: "update",
+                  task: taskRef(current.value),
+                });
+              }
+            }),
+            Result.map((tags) => `タグ: ${tagsText(tags)}`),
+          );
+        }),
         Result.map(({ updated, moved, environment, tagged }) =>
           [
             updated,

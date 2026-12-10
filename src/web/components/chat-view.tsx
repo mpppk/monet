@@ -122,6 +122,7 @@ import {
   hasAgentNotice,
   modelsOfAgent,
 } from "./agent-picker.tsx";
+import { AnswerTaskChanges } from "./answer-task-changes.tsx";
 import { AnswerWikiUndo, changedWiki } from "./answer-wiki-undo.tsx";
 import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
@@ -597,6 +598,7 @@ const MessageView = ({
   const isSkippedPart = (part: (typeof message.parts)[number]) =>
     isRepresentedInPlan(part) ||
     part.type === "step-start" ||
+    part.type === "data-task-change" ||
     (part.type === "reasoning" &&
       part.text.trim() === "" &&
       !(streaming && part.state === "streaming"));
@@ -705,6 +707,7 @@ const MessageView = ({
             {renderSegments(message.parts.slice(finalStart), finalStart, false)}
           </>
         )}
+        <AnswerTaskChanges message={message} />
         {!streaming && cited.length > 0 && wikiLinks !== undefined && (
           <nav
             aria-label="参照した Wiki"

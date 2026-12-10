@@ -941,6 +941,48 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
+      } else if (text === "確定したタスク変更を試す") {
+        yield* toolCall("task", "create_tasks", {
+          tasks: [
+            { name: "設計レビュー", start_work: false },
+            { name: "保存されないタスク", environment_id: "missing" },
+          ],
+        });
+        yield* toolCall("task", "update_task", { status: "done" });
+        yield* toolCall("task", "update_task", { status: "done" });
+        const added = yield* toolCall("task", "add_link", {
+          url: "https://example.com/api",
+          label: "旧仕様",
+        });
+        const linkId = /^- id: ([^ ]+)/m.exec(added ?? "")?.[1];
+        if (linkId !== undefined) {
+          yield* toolCall("task", "update_link", {
+            id: linkId,
+            label: "API 仕様",
+          });
+          yield* toolCall("task", "remove_link", { id: linkId });
+        }
+        yield* textMessage(
+          ["設計レビューを作成し、タスクを完了にしました。"],
+          0,
+        );
+      } else if (text.includes("移行ガイドをサイドで保存")) {
+        yield* toolCall("task", "add_link", {
+          url: "https://example.com/migrate",
+          label: "移行ガイド",
+        });
+        yield* textMessage(["移行ガイドを保存しました。"], 0);
+      } else if (text === "変更なしの操作を試す") {
+        yield* toolCall("task", "get_task", {});
+        yield* toolCall("task", "update_task", { status: "done" });
+        yield* toolCall("task", "remove_link", { id: "missing" });
+        yield* textMessage(
+          ["保存済みの内容を変更する必要はありませんでした。"],
+          0,
+        );
+      } else if (text === "履歴の確認用タスクを削除") {
+        yield* toolCall("task", "delete_task", {});
+        yield* textMessage(["不要になったタスクを整理しました。"], 0);
       } else if (text === "同期の担当と内容を記録して") {
         const fields = [
           {

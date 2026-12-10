@@ -1,0 +1,117 @@
+import { Circle } from "lucide-react";
+import { type ReactNode, useContext } from "react";
+import type { ChatUIMessage } from "../../chat/chat-service.ts";
+import type { TaskChange } from "../../task/changes.ts";
+import { TaskLinksContext } from "../lib/task-links.ts";
+import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
+import { isHttpUrl } from "./task-links.tsx";
+
+const TASK_ACTIONS = {
+  create: "を作成",
+  update: "を更新",
+  delete: "を削除",
+  archive: "をアーカイブ",
+  restore: "をアーカイブから復元",
+} as const;
+
+const LINK_STYLE = "font-medium text-foreground underline underline-offset-2";
+
+const ChangeText = ({ change }: { change: TaskChange }) => {
+  const taskLinks = useContext(TaskLinksContext);
+  const { task } = change;
+  const taskName =
+    taskLinks?.known.has(task.id) === true &&
+    !(change.kind === "task" && change.action === "delete") ? (
+      <a
+        className={LINK_STYLE}
+        href={taskLinks.href(task.id)}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+            return;
+          event.preventDefault();
+          taskLinks.onOpen(task.id);
+        }}
+      >
+        {task.name}
+      </a>
+    ) : (
+      task.name
+    );
+  let detail: ReactNode;
+  switch (change.kind) {
+    case "task":
+      detail = TASK_ACTIONS[change.action];
+      break;
+    case "status":
+      detail = (
+        <>
+          の状態を「{TASK_STATUS_LABELS[change.before]}」から「
+          {TASK_STATUS_LABELS[change.after]}」に変更
+        </>
+      );
+      break;
+    case "link": {
+      const { link } = change;
+      const label = link.label ?? link.url;
+      const linkName =
+        change.action !== "remove" && isHttpUrl(link.url) ? (
+          <a
+            className={LINK_STYLE}
+            href={link.url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {label}
+          </a>
+        ) : (
+          label
+        );
+      detail =
+        change.action === "remove" ? (
+          <>から関連リンク「{linkName}」を削除</>
+        ) : (
+          <>
+            の関連リンク「{linkName}」を
+            {change.action === "add" ? "追加" : "更新"}
+          </>
+        );
+      break;
+    }
+    case "checklist":
+      detail = (
+        <>
+          のチェック項目「{change.name}」を
+          {change.action === "add" ? "追加" : "更新"}
+        </>
+      );
+      break;
+  }
+  return (
+    <>
+      タスク「{taskName}」{detail}
+    </>
+  );
+};
+
+export const AnswerTaskChanges = ({ message }: { message: ChatUIMessage }) => {
+  const changes = message.parts.filter(
+    (part) => part.type === "data-task-change",
+  );
+  if (changes.length === 0) return null;
+  return (
+    <ul
+      aria-label="タスクの変更"
+      className="ml-1.5 flex flex-col gap-1.5 border-l py-1 text-muted-foreground text-sm"
+    >
+      {changes.map((part) => (
+        <li className="relative pl-4 [overflow-wrap:anywhere]" key={part.id}>
+          <Circle
+            aria-hidden
+            className="absolute top-1 -left-1.5 size-3 rounded-full bg-background p-0.5"
+          />
+          <ChangeText change={part.data} />
+        </li>
+      ))}
+    </ul>
+  );
+};

@@ -39,6 +39,7 @@ import {
   listTaskThreads,
   listTaskThreadsFields,
 } from "../mcp/thread-work-summary-tools.ts";
+import type { RecordTaskChange } from "./changes.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -463,8 +464,12 @@ export const createTaskToolServers =
     taskId: string | null;
     /** 会話の id（その会話のツールからの更新として、タスクの更新イベントに載せる。#313）。 */
     chatId?: string;
+    recordChange?: RecordTaskChange;
   }): Record<string, McpServerConfig> => ({
-    [TASK_MCP_SERVER_NAME]: createChatTaskMcpServer(deps, scope),
+    [TASK_MCP_SERVER_NAME]: createChatTaskMcpServer(
+      { ...deps, recordChange: scope.recordChange },
+      scope,
+    ),
   });
 
 export type TaskToolServers = ReturnType<typeof createTaskToolServers>;

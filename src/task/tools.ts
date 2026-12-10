@@ -26,6 +26,12 @@ import {
 } from "../db/task-repository.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import {
+  linkRef,
+  type RecordTaskChange,
+  recordTaskUpdates,
+  taskRef,
+} from "./changes.ts";
+import {
   checklistItemBody,
   MAX_CHECKLIST_ITEMS,
   taskDescription,
@@ -53,6 +59,7 @@ export type TaskToolError =
   | DatabaseError;
 
 type Deps = {
+  recordChange?: RecordTaskChange | undefined;
   tasks: Pick<
     TaskRepository,
     | "getTask"
@@ -181,7 +188,7 @@ export const createTaskToolHandlers = (
   /** 更新の出どころ（タスクの更新イベントに載せる。#313）。既定は会話のツール。 */
   origin: TaskUpdateOrigin = { source: "chat" },
 ) => {
-  const { tasks } = deps;
+  const { tasks, recordChange } = deps;
   const now = deps.now ?? (() => new Date());
 
   /** 会話のタスクに属するリンク。ほかのタスクのリンクは見つからないものとして扱う。 */
@@ -239,6 +246,20 @@ export const createTaskToolHandlers = (
               "items",
             ),
         Result.andThen((bodies) => tasks.addChecklistItems(taskId, bodies)),
+        Result.inspect((items) => {
+          if (recordChange === undefined) return;
+          const task = tasks.getTask(taskId);
+          if (Result.isSuccess(task)) {
+            for (const item of items) {
+              recordChange({
+                kind: "checklist",
+                action: "add",
+                task: taskRef(task.value),
+                name: item.body,
+              });
+            }
+          }
+        }),
         Result.map((added) =>
           [
             `チェック項目を ${added.length} 件追加しました。`,
@@ -269,6 +290,22 @@ export const createTaskToolHandlers = (
         Result.andThen(({ body, before }) =>
           Result.pipe(
             tasks.updateChecklistItem(before.id, { body, done: input.done }),
+            Result.inspect((after) => {
+              if (
+                recordChange === undefined ||
+                (after.body === before.body && after.done === before.done)
+              )
+                return;
+              const task = tasks.getTask(taskId);
+              if (Result.isSuccess(task)) {
+                recordChange({
+                  kind: "checklist",
+                  action: "update",
+                  task: taskRef(task.value),
+                  name: after.body,
+                });
+              }
+            }),
             Result.andThen((after) =>
               Result.pipe(
                 tasks.listChecklistItems(taskId),
@@ -346,7 +383,12 @@ export const createTaskToolHandlers = (
         Result.bind("renamed", ({ name, before }) =>
           name === undefined
             ? Result.succeed(before)
-            : tasks.renameTask(taskId, name),
+            : Result.pipe(
+                tasks.renameTask(taskId, name),
+                Result.inspect((renamed) =>
+                  recordTaskUpdates(recordChange, before, renamed),
+                ),
+              ),
         ),
         Result.andThen(({ progress, before, renamed, editedBy }) => {
           const hasChanges = Object.values(progress).some(
@@ -374,6 +416,7 @@ export const createTaskToolHandlers = (
                 )
               : Result.succeed(renamed),
             Result.map((after) => {
+              recordTaskUpdates(recordChange, renamed, after);
               const lines = changeLines(before, after);
               return lines.length === 0
                 ? "タスクは指定の内容になっていたので、変更はありません。"
@@ -390,9 +433,21 @@ export const createTaskToolHandlers = (
     }): Result.Result<string, TaskToolError> =>
       Result.pipe(
         tasks.getTask(taskId),
-        Result.andThen(() => parse(taskLinkInput, input, "関連リンク")),
-        Result.andThen((link) =>
-          tasks.createLink({ taskId, url: link.url, label: link.label }),
+        Result.andThen((task) =>
+          Result.pipe(
+            parse(taskLinkInput, input, "関連リンク"),
+            Result.andThen((link) =>
+              tasks.createLink({ taskId, url: link.url, label: link.label }),
+            ),
+            Result.inspect((link) =>
+              recordChange?.({
+                kind: "link",
+                action: "add",
+                task: taskRef(task),
+                link: linkRef(link),
+              }),
+            ),
+          ),
         ),
         Result.map((link) => `関連リンクを追加しました。\n${linkText(link)}`),
       ),
@@ -408,9 +463,10 @@ export const createTaskToolHandlers = (
         );
       }
       return Result.pipe(
-        tasks.getTask(taskId),
-        Result.andThen(() => linkOf(input.id)),
-        Result.andThen((before) =>
+        Result.do(),
+        Result.bind("task", () => tasks.getTask(taskId)),
+        Result.bind("before", () => linkOf(input.id)),
+        Result.andThen(({ task, before }) =>
           Result.pipe(
             parse(
               taskLinkInput,
@@ -421,6 +477,16 @@ export const createTaskToolHandlers = (
               "関連リンク",
             ),
             Result.andThen((link) => tasks.updateLink(before.id, link)),
+            Result.inspect((after) => {
+              if (before.url !== after.url || before.label !== after.label) {
+                recordChange?.({
+                  kind: "link",
+                  action: "update",
+                  task: taskRef(task),
+                  link: linkRef(after),
+                });
+              }
+            }),
             Result.map((after) =>
               [
                 "関連リンクを更新しました。",
@@ -439,9 +505,22 @@ export const createTaskToolHandlers = (
      */
     removeLink: (input: { id: string }): Result.Result<string, TaskToolError> =>
       Result.pipe(
-        tasks.getTask(taskId),
-        Result.andThen(() => linkOf(input.id)),
-        Result.andThen((link) => tasks.deleteLink(link.id)),
+        Result.do(),
+        Result.bind("task", () => tasks.getTask(taskId)),
+        Result.bind("link", () => linkOf(input.id)),
+        Result.andThen(({ task, link }) =>
+          Result.pipe(
+            tasks.deleteLink(link.id),
+            Result.inspect((removed) =>
+              recordChange?.({
+                kind: "link",
+                action: "remove",
+                task: taskRef(task),
+                link: linkRef(removed),
+              }),
+            ),
+          ),
+        ),
         Result.map((removed) =>
           [
             "関連リンクを消しました。足し直すときは add_link にこの URL と表示名を指定してください。",
@@ -466,6 +545,13 @@ export const createTaskToolHandlers = (
           }
           return Result.pipe(
             tasks.setArchived(taskId, archived),
+            Result.inspect((after) =>
+              recordChange?.({
+                kind: "task",
+                action: archived ? "archive" : "restore",
+                task: taskRef(after),
+              }),
+            ),
             Result.map((after) =>
               archived
                 ? `タスク「${after.name}」をアーカイブしました。`
@@ -500,6 +586,9 @@ export const createTaskToolHandlers = (
                 )
               : Result.pipe(
                   tasks.setSnooze(taskId, null, origin),
+                  Result.inspect((after) =>
+                    recordTaskUpdates(recordChange, before, after),
+                  ),
                   Result.map(
                     (after) =>
                       `スヌーズを解除しました。状態は ${statusText(after.status)} のままです。`,
@@ -549,6 +638,9 @@ export const createTaskToolHandlers = (
                   )
                 : Result.pipe(
                     tasks.setSnooze(taskId, { until, target }, origin),
+                    Result.inspect((after) =>
+                      recordTaskUpdates(recordChange, before, after),
+                    ),
                     Result.map((after) =>
                       [
                         before.snoozedUntil === null
@@ -569,6 +661,13 @@ export const createTaskToolHandlers = (
     deleteTask: (): Result.Result<string, TaskToolError> =>
       Result.pipe(
         tasks.deleteTask(taskId),
+        Result.inspect((deleted) =>
+          recordChange?.({
+            kind: "task",
+            action: "delete",
+            task: taskRef(deleted),
+          }),
+        ),
         Result.map(
           (deleted) =>
             `タスク「${deleted.name}」を削除しました。所属していた会話は削除されず、未所属に戻りました。`,

@@ -40,6 +40,7 @@ import {
   type ClaudeCodeProviderMetadata,
   PROVIDER_NAME,
 } from "../provider/index.ts";
+import type { RecordTaskChange, TaskChange } from "../task/changes.ts";
 import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
 import {
@@ -174,6 +175,8 @@ export type ChatMessageMetadata = {
 };
 
 export type ChatDataParts = {
+  /** この回答の処理中にツールで保存した変更（#673）。 */
+  "task-change": TaskChange;
   /** ツール実行の承認要求（id は approvalId。状態が変わると同じ id で上書きする）。 */
   approval: ApprovalData;
   /** サブエージェントの実行状況（id は実行キー。進捗・終了で同じ id を上書きする。#416）。 */
@@ -365,6 +368,7 @@ export const createChatService = (deps: {
   taskTools?: (scope: {
     taskId: string | null;
     chatId: string;
+    recordChange: RecordTaskChange;
   }) => Record<string, McpServerConfig> | undefined;
   /**
    * タスクに属するかによらず、会話ごとに渡す MCP サーバ（#372。タスク管理スレッドに、
@@ -372,6 +376,7 @@ export const createChatService = (deps: {
    */
   chatTools?: (scope: {
     chatId: string;
+    recordChange: RecordTaskChange;
   }) => Record<string, McpServerConfig> | undefined;
   /** タスクの会話で、質問に関係する Wiki ページを参照資料にする。 */
   wikiContext?: WikiContextBuilder;
@@ -570,6 +575,12 @@ export const createChatService = (deps: {
         generateId,
         execute: async ({ writer }) => {
           const agent = params.agent ?? "claude-code";
+          const recordChange: RecordTaskChange = (data) =>
+            writer.write({
+              type: "data-task-change",
+              id: crypto.randomUUID(),
+              data,
+            });
           /** CLI が init で知らせた機能（AskUserQuestion の未回答の理由を返せるか。#422）。 */
           let capabilities: readonly string[] = [];
           const canUseTool: CanUseTool =
@@ -607,8 +618,9 @@ export const createChatService = (deps: {
             deps.taskTools?.({
               taskId: params.taskId,
               chatId: params.chatId,
+              recordChange,
             }),
-            deps.chatTools?.({ chatId: params.chatId }),
+            deps.chatTools?.({ chatId: params.chatId, recordChange }),
           ].filter((server) => server !== undefined);
           const mcpServers =
             servers.length === 0 ? undefined : Object.assign({}, ...servers);
