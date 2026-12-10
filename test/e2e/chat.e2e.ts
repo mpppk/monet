@@ -9386,6 +9386,11 @@ test("まとめ方はフィルタの設定に含めて保存・復元し、コ�
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("未完了");
   await search.press("Enter");
+  const filterSearch = palette.getByRole("combobox", {
+    name: "フィルタを変更…: 候補を検索",
+  });
+  await filterSearch.fill("未完了");
+  await filterSearch.press("Enter");
   await openFilterForm(page);
   await expect(grouping).toHaveValue("none");
 });
@@ -9528,6 +9533,11 @@ test("フィルタの青いドットは、保存済みの絞り込みのどれ�
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("タスクだけ");
   await search.press("Enter");
+  const filterSearch = palette.getByRole("combobox", {
+    name: "フィルタを変更…: 候補を検索",
+  });
+  await filterSearch.fill("タスクだけ");
+  await filterSearch.press("Enter");
   await expect(filterButton).toHaveAccessibleName(
     "フィルタ（適用中: タスクだけ）",
   );
