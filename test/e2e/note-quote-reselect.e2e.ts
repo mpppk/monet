@@ -124,6 +124,7 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
   await popup.getByRole("button", { name: "質問", exact: true }).click();
 
   const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideQuestions = side.locator("[data-user-message]");
   const sideComposer = side.getByRole("textbox", {
     name: "サイドチャットのメッセージ",
   });
@@ -142,7 +143,9 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
 
   // 送信するとBの引用が添付され、回答が返る
   await sideComposer.press("Enter");
-  await expect(side.getByText("初回の質問本文", { exact: true })).toBeVisible();
+  await expect(
+    sideQuestions.getByText("初回の質問本文", { exact: true }),
+  ).toBeVisible();
   await expect(
     side.getByRole("button", { name: "送信", exact: true }),
   ).toBeVisible({ timeout: 15_000 });
@@ -167,7 +170,7 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
 
   await sideComposer.press("Enter");
   await expect(
-    side.getByText("2回目の質問本文", { exact: true }),
+    sideQuestions.getByText("2回目の質問本文", { exact: true }),
   ).toBeVisible();
   await expect(
     side.getByRole("button", { name: "送信", exact: true }),
@@ -202,7 +205,7 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
   await expect(sideComposer).toHaveValue("Wiki本文からの質問");
   await sideComposer.press("Enter");
   await expect(
-    side.getByText("Wiki本文からの質問", { exact: true }),
+    sideQuestions.getByText("Wiki本文からの質問", { exact: true }),
   ).toBeVisible();
   await expect(
     side.getByRole("button", { name: "送信", exact: true }),
@@ -227,7 +230,7 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
 
   await sideComposer.press("Enter");
   await expect(
-    side.getByText("QA回答からの質問", { exact: true }),
+    sideQuestions.getByText("QA回答からの質問", { exact: true }),
   ).toBeVisible();
   await expect(
     side.getByRole("button", { name: "送信", exact: true }),
