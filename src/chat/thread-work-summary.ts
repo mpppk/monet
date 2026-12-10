@@ -221,7 +221,11 @@ export const createThreadWorkSummaries = ({
     };
   };
 
-  return { refresh, list };
+  return {
+    refresh,
+    list,
+    savedSummaryOf: (chatId: string) => read(chatId)?.summary,
+  };
 };
 
 export type ThreadWorkSummaries = ReturnType<typeof createThreadWorkSummaries>;

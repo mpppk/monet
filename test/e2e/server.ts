@@ -135,6 +135,10 @@ import {
   createTaskEventSettingsRepository,
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
+import {
+  createTaskRetitler,
+  TASK_RETITLE_SETTINGS,
+} from "../../src/task/title.ts";
 import { createUsageRecorder } from "../../src/usage/recorder.ts";
 import index from "../../src/web/index.html";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
@@ -327,6 +331,11 @@ const threadRetitleModel = createClaudeCode({
   cwd: "/e2e",
   query,
   ...THREAD_RETITLE_SETTINGS,
+})(THREAD_TITLE_MODEL);
+const taskRetitleModel = createClaudeCode({
+  cwd: "/e2e",
+  query,
+  ...TASK_RETITLE_SETTINGS,
 })(THREAD_TITLE_MODEL);
 const pageQaModel = createClaudeCode({
   cwd: "/e2e",
@@ -686,6 +695,13 @@ const started = startServer({
       chats,
       generate: async (prompt) =>
         (await generateText({ model: threadRetitleModel, prompt })).text,
+    }),
+    taskRetitler: createTaskRetitler({
+      tasks,
+      chats,
+      savedSummaryOf: workSummaries.savedSummaryOf,
+      generate: async (prompt) =>
+        (await generateText({ model: taskRetitleModel, prompt })).text,
     }),
     taskEvents,
     presence,

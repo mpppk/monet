@@ -210,8 +210,49 @@ const useViewportWidth = (): number => {
   return width;
 };
 
-/** スレッドのタイトルの AI での付け直し（#547）の状態。終わったら消す。 */
+/** スレッド・タスクのタイトルの生成状態。 */
 type TitleJob = { state: "running" } | { state: "failed"; message: string };
+
+const TitleJobStatus = ({
+  job,
+  task = false,
+  onDismiss,
+}: {
+  job: TitleJob | undefined;
+  task?: boolean;
+  onDismiss: () => void;
+}) =>
+  job === undefined ? null : job.state === "running" ? (
+    <span
+      role="status"
+      className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
+    >
+      <Loader2 aria-hidden className="size-3 animate-spin" />
+      {task ? "タスクのタイトルを生成中…" : "タイトルを生成中…"}
+    </span>
+  ) : (
+    <span
+      role="alert"
+      className="flex min-w-0 items-center gap-1 text-destructive text-xs"
+      title={job.message}
+    >
+      <span className="truncate">{job.message}</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="size-6 shrink-0 text-muted-foreground"
+        aria-label={
+          task
+            ? "タスクのタイトルの生成のエラーを閉じる"
+            : "タイトルの生成のエラーを閉じる"
+        }
+        onClick={onDismiss}
+      >
+        <X aria-hidden />
+      </Button>
+    </span>
+  );
 
 const SIDEBAR_SHORTCUT = USE_COMMAND_SHORTCUT ? "⌘B" : "Ctrl+B";
 
@@ -463,7 +504,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [graphOpenRequest, setGraphOpenRequest] = useState(0);
   const [chats, setChats] = useState<ChatDto[]>([]);
   const [chatsLoaded, setChatsLoaded] = useState(false);
-  /** スレッドのタイトルの AI での付け直し（#547）。スレッド（groupId）ごとの、生成中・失敗の状態。 */
+  /** タイトルを AI で付け直すときの状態。スレッド（groupId）またはタスクごと。 */
   const [titleJobs, setTitleJobs] = useState<ReadonlyMap<string, TitleJob>>(
     () => new Map(),
   );
@@ -957,6 +998,9 @@ export const App = ({ api }: { api: ApiClient }) => {
   /** ヘッダーに出す、開いているスレッドのタイトルの生成の状態（#547）。 */
   const headerTitleJob =
     titleTarget === undefined ? undefined : titleJobs.get(titleTarget.groupId);
+  const taskTitleKey = task === undefined ? undefined : `task:${task.id}`;
+  const taskTitleJob =
+    taskTitleKey === undefined ? undefined : titleJobs.get(taskTitleKey);
   const isManagerThread = selectedChat?.managesTaskId != null;
   /** 「所属タスクを変更」の移動先（#476）。アーカイブしていないタスクと「未所属にする」。 */
   const moveTargets = (chat: ChatDto): CommandItem[] => {
@@ -1148,6 +1192,25 @@ export const App = ({ api }: { api: ApiClient }) => {
               isBlankChat(titleTarget) ||
               titleJobs.get(titleTarget.groupId)?.state === "running",
             run: () => void regenerateTitle(titleTarget),
+          } satisfies CommandItem,
+        ]),
+    ...(task === undefined || taskTitleKey === undefined
+      ? []
+      : [
+          {
+            id: "regenerate-task-title",
+            label: "タスクのタイトルをAIで更新",
+            detail: taskTitleJob?.state === "running" ? "生成中…" : undefined,
+            keywords: ["タスク", "名前", "付け直す", "生成", "title", "rename"],
+            icon: <Sparkles />,
+            disabled: taskTitleJob?.state === "running",
+            run: () =>
+              void runTitleJob(
+                taskTitleKey,
+                () => api.tasks.generateTitle({ id: task.id }),
+                refreshTasks,
+                "タスクのタイトルを生成できませんでした。",
+              ),
           } satisfies CommandItem,
         ]),
     // 新規スレッド・タスク管理スレッド・推奨アクションの自動実行に使う AI とモデル（#554）
@@ -1477,35 +1540,43 @@ export const App = ({ api }: { api: ApiClient }) => {
    * 反映する（サーバがスレッドを決めるので、生成中にほかのスレッドへ移ってもよい）。生成中に利用者が名前を
    * 変えていたら、サーバが変えた名前を残す。
    */
-  const regenerateTitle = async (chat: ChatDto) => {
-    const groupId = chat.groupId;
+  const regenerateTitle = (chat: ChatDto) =>
+    runTitleJob(
+      chat.groupId,
+      () => api.chats.generateTitle({ id: chat.id }),
+      refreshChats,
+      "スレッドのタイトルを生成できませんでした。",
+    );
+
+  const runTitleJob = async (
+    key: string,
+    generate: () => Promise<unknown>,
+    refresh: () => Promise<unknown>,
+    failureMessage: string,
+  ) => {
     setTitleJobs((previous) =>
-      new Map(previous).set(groupId, { state: "running" }),
+      new Map(previous).set(key, { state: "running" }),
     );
     try {
-      await api.chats.generateTitle({ id: chat.id });
-      setTitleJobs((previous) => {
-        const next = new Map(previous);
-        next.delete(groupId);
-        return next;
-      });
+      await generate();
+      dismissTitleJob(key);
     } catch (error) {
       setTitleJobs((previous) =>
-        new Map(previous).set(groupId, {
+        new Map(previous).set(key, {
           state: "failed",
           message:
             error instanceof Error && error.message !== ""
               ? error.message
-              : "スレッドのタイトルを生成できませんでした。",
+              : failureMessage,
         }),
       );
     }
-    await refreshChats();
+    await refresh();
   };
-  const dismissTitleJob = (groupId: string) =>
+  const dismissTitleJob = (key: string) =>
     setTitleJobs((previous) => {
       const next = new Map(previous);
-      next.delete(groupId);
+      next.delete(key);
       return next;
     });
 
@@ -1693,42 +1764,19 @@ export const App = ({ api }: { api: ApiClient }) => {
                           </span>
                         )}
                       </div>
-                      {headerTitleJob !== undefined &&
-                        titleTarget !== undefined &&
-                        (headerTitleJob.state === "running" ? (
-                          <span
-                            role="status"
-                            className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
-                          >
-                            <Loader2
-                              aria-hidden
-                              className="size-3 animate-spin"
-                            />
-                            タイトルを生成中…
-                          </span>
-                        ) : (
-                          <span
-                            role="alert"
-                            className="flex min-w-0 items-center gap-1 text-destructive text-xs"
-                            title={headerTitleJob.message}
-                          >
-                            <span className="truncate">
-                              {headerTitleJob.message}
-                            </span>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="size-6 shrink-0 text-muted-foreground"
-                              aria-label="タイトルの生成のエラーを閉じる"
-                              onClick={() =>
-                                dismissTitleJob(titleTarget.groupId)
-                              }
-                            >
-                              <X aria-hidden />
-                            </Button>
-                          </span>
-                        ))}
+                      {titleTarget !== undefined && (
+                        <TitleJobStatus
+                          job={headerTitleJob}
+                          onDismiss={() => dismissTitleJob(titleTarget.groupId)}
+                        />
+                      )}
+                      {taskTitleKey !== undefined && (
+                        <TitleJobStatus
+                          job={taskTitleJob}
+                          task
+                          onDismiss={() => dismissTitleJob(taskTitleKey)}
+                        />
+                      )}
                       {selectedId !== undefined && task !== undefined && (
                         <Button
                           type="button"

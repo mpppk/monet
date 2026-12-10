@@ -186,6 +186,7 @@ import {
   retireTaskStatusRequests,
   startTaskEventDelivery,
 } from "./task/task-events.ts";
+import { createTaskRetitler, TASK_RETITLE_SETTINGS } from "./task/title.ts";
 import type { UsageKind, UsageScope } from "./usage/kinds.ts";
 import { createUsageRecorder, USAGE_RETENTION_MS } from "./usage/recorder.ts";
 import { version } from "./version.ts";
@@ -538,6 +539,20 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           "thread-title",
           THREAD_TITLE_MODEL,
           threadRetitleModel,
+          { reasoning: "none" },
+        ),
+      });
+      const retitleTask = createTaskRetitler({
+        tasks,
+        chats,
+        savedSummaryOf: workSummaries.savedSummaryOf,
+        generate: generateWith(
+          "task-title",
+          THREAD_TITLE_MODEL,
+          createClaudeCode({
+            ...providerSettings,
+            ...TASK_RETITLE_SETTINGS,
+          })(THREAD_TITLE_MODEL),
           { reasoning: "none" },
         ),
       });
@@ -1041,6 +1056,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               isRunning: (chatId) => registry.get(chatId) !== undefined,
             }),
             threadRetitler: retitleThread,
+            taskRetitler: retitleTask,
             autoBackup,
           },
         });
