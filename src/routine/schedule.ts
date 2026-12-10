@@ -1,4 +1,13 @@
-export const ROUTINE_FREQUENCIES = ["once", "daily", "weekly"] as const;
+export const ROUTINE_FREQUENCIES = [
+  "once",
+  "half_hourly",
+  "hourly",
+  "daily",
+  "weekly",
+] as const;
+
+const MINUTE_MS = 60_000;
+const SHORT_INTERVALS = { half_hourly: 30 * MINUTE_MS, hourly: 60 * MINUTE_MS };
 
 export type RoutineSchedule = {
   frequency: (typeof ROUTINE_FREQUENCIES)[number];
@@ -25,7 +34,7 @@ export const validTimeZone = (value: string): boolean => {
   }
 };
 
-/** 指定時刻の直後に来る予定。繰り返しはタイムゾーンの現地時刻を保つ。 */
+/** 指定時刻の直後に来る予定。日次・週次は現地時刻を保ち、短い間隔は開始からの経過時間で数える。 */
 export const nextRoutineOccurrence = (
   { frequency, localStart, timeZone }: RoutineSchedule,
   after: number,
@@ -36,6 +45,10 @@ export const nextRoutineOccurrence = (
   const firstAt = timeOf(first);
   if (firstAt > after) return firstAt;
   if (frequency === "once") return null;
+  if (frequency === "half_hourly" || frequency === "hourly") {
+    const interval = SHORT_INTERVALS[frequency];
+    return firstAt + (Math.floor((after - firstAt) / interval) + 1) * interval;
+  }
 
   const afterDate = Temporal.Instant.fromEpochMilliseconds(after)
     .toZonedDateTimeISO(timeZone)

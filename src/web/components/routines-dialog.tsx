@@ -22,6 +22,8 @@ const STATUS_LABELS: Record<History[number]["status"], string> = {
 
 const FREQUENCY_LABELS: Record<Form["frequency"], string> = {
   once: "1回",
+  half_hourly: "30分おき",
+  hourly: "1時間おき",
   daily: "毎日",
   weekly: "毎週",
 };
@@ -316,7 +318,7 @@ export const RoutinesDialog = ({
                     <label htmlFor="routine-time-zone">タイムゾーン</label>
                     <HelpTooltip label="タイムゾーン">
                       Asia/Tokyo
-                      など、実行日時に使うタイムゾーンを指定します。毎週は開始日時と同じ曜日に実行します。
+                      など、実行日時に使うタイムゾーンを指定します。30分おき・1時間おきは開始日時から間隔を数えます。毎週は開始日時と同じ曜日に実行します。
                     </HelpTooltip>
                   </div>
                   <input

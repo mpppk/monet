@@ -7,7 +7,10 @@ import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createRoutineRepository } from "../../src/db/routine-repository.ts";
-import { nextRoutineOccurrence } from "../../src/routine/schedule.ts";
+import {
+  nextRoutineOccurrence,
+  type RoutineSchedule,
+} from "../../src/routine/schedule.ts";
 import { createRoutineScheduler } from "../../src/routine/scheduler.ts";
 
 const FIRST = Date.parse("2026-01-01T00:01:00Z");
@@ -18,7 +21,7 @@ const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   return result.value;
 };
 
-const setup = () => {
+const setup = (frequency: RoutineSchedule["frequency"] = "daily") => {
   const { db } = unwrap(openDatabase(":memory:"));
   const repository = createRoutineRepository(db);
   const chats = createChatRepository(db);
@@ -73,7 +76,7 @@ const setup = () => {
   const input = {
     name: "朝会",
     prompt: "昨日の作業を整理",
-    frequency: "daily" as const,
+    frequency,
     localStart: "2026-01-01T09:01",
     timeZone: "Asia/Tokyo",
     environmentId: environment.id,
@@ -109,6 +112,58 @@ test("日次・週次は夏時間が変わっても同じ現地時刻を使う",
   expect(
     nextRoutineOccurrence({ frequency: "weekly", localStart, timeZone }, first),
   ).toBe(Date.parse("2026-03-14T13:00Z"));
+});
+
+test.each([
+  ["hourly", "09:00", ["00:00", "01:00", "02:00"]],
+  ["half_hourly", "09:00", ["00:00", "00:30", "01:00"]],
+  ["half_hourly", "09:15", ["00:15", "00:45", "01:15"]],
+] as const)(
+  "%s は開始時刻 %s に合わせて繰り返す",
+  (frequency, start, times) => {
+    const date = "2026-01-01";
+    const schedule = {
+      frequency,
+      localStart: `${date}T${start}`,
+      timeZone: "Asia/Tokyo",
+    };
+    let after = Date.parse("2025-12-31T23:59:59Z");
+    for (const time of times) {
+      const expected = Date.parse(`${date}T${time}Z`);
+      expect(nextRoutineOccurrence(schedule, after)).toBe(expected);
+      after = expected;
+    }
+  },
+);
+
+test("30分おきの予定も承認待ちや停止中はスキップし、再起動で二重に実行しない", async () => {
+  const state = setup("half_hourly");
+  const { scheduler, newScheduler, history, chats, at, requests, repository } =
+    state;
+  const interval = 30 * 60_000;
+  at(FIRST + 100);
+  scheduler.poll();
+  const first = history()[0]?.run;
+  if (first === undefined) throw new Error("実行がありません");
+  unwrap(chats.setStatus(first.id, "awaiting_approval"));
+  at(FIRST + interval + 100);
+  scheduler.poll();
+  expect(history()[0]?.run.detail).toContain("前回の実行");
+  state.active().stream.close();
+  await state.active().runner.done;
+
+  at(FIRST + 3 * interval + 500);
+  const restarted = newScheduler(456);
+  restarted.poll();
+  restarted.poll();
+  expect(history().map(({ run }) => [run.scheduledAt, run.status])).toEqual([
+    [FIRST + 3 * interval, "skipped"],
+    [FIRST + 2 * interval, "skipped"],
+    [FIRST + interval, "skipped"],
+    [FIRST, "succeeded"],
+  ]);
+  expect(requests).toHaveLength(1);
+  expect(unwrap(repository.list())[0]?.nextRunAt).toBe(FIRST + 4 * interval);
 });
 
 test("同じ予定は一度だけ起動し、前回の実行が残っている次回分はスキップする", async () => {
