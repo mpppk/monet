@@ -52,8 +52,26 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
       .getByRole("link", { name: "API 仕様" }),
   ).toHaveCount(0);
 
+  await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
+  const mainChanges = main.getByRole("button", { name: "5件の変更" });
+  await expect(mainChanges).toHaveAttribute("aria-expanded", "false");
+  await mainChanges.click();
+  await expect(mainChanges).toHaveAttribute("aria-expanded", "true");
+  await expect(changeList.getByRole("listitem")).toHaveCount(5);
+  await expect(answer).toBeHidden();
+  await mainChanges.click();
+  await expect(changeList).toBeHidden();
+  await main.getByRole("button", { name: /^回答を開く/ }).click();
+  await expect(mainChanges).toHaveCount(0);
+  await expect(changeList.getByRole("listitem")).toHaveCount(5);
+
   // 開き直しても同じ回答に表示される。回答からサイドチャットを開いて別の関連リンクを保存する。
   await page.reload();
+  await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
+  await mainChanges.click();
+  await expect(changeList.getByRole("listitem")).toHaveCount(5);
+  await expect(answer).toBeHidden();
+  await main.getByRole("button", { name: /^回答を開く/ }).click();
   await expect(changeList.getByRole("listitem")).toHaveCount(5);
   await answer.evaluate((element) => {
     const range = document.createRange();
@@ -76,6 +94,17 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await expect(
     sideChanges.getByRole("link", { name: "移行ガイド" }),
   ).toHaveAttribute("href", "https://example.com/migrate");
+  await side
+    .getByRole("button", { name: "回答を閉じる", exact: true })
+    .last()
+    .click();
+  const sideChangesToggle = side.getByRole("button", { name: "1件の変更" });
+  await expect(sideChangesToggle).toHaveAttribute("aria-expanded", "false");
+  await sideChangesToggle.click();
+  await expect(sideChanges).toHaveText(
+    `タスク「${taskName}」の関連リンク「移行ガイド」を追加`,
+  );
+  await expect(side.getByText("移行ガイドを保存しました。")).toBeHidden();
   const branches = (await api.chats.list()).filter(
     (chat) => chat.parentId === chatId,
   );
@@ -97,6 +126,8 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
     main.getByText("保存済みの内容を変更する必要はありませんでした。"),
   ).toBeVisible();
   await expect(main.getByRole("list", { name: "タスクの変更" })).toHaveCount(0);
+  await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
+  await expect(main.getByRole("button", { name: /件の変更$/ })).toHaveCount(0);
 
   const deleted = await api.chats.start({
     taskId: task.id,

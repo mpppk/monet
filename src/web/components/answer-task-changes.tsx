@@ -1,10 +1,11 @@
-import { Circle } from "lucide-react";
-import { type ReactNode, useContext } from "react";
+import { Circle, History } from "lucide-react";
+import { type ReactNode, useContext, useId, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type { TaskChange } from "../../task/changes.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
 import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { isHttpUrl } from "./task-links.tsx";
+import { Button } from "./ui/button.tsx";
 
 const TASK_ACTIONS = {
   create: "を作成",
@@ -93,10 +94,16 @@ const ChangeText = ({ change }: { change: TaskChange }) => {
   );
 };
 
-export const AnswerTaskChanges = ({ message }: { message: ChatUIMessage }) => {
-  const changes = message.parts.filter(
-    (part) => part.type === "data-task-change",
-  );
+const taskChangesOf = (message: ChatUIMessage) =>
+  message.parts
+    .filter((part) => part.type === "data-task-change")
+    .map((part) => ({ id: `${message.id}-${part.id}`, data: part.data }));
+
+const TaskChangeList = ({
+  changes,
+}: {
+  changes: ReturnType<typeof taskChangesOf>;
+}) => {
   if (changes.length === 0) return null;
   return (
     <ul
@@ -113,5 +120,47 @@ export const AnswerTaskChanges = ({ message }: { message: ChatUIMessage }) => {
         </li>
       ))}
     </ul>
+  );
+};
+
+export const AnswerTaskChanges = ({ message }: { message: ChatUIMessage }) => (
+  <TaskChangeList changes={taskChangesOf(message)} />
+);
+
+export const CollapsedAnswerActions = ({
+  answers,
+  branchControl,
+}: {
+  answers: readonly ChatUIMessage[];
+  branchControl: ReactNode;
+}) => {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const changes = answers.flatMap(taskChangesOf);
+  return (
+    <>
+      <div className="flex items-center gap-1 empty:hidden">
+        {branchControl}
+        {changes.length > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 text-muted-foreground"
+            aria-expanded={open}
+            aria-controls={listId}
+            onClick={() => setOpen(!open)}
+          >
+            <History aria-hidden className="size-3.5" />
+            {changes.length}件の変更
+          </Button>
+        )}
+      </div>
+      {changes.length > 0 && (
+        <div id={listId} hidden={!open}>
+          {open && <TaskChangeList changes={changes} />}
+        </div>
+      )}
+    </>
   );
 };
