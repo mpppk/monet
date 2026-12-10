@@ -122,7 +122,10 @@ import {
   hasAgentNotice,
   modelsOfAgent,
 } from "./agent-picker.tsx";
-import { AnswerTaskChanges } from "./answer-task-changes.tsx";
+import {
+  AnswerTaskChanges,
+  CollapsedAnswerActions,
+} from "./answer-task-changes.tsx";
 import { AnswerWikiUndo, changedWiki } from "./answer-wiki-undo.tsx";
 import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
@@ -3163,11 +3166,11 @@ export const ChatView = ({
                           回答の要約に失敗しました。{outcome.summaryError}
                         </p>
                       )}
-                      {/* 閉じている回答からも分岐を作り、そこから分岐した会話を開ける（#235、#242）。要約の下に出す */}
                       {!open && (
-                        <div className="flex items-center empty:hidden">
-                          {branchControl(answers)}
-                        </div>
+                        <CollapsedAnswerActions
+                          answers={answers}
+                          branchControl={branchControl(answers)}
+                        />
                       )}
                     </div>
                     {hasAnswer && (
