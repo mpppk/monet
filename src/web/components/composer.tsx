@@ -36,6 +36,7 @@ import {
   filterSlashCommands,
 } from "../lib/slash-commands.ts";
 import { cn } from "../lib/utils.ts";
+import { ImagePreview } from "./message-images.tsx";
 import { Button } from "./ui/button.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
@@ -503,10 +504,9 @@ export const Composer = ({
         >
           {images.map((image) => (
             <li key={image.id} className="relative">
-              <img
-                src={image.url}
-                alt={image.filename}
-                className="size-16 rounded-md border object-cover"
+              <ImagePreview
+                image={image}
+                thumbnailClassName="size-16 object-cover"
               />
               <button
                 type="button"
