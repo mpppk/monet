@@ -30,7 +30,7 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   });
   await page.goto(`${pathForChat(chatId)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
-  const changeList = main.getByRole("list", { name: "タスクの変更" });
+  const changeList = main.getByRole("list", { name: "回答での変更" });
   const answer = main.getByText(
     "設計レビューを作成し、タスクを完了にしました。",
   );
@@ -87,7 +87,7 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await box.fill("移行ガイドをサイドで保存");
   await box.press("Enter");
   await expect(side.getByText("移行ガイドを保存しました。")).toBeVisible();
-  const sideChanges = side.getByRole("list", { name: "タスクの変更" }).last();
+  const sideChanges = side.getByRole("list", { name: "回答での変更" }).last();
   await expect(sideChanges).toHaveText(
     `タスク「${taskName}」の関連リンク「移行ガイド」を追加`,
   );
@@ -113,7 +113,7 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   if (branch === undefined) throw new Error("サイドチャットがありません");
   await page.goto(pathForChat(branch.id));
   await expect(
-    main.getByRole("list", { name: "タスクの変更" }).last(),
+    main.getByRole("list", { name: "回答での変更" }).last(),
   ).toHaveText(`タスク「${taskName}」の関連リンク「移行ガイド」を追加`);
 
   const noChanges = await api.chats.start({
@@ -125,7 +125,7 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await expect(
     main.getByText("保存済みの内容を変更する必要はありませんでした。"),
   ).toBeVisible();
-  await expect(main.getByRole("list", { name: "タスクの変更" })).toHaveCount(0);
+  await expect(main.getByRole("list", { name: "回答での変更" })).toHaveCount(0);
   await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
   await expect(main.getByRole("button", { name: /件の変更$/ })).toHaveCount(0);
 
@@ -138,7 +138,7 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await expect(
     main.getByText("不要になったタスクを整理しました。"),
   ).toBeVisible();
-  const deleteChanges = main.getByRole("list", { name: "タスクの変更" });
+  const deleteChanges = main.getByRole("list", { name: "回答での変更" });
   await expect(deleteChanges).toHaveText(`タスク「${taskName}」を削除`);
   await expect(deleteChanges.getByRole("link")).toHaveCount(0);
 });
@@ -165,7 +165,7 @@ test("変更した項目とスヌーズの終了日時を回答に残す（#680�
   });
   await page.goto(`${pathForChat(chatId)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
-  const lists = main.getByRole("list", { name: "タスクの変更" });
+  const lists = main.getByRole("list", { name: "回答での変更" });
   const name = "公開手順の最終確認";
   const updates = lists.first();
   const expectUpdates = async () => {
@@ -204,4 +204,45 @@ test("変更した項目とスヌーズの終了日時を回答に残す（#680�
   ]);
   await page.reload();
   await expect(snooze).toContainText(`${formatted} までスヌーズ`);
+});
+
+test("Cosense のページと Slack の下書き・送信も回答の変更に残す", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const task = await api.tasks.create({ name: "議事録の共有" });
+  const { chatId } = await api.chats.start({
+    taskId: task.id,
+    chatId: randomUUID(),
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "Cosense と Slack に書いて" }],
+    },
+  });
+  await page.goto(`${pathForChat(chatId)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await expect(main.getByText("議事録を書いて共有しました。")).toBeVisible();
+  const changeList = main.getByRole("list", { name: "回答での変更" });
+  await expect(changeList.getByRole("listitem")).toHaveText([
+    "Cosense（e2e-notes）のページ「議事録」を作成",
+    "Slack の #dev-team に下書きを作成",
+    "Slack の #dev-team にメッセージを送信",
+  ]);
+  await expect(
+    changeList.getByRole("link", { name: "議事録" }),
+  ).toHaveAttribute("href", "https://scrapbox.io/e2e-notes/議事録");
+  await expect(
+    changeList.getByRole("link", { name: "メッセージ" }),
+  ).toHaveAttribute("href", "https://example.slack.com/archives/C1/p1");
+
+  await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
+  await main.getByRole("button", { name: "3件の変更" }).click();
+  await expect(changeList.getByRole("listitem")).toHaveCount(3);
 });

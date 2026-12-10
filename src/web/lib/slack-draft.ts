@@ -27,13 +27,17 @@ export type SlackDraft = {
   url: string | undefined;
 };
 
-const recordOf = (value: unknown): Record<string, unknown> | undefined =>
+export const recordOf = (
+  value: unknown,
+): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
 
 /** ツールの出力（文字列か JSON 値）を、オブジェクトとして読む。読めなければ undefined。 */
-const parseOutput = (output: unknown): Record<string, unknown> | undefined => {
+export const parseOutput = (
+  output: unknown,
+): Record<string, unknown> | undefined => {
   const direct = recordOf(output);
   if (direct !== undefined) return direct;
   if (typeof output !== "string") return undefined;

@@ -1,0 +1,207 @@
+import { describe, expect, test } from "bun:test";
+import {
+  externalChangeContext,
+  externalChangesOfPart,
+} from "../../src/web/lib/external-changes.ts";
+
+type Part = Parameters<typeof externalChangesOfPart>[0];
+
+const bash = (
+  command: string,
+  output: string,
+  state = "output-available",
+): Part => ({
+  type: "dynamic-tool",
+  toolName: "Bash",
+  state,
+  input: { command },
+  ...(state === "output-error" ? { errorText: output } : { output }),
+});
+
+const changesOf = (parts: Part[]) => {
+  const context = externalChangeContext(parts);
+  return parts.flatMap((part) => externalChangesOfPart(part, context));
+};
+
+const PROJECT = "https://scrapbox.io/my-notes";
+
+const preview = (id: string, status: "create" | "update") =>
+  [
+    `previewId: ${id}`,
+    "expireAt: 2026-12-10T10:00:00Z",
+    `status: ${status}`,
+    "project: my-notes",
+    "title: 議事録",
+    ...(status === "update" ? ["commitId: c0"] : []),
+    "ops:",
+    "> 新しい行 # l1",
+  ].join("\n");
+
+const submit = (title: string, extra: string[] = []) =>
+  [
+    "commitId: c1",
+    `title:    ${title}`,
+    `url:      ${PROJECT}/${encodeURIComponent(title)}`,
+    `readableLink: ${PROJECT}/${title}`,
+    ...extra,
+  ].join("\n");
+
+describe("Cosense", () => {
+  test("同じ回答の previewEdit の status から作成か更新かを決める", () => {
+    expect(
+      changesOf([
+        bash(
+          `printf '%s' '議事録' | cosense previewEdit --new ${PROJECT}`,
+          preview("p-new", "create"),
+        ),
+        bash(`cosense submitEdit ${PROJECT} p-new`, submit("議事録")),
+        bash(
+          `cosense previewEdit ${PROJECT} page1 < ops.json`,
+          preview("p-upd", "update"),
+        ),
+        bash(`cosense submitEdit '${PROJECT}' 'p-upd'`, submit("週報")),
+      ]),
+    ).toEqual([
+      {
+        kind: "cosense",
+        action: "create",
+        project: "my-notes",
+        title: "議事録",
+        url: `${PROJECT}/議事録`,
+      },
+      {
+        kind: "cosense",
+        action: "update",
+        project: "my-notes",
+        title: "週報",
+        url: `${PROJECT}/週報`,
+      },
+    ]);
+  });
+
+  test("preview と submit を 1 つのコマンドでつないでも読める", () => {
+    expect(
+      changesOf([
+        bash(
+          `ID=$(cosense previewEdit --new ${PROJECT} < a.txt | grep previewId | cut -d' ' -f2); cosense previewEdit --new ${PROJECT} < a.txt && cosense submitEdit ${PROJECT} "$ID"`,
+          `${preview("p1", "create")}\n${submit("メモ")}`,
+        ),
+      ]),
+    ).toMatchObject([{ action: "create", title: "メモ" }]);
+  });
+
+  test("preview が見つからなければ「編集」、タイトルの変更と削除も読む", () => {
+    expect(
+      changesOf([
+        bash(
+          `cosense submitEdit ${PROJECT} p9`,
+          submit("新しい名前", ['titleChanged: "古い名前" -> "新しい名前"']),
+        ),
+        bash(
+          `cosense submitEdit ${PROJECT} p10`,
+          ["commitId: c2", "title:    不要なページ", "deleted:  true"].join(
+            "\n",
+          ),
+        ),
+      ]),
+    ).toEqual([
+      {
+        kind: "cosense",
+        action: "edit",
+        project: "my-notes",
+        title: "新しい名前",
+        url: `${PROJECT}/新しい名前`,
+        previousTitle: "古い名前",
+      },
+      {
+        kind: "cosense",
+        action: "delete",
+        project: "my-notes",
+        title: "不要なページ",
+        url: undefined,
+      },
+    ]);
+  });
+
+  test("preview だけ・失敗した submit・ほかのコマンドは出さない", () => {
+    expect(
+      changesOf([
+        bash(`cosense previewEdit --new ${PROJECT}`, preview("p1", "create")),
+        bash(
+          `cosense submitEdit ${PROJECT} p1`,
+          'HTTP 409 {"error":"NotFastForward"}',
+          "output-error",
+        ),
+        bash(`cat notes.txt`, submit("ただのファイル")),
+        {
+          ...bash(`cosense submitEdit ${PROJECT} p1`, ""),
+          state: "input-available",
+        },
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("Slack", () => {
+  const draft: Part = {
+    type: "dynamic-tool",
+    toolName: "mcp__claude_ai_Slack__slack_send_message_draft",
+    state: "output-available",
+    input: { channel_id: "C1", thread_ts: "1.2", message: "確認お願いします" },
+    output: JSON.stringify({
+      channel_link: "https://example.slack.com/archives/C1",
+      channel_info: { channel_id: "C1", name: "dev-team", is_dm: false },
+      result: "Draft created.",
+    }),
+  };
+  const send: Part = {
+    type: "dynamic-tool",
+    toolName: "mcp__claude_ai_Slack__slack_send_message",
+    state: "output-available",
+    input: { channel_id: "C1", thread_ts: "1.2", message: "確認お願いします" },
+    output: JSON.stringify({
+      message_link: "https://example.slack.com/archives/C1/p3",
+      message_context: { message_ts: "3", channel_id: "C1" },
+    }),
+  };
+
+  test("下書きと送信を読み、送信のチャンネル名は下書きの結果から補う", () => {
+    expect(changesOf([draft, send])).toEqual([
+      {
+        kind: "slack",
+        action: "draft",
+        channel: "dev-team",
+        threadReply: true,
+        url: "https://example.slack.com/archives/C1/p12",
+      },
+      {
+        kind: "slack",
+        action: "send",
+        channel: "dev-team",
+        threadReply: true,
+        url: "https://example.slack.com/archives/C1/p3",
+      },
+    ]);
+  });
+
+  test("チャンネル名が分からない送信・エラーの結果", () => {
+    expect(
+      changesOf([
+        { ...send, input: { channel_id: "C9", message: "やあ" } },
+        {
+          ...send,
+          output: JSON.stringify({ ok: false, error: "not_in_channel" }),
+        },
+        { ...send, state: "output-error", output: undefined },
+      ]),
+    ).toEqual([
+      {
+        kind: "slack",
+        action: "send",
+        channel: undefined,
+        threadReply: false,
+        url: "https://example.slack.com/archives/C1/p3",
+      },
+    ]);
+  });
+});
