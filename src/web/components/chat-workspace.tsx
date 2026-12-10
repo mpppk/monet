@@ -22,6 +22,7 @@ import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import type { SendSettings } from "../lib/chat-transport.ts";
+import { useColumnData } from "../lib/column-memory.ts";
 import { type ColumnOrigin, originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import { quoteDraftKey, wikiDraftKey } from "../lib/composer-drafts.ts";
@@ -86,6 +87,8 @@ export const SideChat = ({
   defaultTaskId,
   taskContextFor,
   liveConversation,
+  rememberedConversationId,
+  onRememberConversation,
   onChatChange,
   ...callbacks
 }: Pick<
@@ -112,6 +115,8 @@ export const SideChat = ({
   defaultCwd?: string | undefined;
   defaultTaskId?: string | null | undefined;
   liveConversation?: ChatDto | undefined;
+  rememberedConversationId?: string | undefined;
+  onRememberConversation?: ((chatId: string) => void) | undefined;
   taskContextFor?:
     | ((
         chat: ChatDto,
@@ -151,11 +156,15 @@ export const SideChat = ({
   }, [composerFocusRequest]);
   const draft = request.kind === "branch" ? request.draft : undefined;
   const branchId = request.kind === "branch" ? request.id : undefined;
-  const [submittedId, setSubmittedId] = useState<string>();
+  const [submittedId, setSubmittedId] = useState(rememberedConversationId);
   const [creating, setCreating] = useState(false);
   const [conversation, setConversation] = useState<
     SideConversation | null | undefined
-  >(draft === undefined ? undefined : null);
+  >(
+    draft === undefined || rememberedConversationId !== undefined
+      ? undefined
+      : null,
+  );
   const [error, setError] = useState<string>();
   // Wiki ページについての最初の質問は、最後に選んだモデルと effort で送る（#164）
   const chatDefaults = useContext(ChatDefaultsContext);
@@ -272,6 +281,7 @@ export const SideChat = ({
       clearWikiQuote();
       setConversation(undefined);
       setSubmittedId(result.chatId);
+      onRememberConversation?.(result.chatId);
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -358,7 +368,10 @@ export const SideChat = ({
             ? { branches: [liveConversation] }
             : {})}
           // 回答から分岐して質問したら（#222）、このサイドチャットで新しい会話を開く
-          onSelectBranch={setSubmittedId}
+          onSelectBranch={(id) => {
+            setSubmittedId(id);
+            onRememberConversation?.(id);
+          }}
           initialMessages={conversation.messages}
           models={models}
           environmentWiki={wiki?.environmentWiki}
@@ -532,7 +545,8 @@ export const ChatWorkspace = ({
   graphOpenRequest?: number | undefined;
 }) => {
   const mainChatId = props.chat.id;
-  const stack = useColumns<WorkspaceColumn>([`chat:${mainChatId}`]);
+  const workspace = `thread:${props.chat.groupId || mainChatId}`;
+  const stack = useColumns<WorkspaceColumn>(workspace, [`chat:${mainChatId}`]);
   const { columns, open, close, closeWhere, addIdentity } = stack;
   const mainChatIdRef = useRef(mainChatId);
   mainChatIdRef.current = mainChatId;
@@ -697,9 +711,10 @@ export const ChatWorkspace = ({
     setQuoteFocus({ ...current, missed: true });
   };
   /** ノートペインを開いた元の会話・回答（カラム key ごと。#557）。 */
-  const [pageSources, setPageSources] = useState<
-    Readonly<Record<string, NoteSource | undefined>>
-  >({});
+  const [pageSources, setPageSources] = useColumnData<NoteSource>(
+    workspace,
+    "sources",
+  );
   /** ノートからメインの会話へ送る「追加」「分岐」の指示（#557）。 */
   const [mainNoteAsk, setMainNoteAsk] = useState<NoteAskRequest>();
   /** ノートからサイドチャットへ送る「追加」「分岐」の指示（カラム key ごと。#557）。 */
@@ -737,7 +752,7 @@ export const ChatWorkspace = ({
         setPageSources((current) => ({ ...current, [key]: nextSource }));
       }
     },
-    [open, originChatIdOf],
+    [open, originChatIdOf, setPageSources],
   );
   /**
    * ノートの「元のチャットに追加」「元のチャットから分岐」（#557）。
@@ -796,9 +811,10 @@ export const ChatWorkspace = ({
     setSideNoteAsks((current) => ({ ...current, [reopened]: request }));
   };
   /** ノートから開いたサイドチャットに渡す引用（ノート ID ごと。#651）。 */
-  const [wikiQuotes, setWikiQuotes] = useState<
-    Readonly<Record<string, WikiPageQuote | undefined>>
-  >({});
+  const [wikiQuotes, setWikiQuotes] = useColumnData<WikiPageQuote>(
+    workspace,
+    "quotes",
+  );
   const [composerFocus, setComposerFocus] = useState<{
     key: string;
     request: number;
@@ -1045,6 +1061,10 @@ export const ChatWorkspace = ({
             defaultTaskId={props.chat.taskId}
             taskContextFor={props.taskContextFor}
             liveConversation={chatById?.(sideChats[column.key])}
+            rememberedConversationId={column.conversationId}
+            onRememberConversation={(id) =>
+              stack.rememberConversation(column.key, id)
+            }
             onConversation={conversationCallback(column.key)}
             onChatChange={props.onChatChange}
             onLocateQuoteElsewhere={(quote, chat) =>

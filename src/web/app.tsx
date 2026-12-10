@@ -1951,6 +1951,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                       loadError={wiki.loadError}
                       refresh={wiki.refresh}
                       taskId={task.id}
+                      wikiId={wikiId}
                       taskName={task.name}
                       wikiName={wikiName}
                       environmentWiki={environmentWiki}
