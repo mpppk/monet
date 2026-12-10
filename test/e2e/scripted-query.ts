@@ -913,7 +913,12 @@ export const createScriptedQuery = (): QueryFunction => {
       } else if (text.includes("<answer-summary>")) {
         const answer = /<answer>\n([\s\S]*?)\n<\/answer>/.exec(text)?.[1] ?? "";
         // 回答の文言を繰り返すと、画面上で回答の本文と区別できなくなるので文字数だけ使う
-        yield* textMessage([`要約（${[...answer].length} 文字の回答）`], 0);
+        const summary = text.includes(
+          "<question>\n要約が長くなる質問\n</question>",
+        )
+          ? "再送が発生したときに二重処理を避けるには、最初の要求で発行した識別子をすべての再送で使い、識別子と処理結果を同じトランザクションで保存します。最後に照合手順を確認します。"
+          : `要約（${[...answer].length} 文字の回答）`;
+        yield* textMessage([summary], 0);
       } else if (text === "同じタスクの作業サマリを読む") {
         const result = await callTool("task", "list_task_threads", {});
         if (result === undefined || result.isError === true) {
