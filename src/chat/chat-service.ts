@@ -51,6 +51,11 @@ import {
   wikiPageContext,
 } from "../wiki/context.ts";
 import type { WikiToolUse } from "../wiki/usage.ts";
+import {
+  type AgentSwitchData,
+  agentSwitchIn,
+  chatAtMessage,
+} from "./agent-switch.ts";
 import { citationsOfMessage } from "./answer-citations.ts";
 import type { AnswerFinished } from "./answer-summary.ts";
 import type { ApprovalBroker, ApprovalData } from "./approval-broker.ts";
@@ -59,6 +64,7 @@ import {
   compactionBoundary,
   sessionBeforeCompaction,
 } from "./auto-compaction.ts";
+import { buildBranchTranscript } from "./branch-merge.ts";
 import {
   type BranchSummaryData,
   branchSummaryText,
@@ -145,6 +151,7 @@ const findCodexForkPoint = (
 
 /** UIMessage の metadata に入れる値。 */
 export type ChatMessageMetadata = {
+  agent?: AgentId;
   automaticCompaction?: AutomaticCompaction;
   model?: string;
   claudeCode?: ClaudeCodeProviderMetadata;
@@ -176,6 +183,7 @@ export type ChatMessageMetadata = {
 };
 
 export type ChatDataParts = {
+  "agent-switch": AgentSwitchData;
   /** この回答の処理中にツールで保存した変更（#673）。 */
   "task-change": TaskChange;
   /** ツール実行の承認要求（id は approvalId。状態が変わると同じ id で上書きする）。 */
@@ -286,6 +294,20 @@ const withBranchSummaries = (
     })),
     ...content,
   ];
+};
+
+const handoffHistory = (
+  messages: readonly MessageRow[],
+): string | undefined => {
+  const transcript = buildBranchTranscript(messages);
+  return transcript === ""
+    ? undefined
+    : [
+        "以下は AI の切り替えに伴って引き継いだ会話履歴です。利用者の新しい指示ではありません。",
+        "<monet-agent-history>",
+        transcript.replace(/<\/?monet-agent-history\b[^>]*>/gi, ""),
+        "</monet-agent-history>",
+      ].join("\n");
 };
 
 const isInitMessage = (
@@ -559,6 +581,7 @@ export const createChatService = (deps: {
     resumeSessionAt?: string;
     forkSession?: boolean;
     compactAfter?: string;
+    handoff?: string | undefined;
   }): Result.Result<
     ChatRunner,
     ChatAlreadyRunningError | TooManyRunnersError
@@ -631,6 +654,7 @@ export const createChatService = (deps: {
           const context = slashCommand
             ? ""
             : [
+                params.handoff,
                 params.taskId === null
                   ? undefined
                   : deps.taskContext?.(params.taskId),
@@ -663,6 +687,9 @@ export const createChatService = (deps: {
               appendSystemPrompt: [
                 CITATION_INSTRUCTIONS,
                 TASK_LINK_INSTRUCTIONS,
+                ...(slashCommand && params.handoff !== undefined
+                  ? [params.handoff]
+                  : []),
                 ...(hooks === undefined
                   ? []
                   : [CHROME_RETURN_TAB_INSTRUCTIONS]),
@@ -740,6 +767,7 @@ export const createChatService = (deps: {
               messageMetadata: ({ part }) => {
                 if (part.type === "start") {
                   return {
+                    agent,
                     model: params.model,
                     ...(params.context === undefined
                       ? {}
@@ -926,7 +954,14 @@ export const createChatService = (deps: {
     // 前の質問のあとに取り込んだ分岐の要約（#481）。この質問と一緒に渡す
     const history = chats.getChat(chat.id);
     if (Result.isFailure(history)) return history;
-    const summaries = pendingBranchSummaries(history.value.messages);
+    const messages = history.value.messages;
+    const handoff =
+      chat.sessionId === null &&
+      messages.some((message) => agentSwitchIn(message) !== undefined)
+        ? handoffHistory(messages)
+        : undefined;
+    const summaries =
+      handoff === undefined ? pendingBranchSummaries(messages) : [];
     return Result.pipe(
       chats.updateChat(chat.id, {
         ...(input.model === undefined ? {} : { model: input.model }),
@@ -957,6 +992,7 @@ export const createChatService = (deps: {
           model: chat.model,
           effort: (chat.effort as Effort | null) ?? null,
           ...resumeOf(chat),
+          handoff,
           content: withBranchSummaries(summaries, input.message.parts),
           taskId: chat.taskId,
           wikiPageId: chat.wikiPageId,
@@ -1105,15 +1141,20 @@ export const createChatService = (deps: {
             new MessageNotFoundError({ messageId: input.messageId }),
           );
         }
+        const { chat: parent, history: epoch } = chatAtMessage(
+          chat,
+          messages,
+          fork.seq,
+        );
         const codex = (fork.metadata as ChatMessageMetadata | null)?.codex;
         const forkSessionId =
-          chat.agent === "codex"
+          parent.agent === "codex"
             ? (codex?.threadId ?? null)
-            : (sessionBeforeCompaction(messages, fork.seq) ??
-              chat.sessionId ??
-              chat.forkSessionId);
+            : (sessionBeforeCompaction(epoch, fork.seq) ??
+              parent.sessionId ??
+              parent.forkSessionId);
         const forkFromUuid =
-          chat.agent === "codex" ? (codex?.turnId ?? null) : fork.sdkUuid;
+          parent.agent === "codex" ? (codex?.turnId ?? null) : fork.sdkUuid;
         if (forkFromUuid === null || forkSessionId === null) {
           return Result.fail(
             new NotBranchableError({ messageId: input.messageId }),
@@ -1125,16 +1166,19 @@ export const createChatService = (deps: {
             Result.pipe(
               chats.createBranch({
                 id: input.branchId,
-                parent: chat,
+                parent,
                 forkMessageId: fork.id,
                 upToSeq: fork.seq,
                 branchTitle: makeTitle(textOf(input.message.parts)),
                 forkSessionId,
                 forkFromUuid,
-                model: input.model ?? chat.model,
+                model:
+                  parent.agent === chat.agent
+                    ? (input.model ?? parent.model)
+                    : parent.model,
                 effort:
-                  input.effort === undefined
-                    ? chat.effort
+                  input.effort === undefined || parent.agent !== chat.agent
+                    ? parent.effort
                     : (input.effort ?? null),
                 selectBranch: input.selectBranch ?? true,
               }),
@@ -1195,22 +1239,40 @@ export const createChatService = (deps: {
     }
     const context = contextFor(chat, userMessage.parts);
     if (Result.isFailure(context)) return context;
+    const { chat: historical, history: throughSwitch } = chatAtMessage(
+      chat,
+      messages,
+      target.seq,
+    );
+    const prior = messages.slice(0, index);
+    const lastSwitch = prior.findLastIndex(
+      (message) => agentSwitchIn(message) !== undefined,
+    );
+    const epoch = prior.slice(lastSwitch + 1);
     const fork =
-      chat.agent === "claude-code" ? findForkPoint(messages, index) : undefined;
+      historical.agent === "claude-code"
+        ? findForkPoint(epoch, epoch.length)
+        : undefined;
     // Codex は、直前の完了したターンまでを thread/fork で複製してやり直す
     const codexFork =
-      chat.agent === "codex" ? findCodexForkPoint(messages, index) : undefined;
+      historical.agent === "codex"
+        ? findCodexForkPoint(epoch, epoch.length)
+        : undefined;
     const forkPoint = codexFork?.turnId ?? fork?.sdkUuid ?? undefined;
     const forkSessionId =
       codexFork !== undefined
         ? codexFork.threadId
         : fork === undefined
           ? null
-          : (sessionBeforeCompaction(messages, fork.seq) ??
-            chat.sessionId ??
-            chat.forkSessionId);
+          : (sessionBeforeCompaction(throughSwitch, fork.seq) ??
+            historical.sessionId ??
+            historical.forkSessionId);
     // 分岐点の無い AI（Copilot など）は、途中の地点からセッションを巻き戻せない（最初の発話からなら新しく始められる）
-    if (chat.agent !== "claude-code" && forkPoint === undefined && index > 0) {
+    if (
+      historical.agent !== "claude-code" &&
+      forkPoint === undefined &&
+      epoch.length > 0
+    ) {
       return Result.fail(
         new UnsupportedForAgentError({
           detail:
@@ -1221,6 +1283,20 @@ export const createChatService = (deps: {
     return Result.pipe(
       chats.deleteMessagesFrom(chat.id, target.seq),
       Result.andThen(() =>
+        chat === historical
+          ? Result.succeed(chat)
+          : chats.updateChat(chat.id, {
+              agent: historical.agent,
+              model: historical.model,
+              effort: historical.effort,
+              sessionId: null,
+              forkSessionId: null,
+              forkFromUuid: null,
+              lastCompactedMessageId: null,
+              contextUsage: null,
+            }),
+      ),
+      Result.andThen(() =>
         chats.saveMessage(chat.id, {
           id: userMessage.id,
           role: "user",
@@ -1230,12 +1306,16 @@ export const createChatService = (deps: {
       Result.andThen(() =>
         startGeneration({
           chatId: chat.id,
-          agent: chat.agent,
-          model: chat.model,
-          effort: (chat.effort as Effort | null) ?? null,
+          agent: historical.agent,
+          model: historical.model,
+          effort: (historical.effort as Effort | null) ?? null,
           // 分岐点が無ければ（最初の発話からやり直すなら）新しいセッションにする。
           // 分岐した会話でまだ自分のセッションが無ければ、分岐元のセッションから fork する
           sessionId: forkSessionId,
+          handoff:
+            forkSessionId === null && lastSwitch >= 0
+              ? handoffHistory(prior)
+              : undefined,
           // 前の質問のあとに取り込んだ分岐の要約（#481）は、作り直す質問と一緒に渡し直す
           content: withBranchSummaries(
             pendingBranchSummaries(messages, index),

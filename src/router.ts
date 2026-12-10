@@ -2659,10 +2659,7 @@ export const router = {
         );
         return { chatId: runner.chatId };
       }),
-    /**
-     * 会話に使う AI を変える（#265）。最初の送信の前（メッセージもセッションも無い会話）だけ変えられる。
-     * モデルと effort も、選んだ AI のものに変える。
-     */
+    /** 送信の合間に会話に使う AI を変える（#679）。 */
     setAgent: base
       .input(
         chatId.extend({
@@ -2671,31 +2668,46 @@ export const router = {
           effort: z.string().min(1).nullable(),
         }),
       )
-      .handler(async ({ context, input }) =>
-        toChatDto(
-          await unwrapForOrpc(
-            Result.pipe(
-              requireAgent(context, input.agent),
-              Result.andThen(() => context.chats.getChat(input.id)),
-              Result.andThen(({ chat, messages }) =>
-                messages.length > 0 || chat.sessionId !== null
-                  ? Result.fail(
-                      new AgentUnavailableError({
-                        detail:
-                          "送信を始めた会話の AI は変えられません。新しいスレッドで選んでください。",
-                      }),
-                    )
-                  : context.chats.updateChat(input.id, {
-                      agent: input.agent,
-                      model: input.model,
-                      effort: input.effort,
-                    }),
-              ),
-            ),
-            ERROR_CODES,
-          ),
-        ),
-      ),
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(requireAgent(context, input.agent), ERROR_CODES);
+        const current = await unwrapForOrpc(
+          context.chats.getChatRow(input.id),
+          ERROR_CODES,
+        );
+        if (current.managesTaskId !== null) {
+          throw new ORPCError("BAD_REQUEST", {
+            message: "タスク管理スレッドでは、設定した既定の AI を使います。",
+          });
+        }
+        const pending = await unwrapForOrpc(
+          context.queue.list(input.id),
+          ERROR_CODES,
+        );
+        if (
+          pending.length > 0 ||
+          context.chatService.isAutomaticallyCompacting(input.id)
+        ) {
+          throw new ORPCError("CONFLICT", {
+            message:
+              "処理中または予約したメッセージがある間は AI を切り替えられません。",
+          });
+        }
+        const changed = await unwrapForOrpc(
+          context.chats.switchAgent(input.id, {
+            agent: input.agent,
+            model: input.model,
+            effort: input.effort,
+          }),
+          ERROR_CODES,
+        );
+        if (changed === undefined) {
+          throw new ORPCError("CONFLICT", {
+            message: "生成中は AI を切り替えられません。",
+          });
+        }
+        context.autoCompaction?.refresh(input.id);
+        return toLiveChatDto(context, changed);
+      }),
     setAutoCompaction: base
       .input(chatId.extend({ enabled: z.boolean() }))
       .handler(async ({ context, input }) => {

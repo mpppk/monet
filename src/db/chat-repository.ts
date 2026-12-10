@@ -16,6 +16,10 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
+import {
+  AGENT_SWITCH_PART,
+  type AgentSwitchData,
+} from "../chat/agent-switch.ts";
 import type { AutomaticCompaction } from "../chat/auto-compaction.ts";
 import type { ChatMessageMetadata } from "../chat/chat-service.ts";
 import {
@@ -131,6 +135,10 @@ export type ChatUpdate = Partial<
     ChatRow,
     | "title"
     | "sessionId"
+    | "forkSessionId"
+    | "forkFromUuid"
+    | "contextUsage"
+    | "lastCompactedMessageId"
     | "model"
     | "effort"
     | "status"
@@ -432,7 +440,7 @@ export const createChatRepository = (db: Db) => {
           }[]
         >();
         if (chatIds.length === 0) return observed;
-        const cacheJson = sql<string>`coalesce(
+        const cacheJson = sql<string | null>`coalesce(
           json_extract(${messages.metadata}, '$.promptCache'),
           json_extract(${messages.metadata}, '$.claudeCode.promptCache')
         )`;
@@ -449,12 +457,16 @@ export const createChatRepository = (db: Db) => {
             and(
               inArray(messages.chatId, [...chatIds]),
               eq(messages.role, "assistant"),
-              sql`${cacheJson} is not null`,
+              sql`(${cacheJson} is not null or json_extract(${messages.metadata}, '$.agentSwitch') = 1)`,
             ),
           )
           .orderBy(asc(messages.chatId), asc(messages.seq))
           .all();
         for (const row of rows) {
+          if (row.cache === null) {
+            observed.delete(row.chatId);
+            continue;
+          }
           const list = observed.get(row.chatId) ?? [];
           list.push({
             cache: JSON.parse(row.cache) as
@@ -468,6 +480,75 @@ export const createChatRepository = (db: Db) => {
       }),
 
     getChatRow,
+
+    /** 生成なしで AI を切り替え、元のセッションと切り替え位置を同じトランザクションで記録する。 */
+    switchAgent: (
+      chatId: string,
+      settings: Pick<ChatRow, "agent" | "model" | "effort">,
+    ): Result.Result<ChatRow | undefined, DatabaseError> =>
+      run(() =>
+        db.transaction(
+          (tx) => {
+            const chat = tx
+              .select()
+              .from(chats)
+              .where(eq(chats.id, chatId))
+              .get();
+            if (
+              chat === undefined ||
+              chat.status === "running" ||
+              chat.status === "awaiting_approval"
+            )
+              return undefined;
+            if (chat.agent === settings.agent) return chat;
+            const hasMessages =
+              tx
+                .select({ id: messages.id })
+                .from(messages)
+                .where(eq(messages.chatId, chatId))
+                .limit(1)
+                .get() !== undefined;
+            if (hasMessages) {
+              const change: AgentSwitchData = {
+                from: {
+                  agent: chat.agent,
+                  model: chat.model,
+                  effort: chat.effort,
+                  sessionId: chat.sessionId,
+                  forkSessionId: chat.forkSessionId,
+                },
+                to: settings.agent,
+              };
+              tx.insert(messages)
+                .values({
+                  id: crypto.randomUUID(),
+                  chatId,
+                  role: "assistant",
+                  seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${chatId})`,
+                  parts: [{ type: AGENT_SWITCH_PART, data: change }],
+                  metadata: { agentSwitch: true },
+                })
+                .run();
+            }
+            return tx
+              .update(chats)
+              .set({
+                ...settings,
+                sessionId: null,
+                forkSessionId: null,
+                forkFromUuid: null,
+                contextUsage: null,
+                lastCompactedMessageId: null,
+                autoCompact: initialAutoCompaction(tx, settings.agent),
+                updatedAt: new Date(),
+              })
+              .where(eq(chats.id, chatId))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
+      ),
 
     getChat: (
       chatId: string,
