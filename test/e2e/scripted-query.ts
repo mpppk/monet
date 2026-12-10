@@ -843,6 +843,18 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
+      } else if (text.startsWith("<task-retitle>")) {
+        const { name, progressNote } = JSON.parse(
+          text.split("\n")[1] ?? "{}",
+        ) as {
+          name: string;
+          progressNote: string;
+        };
+        await sleep(1500);
+        if (name === "タイトル生成の失敗") {
+          throw new Error("タスクのタイトルを生成できませんでした（台本）");
+        }
+        yield* textMessage([`「${progressNote}の最終確認」`], 0);
       } else if (text.includes("<thread-retitle>")) {
         const questions = [
           ...text.matchAll(/<turn role="user">\n([\s\S]*?)\n<\/turn>/g),

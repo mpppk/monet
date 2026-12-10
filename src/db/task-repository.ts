@@ -571,6 +571,22 @@ export const createTaskRepository = (
       Result.andThen((row) => requireTask(row, taskId)),
     ),
 
+  /** 生成中に利用者が名前を変えたタスクには、生成した名前を上書きしない。 */
+  renameTaskIf: (
+    taskId: string,
+    expectedName: string,
+    name: string,
+  ): Result.Result<boolean, DatabaseError> =>
+    run(
+      () =>
+        db
+          .update(tasks)
+          .set({ name, updatedAt: new Date() })
+          .where(and(eq(tasks.id, taskId), eq(tasks.name, expectedName)))
+          .returning({ id: tasks.id })
+          .get() !== undefined,
+    ),
+
   updateDescription: (
     taskId: string,
     description: string,

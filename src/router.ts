@@ -132,6 +132,7 @@ import {
   SKILL_NAME_PATTERN,
   type TaskEventService,
 } from "./task/task-events.ts";
+import type { TaskRetitler } from "./task/title.ts";
 import { USAGE_KINDS } from "./usage/kinds.ts";
 import { breakdownUsage, summarizeUsage } from "./usage/usage.ts";
 import { version } from "./version.ts";
@@ -219,6 +220,8 @@ export type RouterContext = {
   branchMerger?: BranchMerger | undefined;
   /** スレッドのタイトルを AI で付け直す（#547）。無ければ付け直せない。 */
   threadRetitler?: ThreadRetitler | undefined;
+  /** タスクのタイトルを AI で付け直す（#684）。 */
+  taskRetitler?: TaskRetitler | undefined;
   /** SQLite データの定期自動バックアップ（#649）。 */
   autoBackup?: AutoBackupService | undefined;
 };
@@ -323,6 +326,8 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   BranchSummaryError: "SERVICE_UNAVAILABLE",
   NothingToTitleError: "BAD_REQUEST",
   ThreadTitleError: "SERVICE_UNAVAILABLE",
+  TaskTitleError: "SERVICE_UNAVAILABLE",
+  TaskTitleRunningError: "CONFLICT",
   EmptyFeedbackCommentError: "BAD_REQUEST",
 };
 
@@ -1607,6 +1612,17 @@ export const router = {
           ),
         ),
       ),
+    generateTitle: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const retitle = context.taskRetitler;
+        if (retitle === undefined) {
+          throw new ORPCError("SERVICE_UNAVAILABLE", {
+            message: "タスクのタイトルを生成できません。",
+          });
+        }
+        return unwrapForOrpc(await retitle(input.id), ERROR_CODES);
+      }),
     updateDescription: base
       .input(z.object({ id: z.string().min(1), description: taskDescription }))
       .handler(async ({ context, input }) =>
