@@ -1001,6 +1001,36 @@ export const createScriptedQuery = (): QueryFunction => {
           ["保存済みの内容を変更する必要はありませんでした。"],
           0,
         );
+      } else if (text === "Cosense と Slack に書いて") {
+        const project = "https://scrapbox.io/e2e-notes";
+        yield* fakeToolCall(
+          "Bash",
+          {
+            command: `printf '%s' '議事録' | cosense previewEdit --new ${project}`,
+          },
+          "previewId: pv-1\nstatus: create\nproject: e2e-notes\ntitle: 議事録\nops:\n> 議事録",
+        );
+        yield* fakeToolCall(
+          "Bash",
+          { command: `cosense submitEdit ${project} pv-1` },
+          `commitId: c1\ntitle:    議事録\nurl:      ${project}/%E8%AD%B0%E4%BA%8B%E9%8C%B2\nreadableLink: ${project}/議事録`,
+        );
+        yield* fakeToolCall(
+          "mcp__claude_ai_Slack__slack_send_message_draft",
+          { channel_id: "C1", message: "議事録を書きました" },
+          JSON.stringify({
+            channel_link: "https://example.slack.com/archives/C1",
+            channel_info: { channel_id: "C1", name: "dev-team", is_dm: false },
+          }),
+        );
+        yield* fakeToolCall(
+          "mcp__claude_ai_Slack__slack_send_message",
+          { channel_id: "C1", message: "議事録を書きました" },
+          JSON.stringify({
+            message_link: "https://example.slack.com/archives/C1/p1",
+          }),
+        );
+        yield* textMessage(["議事録を書いて共有しました。"], 0);
       } else if (text === "履歴の確認用タスクを削除") {
         yield* toolCall("task", "delete_task", {});
         yield* textMessage(["不要になったタスクを整理しました。"], 0);

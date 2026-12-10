@@ -2,6 +2,11 @@ import { Circle, History } from "lucide-react";
 import { type ReactNode, useContext, useId, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type { TaskChange, TaskUpdateField } from "../../task/changes.ts";
+import {
+  type ExternalChange,
+  externalChangeContext,
+  externalChangesOfPart,
+} from "../lib/external-changes.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
 import { formatDateTime, TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { isHttpUrl } from "./task-links.tsx";
@@ -139,29 +144,102 @@ const ChangeText = ({ change }: { change: TaskChange }) => {
   );
 };
 
-const taskChangesOf = (message: ChatUIMessage) =>
-  message.parts
-    .filter((part) => part.type === "data-task-change")
-    .map((part) => ({ id: `${message.id}-${part.id}`, data: part.data }));
+const COSENSE_ACTIONS = {
+  create: "を作成",
+  update: "を更新",
+  edit: "を編集",
+  delete: "を削除",
+} as const;
 
-const TaskChangeList = ({
-  changes,
+const ExternalLink = ({
+  url,
+  children,
 }: {
-  changes: ReturnType<typeof taskChangesOf>;
-}) => {
+  url: string | undefined;
+  children: ReactNode;
+}) =>
+  url !== undefined && isHttpUrl(url) ? (
+    <a className={LINK_STYLE} href={url} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  ) : (
+    children
+  );
+
+const ExternalChangeText = ({ change }: { change: ExternalChange }) => {
+  if (change.kind === "cosense") {
+    const where =
+      change.project === undefined ? "Cosense" : `Cosense（${change.project}）`;
+    return (
+      <>
+        {where}のページ「
+        <ExternalLink url={change.url}>{change.title}</ExternalLink>」
+        {COSENSE_ACTIONS[change.action]}
+        {change.previousTitle !== undefined &&
+          `（タイトルを「${change.previousTitle}」から変更）`}
+      </>
+    );
+  }
+  const channel =
+    change.channel === null
+      ? "DM"
+      : change.channel === undefined
+        ? undefined
+        : `#${change.channel}`;
+  // 「Slack の #dev-team に」のように、英数字で終わるときは「に」の前を空ける
+  const where = `Slack${channel === undefined ? "" : ` の ${channel}`}${
+    change.threadReply ? " のスレッド" : ""
+  }`.replace(/[\x21-\x7e]$/, "$& ");
+  return change.action === "draft" ? (
+    <>
+      {where}に<ExternalLink url={change.url}>下書き</ExternalLink>を作成
+    </>
+  ) : (
+    <>
+      {where}に<ExternalLink url={change.url}>メッセージ</ExternalLink>を送信
+    </>
+  );
+};
+
+type AnswerChange =
+  | { id: string; kind: "task"; data: TaskChange }
+  | { id: string; kind: "external"; data: ExternalChange };
+
+/** 回答で確定した変更（monet のタスクと、外部のサービス）を、起きた順に並べる。 */
+const answerChangesOf = (message: ChatUIMessage): AnswerChange[] => {
+  const context = externalChangeContext(message.parts);
+  return message.parts.flatMap((part, index): AnswerChange[] => {
+    if (part.type === "data-task-change") {
+      return [
+        { id: `${message.id}-${part.id}`, kind: "task", data: part.data },
+      ];
+    }
+    return externalChangesOfPart(part, context).map((data, n) => ({
+      id: `${message.id}-${index}-${n}`,
+      kind: "external",
+      data,
+    }));
+  });
+};
+
+const ChangeList = ({ changes }: { changes: readonly AnswerChange[] }) => {
   if (changes.length === 0) return null;
   return (
     <ul
-      aria-label="タスクの変更"
+      aria-label="回答での変更"
       className="ml-1.5 flex flex-col gap-1.5 border-l py-1 text-muted-foreground text-sm"
     >
-      {changes.map((part) => (
-        <li className="relative pl-4 [overflow-wrap:anywhere]" key={part.id}>
+      {changes.map((change) => (
+        <li className="relative pl-4 [overflow-wrap:anywhere]" key={change.id}>
           <Circle
             aria-hidden
             className="absolute top-1 -left-1.5 size-3 rounded-full bg-background p-0.5"
           />
-          <ChangeText change={part.data} />
+          {change.kind === "task" ? (
+            <ChangeText change={change.data} />
+          ) : (
+            <ExternalChangeText change={change.data} />
+          )}
         </li>
       ))}
     </ul>
@@ -169,7 +247,7 @@ const TaskChangeList = ({
 };
 
 export const AnswerTaskChanges = ({ message }: { message: ChatUIMessage }) => (
-  <TaskChangeList changes={taskChangesOf(message)} />
+  <ChangeList changes={answerChangesOf(message)} />
 );
 
 export const CollapsedAnswerActions = ({
@@ -181,7 +259,7 @@ export const CollapsedAnswerActions = ({
 }) => {
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const changes = answers.flatMap(taskChangesOf);
+  const changes = answers.flatMap(answerChangesOf);
   return (
     <>
       <div className="flex items-center gap-1 empty:hidden">
@@ -203,7 +281,7 @@ export const CollapsedAnswerActions = ({
       </div>
       {changes.length > 0 && (
         <div id={listId} hidden={!open}>
-          {open && <TaskChangeList changes={changes} />}
+          {open && <ChangeList changes={changes} />}
         </div>
       )}
     </>
