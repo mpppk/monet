@@ -1420,13 +1420,21 @@ export const createChatService = (deps: {
   };
 
   const compactAutomatically = (
-    chat: ChatRow,
+    candidate: ChatRow,
     target: {
       answerId: string;
       sessionId: string;
       assistantUuid: string | undefined;
     },
   ): boolean => {
+    const current = chats.getChatRow(candidate.id);
+    if (
+      Result.isFailure(current) ||
+      !chats.canAutoCompact(current.value) ||
+      current.value.sessionId !== target.sessionId
+    )
+      return false;
+    const chat = current.value;
     const command = "/compact";
     const result = startGeneration({
       chatId: chat.id,

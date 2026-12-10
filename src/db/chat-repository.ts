@@ -321,6 +321,41 @@ export const createChatRepository = (db: Db) => {
           .all(),
       ),
 
+    listAutoCompactionChatsOfTask: (taskId: string) =>
+      run(() =>
+        db
+          .select({ id: chats.id })
+          .from(chats)
+          .where(and(eq(chats.taskId, taskId), eq(chats.autoCompact, true)))
+          .all(),
+      ),
+
+    canAutoCompact: (chat: ChatRow): boolean => {
+      if (
+        !chat.autoCompact ||
+        chat.archivedAt !== null ||
+        chat.branchArchivedAt !== null
+      ) {
+        return false;
+      }
+      const { taskId } = chat;
+      if (taskId === null) return true;
+      const activeTask = run(() =>
+        db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.id, taskId),
+              isNull(tasks.archivedAt),
+              ne(tasks.status, "done"),
+            ),
+          )
+          .get(),
+      );
+      return Result.isSuccess(activeTask) && activeTask.value !== undefined;
+    },
+
     /** タイトルと会話の本文を、スレッドごとに検索する。本文そのものは結果に含めない。 */
     searchThreadGroups: (input: {
       query?: string | undefined;

@@ -249,6 +249,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       // タスクの更新イベント（#313）。積んだらすぐ送る（送る仕組みは下で作る）
       const taskEventSettings = createTaskEventSettingsRepository(db);
       let dispatchTaskEvents: ((chatId: string) => void) | undefined;
+      let refreshTaskCompaction: ((taskId: string) => void) | undefined;
       // タスク管理スレッドはタスクごとに作る（#391）
       const publishTaskEvent = createTaskEventPublisherForDb(db, {
         settings: taskEventSettings.get,
@@ -257,7 +258,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onQueued: (chatId) => dispatchTaskEvents?.(chatId),
       });
       const tasks = createTaskRepository(db, {
-        onProgressSaved: publishTaskEvent,
+        onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
+        onProgressSaved: (before, after, origin) => {
+          if ((before.status === "done") !== (after.status === "done")) {
+            refreshTaskCompaction?.(after.id);
+          }
+          publishTaskEvent(before, after, origin);
+        },
       });
       const environments = createEnvironmentRepository(db);
       // 移行で作った、会話の無かった環境は、起動したディレクトリを使う
@@ -797,6 +804,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         queue,
         start: chatService.compactAutomatically,
       });
+      refreshTaskCompaction = autoCompaction.refreshTask;
       const preferences = createPreferencesRepository(db);
       const routineRepository = createRoutineRepository(db);
       const routineScheduler = createRoutineScheduler({
