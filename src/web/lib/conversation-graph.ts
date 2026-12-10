@@ -226,10 +226,11 @@ export const buildConversationGraph = ({
       );
       if (pending.length === 0) continue;
       const forkLabel = fork.question ? `「${fork.question}」` : "分岐元の回答";
+      // 分岐点は分岐元の会話と同じ列に置き、分岐先の会話を 1 列右に置く。
       items.push({
         key: fork.forkKey,
         parentKey: key,
-        depth: depth + 1,
+        depth,
         kind: "fork",
         label: forkLabel,
         onPath: false,
@@ -244,7 +245,7 @@ export const buildConversationGraph = ({
         });
       }
       for (const branch of pending) {
-        visitChat(branch, fork.forkKey, depth + 2);
+        visitChat(branch, fork.forkKey, depth + 1);
       }
     }
     return node;
