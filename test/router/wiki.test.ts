@@ -641,7 +641,7 @@ describe("タスク限定ノートからの質問（#442）", () => {
     parts: [{ type: "text", text }],
   });
 
-  test("Wiki の無いタスクでも、選んだノートを ID で参照して回答し、会話はタスクとノートごとに 1 つ", async () => {
+  test("Wiki の無いタスクでも、同じノートに複数の会話を作り、ID で会話を続けられる（#699）", async () => {
     const { client, calls, wiki } = await setup();
     const environment = await client.environments.create({
       name: "Wiki なし",
@@ -680,16 +680,27 @@ describe("タスク限定ノートからの質問（#442）", () => {
       "task",
     ]);
 
-    // 同じタスクの別スレッドから質問しても、同じ会話を続ける
+    // 新しい質問は別の会話にできる。既存の会話を続けるときは会話 ID を指定する。
     const again = await client.wiki.ask({
       ...target,
       message: message("もう少し詳しく"),
     });
-    expect(again.chatId).toBe(chatId);
+    expect(again.chatId).not.toBe(chatId);
     await drain(await client.chat.reconnect(again));
-    expect(calls[1]?.options?.resume).toBeString();
-    expect((await textsOf(calls[1]?.prompt))[0]).toContain("タスク限定の本文");
-    const saved = await client.wiki.chat(target);
+    expect(calls[1]?.options?.resume).toBeUndefined();
+    const listed = await client.wiki.chats(target);
+    expect(listed.map((chat) => chat.id).sort()).toEqual(
+      [chatId, again.chatId].sort(),
+    );
+    expect(
+      (await client.wiki.chat({ ...target, chatId: again.chatId }))?.messages,
+    ).toHaveLength(2);
+    await drain(
+      await client.chat.send({ chatId, message: message("最初の質問の続き") }),
+    );
+    expect(calls[2]?.options?.resume).toBeString();
+    expect((await textsOf(calls[2]?.prompt))[0]).toContain("タスク限定の本文");
+    const saved = await client.wiki.chat({ ...target, chatId });
     expect(saved?.messages.map((entry) => entry.role)).toEqual([
       "user",
       "assistant",

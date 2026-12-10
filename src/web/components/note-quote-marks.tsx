@@ -27,7 +27,7 @@ export type NoteQuoteMarks = {
   /** サイドチャットで質問・回答があるたびに変わる値（質問を読み直す）。 */
   revision?: number | undefined;
   /** 下線を押したとき、ノートについての会話（サイドチャット）を開く。 */
-  onOpen?: (() => void) | undefined;
+  onOpen?: ((chatId: string) => void) | undefined;
 };
 
 /** 生成中の質問があるあいだ、会話を読み直す間隔。 */
@@ -35,7 +35,10 @@ const POLL_MS = 1500;
 /** 質問を送った直後は会話ができるまで時間がかかるので、生成中でなくても何度か読み直す。 */
 const POLL_TIMES_AFTER_ACTIVITY = 5;
 
-type Entry = { range: Range; question: string; generating: boolean };
+type ConversationQuote = NoteQuote & { chatId: string };
+type Entry = Omit<ConversationQuote, "range" | "text" | "messageId"> & {
+  range: Range;
+};
 
 /**
  * ノートの本文の、引用して質問した範囲（#359）。メインのチャットの回答と同じく紫の破線を引き、
@@ -62,7 +65,7 @@ export const useNoteQuoteMarks = (
   const revision = marks?.revision ?? 0;
   const [loaded, setLoaded] = useState<{
     pageId: string;
-    quotes: NoteQuote[];
+    quotes: ConversationQuote[];
   }>();
   const firstRevision = useRef(revision);
   useEffect(() => {
@@ -78,14 +81,16 @@ export const useNoteQuoteMarks = (
     const load = async () => {
       times++;
       const result = await api.wiki
-        .chat({ taskId, pageId })
+        .quoteQuestions({ taskId, pageId })
         .catch(() => undefined);
       if (!active) return;
       if (result !== undefined) {
-        const quotes =
-          result === null
-            ? []
-            : noteQuotesOf(pageId, result.chat, result.messages);
+        const quotes = result.flatMap(({ chat, messages }) =>
+          noteQuotesOf(pageId, chat, messages).map((quote) => ({
+            ...quote,
+            chatId: chat.id,
+          })),
+        );
         setLoaded((current) =>
           current?.pageId === pageId &&
           JSON.stringify(current.quotes) === JSON.stringify(quotes)
@@ -93,8 +98,7 @@ export const useNoteQuoteMarks = (
             : { pageId, quotes },
         );
       }
-      const busy =
-        result?.chat != null && isGeneratingStatus(result.chat.status);
+      const busy = result?.some(({ chat }) => isGeneratingStatus(chat.status));
       if (busy || times < minTimes) {
         timer = setTimeout(() => void load(), POLL_MS);
       }
@@ -120,7 +124,7 @@ export const useNoteQuoteMarks = (
   useEffect(() => {
     const root = body.current?.querySelector("[data-wiki-page-body]");
     if (root == null || !("highlights" in CSS)) return;
-    const quotes = JSON.parse(quoteKey) as NoteQuote[];
+    const quotes = JSON.parse(quoteKey) as ConversationQuote[];
     const highlighter = createQuoteHighlighter(root);
     let frame = 0;
     const update = () => {
@@ -129,7 +133,14 @@ export const useNoteQuoteMarks = (
         const range = findQuoteRange(root, quote);
         return range === undefined
           ? []
-          : [{ range, question: quote.question, generating: quote.generating }];
+          : [
+              {
+                range,
+                question: quote.question,
+                generating: quote.generating,
+                chatId: quote.chatId,
+              },
+            ];
       });
       highlighter.set(entries.current);
     };
@@ -196,13 +207,14 @@ export const useNoteQuoteMarks = (
         ) {
           return;
         }
-        if (
-          onOpen !== undefined &&
-          quoteAtPoint(entries.current, event.clientX, event.clientY) !==
-            undefined
-        ) {
+        const entry = quoteAtPoint(
+          entries.current,
+          event.clientX,
+          event.clientY,
+        );
+        if (onOpen !== undefined && entry !== undefined) {
           setHovered(undefined);
-          onOpen();
+          onOpen(entry.chatId);
         }
       },
     },

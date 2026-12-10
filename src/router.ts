@@ -1972,22 +1972,61 @@ export const router = {
       }),
   },
   wiki: {
+    chats: base
+      .input(wikiChatTarget)
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            context.chats.listWikiChats(input.taskId, input.pageId),
+            ERROR_CODES,
+          )
+        ).map(toChatDto),
+      ),
+    /** ノート本文に引用箇所を表示するため、会話ごとに質問を返す。 */
+    quoteQuestions: base
+      .input(wikiChatTarget)
+      .handler(async ({ context, input }) => {
+        const rows = await unwrapForOrpc(
+          context.chats.listWikiChats(input.taskId, input.pageId),
+          ERROR_CODES,
+        );
+        return Promise.all(
+          rows.map(async (row) => {
+            const { chat, messages } = await unwrapForOrpc(
+              context.chats.getChat(row.id),
+              ERROR_CODES,
+            );
+            return {
+              chat: { id: chat.id, status: chat.status },
+              messages: messages
+                .filter(({ role }) => role === "user")
+                .map(toMessageDto),
+            };
+          }),
+        );
+      }),
     /** 削除済みのページからも保存済みの会話を読み込める。 */
-    chat: base.input(wikiChatTarget).handler(async ({ context, input }) => {
-      const row = await unwrapForOrpc(
-        context.chats.getWikiChat(input.taskId, input.pageId),
-        ERROR_CODES,
-      );
-      if (row === undefined) return null;
-      const { chat, messages } = await unwrapForOrpc(
-        context.chats.getChat(row.id),
-        ERROR_CODES,
-      );
-      return {
-        chat: toLiveChatDto(context, chat),
-        messages: messages.map(toMessageDto),
-      };
-    }),
+    chat: base
+      .input(wikiChatTarget.extend({ chatId: z.string().min(1).optional() }))
+      .handler(async ({ context, input }) => {
+        const rows = await unwrapForOrpc(
+          context.chats.listWikiChats(input.taskId, input.pageId),
+          ERROR_CODES,
+        );
+        const row =
+          input.chatId === undefined
+            ? rows[0]
+            : rows.find((chat) => chat.id === input.chatId);
+        if (row === undefined) return null;
+        const { chat, messages } = await unwrapForOrpc(
+          context.chats.getChat(row.id),
+          ERROR_CODES,
+        );
+        return {
+          chat: toLiveChatDto(context, chat),
+          messages: messages.map(toMessageDto),
+        };
+      }),
     /**
      * このタスクでページについて質問した回答から作った Q&A（作った順。#159）。
      * Wiki を共有していても、ほかのタスクの Q&A は返さない。

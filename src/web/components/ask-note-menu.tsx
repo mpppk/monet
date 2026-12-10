@@ -11,6 +11,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -24,6 +25,9 @@ import { Button } from "./ui/button.tsx";
 export type AskNoteActions = {
   /** ノートを参照する新しいチャット（サイドチャット）を開く。 */
   onAskNew?: (() => void) | undefined;
+  continueActions?:
+    | readonly { label: string; onSelect: () => void }[]
+    | undefined;
   /** ノートの参照を開いた元の会話の末尾に続ける入力欄を開く。 */
   onAskAppend?: (() => void) | undefined;
   /** ノートの参照を開いた回答を起点に分岐の入力欄を開く。 */
@@ -38,6 +42,7 @@ export const hasAskNoteActions = (
 ): boolean =>
   actions !== undefined &&
   (actions.onAskNew !== undefined ||
+    (actions.continueActions?.length ?? 0) > 0 ||
     actions.onAskAppend !== undefined ||
     actions.onAskBranch !== undefined ||
     actions.branchDisabledReason !== undefined);
@@ -69,6 +74,7 @@ export const AskNoteMenu = ({
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const internalTriggerRef = useRef<HTMLButtonElement>(null);
   const buttonRef = triggerRef ?? internalTriggerRef;
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -80,6 +86,12 @@ export const AskNoteMenu = ({
       icon: <Sparkles className="size-4 shrink-0" aria-hidden />,
       onSelect: actions.onAskNew,
       title: "ノートを参照するサイドチャットを開きます",
+    });
+  }
+  for (const action of actions.continueActions ?? []) {
+    items.push({
+      ...action,
+      icon: <MessageCircle className="size-4 shrink-0" aria-hidden />,
     });
   }
   if (actions.onAskAppend !== undefined) {
@@ -118,13 +130,49 @@ export const AskNoteMenu = ({
 
   useEffect(() => {
     if (!open) return;
-    itemRefs.current[0]?.focus();
+    itemRefs.current[0]?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const menu = menuRef.current;
+    if (!open || root === null || menu === null) return;
+    const column = root.closest("[data-column]");
+    const stack = root.closest("[data-column-stack]");
+    const place = () => {
+      const anchor = root.getBoundingClientRect();
+      const bounds = column?.getBoundingClientRect();
+      const viewport = stack?.getBoundingClientRect();
+      const left = Math.max(0, bounds?.left ?? 0, viewport?.left ?? 0) + 4;
+      const right =
+        Math.min(
+          window.innerWidth,
+          bounds?.right ?? window.innerWidth,
+          viewport?.right ?? window.innerWidth,
+        ) - 4;
+      const available = Math.max(0, right - left);
+      menu.style.minWidth = `${Math.min(208, available)}px`;
+      menu.style.maxWidth = `${Math.min(352, available)}px`;
+      const width = menu.getBoundingClientRect().width;
+      const aligned = align === "start" ? anchor.left : anchor.right - width;
+      menu.style.left = `${Math.max(left, Math.min(aligned, right - width)) - anchor.left}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(menu);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [align, open]);
 
   if (items.length === 0) return null;
 
@@ -182,14 +230,12 @@ export const AskNoteMenu = ({
       </Button>
       {open && (
         <div
+          ref={menuRef}
           id={menuId}
           role="menu"
           aria-label="質問先を選択"
           tabIndex={-1}
-          className={cn(
-            "absolute top-full z-50 mt-1 flex min-w-52 flex-col rounded-md border bg-background p-1 shadow-md",
-            align === "start" ? "left-0" : "right-0",
-          )}
+          className="absolute top-full z-50 mt-1 flex w-max flex-col rounded-md border bg-background p-1 shadow-md"
           onKeyDown={onMenuKeyDown}
         >
           {items.map((item, index) => (
@@ -204,7 +250,7 @@ export const AskNoteMenu = ({
               aria-disabled={item.disabled === true ? true : undefined}
               title={item.title}
               className={cn(
-                "flex items-center gap-2 whitespace-nowrap rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus:bg-accent",
+                "flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus:bg-accent",
                 item.disabled === true &&
                   "cursor-not-allowed text-muted-foreground hover:bg-transparent",
               )}
@@ -215,7 +261,7 @@ export const AskNoteMenu = ({
               }}
             >
               {item.icon}
-              {item.label}
+              <span className="min-w-0 break-words">{item.label}</span>
             </button>
           ))}
         </div>

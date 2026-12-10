@@ -26,6 +26,13 @@ import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { MIN_SIDE_PANEL_WIDTH } from "../lib/side-panel-width.ts";
 import { cn } from "../lib/utils.ts";
+import {
+  openedWikiChatId,
+  useWikiConversations,
+  wikiChatIdentity,
+  wikiContinueChoices,
+  wikiConversationTitle,
+} from "../lib/wiki-conversations.ts";
 import { AskNoteMenu } from "./ask-note-menu.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
@@ -33,6 +40,7 @@ import { ColumnStack } from "./column-stack.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
+import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 import { WikiHistoryPanel, WikiHistoryToolbar } from "./wiki-history.tsx";
 import {
   WikiOverviewButton,
@@ -49,7 +57,7 @@ type Draft = { title: string; aliases: string; body: string };
 
 /** ノートの右に開くカラム（#248）。 */
 type WikiColumn =
-  | { kind: "chat"; pageId: string }
+  | { kind: "chat"; pageId: string; chatId?: string | undefined }
   | {
       kind: "page";
       pageId: string;
@@ -407,21 +415,32 @@ export const WikiView = ({
   }, [api, taskId, environmentWiki, historyRevision]);
   /** サイドチャットで質問・回答があるたびに増やす（Q&A を読み直す。#159）。 */
   const [qaRevision, setQaRevision] = useState(0);
-  const closeChat = (key: string, id: string) => {
+  const closeChat = (key: string) => {
     closeColumn(key);
-    setQuote(id, undefined);
+    setQuote(key, undefined);
     requestAnimationFrame(() => askButton.current?.focus());
   };
   /** このノートについてのサイドチャットを開く（開いていればそのカラムに移る）。 */
-  const ask = (id: string, from = MAIN_COLUMN) =>
-    openColumn([`wikichat:${id}`], { kind: "chat", pageId: id }, from);
+  const ask = (
+    id: string,
+    from = MAIN_COLUMN,
+    chatId?: string,
+    quote?: WikiPageQuote,
+  ) => {
+    const key = openColumn(
+      [wikiChatIdentity(taskId, id, chatId)],
+      { kind: "chat", pageId: id, chatId },
+      from,
+    );
+    setQuote(key, quote);
+    return key;
+  };
   const [composerFocus, setComposerFocus] = useState<{
     key: string;
     request: number;
   }>();
-  const askNote = (id: string, from = MAIN_COLUMN) => {
-    setQuote(id, undefined);
-    const key = ask(id, from);
+  const askNote = (id: string, from = MAIN_COLUMN, chatId?: string) => {
+    const key = ask(id, from, chatId);
     setComposerFocus((current) => ({
       key,
       request: (current?.request ?? 0) + 1,
@@ -440,6 +459,27 @@ export const WikiView = ({
   }, [pageId]);
 
   const page = pages?.find((p) => p.id === pageId);
+  const openedIdFor = (id: string | undefined) =>
+    openedWikiChatId(
+      stack.columns.findLast(
+        (column) =>
+          column.kind === "chat" &&
+          column.pageId === id &&
+          openedWikiChatId(column) !== undefined,
+      ),
+    );
+  const currentConversationId = openedIdFor(pageId);
+  const conversations = useWikiConversations(
+    api,
+    taskId,
+    pageId,
+    qaRevision,
+    currentConversationId,
+  );
+  const continueChoices = wikiContinueChoices(
+    conversations,
+    currentConversationId,
+  );
   // 本文の用語から、同じ Wiki の別のノートの説明を出し、この画面で開く（#210）
   const noteTerms = useMemo<WikiNoteTerms>(
     () => ({
@@ -464,10 +504,8 @@ export const WikiView = ({
     api,
     taskId,
     environmentWiki,
-    onAsk: (selected) => {
-      setQuote(id, selected);
-      ask(id);
-    },
+    onAsk: (selected, chatId) => ask(id, MAIN_COLUMN, chatId, selected),
+    continueChoices,
     onPageCreated: () => void refresh(),
     onOpenPage: onNavigate,
   });
@@ -476,20 +514,37 @@ export const WikiView = ({
     stack.columns.some(
       (column) => column.kind === "chat" && column.pageId === pageId,
     );
-  const openChatButton = (label: string) => (
-    <Button
-      ref={askButton}
-      variant="outline"
-      size="sm"
-      aria-expanded={asking}
-      onClick={() => {
-        if (pageId !== undefined) askNote(pageId);
-      }}
-    >
-      <MessageCircle className="size-3.5" />
-      {label}
-    </Button>
-  );
+  const openChatButton =
+    pageId === undefined ||
+    conversations.length === 0 ? null : conversations.length === 1 ? (
+      <Button
+        ref={page === undefined ? askButton : undefined}
+        variant="outline"
+        size="sm"
+        aria-expanded={asking}
+        onClick={() => askNote(pageId, MAIN_COLUMN, conversations[0]?.id)}
+      >
+        <MessageCircle className="size-3.5" />
+        質問の履歴を開く
+      </Button>
+    ) : (
+      <DropdownMenu
+        label="質問の履歴を開く"
+        icon={
+          <>
+            <MessageCircle className="size-3.5" />
+            質問の履歴を開く
+          </>
+        }
+        triggerVariant="outline"
+        triggerSize="sm"
+        triggerClassName="w-auto"
+        items={conversations.map((chat) => ({
+          label: wikiConversationTitle(chat),
+          onSelect: () => askNote(pageId, MAIN_COLUMN, chat.id),
+        }))}
+      />
+    );
 
   // Wiki の概要と操作ボタンは、画面上部のヘッダーの右側に出す（#213）
   const header =
@@ -616,7 +671,7 @@ export const WikiView = ({
           )}
           {deleted !== undefined && historyButton}
           {deleted !== undefined && historyPanel(deleted.pageId)}
-          {hasPageChat && openChatButton("質問の履歴を開く")}
+          {openChatButton}
           <Button
             variant="outline"
             size="sm"
@@ -664,6 +719,10 @@ export const WikiView = ({
             triggerRef={askButton}
             actions={{
               onAskNew: () => askNote(page.id),
+              continueActions: continueChoices.map(({ label, chatId }) => ({
+                label,
+                onSelect: () => askNote(page.id, MAIN_COLUMN, chatId),
+              })),
               onAskAppend:
                 noteSource !== undefined && onAskInSourceChat !== undefined
                   ? () =>
@@ -695,6 +754,7 @@ export const WikiView = ({
                   : undefined,
             }}
           />
+          {openChatButton}
           {historyButton}
           <Button variant="outline" size="sm" onClick={() => setMode("edit")}>
             <Pencil className="size-3.5" />
@@ -718,7 +778,7 @@ export const WikiView = ({
             api,
             taskId,
             revision: qaRevision,
-            onOpen: () => ask(page.id),
+            onOpen: (chatId) => ask(page.id, MAIN_COLUMN, chatId),
           }}
         />
         {historyPanel(page.id)}
@@ -905,8 +965,9 @@ export const WikiView = ({
                     taskId,
                     environmentWiki,
                     pageId: column.pageId,
+                    chatId: column.chatId,
                     title: pages?.find((p) => p.id === column.pageId)?.title,
-                    quote: quotes[column.pageId],
+                    quote: quotes[column.key],
                   }}
                   api={api}
                   models={models}
@@ -917,8 +978,8 @@ export const WikiView = ({
                     setPaneRevision((revision) => revision + 1);
                     void refresh();
                   }}
-                  onClose={() => closeChat(column.key, column.pageId)}
-                  onClearWikiQuote={() => setQuote(column.pageId, undefined)}
+                  onClose={() => closeChat(column.key)}
+                  onClearWikiQuote={() => setQuote(column.key, undefined)}
                   onOpenWikiPage={(_, id) => onNavigate(id)}
                   onOpenWikiPane={(_, id, origin) =>
                     openTermPane(
@@ -951,7 +1012,10 @@ export const WikiView = ({
                       onOpenPage={(id) =>
                         openTermPane(id, column.key, paneSource)
                       }
-                      onAskNote={() => askNote(column.pageId, column.key)}
+                      onAskNote={(_, chatId) =>
+                        askNote(column.pageId, column.key, chatId)
+                      }
+                      openNoteConversationId={openedIdFor(column.pageId)}
                       onAskAppend={
                         paneSource === undefined
                           ? undefined
@@ -969,11 +1033,9 @@ export const WikiView = ({
                           ? "この回答からは分岐できません。回答が終わってから選んでください。"
                           : undefined
                       }
-                      onAskSelection={(selected) => {
-                        // 右側のペインで開いたノートからも、引用して質問する（#556）
-                        setQuote(column.pageId, selected);
-                        ask(column.pageId, column.key);
-                      }}
+                      onAskSelection={(selected, _, chatId) =>
+                        ask(column.pageId, column.key, chatId, selected)
+                      }
                       onWikiPageCreated={() => void refresh()}
                     />
                   );

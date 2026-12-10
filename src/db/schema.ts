@@ -325,7 +325,7 @@ export const chats = sqliteTable(
     uniqueIndex("chats_manages_task_idx")
       .on(table.managesTaskId)
       .where(sql`${table.managesTaskId} IS NOT NULL`),
-    uniqueIndex("chats_task_wiki_page_idx")
+    index("chats_task_wiki_page_idx")
       .on(table.taskId, table.wikiPageId)
       .where(
         sql`${table.parentId} IS NULL AND ${table.wikiPageId} IS NOT NULL`,

@@ -14,6 +14,10 @@ import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { useWikiPages } from "../lib/use-wiki-pages.ts";
 import { cn } from "../lib/utils.ts";
+import {
+  useWikiConversations,
+  wikiContinueChoices,
+} from "../lib/wiki-conversations.ts";
 import { useNoteTermMatcher } from "../lib/wiki-terms.ts";
 import {
   type AskNoteActions,
@@ -42,7 +46,8 @@ export type WikiSelectionActions = {
    */
   chatId?: string | undefined;
   /** 選んだ部分を引用して、このページについて質問する。 */
-  onAsk?: ((quote: WikiPageQuote) => void) | undefined;
+  onAsk?: ((quote: WikiPageQuote, chatId?: string) => void) | undefined;
+  continueChoices?: readonly { label: string; chatId: string }[] | undefined;
   /** 選んだ語句のページを作ったあとに呼ぶ（一覧を読み直す）。 */
   onPageCreated?: (() => void) | undefined;
   /** 作ったページ（すでにあったページ）を開く。 */
@@ -177,6 +182,21 @@ export const WikiSelectionArea = ({
         ? "この語句のノートを作成しています"
         : undefined;
   const onAsk = actions?.onAsk;
+  const questionFromSelection = (chatId?: string) => {
+    if (selection === undefined || onAsk === undefined) return;
+    onAsk(
+      {
+        text: selection.text,
+        sourcePage: { id: page.id, title: page.title },
+        // ノートの本文なら、本文の中の位置も残して下線を引く（#359）
+        ...(qa || selection.range === undefined
+          ? {}
+          : { range: selection.range }),
+      },
+      chatId,
+    );
+    window.getSelection()?.removeAllRanges();
+  };
 
   return (
     <>
@@ -185,24 +205,30 @@ export const WikiSelectionArea = ({
           selection={selection}
           ask={{
             onClick:
-              onAsk === undefined
-                ? undefined
-                : () => {
-                    onAsk({
-                      text: selection.text,
-                      sourcePage: { id: page.id, title: page.title },
-                      // ノートの本文なら、本文の中の位置も残して下線を引く（#359）
-                      ...(qa || selection.range === undefined
-                        ? {}
-                        : { range: selection.range }),
-                    });
-                    window.getSelection()?.removeAllRanges();
-                  },
+              onAsk === undefined ? undefined : () => questionFromSelection(),
             title:
               onAsk === undefined
                 ? "ここからは質問できません"
                 : "選んだ部分を引用して、このノートについて質問します",
           }}
+          askChoices={
+            onAsk !== undefined && (actions.continueChoices?.length ?? 0) > 0
+              ? [
+                  {
+                    label: "新しいチャットで質問",
+                    title: "選んだ部分を引用して、新しい会話を始めます",
+                    onClick: () => questionFromSelection(),
+                  },
+                  ...(actions.continueChoices ?? []).map(
+                    ({ label, chatId }) => ({
+                      label,
+                      title: "選んだ部分を引用して、以前の会話に追加します",
+                      onClick: () => questionFromSelection(chatId),
+                    }),
+                  ),
+                ]
+              : undefined
+          }
           createPage={{
             onClick:
               term === undefined || createBlocker !== undefined
@@ -387,6 +413,7 @@ export const WikiPane = ({
   onOpenChat,
   onOpenPage,
   onAskNote,
+  openNoteConversationId,
   onAskAppend,
   onAskBranch,
   branchDisabledReason,
@@ -414,7 +441,8 @@ export const WikiPane = ({
   /** 選択範囲から作ったページを、このペインで開く。 */
   onOpenPage?: ((pageId: string) => void) | undefined;
   /** ノート全体について新しいチャット（サイドチャット）で質問する。 */
-  onAskNote?: ((title: string) => void) | undefined;
+  onAskNote?: ((title: string, chatId?: string) => void) | undefined;
+  openNoteConversationId?: string | undefined;
   /** ノートの参照を開いた元の会話の末尾に追加して質問する（#557）。 */
   onAskAppend?: ((note: NoteRefData) => void) | undefined;
   /** ノートの参照を開いた回答から分岐して質問する（#557）。 */
@@ -426,7 +454,11 @@ export const WikiPane = ({
    * スレッド限定ノート（#556）なら、スレッドの会話から分岐して質問する。
    */
   onAskSelection?:
-    | ((quote: WikiPageQuote, scope: WikiPageDto["scope"]) => void)
+    | ((
+        quote: WikiPageQuote,
+        scope: WikiPageDto["scope"],
+        chatId?: string,
+      ) => void)
     | undefined;
   /** 選択範囲からページを作ったあとに呼ぶ。 */
   onWikiPageCreated?: ((taskId: string) => void) | undefined;
@@ -570,10 +602,22 @@ export const WikiPane = ({
    * 本文の選択範囲から質問・ノートの作成をするための設定（#556）。Wiki のノートとタスク限定ノートは
    * タスクの範囲で、スレッド限定ノートは開いたスレッドの範囲で扱う。
    */
+  const conversations = useWikiConversations(
+    api,
+    taskId,
+    askable ? pageId : undefined,
+    revision,
+    openNoteConversationId,
+  );
+  const continueChoices = wikiContinueChoices(
+    conversations,
+    openNoteConversationId,
+  );
   const onAsk =
     onAskSelection === undefined
       ? undefined
-      : (quote: WikiPageQuote) => onAskSelection(quote, pageScope);
+      : (quote: WikiPageQuote, chatId?: string) =>
+          onAskSelection(quote, pageScope, chatId);
   const selectionActions: WikiSelectionActions | undefined =
     pageScope === "thread"
       ? chatId === undefined
@@ -594,6 +638,7 @@ export const WikiPane = ({
             environmentWiki:
               pageWikiKind === "environment" ? true : environmentWiki,
             onAsk,
+            continueChoices,
             onPageCreated: () => {
               void refreshPages();
               onWikiPageCreated?.(taskId);
@@ -613,6 +658,13 @@ export const WikiPane = ({
             askable && onAskNote !== undefined
               ? () => onAskNote(noteRef.title)
               : undefined,
+          continueActions:
+            onAskNote === undefined
+              ? undefined
+              : continueChoices.map(({ label, chatId }) => ({
+                  label,
+                  onSelect: () => onAskNote(noteRef.title, chatId),
+                })),
           onAskAppend:
             onAskAppend === undefined ? undefined : () => onAskAppend(noteRef),
           onAskBranch:
@@ -744,7 +796,7 @@ export const WikiPane = ({
                         onOpen:
                           onAskNote === undefined
                             ? undefined
-                            : () => onAskNote(state.page.title),
+                            : (chatId) => onAskNote(state.page.title, chatId),
                       }
                     : undefined
                 }

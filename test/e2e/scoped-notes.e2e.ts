@@ -482,18 +482,18 @@ test("Wiki の無いタスクでも、タスク限定ノートについて質問
     const note = page.getByRole("complementary", { name: "ノート" });
     await expect(note).toContainText("タスク限定ノート");
     const ask = note.getByRole("button", { name: "このノートについて質問" });
-    const askNew = async () => {
+    const askInNote = async (choice = "新しいチャットで質問") => {
       await ask.click();
       await note
         .getByRole("menu", { name: "質問先を選択" })
-        .getByRole("menuitem", { name: "新しいチャットで質問" })
+        .getByRole("menuitem", { name: choice, exact: true })
         .click();
     };
     const side = page.getByRole("complementary", { name: "サイドチャット" });
     const composer = side.getByRole("textbox", {
       name: "サイドチャットのメッセージ",
     });
-    await askNew();
+    await askInNote();
     await expect(composer).toBeFocused();
     await expect(note).toBeVisible();
 
@@ -504,8 +504,8 @@ test("Wiki の無いタスクでも、タスク限定ノートについて質問
     await expect(side.getByText(question, { exact: true })).toBeVisible();
     await expect(side.getByLabel("出典 1: Wiki「冪等性キー」")).toBeVisible();
 
-    // すでに開いていれば、同じカラムに移る
-    await askNew();
+    // 前の会話に続けると、すでに開いているカラムに移る
+    await askInNote("前の会話に続ける");
     await expect(composer).toBeFocused();
     await expect(side).toHaveCount(1);
 
@@ -521,7 +521,7 @@ test("Wiki の無いタスクでも、タスク限定ノートについて質問
       .last()
       .click();
     await expect(note).toContainText("タスク限定ノート");
-    await askNew();
+    await askInNote("前の会話に続ける");
     await expect(composer).toBeFocused();
     await expect(side.getByText(question, { exact: true })).toBeVisible();
   } finally {

@@ -108,6 +108,13 @@ const askNoteNew = async (scope: Page | Locator) => {
     .click();
 };
 
+const askNoteContinue = async (scope: Page | Locator) => {
+  await scope.getByRole("button", { name: "このノートについて質問" }).click();
+  await scope
+    .getByRole("menuitem", { name: "前の会話に続ける", exact: true })
+    .click();
+};
+
 /** 生成が終わるまで待つ（入力欄を閉じていれば、「メッセージを追加」が生成中でなくなるまで。#272）。 */
 const idle = (page: Page) =>
   expect(
@@ -6723,6 +6730,7 @@ test("ノートの Q&A は質問だけを並べ、項目ごとに回答と元の
   await expect(popup).toBeVisible();
   await expect(toggleOf(1)).toHaveAttribute("aria-expanded", "false");
   await popup.getByRole("button", { name: "質問", exact: true }).click();
+  await popup.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
   await expect(side.locator("blockquote")).toHaveText("との違い");
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
 
@@ -7466,6 +7474,104 @@ test("回答の選択範囲から AI で Wiki のページを作り、チャッ�
   await expect(page.getByText("生成したページ。")).toBeVisible();
 });
 
+test("ノートの新しい会話と前の会話を選び、質問の履歴を見られる（#699）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "レビューの記録");
+  await openWiki(page, "レビューの記録");
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page
+    .getByRole("textbox", { name: "ノートのタイトル" })
+    .fill("レビュー手順");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill("提出先を確認する。\n\n照合ログを残す。");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "レビュー手順" }),
+  ).toBeVisible();
+  const menu = page.getByRole("menu", { name: "質問先を選択" });
+  const toggle = page.getByRole("button", { name: "このノートについて質問" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const questions = side.locator("[data-user-message]");
+  const close = side.getByRole("button", { name: "サイドチャットを閉じる" });
+  const popup = page.getByRole("toolbar", { name: "選択範囲の操作" });
+  const qas = page.getByRole("region", { name: "Q&A" });
+  const body = page.locator("[data-wiki-page-body]");
+  const sendNote = async (text: string) => {
+    await openSideComposer(side);
+    await input.fill(text);
+    await input.press("Enter");
+    await expect(questions).toContainText([text]);
+    await expect(
+      side.getByRole("button", { name: "送信", exact: true }),
+    ).toBeVisible();
+  };
+  const chooseQuote = async (text: string, label: string) => {
+    await body.getByText(text, { exact: true }).selectText();
+    await popup.getByRole("button", { name: "質問", exact: true }).click();
+    await popup.getByRole("menuitem", { name: label, exact: true }).click();
+  };
+
+  await toggle.click();
+  await expect(
+    menu.getByRole("menuitem", { name: /^前の会話に続ける/ }),
+  ).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+  await input.fill("書きかけの質問");
+  await askNoteNew(page);
+  await expect(side).toHaveCount(1);
+  await expect(input).toHaveValue("書きかけの質問");
+  await sendNote("提出先はどこですか");
+  await expect(qas.getByText(/提出先はどこですか/)).toBeVisible();
+
+  await chooseQuote("照合ログを残す。", "新しいチャットで質問");
+  await expect(questions).toHaveCount(0);
+  await expect(side.locator("blockquote")).toHaveText("照合ログを残す。");
+  await sendNote("照合ログの保存先はどこですか");
+  await expect(qas.getByText(/照合ログの保存先はどこですか/)).toBeVisible();
+  await expect(questions).toHaveCount(1);
+
+  await chooseQuote("提出先を確認する。", "前の会話に続ける");
+  await expect(questions).toContainText(["照合ログの保存先はどこですか"]);
+  await expect(side.locator("blockquote").last()).toHaveText(
+    "提出先を確認する。",
+  );
+  await close.click();
+  await expect(questions).toContainText(["提出先はどこですか"]);
+  await close.click();
+
+  await toggle.click();
+  await expect(
+    menu.getByRole("menuitem", { name: /^前の会話に続ける/ }),
+  ).toHaveCount(2);
+  await expect
+    .poll(() =>
+      menu.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        const column = element
+          .closest("[data-column]")
+          ?.getBoundingClientRect();
+        return (
+          column !== undefined &&
+          bounds.left >= column.left &&
+          bounds.right <= column.right
+        );
+      }),
+    )
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "質問の履歴を開く" }).click();
+  const history = page.getByRole("menu", { name: "質問の履歴を開く" });
+  await expect(history.getByRole("menuitem")).toHaveCount(2);
+  await history.getByRole("menuitem", { name: /提出先はどこですか/ }).click();
+  await expect(questions).toContainText(["提出先はどこですか"]);
+});
+
 test("Wiki の個別ページで質問し、リロードやページ削除のあとも履歴を開ける", async ({
   page,
 }) => {
@@ -7509,7 +7615,7 @@ test("Wiki の個別ページで質問し、リロードやページ削除のあ
   await expect(ask).toBeFocused();
 
   await page.reload();
-  await askNoteNew(page);
+  await askNoteContinue(page);
   await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
     `出典 1: Wiki「${title}」`,
   );
@@ -7581,12 +7687,12 @@ test("サイドパネルの Wiki ノートから質問し、Wiki 本画面で履
     `出典 1: Wiki「${title}」`,
   );
   await expect(side.getByText(question, { exact: true })).toBeVisible();
-  await askNoteNew(note);
+  await askNoteContinue(note);
   await expect(composer).toBeFocused();
   await expect(side).toHaveCount(1);
 
   await note.getByRole("button", { name: "Wiki で開く" }).click();
-  await askNoteNew(page);
+  await askNoteContinue(page);
   await expect(composer).toBeFocused();
   await expect(side.getByText(question, { exact: true })).toBeVisible();
   await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
@@ -7755,6 +7861,7 @@ test("ノートの本文を引用して質問した範囲に、生成中の下�
     .getByRole("toolbar", { name: "選択範囲の操作" })
     .getByRole("button", { name: "質問" })
     .click();
+  await note.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
   await composer.fill("ゆっくり教えて");
   await composer.press("Enter");
   await expect
