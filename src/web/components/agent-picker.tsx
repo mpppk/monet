@@ -146,7 +146,7 @@ export const AgentPicker = ({
     <label
       htmlFor={id}
       className="flex shrink-0 items-center gap-1 rounded-md text-muted-foreground text-xs"
-      title="この会話に使う AI（最初の送信のあとは変えられません）"
+      title="この会話に使う AI"
     >
       <Bot aria-hidden className="size-3.5" />
       <select

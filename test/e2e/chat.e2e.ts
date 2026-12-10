@@ -10547,23 +10547,22 @@ test("新規スレッドで会話に使う AI を選び、使えない AI は理
   await send(page, "Codex で質問");
   await expect(main.getByText("了解: Codex で質問")).toBeVisible();
   await idle(page);
-  // 送ったあとは AI を変えられず、どの AI の会話かを出す
-  await expect(agent).toHaveCount(0);
-  await expect(main.locator('[data-agent="codex"]')).toHaveText("Codex");
+  // 送ったあとも、現在の AI が分かり、変更できる（#679）
+  await expect(agent).toHaveValue("codex");
+  await expect(agent).toBeEnabled();
 
   // 再読み込みしても、同じ AI で続けられる
   await page.reload();
   await openComposer(page);
-  await expect(main.locator('[data-agent="codex"]')).toHaveText("Codex");
+  await expect(agent).toHaveValue("codex");
   await send(page, "続きの質問");
   await expect(main.getByText("了解: 続きの質問")).toBeVisible();
   await idle(page);
 
-  // 既存の Claude Code のスレッドでは AI の表示を出さない
   await newChat(page);
   await send(page, "Claude で質問");
   await idle(page);
-  await expect(main.locator("[data-agent]")).toHaveCount(0);
+  await expect(agent).toHaveValue("claude-code");
 });
 
 test("コマンドパレットで、選択中の会話の回答だけを一括で展開・折りたたみできる（#285）", async ({
@@ -13492,7 +13491,7 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
   await send(page, "既定の AI で質問");
   await expect(main.getByText("了解: 既定の AI で質問")).toBeVisible();
   await idle(page);
-  await expect(main.locator('[data-agent="codex"]')).toHaveText("Codex");
+  await expect(main.locator('select[aria-label="AI"]')).toHaveValue("codex");
 
   // タスク管理スレッドは、次のイベントから既定の AI とモデルで送る（それまでのやり取りは残す）
   await openTask(page, "既定のAIで管理");
@@ -13532,7 +13531,7 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
   await started.click();
   await expect(page).toHaveURL(/\/c\/.+/);
   await idle(page);
-  await expect(main.locator('[data-agent="codex"]')).toHaveText("Codex");
+  await expect(main.locator('select[aria-label="AI"]')).toHaveValue("codex");
   await expect(modelButton(main)).toHaveAttribute("data-model", "gpt-test");
 
   // 再読み込みしても設定を引き継ぐ

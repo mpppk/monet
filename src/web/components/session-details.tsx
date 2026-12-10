@@ -21,6 +21,7 @@ import {
   TASK_STATUS_LABELS,
 } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
+import { AGENT_NAMES } from "./agent-picker.tsx";
 import { RelatedLinkWithPreview } from "./link-preview.tsx";
 import { RelatedLinkIcon, RelatedLinksList } from "./related-links-list.tsx";
 import { Button } from "./ui/button.tsx";
@@ -358,6 +359,8 @@ export const SessionDetails = ({
             会話・環境
           </h3>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+            <dt className="text-muted-foreground">AI</dt>
+            <dd>{AGENT_NAMES[chat.agent]}</dd>
             <dt className="text-muted-foreground">モデル</dt>
             <dd className="min-w-0 break-words">
               {chat.model}

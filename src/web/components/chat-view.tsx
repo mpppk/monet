@@ -31,6 +31,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { agentSwitchIn } from "../../chat/agent-switch.ts";
 import { citationsOfMessage } from "../../chat/answer-citations.ts";
 import {
   type ApprovalResponse,
@@ -95,6 +96,7 @@ import { linkServiceOf } from "../lib/link-service.ts";
 import { linkify } from "../lib/linkify.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { estimatePromptCache } from "../lib/prompt-cache.ts";
 import {
   createQuoteHighlighter,
   isGeneratingStatus,
@@ -165,6 +167,7 @@ import { ThreadDirectoriesPopover } from "./thread-directories-popover.tsx";
 import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
+import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
@@ -1561,9 +1564,14 @@ export const ChatView = ({
       effort: (chat.effort as Effort | null) ?? null,
     });
   }, [fresh, chat.agent, chat.model, chat.effort]);
-  /** 新規スレッドの AI を選び直す（#265）。使えなければ理由を出し、切り替えない。 */
-  const chooseAgent = async (next: AgentId) => {
-    if (next === agent) return;
+  const [switchingAgent, setSwitchingAgent] = useState(false);
+  const [agentWarning, setAgentWarning] = useState<{
+    next: AgentId;
+    minutes: number;
+  }>();
+  /** 入力欄で選んだ AI へ切り替え、確定した区切りを読み直す（#679）。 */
+  const changeAgent = async (next: AgentId) => {
+    if (switchingAgent || busy) return;
     const status = agentStatusOf(agents, next);
     if (status.state !== "ready") {
       setUnavailableAgent(next);
@@ -1578,11 +1586,22 @@ export const ChatView = ({
       models,
       chatDefaults.agentDefaults,
     );
+    setSwitchingAgent(true);
+    setAgentError(undefined);
+    setAgentWarning(undefined);
     try {
-      await api.chats.setAgent({ id: chat.id, agent: next, ...nextSettings });
+      const saved = await api.chats.setAgent({
+        id: chat.id,
+        agent: next,
+        ...nextSettings,
+      });
       pickedSettings.current = false;
-      setAgent(next);
+      setAgent(saved.agent);
       setSettings(nextSettings);
+      onChatChange?.(saved);
+      const latest = await api.chats.get({ id: chat.id });
+      setMessages(latest.messages as ChatUIMessage[]);
+      notifyChatUpdated(chat.id);
       onActivity?.();
     } catch (failure) {
       setAgentError(
@@ -1590,13 +1609,36 @@ export const ChatView = ({
           ? failure.message
           : "AI を切り替えられませんでした。",
       );
+    } finally {
+      setSwitchingAgent(false);
     }
+  };
+  const chooseAgent = (next: AgentId) => {
+    if (next === agent || switchingAgent || busy) return;
+    const estimate = estimatePromptCache(messages, settings.model);
+    const remaining =
+      estimate.state === "active" ? estimate.expiresAt - Date.now() : 0;
+    if (agentStatusOf(agents, next).state === "ready" && remaining > 0) {
+      setAgentWarning({ next, minutes: Math.ceil(remaining / 60_000) });
+      return;
+    }
+    void changeAgent(next);
   };
   const [agentError, setAgentError] = useState<string>();
   const [geminiPicked, setGemini] = useState(false);
   const gemini = !side && fresh && unsent && geminiPicked;
   const busy = status === "submitted" || status === "streaming";
   const turns = useMemo(() => groupTurns(messages), [messages]);
+  const answerAgents = useMemo(() => {
+    const byId = new Map<string, AgentId>();
+    let current = agent;
+    for (const message of messages.toReversed()) {
+      const change = agentSwitchIn(message);
+      if (change !== undefined) current = change.from.agent;
+      else byId.set(message.id, message.metadata?.agent ?? current);
+    }
+    return byId;
+  }, [agent, messages]);
   const latestTurn = busy
     ? turns.at(-1)
     : turns.findLast((turn) =>
@@ -2425,56 +2467,66 @@ export const ChatView = ({
             "ring-2 ring-amber-400 ring-offset-4 ring-offset-background",
         )}
       >
-        {renderBranchSummary(message, index) ?? (
-          <MessageView
-            agent={agent}
-            chatId={chat.id}
-            chatTaskId={chat.taskId}
-            message={message}
-            {...(chat.taskId === null
-              ? {}
-              : {
-                  wikiUndo: {
-                    api,
-                    onChanged: () => {
-                      void refreshTerms();
-                      onActivity?.();
+        {renderBranchSummary(message, index) ??
+          (() => {
+            const change = agentSwitchIn(message);
+            return change === undefined ? undefined : (
+              <div className="flex items-center gap-2 text-muted-foreground text-xs">
+                <span aria-hidden className="h-px flex-1 bg-border" />
+                <span>{AGENT_NAMES[change.to]} に切り替えました</span>
+                <span aria-hidden className="h-px flex-1 bg-border" />
+              </div>
+            );
+          })() ?? (
+            <MessageView
+              agent={answerAgents.get(message.id) ?? agent}
+              chatId={chat.id}
+              chatTaskId={chat.taskId}
+              message={message}
+              {...(chat.taskId === null
+                ? {}
+                : {
+                    wikiUndo: {
+                      api,
+                      onChanged: () => {
+                        void refreshTerms();
+                        onActivity?.();
+                      },
                     },
-                  },
-                })}
-            streaming={busy && index === messages.length - 1}
-            interrupted={
-              interrupted.has(message.id) ||
-              message.metadata?.failed === true ||
-              (error !== undefined && !busy && index === messages.length - 1)
-            }
-            canAct={!busy && branchFrom === undefined}
-            isLast={index === messages.length - 1}
-            {...(() => {
-              const control = branchControl([message]);
-              return control === undefined ? {} : { branch: control };
-            })()}
-            onEdit={(messageId, text) => {
-              // 画像はサーバでもそのまま送られる。表示からも消えないように付け直す
-              const files = imagePartsOf(message);
-              setOpen(messageId, true);
-              void sendMessage({ text, files, messageId }).then(() =>
-                onActivity?.(),
-              );
-            }}
-            onRegenerate={() => {
-              void regenerate().then(() => onActivity?.());
-            }}
-            {...(openWikiPage === undefined
-              ? {}
-              : { onOpenWikiPage: openWikiPage })}
-            knownWikiPages={knownWikiPages}
-            {...(termMatcher === undefined ? {} : { termMatcher })}
-            onRespond={respond}
-            locateQuote={quoteLocator}
-            onSendFollowUp={sendFollowUp}
-          />
-        )}
+                  })}
+              streaming={busy && index === messages.length - 1}
+              interrupted={
+                interrupted.has(message.id) ||
+                message.metadata?.failed === true ||
+                (error !== undefined && !busy && index === messages.length - 1)
+              }
+              canAct={!busy && branchFrom === undefined}
+              isLast={index === messages.length - 1}
+              {...(() => {
+                const control = branchControl([message]);
+                return control === undefined ? {} : { branch: control };
+              })()}
+              onEdit={(messageId, text) => {
+                // 画像はサーバでもそのまま送られる。表示からも消えないように付け直す
+                const files = imagePartsOf(message);
+                setOpen(messageId, true);
+                void sendMessage({ text, files, messageId }).then(() =>
+                  onActivity?.(),
+                );
+              }}
+              onRegenerate={() => {
+                void regenerate().then(() => onActivity?.());
+              }}
+              {...(openWikiPage === undefined
+                ? {}
+                : { onOpenWikiPage: openWikiPage })}
+              knownWikiPages={knownWikiPages}
+              {...(termMatcher === undefined ? {} : { termMatcher })}
+              onRespond={respond}
+              locateQuote={quoteLocator}
+              onSendFollowUp={sendFollowUp}
+            />
+          )}
         {message.role === "assistant" &&
           termNotice?.messageId === message.id && (
             <p
@@ -3098,10 +3150,13 @@ export const ChatView = ({
                 );
                 // 分岐から取り込んだ要約（#481）は、回答の開閉によらず回答のあとに出す
                 const answers = visibleAnswers.filter(
-                  (message) => !isBranchSummaryMessage(message),
+                  (message) =>
+                    !isBranchSummaryMessage(message) &&
+                    agentSwitchIn(message) === undefined,
                 );
                 const merged = visibleAnswers.flatMap((message, index) =>
-                  isBranchSummaryMessage(message)
+                  isBranchSummaryMessage(message) ||
+                  agentSwitchIn(message) !== undefined
                     ? [{ message, index: answerStart + index }]
                     : [],
                 );
@@ -3494,6 +3549,41 @@ export const ChatView = ({
               {agentError}
             </p>
           )}
+          <Dialog
+            open={agentWarning !== undefined}
+            onOpenChange={(open) => {
+              if (!open) setAgentWarning(undefined);
+            }}
+            title={
+              agentWarning === undefined
+                ? "AI を切り替える"
+                : `${AGENT_NAMES[agentWarning.next]} に切り替える`
+            }
+            description={
+              agentWarning === undefined
+                ? undefined
+                : `キャッシュの残りは約 ${agentWarning.minutes} 分です。AI を切り替えると、次の送信ではこれまでのやり取りをキャッシュなしで読み込むため、時間とトークンが多くかかります。`
+            }
+          >
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAgentWarning(undefined)}
+              >
+                キャンセル
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  if (agentWarning !== undefined)
+                    void changeAgent(agentWarning.next);
+                }}
+              >
+                切り替える
+              </Button>
+            </DialogFooter>
+          </Dialog>
           <Composer
             ref={composer}
             hidden={!composerOpen}
@@ -3502,7 +3592,7 @@ export const ChatView = ({
             draftKey={chatDraftKey(chat.id)}
             busy={busy}
             sendWhileBusy={branchFrom !== undefined && branchToSide}
-            pending={creatingBranch}
+            pending={creatingBranch || switchingAgent}
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
             slashCommands={slashCommands}
             gemini={gemini}
@@ -3540,14 +3630,20 @@ export const ChatView = ({
             queueing={queueing && branchFrom === undefined}
             toolbar={
               <>
-                {!side && fresh && unsent ? (
+                {chat.managesTaskId === null && branchFrom === undefined ? (
                   <AgentPicker
                     agent={agent}
                     agents={agents}
-                    disabled={busy}
+                    disabled={
+                      busy ||
+                      switchingAgent ||
+                      (queueState?.items.length ?? 0) > 0
+                    }
                     gemini={gemini}
-                    onGeminiChange={setGemini}
-                    onChange={(next) => void chooseAgent(next)}
+                    {...(!side && fresh && unsent
+                      ? { onGeminiChange: setGemini }
+                      : {})}
+                    onChange={chooseAgent}
                   />
                 ) : agent !== "claude-code" ? (
                   <span
@@ -3562,7 +3658,7 @@ export const ChatView = ({
                     models={agentModels}
                     model={settings.model}
                     effort={settings.effort}
-                    disabled={busy}
+                    disabled={busy || switchingAgent}
                     onChange={(next) => {
                       pickedSettings.current = true;
                       setSettings(next);

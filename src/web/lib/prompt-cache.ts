@@ -1,3 +1,4 @@
+import { agentSwitchIn } from "../../chat/agent-switch.ts";
 import type {
   ChatMessageMetadata,
   ChatUIMessage,
@@ -25,6 +26,15 @@ export type PromptCacheEstimate =
 const TTL_5M = 5 * 60;
 const TTL_1H = 60 * 60;
 
+const activeAnswers = (messages: readonly ChatUIMessage[]) =>
+  messages
+    .slice(
+      messages.findLastIndex(
+        (message) => agentSwitchIn(message) !== undefined,
+      ) + 1,
+    )
+    .filter((message) => message.role === "assistant");
+
 type Ttl = number | "mixed" | undefined;
 
 /** 書き込みの内訳から TTL を決める。書き込みが無ければ undefined。 */
@@ -50,7 +60,7 @@ export const estimatePromptCache = (
   messages: readonly ChatUIMessage[],
   model: string,
 ): PromptCacheEstimate => {
-  const answers = messages.filter((m) => m.role === "assistant");
+  const answers = activeAnswers(messages);
   if (answers.length === 0) return { state: "none" };
   return estimateFromObservations(
     answers.flatMap((m) => {
@@ -189,7 +199,7 @@ export type PromptCacheBreakdown =
 export const promptCacheBreakdown = (
   messages: readonly ChatUIMessage[],
 ): PromptCacheBreakdown => {
-  const answers = messages.filter((m) => m.role === "assistant");
+  const answers = activeAnswers(messages);
   if (answers.length === 0) return { state: "none" };
   const cache = answers
     .map((m) => promptCacheOf(m.metadata))

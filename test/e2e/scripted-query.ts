@@ -318,7 +318,27 @@ export const createScriptedQuery = (): QueryFunction => {
       if (text.includes("処理中を確認する質問")) {
         slowCompactionSessions.add(sessionId);
       }
-      if (text === "/compact") {
+      if (text.endsWith("引き継いだ合言葉を確認")) {
+        yield* textMessage(
+          [
+            text.includes("<monet-agent-history>") &&
+            text.includes("青い灯台") &&
+            options?.resume === undefined
+              ? "新しいセッションに青い灯台を引き継ぎました。"
+              : "履歴を引き継げませんでした。",
+          ],
+          0,
+        );
+      } else if (text === "同じセッションを確認") {
+        yield* textMessage(
+          [
+            options?.resume === undefined
+              ? "新しいセッションです。"
+              : "前のセッションを再開しました。",
+          ],
+          0,
+        );
+      } else if (text === "/compact") {
         if (
           options?.resume !== undefined &&
           slowCompactionSessions.has(options.resume)
