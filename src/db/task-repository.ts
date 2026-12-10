@@ -246,6 +246,7 @@ export const createTaskRepository = (
      * 例外を投げても保存は取り消さない。
      */
     onProgressSaved?: ProgressSavedListener;
+    onArchivedChanged?: ((taskId: string) => void) | undefined;
   } = {},
 ) => ({
   /**
@@ -644,20 +645,28 @@ export const createTaskRepository = (
               .where(eq(tasks.id, taskId))
               .get();
             if (row === undefined || (row.archivedAt !== null) === archived) {
-              return row;
+              return { row, changed: false };
             }
             const now = new Date();
-            return tx
+            const saved = tx
               .update(tasks)
               .set({ archivedAt: archived ? now : null, updatedAt: now })
               .where(eq(tasks.id, taskId))
               .returning()
               .get();
+            return { row: saved, changed: true };
           },
           { behavior: "immediate" },
         ),
       ),
-      Result.andThen((row) => requireTask(row, taskId)),
+      Result.andThen(({ row, changed }) =>
+        Result.pipe(
+          requireTask(row, taskId),
+          Result.inspect(() => {
+            if (changed) options.onArchivedChanged?.(taskId);
+          }),
+        ),
+      ),
     ),
 
   /** Claude Code に渡す、このタスクの追加のディレクトリ（#527）。 */

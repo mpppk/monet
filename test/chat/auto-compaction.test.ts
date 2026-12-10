@@ -4,6 +4,7 @@ import { createAutoCompactionScheduler } from "../../src/chat/auto-compaction.ts
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
+import { createTaskRepository } from "../../src/db/task-repository.ts";
 import type { ProviderPromptCacheObservation } from "../../src/provider/prompt-cache.ts";
 
 const MINUTE = 60_000;
@@ -14,11 +15,28 @@ const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   return result.value;
 };
 
-const setup = () => {
+const setup = (branch = false) => {
   const { db } = unwrap(openDatabase(":memory:"));
   const chats = createChatRepository(db);
   const queue = createQueueRepository(db);
-  const chat = unwrap(chats.createChat({ cwd: "/repo" }));
+  const tasks = createTaskRepository(db);
+  const root = unwrap(chats.createChat({ cwd: "/repo" }));
+  const chat = branch
+    ? unwrap(
+        chats.createBranch({
+          id: "branch",
+          parent: root,
+          forkMessageId: "fork",
+          upToSeq: 0,
+          branchTitle: "分岐",
+          forkSessionId: "original",
+          forkFromUuid: "fork",
+          model: "default",
+          effort: null,
+          selectBranch: false,
+        }),
+      )
+    : root;
   unwrap(chats.updateChat(chat.id, { sessionId: "original" }));
   const timers = new Map<() => void, number>();
   const starts: string[] = [];
@@ -91,14 +109,92 @@ const setup = () => {
     chat,
     chats,
     queue,
+    tasks,
     addTurn,
     tick,
     starts,
     setEnabled,
     startsAt: () => scheduler.startsAt(chat.id),
     refresh: () => scheduler.refresh(chat.id),
+    refreshTask: scheduler.refreshTask,
   };
 };
+
+test.each([
+  "完了したタスク",
+  "アーカイブしたタスク",
+  "アーカイブしたスレッド",
+  "アーカイブした分岐",
+] as const)("%sでは、予約済みでも自動コンパクションしない", (status) => {
+  const {
+    chat,
+    chats,
+    tasks,
+    addTurn,
+    setEnabled,
+    refresh,
+    startsAt,
+    tick,
+    starts,
+  } = setup(status === "アーカイブした分岐");
+  const task = unwrap(tasks.createTask({ name: "作業" }));
+  unwrap(chats.setTask(chat.id, task.id));
+  addTurn("回答");
+  setEnabled(true);
+  const planned = INITIAL_TIME + 55 * MINUTE;
+  expect(startsAt()).toBe(planned);
+
+  switch (status) {
+    case "完了したタスク":
+      unwrap(tasks.updateProgress(task.id, { status: "done" }));
+      break;
+    case "アーカイブしたタスク":
+      unwrap(tasks.setArchived(task.id, true));
+      break;
+    case "アーカイブしたスレッド":
+      unwrap(chats.setGroupArchived(chat.groupId, true));
+      break;
+    case "アーカイブした分岐":
+      unwrap(chats.setBranchArchived(chat.id, true));
+      break;
+  }
+  expect(startsAt()).toBeUndefined();
+  tick(planned);
+  expect(starts).toEqual([]);
+  refresh();
+  expect(startsAt()).toBeUndefined();
+  setEnabled(true);
+  expect(starts).toEqual([]);
+});
+
+test("タスクを進行中に戻すと、開始時刻がまだ先なら予約し直す", () => {
+  const {
+    chat,
+    chats,
+    tasks,
+    addTurn,
+    setEnabled,
+    refreshTask,
+    startsAt,
+    tick,
+    starts,
+  } = setup();
+  const task = unwrap(tasks.createTask({ name: "作業" }));
+  unwrap(chats.setTask(chat.id, task.id));
+  addTurn("回答");
+  setEnabled(true);
+  const planned = INITIAL_TIME + 55 * MINUTE;
+  expect(startsAt()).toBe(planned);
+
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  refreshTask(task.id);
+  expect(startsAt()).toBeUndefined();
+  unwrap(tasks.updateProgress(task.id, { status: "in_progress" }));
+  refreshTask(task.id);
+  expect(startsAt()).toBe(planned);
+  tick(planned);
+  expect(starts).toEqual(["回答"]);
+});
 
 test("Copilot の報告期限で自動コンパクションを予約し、Codex の目安では予約しない", () => {
   for (const source of ["copilot", "codex"] as const) {

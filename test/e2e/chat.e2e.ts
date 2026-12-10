@@ -13050,6 +13050,58 @@ test("会話のディレクトリの外を読む承認で「このフォルダ�
   ).toBeVisible();
 });
 
+test("タスクを完了すると予約済みの自動コンパクションが消える（#696）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "完了後はコンパクションしない作業");
+  const taskId = new URL(page.url()).pathname.split("/").at(-1);
+  await newChat(page);
+  const chatUrl = page.url();
+  const chatId = new URL(chatUrl).pathname.split("/").at(-1);
+  await page.clock.setFixedTime(Date.now() + 55 * 60_000 - 30_000);
+
+  const rpc = async (procedure: string, json?: object) => {
+    const response = await page.request.post(`/orpc/${procedure}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  await page.getByRole("button", { name: "会話の操作", exact: true }).click();
+  await page
+    .getByRole("menuitem", {
+      name: "キャッシュ切れ5分前の自動コンパクションをオンにする",
+    })
+    .click();
+
+  await send(page, "予約の取り消しを確認する質問");
+  await idle(page);
+  const countdown = page.getByText(/分で自動コンパクションが開始されます/);
+  await expect(countdown).toBeVisible();
+  const scheduled = (await rpc("chats/list", undefined)).find(
+    (chat: { id: string }) => chat.id === chatId,
+  );
+
+  await rpc("tasks/updateProgress", { id: taskId, status: "done" });
+  const after = (await rpc("chats/list", undefined)).find(
+    (chat: { id: string }) => chat.id === chatId,
+  );
+  expect(after.autoCompact).toBe(true);
+  expect(after.autoCompactionStartsAt).toBeUndefined();
+  await page.goto(chatUrl);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await expect(main.getByTestId("prompt-cache")).toBeVisible();
+  await expect(countdown).toHaveCount(0);
+  // E2E サーバーの時計は本物の時計より 55 分弱進んでいる。
+  const runsAt = scheduled.autoCompactionStartsAt - 55 * 60_000 + 2500;
+  await expect.poll(() => Date.now()).toBeGreaterThan(runsAt + 500);
+  expect(
+    (await rpc("chats/get", { id: chatId })).chat.lastCompactedMessageId,
+  ).toBeNull();
+});
+
 test("キャッシュ切れの前にコンパクションし、要約前のセッションから分岐できる（#528）", async ({
   page,
 }, testInfo) => {

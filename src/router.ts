@@ -2958,6 +2958,7 @@ export const router = {
           ),
           ERROR_CODES,
         );
+        context.autoCompaction?.refreshGroup(chat.groupId || chat.id);
         return { id: input.id };
       }),
     /** 元の会話と子の分岐を残し、指定した分岐だけをアーカイブ・復元する（#643）。 */
@@ -2977,6 +2978,7 @@ export const router = {
           context.chats.setBranchArchived(input.id, input.archived),
           ERROR_CODES,
         );
+        context.autoCompaction?.refresh(input.id);
         return { id: input.id, rootId: chat.groupId || chat.id };
       }),
     /**

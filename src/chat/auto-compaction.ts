@@ -129,7 +129,14 @@ export const createAutoCompactionScheduler = ({
   now = Date.now,
   after = waitUntil,
 }: {
-  chats: Pick<ChatRepository, "getChat" | "getChatRow">;
+  chats: Pick<
+    ChatRepository,
+    | "canAutoCompact"
+    | "getChat"
+    | "getChatRow"
+    | "listAutoCompactionChatsOfTask"
+    | "listGroup"
+  >;
   queue: Pick<QueueRepository, "list">;
   start: (chat: ChatRow, target: CompactionTarget) => boolean;
   now?: () => number;
@@ -166,7 +173,7 @@ export const createAutoCompactionScheduler = ({
     const loaded = chats.getChat(chatId);
     if (Result.isFailure(loaded)) return;
     const { chat, messages } = loaded.value;
-    if (!chat.autoCompact) return;
+    if (!chats.canAutoCompact(chat)) return;
     const pending = queue.list(chatId);
     const retry = () => {
       if (currentTime + RETRY_MS < original.expiresAt) {
@@ -187,32 +194,52 @@ export const createAutoCompactionScheduler = ({
     if (!start(chat, current)) retry();
   };
 
+  const refresh = (chatId: string, enabledFromMenu = false) => {
+    const previous = clear(chatId);
+    const row = chats.getChatRow(chatId);
+    if (Result.isFailure(row) || !chats.canAutoCompact(row.value)) return;
+    const loaded = chats.getChat(chatId);
+    if (Result.isFailure(loaded)) return;
+    const target = targetOf(loaded.value.chat, loaded.value.messages);
+    const currentTime = now();
+    if (target === undefined || target.expiresAt <= currentTime) return;
+    const startsAt = target.expiresAt - LEAD_MS;
+    if (startsAt > currentTime) {
+      schedule(
+        chatId,
+        { target, startsAt, immediate: false },
+        startsAt - currentTime,
+      );
+    } else if (
+      enabledFromMenu ||
+      (previous?.immediate && previous.target.expiresAt > currentTime)
+    ) {
+      run(chatId, { target, startsAt: currentTime, immediate: true });
+    }
+  };
+
   return {
     startsAt: (chatId: string) => {
       const at = timers.get(chatId)?.startsAt;
-      return at !== undefined && at > now() ? at : undefined;
-    },
-    refresh: (chatId: string, enabledFromMenu = false) => {
-      const previous = clear(chatId);
+      if (at === undefined || at <= now()) return undefined;
       const row = chats.getChatRow(chatId);
-      if (Result.isFailure(row) || !row.value.autoCompact) return;
-      const loaded = chats.getChat(chatId);
-      if (Result.isFailure(loaded)) return;
-      const target = targetOf(loaded.value.chat, loaded.value.messages);
-      const currentTime = now();
-      if (target === undefined || target.expiresAt <= currentTime) return;
-      const startsAt = target.expiresAt - LEAD_MS;
-      if (startsAt > currentTime) {
-        schedule(
-          chatId,
-          { target, startsAt, immediate: false },
-          startsAt - currentTime,
-        );
-      } else if (
-        enabledFromMenu ||
-        (previous?.immediate && previous.target.expiresAt > currentTime)
-      ) {
-        run(chatId, { target, startsAt: currentTime, immediate: true });
+      return Result.isSuccess(row) && chats.canAutoCompact(row.value)
+        ? at
+        : undefined;
+    },
+    refresh,
+    refreshTask: (taskId: string) => {
+      const rows = chats.listAutoCompactionChatsOfTask(taskId);
+      if (Result.isSuccess(rows)) {
+        for (const row of rows.value) refresh(row.id);
+      }
+    },
+    refreshGroup: (groupId: string) => {
+      const rows = chats.listGroup(groupId);
+      if (Result.isSuccess(rows)) {
+        for (const row of rows.value) {
+          if (row.autoCompact) refresh(row.id);
+        }
       }
     },
   };

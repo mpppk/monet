@@ -187,6 +187,7 @@ const chats = createChatRepository(opened.value.db);
 // タスクの更新イベント（#313）
 const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
 let dispatchTaskEvents: ((chatId: string) => void) | undefined;
+let refreshTaskCompaction: ((taskId: string) => void) | undefined;
 const publishTaskEvent = createTaskEventPublisherForDb(opened.value.db, {
   settings: taskEventSettings.get,
   queue: createQueueRepository(opened.value.db),
@@ -194,7 +195,13 @@ const publishTaskEvent = createTaskEventPublisherForDb(opened.value.db, {
   onQueued: (chatId) => dispatchTaskEvents?.(chatId),
 });
 const tasks = createTaskRepository(opened.value.db, {
-  onProgressSaved: publishTaskEvent,
+  onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
+  onProgressSaved: (before, after, origin) => {
+    if ((before.status === "done") !== (after.status === "done")) {
+      refreshTaskCompaction?.(after.id);
+    }
+    publishTaskEvent(before, after, origin);
+  },
 });
 startSnoozeExpiry(tasks);
 const environments = createEnvironmentRepository(opened.value.db);
@@ -431,6 +438,7 @@ const autoCompaction = createAutoCompactionScheduler({
   // 1 時間のキャッシュの予約を E2E では約 2.5 秒後に試す。
   now: () => Date.now() + 55 * 60 * 1000 - 2500,
 });
+refreshTaskCompaction = autoCompaction.refreshTask;
 queueDispatcher = createQueueDispatcher({
   queue,
   registry,
