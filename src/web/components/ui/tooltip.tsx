@@ -1,3 +1,4 @@
+import { Slot } from "@radix-ui/react-slot";
 import {
   type ReactNode,
   useEffect,
@@ -14,12 +15,18 @@ const VIEWPORT_MARGIN = 8;
 export const Tooltip = ({
   triggerContent,
   triggerClassName,
+  asChild = false,
+  enabled = true,
+  describeTrigger = true,
   label,
   children,
   descriptionId,
 }: {
   triggerContent: ReactNode;
   triggerClassName?: string | undefined;
+  asChild?: boolean;
+  enabled?: boolean;
+  describeTrigger?: boolean;
   label?: string | undefined;
   children: ReactNode;
   descriptionId?: string | undefined;
@@ -32,7 +39,8 @@ export const Tooltip = ({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const open = (hovered || focused) && !dismissed;
+  const open = enabled && (hovered || focused) && !dismissed;
+  const Trigger = asChild ? Slot : "button";
 
   const enter = () => {
     clearTimeout(leave.current);
@@ -93,11 +101,11 @@ export const Tooltip = ({
 
   return (
     <>
-      <button
+      <Trigger
         ref={trigger}
         type="button"
         aria-label={label}
-        aria-describedby={tooltipId}
+        aria-describedby={enabled && describeTrigger ? tooltipId : undefined}
         className={triggerClassName}
         onMouseEnter={enter}
         onMouseLeave={exit}
@@ -109,14 +117,14 @@ export const Tooltip = ({
         onClick={() => setDismissed(false)}
       >
         {triggerContent}
-      </button>
+      </Trigger>
       {open ? (
         createPortal(
           <span
             id={tooltipId}
             ref={tooltip}
             role="tooltip"
-            className="pointer-events-auto fixed z-[60] w-max max-w-[min(22rem,calc(100vw-1rem))] whitespace-normal rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg"
+            className="pointer-events-auto fixed z-[60] w-max max-w-[min(22rem,calc(100vw-1rem))] whitespace-normal break-words rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg"
             onMouseEnter={enter}
             onMouseLeave={exit}
           >
@@ -124,11 +132,11 @@ export const Tooltip = ({
           </span>,
           document.body,
         )
-      ) : (
+      ) : enabled && describeTrigger ? (
         <span id={tooltipId} hidden>
           {children}
         </span>
-      )}
+      ) : null}
     </>
   );
 };

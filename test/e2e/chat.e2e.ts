@@ -298,6 +298,35 @@ test("生成中にリロードしても、同じ会話が開いて続きが表�
   await idle(page);
 });
 
+test("閉じた回答で省略された要約の全文を読める（#701）", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 820 });
+  await open(page);
+  await newChat(page);
+  await send(page, "要約が長くなる質問");
+  await idle(page);
+  await send(page, "短い要約になる質問");
+  await idle(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
+  const long = main.getByRole("button", { name: /^回答を開く: 再送が発生/ });
+  const short = main.getByRole("button", { name: /^回答を開く: 要約（/ });
+  const tooltip = page.getByRole("tooltip");
+
+  await long.hover();
+  await expect(tooltip).toContainText("最後に照合手順を確認します。");
+  await expect(long).toHaveAttribute("aria-expanded", "false");
+  await short.hover();
+  await expect(tooltip).toHaveCount(0);
+
+  await long.focus();
+  await expect(tooltip).toBeVisible();
+  await long.press("Escape");
+  await expect(tooltip).toHaveCount(0);
+  await long.click();
+  await expect(long).toHaveCount(0);
+  await expect(main.getByText("了解: 要約が長くなる質問")).toBeVisible();
+});
+
 test("回答を質問ごとに開閉でき、生成中の開閉状態を保つ", async ({ page }) => {
   await open(page);
   await newChat(page);

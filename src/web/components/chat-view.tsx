@@ -166,6 +166,7 @@ import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
 import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
+import { Tooltip } from "./ui/tooltip.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436・#494）。 */
@@ -213,6 +214,72 @@ const groupTurns = (messages: ChatUIMessage[]): Turn[] => {
   }
   if (messages.length > 0) turns.push(turn);
   return turns;
+};
+
+const AnswerDisclosureButton = ({
+  open,
+  answerId,
+  summary,
+  onToggle,
+}: {
+  open: boolean;
+  answerId: string;
+  summary: string | undefined;
+  onToggle: () => void;
+}) => {
+  const summaryText = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+  useLayoutEffect(() => {
+    if (summary === undefined) return;
+    const span = summaryText.current;
+    if (span === null) return;
+    const measure = () => setTruncated(span.scrollHeight > span.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(span);
+    return () => observer.disconnect();
+  }, [summary]);
+
+  return (
+    <Tooltip
+      asChild
+      describeTrigger={false}
+      enabled={summary !== undefined && truncated}
+      triggerContent={
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn(
+            "self-end text-muted-foreground",
+            !open &&
+              "h-auto min-w-0 self-stretch justify-start whitespace-normal py-1.5 text-left font-normal",
+          )}
+          aria-expanded={open}
+          aria-controls={answerId}
+          onClick={onToggle}
+        >
+          <ChevronRight
+            aria-hidden
+            className={cn("transition-transform", open && "rotate-90")}
+          />
+          {summary !== undefined ? (
+            <>
+              <span className="sr-only">回答を開く: </span>
+              <span ref={summaryText} className="line-clamp-2 break-words">
+                {summary}
+              </span>
+            </>
+          ) : open ? (
+            "回答を閉じる"
+          ) : (
+            "回答を開く"
+          )}
+        </Button>
+      }
+    >
+      {summary}
+    </Tooltip>
+  );
 };
 
 const useAnswerDisclosure = (latestId: string | undefined) => {
@@ -3128,40 +3195,12 @@ export const ChatView = ({
                     {question !== undefined && renderMessage(question, start)}
                     <div className="flex flex-col gap-1 empty:hidden">
                       {question !== undefined && hasAnswer && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className={cn(
-                            "self-end text-muted-foreground",
-                            // 閉じている回答は、要約（無ければ「回答を開く」）を幅いっぱいに出す
-                            !open &&
-                              "h-auto min-w-0 self-stretch justify-start whitespace-normal py-1.5 text-left font-normal",
-                          )}
-                          aria-expanded={open}
-                          aria-controls={answerId}
-                          onClick={() => setOpen(question.id, !open)}
-                        >
-                          <ChevronRight
-                            aria-hidden
-                            className={cn(
-                              "transition-transform",
-                              open && "rotate-90",
-                            )}
-                          />
-                          {summary !== undefined ? (
-                            <>
-                              <span className="sr-only">回答を開く: </span>
-                              <span className="line-clamp-2 break-words">
-                                {summary}
-                              </span>
-                            </>
-                          ) : open ? (
-                            "回答を閉じる"
-                          ) : (
-                            "回答を開く"
-                          )}
-                        </Button>
+                        <AnswerDisclosureButton
+                          open={open}
+                          answerId={answerId}
+                          summary={summary}
+                          onToggle={() => setOpen(question.id, !open)}
+                        />
                       )}
                       {outcome?.summaryError !== undefined && (
                         <p className="text-destructive text-xs" role="status">
