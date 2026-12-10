@@ -127,7 +127,7 @@ describe("buildConversationGraph（#644）", () => {
       branchEdge: false,
     });
 
-    // 分岐点は seq 順（1つ目の質問 → 2つ目の質問）、サイドカラムは親会話の直下
+    // 分岐点は分岐元と同じ列に seq 順で並び、分岐先は 1 列右に置く。
     expect(
       graph.items.map((item) => ({
         key: item.key,
@@ -160,7 +160,7 @@ describe("buildConversationGraph（#644）", () => {
       {
         key: "fork:root:a0",
         parentKey: "conversation:root",
-        depth: 1,
+        depth: 0,
         kind: "fork",
         label: "「1つ目の質問」",
         onPath: false,
@@ -169,7 +169,7 @@ describe("buildConversationGraph（#644）", () => {
       {
         key: "conversation:branch-b",
         parentKey: "fork:root:a0",
-        depth: 2,
+        depth: 1,
         kind: "branch",
         label: "早いターンの分岐B",
         onPath: false,
@@ -178,7 +178,7 @@ describe("buildConversationGraph（#644）", () => {
       {
         key: "fork:root:a1",
         parentKey: "conversation:root",
-        depth: 1,
+        depth: 0,
         kind: "fork",
         label: "「2つ目の質問」",
         onPath: false,
@@ -187,7 +187,7 @@ describe("buildConversationGraph（#644）", () => {
       {
         key: "conversation:branch-a",
         parentKey: "fork:root:a1",
-        depth: 2,
+        depth: 1,
         kind: "branch",
         label: "分岐A",
         onPath: true,
@@ -196,7 +196,7 @@ describe("buildConversationGraph（#644）", () => {
       {
         key: "col-wiki-2",
         parentKey: "conversation:branch-a",
-        depth: 3,
+        depth: 2,
         kind: "wiki",
         label: "ノート「ロール」",
         onPath: true,
@@ -205,7 +205,7 @@ describe("buildConversationGraph（#644）", () => {
       {
         key: "fork:branch-a:a2",
         parentKey: "conversation:branch-a",
-        depth: 3,
+        depth: 1,
         kind: "fork",
         label: "「分岐Aでの質問」",
         onPath: false,
@@ -214,7 +214,7 @@ describe("buildConversationGraph（#644）", () => {
       {
         key: "conversation:branch-a-child",
         parentKey: "fork:branch-a:a2",
-        depth: 4,
+        depth: 2,
         kind: "branch",
         label: "分岐Aの子",
         onPath: false,

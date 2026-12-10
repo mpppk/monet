@@ -158,25 +158,41 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await expect(dialog).toBeVisible();
 
   // 分岐点に元の質問の抜粋があり、種別バッジで分岐・サイドチャット・Wikiノートを見分けられる
-  await expect(graphList.locator('[data-graph-kind="root"]')).toContainText(
-    "元の会話",
-  );
-  await expect(
-    graphList.locator('[data-graph-kind="fork"]', {
-      hasText: "「認可 の方式を比べて」",
-    }),
-  ).toBeVisible();
-  await expect(
-    graphList.locator('[data-graph-kind="fork"]', {
-      hasText: "「分岐Aの方針」",
-    }),
-  ).toBeVisible();
+  const rootNode = graphList.locator('[data-graph-kind="root"]');
+  const rootForkNode = graphList.locator('[data-graph-kind="fork"]', {
+    hasText: "「認可 の方式を比べて」",
+  });
+  const branchANode = graphList.locator('[data-graph-kind="branch"]', {
+    hasText: "分岐Aの方針",
+  });
+  const branchAForkNode = graphList.locator('[data-graph-kind="fork"]', {
+    hasText: "「分岐Aの方針」",
+  });
   const branchAChildNode = graphList.locator('[data-graph-kind="branch"]', {
     hasText: "分岐Aの深掘り",
   });
+  await expect(rootNode).toContainText("元の会話");
+  await expect(rootForkNode).toBeVisible();
+  await expect(branchAForkNode).toBeVisible();
   await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
   await expect(branchAChildNode).toContainText("分岐");
   await expect(branchAChildNode).toContainText("現在地");
+
+  // 各分岐点は分岐元の会話と同じ列、分岐先は右の列に表示される。
+  const left = (node: Locator) =>
+    node.evaluate((element) => element.getBoundingClientRect().left);
+  const [rootX, rootForkX, branchAX, branchAForkX, branchAChildX] =
+    await Promise.all([
+      left(rootNode),
+      left(rootForkNode),
+      left(branchANode),
+      left(branchAForkNode),
+      left(branchAChildNode),
+    ]);
+  expect(rootForkX).toBe(rootX);
+  expect(branchAX).toBeGreaterThan(rootForkX);
+  expect(branchAForkX).toBe(branchAX);
+  expect(branchAChildX).toBeGreaterThan(branchAForkX);
 
   const hiddenWikiRoll = graphList.locator('[data-graph-kind="wiki"]', {
     hasText: "ノート「ロール」",
@@ -204,9 +220,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   expect(branchClass).toBe(hiddenClass);
 
   // 分岐先のノード（分岐Aの方針）を選ぶとその会話を開く
-  await graphList
-    .locator('[data-graph-kind="branch"]', { hasText: "分岐Aの方針" })
-    .click();
+  await branchANode.click();
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL(branchAUrl);
 
@@ -215,9 +229,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page
     .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
     .click();
-  await graphList
-    .locator('[data-graph-kind="fork"]', { hasText: "「認可 の方式を比べて」" })
-    .click();
+  await rootForkNode.click();
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL(rootUrl);
   await expect(main.locator("[data-message-id].ring-amber-400")).toBeVisible();
@@ -228,9 +240,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page
     .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
     .click();
-  await graphList
-    .locator('[data-graph-kind="branch"]', { hasText: "分岐Aの方針" })
-    .click();
+  await branchANode.click();
   await expect(page).toHaveURL(branchAUrl);
 
   await branchMenuTrigger.click();
@@ -259,7 +269,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   // 入口 3: コマンドパレットの「分岐・経路グラフを表示」
   // サイドカラム（ノート「ロール」）を操作対象にしているときは、そのカラムを強調する
   await notes.last().getByRole("heading", { name: "ロール", level: 2 }).click();
-  await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   await expect(palette).toBeVisible();
   await palette.getByRole("combobox").fill("分岐・経路グラフ");
@@ -271,13 +281,10 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
 
   // メインのチャットを操作対象にしているときは、表示中の会話（元の会話）を強調する
   await main.locator("[data-assistant-message]").last().click();
-  await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+k");
   await expect(palette).toBeVisible();
   await palette.getByRole("combobox").fill("分岐・経路グラフ");
   await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
   await expect(dialog).toBeVisible();
-  await expect(graphList.locator('[data-graph-kind="root"]')).toHaveAttribute(
-    "aria-current",
-    "location",
-  );
+  await expect(rootNode).toHaveAttribute("aria-current", "location");
 });
