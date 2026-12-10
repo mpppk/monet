@@ -16,6 +16,7 @@ import { describeDatabaseError } from "../db/database-error.ts";
 import { TASK_STATUSES } from "../db/schema.ts";
 import { TaskNotFoundError } from "../db/task-repository.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
+import type { RecordTaskChange } from "./changes.ts";
 import { taskEditedBy } from "./inputs.ts";
 import { TASK_MANAGER_MCP_SERVER_NAME } from "./tool-names.ts";
 import {
@@ -157,11 +158,14 @@ export const createTaskManagerMcpServer = (
  */
 export const createTaskManagerToolServers =
   (deps: Deps & { isManagerChat: (chatId: string) => boolean }) =>
-  (scope: { chatId: string }): Record<string, McpServerConfig> | undefined =>
+  (scope: {
+    chatId: string;
+    recordChange?: RecordTaskChange;
+  }): Record<string, McpServerConfig> | undefined =>
     deps.isManagerChat(scope.chatId)
       ? {
           [TASK_MANAGER_MCP_SERVER_NAME]: createTaskManagerMcpServer(
-            deps,
+            { ...deps, recordChange: scope.recordChange },
             scope.chatId,
           ),
         }
