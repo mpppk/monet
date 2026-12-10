@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
-import { Dialog } from "./ui/dialog.tsx";
+import { Button } from "./ui/button.tsx";
+import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 
 type FilePart = Extract<ChatUIMessage["parts"][number], { type: "file" }>;
 
@@ -11,47 +12,59 @@ export const imagePartsOf = (message: ChatUIMessage): FilePart[] =>
   );
 
 /** 発話に添付した画像。クリックで拡大する。 */
-export const MessageImages = ({ images }: { images: FilePart[] }) => {
-  const [open, setOpen] = useState<FilePart>();
-  if (images.length === 0) {
-    return null;
-  }
+export const MessageImages = ({ images }: { images: FilePart[] }) =>
+  images.length === 0 ? null : (
+    <div className="flex flex-wrap justify-end gap-2">
+      {images.map((image, i) => (
+        <ImagePreview
+          // biome-ignore lint/suspicious/noArrayIndexKey: パーツの順番は変わらない
+          key={i}
+          image={image}
+          thumbnailClassName="max-h-48 max-w-64 object-contain"
+        />
+      ))}
+    </div>
+  );
+
+/** 添付画像のサムネイルと拡大表示。送信前と送信後で共通。 */
+export const ImagePreview = ({
+  image,
+  thumbnailClassName,
+}: {
+  image: { url: string; filename?: string | undefined };
+  thumbnailClassName: string;
+}) => {
+  const [open, setOpen] = useState(false);
+  const title = image.filename ?? "画像";
+  const alt = image.filename ?? "添付した画像";
   return (
-    <>
-      <div className="flex flex-wrap justify-end gap-2">
-        {images.map((image, i) => (
-          <button
-            // biome-ignore lint/suspicious/noArrayIndexKey: パーツの順番は変わらない
-            key={i}
-            type="button"
-            aria-label={`画像を拡大（${image.filename ?? "画像"}）`}
-            className="overflow-hidden rounded-lg border"
-            onClick={() => setOpen(image)}
-          >
-            <img
-              src={image.url}
-              alt={image.filename ?? "添付した画像"}
-              className="max-h-48 max-w-64 object-contain"
-            />
-          </button>
-        ))}
-      </div>
-      <Dialog
-        open={open !== undefined}
-        onOpenChange={(next) => {
-          if (!next) setOpen(undefined);
-        }}
-        title={open?.filename ?? "画像"}
-        className="max-w-[90vw]"
-      >
-        {open !== undefined && (
-          <img
-            src={open.url}
-            alt={open.filename ?? "添付した画像"}
-            className="max-h-[80vh] w-auto justify-self-center object-contain"
-          />
-        )}
-      </Dialog>
-    </>
+    <Dialog
+      open={open}
+      onOpenChange={setOpen}
+      title={title}
+      className="max-w-[90vw]"
+      trigger={
+        <button
+          type="button"
+          aria-label={`画像を拡大（${title}）`}
+          className="block overflow-hidden rounded-lg border focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <img src={image.url} alt={alt} className={thumbnailClassName} />
+        </button>
+      }
+    >
+      {open && (
+        <img
+          src={image.url}
+          alt={alt}
+          className="max-h-[min(80dvh,calc(100dvh-10rem))] w-auto justify-self-center object-contain"
+        />
+      )}
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+          閉じる
+        </Button>
+      </DialogFooter>
+    </Dialog>
   );
 };

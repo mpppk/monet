@@ -10,6 +10,7 @@ export const Dialog = ({
   title,
   description,
   help,
+  trigger,
   children,
   className,
 }: {
@@ -19,12 +20,17 @@ export const Dialog = ({
   description?: ReactNode;
   /** 機能の説明。確認や警告には description を使う。 */
   help?: ReactNode;
+  /** ダイアログを開くボタン。閉じるとフォーカスがここに戻る。 */
+  trigger?: ReactNode;
   children?: ReactNode;
   className?: string;
 }) => {
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      {trigger !== undefined && (
+        <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>
+      )}
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <DialogPrimitive.Content

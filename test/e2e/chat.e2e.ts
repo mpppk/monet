@@ -1177,6 +1177,24 @@ test("画像を添付して送れる（選択・貼り付け・縮小・取り�
     .poll(() => pasted.evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBe(1568);
 
+  // 送信前でも選んだ画像を拡大でき、閉じると入力中の本文と添付が残る（#666）
+  const draft = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await draft.fill("これは？");
+  const preview = attachments.getByRole("button", {
+    name: "画像を拡大（pasted.png）",
+  });
+  const pastedSource = await pasted.getAttribute("src");
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: "pasted.png" });
+  await expect(dialog.getByRole("img", { name: "pasted.png" })).toHaveAttribute(
+    "src",
+    pastedSource ?? "",
+  );
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await expect(preview).toBeFocused();
+  await expect(draft).toHaveValue("これは？");
+  await expect(attachments.getByRole("img")).toHaveCount(2);
+
   await send(page, "これは？");
   await expect(page.getByText("画像 2 枚: これは？")).toBeVisible();
   await idle(page);
