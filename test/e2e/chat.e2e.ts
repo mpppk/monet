@@ -8844,6 +8844,129 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await expect(page).toHaveURL(/\/t\/[^/]+$/);
 });
 
+test("別のスレッドを挟んでも、サイドチャットとノートのカラムを復元する（#700）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "カラムを記憶する作業");
+  await openWiki(page, "カラムを記憶する作業");
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page.getByRole("textbox", { name: "ノートのタイトル" }).fill("認可");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill("利用できる操作を制御する仕組み。");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "認可", exact: true }),
+  ).toBeVisible();
+  await openTask(page, "カラムを記憶する作業");
+  await newChat(page);
+  const threadUrl = page.url();
+  await send(page, "認可 の配置を確認");
+  await idle(page);
+
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const note = page.getByRole("complementary", { name: "ノート" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await selectLastAnswerParagraph(page);
+  await askSelectionIn(main);
+  await input.fill("認可 とは");
+  await input.press("Enter");
+  const term = side.locator("button[data-wiki-term]", { hasText: "認可" });
+  await expect(term.last()).toBeVisible();
+  await input.fill("続きの質問の下書き");
+  await term.last().click();
+  await expect(note.getByRole("heading", { name: "認可" })).toBeVisible();
+
+  const columns = page.locator("[data-column-stack] > [data-column]");
+  const keys = await columns.evaluateAll((elements) =>
+    elements.map((element) => element.getAttribute("data-column")),
+  );
+  await newChat(page);
+  await expect(side).toHaveCount(0);
+  await expect(note).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(threadUrl);
+  await expect(side.locator("[data-assistant-message]").last()).toContainText(
+    "とは",
+  );
+  await openSideComposer(side);
+  await expect(input).toHaveValue("続きの質問の下書き");
+  await expect(note).toContainText("利用できる操作を制御する仕組み。");
+  await expect
+    .poll(() =>
+      columns.evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("data-column")),
+      ),
+    )
+    .toEqual(keys);
+});
+
+test("タスク概要と Wiki のノートを別の画面から戻っても復元する（#700）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "概要カラムを記憶する作業");
+  const overviewUrl = page.url();
+  await newChat(page);
+  await send(page, "タスク限定ノートに書く: 作業メモ|進捗を記録した。");
+  await expect(
+    page.getByText("タスク限定ノートの「作業メモ」に書きました。"),
+  ).toBeVisible();
+  await idle(page);
+  await openTask(page, "概要カラムを記憶する作業");
+  const note = page.getByRole("complementary", { name: "ノート" });
+  await page
+    .getByRole("list", { name: "このタスクのノート" })
+    .getByRole("button", { name: /作業メモ/ })
+    .click();
+  await expect(note).toContainText("進捗を記録した。");
+
+  await openWiki(page, "概要カラムを記憶する作業");
+  await expect(note).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(overviewUrl);
+  await expect(note).toContainText("進捗を記録した。");
+
+  await openWiki(page, "概要カラムを記憶する作業");
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page
+    .getByRole("textbox", { name: "ノートのタイトル" })
+    .fill("確認手順");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill("提出前に一覧を照合します。");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "確認手順", exact: true }),
+  ).toBeVisible();
+  const wikiUrl = page.url();
+  await askNoteNew(page);
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("照合の順番は");
+  await input.press("Enter");
+  await expect(side.locator("[data-assistant-message]").last()).toContainText(
+    "照合の順番は",
+  );
+
+  await rowAction(
+    taskRow(page, "概要カラムを記憶する作業"),
+    "「概要カラムを記憶する作業」の概要を開く",
+  );
+  await expect(note).toContainText("進捗を記録した。");
+  await page.goBack();
+  await expect(page).toHaveURL(wikiUrl);
+  await expect(side.locator("[data-assistant-message]").last()).toContainText(
+    "照合の順番は",
+  );
+});
+
 test("サイドチャットと Wiki ノートを複数カラムで開き、横スクロールでたどれる（#248）", async ({
   page,
 }) => {

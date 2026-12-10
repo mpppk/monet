@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readColumnMemory, writeColumnMemory } from "./column-memory.ts";
 import {
   type ColumnOrigin,
   captureOrigin,
@@ -36,6 +37,8 @@ export type ColumnNode<T> = Column<T> & {
   auxiliary?: boolean | undefined;
   /** 開いた起点（元のカラムの中で強調する。#267）。分からなければ undefined。 */
   origin?: ColumnOrigin | undefined;
+  /** サイドチャットで最後に送信した、または選択した会話。 */
+  conversationId?: string;
 };
 
 export type ColumnTree<T> = {
@@ -334,27 +337,56 @@ const HIGHLIGHT_MS = 1600;
  * - 表示している経路（メインを含む）にすでにあるものなら、そのカラムまでスクロールして見出しを強調する
  * - 閉じると、そのカラムとそこから開いたカラムを閉じる
  */
-export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
-  const [tree, setTree] = useState<ColumnTree<T>>(emptyTree);
-  const current = useRef(tree);
+export const useColumns = <T>(
+  workspace: string,
+  mainIdentities: readonly string[] = [],
+) => {
+  const key = `${workspace}:tree`;
+  const [live, setLive] = useState<{ key: string; tree: ColumnTree<T> }>();
+  const tree =
+    live?.key === key
+      ? live.tree
+      : (readColumnMemory<ColumnTree<T>>(key) ?? emptyTree<T>());
+  const current = useMemo(
+    () => ({ current: readColumnMemory<ColumnTree<T>>(key) ?? emptyTree<T>() }),
+    [key],
+  );
   current.current = tree;
+  const activeKey = useRef(key);
+  activeKey.current = key;
   const mainRef = useRef(mainIdentities);
   mainRef.current = mainIdentities;
   /** スクロールして見せるカラム（nonce は同じカラムを続けて見せるため）。 */
-  const [reveal, setReveal] = useState<{ key: string; nonce: number }>();
-  const [highlight, setHighlight] = useState<{ key: string; nonce: number }>();
+  type ColumnFocus = { key: string; nonce: number; workspace: string };
+  const [reveal, setReveal] = useState<ColumnFocus>();
+  const [highlight, setHighlight] = useState<ColumnFocus>();
 
-  const update = useCallback((next: ColumnTree<T>) => {
-    if (next === current.current) return;
-    current.current = next;
-    setTree(next);
-  }, []);
+  const update = useCallback(
+    (next: ColumnTree<T>) => {
+      if (next === current.current) return;
+      current.current = next;
+      writeColumnMemory(key, {
+        ...next,
+        // 開き直した画面には前の DOM がない。会話の引用元 ID は引き続き使える。
+        nodes: next.nodes.map((node) => ({
+          ...node,
+          origin: node.origin?.kind === "sideQuote" ? node.origin : undefined,
+          ...("returnFocus" in node ? { returnFocus: null } : {}),
+        })),
+      });
+      if (activeKey.current === key) setLive({ key, tree: next });
+    },
+    [current, key],
+  );
 
-  const show = useCallback((key: string, emphasize: boolean) => {
-    const nonce = Math.random();
-    setReveal({ key, nonce });
-    if (emphasize) setHighlight({ key, nonce });
-  }, []);
+  const show = useCallback(
+    (key: string, emphasize: boolean) => {
+      const target = { key, nonce: Math.random(), workspace };
+      setReveal(target);
+      if (emphasize) setHighlight(target);
+    },
+    [workspace],
+  );
 
   useEffect(() => {
     if (highlight === undefined) return;
@@ -391,12 +423,12 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
       show(result.key, result.kind === "existing");
       return result.key;
     },
-    [show, update],
+    [current, show, update],
   );
 
   const close = useCallback(
     (key: string) => update(closeColumn(current.current, key)),
-    [update],
+    [current, update],
   );
 
   const switchTo = useCallback(
@@ -404,7 +436,7 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
       update(switchColumn(current.current, key));
       show(key, false);
     },
-    [show, update],
+    [current, show, update],
   );
 
   /** key のカラムまでの経路に切り替えて、そのカラムまでスクロールする（#351）。 */
@@ -413,7 +445,7 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
       update(switchToPath(current.current, key));
       show(key, false);
     },
-    [show, update],
+    [current, show, update],
   );
 
   const closeWhere = useCallback(
@@ -424,7 +456,7 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
       }
       update(next);
     },
-    [update],
+    [current, update],
   );
 
   /** カラムが表しているものが分かった・変わったとき（サイドチャットの会話 ID など）。 */
@@ -447,12 +479,32 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
         ),
       });
     },
-    [update],
+    [current, update],
   );
 
-  const clear = useCallback(() => {
-    if (current.current.nodes.length > 0) update(emptyTree());
-  }, [update]);
+  const rememberConversation = useCallback(
+    (key: string, conversationId: string) => {
+      const tree = current.current;
+      const node = tree.nodes.find((item) => item.key === key);
+      if (node === undefined || node.conversationId === conversationId) return;
+      const identity = `chat:${conversationId}`;
+      update({
+        ...tree,
+        nodes: tree.nodes.map((item) =>
+          item.key === key
+            ? {
+                ...item,
+                conversationId,
+                identities: item.identities.includes(identity)
+                  ? item.identities
+                  : [...item.identities, identity],
+              }
+            : item,
+        ),
+      });
+    },
+    [current, update],
+  );
 
   const path = pathOf(tree);
   const shown = new Set(path.map((node) => node.key));
@@ -475,11 +527,11 @@ export const useColumns = <T>(mainIdentities: readonly string[] = []) => {
     fullGraph: pathGraph(tree, { includeVisibleTransient: true }),
     closeWhere,
     addIdentity,
-    clear,
+    rememberConversation,
     /** メイン（1 列目）に戻る。emphasize なら見出しを強調する。 */
     backToMain: (emphasize = false) => show(MAIN_COLUMN, emphasize),
     show,
-    reveal,
-    highlight: highlight?.key,
+    reveal: reveal?.workspace === workspace ? reveal : undefined,
+    highlight: highlight?.workspace === workspace ? highlight.key : undefined,
   };
 };

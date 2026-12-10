@@ -16,6 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
+import { useColumnData } from "../lib/column-memory.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import { hasDraft, taskDraftKey } from "../lib/composer-drafts.ts";
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
@@ -160,11 +161,13 @@ export const TaskOverview = ({
   };
   // このタスクのタスク限定ノート（#447）。押すと右側のペインで開く
   const notes = useTaskNotes(api, task.id);
-  const stack = useColumns<NoteColumn>();
+  const workspace = `task:${task.id}`;
+  const stack = useColumns<NoteColumn>(workspace);
   type SideNoteSource = WikiPaneOpenSource & { columnKey: string };
-  const [paneSources, setPaneSources] = useState<
-    Readonly<Record<string, SideNoteSource | undefined>>
-  >({});
+  const [paneSources, setPaneSources] = useColumnData<SideNoteSource>(
+    workspace,
+    "sources",
+  );
   const [sideNoteAsks, setSideNoteAsks] = useState<
     Readonly<Record<string, NoteAskRequest | undefined>>
   >({});
@@ -187,7 +190,7 @@ export const TaskOverview = ({
         setPaneSources((current) => ({ ...current, [key]: source }));
       }
     },
-    [stack.open],
+    [stack.open, setPaneSources],
   );
   const askInSideChat = (
     source: SideNoteSource,
@@ -220,9 +223,7 @@ export const TaskOverview = ({
    * ノートについて質問するサイドチャット（#556）。選択範囲から開いたときは、引用を入力欄に添える
    * （引用はノートごとに持ち、すでに開いているサイドチャットにも添える）。
    */
-  const [quotes, setQuotes] = useState<
-    Readonly<Record<string, WikiPageQuote | undefined>>
-  >({});
+  const [quotes, setQuotes] = useColumnData<WikiPageQuote>(workspace, "quotes");
   const [composerFocus, setComposerFocus] = useState<{
     key: string;
     request: number;
@@ -559,6 +560,10 @@ export const TaskOverview = ({
             node:
               column.kind === "chat" ? (
                 <SideChat
+                  rememberedConversationId={column.conversationId}
+                  onRememberConversation={(id) =>
+                    stack.rememberConversation(column.key, id)
+                  }
                   request={{
                     kind: "wiki",
                     taskId: task.id,

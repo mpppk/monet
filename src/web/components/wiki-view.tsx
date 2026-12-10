@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { WikiPageDto, WikiVersionDto } from "../../router.ts";
 import { searchPages } from "../../wiki/match.ts";
+import { useColumnData } from "../lib/column-memory.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { MIN_SIDE_PANEL_WIDTH } from "../lib/side-panel-width.ts";
@@ -240,6 +241,7 @@ export const WikiView = ({
   loadError,
   refresh,
   taskId,
+  wikiId,
   environmentWiki = false,
   dualWiki,
   taskName,
@@ -267,6 +269,7 @@ export const WikiView = ({
   refresh: () => Promise<void>;
   api: ApiClient;
   taskId: string;
+  wikiId?: string | null | undefined;
   environmentWiki?: boolean | undefined;
   /** 両方の Wiki を併用しているときの切り替え操作（#550）。 */
   dualWiki?: DualWikiSwitcher | undefined;
@@ -305,9 +308,8 @@ export const WikiView = ({
    * 本文から選んで、次の質問に添える引用（引用元のノート ID ごと）。右側のペインで開いた
    * 別のノートからも引用して質問できる（#556）。
    */
-  const [quotes, setQuotes] = useState<
-    Readonly<Record<string, WikiPageQuote | undefined>>
-  >({});
+  const workspace = `wiki:${taskId}:${wikiId ?? ""}:${pageId ?? ""}`;
+  const [quotes, setQuotes] = useColumnData<WikiPageQuote>(workspace, "quotes");
   const setQuote = (id: string, quote: WikiPageQuote | undefined) =>
     setQuotes((current) =>
       current[id] === quote ? current : { ...current, [id]: quote },
@@ -319,13 +321,15 @@ export const WikiView = ({
    * 今の経路で開いているノート（ノート ID）なら、そのカラムに移る。
    */
   const stack = useColumns<WikiColumn>(
+    workspace,
     pageId === undefined ? [] : [`page:${pageId}`],
   );
   const { open: openColumn, close: closeColumn } = stack;
   type SideNoteSource = WikiPaneOpenSource & { columnKey: string };
-  const [paneSources, setPaneSources] = useState<
-    Readonly<Record<string, SideNoteSource | undefined>>
-  >({});
+  const [paneSources, setPaneSources] = useColumnData<SideNoteSource>(
+    workspace,
+    "sources",
+  );
   const [sideNoteAsks, setSideNoteAsks] = useState<
     Readonly<Record<string, NoteAskRequest | undefined>>
   >({});
@@ -349,7 +353,7 @@ export const WikiView = ({
         setPaneSources((current) => ({ ...current, [key]: source }));
       }
     },
-    [openColumn],
+    [openColumn, setPaneSources],
   );
   const askInSideChat = (
     source: SideNoteSource,
@@ -430,10 +434,10 @@ export const WikiView = ({
     if (openedPageId.current === pageId) return;
     openedPageId.current = pageId;
     setMode("view");
-    setQuotes({});
-    stack.clear();
     setHistoryOpen(false);
-  }, [pageId, stack.clear]);
+    setSideNoteAsks({});
+    setComposerFocus(undefined);
+  }, [pageId]);
 
   const page = pages?.find((p) => p.id === pageId);
   // 本文の用語から、同じ Wiki の別のノートの説明を出し、この画面で開く（#210）
@@ -886,6 +890,10 @@ export const WikiView = ({
             node:
               column.kind === "chat" ? (
                 <SideChat
+                  rememberedConversationId={column.conversationId}
+                  onRememberConversation={(id) =>
+                    stack.rememberConversation(column.key, id)
+                  }
                   composerFocusRequest={
                     composerFocus?.key === column.key
                       ? composerFocus.request
