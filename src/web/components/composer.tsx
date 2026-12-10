@@ -75,6 +75,7 @@ export const Composer = ({
   sendWhileBusy = false,
   pending = false,
   messageLabel = "メッセージ",
+  gemini = false,
   queueing = false,
   toolbar,
   onSubmit,
@@ -99,6 +100,8 @@ export const Composer = ({
   sendWhileBusy?: boolean;
   pending?: boolean;
   messageLabel?: string;
+  /** 入力欄の本文をコピーして、ブラウザで Gemini を開く（#677）。 */
+  gemini?: boolean;
   /** 送る代わりに予約するか（生成中・送信待ちの予約があるとき）。 */
   queueing?: boolean;
   /** 入力欄の下の行（添付ボタンの右）に出すもの。モデル・effort の選択など。 */
@@ -158,6 +161,12 @@ export const Composer = ({
   }>();
   const [runningCommand, setRunningCommand] = useState(false);
   const commandInFlight = useRef(false);
+  const [openingGemini, setOpeningGemini] = useState(false);
+  const openingGeminiRef = useRef(false);
+  const [geminiNotice, setGeminiNotice] = useState<{
+    message: string;
+    error: boolean;
+  }>();
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const slashOptionRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -203,7 +212,8 @@ export const Composer = ({
     if (draftKey !== undefined) saveDraft(draftKey, { text: input, cursor });
   }, [draftKey, input, cursor]);
 
-  const slashQuery = slashDismissed ? null : extractSlashQuery(input, cursor);
+  const slashQuery =
+    gemini || slashDismissed ? null : extractSlashQuery(input, cursor);
   const commands =
     localCommand === undefined
       ? slashCommands
@@ -282,13 +292,16 @@ export const Composer = ({
 
   const commandToken = input.trim().split(/\s/, 1)[0] ?? "";
   const command =
-    commandToken === `/${localCommand?.name}` ? localCommand : undefined;
+    !gemini && commandToken === `/${localCommand?.name}`
+      ? localCommand
+      : undefined;
   const queue =
     command === undefined &&
     queueing &&
     onQueue !== undefined &&
     !sendWhileBusy;
   const showSendMenu =
+    !gemini &&
     command === undefined &&
     (branchSend !== undefined || (queue && onSendNow !== undefined));
   const hasContent =
@@ -296,8 +309,9 @@ export const Composer = ({
     !runningCommand &&
     loading === 0 &&
     (input.trim() !== "" || images.length > 0);
-  const canSend =
-    hasContent && (command !== undefined || !busy || queue || sendWhileBusy);
+  const canSend = gemini
+    ? !busy && !pending && !openingGemini && input.trim() !== ""
+    : hasContent && (command !== undefined || !busy || queue || sendWhileBusy);
 
   const clear = () => {
     // 送ったあとすぐに画面を移ると state の変更が保存に届かないので、ここで消す
@@ -314,6 +328,45 @@ export const Composer = ({
 
   const submit = async () => {
     if (!canSend || commandInFlight.current) return;
+    if (gemini) {
+      if (openingGeminiRef.current) return;
+      openingGeminiRef.current = true;
+      setOpeningGemini(true);
+      setGeminiNotice(undefined);
+      let tab: Window | null = null;
+      let copied = false;
+      try {
+        // コピーと新しいタブの確保は両方ともクリック・キー入力の処理中に始める。
+        const copy = navigator.clipboard.writeText(input).then(
+          () => true,
+          () => false,
+        );
+        tab = window.open("about:blank", "_blank");
+        if (tab !== null) tab.opener = null;
+        copied = await copy;
+        if (!copied || tab === null || tab.closed) {
+          throw new Error("Gemini への引き渡しに失敗しました。");
+        }
+        tab.location.replace("https://gemini.google.com/app");
+        setGeminiNotice({
+          message:
+            "質問をコピーしました。Gemini の入力欄に貼り付けて送信してください。",
+          error: false,
+        });
+      } catch {
+        tab?.close();
+        setGeminiNotice({
+          message: copied
+            ? "質問はコピーしました。ブラウザで新しいタブを開けるようにして、もう一度お試しください。"
+            : "質問をコピーできませんでした。ブラウザのクリップボードの許可を確認して、もう一度お試しください。",
+          error: true,
+        });
+      } finally {
+        setOpeningGemini(false);
+        openingGeminiRef.current = false;
+      }
+      return;
+    }
     if (command !== undefined) {
       if (images.length > 0) {
         setCommandNotice({
@@ -421,7 +474,7 @@ export const Composer = ({
     // ⌘ / Ctrl を押した Enter は、通常の送信・予約にしない（誤送信を防ぐ）
     if (event.metaKey || event.ctrlKey) {
       event.preventDefault();
-      if (branchSend !== undefined && hasShortcutModifier(event)) {
+      if (!gemini && branchSend !== undefined && hasShortcutModifier(event)) {
         void submitToBranch();
       }
       return;
@@ -599,6 +652,7 @@ export const Composer = ({
           setSlashDismissed(false);
           setBranchNotice(undefined);
           setCommandNotice(undefined);
+          setGeminiNotice(undefined);
         }}
         onSelect={(event) => {
           setCursor(event.currentTarget.selectionStart ?? input.length);
@@ -623,6 +677,17 @@ export const Composer = ({
           {commandNotice.message}
         </p>
       )}
+      {gemini && geminiNotice !== undefined && (
+        <p
+          role={geminiNotice.error ? "alert" : "status"}
+          className={cn(
+            "px-2 text-xs",
+            geminiNotice.error ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {geminiNotice.message}
+        </p>
+      )}
       <div className="flex items-center gap-1">
         <input
           ref={fileInput}
@@ -642,7 +707,7 @@ export const Composer = ({
           className="size-8 text-muted-foreground"
           aria-label="画像を添付"
           title="画像を添付（貼り付け・ドロップもできます）"
-          disabled={busy && !queue && !sendWhileBusy}
+          disabled={gemini || (busy && !queue && !sendWhileBusy)}
           onClick={() => fileInput.current?.click()}
         >
           <ImagePlus />
@@ -702,7 +767,17 @@ export const Composer = ({
             <Square className="fill-current" />
           </Button>
         )}
-        {(busy && !sendWhileBusy && command === undefined) || queue ? null : (
+        {gemini ? (
+          <Button
+            size="sm"
+            className="shrink-0 rounded-full"
+            onClick={submit}
+            disabled={!canSend}
+          >
+            Gemini で開く
+          </Button>
+        ) : (busy && !sendWhileBusy && command === undefined) ||
+          queue ? null : (
           <Button
             size="icon"
             className="size-8 rounded-full"
