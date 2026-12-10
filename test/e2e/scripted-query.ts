@@ -1303,15 +1303,36 @@ export const createScriptedQuery = (): QueryFunction => {
         } else {
           yield* textMessage(["削除を中止しました。"], 0);
         }
-      } else if (text.includes("ツールでスレッドを移す")) {
-        // 今のスレッドを既存のタスクに移す（#494）。list_tasks で探し、承認を求めてから移す
+      } else if (/ツールで(スレッドを移す|スレッドを一括で移す)/.test(text)) {
+        // list_tasks・list_threads で探し、承認を求めてから移す（#494・#678）
         const name = /「(.+?)」/.exec(text)?.[1] ?? "";
         const found = await callTool("task", "list_tasks", { query: name });
         yield* toolCall("task", "list_tasks", { query: name });
         const taskId =
           /task_id: ([0-9a-f-]+)/.exec(found?.content[0]?.text ?? "")?.[1] ??
           "missing";
-        const input = { task_id: taskId };
+        const query = /検索語「(.+?)」/.exec(text)?.[1];
+        let threadIds: string[] | undefined;
+        if (query !== undefined) {
+          const result = yield* toolCall("task", "list_threads", {
+            query,
+            unassigned_only: true,
+          });
+          const { threads } = JSON.parse(result ?? "{}") as {
+            threads: { thread_id: string; title: string }[];
+          };
+          threadIds = threads.map((thread) => thread.thread_id);
+          yield* textMessage(
+            [
+              `${threads.map((thread) => thread.title).join("、")}を「${name}」に移します。`,
+            ],
+            0,
+          );
+        }
+        const input = {
+          task_id: taskId,
+          ...(threadIds === undefined ? {} : { thread_ids: threadIds }),
+        };
         const decision = await options?.canUseTool?.(
           "mcp__task__move_thread_to_task",
           input,

@@ -157,6 +157,7 @@ export const createApprovalBroker = (
     describe?: (
       toolName: string,
       input: Record<string, unknown>,
+      chatId: string,
     ) => string | undefined;
   } = {},
 ) => {
@@ -292,7 +293,7 @@ export const createApprovalBroker = (
           });
         }
         const approvalId = crypto.randomUUID();
-        const detail = options.describe?.(toolName, input);
+        const detail = options.describe?.(toolName, input, chatId);
         const data: ApprovalData = {
           approvalId,
           toolName,
