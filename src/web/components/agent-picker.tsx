@@ -130,11 +130,15 @@ export const AgentPicker = ({
   agent,
   agents,
   disabled,
+  gemini = false,
+  onGeminiChange,
   onChange,
 }: {
   agent: AgentId;
   agents: AgentStatuses | undefined;
   disabled?: boolean;
+  gemini?: boolean;
+  onGeminiChange?: (selected: boolean) => void;
   onChange: (agent: AgentId) => void;
 }) => {
   const id = useId();
@@ -149,9 +153,13 @@ export const AgentPicker = ({
         id={id}
         aria-label="AI"
         className="h-8 max-w-36 truncate rounded-md bg-transparent px-1 outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-        value={agent}
+        value={gemini ? "gemini-browser" : agent}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.value as AgentId)}
+        onChange={(event) => {
+          const selected = event.target.value;
+          onGeminiChange?.(selected === "gemini-browser");
+          if (selected !== "gemini-browser") onChange(selected as AgentId);
+        }}
       >
         {ORDER.map((option) => {
           const status = agentStatusOf(agents, option);
@@ -166,6 +174,9 @@ export const AgentPicker = ({
             </option>
           );
         })}
+        {onGeminiChange !== undefined && (
+          <option value="gemini-browser">Gemini（ブラウザ）</option>
+        )}
       </select>
     </label>
   );

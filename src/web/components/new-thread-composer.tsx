@@ -54,6 +54,7 @@ export const NewThreadComposer = ({
   const chatDefaults = useContext(ChatDefaultsContext);
   /** 利用者が選んだ AI。選ぶまでは既定の AI（#554。使えなければ Claude Code）を使う。 */
   const [pickedAgent, setAgent] = useState<AgentId>();
+  const [gemini, setGemini] = useState(false);
   const agent =
     pickedAgent ?? defaultAgentOf(agents, chatDefaults.agentDefaults);
   const slashCommands = useSlashCommands(api, { agent, taskId });
@@ -182,6 +183,7 @@ export const NewThreadComposer = ({
         // 画面を移っても、タスクごとに書きかけを残す（#490）
         draftKey={taskDraftKey(taskId)}
         slashCommands={slashCommands}
+        gemini={gemini}
         slashMenuPlacement="below"
         toolbar={
           <>
@@ -189,19 +191,23 @@ export const NewThreadComposer = ({
               agent={agent}
               agents={agents}
               disabled={sending}
+              gemini={gemini}
+              onGeminiChange={setGemini}
               onChange={chooseAgent}
             />
-            <ModelPicker
-              models={modelsOfAgent(agents, agent, models)}
-              model={settings.model}
-              effort={settings.effort}
-              disabled={sending}
-              onChange={(next) => {
-                setPicked(next);
-                // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                if (agent === "claude-code") chatDefaults.choose(next);
-              }}
-            />
+            {!gemini && (
+              <ModelPicker
+                models={modelsOfAgent(agents, agent, models)}
+                model={settings.model}
+                effort={settings.effort}
+                disabled={sending}
+                onChange={(next) => {
+                  setPicked(next);
+                  // 新規スレッドの初期値は Claude Code のモデルだけ覚える
+                  if (agent === "claude-code") chatDefaults.choose(next);
+                }}
+              />
+            )}
           </>
         }
         onSubmit={submit}

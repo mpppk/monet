@@ -1590,6 +1590,8 @@ export const ChatView = ({
     }
   };
   const [agentError, setAgentError] = useState<string>();
+  const [geminiPicked, setGemini] = useState(false);
+  const gemini = !side && fresh && unsent && geminiPicked;
   const busy = status === "submitted" || status === "streaming";
   const turns = useMemo(() => groupTurns(messages), [messages]);
   const latestTurn = busy
@@ -3500,6 +3502,7 @@ export const ChatView = ({
             pending={creatingBranch}
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
             slashCommands={slashCommands}
+            gemini={gemini}
             localCommand={
               agent === "claude-code" && liveChat.taskId === null
                 ? {
@@ -3539,6 +3542,8 @@ export const ChatView = ({
                     agent={agent}
                     agents={agents}
                     disabled={busy}
+                    gemini={gemini}
+                    onGeminiChange={setGemini}
                     onChange={(next) => void chooseAgent(next)}
                   />
                 ) : agent !== "claude-code" ? (
@@ -3549,18 +3554,20 @@ export const ChatView = ({
                     {AGENT_NAMES[agent]}
                   </span>
                 ) : null}
-                <ModelPicker
-                  models={agentModels}
-                  model={settings.model}
-                  effort={settings.effort}
-                  disabled={busy}
-                  onChange={(next) => {
-                    pickedSettings.current = true;
-                    setSettings(next);
-                    // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                    if (agent === "claude-code") chatDefaults.choose(next);
-                  }}
-                />
+                {!gemini && (
+                  <ModelPicker
+                    models={agentModels}
+                    model={settings.model}
+                    effort={settings.effort}
+                    disabled={busy}
+                    onChange={(next) => {
+                      pickedSettings.current = true;
+                      setSettings(next);
+                      // 新規スレッドの初期値は Claude Code のモデルだけ覚える
+                      if (agent === "claude-code") chatDefaults.choose(next);
+                    }}
+                  />
+                )}
               </>
             }
             onSubmit={submit}

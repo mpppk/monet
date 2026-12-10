@@ -1,0 +1,121 @@
+import { expect, test } from "./fixtures.ts";
+
+test("質問の本文をコピーして Gemini を開き、失敗時は下書きを残す（#677）", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const url = "https://gemini.google.com/app";
+  await context.route(url, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Gemini</title>" }),
+  );
+  await page.goto("/#token=e2e-token");
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const row = tree.locator("li[data-unassigned] > div.group");
+  await row.hover();
+  await row.getByRole("button", { name: "未所属に新しいスレッド" }).click();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const agent = main.getByRole("combobox", { name: "AI" });
+  await agent.selectOption({ label: "Gemini（ブラウザ）" });
+  const launch = main.getByRole("button", { name: "Gemini で開く" });
+  await expect(launch).toBeDisabled();
+  await expect(main.getByRole("button", { name: /^モデル: / })).toHaveCount(0);
+  const input = main.getByRole("textbox", { name: "メッセージ" });
+  const question = "  公開手順を確認して\n  期限も整理して。\n";
+  await input.fill(question);
+  const [tab] = await Promise.all([
+    context.waitForEvent("page"),
+    launch.click(),
+  ]);
+  await expect(tab).toHaveURL(url);
+  await expect(tab).toHaveTitle("Gemini");
+  expect(await tab.evaluate(() => window.opener)).toBeNull();
+  await tab.close();
+  await page.bringToFront();
+  await expect(
+    main.getByRole("status").filter({ hasText: "貼り付けて送信" }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    question,
+  );
+  await expect(input).toHaveValue(question);
+  const chatId = new URL(page.url()).pathname.split("/").at(-1);
+  const result = await page.request.post("/orpc/chats/get", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { id: chatId } },
+  });
+  expect(result.ok()).toBe(true);
+  expect((await result.json()).json.messages).toEqual([]);
+
+  await page.evaluate(() => {
+    const original = window.open;
+    window.open = () => {
+      window.open = original;
+      return null;
+    };
+  });
+  await launch.click();
+  await expect(main.getByRole("alert")).toContainText(
+    "新しいタブを開けるように",
+  );
+  await expect(input).toHaveValue(question);
+
+  await page.evaluate(() => {
+    const original = navigator.clipboard.writeText;
+    navigator.clipboard.writeText = () => {
+      navigator.clipboard.writeText = original;
+      return Promise.reject(new DOMException("Not allowed", "NotAllowedError"));
+    };
+  });
+  await launch.click();
+  await expect(main.getByRole("alert")).toContainText(
+    "質問をコピーできませんでした",
+  );
+  await expect(input).toHaveValue(question);
+  await expect(launch).toBeEnabled();
+
+  await agent.selectOption("claude-code");
+  await expect(
+    main.getByRole("button", { name: "送信", exact: true }),
+  ).toBeEnabled();
+  await expect(input).toHaveValue(question);
+});
+
+test("タスク概要の最初の質問も Gemini に引き渡せる（#677）", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const url = "https://gemini.google.com/app";
+  await context.route(url, (route) => route.fulfill({ body: "Gemini" }));
+  const result = await page.request.post("/orpc/tasks/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { name: "公開準備" } },
+  });
+  expect(result.ok()).toBe(true);
+  const { id } = (await result.json()).json;
+  await page.goto(`/t/${id}#token=e2e-token`);
+  await page
+    .getByRole("main")
+    .getByRole("button", {
+      name: "新しいスレッド",
+      exact: true,
+    })
+    .click();
+  const composer = page.getByRole("region", {
+    name: "新しいスレッドの最初の質問",
+  });
+  await composer.getByRole("combobox", { name: "AI" }).selectOption({
+    label: "Gemini（ブラウザ）",
+  });
+  const input = composer.getByRole("textbox", { name: "最初の質問" });
+  await input.fill("手順を確認する");
+  const [tab] = await Promise.all([
+    context.waitForEvent("page"),
+    input.press("Enter"),
+  ]);
+  await expect(tab).toHaveURL(url);
+  await tab.close();
+  await expect(composer.getByRole("status")).toContainText("貼り付けて送信");
+  await expect(page.getByText("まだスレッドがありません。")).toBeVisible();
+});
