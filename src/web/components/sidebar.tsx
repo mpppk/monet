@@ -113,7 +113,11 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
-type PromptCacheLifetime = { expiresAt: number; ttlSeconds: number };
+type PromptCacheLifetime = {
+  expiresAt: number;
+  ttlSeconds: number;
+  source: ChatDto["promptCacheSource"];
+};
 
 /** 会話のうち、キャッシュがいちばん長く残る期限と TTL。 */
 const latestPromptCache = (
@@ -130,6 +134,7 @@ const latestPromptCache = (
       latest = {
         expiresAt: promptCacheExpiresAt,
         ttlSeconds: promptCacheTtlSeconds,
+        source: chat.promptCacheSource,
       };
     }
   }

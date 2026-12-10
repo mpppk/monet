@@ -1,5 +1,9 @@
-import type { ChatUIMessage } from "../../chat/chat-service.ts";
+import type {
+  ChatMessageMetadata,
+  ChatUIMessage,
+} from "../../chat/chat-service.ts";
 import type { PromptCacheObservation } from "../../provider/map-stream.ts";
+import type { ProviderPromptCacheObservation } from "../../provider/prompt-cache.ts";
 
 /**
  * プロンプトキャッシュの推定（#103）。
@@ -9,7 +13,12 @@ import type { PromptCacheObservation } from "../../provider/map-stream.ts";
  * - `none`: まだ回答が無い（何も出さない）
  */
 export type PromptCacheEstimate =
-  | { state: "active"; expiresAt: number; ttlSeconds: number }
+  | {
+      state: "active";
+      expiresAt: number;
+      ttlSeconds: number;
+      source?: ProviderPromptCacheObservation["source"];
+    }
   | { state: "unknown"; reason: string }
   | { state: "none" };
 
@@ -45,16 +54,19 @@ export const estimatePromptCache = (
   if (answers.length === 0) return { state: "none" };
   return estimateFromObservations(
     answers.flatMap((m) => {
-      const cache = m.metadata?.claudeCode?.promptCache;
+      const cache = promptCacheOf(m.metadata);
       return cache === undefined ? [] : [{ cache, model: m.metadata?.model }];
     }),
     model,
   );
 };
 
+export const promptCacheOf = (metadata?: ChatMessageMetadata | null) =>
+  metadata?.promptCache ?? metadata?.claudeCode?.promptCache;
+
 /** 回答 1 件分の、キャッシュの観測値と、その回答のモデル。 */
 export type PromptCacheObserved = {
-  cache: PromptCacheObservation;
+  cache: PromptCacheObservation | ProviderPromptCacheObservation;
   model: string | undefined;
 };
 
@@ -80,6 +92,31 @@ export const estimateFromObservations = (
     };
   }
   const { cache } = last;
+  if ("source" in cache) {
+    if (cache.source === "codex" && (cache.cacheReadTokens ?? 0) > 0) {
+      return {
+        state: "active",
+        source: "codex",
+        expiresAt: cache.observedAt + TTL_5M * 1000,
+        ttlSeconds: TTL_5M,
+      };
+    }
+    if (cache.source === "copilot" && cache.expiresAt !== undefined) {
+      return {
+        state: "active",
+        source: "copilot",
+        expiresAt: cache.expiresAt,
+        ttlSeconds: Math.max(1, (cache.expiresAt - cache.observedAt) / 1000),
+      };
+    }
+    return {
+      state: "unknown",
+      reason:
+        cache.source === "copilot"
+          ? "最後のリクエストのキャッシュ期限が GitHub Copilot から返されませんでした。"
+          : "最後のリクエストで読み込んだキャッシュを確認できませんでした。",
+    };
+  }
   if (
     cache.cacheReadTokens +
       cache.cacheWrite5mTokens +
@@ -95,6 +132,7 @@ export const estimateFromObservations = (
   if (ttl === undefined) {
     // 読み込みだけ。前に書き込んだときの TTL で延長されたとみなす
     for (const earlier of observed.slice(0, -1).reverse()) {
+      if ("source" in earlier.cache) break;
       ttl = ttlOfWrite(earlier.cache);
       if (ttl !== undefined) break;
     }
@@ -154,9 +192,21 @@ export const promptCacheBreakdown = (
   const answers = messages.filter((m) => m.role === "assistant");
   if (answers.length === 0) return { state: "none" };
   const cache = answers
-    .map((m) => m.metadata?.claudeCode?.promptCache)
+    .map((m) => promptCacheOf(m.metadata))
     .findLast((observed) => observed !== undefined);
   if (cache === undefined) return { state: "unknown" };
+  if ("source" in cache) {
+    const rows: PromptCacheBreakdownRow[] = [];
+    if (cache.cacheReadTokens !== undefined)
+      rows.push({ label: "読み込み", tokens: cache.cacheReadTokens });
+    if (cache.cacheWriteTokens !== undefined)
+      rows.push({ label: "書き込み", tokens: cache.cacheWriteTokens });
+    if (cache.uncachedInputTokens !== undefined)
+      rows.push({ label: "キャッシュなし", tokens: cache.uncachedInputTokens });
+    return rows.length === 0
+      ? { state: "unknown" }
+      : { state: "observed", rows };
+  }
   const rows: PromptCacheBreakdownRow[] = [
     { label: "読み込み", tokens: cache.cacheReadTokens },
   ];

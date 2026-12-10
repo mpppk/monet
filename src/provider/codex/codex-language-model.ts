@@ -27,6 +27,7 @@ import type { StdioMcpServer } from "../../mcp/command.ts";
 import { readCallOptions } from "../call-options.ts";
 import { collectStream } from "../collect-stream.ts";
 import { extractLatestUserPrompt } from "../convert-prompt.ts";
+import type { ProviderPromptCacheObservation } from "../prompt-cache.ts";
 import { PROVIDER_NAME } from "../types.ts";
 import {
   type CodexAppServer,
@@ -230,6 +231,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
         let threadId: string | undefined;
         let turnId: string | undefined;
         let usage = emptyUsage();
+        let promptCache: ProviderPromptCacheObservation | undefined;
         /** 開いている本文・推論のブロック（item id → 種類）。 */
         const open = new Map<string, "text" | "reasoning">();
         const started = new Set<string>();
@@ -368,6 +370,17 @@ export class CodexLanguageModel implements LanguageModelV4 {
                   reasoning: last.reasoningOutputTokens,
                 },
               };
+              promptCache = {
+                source: "codex",
+                observedAt: Date.now(),
+                ...(model === undefined ? {} : { model }),
+                ...(last.cachedInputTokens === undefined
+                  ? {}
+                  : { cacheReadTokens: last.cachedInputTokens }),
+                ...(usage.inputTokens.noCache === undefined
+                  ? {}
+                  : { uncachedInputTokens: usage.inputTokens.noCache }),
+              };
               return;
             }
             case "error": {
@@ -416,6 +429,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
                   providerMetadata: {
                     [CODEX_PROVIDER_NAME]: {
                       threadId: threadId ?? null,
+                      ...(promptCache === undefined ? {} : { promptCache }),
                       ...(turn?.status === "completed" && turn.id !== undefined
                         ? { turnId: turn.id }
                         : {}),

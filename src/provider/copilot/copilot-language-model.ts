@@ -19,6 +19,8 @@ import type { StdioMcpServer } from "../../mcp/command.ts";
 import { readCallOptions } from "../call-options.ts";
 import { collectStream } from "../collect-stream.ts";
 import { extractLatestUserPrompt } from "../convert-prompt.ts";
+import type { ProviderPromptCacheObservation } from "../prompt-cache.ts";
+import { PROVIDER_NAME } from "../types.ts";
 import { CopilotError, type CreateCopilotClient } from "./client.ts";
 
 type CopilotSettings = {
@@ -123,6 +125,7 @@ const streamEvents = (
   let outputTokens: number | undefined;
   let cacheRead: number | undefined;
   let cacheWrite: number | undefined;
+  let promptCache: ProviderPromptCacheObservation | undefined;
 
   const append = (kind: "text" | "reasoning", id: string, delta: string) => {
     if (delta === "") return;
@@ -198,6 +201,28 @@ const streamEvents = (
       }
       case "assistant.usage": {
         const usage = event.data;
+        const expiresAt = Date.parse(usage.cacheExpiresAt ?? "");
+        const observedAt = Date.parse(event.timestamp);
+        promptCache = {
+          source: "copilot",
+          observedAt: Number.isFinite(observedAt) ? observedAt : Date.now(),
+          ...(Number.isFinite(expiresAt) ? { expiresAt } : {}),
+          ...(usage.model === undefined ? {} : { model: usage.model }),
+          ...(usage.cacheReadTokens === undefined
+            ? {}
+            : { cacheReadTokens: usage.cacheReadTokens }),
+          ...(usage.cacheWriteTokens === undefined
+            ? {}
+            : { cacheWriteTokens: usage.cacheWriteTokens }),
+          ...(usage.inputTokens === undefined
+            ? {}
+            : {
+                uncachedInputTokens:
+                  usage.inputTokens -
+                  (usage.cacheReadTokens ?? 0) -
+                  (usage.cacheWriteTokens ?? 0),
+              }),
+        };
         if (usage.inputTokens !== undefined)
           inputTokens = (inputTokens ?? 0) + usage.inputTokens;
         if (usage.outputTokens !== undefined)
@@ -216,6 +241,9 @@ const streamEvents = (
       emit({
         type: "finish",
         finishReason: { unified: "stop", raw: undefined },
+        ...(promptCache === undefined
+          ? {}
+          : { providerMetadata: { copilot: { promptCache } } }),
         usage: {
           inputTokens: {
             total: inputTokens,
@@ -410,10 +438,23 @@ export class CopilotLanguageModel implements LanguageModelV4 {
           onRequest: onPermissionRequest(signal, this.settings.canUseTool),
         },
       };
+      const compactAutomatically =
+        options.providerOptions?.[PROVIDER_NAME]?.compactAutomatically === true;
+      let sessionId = call.sessionId;
+      if (compactAutomatically) {
+        if (client.rpc === undefined || sessionId === undefined) {
+          throw new Error(
+            "GitHub Copilot のセッションをコンパクションできません。",
+          );
+        }
+        // 元の会話から分岐できるよう、要約はセッションのコピーに適用する。
+        const fork = await client.rpc.sessions.fork({ sessionId });
+        sessionId = fork.sessionId;
+      }
       session =
-        call.sessionId === undefined
+        sessionId === undefined
           ? await client.createSession({ ...config, name: "Monet" })
-          : await client.resumeSession(call.sessionId, config);
+          : await client.resumeSession(sessionId, config);
       signal.throwIfAborted();
       if (session.permissionModeResult?.mode !== "manual") {
         throw new CopilotError({
@@ -434,7 +475,31 @@ export class CopilotLanguageModel implements LanguageModelV4 {
         });
       }
       events = streamEvents(session, emit);
-      await session.sendAndWait({ prompt: text }, 60 * 60 * 1000);
+      if (compactAutomatically) {
+        const compacted = await session.rpc.history.compact();
+        if (!compacted.success)
+          throw new Error("GitHub Copilot のコンパクションに失敗しました。");
+        const post = compacted.contextWindow?.currentTokens;
+        if (options.includeRawChunks === true) {
+          emit({
+            type: "raw",
+            rawValue: {
+              type: "system",
+              subtype: "compact_boundary",
+              session_id: session.sessionId,
+              compact_metadata:
+                post === undefined
+                  ? {}
+                  : {
+                      pre_tokens: post + compacted.tokensRemoved,
+                      post_tokens: post,
+                    },
+            },
+          });
+        }
+      } else {
+        await session.sendAndWait({ prompt: text }, 60 * 60 * 1000);
+      }
       events.finish();
     } catch (cause) {
       emit({

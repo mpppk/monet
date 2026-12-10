@@ -14,11 +14,12 @@ const MAX_TTL_MS = 60 * 60 * 1000;
  *
  * 推定は回答の下のタイマー（#103）と同じで、会話の既定のモデルと最後の回答のモデルが違えば出さない。
  * 期限は最後のリクエストの開始から TTL 以内で、回答のあとに会話の更新日時も進むので、
- * 1 時間より前に更新した会話はメッセージを読まずに飛ばす。期限を過ぎた・推定できない会話は含めない。
+ * 最長 1 時間と分かっている Claude Code と Codex の会話は、古ければメッセージを読まずに飛ばす。
+ * GitHub Copilot は SDK が返す期限に従う。
  */
 export const activePromptCaches = (
   repository: Pick<ChatRepository, "listPromptCacheObservations">,
-  chats: readonly Pick<ChatRow, "id" | "model" | "updatedAt">[],
+  chats: readonly Pick<ChatRow, "id" | "model" | "updatedAt" | "agent">[],
   now: number,
 ): Map<string, Extract<PromptCacheEstimate, { state: "active" }>> => {
   const active = new Map<
@@ -26,7 +27,8 @@ export const activePromptCaches = (
     Extract<PromptCacheEstimate, { state: "active" }>
   >();
   const recent = chats.filter(
-    (chat) => chat.updatedAt.getTime() > now - MAX_TTL_MS,
+    (chat) =>
+      chat.agent === "copilot" || chat.updatedAt.getTime() > now - MAX_TTL_MS,
   );
   if (recent.length === 0) return active;
   const observed = repository.listPromptCacheObservations(
