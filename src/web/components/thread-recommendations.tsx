@@ -1,13 +1,17 @@
 import {
+  ChevronDown,
+  GitBranch,
   Loader2,
   MessageCircleQuestion,
   MessageSquareText,
   Play,
   Sparkles,
+  TextCursorInput,
 } from "lucide-react";
 import { useContext, useEffect, useId, useState } from "react";
 import type { RecommendedAction } from "../../db/schema.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { hasShortcutModifier, MODIFIER_LABEL } from "../lib/shortcut.ts";
 import { type Question, QuestionForm } from "./question-card.tsx";
 import {
   RecommendationFeedbackContext,
@@ -16,6 +20,7 @@ import {
 import { RecommendedActionTitle } from "./recommended-action-title.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
+import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
 /** 作り直している間に取り直す間隔。 */
 const POLL_MS = 2_000;
@@ -35,6 +40,8 @@ export const ThreadRecommendedActions = ({
   clarificationAnswerId,
   onClarify,
   onRun,
+  onInsert,
+  sideRunBlocker,
   onOpenFeedbackList,
 }: {
   api: ApiClient;
@@ -45,8 +52,11 @@ export const ThreadRecommendedActions = ({
   enabled: boolean;
   /** 会話のやりとりやタスク情報が変わったら変わる値。変わったら取り直す（作り直しはサーバが決める）。 */
   basis: string;
-  /** 「実行」を押したとき。この会話の続きとして送る（生成中・承認待ちなら予約に入れる）。 */
-  onRun: (action: RecommendedAction) => Promise<void>;
+  /** この会話の続きとして送るか、分岐した会話をサイドチャットで開いて送る。 */
+  onRun: (action: RecommendedAction, target: "main" | "side") => Promise<void>;
+  onInsert: (prompt: string) => void;
+  /** サイドチャットで実行できない理由。 */
+  sideRunBlocker?: string | undefined;
   clarificationAnswerId: string | undefined;
   onClarify: (text: string, answerId: string) => Promise<void>;
   /** このスレッドのフィードバック一覧を開く（#611）。 */
@@ -149,12 +159,16 @@ export const ThreadRecommendedActions = ({
     return null;
   }
 
-  const run = async (action: RecommendedAction) => {
+  const run = async (action: RecommendedAction, target: "main" | "side") => {
     if (running !== undefined) return;
+    if (target === "side" && sideRunBlocker !== undefined) {
+      setError(sideRunBlocker);
+      return;
+    }
     setRunning(action.id);
     setError(undefined);
     try {
-      await onRun(action);
+      await onRun(action, target);
     } catch (failure) {
       setError(
         `実行できませんでした: ${
@@ -275,7 +289,7 @@ export const ThreadRecommendedActions = ({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="shrink-0 text-muted-foreground"
+                  className="size-8 shrink-0 text-muted-foreground"
                   aria-label={`「${action.title}」にフィードバックを送る`}
                   title="フィードバックを送る"
                   onClick={() => {
@@ -284,7 +298,6 @@ export const ThreadRecommendedActions = ({
                   }}
                 >
                   <MessageSquareText className="size-4" aria-hidden />
-                  フィードバック
                 </Button>
                 <Button
                   type="button"
@@ -292,8 +305,14 @@ export const ThreadRecommendedActions = ({
                   variant="outline"
                   className="shrink-0"
                   aria-label={`「${action.title}」を実行`}
+                  title={`${MODIFIER_LABEL}クリックでサイドチャットで実行`}
                   disabled={running !== undefined}
-                  onClick={() => void run(action)}
+                  onClick={(event) =>
+                    void run(
+                      action,
+                      hasShortcutModifier(event) ? "side" : "main",
+                    )
+                  }
                 >
                   {running === action.id ? (
                     <Loader2 className="size-4 animate-spin" aria-hidden />
@@ -302,6 +321,32 @@ export const ThreadRecommendedActions = ({
                   )}
                   実行
                 </Button>
+                <DropdownMenu
+                  label={`「${action.title}」の実行方法`}
+                  icon={<ChevronDown className="size-4" />}
+                  triggerClassName="-ml-1 size-8 shrink-0"
+                  placement="above"
+                  disabled={running !== undefined}
+                  items={[
+                    {
+                      label: "実行",
+                      icon: <Play />,
+                      onSelect: () => void run(action, "main"),
+                    },
+                    {
+                      label: "サイドチャットで実行",
+                      icon: <GitBranch />,
+                      disabled: sideRunBlocker !== undefined,
+                      title: sideRunBlocker,
+                      onSelect: () => void run(action, "side"),
+                    },
+                    {
+                      label: "入力欄に入れる",
+                      icon: <TextCursorInput />,
+                      onSelect: () => onInsert(action.prompt),
+                    },
+                  ]}
+                />
               </li>
             ))}
           </ul>

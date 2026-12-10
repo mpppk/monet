@@ -2464,7 +2464,7 @@ export const router = {
         return context.clarificationQuestions(chat, messages, input.answerId);
       }),
     /**
-     * スレッドの推奨アクションの候補を実行したことを記録する（#508）。id は送り先の会話（推奨アクションを出した会話）。
+     * スレッドの推奨アクションの候補を実行したことを記録する（#508）。id は送り先の会話。
      */
     recordRecommendationRun: base
       .input(chatId.extend({ actionId: z.string().min(1) }))

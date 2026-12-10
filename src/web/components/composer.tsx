@@ -17,8 +17,10 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
 } from "react";
@@ -57,12 +59,17 @@ export type BranchSend = {
 /** 「現在地を維持して送信」のショートカットの表示。 */
 export const BRANCH_SEND_SHORTCUT = `${MODIFIER_LABEL}Enter`;
 
+export type ComposerHandle = {
+  appendDraft: (text: string) => void;
+};
+
 /**
  * 発話の入力欄。テキストと画像（貼り付け・選択・ドロップ）を送る。
  * 生成中は、送る代わりに予約できる（#102）。branchSend があれば、⌘Enter（Ctrl+Enter）と
  * 送信ボタン横のメニューから、現在地を維持して分岐に送れる（#225）。
  */
 export const Composer = ({
+  ref,
   busy,
   sendWhileBusy = false,
   pending = false,
@@ -82,6 +89,7 @@ export const Composer = ({
   slashMenuPlacement = "above",
   localCommand,
 }: {
+  ref?: Ref<ComposerHandle>;
   busy: boolean;
   /**
    * 生成中でも、予約せずにそのまま送れるか（生成中に選んだ回答から分岐して、
@@ -155,6 +163,22 @@ export const Composer = ({
   const hintId = useId();
   const slashListboxId = useId();
   const hasDraft = input.trim() !== "" || images.length > 0 || loading > 0;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      appendDraft: (text) => {
+        const next = input === "" ? text : `${input}\n\n${text}`;
+        setInput(next);
+        setCursor(next.length);
+        setSlashDismissed(true);
+        requestAnimationFrame(() => {
+          textarea.current?.setSelectionRange(next.length, next.length);
+        });
+      },
+    }),
+    [input],
+  );
   useEffect(() => {
     onDraftChange?.(hasDraft);
   }, [hasDraft, onDraftChange]);

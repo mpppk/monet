@@ -127,7 +127,7 @@ import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
 import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
-import { Composer } from "./composer.tsx";
+import { Composer, type ComposerHandle } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
 import { MergeBranchDialog } from "./merge-branch-dialog.tsx";
@@ -1666,6 +1666,7 @@ export const ChatView = ({
   const [composerOpen, setComposerOpen] = useState(() =>
     composerInitiallyOpen(chat.id, initialMessages.length),
   );
+  const composer = useRef<ComposerHandle>(null);
   /** 閉じていた入力欄を開いたら、描画した直後にフォーカスする。 */
   const focusAfterOpen = useRef(false);
   useLayoutEffect(() => {
@@ -2030,11 +2031,14 @@ export const ChatView = ({
         : creatingBranch
           ? "分岐を作成しています。"
           : undefined;
-  const sendToBranch = async (text: string, images: ImageAttachment[]) => {
+  const sendPartsToBranch = async (
+    parts: ChatUIMessage["parts"],
+    options: { selectBranch: boolean; onSent?: () => void },
+  ) => {
     if (branchSendBlocker !== undefined || branchBase === undefined) {
-      return false;
+      return undefined;
     }
-    if (onOpenSideBranch === undefined) return false;
+    if (onOpenSideBranch === undefined) return undefined;
     requestNotificationPermission();
     setCreatingBranch(true);
     setBranchError(undefined);
@@ -2045,16 +2049,17 @@ export const ChatView = ({
         parentId: chat.id,
         messageId: branchBase.id,
         branchId,
+        selectBranch: options.selectBranch,
         message: {
           id: crypto.randomUUID(),
           role: "user",
-          parts: partsOf(text, images),
+          parts,
         },
         model,
         ...(effort === undefined ? {} : { effort }),
       });
       // メインの会話と現在地（HEAD）はそのまま。回答はサイドチャットに出す
-      quoteSent();
+      options.onSent?.();
       onActivity?.();
       // 送った先のサイドチャットでも、続けて書けるよう入力欄を開いておく（#272）
       markComposing(branchId);
@@ -2068,11 +2073,11 @@ export const ChatView = ({
           branchId,
           origin == null ? null : { kind: "element", element: origin },
         );
-        return true;
+        return branchId;
       }
       // 起点は HEAD の回答で、押したボタンではないので強調しない
       onOpenSideBranch(branchId, null);
-      return true;
+      return branchId;
     } catch (failure) {
       setBranchError(
         (failure as { code?: unknown } | undefined)?.code ===
@@ -2082,7 +2087,7 @@ export const ChatView = ({
             ? failure.message
             : "分岐できませんでした。",
       );
-      return false;
+      return undefined;
     } finally {
       setCreatingBranch(false);
     }
@@ -2093,6 +2098,14 @@ export const ChatView = ({
     onClearQuote?.();
     setOwnQuote(undefined);
     setPendingNoteRef(undefined);
+  };
+
+  const sendToBranch = async (text: string, images: ImageAttachment[]) => {
+    const branchId = await sendPartsToBranch(partsOf(text, images), {
+      selectBranch: true,
+      onSent: quoteSent,
+    });
+    return branchId !== undefined;
   };
 
   const enqueue = (text: string, images: ImageAttachment[]) => {
@@ -2135,11 +2148,24 @@ export const ChatView = ({
    * スレッドの推奨アクションを実行する（#457）。
    * 予約として足すので、生成中・承認待ちなら今の回答のあとに、そうでなければすぐこの会話の続きとして送られる。
    */
-  const runRecommendation = async (action: RecommendedAction) => {
-    await sendFollowUp(action.prompt);
+  const runRecommendation = async (
+    action: RecommendedAction,
+    target: "main" | "side",
+  ) => {
+    let destination = chat.id;
+    if (target === "side") {
+      const branchId = await sendPartsToBranch(
+        [{ type: "text", text: action.prompt }],
+        { selectBranch: false },
+      );
+      if (branchId === undefined) return;
+      destination = branchId;
+    } else {
+      await sendFollowUp(action.prompt);
+    }
     // 実行した候補を履歴に記録する（#508）。記録できなくても送れているので、結果は待たない
     void api.chats
-      .recordRecommendationRun({ id: chat.id, actionId: action.id })
+      .recordRecommendationRun({ id: destination, actionId: action.id })
       .catch(() => {});
   };
 
@@ -3257,6 +3283,15 @@ export const ChatView = ({
               }
               onClarify={sendFollowUp}
               onRun={runRecommendation}
+              sideRunBlocker={
+                onOpenSideBranch === undefined
+                  ? "サイドチャットを開けません。"
+                  : branchSendBlocker
+              }
+              onInsert={(prompt) => {
+                openComposer();
+                composer.current?.appendDraft(prompt);
+              }}
             />
             {branchFrom !== undefined && (
               <div
@@ -3452,6 +3487,7 @@ export const ChatView = ({
             </p>
           )}
           <Composer
+            ref={composer}
             hidden={!composerOpen}
             onCollapse={() => setComposerOpen(false)}
             // 画面を移っても・再読み込みしても、会話ごとに書きかけを残す（#490）
