@@ -79,21 +79,29 @@ export const SidebarActivityDot = ({
 export const PromptCacheMark = ({
   expiresAt,
   ttlSeconds,
+  source,
   now,
 }: {
   expiresAt: number;
   ttlSeconds: number;
+  source?: "codex" | "copilot" | undefined;
   now: number;
 }) => {
   if (expiresAt <= now) return null;
   const remaining = (expiresAt - now) / (ttlSeconds * 1000);
   const quarters = Math.ceil(Math.min(1, remaining) * 4);
   const label = `キャッシュの残り: ${quarters}/4`;
+  const note =
+    source === "codex"
+      ? "Codex から期限は返されないため、目安です"
+      : source === "copilot"
+        ? "GitHub Copilot が報告した期限"
+        : "目安です";
   return (
     <span
       role="img"
       aria-label={label}
-      title={`${label}（${new Date(expiresAt).toLocaleTimeString()} まで。目安です）`}
+      title={`${label}（${new Date(expiresAt).toLocaleTimeString()} まで。${note}）`}
       data-prompt-cache={quarters}
       className="relative size-2.5 shrink-0 rounded-full border border-current text-emerald-500"
       style={{

@@ -98,6 +98,7 @@ type FakeConnectorsRpc = {
 const fakeSession = (options?: {
   sessionId?: string;
   connectors?: FakeConnectorsRpc | undefined;
+  compact?: () => Promise<unknown>;
   onSend?: (
     emit: (event: Record<string, unknown>) => void,
   ) => Promise<void> | void;
@@ -109,7 +110,10 @@ const fakeSession = (options?: {
   return {
     sessionId: options?.sessionId ?? "copilot-session-1",
     permissionModeResult: { mode: "manual" },
-    rpc: options?.connectors ? { connectors: options.connectors } : {},
+    rpc: {
+      connectors: options?.connectors,
+      history: { compact: options?.compact },
+    },
     on: (listener: (event: Record<string, unknown>) => void) => {
       listeners.add(listener);
       return () => {
@@ -130,6 +134,107 @@ const fakeSession = (options?: {
     abort: async () => {},
   } as unknown as CopilotSession;
 };
+
+test("キャッシュの期限とトークン数は最後の親エージェントの呼び出しから取る", async () => {
+  const timestamp = "2026-12-10T12:34:56.000Z";
+  const expires = "2026-12-10T12:45:00.000Z";
+  const connection = client({
+    createSession: async () =>
+      fakeSession({
+        onSend: (emit) => {
+          emit({
+            type: "assistant.usage",
+            timestamp,
+            data: { inputTokens: 5 },
+          });
+          emit({
+            type: "assistant.usage",
+            timestamp,
+            data: {
+              model: "gpt-5",
+              inputTokens: 20,
+              cacheReadTokens: 6,
+              cacheWriteTokens: 10,
+              cacheExpiresAt: expires,
+            },
+          });
+          emit({
+            type: "assistant.usage",
+            timestamp,
+            agentId: "sub",
+            data: { cacheExpiresAt: "2099-01-01T00:00:00Z" },
+          });
+          emit({
+            type: "assistant.message",
+            data: { messageId: "msg-1", content: "回答" },
+          });
+        },
+      }),
+  });
+  const model = new CopilotLanguageModel("default", {
+    createClient: () => connection,
+  });
+  const result = await model.doGenerate({
+    prompt: [{ role: "user", content: [{ type: "text", text: "質問" }] }],
+  });
+  expect(result.usage.inputTokens.total).toBe(25);
+  expect(result.providerMetadata?.copilot?.promptCache).toEqual({
+    source: "copilot",
+    observedAt: Date.parse(timestamp),
+    expiresAt: Date.parse(expires),
+    model: "gpt-5",
+    cacheReadTokens: 6,
+    cacheWriteTokens: 10,
+    uncachedInputTokens: 4,
+  });
+});
+
+test("Copilot の自動コンパクションはセッションのコピーだけに実行する", async () => {
+  const compact = mock(async () => ({
+    success: true,
+    tokensRemoved: 100,
+    contextWindow: { currentTokens: 20 },
+  }));
+  const send = mock(() => {});
+  const fork = mock(async () => ({ sessionId: "compacted" }));
+  const resumeSession = mock(async () =>
+    fakeSession({
+      sessionId: "compacted",
+      compact,
+      onSend: send,
+    }),
+  );
+  const connection = client({
+    rpc: { sessions: { fork } } as unknown as NonNullable<
+      CopilotConnection["rpc"]
+    >,
+    resumeSession,
+  });
+  const model = new CopilotLanguageModel("default", {
+    createClient: () => connection,
+  });
+  const { stream } = await model.doStream({
+    includeRawChunks: true,
+    prompt: [{ role: "user", content: [{ type: "text", text: "/compact" }] }],
+    providerOptions: {
+      [PROVIDER_NAME]: { sessionId: "original", compactAutomatically: true },
+    },
+  });
+  const parts = await Array.fromAsync(stream);
+  expect(fork).toHaveBeenCalledWith({ sessionId: "original" });
+  expect(resumeSession).toHaveBeenCalledWith("compacted", expect.anything());
+  expect(compact).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+  expect(parts).toContainEqual({
+    type: "raw",
+    rawValue: {
+      type: "system",
+      subtype: "compact_boundary",
+      session_id: "compacted",
+      compact_metadata: { pre_tokens: 120, post_tokens: 20 },
+    },
+  });
+});
 
 describe("CopilotLanguageModel の設定検出と Connectors 同期", () => {
   test("createSession でローカル設定検出・永続 OAuth・Connectors を有効にし、reconcile を呼ぶ", async () => {

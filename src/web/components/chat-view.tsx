@@ -2897,7 +2897,7 @@ export const ChatView = ({
                 }),
           },
         ]),
-    ...(usesClaudeCode
+    ...(agent !== "codex"
       ? [
           {
             label: autoCompact
@@ -3621,6 +3621,7 @@ export const ChatView = ({
                 />
               )}
               <PromptCacheTimer
+                agent={agent}
                 messages={messages}
                 model={settings.model}
                 busy={busy}

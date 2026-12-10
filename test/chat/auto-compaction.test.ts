@@ -4,6 +4,7 @@ import { createAutoCompactionScheduler } from "../../src/chat/auto-compaction.ts
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
+import type { ProviderPromptCacheObservation } from "../../src/provider/prompt-cache.ts";
 
 const MINUTE = 60_000;
 const INITIAL_TIME = 2 * 60 * MINUTE;
@@ -98,6 +99,41 @@ const setup = () => {
     refresh: () => scheduler.refresh(chat.id),
   };
 };
+
+test("Copilot の報告期限で自動コンパクションを予約し、Codex の目安では予約しない", () => {
+  for (const source of ["copilot", "codex"] as const) {
+    const { chat, chats, tick, starts, startsAt, setEnabled } = setup();
+    unwrap(chats.updateChat(chat.id, { agent: source }));
+    const expiresAt = INITIAL_TIME + 15 * MINUTE;
+    const promptCache: ProviderPromptCacheObservation = {
+      source,
+      observedAt: INITIAL_TIME,
+      ...(source === "copilot" ? { expiresAt } : {}),
+      cacheReadTokens: 100,
+    };
+    for (const [role, id] of [
+      ["user", "質問"],
+      ["assistant", "回答"],
+    ] as const) {
+      unwrap(
+        chats.saveMessage(chat.id, {
+          id,
+          role,
+          parts: [{ type: "text", text: id }],
+          ...(role === "assistant"
+            ? { metadata: { model: "default", promptCache } }
+            : {}),
+        }),
+      );
+    }
+    setEnabled(true);
+    expect(startsAt()).toBe(
+      source === "copilot" ? expiresAt - 5 * MINUTE : undefined,
+    );
+    tick(expiresAt - 5 * MINUTE);
+    expect(starts).toEqual(source === "copilot" ? ["回答"] : []);
+  }
+});
 
 test("新しい回答で自動コンパクションの予約を延長し、生成中や予約待ちがなくなるまで実行しない", () => {
   const {

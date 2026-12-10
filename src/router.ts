@@ -390,6 +390,7 @@ export type ChatDto = Pick<
    */
   promptCacheExpiresAt?: number;
   promptCacheTtlSeconds?: number;
+  promptCacheSource?: "codex" | "copilot";
   autoCompactionStartsAt?: number;
   autoCompacting?: true;
 };
@@ -2386,6 +2387,9 @@ export const router = {
               ...chat,
               promptCacheExpiresAt: cache.expiresAt,
               promptCacheTtlSeconds: cache.ttlSeconds,
+              ...(cache.source === undefined
+                ? {}
+                : { promptCacheSource: cache.source }),
             };
       });
     }),
@@ -2680,9 +2684,10 @@ export const router = {
         const loaded = context.chats.getChatRow(input.id);
         if (Result.isFailure(loaded))
           throw toOrpcError(loaded.error, ERROR_CODES);
-        if (loaded.value.agent !== "claude-code") {
+        if (loaded.value.agent === "codex") {
           throw new ORPCError("BAD_REQUEST", {
-            message: "自動コンパクションは Claude Code の会話で利用できます。",
+            message:
+              "自動コンパクションは Claude Code と GitHub Copilot の会話で利用できます。",
           });
         }
         const saved = await unwrapForOrpc(

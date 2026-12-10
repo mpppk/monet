@@ -1,9 +1,11 @@
-import type { SDKCompactBoundaryMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import type { ChatRepository } from "../db/chat-repository.ts";
 import type { QueueRepository } from "../db/queue-repository.ts";
 import type { ChatRow, MessageRow } from "../db/schema.ts";
-import { estimateFromObservations } from "../web/lib/prompt-cache.ts";
+import {
+  estimateFromObservations,
+  promptCacheOf,
+} from "../web/lib/prompt-cache.ts";
 import type { ChatMessageMetadata } from "./chat-service.ts";
 
 const LEAD_MS = 5 * 60 * 1000;
@@ -14,7 +16,7 @@ const isBusy = (chat: ChatRow) =>
 
 type CompactionTarget = {
   answerId: string;
-  assistantUuid: string;
+  assistantUuid: string | undefined;
   sessionId: string;
   expiresAt: number;
 };
@@ -28,7 +30,7 @@ type CompactionReservation = {
 export type AutomaticCompaction = {
   sourceSessionId: string;
   completedAt: number;
-  preTokens: number;
+  preTokens?: number;
   postTokens?: number;
 };
 
@@ -48,14 +50,22 @@ export const sessionBeforeCompaction = (
     ),
   )?.automaticCompaction?.sourceSessionId;
 
+type CompactionBoundary = {
+  type: "system";
+  subtype: "compact_boundary";
+  session_id: string;
+  compact_metadata: { pre_tokens?: number; post_tokens?: number };
+};
+
 export const compactionBoundary = (
   raw: unknown,
-): SDKCompactBoundaryMessage | undefined => {
-  const message = raw as Partial<SDKCompactBoundaryMessage> | null;
+): CompactionBoundary | undefined => {
+  const message = raw as Partial<CompactionBoundary> | null | undefined;
   return message?.type === "system" &&
     message.subtype === "compact_boundary" &&
+    typeof message.session_id === "string" &&
     message.compact_metadata !== undefined
-    ? (message as SDKCompactBoundaryMessage)
+    ? (message as CompactionBoundary)
     : undefined;
 };
 
@@ -63,11 +73,7 @@ const targetOf = (
   chat: ChatRow,
   messages: readonly MessageRow[],
 ): CompactionTarget | undefined => {
-  if (
-    !chat.autoCompact ||
-    chat.agent !== "claude-code" ||
-    chat.sessionId === null
-  )
+  if (!chat.autoCompact || chat.agent === "codex" || chat.sessionId === null)
     return undefined;
   const question = messages.findLastIndex((message) => message.role === "user");
   if (question < 0) return undefined;
@@ -75,30 +81,36 @@ const targetOf = (
     (message, index) =>
       (index > question || isBusy(chat)) &&
       message.role === "assistant" &&
-      message.sdkUuid !== null,
+      (chat.agent === "copilot" || message.sdkUuid !== null),
   );
-  if (answer === undefined || answer.sdkUuid === null) return undefined;
+  if (answer === undefined) return undefined;
   const metadata = metadataOf(answer);
   if (
     metadata?.aborted ||
     metadata?.failed ||
     metadata?.automaticCompaction !== undefined ||
-    metadata?.claudeCode?.promptCache === undefined
+    promptCacheOf(metadata) === undefined
   )
     return undefined;
 
   const estimate = estimateFromObservations(
     messages.flatMap((message) => {
       const observed = metadataOf(message);
-      const cache = observed?.claudeCode?.promptCache;
+      const cache = promptCacheOf(observed);
       return cache === undefined ? [] : [{ cache, model: observed?.model }];
     }),
     chat.model,
   );
-  if (estimate.state !== "active") return undefined;
+  if (
+    estimate.state !== "active" ||
+    (chat.agent === "copilot"
+      ? estimate.source !== "copilot"
+      : estimate.source !== undefined)
+  )
+    return undefined;
   return {
     answerId: answer.id,
-    assistantUuid: answer.sdkUuid,
+    assistantUuid: answer.sdkUuid ?? undefined,
     sessionId: chat.sessionId,
     expiresAt: estimate.expiresAt,
   };

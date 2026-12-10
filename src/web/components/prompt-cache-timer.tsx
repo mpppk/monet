@@ -1,6 +1,7 @@
 import { Timer } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
+import type { AgentId } from "../../db/schema.ts";
 import { estimatePromptCache, formatRemaining } from "../lib/prompt-cache.ts";
 
 const MINUTE_MS = 60_000;
@@ -10,12 +11,14 @@ const NOTE =
 
 /** プロンプトキャッシュの推定残り時間（#103）。期限は時刻で持ち、毎秒数え直す。 */
 export const PromptCacheTimer = ({
+  agent,
   messages,
   model,
   busy,
   autoCompacting,
   autoCompactionStartsAt,
 }: {
+  agent: AgentId;
   messages: ChatUIMessage[];
   model: string;
   busy: boolean;
@@ -66,10 +69,14 @@ export const PromptCacheTimer = ({
         : "プロンプトキャッシュ: 期限切れ";
   const title =
     estimate.state === "unknown"
-      ? `${spoken}\n${estimate.reason}\n${NOTE}`
-      : `${spoken}\nTTL ${estimate.ttlSeconds >= 3600 ? "1 時間" : "5 分"}（${new Date(
-          estimate.expiresAt,
-        ).toLocaleTimeString()} まで）\n${NOTE}`;
+      ? `${spoken}\n${estimate.reason}${agent === "claude-code" ? `\n${NOTE}` : ""}`
+      : estimate.source === "codex"
+        ? `${spoken}\n最終リクエストから 5 分を目安に表示しています。Codex から期限は返されません。`
+        : estimate.source === "copilot"
+          ? `${spoken}\nGitHub Copilot が報告した期限（${new Date(estimate.expiresAt).toLocaleTimeString()} まで）`
+          : `${spoken}\nTTL ${estimate.ttlSeconds >= 3600 ? "1 時間" : "5 分"}（${new Date(
+              estimate.expiresAt,
+            ).toLocaleTimeString()} まで）\n${NOTE}`;
   return (
     <span className="flex flex-wrap items-center gap-x-2">
       <span

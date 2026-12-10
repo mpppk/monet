@@ -14,6 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { AutomaticCompaction } from "../chat/auto-compaction.ts";
+import type { ChatMessageMetadata } from "../chat/chat-service.ts";
 import {
   type AnswerQuote,
   isWikiPageQuote,
@@ -23,6 +24,7 @@ import {
 } from "../chat/quote.ts";
 import type { CodexTurnAnchor } from "../provider/codex/turn-anchor.ts";
 import type { PromptCacheObservation } from "../provider/map-stream.ts";
+import type { ProviderPromptCacheObservation } from "../provider/prompt-cache.ts";
 import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import type { Db } from "./index.ts";
 import {
@@ -315,17 +317,26 @@ export const createChatRepository = (db: Db) => {
     ): Result.Result<
       Map<
         string,
-        { cache: PromptCacheObservation; model: string | undefined }[]
+        {
+          cache: PromptCacheObservation | ProviderPromptCacheObservation;
+          model: string | undefined;
+        }[]
       >,
       DatabaseError
     > =>
       run(() => {
         const observed = new Map<
           string,
-          { cache: PromptCacheObservation; model: string | undefined }[]
+          {
+            cache: PromptCacheObservation | ProviderPromptCacheObservation;
+            model: string | undefined;
+          }[]
         >();
         if (chatIds.length === 0) return observed;
-        const cacheJson = sql<string>`json_extract(${messages.metadata}, '$.claudeCode.promptCache')`;
+        const cacheJson = sql<string>`coalesce(
+          json_extract(${messages.metadata}, '$.promptCache'),
+          json_extract(${messages.metadata}, '$.claudeCode.promptCache')
+        )`;
         const rows = db
           .select({
             chatId: messages.chatId,
@@ -347,7 +358,9 @@ export const createChatRepository = (db: Db) => {
         for (const row of rows) {
           const list = observed.get(row.chatId) ?? [];
           list.push({
-            cache: JSON.parse(row.cache) as PromptCacheObservation,
+            cache: JSON.parse(row.cache) as
+              | PromptCacheObservation
+              | ProviderPromptCacheObservation,
             model: row.model ?? undefined,
           });
           observed.set(row.chatId, list);
@@ -880,11 +893,25 @@ export const createChatRepository = (db: Db) => {
             .returning({ id: chats.id })
             .get();
           if (updated === undefined) return;
+          const metadata = row.metadata as ChatMessageMetadata | null;
+          const promptCache = metadata?.promptCache;
           tx.update(messages)
             .set({
               metadata: {
-                ...((row.metadata as object) ?? {}),
+                ...metadata,
                 automaticCompaction: record,
+                ...(promptCache?.source === "copilot" &&
+                promptCache.expiresAt !== undefined
+                  ? {
+                      promptCache: {
+                        ...promptCache,
+                        expiresAt: Math.min(
+                          promptCache.expiresAt,
+                          record.completedAt,
+                        ),
+                      },
+                    }
+                  : {}),
               },
             })
             .where(eq(messages.id, messageId))

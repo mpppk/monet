@@ -178,6 +178,19 @@ describe("Codex の LanguageModel（#265）", () => {
     expect(parts.find((p) => p.type === "finish")).toMatchObject({
       totalUsage: { inputTokens: 10, outputTokens: 3 },
     });
+    expect(parts.find((p) => p.type === "finish-step")).toMatchObject({
+      providerMetadata: {
+        codex: {
+          promptCache: {
+            source: "codex",
+            observedAt: expect.any(Number),
+            model: "gpt-test",
+            cacheReadTokens: 4,
+            uncachedInputTokens: 6,
+          },
+        },
+      },
+    });
     const start = server.requests.find((r) => r.method === "thread/start");
     expect(start?.params).toMatchObject({ model: "gpt-test", cwd: "/work" });
     const turn = server.requests.find((r) => r.method === "turn/start");

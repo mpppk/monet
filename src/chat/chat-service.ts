@@ -3,7 +3,6 @@ import type {
   CanUseTool,
   McpServerConfig,
   Options,
-  SDKCompactBoundaryMessage,
   SDKControlGetContextUsageResponse,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
@@ -40,6 +39,7 @@ import {
   type ClaudeCodeProviderMetadata,
   PROVIDER_NAME,
 } from "../provider/index.ts";
+import type { ProviderPromptCacheObservation } from "../provider/prompt-cache.ts";
 import type { RecordTaskChange, TaskChange } from "../task/changes.ts";
 import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
@@ -149,6 +149,7 @@ export type ChatMessageMetadata = {
   model?: string;
   claudeCode?: ClaudeCodeProviderMetadata;
   codex?: CodexTurnAnchor;
+  promptCache?: ProviderPromptCacheObservation;
   usage?: {
     inputTokens: number | undefined;
     outputTokens: number | undefined;
@@ -570,7 +571,7 @@ export const createChatService = (deps: {
       // 使用量の記録（#489）に使う、最後に届いた使用量と Provider の metadata
       let finishMetadata: ClaudeCodeProviderMetadata | undefined;
       let finishUsage: LanguageModelUsage | undefined;
-      let boundary: SDKCompactBoundaryMessage | undefined;
+      let boundary: ReturnType<typeof compactionBoundary>;
       return createUIMessageStream<ChatUIMessage>({
         generateId,
         execute: async ({ writer }) => {
@@ -696,6 +697,9 @@ export const createChatService = (deps: {
                   ? {}
                   : { resumeSessionAt: params.resumeSessionAt }),
                 ...(params.forkSession === true ? { forkSession: true } : {}),
+                ...(params.compactAfter === undefined
+                  ? {}
+                  : { compactAutomatically: true }),
                 ...(context === "" ? {} : { context }),
                 cwd: params.cwd,
                 ...(params.additionalDirectories.length === 0
@@ -757,9 +761,16 @@ export const createChatService = (deps: {
                     | ClaudeCodeProviderMetadata
                     | undefined;
                   const codex = codexTurnAnchorOf(part.providerMetadata?.codex);
-                  return codex === undefined
-                    ? { claudeCode: finishMetadata }
-                    : { codex };
+                  const promptCache = (
+                    agent === "claude-code"
+                      ? undefined
+                      : part.providerMetadata?.[agent]?.promptCache
+                  ) as ProviderPromptCacheObservation | undefined;
+                  return {
+                    claudeCode: finishMetadata,
+                    ...(codex === undefined ? {} : { codex }),
+                    ...(promptCache === undefined ? {} : { promptCache }),
+                  };
                 }
                 if (part.type === "finish") {
                   finishUsage = part.totalUsage;
@@ -821,7 +832,9 @@ export const createChatService = (deps: {
                 {
                   sourceSessionId: params.sessionId,
                   completedAt: Date.now(),
-                  preTokens: boundary.compact_metadata.pre_tokens,
+                  ...(boundary.compact_metadata.pre_tokens === undefined
+                    ? {}
+                    : { preTokens: boundary.compact_metadata.pre_tokens }),
                   ...(boundary.compact_metadata.post_tokens === undefined
                     ? {}
                     : { postTokens: boundary.compact_metadata.post_tokens }),
@@ -1328,7 +1341,11 @@ export const createChatService = (deps: {
 
   const compactAutomatically = (
     chat: ChatRow,
-    target: { answerId: string; sessionId: string; assistantUuid: string },
+    target: {
+      answerId: string;
+      sessionId: string;
+      assistantUuid: string | undefined;
+    },
   ): boolean => {
     const command = "/compact";
     const result = startGeneration({
@@ -1337,7 +1354,9 @@ export const createChatService = (deps: {
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
       sessionId: target.sessionId,
-      resumeSessionAt: target.assistantUuid,
+      ...(target.assistantUuid === undefined
+        ? {}
+        : { resumeSessionAt: target.assistantUuid }),
       forkSession: true,
       taskId: chat.taskId,
       wikiPageId: chat.wikiPageId,
