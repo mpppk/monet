@@ -1,5 +1,6 @@
 import { Result } from "@praha/byethrow";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
+import { SEARCH_KINDS, type SearchFilters } from "../search/filters.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import type { TaskRow } from "./schema.ts";
@@ -77,6 +78,7 @@ export const createSearchRepository = (db: Db) => ({
   search: (
     query: string,
     limit = 100,
+    filters: SearchFilters = {},
   ): Result.Result<
     {
       titles: TitleHit[];
@@ -88,21 +90,47 @@ export const createSearchRepository = (db: Db) => ({
   > =>
     Result.try({
       try: () => {
-        const titles = db.all<TitleHit>(sql`
-          SELECT id AS chatId, group_id AS groupId, title
-          FROM chats
+        const kinds = filters.kinds ?? SEARCH_KINDS;
+        const statusMatches = (column: SQL) => {
+          if (filters.statuses === undefined) return sql`true`;
+          if (filters.statuses.length === 0) return sql`false`;
+          const statuses = sql.join(
+            filters.statuses.map((status) => sql`${status}`),
+            sql`, `,
+          );
+          return sql`${column} IN (${statuses})`;
+        };
+        const taskMatches = sql`
+          ${statusMatches(sql`t.status`)}
+          AND (${filters.includeArchived !== false} OR t.archived_at IS NULL)
+        `;
+        const threadMatches = sql`
+          (${filters.includeArchived !== false} OR c.archived_at IS NULL)
+          AND (
+            (c.task_id IS NULL AND ${filters.includeUnassigned !== false})
+            OR (c.task_id IS NOT NULL AND ${taskMatches})
+          )
+        `;
+        const titles = !kinds.includes("thread")
+          ? []
+          : db.all<TitleHit>(sql`
+          SELECT c.id AS chatId, c.group_id AS groupId, c.title
+          FROM chats c
+          LEFT JOIN tasks t ON t.id = c.task_id
           -- タスク管理スレッド（#391）は検索に出さない
-          WHERE title <> '' AND instr(lower(title), lower(${query})) > 0
-            AND manages_task_id IS NULL
-          ORDER BY updated_at DESC
+          WHERE c.title <> '' AND instr(lower(c.title), lower(${query})) > 0
+            AND c.manages_task_id IS NULL AND ${threadMatches}
+          ORDER BY c.updated_at DESC
         `);
-        const rows = db.all<{
-          chatId: string;
-          groupId: string;
-          messageId: string;
-          role: "user" | "assistant";
-          text: string;
-        }>(sql`
+        const rows = !kinds.includes("thread")
+          ? []
+          : db.all<{
+              chatId: string;
+              groupId: string;
+              messageId: string;
+              role: "user" | "assistant";
+              text: string;
+            }>(sql`
           WITH ordered AS (
             SELECT
               id, chat_id, role, parts, created_at,
@@ -117,9 +145,11 @@ export const createSearchRepository = (db: Db) => ({
             json_extract(p.value, '$.text') AS text
           FROM ordered o
           JOIN chats c ON c.id = o.chat_id
+          LEFT JOIN tasks t ON t.id = c.task_id
           JOIN json_each(o.parts) p
           WHERE o.idx >= c.inherited_count
             AND c.manages_task_id IS NULL
+            AND ${threadMatches}
             AND json_extract(p.value, '$.type') = 'text'
             AND instr(lower(json_extract(p.value, '$.text')), lower(${query})) > 0
           ORDER BY o.created_at DESC, o.id
@@ -139,25 +169,29 @@ export const createSearchRepository = (db: Db) => ({
           });
           if (messages.length >= limit) break;
         }
-        const tasks = db
-          .all<Omit<TaskHit, "archived"> & { archived: number }>(sql`
+        const tasks = !kinds.includes("task")
+          ? []
+          : db
+              .all<Omit<TaskHit, "archived"> & { archived: number }>(sql`
             SELECT
               id AS taskId, name, environment_id AS environmentId, status,
               archived_at IS NOT NULL AS archived
-            FROM tasks
-            WHERE instr(lower(name), lower(${query})) > 0
+            FROM tasks t
+            WHERE instr(lower(name), lower(${query})) > 0 AND ${taskMatches}
             ORDER BY updated_at DESC
             LIMIT ${SECTION_LIMIT}
           `)
-          .map((row) => ({ ...row, archived: row.archived === 1 }));
-        const pageRows = db.all<{
-          pageId: string;
-          wikiId: string;
-          title: string;
-          body: string;
-          alias: string | null;
-          rank: number;
-        }>(sql`
+              .map((row) => ({ ...row, archived: row.archived === 1 }));
+        const pageRows = !kinds.includes("note")
+          ? []
+          : db.all<{
+              pageId: string;
+              wikiId: string;
+              title: string;
+              body: string;
+              alias: string | null;
+              rank: number;
+            }>(sql`
           SELECT * FROM (
             SELECT
               p.id AS pageId,

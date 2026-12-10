@@ -40,6 +40,7 @@ import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
 import type { TaskWikiMode } from "../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto, WikiDto } from "../router.ts";
+import type { SearchFilters } from "../search/filters.ts";
 import {
   agentDefaultsCommand,
   agentDefaultsLabel,
@@ -723,7 +724,14 @@ export const App = ({ api }: { api: ApiClient }) => {
   useAnswerNotices(api, select);
 
   const searchChats = useCallback(
-    (q: string) => api.search.query({ q }),
+    (q: string, filters: SearchFilters) =>
+      api.search.query({
+        q,
+        ...filters,
+        kinds: filters.kinds === undefined ? undefined : [...filters.kinds],
+        statuses:
+          filters.statuses === undefined ? undefined : [...filters.statuses],
+      }),
     [api],
   );
   const openSearchHit = useCallback(
