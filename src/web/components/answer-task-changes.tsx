@@ -246,24 +246,21 @@ const ChangeList = ({ changes }: { changes: readonly AnswerChange[] }) => {
   );
 };
 
-export const AnswerTaskChanges = ({ message }: { message: ChatUIMessage }) => (
-  <ChangeList changes={answerChangesOf(message)} />
-);
-
-export const CollapsedAnswerActions = ({
-  answers,
-  branchControl,
+const ChangeDisclosure = ({
+  changes,
+  defaultOpen = false,
+  before,
 }: {
-  answers: readonly ChatUIMessage[];
-  branchControl: ReactNode;
+  changes: readonly AnswerChange[];
+  defaultOpen?: boolean;
+  before?: ReactNode;
 }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const listId = useId();
-  const changes = answers.flatMap(answerChangesOf);
   return (
     <>
       <div className="flex items-center gap-1 empty:hidden">
-        {branchControl}
+        {before}
         {changes.length > 0 && (
           <Button
             type="button"
@@ -287,3 +284,23 @@ export const CollapsedAnswerActions = ({
     </>
   );
 };
+
+export const AnswerTaskChanges = ({ message }: { message: ChatUIMessage }) => {
+  const changes = answerChangesOf(message);
+  return changes.length === 0 ? null : (
+    <ChangeDisclosure changes={changes} defaultOpen={changes.length <= 3} />
+  );
+};
+
+export const CollapsedAnswerActions = ({
+  answers,
+  branchControl,
+}: {
+  answers: readonly ChatUIMessage[];
+  branchControl: ReactNode;
+}) => (
+  <ChangeDisclosure
+    changes={answers.flatMap(answerChangesOf)}
+    before={branchControl}
+  />
+);

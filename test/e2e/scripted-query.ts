@@ -953,13 +953,14 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
-      } else if (text === "確定したタスク変更を試す") {
+      } else if (text.startsWith("確定したタスク変更を試す")) {
         yield* toolCall("task", "create_tasks", {
           tasks: [
             { name: "設計レビュー", start_work: false },
             { name: "保存されないタスク", environment_id: "missing" },
           ],
         });
+        if (text.endsWith("生成中の開閉を確認")) await sleep(1500);
         yield* toolCall("task", "update_task", { status: "done" });
         yield* toolCall("task", "update_task", { status: "done" });
         const added = yield* toolCall("task", "add_link", {
