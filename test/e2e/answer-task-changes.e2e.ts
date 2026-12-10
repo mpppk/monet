@@ -28,13 +28,21 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
     chatId: randomUUID(),
     message: messageOf("確定したタスク変更を試す"),
   });
+  await expect
+    .poll(async () => (await api.chats.get({ id: chatId })).chat.status)
+    .toBe("idle");
   await page.goto(`${pathForChat(chatId)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
   const changeList = main.getByRole("list", { name: "回答での変更" });
   const answer = main.getByText(
     "設計レビューを作成し、タスクを完了にしました。",
   );
+  const mainChanges = main.getByRole("button", { name: "5件の変更" });
   await expect(answer).toBeVisible();
+  await expect(mainChanges).toHaveAttribute("aria-expanded", "false");
+  await expect(changeList).toHaveCount(0);
+  await mainChanges.click();
+  await expect(mainChanges).toHaveAttribute("aria-expanded", "true");
   await expect(changeList.getByRole("listitem")).toHaveText([
     "タスク「設計レビュー」を作成",
     `タスク「${taskName}」の状態を「未着手」から「完了」に変更`,
@@ -52,8 +60,11 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
       .getByRole("link", { name: "API 仕様" }),
   ).toHaveCount(0);
 
+  await mainChanges.click();
+  await expect(changeList).toHaveCount(0);
+  await expect(answer).toBeVisible();
+  await mainChanges.click();
   await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
-  const mainChanges = main.getByRole("button", { name: "5件の変更" });
   await expect(mainChanges).toHaveAttribute("aria-expanded", "false");
   await mainChanges.click();
   await expect(mainChanges).toHaveAttribute("aria-expanded", "true");
@@ -62,16 +73,19 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await mainChanges.click();
   await expect(changeList).toBeHidden();
   await main.getByRole("button", { name: /^回答を開く/ }).click();
-  await expect(mainChanges).toHaveCount(0);
+  await expect(mainChanges).toHaveAttribute("aria-expanded", "true");
   await expect(changeList.getByRole("listitem")).toHaveCount(5);
 
   // 開き直しても同じ回答に表示される。回答からサイドチャットを開いて別の関連リンクを保存する。
   await page.reload();
+  await expect(mainChanges).toHaveAttribute("aria-expanded", "false");
   await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
   await mainChanges.click();
   await expect(changeList.getByRole("listitem")).toHaveCount(5);
   await expect(answer).toBeHidden();
   await main.getByRole("button", { name: /^回答を開く/ }).click();
+  await expect(mainChanges).toHaveAttribute("aria-expanded", "false");
+  await mainChanges.click();
   await expect(changeList.getByRole("listitem")).toHaveCount(5);
   await answer.evaluate((element) => {
     const range = document.createRange();
@@ -88,6 +102,10 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await box.press("Enter");
   await expect(side.getByText("移行ガイドを保存しました。")).toBeVisible();
   const sideChanges = side.getByRole("list", { name: "回答での変更" }).last();
+  await expect(side.getByRole("button", { name: "1件の変更" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
   await expect(sideChanges).toHaveText(
     `タスク「${taskName}」の関連リンク「移行ガイド」を追加`,
   );
@@ -141,6 +159,39 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   const deleteChanges = main.getByRole("list", { name: "回答での変更" });
   await expect(deleteChanges).toHaveText(`タスク「${taskName}」を削除`);
   await expect(deleteChanges.getByRole("link")).toHaveCount(0);
+});
+
+test("生成中に変更が増えても開いた一覧を維持する（#694）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const task = await api.tasks.create({ name: "生成中の変更を確認" });
+  const chat = await api.chats.create({ taskId: task.id });
+  await page.goto(`${pathForChat(chat.id)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const opener = main.getByTestId("open-composer");
+  await opener.or(input).first().waitFor();
+  if (!(await input.isVisible())) await opener.click();
+  await input.fill("確定したタスク変更を試す 生成中の開閉を確認");
+  await input.press("Enter");
+  await expect(main.getByRole("button", { name: "1件の変更" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(main.getByRole("button", { name: "5件の変更" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(
+    main.getByRole("list", { name: "回答での変更" }).getByRole("listitem"),
+  ).toHaveCount(5);
 });
 
 test("変更した項目とスヌーズの終了日時を回答に残す（#680）", async ({
