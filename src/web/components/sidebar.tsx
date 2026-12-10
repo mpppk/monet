@@ -79,6 +79,7 @@ import {
   threadStateOf,
   unassignedFilterOf,
 } from "../lib/thread-filter.ts";
+import { unreadBranchOf } from "../lib/unread.ts";
 import { cn } from "../lib/utils.ts";
 import {
   ChatStatusBadge,
@@ -1124,16 +1125,11 @@ export const Sidebar = ({
         ),
       );
     // まだ見ていない回答のあるスレッドがあれば、タスクの行にも印を出す（絞り込みで隠れたスレッドも数える）
-    const unread = groups.some((group) => {
-      if (group.primary.taskId !== item.id) return false;
-      const active = activeBranchesOf(group.branches);
-      return (
-        active.every(
-          (chat) =>
-            chat.status !== "running" && chat.status !== "awaiting_approval",
-        ) && active.some((chat) => unreadChatIds.has(chat.id))
-      );
-    });
+    const unread = groups.some(
+      (group) =>
+        group.primary.taskId === item.id &&
+        unreadBranchOf(group.branches, unreadChatIds) !== undefined,
+    );
     const cache = open
       ? undefined
       : latestPromptCache(

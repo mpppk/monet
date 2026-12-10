@@ -1933,7 +1933,8 @@ export const App = ({ api }: { api: ApiClient }) => {
                         )?.name
                       }
                       relatedLinkPatterns={relatedLinkPatterns ?? []}
-                      threads={taskGroups.map((group) => group.primary)}
+                      threads={taskGroups}
+                      unreadChatIds={unreadChatIds}
                       sendTargets={threadSendTargets(taskGroups)}
                       managerChat={chats.find(
                         (chat) => chat.id === task.managerChatId,

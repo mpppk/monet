@@ -19,10 +19,11 @@ import type { ChatDto, TaskDto } from "../../router.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import { hasDraft, taskDraftKey } from "../lib/composer-drafts.ts";
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
-import type { ThreadSendTarget } from "../lib/groups.ts";
+import type { ChatGroup, ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
-import { ChatStatusBadge } from "./chat-status-badge.tsx";
+import { unreadBranchOf } from "../lib/unread.ts";
+import { ChatStatusBadge, SidebarActivityDot } from "./chat-status-badge.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
@@ -57,6 +58,7 @@ export const TaskOverview = ({
   environmentName,
   relatedLinkPatterns,
   threads,
+  unreadChatIds,
   sendTargets,
   managerChat,
   notice,
@@ -86,7 +88,8 @@ export const TaskOverview = ({
   /** 進捗を保存したあと、タスクを取り直す。 */
   onChanged: () => Promise<void>;
   /** このタスクのスレッド（更新日時の新しい順）。 */
-  threads: ChatDto[];
+  threads: ChatGroup[];
+  unreadChatIds: ReadonlySet<string>;
   /** 推奨アクションを既存のスレッドで実行するときの送り先（#446。更新の新しい順）。 */
   sendTargets: ThreadSendTarget[];
   /**
@@ -252,6 +255,22 @@ export const TaskOverview = ({
       ? onOpenEnvironmentWiki
       : undefined;
   const openSingleWiki = task.wikiId !== null ? onOpenWiki : openAdditionalWiki;
+  type ThreadRow = { groupId: string; chat: ChatDto; unread: boolean };
+  const unreadThreads: ThreadRow[] = [];
+  const otherThreads: ThreadRow[] = [];
+  for (const { groupId, primary, branches } of threads) {
+    const unread = unreadBranchOf(branches, unreadChatIds);
+    if (unread !== undefined) {
+      unreadThreads.push({ groupId, chat: unread, unread: true });
+    } else {
+      otherThreads.push({ groupId, chat: primary, unread: false });
+    }
+  }
+  const recentThreads = [
+    ...unreadThreads,
+    ...otherThreads.slice(0, Math.max(0, 5 - unreadThreads.length)),
+  ];
+
   const overview = (
     <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
@@ -455,7 +474,7 @@ export const TaskOverview = ({
               task.description,
               task.status,
               task.progressNote,
-              threads[0]?.updatedAt ?? null,
+              threads[0]?.primary.updatedAt ?? null,
             ])}
             models={models}
             onStarted={onStarted}
@@ -479,21 +498,29 @@ export const TaskOverview = ({
             <MessageSquare className="size-4" />
             最近のスレッド
           </h2>
-          {threads.length === 0 ? (
+          {recentThreads.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               まだスレッドがありません。
             </p>
           ) : (
             <ul className="flex flex-col gap-1">
-              {threads.slice(0, 5).map((chat) => (
-                <li key={chat.id}>
+              {recentThreads.map(({ groupId, chat, unread }) => (
+                <li key={groupId}>
                   <button
                     type="button"
                     className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
                     onClick={() => onOpenChat(chat.id)}
                   >
-                    <span className="truncate">
-                      {chat.title === "" ? "新しいスレッド" : chat.title}
+                    <span className="flex min-w-0 items-center gap-2">
+                      {unread && <SidebarActivityDot />}
+                      <span className="truncate">
+                        {chat.title === "" ? "新しいスレッド" : chat.title}
+                      </span>
+                      {chat.archivedAt !== null && (
+                        <span className="shrink-0 text-muted-foreground text-xs">
+                          アーカイブ済み
+                        </span>
+                      )}
                     </span>
                     <span className="shrink-0 text-muted-foreground text-xs">
                       {new Date(chat.updatedAt).toLocaleString("ja-JP")}
