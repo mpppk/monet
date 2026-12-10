@@ -972,6 +972,15 @@ export const createScriptedQuery = (): QueryFunction => {
           label: "移行ガイド",
         });
         yield* textMessage(["移行ガイドを保存しました。"], 0);
+      } else if (text === "タスクの変更項目を記録する") {
+        yield* toolCall("task", "update_task", {
+          name: "公開手順の最終確認",
+          status: "in_progress",
+          description: "本番リリース前に運用手順を確認する",
+          progress_note: "承認待ち",
+          due_date: "2099-01-02",
+        });
+        yield* textMessage(["公開手順の確認を始めました。"], 0);
       } else if (text === "変更なしの操作を試す") {
         yield* toolCall("task", "get_task", {});
         yield* toolCall("task", "update_task", { status: "done" });

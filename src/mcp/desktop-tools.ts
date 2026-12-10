@@ -40,12 +40,7 @@ import {
   normalizeDirectories,
   RelativeDirectoryError,
 } from "../environment/directories.ts";
-import {
-  linkRef,
-  type RecordTaskChange,
-  recordTaskUpdates,
-  taskRef,
-} from "../task/changes.ts";
+import { linkRef, type RecordTaskChange, taskRef } from "../task/changes.ts";
 import {
   taskDescription,
   taskDueDate,
@@ -762,7 +757,12 @@ export const createDesktopToolHandlers = (
             : Result.pipe(
                 tasks.setEnvironment(task.id, environment.id),
                 Result.inspect((after) =>
-                  recordTaskUpdates(deps.recordChange, task, after),
+                  deps.recordChange?.({
+                    kind: "task",
+                    action: "update",
+                    task: taskRef(after),
+                    fields: [{ field: "environment" }],
+                  }),
                 ),
                 Result.andThen(() => environments.listEnvironments()),
                 Result.map((list) => {
@@ -803,6 +803,7 @@ export const createDesktopToolHandlers = (
                   kind: "task",
                   action: "update",
                   task: taskRef(current.value),
+                  fields: [{ field: "tags" }],
                 });
               }
             }),

@@ -142,3 +142,66 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await expect(deleteChanges).toHaveText(`タスク「${taskName}」を削除`);
   await expect(deleteChanges.getByRole("link")).toHaveCount(0);
 });
+
+test("変更した項目とスヌーズの終了日時を回答に残す（#680）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const task = await api.tasks.create({ name: "公開手順の確認" });
+  const { chatId } = await api.chats.start({
+    taskId: task.id,
+    chatId: randomUUID(),
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "タスクの変更項目を記録する" }],
+    },
+  });
+  await page.goto(`${pathForChat(chatId)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const lists = main.getByRole("list", { name: "タスクの変更" });
+  const name = "公開手順の最終確認";
+  const updates = lists.first();
+  const expectUpdates = async () => {
+    for (const change of [
+      `タスクの名前を「公開手順の確認」から「${name}」に変更`,
+      `タスク「${name}」の状態を「未着手」から「進行中」に変更`,
+      `タスク「${name}」の説明を更新`,
+      `タスク「${name}」の進捗メモを更新`,
+      `タスク「${name}」の完了期限を「2099-01-02」に変更`,
+    ]) {
+      await expect(updates).toContainText(change);
+    }
+  };
+  await expectUpdates();
+  await page.reload();
+  await expectUpdates();
+
+  const until = "2099-01-02T09:30:00+09:00";
+  const formatted = await page.evaluate(
+    (value) => new Date(value).toLocaleString("ja-JP"),
+    until,
+  );
+  await main
+    .getByRole("button", { name: "メッセージを追加", exact: true })
+    .last()
+    .click();
+  const composer = main.getByRole("textbox", { name: "メッセージ" });
+  await composer.fill(`ツールでスヌーズ: ${until}|needs_review`);
+  await composer.press("Enter");
+  const approval = main.getByRole("region", { name: "ツール実行の承認" });
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  const snooze = lists.last();
+  await expect(snooze.getByRole("listitem")).toHaveText([
+    `タスク「${name}」の状態を「進行中」から「保留」に変更`,
+    `タスク「${name}」を ${formatted} までスヌーズ（終了後の状態は「要確認」）`,
+  ]);
+  await page.reload();
+  await expect(snooze).toContainText(`${formatted} までスヌーズ`);
+});

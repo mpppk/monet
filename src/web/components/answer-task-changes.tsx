@@ -1,9 +1,9 @@
 import { Circle, History } from "lucide-react";
 import { type ReactNode, useContext, useId, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
-import type { TaskChange } from "../../task/changes.ts";
+import type { TaskChange, TaskUpdateField } from "../../task/changes.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
-import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
+import { formatDateTime, TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { isHttpUrl } from "./task-links.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -16,6 +16,42 @@ const TASK_ACTIONS = {
 } as const;
 
 const LINK_STYLE = "font-medium text-foreground underline underline-offset-2";
+
+const taskUpdateText = (update: TaskUpdateField, taskName: ReactNode) => {
+  switch (update.field) {
+    case "name":
+      return (
+        <>
+          タスクの名前を「{update.before}」から「{taskName}」に変更
+        </>
+      );
+    case "description":
+      return <>タスク「{taskName}」の説明を更新</>;
+    case "progressNote":
+      return <>タスク「{taskName}」の進捗メモを更新</>;
+    case "dueDate":
+      return (
+        <>
+          タスク「{taskName}」の完了期限を
+          {update.after === null ? "削除" : `「${update.after}」に変更`}
+        </>
+      );
+    case "environment":
+      return <>タスク「{taskName}」の環境を変更</>;
+    case "tags":
+      return <>タスク「{taskName}」のタグを更新</>;
+    case "snooze":
+      return update.until === null ? (
+        <>タスク「{taskName}」のスヌーズを解除</>
+      ) : (
+        <>
+          タスク「{taskName}」を {formatDateTime(update.until)} までスヌーズ
+          {update.target !== null &&
+            `（終了後の状態は「${TASK_STATUS_LABELS[update.target]}」）`}
+        </>
+      );
+  }
+};
 
 const ChangeText = ({ change }: { change: TaskChange }) => {
   const taskLinks = useContext(TaskLinksContext);
@@ -38,6 +74,15 @@ const ChangeText = ({ change }: { change: TaskChange }) => {
     ) : (
       task.name
     );
+  if (
+    change.kind === "task" &&
+    change.action === "update" &&
+    change.fields?.length
+  ) {
+    return change.fields.map((field) => (
+      <div key={field.field}>{taskUpdateText(field, taskName)}</div>
+    ));
+  }
   let detail: ReactNode;
   switch (change.kind) {
     case "task":
