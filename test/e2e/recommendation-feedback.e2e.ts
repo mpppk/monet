@@ -108,7 +108,7 @@ test("タスク概要・スレッド画面の推奨アクションごとにフ�
 
   // リロード後、サイドバーメニューから両方のフィードバックを振り返れる
   await page.reload();
-  await page.getByRole("button", { name: "設定" }).click();
+  await page.getByRole("button", { name: "設定", exact: true }).click();
   await page
     .getByRole("menuitem", { name: "推奨アクションのフィードバック" })
     .click();
