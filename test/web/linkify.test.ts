@@ -44,6 +44,23 @@ test("URL を囲む括弧や直後の句読点はリンクに含めない。URL 
   ]);
 });
 
+test("Cosense の URL は日本語とパス内のコロンもリンクに含める", () => {
+  expect(
+    linkify(
+      "これ https://scrapbox.io/example-project/APCC資料:確認する範囲 にまとめて、（https://cosen.se/example-project/資料）も開く。",
+    ),
+  ).toEqual([
+    "これ ",
+    { url: "https://scrapbox.io/example-project/APCC資料:確認する範囲" },
+    " にまとめて、（",
+    { url: "https://cosen.se/example-project/資料" },
+    "）も開く。",
+  ]);
+  expect(linkify("https://scrapbox.io.example.com/project/pageを開く")).toEqual(
+    [{ url: "https://scrapbox.io.example.com/project/page" }, "を開く"],
+  );
+});
+
 test("URL の無い本文や、ホストの無い https:// はそのまま", () => {
   expect(linkify("リンクはありません")).toEqual(["リンクはありません"]);
   expect(linkify("https:// だけ")).toEqual(["https:// だけ"]);
