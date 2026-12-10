@@ -1,8 +1,9 @@
 /** 本文の一部。文字列か、リンクにする URL（#399）。 */
 export type LinkifiedPart = string | { url: string };
 
-/** URL の候補（空白・山括弧・引用符・全角の文字の手前まで）。 */
-const URL_CANDIDATE = /https?:\/\/[^\s<>"'`　-ヿ㐀-鿿＀-￯]+/gi;
+/** Cosense のページ名には日本語を含められる。その他の URL は直後の日本語を本文に残す。 */
+const URL_CANDIDATE =
+  /https?:\/\/(?:(?:www\.)?(?:cosen\.se|scrapbox\.io)(?::\d+)?\/[^\s/<>"'`、。！？〈〉《》「」『』【】（）]+\/[^\s<>"'`、。！？〈〉《》「」『』【】（）]+|[^\s<>"'`　-ヿ㐀-鿿＀-￯]+)/gi;
 
 /** URL の末尾に付いていても、URL に含めない句読点。 */
 const TRAILING_PUNCTUATION = /[.,;:!?]$/;
