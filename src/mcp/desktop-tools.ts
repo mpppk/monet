@@ -968,7 +968,7 @@ export const createDesktopToolHandlers = (
     /** 複数のタスクを更新する。1 件の失敗で、ほかの要素の処理は止めない（#310）。 */
     updateTasks: (
       input: { tasks: readonly UpdateTaskInput[] },
-      allowedTaskId?: string,
+      defaultTaskId?: string,
     ): Result.Result<string, DesktopToolError> =>
       Result.pipe(
         checkBatchSize("update_tasks", input.tasks.length),
@@ -976,10 +976,14 @@ export const createDesktopToolHandlers = (
           batchText(
             "更新",
             input.tasks.map((item) => {
-              const taskId = item.task_id?.trim() || allowedTaskId;
+              const taskId = item.task_id?.trim() || defaultTaskId;
               const updated =
-                allowedTaskId !== undefined && taskId !== allowedTaskId
-                  ? fail("この会話が属するタスクだけを更新できます。")
+                defaultTaskId !== undefined &&
+                taskId !== defaultTaskId &&
+                item.description !== undefined
+                  ? fail(
+                      "description を変更できるのは、この会話が属するタスクだけです。",
+                    )
                   : updateOne({ ...item, task_id: taskId });
               return Result.isSuccess(updated)
                 ? {
