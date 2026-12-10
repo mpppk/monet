@@ -50,6 +50,7 @@ import {
   type ChatRow,
   type MessageRow,
   RECOMMENDATION_KINDS,
+  TASK_STATUSES,
   TASK_WIKI_MODES,
   type TagRow,
   type TaskAutoStartRow,
@@ -107,6 +108,7 @@ import {
   validTimeZone,
 } from "./routine/schedule.ts";
 import type { RoutineScheduler } from "./routine/scheduler.ts";
+import { SEARCH_KINDS } from "./search/filters.ts";
 import type { Presence } from "./server/presence.ts";
 import { createRecommendationStarter } from "./task/auto-start.ts";
 import {
@@ -3454,9 +3456,20 @@ export const router = {
   search: {
     /** スレッドのタイトルと発言の本文を部分一致で探す（#115）。 */
     query: base
-      .input(z.object({ q: z.string().trim().min(1).max(200) }))
-      .handler(async ({ context, input }) =>
-        unwrapForOrpc(context.search.search(input.q), ERROR_CODES),
+      .input(
+        z.object({
+          q: z.string().trim().min(1).max(200),
+          kinds: z.array(z.enum(SEARCH_KINDS)).optional(),
+          statuses: z.array(z.enum(TASK_STATUSES)).optional(),
+          includeUnassigned: z.boolean().optional(),
+          includeArchived: z.boolean().optional(),
+        }),
+      )
+      .handler(async ({ context, input: { q, ...filters } }) =>
+        unwrapForOrpc(
+          context.search.search(q, undefined, filters),
+          ERROR_CODES,
+        ),
       ),
   },
   queue: {

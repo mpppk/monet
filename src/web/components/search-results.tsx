@@ -1,4 +1,4 @@
-import { BookOpen, ListTodo, Search, X } from "lucide-react";
+import { BookOpen, Filter, ListTodo, Search, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import type { MessageHit, Snippet } from "../../db/search-repository.ts";
 import type {
@@ -7,14 +7,23 @@ import type {
   TaskDto,
   WikiDto,
 } from "../../router.ts";
+import { SEARCH_KINDS, type SearchFilters } from "../../search/filters.ts";
 import { branchLabel, groupChats } from "../lib/groups.ts";
 import { noteTaskFor } from "../lib/note-target.ts";
 import type { ApiClient } from "../lib/orpc.ts";
-import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
+import { TASK_STATUS_LABELS, TASK_STATUS_ORDER } from "../lib/task-status.ts";
+import { Button } from "./ui/button.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 export type SearchResult = Awaited<ReturnType<ApiClient["search"]["query"]>>;
 
 const DEBOUNCE_MS = 250;
+const KIND_LABELS = { task: "タスク", note: "ノート", thread: "スレッド" };
+
+const toggleFilterValue = <T,>(values: readonly T[], value: T): T[] =>
+  values.includes(value)
+    ? values.filter((item) => item !== value)
+    : [...values, value];
 
 /** 検索欄。入力が止まったら探す。 */
 export const SearchBox = ({
@@ -22,13 +31,21 @@ export const SearchBox = ({
   value,
   onChange,
   onClose,
+  filters,
+  onFiltersChange,
 }: {
   id?: string;
   value: string;
   onChange: (value: string) => void;
+  filters: SearchFilters;
+  onFiltersChange: (filters: SearchFilters) => void;
   /** 欄を閉じる。restoreFocus なら検索ボタンにフォーカスを戻す。 */
   onClose: (restoreFocus: boolean) => void;
 }) => {
+  const [showFilters, setShowFilters] = useState(false);
+  const filtersId = useId();
+  const kinds = filters.kinds ?? SEARCH_KINDS;
+  const statuses = filters.statuses ?? TASK_STATUS_ORDER;
   const close = (restoreFocus: boolean) => {
     onChange("");
     onClose(restoreFocus);
@@ -72,6 +89,96 @@ export const SearchBox = ({
           <X className="size-4" />
         </button>
       )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="mt-1 h-7 px-2 text-muted-foreground text-xs"
+        aria-expanded={showFilters}
+        aria-controls={filtersId}
+        onClick={() => setShowFilters(!showFilters)}
+      >
+        <Filter aria-hidden />
+        検索条件
+      </Button>
+      {showFilters && (
+        <div
+          id={filtersId}
+          className="grid gap-2 rounded-md border px-2 py-2 text-xs"
+        >
+          <fieldset>
+            <legend className="font-medium">検索対象</legend>
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1.5">
+              {SEARCH_KINDS.map((kind) => (
+                <label key={kind} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={kinds.includes(kind)}
+                    onChange={() =>
+                      onFiltersChange({
+                        ...filters,
+                        kinds: toggleFilterValue(kinds, kind),
+                      })
+                    }
+                  />
+                  {KIND_LABELS[kind]}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend className="flex items-center gap-1 font-medium">
+              タスクの状態
+              <HelpTooltip label="タスクの状態">
+                スレッドは所属タスクの状態で絞ります。ノートはこの条件に関係なく検索します。
+              </HelpTooltip>
+            </legend>
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1.5">
+              {TASK_STATUS_ORDER.map((status) => (
+                <label key={status} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={statuses.includes(status)}
+                    onChange={() =>
+                      onFiltersChange({
+                        ...filters,
+                        statuses: toggleFilterValue(statuses, status),
+                      })
+                    }
+                  />
+                  {TASK_STATUS_LABELS[status]}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={filters.includeUnassigned !== false}
+              onChange={(event) =>
+                onFiltersChange({
+                  ...filters,
+                  includeUnassigned: event.target.checked,
+                })
+              }
+            />
+            未所属のスレッドを含める
+          </label>
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={filters.includeArchived !== false}
+              onChange={(event) =>
+                onFiltersChange({
+                  ...filters,
+                  includeArchived: event.target.checked,
+                })
+              }
+            />
+            アーカイブ済みを含める
+          </label>
+        </div>
+      )}
     </div>
   );
 };
@@ -79,28 +186,35 @@ export const SearchBox = ({
 /** 入力が止まってから検索する。 */
 export const useSearch = (
   query: string,
-  search: (q: string) => Promise<SearchResult>,
+  filters: SearchFilters,
+  search: (q: string, filters: SearchFilters) => Promise<SearchResult>,
 ) => {
-  const [result, setResult] = useState<{ q: string; result: SearchResult }>();
-  const [error, setError] = useState<string>();
+  const [response, setResponse] = useState<{
+    q: string;
+    filters: SearchFilters;
+    result?: SearchResult;
+    error?: string;
+  }>();
   const q = query.trim();
   useEffect(() => {
     if (q === "") {
-      setResult(undefined);
-      setError(undefined);
+      setResponse(undefined);
       return;
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      search(q)
+      search(q, filters)
         .then((next) => {
           if (cancelled) return;
-          setError(undefined);
-          setResult({ q, result: next });
+          setResponse({ q, filters, result: next });
         })
         .catch((e: unknown) => {
           if (!cancelled) {
-            setError(e instanceof Error ? e.message : "検索できませんでした。");
+            setResponse({
+              q,
+              filters,
+              error: e instanceof Error ? e.message : "検索できませんでした。",
+            });
           }
         });
     }, DEBOUNCE_MS);
@@ -108,10 +222,12 @@ export const useSearch = (
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [q, search]);
+  }, [q, search, filters]);
+  const current =
+    response?.q === q && response.filters === filters ? response : undefined;
   return {
-    result: result?.q === q ? result.result : undefined,
-    error,
+    result: current?.result,
+    error: current?.error,
   };
 };
 

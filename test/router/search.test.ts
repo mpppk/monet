@@ -106,6 +106,74 @@ describe("makeSnippet", () => {
 });
 
 describe("タスクとノートの検索（#365）", () => {
+  test("検索対象とタスクの状態で絞り込む（#692）", async () => {
+    const client = setup();
+    const active = await client.tasks.create({ name: "決済の確認" });
+    const done = await client.tasks.create({ name: "決済の完了" });
+    const archived = await client.tasks.create({ name: "決済の旧手順" });
+    await client.tasks.updateProgress({ id: active.id, status: "in_progress" });
+    await client.tasks.updateProgress({ id: done.id, status: "done" });
+    const note = await client.wiki.create({
+      taskId: done.id,
+      title: "決済メモ",
+      aliases: [],
+      body: "決済の手順",
+    });
+    const activeChat = await client.chats.create({ taskId: active.id });
+    const doneChat = await client.chats.create({ taskId: done.id });
+    const archivedChat = await client.chats.create({ taskId: archived.id });
+    const unassigned = await client.chats.create({});
+    for (const chat of [activeChat, doneChat, archivedChat, unassigned]) {
+      await say(client, chat.id, "決済の手順");
+    }
+    await client.tasks.setArchived({ id: archived.id, archived: true });
+
+    const filtered = await client.search.query({
+      q: "決済",
+      statuses: ["in_progress"],
+      includeUnassigned: false,
+    });
+    expect(filtered.tasks.map((task) => task.taskId)).toEqual([active.id]);
+    expect(filtered.titles.map((title) => title.chatId)).toEqual([
+      activeChat.id,
+    ]);
+    expect(filtered.messages.map((hit) => hit.chatId)).toEqual([
+      activeChat.id,
+      activeChat.id,
+    ]);
+    expect(filtered.pages.map((page) => page.pageId)).toContain(note.id);
+
+    const threads = await client.search.query({
+      q: "決済",
+      kinds: ["thread"],
+      includeArchived: false,
+    });
+    expect(threads.tasks).toEqual([]);
+    expect(threads.pages).toEqual([]);
+    expect(new Set(threads.titles.map((title) => title.chatId))).toEqual(
+      new Set([activeChat.id, doneChat.id, unassigned.id]),
+    );
+    expect(threads.messages.some((hit) => hit.chatId === archivedChat.id)).toBe(
+      false,
+    );
+
+    const notes = await client.search.query({
+      q: "決済",
+      kinds: ["note"],
+      statuses: [],
+    });
+    expect(notes.tasks).toEqual([]);
+    expect(notes.titles).toEqual([]);
+    expect(notes.messages).toEqual([]);
+    expect(notes.pages.map((page) => page.pageId)).toContain(note.id);
+    expect(await client.search.query({ q: "決済", kinds: [] })).toEqual({
+      titles: [],
+      messages: [],
+      tasks: [],
+      pages: [],
+    });
+  });
+
   test("タスク名を部分一致で探す。英字の大文字・小文字は区別せず、アーカイブ済みも出す", async () => {
     const client = setup();
     const api = await client.tasks.create({ name: "決済 API の冪等性" });

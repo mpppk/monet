@@ -50,6 +50,7 @@ import type {
   TaskDto,
   WikiDto,
 } from "../../router.ts";
+import type { SearchFilters } from "../../search/filters.ts";
 import { formatStartTime } from "../lib/date-time.ts";
 import { activeBranchesOf, type ChatGroup, groupChats } from "../lib/groups.ts";
 import { registerSavedFilterSwitch } from "../lib/saved-filter-switch.ts";
@@ -663,7 +664,7 @@ export const Sidebar = ({
   onOpenGeneralSettings: () => void;
   onOpenRoutines: () => void;
   /** スレッド・タスク・ノートを検索する（#115, #365）。 */
-  onSearch: (q: string) => Promise<SearchResult>;
+  onSearch: (q: string, filters: SearchFilters) => Promise<SearchResult>;
   /** 検索結果を開く。messageId があればその発言へ移動する。 */
   onOpenSearchHit: (chatId: string, messageId?: string) => void;
   /**
@@ -697,8 +698,9 @@ export const Sidebar = ({
     }
   };
   const [query, setQuery] = useState("");
+  const [searchFilters, setSearchFilters] = useState<SearchFilters>({});
   const searching = query.trim() !== "";
-  const search = useSearch(query, onSearch);
+  const search = useSearch(query, searchFilters, onSearch);
   const [searchOpen, setSearchOpen] = useState(false);
   const { tags: tagGroups } = useContext(TagsContext);
   /**
@@ -1471,6 +1473,8 @@ export const Sidebar = ({
           value={query}
           onChange={setQuery}
           onClose={closeSearch}
+          filters={searchFilters}
+          onFiltersChange={setSearchFilters}
         />
       )}
       {searching ? (
