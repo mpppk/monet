@@ -734,6 +734,28 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
+      } else if (text === "請求書の確認を完了して、両方の進捗メモを更新して") {
+        const listed = yield* toolCall("task", "list_tasks", {
+          query: "請求書の確認",
+        });
+        const taskId = /task_id: ([0-9a-f-]+)/.exec(listed ?? "")?.[1] ?? "";
+        yield* toolCall("task", "update_task", {
+          task_id: taskId,
+          status: "done",
+          progress_note: "請求書を照合済み",
+          edited_by: "経理担当",
+        });
+        const batch = yield* toolCall("task", "update_tasks", {
+          tasks: [
+            { progress_note: "月末の記録を更新" },
+            {
+              task_id: taskId,
+              progress_note: "請求書を照合し、結果を共有済み",
+              edited_by: "経理担当",
+            },
+          ],
+        });
+        yield* textMessage([batch ?? "進捗を更新できませんでした。"], 0);
       } else if (/^タスクを更新: /.test(text)) {
         // 「タスクを更新: 状態|進捗メモ」。#187
         const [status = "", progressNote = ""] = text

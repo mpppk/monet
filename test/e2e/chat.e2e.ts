@@ -3485,6 +3485,35 @@ test("チャットからタスクの進捗と関連リンクを更新し、タ�
   await idle(page);
 });
 
+test("タスクのスレッドから別のタスクと所属タスクを更新する（#698）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "請求書の確認");
+  const otherUrl = page.url();
+  await createTask(page, "月末の記録");
+  const ownUrl = page.url();
+  await newChat(page);
+  await send(page, "請求書の確認を完了して、両方の進捗メモを更新して");
+  const answer = page.locator("[data-assistant-message]").last();
+  await expect(answer).toContainText("2 件中 2 件を更新しました");
+  await idle(page);
+
+  await page.goto(otherUrl);
+  await editTask(page);
+  await expect(page.getByRole("combobox", { name: "状態" })).toHaveValue(
+    "done",
+  );
+  await expect(page.getByRole("textbox", { name: "進捗メモ" })).toHaveValue(
+    "請求書を照合し、結果を共有済み",
+  );
+  await page.goto(ownUrl);
+  await editTask(page);
+  await expect(page.getByRole("textbox", { name: "進捗メモ" })).toHaveValue(
+    "月末の記録を更新",
+  );
+});
+
 test("入力欄の下に所属環境の名前を出し、押すと詳細を開く（#192）", async ({
   page,
 }) => {
