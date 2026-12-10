@@ -1,6 +1,6 @@
 {
   "name": "monet",
-  "version": "0.32.0",
+  "version": "0.33.0",
   "description": "Local chat app that talks to Claude through your Claude Code login",
   "license": "MIT",
   "type": "module",
