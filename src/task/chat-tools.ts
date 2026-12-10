@@ -50,7 +50,10 @@ import {
 
 export type ChatTaskToolDeps = Omit<DesktopToolDeps, "wikiToolHint"> & {
   /** スレッドの所属タスクを変える（move_thread_to_task。#494）。 */
-  chats: Pick<ChatRepository, "getChat" | "setGroupTask">;
+  chats: Pick<
+    ChatRepository,
+    "getChatRow" | "searchThreadGroups" | "moveUnassignedGroups"
+  >;
   workSummaries?: ThreadWorkSummaries;
 };
 
@@ -188,98 +191,181 @@ export type GlobalTaskToolHandlers = ReturnType<
 const moveFail = (reason: string) =>
   Result.fail(new DesktopToolInputError({ reason }));
 
-/**
- * タスクに属さない会話の、今のスレッドを既存のタスクに移すツールの処理（#494）。
- * 処理は画面の「所属タスクを変更」（chats.setTask）と同じく、分岐元・分岐先をまとめて移す（setGroupTask）。
- * Wiki ページの会話・タスク管理スレッドは移さない。
- */
+const MAX_THREAD_IDS = 20;
+const threadIdsField = z
+  .array(z.string().trim().min(1))
+  .min(1)
+  .max(MAX_THREAD_IDS);
+const threadName = (title: string) => (title === "" ? "新しいスレッド" : title);
+
+/** 未所属のスレッドを、分岐した会話ごと既存タスクに移す（#494・#678）。 */
 export const createMoveThreadHandler =
   (deps: ChatTaskToolDeps, chatId: string) =>
-  (input: { task_id: string }): Result.Result<string, DesktopToolError> => {
+  (input: {
+    task_id: string;
+    thread_ids?: string[] | undefined;
+  }): Result.Result<string, DesktopToolError> => {
     const taskId = input.task_id.trim();
-    return Result.pipe(
-      Result.do(),
-      Result.bind("task", () =>
-        Result.pipe(
-          deps.tasks.getTask(taskId),
-          Result.orElse((error) =>
-            error instanceof TaskNotFoundError
-              ? moveFail(
-                  `移動先のタスクが見つかりません（task_id: ${taskId}）。list_tasks でタスクを探し、利用者に確かめてから task_id を指定してください。`,
-                )
-              : Result.fail(error),
-          ),
-        ),
-      ),
-      Result.bind("chat", ({ task }) =>
-        Result.pipe(
-          deps.chats.getChat(chatId),
-          Result.mapError(
-            (error) =>
-              new DesktopToolInputError({
-                reason: `この会話を読めませんでした: ${error.message}`,
-              }),
-          ),
-          Result.andThen(({ chat }) => {
-            if (task.archivedAt !== null) {
-              return moveFail(
-                `タスク「${task.name}」はアーカイブされているので、スレッドを移せません。利用者に確かめてください。`,
-              );
-            }
-            if (chat.wikiPageId !== null) {
-              return moveFail(
-                "Wiki ページの会話は、ほかのタスクに移せません。",
-              );
-            }
-            if (chat.managesTaskId !== null) {
-              return moveFail(
-                "タスク管理スレッドは、ほかのタスクに移せません。",
-              );
-            }
-            if (chat.taskId === task.id) {
-              return moveFail(
-                `このスレッドはすでにタスク「${task.name}」に属しています。`,
-              );
-            }
-            if (chat.taskId !== null) {
-              return moveFail(
-                "このスレッドはすでにほかのタスクに属しています（このツールで移せるのは、タスクに属さないスレッドだけです）。",
-              );
-            }
-            return Result.succeed(chat);
-          }),
-        ),
-      ),
-      Result.bind("environment", ({ task }) =>
-        task.environmentId === null
-          ? Result.succeed(undefined)
-          : Result.pipe(
-              deps.environments.getEnvironment(task.environmentId),
-              Result.map((environment) => environment.name),
-              Result.orElse(() => Result.succeed(undefined)),
-            ),
-      ),
-      Result.andThen(({ task, chat, environment }) =>
-        Result.pipe(
-          deps.chats.setGroupTask(chat.groupId, task.id),
-          Result.map(() =>
-            [
-              `このスレッドをタスク「${task.name}」（task_id: ${task.id}${environment === undefined ? "" : `、環境: ${environment}`}）に移しました。`,
+    const target = deps.tasks.getTask(taskId);
+    if (Result.isFailure(target)) {
+      return target.error instanceof TaskNotFoundError
+        ? moveFail(
+            `移動先のタスクが見つかりません（task_id: ${taskId}）。list_tasks でタスクを探し、利用者に確かめてから task_id を指定してください。`,
+          )
+        : target;
+    }
+    const task = target.value;
+    if (task.archivedAt !== null) {
+      return moveFail(
+        `タスク「${task.name}」はアーカイブされているので、スレッドを移せません。利用者に確かめてください。`,
+      );
+    }
+    const groups = new Map<string, string>();
+    for (const id of new Set(input.thread_ids ?? [chatId])) {
+      const source = deps.chats.getChatRow(id);
+      if (Result.isFailure(source)) {
+        return moveFail(
+          `スレッドを読めませんでした（thread_id: ${id}）: ${source.error.message}`,
+        );
+      }
+      const chat = source.value;
+      const name = threadName(chat.title);
+      if (chat.wikiPageId !== null)
+        return moveFail("Wiki ページの会話は、ほかのタスクに移せません。");
+      if (chat.managesTaskId !== null)
+        return moveFail("タスク管理スレッドは、ほかのタスクに移せません。");
+      if (chat.taskId === task.id) {
+        return moveFail(
+          `スレッド「${name}」はすでにタスク「${task.name}」に属しています。`,
+        );
+      }
+      if (chat.taskId !== null) {
+        return moveFail(
+          `スレッド「${name}」はすでにほかのタスクに属しています。`,
+        );
+      }
+      groups.set(chat.groupId, name);
+    }
+
+    const moved = deps.chats.moveUnassignedGroups([...groups.keys()], task.id);
+    if (Result.isFailure(moved)) return moved;
+    if (!moved.value)
+      return moveFail(
+        "移動するスレッドか移動先の状態が変わりました。現在の所属と移動先を確かめてください。",
+      );
+    const environment =
+      task.environmentId === null
+        ? undefined
+        : deps.environments.getEnvironment(task.environmentId);
+    const name =
+      environment !== undefined && Result.isSuccess(environment)
+        ? environment.value.name
+        : undefined;
+    const current = deps.chats.getChatRow(chatId);
+    const currentMoved =
+      Result.isSuccess(current) && groups.has(current.value.groupId);
+    return Result.succeed(
+      [
+        `${[...groups.values()].map((title) => `「${title}」`).join("、")}をタスク「${task.name}」（task_id: ${task.id}${name === undefined ? "" : `、環境: ${name}`}）に移しました。`,
+        ...(currentMoved
+          ? [
               "次の質問から、このタスクの情報と、所属タスクを読み書きするツール（get_task・update_task など）を使えます。この回答の中ではまだ使えないので、所属タスクの更新が必要なら、次の質問で行うと利用者に伝えてください。",
-            ].join("\n"),
-          ),
-        ),
-      ),
+            ]
+          : []),
+      ].join("\n"),
     );
   };
+
+const listThreadsTool = (chats: ChatTaskToolDeps["chats"], chatId: string) =>
+  tool(
+    "list_threads",
+    "monet のスレッドを探す。タイトル・本文の部分一致、所属タスク、更新日時の範囲、アーカイブ状態で絞り込める。thread_id とスレッドの情報・保存済みの作業サマリを返す。",
+    {
+      query: z.string().max(500).optional(),
+      task_id: z.string().trim().min(1).optional(),
+      unassigned_only: z.boolean().optional(),
+      include_archived: z.boolean().optional(),
+      updated_since: z.iso
+        .datetime({ offset: true })
+        .optional()
+        .describe("更新日時の下限（含む）"),
+      updated_until: z.iso
+        .datetime({ offset: true })
+        .optional()
+        .describe("更新日時の上限（含む）"),
+      offset: z.number().int().nonnegative().optional(),
+      limit: z.number().int().min(1).max(50).optional(),
+    },
+    async (args) => {
+      const since =
+        args.updated_since === undefined
+          ? undefined
+          : Date.parse(args.updated_since);
+      const until =
+        args.updated_until === undefined
+          ? undefined
+          : Date.parse(args.updated_until);
+      if (args.unassigned_only && args.task_id !== undefined) {
+        return toCallToolResult(
+          moveFail("unassigned_only と task_id は同時に指定できません。"),
+        );
+      }
+      if (since !== undefined && until !== undefined && since > until) {
+        return toCallToolResult(
+          moveFail(
+            "updated_until は updated_since 以降の日時を指定してください。",
+          ),
+        );
+      }
+      const limit = args.limit ?? 20;
+      const offset = args.offset ?? 0;
+      const current = chats.getChatRow(chatId);
+      return toCallToolResult(
+        Result.pipe(
+          chats.searchThreadGroups({
+            query: args.query,
+            excludeGroupId: Result.isSuccess(current)
+              ? current.value.groupId
+              : undefined,
+            taskId: args.unassigned_only ? null : args.task_id,
+            updatedSince: since,
+            updatedUntil: until,
+            includeArchived: args.include_archived ?? false,
+            offset,
+            limit: limit + 1,
+          }),
+          Result.map((rows) =>
+            JSON.stringify({
+              threads: rows.slice(0, limit).map((row) => ({
+                thread_id: row.id,
+                title: threadName(row.title),
+                created_at: row.createdAt.toISOString(),
+                updated_at: new Date(row.updatedAt).toISOString(),
+                task_id: row.taskId,
+                task_name: row.taskName,
+                archived: row.archivedAt !== null,
+                work_summary: row.summary,
+              })),
+              next_offset: rows.length > limit ? offset + limit : null,
+            }),
+          ),
+        ),
+      );
+    },
+    { annotations: { readOnlyHint: true } },
+  );
 
 /**
  * 承認のカードに添える、スレッドの移動先の説明（#494）。task_id だけでは利用者に分からないので、
  * タスク名と環境名を出す。見つからないタスクはそうと書く（実行すると失敗する）。
  */
 export const describeTaskToolApproval =
-  (deps: Pick<ChatTaskToolDeps, "tasks" | "environments">) =>
-  (toolName: string, input: Record<string, unknown>): string | undefined => {
+  (deps: Pick<ChatTaskToolDeps, "chats" | "tasks" | "environments">) =>
+  (
+    toolName: string,
+    input: Record<string, unknown>,
+    chatId?: string,
+  ): string | undefined => {
     const isMove = toolName === TASK_TOOL_NAMES.moveThreadToTask;
     const isGlobalUpdate =
       toolName === TASK_TOOL_NAMES.updateTask &&
@@ -301,10 +387,28 @@ export const describeTaskToolApproval =
       environment !== undefined && Result.isSuccess(environment)
         ? environment.value.name
         : undefined;
+    const destination = `${prefix}: タスク「${task.value.name}」${environmentName === undefined ? "" : `（環境: ${environmentName}）`}`;
+    if (!isMove) return destination;
+    const requested = threadIdsField.safeParse(input.thread_ids);
+    const ids = requested.success
+      ? requested.data
+      : chatId === undefined
+        ? []
+        : [chatId];
+    if (ids.length === 0) return destination;
+    const titles = new Map<string, string>();
+    for (const id of ids) {
+      const chat = deps.chats.getChatRow(id);
+      if (Result.isSuccess(chat)) {
+        titles.set(chat.value.groupId, `「${threadName(chat.value.title)}」`);
+      } else {
+        titles.set(id, `見つかりません（thread_id: ${id}）`);
+      }
+    }
     return [
-      `${prefix}: タスク「${task.value.name}」`,
-      environmentName === undefined ? "" : `（環境: ${environmentName}）`,
-    ].join("");
+      `移すスレッド: ${[...titles.values()].join("、")}`,
+      destination,
+    ].join("\n");
   };
 
 /** 今のスレッドを既存のタスクに移すツール（#494。タスクに属さない会話だけに渡す）。 */
@@ -312,7 +416,7 @@ const moveThreadTool = (move: ReturnType<typeof createMoveThreadHandler>) =>
   tool(
     "move_thread_to_task",
     [
-      "今の会話のスレッド（分岐した会話を含む）を、task_id の既存のタスクに移す。利用者が求めたときだけ使う。",
+      "thread_ids の未所属スレッドを分岐した会話ごと既存のタスクに移す。thread_ids を省略すると今のスレッドを移す。利用者が求めたときだけ使う。",
       "task_id は list_tasks（作ったばかりなら create_task の結果）で確かめたものを使う。移したあとの質問から、そのタスクの情報と所属タスクのツールを使える。",
     ].join(""),
     {
@@ -320,6 +424,9 @@ const moveThreadTool = (move: ReturnType<typeof createMoveThreadHandler>) =>
         .string()
         .min(1)
         .describe("移動先のタスクの task_id（list_tasks で確かめる）"),
+      thread_ids: threadIdsField
+        .optional()
+        .describe("list_threads で確かめた thread_id（省略で今のスレッド）"),
     },
     async (args) => toCallToolResult(move(args)),
   );
@@ -450,7 +557,10 @@ export const createChatTaskMcpServer = (
           ]
         : []),
       ...(scope.taskId === null && scope.chatId !== undefined
-        ? [moveThreadTool(createMoveThreadHandler(deps, scope.chatId))]
+        ? [
+            listThreadsTool(deps.chats, scope.chatId),
+            moveThreadTool(createMoveThreadHandler(deps, scope.chatId)),
+          ]
         : []),
     ],
   });

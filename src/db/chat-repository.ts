@@ -5,14 +5,17 @@ import {
   asc,
   desc,
   eq,
+  exists,
   gt,
   gte,
   inArray,
   isNotNull,
   isNull,
   lte,
+  ne,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
   AGENT_SWITCH_PART,
   type AgentSwitchData,
@@ -39,6 +42,8 @@ import {
   chats,
   type MessageRow,
   messages,
+  tasks,
+  threadWorkSummaries,
   wikis,
 } from "./schema.ts";
 
@@ -315,6 +320,100 @@ export const createChatRepository = (db: Db) => {
           .orderBy(desc(chats.updatedAt), desc(chats.createdAt))
           .all(),
       ),
+
+    /** タイトルと会話の本文を、スレッドごとに検索する。本文そのものは結果に含めない。 */
+    searchThreadGroups: (input: {
+      query?: string | undefined;
+      excludeGroupId?: string | undefined;
+      taskId?: string | null | undefined;
+      updatedSince?: number | undefined;
+      updatedUntil?: number | undefined;
+      includeArchived: boolean;
+      offset: number;
+      limit: number;
+    }) =>
+      run(() => {
+        const member = alias(chats, "member");
+        const activity = db
+          .select({
+            groupId: member.groupId,
+            updatedAt: sql<number>`max(${member.updatedAt})`.as("latest"),
+          })
+          .from(member)
+          .groupBy(member.groupId)
+          .as("activity");
+        const query = input.query?.trim();
+        const matchingBody = db
+          .select({ id: messages.id })
+          .from(member)
+          .innerJoin(messages, eq(messages.chatId, member.id))
+          .where(
+            and(
+              eq(member.groupId, chats.groupId),
+              sql`exists (
+                select 1 from json_each(${messages.parts}) as part
+                where json_extract(part.value, '$.type') = 'text'
+                  and instr(lower(json_extract(part.value, '$.text')), lower(${query ?? ""})) > 0
+              )`,
+            ),
+          );
+        const summary = db
+          .select({ summary: threadWorkSummaries.summary })
+          .from(member)
+          .innerJoin(
+            threadWorkSummaries,
+            eq(threadWorkSummaries.chatId, member.id),
+          )
+          .where(eq(member.groupId, chats.groupId))
+          .orderBy(desc(threadWorkSummaries.updatedAt))
+          .limit(1);
+        return db
+          .select({
+            id: chats.id,
+            title: chats.title,
+            taskId: chats.taskId,
+            taskName: tasks.name,
+            archivedAt: chats.archivedAt,
+            createdAt: chats.createdAt,
+            updatedAt: activity.updatedAt,
+            summary: sql<string | null>`(${summary})`,
+          })
+          .from(chats)
+          .innerJoin(activity, eq(activity.groupId, chats.groupId))
+          .leftJoin(tasks, eq(tasks.id, chats.taskId))
+          .where(
+            and(
+              isNull(chats.parentId),
+              isNull(chats.managesTaskId),
+              input.excludeGroupId === undefined
+                ? undefined
+                : ne(chats.groupId, input.excludeGroupId),
+              input.includeArchived ? undefined : isNull(chats.archivedAt),
+              input.taskId === undefined
+                ? undefined
+                : input.taskId === null
+                  ? isNull(chats.taskId)
+                  : eq(chats.taskId, input.taskId),
+              input.updatedSince === undefined
+                ? undefined
+                : gte(activity.updatedAt, input.updatedSince),
+              input.updatedUntil === undefined
+                ? undefined
+                : lte(activity.updatedAt, input.updatedUntil),
+              query === undefined || query === ""
+                ? undefined
+                : sql`(instr(lower(${chats.title}), lower(${query})) > 0 or ${exists(matchingBody)})`,
+            ),
+          )
+          .orderBy(
+            desc(activity.updatedAt),
+            desc(chats.createdAt),
+            asc(chats.id),
+          )
+          .offset(input.offset)
+          .limit(input.limit)
+          .all();
+      }),
 
     /**
      * 会話ごとの、回答のプロンプトキャッシュの観測値とモデル（古い順）。左ペインの印（#515）に使う。
@@ -626,6 +725,46 @@ export const createChatRepository = (db: Db) => {
           .where(eq(chats.groupId, groupId))
           .run();
       }),
+
+    /** 未所属のスレッドを一括で移す。先に移動・削除されたスレッドがあれば、その呼び出しでは何も移さない。 */
+    moveUnassignedGroups: (
+      groupIds: readonly string[],
+      taskId: string,
+    ): Result.Result<boolean, DatabaseError> =>
+      run(() =>
+        db.transaction(
+          (tx) => {
+            const target = tx
+              .select({ id: tasks.id })
+              .from(tasks)
+              .where(and(eq(tasks.id, taskId), isNull(tasks.archivedAt)))
+              .get();
+            if (target === undefined || groupIds.length === 0) return false;
+            const groups = tx
+              .select({
+                id: chats.groupId,
+                blocked: sql<number>`max(case when ${chats.taskId} is not null
+              or ${chats.wikiPageId} is not null
+              or ${chats.managesTaskId} is not null then 1 else 0 end)`,
+              })
+              .from(chats)
+              .where(inArray(chats.groupId, [...groupIds]))
+              .groupBy(chats.groupId)
+              .all();
+            if (
+              groups.length !== groupIds.length ||
+              groups.some(({ blocked }) => blocked !== 0)
+            )
+              return false;
+            tx.update(chats)
+              .set({ taskId })
+              .where(inArray(chats.groupId, [...groupIds]))
+              .run();
+            return true;
+          },
+          { behavior: "immediate" },
+        ),
+      ),
 
     /**
      * 未所属のスレッドの会話で環境を共有する。最初の送信までは新しい環境の作業ディレクトリを使う。

@@ -112,7 +112,9 @@ export const ApprovalCard = ({
           )}
           {approval.detail !== undefined && (
             // 入力だけでは分からない説明（#494。スレッドの移動先のタスク名と環境名）
-            <p className="font-medium text-sm">{approval.detail}</p>
+            <p className="whitespace-pre-line break-words font-medium text-sm">
+              {approval.detail}
+            </p>
           )}
         </div>
       </header>

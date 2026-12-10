@@ -35,6 +35,7 @@ export const TASK_TOOL_NAMES = {
   /** task_id を指定して、ほかのタスクの詳細を読む（#497。読むだけ）。 */
   readTask: toolName("read_task"),
   listTaskThreads: toolName("list_task_threads"),
+  listThreads: toolName("list_threads"),
   /** 今のスレッドを既存のタスクに移す（#494。タスクに属さない会話だけ）。 */
   moveThreadToTask: toolName("move_thread_to_task"),
 } as const;
@@ -46,6 +47,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.listEnvironments,
   TASK_TOOL_NAMES.readTask,
   TASK_TOOL_NAMES.listTaskThreads,
+  TASK_TOOL_NAMES.listThreads,
 ];
 
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
@@ -84,6 +86,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: ほかのタスクを読む";
     case TASK_TOOL_NAMES.listTaskThreads:
       return "タスク: スレッドの作業サマリを読む";
+    case TASK_TOOL_NAMES.listThreads:
+      return "タスク: スレッドを探す";
     case TASK_TOOL_NAMES.moveThreadToTask:
       return "タスク: スレッドを移す";
     case TASK_MANAGER_TOOL_NAMES.getTask:

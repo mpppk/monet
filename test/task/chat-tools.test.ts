@@ -437,6 +437,7 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
       "create_task",
       "create_tasks",
       "update_task",
+      "list_threads",
       "move_thread_to_task",
     ]);
     expect(
@@ -479,6 +480,72 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
     const id = taskIdIn(text);
     unwrap(createMoveThreadHandler(context.deps, chat.id)({ task_id: id }));
     expect(unwrap(context.chats.getChat(chat.id)).chat.taskId).toBe(id);
+  });
+
+  test("タイトルと分岐の本文を検索し、複数の未所属スレッドをまとめて移す（#678）", async () => {
+    const context = setup();
+    const { chat, branch } = unassigned(context);
+    const caller = unwrap(context.chats.createChat({ cwd: "/home" }));
+    const second = unwrap(context.chats.createChat({ cwd: "/home" }));
+    const archived = unwrap(context.chats.createChat({ cwd: "/home" }));
+    unwrap(context.chats.setGroupTitle(chat.groupId, "配布手順"));
+    unwrap(context.chats.setGroupTitle(second.groupId, "公開準備"));
+    unwrap(context.chats.setGroupTitle(archived.groupId, "公開準備の旧版"));
+    unwrap(context.chats.setGroupArchived(archived.groupId, true));
+    unwrap(
+      context.chats.saveMessage(branch.id, {
+        id: "search-turn",
+        role: "user",
+        parts: [{ type: "text", text: "この会話も公開準備に関係しています。" }],
+      }),
+    );
+    const server = createTaskToolServers(context.deps)({
+      taskId: null,
+      chatId: caller.id,
+    }).task;
+    const search = async (args: Record<string, unknown> = {}) => {
+      const result = await callTool(server, "list_threads", {
+        query: "公開準備",
+        unassigned_only: true,
+        ...args,
+      });
+      expect(result.isError).toBeUndefined();
+      return JSON.parse(result.content[0]?.text ?? "{}") as {
+        threads: { thread_id: string; archived: boolean; updated_at: string }[];
+        next_offset: number | null;
+      };
+    };
+    const found = await search();
+    expect(found.threads.map((thread) => thread.thread_id).sort()).toEqual(
+      [chat.id, second.id].sort(),
+    );
+    expect(found.threads[0]?.updated_at).toContain("T");
+    expect((await search({ limit: 1 })).next_offset).toBe(1);
+    expect(
+      (await search({ updated_until: "2000-01-01T00:00:00Z" })).threads,
+    ).toEqual([]);
+    expect((await search({ include_archived: true })).threads).toContainEqual(
+      expect.objectContaining({ thread_id: archived.id, archived: true }),
+    );
+
+    const invalid = await callTool(server, "move_thread_to_task", {
+      task_id: context.other.id,
+      thread_ids: [chat.id, "missing"],
+    });
+    expect(invalid.isError).toBe(true);
+    expect(unwrap(context.chats.getChatRow(chat.id)).taskId).toBeNull();
+    const moved = await callTool(server, "move_thread_to_task", {
+      task_id: context.other.id,
+      thread_ids: [chat.id, second.id, branch.id],
+    });
+    expect(moved.isError).toBeUndefined();
+    for (const id of [chat.id, branch.id, second.id]) {
+      expect(unwrap(context.chats.getChatRow(id)).taskId).toBe(
+        context.other.id,
+      );
+    }
+    expect(unwrap(context.chats.getChatRow(caller.id)).taskId).toBeNull();
+    expect((await search()).threads).toEqual([]);
   });
 
   test("移せないときは、移さずに理由を返す", () => {

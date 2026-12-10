@@ -259,7 +259,7 @@ const approvals = createApprovalBroker({
     chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
     presence.onApprovalCount(chatId, count);
   },
-  describe: describeTaskToolApproval({ tasks, environments }),
+  describe: describeTaskToolApproval({ tasks, environments, chats }),
 });
 const query = createScriptedQuery();
 // Claude Desktop で開くと、Desktop で質問と回答を 1 組足したことにする（#244）
