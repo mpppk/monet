@@ -2,11 +2,23 @@ import type { TaskLinkRow, TaskRow, TaskStatus } from "../db/schema.ts";
 
 type TaskRef = Pick<TaskRow, "id" | "name">;
 
+export type TaskUpdateField =
+  | { field: "name"; before: string }
+  | { field: "dueDate"; after: TaskRow["dueDate"] }
+  | { field: "snooze"; until: string | null; target: TaskRow["snoozeTarget"] }
+  | { field: "description" | "progressNote" | "environment" | "tags" };
+
 export type TaskChange =
   | {
       kind: "task";
-      action: "create" | "update" | "delete" | "archive" | "restore";
+      action: "create" | "delete" | "archive" | "restore";
       task: TaskRef;
+    }
+  | {
+      kind: "task";
+      action: "update";
+      task: TaskRef;
+      fields?: TaskUpdateField[];
     }
   | { kind: "status"; task: TaskRef; before: TaskStatus; after: TaskStatus }
   | {
@@ -50,15 +62,27 @@ export const recordTaskUpdates = (
       after: after.status,
     });
   }
+  const fields: TaskUpdateField[] = [];
+  if (before.name !== after.name)
+    fields.push({ field: "name", before: before.name });
+  if (before.description !== after.description)
+    fields.push({ field: "description" });
+  if (before.progressNote !== after.progressNote)
+    fields.push({ field: "progressNote" });
+  if (before.dueDate !== after.dueDate)
+    fields.push({ field: "dueDate", after: after.dueDate });
+  if (before.environmentId !== after.environmentId)
+    fields.push({ field: "environment" });
   if (
-    before.name !== after.name ||
-    before.description !== after.description ||
-    before.progressNote !== after.progressNote ||
-    before.dueDate !== after.dueDate ||
-    before.environmentId !== after.environmentId ||
     before.snoozedUntil?.getTime() !== after.snoozedUntil?.getTime() ||
     before.snoozeTarget !== after.snoozeTarget
   ) {
-    record({ kind: "task", action: "update", task });
+    fields.push({
+      field: "snooze",
+      until: after.snoozedUntil?.toISOString() ?? null,
+      target: after.snoozeTarget,
+    });
   }
+  if (fields.length > 0)
+    record({ kind: "task", action: "update", task, fields });
 };
