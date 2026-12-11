@@ -274,3 +274,50 @@ test("終了したプロセスの実行を再開時に中断として記録す�
     chatStatus: "idle",
   });
 });
+
+test("1時間おきのルーティンは選んだ時にだけ実行し、外した時の履歴を残さない", async () => {
+  const state = setup("hourly");
+  const { scheduler, history, requests, repository, routine, input, at } =
+    state;
+  const times = [0, 3, 6, 8, 9];
+  const moment = (hour: number) =>
+    Date.parse(`2026-01-02T${String(hour).padStart(2, "0")}:00:00+09:00`);
+  const updated = unwrap(
+    repository.update(
+      routine.id,
+      {
+        ...input,
+        localStart: "2026-01-02T00:00",
+        activeHours: times,
+      },
+      moment(0) - 1,
+    ),
+  );
+  expect(updated?.nextRunAt).toBe(moment(0));
+  for (let hour = 0; hour <= 9; hour++) {
+    at(moment(hour) + 50);
+    scheduler.poll();
+    if (times.includes(hour)) {
+      const { stream, runner } = state.active();
+      stream.close();
+      await runner.done;
+    }
+  }
+  expect(requests).toHaveLength(times.length);
+  expect(history().map(({ run }) => [run.scheduledAt, run.status])).toEqual(
+    times.toReversed().map((hour) => [moment(hour), "succeeded"]),
+  );
+  expect(unwrap(repository.list())[0]?.nextRunAt).toBe(moment(0) + DAY);
+});
+
+test("30分おきは分を保って選ばなかった時を飛ばす", () => {
+  const schedule: RoutineSchedule = {
+    frequency: "half_hourly",
+    localStart: "2026-01-01T09:15",
+    timeZone: "Asia/Tokyo",
+    activeHours: [9, 11],
+  };
+  expect(
+    nextRoutineOccurrence(schedule, Date.parse("2026-01-01T09:45:00+09:00")),
+  ).toBe(Date.parse("2026-01-01T11:15:00+09:00"));
+});
