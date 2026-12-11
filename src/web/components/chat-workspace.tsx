@@ -37,6 +37,10 @@ import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import { useSlashCommands } from "../lib/slash-commands.ts";
 import {
+  openedWikiChatId,
+  wikiChatIdentity,
+} from "../lib/wiki-conversations.ts";
+import {
   ChatView,
   type ChatViewProps,
   type NoteAskRequest,
@@ -67,6 +71,7 @@ export type WikiRequest = {
   taskId: string;
   environmentWiki?: boolean | undefined;
   pageId: string;
+  chatId?: string | undefined;
   title?: string | undefined;
   quote?: WikiPageQuote | undefined;
 };
@@ -137,7 +142,6 @@ export const SideChat = ({
 }) => {
   const wiki = request.kind === "wiki" ? request : undefined;
   const taskId = wiki?.taskId;
-  const pageId = wiki?.pageId;
   const draftSlashCommands = useSlashCommands(api, {
     agent: wiki !== undefined ? "claude-code" : (defaultAgent ?? "claude-code"),
     cwd: defaultCwd,
@@ -156,14 +160,16 @@ export const SideChat = ({
   }, [composerFocusRequest]);
   const draft = request.kind === "branch" ? request.draft : undefined;
   const branchId = request.kind === "branch" ? request.id : undefined;
+  const existingId =
+    wiki?.chatId ?? (draft === undefined ? branchId : undefined);
   const [submittedId, setSubmittedId] = useState(rememberedConversationId);
   const [creating, setCreating] = useState(false);
   const [conversation, setConversation] = useState<
     SideConversation | null | undefined
   >(
-    draft === undefined || rememberedConversationId !== undefined
-      ? undefined
-      : null,
+    existingId === undefined && rememberedConversationId === undefined
+      ? null
+      : undefined,
   );
   const [error, setError] = useState<string>();
   // Wiki ページについての最初の質問は、最後に選んだモデルと effort で送る（#164）
@@ -196,35 +202,27 @@ export const SideChat = ({
 
   const onActivityRef = useRef(callbacks.onActivity);
   onActivityRef.current = callbacks.onActivity;
-  const chatId = submittedId ?? (draft === undefined ? branchId : undefined);
+  const chatId = submittedId ?? existingId;
   const loadConversation = useCallback(async () => {
+    if (chatId === undefined) return;
     setError(undefined);
     try {
-      const result =
-        chatId !== undefined
-          ? await api.chats.get({ id: chatId })
-          : taskId !== undefined && pageId !== undefined
-            ? await api.wiki.chat({ taskId, pageId })
-            : null;
-      setConversation(
-        result === null
-          ? null
-          : {
-              chat: result.chat,
-              messages: result.messages as ChatUIMessage[],
-            },
-      );
-      if (submittedId !== undefined && result !== null) {
+      const result = await api.chats.get({ id: chatId });
+      setConversation({
+        chat: result.chat,
+        messages: result.messages as ChatUIMessage[],
+      });
+      if (submittedId !== undefined) {
         onActivityRef.current?.();
       }
     } catch {
       setError("サイドチャットを読み込めませんでした。");
     }
-  }, [api, chatId, pageId, submittedId, taskId]);
+  }, [api, chatId, submittedId]);
 
   useEffect(() => {
-    if (chatId !== undefined || pageId !== undefined) void loadConversation();
-  }, [chatId, pageId, loadConversation]);
+    void loadConversation();
+  }, [loadConversation]);
 
   // 開いている会話を伝える（新しい回答の印を外す。#234）
   const conversationId = conversation?.chat.id;
@@ -608,7 +606,7 @@ export const ChatWorkspace = ({
     if (column?.kind === "wiki") {
       setWikiQuotes((current) => ({
         ...current,
-        [column.request.pageId]: undefined,
+        [key]: undefined,
       }));
     }
     setQuoteFocus((current) =>
@@ -810,7 +808,7 @@ export const ChatWorkspace = ({
     );
     setSideNoteAsks((current) => ({ ...current, [reopened]: request }));
   };
-  /** ノートから開いたサイドチャットに渡す引用（ノート ID ごと。#651）。 */
+  /** ノートから開いたサイドチャットに渡す引用（カラムごと。#651、#699）。 */
   const [wikiQuotes, setWikiQuotes] = useColumnData<WikiPageQuote>(
     workspace,
     "quotes",
@@ -825,17 +823,18 @@ export const ChatWorkspace = ({
     from: string,
     title: string,
     quote?: WikiPageQuote,
+    chatId?: string,
   ) => {
-    setWikiQuotes((current) => ({ ...current, [pageId]: quote }));
     const key = open(
-      [`wikichat:${pageId}`],
+      [wikiChatIdentity(taskId, pageId, chatId)],
       {
         kind: "wiki",
-        request: { kind: "wiki", taskId, pageId, title },
+        request: { kind: "wiki", taskId, pageId, title, chatId },
         openedFromChatId: originChatIdOf(from),
       },
       from,
     );
+    setWikiQuotes((current) => ({ ...current, [key]: quote }));
     if (quote === undefined) {
       setComposerFocus((current) => ({
         key,
@@ -969,9 +968,25 @@ export const ChatWorkspace = ({
             onAskNote={
               columnTaskId === null
                 ? undefined
-                : (title) =>
-                    askWikiNote(columnTaskId, column.pageId, column.key, title)
+                : (title, chatId) =>
+                    askWikiNote(
+                      columnTaskId,
+                      column.pageId,
+                      column.key,
+                      title,
+                      undefined,
+                      chatId,
+                    )
             }
+            openNoteConversationId={openedWikiChatId(
+              columns.findLast(
+                (item) =>
+                  item.kind === "wiki" &&
+                  item.request.taskId === columnTaskId &&
+                  item.request.pageId === column.pageId &&
+                  openedWikiChatId(item) !== undefined,
+              ),
+            )}
             onAskAppend={
               source === undefined
                 ? undefined
@@ -987,7 +1002,7 @@ export const ChatWorkspace = ({
                 ? "この回答からは分岐できません。回答が終わってから選んでください。"
                 : undefined
             }
-            onAskSelection={(quote, scope) => {
+            onAskSelection={(quote, scope, chatId) => {
               if (scope === "thread") {
                 void askThreadNote(quote, column.key);
               } else if (columnTaskId !== null) {
@@ -997,6 +1012,7 @@ export const ChatWorkspace = ({
                   column.key,
                   quote.sourcePage.title,
                   quote,
+                  chatId,
                 );
               }
             }}
@@ -1032,7 +1048,7 @@ export const ChatWorkspace = ({
               column.kind === "wiki"
                 ? {
                     ...column.request,
-                    quote: wikiQuotes[column.request.pageId],
+                    quote: wikiQuotes[column.key],
                   }
                 : column.request
             }
@@ -1041,7 +1057,7 @@ export const ChatWorkspace = ({
                 ? () =>
                     setWikiQuotes((current) => ({
                       ...current,
-                      [column.request.pageId]: undefined,
+                      [column.key]: undefined,
                     }))
                 : undefined
             }

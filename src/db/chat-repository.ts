@@ -223,13 +223,17 @@ export const createChatRepository = (db: Db) => {
         db.insert(chats).values(newChatValues(input)).returning().get(),
       ),
 
-    getWikiChat: (taskId: string, pageId: string) =>
+    listWikiChats: (taskId: string, pageId: string) =>
       run(() =>
-        db.select().from(chats).where(wikiChatWhere(taskId, pageId)).get(),
+        db
+          .select()
+          .from(chats)
+          .where(wikiChatWhere(taskId, pageId))
+          .orderBy(desc(chats.updatedAt), desc(chats.createdAt))
+          .all(),
       ),
 
-    /** 複数のタブで初回送信しても、同じタスクとページの会話は 1 つにする。 */
-    getOrCreateWikiChat: (input: {
+    createWikiChat: (input: {
       id: string;
       taskId: string;
       wikiPageId: string;
@@ -237,16 +241,7 @@ export const createChatRepository = (db: Db) => {
       cwd: string;
     }): Result.Result<ChatRow, DatabaseError> =>
       run(() =>
-        db.transaction(
-          (tx) =>
-            tx
-              .select()
-              .from(chats)
-              .where(wikiChatWhere(input.taskId, input.wikiPageId))
-              .get() ??
-            tx.insert(chats).values(newChatValues(input, tx)).returning().get(),
-          { behavior: "immediate" },
-        ),
+        db.insert(chats).values(newChatValues(input)).returning().get(),
       ),
 
     /** タスクのタスク管理スレッド（#391）。まだ無ければ undefined。 */

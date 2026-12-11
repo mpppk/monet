@@ -24,6 +24,10 @@ import type { ChatGroup, ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { unreadBranchOf } from "../lib/unread.ts";
+import {
+  openedWikiChatId,
+  wikiChatIdentity,
+} from "../lib/wiki-conversations.ts";
 import { ChatStatusBadge, SidebarActivityDot } from "./chat-status-badge.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
@@ -50,7 +54,12 @@ type NoteColumn =
       /** 閉じたときにフォーカスを戻す要素（押した一覧の行・用語）。 */
       returnFocus: HTMLElement | null;
     }
-  | { kind: "chat"; pageId: string; title: string };
+  | {
+      kind: "chat";
+      pageId: string;
+      title: string;
+      chatId?: string | undefined;
+    };
 
 /** タスク画面（`/t/<id>`）。スレッド・Wiki への入口と関連リンク。 */
 export const TaskOverview = ({
@@ -233,13 +242,14 @@ export const TaskOverview = ({
     title: string,
     from: string,
     quote?: WikiPageQuote,
+    chatId?: string,
   ) => {
-    setQuotes((current) => ({ ...current, [pageId]: quote }));
     const key = stack.open(
-      [`wikichat:${pageId}`],
-      { kind: "chat", pageId, title },
+      [wikiChatIdentity(task.id, pageId, chatId)],
+      { kind: "chat", pageId, title, chatId },
       from,
     );
+    setQuotes((current) => ({ ...current, [key]: quote }));
     if (quote === undefined) {
       setComposerFocus((current) => ({
         key,
@@ -568,8 +578,9 @@ export const TaskOverview = ({
                     kind: "wiki",
                     taskId: task.id,
                     pageId: column.pageId,
+                    chatId: column.chatId,
                     title: column.title,
-                    quote: quotes[column.pageId],
+                    quote: quotes[column.key],
                   }}
                   composerFocusRequest={
                     composerFocus?.key === column.key
@@ -585,13 +596,13 @@ export const TaskOverview = ({
                     stack.close(column.key);
                     setQuotes((current) => ({
                       ...current,
-                      [column.pageId]: undefined,
+                      [column.key]: undefined,
                     }));
                   }}
                   onClearWikiQuote={() =>
                     setQuotes((current) => ({
                       ...current,
-                      [column.pageId]: undefined,
+                      [column.key]: undefined,
                     }))
                   }
                   onOpenWikiPane={(_, pageId, origin) =>
@@ -625,9 +636,23 @@ export const TaskOverview = ({
                           : (envWiki) => onOpenWikiPage(column.pageId, envWiki)
                       }
                       // ノート全体や選択範囲について、右側のサイドチャットで質問する（#556）
-                      onAskNote={(title) =>
-                        askNote(column.pageId, title, column.key)
+                      onAskNote={(title, chatId) =>
+                        askNote(
+                          column.pageId,
+                          title,
+                          column.key,
+                          undefined,
+                          chatId,
+                        )
                       }
+                      openNoteConversationId={openedWikiChatId(
+                        stack.columns.findLast(
+                          (item) =>
+                            item.kind === "chat" &&
+                            item.pageId === column.pageId &&
+                            openedWikiChatId(item) !== undefined,
+                        ),
+                      )}
                       onAskAppend={
                         paneSource === undefined
                           ? undefined
@@ -645,12 +670,13 @@ export const TaskOverview = ({
                           ? "この回答からは分岐できません。回答が終わってから選んでください。"
                           : undefined
                       }
-                      onAskSelection={(quote) =>
+                      onAskSelection={(quote, _, chatId) =>
                         askNote(
                           column.pageId,
                           quote.sourcePage.title,
                           column.key,
                           quote,
+                          chatId,
                         )
                       }
                     />

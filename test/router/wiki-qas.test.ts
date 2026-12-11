@@ -40,7 +40,7 @@ test("Q&A はタスクとページの組ごとに返し、Wiki を共有して�
     body: "",
   });
   const save = (taskId: string, pageId: string, question: string) => {
-    const chat = chats.getOrCreateWikiChat({
+    const chat = chats.createWikiChat({
       id: crypto.randomUUID(),
       taskId,
       wikiPageId: pageId,

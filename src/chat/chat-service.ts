@@ -1037,35 +1037,35 @@ export const createChatService = (deps: {
       ),
       Result.andThen((page) =>
         Result.pipe(
-          chats.getOrCreateWikiChat({
+          chats.createWikiChat({
             id,
             taskId: input.taskId,
             wikiPageId: page.id,
             title: page.title,
             cwd: input.cwd,
           }),
-          Result.inspect((chat) => {
-            if (chat.id !== id) return;
-            try {
-              deps.onWikiChatCreated?.(chat);
-            } catch {
-              // タイトルの自動生成は送信に影響させない
-            }
-          }),
           Result.andThen((chat) =>
             Result.pipe(
-              registry.canStart(chat.id),
-              Result.andThen(() =>
-                sendToChat(
-                  chat,
-                  input,
-                  wikiPageContext(
-                    input.taskId,
-                    page,
-                    textOf(input.message.parts),
-                  ),
+              sendToChat(
+                chat,
+                input,
+                wikiPageContext(
+                  input.taskId,
+                  page,
+                  textOf(input.message.parts),
                 ),
               ),
+              Result.inspect(() => {
+                try {
+                  deps.onWikiChatCreated?.(chat);
+                } catch {
+                  // タイトルの自動生成は送信に影響させない
+                }
+              }),
+              Result.orElse((error) => {
+                chats.deleteChat(chat.id);
+                return Result.fail(error);
+              }),
             ),
           ),
         ),

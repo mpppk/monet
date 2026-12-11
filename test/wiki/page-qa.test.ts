@@ -77,7 +77,7 @@ const converse = (chatId: string, turns: [string, string][]) => {
 
 const wikiChat = () =>
   unwrap(
-    chats.getOrCreateWikiChat({
+    chats.createWikiChat({
       id: crypto.randomUUID(),
       taskId,
       wikiPageId: pageId,

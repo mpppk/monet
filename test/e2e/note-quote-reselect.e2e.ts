@@ -157,6 +157,9 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
   await selectText(paneBody, "本人以外にデータを渡す処理");
   await expect(popup).toBeVisible();
   await popup.getByRole("button", { name: "質問", exact: true }).click();
+  await popup
+    .getByRole("menuitem", { name: "前の会話に続ける", exact: true })
+    .click();
   await expect(side.locator("blockquote").last()).toHaveText(
     "本人以外にデータを渡す処理",
   );
@@ -165,6 +168,9 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
   await selectText(paneBody, "違いをまとめる");
   await expect(popup).toBeVisible();
   await popup.getByRole("button", { name: "質問", exact: true }).click();
+  await popup
+    .getByRole("menuitem", { name: "前の会話に続ける", exact: true })
+    .click();
   await expect(side.locator("blockquote").last()).toHaveText("違いをまとめる");
   await expect(sideComposer).toHaveValue("2回目の質問本文");
 
@@ -190,6 +196,9 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
   await selectText(wikiBody, "本人以外にデータを渡す処理");
   await expect(popup).toBeVisible();
   await popup.getByRole("button", { name: "質問", exact: true }).click();
+  await popup
+    .getByRole("menuitem", { name: "前の会話に続ける", exact: true })
+    .click();
 
   await expect(side.locator("blockquote").last()).toHaveText(
     "本人以外にデータを渡す処理",
@@ -199,6 +208,9 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
   await selectText(wikiBody, "業務を外部に任せる処理");
   await expect(popup).toBeVisible();
   await popup.getByRole("button", { name: "質問", exact: true }).click();
+  await popup
+    .getByRole("menuitem", { name: "前の会話に続ける", exact: true })
+    .click();
   await expect(side.locator("blockquote").last()).toHaveText(
     "業務を外部に任せる処理",
   );
@@ -219,12 +231,18 @@ test("ノートから開いたサイドチャットで選び直した箇所が�
   await selectText(qaAnswer, "文字の回答");
   await expect(popup).toBeVisible();
   await popup.getByRole("button", { name: "質問", exact: true }).click();
+  await popup
+    .getByRole("menuitem", { name: "前の会話に続ける", exact: true })
+    .click();
   await expect(side.locator("blockquote").last()).toHaveText("文字の回答");
   await sideComposer.fill("QA回答からの質問");
 
   await selectText(qaAnswer, "回答の要約");
   await expect(popup).toBeVisible();
   await popup.getByRole("button", { name: "質問", exact: true }).click();
+  await popup
+    .getByRole("menuitem", { name: "前の会話に続ける", exact: true })
+    .click();
   await expect(side.locator("blockquote").last()).toHaveText("回答の要約");
   await expect(sideComposer).toHaveValue("QA回答からの質問");
 

@@ -1,13 +1,18 @@
+import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   type ChatRepository,
   createChatRepository,
 } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
-import { runMigrations } from "../../src/db/migrate.ts";
+import { MIGRATIONS, runMigrations } from "../../src/db/migrate.ts";
 import { resolveDbPath } from "../../src/db/path.ts";
+import * as schema from "../../src/db/schema.ts";
+import { createTaskRepository } from "../../src/db/task-repository.ts";
+import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) {
@@ -66,6 +71,48 @@ describe("migrations", () => {
   test("2 回目は何も適用しない", () => {
     const { sqlite } = unwrap(openDatabase(":memory:"));
     expect(runMigrations(sqlite)).toEqual([]);
+  });
+
+  test("ノートの既存の会話を残したまま同じノートに会話を追加できる（#699）", () => {
+    using sqlite = new Database(":memory:");
+    runMigrations(
+      sqlite,
+      MIGRATIONS.filter(({ name }) => name !== "0055_wiki_conversations"),
+    );
+    const db = drizzle(sqlite, { schema });
+    const task = unwrap(createTaskRepository(db).createTask({ name: "調査" }));
+    const wiki = createWikiRepository(db);
+    const wikiId = unwrap(wiki.ensureTaskScopeWiki(task.id));
+    const page = unwrap(
+      wiki.createPage({ wikiId, title: "資料", body: "", aliases: [] }),
+    );
+    const chats = createChatRepository(db);
+    const input = {
+      taskId: task.id,
+      wikiPageId: page.id,
+      title: page.title,
+      cwd: "/work",
+    };
+    const existing = unwrap(chats.createWikiChat({ id: "existing", ...input }));
+    unwrap(
+      chats.saveMessage(existing.id, {
+        id: "question",
+        role: "user",
+        parts: [{ type: "text", text: "以前の質問" }],
+      }),
+    );
+    expect(
+      Result.isFailure(chats.createWikiChat({ id: "duplicate", ...input })),
+    ).toBe(true);
+
+    expect(runMigrations(sqlite)).toEqual(["0055_wiki_conversations"]);
+    unwrap(chats.createWikiChat({ id: "another", ...input }));
+    expect(
+      unwrap(chats.listWikiChats(task.id, page.id))
+        .map((chat) => chat.id)
+        .sort(),
+    ).toEqual(["another", existing.id]);
+    expect(unwrap(chats.getChat(existing.id)).messages[0]?.id).toBe("question");
   });
 });
 

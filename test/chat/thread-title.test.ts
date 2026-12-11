@@ -28,7 +28,7 @@ beforeEach(() => {
 
 const wikiChat = (title = "個人情報の取扱い") =>
   unwrap(
-    chats.getOrCreateWikiChat({
+    chats.createWikiChat({
       id: crypto.randomUUID(),
       taskId,
       wikiPageId: "page-1",

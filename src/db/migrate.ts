@@ -153,6 +153,9 @@ import taskLinkPins from "./migrations/0053_task_link_pins.sql" with {
 import chatBranchArchive from "./migrations/0054_chat_branch_archive.sql" with {
   type: "text",
 };
+import wikiConversations from "./migrations/0055_wiki_conversations.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -223,6 +226,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0052_routines", sql: localRoutines },
   { name: "0053_task_link_pins", sql: taskLinkPins },
   { name: "0054_chat_branch_archive", sql: chatBranchArchive },
+  { name: "0055_wiki_conversations", sql: wikiConversations },
 ];
 
 /**

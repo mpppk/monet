@@ -488,6 +488,9 @@ export const useColumns = <T>(
       const node = tree.nodes.find((item) => item.key === key);
       if (node === undefined || node.conversationId === conversationId) return;
       const identity = `chat:${conversationId}`;
+      const identities = node.identities.filter(
+        (value) => !value.startsWith("wiki-draft:"),
+      );
       update({
         ...tree,
         nodes: tree.nodes.map((item) =>
@@ -495,9 +498,9 @@ export const useColumns = <T>(
             ? {
                 ...item,
                 conversationId,
-                identities: item.identities.includes(identity)
-                  ? item.identities
-                  : [...item.identities, identity],
+                identities: identities.includes(identity)
+                  ? identities
+                  : [...identities, identity],
               }
             : item,
         ),

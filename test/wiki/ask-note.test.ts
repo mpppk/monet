@@ -163,7 +163,7 @@ describe("参照ノート（data-note-ref）の組み立てとプロンプト（
     const pageA = createPage(wiki, task.wikiId, "ノートA", "A の本文。");
     const pageB = createPage(wiki, task.wikiId, "ノートB", "B の本文。");
     const wikiChat = unwrap(
-      chats.getOrCreateWikiChat({
+      chats.createWikiChat({
         id: "wiki-chat-1",
         taskId: task.id,
         wikiPageId: pageA.id,
