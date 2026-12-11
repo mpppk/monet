@@ -46,6 +46,9 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(main.getByText("評価ケースを保存しました。")).toBeVisible();
 
   await page.reload();
+  await expect(
+    main.getByRole("button", { name: "回答のメニュー" }),
+  ).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   await palette.getByRole("combobox").fill("評価ケースを開く");
