@@ -655,6 +655,7 @@ const MessageView = ({
           />
         );
       case "data-codex-writer-conflict":
+      case "data-claude-resume-anchor-missing":
         return (
           <p key={i} className="text-destructive text-sm" role="alert">
             {part.data.message}

@@ -10,6 +10,13 @@ import {
 export const CODEX_WRITER_BUSY_MESSAGE =
   "Codex の別の処理がこの会話を使用しています。先行する処理を終了してから「再試行」を押してください。";
 
+export const isClaudeResumeAnchorMissing = (error: unknown) =>
+  error instanceof ClaudeCodeExecutionError &&
+  error.subtype === "error_during_execution" &&
+  error.errors.some((detail) =>
+    detail.includes("No message found with message.uuid of:"),
+  );
+
 /** 生成中のエラーを、UI に出す日本語のメッセージにする。 */
 export const toUserErrorMessage = (error: unknown): string => {
   if (error instanceof CodexResumeBusyError) return CODEX_WRITER_BUSY_MESSAGE;
@@ -39,6 +46,9 @@ export const toUserErrorMessage = (error: unknown): string => {
     }
   }
   if (error instanceof ClaudeCodeExecutionError) {
+    if (isClaudeResumeAnchorMissing(error)) {
+      return "Claude Code が会話の再開位置を見つけられませんでした。元の会話を Claude Desktop で開けるか確認してください。monet で続ける場合は、新しいスレッドに必要な文脈を添えて送信してください。";
+    }
     return `Claude Code の実行に失敗しました（${error.subtype}）。`;
   }
   return "予期しないエラーが発生しました。";
