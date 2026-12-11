@@ -27,11 +27,10 @@ const words = (text: string): string[] =>
     .filter(({ isWordLike, segment }) => isWordLike && segment.length > 1)
     .map(({ segment }) => segment);
 
-const shortlist = (
+export const scoreThreadMoveTargets = (
   targets: readonly ThreadMoveTarget[],
   exchanges: readonly ChatExchange[],
 ) => {
-  if (targets.length <= MAX_MATCH_TARGETS) return targets;
   const terms = new Set(words(exchanges.map(({ text }) => text).join("\n")));
   const overlap = (text: string) =>
     [...new Set(words(text))].filter((word) => terms.has(word)).length;
@@ -42,10 +41,18 @@ const shortlist = (
         2 * overlap(task.name) +
         overlap(`${task.description} ${task.progressNote}`),
     }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, MAX_MATCH_TARGETS)
-    .map(({ task }) => task);
+    .sort((a, b) => b.score - a.score);
 };
+
+const shortlist = (
+  targets: readonly ThreadMoveTarget[],
+  exchanges: readonly ChatExchange[],
+) =>
+  targets.length <= MAX_MATCH_TARGETS
+    ? targets
+    : scoreThreadMoveTargets(targets, exchanges)
+        .slice(0, MAX_MATCH_TARGETS)
+        .map(({ task }) => task);
 
 export const THREAD_MOVE_SYSTEM_PROMPT = [
   "未所属のスレッドを、同じ作業を扱う既存のタスクへ移す候補を選びます。JSON だけを返してください。",

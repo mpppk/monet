@@ -2509,6 +2509,16 @@ export const router = {
               ERROR_CODES,
             ),
       ),
+    moveSuggestions: base
+      .input(chatId)
+      .handler(async ({ context, input }) =>
+        context.chatRecommendations === undefined
+          ? []
+          : unwrapForOrpc(
+              context.chatRecommendations.moveSuggestions(input.id),
+              ERROR_CODES,
+            ),
+      ),
     clarificationQuestions: base
       .input(chatId.extend({ answerId: z.string().min(1) }))
       .handler(async ({ context, input }) => {
