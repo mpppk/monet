@@ -9,6 +9,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { EvaluationSnapshot } from "../chat/evaluation-cases.ts";
+import type { EvaluationAttempt } from "../chat/evaluation-replay.ts";
 import { ROUTINE_FREQUENCIES } from "../routine/schedule.ts";
 import { TASK_PRIORITIES } from "../task/priority.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget } from "../task/snooze.ts";
@@ -1150,5 +1151,33 @@ export const evaluationCases = sqliteTable(
   },
   (table) => [
     index("evaluation_cases_environment_idx").on(table.environmentId),
+  ],
+);
+
+export type EvaluationCaseRow = typeof evaluationCases.$inferSelect;
+
+export const evaluationRuns = sqliteTable(
+  "evaluation_runs",
+  {
+    id: text("id").primaryKey(),
+    caseId: text("case_id")
+      .notNull()
+      .references(() => evaluationCases.id, { onDelete: "cascade" }),
+    gitCommit: text("git_commit"),
+    expected: text("expected").notNull(),
+    requested: integer("requested").notNull(),
+    attempts: text("attempts", { mode: "json" })
+      .$type<EvaluationAttempt[]>()
+      .notNull(),
+    status: text("status", {
+      enum: ["running", "done", "interrupted"],
+    }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("evaluation_runs_case_idx").on(table.caseId, table.createdAt),
+    uniqueIndex("evaluation_runs_one_active_idx")
+      .on(table.caseId)
+      .where(sql`${table.status} = 'running'`),
   ],
 );

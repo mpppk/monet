@@ -21,6 +21,8 @@ export const USAGE_KINDS = [
   "link-preview",
   "task-draft",
   "evaluation-redaction",
+  "evaluation-replay",
+  "evaluation-judge",
 ] as const;
 
 export type UsageKind = (typeof USAGE_KINDS)[number];
@@ -44,6 +46,8 @@ export const USAGE_KIND_LABELS: Record<UsageKind, string> = {
   "link-preview": "リンクのプレビュー",
   "task-draft": "URL からのタスクの下書き",
   "evaluation-redaction": "評価ケースの置き換え候補",
+  "evaluation-replay": "評価ケースの再実行",
+  "evaluation-judge": "評価ケースの採点",
 };
 
 /** 会話の本体（利用者や Claude が会話として進めるもの）。キャッシュの読み込みあり・なしに分けて集計する。 */

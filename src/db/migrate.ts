@@ -162,6 +162,9 @@ import taskCreationThread from "./migrations/0056_task_creation_thread.sql" with
 import evaluationCases from "./migrations/0057_evaluation_cases.sql" with {
   type: "text",
 };
+import evaluationRuns from "./migrations/0058_evaluation_runs.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -235,6 +238,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0055_wiki_conversations", sql: wikiConversations },
   { name: "0056_task_creation_thread", sql: taskCreationThread },
   { name: "0057_evaluation_cases", sql: evaluationCases },
+  { name: "0058_evaluation_runs", sql: evaluationRuns },
 ];
 
 /**
