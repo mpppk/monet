@@ -7762,6 +7762,7 @@ test("Wiki ページの本文の選択範囲から、ページを作ったり引
   // 開いたまま別の部分を選ぶと、次の質問に添える引用になり、外すこともできる
   await selectAnswerText(body, "冪等性キーを受け取る");
   await popup.getByRole("button", { name: "質問" }).click();
+  await popup.getByRole("menuitem", { name: "前の会話に続ける" }).click();
   await expect(side.locator("blockquote")).toHaveCount(2);
   await expect(side.locator("blockquote").last()).toHaveText(
     "冪等性キーを受け取る",
