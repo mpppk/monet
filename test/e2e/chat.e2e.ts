@@ -1653,6 +1653,8 @@ const setTaskEvents = async (page: Page, enabled: boolean) => {
   const toggle = general.getByRole("checkbox", {
     name: "タスクの更新イベントを送る",
   });
+  // 読み込み中は未チェックに見えるため、設定値が反映されてから切り替える。
+  await expect(toggle).toBeEnabled();
   await toggle.setChecked(enabled);
   // チェックは先に変わる。スキル欄が再び有効になるまで保存を待つ。
   await expect(
@@ -1687,6 +1689,7 @@ test("タスク管理スレッドはタスクごとにあり、更新イベン�
   const toggle = section.getByRole("checkbox", {
     name: "タスクの更新イベントを送る",
   });
+  await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await expect(
