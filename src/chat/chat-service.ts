@@ -796,6 +796,10 @@ export const createChatService = (deps: {
                               ? {}
                               : { taskId: params.context.taskId }),
                             pages: params.context.pages,
+                            ...(slashCommand ||
+                            params.context.reference === undefined
+                              ? {}
+                              : { reference: params.context.reference }),
                             ...(params.context.excerpted
                               ? { excerpted: true }
                               : {}),

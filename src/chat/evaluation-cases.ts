@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { ChatRow, MessageRow } from "../db/schema.ts";
+import { restoreWikiReference } from "../wiki/reference-snapshot.ts";
 import { chatAtMessage } from "./agent-switch.ts";
 import type { ChatMessageMetadata } from "./chat-service.ts";
 import {
@@ -36,6 +37,7 @@ export type EvaluationSnapshot = {
     model: string;
     task: string;
     references: string[];
+    referenceExcerpts?: string[];
     tools: string[];
     cwd: string;
     gitCommit: string | null;
@@ -47,6 +49,15 @@ export type EvaluationContent = {
   expected: string;
   snapshot: EvaluationSnapshot;
 };
+
+export const evaluationReferencesOf = ({
+  references,
+  referenceExcerpts,
+}: EvaluationSnapshot["context"]) =>
+  references.map((title, index) => ({
+    title,
+    excerpt: referenceExcerpts?.[index] ?? null,
+  }));
 
 const execGit = promisify(execFile);
 export const evaluationCommitOf = async (
@@ -94,6 +105,7 @@ export const evaluationSnapshotOf = ({
   environment,
   task,
   gitCommit,
+  referenceVersionsOf,
 }: {
   chat: ChatRow;
   messages: readonly MessageRow[];
@@ -101,6 +113,7 @@ export const evaluationSnapshotOf = ({
   environment: string;
   task: string;
   gitCommit: string | null;
+  referenceVersionsOf?: Parameters<typeof restoreWikiReference>[2];
 }): EvaluationSnapshot | undefined => {
   const end = messages.findIndex(
     ({ id, role }) => id === answerId && role === "assistant",
@@ -118,6 +131,15 @@ export const evaluationSnapshotOf = ({
     .slice(start + 1, end + 1)
     .map(evaluationMessageOf);
   const metadata = answer.metadata as ChatMessageMetadata | undefined;
+  const reference = metadata?.wiki?.reference;
+  const referenceExcerpts =
+    reference === undefined || referenceVersionsOf === undefined
+      ? undefined
+      : restoreWikiReference(
+          reference,
+          questionTextOf(question.parts, "\n\n"),
+          referenceVersionsOf,
+        );
   const { chat: originalChat } = chatAtMessage(chat, messages, answer.seq);
   const tools = new Set(
     [...history, ...originalAnswer].flatMap(({ tools }) =>
@@ -135,6 +157,7 @@ export const evaluationSnapshotOf = ({
       model: metadata?.model ?? originalChat.model,
       task,
       references: metadata?.wiki?.pages.map(({ title }) => title) ?? [],
+      ...(referenceExcerpts === undefined ? {} : { referenceExcerpts }),
       tools: [...tools],
       cwd: chat.cwd,
       gitCommit,
@@ -180,6 +203,9 @@ export const redactEvaluationCase = (
         model: text(context.model),
         task: text(context.task),
         references: context.references.map(text),
+        ...(context.referenceExcerpts === undefined
+          ? {}
+          : { referenceExcerpts: context.referenceExcerpts.map(text) }),
         tools: context.tools.map(text),
         cwd: text(context.cwd),
         gitCommit: context.gitCommit,

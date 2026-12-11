@@ -10,6 +10,8 @@ import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
+import { buildReferenceText } from "../../src/wiki/reference.ts";
+import { wikiReferenceSnapshot } from "../../src/wiki/reference-snapshot.ts";
 
 test("対象ターンまでの会話とツールの入出力を同じダミーで保存する", async () => {
   const { db, sqlite } = Result.unwrap(openDatabase(":memory:"));
@@ -21,6 +23,14 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
     }),
   );
   const chats = createChatRepository(db);
+  const page = {
+    id: "reference",
+    title: "サンプル商事の資料",
+    aliases: [],
+    body: "旧窓口は old@document.example.org です。",
+  };
+  const reference = buildReferenceText([page]);
+  if (reference === undefined) throw new Error("参照資料を作れませんでした");
   const chat = Result.unwrap(
     chats.createChat({ cwd: "/work", environmentId: environment.id }),
   );
@@ -51,7 +61,10 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
       role: "assistant",
       metadata: {
         model: "haiku",
-        wiki: { pages: [{ title: "サンプル商事の資料" }] },
+        wiki: {
+          pages: [{ id: page.id, title: page.title }],
+          reference: wikiReferenceSnapshot(reference, false),
+        },
       },
       parts: [
         {
@@ -82,6 +95,8 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
     environment: environment.name,
     task: "サンプル商事の検証",
     gitCommit: "abcdef123",
+    referenceVersionsOf: (id) =>
+      id === page.id ? [{ ...page, body: "新しい窓口です。" }, page] : [],
   });
   if (snapshot === undefined)
     throw new Error("対象ターンが見つかりませんでした");
@@ -96,6 +111,7 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
       expect(prompt).not.toContain("yamada@work.example.net");
       expect(prompt).not.toContain("03-1234-5678");
       expect(prompt).not.toContain("work.example.net");
+      expect(prompt).not.toContain("old@document.example.org");
       return JSON.stringify({
         entities: [
           { value: "山田さん", kind: "person" },
@@ -125,6 +141,8 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
     "03-1234-5678",
     "work.example.net",
     "対象より後の質問",
+    "old@document.example.org",
+    "新しい窓口",
   ]) {
     expect(storedJson).not.toContain(raw);
   }
@@ -159,6 +177,9 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
     tools: ["Read"],
     gitCommit: "abcdef123",
   });
+  expect(saved.snapshot.context.referenceExcerpts).toEqual([
+    "旧窓口は person-b@example.com です。",
+  ]);
   expect(
     Result.unwrap(repository.list(environment.id)).map(({ id }) => id),
   ).toEqual([saved.id]);

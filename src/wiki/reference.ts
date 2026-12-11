@@ -110,9 +110,17 @@ export type ReferencePage = WikiPageLike & {
 export const buildReferenceText = (
   pages: readonly ReferencePage[],
   question?: string,
-): { text: string; pages: ReferencePage[]; excerpted: boolean } | undefined => {
+):
+  | {
+      text: string;
+      pages: ReferencePage[];
+      excerpts: string[];
+      excerpted: boolean;
+    }
+  | undefined => {
   const blocks: string[] = [];
   const included: ReferencePage[] = [];
+  const excerpts: string[] = [];
   let total = 0;
   let excerpted = false;
   for (const page of pages) {
@@ -135,6 +143,7 @@ export const buildReferenceText = (
     }
     blocks.push(block);
     included.push(page);
+    excerpts.push(excerpt.text);
     total += block.length;
     excerpted ||= excerpt.excerpted;
   }
@@ -143,6 +152,7 @@ export const buildReferenceText = (
   }
   return {
     pages: included,
+    excerpts,
     excerpted,
     text: [
       question === undefined

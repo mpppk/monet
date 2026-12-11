@@ -16,6 +16,10 @@ import {
 } from "../db/wiki-repository.ts";
 import { MAX_RELEVANT_PAGES, selectRelevantPages } from "./match.ts";
 import { buildReferenceText, type ReferencePage } from "./reference.ts";
+import {
+  type WikiReferenceSnapshot,
+  wikiReferenceSnapshot,
+} from "./reference-snapshot.ts";
 
 import { normalizeTerm } from "./terms.ts";
 
@@ -27,6 +31,7 @@ export type WikiContext = {
   /** 未所属スレッドのスレッド限定ノートを参照するときは null（#407）。 */
   taskId: string | null;
   pages: { id: string; title: string }[];
+  reference?: WikiReferenceSnapshot;
   excerpted?: boolean;
 };
 
@@ -194,6 +199,7 @@ export const createWikiContextBuilder =
             text: reference.text,
             taskId,
             pages: reference.pages.map(({ id, title }) => ({ id, title })),
+            reference: wikiReferenceSnapshot(reference, false),
           };
     } catch (error) {
       onError(error);
@@ -255,6 +261,7 @@ export const wikiPageContext = (
     wikiId: page.wikiId,
     taskId,
     pages: [{ id: page.id, title: page.title }],
+    reference: wikiReferenceSnapshot(reference, true),
     ...(reference.excerpted ? { excerpted: true } : {}),
   };
 };
