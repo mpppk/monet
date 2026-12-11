@@ -49,6 +49,7 @@ import {
 import {
   moveAction,
   planThreadMoveRecommendations,
+  scoreThreadMoveTargets,
   THREAD_MOVE_PROMPT_VERSION,
 } from "./thread-move-recommendations.ts";
 
@@ -365,6 +366,7 @@ const basisOf = (
     .digest("hex");
 
 export type ChatRecommendations = TaskRecommendations;
+export type ThreadMoveSuggestion = { taskId: string; reason?: string };
 
 const noRecommendations: ChatRecommendations = {
   actions: [],
@@ -377,7 +379,7 @@ type GenerateRecommendation = (
 ) => Promise<RecommendationGenerationResult>;
 
 export const createChatRecommendationService = (deps: {
-  chats: Pick<ChatRepository, "getChat">;
+  chats: Pick<ChatRepository, "getChat" | "getChatRow">;
   tasks: Pick<TaskRepository, "getTask">;
   repository: ChatRecommendationRepository;
   /** プロンプトを渡して、モデルの出力（と実際に使ったモデル ID）を返す。 */
@@ -607,6 +609,52 @@ export const createChatRecommendationService = (deps: {
                 }),
               );
             }),
+          );
+        }),
+      ),
+    /** 所属タスクを変更するときの候補（#686）。モデルの呼び出しや保存はしない。 */
+    moveSuggestions: (
+      chatId: string,
+    ): Result.Result<
+      ThreadMoveSuggestion[],
+      ChatNotFoundError | DatabaseError
+    > =>
+      Result.pipe(
+        deps.chats.getChatRow(chatId),
+        Result.andThen((chat) => {
+          if (chat.managesTaskId !== null || chat.wikiPageId !== null) {
+            return Result.succeed<ThreadMoveSuggestion[]>([]);
+          }
+          if (chat.taskId === null) {
+            if (running.has(chatId))
+              return Result.succeed<ThreadMoveSuggestion[]>([]);
+            return Result.pipe(
+              Result.do(),
+              Result.bind("stored", () => deps.repository.get(chatId)),
+              Result.bind("targets", () => deps.repository.moveTargets()),
+              Result.map(({ stored, targets }) => {
+                const active = new Set(targets.map(({ id }) => id));
+                return (stored?.actions ?? []).flatMap((action) =>
+                  action.moveToTaskId === undefined ||
+                  !active.has(action.moveToTaskId)
+                    ? []
+                    : [{ taskId: action.moveToTaskId, reason: action.reason }],
+                );
+              }),
+            );
+          }
+          return Result.pipe(
+            Result.do(),
+            Result.bind("history", () => deps.repository.exchangesOf(chatId)),
+            Result.bind("targets", () => deps.repository.moveTargets()),
+            Result.map(({ history, targets }) =>
+              scoreThreadMoveTargets(
+                targets.filter((target) => target.id !== chat.taskId),
+                history.exchanges,
+              )
+                .filter(({ score }) => score > 0)
+                .map(({ task }) => ({ taskId: task.id })),
+            ),
           );
         }),
       ),

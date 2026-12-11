@@ -8304,6 +8304,48 @@ test("コマンドパレットの「新しいスレッド」に作成先のタ�
   await expect(unassignedItem(page)).toContainText("新しいスレッド");
 });
 
+test("未所属スレッドの保存済みの移動先をコマンドパレットの先頭に出す（#686）", async ({
+  page,
+}, testInfo) => {
+  await open(page);
+  await createTask(page, "引き継ぎ先 社内研修");
+  await createTask(page, "引き継ぎ先 経費精算");
+  await newUnassignedChat(page);
+  await send(page, "引き継ぎ先 社内研修について相談したい");
+  await idle(page);
+  await expect(
+    page.getByText("「引き継ぎ先 社内研修」に移動", { exact: true }),
+  ).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+K");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox", { name: "コマンドを検索" }).fill("所属");
+  await palette
+    .getByRole("option", { name: "所属タスクを変更", exact: true })
+    .click();
+  const options = palette.getByRole("option");
+  await expect(options.first()).toContainText("引き継ぎ先 社内研修");
+  await expect(options.first()).toContainText("推奨");
+  await expect(
+    palette.getByRole("option", { name: /^引き継ぎ先 経費精算/ }),
+  ).not.toContainText("推奨");
+  await testInfo.attach("保存済みの移動先の推奨", {
+    body: await palette.screenshot(),
+    contentType: "image/png",
+  });
+
+  await palette
+    .getByRole("combobox", { name: "所属タスクを変更: 候補を検索" })
+    .fill("引き継ぎ先");
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toContainText("引き継ぎ先 社内研修");
+  await expect(options.first()).toContainText("推奨");
+  await options.first().click();
+  await expect(taskItem(page, "引き継ぎ先 社内研修")).toContainText(
+    "について相談したい",
+  );
+});
+
 test("コマンドパレットの「所属タスクを変更」で、開いているスレッドを別のタスクや未所属に移す（#476）", async ({
   page,
 }) => {

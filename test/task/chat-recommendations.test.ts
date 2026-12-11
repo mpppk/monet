@@ -299,8 +299,11 @@ describe("未所属のスレッドの移動先", () => {
       }),
     );
 
+    expect(unwrap(service.moveSuggestions(chat.id))).toEqual([]);
+    expect(prompts).toHaveLength(0);
     expect(unwrap(service.get(chat.id)).generating).toBe(true);
     expect(unwrap(service.get(chat.id)).generating).toBe(true);
+    expect(unwrap(service.moveSuggestions(chat.id))).toEqual([]);
     await service.settled();
     const matches = unwrap(service.get(chat.id));
     expect(matches.actions).toMatchObject([
@@ -309,6 +312,9 @@ describe("未所属のスレッドの移動先", () => {
         moveToTaskId: task.id,
         reason: "一次面接の準備を進めているため",
       },
+    ]);
+    expect(unwrap(service.moveSuggestions(chat.id))).toEqual([
+      { taskId: task.id, reason: "一次面接の準備を進めているため" },
     ]);
     expect(unwrap(service.get(chat.id))).toEqual(matches);
     expect(prompts).toHaveLength(1);
@@ -359,6 +365,12 @@ describe("未所属のスレッドの移動先", () => {
         reason: "このスレッドのやりとりから作成したタスクです。",
       },
     ]);
+    expect(unwrap(service.moveSuggestions(chat.id))).toEqual([
+      {
+        taskId: created.id,
+        reason: "このスレッドのやりとりから作成したタスクです。",
+      },
+    ]);
     expect(unwrap(service.get(chat.id))).toEqual(result);
     expect(prompts).toHaveLength(0);
 
@@ -366,6 +378,29 @@ describe("未所属のスレッドの移動先", () => {
     expect(unwrap(service.get(chat.id)).actions).toEqual([]);
     await service.settled();
   });
+});
+
+test("所属済みのスレッドでは今のタスクと点数が 0 のタスクを除き、名前の一致を優先する（#686）", () => {
+  const { chats, tasks, service, task, prompts, say } = setup();
+  const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+  const nameMatch = unwrap(tasks.createTask({ name: "一次面接" }));
+  const detailMatch = unwrap(
+    tasks.createTask({
+      name: "今月の準備",
+      description: "面接の準備",
+    }),
+  );
+  const archived = unwrap(tasks.createTask({ name: "採用と面接" }));
+  unwrap(tasks.setArchived(archived.id, true));
+  unwrap(tasks.createTask({ name: "経費精算" }));
+  expect(unwrap(service.moveSuggestions(chat.id))).toEqual([]);
+
+  say(chat.id, "user", "採用の一次面接の日程を決めて");
+  expect(unwrap(service.moveSuggestions(chat.id))).toEqual([
+    { taskId: nameMatch.id },
+    { taskId: detailMatch.id },
+  ]);
+  expect(prompts).toHaveLength(0);
 });
 
 describe("スレッドの推奨アクションと環境の指示（#485）", () => {

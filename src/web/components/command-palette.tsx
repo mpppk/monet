@@ -18,6 +18,7 @@ import { cn } from "../lib/utils.ts";
 
 export type CommandItem = PaletteCommand & {
   icon: ReactNode;
+  recommended?: boolean;
   /**
    * 選ぶと、パレットを閉じずにこの一覧（2 段目）に切り替える（#476）。run は使わない。
    * 2 段目でも同じように絞り込み・上下キー・Enter で選び、入力が空のときの Backspace で戻る。Esc はパレットを閉じる（#555）。
@@ -31,6 +32,7 @@ export type CommandSubmenu = {
   /** 検索欄の案内（例: 移動先のタスク名・環境名を入力）。 */
   placeholder: string;
   items: readonly CommandItem[];
+  onOpen?: () => void;
 };
 
 /** 日本語入力の変換中のキー操作か。 */
@@ -62,7 +64,15 @@ export const CommandPalette = ({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   /** 開いている 2 段目以降の一覧の元の操作（#476・#554）。浅い順。1 段目なら空。 */
-  const [path, setPath] = useState<readonly CommandItem[]>([]);
+  const [pathIds, setPathIds] = useState<readonly string[]>([]);
+  const path: CommandItem[] = [];
+  let items = commands;
+  for (const id of pathIds) {
+    const item = items.find((command) => command.id === id);
+    if (item?.submenu === undefined) break;
+    path.push(item);
+    items = item.submenu.items;
+  }
   const parent = path.at(-1);
   /** 2 段目の一覧を直接開いたか（#510）。そのときは 1 段目に戻らない。 */
   const [direct, setDirect] = useState(false);
@@ -73,8 +83,11 @@ export const CommandPalette = ({
   const pending = useRef<CommandItem | undefined>(undefined);
   /** 開く前にフォーカスしていた要素（何もせずに閉じたら戻す）。 */
   const returnTo = useRef<HTMLElement | null>(null);
-  const items = parent?.submenu?.items ?? commands;
-  const matched = filterCommands(items, query);
+  const filtered = filterCommands(items, query);
+  const matched = [
+    ...filtered.filter((command) => command.recommended === true),
+    ...filtered.filter((command) => command.recommended !== true),
+  ];
   const current = matched[Math.min(active, matched.length - 1)];
 
   // 開いた時点の一覧から 2 段目を選ぶ。一覧は描画のたびに作り直すので、依存には入れない
@@ -92,7 +105,8 @@ export const CommandPalette = ({
               command.submenu !== undefined &&
               command.disabled !== true,
           );
-    setPath(initial === undefined ? [] : [initial]);
+    setPathIds(initial === undefined ? [] : [initial.id]);
+    initial?.submenu?.onOpen?.();
     setDirect(initial !== undefined);
   }, [open, initialSubmenu]);
 
@@ -107,7 +121,7 @@ export const CommandPalette = ({
       return;
     }
     const rest = path.slice(0, -1);
-    setPath(rest);
+    setPathIds(rest.map(({ id }) => id));
     setQuery("");
     // 一覧は作り直されることがある（ポーリングでの更新など）ので、同じ id の操作を探す
     const siblings = rest.at(-1)?.submenu?.items ?? commands;
@@ -130,7 +144,8 @@ export const CommandPalette = ({
   const run = (command: CommandItem) => {
     if (command.disabled === true) return;
     if (command.submenu !== undefined) {
-      setPath((current) => [...current, command]);
+      setPathIds([...path.map(({ id }) => id), command.id]);
+      command.submenu.onOpen?.();
       setQuery("");
       setActive(0);
       // クリックで選んでも、続けて候補を絞り込めるよう検索欄に戻す
@@ -284,7 +299,7 @@ export const CommandPalette = ({
             aria-label={parent === undefined ? "コマンド" : parent.label}
             className="flex max-h-80 flex-col gap-0.5 overflow-y-auto p-1"
           >
-            {matched.map((command) => (
+            {matched.map((command, index) => (
               // biome-ignore lint/a11y/useKeyWithClickEvents: キー操作は検索欄（combobox）で受ける
               <div
                 key={command.id}
@@ -297,6 +312,9 @@ export const CommandPalette = ({
                 className={cn(
                   "flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm",
                   command === current && "bg-accent text-accent-foreground",
+                  command.recommended !== true &&
+                    matched[index - 1]?.recommended === true &&
+                    "mt-1 border-t border-border",
                   command.disabled === true &&
                     "cursor-not-allowed text-muted-foreground opacity-50",
                 )}
@@ -316,12 +334,18 @@ export const CommandPalette = ({
                   {command.detail !== undefined && (
                     <span
                       data-command-detail
+                      title={command.recommended ? command.detail : undefined}
                       className="ml-1 text-muted-foreground text-xs"
                     >
                       {command.detail}
                     </span>
                   )}
                 </span>
+                {command.recommended === true && (
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
+                    推奨
+                  </span>
+                )}
                 {command.shortcut !== undefined && (
                   <kbd className="shrink-0 text-muted-foreground text-xs">
                     {command.shortcut}

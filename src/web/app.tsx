@@ -1053,33 +1053,74 @@ export const App = ({ api }: { api: ApiClient }) => {
   const taskTitleJob =
     taskTitleKey === undefined ? undefined : titleJobs.get(taskTitleKey);
   const isManagerThread = selectedChat?.managesTaskId != null;
+  const [moveSuggestions, setMoveSuggestions] = useState<{
+    chatId: string;
+    taskId: string | null;
+    suggestions: { taskId: string; reason?: string }[];
+  }>();
+  const moveRequest = useRef(0);
+  const loadMoveSuggestions = (chat: ChatDto) => {
+    const request = ++moveRequest.current;
+    setMoveSuggestions(undefined);
+    void api.chats.moveSuggestions({ id: chat.id }).then(
+      (suggestions) => {
+        if (request === moveRequest.current) {
+          setMoveSuggestions({
+            chatId: chat.id,
+            taskId: chat.taskId,
+            suggestions,
+          });
+        }
+      },
+      () => {},
+    );
+  };
   /** 「所属タスクを変更」の移動先（#476）。アーカイブしていないタスクと「未所属にする」。 */
   const moveTargets = (chat: ChatDto): CommandItem[] => {
     const environmentName = (environmentId: string | null) =>
       environments.find((environment) => environment.id === environmentId)
         ?.name;
+    const eligible = (tasks ?? []).filter((item) => item.archivedAt === null);
+    const byId = new Map(eligible.map((item) => [item.id, item]));
+    const suggestions =
+      moveSuggestions?.chatId === chat.id &&
+      moveSuggestions.taskId === chat.taskId
+        ? moveSuggestions.suggestions
+        : [];
+    const recommended = suggestions.flatMap(({ taskId, reason }) => {
+      const item = byId.get(taskId);
+      if (item === undefined || taskId === chat.taskId) return [];
+      byId.delete(taskId);
+      return [toCommand(item, true, reason)];
+    });
+
+    function toCommand(
+      item: (typeof eligible)[number],
+      recommended = false,
+      reason?: string,
+    ): CommandItem {
+      const isCurrent = item.id === chat.taskId;
+      const environment = environmentName(item.environmentId);
+      return {
+        id: `move-thread:${item.id}`,
+        label: item.name,
+        detail:
+          [environment, isCurrent ? "現在の所属" : undefined, reason]
+            .filter((text) => text !== undefined)
+            .join("・") || undefined,
+        keywords: environment === undefined ? [] : [environment],
+        icon: isCurrent ? <Check /> : <LayoutDashboard />,
+        recommended,
+        returnFocus: true,
+        run: () => {
+          if (!isCurrent) void moveThread(chat.id, item.id);
+        },
+      };
+    }
+
     return [
-      ...(tasks ?? [])
-        .filter((item) => item.archivedAt === null)
-        .map((item): CommandItem => {
-          const isCurrent = item.id === chat.taskId;
-          const environment = environmentName(item.environmentId);
-          return {
-            id: `move-thread:${item.id}`,
-            label: item.name,
-            detail:
-              [environment, isCurrent ? "現在の所属" : undefined]
-                .filter((text) => text !== undefined)
-                .join("・") || undefined,
-            // タスク名と環境名で絞り込む
-            keywords: environment === undefined ? [] : [environment],
-            icon: isCurrent ? <Check /> : <LayoutDashboard />,
-            returnFocus: true,
-            run: () => {
-              if (!isCurrent) void moveThread(chat.id, item.id);
-            },
-          };
-        }),
+      ...recommended,
+      ...Array.from(byId.values(), (item) => toCommand(item)),
       {
         id: "move-thread:none",
         label: "未所属にする",
@@ -1302,6 +1343,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 : {
                     placeholder: "移動先のタスク名・環境名を入力",
                     items: moveTargets(movingChat),
+                    onOpen: () => loadMoveSuggestions(movingChat),
                   },
             run: () => {},
           } satisfies CommandItem,
