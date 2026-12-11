@@ -88,7 +88,7 @@ test("ノートを表示と同じ見た目のまま編集でき、変えてい�
   for (let i = 0; i < "強調する語".length; i++) {
     await page.keyboard.press("Shift+ArrowLeft");
   }
-  const bold = page.getByRole("button", { name: "太字" });
+  const bold = page.getByRole("button", { name: "太字", exact: true });
   await bold.click();
   await expect(bold).toHaveAttribute("aria-pressed", "true");
   // ボタンを押しても選択範囲は残る

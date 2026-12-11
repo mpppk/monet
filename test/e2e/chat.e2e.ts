@@ -4933,17 +4933,17 @@ test("回答から分岐し、同じスレッドの中で会話を切り替え�
 });
 
 /** 最後の回答の最初の段落を選択する（マウス・タッチ・キーボードでの選択の代わり）。 */
-const selectAnswerParagraph = (answer: Locator) =>
-  answer
-    .locator("p")
-    .first()
-    .evaluate((paragraph) => {
-      const range = document.createRange();
-      range.selectNodeContents(paragraph);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-    });
+const selectAnswerParagraph = async (answer: Locator) => {
+  const paragraph = answer.locator("p").first();
+  await paragraph.scrollIntoViewIfNeeded();
+  await paragraph.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+};
 
 const selectLastAnswerParagraph = (page: Page) =>
   selectAnswerParagraph(page.locator("[data-assistant-message]").last());
