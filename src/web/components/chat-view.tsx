@@ -135,6 +135,7 @@ import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
+import { EvaluationCaseEditor } from "./evaluation-cases.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
 import { MergeBranchDialog } from "./merge-branch-dialog.tsx";
 import { imagePartsOf, MessageImages } from "./message-images.tsx";
@@ -470,6 +471,7 @@ const MessageView = ({
   locateQuote,
   interrupted = false,
   onSendFollowUp,
+  onSaveEvaluation,
 }: {
   chatId: string;
   chatTaskId: string | null;
@@ -502,6 +504,7 @@ const MessageView = ({
    * この会話に続けてメッセージを送る（生成中なら予約にする）。Slack の下書きの「送る」（#477）に使う。
    */
   onSendFollowUp?: ((text: string) => Promise<void>) | undefined;
+  onSaveEvaluation?: (() => void) | undefined;
 }) => {
   // 回答の中のタスクへのリンク（#363）
   const taskLinks = useContext(TaskLinksContext);
@@ -838,6 +841,17 @@ const MessageView = ({
             </Button>
           )}
           {branch}
+          {onSaveEvaluation !== undefined && (
+            <DropdownMenu
+              label="回答のメニュー"
+              triggerClassName="size-7 text-muted-foreground"
+              align="start"
+              icon={<Ellipsis className="size-4" aria-hidden />}
+              items={[
+                { label: "評価ケースに保存", onSelect: onSaveEvaluation },
+              ]}
+            />
+          )}
           {!streaming && wikiUndo !== undefined && changedWiki(message) && (
             <AnswerWikiUndo
               api={wikiUndo.api}
@@ -2532,6 +2546,11 @@ export const ChatView = ({
     );
   };
 
+  const [evaluationSource, setEvaluationSource] = useState<{
+    chatId: string;
+    answerId: string;
+  }>();
+  const [evaluationSaved, setEvaluationSaved] = useState<string>();
   const renderMessage = (message: ChatUIMessage, index: number) => (
     <Fragment key={message.id}>
       {!side && chat.inheritedCount > 0 && index === chat.inheritedCount && (
@@ -2614,8 +2633,26 @@ export const ChatView = ({
               onRespond={respond}
               locateQuote={quoteLocator}
               onSendFollowUp={sendFollowUp}
+              onSaveEvaluation={
+                message.role === "assistant" &&
+                !busy &&
+                message.parts.length > 0
+                  ? () => {
+                      setEvaluationSaved(undefined);
+                      setEvaluationSource({
+                        chatId: chat.id,
+                        answerId: message.id,
+                      });
+                    }
+                  : undefined
+              }
             />
           )}
+        {evaluationSaved === message.id && (
+          <p role="status" className="text-muted-foreground text-xs">
+            評価ケースを保存しました。
+          </p>
+        )}
         {message.role === "assistant" &&
           termNotice?.messageId === message.id && (
             <p
@@ -3156,6 +3193,17 @@ export const ChatView = ({
               "選んだ語句のノートを AI で作ります（作成先を選べます）",
           }}
           createPageChoices={createPageChoices}
+        />
+      )}
+      {evaluationSource !== undefined && (
+        <EvaluationCaseEditor
+          api={api.evaluationCases}
+          source={{ kind: "answer", ...evaluationSource }}
+          onClose={() => setEvaluationSource(undefined)}
+          onSaved={() => {
+            setEvaluationSaved(evaluationSource.answerId);
+            setEvaluationSource(undefined);
+          }}
         />
       )}
       {/* クリックやフォーカスで移った会話を、コマンドパレットの操作の対象にする（#285） */}

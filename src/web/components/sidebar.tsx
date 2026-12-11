@@ -9,6 +9,7 @@ import {
   Check,
   ChevronRight,
   FileText,
+  FlaskConical,
   FolderPlus,
   GitBranch,
   LayoutDashboard,
@@ -563,6 +564,7 @@ export const Sidebar = ({
   onOpenTagSettings,
   onOpenUsage,
   onOpenRecommendationFeedback,
+  onOpenEvaluationCases,
   onSearch,
   onOpenSearchHit,
   request,
@@ -660,6 +662,7 @@ export const Sidebar = ({
   onOpenUsage: () => void;
   /** 推奨アクションのフィードバック一覧を開く（#611）。 */
   onOpenRecommendationFeedback?: () => void;
+  onOpenEvaluationCases: (environmentId: string | null) => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
   onOpenRoutines: () => void;
@@ -1628,6 +1631,12 @@ export const Sidebar = ({
                             triggerClassName="size-6"
                             icon={<Settings className="size-3.5" />}
                             items={[
+                              {
+                                label: "評価ケース",
+                                icon: <FlaskConical />,
+                                onSelect: () =>
+                                  onOpenEvaluationCases(environment.id),
+                              },
                               {
                                 label: "環境の設定",
                                 icon: <SlidersHorizontal />,

@@ -1,0 +1,68 @@
+import { Result } from "@praha/byethrow";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import type { EvaluationContent } from "../chat/evaluation-cases.ts";
+import { DatabaseError } from "./chat-repository.ts";
+import type { Db } from "./index.ts";
+import { evaluationCases } from "./schema.ts";
+
+const run = <T>(fn: () => T) =>
+  Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
+
+export const createEvaluationCaseRepository = (db: Db) => ({
+  list: (environmentId: string | null) =>
+    run(() =>
+      db
+        .select({
+          id: evaluationCases.id,
+          name: evaluationCases.name,
+          expected: evaluationCases.expected,
+          updatedAt: evaluationCases.updatedAt,
+        })
+        .from(evaluationCases)
+        .where(
+          environmentId === null
+            ? isNull(evaluationCases.environmentId)
+            : eq(evaluationCases.environmentId, environmentId),
+        )
+        .orderBy(desc(evaluationCases.updatedAt), desc(evaluationCases.id))
+        .all(),
+    ),
+  get: (id: string) =>
+    run(() =>
+      db.select().from(evaluationCases).where(eq(evaluationCases.id, id)).get(),
+    ),
+  create: (environmentId: string | null, content: EvaluationContent) =>
+    run(() =>
+      db
+        .insert(evaluationCases)
+        .values({
+          id: crypto.randomUUID(),
+          environmentId,
+          ...content,
+          updatedAt: new Date(),
+        })
+        .returning()
+        .get(),
+    ),
+  update: (id: string, revision: Date, content: EvaluationContent) =>
+    run(() =>
+      db
+        .update(evaluationCases)
+        .set({
+          ...content,
+          updatedAt: new Date(Math.max(Date.now(), revision.getTime() + 1)),
+        })
+        .where(
+          and(
+            eq(evaluationCases.id, id),
+            eq(evaluationCases.updatedAt, revision),
+          ),
+        )
+        .returning()
+        .get(),
+    ),
+});
+
+export type EvaluationCaseRepository = ReturnType<
+  typeof createEvaluationCaseRepository
+>;

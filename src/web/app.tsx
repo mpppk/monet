@@ -56,6 +56,7 @@ import {
   CommandPalette,
 } from "./components/command-palette.tsx";
 import type { EnvironmentInput } from "./components/environment-dialogs.tsx";
+import { EvaluationCaseList } from "./components/evaluation-cases.tsx";
 import { PaneResizer } from "./components/pane-resizer.tsx";
 import {
   type FeedbackListScope,
@@ -406,6 +407,9 @@ export const App = ({ api }: { api: ApiClient }) => {
   const openFeedbackList = useCallback((scope?: FeedbackListScope) => {
     setFeedbackList({ open: true, scope });
   }, []);
+  const [evaluationList, setEvaluationList] = useState<{
+    environmentId: string | null;
+  }>();
   /** コマンドパレットの「進捗の状態を変更…」のダイアログ（#372）。 */
   const [statusRequestOpen, setStatusRequestOpen] = useState(false);
   const tagList = useTagList(api);
@@ -1440,6 +1444,19 @@ export const App = ({ api }: { api: ApiClient }) => {
       icon: <MessageSquareText />,
       run: () => openFeedbackList(),
     },
+    {
+      id: "evaluation-cases",
+      label: "評価ケースを開く",
+      keywords: ["評価", "評価ケース", "evals"],
+      icon: <MessageSquareText />,
+      run: () =>
+        setEvaluationList({
+          environmentId:
+            selectedChat === undefined
+              ? null
+              : (environmentOf(selectedChat)?.id ?? null),
+        }),
+    },
     // 左ペインの保存済みの絞り込みの切り替え（#439）。フィルタパネルで選んだときと同じ処理で適用する
     ...savedFilterCommands(palette.filters, () => setSidebarOpen(true)),
     // 左ペインのタスクのまとめ方の切り替え（#537）
@@ -1779,6 +1796,9 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onOpenTagSettings={() => setTagsOpen(true)}
                   onOpenUsage={() => setUsageOpen(true)}
                   onOpenRecommendationFeedback={() => openFeedbackList()}
+                  onOpenEvaluationCases={(environmentId) =>
+                    setEvaluationList({ environmentId })
+                  }
                   onSearch={searchChats}
                   onOpenSearchHit={openSearchHit}
                   request={sidebarRequest}
@@ -2208,6 +2228,14 @@ export const App = ({ api }: { api: ApiClient }) => {
                 onOpenTask={(taskId) => navigate(pathForTask(taskId))}
                 onOpenChat={(chatId) => select(chatId)}
               />
+              {evaluationList !== undefined && (
+                <EvaluationCaseList
+                  api={api.evaluationCases}
+                  environments={environments}
+                  initialEnvironmentId={evaluationList.environmentId}
+                  onClose={() => setEvaluationList(undefined)}
+                />
+              )}
             </RecommendationFeedbackContext.Provider>
           </TagsContext.Provider>
         </TaskLinksContext.Provider>

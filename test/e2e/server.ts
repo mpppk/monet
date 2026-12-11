@@ -60,6 +60,7 @@ import {
 } from "../../src/db/backup.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
+import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
@@ -718,6 +719,16 @@ const started = startServer({
       agent === "codex" ? codexRateLimitSnapshot(codexRateLimitStep) : null,
     usage,
     recommendationFeedback,
+    evaluationCases: {
+      repository: createEvaluationCaseRepository(opened.value.db),
+      generateEntities: async () =>
+        JSON.stringify({
+          entities: [
+            { value: "検証用の山田さん", kind: "person" },
+            { value: "サンプル商事", kind: "company" },
+          ],
+        }),
+    },
     preferences,
     autoStarts,
     tags: tagRepository,

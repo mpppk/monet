@@ -37,7 +37,7 @@ export const clarificationAnswerId = (answerId: string) =>
 
 export const canAnswerClarification = (chat: ChatRow) => chat.status === "idle";
 
-const normalize = (value: string) => {
+export const normalizeInlineMarkdown = (value: string) => {
   // 本文の文字は残し、Markdown として解釈されたインラインの記号だけを除く。
   const parts: string[] = [];
   let offset = 0;
@@ -85,10 +85,10 @@ export const parseClarificationQuestions = (raw: string, answer: string) => {
   const json = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
   const parsed = output.safeParse(JSON.parse(json));
   if (!parsed.success) return [];
-  const source = normalize(answer);
+  const source = normalizeInlineMarkdown(answer);
   const seen = new Set<string>();
   return parsed.data.questions.flatMap(({ question, options, multiSelect }) => {
-    const normalizedQuestion = normalize(question);
+    const normalizedQuestion = normalizeInlineMarkdown(question);
     if (
       !normalizedQuestion ||
       !source.includes(normalizedQuestion) ||
@@ -98,7 +98,7 @@ export const parseClarificationQuestions = (raw: string, answer: string) => {
     // 元の回答にない選択肢を、元から提示されていたように見せない。
     const seenLabels = new Set<string>();
     const labels = options.flatMap(({ label }) => {
-      const normalizedLabel = normalize(label);
+      const normalizedLabel = normalizeInlineMarkdown(label);
       if (
         !normalizedLabel ||
         !source.includes(normalizedLabel) ||
