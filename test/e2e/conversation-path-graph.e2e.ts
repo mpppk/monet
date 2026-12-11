@@ -219,6 +219,12 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   ]);
   expect(branchClass).toBe(hiddenClass);
 
+  const showForkPoints = dialog.getByRole("checkbox", { name: "分岐点を表示" });
+  await expect(showForkPoints).toBeChecked();
+  await showForkPoints.uncheck();
+  await expect(graphList.locator('[data-graph-kind="fork"]')).toHaveCount(0);
+  await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
+
   // 分岐先のノード（分岐Aの方針）を選ぶとその会話を開く
   await branchANode.click();
   await expect(dialog).toHaveCount(0);
@@ -229,6 +235,9 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page
     .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
     .click();
+  await expect(showForkPoints).not.toBeChecked();
+  await showForkPoints.check();
+  await expect(rootForkNode).toBeVisible();
   await rootForkNode.click();
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL(rootUrl);
@@ -240,6 +249,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page
     .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
     .click();
+  await showForkPoints.uncheck();
   await branchANode.click();
   await expect(page).toHaveURL(branchAUrl);
 
@@ -259,6 +269,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
   await expect(dialog).toBeVisible();
+  await expect(showForkPoints).not.toBeChecked();
   const sideChatNode = graphList
     .locator('[data-graph-kind="side-chat"]', { hasText: "会話「認可 とは」" })
     .first();
@@ -275,7 +286,10 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await palette.getByRole("combobox").fill("分岐・経路グラフ");
   await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
   await expect(dialog).toBeVisible();
+  await expect(showForkPoints).not.toBeChecked();
   await expect(hiddenWikiRoll).toHaveAttribute("aria-current", "location");
+  await showForkPoints.check();
+  await expect(rootForkNode).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 

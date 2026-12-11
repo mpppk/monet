@@ -237,6 +237,36 @@ describe("buildConversationGraph（#644）", () => {
       chatId: "root",
       columnKey: "col-wiki-1",
     });
+
+    const sibling = makeChat("sibling", {
+      parentId: root.id,
+      forkMessageId: branchA.forkMessageId,
+      createdAt: new Date("2026-01-01T00:04:00Z"),
+    });
+    const compactGraph = buildConversationGraph({
+      chats: [root, branchA, branchAChild, branchB, sibling],
+      currentChat: branchA,
+      columns,
+      points,
+      showForkPoints: false,
+    });
+    expect(compactGraph.root).toEqual(graph.root);
+    expect(
+      compactGraph.items.map(({ key, parentKey }) => [key, parentKey]),
+    ).toEqual([
+      ["col-side-1", "conversation:root"],
+      ["col-wiki-1", "col-side-1"],
+      ["conversation:branch-b", "conversation:root"],
+      ["conversation:branch-a", "conversation:root"],
+      ["col-wiki-2", "conversation:branch-a"],
+      ["conversation:branch-a-child", "conversation:branch-a"],
+      ["conversation:sibling", "conversation:root"],
+    ]);
+    expect(compactGraph.targets.has("fork:root:a1")).toBe(false);
+    expect(compactGraph.targets.get("conversation:sibling")).toEqual({
+      kind: "conversation",
+      chatId: sibling.id,
+    });
   });
 
   test("アーカイブ済み分岐は通常省略し、子や現在地があるときだけ経路をつなぐため残す", () => {
