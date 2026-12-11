@@ -30,6 +30,7 @@ import { AskNoteMenu } from "./ask-note-menu.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
+import { NoteEditor } from "./note-editor.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -106,12 +107,9 @@ const PageEditor = ({
           setDraft({ ...draft, aliases: event.target.value })
         }
       />
-      <textarea
-        className="min-h-80 resize-y rounded-md border bg-background px-3 py-2 font-mono text-sm"
-        aria-label="本文（Markdown）"
-        placeholder="本文（Markdown）"
+      <NoteEditor
         value={draft.body}
-        onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+        onChange={(body) => setDraft((prev) => ({ ...prev, body }))}
       />
       {error !== undefined && (
         <p className="text-destructive text-sm" role="alert">

@@ -21,6 +21,7 @@ import {
   hasAskNoteActions,
 } from "./ask-note-menu.tsx";
 import { Markdown } from "./markdown.tsx";
+import { NoteEditor } from "./note-editor.tsx";
 import { NoteOutline } from "./note-outline.tsx";
 import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
@@ -472,7 +473,6 @@ export const WikiPane = ({
   const [draftBody, setDraftBody] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
-  const editorRef = useRef<HTMLTextAreaElement>(null);
 
   const load = useCallback(async () => {
     setState({ status: "loading" });
@@ -488,9 +488,6 @@ export const WikiPane = ({
   useEffect(() => {
     void load();
   }, [load]);
-  useEffect(() => {
-    if (editing) editorRef.current?.focus();
-  }, [editing]);
   const loaded = useRef(revision);
   useEffect(() => {
     if (loaded.current === revision) return;
@@ -700,14 +697,11 @@ export const WikiPane = ({
             (editing ? (
               <form className="flex flex-col gap-3" onSubmit={saveEdit}>
                 <h2 className="font-bold text-xl">{state.page.title}</h2>
-                <textarea
-                  ref={editorRef}
-                  className="min-h-80 resize-y rounded-md border bg-background px-3 py-2 font-mono text-sm"
-                  aria-label="本文（Markdown）"
-                  placeholder="本文（Markdown）"
-                  disabled={saving}
+                <NoteEditor
                   value={draftBody}
-                  onChange={(event) => setDraftBody(event.target.value)}
+                  onChange={setDraftBody}
+                  disabled={saving}
+                  autoFocus
                 />
                 {saveError !== undefined && (
                   <p className="text-destructive text-sm" role="alert">
