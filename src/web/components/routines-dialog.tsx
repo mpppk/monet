@@ -2,6 +2,7 @@ import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { type FormEvent, useEffect, useState } from "react";
 import type { RoutineRow } from "../../db/schema.ts";
 import type { EnvironmentDto } from "../../router.ts";
+import { hasHourlyInterval } from "../../routine/schedule.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
 import { Button } from "./ui/button.tsx";
@@ -28,6 +29,8 @@ const FREQUENCY_LABELS: Record<Form["frequency"], string> = {
   weekly: "毎週",
 };
 
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+
 const dateLabel = (time: number, timeZone: string) =>
   new Intl.DateTimeFormat("ja-JP", {
     dateStyle: "medium",
@@ -48,6 +51,7 @@ const newForm = (): Form => {
     frequency: "once",
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     localStart,
+    activeHours: null,
     environmentId: null,
     model: "default",
   };
@@ -77,7 +81,14 @@ export const RoutinesDialog = ({
   const [error, setError] = useState<string>();
   const [loadingError, setLoadingError] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const [nextPreview, setNextPreview] = useState<number | null>();
   const active = routines?.find((routine) => routine.id === selection);
+  const frequency = form?.frequency;
+  const localStart = form?.localStart;
+  const timeZone = form?.timeZone;
+  const activeHours = form?.activeHours ?? null;
+  const showHours = frequency !== undefined && hasHourlyInterval(frequency);
+  const emptyHours = showHours && activeHours?.length === 0;
   const edit = (routine?: RoutineRow) => {
     setSelection(routine?.id);
     setForm(routine ?? newForm());
@@ -111,6 +122,51 @@ export const RoutinesDialog = ({
     };
   }, [api, open, selection]);
 
+  useEffect(() => {
+    setNextPreview(undefined);
+    if (
+      !open ||
+      frequency === undefined ||
+      !localStart ||
+      !timeZone ||
+      emptyHours ||
+      active?.enabled === false
+    )
+      return;
+    let valid = true;
+    const timer = setTimeout(() => {
+      void api.routines
+        .nextOccurrence({
+          frequency,
+          localStart,
+          timeZone,
+          activeHours: showHours ? activeHours : null,
+        })
+        .then(
+          ({ nextRunAt }) => {
+            if (valid) setNextPreview(nextRunAt);
+          },
+          () => {
+            if (valid) setNextPreview(undefined);
+          },
+        );
+    }, 120);
+    return () => {
+      valid = false;
+      clearTimeout(timer);
+    };
+  }, [
+    api,
+    open,
+    frequency,
+    localStart,
+    timeZone,
+    activeHours,
+    active?.enabled,
+    showHours,
+    emptyHours,
+  ]);
+
   const apply = async (action: () => Promise<void>) => {
     setSaving(true);
     setError(undefined);
@@ -129,7 +185,7 @@ export const RoutinesDialog = ({
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (form === undefined) return;
+    if (form === undefined || emptyHours) return;
     void apply(async () => {
       const {
         name,
@@ -148,6 +204,7 @@ export const RoutinesDialog = ({
         timeZone,
         environmentId,
         model,
+        activeHours: showHours ? activeHours : null,
       };
       const updated =
         selection === undefined
@@ -342,6 +399,55 @@ export const RoutinesDialog = ({
                     ))}
                   </datalist>
                 </div>
+                {showHours && (
+                  <fieldset className="grid gap-2">
+                    <legend className="flex items-center gap-1.5">
+                      実行する時
+                      <HelpTooltip label="実行する時">
+                        タイムゾーンの現地時刻で指定します。選ばなかった時に当たる予定は実行されません。
+                      </HelpTooltip>
+                    </legend>
+                    <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                      {HOURS.map((hour) => (
+                        <label
+                          key={hour}
+                          className="flex items-center gap-1 rounded-md border p-1.5 text-xs"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={
+                              activeHours === null || activeHours.includes(hour)
+                            }
+                            onChange={(event) => {
+                              const selected = activeHours ?? HOURS;
+                              const next = event.target.checked
+                                ? [...selected, hour].sort((a, b) => a - b)
+                                : selected.filter((value) => value !== hour);
+                              set(
+                                "activeHours",
+                                next.length === 24 ? null : next,
+                              );
+                            }}
+                          />
+                          {hour}時
+                        </label>
+                      ))}
+                    </div>
+                    {emptyHours && (
+                      <p role="alert" className="text-destructive text-sm">
+                        実行する時を1つ以上選んでください。
+                      </p>
+                    )}
+                  </fieldset>
+                )}
+                <p className="text-muted-foreground text-sm">
+                  次回の予定時刻{" "}
+                  {active?.enabled === false
+                    ? "停止中"
+                    : nextPreview == null
+                      ? "—"
+                      : dateLabel(nextPreview, form.timeZone)}
+                </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="grid gap-1">
                     環境
@@ -389,7 +495,7 @@ export const RoutinesDialog = ({
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" size="sm" disabled={saving}>
+                <Button type="submit" size="sm" disabled={saving || emptyHours}>
                   保存
                 </Button>
                 {active !== undefined && (

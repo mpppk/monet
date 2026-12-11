@@ -776,6 +776,7 @@ export const routines = sqliteTable(
     frequency: text("frequency", { enum: ROUTINE_FREQUENCIES }).notNull(),
     localStart: text("local_start").notNull(),
     timeZone: text("time_zone").notNull(),
+    activeHours: text("active_hours", { mode: "json" }).$type<number[]>(),
     environmentId: text("environment_id").references(() => environments.id, {
       onDelete: "set null",
     }),

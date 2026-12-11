@@ -330,6 +330,7 @@ describe("migration 0011_tasks", () => {
       "0056_task_creation_thread",
       "0057_evaluation_cases",
       "0058_evaluation_runs",
+      "0059_routine_active_hours",
     ]);
     const db = drizzle(sqlite, { schema });
     expect(unwrap(createTaskRepository(db).getTask("p1"))).toMatchObject({
@@ -392,6 +393,7 @@ describe("migration 0011_tasks", () => {
       "0056_task_creation_thread",
       "0057_evaluation_cases",
       "0058_evaluation_runs",
+      "0059_routine_active_hours",
     ]);
     const rows = sqlite
       .query<{ id: string; description: string }, []>(

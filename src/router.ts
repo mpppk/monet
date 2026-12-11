@@ -118,6 +118,7 @@ import {
 } from "./errors/index.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
 import {
+  nextRoutineOccurrence,
   ROUTINE_FREQUENCIES,
   validLocalStart,
   validTimeZone,
@@ -819,9 +820,7 @@ const workspaceForNewThread = (
   );
 };
 
-const routineInput = z.object({
-  name: z.string().trim().min(1).max(200),
-  prompt: z.string().trim().min(1).max(60_000),
+const routineScheduleInput = z.object({
   frequency: z.enum(ROUTINE_FREQUENCIES),
   localStart: z
     .string()
@@ -831,6 +830,17 @@ const routineInput = z.object({
     .trim()
     .max(120)
     .refine(validTimeZone, "有効なタイムゾーンを指定してください。"),
+  activeHours: z
+    .array(z.number().int().min(0).max(23))
+    .min(1)
+    .max(24)
+    .transform((hours) => [...new Set(hours)].sort((a, b) => a - b))
+    .nullish(),
+});
+
+const routineInput = routineScheduleInput.extend({
+  name: z.string().trim().min(1).max(200),
+  prompt: z.string().trim().min(1).max(60_000),
   environmentId: z.string().min(1).nullable(),
   model: z.string().trim().min(1).max(200),
 });
@@ -3373,6 +3383,9 @@ export const router = {
       }),
   },
   routines: {
+    nextOccurrence: base.input(routineScheduleInput).handler(({ input }) => ({
+      nextRunAt: nextRoutineOccurrence(input, Date.now()),
+    })),
     list: base.handler(async ({ context }) =>
       unwrapForOrpc(routineServices(context).repository.list(), ERROR_CODES),
     ),

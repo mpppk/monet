@@ -18,7 +18,12 @@ export class RoutineStateError extends ErrorFactory({
   fields: ErrorFactory.fields<{ detail: string }>(),
 }) {}
 
-type RoutineInput = Omit<RoutineRow, "id" | "enabled" | "nextRunAt">;
+type RoutineInput = Omit<
+  RoutineRow,
+  "id" | "enabled" | "nextRunAt" | "activeHours"
+> & {
+  activeHours?: number[] | null | undefined;
+};
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type TerminalStatus = "succeeded" | "failed" | "interrupted";
 
@@ -147,7 +152,9 @@ export const createRoutineRepository = (db: Db) => ({
             const scheduleChanged =
               next.frequency !== current.frequency ||
               next.localStart !== current.localStart ||
-              next.timeZone !== current.timeZone;
+              next.timeZone !== current.timeZone ||
+              JSON.stringify(next.activeHours) !==
+                JSON.stringify(current.activeHours);
             const needsSchedule =
               scheduleChanged || (next.enabled && !current.enabled);
             const nextRunAt = next.enabled
