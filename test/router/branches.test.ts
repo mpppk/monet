@@ -152,6 +152,16 @@ describe("分岐（#76）", () => {
       null,
       null,
     ]);
+    await client.chats.setTask({
+      id: b2,
+      taskId: task.id,
+      fromUnassigned: true,
+    });
+    expect((await client.chats.list()).map((c) => c.taskId)).toEqual([
+      task.id,
+      task.id,
+      task.id,
+    ]);
 
     await client.chats.delete({ id: root.id });
     expect(await client.chats.list()).toEqual([]);

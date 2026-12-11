@@ -25,6 +25,7 @@ import {
 } from "./environment-repository.ts";
 import type { Db } from "./index.ts";
 import {
+  chats,
   environments,
   type TaskChecklistItemRow,
   type TaskFieldEdits,
@@ -293,6 +294,17 @@ export const createTaskRepository = (
             const hasProgress = Object.values(progress).some(
               (value) => value !== undefined,
             );
+            const origin = input.origin;
+            const createdFrom =
+              origin?.source === "chat" && origin.chatId !== undefined
+                ? tx
+                    .select({ groupId: chats.groupId })
+                    .from(chats)
+                    .where(
+                      and(eq(chats.id, origin.chatId), isNull(chats.taskId)),
+                    )
+                    .get()
+                : undefined;
             const task = tx
               .insert(tasks)
               .values({
@@ -318,6 +330,7 @@ export const createTaskRepository = (
                 dueDate: input.dueDate ?? null,
                 ...(hasProgress ? { progressUpdatedAt: now } : {}),
                 createdAt: now,
+                createdFromGroupId: createdFrom?.groupId ?? null,
                 updatedAt: now,
               })
               .returning()

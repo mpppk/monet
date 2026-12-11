@@ -5,13 +5,14 @@
  *
  * - 作るのはスレッドを開いていて、回答が終わったとき（開いていないスレッドのためには AI を呼ばない）
  * - 会話のやりとりもタスクの情報も前に作ったときから変わっていなければ、保存済みの候補を返す
- * - 回答の生成中・承認待ちのとき、タスク管理スレッド、未所属のスレッド、アーカイブ済みのタスクには作らない
- * - 失敗しても例外を投げず、前の候補を残して会話に影響させない
+ * - 未所属のスレッドには、会話に合う既存タスクか、そのスレッドから作ったタスクへの移動を提案する
+ * - 回答の生成中・承認待ちのとき、タスク管理スレッド、アーカイブ済みのタスクには作らない
+ * - 生成に失敗しても会話に影響させず、所属タスクがあるときは前の候補を残す
  * - 会話の本体が読む環境の指示（AGENTS.md・CLAUDE.md・スキルなど）も材料にする（#485）
  */
 import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, isNull } from "drizzle-orm";
 import type {
   ChatNotFoundError,
   ChatRepository,
@@ -22,10 +23,12 @@ import { createRecommendationHistoryRepository } from "../db/recommendation-hist
 import {
   chatRecommendations,
   chats,
+  environments,
   messages,
   type RecommendedAction,
   recommendationHistory,
   type TaskRow,
+  tasks,
 } from "../db/schema.ts";
 import type {
   TaskNotFoundError,
@@ -43,6 +46,11 @@ import {
   type RecommendationGenerationResult,
   type TaskRecommendations,
 } from "./recommendations.ts";
+import {
+  moveAction,
+  planThreadMoveRecommendations,
+  THREAD_MOVE_PROMPT_VERSION,
+} from "./thread-move-recommendations.ts";
 
 const MAX_TITLE_LENGTH = 40;
 /** モデルに渡すやりとりの数と、1 件・全体の文字数の上限（呼び出しを軽く保つ）。 */
@@ -194,6 +202,25 @@ const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
 
 /** スレッドの推奨アクションの保存と、提案の材料の読み出し。 */
 export const createChatRecommendationRepository = (db: Db) => ({
+  moveTargets: () =>
+    run(() =>
+      db
+        .select({
+          id: tasks.id,
+          name: tasks.name,
+          description: tasks.description,
+          progressNote: tasks.progressNote,
+          status: tasks.status,
+          createdFromGroupId: tasks.createdFromGroupId,
+          environmentName: environments.name,
+        })
+        .from(tasks)
+        .leftJoin(environments, eq(environments.id, tasks.environmentId))
+        .where(isNull(tasks.archivedAt))
+        .orderBy(desc(tasks.createdAt), tasks.id)
+        .all(),
+    ),
+
   get: (chatId: string) =>
     run(() =>
       db
@@ -339,17 +366,23 @@ const basisOf = (
 
 export type ChatRecommendations = TaskRecommendations;
 
+const noRecommendations: ChatRecommendations = {
+  actions: [],
+  generating: false,
+};
+
+type GenerateRecommendation = (
+  prompt: string,
+  scope?: UsageScope,
+) => Promise<RecommendationGenerationResult>;
+
 export const createChatRecommendationService = (deps: {
   chats: Pick<ChatRepository, "getChat">;
   tasks: Pick<TaskRepository, "getTask">;
   repository: ChatRecommendationRepository;
   /** プロンプトを渡して、モデルの出力（と実際に使ったモデル ID）を返す。 */
-  generate:
-    | ((
-        prompt: string,
-        scope?: UsageScope,
-      ) => Promise<RecommendationGenerationResult>)
-    | undefined;
+  generate: GenerateRecommendation | undefined;
+  generateTaskMatch?: GenerateRecommendation;
   /** `generate` がモデル ID を返さなかったときに履歴へ記録する既定のモデル ID（#612）。 */
   model?: string | null;
   /** 履歴へ記録する生成プロンプトのバージョン（省略時は現在のテンプレートから算出。#612）。 */
@@ -381,43 +414,111 @@ export const createChatRecommendationService = (deps: {
    */
   const failedBases = new Map<string, string>();
 
-  const generate = async (
+  const start = (
     chatId: string,
-    source: ChatRecommendationSource,
     basis: string,
-  ) => {
-    try {
-      const raw = await deps.generate?.(buildChatRecommendationPrompt(source), {
-        chatId,
-      });
-      if (raw === undefined) return;
-      const { text: output, model } = normalizeRecommendationGenerationResult(
-        raw,
-        defaultModel,
-      );
-      const parsed = parseRecommendations(output);
-      if (parsed === undefined) {
+    request: {
+      generate: GenerateRecommendation;
+      prompt: string;
+      version: string | null;
+      parse: (output: string) => RecommendedAction[] | undefined;
+    },
+    actions: RecommendedAction[],
+  ): ChatRecommendations => {
+    if (running.has(chatId)) return { actions, generating: true };
+    if (failedBases.get(chatId) === basis)
+      return { actions, generating: false };
+
+    const job = (async () => {
+      try {
+        const raw = await request.generate(request.prompt, { chatId });
+        const { text: output, model } = normalizeRecommendationGenerationResult(
+          raw,
+          defaultModel,
+        );
+        const parsed = request.parse(output);
+        if (parsed === undefined)
+          throw new Error("推奨アクションの出力を読めませんでした。");
+        const saved = deps.repository.save(chatId, parsed, basis, {
+          record: true,
+          model,
+          promptVersion: request.version,
+        });
+        if (Result.isFailure(saved)) throw saved.error;
+        failedBases.delete(chatId);
+      } catch (error) {
         failedBases.set(chatId, basis);
-        onError(new Error(`出力を読めませんでした: ${output.slice(0, 200)}`));
-        return;
+        onError(error);
       }
-      const saved = deps.repository.save(
-        chatId,
-        parsed.map((action) => ({ id: crypto.randomUUID(), ...action })),
-        basis,
-        { record: true, model, promptVersion },
-      );
-      if (Result.isFailure(saved)) {
-        failedBases.set(chatId, basis);
-        onError(saved.error);
-        return;
-      }
-      failedBases.delete(chatId);
-    } catch (error) {
-      failedBases.set(chatId, basis);
-      onError(error);
-    }
+    })().finally(() => running.delete(chatId));
+    running.set(chatId, job);
+    return { actions, generating: true };
   };
+
+  const getUnassigned = (
+    chatId: string,
+    groupId: string,
+    exchanges: readonly ChatExchange[],
+    stored: { basis: string; actions: RecommendedAction[] } | undefined,
+  ): Result.Result<ChatRecommendations, DatabaseError> =>
+    Result.pipe(
+      deps.repository.moveTargets(),
+      Result.andThen((targets) => {
+        const createdHere = targets
+          .filter((task) => task.createdFromGroupId === groupId)
+          .slice(0, MAX_RECOMMENDED_ACTIONS);
+        if (createdHere.length > 0) {
+          const basis = `created:${hashOf(
+            JSON.stringify(
+              createdHere.map(({ id, name, environmentName }) => [
+                id,
+                name,
+                environmentName,
+              ]),
+            ),
+          )}`;
+          if (stored?.basis === basis) {
+            return Result.succeed({
+              actions: stored.actions,
+              generating: false,
+            });
+          }
+          if (running.has(chatId)) {
+            return Result.succeed<ChatRecommendations>({
+              actions: [],
+              generating: true,
+            });
+          }
+          const actions = createdHere.map((task) =>
+            moveAction(task, "このスレッドのやりとりから作成したタスクです。"),
+          );
+          return Result.pipe(
+            deps.repository.save(chatId, actions, basis, { record: true }),
+            Result.map(() => ({ actions, generating: false })),
+          );
+        }
+
+        if (targets.length === 0 || deps.generateTaskMatch === undefined) {
+          return Result.succeed(noRecommendations);
+        }
+        const plan = planThreadMoveRecommendations(targets, exchanges);
+        const basis = `move:${hashOf(JSON.stringify([THREAD_MOVE_PROMPT_VERSION, plan.prompt]))}`;
+        return Result.succeed(
+          stored?.basis === basis
+            ? { actions: stored.actions, generating: false }
+            : start(
+                chatId,
+                basis,
+                {
+                  ...plan,
+                  generate: deps.generateTaskMatch,
+                  version: THREAD_MOVE_PROMPT_VERSION,
+                },
+                [],
+              ),
+        );
+      }),
+    );
 
   return {
     /**
@@ -433,81 +534,78 @@ export const createChatRecommendationService = (deps: {
       Result.pipe(
         deps.chats.getChat(chatId),
         Result.andThen(({ chat }) => {
-          // 未所属のスレッド・タスク管理スレッド・回答の生成中/承認待ちは出さない
           if (
-            chat.taskId === null ||
             chat.managesTaskId !== null ||
             chat.status === "running" ||
             chat.status === "awaiting_approval"
           ) {
-            return Result.succeed<ChatRecommendations>({
-              actions: [],
-              generating: false,
-            });
+            return Result.succeed(noRecommendations);
           }
           const taskId = chat.taskId;
           const cwd = chat.cwd;
           return Result.pipe(
             Result.do(),
-            Result.bind("task", () => deps.tasks.getTask(taskId)),
             Result.bind("stored", () => deps.repository.get(chatId)),
             Result.bind("history", () => deps.repository.exchangesOf(chatId)),
-            Result.andThen(({ task, stored, history }) => {
-              const actions = stored?.actions ?? [];
-              if (running.has(chatId)) {
-                return Result.succeed<ChatRecommendations>({
-                  actions,
-                  generating: true,
-                });
-              }
-              const environment = deps.environmentOf?.({ taskId, cwd }) ?? "";
-              const basis = basisOf(
-                task,
-                history.latestMessageId,
-                history.latestMessageText,
-                environment,
-              );
-              if (stored?.basis === basis) {
-                return Result.succeed<ChatRecommendations>({
-                  actions,
-                  generating: false,
-                });
-              }
-              // 同じ材料で直前に失敗していれば、前の候補のままにして再実行を繰り返さない
-              if (failedBases.get(chatId) === basis) {
-                return Result.succeed<ChatRecommendations>({
-                  actions,
-                  generating: false,
-                });
-              }
-              // 回答が無い・アーカイブ済みのタスクには作らない
-              const empty =
-                !history.hasAssistantAnswer || history.exchanges.length === 0;
+            Result.andThen(({ stored, history }) => {
               if (
-                empty ||
-                task.archivedAt !== null ||
-                deps.generate === undefined
+                !history.hasAssistantAnswer ||
+                history.exchanges.length === 0
               ) {
-                return Result.pipe(
-                  deps.repository.save(chatId, [], basis),
-                  Result.map(
-                    (): ChatRecommendations => ({
-                      actions: [],
-                      generating: false,
-                    }),
-                  ),
-                );
+                return Result.succeed(noRecommendations);
               }
-              const job = generate(
-                chatId,
-                { task, exchanges: history.exchanges, environment },
-                basis,
-              ).finally(() => running.delete(chatId));
-              running.set(chatId, job);
-              return Result.succeed<ChatRecommendations>({
-                actions,
-                generating: true,
-              });
+              if (taskId === null) {
+                return chat.wikiPageId !== null || chat.archivedAt !== null
+                  ? Result.succeed(noRecommendations)
+                  : getUnassigned(
+                      chatId,
+                      chat.groupId,
+                      history.exchanges,
+                      stored,
+                    );
+              }
+              return Result.pipe(
+                deps.tasks.getTask(taskId),
+                Result.map((task): ChatRecommendations => {
+                  if (task.archivedAt !== null) return noRecommendations;
+                  const actions =
+                    stored?.actions.filter(
+                      (action) => action.moveToTaskId === undefined,
+                    ) ?? [];
+                  if (running.has(chatId)) return { actions, generating: true };
+                  const environment =
+                    deps.environmentOf?.({ taskId, cwd }) ?? "";
+                  const basis = basisOf(
+                    task,
+                    history.latestMessageId,
+                    history.latestMessageText,
+                    environment,
+                  );
+                  if (stored?.basis === basis)
+                    return { actions, generating: false };
+                  if (deps.generate === undefined) return noRecommendations;
+                  const prompt = buildChatRecommendationPrompt({
+                    task,
+                    exchanges: history.exchanges,
+                    environment,
+                  });
+                  return start(
+                    chatId,
+                    basis,
+                    {
+                      generate: deps.generate,
+                      prompt,
+                      version: promptVersion,
+                      parse: (output) =>
+                        parseRecommendations(output)?.map((action) => ({
+                          id: crypto.randomUUID(),
+                          ...action,
+                        })),
+                    },
+                    actions,
+                  );
+                }),
+              );
             }),
           );
         }),

@@ -236,6 +236,26 @@ describe("会話の所属", () => {
     expect((await client.chats.get({ id: b.id })).chat.taskId).toBeNull();
   });
 
+  test("推奨アクションからは、未所属のスレッドをアーカイブされていないタスクにだけ移せる", async () => {
+    const { client } = await setup();
+    const chat = await client.chats.create({});
+    const first = await client.tasks.create({ name: "移動先" });
+    const other = await client.tasks.create({ name: "別のタスク" });
+    await client.tasks.setArchived({ id: other.id, archived: true });
+    const move = (taskId: string) =>
+      client.chats.setTask({ id: chat.id, taskId, fromUnassigned: true });
+
+    await expect(move(other.id)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await client.chats.get({ id: chat.id })).chat.taskId).toBeNull();
+
+    await expect(move(first.id)).resolves.toMatchObject({ taskId: first.id });
+    await client.tasks.setArchived({ id: other.id, archived: false });
+    await expect(move(other.id)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await client.chats.get({ id: chat.id })).chat.taskId).toBe(
+      first.id,
+    );
+  });
+
   test("存在しないタスクには作れない・追加できない", async () => {
     const { client } = await setup();
     const chat = await client.chats.create({});

@@ -670,6 +670,20 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const [wikis, setWikis] = useState<WikiDto[]>([]);
   const [environments, setEnvironments] = useState<EnvironmentDto[]>([]);
+  const taskMatchBasis = useMemo(
+    () =>
+      JSON.stringify([
+        tasks
+          ?.filter((task) => task.archivedAt === null)
+          .map(({ id, updatedAt, progressUpdatedAt }) => [
+            id,
+            updatedAt,
+            progressUpdatedAt,
+          ]),
+        environments.map(({ id, name }) => [id, name]),
+      ]),
+    [tasks, environments],
+  );
   const refreshTasks = useCallback(async () => {
     const [nextTasks, nextWikis, nextEnvironments] = await Promise.all([
       api.tasks.list(),
@@ -1549,6 +1563,7 @@ export const App = ({ api }: { api: ApiClient }) => {
             chat: {
               ...previous.chat,
               cwd: changed.cwd,
+              taskId: changed.taskId,
               environmentId: changed.environmentId,
               additionalDirectories: changed.additionalDirectories,
             },
@@ -1905,6 +1920,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                         task={tasks?.find(
                           (item) => item.id === workspace.chat.taskId,
                         )}
+                        taskMatchBasis={taskMatchBasis}
                         onOpenTask={(id) => navigate(pathForTask(id))}
                         // 開いているスレッドの所属タスクを、ヘッダーの「…」から変える（#510）
                         onChangeTask={

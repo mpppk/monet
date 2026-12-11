@@ -18,7 +18,9 @@ export const RecommendedActionTitle = ({
     >
       <span className="block font-medium">推奨理由</span>
       <span className="block break-words">{action.reason}</span>
-      <span className="mt-2 block font-medium">送信する依頼</span>
+      <span className="mt-2 block font-medium">
+        {action.moveToTaskId === undefined ? "送信する依頼" : "実行する操作"}
+      </span>
       <span className="block max-h-32 overflow-y-auto whitespace-pre-wrap break-words">
         {action.prompt}
       </span>
