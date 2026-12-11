@@ -37,11 +37,13 @@ export const buildConversationGraph = ({
   currentChat,
   columns,
   points,
+  showForkPoints = true,
 }: {
   chats: readonly ChatDto[];
   currentChat: ChatDto;
   columns: readonly ConversationGraphColumn[];
   points: readonly GroupForkPoint[];
+  showForkPoints?: boolean;
 }): {
   root: PathGraphItem;
   items: PathGraphItem[];
@@ -225,27 +227,28 @@ export const buildConversationGraph = ({
         (branch) => !visitedChats.has(branch.id),
       );
       if (pending.length === 0) continue;
-      const forkLabel = fork.question ? `「${fork.question}」` : "分岐元の回答";
-      // 分岐点は分岐元の会話と同じ列に置き、分岐先の会話を 1 列右に置く。
-      items.push({
-        key: fork.forkKey,
-        parentKey: key,
-        depth,
-        kind: "fork",
-        label: forkLabel,
-        onPath: false,
-        branchEdge: true,
-        disabled: fork.messageId === null,
-      });
-      if (fork.messageId !== null) {
-        targets.set(fork.forkKey, {
+      if (showForkPoints) {
+        // 分岐点は分岐元の会話と同じ列に置き、分岐先の会話を 1 列右に置く。
+        items.push({
+          key: fork.forkKey,
+          parentKey: key,
+          depth,
           kind: "fork",
-          chatId: chat.id,
-          messageId: fork.messageId,
+          label: fork.question ? `「${fork.question}」` : "分岐元の回答",
+          onPath: false,
+          branchEdge: true,
+          disabled: fork.messageId === null,
         });
+        if (fork.messageId !== null) {
+          targets.set(fork.forkKey, {
+            kind: "fork",
+            chatId: chat.id,
+            messageId: fork.messageId,
+          });
+        }
       }
       for (const branch of pending) {
-        visitChat(branch, fork.forkKey, depth + 1);
+        visitChat(branch, showForkPoints ? fork.forkKey : key, depth + 1);
       }
     }
     return node;

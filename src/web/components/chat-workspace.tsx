@@ -56,6 +56,8 @@ import { SessionDetails } from "./session-details.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiPane } from "./wiki-pane.tsx";
 
+const SHOW_FORK_POINTS_KEY = "monet.conversationGraph.showForkPoints";
+
 type SideDraft = {
   parentId: string;
   /** 分岐点の回答。回答の引用なら引用元の回答、ノートの引用（#556）なら会話の最後の回答。 */
@@ -1138,6 +1140,13 @@ export const ChatWorkspace = ({
     open: boolean;
     current: string;
   }>(() => ({ open: false, current: conversationNode(mainChatId) }));
+  const [showForkPoints, setShowForkPoints] = useState(() => {
+    try {
+      return localStorage.getItem(SHOW_FORK_POINTS_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
   const [forkPoints, setForkPoints] = useState<GroupForkPoint[]>([]);
   const openGraph = useCallback((currentKey: string) => {
     setGraphDialog({ open: true, current: currentKey });
@@ -1197,6 +1206,7 @@ export const ChatWorkspace = ({
     currentChat: liveChat,
     columns: graphColumns,
     points: forkPoints,
+    showForkPoints,
   });
   const selectGraphNode = (key: string) => {
     const destination = conversationGraph.targets.get(key);
@@ -1341,6 +1351,27 @@ export const ChatWorkspace = ({
         items={conversationGraph.items}
         current={graphDialog.current}
         onSelect={selectGraphNode}
+        controls={
+          <label className="flex w-fit items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={showForkPoints}
+              onChange={(event) => {
+                const checked = event.currentTarget.checked;
+                setShowForkPoints(checked);
+                try {
+                  localStorage.setItem(
+                    SHOW_FORK_POINTS_KEY,
+                    checked ? "1" : "0",
+                  );
+                } catch {
+                  // 保存できない環境でも開いているグラフは切り替えられる。
+                }
+              }}
+            />
+            分岐点を表示
+          </label>
+        }
       />
     </>
   );

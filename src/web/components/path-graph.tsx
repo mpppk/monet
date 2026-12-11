@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { cn } from "../lib/utils.ts";
 import { Dialog } from "./ui/dialog.tsx";
 
@@ -282,6 +283,7 @@ export const PathGraphDialog = ({
   title = "経路をグラフで表示",
   help = "メインから開いたカラムの経路です。塗りつぶした線とノードが、いま表示している経路です。ノードを選ぶと、その経路に切り替えます。",
   listLabel = "経路のグラフ",
+  controls,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -292,6 +294,7 @@ export const PathGraphDialog = ({
   title?: string | undefined;
   help?: string | undefined;
   listLabel?: string | undefined;
+  controls?: ReactNode;
 }) => (
   <Dialog
     open={open}
@@ -300,6 +303,7 @@ export const PathGraphDialog = ({
     help={help}
     className="max-w-xl"
   >
+    {controls}
     <div className="max-h-[60dvh] overflow-auto">
       <PathGraph
         root={root}
