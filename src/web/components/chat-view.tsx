@@ -3,7 +3,9 @@ import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { DynamicToolUIPart } from "ai";
 import {
   BookOpen,
+  Check,
   ChevronRight,
+  Copy,
   Ellipsis,
   Folder,
   FolderInput,
@@ -196,6 +198,58 @@ const textOf = (message: ChatUIMessage): string =>
   message.parts
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n\n");
+
+const CopyMessageButton = ({
+  text,
+  label,
+}: {
+  text: string;
+  label: string;
+}) => {
+  const [result, setResult] = useState<"copied" | "error">();
+  useEffect(() => {
+    if (result !== "copied") return;
+    const timer = window.setTimeout(() => setResult(undefined), 3_000);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+
+  if (text.trim() === "") return null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setResult("copied");
+    } catch {
+      setResult("error");
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-1 text-muted-foreground">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="size-7"
+        aria-label={label}
+        title={label}
+        onClick={() => void copy()}
+      >
+        {result === "copied" ? (
+          <Check className="size-3.5" aria-hidden />
+        ) : (
+          <Copy className="size-3.5" aria-hidden />
+        )}
+      </Button>
+      <span role="status" className="text-xs empty:hidden">
+        {result === "copied"
+          ? "コピーしました"
+          : result === "error"
+            ? "コピーできませんでした"
+            : ""}
+      </span>
+    </div>
+  );
+};
 
 type Turn = {
   start: number;
@@ -421,6 +475,7 @@ const UserMessage = ({
             <LinkifiedText text={text} />
           </div>
         )}
+        <CopyMessageButton text={text} label="質問をコピー" />
       </div>
     </div>
   );
@@ -841,6 +896,9 @@ const MessageView = ({
             </Button>
           )}
           {branch}
+          {!streaming && (
+            <CopyMessageButton text={textOf(message)} label="回答をコピー" />
+          )}
           {onSaveEvaluation !== undefined && (
             <DropdownMenu
               label="回答のメニュー"
@@ -3335,7 +3393,18 @@ export const ChatView = ({
                       {!open && (
                         <CollapsedAnswerActions
                           answers={answers}
-                          branchControl={branchControl(answers)}
+                          branchControl={
+                            <>
+                              {branchControl(answers)}
+                              <CopyMessageButton
+                                text={answers
+                                  .map(textOf)
+                                  .filter(Boolean)
+                                  .join("\n\n")}
+                                label="回答をコピー"
+                              />
+                            </>
+                          }
                         />
                       )}
                     </div>
