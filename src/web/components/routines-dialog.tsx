@@ -167,6 +167,12 @@ export const RoutinesDialog = ({
       setRoutines(await api.routines.list());
     });
 
+  const runNow = (routine: RoutineRow) =>
+    void apply(async () => {
+      await api.routines.runNow({ id: routine.id });
+      setHistory(await api.routines.history({ id: routine.id }));
+    });
+
   const retry = (id: string) =>
     void apply(async () => {
       if (selection === undefined) return;
@@ -392,6 +398,17 @@ export const RoutinesDialog = ({
                     size="sm"
                     variant="outline"
                     disabled={saving}
+                    onClick={() => runNow(active)}
+                  >
+                    今すぐ実行
+                  </Button>
+                )}
+                {active !== undefined && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={saving}
                     onClick={() => toggle(active)}
                   >
                     {active.enabled ? "停止" : "有効にする"}
@@ -434,7 +451,7 @@ export const RoutinesDialog = ({
                       </span>
                       {entry.manual && (
                         <span className="text-muted-foreground text-xs">
-                          手動で再実行
+                          手動実行
                         </span>
                       )}
                     </div>

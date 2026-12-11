@@ -678,6 +678,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         autoStarts,
         onRequested: (taskId) => startAutoStart?.(taskId),
       });
+      const routineRepository = createRoutineRepository(db);
       const chatService = createChatService({
         chats,
         registry,
@@ -727,6 +728,10 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           environments,
           chats,
           workSummaries,
+          isRoutineChat: (chatId) => {
+            const found = routineRepository.hasRun(chatId);
+            return Result.isSuccess(found) && found.value;
+          },
           wiki,
           tags: tagRepository,
           onTaskCreated: (taskId) => markTaskCreated?.(taskId),
@@ -807,7 +812,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       refreshTaskCompaction = autoCompaction.refreshTask;
       const preferences = createPreferencesRepository(db);
-      const routineRepository = createRoutineRepository(db);
       const routineScheduler = createRoutineScheduler({
         repository: routineRepository,
         chats,

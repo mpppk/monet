@@ -168,6 +168,12 @@ export const createRoutineScheduler = ({
       const timer = setInterval(poll, POLL_MS).unref();
       return () => clearInterval(timer);
     },
+    runNow: (id: string) => {
+      reconcile();
+      const reserved = repository.runNow(id, now(), ownerPid);
+      if (Result.isSuccess(reserved)) start(reserved.value);
+      return reserved;
+    },
     retry: (id: string) => {
       reconcile();
       const reserved = repository.retry(id, now(), ownerPid);

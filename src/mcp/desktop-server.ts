@@ -278,26 +278,31 @@ const WRITE = {
   openWorldHint: false,
 };
 
-/**
- * monet の Wiki とタスクのツールを持つ MCP サーバ。skills を渡すと、そのスキルも配る
- * （connect の前に attach する必要があるので、ここで付ける）。
- */
-export const createDesktopMcpServer = (
-  deps: DesktopToolDeps & { skills?: SkillsExtension | undefined },
-): McpServer => {
-  const handlers = createDesktopToolHandlers(deps);
-  const toResult = (result: Result.Result<string, DesktopToolError>) =>
-    toCallToolResult(result, {
-      unknownMigrations: deps.unknownMigrations,
-      onDatabaseError: deps.onDatabaseError,
-    });
-  const server = new McpServer(
-    { name: DESKTOP_MCP_SERVER_NAME, version },
-    { instructions: DESKTOP_TOOL_INSTRUCTIONS },
-  );
-  deps.skills?.attach(server);
+type DesktopTaskToolRegistrar = <Shape extends z.ZodRawShape>(
+  name: string,
+  config: {
+    title: string;
+    description: string;
+    inputSchema: z.ZodObject<Shape>;
+    annotations: {
+      readOnlyHint: boolean;
+      destructiveHint?: boolean;
+      idempotentHint?: boolean;
+      openWorldHint: boolean;
+    };
+  },
+  handler: (
+    args: z.output<z.ZodObject<Shape>>,
+  ) => Promise<ReturnType<typeof toCallToolResult>>,
+) => void;
 
-  server.registerTool(
+/** Claude Desktop とルーティンの会話で同じタスクのツールを使う。 */
+export const registerDesktopTaskTools = (
+  handlers: ReturnType<typeof createDesktopToolHandlers>,
+  register: DesktopTaskToolRegistrar,
+  toResult = toCallToolResult,
+): void => {
+  register(
     "list_tasks",
     {
       title: "タスクの一覧",
@@ -308,7 +313,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.listTasks(args)),
   );
-  server.registerTool(
+  register(
     "list_environments",
     {
       title: "環境の一覧",
@@ -319,7 +324,7 @@ export const createDesktopMcpServer = (
     },
     async () => toResult(handlers.listEnvironments()),
   );
-  server.registerTool(
+  register(
     "get_task",
     {
       title: "タスクの情報",
@@ -330,7 +335,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.getTask(args)),
   );
-  server.registerTool(
+  register(
     "create_task",
     {
       title: "タスクを作成",
@@ -341,7 +346,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.createTask(args)),
   );
-  server.registerTool(
+  register(
     "update_task",
     {
       title: "タスクを編集",
@@ -352,7 +357,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.updateTask(args)),
   );
-  server.registerTool(
+  register(
     "create_tasks",
     {
       title: "タスクをまとめて作成",
@@ -362,7 +367,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.createTasks(args)),
   );
-  server.registerTool(
+  register(
     "update_tasks",
     {
       title: "タスクをまとめて編集",
@@ -372,7 +377,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.updateTasks(args)),
   );
-  server.registerTool(
+  register(
     "add_link",
     {
       title: "関連リンクを追加",
@@ -386,7 +391,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.addLink(args)),
   );
-  server.registerTool(
+  register(
     "update_link",
     {
       title: "関連リンクを編集",
@@ -402,7 +407,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.updateLink(args)),
   );
-  server.registerTool(
+  register(
     "remove_link",
     {
       title: "関連リンクを削除",
@@ -421,7 +426,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.removeLink(args)),
   );
-  server.registerTool(
+  register(
     "add_checklist_items",
     {
       title: "チェック項目を追加",
@@ -438,7 +443,7 @@ export const createDesktopMcpServer = (
     },
     async (args) => toResult(handlers.addChecklistItems(args)),
   );
-  server.registerTool(
+  register(
     "update_checklist_item",
     {
       title: "チェック項目を更新",
@@ -459,6 +464,34 @@ export const createDesktopMcpServer = (
       annotations: WRITE,
     },
     async (args) => toResult(handlers.updateChecklistItem(args)),
+  );
+};
+
+/**
+ * monet の Wiki とタスクのツールを持つ MCP サーバ。skills を渡すと、そのスキルも配る
+ * （connect の前に attach する必要があるので、ここで付ける）。
+ */
+export const createDesktopMcpServer = (
+  deps: DesktopToolDeps & { skills?: SkillsExtension | undefined },
+): McpServer => {
+  const handlers = createDesktopToolHandlers(deps);
+  const toResult = (result: Result.Result<string, DesktopToolError>) =>
+    toCallToolResult(result, {
+      unknownMigrations: deps.unknownMigrations,
+      onDatabaseError: deps.onDatabaseError,
+    });
+  const server = new McpServer(
+    { name: DESKTOP_MCP_SERVER_NAME, version },
+    { instructions: DESKTOP_TOOL_INSTRUCTIONS },
+  );
+  deps.skills?.attach(server);
+
+  registerDesktopTaskTools(
+    handlers,
+    (name, config, handler) => {
+      server.registerTool(name, config, handler);
+    },
+    toResult,
   );
   server.registerTool(
     "list_pages",

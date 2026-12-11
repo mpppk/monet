@@ -1007,7 +1007,7 @@ export const createDesktopToolHandlers = (
       label?: string | undefined;
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
-        createTaskToolHandlers(deps, task.id).addLink(input),
+        createTaskToolHandlers(deps, task.id, origin).addLink(input),
       ),
 
     updateLink: (input: {
@@ -1017,7 +1017,7 @@ export const createDesktopToolHandlers = (
       label?: string | undefined;
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
-        createTaskToolHandlers(deps, task.id).updateLink(input),
+        createTaskToolHandlers(deps, task.id, origin).updateLink(input),
       ),
 
     /** 関連リンクを消す（#540）。 */
@@ -1026,7 +1026,7 @@ export const createDesktopToolHandlers = (
       id: string;
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
-        createTaskToolHandlers(deps, task.id).removeLink(input),
+        createTaskToolHandlers(deps, task.id, origin).removeLink(input),
       ),
 
     /** チェック項目を足す（#501）。 */
@@ -1035,7 +1035,7 @@ export const createDesktopToolHandlers = (
       items: readonly string[];
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
-        createTaskToolHandlers(deps, task.id).addChecklistItems(input),
+        createTaskToolHandlers(deps, task.id, origin).addChecklistItems(input),
       ),
 
     /** チェック項目にチェックを付ける・外す、本文を変える（#501）。 */
@@ -1046,7 +1046,9 @@ export const createDesktopToolHandlers = (
       text?: string | undefined;
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
-        createTaskToolHandlers(deps, task.id).updateChecklistItem(input),
+        createTaskToolHandlers(deps, task.id, origin).updateChecklistItem(
+          input,
+        ),
       ),
 
     listPages: (input: {
