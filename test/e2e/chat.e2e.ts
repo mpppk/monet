@@ -1,5 +1,6 @@
 import path from "node:path";
 import { version } from "../../src/version.ts";
+import { CODEX_WRITER_FIXTURE_MODEL } from "../helpers/codex-writer-fixture.ts";
 import { expect, type Locator, type Page, test } from "./fixtures.ts";
 
 const TOKEN = "e2e-token";
@@ -387,6 +388,52 @@ test("回答を質問ごとに開閉でき、生成中の開閉状態を保つ",
   await expect(toggles.last()).toHaveText("回答を閉じる");
   await expect(firstAnswer).toBeHidden();
   await expect(streaming).toBeVisible();
+});
+
+test("Codex の同じ会話を再試行して質問を一度だけ送る（#662）", async ({
+  page,
+}, testInfo) => {
+  await open(page);
+  const response = await page.request.post("/orpc/chats/create", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: { json: { agent: "codex", model: CODEX_WRITER_FIXTURE_MODEL } },
+  });
+  expect(response.ok()).toBe(true);
+  const { json: chat } = await response.json();
+  await page.goto(`/c/${chat.id}`);
+  await send(page, "Codex の最初の質問");
+  await expect(
+    page.getByText("Codex の回答: Codex の最初の質問", { exact: true }),
+  ).toBeVisible();
+  await idle(page);
+  await send(page, "Codex で続ける質問");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "別の処理がこの会話を使用" }),
+  ).toBeVisible();
+  await idle(page);
+
+  await page.reload();
+  const retry = page.getByRole("button", { name: "再試行", exact: true });
+  await expect(retry).toBeVisible();
+  await testInfo.attach("Codex の使用中の案内と再試行", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await retry.click();
+  await expect(
+    page.getByText("Codex の回答: Codex で続ける質問", { exact: true }),
+  ).toBeVisible();
+  await idle(page);
+  await expect(
+    page
+      .locator("[data-user-message]")
+      .filter({ hasText: "Codex で続ける質問" }),
+  ).toHaveCount(1);
+  await expect(retry).toHaveCount(0);
+  await testInfo.attach("同じ会話で Codex の回答が返った状態", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
 });
 
 test("承認カードで許可・拒否でき、承認待ちがタブタイトルに出る", async ({

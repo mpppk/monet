@@ -13,12 +13,15 @@ import {
 import type { RateLimitSnapshot } from "../../src/chat/rate-limit.ts";
 import {
   type AppServerProcess,
+  CodexResumeBusyError,
   codexVersionOf,
 } from "../../src/provider/codex/app-server.ts";
 import {
   createCodex,
   readCodexRateLimits,
 } from "../../src/provider/codex/codex-language-model.ts";
+
+import { createCodexWriterFixture } from "../helpers/codex-writer-fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: 台本の JSON-RPC メッセージは形を決めずに扱う
 type Json = any;
@@ -106,6 +109,65 @@ const collect = async (
   for await (const part of result.fullStream) parts.push(part);
   return parts;
 };
+
+test("thread/resume の writer 競合では turn/start を送らず、同じスレッドで一度だけ再試行できる（#662）", async () => {
+  const fixture = createCodexWriterFixture();
+  const model = createCodex({ spawn: fixture.spawn })("gpt-test");
+  const options = { sessionId: fixture.threadId };
+  const failed = await collect(model, options);
+  expect(failed.find((part) => part.type === "error")?.error).toBeInstanceOf(
+    CodexResumeBusyError,
+  );
+  expect(fixture.accepted).toEqual([]);
+
+  const retried = await collect(model, options);
+  expect(retried.find((part) => part.type === "text-delta")?.text).toContain(
+    "こんにちは",
+  );
+  expect(fixture.accepted).toEqual(["こんにちは"]);
+});
+
+test("同じ Codex スレッドの再開は前の App Server プロセスの終了を待つ（#662）", async () => {
+  const threadId = crypto.randomUUID();
+  const exited = Promise.withResolvers<{ code: number; stderr: string }>();
+  const complete = (message: Message, send: (message: Message) => void) => {
+    if (message.method === "thread/resume") return { thread: { id: threadId } };
+    if (message.method === "turn/start") {
+      setTimeout(
+        () =>
+          send({
+            method: "turn/completed",
+            params: {
+              threadId,
+              turn: { id: "turn", status: "completed" },
+            },
+          }),
+        0,
+      );
+      return { turn: { id: "turn" } };
+    }
+    return undefined;
+  };
+  const first = fakeAppServer(complete);
+  const next = fakeAppServer(complete);
+  const model = createCodex({
+    spawn: () => ({ ...first.spawn(), exited: exited.promise }),
+  })("gpt-test");
+  const options = { sessionId: threadId };
+  await collect(model, options);
+  const later = collect(
+    createCodex({ spawn: next.spawn })("gpt-test"),
+    options,
+  );
+  await Bun.sleep(0);
+  expect(next.requests).toEqual([]);
+
+  exited.resolve({ code: 0, stderr: "" });
+  await later;
+  expect(
+    next.requests.filter((message) => message.method === "turn/start"),
+  ).toHaveLength(1);
+});
 
 describe("Codex の LanguageModel（#265）", () => {
   test("新しいスレッドを作って回答を流し、スレッド ID を system/init の形で知らせる", async () => {

@@ -74,6 +74,7 @@ import { createWikiHistoryRepository } from "../../src/db/wiki-history-repositor
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import { LinkContentFetchError } from "../../src/links/content.ts";
 import { createLinkPreviewService } from "../../src/links/preview.ts";
+import { createCodex } from "../../src/provider/codex/codex-language-model.ts";
 import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
 import { createAnswerNotifier } from "../../src/server/answer-notification.ts";
@@ -161,6 +162,10 @@ import {
   TERM_EXTRACTION_SETTINGS,
 } from "../../src/wiki/terms.ts";
 import { createWikiToolServers } from "../../src/wiki/tools.ts";
+import {
+  CODEX_WRITER_FIXTURE_MODEL,
+  createCodexWriterFixture,
+} from "../helpers/codex-writer-fixture.ts";
 import { TEST_AGENTS } from "../helpers/context.ts";
 import { createFakeSessions } from "../helpers/fake-sessions.ts";
 import { createScriptedQuery } from "./scripted-query.ts";
@@ -357,23 +362,26 @@ const writePageQa = createPageQaWriter({
 });
 // 同時に生成できる数の上限の表示を確かめるため、E2E では既定（10）より少なくする
 const registry = new RunnerRegistry({ maxConcurrent: E2E_MAX_CONCURRENT });
+const writerFixture = createCodexWriterFixture();
 const chatService = createChatService({
   onAnswerUsage: usageRecorder.recordAnswer,
   chats,
   registry,
   approvals,
   languageModel: (modelId, options) =>
-    createClaudeCode({
-      cwd: "/e2e",
-      query,
-      onRateLimit:
-        options?.agent === "codex"
-          ? () => {
-              codexRateLimitStep += 1;
-            }
-          : onRateLimit,
-      ...options,
-    })(modelId),
+    modelId === CODEX_WRITER_FIXTURE_MODEL && options.agent === "codex"
+      ? createCodex({ spawn: writerFixture.spawn })(modelId)
+      : createClaudeCode({
+          cwd: "/e2e",
+          query,
+          onRateLimit:
+            options?.agent === "codex"
+              ? () => {
+                  codexRateLimitStep += 1;
+                }
+              : onRateLimit,
+          ...options,
+        })(modelId),
   taskTools: createTaskToolServers({
     tasks,
     environments,

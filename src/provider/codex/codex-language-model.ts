@@ -32,6 +32,7 @@ import { PROVIDER_NAME } from "../types.ts";
 import {
   type CodexAppServer,
   CodexAppServerError,
+  CodexResumeBusyError,
   connectCodex,
   type SpawnAppServer,
   spawnCodexAppServer,
@@ -153,6 +154,18 @@ const toolResultOf = (item: Item): { result: unknown; isError: boolean } => {
   }
 };
 
+/** 先行の App Server が終了するまで、同じスレッドを別のプロセスで再開しない。 */
+const activeWriters = new Map<string, Promise<void>>();
+const reserveWriter = (threadId: string, exited: Promise<void>) => {
+  const previous = activeWriters.get(threadId);
+  const tail = previous === undefined ? exited : previous.then(() => exited);
+  activeWriters.set(threadId, tail);
+  void tail.then(() => {
+    if (activeWriters.get(threadId) === tail) activeWriters.delete(threadId);
+  });
+  return previous;
+};
+
 export class CodexLanguageModel implements LanguageModelV4 {
   readonly specificationVersion = "v4";
   readonly provider = CODEX_PROVIDER_NAME;
@@ -206,6 +219,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
     const signal = options.abortSignal;
 
     let server: CodexAppServer | undefined;
+    let cancelled = false;
     const stream = new ReadableStream<LanguageModelV4StreamPart>({
       start: async (controller) => {
         controller.enqueue({ type: "stream-start", warnings });
@@ -216,17 +230,36 @@ export class CodexLanguageModel implements LanguageModelV4 {
             // 閉じたあと（停止後など）は捨てる
           }
         };
+        const released = Promise.withResolvers<void>();
+        const resumedThreadId = call.forkSession ? undefined : call.sessionId;
+        if (resumedThreadId !== undefined) {
+          await reserveWriter(resumedThreadId, released.promise);
+        }
+        if (signal?.aborted || cancelled) {
+          released.resolve();
+          if (!cancelled) controller.close();
+          return;
+        }
         const connected = await connectCodex(
           settings.spawn ?? spawnCodexAppServer(),
           settings.clientVersion ?? "0",
         );
         if (Result.isFailure(connected)) {
-          enqueue({ type: "error", error: connected.error });
-          controller.close();
+          released.resolve();
+          if (!signal?.aborted && !cancelled) {
+            enqueue({ type: "error", error: connected.error });
+          }
+          if (!cancelled) controller.close();
           return;
         }
         server = connected.value;
         const app = server;
+        void app.exited.then(() => released.resolve());
+        if (signal?.aborted || cancelled) {
+          app.close();
+          if (!cancelled) controller.close();
+          return;
+        }
         const done = Promise.withResolvers<void>();
         let threadId: string | undefined;
         let turnId: string | undefined;
@@ -554,11 +587,22 @@ export class CodexLanguageModel implements LanguageModelV4 {
           });
           if (Result.isFailure(thread)) {
             if (!signal?.aborted) {
-              enqueue({ type: "error", error: thread.error });
+              enqueue({
+                type: "error",
+                error:
+                  method === "thread/resume" &&
+                  /\balready has an active writer\b/i.test(thread.error.detail)
+                    ? new CodexResumeBusyError({ cause: thread.error })
+                    : thread.error,
+              });
             }
             return;
           }
           threadId = thread.value.thread.id;
+          if (resumedThreadId === undefined) {
+            reserveWriter(threadId, released.promise);
+          }
+          if (signal?.aborted || cancelled) return;
           if (includeRaw && method !== "thread/resume") {
             // ChatService は system/init のセッション ID を会話に保存する
             enqueue({
@@ -621,6 +665,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
         }
       },
       cancel: () => {
+        cancelled = true;
         server?.close();
       },
     });

@@ -1,3 +1,4 @@
+import { CodexResumeBusyError } from "../provider/codex/app-server.ts";
 import { CopilotError } from "../provider/copilot/client.ts";
 import {
   ClaudeCodeApiError,
@@ -6,8 +7,12 @@ import {
   isAuthenticationError,
 } from "../provider/index.ts";
 
+export const CODEX_WRITER_BUSY_MESSAGE =
+  "Codex の別の処理がこの会話を使用しています。先行する処理を終了してから「再試行」を押してください。";
+
 /** 生成中のエラーを、UI に出す日本語のメッセージにする。 */
 export const toUserErrorMessage = (error: unknown): string => {
+  if (error instanceof CodexResumeBusyError) return CODEX_WRITER_BUSY_MESSAGE;
   if (error instanceof CopilotError) {
     return `GitHub Copilot の実行に失敗しました（${error.message}）。モデルやログインの状態を確認してください。`;
   }
