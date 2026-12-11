@@ -18,7 +18,7 @@ const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   return result.value;
 };
 
-const setup = (output = '{"actions": []}') => {
+const setup = (output = '{"actions": []}', matchTasks = false) => {
   const opened = openDatabase(":memory:");
   if (Result.isFailure(opened)) throw opened.error;
   const { db } = opened.value;
@@ -29,15 +29,17 @@ const setup = (output = '{"actions": []}') => {
   let next: string | Error = output;
   let environment = "";
   const environmentCalls: { taskId: string; cwd?: string }[] = [];
+  const generate = async (prompt: string) => {
+    prompts.push(prompt);
+    if (next instanceof Error) throw next;
+    return next;
+  };
   const service = createChatRecommendationService({
     chats,
     tasks,
     repository: createChatRecommendationRepository(db),
-    generate: async (prompt) => {
-      prompts.push(prompt);
-      if (next instanceof Error) throw next;
-      return next;
-    },
+    generate,
+    ...(matchTasks ? { generateTaskMatch: generate } : {}),
     environmentOf: (params) => {
       environmentCalls.push(params);
       return environment;
@@ -271,6 +273,98 @@ describe("スレッドの推奨アクション（#457）", () => {
       actions: before,
       generating: false,
     });
+  });
+});
+
+describe("未所属のスレッドの移動先", () => {
+  test("既存タスクを照合して候補を保存し、アーカイブした移動先は候補から外す", async () => {
+    const { chats, tasks, service, task, prompts, say, setOutput } = setup(
+      '{"matches":[]}',
+      true,
+    );
+    const archived = unwrap(tasks.createTask({ name: "昨年の採用" }));
+    unwrap(tasks.setArchived(archived.id, true));
+    const chat = unwrap(chats.createChat({ cwd: "/w" }));
+    say(chat.id, "user", "採用の一次面接の質問案を作って");
+    expect(unwrap(service.get(chat.id)).generating).toBe(false);
+    say(chat.id, "assistant", "質問案を作りました。");
+    setOutput(
+      JSON.stringify({
+        matches: [
+          { taskId: archived.id, reason: "前年のタスク" },
+          { taskId: "unknown", reason: "存在しないタスク" },
+          { taskId: task.id, reason: "一次面接の準備を進めているため" },
+          { taskId: task.id, reason: "重複した候補" },
+        ],
+      }),
+    );
+
+    expect(unwrap(service.get(chat.id)).generating).toBe(true);
+    expect(unwrap(service.get(chat.id)).generating).toBe(true);
+    await service.settled();
+    const matches = unwrap(service.get(chat.id));
+    expect(matches.actions).toMatchObject([
+      {
+        title: "「採用」に移動",
+        moveToTaskId: task.id,
+        reason: "一次面接の準備を進めているため",
+      },
+    ]);
+    expect(unwrap(service.get(chat.id))).toEqual(matches);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("一次面接の質問案");
+    expect(prompts[0]).not.toContain(archived.id);
+
+    unwrap(tasks.setArchived(task.id, true));
+    expect(unwrap(service.get(chat.id))).toEqual({
+      actions: [],
+      generating: false,
+    });
+  });
+
+  test("未所属のスレッドから作ったタスクはモデルを呼ばず、元の会話からも提案する", async () => {
+    const { chats, tasks, service, prompts, say } = setup(
+      '{"matches":[]}',
+      true,
+    );
+    const chat = unwrap(chats.createChat({ cwd: "/w" }));
+    const branch = unwrap(
+      chats.createBranch({
+        id: crypto.randomUUID(),
+        parent: chat,
+        forkMessageId: "m1",
+        upToSeq: 0,
+        branchTitle: "分岐",
+        forkSessionId: "s1",
+        forkFromUuid: "u1",
+        model: "default",
+        effort: null,
+        selectBranch: false,
+      }),
+    );
+    say(chat.id, "user", "面接の進め方を相談したい");
+    say(chat.id, "assistant", "面接の日程を決めましょう");
+    const created = unwrap(
+      tasks.createTask({
+        name: "一次面接の日程を決める",
+        origin: { source: "chat", chatId: branch.id },
+      }),
+    );
+
+    const result = unwrap(service.get(chat.id));
+    expect(result.generating).toBe(false);
+    expect(result.actions).toMatchObject([
+      {
+        moveToTaskId: created.id,
+        reason: "このスレッドのやりとりから作成したタスクです。",
+      },
+    ]);
+    expect(unwrap(service.get(chat.id))).toEqual(result);
+    expect(prompts).toHaveLength(0);
+
+    unwrap(chats.setGroupTask(chat.groupId, created.id));
+    expect(unwrap(service.get(chat.id)).actions).toEqual([]);
+    await service.settled();
   });
 });
 

@@ -1277,6 +1277,8 @@ export type ChatViewProps = {
   environmentWiki?: boolean | undefined;
   /** スレッドが属するタスク（スレッドの推奨アクションの更新検知に使う。#457）。 */
   task?: TaskDto | undefined;
+  /** 未所属のスレッドの移動先候補が変わったら取り直す。 */
+  taskMatchBasis?: string;
   taskWikiId?: string | null | undefined;
   onAskSelection?: (quote: AnswerQuote, settings: SendSettings) => void;
   /**
@@ -1365,6 +1367,7 @@ export const ChatView = ({
   fixedNoteRef,
   environmentWiki = false,
   task,
+  taskMatchBasis,
   taskWikiId,
   onAskSelection,
   pendingQuote,
@@ -2263,14 +2266,23 @@ export const ChatView = ({
 
   /**
    * スレッドの推奨アクションを実行する（#457）。
-   * 予約として足すので、生成中・承認待ちなら今の回答のあとに、そうでなければすぐこの会話の続きとして送られる。
+   * 移動の候補は所属を更新する。依頼の候補はこの会話の続きとして予約に足すか、
+   * 分岐した会話をサイドチャットで開いて送る。
    */
   const runRecommendation = async (
     action: RecommendedAction,
     target: "main" | "side",
   ) => {
     let destination = chat.id;
-    if (target === "side") {
+    if (action.moveToTaskId !== undefined) {
+      const moved = await api.chats.setTask({
+        id: chat.id,
+        taskId: action.moveToTaskId,
+        fromUnassigned: true,
+      });
+      if (onChatChange === undefined) onActivity?.();
+      else onChatChange(moved);
+    } else if (target === "side") {
       const branchId = await sendPartsToBranch(
         [{ type: "text", text: action.prompt }],
         { selectBranch: false },
@@ -3351,12 +3363,15 @@ export const ChatView = ({
               key={`thread-recommendations:${chat.id}`}
               api={api}
               chatId={chat.id}
-              taskId={side || chat.managesTaskId !== null ? null : chat.taskId}
+              taskId={
+                side || liveChat.managesTaskId !== null ? null : liveChat.taskId
+              }
               enabled={
                 !side &&
-                chat.taskId !== null &&
-                chat.managesTaskId === null &&
-                task?.archivedAt === null &&
+                liveChat.managesTaskId === null &&
+                (liveChat.taskId === null
+                  ? liveChat.wikiPageId === null && liveChat.archivedAt === null
+                  : task?.archivedAt === null) &&
                 !chatBusy &&
                 !queueing &&
                 branchFrom === undefined &&
@@ -3368,6 +3383,8 @@ export const ChatView = ({
                 messages.length,
                 liveChat.status,
                 liveChat.updatedAt,
+                liveChat.taskId,
+                liveChat.taskId === null ? taskMatchBasis : undefined,
                 task?.name,
                 task?.description,
                 task?.status,

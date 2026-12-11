@@ -212,6 +212,8 @@ export const tasks = sqliteTable(
      * 進捗の状態とは別に持ち、復元すると元の状態のまま通常の一覧に戻る。
      */
     archivedAt: integer("archived_at", { mode: "timestamp_ms" }),
+    /** 未所属のスレッドのツールで作ったときの、作成元スレッド。 */
+    createdFromGroupId: text("created_from_group_id"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .default(sql`(unixepoch('subsec') * 1000)`),
@@ -931,6 +933,8 @@ export type RecommendedAction = {
   title: string;
   prompt: string;
   reason?: string;
+  /** スレッドを移す候補。prompt は画面に出す操作の説明。 */
+  moveToTaskId?: string;
 };
 
 /**

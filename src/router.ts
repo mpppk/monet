@@ -2909,22 +2909,53 @@ export const router = {
       }),
     /** 会話の所属タスクを変える（null で未所属に戻す）。過去のメッセージとセッションはそのまま。 */
     setTask: base
-      .input(chatId.extend({ taskId: z.string().min(1).nullable() }))
+      .input(
+        chatId.extend({
+          taskId: z.string().min(1).nullable(),
+          fromUnassigned: z.literal(true).optional(),
+        }),
+      )
       .handler(async ({ context, input }) =>
         toChatDto(
           await unwrapForOrpc(
             Result.pipe(
-              requireTask(context, input.taskId),
+              input.fromUnassigned !== true || input.taskId === null
+                ? requireTask(context, input.taskId)
+                : Result.pipe(
+                    context.tasks.getTask(input.taskId),
+                    Result.map((task) => {
+                      if (task.archivedAt !== null) {
+                        throw new ORPCError("CONFLICT", {
+                          message: "移動先のタスクはアーカイブされています。",
+                        });
+                      }
+                      return undefined;
+                    }),
+                  ),
               Result.andThen(() => context.chats.getChat(input.id)),
               // 分岐元と分岐先は同じタスクに属する（スレッドごと移す）
-              Result.andThen(({ chat }) =>
-                chat.wikiPageId !== null && chat.taskId !== input.taskId
+              Result.andThen(({ chat }) => {
+                if (
+                  input.fromUnassigned === true &&
+                  (input.taskId === null ||
+                    chat.taskId !== null ||
+                    chat.managesTaskId !== null ||
+                    chat.archivedAt !== null ||
+                    chat.status === "running" ||
+                    chat.status === "awaiting_approval")
+                ) {
+                  throw new ORPCError("CONFLICT", {
+                    message:
+                      "スレッドの状態が変わりました。現在の所属と推奨アクションを確認してください。",
+                  });
+                }
+                return chat.wikiPageId !== null && chat.taskId !== input.taskId
                   ? Result.fail(new WikiChatTaskError())
                   : Result.pipe(
                       context.chats.setGroupTask(chat.groupId, input.taskId),
                       Result.andThen(() => context.chats.getChat(input.id)),
-                    ),
-              ),
+                    );
+              }),
               Result.map(({ chat }) => chat),
             ),
             ERROR_CODES,

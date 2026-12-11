@@ -186,6 +186,7 @@ import {
   retireTaskStatusRequests,
   startTaskEventDelivery,
 } from "./task/task-events.ts";
+import { THREAD_MOVE_SYSTEM_PROMPT } from "./task/thread-move-recommendations.ts";
 import { createTaskRetitler, TASK_RETITLE_SETTINGS } from "./task/title.ts";
 import type { UsageKind, UsageScope } from "./usage/kinds.ts";
 import { createUsageRecorder, USAGE_RETENTION_MS } from "./usage/recorder.ts";
@@ -874,6 +875,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         ...providerSettings,
         ...CHAT_RECOMMENDATION_SETTINGS,
       })(CHAT_RECOMMENDATION_MODEL);
+      const threadMoveModel = createClaudeCode({
+        ...providerSettings,
+        ...CHAT_RECOMMENDATION_SETTINGS,
+        systemPrompt: THREAD_MOVE_SYSTEM_PROMPT,
+      })(CHAT_RECOMMENDATION_MODEL);
       const chatRecommendations = createChatRecommendationService({
         chats,
         tasks,
@@ -882,6 +888,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           "recommendation",
           CHAT_RECOMMENDATION_MODEL,
           chatRecommendationModel,
+        ),
+        generateTaskMatch: generateWithModel(
+          "recommendation",
+          CHAT_RECOMMENDATION_MODEL,
+          threadMoveModel,
         ),
         environmentOf: environmentContext,
       });

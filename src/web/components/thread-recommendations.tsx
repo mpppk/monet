@@ -4,6 +4,7 @@ import {
   Loader2,
   MessageCircleQuestion,
   MessageSquareText,
+  MoveRight,
   Play,
   Sparkles,
   TextCursorInput,
@@ -48,11 +49,14 @@ export const ThreadRecommendedActions = ({
   chatId: string;
   /** この会話が属するタスクの id（フィードバックにひも付ける。#611）。 */
   taskId?: string | null;
-  /** 回答が終わったタスクのスレッドのときだけ true。false の間は表示せず、取得もしない。 */
+  /** 回答が終わり、推奨アクションを出せる会話のときだけ true。 */
   enabled: boolean;
   /** 会話のやりとりやタスク情報が変わったら変わる値。変わったら取り直す（作り直しはサーバが決める）。 */
   basis: string;
-  /** この会話の続きとして送るか、分岐した会話をサイドチャットで開いて送る。 */
+  /**
+   * 「実行」か「移動」を押したとき。依頼の候補はこの会話の続きとして送るか、分岐した会話を
+   * サイドチャットで開いて送る。移動の候補は target によらずスレッドを移す。
+   */
   onRun: (action: RecommendedAction, target: "main" | "side") => Promise<void>;
   onInsert: (prompt: string) => void;
   /** サイドチャットで実行できない理由。 */
@@ -62,7 +66,10 @@ export const ThreadRecommendedActions = ({
   /** このスレッドのフィードバック一覧を開く（#611）。 */
   onOpenFeedbackList?: () => void;
 }) => {
-  const [actions, setActions] = useState<RecommendedAction[]>([]);
+  const [fetchedActions, setActions] = useState<RecommendedAction[]>([]);
+  const actions = fetchedActions.filter(
+    (action) => (action.moveToTaskId !== undefined) === (taskId === null),
+  );
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
@@ -139,7 +146,7 @@ export const ThreadRecommendedActions = ({
   }, [api, chatId, enabled, basis]);
 
   useEffect(() => {
-    if (taskId == null) return;
+    if (!enabled) return;
     let cancelled = false;
     void api.recommendationFeedback
       .list({ chatId })
@@ -150,7 +157,7 @@ export const ThreadRecommendedActions = ({
     return () => {
       cancelled = true;
     };
-  }, [api, chatId, taskId]);
+  }, [api, chatId, enabled]);
 
   if (
     pendingClarification === undefined &&
@@ -304,49 +311,64 @@ export const ThreadRecommendedActions = ({
                   size="sm"
                   variant="outline"
                   className="shrink-0"
-                  aria-label={`「${action.title}」を実行`}
-                  title={`${MODIFIER_LABEL}クリックでサイドチャットで実行`}
+                  aria-label={
+                    action.moveToTaskId === undefined
+                      ? `「${action.title}」を実行`
+                      : `${action.title}（スレッド全体）`
+                  }
+                  title={
+                    action.moveToTaskId === undefined
+                      ? `${MODIFIER_LABEL}クリックでサイドチャットで実行`
+                      : undefined
+                  }
                   disabled={running !== undefined}
                   onClick={(event) =>
                     void run(
                       action,
-                      hasShortcutModifier(event) ? "side" : "main",
+                      action.moveToTaskId === undefined &&
+                        hasShortcutModifier(event)
+                        ? "side"
+                        : "main",
                     )
                   }
                 >
                   {running === action.id ? (
                     <Loader2 className="size-4 animate-spin" aria-hidden />
-                  ) : (
+                  ) : action.moveToTaskId === undefined ? (
                     <Play className="size-4" aria-hidden />
+                  ) : (
+                    <MoveRight className="size-4" aria-hidden />
                   )}
-                  実行
+                  {action.moveToTaskId === undefined ? "実行" : "移動"}
                 </Button>
-                <DropdownMenu
-                  label={`「${action.title}」の実行方法`}
-                  icon={<ChevronDown className="size-4" />}
-                  triggerClassName="-ml-1 size-8 shrink-0"
-                  placement="above"
-                  disabled={running !== undefined}
-                  items={[
-                    {
-                      label: "実行",
-                      icon: <Play />,
-                      onSelect: () => void run(action, "main"),
-                    },
-                    {
-                      label: "サイドチャットで実行",
-                      icon: <GitBranch />,
-                      disabled: sideRunBlocker !== undefined,
-                      title: sideRunBlocker,
-                      onSelect: () => void run(action, "side"),
-                    },
-                    {
-                      label: "入力欄に入れる",
-                      icon: <TextCursorInput />,
-                      onSelect: () => onInsert(action.prompt),
-                    },
-                  ]}
-                />
+                {action.moveToTaskId === undefined && (
+                  <DropdownMenu
+                    label={`「${action.title}」の実行方法`}
+                    icon={<ChevronDown className="size-4" />}
+                    triggerClassName="-ml-1 size-8 shrink-0"
+                    placement="above"
+                    disabled={running !== undefined}
+                    items={[
+                      {
+                        label: "実行",
+                        icon: <Play />,
+                        onSelect: () => void run(action, "main"),
+                      },
+                      {
+                        label: "サイドチャットで実行",
+                        icon: <GitBranch />,
+                        disabled: sideRunBlocker !== undefined,
+                        title: sideRunBlocker,
+                        onSelect: () => void run(action, "side"),
+                      },
+                      {
+                        label: "入力欄に入れる",
+                        icon: <TextCursorInput />,
+                        onSelect: () => onInsert(action.prompt),
+                      },
+                    ]}
+                  />
+                )}
               </li>
             ))}
           </ul>

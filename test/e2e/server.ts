@@ -519,6 +519,25 @@ const chatRecommendations = createChatRecommendationService({
   repository: createChatRecommendationRepository(opened.value.db),
   generate: async (prompt) =>
     (await generateText({ model: chatRecommendationModel, prompt })).text,
+  generateTaskMatch: async (prompt) => {
+    const { conversation, tasks } = JSON.parse(prompt) as {
+      conversation: { role: string; text: string }[];
+      tasks: { id: string; name: string }[];
+    };
+    const question = conversation.findLast(({ role }) => role === "user")?.text;
+    const task = tasks.find(({ name }) => question?.includes(name));
+    return JSON.stringify({
+      matches:
+        task === undefined
+          ? []
+          : [
+              {
+                taskId: task.id,
+                reason: "会話がこのタスクの作業についてのため。",
+              },
+            ],
+    });
+  },
 });
 const clarificationQuestions = createClarificationQuestionExtractor(
   async (answer) =>

@@ -11990,6 +11990,70 @@ test("推奨アクションを既存のスレッドで実行すると、選ん�
   await idle(page);
 });
 
+test("未所属のスレッドから関連する既存タスクへ推奨アクションで移動できる", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const name = "面接官の割り当て";
+  await createTask(page, name);
+  await finishEditing(page);
+  await newUnassignedChat(page);
+  const url = page.url();
+  const question = `${name}の進め方を整理して`;
+  await send(page, question);
+  await expect(main).toContainText(`了解: ${question}`);
+  await idle(page);
+
+  const move = main.getByRole("button", {
+    name: `「${name}」に移動（スレッド全体）`,
+  });
+  await expect(move).toBeVisible();
+  await expect(unassignedItem(page)).toContainText(question);
+  await move.click();
+
+  await expect(page).toHaveURL(url);
+  await expect(taskItem(page, name)).toContainText(question);
+  await expect(unassignedItem(page)).not.toContainText(question);
+  await expect(move).toHaveCount(0);
+  await expect(main).toContainText(`了解: ${question}`);
+});
+
+test("未所属のスレッドで作成したタスクへ推奨アクションで移動できる", async ({
+  page,
+}) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const name = "会話から作る移動先";
+  await newUnassignedChat(page);
+  const url = page.url();
+  await send(
+    page,
+    `ツールで新しいタスクを作成して「${name}」（作業は始めない）`,
+  );
+  await main.getByRole("button", { name: "許可", exact: true }).click();
+  await expect(main).toContainText(`タスク「${name}」を作成しました。`);
+  await idle(page);
+
+  const section = main.getByRole("region", { name: "推奨アクション" });
+  await section
+    .getByRole("button", { name: `「${name}」に移動`, exact: true })
+    .focus();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "このスレッドのやりとりから作成したタスクです。",
+  );
+  await page.keyboard.press("Escape");
+  await section
+    .getByRole("button", { name: `「${name}」に移動（スレッド全体）` })
+    .click();
+
+  await expect(page).toHaveURL(url);
+  await expect(
+    page.getByRole("button", { name: `環境: ${name}（詳細を開く）` }),
+  ).toBeVisible();
+  await expect(main).toContainText(`タスク「${name}」を作成しました。`);
+});
+
 test("スレッドで回答が終わるとそのスレッドの推奨アクションが出て、「実行」で同じ会話の続きとして送れる（#457）", async ({
   page,
 }) => {
