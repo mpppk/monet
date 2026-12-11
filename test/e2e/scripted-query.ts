@@ -602,7 +602,7 @@ export const createScriptedQuery = (): QueryFunction => {
       } else if (text === "納品前の確認事項を教えて") {
         yield* textMessage(
           [
-            "1. どの形式で共有しますか？ PDF または Markdown から選べます。\n",
+            "1. `納品資料`は[どの形式](https://example.com/formats)で共有しますか？ `PDF` ファイル または **Markdown** ファイル から選べます。\n",
             "2. いつまでに必要ですか？",
           ],
           0,

@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures.ts";
 
-test("確認事項を分岐で開き、選択式と自由記述で回答を1件送る（#641）", async ({
+test("Markdown を含む確認事項を分岐で開き、選択式と自由記述で回答を1件送る（#641・#720）", async ({
   page,
 }) => {
   await page.goto("/#token=e2e-token");
@@ -36,15 +36,20 @@ test("確認事項を分岐で開き、選択式と自由記述で回答を1件�
   await action.click();
   const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
   const submit = dialog.getByRole("button", { name: "回答を送信" });
-  await expect(dialog.getByRole("radio", { name: "Markdown" })).toBeVisible();
-  await dialog.getByRole("radio", { name: "PDF" }).check();
+  await expect(
+    dialog.getByText("納品資料はどの形式で共有しますか？"),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("radio", { name: "Markdown ファイル" }),
+  ).toBeVisible();
+  await dialog.getByRole("radio", { name: "PDF ファイル" }).check();
   await expect(submit).toBeDisabled();
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(main.getByText("回答：PDF", { exact: false })).toHaveCount(0);
 
   await action.click();
-  await dialog.getByRole("radio", { name: "PDF" }).check();
+  await dialog.getByRole("radio", { name: "PDF ファイル" }).check();
   await dialog
     .getByRole("textbox", { name: /いつまでに必要ですか/ })
     .fill("来週火曜の午前中");
