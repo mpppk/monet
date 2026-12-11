@@ -4,6 +4,7 @@ import { AUTO_ALLOWED_TOOLS } from "../../src/chat/approval-broker.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
+import { createRoutineRepository } from "../../src/db/routine-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
@@ -45,7 +46,16 @@ const setup = () => {
   const other = unwrap(
     tasks.createTask({ name: "経費精算", directories: ["/x"] }),
   );
-  return { deps, tasks, environments, chats, task, other, created };
+  return {
+    deps,
+    tasks,
+    environments,
+    chats,
+    task,
+    other,
+    created,
+    routines: createRoutineRepository(db),
+  };
 };
 
 /** in-process の MCP サーバに登録したツールの名前。 */
@@ -82,6 +92,85 @@ const taskIdIn = (text: string): string => {
   if (id === undefined) throw new Error(`task_id がない: ${text}`);
   return id;
 };
+
+test("ルーティンの会話だけに task_id で関連リンク・説明を更新するツールを渡す（#713）", async () => {
+  const { deps, routines, tasks, task, other, chats } = setup();
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  const routine = unwrap(
+    routines.create(
+      {
+        name: "タスク同期",
+        prompt: "関連リンクを同期",
+        frequency: "daily",
+        localStart: "2026-01-01T09:01",
+        timeZone: "Asia/Tokyo",
+        environmentId: null,
+        model: "default",
+      },
+      now,
+    ),
+  );
+  const run = unwrap(routines.runNow(routine.id, now, 123));
+  const chat = unwrap(chats.createChat({ id: run.id, cwd: "/tmp" }));
+  const ordinary = unwrap(chats.createChat({ cwd: "/tmp" }));
+  const servers = createTaskToolServers({
+    ...deps,
+    isRoutineChat: (id) => unwrap(routines.hasRun(id)),
+  });
+  const server = servers({ taskId: null, chatId: chat.id }).task;
+  const ordinaryServer = servers({ taskId: null, chatId: ordinary.id }).task;
+  expect(toolNamesOf(ordinaryServer)).toEqual([
+    "list_tasks",
+    "list_environments",
+    "read_task",
+    "create_task",
+    "create_tasks",
+    "update_task",
+    "list_threads",
+    "move_thread_to_task",
+  ]);
+  expect(toolNamesOf(server)).toEqual(
+    expect.arrayContaining([
+      "get_task",
+      "add_link",
+      "update_link",
+      "update_task",
+      "create_tasks",
+      "update_tasks",
+    ]),
+  );
+
+  const untouched = unwrap(tasks.getTask(task.id));
+  const add = await callTool(server, "add_link", {
+    task_id: other.id,
+    url: "https://example.com/items",
+    label: "同期元",
+  });
+  expect(add.isError).toBeUndefined();
+  const [link] = unwrap(tasks.listLinks(other.id));
+  if (link === undefined) throw new Error("関連リンクがありません");
+  const update = await callTool(server, "update_link", {
+    task_id: other.id,
+    id: link.id,
+    label: "外部の TODO",
+  });
+  expect(update.isError).toBeUndefined();
+  expect(unwrap(tasks.listLinks(other.id))[0]?.label).toBe("外部の TODO");
+  const change = await callTool(server, "update_task", {
+    task_id: other.id,
+    description: "外部の TODO から同期",
+  });
+  expect(change.isError).toBeUndefined();
+  const batch = await callTool(server, "update_tasks", {
+    tasks: [{ task_id: other.id, description: "同期済み" }],
+  });
+  expect(batch.isError).toBeUndefined();
+  const read = await callTool(server, "get_task", { task_id: other.id });
+  expect(read.content[0]?.text).toContain("同期済み");
+  expect(unwrap(tasks.getTask(task.id)).description).toBe(
+    untouched.description,
+  );
+});
 
 describe("会話のタスクのツールで、タスクを一覧・作成する（#436）", () => {
   test("タスクの会話には所属タスクのツールと一覧・作成のツールを、属さない会話には一覧・作成だけを渡す", () => {

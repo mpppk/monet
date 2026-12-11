@@ -54,9 +54,42 @@ const settingsOf = ({
   model,
 });
 
+const reserveManual = (
+  tx: Tx,
+  input: Pick<
+    typeof routineRuns.$inferInsert,
+    "routineId" | "scheduledAt" | "createdAt" | "ownerPid" | "settings"
+  >,
+) => {
+  if (isRunning(tx, input.routineId))
+    return inactive("前回の実行が終わっていません。");
+  return Result.succeed(
+    tx
+      .insert(routineRuns)
+      .values({
+        ...input,
+        id: crypto.randomUUID(),
+        manual: true,
+        status: "running",
+      })
+      .returning()
+      .get(),
+  );
+};
+
 export const createRoutineRepository = (db: Db) => ({
   list: () =>
     run(() => db.select().from(routines).orderBy(asc(routines.name)).all()),
+
+  hasRun: (id: string) =>
+    run(
+      () =>
+        db
+          .select({ id: routineRuns.id })
+          .from(routineRuns)
+          .where(eq(routineRuns.id, id))
+          .get() !== undefined,
+    ),
 
   history: (routineId: string) =>
     run(() =>
@@ -202,6 +235,32 @@ export const createRoutineRepository = (db: Db) => ({
       ),
     ),
 
+  runNow: (id: string, now: number, ownerPid: number) =>
+    Result.pipe(
+      run(() =>
+        db.transaction(
+          (tx) => {
+            const routine = tx
+              .select()
+              .from(routines)
+              .where(eq(routines.id, id))
+              .get();
+            if (routine === undefined)
+              return inactive("ルーティンが見つかりません。");
+            return reserveManual(tx, {
+              routineId: id,
+              scheduledAt: now,
+              createdAt: now,
+              ownerPid,
+              settings: settingsOf(routine),
+            });
+          },
+          { behavior: "immediate" },
+        ),
+      ),
+      Result.andThen((result) => result),
+    ),
+
   retry: (id: string, now: number, ownerPid: number) =>
     Result.pipe(
       run(() =>
@@ -220,24 +279,13 @@ export const createRoutineRepository = (db: Db) => ({
             ) {
               return inactive("この実行履歴からは再実行できません。");
             }
-            if (isRunning(tx, previous.routineId))
-              return inactive("前回の実行が終わっていません。");
-            return Result.succeed(
-              tx
-                .insert(routineRuns)
-                .values({
-                  id: crypto.randomUUID(),
-                  routineId: previous.routineId,
-                  scheduledAt: previous.scheduledAt,
-                  createdAt: now,
-                  manual: true,
-                  status: "running",
-                  ownerPid,
-                  settings: previous.settings,
-                })
-                .returning()
-                .get(),
-            );
+            return reserveManual(tx, {
+              routineId: previous.routineId,
+              scheduledAt: previous.scheduledAt,
+              createdAt: now,
+              ownerPid,
+              settings: previous.settings,
+            });
           },
           { behavior: "immediate" },
         ),

@@ -389,6 +389,64 @@ test("回答を質問ごとに開閉でき、生成中の開閉状態を保つ",
   await expect(streaming).toBeVisible();
 });
 
+test("ルーティンの今すぐ実行で別のタスクの関連リンクと説明を更新できる（#713）", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(45_000);
+  await open(page);
+  await createTask(page, "外部 TODO の同期先");
+  const taskUrl = page.url();
+  const taskId = new URL(taskUrl).pathname.split("/").at(-1);
+  const openRoutines = async () => {
+    await page.getByRole("button", { name: "設定", exact: true }).click();
+    await page
+      .getByRole("menuitem", { name: "ルーティン", exact: true })
+      .click();
+    return page.getByRole("dialog", { name: "ルーティン" });
+  };
+
+  const dialog = await openRoutines();
+  await dialog.getByRole("button", { name: "新しいルーティン" }).click();
+  await dialog
+    .getByRole("textbox", { name: "名前", exact: true })
+    .fill("外部 TODO を取り込む");
+  await dialog
+    .getByRole("textbox", { name: "プロンプト" })
+    .fill(`ルーティンの同期テスト: ${taskId}`);
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await dialog.getByRole("button", { name: "今すぐ実行" }).click();
+
+  const history = dialog.getByRole("region", { name: "実行履歴" });
+  await expect(history).toContainText("手動実行");
+  await expect(history).toContainText("承認待ち");
+  await testInfo.attach("ルーティンの手動実行と承認待ち", {
+    body: await dialog.screenshot(),
+    contentType: "image/png",
+  });
+  await history.getByRole("link", { name: "スレッドを開く" }).click();
+  const cards = page.getByRole("region", { name: "ツール実行の承認" });
+  for (const label of ["関連リンクを追加", "関連リンクを編集", "進捗を更新"]) {
+    const card = cards.filter({ hasText: label });
+    await expect(card).toContainText("外部 TODO の同期先");
+    await card.getByRole("button", { name: "許可", exact: true }).click();
+  }
+  await expect(
+    page.getByText("同期が完了しました。", { exact: true }),
+  ).toBeVisible();
+  await idle(page);
+  await page.goto(taskUrl);
+  await expect(
+    page.getByRole("link", { name: /^外部の TODO https:/ }),
+  ).toHaveAttribute("href", "https://example.com/todo");
+  await expect(
+    page.getByText("外部の TODO と同期済み", { exact: true }),
+  ).toBeVisible();
+  await testInfo.attach("同期先のタスクに反映された説明と関連リンク", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+});
+
 test("承認カードで許可・拒否でき、承認待ちがタブタイトルに出る", async ({
   page,
 }) => {

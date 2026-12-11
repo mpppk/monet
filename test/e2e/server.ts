@@ -65,6 +65,7 @@ import { createPreferencesRepository } from "../../src/db/preferences-repository
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import { createRecommendationFeedbackRepository } from "../../src/db/recommendation-feedback-repository.ts";
+import { createRoutineRepository } from "../../src/db/routine-repository.ts";
 import { createSearchRepository } from "../../src/db/search-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskAutoStartRepository } from "../../src/db/task-auto-start-repository.ts";
@@ -76,6 +77,7 @@ import { LinkContentFetchError } from "../../src/links/content.ts";
 import { createLinkPreviewService } from "../../src/links/preview.ts";
 import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
+import { createRoutineScheduler } from "../../src/routine/scheduler.ts";
 import { createAnswerNotifier } from "../../src/server/answer-notification.ts";
 import { createPresence } from "../../src/server/presence.ts";
 import { startServer } from "../../src/server/server.ts";
@@ -357,6 +359,7 @@ const writePageQa = createPageQaWriter({
 });
 // 同時に生成できる数の上限の表示を確かめるため、E2E では既定（10）より少なくする
 const registry = new RunnerRegistry({ maxConcurrent: E2E_MAX_CONCURRENT });
+const routineRepository = createRoutineRepository(opened.value.db);
 const chatService = createChatService({
   onAnswerUsage: usageRecorder.recordAnswer,
   chats,
@@ -379,6 +382,10 @@ const chatService = createChatService({
     environments,
     chats,
     workSummaries,
+    isRoutineChat: (id) => {
+      const found = routineRepository.hasRun(id);
+      return Result.isSuccess(found) && found.value;
+    },
     wiki,
     tags: createTagRepository(opened.value.db),
     // 「タスク作成時に作業を開始」を、会話のツールで作ったタスクにも適用する（#503）
@@ -664,6 +671,13 @@ const claude = createClaudeStatus(
   },
 );
 
+const routineScheduler = createRoutineScheduler({
+  repository: routineRepository,
+  chats,
+  chatService,
+  environments,
+  cwd: "/e2e",
+});
 const started = startServer({
   // Slack のアイコン（#297）。E2E では Slack に取りに行かず、テスト用の画像を返す
   slackIcon: createSlackIconCache({
@@ -734,6 +748,7 @@ const started = startServer({
     presence,
     wikiHistory,
     chatService,
+    routines: { repository: routineRepository, scheduler: routineScheduler },
     autoCompaction,
     approvals,
     claude,

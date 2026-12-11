@@ -3281,6 +3281,15 @@ export const router = {
           chatId,
         })),
       ),
+    runNow: base
+      .input(z.object({ id: z.string().uuid() }))
+      .handler(async ({ context, input }) => {
+        const started = await unwrapForOrpc(
+          routineServices(context).scheduler.runNow(input.id),
+          ERROR_CODES,
+        );
+        return { id: started.id };
+      }),
     retry: base
       .input(z.object({ id: z.string().uuid() }))
       .handler(async ({ context, input }) => {

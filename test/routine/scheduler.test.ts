@@ -102,6 +102,18 @@ const setup = (frequency: RoutineSchedule["frequency"] = "daily") => {
   };
 };
 
+test("今すぐ実行しても次の予定を移さず、同じルーティンを二重に起動しない", () => {
+  const { routine, repository, chats, scheduler, history, requests } = setup();
+  const entry = unwrap(scheduler.runNow(routine.id));
+  expect(entry.manual).toBe(true);
+  expect(requests[0]?.chatId).toBe(entry.id);
+  expect(unwrap(chats.getChatRow(entry.id)).title).toBe(routine.name);
+  expect(unwrap(repository.hasRun(entry.id))).toBe(true);
+  expect(unwrap(repository.list())[0]?.nextRunAt).toBe(routine.nextRunAt);
+  expect(Result.isFailure(scheduler.runNow(routine.id))).toBe(true);
+  expect(history()).toHaveLength(1);
+});
+
 test("日次・週次は夏時間が変わっても同じ現地時刻を使う", () => {
   const localStart = "2026-03-07T09:00";
   const timeZone = "America/New_York";

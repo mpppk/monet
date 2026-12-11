@@ -1482,6 +1482,38 @@ export const createScriptedQuery = (): QueryFunction => {
           ],
           0,
         );
+      } else if (text.startsWith("ルーティンの同期テスト: ")) {
+        const task_id = text.slice("ルーティンの同期テスト: ".length);
+        const write = async (name: string, input: Record<string, unknown>) =>
+          (
+            await options?.canUseTool?.(`mcp__task__${name}`, input, {
+              signal: signal ?? new AbortController().signal,
+              suggestions: [],
+              toolUseID: `toolu_${crypto.randomUUID()}`,
+              requestId: crypto.randomUUID(),
+            })
+          )?.behavior === "allow";
+        const add = {
+          task_id,
+          url: "https://example.com/todo",
+          label: "同期元",
+        };
+        if (await write("add_link", add))
+          yield* toolCall("task", "add_link", add);
+        const read = yield* toolCall("task", "get_task", {
+          task_id,
+          format: "json",
+        });
+        const id = JSON.parse(read ?? "{}").links?.[0]?.id;
+        const edit = { task_id, id, label: "外部の TODO" };
+        if (id !== undefined && (await write("update_link", edit))) {
+          yield* toolCall("task", "update_link", edit);
+        }
+        const update = { task_id, description: "外部の TODO と同期済み" };
+        if (await write("update_task", update)) {
+          yield* toolCall("task", "update_task", update);
+        }
+        yield* textMessage(["同期が完了しました。"], 0);
       } else if (text.includes("タスクのツールを確かめて")) {
         // 渡されたタスクのツールの名前を並べる（#494。移したあとに所属タスクのツールが渡ることの確認用）
         const server = options?.mcpServers?.task as
