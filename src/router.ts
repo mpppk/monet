@@ -28,6 +28,8 @@ import {
   evaluationReplacement,
   suggestEvaluationReplacements,
 } from "./chat/evaluation-redaction.ts";
+import { originalAnswerOf } from "./chat/evaluation-replay.ts";
+import type { EvaluationRuns } from "./chat/evaluation-runs.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
@@ -60,6 +62,7 @@ import {
   AGENT_IDS,
   type AgentId,
   type ChatRow,
+  type EvaluationCaseRow,
   type MessageRow,
   RECOMMENDATION_KINDS,
   TASK_STATUSES,
@@ -232,6 +235,7 @@ export type RouterContext = {
     | {
         repository: EvaluationCaseRepository;
         generateEntities: (prompt: string) => Promise<string>;
+        runs?: EvaluationRuns;
       }
     | undefined;
   /** スヌーズの終了日時の候補（#445）。無ければ候補を出さない。 */
@@ -859,6 +863,49 @@ const evaluationServices = (context: RouterContext) => {
       message: "評価ケースを利用できません。",
     });
   return context.evaluationCases;
+};
+
+const evaluationRunCount = z.number().int().min(1).max(10).default(3);
+
+const requireEvaluationCase = async (context: RouterContext, id: string) => {
+  const row = await unwrapForOrpc(
+    evaluationServices(context).repository.get(id),
+    ERROR_CODES,
+  );
+  if (row === undefined)
+    throw new ORPCError("NOT_FOUND", {
+      message: "評価ケースが見つかりません。",
+    });
+  return row;
+};
+
+const requireEvaluationRuns = (context: RouterContext) => {
+  const runs = evaluationServices(context).runs;
+  if (runs === undefined)
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "評価ケースを再実行できません。",
+    });
+  return runs;
+};
+
+const startEvaluation = async (
+  context: RouterContext,
+  entry: EvaluationCaseRow,
+  count: number,
+) => {
+  const runs = requireEvaluationRuns(context);
+  const { cwd } = entry.snapshot.context;
+  const environment =
+    entry.environmentId === null
+      ? undefined
+      : await unwrapForOrpc(
+          context.environments.getEnvironment(entry.environmentId),
+          ERROR_CODES,
+        );
+  const directory = isDirectoryOnDisk(cwd)
+    ? cwd
+    : (environment?.directories[0] ?? cwd);
+  return unwrapForOrpc(runs.start(entry, directory, count), ERROR_CODES);
 };
 
 const evaluationSource = async (
@@ -3595,6 +3642,64 @@ export const router = {
       }),
   },
   evaluationCases: {
+    runs: base
+      .input(z.object({ id: z.string() }))
+      .handler(async ({ context, input }) => {
+        const entry = await requireEvaluationCase(context, input.id);
+        return {
+          runs: await unwrapForOrpc(
+            requireEvaluationRuns(context).list(entry.id),
+            ERROR_CODES,
+          ),
+          question: entry.snapshot.question.text,
+          originalAnswer: originalAnswerOf(entry.snapshot),
+        };
+      }),
+    run: base
+      .input(z.object({ id: z.string(), count: evaluationRunCount }))
+      .handler(async ({ context, input }) => {
+        const entry = await requireEvaluationCase(context, input.id);
+        if (entry.snapshot.context.agent !== "claude-code")
+          throw new ORPCError("BAD_REQUEST", {
+            message: "再実行は Claude Code の会話に対応しています。",
+          });
+        const started = await startEvaluation(context, entry, input.count);
+        if (started === undefined)
+          throw new ORPCError("CONFLICT", {
+            message: "この評価ケースは再実行中です。",
+          });
+        return { id: started.id };
+      }),
+    runAll: base
+      .input(
+        z.object({
+          environmentId: z.string().nullable(),
+          count: evaluationRunCount,
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const repository = evaluationServices(context).repository;
+        const cases = await unwrapForOrpc(
+          repository.list(input.environmentId),
+          ERROR_CODES,
+        );
+        let started = 0;
+        let busy = 0;
+        let unsupported = 0;
+        for (const item of cases) {
+          if (item.agent !== "claude-code") {
+            unsupported++;
+            continue;
+          }
+          const entry = await requireEvaluationCase(context, item.id);
+          if (
+            (await startEvaluation(context, entry, input.count)) === undefined
+          )
+            busy++;
+          else started++;
+        }
+        return { started, busy, unsupported };
+      }),
     list: base
       .input(z.object({ environmentId: z.string().nullable() }))
       .handler(({ context, input }) =>

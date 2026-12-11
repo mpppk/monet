@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { EvaluationRunDetails } from "./evaluation-run-details.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
 
@@ -260,6 +261,10 @@ export const EvaluationCaseList = ({
   const [items, setItems] = useState<EvaluationCase[]>();
   const [editing, setEditing] = useState<EvaluationCase>();
   const [error, setError] = useState<string>();
+  const [opened, setOpened] = useState<EvaluationCase>();
+  const [batchCount, setBatchCount] = useState("3");
+  const [batchStarting, setBatchStarting] = useState(false);
+  const [batchOutcome, setBatchOutcome] = useState<string>();
 
   useEffect(() => {
     if (editing !== undefined) return;
@@ -278,6 +283,43 @@ export const EvaluationCaseList = ({
       active = false;
     };
   }, [api, editing, environmentId]);
+
+  const runBatch = async () => {
+    setBatchStarting(true);
+    setBatchOutcome(undefined);
+    setError(undefined);
+    try {
+      const { started, busy, unsupported } = await api.runAll({
+        environmentId,
+        count: Number(batchCount),
+      });
+      setBatchOutcome(
+        [
+          `${started} 件の再実行を受け付けました。`,
+          busy > 0 ? `${busy} 件は実行中です。` : "",
+          unsupported > 0
+            ? `${unsupported} 件は Claude Code 以外の会話です。`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBatchStarting(false);
+    }
+  };
+
+  if (opened !== undefined) {
+    return (
+      <EvaluationRunDetails
+        api={api}
+        item={opened}
+        onClose={() => setOpened(undefined)}
+      />
+    );
+  }
 
   if (editing !== undefined) {
     return (
@@ -305,7 +347,11 @@ export const EvaluationCaseList = ({
         <select
           className="rounded-md border bg-background px-3 py-2"
           value={environmentId ?? ""}
-          onChange={(event) => setEnvironmentId(event.target.value || null)}
+          disabled={batchStarting}
+          onChange={(event) => {
+            setEnvironmentId(event.target.value || null);
+            setBatchOutcome(undefined);
+          }}
         >
           <option value="">環境未設定</option>
           {environments.map((environment) => (
@@ -315,28 +361,65 @@ export const EvaluationCaseList = ({
           ))}
         </select>
       </label>
-      {error !== undefined ? (
+      {items?.some(({ agent }) => agent === "claude-code") && (
+        <form
+          className="flex items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void runBatch();
+          }}
+        >
+          <label className="grid gap-1 text-sm">
+            ケースごとの回数
+            <input
+              type="number"
+              min={1}
+              max={10}
+              required
+              className="w-24 rounded-md border bg-background px-2 py-1.5"
+              value={batchCount}
+              onChange={(event) => setBatchCount(event.target.value)}
+            />
+          </label>
+          <Button type="submit" variant="outline" disabled={batchStarting}>
+            まとめて再実行
+          </Button>
+        </form>
+      )}
+      {batchOutcome !== undefined && (
+        <p role="status" className="text-muted-foreground text-sm">
+          {batchOutcome}
+        </p>
+      )}
+      {error !== undefined && (
         <p role="alert" className="text-destructive text-sm">
           {error}
         </p>
-      ) : items === undefined ? (
+      )}
+      {items === undefined && error === undefined ? (
         <p role="status" className="text-muted-foreground text-sm">
           読み込み中…
         </p>
-      ) : items.length === 0 ? (
+      ) : items?.length === 0 ? (
         <p className="text-muted-foreground text-sm">
           この環境に評価ケースはありません。
         </p>
       ) : (
         <ul className="grid gap-2">
-          {items.map((item) => (
+          {items?.map((item) => (
             <li
               key={item.id}
               className="flex items-start gap-2 rounded-md border p-3"
             >
               <FlaskConical className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">
-                <p className="break-words font-medium text-sm">{item.name}</p>
+                <button
+                  type="button"
+                  className="break-words text-left font-medium text-sm hover:underline"
+                  onClick={() => setOpened(item)}
+                >
+                  {item.name}
+                </button>
                 <p className="break-words text-muted-foreground text-sm">
                   {item.expected}
                 </p>

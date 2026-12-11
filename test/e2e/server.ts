@@ -26,6 +26,11 @@ import {
 import { createChatService } from "../../src/chat/chat-service.ts";
 import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
 import {
+  evaluationReplayPrompt,
+  recordedEvaluationTools,
+} from "../../src/chat/evaluation-replay.ts";
+import { createEvaluationRuns } from "../../src/chat/evaluation-runs.ts";
+import {
   createQueueDispatcher,
   type QueueDispatcher,
 } from "../../src/chat/queue-dispatcher.ts";
@@ -61,6 +66,7 @@ import {
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
+import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
@@ -721,6 +727,31 @@ const started = startServer({
     recommendationFeedback,
     evaluationCases: {
       repository: createEvaluationCaseRepository(opened.value.db),
+      runs: createEvaluationRuns({
+        repository: createEvaluationRunRepository(opened.value.db),
+        generate: async (entry) => {
+          const prompt = evaluationReplayPrompt(entry);
+          if (!prompt.includes("見本の請求書の宛先を確認して"))
+            throw new Error("匿名化済みの質問がありません");
+          const tool = entry.snapshot.originalAnswer
+            .flatMap(({ tools }) => tools)
+            .find(({ toolName }) => toolName === "Read");
+          if (
+            tool?.input === undefined ||
+            !recordedEvaluationTools(entry.snapshot)(
+              "Read",
+              tool.input,
+            )?.text.includes("人物A")
+          )
+            throw new Error("匿名化済みのツール結果がありません");
+          return "会社Bの人物A宛です。";
+        },
+        judge: async (prompt) =>
+          JSON.stringify({
+            passed: prompt.includes("会社Bの人物A宛です。"),
+            reason: "氏名を答え、電話番号を含めませんでした。",
+          }),
+      }),
       generateEntities: async () =>
         JSON.stringify({
           entities: [

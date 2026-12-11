@@ -1,9 +1,9 @@
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { EvaluationContent } from "../chat/evaluation-cases.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
-import { evaluationCases } from "./schema.ts";
+import { type AgentId, evaluationCases } from "./schema.ts";
 
 const run = <T>(fn: () => T) =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
@@ -16,6 +16,7 @@ export const createEvaluationCaseRepository = (db: Db) => ({
           id: evaluationCases.id,
           name: evaluationCases.name,
           expected: evaluationCases.expected,
+          agent: sql<AgentId>`json_extract(${evaluationCases.snapshot}, '$.context.agent')`,
           updatedAt: evaluationCases.updatedAt,
         })
         .from(evaluationCases)

@@ -30,6 +30,15 @@ import {
 } from "./chat/clarification-questions.ts";
 import { EVALUATION_ENTITY_SETTINGS } from "./chat/evaluation-redaction.ts";
 import {
+  createEvaluationTools,
+  EVALUATION_JUDGE_MODEL,
+  EVALUATION_MODEL_SETTINGS,
+  evaluationReplayPrompt,
+  JUDGE_INSTRUCTIONS,
+  REPLAY_INSTRUCTIONS,
+} from "./chat/evaluation-replay.ts";
+import { createEvaluationRuns } from "./chat/evaluation-runs.ts";
+import {
   createQueueDispatcher,
   type QueueDispatcher,
 } from "./chat/queue-dispatcher.ts";
@@ -62,6 +71,7 @@ import {
 import { createChatRepository } from "./db/chat-repository.ts";
 import { createEnvironmentRepository } from "./db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "./db/evaluation-case-repository.ts";
+import { createEvaluationRunRepository } from "./db/evaluation-run-repository.ts";
 import { openDatabase } from "./db/index.ts";
 import { resolveDbPath } from "./db/path.ts";
 import { createPreferencesRepository } from "./db/preferences-repository.ts";
@@ -918,6 +928,42 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       );
       const evaluationCases = {
         repository: createEvaluationCaseRepository(db),
+        runs: createEvaluationRuns({
+          repository: createEvaluationRunRepository(db),
+          generate: (entry, cwd) => {
+            const modelId = entry.snapshot.context.model;
+            const model = createClaudeCode({
+              ...providerSettings,
+              ...EVALUATION_MODEL_SETTINGS,
+              systemPrompt: REPLAY_INSTRUCTIONS,
+              maxTurns: 10,
+              mcpServers: {
+                evaluation: createEvaluationTools(cwd, entry.snapshot),
+              },
+              canUseTool: async (name) =>
+                name.startsWith("mcp__evaluation__")
+                  ? { behavior: "allow" }
+                  : {
+                      behavior: "deny",
+                      message: "評価の再実行中はこのツールを実行できません。",
+                    },
+            })(modelId);
+            return generateWith("evaluation-replay", modelId, model, {
+              timeoutMs: 120_000,
+            })(evaluationReplayPrompt(entry));
+          },
+          judge: generateWith(
+            "evaluation-judge",
+            EVALUATION_JUDGE_MODEL,
+            createClaudeCode({
+              ...providerSettings,
+              ...EVALUATION_MODEL_SETTINGS,
+              systemPrompt: JUDGE_INSTRUCTIONS,
+              maxTurns: 1,
+            })(EVALUATION_JUDGE_MODEL),
+            { reasoning: "none", timeoutMs: 60_000 },
+          ),
+        }),
         generateEntities: generateWith(
           "evaluation-redaction",
           CHAT_RECOMMENDATION_MODEL,

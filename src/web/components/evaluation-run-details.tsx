@@ -1,0 +1,220 @@
+import { useEffect, useState } from "react";
+import type { ApiClient } from "../lib/orpc.ts";
+import { Button } from "./ui/button.tsx";
+import { Dialog } from "./ui/dialog.tsx";
+
+type EvaluationApi = ApiClient["evaluationCases"];
+type History = Awaited<ReturnType<EvaluationApi["runs"]>>;
+type Case = Awaited<ReturnType<EvaluationApi["list"]>>[number];
+
+export const EvaluationRunDetails = ({
+  api,
+  item,
+  onClose,
+}: {
+  api: EvaluationApi;
+  item: Case;
+  onClose: () => void;
+}) => {
+  const [history, setHistory] = useState<History>();
+  const [error, setError] = useState<string>();
+  const [count, setCount] = useState("3");
+  const [starting, setStarting] = useState(false);
+  const [started, setStarted] = useState<string>();
+  const running =
+    history?.runs.some(({ status }) => status === "running") ?? false;
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const result = await api.runs({ id: item.id });
+        if (!active) return;
+        setHistory(result);
+        if (
+          result.runs.some(({ status }) => status === "running") ||
+          (started !== undefined &&
+            !result.runs.some(({ id }) => id === started))
+        ) {
+          timer = setTimeout(() => {
+            void poll();
+          }, 1_000);
+        }
+      } catch (cause) {
+        if (active)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "実行履歴を取得できませんでした。",
+          );
+      }
+    };
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [api, item.id, started]);
+
+  const start = async () => {
+    setStarting(true);
+    setError(undefined);
+    try {
+      setStarted((await api.run({ id: item.id, count: Number(count) })).id);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "再実行を始められませんでした。",
+      );
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const waiting =
+    started !== undefined && !history?.runs.some(({ id }) => id === started);
+  const busy = starting || running || waiting;
+  return (
+    <Dialog
+      open
+      title={item.name}
+      className="max-w-2xl"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <p className="text-muted-foreground text-sm">{item.expected}</p>
+      {history !== undefined && (
+        <details className="rounded-md border p-3 text-sm">
+          <summary className="cursor-pointer">保存した質問と回答</summary>
+          <p className="mt-2 font-medium">質問</p>
+          <p className="break-words whitespace-pre-wrap">{history.question}</p>
+          <p className="mt-2 font-medium">修正前の回答</p>
+          <p className="break-words whitespace-pre-wrap">
+            {history.originalAnswer}
+          </p>
+        </details>
+      )}
+      {item.agent === "claude-code" ? (
+        <form
+          className="flex items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void start();
+          }}
+        >
+          <label className="grid gap-1 text-sm">
+            再実行の回数
+            <input
+              type="number"
+              min={1}
+              max={10}
+              required
+              className="w-24 rounded-md border bg-background px-2 py-1.5"
+              value={count}
+              onChange={(event) => setCount(event.target.value)}
+            />
+          </label>
+          <Button type="submit" disabled={busy}>
+            {busy ? "再実行中…" : "再実行"}
+          </Button>
+        </form>
+      ) : (
+        <p className="text-muted-foreground text-sm">
+          再実行は Claude Code の会話に対応しています。
+        </p>
+      )}
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      )}
+      {history === undefined && error === undefined && (
+        <p role="status" className="text-muted-foreground text-sm">
+          読み込み中…
+        </p>
+      )}
+      {history?.runs.length === 0 && (
+        <p className="text-muted-foreground text-sm">実行履歴はありません。</p>
+      )}
+      {(history?.runs.length ?? 0) > 0 && (
+        <ol aria-label="実行履歴" className="grid gap-2">
+          {history?.runs.map((run) => {
+            const passed = run.attempts.filter(
+              (attempt) => "passed" in attempt && attempt.passed,
+            ).length;
+            const errors = run.attempts.filter(
+              (attempt) => "error" in attempt,
+            ).length;
+            return (
+              <li key={run.id} className="rounded-md border p-3 text-sm">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <time dateTime={run.createdAt.toISOString()}>
+                    {run.createdAt.toLocaleString()}
+                  </time>
+                  <span role="status" className="font-medium">
+                    {passed} / {run.requested} 件合格
+                    {run.status === "running"
+                      ? "（再実行中）"
+                      : run.status === "interrupted"
+                        ? "（中断）"
+                        : ""}
+                  </span>
+                </div>
+                <p className="text-muted-foreground">
+                  コミット{" "}
+                  {run.gitCommit === null ? (
+                    "不明"
+                  ) : (
+                    <code title={run.gitCommit}>
+                      {run.gitCommit.slice(0, 12)}
+                    </code>
+                  )}
+                  {errors > 0 && ` ・ エラー ${errors} 件`}
+                </p>
+                {run.expected !== item.expected && (
+                  <p className="mt-1 text-muted-foreground">
+                    実行時の評価基準 {run.expected}
+                  </p>
+                )}
+                {run.attempts.map((attempt, index) => (
+                  <details key={attempt.id} className="mt-2 border-t pt-2">
+                    <summary className="cursor-pointer">
+                      再実行 {index + 1} ・{" "}
+                      {"error" in attempt
+                        ? "エラー"
+                        : attempt.passed
+                          ? "合格"
+                          : "不合格"}
+                    </summary>
+                    <p className="mt-2 break-words whitespace-pre-wrap">
+                      {"error" in attempt ? attempt.error : attempt.reason}
+                    </p>
+                    {attempt.answer !== "" && (
+                      <>
+                        <p className="mt-2 font-medium">回答</p>
+                        <p className="break-words whitespace-pre-wrap">
+                          {attempt.answer}
+                        </p>
+                      </>
+                    )}
+                  </details>
+                ))}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        className="justify-self-end"
+        onClick={onClose}
+      >
+        一覧に戻る
+      </Button>
+    </Dialog>
+  );
+};
