@@ -71,6 +71,22 @@ export const createCodexWriterFixture = () => {
                 },
               },
             });
+            send({
+              method: "thread/tokenUsage/updated",
+              params: {
+                threadId,
+                turnId: turn.id,
+                tokenUsage: {
+                  last: {
+                    inputTokens: 2_048,
+                    cachedInputTokens: 0,
+                    cacheWriteInputTokens: 1_536,
+                    outputTokens: 16,
+                    reasoningOutputTokens: 0,
+                  },
+                },
+              },
+            });
             send({ method: "turn/completed", params: { threadId, turn } });
             break;
           }

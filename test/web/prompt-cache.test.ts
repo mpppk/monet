@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ChatUIMessage } from "../../src/chat/chat-service.ts";
 import type { PromptCacheObservation } from "../../src/provider/map-stream.ts";
 import {
+  estimateFromObservations,
   estimatePromptCache,
   formatRemaining,
   promptCacheBreakdown,
@@ -111,6 +112,29 @@ describe("estimatePromptCache", () => {
       expect(estimatePromptCache(messages, model).state).toBe("unknown");
     }
   });
+});
+
+test("Codex の読み込み・書き込みのどちらかを観測すると5分を目安にする", () => {
+  const cache = { source: "codex" as const, observedAt: 1_000 };
+  for (const tokens of [{ cacheReadTokens: 1 }, { cacheWriteTokens: 1 }]) {
+    expect(
+      estimateFromObservations(
+        [{ cache: { ...cache, ...tokens }, model: "gpt" }],
+        "gpt",
+      ),
+    ).toMatchObject({ state: "active", expiresAt: 301_000 });
+  }
+  expect(
+    estimateFromObservations(
+      [
+        {
+          cache: { ...cache, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          model: "gpt",
+        },
+      ],
+      "gpt",
+    ).state,
+  ).toBe("unknown");
 });
 
 test("formatRemaining", () => {

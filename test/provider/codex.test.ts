@@ -204,6 +204,7 @@ describe("Codex の LanguageModel（#265）", () => {
                 last: {
                   inputTokens: 10,
                   cachedInputTokens: 4,
+                  cacheWriteInputTokens: 3,
                   outputTokens: 3,
                   reasoningOutputTokens: 1,
                 },
@@ -248,7 +249,8 @@ describe("Codex の LanguageModel（#265）", () => {
             observedAt: expect.any(Number),
             model: "gpt-test",
             cacheReadTokens: 4,
-            uncachedInputTokens: 6,
+            cacheWriteTokens: 3,
+            uncachedInputTokens: 3,
           },
         },
       },

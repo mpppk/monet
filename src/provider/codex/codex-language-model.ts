@@ -377,6 +377,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
                       last?: {
                         inputTokens?: number;
                         cachedInputTokens?: number;
+                        cacheWriteInputTokens?: number;
                         outputTokens?: number;
                         reasoningOutputTokens?: number;
                       };
@@ -390,9 +391,14 @@ export class CodexLanguageModel implements LanguageModelV4 {
                   noCache:
                     last.inputTokens === undefined
                       ? undefined
-                      : last.inputTokens - (last.cachedInputTokens ?? 0),
+                      : Math.max(
+                          0,
+                          last.inputTokens -
+                            (last.cachedInputTokens ?? 0) -
+                            (last.cacheWriteInputTokens ?? 0),
+                        ),
                   cacheRead: last.cachedInputTokens,
-                  cacheWrite: undefined,
+                  cacheWrite: last.cacheWriteInputTokens,
                 },
                 outputTokens: {
                   total: last.outputTokens,
@@ -410,6 +416,9 @@ export class CodexLanguageModel implements LanguageModelV4 {
                 ...(last.cachedInputTokens === undefined
                   ? {}
                   : { cacheReadTokens: last.cachedInputTokens }),
+                ...(last.cacheWriteInputTokens === undefined
+                  ? {}
+                  : { cacheWriteTokens: last.cacheWriteInputTokens }),
                 ...(usage.inputTokens.noCache === undefined
                   ? {}
                   : { uncachedInputTokens: usage.inputTokens.noCache }),
