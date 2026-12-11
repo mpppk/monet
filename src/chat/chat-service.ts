@@ -75,7 +75,10 @@ import type { ChatRunner } from "./chat-runner.ts";
 import { CHROME_RETURN_TAB_INSTRUCTIONS } from "./chrome-return-tab.ts";
 import { type AnswerCitations, CITATION_INSTRUCTIONS } from "./citations.ts";
 import { toContextUsage } from "./context-usage.ts";
-import { toUserErrorMessage } from "./error-messages.ts";
+import {
+  isClaudeResumeAnchorMissing,
+  toUserErrorMessage,
+} from "./error-messages.ts";
 import {
   isWikiPageQuote,
   type NoteRefData,
@@ -186,6 +189,7 @@ export type ChatMessageMetadata = {
 export type ChatDataParts = {
   "agent-switch": AgentSwitchData;
   "codex-writer-conflict": { message: string };
+  "claude-resume-anchor-missing": { message: string };
   /** この回答の処理中にツールで保存した変更（#673）。 */
   "task-change": TaskChange;
   /** ツール実行の承認要求（id は approvalId。状態が変わると同じ id で上書きする）。 */
@@ -768,6 +772,12 @@ export const createChatService = (deps: {
                 if (error instanceof CodexResumeBusyError) {
                   writer.write({
                     type: "data-codex-writer-conflict",
+                    data: { message },
+                  });
+                }
+                if (isClaudeResumeAnchorMissing(error)) {
+                  writer.write({
+                    type: "data-claude-resume-anchor-missing",
                     data: { message },
                   });
                 }

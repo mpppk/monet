@@ -284,6 +284,22 @@ export const createScriptedQuery = (): QueryFunction => {
           }
         }
       }
+      if (
+        text === "再開位置を失った会話を検証" &&
+        options?.resumeSessionAt !== undefined
+      ) {
+        yield {
+          ...base,
+          type: "result",
+          subtype: "error_during_execution",
+          errors: [
+            `No message found with message.uuid of: ${options.resumeSessionAt}`,
+          ],
+          is_error: true,
+          uuid: crypto.randomUUID(),
+        } as unknown as SDKMessage;
+        return;
+      }
       const cited = [
         ...reference.matchAll(/<wiki-page id="([^"]+)" title="([^"]+)"/g),
       ].map(([, id]) => `[出典](wiki:${id})`);
