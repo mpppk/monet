@@ -273,6 +273,7 @@ const approvals = createApprovalBroker({
   },
   describe: describeTaskToolApproval({ tasks, environments, chats }),
 });
+const writerFixture = createCodexWriterFixture();
 const query = createScriptedQuery();
 // Claude Desktop で開くと、Desktop で質問と回答を 1 組足したことにする（#244）
 const sessions = createFakeSessions(chats);
@@ -362,7 +363,6 @@ const writePageQa = createPageQaWriter({
 });
 // 同時に生成できる数の上限の表示を確かめるため、E2E では既定（10）より少なくする
 const registry = new RunnerRegistry({ maxConcurrent: E2E_MAX_CONCURRENT });
-const writerFixture = createCodexWriterFixture();
 const chatService = createChatService({
   onAnswerUsage: usageRecorder.recordAnswer,
   chats,
