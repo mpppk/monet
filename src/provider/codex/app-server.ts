@@ -15,6 +15,14 @@ export class CodexAppServerError extends ErrorFactory({
   fields: ErrorFactory.fields<{ detail: string }>(),
 }) {}
 
+/** thread/resume が turn/start より前に書き込みの競合で拒否された。 */
+export class CodexResumeBusyError extends ErrorFactory({
+  name: "CodexResumeBusyError",
+  message: () =>
+    "Codex の thread/resume が、書き込み中のスレッドを開けませんでした。",
+  fields: ErrorFactory.fields<Record<never, never>>(),
+}) {}
+
 /** App Server のプロセス（テストでは差し替える）。 */
 export type AppServerProcess = {
   write: (line: string) => void;
@@ -133,6 +141,10 @@ export class CodexAppServer {
   /** 通知を送る（initialized など）。 */
   notify(method: string, params?: unknown): void {
     this.send(params === undefined ? { method } : { method, params });
+  }
+
+  get exited(): AppServerProcess["exited"] {
+    return this.process.exited;
   }
 
   close(): void {

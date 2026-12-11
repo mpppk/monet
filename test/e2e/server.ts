@@ -75,6 +75,7 @@ import { createWikiHistoryRepository } from "../../src/db/wiki-history-repositor
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import { LinkContentFetchError } from "../../src/links/content.ts";
 import { createLinkPreviewService } from "../../src/links/preview.ts";
+import { createCodex } from "../../src/provider/codex/codex-language-model.ts";
 import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
 import { createRoutineScheduler } from "../../src/routine/scheduler.ts";
@@ -163,6 +164,10 @@ import {
   TERM_EXTRACTION_SETTINGS,
 } from "../../src/wiki/terms.ts";
 import { createWikiToolServers } from "../../src/wiki/tools.ts";
+import {
+  CODEX_WRITER_FIXTURE_MODEL,
+  createCodexWriterFixture,
+} from "../helpers/codex-writer-fixture.ts";
 import { TEST_AGENTS } from "../helpers/context.ts";
 import { createFakeSessions } from "../helpers/fake-sessions.ts";
 import { createScriptedQuery } from "./scripted-query.ts";
@@ -270,6 +275,7 @@ const approvals = createApprovalBroker({
   },
   describe: describeTaskToolApproval({ tasks, environments, chats }),
 });
+const writerFixture = createCodexWriterFixture();
 const query = createScriptedQuery();
 // Claude Desktop で開くと、Desktop で質問と回答を 1 組足したことにする（#244）
 const sessions = createFakeSessions(chats);
@@ -366,17 +372,19 @@ const chatService = createChatService({
   registry,
   approvals,
   languageModel: (modelId, options) =>
-    createClaudeCode({
-      cwd: "/e2e",
-      query,
-      onRateLimit:
-        options?.agent === "codex"
-          ? () => {
-              codexRateLimitStep += 1;
-            }
-          : onRateLimit,
-      ...options,
-    })(modelId),
+    modelId === CODEX_WRITER_FIXTURE_MODEL && options.agent === "codex"
+      ? createCodex({ spawn: writerFixture.spawn })(modelId)
+      : createClaudeCode({
+          cwd: "/e2e",
+          query,
+          onRateLimit:
+            options?.agent === "codex"
+              ? () => {
+                  codexRateLimitStep += 1;
+                }
+              : onRateLimit,
+          ...options,
+        })(modelId),
   taskTools: createTaskToolServers({
     tasks,
     environments,

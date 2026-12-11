@@ -651,6 +651,12 @@ const MessageView = ({
             }
           />
         );
+      case "data-codex-writer-conflict":
+        return (
+          <p key={i} className="text-destructive text-sm" role="alert">
+            {part.data.message}
+          </p>
+        );
       case "data-subagent":
         return <SubagentStatusCard key={part.data.id} subagent={part.data} />;
       default:
@@ -824,7 +830,11 @@ const MessageView = ({
               onClick={onRegenerate}
             >
               <RotateCcw className="size-3.5" />
-              再生成
+              {message.parts.some(
+                (part) => part.type === "data-codex-writer-conflict",
+              )
+                ? "再試行"
+                : "再生成"}
             </Button>
           )}
           {branch}
@@ -3488,11 +3498,18 @@ export const ChatView = ({
                 onClose={() => setDesktopNotice(undefined)}
               />
             )}
-            {error !== undefined && (
-              <p className="text-destructive text-sm" role="alert">
-                {error.message}
-              </p>
-            )}
+            {error !== undefined &&
+              !messages
+                .at(-1)
+                ?.parts.some(
+                  (part) =>
+                    part.type === "data-codex-writer-conflict" &&
+                    part.data.message === error.message,
+                ) && (
+                <p className="text-destructive text-sm" role="alert">
+                  {error.message}
+                </p>
+              )}
           </div>
         </div>
         <div ref={composerArea} className="px-4 pt-2 pb-3">

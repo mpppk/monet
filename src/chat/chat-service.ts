@@ -27,6 +27,7 @@ import {
   isDirectoryOnDisk,
 } from "../environment/directories.ts";
 import type { StdioMcpServer } from "../mcp/command.ts";
+import { CodexResumeBusyError } from "../provider/codex/app-server.ts";
 import {
   legacyCodexAnchors,
   type ReadLegacyCodexTurns,
@@ -184,6 +185,7 @@ export type ChatMessageMetadata = {
 
 export type ChatDataParts = {
   "agent-switch": AgentSwitchData;
+  "codex-writer-conflict": { message: string };
   /** この回答の処理中にツールで保存した変更（#673）。 */
   "task-change": TaskChange;
   /** ツール実行の承認要求（id は approvalId。状態が変わると同じ id で上書きする）。 */
@@ -762,7 +764,14 @@ export const createChatService = (deps: {
               sendReasoning: true,
               onError: (error) => {
                 failed = true;
-                return toUserErrorMessage(error);
+                const message = toUserErrorMessage(error);
+                if (error instanceof CodexResumeBusyError) {
+                  writer.write({
+                    type: "data-codex-writer-conflict",
+                    data: { message },
+                  });
+                }
+                return message;
               },
               messageMetadata: ({ part }) => {
                 if (part.type === "start") {
@@ -945,6 +954,35 @@ export const createChatService = (deps: {
       });
     });
 
+  const continueChat = (
+    chat: ChatRow,
+    parts: ChatUIMessage["parts"],
+    messages: MessageRow[],
+    context: WikiContext | undefined,
+  ): Result.Result<ChatRunner, SendError> => {
+    const handoff =
+      chat.sessionId === null &&
+      messages.some((message) => agentSwitchIn(message) !== undefined)
+        ? handoffHistory(messages)
+        : undefined;
+    const summaries =
+      handoff === undefined ? pendingBranchSummaries(messages) : [];
+    return startGeneration({
+      chatId: chat.id,
+      agent: chat.agent,
+      model: chat.model,
+      effort: (chat.effort as Effort | null) ?? null,
+      ...resumeOf(chat),
+      handoff,
+      content: withBranchSummaries(summaries, parts),
+      taskId: chat.taskId,
+      wikiPageId: chat.wikiPageId,
+      ...workspaceOf(chat),
+      question: textOf(parts),
+      context,
+    });
+  };
+
   const sendToChat = (
     chat: ChatRow,
     input: Omit<SendInput, "chatId">,
@@ -955,13 +993,6 @@ export const createChatService = (deps: {
     const history = chats.getChat(chat.id);
     if (Result.isFailure(history)) return history;
     const messages = history.value.messages;
-    const handoff =
-      chat.sessionId === null &&
-      messages.some((message) => agentSwitchIn(message) !== undefined)
-        ? handoffHistory(messages)
-        : undefined;
-    const summaries =
-      handoff === undefined ? pendingBranchSummaries(messages) : [];
     return Result.pipe(
       chats.updateChat(chat.id, {
         ...(input.model === undefined ? {} : { model: input.model }),
@@ -986,20 +1017,7 @@ export const createChatService = (deps: {
         }
       }),
       Result.andThen((chat) =>
-        startGeneration({
-          chatId: chat.id,
-          agent: chat.agent,
-          model: chat.model,
-          effort: (chat.effort as Effort | null) ?? null,
-          ...resumeOf(chat),
-          handoff,
-          content: withBranchSummaries(summaries, input.message.parts),
-          taskId: chat.taskId,
-          wikiPageId: chat.wikiPageId,
-          ...workspaceOf(chat),
-          question: textOf(input.message.parts),
-          context,
-        }),
+        continueChat(chat, input.message.parts, messages, context),
       ),
       Result.inspect((runner) => trackStatus(runner)),
     );
@@ -1350,6 +1368,31 @@ export const createChatService = (deps: {
         const user = messages[index];
         if (user === undefined) {
           return Result.fail(new NothingToRegenerateError());
+        }
+        const rejected = messages[index + 1];
+        if (
+          chat.agent === "codex" &&
+          chat.sessionId !== null &&
+          rejected !== undefined &&
+          index + 2 === messages.length &&
+          (rejected.parts as ChatUIMessage["parts"]).some(
+            (part) => part.type === "data-codex-writer-conflict",
+          )
+        ) {
+          // thread/resume の拒否では turn/start が送られていない。元の質問とセッションで続ける。
+          const parts = user.parts as ChatUIMessage["parts"];
+          return Result.pipe(
+            contextFor(chat, parts),
+            Result.andThen((context) =>
+              Result.pipe(
+                chats.deleteMessagesFrom(chat.id, rejected.seq),
+                Result.andThen(() =>
+                  continueChat(chat, parts, messages.slice(0, index), context),
+                ),
+              ),
+            ),
+            Result.inspect((runner) => trackStatus(runner)),
+          );
         }
         return restartFrom(chat, messages, index, {
           id: user.id,
