@@ -437,6 +437,8 @@ export const App = ({ api }: { api: ApiClient }) => {
   // ⌘B（Ctrl+B）でサイドバーを開閉する
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // ノートの見たまま編集の太字など、入力欄がすでに使ったキーでは開閉しない
+      if (event.defaultPrevented) return;
       const hasShortcutModifier = USE_COMMAND_SHORTCUT
         ? event.metaKey && !event.ctrlKey
         : event.ctrlKey || event.metaKey;

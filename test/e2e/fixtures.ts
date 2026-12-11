@@ -45,7 +45,28 @@ const startServer = (port: number) =>
  * E2E のテスト。ワーカーごとに E2E サーバ（インメモリ DB）を 1 つ起動し、`baseURL` をそこへ向ける。
  * DB はワーカーの中のテストで共有する（テストをまたいで状態が残る）が、ほかのワーカーとは共有しない。
  */
-export const test = base.extend<object, { e2eBaseURL: string }>({
+export const test = base.extend<
+  {
+    /**
+     * ノートの本文の編集の方式（note-editor.tsx）。既存のテストは「本文（Markdown）」の欄に
+     * Markdown を入れるので、既定では Markdown にしておく。null なら設定しない（見たまま）。
+     */
+    noteEditorMode: "visual" | "markdown" | null;
+  },
+  { e2eBaseURL: string }
+>({
+  noteEditorMode: ["markdown", { option: true }],
+  page: async ({ page, noteEditorMode }, use) => {
+    if (noteEditorMode !== null) {
+      // テストの途中で切り替えたら、その選択を残す
+      await page.addInitScript((mode) => {
+        if (localStorage.getItem("monet.noteEditorMode") === null) {
+          localStorage.setItem("monet.noteEditorMode", mode);
+        }
+      }, noteEditorMode);
+    }
+    await use(page);
+  },
   e2eBaseURL: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright の fixture は引数を分割代入で受け取る必要がある
     async ({}, use, workerInfo) => {

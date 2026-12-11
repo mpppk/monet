@@ -1,5 +1,9 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+/* ノートの見たまま編集（note-editor.tsx）で使う ProseMirror の基本のスタイル */
+@import "@milkdown/kit/prose/view/style/prosemirror.css";
+@import "@milkdown/kit/prose/tables/style/tables.css";
+@import "@milkdown/kit/prose/gapcursor/style/gapcursor.css";
 
 /* Streamdown は Tailwind のユーティリティで装飾されているので、dist もスキャンする（docs/spikes/markdown-renderer.md） */
 @source "../../node_modules/streamdown/dist/*.js";
@@ -397,4 +401,60 @@
     var(--column-origin-6) 30%,
     transparent
   );
+}
+
+/*
+ * ノートの見たまま編集（note-editor.tsx）。表示（Streamdown）と同じ見た目にする。
+ * 見出し・リスト・引用などのクラスは note-editor.tsx で要素に付け、ここではクラスを付けられない要素を整える。
+ */
+.note-editor-content[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  pointer-events: none;
+  color: var(--placeholder-foreground);
+}
+
+.note-editor-content th > p,
+.note-editor-content td > p {
+  margin: 0;
+}
+
+.note-editor-content li[data-item-type="task"] {
+  @apply py-1;
+}
+
+.note-editor-content li[data-item-type="task"] > p {
+  display: inline;
+}
+
+.note-editor-content .milkdown-task-checkbox {
+  @apply me-1.5 align-middle;
+}
+
+.note-editor-content pre[data-language]::before {
+  @apply mb-2 block text-muted-foreground text-xs lowercase;
+  content: attr(data-language);
+}
+
+.note-editor-content table {
+  @apply my-4 w-full overflow-hidden rounded-md border border-border text-sm;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.note-editor-content th,
+.note-editor-content td {
+  @apply border-border border-b px-4 py-2 text-start;
+}
+
+.note-editor-content tr:last-child > td {
+  border-bottom: none;
+}
+
+.note-editor-content th {
+  @apply bg-muted/80 font-semibold;
+}
+
+.note-editor-content .ProseMirror-selectednode {
+  outline: 2px solid var(--ring);
 }
