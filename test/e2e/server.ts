@@ -558,12 +558,16 @@ const clarificationQuestions = createClarificationQuestionExtractor(
   async (answer) =>
     JSON.stringify({
       questions:
-        answer.includes("どの形式で共有しますか？") &&
-        answer.includes("いつまでに必要ですか？")
+        answer.includes(
+          "[どの形式](https://example.com/formats)で共有しますか？",
+        ) && answer.includes("いつまでに必要ですか？")
           ? [
               {
-                question: "どの形式で共有しますか？",
-                options: [{ label: "PDF" }, { label: "Markdown" }],
+                question: "納品資料はどの形式で共有しますか？",
+                options: [
+                  { label: "PDF ファイル" },
+                  { label: "Markdown ファイル" },
+                ],
               },
               { question: "いつまでに必要ですか？" },
             ]
