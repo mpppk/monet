@@ -88,5 +88,11 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(detail.getByText("3 / 3 件合格", { exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "一覧に戻る" }).click();
   await list.getByRole("button", { name: "閉じる" }).click();
-  await expect(page.locator("li[data-unassigned] ul > li")).toHaveCount(1);
+  const threads = page.locator("li[data-unassigned] ul > li");
+  await expect(
+    threads.filter({ hasText: "見本の請求書の宛先を確認して" }),
+  ).toHaveCount(1);
+  await expect(threads.filter({ hasText: "請求書の宛先を再確認" })).toHaveCount(
+    0,
+  );
 });
