@@ -20,6 +20,7 @@ export const USAGE_KINDS = [
   "link-label",
   "link-preview",
   "task-draft",
+  "evaluation-redaction",
 ] as const;
 
 export type UsageKind = (typeof USAGE_KINDS)[number];
@@ -42,6 +43,7 @@ export const USAGE_KIND_LABELS: Record<UsageKind, string> = {
   "link-label": "関連リンクの表示名",
   "link-preview": "リンクのプレビュー",
   "task-draft": "URL からのタスクの下書き",
+  "evaluation-redaction": "評価ケースの置き換え候補",
 };
 
 /** 会話の本体（利用者や Claude が会話として進めるもの）。キャッシュの読み込みあり・なしに分けて集計する。 */

@@ -8,6 +8,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { EvaluationSnapshot } from "../chat/evaluation-cases.ts";
 import { ROUTINE_FREQUENCIES } from "../routine/schedule.ts";
 import { TASK_PRIORITIES } from "../task/priority.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget } from "../task/snooze.ts";
@@ -1132,3 +1133,22 @@ export const usageRecords = sqliteTable(
 );
 
 export type UsageRecordRow = typeof usageRecords.$inferSelect;
+
+export const evaluationCases = sqliteTable(
+  "evaluation_cases",
+  {
+    id: text("id").primaryKey(),
+    environmentId: text("environment_id").references(() => environments.id, {
+      onDelete: "set null",
+    }),
+    name: text("name").notNull(),
+    expected: text("expected").notNull(),
+    snapshot: text("snapshot", { mode: "json" })
+      .$type<EvaluationSnapshot>()
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("evaluation_cases_environment_idx").on(table.environmentId),
+  ],
+);

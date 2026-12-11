@@ -28,6 +28,7 @@ import {
   CLARIFICATION_QUESTION_SETTINGS,
   createClarificationQuestionExtractor,
 } from "./chat/clarification-questions.ts";
+import { EVALUATION_ENTITY_SETTINGS } from "./chat/evaluation-redaction.ts";
 import {
   createQueueDispatcher,
   type QueueDispatcher,
@@ -60,6 +61,7 @@ import {
 } from "./db/backup.ts";
 import { createChatRepository } from "./db/chat-repository.ts";
 import { createEnvironmentRepository } from "./db/environment-repository.ts";
+import { createEvaluationCaseRepository } from "./db/evaluation-case-repository.ts";
 import { openDatabase } from "./db/index.ts";
 import { resolveDbPath } from "./db/path.ts";
 import { createPreferencesRepository } from "./db/preferences-repository.ts";
@@ -914,6 +916,18 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           },
         ),
       );
+      const evaluationCases = {
+        repository: createEvaluationCaseRepository(db),
+        generateEntities: generateWith(
+          "evaluation-redaction",
+          CHAT_RECOMMENDATION_MODEL,
+          createClaudeCode({
+            ...providerSettings,
+            ...EVALUATION_ENTITY_SETTINGS,
+          })(CHAT_RECOMMENDATION_MODEL),
+          { reasoning: "none", timeoutMs: 60_000 },
+        ),
+      };
       // スヌーズの終了日時の候補（#445）。推奨アクションと同じく軽い呼び出し
       const snoozeSuggestionModel = createClaudeCode({
         ...providerSettings,
@@ -1031,6 +1045,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             readAgentRateLimits,
             usage,
             recommendationFeedback,
+            evaluationCases,
             preferences,
             autoStarts,
             tags: tagRepository,

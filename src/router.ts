@@ -18,10 +18,21 @@ import {
   canAnswerClarification,
   clarificationAnswerId,
 } from "./chat/clarification-questions.ts";
+import {
+  evaluationCommitOf,
+  evaluationFingerprint,
+  evaluationSnapshotOf,
+  redactEvaluationCase,
+} from "./chat/evaluation-cases.ts";
+import {
+  evaluationReplacement,
+  suggestEvaluationReplacements,
+} from "./chat/evaluation-redaction.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
+import { createTaskContextBuilder } from "./chat/task-context.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
@@ -36,6 +47,7 @@ import {
   type EnvironmentRepository,
   type EnvironmentSummary,
 } from "./db/environment-repository.ts";
+import type { EvaluationCaseRepository } from "./db/evaluation-case-repository.ts";
 import type { PreferencesRepository } from "./db/preferences-repository.ts";
 import type { QueueRepository } from "./db/queue-repository.ts";
 import type { RateLimitRepository } from "./db/rate-limit-repository.ts";
@@ -216,6 +228,12 @@ export type RouterContext = {
   /** スレッド（会話）の推奨アクション（#457）。無ければ候補は出さない。 */
   chatRecommendations?: ChatRecommendationService | undefined;
   clarificationQuestions?: ClarificationQuestionExtractor | undefined;
+  evaluationCases?:
+    | {
+        repository: EvaluationCaseRepository;
+        generateEntities: (prompt: string) => Promise<string>;
+      }
+    | undefined;
   /** スヌーズの終了日時の候補（#445）。無ければ候補を出さない。 */
   snoozeSuggestions?: SnoozeSuggestionService | undefined;
   /** 分岐のマージ（#481）。無ければ要約を作れない。 */
@@ -820,6 +838,89 @@ const routineServices = (context: RouterContext) => {
     });
   }
   return context.routines;
+};
+
+const evaluationInput = z.object({
+  source: z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("answer"),
+      chatId: z.string(),
+      answerId: z.string(),
+    }),
+    z.object({ kind: z.literal("case"), id: z.string() }),
+  ]),
+  name: z.string().trim().min(1).max(200),
+  expected: z.string().trim().min(1).max(20_000),
+});
+
+const evaluationServices = (context: RouterContext) => {
+  if (context.evaluationCases === undefined)
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "評価ケースを利用できません。",
+    });
+  return context.evaluationCases;
+};
+
+const evaluationSource = async (
+  context: RouterContext,
+  input: z.infer<typeof evaluationInput>,
+) => {
+  const { name, expected, source } = input;
+  if (source.kind === "case") {
+    const row = await unwrapForOrpc(
+      evaluationServices(context).repository.get(source.id),
+      ERROR_CODES,
+    );
+    if (row === undefined)
+      throw new ORPCError("NOT_FOUND", {
+        message: "評価ケースが見つかりません。",
+      });
+    return {
+      environmentId: row.environmentId,
+      revision: row.updatedAt,
+      content: { name, expected, snapshot: row.snapshot },
+    };
+  }
+  const { chat, messages } = await unwrapForOrpc(
+    context.chats.getChat(source.chatId),
+    ERROR_CODES,
+  );
+  const task =
+    chat.taskId === null
+      ? undefined
+      : await unwrapForOrpc(context.tasks.getTask(chat.taskId), ERROR_CODES);
+  const environmentId =
+    task === undefined ? chat.environmentId : task.environmentId;
+  const environment =
+    environmentId === null
+      ? undefined
+      : await unwrapForOrpc(
+          context.environments.getEnvironment(environmentId),
+          ERROR_CODES,
+        );
+  const snapshot = evaluationSnapshotOf({
+    chat,
+    messages,
+    answerId: source.answerId,
+    environment: environment?.name ?? "",
+    task:
+      task === undefined
+        ? ""
+        : (createTaskContextBuilder(
+            context.tasks,
+            context.environments,
+          )(task.id) ?? ""),
+    gitCommit: await evaluationCommitOf(chat.cwd),
+  });
+  if (snapshot === undefined)
+    throw new ORPCError("NOT_FOUND", {
+      message: "評価する質問と回答が見つかりません。",
+    });
+  return {
+    environmentId,
+    revision: undefined,
+    content: { name, expected, snapshot },
+  };
 };
 
 /** クライアントに返す Wiki（複数のタスクで共有できる）。 */
@@ -3491,6 +3592,79 @@ export const router = {
               row.chatId === null ? null : (chatTitles.get(row.chatId) ?? null),
           })),
         };
+      }),
+  },
+  evaluationCases: {
+    list: base
+      .input(z.object({ environmentId: z.string().nullable() }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          evaluationServices(context).repository.list(input.environmentId),
+          ERROR_CODES,
+        ),
+      ),
+    preview: base.input(evaluationInput).handler(async ({ context, input }) => {
+      const services = evaluationServices(context);
+      const { content, revision } = await evaluationSource(context, input);
+      try {
+        const replacements = await suggestEvaluationReplacements(
+          input.source.kind === "answer"
+            ? JSON.parse(JSON.stringify(content))
+            : { name: content.name, expected: content.expected },
+          services.generateEntities,
+        );
+        return {
+          fingerprint: evaluationFingerprint(content, revision),
+          replacements,
+        };
+      } catch {
+        throw new ORPCError("SERVICE_UNAVAILABLE", {
+          message:
+            "置き換え候補を作れませんでした。時間をおいて再試行してください。",
+        });
+      }
+    }),
+    save: base
+      .input(
+        evaluationInput.extend({
+          fingerprint: z.string().length(64),
+          replacements: z.array(evaluationReplacement).max(1_000),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const { repository } = evaluationServices(context);
+        const { environmentId, content, revision } = await evaluationSource(
+          context,
+          input,
+        );
+        if (evaluationFingerprint(content, revision) !== input.fingerprint)
+          throw new ORPCError("CONFLICT", {
+            message:
+              "評価ケースの内容が変わりました。置き換え候補を作り直してください。",
+          });
+        let sanitized: ReturnType<typeof redactEvaluationCase>;
+        try {
+          sanitized = redactEvaluationCase(content, input.replacements);
+        } catch (error) {
+          throw new ORPCError("BAD_REQUEST", {
+            message:
+              error instanceof Error
+                ? error.message
+                : "置き換えを適用できません。",
+          });
+        }
+        const saved = await unwrapForOrpc(
+          input.source.kind === "case" && revision !== undefined
+            ? repository.update(input.source.id, revision, sanitized)
+            : repository.create(environmentId, sanitized),
+          ERROR_CODES,
+        );
+        if (saved === undefined)
+          throw new ORPCError("CONFLICT", {
+            message:
+              "評価ケースが更新されています。置き換え候補を作り直してください。",
+          });
+        return { id: saved.id, name: saved.name };
       }),
   },
   recommendationFeedback: {
