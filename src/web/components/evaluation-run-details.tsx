@@ -113,6 +113,19 @@ export const EvaluationRunDetails = ({
           </ul>
         </details>
       )}
+      {history !== undefined && history.tools.length > 0 && (
+        <details className="rounded-md border p-3 text-sm">
+          <summary className="cursor-pointer">記録されたツール</summary>
+          <ul className="mt-2 grid gap-1">
+            {history.tools.map((tool, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: 匿名化後に同名になる場合も保存時の順序で表示する
+              <li key={index} className="break-words">
+                {tool}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {item.agent === "claude-code" ? (
         <form
           className="flex items-end gap-2"

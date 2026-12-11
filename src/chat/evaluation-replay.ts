@@ -55,7 +55,7 @@ export const evaluationReplayPrompt = ({ snapshot }: EvaluationContent) =>
       history: snapshot.history,
       task: snapshot.context.task,
       references: evaluationReferencesOf(snapshot.context),
-      recordedTools: snapshot.context.tools,
+      originalTools: snapshot.context.tools,
     }).replaceAll("<", "\\u003c"),
     "</monet-agent-history>",
     "",

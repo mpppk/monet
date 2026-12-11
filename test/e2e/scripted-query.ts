@@ -309,6 +309,7 @@ export const createScriptedQuery = (): QueryFunction => {
         type: "system",
         subtype: "init",
         model: "mock",
+        tools: ["Read", "Grep"],
         // AskUserQuestion の未回答の理由を受け取れる CLI として振る舞う（#422）
         capabilities: ["ask_user_question_unanswered_v1"],
         uuid: crypto.randomUUID(),

@@ -141,11 +141,12 @@ export const evaluationSnapshotOf = ({
           referenceVersionsOf,
         );
   const { chat: originalChat } = chatAtMessage(chat, messages, answer.seq);
-  const tools = new Set(
-    [...history, ...originalAnswer].flatMap(({ tools }) =>
+  const tools = new Set([
+    ...(metadata?.claudeCode?.availableTools ?? []),
+    ...[...history, ...originalAnswer].flatMap(({ tools }) =>
       tools.map(({ toolName }) => toolName),
     ),
-  );
+  ]);
 
   return {
     history,
