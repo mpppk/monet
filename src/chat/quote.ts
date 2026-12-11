@@ -39,7 +39,10 @@ export const quotesOf = (
   );
 
 /** 質問の本文（テキストのパートだけをつなぐ。引用や画像は含めない）。 */
-export const questionTextOf = (parts: readonly unknown[]): string =>
+export const questionTextOf = (
+  parts: readonly unknown[],
+  separator = "\n",
+): string =>
   parts
     .flatMap((part) =>
       typeof part === "object" &&
@@ -49,7 +52,7 @@ export const questionTextOf = (parts: readonly unknown[]): string =>
         ? [(part as { text: string }).text]
         : [],
     )
-    .join("\n")
+    .join(separator)
     .trim();
 
 const stripQuoteTags = (text: string): string =>

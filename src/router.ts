@@ -21,6 +21,7 @@ import {
 import {
   evaluationCommitOf,
   evaluationFingerprint,
+  evaluationReferencesOf,
   evaluationSnapshotOf,
   redactEvaluationCase,
 } from "./chat/evaluation-cases.ts";
@@ -968,6 +969,10 @@ const evaluationSource = async (
             context.environments,
           )(task.id) ?? ""),
     gitCommit: await evaluationCommitOf(chat.cwd),
+    referenceVersionsOf: (pageId) => {
+      const versions = context.wikiHistory.listPageVersions(pageId);
+      return Result.isSuccess(versions) ? versions.value : [];
+    },
   });
   if (snapshot === undefined)
     throw new ORPCError("NOT_FOUND", {
@@ -3666,6 +3671,7 @@ export const router = {
           ),
           question: entry.snapshot.question.text,
           originalAnswer: originalAnswerOf(entry.snapshot),
+          references: evaluationReferencesOf(entry.snapshot.context),
         };
       }),
     run: base

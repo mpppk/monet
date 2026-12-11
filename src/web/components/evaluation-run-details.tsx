@@ -97,6 +97,22 @@ export const EvaluationRunDetails = ({
           </p>
         </details>
       )}
+      {history !== undefined && history.references.length > 0 && (
+        <details className="rounded-md border p-3 text-sm">
+          <summary className="cursor-pointer">参照資料</summary>
+          <ul className="mt-2 grid gap-2">
+            {history.references.map(({ title, excerpt }, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: 同名の資料も保存時の順序で表示する
+              <li key={index}>
+                <p className="break-words font-medium">{title}</p>
+                {excerpt !== null && (
+                  <p className="break-words whitespace-pre-wrap">{excerpt}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {item.agent === "claude-code" ? (
         <form
           className="flex items-end gap-2"

@@ -96,3 +96,95 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
     0,
   );
 });
+
+test("評価ケースは回答時点の Wiki の抜粋を匿名化して再実行に使う（#721）", async ({
+  page,
+}) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
+  await page.getByRole("textbox", { name: "タスクの名前" }).fill("資料の評価");
+  await page
+    .getByRole("combobox", { name: "タスクの環境" })
+    .selectOption({ label: "新しい環境を作る（起動したディレクトリ）" });
+  await page.getByRole("button", { name: "作成", exact: true }).click();
+  await expect(page).toHaveURL(/\/t\/.+/);
+
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const environment = tree
+    .locator("li[data-environment-id] > div.group")
+    .filter({ hasText: "資料の評価" });
+  const openWiki = async () => {
+    await environment.hover();
+    await environment
+      .getByRole("button", { name: "環境「資料の評価」の Wiki を開く" })
+      .click();
+  };
+  await openWiki();
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page.getByRole("textbox", { name: "ノートのタイトル" }).fill("請求書");
+  const body = page.getByRole("textbox", { name: "本文（Markdown）" });
+  const note = page.locator("[data-wiki-page-body]");
+  const save = page.getByRole("button", { name: "保存", exact: true });
+  await body.fill("旧窓口は old@document.example.org です。");
+  await save.click();
+  await expect(note).toContainText("old@document.example.org");
+
+  const task = tree
+    .locator("li[data-task-id] > div.group")
+    .filter({ hasText: "資料の評価" });
+  await task.hover();
+  await task.getByRole("button", { name: /に新しいスレッド$/ }).click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+  const chatUrl = page.url();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const composer = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("見本の請求書の宛先を確認して");
+  await composer.press("Enter");
+  const answerMenu = main.getByRole("button", { name: "回答のメニュー" });
+  await expect(answerMenu).toBeVisible();
+
+  await openWiki();
+  await page
+    .getByRole("list", { name: "ノート" })
+    .getByRole("button", { name: "請求書", exact: true })
+    .click();
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await body.fill("新しい窓口です。");
+  await save.click();
+  await expect(note).toHaveText("新しい窓口です。");
+
+  await page.goto(chatUrl);
+  await answerMenu.click();
+  await main.getByRole("menuitem", { name: "評価ケースに保存" }).click();
+  const editor = page.getByRole("dialog", { name: "評価ケースに保存" });
+  await editor.getByLabel("名前", { exact: true }).fill("参照資料の確認");
+  await editor.getByLabel("本来どうしてほしかったか").fill("宛先を答える。");
+  await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
+  await expect(editor.getByLabel("元の語 2")).toHaveValue(
+    "old@document.example.org",
+  );
+  await editor.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(main.getByText("評価ケースを保存しました。")).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("評価ケースを開く");
+  await palette.getByRole("option", { name: "評価ケースを開く" }).click();
+  await page
+    .getByRole("button", { name: "参照資料の確認", exact: true })
+    .click();
+  const detail = page.getByRole("dialog", { name: "参照資料の確認" });
+  await detail.getByText("参照資料", { exact: true }).click();
+  await expect(
+    detail.getByText(/旧窓口は person-b@example\.com です。/),
+  ).toBeVisible();
+  await expect(detail).not.toContainText("old@document.example.org");
+  await expect(detail).not.toContainText("新しい窓口");
+  await detail.getByRole("spinbutton", { name: "再実行の回数" }).fill("1");
+  await detail.getByRole("button", { name: "再実行", exact: true }).click();
+  await expect(detail.getByText("1 / 1 件合格", { exact: true })).toBeVisible();
+});

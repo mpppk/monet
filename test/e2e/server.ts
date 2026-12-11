@@ -731,6 +731,13 @@ const started = startServer({
         repository: createEvaluationRunRepository(opened.value.db),
         generate: async (entry) => {
           const prompt = evaluationReplayPrompt(entry);
+          if (
+            entry.name === "参照資料の確認" &&
+            (!prompt.includes("旧窓口は person-b@example.com です。") ||
+              prompt.includes("old@document.example.org") ||
+              prompt.includes("新しい窓口"))
+          )
+            throw new Error("回答時点の匿名化済みの参照資料がありません");
           if (!prompt.includes("見本の請求書の宛先を確認して"))
             throw new Error("匿名化済みの質問がありません");
           const tool = entry.snapshot.originalAnswer
