@@ -8268,7 +8268,9 @@ test("未所属スレッドの保存済みの移動先をコマンドパレッ�
   const options = palette.getByRole("option");
   await expect(options.first()).toContainText("引き継ぎ先 社内研修");
   await expect(options.first()).toContainText("推奨");
-  await expect(options.nth(1)).toContainText("引き継ぎ先 経費精算");
+  await expect(
+    palette.getByRole("option", { name: /^引き継ぎ先 経費精算/ }),
+  ).not.toContainText("推奨");
   await testInfo.attach("保存済みの移動先の推奨", {
     body: await palette.screenshot(),
     contentType: "image/png",
