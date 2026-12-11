@@ -61,6 +61,7 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
       role: "assistant",
       metadata: {
         model: "haiku",
+        claudeCode: { availableTools: ["Read", "サンプル商事の検索"] },
         wiki: {
           pages: [{ id: page.id, title: page.title }],
           reference: wikiReferenceSnapshot(reference, false),
@@ -174,7 +175,7 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
     environment: "会社A",
     model: "haiku",
     references: ["会社Aの資料"],
-    tools: ["Read"],
+    tools: ["Read", "会社Aの検索"],
     gitCommit: "abcdef123",
   });
   expect(saved.snapshot.context.referenceExcerpts).toEqual([

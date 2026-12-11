@@ -740,6 +740,8 @@ const started = startServer({
             throw new Error("回答時点の匿名化済みの参照資料がありません");
           if (!prompt.includes("見本の請求書の宛先を確認して"))
             throw new Error("匿名化済みの質問がありません");
+          if (!prompt.includes('"originalTools":["Read","Grep"]'))
+            throw new Error("回答の開始時に使えたツールがありません");
           const tool = entry.snapshot.originalAnswer
             .flatMap(({ tools }) => tools)
             .find(({ toolName }) => toolName === "Read");

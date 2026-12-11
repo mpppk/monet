@@ -47,6 +47,8 @@ export type ClaudeCodeProviderMetadata = {
   numTurns: number | undefined;
   /** canUseTool や設定で拒否されたツール呼び出し。 */
   permissionDenials: { toolName: string; toolUseId: string }[];
+  /** このターンの開始時に Claude Code が報告したツール。 */
+  availableTools?: string[];
   /** 最後のモデルリクエストのキャッシュ（観測できなければ undefined）。 */
   promptCache?: PromptCacheObservation;
   /**
@@ -198,6 +200,7 @@ export class StreamMapper {
   private readonly toolNames = new Map<string, string>();
   private sessionId: string | undefined;
   private lastAssistantUuid: string | undefined;
+  private availableTools: string[] | undefined;
   private promptCache: PromptCacheObservation | undefined;
   /** 直前にメッセージが届いた時刻（最初は query を始める前）。 */
   private lastEventAt: number;
@@ -234,6 +237,7 @@ export class StreamMapper {
     switch (message.type) {
       case "system":
         if (message.subtype === "init") {
+          this.availableTools = message.tools;
           return [
             {
               type: "response-metadata",
@@ -280,6 +284,9 @@ export class StreamMapper {
         toolName: denial.tool_name,
         toolUseId: denial.tool_use_id,
       })),
+      ...(this.availableTools === undefined
+        ? {}
+        : { availableTools: this.availableTools }),
       ...(this.promptCache === undefined
         ? {}
         : { promptCache: this.promptCache }),

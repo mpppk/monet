@@ -71,6 +71,10 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(
     detail.getByRole("spinbutton", { name: "再実行の回数" }),
   ).toHaveValue("3");
+  const tools = detail.getByText("記録されたツール", { exact: true });
+  await tools.click();
+  await expect(detail.getByRole("listitem").getByText("Read")).toBeVisible();
+  await expect(detail.getByRole("listitem").getByText("Grep")).toBeVisible();
   await detail.getByRole("button", { name: "再実行", exact: true }).click();
   await expect(detail.getByText("3 / 3 件合格", { exact: true })).toBeVisible();
   await detail.getByText("再実行 1 ・ 合格", { exact: true }).click();

@@ -3672,6 +3672,7 @@ export const router = {
           question: entry.snapshot.question.text,
           originalAnswer: originalAnswerOf(entry.snapshot),
           references: evaluationReferencesOf(entry.snapshot.context),
+          tools: entry.snapshot.context.tools,
         };
       }),
     run: base
