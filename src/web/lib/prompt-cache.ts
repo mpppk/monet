@@ -103,7 +103,10 @@ export const estimateFromObservations = (
   }
   const { cache } = last;
   if ("source" in cache) {
-    if (cache.source === "codex" && (cache.cacheReadTokens ?? 0) > 0) {
+    if (
+      cache.source === "codex" &&
+      ((cache.cacheReadTokens ?? 0) > 0 || (cache.cacheWriteTokens ?? 0) > 0)
+    ) {
       return {
         state: "active",
         source: "codex",
@@ -124,7 +127,7 @@ export const estimateFromObservations = (
       reason:
         cache.source === "copilot"
           ? "最後のリクエストのキャッシュ期限が GitHub Copilot から返されませんでした。"
-          : "最後のリクエストで読み込んだキャッシュを確認できませんでした。",
+          : "最後のリクエストでキャッシュの読み込み・書き込みを確認できませんでした。",
     };
   }
   if (
