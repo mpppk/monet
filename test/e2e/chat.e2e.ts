@@ -1595,6 +1595,10 @@ const setTaskEvents = async (page: Page, enabled: boolean) => {
     name: "タスクの更新イベントを送る",
   });
   await toggle.setChecked(enabled);
+  // チェックは先に変わる。スキル欄が再び有効になるまで保存を待つ。
+  await expect(
+    general.getByRole("textbox", { name: "呼び出すスキル（任意）" }),
+  ).toBeEnabled();
   await expect(toggle).toBeChecked({ checked: enabled });
   await general.getByRole("button", { name: "閉じる" }).click();
 };
@@ -1626,6 +1630,9 @@ test("タスク管理スレッドはタスクごとにあり、更新イベン�
   });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
+  await expect(
+    section.getByRole("textbox", { name: "呼び出すスキル（任意）" }),
+  ).toBeEnabled();
   await expect(toggle).toBeChecked();
   // 状態の変更を AI に依頼する設定は無くなった（#391）
   await expect(
@@ -1688,6 +1695,7 @@ test("タスク管理スレッドはタスクごとにあり、更新イベン�
   });
   await skill.fill("task-sync");
   await skill.press("Enter");
+  await expect(skill).toBeEnabled();
   await expect(skill).toHaveValue("task-sync");
   await settings.getByRole("button", { name: "閉じる" }).click();
   await openTask(page, "イベント元A");
@@ -1704,6 +1712,7 @@ test("タスク管理スレッドはタスクごとにあり、更新イベン�
   settings = await openGeneralSettings(page);
   await skill.fill("");
   await skill.press("Enter");
+  await expect(skill).toBeEnabled();
   await expect(skill).toHaveValue("");
   await settings.getByRole("button", { name: "閉じる" }).click();
   await setTaskEvents(page, false);
@@ -8588,6 +8597,10 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   page,
 }) => {
   await open(page);
+  const mac = await page.evaluate(() =>
+    /Mac|iPhone|iPad/.test(navigator.platform),
+  );
+  const shortcut = mac ? "Meta+K" : "Control+K";
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   const search = palette.getByRole("combobox", { name: "コマンドを検索" });
   const options = palette.getByRole("option");
@@ -8599,7 +8612,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   // 入力途中のメッセージがあっても開け、Esc で閉じると入力欄に戻って内容が残る
   await newChat(page);
   await mainInput.fill("入力途中のメッセージ");
-  await mainInput.press("ControlOrMeta+K");
+  await mainInput.press(shortcut);
   await expect(palette).toBeVisible();
   await expect(search).toBeFocused();
   await expect(options).toHaveText([
@@ -8628,7 +8641,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   // 左ペインを閉じていても開ける。語句で絞り込み、上下キーと Enter だけで実行する
   await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
   await expect(sidebar).toBeHidden();
-  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.press(shortcut);
   await search.fill("タスク");
   await expect(options).toHaveText([
     "スレッド・タスク・ノートを検索",
@@ -8640,10 +8653,19 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "タスクのグルーピング 環境ごと",
   ]);
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
-  // macOS 以外では Ctrl+P／Ctrl+N で動かさず、案内にも出さない（#396）
+  // Ctrl+P／Ctrl+N の操作と案内は、ブラウザのプラットフォームに従う（#396）。
   await search.press("Control+n");
+  await expect(options.nth(mac ? 1 : 0)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(palette).toContainText(
+    mac
+      ? "↑↓・Ctrl+P／Ctrl+N で選択・Enter で実行・⌘K で開閉"
+      : "↑↓ で選択・Enter で実行・Ctrl+K で開閉",
+  );
+  if (mac) await search.press("Control+p");
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
-  await expect(palette).toContainText("↑↓ で選択・Enter で実行・Ctrl+K で開閉");
   await search.press("ArrowDown");
   await search.press("ArrowDown");
   await expect(options.nth(2)).toHaveAttribute("aria-selected", "true");
@@ -8654,7 +8676,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await expect(page).toHaveURL(/\/tasks$/);
 
   // タスク一覧から「新しいタスク」を実行すると、タスクの作成を始める
-  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.press(shortcut);
   await search.fill("新しいタスク");
   await search.press("Enter");
   const taskName = page.getByRole("textbox", { name: "タスクの名前" });
@@ -8663,7 +8685,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await expect(taskName).toHaveCount(0);
 
   // 「スレッド・タスク・ノートを検索」は左ペインを開いて検索欄に移る
-  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.press(shortcut);
   await search.fill("けんさく");
   await expect(palette.getByRole("status")).toContainText(
     "一致する操作はありません",
@@ -8677,7 +8699,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   // Wiki からも開け、候補のクリックでも実行できる。「新しいスレッド」は入力欄に移る
   await createTask(page, "パレット");
   await openWiki(page, "パレット");
-  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.press(shortcut);
   await expect(palette).toBeVisible();
   await search.fill("スレッド");
   await palette.getByRole("option", { name: "新しいスレッド" }).click();
