@@ -97,6 +97,29 @@ export const EvaluationRunDetails = ({
           </p>
         </details>
       )}
+      {history?.originalConditions != null && (
+        <details className="rounded-md border p-3 text-sm">
+          <summary className="cursor-pointer">回答時の条件</summary>
+          <p className="mt-2">
+            コミット{" "}
+            {history.originalConditions.gitCommit === null ? (
+              "不明"
+            ) : (
+              <code title={history.originalConditions.gitCommit}>
+                {history.originalConditions.gitCommit.slice(0, 12)}
+              </code>
+            )}
+          </p>
+          {history.originalConditions.task !== "" && (
+            <p className="mt-2 break-words whitespace-pre-wrap">
+              {history.originalConditions.task
+                .split("\n<task-context>\n")
+                .at(-1)
+                ?.replace(/\n<\/task-context>$/, "")}
+            </p>
+          )}
+        </details>
+      )}
       {history !== undefined && history.references.length > 0 && (
         <details className="rounded-md border p-3 text-sm">
           <summary className="cursor-pointer">参照資料</summary>

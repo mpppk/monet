@@ -61,6 +61,10 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
       role: "assistant",
       metadata: {
         model: "haiku",
+        evaluationContext: {
+          gitCommit: "abcdef123",
+          task: "サンプル商事の検証",
+        },
         claudeCode: { availableTools: ["Read", "サンプル商事の検索"] },
         wiki: {
           pages: [{ id: page.id, title: page.title }],
@@ -94,8 +98,6 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
     messages,
     answerId: "answer",
     environment: environment.name,
-    task: "サンプル商事の検証",
-    gitCommit: "abcdef123",
     referenceVersionsOf: (id) =>
       id === page.id ? [{ ...page, body: "新しい窓口です。" }, page] : [],
   });
@@ -174,6 +176,8 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
   expect(saved.snapshot.context).toMatchObject({
     environment: "会社A",
     model: "haiku",
+    task: "会社Aの検証",
+    capturedAtGeneration: true,
     references: ["会社Aの資料"],
     tools: ["Read", "会社Aの検索"],
     gitCommit: "abcdef123",

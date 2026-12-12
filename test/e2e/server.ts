@@ -734,6 +734,8 @@ const started = startServer({
           if (
             entry.name === "参照資料の確認" &&
             (!prompt.includes("旧窓口は person-b@example.com です。") ||
+              !prompt.includes("会社Aの回答時の手順") ||
+              prompt.includes("保存時に更新した手順") ||
               prompt.includes("old@document.example.org") ||
               prompt.includes("新しい窓口"))
           )

@@ -79,6 +79,7 @@ import {
   isClaudeResumeAnchorMissing,
   toUserErrorMessage,
 } from "./error-messages.ts";
+import { gitCommitOf } from "./git-commit.ts";
 import {
   isWikiPageQuote,
   type NoteRefData,
@@ -156,6 +157,8 @@ const findCodexForkPoint = (
 /** UIMessage の metadata に入れる値。 */
 export type ChatMessageMetadata = {
   agent?: AgentId;
+  /** 生成前に取得した作業ディレクトリのコミットと、実際に渡したタスク情報。 */
+  evaluationContext?: { gitCommit: string | null; task: string };
   automaticCompaction?: AutomaticCompaction;
   model?: string;
   claudeCode?: ClaudeCodeProviderMetadata;
@@ -601,6 +604,9 @@ export const createChatService = (deps: {
       let finishMetadata: ClaudeCodeProviderMetadata | undefined;
       let finishUsage: LanguageModelUsage | undefined;
       let boundary: ReturnType<typeof compactionBoundary>;
+      let evaluationContext:
+        | Promise<ChatMessageMetadata["evaluationContext"]>
+        | undefined;
       return createUIMessageStream<ChatUIMessage>({
         generateId,
         execute: async ({ writer }) => {
@@ -654,18 +660,16 @@ export const createChatService = (deps: {
           ].filter((server) => server !== undefined);
           const mcpServers =
             servers.length === 0 ? undefined : Object.assign({}, ...servers);
-          // タスクの情報と Wiki の参照資料は、質問とは別のブロックで渡す（DB の発話には保存しない）。
+          // タスクの情報と Wiki の参照資料は、質問とは別のブロックで渡す。
           // スラッシュコマンド（`/goal …` など）は、Claude Code が解釈できるようにそのまま送る（#198）
           const slashCommand = params.question.trimStart().startsWith("/");
+          const taskContext =
+            slashCommand || params.taskId === null
+              ? undefined
+              : deps.taskContext?.(params.taskId);
           const context = slashCommand
             ? ""
-            : [
-                params.handoff,
-                params.taskId === null
-                  ? undefined
-                  : deps.taskContext?.(params.taskId),
-                params.context?.text,
-              ]
+            : [params.handoff, taskContext, params.context?.text]
                 .filter((text) => text !== undefined && text.trim() !== "")
                 .join("\n\n");
           const subagents = new SubagentTracker();
@@ -680,6 +684,13 @@ export const createChatService = (deps: {
                   taskId: params.taskId,
                 })
               : undefined;
+          if (params.compactAfter === undefined) {
+            // HEAD の確認を始め、モデルへの送信とは並行して進める。
+            evaluationContext = gitCommitOf(params.cwd).then((gitCommit) => ({
+              gitCommit,
+              task: taskContext ?? "",
+            }));
+          }
           const result = streamText({
             model: deps.languageModel(params.model, {
               agent,
@@ -842,7 +853,7 @@ export const createChatService = (deps: {
             }),
           );
         },
-        onFinish: ({ responseMessage, isAborted }) => {
+        onFinish: async ({ responseMessage, isAborted }) => {
           try {
             deps.onWikiBatchFinish?.(wikiBatchId, responseMessage.id);
           } catch {
@@ -897,8 +908,15 @@ export const createChatService = (deps: {
           }
           // 本文の印に結び付いた出典を、回答と一緒に残す（再読み込み・分岐しても同じ記述に付く。#258）
           const citations = citationsOfMessage(responseMessage, params.taskId);
+          const conditions =
+            responseMessage.parts.length > 0
+              ? await evaluationContext
+              : undefined;
           const metadata = {
             ...responseMessage.metadata,
+            ...(conditions === undefined
+              ? {}
+              : { evaluationContext: conditions }),
             ...(isAborted ? { aborted: true } : {}),
             ...(failed ? { failed: true } : {}),
             ...(citations.sources.length > 0 ? { citations } : {}),

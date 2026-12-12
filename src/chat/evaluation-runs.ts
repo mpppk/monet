@@ -1,12 +1,12 @@
 import { Result } from "@praha/byethrow";
 import type { EvaluationRunRepository } from "../db/evaluation-run-repository.ts";
 import type { EvaluationCaseRow } from "../db/schema.ts";
-import { evaluationCommitOf } from "./evaluation-cases.ts";
 import {
   type EvaluationAttempt,
   evaluationJudgePrompt,
   parseEvaluationScore,
 } from "./evaluation-replay.ts";
+import { gitCommitOf } from "./git-commit.ts";
 
 export const createEvaluationRuns = ({
   repository,
@@ -36,7 +36,7 @@ export const createEvaluationRuns = ({
       let gitCommit: string | null = null;
       pending = pending
         .then(async () => {
-          gitCommit = await evaluationCommitOf(cwd);
+          gitCommit = await gitCommitOf(cwd);
           for (let index = 0; index < requested; index++) {
             const attemptId = crypto.randomUUID();
             let answer = "";

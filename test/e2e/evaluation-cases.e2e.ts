@@ -1,3 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { createORPCClient } from "@orpc/client";
+import { RPCLink } from "@orpc/client/fetch";
+import type { RouterClient } from "@orpc/server";
+import type { Router } from "../../src/router.ts";
 import { expect, test } from "./fixtures.ts";
 
 test("回答を評価ケースとして匿名化し、環境の一覧から編集できる（#721）", async ({
@@ -101,18 +107,52 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   );
 });
 
-test("評価ケースは回答時点の Wiki の抜粋を匿名化して再実行に使う（#721）", async ({
+test("評価ケースは回答時点の Wiki・タスク・コミットを保存する（#721）", async ({
   page,
-}) => {
+  baseURL,
+}, testInfo) => {
+  const cwd = testInfo.outputPath("working-directory");
+  mkdirSync(cwd, { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  const commit = (label: string) => {
+    git(
+      "-c",
+      "user.name=Monet test",
+      "-c",
+      "user.email=monet@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "-m",
+      label,
+    );
+    return git("rev-parse", "HEAD");
+  };
+  const originalCommit = commit("回答時の版");
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const env = await api.environments.create({
+    name: "資料の評価",
+    directories: [cwd],
+  });
+  const createdTask = await api.tasks.create({
+    name: "資料の評価",
+    environmentId: env.id,
+  });
+  await api.tasks.updateProgress({
+    id: createdTask.id,
+    progressNote: "サンプル商事の回答時の手順",
+  });
   await page.goto("/#token=e2e-token");
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
-  await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
-  await page.getByRole("textbox", { name: "タスクの名前" }).fill("資料の評価");
-  await page
-    .getByRole("combobox", { name: "タスクの環境" })
-    .selectOption({ label: "新しい環境を作る（起動したディレクトリ）" });
-  await page.getByRole("button", { name: "作成", exact: true }).click();
-  await expect(page).toHaveURL(/\/t\/.+/);
 
   const tree = page.getByRole("navigation", { name: "スレッド一覧" });
   const environment = tree
@@ -151,6 +191,11 @@ test("評価ケースは回答時点の Wiki の抜粋を匿名化して再実�
   const answerMenu = main.getByRole("button", { name: "回答のメニュー" });
   await expect(answerMenu).toBeVisible();
 
+  await api.tasks.updateProgress({
+    id: createdTask.id,
+    progressNote: "保存時に更新した手順",
+  });
+  const updatedCommit = commit("ケース保存時の版");
   await openWiki();
   await page
     .getByRole("list", { name: "ノート" })
@@ -188,7 +233,17 @@ test("評価ケースは回答時点の Wiki の抜粋を匿名化して再実�
   ).toBeVisible();
   await expect(detail).not.toContainText("old@document.example.org");
   await expect(detail).not.toContainText("新しい窓口");
+  await detail.getByText("回答時の条件", { exact: true }).click();
+  await expect(detail.getByTitle(originalCommit)).toBeVisible();
+  await expect(detail.getByTitle(updatedCommit)).toHaveCount(0);
+  await expect(detail.getByText(/会社Aの回答時の手順/)).toBeVisible();
+  await expect(detail).not.toContainText("保存時に更新した手順");
   await detail.getByRole("spinbutton", { name: "再実行の回数" }).fill("1");
   await detail.getByRole("button", { name: "再実行", exact: true }).click();
   await expect(detail.getByText("1 / 1 件合格", { exact: true })).toBeVisible();
+  await expect(detail.getByTitle(updatedCommit)).toBeVisible();
+  await testInfo.attach("回答時の条件と再実行時のコミット", {
+    body: await detail.screenshot(),
+    contentType: "image/png",
+  });
 });

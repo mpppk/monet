@@ -19,7 +19,6 @@ import {
   clarificationAnswerId,
 } from "./chat/clarification-questions.ts";
 import {
-  evaluationCommitOf,
   evaluationFingerprint,
   evaluationReferencesOf,
   evaluationSnapshotOf,
@@ -35,7 +34,6 @@ import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
-import { createTaskContextBuilder } from "./chat/task-context.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
@@ -961,14 +959,6 @@ const evaluationSource = async (
     messages,
     answerId: source.answerId,
     environment: environment?.name ?? "",
-    task:
-      task === undefined
-        ? ""
-        : (createTaskContextBuilder(
-            context.tasks,
-            context.environments,
-          )(task.id) ?? ""),
-    gitCommit: await evaluationCommitOf(chat.cwd),
     referenceVersionsOf: (pageId) => {
       const versions = context.wikiHistory.listPageVersions(pageId);
       return Result.isSuccess(versions) ? versions.value : [];
@@ -3673,6 +3663,12 @@ export const router = {
           originalAnswer: originalAnswerOf(entry.snapshot),
           references: evaluationReferencesOf(entry.snapshot.context),
           tools: entry.snapshot.context.tools,
+          originalConditions: entry.snapshot.context.capturedAtGeneration
+            ? {
+                gitCommit: entry.snapshot.context.gitCommit,
+                task: entry.snapshot.context.task,
+              }
+            : null,
         };
       }),
     run: base
