@@ -4,7 +4,7 @@
  */
 import { Result } from "@praha/byethrow";
 import type { LanguageModelUsage } from "ai";
-import type { UsageAmount } from "../db/schema.ts";
+import type { AgentId, UsageAmount } from "../db/schema.ts";
 import type { UsageRepository } from "../db/usage-repository.ts";
 import type { ClaudeCodeProviderMetadata } from "../provider/map-stream.ts";
 import type { UsageKind, UsageScope } from "./kinds.ts";
@@ -90,6 +90,7 @@ export const createUsageRecorder = (deps: {
      */
     recordCall: (input: {
       kind: UsageKind;
+      agent?: AgentId | undefined;
       /** 呼び出しに指定したモデル（SDK がモデルごとの量を返さなかったときに使う）。 */
       model: string;
       metadata: ClaudeCodeProviderMetadata | undefined;
@@ -104,7 +105,7 @@ export const createUsageRecorder = (deps: {
         );
         save({
           kind: input.kind,
-          agent: "claude-code",
+          agent: input.agent ?? "claude-code",
           taskId: taskOf(input.scope),
           chatId: input.scope?.chatId ?? null,
           models:

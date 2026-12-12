@@ -18,6 +18,7 @@ import {
   canAnswerClarification,
   clarificationAnswerId,
 } from "./chat/clarification-questions.ts";
+import { supportsEvaluationReplay } from "./chat/evaluation-agents.ts";
 import {
   evaluationFingerprint,
   evaluationReferencesOf,
@@ -3675,9 +3676,10 @@ export const router = {
       .input(z.object({ id: z.string(), count: evaluationRunCount }))
       .handler(async ({ context, input }) => {
         const entry = await requireEvaluationCase(context, input.id);
-        if (entry.snapshot.context.agent !== "claude-code")
+        if (!supportsEvaluationReplay(entry.snapshot.context.agent))
           throw new ORPCError("BAD_REQUEST", {
-            message: "再実行は Claude Code の会話に対応しています。",
+            message:
+              "再実行は Claude Code と GitHub Copilot の会話に対応しています。",
           });
         const started = await startEvaluation(context, entry, input.count);
         if (started === undefined)
@@ -3703,7 +3705,7 @@ export const router = {
         let busy = 0;
         let unsupported = 0;
         for (const item of cases) {
-          if (item.agent !== "claude-code") {
+          if (!supportsEvaluationReplay(item.agent)) {
             unsupported++;
             continue;
           }

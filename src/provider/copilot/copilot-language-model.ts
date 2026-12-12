@@ -13,6 +13,7 @@ import {
   type PermissionHandler,
   type PermissionRequest,
   type SessionOptionsBase,
+  type Tool,
 } from "@microsoft/copilot-sdk";
 import { Result } from "@praha/byethrow";
 import type { StdioMcpServer } from "../../mcp/command.ts";
@@ -29,6 +30,8 @@ type CopilotSettings = {
   appendSystemPrompt?: string | undefined;
   /** 標準入出力でつなぐ MCP サーバ（タスク管理スレッドの monet のツール。#554）。 */
   mcpServers?: Record<string, StdioMcpServer> | undefined;
+  /** 評価ケース専用。設定探索・組み込みツール・コネクタを読み込まない新規セッション。 */
+  evaluationTools?: readonly Tool[] | undefined;
 };
 
 type StreamPart = LanguageModelV4StreamPart;
@@ -395,12 +398,52 @@ export class CopilotLanguageModel implements LanguageModelV4 {
       await client.start();
       signal.throwIfAborted();
       const reasoning = reasoningEffort(options.reasoning);
+      const evaluationTools = this.settings.evaluationTools;
+      const evaluating = evaluationTools !== undefined;
+      const evaluationNames = new Set(evaluationTools?.map(({ name }) => name));
       const config: SessionOptionsBase = {
         clientName: "monet",
-        // ローカルの Copilot CLI 設定（MCP サーバ・スキル・プラグイン等）を読み込む（#580）
-        enableConfigDiscovery: true,
-        // Copilot CLI で接続済みの Connectors（管理対象 MCP サーバ）を有効にする（#580）
-        experiments: { flags: { MANAGED_MCP_SERVERS: true } },
+        enableConfigDiscovery: !evaluating,
+        ...(evaluating
+          ? {
+              tools: {
+                definitions: evaluationTools,
+                availableTools: evaluationTools.map(
+                  ({ name }) => `custom:${name}`,
+                ),
+                manageScheduleEnabled: false,
+              },
+              experiments: { flags: { MANAGED_MCP_SERVERS: false } },
+              extensions: { enabled: false },
+              instructions: {
+                skipCustomInstructions: true,
+                onDemandDiscovery: false,
+              },
+              skills: { enabled: false },
+              git: { enableHostGitOperations: false },
+              hooks: {
+                enableRepositoryHooks: false,
+                handlers: {
+                  onPreToolUse: ({ toolName }) =>
+                    evaluationNames.has(toolName)
+                      ? undefined
+                      : {
+                          permissionDecision: "deny",
+                          permissionDecisionReason:
+                            "評価の再実行中はこのツールを実行できません。",
+                        },
+                },
+              },
+              state: {
+                infiniteSessions: { enabled: false },
+                memory: { enabled: false },
+                enableCrossSessionStore: false,
+              },
+            }
+          : {
+              // Copilot CLI で接続済みの Connectors（管理対象 MCP サーバ）を有効にする（#580）
+              experiments: { flags: { MANAGED_MCP_SERVERS: true } },
+            }),
         ...(this.modelId === "default" ? {} : { model: this.modelId }),
         ...(reasoning === undefined
           ? {}
@@ -415,14 +458,14 @@ export class CopilotLanguageModel implements LanguageModelV4 {
           ? {}
           : {
               systemMessage: {
-                mode: "append",
+                mode: evaluating ? "replace" : "append",
                 content: this.settings.appendSystemPrompt,
               },
             }),
         mcp: {
           // 対話 CLI で OS キーチェーンに保存したリモート MCP の OAuth トークンを引き継ぐ（#580）
-          oauthTokenStorage: "persistent",
-          ...(this.settings.mcpServers === undefined
+          oauthTokenStorage: evaluating ? "in-memory" : "persistent",
+          ...(evaluating || this.settings.mcpServers === undefined
             ? {}
             : {
                 servers: Object.fromEntries(
@@ -435,12 +478,15 @@ export class CopilotLanguageModel implements LanguageModelV4 {
         events: { streaming: true, includeSubAgentStreamingEvents: false },
         permissions: {
           mode: "manual",
-          onRequest: onPermissionRequest(signal, this.settings.canUseTool),
+          onRequest: evaluating
+            ? async () => ({ kind: "reject" })
+            : onPermissionRequest(signal, this.settings.canUseTool),
         },
       };
       const compactAutomatically =
+        !evaluating &&
         options.providerOptions?.[PROVIDER_NAME]?.compactAutomatically === true;
-      let sessionId = call.sessionId;
+      let sessionId = evaluating ? undefined : call.sessionId;
       if (compactAutomatically) {
         if (client.rpc === undefined || sessionId === undefined) {
           throw new Error(
@@ -462,7 +508,7 @@ export class CopilotLanguageModel implements LanguageModelV4 {
             "Copilot のツール承認を手動に設定できませんでした。Copilot CLI のバージョンと権限設定を確認してください。",
         });
       }
-      await reconcileConnectors(session, signal);
+      if (!evaluating) await reconcileConnectors(session, signal);
       signal.throwIfAborted();
       if (options.includeRawChunks === true) {
         emit({
@@ -515,6 +561,12 @@ export class CopilotLanguageModel implements LanguageModelV4 {
     } finally {
       signal.removeEventListener("abort", stop);
       events?.unsubscribe();
+      if (
+        this.settings.evaluationTools !== undefined &&
+        session !== undefined
+      ) {
+        await client.deleteSession?.(session.sessionId).catch(() => {});
+      }
       await client.stop().catch(() => client.forceStop().catch(() => {}));
     }
   }

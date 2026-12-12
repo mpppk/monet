@@ -17,7 +17,7 @@ export type CopilotConnection = Pick<
   | "createSession"
   | "resumeSession"
 > &
-  Partial<Pick<CopilotClient, "rpc">>;
+  Partial<Pick<CopilotClient, "rpc" | "deleteSession">>;
 
 export type CreateCopilotClient = () => CopilotConnection;
 

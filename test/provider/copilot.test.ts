@@ -7,6 +7,7 @@ import type {
   ResumeSessionOptions,
 } from "@microsoft/copilot-sdk";
 import { probeCopilot } from "../../src/agents/status.ts";
+import { createCopilotEvaluationModel } from "../../src/chat/evaluation-replay.ts";
 import type { CopilotConnection } from "../../src/provider/copilot/client.ts";
 import { CopilotLanguageModel } from "../../src/provider/copilot/copilot-language-model.ts";
 import { PROVIDER_NAME } from "../../src/provider/index.ts";
@@ -134,6 +135,110 @@ const fakeSession = (options?: {
     abort: async () => {},
   } as unknown as CopilotSession;
 };
+
+test("評価では新規セッションに専用ツールだけを登録して外部ツールを拒否する", async () => {
+  const connectors = {
+    getCapabilities: mock(async () => ({})),
+    getAccount: mock(async () => ({})),
+    reconcile: mock(async () => ({})),
+  };
+  const deleteSession = mock(async (_id: string) => {});
+  const connection = client({
+    deleteSession,
+    createSession: mock(async (config: CreateSessionOptions) => {
+      expect(config.model).toBe("copilot-test");
+      expect(config.enableConfigDiscovery).toBe(false);
+      expect(config.experiments?.flags?.MANAGED_MCP_SERVERS).toBe(false);
+      expect(config.hooks?.enableRepositoryHooks).toBe(false);
+      expect(config.mcp?.servers).toBeUndefined();
+      expect(config.tools?.availableTools).toEqual([
+        "custom:evaluation_recorded_result",
+        "custom:evaluation_read_file",
+        "custom:evaluation_list_directory",
+      ]);
+      const tool = config.tools?.definitions?.find(
+        ({ name }) => name === "evaluation_recorded_result",
+      );
+      expect(tool?.skipPermission).toBe(true);
+      return fakeSession({
+        connectors,
+        onSend: async (emit) => {
+          const invocation = { sessionId: "copilot-session-1" };
+          const rejected = await config.hooks?.handlers?.onPreToolUse?.(
+            {
+              ...invocation,
+              timestamp: new Date(),
+              workingDirectory: process.cwd(),
+              toolName: "mcp__slack__post",
+              toolArgs: {},
+            },
+            invocation,
+          );
+          expect(rejected).toMatchObject({ permissionDecision: "deny" });
+          const recordedInput = { name: "検索", input: { company: "会社A" } };
+          const runTool = (input: unknown) =>
+            tool?.handler?.(input, {
+              ...invocation,
+              toolCallId: "call",
+              toolName: tool.name,
+              arguments: input,
+            });
+          expect(
+            await runTool({ ...recordedInput, input: { company: "会社B" } }),
+          ).toMatchObject({ resultType: "failure" });
+          expect(await runTool(recordedInput)).toMatchObject({
+            resultType: "success",
+            textResultForLlm: '"人物A"',
+          });
+          emit({
+            type: "assistant.message",
+            data: { messageId: "msg-1", content: "担当は人物Aです。" },
+          });
+        },
+      });
+    }),
+  });
+  const model = createCopilotEvaluationModel(
+    process.cwd(),
+    {
+      question: { role: "user", text: "担当を教えて", tools: [] },
+      history: [],
+      originalAnswer: [
+        {
+          role: "assistant",
+          text: "",
+          tools: [
+            { toolName: "検索", input: { company: "会社A" }, output: "人物A" },
+          ],
+        },
+      ],
+      context: {
+        environment: "",
+        agent: "copilot",
+        model: "copilot-test",
+        task: "",
+        references: [],
+        tools: ["検索"],
+        cwd: process.cwd(),
+        gitCommit: null,
+      },
+    },
+    () => connection,
+  );
+  const result = await model.doGenerate({
+    prompt: [
+      { role: "user", content: [{ type: "text", text: "担当を教えて" }] },
+    ],
+    providerOptions: { [PROVIDER_NAME]: { sessionId: "original-session" } },
+  });
+  expect(result.content).toContainEqual({
+    type: "text",
+    text: "担当は人物Aです。",
+  });
+  expect(connection.resumeSession).not.toHaveBeenCalled();
+  expect(connectors.getCapabilities).not.toHaveBeenCalled();
+  expect(deleteSession).toHaveBeenCalledWith("copilot-session-1");
+});
 
 test("キャッシュの期限とトークン数は最後の親エージェントの呼び出しから取る", async () => {
   const timestamp = "2026-12-10T12:34:56.000Z";

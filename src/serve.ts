@@ -30,6 +30,7 @@ import {
 } from "./chat/clarification-questions.ts";
 import { EVALUATION_ENTITY_SETTINGS } from "./chat/evaluation-redaction.ts";
 import {
+  createCopilotEvaluationModel,
   createEvaluationTools,
   EVALUATION_JUDGE_MODEL,
   EVALUATION_MODEL_SETTINGS,
@@ -296,7 +297,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           kind: UsageKind,
           modelId: string,
           model: LanguageModel,
-          options: { reasoning?: "none"; timeoutMs?: number } = {},
+          options: {
+            reasoning?: "none";
+            timeoutMs?: number;
+            agent?: AgentId;
+          } = {},
         ) =>
         async (prompt: string, scope?: UsageScope) => {
           const result = await generateText({
@@ -314,6 +319,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             | undefined;
           usageRecorder.recordCall({
             kind,
+            agent: options.agent,
             model: modelId,
             metadata,
             usage: result.usage,
@@ -334,7 +340,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           kind: UsageKind,
           modelId: string,
           model: LanguageModel,
-          options: { reasoning?: "none"; timeoutMs?: number } = {},
+          options: {
+            reasoning?: "none";
+            timeoutMs?: number;
+            agent?: AgentId;
+          } = {},
         ) =>
         async (prompt: string, scope?: UsageScope) =>
           (
@@ -931,7 +941,18 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         runs: createEvaluationRuns({
           repository: createEvaluationRunRepository(db),
           generate: (entry, cwd) => {
-            const modelId = entry.snapshot.context.model;
+            const { agent, model: modelId } = entry.snapshot.context;
+            if (agent === "copilot") {
+              const model = createCopilotEvaluationModel(
+                cwd,
+                entry.snapshot,
+                () => createCopilotClient(copilotPath ?? "copilot"),
+              );
+              return generateWith("evaluation-replay", modelId, model, {
+                agent,
+                timeoutMs: 120_000,
+              })(evaluationReplayPrompt(entry));
+            }
             const model = createClaudeCode({
               ...providerSettings,
               ...EVALUATION_MODEL_SETTINGS,
