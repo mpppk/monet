@@ -32,6 +32,11 @@ import type {
 import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
+import {
+  OMISSION_RULE,
+  selectExchanges,
+  textOfParts,
+} from "./recommendation-exchanges.ts";
 
 /** 推奨アクションを作れなかった（#483）。 */
 export class RecommendationUnavailableError extends ErrorFactory({
@@ -45,15 +50,13 @@ export const MAX_RECOMMENDED_ACTIONS = 3;
 const MAX_TITLE_LENGTH = 40;
 const MAX_PROMPT_LENGTH = 2000;
 export const MAX_REASON_LENGTH = 240;
-/** モデルに渡すやりとりの数と、1 件・全体の文字数の上限（呼び出しを軽く保つ）。 */
+/** モデルに渡すメッセージの件数の上限。 */
 const MAX_EXCHANGE_MESSAGES = 30;
-const MAX_MESSAGE_LENGTH = 800;
-const MAX_EXCHANGES_LENGTH = 12_000;
-
 /** 推奨アクションを作るシステムプロンプト。 */
 export const RECOMMENDATION_SYSTEM_PROMPT = [
   "あなたはタスクを進める相棒です。与えられたタスクの情報（説明・進捗メモなど）と、タスクのスレッドでの利用者と AI のこれまでのやりとりを読み、次に AI（Claude Code）に依頼するとよい具体的な作業を提案します。JSON だけを出力します。",
   "ルール:",
+  OMISSION_RULE,
   `- 候補は 0〜${MAX_RECOMMENDED_ACTIONS} 件。役に立つものだけを、優先度の高い順に並べる。提案できることが無ければ空配列`,
   "- すでに終わっている作業・やりとりで断られた作業は提案しない",
   `- title: 画面のボタンの横に出す短い名前（${MAX_TITLE_LENGTH} 文字まで）。「〜する」の形で、やることが分かるようにする`,
@@ -275,20 +278,6 @@ export const parseRecommendations = (
   return result;
 };
 
-/** UIMessage の parts から本文（text パーツ）だけを取り出す。 */
-const textOfParts = (parts: unknown[]): string =>
-  parts
-    .flatMap((part) =>
-      typeof part === "object" &&
-      part !== null &&
-      (part as { type?: unknown }).type === "text" &&
-      typeof (part as { text?: unknown }).text === "string"
-        ? [(part as { text: string }).text]
-        : [],
-    )
-    .join("\n")
-    .trim();
-
 const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
 
@@ -379,21 +368,16 @@ export const createRecommendationRepository = (db: Db) => ({
         .all();
       const seen = new Set<string>();
       const picked: Exchange[] = [];
-      let total = 0;
       for (const row of rows) {
         const text = textOfParts(row.parts);
         if (text === "") continue;
         const key = `${row.role}:${text}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const clipped = truncate(text, MAX_MESSAGE_LENGTH);
-        total += clipped.length;
-        if (total > MAX_EXCHANGES_LENGTH) break;
-        picked.push({ role: row.role, thread: row.title, text: clipped });
-        if (picked.length >= MAX_EXCHANGE_MESSAGES) break;
+        picked.push({ role: row.role, thread: row.title, text });
       }
       return {
-        exchanges: picked.reverse(),
+        exchanges: selectExchanges(picked, MAX_EXCHANGE_MESSAGES),
         latestMessageId: rows[0]?.id ?? null,
       };
     }),

@@ -38,6 +38,11 @@ import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
 import {
+  OMISSION_RULE,
+  selectExchanges,
+  textOfParts,
+} from "./recommendation-exchanges.ts";
+import {
   MAX_REASON_LENGTH,
   MAX_RECOMMENDED_ACTIONS,
   normalizeRecommendationGenerationResult,
@@ -54,16 +59,13 @@ import {
 } from "./thread-move-recommendations.ts";
 
 const MAX_TITLE_LENGTH = 40;
-/** モデルに渡すやりとりの数と、1 件・全体の文字数の上限（呼び出しを軽く保つ）。 */
+/** モデルに渡すメッセージの件数の上限。 */
 const MAX_EXCHANGE_MESSAGES = 20;
-const MAX_MESSAGE_LENGTH = 800;
-const MAX_EXCHANGES_LENGTH = 10_000;
-
 /** スレッドの推奨アクションを作るシステムプロンプト。 */
 export const CHAT_RECOMMENDATION_SYSTEM_PROMPT = [
-  "（monet が省略: 残り N 文字）は入力時の省略です。回答が途中で切れた意味ではなく、省略を理由に続きを出す作業を提案しないでください。",
   "あなたはタスクを進める相棒です。与えられたタスクの情報（名前・説明・状態・進捗メモ）と、この会話での利用者と AI のこれまでのやりとりを読み、この会話の続きとして次に AI（Claude Code）に依頼するとよい具体的な作業を提案します。JSON だけを出力します。",
   "ルール:",
+  OMISSION_RULE,
   `- 候補は 0〜${MAX_RECOMMENDED_ACTIONS} 件。役に立つものだけを、優先度の高い順に並べる。提案できることが無ければ空配列`,
   "- すでに終わっている作業・やりとりで断られた作業は提案しない",
   `- title: 画面のボタンの横に出す短い名前（${MAX_TITLE_LENGTH} 文字まで）。「〜する」の形で、やることが分かるようにする`,
@@ -102,11 +104,6 @@ export type ChatRecommendationSource = {
   exchanges: readonly ChatExchange[];
   /** 環境の指示の `<environment>` ブロック（#485）。無ければ空か省略。 */
   environment?: string | undefined;
-};
-
-const truncate = (value: string, max: number): string => {
-  const chars = [...value];
-  return chars.length <= max ? value : `${chars.slice(0, max).join("")}…`;
 };
 
 /** 区切りタグを、タスクの名前ややりとりで閉じられないようにする。 */
@@ -184,20 +181,6 @@ export const CHAT_RECOMMENDATION_PROMPT_VERSION =
     CHAT_RECOMMENDATION_SYSTEM_PROMPT,
     buildChatRecommendationPrompt,
   );
-
-/** UIMessage の parts から本文（text パーツ）だけを取り出す。 */
-const textOfParts = (parts: unknown[]): string =>
-  parts
-    .flatMap((part) =>
-      typeof part === "object" &&
-      part !== null &&
-      (part as { type?: unknown }).type === "text" &&
-      typeof (part as { text?: unknown }).text === "string"
-        ? [(part as { text: string }).text]
-        : [],
-    )
-    .join("\n")
-    .trim();
 
 const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
@@ -321,18 +304,13 @@ export const createChatRecommendationRepository = (db: Db) => ({
       const latestMessageText =
         latest === undefined ? "" : textOfParts(latest.parts);
       const picked: ChatExchange[] = [];
-      let total = 0;
       for (const row of rows) {
         const text = textOfParts(row.parts);
         if (text === "") continue;
-        const clipped = truncate(text, MAX_MESSAGE_LENGTH);
-        total += clipped.length;
-        if (total > MAX_EXCHANGES_LENGTH) break;
-        picked.push({ role: row.role, text: clipped });
-        if (picked.length >= MAX_EXCHANGE_MESSAGES) break;
+        picked.push({ role: row.role, text });
       }
       return {
-        exchanges: picked.reverse(),
+        exchanges: selectExchanges(picked, MAX_EXCHANGE_MESSAGES),
         latestMessageId,
         latestMessageText,
         hasAssistantAnswer,
