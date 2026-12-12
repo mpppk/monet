@@ -20,6 +20,8 @@ export class OrpcChatTransport implements ChatTransport<ChatUIMessage> {
   constructor(
     private readonly api: ApiClient,
     private readonly settings: () => SendSettings = () => ({}),
+    /** 再接続したときに、生成中のストリームが無かった（生成していない・もう終わった）。 */
+    private readonly onNoStream: () => void = () => {},
   ) {}
 
   async sendMessages({
@@ -76,6 +78,10 @@ export class OrpcChatTransport implements ChatTransport<ChatUIMessage> {
     );
     // 生成中でなければすぐ終わる。useChat には「再開するストリームは無い」と伝える
     const peeked = await peekIterable(iterable);
-    return peeked === null ? null : toReadableStream(peeked);
+    if (peeked === null) {
+      this.onNoStream();
+      return null;
+    }
+    return toReadableStream(peeked);
   }
 }

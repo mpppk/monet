@@ -1627,6 +1627,27 @@ const card = (page: Page, name: string) =>
     .locator("[data-task-card]")
     .filter({ has: page.getByRole("button", { name, exact: true }) });
 
+/**
+ * カンバンのカードを別の列へドラッグする（#195）。
+ * 列が長いと、dragTo は押したあとで移動先の列を画面に入れようとスクロールする。Chromium は
+ * ドラッグを始めるときに押した位置の要素を取り直すので、スクロールでずれた先の別のカードを運んだり、
+ * 何も運ばなかったりする。移動先はカードと同じ高さの点にして、スクロールせずに届くようにする（#693）。
+ */
+const dragCardTo = async (page: Page, name: string, status: string) => {
+  const source = card(page, name);
+  const target = column(page, status);
+  await source.scrollIntoViewIfNeeded();
+  const from = await source.boundingBox();
+  const to = await target.boundingBox();
+  if (from === null || to === null) {
+    throw new Error(`カード「${name}」か列「${status}」が表示されていません`);
+  }
+  // 列は同じ行に並び、高さもそろうので、カードと同じ高さの点は移動先の列の中にある
+  await source.dragTo(target, {
+    targetPosition: { x: to.width / 2, y: from.y + from.height / 2 - to.y },
+  });
+};
+
 /** 左ペインの「設定」から、タスク一覧（カンバン）を開く（#538）。 */
 const openTaskList = async (page: Page) => {
   await page
@@ -1660,6 +1681,29 @@ const setTaskEvents = async (page: Page, enabled: boolean) => {
   await expect(
     general.getByRole("textbox", { name: "呼び出すスキル（任意）" }),
   ).toBeEnabled();
+  await expect(toggle).toBeChecked({ checked: enabled });
+  await general.getByRole("button", { name: "閉じる" }).click();
+};
+
+/**
+ * 「タスク作成時に作業を開始」（#402）を切り替える。
+ * 読み込み中のチェックボックスは無効で未チェックに見え、uncheck は何もせずに終わる。
+ * そのままテストを終えると、同じワーカーのあとのテストでもオンのまま残り、
+ * タスクを作るとスレッドが増える（#693）。設定値が反映されてから切り替え、保存の応答を待つ。
+ */
+const setStartWorkOnCreate = async (page: Page, enabled: boolean) => {
+  const general = await openGeneralSettings(page);
+  const toggle = general.getByRole("checkbox", {
+    name: "タスク作成時に作業を開始",
+  });
+  await expect(toggle).toBeEnabled();
+  if ((await toggle.isChecked()) !== enabled) {
+    const saved = page.waitForResponse(
+      "**/orpc/preferences/setStartGoalOnCreate",
+    );
+    await toggle.setChecked(enabled);
+    expect((await saved).ok()).toBe(true);
+  }
   await expect(toggle).toBeChecked({ checked: enabled });
   await general.getByRole("button", { name: "閉じる" }).click();
 };
@@ -1704,7 +1748,7 @@ test("タスク管理スレッドはタスクごとにあり、更新イベン�
 
   // A: カンバンで状態を変える → タスク画面で進捗メモを変える（自動保存）。B: 状態を変える
   await openTaskList(page);
-  await card(page, "イベント元A").dragTo(column(page, "進行中"));
+  await dragCardTo(page, "イベント元A", "進行中");
   await expect(column(page, "進行中")).toContainText("イベント元A");
   await openTask(page, "イベント元A");
   await page.getByRole("textbox", { name: "進捗メモ" }).fill("同期が終わる");
@@ -1833,7 +1877,7 @@ test("状態の変更は monet がすぐ保存して画面に出し、AI の応�
   // （前のテストのタグの絞り込みの表示が消えて列がずれると、ドロップが外れることがあるのでやり直す。
   // どの回も、AI の応答（3 秒）を待たずに 1 秒以内に移る）
   await expect(async () => {
-    await card(page, "すぐ保存").dragTo(column(page, "要確認"));
+    await dragCardTo(page, "すぐ保存", "要確認");
     await expect(column(page, "要確認")).toContainText("すぐ保存", {
       timeout: 1_000,
     });
@@ -3908,6 +3952,8 @@ test("「タスク作成時に作業を開始」がオンなら、タスクを�
   const toggle = general.getByRole("checkbox", {
     name: "タスク作成時に作業を開始",
   });
+  // 読み込み中は無効で未チェックに見えるので、読み込んでから初期値を確かめる（#693）
+  await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await general.getByRole("button", { name: "閉じる" }).click();
@@ -3956,11 +4002,7 @@ test("「タスク作成時に作業を開始」がオンなら、タスクを�
   await expect(threads).toContainText("まだスレッドがありません。");
 
   // 後のテストに影響しないよう戻す
-  const settings = await openGeneralSettings(page);
-  await settings
-    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
-    .uncheck();
-  await settings.getByRole("button", { name: "閉じる" }).click();
+  await setStartWorkOnCreate(page, false);
 });
 
 test("関連リンクの表示名を空欄で保存すると、あとから AI が表示名を付ける。入力した表示名はそのまま（#400）", async ({
@@ -4188,7 +4230,7 @@ test("タスクの進捗を記録し、一覧で状態ごとに確認できる",
 
   // カードを別の列にドロップすると保存し、リロードしても移動先に出る
   await expect(async () => {
-    await card(page, "進捗B").dragTo(column(page, "保留"));
+    await dragCardTo(page, "進捗B", "保留");
     await expect(column(page, "保留")).toContainText("進捗B", {
       timeout: 1_000,
     });
@@ -4355,7 +4397,7 @@ test("優先度を自動保存し、カンバンで状態を変更しても保�
 
   await openTaskList(page);
   await expect(card(page, name)).toContainText("優先度: 高");
-  await card(page, name).dragTo(column(page, "進行中"));
+  await dragCardTo(page, name, "進行中");
   await expect(column(page, "進行中")).toContainText(name);
   await page.reload();
   await expect(column(page, "進行中")).toContainText("優先度: 高");
@@ -4402,7 +4444,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
     route.fulfill({ status: 500, body: "{}" }),
   );
   await expect(async () => {
-    await card(page, "カンバンC").dragTo(column(page, "完了"));
+    await dragCardTo(page, "カンバンC", "完了");
     await expect(page.getByRole("alert")).toContainText(
       "「カンバンC」を「完了」にできませんでした",
       { timeout: 1_000 },
@@ -4419,7 +4461,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   // ドラッグ＆ドロップで移すと保存し、再読み込みしても移動先の列に出る
   // （失敗の通知が消えるなどして列がずれると、ドロップが外れることがあるのでやり直す）
   await expect(async () => {
-    await card(page, "カンバンA").dragTo(column(page, "保留"));
+    await dragCardTo(page, "カンバンA", "保留");
     await expect(column(page, "保留")).toContainText("カンバンA", {
       timeout: 1_000,
     });
@@ -11777,11 +11819,7 @@ test("「タスク作成時に作業を開始」がオンなら、会話のツ�
   await open(page);
   const main = page.getByRole("main");
   const approval = main.getByRole("region", { name: "ツール実行の承認" });
-  const general = await openGeneralSettings(page);
-  await general
-    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
-    .check();
-  await general.getByRole("button", { name: "閉じる" }).click();
+  await setStartWorkOnCreate(page, true);
 
   const createByTool = async (name: string) => {
     await newUnassignedChat(page);
@@ -11836,11 +11874,7 @@ test("「タスク作成時に作業を開始」がオンなら、会話のツ�
   await expect(threads).toContainText("まだスレッドがありません。");
 
   // 後のテストに影響しないよう戻す
-  const settings = await openGeneralSettings(page);
-  await settings
-    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
-    .uncheck();
-  await settings.getByRole("button", { name: "閉じる" }).click();
+  await setStartWorkOnCreate(page, false);
 });
 
 test("タスクに属さないスレッドで、承認のうえで Claude がスレッドを既存のタスクに移し、次の質問から移動先のタスクの情報とツールが渡る（#494）", async ({
@@ -12643,11 +12677,7 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
   ).toHaveCount(2);
 
   // 3. 「タスク作成時に作業を開始」がオンなら、保存された環境と説明で推奨アクションを 1 回だけ自動実行する
-  const general = await openGeneralSettings(page);
-  await general
-    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
-    .check();
-  await general.getByRole("button", { name: "閉じる" }).click();
+  await setStartWorkOnCreate(page, true);
   try {
     const AUTO_START =
       "https://slack.example.com/archives/C1/p1?case=auto-start";
@@ -12680,11 +12710,7 @@ test("URL 自動入力中の手動編集を保持し、失敗後の再試行で�
     ).toHaveText(/ログイン基盤/);
     await taskSettings.getByRole("button", { name: "閉じる" }).click();
   } finally {
-    const settings = await openGeneralSettings(page);
-    await settings
-      .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
-      .uncheck();
-    await settings.getByRole("button", { name: "閉じる" }).click();
+    await setStartWorkOnCreate(page, false);
   }
 });
 
@@ -13166,6 +13192,9 @@ test("入力欄の下書きは、会話・タスクごとに画面を移って�
   await askSelectionIn(page);
   await sideInput.fill("引用への書きかけ");
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+  // 閉じると次のフレームでメインの入力欄にフォーカスを戻し、そのとき選択範囲が外れる。
+  // 戻ってから選ばないと、選んだ範囲が消えてポップアップが出ない（#693）
+  await expect(box).toBeFocused();
   await selectAnswerText(
     main.locator("[data-assistant-message]").last(),
     "スレッド B",
@@ -14113,11 +14142,7 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
   await expect(modelButton(main)).toHaveAttribute("data-model", "gpt-test");
 
   // 推奨アクションの自動実行も、既定の AI とモデルで新しいスレッドを始める
-  const general = await openGeneralSettings(page);
-  await general
-    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
-    .check();
-  await general.getByRole("button", { name: "閉じる" }).click();
+  await setStartWorkOnCreate(page, true);
   const dialog = page.getByRole("dialog", { name: "新しいタスク" });
   await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
   await dialog
@@ -14160,10 +14185,6 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
   await expect(main.getByRole("combobox", { name: "AI" })).toHaveValue(
     "claude-code",
   );
-  const settings = await openGeneralSettings(page);
-  await settings
-    .getByRole("checkbox", { name: "タスク作成時に作業を開始" })
-    .uncheck();
-  await settings.getByRole("button", { name: "閉じる" }).click();
+  await setStartWorkOnCreate(page, false);
   await setTaskEvents(page, false);
 });

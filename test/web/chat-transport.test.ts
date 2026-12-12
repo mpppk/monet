@@ -123,6 +123,35 @@ describe("OrpcChatTransport", () => {
     expect(await transport.reconnectToStream({ chatId: chat.id })).toBeNull();
   });
 
+  test("再接続するストリームが無ければ onNoStream で知らせる（読み込んだあとに生成が終わった会話を読み直すため。#693）", async () => {
+    const { api, chat, registry } = await setup();
+    let missed = 0;
+    const transport = new OrpcChatTransport(
+      api,
+      () => ({}),
+      () => {
+        missed += 1;
+      },
+    );
+    expect(await transport.reconnectToStream({ chatId: chat.id })).toBeNull();
+    expect(missed).toBe(1);
+
+    // 生成中なら知らせない
+    registry.start(
+      chat.id,
+      () =>
+        new ReadableStream<UIMessageChunk>({
+          start: (controller) => {
+            controller.enqueue({ type: "start", messageId: "m1" });
+          },
+        }),
+    );
+    const stream = await transport.reconnectToStream({ chatId: chat.id });
+    expect(stream).not.toBeNull();
+    expect(missed).toBe(1);
+    registry.stop(chat.id);
+  });
+
   test("生成中なら reconnectToStream は先頭から流し直す", async () => {
     const { api, chat, registry } = await setup();
     // 生成中の状態を作る
