@@ -1419,6 +1419,9 @@ type ForkPointDto = Awaited<
 const NO_UNREAD: ReadonlySet<string> = new Set();
 const NO_TASKS: ReadonlySet<string> = new Set();
 
+/** 再接続するまでに生成が終わっていたときに、保存された会話を読み直す回数の上限（#693）。 */
+const MISSED_STREAM_RESYNC_LIMIT = 3;
+
 /** 入力欄にフォーカスする。フォーカスできたか（閉じていて隠れているとできない）を返す。 */
 const focusComposerIn = (area: { current: HTMLElement | null }): boolean => {
   const textarea = area.current?.querySelector<HTMLTextAreaElement>(
@@ -1583,8 +1586,31 @@ export const ChatView = ({
     api,
     chat.id,
   );
+  /**
+   * 読み込んだ会話が生成中だったか（#693）。再接続するまでに生成が終わると、読み込んだ会話には
+   * 回答がまだ無く、再接続しても流すものが無い。そのときは保存された会話を読み直す。
+   */
+  const expectingStream = useRef(
+    chat.status === "running" || chat.status === "awaiting_approval",
+  );
+  /** 上の読み直しの残り回数。生成中のまま残った会話（サーバの再起動など）で読み直し続けないよう限る。 */
+  const missedStreamResyncs = useRef(MISSED_STREAM_RESYNC_LIMIT);
+  const syncFromServerRef = useRef<() => Promise<void>>(async () => {});
   const transport = useMemo(
-    () => new OrpcChatTransport(api, () => settingsRef.current),
+    () =>
+      new OrpcChatTransport(
+        api,
+        () => settingsRef.current,
+        () => {
+          if (!expectingStream.current || missedStreamResyncs.current <= 0) {
+            return;
+          }
+          expectingStream.current = false;
+          missedStreamResyncs.current -= 1;
+          // 読み直しの途中（その中の再接続）から呼ばれることがあるので、終わってから読み直す
+          setTimeout(() => void syncFromServerRef.current(), 0);
+        },
+      ),
     [api],
   );
   /** この画面で中断・エラーで終わった回答（#300）。 */
@@ -1817,6 +1843,8 @@ export const ChatView = ({
         latest.chat.status === "running" ||
         latest.chat.status === "awaiting_approval"
       ) {
+        // 読み込んでから再接続するまでに生成が終わったら、もう一度読み直す（#693）
+        expectingStream.current = true;
         await resumeStream();
       }
     } catch {
@@ -1825,6 +1853,7 @@ export const ChatView = ({
       syncing.current = false;
     }
   };
+  syncFromServerRef.current = syncFromServer;
   const queue = useQueue(api, chat.id, busy, () => void syncFromServer());
   // サイドチャットから分岐の要約を取り込んだら（#481）、保存された会話を読み直す
   useChatUpdated(chat.id, () => void syncFromServer());
