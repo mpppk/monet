@@ -89,6 +89,9 @@ export type ForkPoint = {
 
 /** スレッド全体の分岐・経路グラフに出す分岐点の情報（#644）。 */
 export type GroupForkPoint = {
+  /** 分岐点の回答の抜粋と、質問を基準に数えたターン。 */
+  answer?: string;
+  turnNumber?: number;
   branchId: string;
   parentId: string;
   /** 分岐元の会話に現在も存在する分岐点の回答メッセージ ID。編集等で消えていれば null。 */
@@ -99,17 +102,17 @@ export type GroupForkPoint = {
   question: string;
 };
 
-const FORK_QUESTION_MAX_LENGTH = 32;
+const FORK_EXCERPT_MAX_LENGTH = 32;
 
-const forkQuestionExcerpt = (parts: readonly unknown[]): string => {
+const forkExcerpt = (parts: readonly unknown[]): string => {
   const normalized = questionTextOf(parts)
     .replace(/```[\s\S]*?(```|$)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   const chars = [...normalized];
   if (chars.length === 0) return "";
-  return chars.length > FORK_QUESTION_MAX_LENGTH
-    ? `${chars.slice(0, FORK_QUESTION_MAX_LENGTH - 1).join("")}…`
+  return chars.length > FORK_EXCERPT_MAX_LENGTH
+    ? `${chars.slice(0, FORK_EXCERPT_MAX_LENGTH - 1).join("")}…`
     : normalized;
 };
 
@@ -1344,7 +1347,7 @@ export const createChatRepository = (db: Db) => {
           for (let i = beforeIndex; i >= 0; i--) {
             const msg = list[i];
             if (msg?.role === "user") {
-              return forkQuestionExcerpt(msg.parts as readonly unknown[]);
+              return forkExcerpt(msg.parts as readonly unknown[]);
             }
           }
           return "";
@@ -1382,6 +1385,10 @@ export const createChatRepository = (db: Db) => {
               parentId,
               messageId: parentFork.id,
               seq: parentFork.seq,
+              turnNumber: parentMessages
+                .slice(0, parentForkIndex)
+                .filter((message) => message.role === "user").length,
+              answer: forkExcerpt(parentFork.parts),
               question: nearestUserQuestion(
                 parentMessages,
                 parentForkIndex - 1,

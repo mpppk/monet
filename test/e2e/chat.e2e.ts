@@ -2006,18 +2006,23 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
     '[data-graph-kind="side-chat"], [data-graph-kind="wiki"]',
   );
   await expect(nodes).toHaveCount(4);
-  await expect(nodes.nth(0)).toContainText("会話");
-  await expect(nodes.nth(1)).toContainText("ノート「認可」");
-  await expect(nodes.nth(2)).toContainText("ノート「ロール」");
+  const conversation = nodes.filter({ hasText: "会話「" });
+  const draft = nodes.filter({ hasText: "についての質問" });
+  const roleNote = nodes.filter({ hasText: "ノート「ロール」" });
+  await expect(conversation).toContainText("会話");
+  await expect(nodes.filter({ hasText: "ノート「認可」" })).toContainText(
+    "ノート「認可」",
+  );
+  await expect(roleNote).toContainText("ノート「ロール」");
   // 表示している経路（経路 2 のサイドチャット）を強調し、ほかは隠した経路
-  await expect(nodes.nth(3)).toContainText("（表示している経路）");
-  await expect(nodes.nth(3)).toHaveAttribute("aria-current", "location");
-  await expect(nodes.nth(2)).not.toContainText("（表示している経路）");
+  await expect(draft).toContainText("（表示している経路）");
+  await expect(draft).toHaveAttribute("aria-current", "location");
+  await expect(roleNote).not.toContainText("（表示している経路）");
   // ノード名はポインターでも確かめられる
-  await expect(nodes.nth(2)).toHaveAttribute("title", "ノート「ロール」");
+  await expect(roleNote).toHaveAttribute("title", "ノート「ロール」");
 
   // 隠した経路の奥のノード（ロール）をキーボードで選ぶと、途中の親も含めて切り替わり、そのカラムに移る
-  await nodes.nth(2).focus();
+  await roleNote.focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
   await expect(columns).toHaveCount(4);
@@ -2030,11 +2035,11 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
   // 途中のノード（サイドチャット）を選ぶと、その先に表示していたノートも続けて戻る
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
-  await nodes.nth(3).click();
+  await draft.click();
   await expect(columns).toHaveCount(2);
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
-  await nodes.nth(0).click();
+  await conversation.click();
   await expect(columns).toHaveCount(4);
   await expect(notes).toHaveCount(2);
 });

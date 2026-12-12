@@ -63,6 +63,7 @@ describe("buildConversationGraph（#644）", () => {
     const columns: ConversationGraphColumn[] = [
       {
         key: "col-side-1",
+        chatId: "outside",
         parentKey: undefined,
         openedFromChatId: "root",
         kind: "side-chat",
@@ -94,6 +95,8 @@ describe("buildConversationGraph（#644）", () => {
         messageId: "a1",
         seq: 3,
         question: "2つ目の質問",
+        answer: "",
+        turnNumber: 2,
       },
       {
         branchId: "branch-a-child",
@@ -315,7 +318,74 @@ describe("buildConversationGraph（#644）", () => {
     // 分岐元の回答が消えていれば分岐点ノードは disabled で移動先なし
     const missingFork = graph.items.find((item) => item.key === "fork:root:a2");
     expect(missingFork?.disabled).toBe(true);
-    expect(missingFork?.label).toBe("「消えた回答の質問」");
+    expect(missingFork?.label).toBe("分岐元の回答");
     expect(graph.targets.has("fork:root:a2")).toBe(false);
   });
+});
+
+test("サイドチャットを分岐先にまとめ、現在地と子ノートの移動先を引き継ぐ", () => {
+  const root = makeChat("root");
+  const side = makeChat("side", {
+    parentId: root.id,
+    branchTitle: "補足",
+    forkMessageId: "answer",
+  });
+  for (const showForkPoints of [true, false]) {
+    const graph = buildConversationGraph({
+      chats: [root, side],
+      currentChat: root,
+      showForkPoints,
+      points: [
+        {
+          branchId: "side",
+          parentId: "root",
+          seq: 1,
+          question: "認証の設計",
+          answer: "認証には",
+          turnNumber: 1,
+          messageId: "answer",
+        },
+      ],
+      columns: [
+        {
+          key: "column",
+          kind: "side-chat",
+          label: "会話「補足」",
+          chatId: "side",
+          parentKey: undefined,
+          openedFromChatId: "root",
+          onPath: true,
+        },
+        {
+          key: "note",
+          kind: "wiki",
+          label: "ノート",
+          openedFromChatId: "root",
+          parentKey: "column",
+          onPath: true,
+        },
+      ],
+    });
+    expect(graph.columnNodes.get("column")).toBe(conversationNode("side"));
+    expect(graph.items.map((item) => item.key)).toEqual([
+      ...(showForkPoints ? ["fork:root:answer"] : []),
+      conversationNode("side"),
+      "note",
+    ]);
+    expect(graph.items.every((item) => item.onPath)).toBe(true);
+    expect(graph.items.at(-2)?.kind).toBe("side-chat");
+    expect(graph.items.at(-1)?.parentKey).toBe(conversationNode("side"));
+    expect(graph.targets.get("note")).toEqual({
+      kind: "column",
+      chatId: "root",
+      columnKey: "note",
+    });
+    expect(graph.targets.get(conversationNode("side"))).toEqual({
+      kind: "column",
+      chatId: "root",
+      columnKey: "column",
+    });
+    if (showForkPoints)
+      expect(graph.items[0]?.label).toBe("1 番目の回答「認証には」");
+  }
 });
