@@ -17,6 +17,7 @@ import {
   type EnvironmentRepository,
   type EnvironmentSummary,
 } from "../db/environment-repository.ts";
+import type { RoutineRepository } from "../db/routine-repository.ts";
 import type { TaskAutoStartVia, TaskRow, TaskStatus } from "../db/schema.ts";
 import type {
   TagNotFoundError,
@@ -81,6 +82,7 @@ export type DesktopToolError =
   | TaskNotFoundError;
 
 export type DesktopToolDeps = {
+  routines?: RoutineRepository;
   recordChange?: RecordTaskChange | undefined;
   tasks: TaskRepository;
   environments: Pick<

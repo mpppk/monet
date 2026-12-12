@@ -3,7 +3,10 @@ import { Result } from "@praha/byethrow";
 import type { UIMessageChunk } from "ai";
 import { ChatRunner } from "../../src/chat/chat-runner.ts";
 import type { ChatService } from "../../src/chat/chat-service.ts";
-import { createChatRepository } from "../../src/db/chat-repository.ts";
+import {
+  createChatRepository,
+  DatabaseError,
+} from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createRoutineRepository } from "../../src/db/routine-repository.ts";
@@ -320,4 +323,41 @@ test("30分おきは分を保って選ばなかった時を飛ばす", () => {
   expect(
     nextRoutineOccurrence(schedule, Date.parse("2026-01-01T09:45:00+09:00")),
   ).toBe(Date.parse("2026-01-01T11:15:00+09:00"));
+});
+
+test("実行中は削除を拒否し、終了後の削除では履歴と予定を消して会話を残す", () => {
+  const { routine, repository, chats, scheduler, history, at, requests } =
+    setup();
+  const run = unwrap(scheduler.runNow(routine.id));
+  const blocked = repository.delete(routine.id);
+  if (Result.isSuccess(blocked)) throw Error("実行中に削除された");
+  expect(blocked.error.message).toBe(
+    "実行中のルーティンは削除できません。実行が終わってから削除してください。",
+  );
+  expect(history()).toHaveLength(1);
+  unwrap(repository.finish(run.id, 123, "succeeded", null));
+  unwrap(repository.delete(routine.id));
+  expect(unwrap(repository.hasRun(run.id))).toBe(false);
+  expect(history()).toEqual([]);
+  expect(unwrap(chats.getChatRow(run.id)).title).toBe(routine.name);
+  at(FIRST);
+  scheduler.poll();
+  expect(requests).toHaveLength(1);
+  expect(Result.isFailure(repository.delete(routine.id))).toBe(true);
+});
+
+test("予約に失敗しても同じ回でほかの予定を実行する", () => {
+  const { repository, scheduler, input, routine, at, requests } = setup();
+  const other = unwrap(
+    repository.create({ ...input, name: "別の予定" }, FIRST - 60000),
+  );
+  const reserve = repository.reserve;
+  repository.reserve = (row, ...args) =>
+    row.id === routine.id
+      ? Result.fail(new DatabaseError({ cause: "競合" }))
+      : reserve(row, ...args);
+  at(FIRST);
+  scheduler.poll();
+  expect(requests).toHaveLength(1);
+  expect(unwrap(repository.history(other.id))).toHaveLength(1);
 });

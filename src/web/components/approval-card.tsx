@@ -48,7 +48,9 @@ export const ApprovalCard = ({
   };
 
   const summary = summarizeToolInput(approval.toolName, approval.input);
-  const isDestructiveDelete = approval.toolName === TASK_TOOL_NAMES.deleteTask;
+  const deletingRoutine = approval.toolName === TASK_TOOL_NAMES.deleteRoutine;
+  const isDestructiveDelete =
+    deletingRoutine || approval.toolName === TASK_TOOL_NAMES.deleteTask;
   const grantable = approval.grantableDirectories ?? [];
 
   if (approval.status !== "pending") {
@@ -99,7 +101,11 @@ export const ApprovalCard = ({
               approval.toolName}{" "}
             を実行してもよいですか？
           </p>
-          {isDestructiveDelete ? (
+          {deletingRoutine ? (
+            <p className="text-destructive text-xs">
+              ルーティンと実行履歴を削除します。スレッドは残ります。この操作は取り消せません。
+            </p>
+          ) : isDestructiveDelete ? (
             <p className="text-destructive text-xs">
               この会話が属するタスクを削除します。この操作は取り消せません（所属している会話は削除されず、未所属に戻ります）。
             </p>

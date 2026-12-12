@@ -33,6 +33,11 @@ import { findUnknownMigrations } from "../db/migrate.ts";
 import { resolveDbPath } from "../db/path.ts";
 import { createPreferencesRepository } from "../db/preferences-repository.ts";
 import { createQueueRepository } from "../db/queue-repository.ts";
+import {
+  createRoutineRepository,
+  type RoutineRepository,
+  RoutineStateError,
+} from "../db/routine-repository.ts";
 import { TASK_STATUSES } from "../db/schema.ts";
 import { createTagRepository } from "../db/tag-repository.ts";
 import { createTaskAutoStartRepository } from "../db/task-auto-start-repository.ts";
@@ -63,6 +68,7 @@ import {
   createDesktopToolHandlers,
   type DesktopToolDeps,
   type DesktopToolError,
+  DesktopToolInputError,
   desktopToolErrorText,
   MAX_BATCH_TASKS,
   MAX_CREATE_LINKS,
@@ -307,6 +313,80 @@ type DesktopTaskToolRegistrar = <Shape extends z.ZodRawShape>(
   ) => Promise<ReturnType<typeof toCallToolResult>>,
 ) => void;
 
+export const ROUTINE_INSTRUCTIONS =
+  "ルーティンの削除は利用者が削除を求めたときだけ行う。list_routines で対象を確かめ、実行履歴も消えることを伝える。";
+export const registerRoutineTools = (
+  repository: RoutineRepository,
+  register: DesktopTaskToolRegistrar,
+) => {
+  register(
+    "list_routines",
+    {
+      title: "ルーティン一覧",
+      description:
+        "ルーティンの ID・名前・頻度・次回の実行日時・環境・有効かどうかを返す。",
+      inputSchema: z.object({}),
+      annotations: READ_ONLY,
+    },
+    async () =>
+      toCallToolResult(
+        Result.pipe(
+          repository.list(),
+          Result.map((rows) =>
+            JSON.stringify(
+              rows.map(
+                ({
+                  id,
+                  name,
+                  frequency,
+                  nextRunAt,
+                  timeZone,
+                  environmentId,
+                  enabled,
+                }) => ({
+                  routine_id: id,
+                  name,
+                  frequency,
+                  nextRunAt:
+                    nextRunAt === null
+                      ? null
+                      : new Date(nextRunAt).toISOString(),
+                  timeZone,
+                  environmentId,
+                  enabled,
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+  );
+  register(
+    "delete_routine",
+    {
+      title: "ルーティンを削除",
+      description: `${ROUTINE_INSTRUCTIONS}スレッドは残る。取り消し不可。`,
+      inputSchema: z.object({ routine_id: z.string().uuid() }),
+      annotations: { ...WRITE, destructiveHint: true },
+    },
+    async ({ routine_id }) =>
+      toCallToolResult(
+        Result.pipe(
+          repository.delete(routine_id),
+          Result.map(
+            (row) =>
+              `ルーティン「${row.name}」と実行履歴を削除しました。スレッドは残っています。`,
+          ),
+          Result.mapError((error) =>
+            error instanceof RoutineStateError
+              ? new DesktopToolInputError({ reason: error.message })
+              : error,
+          ),
+        ),
+      ),
+  );
+};
+
 /** Claude Desktop とルーティンの会話で同じタスクのツールを使う。 */
 export const registerDesktopTaskTools = (
   handlers: ReturnType<typeof createDesktopToolHandlers>,
@@ -503,9 +583,13 @@ export const createDesktopMcpServer = (
     });
   const server = new McpServer(
     { name: DESKTOP_MCP_SERVER_NAME, version },
-    { instructions: DESKTOP_TOOL_INSTRUCTIONS },
+    { instructions: `${DESKTOP_TOOL_INSTRUCTIONS}\n${ROUTINE_INSTRUCTIONS}` },
   );
   deps.skills?.attach(server);
+  if (deps.routines)
+    registerRoutineTools(deps.routines, (name, config, handler) => {
+      server.registerTool(name, config, handler);
+    });
 
   registerDesktopTaskTools(
     handlers,
@@ -634,6 +718,7 @@ const desktopServerFactory = async (db: Db, sqlite: Database) => {
     console.error(skills.error.message, skills.error.cause);
   }
   const deps = {
+    routines: createRoutineRepository(db),
     tasks,
     environments: createEnvironmentRepository(db),
     wiki: createWikiRepository(db),

@@ -2182,6 +2182,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 api={api}
                 open={routinesOpen}
                 onClose={() => setRoutinesOpen(false)}
+                onDeleted={() => void refreshChats()}
                 environments={environments}
                 models={models}
                 onOpenChat={select}

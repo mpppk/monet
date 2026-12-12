@@ -827,3 +827,50 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
     );
   });
 });
+test("通常・タスク・ルーティンの会話で一覧と削除を使える。削除は承認対象", async () => {
+  const { deps, routines, task } = setup();
+  const routine = unwrap(
+    routines.create(
+      {
+        name: "朝の確認",
+        frequency: "daily",
+        localStart: "2026-12-01T09:00",
+        timeZone: "Asia/Tokyo",
+        environmentId: null,
+        model: "default",
+        prompt: "確認",
+      },
+      Date.now(),
+    ),
+  );
+  const tools = createTaskToolServers({
+    ...deps,
+    routines,
+    isRoutineChat: (id) => id === "routine",
+  });
+  for (const scope of [
+    { taskId: null },
+    { taskId: task.id },
+    { taskId: null, chatId: "routine" },
+  ]) {
+    const server = tools(scope).task;
+    expect(toolNamesOf(server)).toContain("delete_routine");
+    expect(
+      (await callTool(server, "list_routines", {})).content[0]?.text,
+    ).toContain(routine.id);
+  }
+  expect(
+    describeTaskToolApproval({ ...deps, routines })(
+      TASK_TOOL_NAMES.deleteRoutine,
+      { routine_id: routine.id },
+    ),
+  ).toContain(routine.name);
+  expect(AUTO_ALLOWED_TOOLS.has(TASK_TOOL_NAMES.deleteRoutine)).toBe(false);
+  const removed = await callTool(
+    tools({ taskId: null }).task,
+    "delete_routine",
+    { routine_id: routine.id },
+  );
+  expect(removed.content[0]?.text).toContain("削除しました");
+  expect(unwrap(routines.list())).toEqual([]);
+});

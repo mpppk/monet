@@ -22,6 +22,8 @@ export const TASK_TOOL_NAMES = {
   /** チェック項目のチェック・本文の変更（#501）。 */
   updateChecklistItem: toolName("update_checklist_item"),
   archiveTask: toolName("archive_task"),
+  listRoutines: toolName("list_routines"),
+  deleteRoutine: toolName("delete_routine"),
   deleteTask: toolName("delete_task"),
   /** 所属タスクのスヌーズの設定・解除（#458）。 */
   snoozeTask: toolName("snooze_task"),
@@ -48,6 +50,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.listEnvironments,
   TASK_TOOL_NAMES.readTask,
   TASK_TOOL_NAMES.readTasks,
+  TASK_TOOL_NAMES.listRoutines,
   TASK_TOOL_NAMES.listTaskThreads,
   TASK_TOOL_NAMES.listThreads,
 ];
@@ -72,6 +75,10 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: チェック項目を更新";
     case TASK_TOOL_NAMES.archiveTask:
       return "タスク: アーカイブ";
+    case TASK_TOOL_NAMES.listRoutines:
+      return "ルーティン: 一覧を読む";
+    case TASK_TOOL_NAMES.deleteRoutine:
+      return "ルーティン: 削除";
     case TASK_TOOL_NAMES.deleteTask:
       return "タスク: 削除";
     case TASK_TOOL_NAMES.snoozeTask:

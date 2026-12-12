@@ -66,6 +66,7 @@ export const RoutinesDialog = ({
   environments,
   models,
   onOpenChat,
+  onDeleted,
 }: {
   api: ApiClient;
   open: boolean;
@@ -73,10 +74,12 @@ export const RoutinesDialog = ({
   environments: readonly EnvironmentDto[];
   models: readonly ModelInfo[];
   onOpenChat: (id: string) => void;
+  onDeleted: () => void;
 }) => {
   const [routines, setRoutines] = useState<RoutineRow[]>();
   const [selection, setSelection] = useState<string>();
   const [form, setForm] = useState<Form>();
+  const [deleting, setDeleting] = useState<RoutineRow>();
   const [history, setHistory] = useState<History>();
   const [error, setError] = useState<string>();
   const [loadingError, setLoadingError] = useState<string>();
@@ -520,6 +523,17 @@ export const RoutinesDialog = ({
                     {active.enabled ? "停止" : "有効にする"}
                   </Button>
                 )}
+                {active && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setDeleting(active)}
+                  >
+                    削除
+                  </Button>
+                )}
               </div>
             </form>
             {active !== undefined && (
@@ -612,6 +626,40 @@ export const RoutinesDialog = ({
           閉じる
         </Button>
       </DialogFooter>
+      <Dialog
+        open={open && deleting !== undefined}
+        onOpenChange={(next) => {
+          if (!next) setDeleting(undefined);
+        }}
+        title="ルーティンを削除しますか？"
+        description={`「${deleting?.name ?? ""}」を削除します。実行履歴も消えます。スレッドは削除されず、タスクに属していないものは未所属のスレッドになります。この操作は取り消せません。`}
+      >
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setDeleting(undefined)}>
+            キャンセル
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={saving}
+            onClick={() => {
+              if (!deleting) return;
+              setDeleting(undefined);
+              void apply(async () => {
+                await api.routines.delete({ id: deleting.id });
+                setSelection(undefined);
+                setHistory(undefined);
+                setForm(undefined);
+                setRoutines((current) =>
+                  current?.filter((row) => row.id !== deleting.id),
+                );
+                onDeleted();
+              });
+            }}
+          >
+            削除
+          </Button>
+        </DialogFooter>
+      </Dialog>
     </Dialog>
   );
 };

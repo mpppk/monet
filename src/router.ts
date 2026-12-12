@@ -3382,6 +3382,15 @@ export const router = {
       }),
   },
   routines: {
+    delete: base
+      .input(z.object({ id: z.string().uuid() }))
+      .handler(async ({ context, input }) => {
+        const deleted = await unwrapForOrpc(
+          routineServices(context).repository.delete(input.id),
+          ERROR_CODES,
+        );
+        return { id: deleted.id };
+      }),
     nextOccurrence: base.input(routineScheduleInput).handler(({ input }) => ({
       nextRunAt: nextRoutineOccurrence(input, Date.now()),
     })),

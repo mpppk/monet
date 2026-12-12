@@ -189,6 +189,7 @@ const TASK_CHANGING_TOOLS: ReadonlySet<string> = new Set([
   TASK_TOOL_NAMES.updateChecklistItem,
   TASK_TOOL_NAMES.archiveTask,
   TASK_TOOL_NAMES.deleteTask,
+  TASK_TOOL_NAMES.deleteRoutine,
 ]);
 
 /** 保存成功したら開いているノートへ即座に反映する、Wiki を変えるツール（#646）。 */
