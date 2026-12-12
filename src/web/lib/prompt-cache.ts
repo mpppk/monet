@@ -25,6 +25,14 @@ export type PromptCacheEstimate =
 
 const TTL_5M = 5 * 60;
 const TTL_1H = 60 * 60;
+/**
+ * Codex のキャッシュの残り時間の目安（#682）。Codex は期限を返さないので、最後のリクエストから数える。
+ * ChatGPT でサインインした Codex で、最初のターンから 1・6・16・31・61 分後に再開すると、
+ * どれも最初のターンの分がキャッシュから読まれた（2026-12-12 の実測）。ただし保持時間は保証されない。
+ * OpenAI の資料では、GPT-5.6 以降の既定の最短の保持時間は 30 分（読み込むたびに延び、それより長く
+ * 残ることもある）なので、長く見積もりすぎないよう、その最短の 30 分にする。
+ */
+const TTL_CODEX_ESTIMATE = 30 * 60;
 
 const activeAnswers = (messages: readonly ChatUIMessage[]) =>
   messages
@@ -110,8 +118,8 @@ export const estimateFromObservations = (
       return {
         state: "active",
         source: "codex",
-        expiresAt: cache.observedAt + TTL_5M * 1000,
-        ttlSeconds: TTL_5M,
+        expiresAt: cache.observedAt + TTL_CODEX_ESTIMATE * 1000,
+        ttlSeconds: TTL_CODEX_ESTIMATE,
       };
     }
     if (cache.source === "copilot" && cache.expiresAt !== undefined) {
@@ -126,7 +134,8 @@ export const estimateFromObservations = (
       state: "unknown",
       reason:
         cache.source === "copilot"
-          ? "最後のリクエストのキャッシュ期限が GitHub Copilot から返されませんでした。"
+          ? // Claude・GPT 系のモデルは期限を返すが、Gemini・Grok などは返さない（2026-12-12 の実測）
+            "最後のリクエストのキャッシュ期限が GitHub Copilot から返されませんでした（Gemini・Grok などのモデルは期限を返しません）。"
           : "最後のリクエストでキャッシュの読み込み・書き込みを確認できませんでした。",
     };
   }

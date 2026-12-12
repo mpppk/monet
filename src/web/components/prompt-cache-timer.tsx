@@ -71,7 +71,7 @@ export const PromptCacheTimer = ({
     estimate.state === "unknown"
       ? `${spoken}\n${estimate.reason}${agent === "claude-code" ? `\n${NOTE}` : ""}`
       : estimate.source === "codex"
-        ? `${spoken}\n最終リクエストから 5 分を目安に表示しています。Codex から期限は返されません。`
+        ? `${spoken}\n最終リクエストから 30 分を目安に表示しています。Codex から期限は返されません。`
         : estimate.source === "copilot"
           ? `${spoken}\nGitHub Copilot が報告した期限（${new Date(estimate.expiresAt).toLocaleTimeString()} まで）`
           : `${spoken}\nTTL ${estimate.ttlSeconds >= 3600 ? "1 時間" : "5 分"}（${new Date(

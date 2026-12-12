@@ -114,7 +114,7 @@ describe("estimatePromptCache", () => {
   });
 });
 
-test("Codex の読み込み・書き込みのどちらかを観測すると5分を目安にする", () => {
+test("Codex の読み込み・書き込みのどちらかを観測すると、実測にもとづいて 30 分を目安にする（#682）", () => {
   const cache = { source: "codex" as const, observedAt: 1_000 };
   for (const tokens of [{ cacheReadTokens: 1 }, { cacheWriteTokens: 1 }]) {
     expect(
@@ -122,7 +122,11 @@ test("Codex の読み込み・書き込みのどちらかを観測すると5分�
         [{ cache: { ...cache, ...tokens }, model: "gpt" }],
         "gpt",
       ),
-    ).toMatchObject({ state: "active", expiresAt: 301_000 });
+    ).toMatchObject({
+      state: "active",
+      expiresAt: 1_000 + 30 * 60 * 1000,
+      ttlSeconds: 30 * 60,
+    });
   }
   expect(
     estimateFromObservations(
