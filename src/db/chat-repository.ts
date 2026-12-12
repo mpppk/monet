@@ -314,9 +314,7 @@ export const createChatRepository = (db: Db) => {
         db
           .select({
             ...getTableColumns(chats),
-            fromRoutine: sql<boolean>`${routineRuns.id} is not null`.mapWith(
-              Boolean,
-            ),
+            routineId: routineRuns.routineId,
           })
           .from(chats)
           // groupId は元の会話の ID。分岐した会話にも同じ印を付ける（#748）。

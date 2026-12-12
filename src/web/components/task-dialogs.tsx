@@ -628,7 +628,7 @@ export const TaskDialogs = ({
           if (!open) onClose();
         }}
         title="タスクを削除しますか？"
-        description={`「${current?.name ?? ""}」を削除します。所属しているスレッドは削除されず、未所属に戻ります。Wiki のノートは環境に残ります。`}
+        description={`「${current?.name ?? ""}」を削除します。所属しているスレッドは残ります。ルーティンが作ったものはそのルーティンに戻り、ほかは未所属になります。Wiki のノートは環境に残ります。`}
       >
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

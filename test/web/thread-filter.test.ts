@@ -17,9 +17,7 @@ import {
   sameFilterState,
   showsTaskWithoutThreads,
   showsThread,
-  showsUnassignedThread,
   threadStateOf,
-  unassignedFilterOf,
   updateIn,
 } from "../../src/web/lib/thread-filter.ts";
 
@@ -34,6 +32,7 @@ const rule = (
 ) => ({ id: crypto.randomUUID(), field, operator, value });
 
 const subject = (overrides: Partial<FilterSubject> = {}): FilterSubject => ({
+  origin: "task",
   environmentId: "dev",
   taskStatus: "in_progress",
   threadState: "read",
@@ -300,48 +299,32 @@ describe("絞り込みの条件（#256）", () => {
     ]);
   });
 
-  test("「未所属のスレッドを表示」を復元する。無い・不正な値と、フラグの無い保存済みの絞り込みは表示する（#362）", () => {
-    const restored = parseFilterState(
+  test("現在と保存済みの OR を AND で包み、旧設定を所属元の除外に一度だけ移す", () => {
+    const group: FilterGroup = {
+      ...emptyFilter(),
+      combinator: "or",
+      rules: [rule("environment", "dev"), rule("threadState", "read")],
+    };
+    const legacy = { showUnassigned: false, showRoutines: false };
+    const state = parseFilterState(
       JSON.stringify({
-        current: devActive,
-        showUnassigned: false,
-        appliedId: "hidden",
-        saved: [
-          {
-            id: "hidden",
-            name: "タスクだけ",
-            filter: devActive,
-            sort: "default",
-            showUnassigned: false,
-          },
-          { id: "old", name: "以前の設定", filter: devActive, sort: "default" },
-          {
-            id: "broken",
-            name: "壊れた値",
-            filter: devActive,
-            sort: "default",
-            showUnassigned: "no",
-          },
-        ],
+        ...legacy,
+        current: group,
+        saved: [{ ...legacy, id: "a", name: "タスク", filter: group }],
       }),
       null,
     );
-    expect(restored.showUnassigned).toBe(false);
-    expect(restored.showRoutines).toBe(true);
-    expect(restored.saved.every((item) => item.showRoutines)).toBe(true);
-    expect(restored.saved.map((item) => item.showUnassigned)).toEqual([
-      false,
-      true,
-      true,
-    ]);
-    expect(
-      parseFilterState(JSON.stringify({ current: devActive }), null)
-        .showUnassigned,
-    ).toBe(true);
-    expect(parseFilterState(null, null).showUnassigned).toBe(true);
-    expect(parseFilterState("{broken", null).showUnassigned).toBe(true);
+    expect(state.current.combinator).toBe("and");
+    expect(state.current.rules[0]).toEqual(group);
+    expect(state.current.rules).toHaveLength(3);
+    for (const origin of ["routine", "unassigned", "task"] as const)
+      expect(showsThread(state.current, subject({ origin }))).toBe(
+        origin === "task",
+      );
+    expect(state.saved.some((item) => sameFilterState(item, state))).toBe(true);
+    expect(JSON.stringify(state)).not.toMatch(/showUnassigned|showRoutines/);
+    expect(parseFilterState(JSON.stringify(state), null)).toEqual(state);
   });
-
   test("まとめ方を復元する。持たない状態・保存済みの絞り込みには、移行時点のまとめ方を引き継ぐ（#537）", () => {
     const restored = parseFilterState(
       JSON.stringify({
@@ -392,49 +375,6 @@ describe("絞り込みの条件（#256）", () => {
     expect(parseLegacyGrouping("broken", null)).toBe("environment");
   });
 
-  test("保存済みの絞り込みとの比較・フィルタが効いているかに、フラグを含める（#362）", () => {
-    const state = {
-      current: devActive,
-      sort: "default" as const,
-      showUnassigned: true,
-      showRoutines: true,
-      grouping: "environment" as const,
-    };
-    const saved = {
-      filter: devActive,
-      sort: "default" as const,
-      grouping: "environment" as const,
-    };
-    // フラグの無い保存済みの絞り込みは、表示するものとして比べる
-    expect(sameFilterState(saved, state)).toBe(true);
-    expect(sameFilterState(saved, { ...state, showUnassigned: false })).toBe(
-      false,
-    );
-    expect(
-      sameFilterState(
-        { ...saved, showUnassigned: false },
-        { ...state, showUnassigned: false },
-      ),
-    ).toBe(true);
-    const plain = {
-      current: emptyFilter(),
-      sort: "default" as const,
-      showUnassigned: true,
-      showRoutines: true,
-      grouping: "environment" as const,
-    };
-    expect(isDefaultFilterState(plain)).toBe(true);
-    // まとめ方も既定（環境ごと）から変えていれば、フィルタが効いている扱い（#537）
-    expect(isDefaultFilterState({ ...plain, grouping: "tag" })).toBe(false);
-    expect(
-      sameFilterState(saved, { ...state, grouping: "none" as const }),
-    ).toBe(false);
-    expect(isDefaultFilterState({ ...plain, showUnassigned: false })).toBe(
-      false,
-    );
-    expect(isDefaultFilterState({ ...plain, sort: "due_nearest" })).toBe(false);
-  });
-
   test("タグで絞り込む。複数のタグを持つタスクはどれかが当てはまれば出し、「タグなし」はタグの無いタスクと未所属（#361）", () => {
     const byTag = (value: string, operator: "=" | "!=" = "=") => ({
       id: "root",
@@ -477,114 +417,55 @@ describe("絞り込みの条件（#256）", () => {
   });
 });
 
-describe("未所属のスレッドには、タスクについての条件とスレッドの状態の条件を使わない（#377・#472）", () => {
-  const unassigned = (overrides: Partial<FilterSubject> = {}) =>
-    subject({
-      environmentId: null,
-      taskStatus: null,
-      tagIds: [],
-      ...overrides,
+describe("所属元", () => {
+  test("タスクのないスレッドにも環境・状態・進捗の条件を使う", () => {
+    const group = (...rules: FilterGroup["rules"]) => ({
+      ...emptyFilter(),
+      rules,
     });
-  const group = (
-    combinator: "and" | "or",
-    rules: FilterGroup["rules"],
-  ): FilterGroup => ({ id: crypto.randomUUID(), combinator, rules });
-
-  test("タスクの進捗・環境・タグだけで絞り込んでいれば、未所属のスレッドはすべて出す", () => {
-    const filter = group("and", [
-      rule("taskStatus", "in_progress"),
-      rule("environment", "dev"),
-      group("or", [rule("tag", "t1"), rule("tag", "none", "!=")]),
-    ]);
-    expect(unassignedFilterOf(filter).rules).toEqual([]);
-    expect(showsUnassignedThread(filter, unassigned())).toBe(true);
-    // 所属のあるスレッドには、今までどおりすべての条件を使う
-    expect(showsThread(filter, unassigned())).toBe(false);
-  });
-
-  test("スレッドの状態の条件も使わない。AND・OR で組み合わせても、未所属のスレッドはすべて出す（#472）", () => {
-    for (const combinator of ["and", "or"] as const) {
-      const filter = group(combinator, [
-        rule("taskStatus", "in_progress"),
-        rule("threadState", "unread"),
-      ]);
-      expect(unassignedFilterOf(filter).rules).toEqual([]);
-      for (const threadState of ["running", "unread", "read", null] as const) {
-        expect(showsUnassignedThread(filter, unassigned({ threadState }))).toBe(
-          true,
-        );
-      }
+    for (const origin of ["routine", "unassigned"] as const) {
+      const item = subject({ origin, taskStatus: null });
+      expect(
+        showsThread(
+          group(
+            rule("origin", origin),
+            rule("environment", "dev"),
+            rule("threadState", "read"),
+          ),
+          item,
+        ),
+      ).toBe(true);
+      expect(showsThread(group(rule("taskStatus", "in_progress")), item)).toBe(
+        false,
+      );
+      expect(
+        showsThread(
+          group(rule("taskStatus", "in_progress", "!="), rule("tag", "none")),
+          item,
+        ),
+      ).toBe(true);
+      expect(
+        showsThread(
+          group({
+            ...rule("origin", ""),
+            operator: "in",
+            values: ["routine", "unassigned"],
+          }),
+          item,
+        ),
+      ).toBe(true);
+      expect(showsThread(group(rule("threadState", "running")), item)).toBe(
+        false,
+      );
+      expect(
+        showsThread(group(rule("origin", origin)), { ...item, archived: true }),
+      ).toBe(false);
     }
-  });
-
-  test("保存済みフィルタ「TODO」の式でも、既読・まだ回答が無い・エラーの未所属のスレッドを出す（#472）", () => {
-    // 進捗 = 未着手 または 進行中 または 要確認 または 回答完了・未読 または 回答生成中
-    const todo = group("or", [
-      rule("taskStatus", "not_started"),
-      rule("taskStatus", "in_progress"),
-      rule("taskStatus", "needs_review"),
-      rule("threadState", "unread"),
-      rule("threadState", "running"),
-    ]);
-    expect(isEmptyFilter(unassignedFilterOf(todo))).toBe(true);
     expect(
-      showsUnassignedThread(todo, unassigned({ threadState: "read" })),
+      showsTaskWithoutThreads(group(rule("origin", "task")), subject()),
     ).toBe(true);
-    expect(showsUnassignedThread(todo, unassigned({ threadState: null }))).toBe(
-      true,
-    );
-    // アーカイブの条件が無いので、アーカイブした未所属のスレッドは出さない
-    expect(
-      showsUnassignedThread(
-        todo,
-        unassigned({ threadState: "unread", archived: true }),
-      ),
-    ).toBe(false);
-    // 所属のあるスレッドには、今までどおりスレッドの状態の条件を使う
-    expect(
-      showsThread(todo, subject({ taskStatus: "done", threadState: "read" })),
-    ).toBe(false);
-  });
-
-  test("入れ子でも、使わない条件と、条件が無くなったグループを取り除いて判定する", () => {
-    // （進捗 = 進行中 AND タグ = t1）OR（環境 = dev AND 未読 AND アーカイブ済み）
-    const filter = group("or", [
-      group("and", [rule("taskStatus", "in_progress"), rule("tag", "t1")]),
-      group("and", [
-        rule("environment", "dev"),
-        rule("threadState", "unread"),
-        rule("archived", "archived"),
-      ]),
-    ]);
-    const stripped = unassignedFilterOf(filter);
-    expect(stripped.rules).toHaveLength(1);
-    expect(
-      showsUnassignedThread(
-        filter,
-        unassigned({ threadState: "read", archived: true }),
-      ),
-    ).toBe(true);
-    expect(
-      showsUnassignedThread(filter, unassigned({ threadState: "unread" })),
-    ).toBe(false);
-  });
-
-  test("アーカイブの条件は使う。指定が無ければアーカイブしたスレッドは出さない", () => {
-    const onlyTask = group("and", [rule("taskStatus", "done")]);
-    expect(
-      showsUnassignedThread(onlyTask, unassigned({ archived: true })),
-    ).toBe(false);
-    const archived = group("and", [
-      rule("taskStatus", "done"),
-      rule("archived", "archived"),
-    ]);
-    expect(
-      showsUnassignedThread(archived, unassigned({ archived: true })),
-    ).toBe(true);
-    expect(showsUnassignedThread(archived, unassigned())).toBe(false);
   });
 });
-
 describe("いずれかを含む（#536）", () => {
   const anyOf = (
     field: Parameters<typeof rule>[0],
@@ -699,8 +580,6 @@ describe("applySavedFilter（#439）", () => {
   const state = {
     current: emptyFilter(),
     sort: "default" as const,
-    showUnassigned: true,
-    showRoutines: true,
     grouping: "environment" as const,
     appliedId: undefined,
     saved: [
@@ -709,7 +588,6 @@ describe("applySavedFilter（#439）", () => {
         name: "開発",
         filter: devActive,
         sort: "priority_highest" as const,
-        showUnassigned: false,
         grouping: "tag" as const,
       },
       {
@@ -726,18 +604,9 @@ describe("applySavedFilter（#439）", () => {
     const next = applySavedFilter(state, "a");
     expect(next.current).toBe(devActive);
     expect(next.sort).toBe("priority_highest");
-    expect(next.showUnassigned).toBe(false);
     expect(next.grouping).toBe("tag");
     expect(next.appliedId).toBe("a");
     expect(next.saved).toBe(state.saved);
-  });
-
-  test("スレッドの表示設定を持たない保存済みの絞り込みは、表示する", () => {
-    expect(applySavedFilter(state, "legacy").showUnassigned).toBe(true);
-    expect(
-      applySavedFilter({ ...state, showRoutines: false }, "legacy")
-        .showRoutines,
-    ).toBe(true);
   });
 
   test("undefined で条件なしに戻す", () => {
@@ -760,15 +629,12 @@ describe("isUnsavedFilterState（#534）", () => {
       name: "開発",
       filter: devActive,
       sort: "priority_highest" as const,
-      showUnassigned: false,
       grouping: "environment" as const,
     },
   ];
   const plain = {
     current: emptyFilter(),
     sort: "default" as const,
-    showUnassigned: true,
-    showRoutines: true,
     grouping: "environment" as const,
     saved,
   };
@@ -790,20 +656,19 @@ describe("isUnsavedFilterState（#534）", () => {
         rules: devActive.rules.map((item) => ({ ...item, id: "x" })),
       },
       sort: "priority_highest" as const,
-      showUnassigned: false,
     };
     expect(isUnsavedFilterState(rebuilt)).toBe(false);
   });
 
   test("どの保存済みの絞り込みとも違えば、保存していない条件とみなす", () => {
     expect(isUnsavedFilterState({ ...plain, sort: "due_nearest" })).toBe(true);
-    expect(isUnsavedFilterState({ ...plain, showUnassigned: false })).toBe(
-      true,
-    );
     const applied = applySavedFilter({ ...plain, appliedId: undefined }, "a");
-    expect(isUnsavedFilterState({ ...applied, showUnassigned: true })).toBe(
-      true,
-    );
+    expect(
+      isUnsavedFilterState({
+        ...applied,
+        current: { ...emptyFilter(), rules: [rule("origin", "task")] },
+      }),
+    ).toBe(true);
     expect(
       isUnsavedFilterState({ ...applied, current: emptyFilter(), saved: [] }),
     ).toBe(true);
@@ -860,7 +725,7 @@ describe("開始日時の「今日」（#443）", () => {
     ).toBe(true);
   });
 
-  test("タスクの条件として、スレッドの無いタスクにも使い、未所属のスレッドには使わない", () => {
+  test("タスクの条件として、スレッドの無いタスクにも使い、未所属のスレッドには当てはまらない", () => {
     expect(
       showsTaskWithoutThreads(
         group(today),
@@ -873,12 +738,16 @@ describe("開始日時の「今日」（#443）", () => {
       ),
     ).toBe(true);
     expect(
-      showsUnassignedThread(
+      showsThread(
         group(today),
-        subject({ environmentId: null, taskStatus: null }),
+        subject({
+          origin: "unassigned",
+          environmentId: null,
+          taskStatus: null,
+        }),
         now,
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   test("条件を読める文にする", () => {

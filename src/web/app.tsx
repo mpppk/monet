@@ -398,6 +398,10 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
+  const [routineId, setRoutineId] = useState<string>();
+  const [routines, setRoutines] = useState<
+    Awaited<ReturnType<ApiClient["routines"]["list"]>>
+  >([]);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const [feedbackList, setFeedbackList] = useState<{
@@ -537,6 +541,28 @@ export const App = ({ api }: { api: ApiClient }) => {
   /** コマンドパレットから分岐・経路グラフを開く要求（#644）。 */
   const [graphOpenRequest, setGraphOpenRequest] = useState(0);
   const [chats, setChats] = useState<ChatDto[]>([]);
+  const routineIds = JSON.stringify(
+    [
+      ...new Set(
+        chats.flatMap((chat) => (chat.routineId ? [chat.routineId] : [])),
+      ),
+    ].sort(),
+  );
+  useEffect(() => {
+    if (routineIds === "[]" || routinesOpen) return;
+    let current = true;
+    void api.routines
+      .list()
+      .then((rows) => {
+        if (current) setRoutines(rows);
+      })
+      .catch(() => {
+        if (current) setRoutines([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [api, routineIds, routinesOpen]);
   const [chatsLoaded, setChatsLoaded] = useState(false);
   /** タイトルを AI で付け直すときの状態。スレッド（groupId）またはタスクごと。 */
   const [titleJobs, setTitleJobs] = useState<ReadonlyMap<string, TitleJob>>(
@@ -1792,7 +1818,11 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetWikiMode={setWikiMode}
                   onOpenTaskList={() => navigate(TASK_LIST_PATH)}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
-                  onOpenRoutines={() => setRoutinesOpen(true)}
+                  routines={routines}
+                  onOpenRoutines={(id) => {
+                    setRoutineId(id);
+                    setRoutinesOpen(true);
+                  }}
                   onOpenTagSettings={() => setTagsOpen(true)}
                   onOpenUsage={() => setUsageOpen(true)}
                   onOpenRecommendationFeedback={() => openFeedbackList()}
@@ -2180,6 +2210,8 @@ export const App = ({ api }: { api: ApiClient }) => {
               )}
               <RoutinesDialog
                 api={api}
+                key={routinesOpen ? (routineId ?? "list") : "closed"}
+                initialRoutine={routines.find((row) => row.id === routineId)}
                 open={routinesOpen}
                 onClose={() => setRoutinesOpen(false)}
                 environments={environments}

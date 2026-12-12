@@ -101,7 +101,7 @@ export const ApprovalCard = ({
           </p>
           {isDestructiveDelete ? (
             <p className="text-destructive text-xs">
-              この会話が属するタスクを削除します。この操作は取り消せません（所属している会話は削除されず、未所属に戻ります）。
+              この会話が属するタスクを削除します。この操作は取り消せません（所属している会話は残ります。ルーティンが作ったものはそのルーティンに戻り、ほかは未所属になります）。
             </p>
           ) : (
             (approval.description ?? summary) !== "" && (

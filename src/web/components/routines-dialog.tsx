@@ -61,6 +61,7 @@ const FIELD_CLASS = "w-full rounded-md border bg-background px-2 py-1.5";
 
 export const RoutinesDialog = ({
   api,
+  initialRoutine,
   open,
   onClose,
   environments,
@@ -68,6 +69,7 @@ export const RoutinesDialog = ({
   onOpenChat,
 }: {
   api: ApiClient;
+  initialRoutine: RoutineRow | undefined;
   open: boolean;
   onClose: () => void;
   environments: readonly EnvironmentDto[];
@@ -75,8 +77,10 @@ export const RoutinesDialog = ({
   onOpenChat: (id: string) => void;
 }) => {
   const [routines, setRoutines] = useState<RoutineRow[]>();
-  const [selection, setSelection] = useState<string>();
-  const [form, setForm] = useState<Form>();
+  const [selection, setSelection] = useState<string | undefined>(
+    initialRoutine?.id,
+  );
+  const [form, setForm] = useState<Form | undefined>(initialRoutine);
   const [history, setHistory] = useState<History>();
   const [error, setError] = useState<string>();
   const [loadingError, setLoadingError] = useState<string>();
