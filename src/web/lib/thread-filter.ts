@@ -443,6 +443,7 @@ export type SavedFilter = {
   sort: TaskSort;
   /** 「未所属のスレッド」の行を出すか（#362）。この項目より前に保存したものは出す。 */
   showUnassigned?: boolean;
+  showRoutines?: boolean;
   /**
    * 左ペインのタスクのまとめ方（#537）。この項目より前に保存したものは、読み込むときに
    * 移行時点のまとめ方（以前はブラウザに別に覚えていた）を引き継ぐ。
@@ -461,6 +462,7 @@ export type FilterState = {
    * オフなら条件にかかわらず行ごと外す。
    */
   showUnassigned: boolean;
+  showRoutines: boolean;
   /** 左ペインのタスクのまとめ方（#361・#537）。並び順と同じく、絞り込みの設定に含めて保存する。 */
   grouping: SidebarGrouping;
   /** 適用中の条件を読み込んだ保存済みの絞り込み（無ければ undefined）。 */
@@ -565,6 +567,7 @@ export const parseFilterState = (
               ...item,
               sort: taskSortOf(item.sort),
               showUnassigned: item.showUnassigned !== false,
+              showRoutines: item.showRoutines !== false,
               grouping: isGroupingValue(item.grouping)
                 ? item.grouping
                 : legacyGrouping,
@@ -575,6 +578,7 @@ export const parseFilterState = (
         sort: taskSortOf(parsed.sort),
         // 無い・不正な値は出す（これまでと同じ表示）
         showUnassigned: parsed.showUnassigned !== false,
+        showRoutines: parsed.showRoutines !== false,
         grouping: isGroupingValue(parsed.grouping)
           ? parsed.grouping
           : legacyGrouping,
@@ -591,6 +595,7 @@ export const parseFilterState = (
     current: fromLegacyStatuses(parseLegacyStatuses(legacyStatuses)),
     sort: "default",
     showUnassigned: true,
+    showRoutines: true,
     grouping: legacyGrouping,
     appliedId: undefined,
     saved: [],
@@ -612,6 +617,7 @@ export const loadFilterState = (): FilterState => {
       current: emptyFilter(),
       sort: "default",
       showUnassigned: true,
+      showRoutines: true,
       grouping: DEFAULT_SIDEBAR_GROUPING,
       appliedId: undefined,
       saved: [],
@@ -647,16 +653,23 @@ export const sameFilter = (a: FilterGroup, b: FilterGroup): boolean => {
 };
 
 /**
- * 保存済みの絞り込みと、適用中の状態が同じか（条件・並び順・未所属のスレッドの表示・まとめ方）。
+ * 保存済みの絞り込みと、適用中の状態が同じか（条件・並び順・スレッドの表示設定・まとめ方）。
  * 適用中の保存済みの絞り込みを変えたか（「変更あり」）を見分ける。
  */
 export const sameFilterState = (
-  saved: Pick<SavedFilter, "filter" | "sort" | "showUnassigned" | "grouping">,
-  state: Pick<FilterState, "current" | "sort" | "showUnassigned" | "grouping">,
+  saved: Pick<
+    SavedFilter,
+    "filter" | "sort" | "showUnassigned" | "showRoutines" | "grouping"
+  >,
+  state: Pick<
+    FilterState,
+    "current" | "sort" | "showUnassigned" | "showRoutines" | "grouping"
+  >,
 ): boolean =>
   saved.sort === state.sort &&
   saved.grouping === state.grouping &&
   (saved.showUnassigned ?? true) === state.showUnassigned &&
+  (saved.showRoutines ?? true) === state.showRoutines &&
   sameFilter(saved.filter, state.current);
 
 /**
@@ -664,22 +677,31 @@ export const sameFilterState = (
  * （まとめ方は #537 から含める）。
  */
 export const isDefaultFilterState = (
-  state: Pick<FilterState, "current" | "sort" | "showUnassigned" | "grouping">,
+  state: Pick<
+    FilterState,
+    "current" | "sort" | "showUnassigned" | "showRoutines" | "grouping"
+  >,
 ): boolean =>
   isEmptyFilter(state.current) &&
   state.sort === "default" &&
   state.showUnassigned &&
+  state.showRoutines &&
   state.grouping === DEFAULT_SIDEBAR_GROUPING;
 
 /**
  * 適用中の状態が、まだ保存されていない条件か（#534）。条件なし・既定の並び順・未所属のスレッドを表示のときや、
- * 保存済みの絞り込みのどれかと条件・並び順・未所属のスレッドの表示が同じときは、保存済みとみなす
+ * 保存済みの絞り込みのどれかと条件・並び順・スレッドの表示設定が同じときは、保存済みとみなす
  * （手動で同じ条件に戻したときも）。左ペインのフィルタのアイコンの青いドットに使う。
  */
 export const isUnsavedFilterState = (
   state: Pick<
     FilterState,
-    "current" | "sort" | "showUnassigned" | "grouping" | "saved"
+    | "current"
+    | "sort"
+    | "showUnassigned"
+    | "showRoutines"
+    | "grouping"
+    | "saved"
   >,
 ): boolean =>
   !isDefaultFilterState(state) &&
@@ -687,7 +709,7 @@ export const isUnsavedFilterState = (
 
 /**
  * 保存済みの絞り込みを適用した状態（#256）。id が undefined なら「条件なし」に戻す
- * （条件・並び順・未所属のスレッドの表示・まとめ方を既定にする）。保存済みの並び順（#340）と
+ * （条件・並び順・スレッドの表示設定・まとめ方を既定にする）。保存済みの並び順（#340）と
  * まとめ方（#537）も復元する。
  * 見つからない id なら、元の状態のまま返す。フィルタパネルとコマンドパレット（#439）で同じ処理を使う。
  */
@@ -701,6 +723,7 @@ export const applySavedFilter = (
       current: emptyFilter(),
       sort: "default",
       showUnassigned: true,
+      showRoutines: true,
       grouping: DEFAULT_SIDEBAR_GROUPING,
       appliedId: undefined,
     };
@@ -712,6 +735,7 @@ export const applySavedFilter = (
     current: saved.filter,
     sort: saved.sort,
     showUnassigned: saved.showUnassigned ?? true,
+    showRoutines: saved.showRoutines ?? true,
     grouping: saved.grouping,
     appliedId: saved.id,
   };

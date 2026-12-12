@@ -836,7 +836,10 @@ export const Sidebar = ({
     }
   };
   // 会話はスレッドごとに 1 行にまとめる（#76）
-  const groups = groupChats(chats);
+  const allGroups = groupChats(chats);
+  const groups = filterState.showRoutines
+    ? allGroups
+    : allGroups.filter((group) => !group.primary.fromRoutine);
   const task = tasks.find((p) => p.id === taskId);
 
   const [expanded, setExpanded] = useState<Expanded>(loadExpanded);
@@ -1739,7 +1742,7 @@ export const Sidebar = ({
       <AddThreadsDialog
         open={addingTo !== undefined}
         taskName={addingTo?.name ?? ""}
-        candidates={groups
+        candidates={allGroups
           .filter(
             (group) =>
               group.primary.taskId === null &&

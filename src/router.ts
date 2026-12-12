@@ -414,6 +414,8 @@ export type ChatDto = Pick<
   | "lastCompactedMessageId"
 > & {
   hasSession: boolean;
+  /** ルーティンが作ったスレッド（一覧のみ）。 */
+  fromRoutine?: boolean;
   /**
    * プロンプトキャッシュの推定の期限（エポックミリ秒。#515）。会話の一覧でだけ返し、
    * 期限を過ぎた・推定できない会話には付けない。
@@ -2592,6 +2594,7 @@ export const router = {
       return rows.map((row): ChatDto => {
         const cache = activeCaches.get(row.id);
         const chat = toLiveChatDto(context, row);
+        if (row.fromRoutine) chat.fromRoutine = true;
         return cache === undefined
           ? chat
           : {

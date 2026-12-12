@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   exists,
+  getTableColumns,
   gt,
   gte,
   inArray,
@@ -42,6 +43,7 @@ import {
   chats,
   type MessageRow,
   messages,
+  routineRuns,
   tasks,
   threadWorkSummaries,
   wikis,
@@ -307,11 +309,18 @@ export const createChatRepository = (db: Db) => {
       ),
 
     /** 更新日時の新しい順。 */
-    listChats: (): Result.Result<ChatRow[], DatabaseError> =>
+    listChats: () =>
       run(() =>
         db
-          .select()
+          .select({
+            ...getTableColumns(chats),
+            fromRoutine: sql<boolean>`${routineRuns.id} is not null`.mapWith(
+              Boolean,
+            ),
+          })
           .from(chats)
+          // groupId は元の会話の ID。分岐した会話にも同じ印を付ける（#748）。
+          .leftJoin(routineRuns, eq(chats.groupId, routineRuns.id))
           .orderBy(desc(chats.updatedAt), desc(chats.createdAt))
           .all(),
       ),
