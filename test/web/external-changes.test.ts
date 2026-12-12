@@ -205,3 +205,54 @@ describe("Slack", () => {
     ]);
   });
 });
+
+describe("Chrome のタブ", () => {
+  const tool = (
+    name: string,
+    input: unknown,
+    output: unknown = "OK",
+  ): Part => ({
+    type: "dynamic-tool",
+    toolName: `mcp__claude-in-chrome__${name}`,
+    state: "output-available",
+    input,
+    output,
+  });
+  const go = (tabId: number, url: string) => tool("navigate", { tabId, url });
+  test("移動したタブだけに最後のページとタイトルを出す", () => {
+    const url = "https://example.org/docs";
+    const output = JSON.stringify({
+      availableTabs: [
+        { tabId: 1, url, title: "資料" },
+        { tabId: 3, url },
+      ],
+    });
+    for (const result of [
+      output,
+      { content: [{ type: "text", text: output }] },
+    ]) {
+      expect(
+        changesOf([
+          go(1, "https://example.org/"),
+          go(2, url),
+          go(1, `${url}?old`),
+          tool("tabs_context_mcp", {}, result),
+        ]),
+      ).toEqual([
+        { kind: "chrome", tabId: 2, url, title: url },
+        { kind: "chrome", tabId: 1, url, title: "資料" },
+      ]);
+    }
+  });
+  test("作成・読み取りだけ、失敗、戻るタブ、危険な URL は除く", () => {
+    expect(
+      changesOf([
+        tool("tabs_create_mcp", {}),
+        tool("read_page", { tabId: 1 }),
+        go(2, "http://localhost:123/t/task?return=chrome"),
+        go(3, "javascript:alert(1)"),
+        { ...go(4, "https://example.org"), state: "output-error" },
+      ]),
+    ).toEqual([]);
+  });
+});

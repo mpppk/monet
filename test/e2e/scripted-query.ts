@@ -1089,6 +1089,21 @@ export const createScriptedQuery = (
           ["保存済みの内容を変更する必要はありませんでした。"],
           0,
         );
+      } else if (text === "Chrome で資料を開いて") {
+        const url = "https://example.com/docs";
+        yield* fakeToolCall(
+          "mcp__claude-in-chrome__navigate",
+          { tabId: 42, url },
+          "OK",
+        );
+        yield* fakeToolCall(
+          "mcp__claude-in-chrome__tabs_context_mcp",
+          {},
+          JSON.stringify({
+            availableTabs: [{ tabId: 42, url, title: "開発ガイド" }],
+          }),
+        );
+        yield* textMessage(["資料を開きました。"], 0);
       } else if (text === "Cosense と Slack に書いて") {
         const project = "https://scrapbox.io/e2e-notes";
         yield* fakeToolCall(

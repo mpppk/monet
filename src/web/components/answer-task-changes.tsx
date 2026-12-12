@@ -7,7 +7,7 @@ import {
   externalChangeContext,
   externalChangesOfPart,
 } from "../lib/external-changes.ts";
-import { TaskLinksContext } from "../lib/task-links.ts";
+import { ChromeFocusContext, TaskLinksContext } from "../lib/task-links.ts";
 import { formatDateTime, TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { isHttpUrl } from "./task-links.tsx";
 import { Button } from "./ui/button.tsx";
@@ -166,7 +166,59 @@ const ExternalLink = ({
     children
   );
 
+const ChromeChange = ({
+  change,
+}: {
+  change: Extract<ExternalChange, { kind: "chrome" }>;
+}) => {
+  const focus = useContext(ChromeFocusContext);
+  const [error, setError] = useState("");
+  return (
+    <>
+      Chrome のタブで「
+      <a
+        className={LINK_STYLE}
+        href={change.url}
+        target="_blank"
+        rel="noreferrer"
+        onClick={async (event) => {
+          if (
+            !focus ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          event.preventDefault();
+          setError("");
+          const status = await focus({ tabId: change.tabId }).catch(
+            () => "failed",
+          );
+          if (status === "missing") setError("タブはもう閉じられています。");
+          else if (status !== "focused")
+            setError(
+              "Chrome を操作できませんでした。オートメーションの許可を確認してください。",
+            );
+        }}
+      >
+        {change.title}
+      </a>
+      」を開く
+      {error && (
+        <span className="block" role="status">
+          {error}
+          <ExternalLink url={change.url}>新しいタブで開く</ExternalLink>
+        </span>
+      )}
+    </>
+  );
+};
+
 const ExternalChangeText = ({ change }: { change: ExternalChange }) => {
+  if (change.kind === "chrome")
+    return <ChromeChange change={change} key={change.url} />;
   if (change.kind === "cosense") {
     const where =
       change.project === undefined ? "Cosense" : `Cosense（${change.project}）`;

@@ -297,3 +297,67 @@ test("Cosense のページと Slack の下書き・送信も回答の変更に�
   await main.getByRole("button", { name: "3件の変更" }).click();
   await expect(changeList.getByRole("listitem")).toHaveCount(3);
 });
+
+test("Chrome のタブを回答を閉じた後も変更から開ける", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const task = await api.tasks.create({ name: "資料の確認" });
+  const { chatId } = await api.chats.start({
+    taskId: task.id,
+    chatId: randomUUID(),
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "Chrome で資料を開いて" }],
+    },
+  });
+  await page.goto(`${pathForChat(chatId)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await expect(main.getByText("資料を開きました。")).toBeVisible();
+  const changeList = main.getByRole("list", { name: "回答での変更" });
+
+  const link = changeList.getByRole("link", { name: "開発ガイド" });
+  await expect(link).toHaveAttribute("href", "https://example.com/docs");
+  await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
+  await main.getByRole("button", { name: "1件の変更" }).click();
+  await expect(link).toBeVisible();
+  await page
+    .context()
+    .route("https://example.com/docs", (route) =>
+      route.fulfill({ body: "Docs" }),
+    );
+  const popup = page.waitForEvent("popup");
+  await link.click({
+    modifiers: process.platform === "darwin" ? ["Meta"] : [],
+  });
+  await expect(await popup).toHaveURL("https://example.com/docs");
+
+  await (await popup).close();
+  // OS の操作は行わず、サーバがタブを見つけられなかった場合の表示を確かめる。
+  await page.route("**/system/status", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.json.canFocusChromeTab = true;
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/chrome/focusTab", async (route) => {
+    expect(route.request().postDataJSON().json.tabId).toBe(42);
+    await route.fulfill({ json: { json: "missing" } });
+  });
+  await page.reload();
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(changeList.getByRole("status")).toContainText(
+    "タブはもう閉じられています",
+  );
+  await expect(
+    changeList.getByRole("link", { name: "新しいタブで開く" }),
+  ).toHaveAttribute("href", "https://example.com/docs");
+});
