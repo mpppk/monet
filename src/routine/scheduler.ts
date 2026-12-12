@@ -115,6 +115,18 @@ export const createRoutineScheduler = ({
     }
     for (const entry of active.value) {
       const pid = entry.ownerPid;
+      if (pid === null && entry.manual) {
+        // MCP が途中で終了した場合も、古い依頼を次の起動時に実行しない。
+        if (now() - entry.createdAt >= ALLOWED_DELAY_MS) {
+          const cancelled = repository.cancelPending(entry.id);
+          if (Result.isFailure(cancelled)) console.warn(cancelled.error);
+          continue;
+        }
+        const claimed = repository.claimManual(entry.id, ownerPid);
+        if (Result.isFailure(claimed)) console.warn(claimed.error);
+        else if (claimed.value) start(claimed.value);
+        continue;
+      }
       if (
         pid !== null &&
         (pid === ownerPid ? !running.has(entry.id) : !processExists(pid))

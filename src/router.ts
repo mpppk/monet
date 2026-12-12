@@ -117,12 +117,8 @@ import {
   unwrapForOrpc,
 } from "./errors/index.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
-import {
-  nextRoutineOccurrence,
-  ROUTINE_FREQUENCIES,
-  validLocalStart,
-  validTimeZone,
-} from "./routine/schedule.ts";
+import { routineInput, routineScheduleInput } from "./routine/input.ts";
+import { nextRoutineOccurrence } from "./routine/schedule.ts";
 import type { RoutineScheduler } from "./routine/scheduler.ts";
 import { SEARCH_KINDS } from "./search/filters.ts";
 import { canFocusChromeTab, focusChromeTab } from "./server/chrome-focus.ts";
@@ -822,31 +818,6 @@ const workspaceForNewThread = (
     })),
   );
 };
-
-const routineScheduleInput = z.object({
-  frequency: z.enum(ROUTINE_FREQUENCIES),
-  localStart: z
-    .string()
-    .refine(validLocalStart, "有効な実行日時を指定してください。"),
-  timeZone: z
-    .string()
-    .trim()
-    .max(120)
-    .refine(validTimeZone, "有効なタイムゾーンを指定してください。"),
-  activeHours: z
-    .array(z.number().int().min(0).max(23))
-    .min(1)
-    .max(24)
-    .transform((hours) => [...new Set(hours)].sort((a, b) => a - b))
-    .nullish(),
-});
-
-const routineInput = routineScheduleInput.extend({
-  name: z.string().trim().min(1).max(200),
-  prompt: z.string().trim().min(1).max(60_000),
-  environmentId: z.string().min(1).nullable(),
-  model: z.string().trim().min(1).max(200),
-});
 
 const routineServices = (context: RouterContext) => {
   if (context.routines === undefined) {

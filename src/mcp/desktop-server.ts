@@ -47,6 +47,7 @@ import { createWikiRepository } from "../db/wiki-repository.ts";
 import { readEnv } from "../env.ts";
 import { createClaudeCode, PROVIDER_NAME } from "../provider/index.ts";
 import type { ClaudeCodeProviderMetadata } from "../provider/map-stream.ts";
+import { routineInput } from "../routine/input.ts";
 import { createAutoStartRequester } from "../task/auto-start.ts";
 import {
   MAX_TASK_NAME_LENGTH,
@@ -314,52 +315,202 @@ type DesktopTaskToolRegistrar = <Shape extends z.ZodRawShape>(
 ) => void;
 
 export const ROUTINE_INSTRUCTIONS =
-  "ルーティンの削除は利用者が削除を求めたときだけ行う。list_routines で対象を確かめ、実行履歴も消えることを伝える。";
+  "ルーティンの作成・変更・即時実行・再実行は利用者が求めたときだけ行う。ルーティンの削除は利用者が削除を求めたときだけ行う。list_routines で対象を確かめ、実行履歴も消えることを伝える。";
+const routineResult = <T>(
+  result: Result.Result<T, DatabaseError | RoutineStateError>,
+) =>
+  toCallToolResult(
+    Result.pipe(
+      result,
+      Result.map((value) => JSON.stringify(value)),
+      Result.mapError((error) =>
+        error instanceof RoutineStateError
+          ? new DesktopToolInputError({ reason: error.message })
+          : error,
+      ),
+    ),
+  );
+const routineFailure = (reason: string) =>
+  toCallToolResult(Result.fail(new DesktopToolInputError({ reason })));
+
 export const registerRoutineTools = (
   repository: RoutineRepository,
   register: DesktopTaskToolRegistrar,
+  deps: Pick<DesktopToolDeps, "tasks" | "environments">,
+  taskId: string | null = null,
 ) => {
+  const routineId = z.string().uuid().describe("list_routines の routine_id");
+  const validEnvironment = (id: string | null | undefined) =>
+    id == null || Result.isSuccess(deps.environments.getEnvironment(id));
   register(
     "list_routines",
     {
       title: "ルーティン一覧",
       description:
-        "ルーティンの ID・名前・頻度・次回の実行日時・環境・有効かどうかを返す。",
-      inputSchema: z.object({}),
+        "ルーティンの ID・名前・頻度・次回の実行日時・環境・有効かどうかを返す。routine_id 指定時は直近の実行履歴と再試行用 run_id も返す。",
+      inputSchema: z.object({ routine_id: routineId.optional() }),
       annotations: READ_ONLY,
     },
-    async () =>
-      toCallToolResult(
+    async ({ routine_id }) => {
+      const list = repository.list();
+      if (Result.isFailure(list)) return routineResult(list);
+      const rows = list.value
+        .filter((row) => !routine_id || row.id === routine_id)
+        .map(
+          ({
+            id,
+            name,
+            frequency,
+            localStart,
+            timeZone,
+            activeHours,
+            model,
+            nextRunAt,
+            environmentId,
+            enabled,
+          }) => ({
+            routine_id: id,
+            name,
+            frequency,
+            localStart,
+            timeZone,
+            activeHours,
+            model,
+            nextRunAt:
+              nextRunAt === null ? null : new Date(nextRunAt).toISOString(),
+            environmentId,
+            enabled,
+          }),
+        );
+      if (!routine_id) return routineResult(Result.succeed(rows));
+      if (!rows.length) return routineFailure("ルーティンが見つかりません。");
+      return routineResult(
         Result.pipe(
-          repository.list(),
-          Result.map((rows) =>
-            JSON.stringify(
-              rows.map(
-                ({
-                  id,
-                  name,
-                  frequency,
-                  nextRunAt,
-                  timeZone,
-                  environmentId,
-                  enabled,
-                }) => ({
-                  routine_id: id,
-                  name,
-                  frequency,
-                  nextRunAt:
-                    nextRunAt === null
-                      ? null
-                      : new Date(nextRunAt).toISOString(),
-                  timeZone,
-                  environmentId,
-                  enabled,
-                }),
-              ),
-            ),
-          ),
+          repository.history(routine_id),
+          Result.map((history) => ({
+            ...rows[0],
+            history: history.slice(0, 20).map(({ run }) => ({
+              run_id: run.id,
+              status: run.status,
+              createdAt: new Date(run.createdAt).toISOString(),
+            })),
+          })),
         ),
-      ),
+      );
+    },
+  );
+  register(
+    "create_routine",
+    {
+      title: "ルーティンの作成",
+      description:
+        "利用者が依頼したルーティンを作る。localStart は YYYY-MM-DDTHH:mm。timeZone は既定で端末のタイムゾーン、environmentId は所属タスクの環境。",
+      inputSchema: routineInput.extend({
+        timeZone: routineInput.shape.timeZone.optional(),
+        environmentId: routineInput.shape.environmentId.optional(),
+        model: routineInput.shape.model.optional(),
+      }),
+      annotations: WRITE,
+    },
+    async (args) => {
+      let environmentId = args.environmentId;
+      if (environmentId === undefined && taskId !== null) {
+        const task = deps.tasks.getTask(taskId);
+        if (Result.isFailure(task))
+          return routineFailure("所属タスクを確認できません。");
+        environmentId = task.value.environmentId;
+      }
+      if (!validEnvironment(environmentId))
+        return routineFailure("環境が見つかりません。");
+      return routineResult(
+        Result.pipe(
+          repository.create(
+            {
+              ...args,
+              environmentId: environmentId ?? null,
+              timeZone:
+                args.timeZone ??
+                Intl.DateTimeFormat().resolvedOptions().timeZone,
+              model: args.model ?? "default",
+            },
+            Date.now(),
+          ),
+          Result.map(({ id, nextRunAt }) => ({ routine_id: id, nextRunAt })),
+        ),
+      );
+    },
+  );
+  register(
+    "update_routine",
+    {
+      title: "ルーティンの更新",
+      description:
+        "依頼された項目だけを更新する。enabled で有効・無効を切り替える。localStart は YYYY-MM-DDTHH:mm。",
+      inputSchema: routineInput
+        .partial()
+        .extend({ routine_id: routineId, enabled: z.boolean().optional() }),
+      annotations: WRITE,
+    },
+    async ({ routine_id, ...patch }) => {
+      if (!Object.keys(patch).length)
+        return routineFailure("変更する項目を指定してください。");
+      if (!validEnvironment(patch.environmentId))
+        return routineFailure("環境が見つかりません。");
+      return routineResult(
+        Result.pipe(
+          repository.update(routine_id, patch, Date.now()),
+          Result.map(({ id, enabled, nextRunAt }) => ({
+            routine_id: id,
+            enabled,
+            nextRunAt,
+          })),
+        ),
+      );
+    },
+  );
+  const request = async (reserved: ReturnType<RoutineRepository["runNow"]>) => {
+    if (Result.isFailure(reserved)) return routineResult(reserved);
+    const run_id = reserved.value.id;
+    // stdio は生成を実行できないため、起動中の monet が予約を取得したことを確かめる。
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await Bun.sleep(200);
+      const active = repository.active();
+      if (Result.isFailure(active)) return routineResult(active);
+      if (
+        !active.value.some((row) => row.id === run_id && row.ownerPid === null)
+      )
+        return routineResult(Result.succeed({ run_id }));
+    }
+    const cancelled = repository.cancelPending(run_id);
+    if (Result.isFailure(cancelled)) return routineResult(cancelled);
+    return cancelled.value
+      ? routineFailure(
+          "起動中の monet が実行を受け取りませんでした。monet を起動して再度お試しください。",
+        )
+      : routineResult(Result.succeed({ run_id }));
+  };
+  register(
+    "run_routine_now",
+    {
+      title: "今すぐ実行",
+      description:
+        "起動中の monet で 1 回実行する。予定は変更しない。返す run_id は実行の受付 ID。",
+      inputSchema: z.object({ routine_id: routineId }),
+      annotations: WRITE,
+    },
+    async ({ routine_id }) =>
+      request(repository.runNow(routine_id, Date.now(), null)),
+  );
+  register(
+    "retry_routine",
+    {
+      title: "再実行",
+      description:
+        "list_routines に routine_id を指定して得た失敗履歴を、当時の設定で再実行する。",
+      inputSchema: z.object({ run_id: z.string().uuid() }),
+      annotations: WRITE,
+    },
+    async ({ run_id }) => request(repository.retry(run_id, Date.now(), null)),
   );
   register(
     "delete_routine",
@@ -587,9 +738,13 @@ export const createDesktopMcpServer = (
   );
   deps.skills?.attach(server);
   if (deps.routines)
-    registerRoutineTools(deps.routines, (name, config, handler) => {
-      server.registerTool(name, config, handler);
-    });
+    registerRoutineTools(
+      deps.routines,
+      (name, config, handler) => {
+        server.registerTool(name, config, handler);
+      },
+      deps,
+    );
 
   registerDesktopTaskTools(
     handlers,

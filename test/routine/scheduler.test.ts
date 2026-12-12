@@ -361,3 +361,20 @@ test("予約に失敗しても同じ回でほかの予定を実行する", () =>
   expect(requests).toHaveLength(1);
   expect(unwrap(repository.history(other.id))).toHaveLength(1);
 });
+
+test("MCP が予約した手動実行を一度だけ取得し、古い予約は実行しない", () => {
+  const { scheduler, repository, requests, at, routine, history } = setup();
+  const pending = unwrap(repository.runNow(routine.id, FIRST - 60_000, null));
+  scheduler.poll();
+  expect(requests.map((r) => r.chatId)).toEqual([pending.id]);
+  expect(unwrap(repository.claimManual(pending.id, 234))).toBeUndefined();
+  expect(unwrap(repository.cancelPending(pending.id))).toBeUndefined();
+  unwrap(repository.finish(pending.id, 123, "failed", "中断"));
+  const retry = unwrap(repository.retry(pending.id, FIRST - 60_000, null));
+  at(FIRST - 20_000);
+  scheduler.poll();
+  expect(requests).toHaveLength(1);
+  expect(history().find((entry) => entry.run.id === retry.id)?.run.status).toBe(
+    "interrupted",
+  );
+});

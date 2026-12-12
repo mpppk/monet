@@ -633,6 +633,8 @@ export const createChatTaskMcpServer = (
           ),
         );
       },
+      deps,
+      scope.taskId,
     );
   const threadTools =
     scope.taskId === null && scope.chatId !== undefined

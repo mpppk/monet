@@ -1,6 +1,6 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { and, asc, desc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lte } from "drizzle-orm";
 import { nextRoutineOccurrence } from "../routine/schedule.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
@@ -59,6 +59,13 @@ const settingsOf = ({
   model,
 });
 
+const pendingManual = (id: string) =>
+  and(
+    eq(routineRuns.id, id),
+    eq(routineRuns.manual, true),
+    eq(routineRuns.status, "running"),
+    isNull(routineRuns.ownerPid),
+  );
 const reserveManual = (
   tx: Tx,
   input: Pick<
@@ -158,7 +165,7 @@ export const createRoutineRepository = (db: Db) => ({
 
   update: (
     id: string,
-    input: RoutineInput | { enabled: boolean },
+    input: Partial<RoutineInput> & { enabled?: boolean | undefined },
     now: number,
   ) =>
     Result.pipe(
@@ -266,7 +273,7 @@ export const createRoutineRepository = (db: Db) => ({
       ),
     ),
 
-  runNow: (id: string, now: number, ownerPid: number) =>
+  runNow: (id: string, now: number, ownerPid: number | null) =>
     Result.pipe(
       run(() =>
         db.transaction(
@@ -292,7 +299,7 @@ export const createRoutineRepository = (db: Db) => ({
       Result.andThen((result) => result),
     ),
 
-  retry: (id: string, now: number, ownerPid: number) =>
+  retry: (id: string, now: number, ownerPid: number | null) =>
     Result.pipe(
       run(() =>
         db.transaction(
@@ -324,6 +331,28 @@ export const createRoutineRepository = (db: Db) => ({
       Result.andThen((result) => result),
     ),
 
+  // stdio MCP の手動実行は所有者なしで予約する。複数の monet が動いても取得できるのは 1 つだけ。
+  claimManual: (id: string, ownerPid: number) =>
+    run(() =>
+      db
+        .update(routineRuns)
+        .set({ ownerPid })
+        .where(pendingManual(id))
+        .returning()
+        .get(),
+    ),
+  cancelPending: (id: string) =>
+    run(() =>
+      db
+        .update(routineRuns)
+        .set({
+          status: "interrupted",
+          detail: "起動中の monet が実行を受け取りませんでした。",
+        })
+        .where(pendingManual(id))
+        .returning()
+        .get(),
+    ),
   active: () =>
     run(() =>
       db
