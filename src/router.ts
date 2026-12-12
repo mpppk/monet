@@ -3430,6 +3430,7 @@ export const router = {
         ).map(({ run, chatId, chatStatus }) => ({
           id: run.id,
           scheduledAt: run.scheduledAt,
+          catchUp: !run.manual && run.settings.catchUp === true,
           createdAt: run.createdAt,
           timeZone: run.settings.timeZone,
           manual: run.manual,

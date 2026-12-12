@@ -788,6 +788,8 @@ export const routines = sqliteTable(
 );
 
 export type RoutineSnapshot = {
+  /** 停止中の予定を復帰時に実行した回。 */
+  catchUp?: boolean;
   name: string;
   prompt: string;
   timeZone: string;

@@ -243,11 +243,14 @@ export const createRoutineRepository = (db: Db) => ({
             current.nextRunAt !== nextRunAt
           )
             return undefined;
+          // 次の予定も過ぎている間は履歴だけ残す。判定と予定の更新を同じロック内で行う。
+          const following = nextRoutineOccurrence(current, nextRunAt);
+          const skipOlder = following !== null && following <= now;
           tx.update(routines)
-            .set({ nextRunAt: nextRoutineOccurrence(current, nextRunAt) })
+            .set({ nextRunAt: following })
             .where(eq(routines.id, id))
             .run();
-          const detail = missed
+          const detail = skipOlder
             ? "予定時刻に monet が停止中、または端末がスリープ中でした。"
             : isRunning(tx, id)
               ? "前回の実行が終わっていません。"
@@ -263,7 +266,10 @@ export const createRoutineRepository = (db: Db) => ({
               status: detail === null ? "running" : "skipped",
               detail,
               ownerPid: detail === null ? ownerPid : null,
-              settings: settingsOf(current),
+              settings:
+                missed && detail === null
+                  ? { ...settingsOf(current), catchUp: true }
+                  : settingsOf(current),
             })
             .onConflictDoNothing()
             .returning()
