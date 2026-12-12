@@ -27,7 +27,7 @@ test("Codex の最初の回答でキャッシュを書き込むと残り時間�
 
   const timer = main.getByTestId("prompt-cache");
   await expect(timer).toHaveAttribute("aria-label", /残り時間: 約/);
-  await expect(timer).toHaveAttribute("title", /5 分を目安/);
+  await expect(timer).toHaveAttribute("title", /30 分を目安/);
   const sidebar = page.getByRole("navigation", { name: "スレッド一覧" });
   const threadRow = sidebar.locator("div.group").filter({
     has: page.getByRole("button", { name: question, exact: true }),
