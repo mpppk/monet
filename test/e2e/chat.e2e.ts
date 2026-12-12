@@ -11474,31 +11474,40 @@ test("左ペインのタスク・スレッド行はハイライト範囲全体�
   const rowContainerOfTask = (name: string) =>
     taskItem(page, name).locator(":scope > div.group").first();
 
+  /**
+   * 行の point の位置を押し、expected が出るのを確かめる。押した直後に左ペインが並べ替わると
+   * （前に開いたタスクの更新など）、測った位置に別の行が来て別の画面が開くことがあるので、
+   * 出なければ測り直して押し直す（#693。CI でときどき別のタスクを開いていた）。
+   */
   const clickAt = async (
     locator: Locator,
     point: (box: { x: number; y: number; width: number; height: number }) => {
       x: number;
       y: number;
     },
+    expected: Locator,
   ) => {
-    await locator.scrollIntoViewIfNeeded();
-    // 行の上端・下端の 1px を押すので、左ペインの更新（タイトルの付与など）で位置が動いている間は待つ
-    let box = await locator.boundingBox();
     await expect(async () => {
-      const next = await locator.boundingBox();
-      const stable =
-        box !== null &&
-        next !== null &&
-        box.x === next.x &&
-        box.y === next.y &&
-        box.width === next.width &&
-        box.height === next.height;
-      box = next;
-      expect(stable).toBe(true);
-    }).toPass({ timeout: 5_000 });
-    if (box === null) throw new Error("行の位置を取れませんでした");
-    const { x, y } = point(box);
-    await page.mouse.click(x, y);
+      await locator.scrollIntoViewIfNeeded();
+      // 行の上端・下端の 1px を押すので、左ペインの更新（タイトルの付与など）で位置が動いている間は待つ
+      let box = await locator.boundingBox();
+      await expect(async () => {
+        const next = await locator.boundingBox();
+        const stable =
+          box !== null &&
+          next !== null &&
+          box.x === next.x &&
+          box.y === next.y &&
+          box.width === next.width &&
+          box.height === next.height;
+        box = next;
+        expect(stable).toBe(true);
+      }).toPass({ timeout: 5_000 });
+      if (box === null) throw new Error("行の位置を取れませんでした");
+      const { x, y } = point(box);
+      await page.mouse.click(x, y);
+      await expect(expected).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
   };
 
   // 環境別・タグ別・フラット表示のすべてで、タスク行のハイライト余白（上端・下端・左端）からタスク概要を開ける
@@ -11520,41 +11529,44 @@ test("左ペインのタスク・スレッド行はハイライト範囲全体�
       main.getByRole("heading", { name: "余白選択タスクB" }),
     ).toBeVisible();
     // 環境ごと・タグごと（level=1）では左の字下げ余白、まとめない（level=0）では右端の余白（pr-1）
-    await clickAt(rowContainerOfTask("余白選択タグのタスクA"), (box) =>
-      groupingLabel === "まとめない"
-        ? { x: box.x + box.width - 2, y: box.y + box.height / 2 }
-        : { x: box.x + 2, y: box.y + box.height / 2 },
-    );
-    await expect(
+    await clickAt(
+      rowContainerOfTask("余白選択タグのタスクA"),
+      (box) =>
+        groupingLabel === "まとめない"
+          ? { x: box.x + box.width - 2, y: box.y + box.height / 2 }
+          : { x: box.x + 2, y: box.y + box.height / 2 },
       main.getByRole("heading", { name: "余白選択タグのタスクA" }),
-    ).toBeVisible();
+    );
 
     // タスク B（矢印なし）の左余白（矢印スペーサー部分）をクリックしてタスク B を開く
-    await clickAt(rowContainerOfTask("余白選択タスクB"), (box) => ({
-      x: box.x + 6,
-      y: box.y + box.height / 2,
-    }));
-    await expect(
+    await clickAt(
+      rowContainerOfTask("余白選択タスクB"),
+      (box) => ({
+        x: box.x + 6,
+        y: box.y + box.height / 2,
+      }),
       main.getByRole("heading", { name: "余白選択タスクB" }),
-    ).toBeVisible();
+    );
 
     // タスク A の下余白をクリックしてタスク A を開く
-    await clickAt(rowContainerOfTask("余白選択タグのタスクA"), (box) => ({
-      x: box.x + box.width / 2,
-      y: box.y + box.height - 1,
-    }));
-    await expect(
+    await clickAt(
+      rowContainerOfTask("余白選択タグのタスクA"),
+      (box) => ({
+        x: box.x + box.width / 2,
+        y: box.y + box.height - 1,
+      }),
       main.getByRole("heading", { name: "余白選択タグのタスクA" }),
-    ).toBeVisible();
+    );
 
     // タスク B の上余白をクリックしてタスク B を開く
-    await clickAt(rowContainerOfTask("余白選択タスクB"), (box) => ({
-      x: box.x + box.width / 2,
-      y: box.y + 1,
-    }));
-    await expect(
+    await clickAt(
+      rowContainerOfTask("余白選択タスクB"),
+      (box) => ({
+        x: box.x + box.width / 2,
+        y: box.y + 1,
+      }),
       main.getByRole("heading", { name: "余白選択タスクB" }),
-    ).toBeVisible();
+    );
   }
 
   // スレッド行の余白（左端・上端・下端）をクリックして該当スレッドを開ける
@@ -11572,23 +11584,32 @@ test("左ペインのタスク・スレッド行はハイライト範囲全体�
       .filter({ has: page.getByRole("button", { name: title }) })
       .first();
 
-  await clickAt(threadRowOf("余白スレッド1"), (box) => ({
-    x: box.x + 2,
-    y: box.y + box.height / 2,
-  }));
-  await expect(main.getByText("了解: 余白スレッド1")).toBeVisible();
+  await clickAt(
+    threadRowOf("余白スレッド1"),
+    (box) => ({
+      x: box.x + 2,
+      y: box.y + box.height / 2,
+    }),
+    main.getByText("了解: 余白スレッド1"),
+  );
 
-  await clickAt(threadRowOf("余白スレッド2"), (box) => ({
-    x: box.x + box.width / 2,
-    y: box.y + 1,
-  }));
-  await expect(main.getByText("了解: 余白スレッド2")).toBeVisible();
+  await clickAt(
+    threadRowOf("余白スレッド2"),
+    (box) => ({
+      x: box.x + box.width / 2,
+      y: box.y + 1,
+    }),
+    main.getByText("了解: 余白スレッド2"),
+  );
 
-  await clickAt(threadRowOf("余白スレッド1"), (box) => ({
-    x: box.x + box.width / 2,
-    y: box.y + box.height - 1,
-  }));
-  await expect(main.getByText("了解: 余白スレッド1")).toBeVisible();
+  await clickAt(
+    threadRowOf("余白スレッド1"),
+    (box) => ({
+      x: box.x + box.width / 2,
+      y: box.y + box.height - 1,
+    }),
+    main.getByText("了解: 余白スレッド1"),
+  );
 
   // 行内の独立したボタンは、行の選択を発火せずその操作だけを行う
   await taskRow(page, "余白選択タスクB").click();
