@@ -252,7 +252,7 @@ export const RoutinesDialog = ({
   return (
     <Dialog
       title="ルーティン"
-      help="保存したプロンプトを、monet が起動している間に指定時刻に実行します。停止中やスリープ中に過ぎた予定は履歴に残ります。"
+      help="保存したプロンプトを指定時刻に実行します。monet の終了中やスリープ中に予定を逃した場合は、復帰時に最後の1回だけを実行し、それ以前の回はスキップします。"
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose();
@@ -567,6 +567,17 @@ export const RoutinesDialog = ({
                       >
                         {dateLabel(entry.scheduledAt, entry.timeZone)}
                       </time>
+                      {entry.catchUp && (
+                        <span className="text-xs">
+                          の予定を{" "}
+                          <time
+                            dateTime={new Date(entry.createdAt).toISOString()}
+                          >
+                            {dateLabel(entry.createdAt, entry.timeZone)}
+                          </time>{" "}
+                          に実行
+                        </span>
+                      )}
                       <span className="text-muted-foreground text-xs">
                         {entry.timeZone}
                       </span>

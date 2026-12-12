@@ -65,6 +65,15 @@ export const createRoutineScheduler = ({
   const start = (run: RoutineRunRow) => {
     const { id, settings } = run;
     running.add(id);
+    let prompt = settings.prompt;
+    if (!run.manual && settings.catchUp) {
+      const date = new Intl.DateTimeFormat("ja-JP", {
+        dateStyle: "full",
+        timeStyle: "short",
+        timeZone: settings.timeZone,
+      });
+      prompt = `この回は ${date.format(run.scheduledAt)} の予定を ${date.format(run.createdAt)} に後から実行しています（${settings.timeZone}）。\n${prompt}`;
+    }
     const generated = Result.pipe(
       settings.environmentId === null
         ? Result.succeed(null)
@@ -86,7 +95,7 @@ export const createRoutineScheduler = ({
           message: {
             id: crypto.randomUUID(),
             role: "user",
-            parts: [{ type: "text", text: settings.prompt }],
+            parts: [{ type: "text", text: prompt }],
           },
         }),
       ),
