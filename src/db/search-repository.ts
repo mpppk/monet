@@ -1,6 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { type SQL, sql } from "drizzle-orm";
 import { SEARCH_KINDS, type SearchFilters } from "../search/filters.ts";
+import { slackMessageKey } from "../search/slack-permalink.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import type { TaskRow } from "./schema.ts";
@@ -17,13 +18,15 @@ export type MessageHit = {
 /** 一致した会話タイトル。 */
 export type TitleHit = { chatId: string; groupId: string; title: string };
 
-/** 名前が一致したタスク（#365）。 */
+/** 名前または関連リンクが一致したタスク（#365）。 */
 export type TaskHit = {
   taskId: string;
   name: string;
   environmentId: string | null;
   status: TaskRow["status"];
   archived: boolean;
+  matchedIn: "name" | "link";
+  matchedLink?: string;
 };
 
 /** タイトル・別名・本文が一致したノート（#365）。 */
@@ -169,19 +172,51 @@ export const createSearchRepository = (db: Db) => ({
           });
           if (messages.length >= limit) break;
         }
-        const tasks = !kinds.includes("task")
+        const slackKey = kinds.includes("task")
+          ? slackMessageKey(query)
+          : undefined;
+        // Slack の場合だけパスで候補を絞り、ホストとメッセージの完全一致を確かめる。
+        const linkMatches =
+          slackKey === undefined
+            ? sql`instr(lower(l.url), lower(${query})) > 0`
+            : sql`l.id IN (SELECT value FROM json_each(${JSON.stringify(
+                db
+                  .all<{ id: string; url: string }>(
+                    sql`SELECT id, url FROM task_links WHERE instr(url, ${slackKey}) > 0`,
+                  )
+                  .filter((link) => slackMessageKey(link.url) === slackKey)
+                  .map((link) => link.id),
+              )}))`;
+        const tasks: TaskHit[] = !kinds.includes("task")
           ? []
           : db
-              .all<Omit<TaskHit, "archived"> & { archived: number }>(sql`
-            SELECT
-              id AS taskId, name, environment_id AS environmentId, status,
-              archived_at IS NOT NULL AS archived
-            FROM tasks t
-            WHERE instr(lower(name), lower(${query})) > 0 AND ${taskMatches}
-            ORDER BY updated_at DESC
-            LIMIT ${SECTION_LIMIT}
+              .all<
+                Omit<TaskHit, "archived" | "matchedIn" | "matchedLink"> & {
+                  archived: number;
+                  link: string | null;
+                }
+              >(sql`
+            WITH hits AS MATERIALIZED (
+              SELECT t.id AS taskId, t.name, t.environment_id AS environmentId, t.status,
+                t.archived_at IS NOT NULL AS archived, t.updated_at,
+                instr(lower(t.name), lower(${query})) AS nameMatch,
+                (SELECT coalesce(l.label, l.url) FROM task_links l
+                 WHERE l.task_id = t.id AND ${linkMatches}
+                 ORDER BY l.id LIMIT 1) AS link
+              FROM tasks t WHERE ${taskMatches}
+            )
+            SELECT taskId, name, environmentId, status, archived,
+              CASE WHEN nameMatch = 0 THEN link END AS link
+            FROM hits WHERE nameMatch > 0 OR link IS NOT NULL
+            ORDER BY updated_at DESC LIMIT ${SECTION_LIMIT}
           `)
-              .map((row) => ({ ...row, archived: row.archived === 1 }));
+              .map(({ archived, link, ...row }) => ({
+                ...row,
+                archived: archived === 1,
+                ...(link === null
+                  ? { matchedIn: "name" as const }
+                  : { matchedIn: "link" as const, matchedLink: link }),
+              }));
         const pageRows = !kinds.includes("note")
           ? []
           : db.all<{

@@ -14245,3 +14245,29 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
   await setStartWorkOnCreate(page, false);
   await setTaskEvents(page, false);
 });
+
+test("Slack の返信のパーマリンクで関連リンクを検索できる", async ({ page }) => {
+  await open(page);
+  const name = "配送仕様の相談";
+  await createTask(page, name);
+  await finishEditing(page);
+  await newChat(page);
+  await send(
+    page,
+    "リンクを追加: https://team.slack.com/archives/C0123ABC/p1700000000234567|配送チームの議論",
+  );
+  await expect(page.getByText("リンクを登録しました。")).toBeVisible();
+  await idle(page);
+  await page.getByRole("button", { name: "検索", exact: true }).click();
+  await page
+    .getByRole("searchbox", { name: "検索" })
+    .fill(
+      "https://org.enterprise.slack.com/archives/C0123ABC/p1700000000234567?thread_ts=1700000000.123456&cid=C0123ABC",
+    );
+  const hit = page
+    .getByRole("navigation", { name: "検索結果" })
+    .getByRole("button", { name: new RegExp(name) });
+  await expect(hit).toContainText("関連リンクで一致: 配送チームの議論");
+  await hit.click();
+  await expect(page).toHaveURL(/\/t\//);
+});
