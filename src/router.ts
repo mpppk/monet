@@ -4130,6 +4130,20 @@ export const router = {
         );
         return { chatId: input.branchId };
       }),
+    summarizeForGemini: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          untilMessageId: z.string().min(1),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        if (!context.branchMerger) throw new ORPCError("SERVICE_UNAVAILABLE");
+        return unwrapForOrpc(
+          context.branchMerger.summarizeForGemini(input),
+          ERROR_CODES,
+        );
+      }),
     /**
      * 分岐のマージ（#481）の要約を作る。取り込み先と共有している履歴を除いた、取り込み元の回答まで終わった
      * やり取りを AI で要約して返す（まだ保存しない）。取り込める内容が無ければ NothingToMergeError。

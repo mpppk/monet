@@ -119,3 +119,57 @@ test("タスク概要の最初の質問も Gemini に引き渡せる（#677）",
   await expect(composer.getByRole("status")).toContainText("貼り付けて送信");
   await expect(page.getByText("まだスレッドがありません。")).toBeVisible();
 });
+
+test("Gemini に HEAD までの全文・要約を渡し、元の AI に戻せる（#766）", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const url = "https://gemini.google.com/app";
+  await context.route(url, (route) => route.fulfill({ body: "Gemini" }));
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  const row = page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .locator("li[data-unassigned] > div.group");
+  await row.hover();
+  await row.getByRole("button", { name: "未所属に新しいスレッド" }).click();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const fork = main.getByRole("button", { name: "ここから分岐", exact: true });
+  for (const prompt of ["最初の質問", "後の質問"]) {
+    await input.fill(prompt);
+    await input.press("Enter");
+    await expect(
+      main.getByText(`了解: ${prompt}`, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      main.getByRole("button", { name: "停止", exact: true }),
+    ).toHaveCount(0);
+    await fork.last().click();
+  }
+  await fork.first().click();
+  const agent = main.getByRole("combobox", { name: "AI", exact: true });
+  await agent.selectOption("gemini-browser");
+  await input.fill("別の意見は？");
+  await main.getByText("Gemini で開く", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Gemini に渡す内容" });
+  await expect(dialog).toContainText("了解: 最初の質問");
+  await expect(dialog).not.toContainText("後の質問");
+  await dialog.getByLabel("要約", { exact: true }).check();
+  await expect(dialog.getByRole("status")).toBeVisible();
+  await expect(dialog).toContainText("「最初の質問」を話した");
+  const [tab] = await Promise.all([
+    context.waitForEvent("page"),
+    dialog.getByText("コピーして Gemini を開く").click(),
+  ]);
+  await expect(tab).toHaveURL(url);
+  await tab.close();
+  await page.bringToFront();
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toContain("「最初の質問」を話した");
+  expect(text).not.toContain("後の質問");
+  expect(text.endsWith("# 今回の質問\n\n別の意見は？")).toBe(true);
+  await agent.selectOption("claude-code");
+  await expect(input).toHaveValue("別の意見は？");
+});

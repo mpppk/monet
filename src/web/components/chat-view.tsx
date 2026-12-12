@@ -49,6 +49,7 @@ import {
   CLAUDE_WORK_PLAN_TOOLS,
   claudeWorkPlanOf,
 } from "../../chat/claude-work-plan.ts";
+import { geminiHistory } from "../../chat/gemini-context.ts";
 import {
   type AnswerQuote,
   isWikiPageQuote,
@@ -1817,7 +1818,7 @@ export const ChatView = ({
   };
   const [agentError, setAgentError] = useState<string>();
   const [geminiPicked, setGemini] = useState(false);
-  const gemini = !side && fresh && unsent && geminiPicked;
+  const gemini = !side && geminiPicked;
   const busy = status === "submitted" || status === "streaming";
   const turns = useMemo(() => groupTurns(messages), [messages]);
   const answerAgents = useMemo(() => {
@@ -3828,6 +3829,18 @@ export const ChatView = ({
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
             slashCommands={slashCommands}
             gemini={gemini}
+            geminiContext={
+              gemini && !unsent
+                ? {
+                    history: geminiHistory(messages.slice(0, visibleCount)),
+                    summarize: () =>
+                      api.chat.summarizeForGemini({
+                        chatId: chat.id,
+                        untilMessageId: messages[visibleCount - 1]?.id ?? "",
+                      }),
+                  }
+                : undefined
+            }
             localCommand={
               agent === "claude-code" && liveChat.taskId === null
                 ? {
@@ -3862,7 +3875,8 @@ export const ChatView = ({
             queueing={queueing && branchFrom === undefined}
             toolbar={
               <>
-                {chat.managesTaskId === null && branchFrom === undefined ? (
+                {chat.managesTaskId === null &&
+                (!side || branchFrom === undefined) ? (
                   <AgentPicker
                     agent={agent}
                     agents={agents}
@@ -3872,9 +3886,8 @@ export const ChatView = ({
                       (queueState?.items.length ?? 0) > 0
                     }
                     gemini={gemini}
-                    {...(!side && fresh && unsent
-                      ? { onGeminiChange: setGemini }
-                      : {})}
+                    {...(!side ? { onGeminiChange: setGemini } : {})}
+                    currentOnly={branchFrom !== undefined}
                     onChange={chooseAgent}
                   />
                 ) : agent !== "claude-code" ? (
