@@ -130,6 +130,7 @@ export const AgentPicker = ({
   agent,
   agents,
   disabled,
+  currentOnly = false,
   gemini = false,
   onGeminiChange,
   onChange,
@@ -137,6 +138,7 @@ export const AgentPicker = ({
   agent: AgentId;
   agents: AgentStatuses | undefined;
   disabled?: boolean;
+  currentOnly?: boolean;
   gemini?: boolean;
   onGeminiChange?: (selected: boolean) => void;
   onChange: (agent: AgentId) => void;
@@ -164,7 +166,11 @@ export const AgentPicker = ({
         {ORDER.map((option) => {
           const status = agentStatusOf(agents, option);
           return (
-            <option key={option} value={option}>
+            <option
+              key={option}
+              value={option}
+              disabled={currentOnly && option !== agent}
+            >
               {AGENT_NAMES[option]}
               {status.state === "unavailable"
                 ? "（使えません）"
