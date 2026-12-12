@@ -4,6 +4,11 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { defineTool } from "@microsoft/copilot-sdk";
 import { z } from "zod";
+import {
+  type CodexEvaluationTool,
+  CodexLanguageModel,
+  type CodexProviderSettings,
+} from "../provider/codex/codex-language-model.ts";
 import type { CreateCopilotClient } from "../provider/copilot/client.ts";
 import { CopilotLanguageModel } from "../provider/copilot/copilot-language-model.ts";
 import {
@@ -177,6 +182,19 @@ const evaluationTool = <Shape extends z.ZodRawShape>(
           };
         },
       }),
+    // Codex は App Server の dynamicTools として渡す（#721）
+    codex: (): CodexEvaluationTool => ({
+      name: `evaluation_${name}`,
+      description,
+      inputSchema: z.toJSONSchema(schema),
+      run: async (input) => {
+        const output = await run(input);
+        return {
+          text: output.content[0]?.text ?? "",
+          isError: output.isError,
+        };
+      },
+    }),
   };
 };
 
@@ -266,4 +284,19 @@ export const createCopilotEvaluationModel = (
     evaluationTools: evaluationTools(cwd, snapshot).map(({ copilot }) =>
       copilot(),
     ),
+  });
+
+/**
+ * Codex のケースを再実行するモデル（#721）。保存しない新しいスレッドで、評価用のツールだけを使って答える。
+ * シェル・Web 検索・プラグイン・利用者の MCP サーバは止め、サンドボックスは読み取り専用にする。
+ */
+export const createCodexEvaluationModel = (
+  cwd: string,
+  snapshot: EvaluationSnapshot,
+  settings: Pick<CodexProviderSettings, "spawn" | "clientVersion"> = {},
+) =>
+  new CodexLanguageModel(snapshot.context.model, {
+    ...settings,
+    appendSystemPrompt: `${REPLAY_INSTRUCTIONS}\nCodex 用の手順は AGENTS.md や .agents/skills・.codex/skills 内の SKILL.md も確認できます。作業ディレクトリのファイルは evaluation_read_file と evaluation_list_directory で読んでください。`,
+    evaluationTools: evaluationTools(cwd, snapshot).map(({ codex }) => codex()),
   });

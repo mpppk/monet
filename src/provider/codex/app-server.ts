@@ -263,10 +263,14 @@ export const codexVersionOf = (
     ? undefined
     : /^[^/\s]+\/(\d+\.\d+\.\d+)/.exec(userAgent)?.[1];
 
-/** 接続して initialize を済ませる。 */
+/**
+ * 接続して initialize を済ませる。
+ * experimentalApi を付けると、実験的な項目（thread/start の dynamicTools など）を使える（#721）。
+ */
 export const connectCodex = async (
   spawn: SpawnAppServer,
   clientVersion: string,
+  options: { experimentalApi?: boolean } = {},
 ): Promise<Result.Result<CodexAppServer, CodexAppServerError>> => {
   let server: CodexAppServer;
   try {
@@ -284,7 +288,8 @@ export const connectCodex = async (
     "initialize",
     {
       clientInfo: { name: "monet", title: "Monet", version: clientVersion },
-      capabilities: null,
+      capabilities:
+        options.experimentalApi === true ? { experimentalApi: true } : null,
     },
   );
   if (Result.isFailure(initialized)) {

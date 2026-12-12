@@ -794,9 +794,12 @@ const started = startServer({
             )?.text.includes("人物A")
           )
             throw new Error("匿名化済みのツール結果がありません");
-          return entry.snapshot.context.agent === "copilot"
+          const { agent } = entry.snapshot.context;
+          return agent === "copilot"
             ? "GitHub Copilot で確認しました。会社Bの人物A宛です。"
-            : "会社Bの人物A宛です。";
+            : agent === "codex"
+              ? "Codex で確認しました。会社Bの人物A宛です。"
+              : "会社Bの人物A宛です。";
         },
         judge: async (prompt) =>
           JSON.stringify({
