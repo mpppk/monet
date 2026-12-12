@@ -33,6 +33,7 @@ export const TASK_TOOL_NAMES = {
   createTask: toolName("create_task"),
   createTasks: toolName("create_tasks"),
   /** task_id を指定して、ほかのタスクの詳細を読む（#497。読むだけ）。 */
+  readTasks: toolName("read_tasks"),
   readTask: toolName("read_task"),
   listTaskThreads: toolName("list_task_threads"),
   listThreads: toolName("list_threads"),
@@ -46,6 +47,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.listTasks,
   TASK_TOOL_NAMES.listEnvironments,
   TASK_TOOL_NAMES.readTask,
+  TASK_TOOL_NAMES.readTasks,
   TASK_TOOL_NAMES.listTaskThreads,
   TASK_TOOL_NAMES.listThreads,
 ];
@@ -82,6 +84,7 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: 作成";
     case TASK_TOOL_NAMES.createTasks:
       return "タスク: 一括作成";
+    case TASK_TOOL_NAMES.readTasks:
     case TASK_TOOL_NAMES.readTask:
       return "タスク: ほかのタスクを読む";
     case TASK_TOOL_NAMES.listTaskThreads:

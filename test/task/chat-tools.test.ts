@@ -123,6 +123,7 @@ test("ルーティンの会話だけに task_id で関連リンク・説明を�
     "list_tasks",
     "list_environments",
     "read_task",
+    "read_tasks",
     "create_task",
     "create_tasks",
     "update_task",
@@ -190,6 +191,7 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
       "list_tasks",
       "list_environments",
       "read_task",
+      "read_tasks",
       "create_task",
       "create_tasks",
       "update_tasks",
@@ -198,6 +200,7 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
       "list_tasks",
       "list_environments",
       "read_task",
+      "read_tasks",
       "create_task",
       "create_tasks",
       "update_task",
@@ -532,6 +535,18 @@ describe("会話のタスクのツールで、ほかのタスクの詳細を読�
       "ほかのタスクの名前・状態・進捗メモ・完了期限を更新できます",
     );
   });
+  test("read_tasks は会話で保存内容を背景情報として渡す", async () => {
+    const { deps, task, other } = prepare();
+    for (const taskId of [null, task.id]) {
+      const server = createTaskToolServers(deps)({ taskId }).task;
+      const result = await callTool(server, "read_tasks", {
+        task_ids: [other.id, "missing"],
+      });
+      expect(result.content[0]?.text).toContain("<monet-task>");
+      expect(result.content[0]?.text).toContain(other.id);
+      expect(result.content[0]?.text).toContain("missing");
+    }
+  });
 });
 
 describe("会話のタスクのツールで、今のスレッドを既存のタスクに移す（#494）", () => {
@@ -564,6 +579,7 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
       "list_tasks",
       "list_environments",
       "read_task",
+      "read_tasks",
       "create_task",
       "create_tasks",
       "update_task",
