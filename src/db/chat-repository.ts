@@ -107,6 +107,7 @@ const FORK_EXCERPT_MAX_LENGTH = 32;
 const forkExcerpt = (parts: readonly unknown[]): string => {
   const normalized = questionTextOf(parts)
     .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
   const chars = [...normalized];

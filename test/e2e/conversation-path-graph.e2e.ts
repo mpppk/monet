@@ -160,7 +160,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   // 分岐点に回答番号と抜粋があり、種別バッジで分岐・サイドチャット・Wikiノートを見分けられる
   const rootNode = graphList.locator('[data-graph-kind="root"]');
   const rootForkNode = graphList.locator('[data-graph-kind="fork"]', {
-    hasText: "1 番目の回答「了解: 認可 の方式を比べて」",
+    hasText: "1 番目の回答「参照: 出典",
   });
   const branchANode = graphList.locator('[data-graph-kind="branch"]', {
     hasText: "分岐Aの方針",
