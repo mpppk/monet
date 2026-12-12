@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## 自動実装モード
+
+「自動実装モード」の実行を依頼されたら、[monet-auto-implement](.agents/skills/monet-auto-implement/SKILL.md) を読んで手順に従う。説明や設定変更の相談だけでは実行しない。
+
 ## UI の補足説明
 
 - 機能や設定項目の使い方は、見出し・ラベルの横に `HelpTooltip` を置いて伝える。ダイアログ全体の説明は `Dialog` の `help` を使う。
