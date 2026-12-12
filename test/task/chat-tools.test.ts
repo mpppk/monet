@@ -874,3 +874,73 @@ test("通常・タスク・ルーティンの会話で一覧と削除を使え�
   expect(removed.content[0]?.text).toContain("削除しました");
   expect(unwrap(routines.list())).toEqual([]);
 });
+
+test("ルーティンを所属タスクの環境に作り、一部だけ変更する。実行と再実行は承認対象", async () => {
+  const { deps, routines, task } = setup();
+  const servers = createTaskToolServers({
+    ...deps,
+    routines,
+    isRoutineChat: (id) => id === "scheduled",
+  });
+  const server = servers({ taskId: task.id }).task;
+  const tools = [
+    "list_routines",
+    "create_routine",
+    "update_routine",
+    "run_routine_now",
+    "retry_routine",
+  ];
+  for (const name of tools) {
+    expect(
+      toolNamesOf(servers({ taskId: null, chatId: "scheduled" }).task),
+    ).toContain(name);
+    expect(toolNamesOf(server)).toContain(name);
+    expect(AUTO_ALLOWED_TOOLS.has(`mcp__task__${name}`)).toBe(
+      name === "list_routines",
+    );
+  }
+  const input = {
+    name: "朝の確認",
+    prompt: "調査",
+    frequency: "daily",
+    localStart: "2026-12-01T09:00",
+  };
+  const result = await callTool(server, "create_routine", input);
+  const { routine_id } = JSON.parse(result.content[0]?.text ?? "");
+  expect(unwrap(routines.list())[0]).toMatchObject({
+    ...input,
+    environmentId: task.environmentId,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    model: "default",
+  });
+  await callTool(server, "update_routine", {
+    routine_id,
+    enabled: false,
+    name: "停止中",
+  });
+  expect(unwrap(routines.list())[0]).toMatchObject({
+    enabled: false,
+    name: "停止中",
+    prompt: "調査",
+    nextRunAt: null,
+  });
+  const invalid = await callTool(server, "update_routine", {
+    routine_id,
+    environmentId: "no-environment",
+  });
+  expect(invalid.isError).toBe(true);
+  await callTool(server, "update_routine", {
+    routine_id,
+    enabled: true,
+    model: "sonnet",
+    frequency: "hourly",
+    activeHours: [13, 9, 9],
+  });
+  const changed = unwrap(routines.list())[0];
+  expect(changed).toMatchObject({
+    enabled: true,
+    model: "sonnet",
+    activeHours: [9, 13],
+  });
+  expect(changed?.nextRunAt).toBeGreaterThan(0);
+});
