@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import { streamText } from "ai";
@@ -10,6 +13,8 @@ import {
   probeCodex,
   toModelInfos,
 } from "../../src/agents/status.ts";
+import type { EvaluationSnapshot } from "../../src/chat/evaluation-cases.ts";
+import { createCodexEvaluationModel } from "../../src/chat/evaluation-replay.ts";
 import type { RateLimitSnapshot } from "../../src/chat/rate-limit.ts";
 import {
   type AppServerProcess,
@@ -837,4 +842,196 @@ describe("Codex の利用枠（#549）", () => {
       utilization: 0.48,
     });
   });
+});
+
+test("評価ケースの再実行では、保存しない新しいスレッドで評価用のツールだけを使い、シェルと利用者の MCP サーバを止める（#721）", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "monet-codex-evaluation-"));
+  try {
+    await writeFile(join(workspace, "AGENTS.md"), "今の手順");
+    const snapshot: EvaluationSnapshot = {
+      history: [],
+      question: { role: "user", text: "担当者を教えて", tools: [] },
+      originalAnswer: [
+        {
+          role: "assistant",
+          text: "分かりません。",
+          tools: [
+            {
+              toolName: "external.lookup",
+              input: { organization: "会社A" },
+              output: { owner: "人物A" },
+            },
+          ],
+        },
+      ],
+      context: {
+        environment: "検証",
+        agent: "codex",
+        model: "gpt-test",
+        task: "",
+        references: [],
+        tools: [],
+        cwd: workspace,
+        gitCommit: null,
+      },
+    };
+    const toolCall = (id: number, tool: string, args: unknown) => ({
+      id,
+      method: "item/tool/call",
+      params: {
+        threadId: "ev",
+        turnId: "t",
+        callId: `call-${id}`,
+        namespace: null,
+        tool,
+        arguments: args,
+      },
+    });
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "config/read") {
+        return {
+          config: {
+            mcp_servers: { node_repl: { command: "node" }, slack: {} },
+          },
+        };
+      }
+      if (message.method === "thread/start") return { thread: { id: "ev" } };
+      if (message.method !== "turn/start") return undefined;
+      setTimeout(() => {
+        send({
+          method: "item/started",
+          params: {
+            threadId: "ev",
+            item: {
+              type: "dynamicToolCall",
+              id: "call-901",
+              tool: "evaluation_read_file",
+              arguments: { path: "AGENTS.md" },
+            },
+          },
+        });
+        send(toolCall(901, "evaluation_read_file", { path: "AGENTS.md" }));
+        send(toolCall(902, "evaluation_read_file", { path: "../outside" }));
+        send(
+          toolCall(903, "evaluation_recorded_result", {
+            name: "external.lookup",
+            input: { organization: "会社A" },
+          }),
+        );
+        send(toolCall(904, "shell", { command: "ls" }));
+        send({
+          id: 905,
+          method: "item/commandExecution/requestApproval",
+          params: { threadId: "ev", turnId: "t", itemId: "c1", command: "ls" },
+        });
+        setTimeout(() => {
+          send({
+            method: "item/completed",
+            params: {
+              threadId: "ev",
+              item: {
+                type: "dynamicToolCall",
+                id: "call-901",
+                tool: "evaluation_read_file",
+                arguments: { path: "AGENTS.md" },
+                status: "completed",
+                success: true,
+                contentItems: [{ type: "inputText", text: "今の手順" }],
+              },
+            },
+          });
+          send({
+            method: "item/completed",
+            params: {
+              threadId: "ev",
+              item: {
+                type: "agentMessage",
+                id: "m1",
+                text: "人物Aです。",
+                phase: "final_answer",
+              },
+            },
+          });
+          send({
+            method: "turn/completed",
+            params: {
+              threadId: "ev",
+              turn: { id: "t", status: "completed", error: null },
+            },
+          });
+        }, 100);
+      }, 0);
+      return { turn: { id: "t" } };
+    });
+    const parts = await collect(
+      createCodexEvaluationModel(workspace, snapshot, { spawn: server.spawn }),
+      // 元のスレッドの指定があっても使わない
+      { sessionId: "original", resumeSessionAt: "turn-1", forkSession: true },
+    );
+
+    const initialize = server.requests.find((r) => r.method === "initialize");
+    expect(initialize?.params.capabilities).toEqual({ experimentalApi: true });
+    expect(server.requests.map((r) => r.method)).not.toContain("thread/resume");
+    expect(server.requests.map((r) => r.method)).not.toContain("thread/fork");
+    const start = server.requests.find((r) => r.method === "thread/start");
+    expect(start?.params).toMatchObject({
+      model: "gpt-test",
+      approvalPolicy: "never",
+      sandbox: "read-only",
+      ephemeral: true,
+    });
+    expect(start?.params.threadId).toBeUndefined();
+    expect(start?.params.developerInstructions).toContain("SKILL.md");
+    expect(start?.params.config).toMatchObject({
+      web_search: "disabled",
+      "mcp_servers.node_repl.enabled": false,
+      "mcp_servers.slack.enabled": false,
+      features: {
+        shell_tool: false,
+        unified_exec: false,
+        apps: false,
+        plugins: false,
+        hooks: false,
+      },
+    });
+    expect(
+      start?.params.dynamicTools.map((tool: { name: string }) => tool.name),
+    ).toEqual([
+      "evaluation_recorded_result",
+      "evaluation_read_file",
+      "evaluation_list_directory",
+    ]);
+
+    const responseOf = (id: number) =>
+      server.responses.find((r) => r.id === id)?.result;
+    // 作業ディレクトリの中だけを読み、記録した結果を返す。それ以外のツールと承認は断る
+    expect(responseOf(901)).toEqual({
+      success: true,
+      contentItems: [{ type: "inputText", text: "今の手順" }],
+    });
+    expect(responseOf(902)?.success).toBe(false);
+    expect(responseOf(903)).toEqual({
+      success: true,
+      contentItems: [{ type: "inputText", text: '{"owner":"人物A"}' }],
+    });
+    expect(responseOf(904)?.success).toBe(false);
+    expect(responseOf(905)).toEqual({ decision: "decline" });
+
+    expect(parts.find((p) => p.type === "tool-call")).toMatchObject({
+      toolName: "evaluation_read_file",
+      input: { path: "AGENTS.md" },
+    });
+    expect(parts.find((p) => p.type === "tool-result")).toMatchObject({
+      toolName: "evaluation_read_file",
+      output: "今の手順",
+    });
+    expect(
+      parts
+        .filter((p) => p.type === "text-delta")
+        .map((p) => p.text)
+        .join(""),
+    ).toBe("人物Aです。");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
 });

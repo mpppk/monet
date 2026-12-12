@@ -53,7 +53,56 @@ export type CodexProviderSettings = {
   mcpServers?: Record<string, StdioMcpServer>;
   /** 利用枠を取得・更新したときに呼ぶ（#549）。 */
   onRateLimit?: (snapshot: RateLimitSnapshot) => void;
+  /**
+   * 評価ケースの再実行（#721）で使うツール。渡すと、保存しない新しいスレッドで、このツールだけを使って答える。
+   * シェル・Web 検索・プラグイン・利用者の MCP サーバなどは止め、サンドボックスは読み取り専用にする。
+   */
+  evaluationTools?: readonly CodexEvaluationTool[];
 };
+
+/** 評価ケースの再実行で Codex に渡すツール（App Server の dynamicTools。#721）。 */
+export type CodexEvaluationTool = {
+  name: string;
+  description: string;
+  /** 入力の JSON Schema。 */
+  inputSchema: unknown;
+  run: (input: unknown) => Promise<{ text: string; isError: boolean }>;
+};
+
+/**
+ * 評価ケースの再実行で止める Codex の機能（#721）。ファイルの読み取りは評価用のツールに限り、
+ * コマンドの実行・外部サービス・記憶・画像の生成を使わせない。
+ */
+const EVALUATION_DISABLED_FEATURES = [
+  "shell_tool",
+  "unified_exec",
+  "apps",
+  "plugins",
+  "hooks",
+  "browser_use",
+  "browser_use_external",
+  "computer_use",
+  "image_generation",
+  "memories",
+  "multi_agent",
+  "tool_search",
+  "standalone_web_search",
+  "web_search_request",
+] as const;
+
+/**
+ * 評価ケースの再実行のスレッドの設定（#721）。利用者の設定にある MCP サーバは 1 つずつ止める
+ * （設定の表を空で上書きしても、既存のサーバは消えないため）。
+ */
+const evaluationThreadConfig = (mcpServers: readonly string[]) => ({
+  features: Object.fromEntries(
+    EVALUATION_DISABLED_FEATURES.map((name) => [name, false]),
+  ),
+  web_search: "disabled",
+  ...Object.fromEntries(
+    mcpServers.map((name) => [`mcp_servers.${name}.enabled`, false]),
+  ),
+});
 
 type Item = { type: string; id: string } & Record<string, unknown>;
 
@@ -123,6 +172,12 @@ const toolOf = (
       };
     case "webSearch":
       return { name: "WebSearch", input: { query: item.query ?? "" } };
+    // 評価ケースの再実行で渡したツール（#721）
+    case "dynamicToolCall":
+      return {
+        name: String(item.tool),
+        input: (item.arguments as Record<string, unknown>) ?? {},
+      };
     default:
       return undefined;
   }
@@ -148,6 +203,18 @@ const toolResultOf = (item: Item): { result: unknown; isError: boolean } => {
       return {
         result: item.result ?? item.error ?? "",
         isError: item.status === "failed",
+      };
+    case "dynamicToolCall":
+      return {
+        result: (Array.isArray(item.contentItems)
+          ? (item.contentItems as { text?: unknown }[])
+          : []
+        )
+          .flatMap((content) =>
+            typeof content.text === "string" ? [content.text] : [],
+          )
+          .join("\n"),
+        isError: item.success === false || item.status === "failed",
       };
     default:
       return { result: "", isError: false };
@@ -200,7 +267,17 @@ export class CodexLanguageModel implements LanguageModelV4 {
   ): Promise<LanguageModelV4StreamResult> {
     const prompt = extractLatestUserPrompt(options.prompt);
     if (Result.isFailure(prompt)) throw prompt.error;
-    const call = readCallOptions(options);
+    const evaluationTools = this.settings.evaluationTools;
+    // 評価ケースの再実行は、元のスレッドを再開・分岐せず、保存しない新しいスレッドで答える（#721）
+    const call =
+      evaluationTools === undefined
+        ? readCallOptions(options)
+        : {
+            ...readCallOptions(options),
+            sessionId: undefined,
+            resumeSessionAt: undefined,
+            forkSession: false,
+          };
     const warnings: SharedV4Warning[] = [...prompt.value.warnings];
     if (prompt.value.images.length > 0) {
       warnings.push({
@@ -243,6 +320,8 @@ export class CodexLanguageModel implements LanguageModelV4 {
         const connected = await connectCodex(
           settings.spawn ?? spawnCodexAppServer(),
           settings.clientVersion ?? "0",
+          // 評価用のツール（dynamicTools）は実験的な項目
+          { experimentalApi: evaluationTools !== undefined },
         );
         if (Result.isFailure(connected)) {
           released.resolve();
@@ -524,6 +603,23 @@ export class CodexLanguageModel implements LanguageModelV4 {
             case "applyPatchApproval":
             case "execCommandApproval":
               return { decision: "denied" };
+            // 評価ケースの再実行で渡したツール（#721）
+            case "item/tool/call": {
+              const tool = evaluationTools?.find(
+                ({ name }) => name === params.tool,
+              );
+              const output =
+                tool === undefined
+                  ? {
+                      text: "再実行中はこのツールを使えません。",
+                      isError: true,
+                    }
+                  : await tool.run(params.arguments);
+              return {
+                success: !output.isError,
+                contentItems: [{ type: "inputText", text: output.text }],
+              };
+            }
             default:
               throw new Error(`${method} には対応していません。`);
           }
@@ -544,6 +640,42 @@ export class CodexLanguageModel implements LanguageModelV4 {
         }
 
         try {
+          // 評価ケースの再実行（#721）: 利用者の設定にある MCP サーバを、名前を読んで 1 つずつ止める
+          let evaluationParams: Record<string, unknown> | undefined;
+          if (evaluationTools !== undefined) {
+            const read = await app.request<{
+              config?: { mcp_servers?: Record<string, unknown> | null };
+            }>("config/read", { cwd: call.cwd ?? null });
+            if (Result.isFailure(read)) {
+              if (!signal?.aborted) {
+                enqueue({
+                  type: "error",
+                  error: new CodexAppServerError({
+                    detail:
+                      "Codex の設定を読めなかったため、評価ケースを再実行できませんでした。",
+                    cause: read.error,
+                  }),
+                });
+              }
+              return;
+            }
+            evaluationParams = {
+              approvalPolicy: "never",
+              sandbox: "read-only",
+              ephemeral: true,
+              config: evaluationThreadConfig(
+                Object.keys(read.value.config?.mcp_servers ?? {}),
+              ),
+              dynamicTools: evaluationTools.map(
+                ({ name, description, inputSchema }) => ({
+                  type: "function",
+                  name,
+                  description,
+                  inputSchema,
+                }),
+              ),
+            };
+          }
           const threadParams = {
             ...(model === undefined ? {} : { model }),
             ...(call.cwd === undefined ? {} : { cwd: call.cwd }),
@@ -569,6 +701,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
                       : { mcp_servers: settings.mcpServers }),
                   },
                 }),
+            ...evaluationParams,
           };
           const method =
             call.sessionId === undefined

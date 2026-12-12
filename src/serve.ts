@@ -30,6 +30,7 @@ import {
 } from "./chat/clarification-questions.ts";
 import { EVALUATION_ENTITY_SETTINGS } from "./chat/evaluation-redaction.ts";
 import {
+  createCodexEvaluationModel,
   createCopilotEvaluationModel,
   createEvaluationTools,
   EVALUATION_JUDGE_MODEL,
@@ -944,6 +945,16 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           repository: createEvaluationRunRepository(db),
           generate: (entry, cwd) => {
             const { agent, model: modelId } = entry.snapshot.context;
+            if (agent === "codex") {
+              const model = createCodexEvaluationModel(cwd, entry.snapshot, {
+                spawn: spawnCodexAppServer(codexPath ?? "codex"),
+                clientVersion: version,
+              });
+              return generateWith("evaluation-replay", modelId, model, {
+                agent,
+                timeoutMs: 120_000,
+              })(evaluationReplayPrompt(entry));
+            }
             if (agent === "copilot") {
               const model = createCopilotEvaluationModel(
                 cwd,
