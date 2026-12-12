@@ -8,12 +8,13 @@ const WORKER_PORT_BASE = 45210;
 const STARTUP_TIMEOUT_MS = 60_000;
 
 /** test/e2e/server.ts を起動し、待ち受けを始めるまで待つ。 */
-const startServer = (port: number) =>
+const startServer = (port: number, copilotReady: boolean) =>
   new Promise<ChildProcess>((resolve, reject) => {
     const child = spawn("bun", ["test/e2e/server.ts"], {
       env: {
         ...process.env,
         E2E_PORT: String(port),
+        E2E_COPILOT_READY: copilotReady ? "1" : "0",
         // 開発モード（HMR・未圧縮のバンドル）で配信しない。ページの読み込みが速くなる
         NODE_ENV: "production",
       },
@@ -53,8 +54,9 @@ export const test = base.extend<
      */
     noteEditorMode: "visual" | "markdown" | null;
   },
-  { e2eBaseURL: string }
+  { e2eBaseURL: string; copilotReady: boolean }
 >({
+  copilotReady: [false, { option: true, scope: "worker" }],
   noteEditorMode: ["markdown", { option: true }],
   page: async ({ page, noteEditorMode }, use) => {
     if (noteEditorMode !== null) {
@@ -68,10 +70,9 @@ export const test = base.extend<
     await use(page);
   },
   e2eBaseURL: [
-    // biome-ignore lint/correctness/noEmptyPattern: Playwright の fixture は引数を分割代入で受け取る必要がある
-    async ({}, use, workerInfo) => {
+    async ({ copilotReady }, use, workerInfo) => {
       const port = WORKER_PORT_BASE + workerInfo.parallelIndex;
-      const server = await startServer(port);
+      const server = await startServer(port, copilotReady);
       await use(`http://127.0.0.1:${port}`);
       server.kill();
     },

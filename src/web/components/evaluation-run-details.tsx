@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
@@ -149,7 +150,7 @@ export const EvaluationRunDetails = ({
           </ul>
         </details>
       )}
-      {item.agent === "claude-code" ? (
+      {supportsEvaluationReplay(item.agent) ? (
         <form
           className="flex items-end gap-2"
           onSubmit={(event) => {
@@ -175,7 +176,7 @@ export const EvaluationRunDetails = ({
         </form>
       ) : (
         <p className="text-muted-foreground text-sm">
-          再実行は Claude Code の会話に対応しています。
+          再実行は Claude Code と GitHub Copilot の会話に対応しています。
         </p>
       )}
       {error !== undefined && (

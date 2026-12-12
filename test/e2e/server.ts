@@ -183,6 +183,24 @@ export const E2E_PORT = Number(process.env.E2E_PORT ?? 45200);
 export const E2E_TOKEN = "e2e-token";
 /** E2E_NO_AUTH=1 なら、トークンを要求しないモード（MONET_NO_AUTH=1 相当）で起動する。 */
 const NO_AUTH = process.env.E2E_NO_AUTH === "1";
+const agents =
+  process.env.E2E_COPILOT_READY === "1"
+    ? {
+        ...TEST_AGENTS,
+        copilot: {
+          state: "ready" as const,
+          models: [
+            {
+              value: "copilot-test",
+              displayName: "Copilot Test",
+              description: "",
+              supportsEffort: false,
+              supportedEffortLevels: [],
+            },
+          ],
+        },
+      }
+    : TEST_AGENTS;
 
 const dbPath = process.env.E2E_DB_PATH || ":memory:";
 const opened = openDatabase(dbPath);
@@ -470,7 +488,7 @@ queueDispatcher = createQueueDispatcher({
     chats,
     // preferences は下で作る（送るときに読む）
     defaults: () => preferences.runDefaults(),
-    resolve: (defaults) => resolveAgentDefaults(defaults, TEST_AGENTS),
+    resolve: (defaults) => resolveAgentDefaults(defaults, agents),
   }),
 });
 dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
@@ -640,7 +658,7 @@ autoStarter = createTaskAutoStarter({
   startRecommendation: createRecommendationStarter({
     recommendations,
     preferences,
-    agents: { get: () => TEST_AGENTS, ready: Promise.resolve() },
+    agents: { get: () => agents, ready: Promise.resolve() },
     chatService,
     environments,
     cwd: "/e2e",
@@ -755,7 +773,9 @@ const started = startServer({
             )?.text.includes("人物A")
           )
             throw new Error("匿名化済みのツール結果がありません");
-          return "会社Bの人物A宛です。";
+          return entry.snapshot.context.agent === "copilot"
+            ? "GitHub Copilot で確認しました。会社Bの人物A宛です。"
+            : "会社Bの人物A宛です。";
         },
         judge: async (prompt) =>
           JSON.stringify({
@@ -817,7 +837,7 @@ const started = startServer({
     autoCompaction,
     approvals,
     claude,
-    agents: { get: () => TEST_AGENTS, ready: Promise.resolve() },
+    agents: { get: () => agents, ready: Promise.resolve() },
     listAgentCommands: async ({ agent, cwd }) => {
       if (agent === "claude-code") {
         const base = [

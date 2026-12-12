@@ -1,5 +1,6 @@
 import { FlaskConical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
 import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -298,7 +299,7 @@ export const EvaluationCaseList = ({
           `${started} 件の再実行を受け付けました。`,
           busy > 0 ? `${busy} 件は実行中です。` : "",
           unsupported > 0
-            ? `${unsupported} 件は Claude Code 以外の会話です。`
+            ? `${unsupported} 件は再実行に未対応の AI の会話です。`
             : "",
         ]
           .filter(Boolean)
@@ -361,7 +362,7 @@ export const EvaluationCaseList = ({
           ))}
         </select>
       </label>
-      {items?.some(({ agent }) => agent === "claude-code") && (
+      {items?.some(({ agent }) => supportsEvaluationReplay(agent)) && (
         <form
           className="flex items-end gap-2"
           onSubmit={(event) => {

@@ -2,7 +2,10 @@ import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "@microsoft/copilot-sdk";
 import { z } from "zod";
+import type { CreateCopilotClient } from "../provider/copilot/client.ts";
+import { CopilotLanguageModel } from "../provider/copilot/copilot-language-model.ts";
 import {
   type EvaluationContent,
   type EvaluationSnapshot,
@@ -143,76 +146,124 @@ const result = (text: string, isError = false) => ({
   content: [{ type: "text" as const, text }],
 });
 
+const evaluationTool = <Shape extends z.ZodRawShape>(
+  name: string,
+  description: string,
+  shape: Shape,
+  handler: (
+    input: z.output<z.ZodObject<Shape>>,
+  ) => Promise<ReturnType<typeof result>>,
+) => {
+  const schema = z.object(shape);
+  const run = async (input: unknown) => {
+    const parsed = schema.safeParse(input);
+    return parsed.success
+      ? handler(parsed.data)
+      : result("評価ツールの入力形式を確認してください。", true);
+  };
+  return {
+    claude: () => tool(name, description, shape, run),
+    copilot: () =>
+      defineTool(`evaluation_${name}`, {
+        description,
+        parameters: z.toJSONSchema(schema),
+        skipPermission: true,
+        handler: async (input) => {
+          const output = await run(input);
+          return {
+            resultType: output.isError ? "failure" : "success",
+            textResultForLlm: output.content[0]?.text ?? "",
+            skipLargeOutputProcessing: true,
+          };
+        },
+      }),
+  };
+};
+
+const evaluationTools = (cwd: string, snapshot: EvaluationSnapshot) => {
+  const lookup = recordedEvaluationTools(snapshot);
+  return [
+    evaluationTool(
+      "recorded_result",
+      "匿名化したツール結果の記録を、元のツール名と入力から読む。",
+      {
+        name: z.string(),
+        input: z.json(),
+      },
+      async ({ name, input }) => {
+        const found = lookup(name, input);
+        return found === undefined
+          ? result(
+              "同じツール名と入力の結果が記録されていません。再実行中はこのツールを使えません。",
+              true,
+            )
+          : result(found.text, found.error);
+      },
+    ),
+    evaluationTool(
+      "read_file",
+      "作業ディレクトリ内のテキストファイルを読む。",
+      {
+        path: z.string(),
+      },
+      async ({ path }) => {
+        try {
+          return result(await readEvaluationFile(cwd, path));
+        } catch {
+          return result(
+            "作業ディレクトリ内のテキストファイルを読めませんでした。",
+            true,
+          );
+        }
+      },
+    ),
+    evaluationTool(
+      "list_directory",
+      "作業ディレクトリ内のディレクトリの項目を一覧する。",
+      {
+        path: z.string(),
+      },
+      async ({ path }) => {
+        try {
+          const entries = await readdir(await workspacePath(cwd, path), {
+            withFileTypes: true,
+          });
+          return result(
+            JSON.stringify(
+              entries
+                .slice(0, 300)
+                .map((entry) => entry.name + (entry.isDirectory() ? "/" : "")),
+            ),
+          );
+        } catch {
+          return result(
+            "作業ディレクトリ内のフォルダを一覧できませんでした。",
+            true,
+          );
+        }
+      },
+    ),
+  ];
+};
+
 export const createEvaluationTools = (
   cwd: string,
   snapshot: EvaluationSnapshot,
-) => {
-  const lookup = recordedEvaluationTools(snapshot);
-  return createSdkMcpServer({
+) =>
+  createSdkMcpServer({
     name: "evaluation",
-    tools: [
-      tool(
-        "recorded_result",
-        "匿名化したツール結果の記録を、元のツール名と入力から読む。",
-        {
-          name: z.string(),
-          input: z.json(),
-        },
-        async ({ name, input }) => {
-          const found = lookup(name, input);
-          return found === undefined
-            ? result(
-                "同じツール名と入力の結果が記録されていません。再実行中はこのツールを使えません。",
-                true,
-              )
-            : result(found.text, found.error);
-        },
-      ),
-      tool(
-        "read_file",
-        "作業ディレクトリ内のテキストファイルを読む。",
-        {
-          path: z.string(),
-        },
-        async ({ path }) => {
-          try {
-            return result(await readEvaluationFile(cwd, path));
-          } catch {
-            return result(
-              "作業ディレクトリ内のテキストファイルを読めませんでした。",
-              true,
-            );
-          }
-        },
-      ),
-      tool(
-        "list_directory",
-        "作業ディレクトリ内のディレクトリの項目を一覧する。",
-        {
-          path: z.string(),
-        },
-        async ({ path }) => {
-          try {
-            const entries = await readdir(await workspacePath(cwd, path), {
-              withFileTypes: true,
-            });
-            return result(
-              JSON.stringify(
-                entries
-                  .slice(0, 300)
-                  .map(
-                    (entry) => entry.name + (entry.isDirectory() ? "/" : ""),
-                  ),
-              ),
-            );
-          } catch {
-            return result(
-              "作業ディレクトリ内のフォルダを一覧できませんでした。",
-              true,
-            );
-          }
-        },
-      ),
-    ],
+    tools: evaluationTools(cwd, snapshot).map(({ claude }) => claude()),
   });
-};
+
+export const createCopilotEvaluationModel = (
+  cwd: string,
+  snapshot: EvaluationSnapshot,
+  createClient: CreateCopilotClient,
+) =>
+  new CopilotLanguageModel(snapshot.context.model, {
+    createClient,
+    appendSystemPrompt: `${REPLAY_INSTRUCTIONS}\nGitHub Copilot 用の手順は .github/copilot-instructions.md や .github/skills 内の SKILL.md も確認できます。`,
+    evaluationTools: evaluationTools(cwd, snapshot).map(({ copilot }) =>
+      copilot(),
+    ),
+  });
