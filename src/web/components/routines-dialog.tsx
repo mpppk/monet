@@ -79,11 +79,11 @@ export const RoutinesDialog = ({
   const [routines, setRoutines] = useState<RoutineRow[]>();
   const [selection, setSelection] = useState<string>();
   const [form, setForm] = useState<Form>();
-  const [deleting, setDeleting] = useState<RoutineRow>();
   const [history, setHistory] = useState<History>();
   const [error, setError] = useState<string>();
   const [loadingError, setLoadingError] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState<RoutineRow>();
   const [nextPreview, setNextPreview] = useState<number | null>();
   const active = routines?.find((routine) => routine.id === selection);
   const frequency = form?.frequency;
