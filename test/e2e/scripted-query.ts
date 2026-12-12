@@ -55,7 +55,15 @@ import type { QueryFunction } from "../../src/provider/types.ts";
  *
  * resume / fork を受け取ったセッション ID はそのまま（fork なら新しい ID を）返す。
  */
-export const createScriptedQuery = (): QueryFunction => {
+export const createScriptedQuery = (
+  scripted: {
+    /**
+     * セッションの今の会話の鎖に uuid があるか（#724）。false なら、実物の CLI と同じく
+     * resumeSessionAt で再開できずに失敗する（Claude Desktop などでコンパクションしたセッション）。
+     */
+    isOnChain?: (sessionId: string, uuid: string) => boolean;
+  } = {},
+): QueryFunction => {
   let counter = 0;
   /** セッションごとのターン数（使用量の累計の作り分けに使う。#489）。モックごとに数える。 */
   const usageTurns = new Map<string, number>();
@@ -285,8 +293,11 @@ export const createScriptedQuery = (): QueryFunction => {
         }
       }
       if (
-        text === "再開位置を失った会話を検証" &&
-        options?.resumeSessionAt !== undefined
+        options?.resumeSessionAt !== undefined &&
+        (text === "再開位置を失った会話を検証" ||
+          (options.resume !== undefined &&
+            scripted.isOnChain?.(options.resume, options.resumeSessionAt) ===
+              false))
       ) {
         yield {
           ...base,

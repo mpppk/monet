@@ -202,11 +202,14 @@ export const createTestContext = (
     options.summarize === undefined
       ? undefined
       : createAnswerSummarizer({ chats, summarize: options.summarize });
+  // ローカルの Claude Code セッションの代わり（#244・#724）
+  const sessions = createFakeSessions(chats);
   const chatService = createChatService({
     chats,
     registry,
     approvals,
     onAnswerUsage: usageRecorder.recordAnswer,
+    sessionReader: sessions.reader,
     // Codex の会話も、差し替えた query() で答える（AI ごとの違いは provider のテストで確かめる）
     languageModel: (
       modelId,
@@ -335,7 +338,6 @@ export const createTestContext = (
         }),
     },
   );
-  const sessions = createFakeSessions(chats);
   const context: RouterContext = {
     chats,
     tasks,

@@ -47,7 +47,9 @@ export const toUserErrorMessage = (error: unknown): string => {
   }
   if (error instanceof ClaudeCodeExecutionError) {
     if (isClaudeResumeAnchorMissing(error)) {
-      return "Claude Code が会話の再開位置を見つけられませんでした。元の会話を Claude Desktop で開けるか確認してください。monet で続ける場合は、新しいスレッドに必要な文脈を添えて送信してください。";
+      // Claude Desktop などでコンパクションした会話は、送る前に確かめて履歴で続ける（#724）。
+      // それでも見つからなかったとき（セッションを読めなかったなど）に出す
+      return "Claude Code が会話の再開位置を見つけられませんでした。Claude Desktop などで会話をコンパクションすると、それより前の回答からは再開できません。monet で続ける場合は、新しいスレッドに必要な文脈を添えて送信してください。";
     }
     return `Claude Code の実行に失敗しました（${error.subtype}）。`;
   }

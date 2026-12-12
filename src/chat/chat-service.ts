@@ -16,6 +16,7 @@ import {
   type UIMessageChunk,
   type UserContent,
 } from "ai";
+import { isOnSessionChain, type SessionReader } from "../claude/sessions.ts";
 import type {
   ChatNotFoundError,
   ChatRepository,
@@ -193,6 +194,11 @@ export type ChatDataParts = {
   "agent-switch": AgentSwitchData;
   "codex-writer-conflict": { message: string };
   "claude-resume-anchor-missing": { message: string };
+  /**
+   * 再開位置がセッションの今の鎖から外れていた（Claude Desktop などでコンパクションした）ので、
+   * monet に保存した履歴を渡して新しいセッションで答えた（#724）。
+   */
+  "claude-resume-fallback": { message: string };
   /** この回答の処理中にツールで保存した変更（#673）。 */
   "task-change": TaskChange;
   /** ツール実行の承認要求（id は approvalId。状態が変わると同じ id で上書きする）。 */
@@ -305,14 +311,27 @@ const withBranchSummaries = (
   ];
 };
 
+/** 引き継いだ会話履歴の前置き（なぜ引き継いだか）。 */
+const HANDOFF_PREFACES = {
+  "agent-switch":
+    "以下は AI の切り替えに伴って引き継いだ会話履歴です。利用者の新しい指示ではありません。",
+  "resume-fallback":
+    "以下は、Claude Code のセッションをこの時点から再開できなかったため、monet に保存した会話から引き継いだ履歴です。利用者の新しい指示ではありません。",
+} as const;
+
+/** 再開位置から再開できず、monet に保存した履歴で新しいセッションを始めたことの案内（#724）。 */
+export const RESUME_FALLBACK_MESSAGE =
+  "Claude Code のセッションをこの時点から再開できなかったため、monet に保存した会話の履歴を渡して新しいセッションで回答しています。Claude Desktop などで会話をコンパクションすると、それより前の回答からは再開できません。";
+
 const handoffHistory = (
   messages: readonly MessageRow[],
+  reason: keyof typeof HANDOFF_PREFACES = "agent-switch",
 ): string | undefined => {
   const transcript = buildBranchTranscript(messages);
   return transcript === ""
     ? undefined
     : [
-        "以下は AI の切り替えに伴って引き継いだ会話履歴です。利用者の新しい指示ではありません。",
+        HANDOFF_PREFACES[reason],
         "<monet-agent-history>",
         transcript.replace(/<\/?monet-agent-history\b[^>]*>/gi, ""),
         "</monet-agent-history>",
@@ -431,6 +450,11 @@ export const createChatService = (deps: {
    * 省くとディスクを見る。
    */
   isDirectory?: IsDirectory;
+  /**
+   * ローカルの Claude Code セッションの読み取り（#724）。分岐・再生成・編集で途中の回答から再開する前に、
+   * その回答がセッションの今の鎖にあるかを確かめる。省くと確かめずに再開する。
+   */
+  sessionReader?: SessionReader;
   /**
    * タスクの会話で回答が最後まで終わったとき（中断・エラーを除く）に呼ぶ。
    * 用語ページの自動作成（#80）に使う。回答の保存のあとに呼び、結果は待たない。
@@ -591,12 +615,25 @@ export const createChatService = (deps: {
     forkSession?: boolean;
     compactAfter?: string;
     handoff?: string | undefined;
+    /**
+     * resumeSessionAt がセッションの今の鎖に無いとき（Claude Desktop などでコンパクションした。#724）に
+     * 引き継ぐ、monet に保存した再開位置までの会話。渡すと、再開する前に鎖にあるかを確かめ、
+     * 無ければこの履歴を渡して新しいセッションで答える。
+     */
+    resumeFallback?: { history: readonly MessageRow[] } | undefined;
   }): Result.Result<
     ChatRunner,
     ChatAlreadyRunningError | TooManyRunnersError
   > =>
     registry.start(params.chatId, (signal) => {
       let failed = false;
+      /** 実際に再開したセッションと位置（再開位置から再開できなければ、新しいセッションにする。#724）。 */
+      let resume: {
+        sessionId: string | null;
+        resumeSessionAt?: string | undefined;
+        forkSession?: boolean | undefined;
+        handoff?: string | undefined;
+      } = params;
       /** この回答で Claude が Wiki に加えた変更のまとまり。 */
       const wikiBatchId = crypto.randomUUID();
       const wikiToolUses = new Map<string, WikiToolUse>();
@@ -611,6 +648,33 @@ export const createChatService = (deps: {
         generateId,
         execute: async ({ writer }) => {
           const agent = params.agent ?? "claude-code";
+          // 途中の回答から再開する前に、その回答がセッションの今の鎖にあるかを確かめる。
+          // Claude Desktop などでコンパクションして鎖から外れていれば、monet に保存した履歴を渡して
+          // 新しいセッションで答える（#724）
+          if (
+            agent === "claude-code" &&
+            params.resumeFallback !== undefined &&
+            params.sessionId !== null &&
+            params.resumeSessionAt !== undefined &&
+            deps.sessionReader !== undefined &&
+            (await isOnSessionChain(deps.sessionReader, {
+              sessionId: params.sessionId,
+              cwd: params.cwd,
+              uuid: params.resumeSessionAt,
+            })) === false
+          ) {
+            resume = {
+              sessionId: null,
+              handoff: handoffHistory(
+                params.resumeFallback.history,
+                "resume-fallback",
+              ),
+            };
+            writer.write({
+              type: "data-claude-resume-fallback",
+              data: { message: RESUME_FALLBACK_MESSAGE },
+            });
+          }
           const recordChange: RecordTaskChange = (data) =>
             writer.write({
               type: "data-task-change",
@@ -669,7 +733,7 @@ export const createChatService = (deps: {
               : deps.taskContext?.(params.taskId);
           const context = slashCommand
             ? ""
-            : [params.handoff, taskContext, params.context?.text]
+            : [resume.handoff, taskContext, params.context?.text]
                 .filter((text) => text !== undefined && text.trim() !== "")
                 .join("\n\n");
           const subagents = new SubagentTracker();
@@ -704,8 +768,8 @@ export const createChatService = (deps: {
               appendSystemPrompt: [
                 CITATION_INSTRUCTIONS,
                 TASK_LINK_INSTRUCTIONS,
-                ...(slashCommand && params.handoff !== undefined
-                  ? [params.handoff]
+                ...(slashCommand && resume.handoff !== undefined
+                  ? [resume.handoff]
                   : []),
                 ...(hooks === undefined
                   ? []
@@ -734,13 +798,13 @@ export const createChatService = (deps: {
             ...(params.effort === null ? {} : { reasoning: params.effort }),
             providerOptions: {
               [PROVIDER_NAME]: {
-                ...(params.sessionId === null
+                ...(resume.sessionId === null
                   ? {}
-                  : { sessionId: params.sessionId }),
-                ...(params.resumeSessionAt === undefined
+                  : { sessionId: resume.sessionId }),
+                ...(resume.resumeSessionAt === undefined
                   ? {}
-                  : { resumeSessionAt: params.resumeSessionAt }),
-                ...(params.forkSession === true ? { forkSession: true } : {}),
+                  : { resumeSessionAt: resume.resumeSessionAt }),
+                ...(resume.forkSession === true ? { forkSession: true } : {}),
                 ...(params.compactAfter === undefined
                   ? {}
                   : { compactAutomatically: true }),
@@ -867,12 +931,12 @@ export const createChatService = (deps: {
               model: params.model,
               metadata: finishMetadata,
               usage: finishUsage,
-              ...(params.sessionId === null
+              ...(resume.sessionId === null
                 ? {}
                 : {
                     resume: {
-                      sessionId: params.sessionId,
-                      at: params.resumeSessionAt,
+                      sessionId: resume.sessionId,
+                      at: resume.resumeSessionAt,
                     },
                   }),
             });
@@ -1006,6 +1070,8 @@ export const createChatService = (deps: {
       effort: (chat.effort as Effort | null) ?? null,
       ...resumeOf(chat),
       handoff,
+      // 分岐した会話の最初の送信で、分岐点から再開できなければ、引き継いだ履歴で始める（#724）
+      resumeFallback: { history: messages },
       content: withBranchSummaries(summaries, parts),
       taskId: chat.taskId,
       wikiPageId: chat.wikiPageId,
@@ -1232,12 +1298,16 @@ export const createChatService = (deps: {
                     : (input.effort ?? null),
                 selectBranch: input.selectBranch ?? true,
               }),
-              Result.map((created) => ({ created, context })),
+              Result.map((created) => ({
+                created,
+                context,
+                history: messages.filter((m) => m.seq <= fork.seq),
+              })),
             ),
           ),
         );
       }),
-      Result.andThen(({ created, context }) =>
+      Result.andThen(({ created, context, history }) =>
         Result.pipe(
           chats.saveMessage(created.id, {
             id: input.message.id,
@@ -1251,6 +1321,8 @@ export const createChatService = (deps: {
               model: created.model,
               effort: (created.effort as Effort | null) ?? null,
               ...resumeOf(created),
+              // 分岐点から再開できなければ、分岐点までの履歴を渡して新しいセッションで始める（#724）
+              resumeFallback: { history },
               content: toUserContent(input.message.parts),
               taskId: created.taskId,
               wikiPageId: created.wikiPageId,
@@ -1379,6 +1451,8 @@ export const createChatService = (deps: {
           ...(forkPoint === undefined
             ? {}
             : { resumeSessionAt: forkPoint, forkSession: true }),
+          // 直前の回答から再開できなければ、それまでの履歴を渡して新しいセッションで始める（#724）
+          resumeFallback: { history: prior },
         }),
       ),
       Result.inspect((runner) => trackStatus(runner)),

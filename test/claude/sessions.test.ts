@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -12,6 +13,7 @@ import { Result } from "@praha/byethrow";
 import {
   countUnimportedPrompts,
   createDesktopLauncher,
+  isOnSessionChain,
   isPrompt,
   type SavedMessage,
   type TranscriptEntry,
@@ -188,6 +190,140 @@ describe("countUnimportedPrompts（#244）", () => {
   test("Monet の回答が 1 つも見つからなければ照合できない", () => {
     expect(countUnimportedPrompts(saved, [prompt("x")])).toBeUndefined();
     expect(countUnimportedPrompts([q], [prompt("x")])).toBeUndefined();
+  });
+});
+
+describe("isOnSessionChain（#724）", () => {
+  const readerOf = (
+    messages: () => Promise<TranscriptEntry[]>,
+  ): Parameters<typeof isOnSessionChain>[0] => ({
+    lastModified: async () => 0,
+    messages,
+  });
+  const input = { sessionId: "s", cwd: "/work", uuid: "a1" };
+
+  test("今の会話の鎖に uuid があるかを返す", async () => {
+    expect(
+      await isOnSessionChain(
+        readerOf(async () => [prompt("q1"), reply("a1")]),
+        input,
+      ),
+    ).toBe(true);
+    expect(
+      await isOnSessionChain(
+        readerOf(async () => [prompt("summary"), reply("a2")]),
+        input,
+      ),
+    ).toBe(false);
+  });
+
+  test("セッションを読めない・記録が無いときは undefined（確かめずに再開する）", async () => {
+    expect(
+      await isOnSessionChain(
+        readerOf(async () => []),
+        input,
+      ),
+    ).toBe(undefined);
+    expect(
+      await isOnSessionChain(
+        readerOf(() => Promise.reject(new Error("EACCES"))),
+        input,
+      ),
+    ).toBe(undefined);
+  });
+
+  test("sdkSessionReader で読むと、コンパクションの境界より前の回答は鎖に無く、要約のあとに残った回答は鎖にある", async () => {
+    // Claude Desktop が自動コンパクションしたセッションの形（実物の記録から必要な項目だけを残した）
+    const config = realpathSync(mkdtempSync(join(tmpdir(), "monet-config-")));
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "monet-cwd-")));
+    const project = join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(project, { recursive: true });
+    const sessionId = crypto.randomUUID();
+    const [u1, a1, u2, a2, boundary, summary, u3, a3] = Array.from(
+      { length: 8 },
+      () => crypto.randomUUID(),
+    );
+    const base = { sessionId, cwd, isSidechain: false, userType: "external" };
+    const at = (minute: number) =>
+      new Date(Date.UTC(2026, 11, 11, 12, minute)).toISOString();
+    const user = (
+      uuid: string | undefined,
+      parentUuid: string | null | undefined,
+      content: string,
+      minute: number,
+      extra: object = {},
+    ) => ({
+      ...base,
+      type: "user",
+      uuid,
+      parentUuid,
+      timestamp: at(minute),
+      message: { role: "user", content },
+      ...extra,
+    });
+    const assistant = (
+      uuid: string | undefined,
+      parentUuid: string | undefined,
+      text: string,
+      minute: number,
+    ) => ({
+      ...base,
+      type: "assistant",
+      uuid,
+      parentUuid,
+      timestamp: at(minute),
+      message: { role: "assistant", content: [{ type: "text", text }] },
+    });
+    const lines = [
+      user(u1, null, "最初の質問", 0),
+      assistant(a1, u1, "最初の回答", 1),
+      user(u2, a1, "2 つ目の質問", 2),
+      assistant(a2, u2, "2 つ目の回答", 3),
+      {
+        ...base,
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: boundary,
+        parentUuid: null,
+        logicalParentUuid: a2,
+        timestamp: at(4),
+        content: "Conversation compacted",
+        compactMetadata: { trigger: "auto", preTokens: 400_000 },
+      },
+      user(summary, boundary, "要約した会話", 4, { isCompactSummary: true }),
+      // 最後の回答は、要約のあとに同じ uuid で書き直される
+      assistant(a2, summary, "2 つ目の回答", 4),
+      user(u3, a2, "Desktop で足した質問", 5),
+      assistant(a3, u3, "Desktop の回答", 6),
+    ];
+    writeFileSync(
+      join(project, `${sessionId}.jsonl`),
+      `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+    );
+    // Agent SDK が設定ディレクトリを覚えないよう、別のプロセスで読む
+    const script = `
+      const { isOnSessionChain, sdkSessionReader } = await import(${JSON.stringify(
+        join(import.meta.dir, "../../src/claude/sessions.ts"),
+      )});
+      const check = (sessionId, uuid) =>
+        isOnSessionChain(sdkSessionReader, { sessionId, cwd: ${JSON.stringify(cwd)}, uuid });
+      console.log(JSON.stringify([
+        await check(${JSON.stringify(sessionId)}, ${JSON.stringify(a1)}),
+        await check(${JSON.stringify(sessionId)}, ${JSON.stringify(a2)}),
+        await check(${JSON.stringify(sessionId)}, ${JSON.stringify(a3)}),
+        (await check(crypto.randomUUID(), ${JSON.stringify(a1)})) ?? null,
+      ]));
+    `;
+    const child = Bun.spawnSync(["bun", "-e", script], {
+      env: { ...process.env, CLAUDE_CONFIG_DIR: config },
+    });
+    expect(child.stderr.toString()).toBe("");
+    expect(JSON.parse(child.stdout.toString())).toEqual([
+      false,
+      true,
+      true,
+      null,
+    ]);
   });
 });
 
