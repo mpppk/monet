@@ -239,6 +239,23 @@ const fieldEditsAfter = (
     : { ...before?.fieldEdits, ...changed };
 };
 
+// リンクを削除した場合も list_tasks の差分に含めるため、同じトランザクションで更新する。
+const writeLink = <T extends TaskLinkRow | undefined>(
+  db: Db,
+  write: (tx: Parameters<Parameters<Db["transaction"]>[0]>[0]) => T,
+) =>
+  run(() =>
+    db.transaction((tx) => {
+      const link = write(tx);
+      if (link)
+        tx.update(tasks)
+          .set({ updatedAt: new Date() })
+          .where(eq(tasks.id, link.taskId))
+          .run();
+      return link;
+    }),
+  );
+
 export const createTaskRepository = (
   db: Db,
   options: {
@@ -954,9 +971,9 @@ export const createTaskRepository = (
     label: string | null;
     description?: string | null | undefined;
   }): Result.Result<TaskLinkRow, DatabaseError> =>
-    run(() => {
+    writeLink(db, (tx) => {
       const now = new Date();
-      return db
+      return tx
         .insert(taskLinks)
         .values({
           id: crypto.randomUUID(),
@@ -980,8 +997,8 @@ export const createTaskRepository = (
     },
   ): Result.Result<TaskLinkRow, TaskLinkNotFoundError | DatabaseError> =>
     Result.pipe(
-      run(() =>
-        db
+      writeLink(db, (tx) =>
+        tx
           .update(taskLinks)
           .set({ ...input, updatedAt: new Date() })
           .where(eq(taskLinks.id, linkId))
@@ -996,13 +1013,13 @@ export const createTaskRepository = (
     pinned: boolean,
   ): Result.Result<TaskLinkRow, TaskLinkNotFoundError | DatabaseError> =>
     Result.pipe(
-      run(() => {
+      writeLink(db, (tx) => {
         const otherLinks = alias(taskLinks, "other_links");
-        const nextPin = db
+        const nextPin = tx
           .select({ order: sql`coalesce(${max(otherLinks.pinOrder)}, 0) + 1` })
           .from(otherLinks)
           .where(eq(otherLinks.taskId, taskLinks.taskId));
-        return db
+        return tx
           .update(taskLinks)
           .set({
             pinOrder: pinned
@@ -1025,8 +1042,8 @@ export const createTaskRepository = (
     url: string,
     label: string,
   ): Result.Result<TaskLinkRow | undefined, DatabaseError> =>
-    run(() =>
-      db
+    writeLink(db, (tx) =>
+      tx
         .update(taskLinks)
         .set({ label, updatedAt: new Date() })
         .where(
@@ -1044,8 +1061,8 @@ export const createTaskRepository = (
     linkId: string,
   ): Result.Result<TaskLinkRow, TaskLinkNotFoundError | DatabaseError> =>
     Result.pipe(
-      run(() =>
-        db.delete(taskLinks).where(eq(taskLinks.id, linkId)).returning().get(),
+      writeLink(db, (tx) =>
+        tx.delete(taskLinks).where(eq(taskLinks.id, linkId)).returning().get(),
       ),
       Result.andThen((row) => requireLink(row, linkId)),
     ),

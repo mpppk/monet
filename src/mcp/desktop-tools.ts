@@ -268,7 +268,9 @@ const checkBatchSize = (
   count: number,
 ): Result.Result<void, DesktopToolInputError> =>
   count === 0
-    ? fail(`${tool} の tasks が空です。1 件以上指定してください。`)
+    ? fail(
+        `${tool} の ${tool === "read_tasks" ? "task_ids" : "tasks"} が空です。1 件以上指定してください。`,
+      )
     : count > MAX_BATCH_TASKS
       ? fail(
           `${tool} で一度に扱えるタスクは ${MAX_BATCH_TASKS} 件までです（${count} 件が指定されました）。何も変更していません。分けて呼び出してください。`,
@@ -312,6 +314,7 @@ const toJson = (value: unknown) => JSON.stringify(value, null, 2);
 /** list_tasks の絞り込みの条件（結果の見出しに添える）。 */
 const conditionsText = (
   input: {
+    updated_since?: string | undefined;
     query?: string | undefined;
     status?: readonly TaskStatus[] | undefined;
     environment_id?: string | undefined;
@@ -319,6 +322,7 @@ const conditionsText = (
   environments: ReadonlyMap<string, EnvironmentSummary>,
 ): string =>
   [
+    input.updated_since ? `更新日時: ${input.updated_since} より後` : undefined,
     input.query?.trim() ? `query: 「${input.query.trim()}」` : undefined,
     input.status !== undefined && input.status.length > 0
       ? `状態: ${input.status.map(statusText).join("・")}`
@@ -446,7 +450,7 @@ export const createDesktopToolHandlers = (
     );
 
   /** get_task の JSON（#308）。list_tasks の項目に、進捗・関連リンク・参照する Wiki を足す。 */
-  const taskDetailJson = (task: TaskRow) =>
+  const taskDetail = (task: TaskRow) =>
     Result.pipe(
       Result.do(),
       Result.bind("links", () => tasks.listLinks(task.id)),
@@ -456,7 +460,7 @@ export const createDesktopToolHandlers = (
         const environment = byId.get(task.environmentId ?? "");
         const mode = taskWikiModeOf(task);
         const wikiId = wikiIdOf(task);
-        return toJson({
+        return {
           ...taskJson(task, environment),
           description: task.description,
           progress_note: task.progressNote,
@@ -504,7 +508,7 @@ export const createDesktopToolHandlers = (
                       },
               }
             : {}),
-        });
+        };
       }),
     );
 
@@ -827,6 +831,7 @@ export const createDesktopToolHandlers = (
 
   return {
     listTasks: (input: {
+      updated_since?: string | undefined;
       query?: string | undefined;
       status?: readonly TaskStatus[] | undefined;
       environment_id?: string | undefined;
@@ -852,7 +857,13 @@ export const createDesktopToolHandlers = (
             input.status === undefined || input.status.length === 0
               ? undefined
               : new Set(input.status);
+          const since =
+            input.updated_since === undefined
+              ? undefined
+              : Date.parse(input.updated_since);
           const matched = all.filter((task) => {
+            if (since !== undefined && task.updatedAt.getTime() <= since)
+              return false;
             const environment = byId.get(task.environmentId ?? "");
             if (statuses !== undefined && !statuses.has(task.status)) {
               return false;
@@ -882,6 +893,7 @@ export const createDesktopToolHandlers = (
             );
           }
           const filtered =
+            since !== undefined ||
             query !== "" ||
             statuses !== undefined ||
             (environmentId !== undefined && environmentId !== "");
@@ -917,12 +929,30 @@ export const createDesktopToolHandlers = (
         ),
       ),
 
+    readTasks: (input: {
+      task_ids: readonly string[];
+    }): Result.Result<string, DesktopToolError> =>
+      Result.pipe(
+        checkBatchSize("read_tasks", input.task_ids.length),
+        Result.map(() =>
+          toJson(
+            input.task_ids.map((task_id) => {
+              const detail = withTask(task_id, taskDetail);
+              return Result.isSuccess(detail)
+                ? detail.value
+                : { task_id, error: detail.error.message };
+            }),
+          ),
+        ),
+      ),
     getTask: (input: {
       task_id?: string | undefined;
       format?: ResultFormat | undefined;
     }): Result.Result<string, DesktopToolError> =>
       withTask(input.task_id, (task) =>
-        input.format === "json" ? taskDetailJson(task) : describeTask(task),
+        input.format === "json"
+          ? Result.pipe(taskDetail(task), Result.map(toJson))
+          : describeTask(task),
       ),
 
     createTask: (

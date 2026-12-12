@@ -147,6 +147,12 @@ const STATUS_CODES = TASK_STATUSES.map(
 
 /** list_tasks の絞り込みの項目（monet のスレッドの list_tasks にも使う。#436）。 */
 export const listTasksFields = {
+  updated_since: z.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "指定日時より後に更新されたタスクだけを返す（タイムゾーン付き ISO 8601）",
+    ),
   query: z
     .string()
     .optional()
@@ -164,6 +170,11 @@ export const listTasksFields = {
       "この環境のタスクだけを返す（環境の id は list_environments で確かめる）",
     ),
 };
+
+export const readTasksFields = {
+  task_ids: z.array(z.string()).min(1).max(MAX_BATCH_TASKS),
+};
+export const readTasksDescription = `複数のタスクの説明・進捗メモ・関連リンクなどを入力順に JSON で読む（${MAX_BATCH_TASKS} 件まで）。見つからない ID はその要素だけに error を返す。`;
 
 /** create_task の項目（create_tasks の各要素と、monet のスレッドの create_task にも使う。#436）。 */
 export const createTaskFields = {
@@ -307,7 +318,7 @@ export const registerDesktopTaskTools = (
     {
       title: "タスクの一覧",
       description:
-        "monet のタスク（名前・task_id・状態・完了期限・環境）を返す。query（タスク名か環境名の部分一致）・status（状態）・environment_id（環境）で絞り込める。指定した条件をすべて満たすタスクだけを返す。",
+        "monet のタスク（名前・task_id・状態・完了期限・環境）を返す。query（タスク名か環境名の部分一致）・status（状態）・environment_id（環境）・updated_since（更新日時）で絞り込める。指定した条件をすべて満たすタスクだけを返す。",
       inputSchema: z.object({ ...listTasksFields, format: formatSchema }),
       annotations: READ_ONLY,
     },
@@ -323,6 +334,16 @@ export const registerDesktopTaskTools = (
       annotations: READ_ONLY,
     },
     async () => toResult(handlers.listEnvironments()),
+  );
+  register(
+    "read_tasks",
+    {
+      title: "タスクの詳細をまとめて読む",
+      description: readTasksDescription,
+      inputSchema: z.object(readTasksFields),
+      annotations: READ_ONLY,
+    },
+    async (args) => toResult(handlers.readTasks(args)),
   );
   register(
     "get_task",

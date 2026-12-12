@@ -162,6 +162,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
         "list_pages",
         "list_tasks",
         "read_page",
+        "read_tasks",
         "remove_link",
         "update_checklist_item",
         "update_link",
@@ -181,6 +182,7 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
         "list_pages",
         "list_tasks",
         "read_page",
+        "read_tasks",
       ].sort(),
     );
     expect(client.getInstructions()).toContain("確認してから書き込む");
@@ -1452,4 +1454,58 @@ describe("MCP の DB エラーで原因と対処方法を返す（#634）", () =
       repos.sqlite.close();
     }
   });
+});
+
+test("read_tasks は順序と個別エラーを保ち、リンクだけの変更も差分に含む", async () => {
+  const repos = reposOf(":memory:");
+  const { client, call } = await connect(repos, tempDir());
+  const first = unwrap(
+    repos.tasks.createTask({
+      name: "対象",
+      description: "説明",
+      progress: { progressNote: "進捗" },
+    }),
+  );
+  const second = unwrap(repos.tasks.createTask({ name: "比較" }));
+  const since = second.updatedAt.toISOString();
+  const list = async (updated_since: string) =>
+    JSON.parse(
+      (await call("list_tasks", { format: "json", updated_since })).text,
+    );
+  expect((await list(since)).count).toBe(0);
+  await Bun.sleep(5);
+  const link = unwrap(
+    repos.tasks.createLink({
+      taskId: first.id,
+      url: "https://example.com",
+      label: null,
+    }),
+  );
+  expect(
+    (await list(since)).tasks.map((t: { task_id: string }) => t.task_id),
+  ).toEqual([first.id]);
+  const read = await call("read_tasks", {
+    task_ids: [first.id, "missing", second.id],
+  });
+  const detail = async (task_id: string) =>
+    JSON.parse((await call("get_task", { task_id, format: "json" })).text);
+  expect(JSON.parse(read.text)).toEqual([
+    await detail(first.id),
+    { task_id: "missing", error: expect.any(String) },
+    await detail(second.id),
+  ]);
+  const before = unwrap(repos.tasks.getTask(first.id)).updatedAt.toISOString();
+  await Bun.sleep(5);
+  unwrap(repos.tasks.deleteLink(link.id));
+  expect((await list(before)).count).toBe(1);
+  expect(
+    (await call("list_tasks", { updated_since: "2026-01-01T00:00:00" }))
+      .isError,
+  ).toBe(true);
+  for (const n of [0, 51])
+    expect(
+      (await call("read_tasks", { task_ids: Array(n).fill(first.id) })).isError,
+    ).toBe(true);
+  await client.close();
+  repos.sqlite.close();
 });

@@ -23,6 +23,8 @@ import {
   createTaskFields,
   createTasksFields,
   listTasksFields,
+  readTasksDescription,
+  readTasksFields,
   registerDesktopTaskTools,
   toCallToolResult,
   updateTaskFields,
@@ -123,6 +125,7 @@ export const createGlobalTaskToolHandlers = (
   return {
     listTasks: (input: {
       query?: string | undefined;
+      updated_since?: string | undefined;
       status?: Parameters<typeof handlers.listTasks>[0]["status"];
       environment_id?: string | undefined;
     }): Result.Result<string, DesktopToolError> => handlers.listTasks(input),
@@ -134,6 +137,8 @@ export const createGlobalTaskToolHandlers = (
      * task_id のタスクの詳細（名前・状態・進捗メモ・完了期限・タグ・関連リンク・環境）を読む（#497）。
      * 会話の所属に関わらず、アーカイブしたタスクも読める。書き換えはしない。
      */
+    readTasks: (input: { task_ids: string[] }) =>
+      Result.pipe(handlers.readTasks(input), Result.map(readTaskText)),
     readTask: (input: {
       task_id: string;
     }): Result.Result<string, DesktopToolError> =>
@@ -482,7 +487,7 @@ const readTaskTool = (handlers: GlobalTaskToolHandlers) =>
 const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
   tool(
     "list_tasks",
-    "monet のタスク（名前・task_id・状態・完了期限・環境）を返す。query（タスク名か環境名の部分一致）・status（状態）・environment_id（環境）で絞り込める。指定した条件をすべて満たすタスクだけを返す。",
+    "monet のタスク（名前・task_id・状態・完了期限・環境）を返す。query（タスク名か環境名の部分一致）・status（状態）・environment_id（環境）・updated_since（更新日時）で絞り込める。指定した条件をすべて満たすタスクだけを返す。",
     listTasksFields,
     async (args) => toCallToolResult(handlers.listTasks(args)),
     { annotations: { readOnlyHint: true } },
@@ -495,6 +500,13 @@ const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
     { annotations: { readOnlyHint: true } },
   ),
   readTaskTool(handlers),
+  tool(
+    "read_tasks",
+    readTasksDescription,
+    readTasksFields,
+    async (args) => toCallToolResult(handlers.readTasks(args)),
+    { annotations: { readOnlyHint: true } },
+  ),
   tool(
     "create_task",
     [
