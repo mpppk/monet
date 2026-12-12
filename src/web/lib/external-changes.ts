@@ -16,7 +16,14 @@ import {
   slackDraftOf,
 } from "./slack-draft.ts";
 
+type ChromeChange = {
+  kind: "chrome";
+  tabId: number;
+  url: string;
+  title: string;
+};
 export type ExternalChange =
+  | ChromeChange
   | {
       kind: "cosense";
       /** edit は、作成か更新か分からない（preview が別の回答にある）もの。 */
@@ -275,7 +282,7 @@ export const externalChangeContext = (parts: readonly ToolPart[]) => {
       if (channel !== undefined) channels.set(...channel);
     }
   }
-  return { statuses, channels };
+  return { statuses, channels, chrome: chromeChanges(parts) };
 };
 
 /** 1 つのツールの呼び出しで確定した、外部のサービスへの変更。 */
@@ -284,7 +291,83 @@ export const externalChangesOfPart = (
   context: ReturnType<typeof externalChangeContext>,
 ): ExternalChange[] => {
   if (part.type !== "dynamic-tool") return [];
+  const chrome = context.chrome.get(part);
+  if (chrome) return [chrome];
   const slack = slackChangeOf(part, context.channels);
   if (slack !== undefined) return [slack];
   return cosenseChangesOf(part, context.statuses);
 };
+
+// Claude のテキスト結果と Codex の MCP content の両方を読む。
+function availableTabs(value: unknown): unknown[] {
+  const data = parseOutput(value);
+  if (Array.isArray(data?.availableTabs)) return data.availableTabs;
+  // 実機の Claude in Chrome は JSON の後ろに Tab Context と案内文を連結して返す。
+  // タイトル等に "}" があると全体の切り出しが崩れるため、行単位でも JSON を試す。
+  if (typeof value === "string") {
+    for (const line of value.split("\n")) {
+      const parsed = parseOutput(line);
+      if (Array.isArray(parsed?.availableTabs)) return parsed.availableTabs;
+    }
+  }
+  const content = Array.isArray(value) ? value : data?.content;
+  if (Array.isArray(content))
+    return content.flatMap((item) =>
+      availableTabs(recordOf(item)?.text ?? item),
+    );
+  return [];
+}
+
+// 最後の navigate の位置に 1 行だけ置く。後続のタブ一覧ではページ情報だけを更新する。
+function chromeChanges(parts: readonly ToolPart[]) {
+  const tabs = new Map<number, { part: ToolPart; change: ChromeChange }>();
+  const update = (value: unknown, part?: ToolPart) => {
+    const data = recordOf(value);
+    const id = data?.tabId;
+    if (
+      typeof id !== "number" ||
+      !Number.isSafeInteger(id) ||
+      id <= 0 ||
+      typeof data?.url !== "string"
+    )
+      return;
+    const previous = tabs.get(id);
+    const source = part ?? previous?.part;
+    if (!source) return;
+    const url = URL.parse(data.url);
+    if (
+      !url ||
+      !["http:", "https:"].includes(url.protocol) ||
+      (/^\/t\/[^/]+\/?$/.test(url.pathname) &&
+        url.searchParams.get("return") === "chrome")
+    ) {
+      tabs.delete(id);
+      return;
+    }
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    tabs.set(id, {
+      part: source,
+      change: {
+        kind: "chrome",
+        tabId: id,
+        url: data.url,
+        title:
+          title ||
+          (previous?.change.url === data.url
+            ? previous.change.title
+            : data.url),
+      },
+    });
+  };
+  for (const part of parts) {
+    if (part.type !== "dynamic-tool" || part.state !== "output-available")
+      continue;
+    if (part.toolName === "mcp__claude-in-chrome__navigate")
+      update(part.input, part);
+    if (part.toolName === "mcp__claude-in-chrome__tabs_context_mcp")
+      for (const tab of availableTabs(part.output)) update(tab);
+  }
+  return new Map(
+    Array.from(tabs.values(), ({ part, change }) => [part, change]),
+  );
+}

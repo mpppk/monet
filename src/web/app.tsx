@@ -141,7 +141,11 @@ import {
   sidebarWidthRange,
 } from "./lib/sidebar-width.ts";
 import { TagsContext, useTagList } from "./lib/tags.ts";
-import { type TaskLinks, TaskLinksContext } from "./lib/task-links.ts";
+import {
+  ChromeFocusContext,
+  type TaskLinks,
+  TaskLinksContext,
+} from "./lib/task-links.ts";
 import {
   currentTaskThreadToggle,
   type TaskThreadToggleTarget,
@@ -1725,7 +1729,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     await refreshChats();
   };
 
-  return (
+  const content = (
     <ChatDefaultsContext.Provider value={chatDefaults}>
       <AgentsContext.Provider value={status?.agents}>
         <TaskLinksContext.Provider value={taskLinks}>
@@ -2273,5 +2277,12 @@ export const App = ({ api }: { api: ApiClient }) => {
         </TaskLinksContext.Provider>
       </AgentsContext.Provider>
     </ChatDefaultsContext.Provider>
+  );
+  return (
+    <ChromeFocusContext
+      value={status?.canFocusChromeTab ? api.chrome.focusTab : undefined}
+    >
+      {content}
+    </ChromeFocusContext>
   );
 };

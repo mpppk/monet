@@ -125,6 +125,7 @@ import {
 } from "./routine/schedule.ts";
 import type { RoutineScheduler } from "./routine/scheduler.ts";
 import { SEARCH_KINDS } from "./search/filters.ts";
+import { canFocusChromeTab, focusChromeTab } from "./server/chrome-focus.ts";
 import type { Presence } from "./server/presence.ts";
 import { createRecommendationStarter } from "./task/auto-start.ts";
 import {
@@ -1241,12 +1242,21 @@ const userMessage = z.object({
 });
 
 export const router = {
+  chrome: {
+    focusTab: base
+      .input(z.object({ tabId: z.int().positive() }))
+      .handler(async ({ input }) => {
+        const result = await focusChromeTab(input.tabId);
+        return Result.isFailure(result) ? ("failed" as const) : result.value;
+      }),
+  },
   system: {
     /** サーバが動いていて、トークンが正しいかを確かめる。 */
     ping: base.handler(() => ({ ok: true as const, version })),
     /** Claude Code の状態（インストール・バージョン・アカウント種別・モデル一覧）。 */
     status: base.handler(({ context }) => ({
       version,
+      canFocusChromeTab: canFocusChromeTab(),
       cwd: context.cwd,
       claude: context.claude.get(),
       agents: context.agents.get(),

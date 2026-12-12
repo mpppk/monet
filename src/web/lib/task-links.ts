@@ -1,4 +1,9 @@
 import { createContext } from "react";
+import type { ApiClient } from "./orpc.ts";
+
+export const ChromeFocusContext = createContext<
+  ApiClient["chrome"]["focusTab"] | undefined
+>(undefined);
 
 /**
  * 回答の中のタスクへのリンク（#363）。アプリが持つタスクの一覧（アーカイブ済みも含む）と、
