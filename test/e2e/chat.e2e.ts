@@ -9395,6 +9395,81 @@ test("サイドチャットと Wiki ノートを複数カラムで開き、横�
   await expect(sideInput).toHaveValue("サイドの下書き");
 });
 
+test("ルーティンのスレッドだけを左ペインから隠し、保存した絞り込みで復元する（#748）", async ({
+  page,
+}, testInfo) => {
+  await open(page);
+  await newUnassignedChat(page);
+  await send(page, "手動で始めた質問");
+  await idle(page);
+  const openRoutines = async () => {
+    await page.getByRole("button", { name: "設定", exact: true }).click();
+    await page
+      .getByRole("menuitem", { name: "ルーティン", exact: true })
+      .click();
+    return page.getByRole("dialog", { name: "ルーティン" });
+  };
+
+  const dialog = await openRoutines();
+  await dialog.getByRole("button", { name: "新しいルーティン" }).click();
+  await dialog
+    .getByRole("textbox", { name: "名前", exact: true })
+    .fill("毎朝のレポート");
+  await dialog
+    .getByRole("textbox", { name: "プロンプト" })
+    .fill("昨日の作業をまとめて");
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await dialog.getByRole("button", { name: "今すぐ実行" }).click();
+
+  const history = dialog.getByRole("region", { name: "実行履歴" });
+
+  await history.getByRole("link", { name: "スレッドを開く" }).click();
+  await idle(page);
+  const url = page.url();
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  const flag = filter.getByRole("checkbox", {
+    name: "ルーティンのスレッドを表示",
+  });
+  await expect(tree).toContainText("毎朝のレポート");
+  const capture = async (name: string) => {
+    await testInfo.attach(name, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+  };
+  await capture("一覧（表示）");
+  await openFilterForm(page);
+  await expect(flag).toBeChecked();
+  await flag.uncheck();
+  await expect(tree).not.toContainText("毎朝のレポート");
+  await expect(tree).toContainText("手動で始めた質問");
+  await expect(page).toHaveURL(url);
+  await expect(filter).toContainText("ルーティンのスレッドを表示しない");
+  await expect(page.getByTestId("filter-dot")).toBeVisible();
+  await capture("表示設定");
+  await page.keyboard.press("Escape");
+  await expect(filter).toBeHidden();
+  await capture("一覧（非表示）");
+  await openFilterForm(page);
+  await filter.getByRole("button", { name: "名前を付けて保存" }).click();
+  await filter
+    .getByRole("textbox", { name: "絞り込みの名前" })
+    .fill("手動のみ");
+  await filter.getByRole("button", { name: "保存", exact: true }).click();
+  await page.reload();
+  await openFilterForm(page);
+  await expect(flag).not.toBeChecked();
+  await filter
+    .getByRole("button", { name: "条件と表示の設定をリセット" })
+    .click();
+  await expect(tree).toContainText("毎朝のレポート");
+  await filter
+    .getByRole("combobox", { name: "保存した絞り込み" })
+    .selectOption({ label: "手動のみ" });
+  await expect(tree).not.toContainText("毎朝のレポート");
+});
+
 test("フィルタの「未所属のスレッドを表示」をオフにすると「未所属のスレッド」の行を外し、再読み込みと保存済みの絞り込みで復元する（#362）", async ({
   page,
 }) => {

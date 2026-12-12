@@ -415,15 +415,15 @@ export const ThreadFilterPanel = ({
   // 青いドットは、適用中の条件がどの保存済みの絞り込みとも違うときだけ出す（#534）
   const unsaved = isUnsavedFilterState(state);
   const conditions = describeFilter(state.current, environments, false, tags);
-  const summary = state.showUnassigned
-    ? conditions
-    : noConditions
-      ? UNASSIGNED_HIDDEN_LABEL
-      : `${conditions}、${UNASSIGNED_HIDDEN_LABEL}`;
+  const hidden = [
+    ...(state.showUnassigned ? [] : [UNASSIGNED_HIDDEN_LABEL]),
+    ...(state.showRoutines ? [] : ["ルーティンのスレッドを表示しない"]),
+  ];
+  const summary = [...(noConditions ? [] : [conditions]), ...hidden].join("、");
   const activeSummary = [
     ...(noConditions ? [] : [conditions]),
     ...(defaultSort ? [] : [TASK_SORT_LABELS[state.sort]]),
-    ...(state.showUnassigned ? [] : [UNASSIGNED_HIDDEN_LABEL]),
+    ...hidden,
     ...(state.grouping === DEFAULT_SIDEBAR_GROUPING
       ? []
       : [`まとめ方: ${SIDEBAR_GROUPING_LABELS[state.grouping]}`]),
@@ -491,6 +491,7 @@ export const ThreadFilterPanel = ({
                 filter: state.current,
                 sort: state.sort,
                 showUnassigned: state.showUnassigned,
+                showRoutines: state.showRoutines,
                 grouping: state.grouping,
               },
             ],
@@ -538,6 +539,7 @@ export const ThreadFilterPanel = ({
                         filter: state.current,
                         sort: state.sort,
                         showUnassigned: state.showUnassigned,
+                        showRoutines: state.showRoutines,
                         grouping: state.grouping,
                       }
                     : item,
@@ -670,7 +672,7 @@ export const ThreadFilterPanel = ({
             条件を編集
           </Button>
           {editing && (
-            // 条件・並び順・まとめ方・未所属のスレッドの表示・保存は、開いたときだけ出す（#535）。
+            // 条件・並び順・まとめ方・スレッドの表示設定・保存は、開いたときだけ出す（#535）。
             // 閉じても適用中の条件と未保存の変更は state に残る
             <div id={formId} className="flex flex-col gap-2">
               <label className="flex items-center gap-1.5 text-xs">
@@ -721,6 +723,17 @@ export const ThreadFilterPanel = ({
                 />
                 未所属のスレッドを表示
               </label>
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-primary"
+                  checked={state.showRoutines}
+                  onChange={(event) =>
+                    onChange({ ...state, showRoutines: event.target.checked })
+                  }
+                />
+                ルーティンのスレッドを表示
+              </label>
               {!empty && (
                 <Button
                   type="button"
@@ -732,6 +745,7 @@ export const ThreadFilterPanel = ({
                   <X className="size-3.5" />
                   {defaultSort &&
                   state.showUnassigned &&
+                  state.showRoutines &&
                   state.grouping === DEFAULT_SIDEBAR_GROUPING
                     ? "条件なしに戻す"
                     : "条件と表示の設定をリセット"}
@@ -744,7 +758,7 @@ export const ThreadFilterPanel = ({
                 onChange={setCurrent}
               />
               <p className="text-muted-foreground text-xs">
-                {noConditions && state.showUnassigned
+                {noConditions && hidden.length === 0
                   ? "条件を追加すると、左ペインのスレッドを絞り込みます。アーカイブしたスレッドは、アーカイブの条件を指定したときに出ます。"
                   : summary}
               </p>

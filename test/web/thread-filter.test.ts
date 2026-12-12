@@ -327,6 +327,8 @@ describe("絞り込みの条件（#256）", () => {
       null,
     );
     expect(restored.showUnassigned).toBe(false);
+    expect(restored.showRoutines).toBe(true);
+    expect(restored.saved.every((item) => item.showRoutines)).toBe(true);
     expect(restored.saved.map((item) => item.showUnassigned)).toEqual([
       false,
       true,
@@ -395,6 +397,7 @@ describe("絞り込みの条件（#256）", () => {
       current: devActive,
       sort: "default" as const,
       showUnassigned: true,
+      showRoutines: true,
       grouping: "environment" as const,
     };
     const saved = {
@@ -417,6 +420,7 @@ describe("絞り込みの条件（#256）", () => {
       current: emptyFilter(),
       sort: "default" as const,
       showUnassigned: true,
+      showRoutines: true,
       grouping: "environment" as const,
     };
     expect(isDefaultFilterState(plain)).toBe(true);
@@ -696,6 +700,7 @@ describe("applySavedFilter（#439）", () => {
     current: emptyFilter(),
     sort: "default" as const,
     showUnassigned: true,
+    showRoutines: true,
     grouping: "environment" as const,
     appliedId: undefined,
     saved: [
@@ -717,7 +722,7 @@ describe("applySavedFilter（#439）", () => {
     ],
   };
 
-  test("保存済みの条件・並び順・未所属のスレッドの表示・まとめ方を復元し、適用中にする", () => {
+  test("保存済みの条件・並び順・スレッドの表示設定・まとめ方を復元し、適用中にする", () => {
     const next = applySavedFilter(state, "a");
     expect(next.current).toBe(devActive);
     expect(next.sort).toBe("priority_highest");
@@ -727,8 +732,12 @@ describe("applySavedFilter（#439）", () => {
     expect(next.saved).toBe(state.saved);
   });
 
-  test("未所属のスレッドの表示を持たない保存済みの絞り込みは、表示する", () => {
+  test("スレッドの表示設定を持たない保存済みの絞り込みは、表示する", () => {
     expect(applySavedFilter(state, "legacy").showUnassigned).toBe(true);
+    expect(
+      applySavedFilter({ ...state, showRoutines: false }, "legacy")
+        .showRoutines,
+    ).toBe(true);
   });
 
   test("undefined で条件なしに戻す", () => {
@@ -759,6 +768,7 @@ describe("isUnsavedFilterState（#534）", () => {
     current: emptyFilter(),
     sort: "default" as const,
     showUnassigned: true,
+    showRoutines: true,
     grouping: "environment" as const,
     saved,
   };
@@ -768,7 +778,7 @@ describe("isUnsavedFilterState（#534）", () => {
     expect(isUnsavedFilterState({ ...plain, saved: [] })).toBe(false);
   });
 
-  test("保存済みの絞り込みと条件・並び順・未所属のスレッドの表示が同じなら、保存済みとみなす", () => {
+  test("保存済みの絞り込みと条件・並び順・スレッドの表示設定が同じなら、保存済みとみなす", () => {
     const applied = applySavedFilter({ ...plain, appliedId: undefined }, "a");
     expect(isUnsavedFilterState(applied)).toBe(false);
     // id の違う同じ条件に手動で戻したときも、保存済みとみなす
