@@ -89,6 +89,9 @@ export type ForkPoint = {
 
 /** スレッド全体の分岐・経路グラフに出す分岐点の情報（#644）。 */
 export type GroupForkPoint = {
+  /** 分岐点の回答の抜粋と、質問を基準に数えたターン。 */
+  answer?: string;
+  turnNumber?: number;
   branchId: string;
   parentId: string;
   /** 分岐元の会話に現在も存在する分岐点の回答メッセージ ID。編集等で消えていれば null。 */
