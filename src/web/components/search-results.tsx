@@ -411,6 +411,9 @@ export const SearchResults = ({
               </span>
               <span className="truncate pl-5 text-[11px] text-muted-foreground">
                 {[
+                  hit.matchedIn === "link"
+                    ? `関連リンクで一致: ${hit.matchedLink}`
+                    : undefined,
                   environmentName(hit.environmentId),
                   TASK_STATUS_LABELS[hit.status],
                 ]

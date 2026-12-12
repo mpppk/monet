@@ -10,6 +10,7 @@ const taskHit = (n: number): TaskHit => ({
   environmentId: "e1",
   status: "in_progress",
   archived: false,
+  matchedIn: "name",
 });
 
 const render = (

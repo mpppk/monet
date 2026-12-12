@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createRouterClient } from "@orpc/server";
 import { makeSnippet } from "../../src/db/search-repository.ts";
 import { router } from "../../src/router.ts";
+import { slackMessageKey } from "../../src/search/slack-permalink.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { waitFor } from "../helpers/wait-for.ts";
@@ -222,4 +223,45 @@ describe("タスクとノートの検索（#365）", () => {
       (await client.search.query({ q: "rebac" })).pages.map((p) => p.pageId),
     ).toEqual([byAlias.id]);
   });
+});
+
+const permalink = "https://team.slack.com/archives/C0123ABC/p1700000000234567";
+const reply =
+  "https://org.enterprise.slack.com/archives/C0123ABC/p1700000000234567?cid=C0123ABC&thread_ts=1700000000.123456";
+test("Slack のパーマリンクからチャンネルとメッセージの時刻を取り出す", () => {
+  expect(slackMessageKey(permalink)).toBe("C0123ABC/p1700000000234567");
+  expect(slackMessageKey(reply)).toBe(slackMessageKey(permalink));
+  expect(
+    slackMessageKey(permalink.replace("team.slack.com", "example.org")),
+  ).toBeUndefined();
+  expect(slackMessageKey("タスク名")).toBeUndefined();
+});
+test("関連リンクで一致したタスクにも状態とアーカイブの条件を適用する", async () => {
+  const client = setup();
+  const task = await client.tasks.create({ name: "設計レビュー" });
+  await client.links.create({ taskId: task.id, url: permalink, label: "相談" });
+  await client.links.create({
+    taskId: task.id,
+    url: "https://github.com/example/docs",
+  });
+  expect((await client.search.query({ q: reply })).tasks).toMatchObject([
+    { taskId: task.id, matchedIn: "link", matchedLink: "相談" },
+  ]);
+  expect((await client.search.query({ q: "example/doc" })).tasks).toHaveLength(
+    1,
+  );
+  expect(
+    (await client.search.query({ q: reply.replace("234567", "123456") })).tasks,
+  ).toHaveLength(0);
+  await client.tasks.updateProgress({ id: task.id, status: "done" });
+  expect(
+    (await client.search.query({ q: reply, statuses: ["in_progress"] })).tasks,
+  ).toHaveLength(0);
+  await client.tasks.setArchived({ id: task.id, archived: true });
+  expect(
+    (await client.search.query({ q: reply, includeArchived: false })).tasks,
+  ).toHaveLength(0);
+  expect(
+    (await client.search.query({ q: reply, includeArchived: true })).tasks,
+  ).toHaveLength(1);
 });
