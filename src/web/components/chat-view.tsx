@@ -716,6 +716,17 @@ const MessageView = ({
             {part.data.message}
           </p>
         );
+      // 再開位置から再開できず、monet に保存した履歴で新しいセッションを始めた（#724）
+      case "data-claude-resume-fallback":
+        return (
+          <p
+            key={i}
+            className="rounded-md border bg-muted/40 px-3 py-2 text-muted-foreground text-xs"
+            role="status"
+          >
+            {part.data.message}
+          </p>
+        );
       case "data-subagent":
         return <SubagentStatusCard key={part.data.id} subagent={part.data} />;
       default:

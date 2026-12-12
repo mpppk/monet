@@ -301,12 +301,32 @@ const approvals = createApprovalBroker({
   describe: describeTaskToolApproval({ tasks, environments, chats }),
 });
 const writerFixture = createCodexWriterFixture();
-const query = createScriptedQuery();
 // Claude Desktop で開くと、Desktop で質問と回答を 1 組足したことにする（#244）
 const sessions = createFakeSessions(chats);
-sessions.setOnLaunch((sessionId) =>
-  sessions.appendExternal(sessionId, "Desktop で足した質問"),
-);
+sessions.setOnLaunch((sessionId) => {
+  // 長い会話を Desktop で開くと、Desktop がすぐにコンパクションする（#724）。
+  // 最初の質問に「Desktop でコンパクション」を含む会話で再現する
+  const chat = chats.listChats();
+  const compacting =
+    Result.isSuccess(chat) &&
+    chat.value.some((row) => {
+      if (row.sessionId !== sessionId) return false;
+      const found = chats.getChat(row.id);
+      return (
+        Result.isSuccess(found) &&
+        JSON.stringify(found.value.messages[0]?.parts ?? []).includes(
+          "Desktop でコンパクション",
+        )
+      );
+    });
+  if (compacting) sessions.compact(sessionId);
+  sessions.appendExternal(sessionId, "Desktop で足した質問");
+});
+// 実物の CLI と同じく、今の会話の鎖に無い位置からは再開できない（#724）
+const query = createScriptedQuery({
+  isOnChain: (sessionId, uuid) =>
+    !sessions.has(sessionId) || sessions.isOnChain(sessionId, uuid),
+});
 const termModel = createClaudeCode({
   cwd: "/e2e",
   query,
@@ -393,6 +413,7 @@ const registry = new RunnerRegistry({ maxConcurrent: E2E_MAX_CONCURRENT });
 const routineRepository = createRoutineRepository(opened.value.db);
 const chatService = createChatService({
   onAnswerUsage: usageRecorder.recordAnswer,
+  sessionReader: sessions.reader,
   chats,
   registry,
   approvals,

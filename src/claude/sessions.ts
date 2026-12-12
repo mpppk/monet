@@ -36,6 +36,23 @@ export const sdkSessionReader: SessionReader = {
     (await getSessionMessages(sessionId, { dir })) as TranscriptEntry[],
 };
 
+/**
+ * セッションの今の会話の鎖（parentUuid でたどれる記録）に uuid があるか（#724）。
+ * resumeSessionAt は鎖の上の uuid しか受け付けない。Claude Desktop などで会話をコンパクションすると、
+ * 境界より前の記録は要約に置き換わって鎖から外れ、そこから再開すると
+ * 「No message found with message.uuid of」で失敗する。セッションを読めなければ undefined。
+ */
+export const isOnSessionChain = async (
+  reader: SessionReader,
+  input: { sessionId: string; cwd: string; uuid: string },
+): Promise<boolean | undefined> => {
+  const transcript = await reader
+    .messages(input.sessionId, input.cwd)
+    .catch(() => undefined);
+  if (transcript === undefined || transcript.length === 0) return undefined;
+  return transcript.some((entry) => entry.uuid === input.uuid);
+};
+
 /** Monet に保存した会話のメッセージのうち、照合に使う部分。 */
 export type SavedMessage = {
   role: "user" | "assistant" | "system";
