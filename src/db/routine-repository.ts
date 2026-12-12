@@ -86,6 +86,30 @@ export const createRoutineRepository = (db: Db) => ({
   list: () =>
     run(() => db.select().from(routines).orderBy(asc(routines.name)).all()),
 
+  delete: (id: string) =>
+    Result.pipe(
+      run(() =>
+        db.transaction(
+          (tx) => {
+            if (isRunning(tx, id))
+              return inactive(
+                "実行中のルーティンは削除できません。実行が終わってから削除してください。",
+              );
+            const deleted = tx
+              .delete(routines)
+              .where(eq(routines.id, id))
+              .returning()
+              .get();
+            return deleted
+              ? Result.succeed(deleted)
+              : inactive("ルーティンが見つかりません。");
+          },
+          { behavior: "immediate" },
+        ),
+      ),
+      Result.andThen((result) => result),
+    ),
+
   hasRun: (id: string) =>
     run(
       () =>

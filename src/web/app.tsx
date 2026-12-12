@@ -2218,6 +2218,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 initialRoutine={routines.find((row) => row.id === routineId)}
                 open={routinesOpen}
                 onClose={() => setRoutinesOpen(false)}
+                onDeleted={() => void refreshChats()}
                 environments={environments}
                 models={models}
                 onOpenChat={select}

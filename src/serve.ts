@@ -451,6 +451,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           : {}),
       });
       stopChromeReturnTabs = chromeReturnTabs.stop;
+      const routineRepository = createRoutineRepository(db);
       const approvals = createApprovalBroker({
         onPendingChange: (chatId, count) => {
           chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
@@ -467,7 +468,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           );
         },
         // スレッドを移すツールの承認に、移動先のタスク名と環境名を添える（#494）
-        describe: describeTaskToolApproval({ tasks, environments, chats }),
+        describe: describeTaskToolApproval({
+          tasks,
+          environments,
+          chats,
+          routines: routineRepository,
+        }),
       });
       // 用語抽出は Claude Code の機能を使わない軽い呼び出し（docs/spikes/term-extraction.md）
       const termModel = createClaudeCode({
@@ -701,7 +707,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         autoStarts,
         onRequested: (taskId) => startAutoStart?.(taskId),
       });
-      const routineRepository = createRoutineRepository(db);
       const chatService = createChatService({
         chats,
         registry,
@@ -749,6 +754,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         },
         // 所属タスクの読み書きと、monet 全体のタスクの一覧・作成（#187・#436）
         taskTools: createTaskToolServers({
+          routines: routineRepository,
           tasks,
           environments,
           chats,

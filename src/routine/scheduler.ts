@@ -142,6 +142,8 @@ export const createRoutineScheduler = ({
         return;
       }
       if (due.value.length === 0) return;
+      // 予約に失敗しても他の予定は処理し、同じ失敗の再試行は次の poll に任せる。
+      let failed = false;
       for (const routine of due.value) {
         const at = routine.nextRunAt;
         if (at === null) continue;
@@ -154,10 +156,12 @@ export const createRoutineScheduler = ({
         );
         if (Result.isFailure(reserved)) {
           console.warn(reserved.error);
-          return;
+          failed = true;
+          continue;
         }
         if (reserved.value?.status === "running") start(reserved.value);
       }
+      if (failed) return;
     }
   };
 

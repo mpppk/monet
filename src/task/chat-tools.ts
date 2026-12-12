@@ -23,9 +23,11 @@ import {
   createTaskFields,
   createTasksFields,
   listTasksFields,
+  ROUTINE_INSTRUCTIONS,
   readTasksDescription,
   readTasksFields,
   registerDesktopTaskTools,
+  registerRoutineTools,
   toCallToolResult,
   updateTaskFields,
   updateTasksFields,
@@ -365,12 +367,26 @@ const listThreadsTool = (chats: ChatTaskToolDeps["chats"], chatId: string) =>
  * タスク名と環境名を出す。見つからないタスクはそうと書く（実行すると失敗する）。
  */
 export const describeTaskToolApproval =
-  (deps: Pick<ChatTaskToolDeps, "chats" | "tasks" | "environments">) =>
+  (
+    deps: Pick<
+      ChatTaskToolDeps,
+      "chats" | "tasks" | "environments" | "routines"
+    >,
+  ) =>
   (
     toolName: string,
     input: Record<string, unknown>,
     chatId?: string,
   ): string | undefined => {
+    if (toolName === TASK_TOOL_NAMES.deleteRoutine && deps.routines) {
+      const rows = deps.routines.list();
+      const routine = Result.isSuccess(rows)
+        ? rows.value.find((row) => row.id === input.routine_id)
+        : undefined;
+      return routine
+        ? `削除するルーティン「${routine.name}」（${routine.id}）`
+        : "削除対象を確認できません。";
+    }
     const isMove = toolName === TASK_TOOL_NAMES.moveThreadToTask;
     const isGlobalUpdate =
       (toolName === TASK_TOOL_NAMES.updateTask ||
@@ -600,6 +616,24 @@ export const createChatTaskMcpServer = (
   scope: { taskId: string | null; chatId?: string | undefined },
 ): McpServerConfig => {
   const global = createGlobalTaskToolHandlers(deps, scope.taskId, scope.chatId);
+  const routineTools: NonNullable<
+    Parameters<typeof createSdkMcpServer>[0]["tools"]
+  > = [];
+  if (deps.routines)
+    registerRoutineTools(
+      deps.routines,
+      (name, { description, inputSchema, annotations }, handler) => {
+        routineTools.push(
+          tool(
+            name,
+            description,
+            inputSchema.shape,
+            async (args) => handler(inputSchema.parse(args)),
+            { annotations },
+          ),
+        );
+      },
+    );
   const threadTools =
     scope.taskId === null && scope.chatId !== undefined
       ? [
@@ -611,12 +645,13 @@ export const createChatTaskMcpServer = (
     return createSdkMcpServer({
       name: TASK_MCP_SERVER_NAME,
       version: "1.0.0",
-      instructions: ROUTINE_TASK_TOOL_INSTRUCTIONS,
+      instructions: `${ROUTINE_TASK_TOOL_INSTRUCTIONS}\n${ROUTINE_INSTRUCTIONS}`,
       alwaysLoad: true,
       tools: [
         ...routineTaskTools(deps, scope.chatId),
         readTaskTool(global),
         ...threadTools,
+        ...routineTools,
       ],
     });
   }
@@ -624,9 +659,11 @@ export const createChatTaskMcpServer = (
     name: TASK_MCP_SERVER_NAME,
     version: "1.0.0",
     instructions:
-      scope.taskId === null
+      (scope.taskId === null
         ? TASK_GLOBAL_TOOL_INSTRUCTIONS
-        : TASK_TOOL_INSTRUCTIONS,
+        : TASK_TOOL_INSTRUCTIONS) +
+      "\n" +
+      ROUTINE_INSTRUCTIONS,
     // ツール検索で後回しにせず、いつでも使えるようにする
     alwaysLoad: true,
     tools: [
@@ -653,6 +690,7 @@ export const createChatTaskMcpServer = (
           ]
         : []),
       ...threadTools,
+      ...routineTools,
     ],
   });
 };
