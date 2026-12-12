@@ -56,6 +56,7 @@ const setup = (output = '{"actions": []}', matchTasks = false) => {
       }),
     );
   return {
+    db,
     history: createRecommendationHistoryRepository(db),
     tasks,
     chats,
@@ -560,4 +561,44 @@ describe("スレッドの推奨アクションの履歴（#508）", () => {
     );
     expect(changed).not.toBe(CHAT_RECOMMENDATION_PROMPT_VERSION);
   });
+});
+
+test("最新の回答を優先し、古い本文の中間を省略しながら結論と文字数の上限を保つ", () => {
+  const { db, task, chats, say } = setup();
+  const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+  const read = () =>
+    unwrap(createChatRecommendationRepository(db).exchangesOf(chat.id))
+      .exchanges;
+  for (let i = 0; i < 22; i++)
+    say(chat.id, "user", `${i}冒頭${"古".repeat(1100)}末尾`);
+  const answer = `${"完了".repeat(850)}結論`;
+  say(chat.id, "assistant", answer);
+  expect(read().at(-1)?.text).toBe(answer);
+  unwrap(
+    chats.saveMessage(chat.id, {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      parts: [
+        { type: "text", text: `冒頭${"長".repeat(25000)}` },
+        { type: "text", text: "最終結論" },
+      ],
+    }),
+  );
+  const all = read();
+  const last = all.at(-1)?.text ?? "";
+  expect(last.startsWith("冒頭")).toBe(true);
+  expect(last.endsWith("最終結論")).toBe(true);
+  expect(last.length).toBeLessThanOrEqual(20000);
+  expect(last).toContain("（monet が省略: 残り ");
+  expect(all.reduce((n, x) => n + x.text.length, 0)).toBeLessThanOrEqual(30000);
+  const old = all.at(-2)?.text ?? "";
+  expect(old.length).toBeLessThanOrEqual(800);
+  expect(old.endsWith("結論")).toBe(true);
+  const marker = old.match(/（monet が省略: 残り (\d+) 文字）/);
+  expect(Number(marker?.[1])).toBe(
+    answer.length - old.length + (marker?.[0].length ?? 0),
+  );
+  expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain(
+    "省略を理由に続きを出す作業を提案しない",
+  );
 });
