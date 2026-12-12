@@ -229,6 +229,7 @@ describe("Chrome のタブ", () => {
     });
     for (const result of [
       output,
+      `${output}\n\nTab Context:\n  • tabId 1: "資料 {v1}" ("${url}")`,
       { content: [{ type: "text", text: output }] },
     ]) {
       expect(

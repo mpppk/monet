@@ -19,10 +19,10 @@ tell application "Google Chrome"
     set tabIds to get id of every tab of w
     repeat with i from 1 to count of tabIds
       if ((item i of tabIds) as text) is "${tabId}" then
-        set active tab index of w to i
-        set minimized of w to false
-        set index of w to 1
         activate
+        set active tab index of w to i
+        if minimized of w then set minimized of w to false
+        set index of w to 1
         return "focused"
       end if
     end repeat

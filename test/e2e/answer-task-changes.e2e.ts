@@ -318,6 +318,13 @@ test("Chrome のタブを回答を閉じた後も変更から開ける", async (
       parts: [{ type: "text", text: "Chrome で資料を開いて" }],
     },
   });
+  let canFocusChromeTab = false;
+  await page.route("**/system/status", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.json.canFocusChromeTab = canFocusChromeTab;
+    await route.fulfill({ response, json: body });
+  });
   await page.goto(`${pathForChat(chatId)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
   await expect(main.getByText("資料を開きました。")).toBeVisible();
@@ -334,30 +341,36 @@ test("Chrome のタブを回答を閉じた後も変更から開ける", async (
       route.fulfill({ body: "Docs" }),
     );
   const popup = page.waitForEvent("popup");
-  await link.click({
-    modifiers: process.platform === "darwin" ? ["Meta"] : [],
-  });
+  await link.click();
   await expect(await popup).toHaveURL("https://example.com/docs");
 
   await (await popup).close();
-  // OS の操作は行わず、サーバがタブを見つけられなかった場合の表示を確かめる。
-  await page.route("**/system/status", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    body.json.canFocusChromeTab = true;
-    await route.fulfill({ response, json: body });
-  });
+  // OS の操作は行わず、サーバがタブを見つけられなかった場合と操作失敗時の表示を確かめる。
+  canFocusChromeTab = true;
+  let focusStatus: "missing" | "failed" = "missing";
+  let focusCalls = 0;
   await page.route("**/chrome/focusTab", async (route) => {
+    focusCalls += 1;
     expect(route.request().postDataJSON().json.tabId).toBe(42);
-    await route.fulfill({ json: { json: "missing" } });
+    await route.fulfill({ json: { json: focusStatus } });
   });
   await page.reload();
   await expect(link).toBeVisible();
+  await link.click({ modifiers: ["Meta"] });
+  expect(focusCalls).toBe(0);
   await link.click();
+  expect(focusCalls).toBe(1);
   await expect(changeList.getByRole("status")).toContainText(
     "タブはもう閉じられています",
   );
   await expect(
     changeList.getByRole("link", { name: "新しいタブで開く" }),
   ).toHaveAttribute("href", "https://example.com/docs");
+
+  focusStatus = "failed";
+  await link.click();
+  expect(focusCalls).toBe(2);
+  await expect(changeList.getByRole("status")).toContainText(
+    "Chrome を操作できませんでした",
+  );
 });

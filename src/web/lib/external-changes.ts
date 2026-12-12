@@ -302,6 +302,14 @@ export const externalChangesOfPart = (
 function availableTabs(value: unknown): unknown[] {
   const data = parseOutput(value);
   if (Array.isArray(data?.availableTabs)) return data.availableTabs;
+  // 実機の Claude in Chrome は JSON の後ろに Tab Context と案内文を連結して返す。
+  // タイトル等に "}" があると全体の切り出しが崩れるため、行単位でも JSON を試す。
+  if (typeof value === "string") {
+    for (const line of value.split("\n")) {
+      const parsed = parseOutput(line);
+      if (Array.isArray(parsed?.availableTabs)) return parsed.availableTabs;
+    }
+  }
   const content = Array.isArray(value) ? value : data?.content;
   if (Array.isArray(content))
     return content.flatMap((item) =>
