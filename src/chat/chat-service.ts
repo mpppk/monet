@@ -604,7 +604,9 @@ export const createChatService = (deps: {
       let finishMetadata: ClaudeCodeProviderMetadata | undefined;
       let finishUsage: LanguageModelUsage | undefined;
       let boundary: ReturnType<typeof compactionBoundary>;
-      let evaluationContext: ChatMessageMetadata["evaluationContext"];
+      let evaluationContext:
+        | Promise<ChatMessageMetadata["evaluationContext"]>
+        | undefined;
       return createUIMessageStream<ChatUIMessage>({
         generateId,
         execute: async ({ writer }) => {
@@ -683,11 +685,11 @@ export const createChatService = (deps: {
                 })
               : undefined;
           if (params.compactAfter === undefined) {
-            evaluationContext = {
-              gitCommit: await gitCommitOf(params.cwd),
+            // HEAD の確認を始め、モデルへの送信とは並行して進める。
+            evaluationContext = gitCommitOf(params.cwd).then((gitCommit) => ({
+              gitCommit,
               task: taskContext ?? "",
-            };
-            signal.throwIfAborted();
+            }));
           }
           const result = streamText({
             model: deps.languageModel(params.model, {
@@ -851,7 +853,7 @@ export const createChatService = (deps: {
             }),
           );
         },
-        onFinish: ({ responseMessage, isAborted }) => {
+        onFinish: async ({ responseMessage, isAborted }) => {
           try {
             deps.onWikiBatchFinish?.(wikiBatchId, responseMessage.id);
           } catch {
@@ -906,9 +908,15 @@ export const createChatService = (deps: {
           }
           // 本文の印に結び付いた出典を、回答と一緒に残す（再読み込み・分岐しても同じ記述に付く。#258）
           const citations = citationsOfMessage(responseMessage, params.taskId);
+          const conditions =
+            responseMessage.parts.length > 0
+              ? await evaluationContext
+              : undefined;
           const metadata = {
             ...responseMessage.metadata,
-            ...(evaluationContext === undefined ? {} : { evaluationContext }),
+            ...(conditions === undefined
+              ? {}
+              : { evaluationContext: conditions }),
             ...(isAborted ? { aborted: true } : {}),
             ...(failed ? { failed: true } : {}),
             ...(citations.sources.length > 0 ? { citations } : {}),
