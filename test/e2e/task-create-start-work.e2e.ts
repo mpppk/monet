@@ -22,8 +22,17 @@ test("会話の create_task で start_work を指定し、設定をタスクご�
     const checkbox = dialog.getByRole("checkbox", {
       name: "タスク作成時に作業を開始",
     });
-    if (checked) await checkbox.check();
-    else await checkbox.uncheck();
+    // 読み込み中は無効で未チェックに見え、uncheck は何もせずに終わる。
+    // 設定値が反映されてから切り替え、保存の応答を待つ（#693）
+    await expect(checkbox).toBeEnabled();
+    if ((await checkbox.isChecked()) !== checked) {
+      const saved = page.waitForResponse(
+        "**/orpc/preferences/setStartGoalOnCreate",
+      );
+      await checkbox.setChecked(checked);
+      expect((await saved).ok()).toBe(true);
+    }
+    await expect(checkbox).toBeChecked({ checked });
     await dialog.getByRole("button", { name: "閉じる" }).click();
     await expect(dialog).toBeHidden();
   };
