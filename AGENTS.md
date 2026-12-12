@@ -29,6 +29,9 @@ DB・API の名前（`chats`, `groupId`, `branchTitle` など）は、用語を�
 | タスク管理スレッド | 設定で有効にする専用のスレッド。タスクの更新イベントと変更の依頼を、Claude Code の入力として受け取る | `chats.managesTaskId`, `TaskEventSettings` |
 | 変更の依頼 | 進捗の状態の変更を、タスク管理スレッドの AI に頼むこと。AI がスキルなどに沿って前後の処理を行い、ツールで状態を変える | `task_status_requests`, `api.tasks.requestStatusChange` |
 | スレッド | サイドバーの 1 行。会話のまとまりで、タイトル・タスク・作業ディレクトリを共有する | `chats.groupId`, `ChatGroup` |
+| 所属元 | スレッドの分類。タスク、ルーティン、未所属のいずれか。タスクへの所属を優先する | `origin` |
+| ルーティンのスレッド | ルーティンが作ったスレッドのうち、タスクに属していないもの | `routineId` |
+| 未所属のスレッド | タスクにもルーティンにも属さないスレッド | |
 | 会話 | スレッド内の 1 本の流れ。1 つの Claude Code セッションに対応する | `chats` の 1 行, `ChatDto` |
 | 元の会話 | スレッドの最初の会話 | `parentId === null` |
 | 分岐する | ある回答から新しい会話を作ること（動詞として使い、会話そのものは「会話」と呼ぶ） | `api.chat.branch` |

@@ -39,7 +39,6 @@ import {
   SIDEBAR_GROUPING_LABELS,
   SIDEBAR_GROUPINGS,
   sameFilterState,
-  UNASSIGNED_HIDDEN_LABEL,
   updateIn,
   valueOptions,
 } from "../lib/thread-filter.ts";
@@ -410,20 +409,14 @@ export const ThreadFilterPanel = ({
   const modified = applied !== undefined && !sameFilterState(applied, state);
   const noConditions = isEmptyFilter(state.current);
   const defaultSort = state.sort === "default";
-  // 未所属のスレッドを隠している間も、フィルタが効いている扱いにする（#362）
   const empty = isDefaultFilterState(state);
   // 青いドットは、適用中の条件がどの保存済みの絞り込みとも違うときだけ出す（#534）
   const unsaved = isUnsavedFilterState(state);
   const conditions = describeFilter(state.current, environments, false, tags);
-  const hidden = [
-    ...(state.showUnassigned ? [] : [UNASSIGNED_HIDDEN_LABEL]),
-    ...(state.showRoutines ? [] : ["ルーティンのスレッドを表示しない"]),
-  ];
-  const summary = [...(noConditions ? [] : [conditions]), ...hidden].join("、");
+  const summary = noConditions ? "" : conditions;
   const activeSummary = [
     ...(noConditions ? [] : [conditions]),
     ...(defaultSort ? [] : [TASK_SORT_LABELS[state.sort]]),
-    ...hidden,
     ...(state.grouping === DEFAULT_SIDEBAR_GROUPING
       ? []
       : [`まとめ方: ${SIDEBAR_GROUPING_LABELS[state.grouping]}`]),
@@ -490,8 +483,6 @@ export const ThreadFilterPanel = ({
                 name: newName,
                 filter: state.current,
                 sort: state.sort,
-                showUnassigned: state.showUnassigned,
-                showRoutines: state.showRoutines,
                 grouping: state.grouping,
               },
             ],
@@ -538,8 +529,6 @@ export const ThreadFilterPanel = ({
                         ...item,
                         filter: state.current,
                         sort: state.sort,
-                        showUnassigned: state.showUnassigned,
-                        showRoutines: state.showRoutines,
                         grouping: state.grouping,
                       }
                     : item,
@@ -709,31 +698,6 @@ export const ThreadFilterPanel = ({
                   ))}
                 </select>
               </label>
-              <label
-                className="flex items-center gap-1.5 text-xs"
-                title="未所属のスレッドには、スレッドのアーカイブ以外の条件を使いません"
-              >
-                <input
-                  type="checkbox"
-                  className="size-3.5 accent-primary"
-                  checked={state.showUnassigned}
-                  onChange={(event) =>
-                    onChange({ ...state, showUnassigned: event.target.checked })
-                  }
-                />
-                未所属のスレッドを表示
-              </label>
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  className="size-3.5 accent-primary"
-                  checked={state.showRoutines}
-                  onChange={(event) =>
-                    onChange({ ...state, showRoutines: event.target.checked })
-                  }
-                />
-                ルーティンのスレッドを表示
-              </label>
               {!empty && (
                 <Button
                   type="button"
@@ -743,10 +707,7 @@ export const ThreadFilterPanel = ({
                   onClick={() => apply("")}
                 >
                   <X className="size-3.5" />
-                  {defaultSort &&
-                  state.showUnassigned &&
-                  state.showRoutines &&
-                  state.grouping === DEFAULT_SIDEBAR_GROUPING
+                  {defaultSort && state.grouping === DEFAULT_SIDEBAR_GROUPING
                     ? "条件なしに戻す"
                     : "条件と表示の設定をリセット"}
                 </Button>
@@ -758,7 +719,7 @@ export const ThreadFilterPanel = ({
                 onChange={setCurrent}
               />
               <p className="text-muted-foreground text-xs">
-                {noConditions && hidden.length === 0
+                {noConditions
                   ? "条件を追加すると、左ペインのスレッドを絞り込みます。アーカイブしたスレッドは、アーカイブの条件を指定したときに出ます。"
                   : summary}
               </p>

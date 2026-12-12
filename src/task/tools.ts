@@ -677,7 +677,7 @@ export const createTaskToolHandlers = (
         ),
         Result.map(
           (deleted) =>
-            `タスク「${deleted.name}」を削除しました。所属していた会話は削除されず、未所属に戻りました。`,
+            `タスク「${deleted.name}」を削除しました。所属していた会話は残ります。ルーティンが作ったスレッドはそのルーティンに戻り、ほかは未所属になります。`,
         ),
       ),
   };
@@ -742,7 +742,7 @@ export const TASK_TOOL_INSTRUCTIONS = [
   "- チェックリストは、タスクの中の小さな作業の一覧（本文と完了だけ）。add_checklist_items で項目を足し、update_checklist_item で項目にチェックを付ける・外す（done）、本文を変える（text）。利用者が項目を済ませたと伝えたら、get_task で該当する項目の id を確かめてチェックを付ける。どの項目か分からないときは利用者に確かめる",
   "- 項目をすべてチェックしても、タスクの状態は変えない（状態は利用者が求めたときだけ update_task で変える）",
   "- archive_task でこのタスクをアーカイブ（archived: true）または復元（archived: false）できる",
-  "- delete_task でこのタスクを削除できる（取り消せない。所属していた会話は削除されず、未所属に戻る）",
+  "- delete_task でこのタスクを削除できる（取り消せない。会話は残り、ルーティンが作ったスレッドはそのルーティンに戻る）",
   "- snooze_task でこのタスクをスヌーズ（終了日時まで保留にし、終了日時に指定の状態へ戻す）・変更・解除できる。利用者がスヌーズを求めたときだけ使う",
   "- スヌーズの終了日時（until）はタイムゾーン付きの ISO 8601 で渡す。get_task の現在日時と同じタイムゾーンを使う。「面接の1時間前」などの相対的な指定は、タスクの説明・進捗メモなどに書いてある日時から計算し、計算した終了日時を回答で利用者に示す",
   "- 終了後の状態（resume_status）は、利用者が指定したときだけ指定する（省くとスヌーズ前の状態に戻す）。解除は cancel: true（状態は保留のまま、予約だけを取り消す）",
@@ -899,7 +899,7 @@ export const taskScopedTools = (handlers: TaskToolHandlers) => [
   ),
   tool(
     "delete_task",
-    "この会話が属するタスクを削除する（取り消せない。所属していた会話は削除されず、未所属に戻る）。",
+    "この会話が属するタスクを削除する（取り消せない。会話は残り、ルーティンが作ったスレッドはそのルーティンに戻る）。",
     {},
     async () => toTaskToolResult(handlers.deleteTask()),
     { annotations: { destructiveHint: true } },

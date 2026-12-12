@@ -77,9 +77,7 @@ import {
   saveFilterState,
   showsTaskWithoutThreads,
   showsThread,
-  showsUnassignedThread,
   threadStateOf,
-  unassignedFilterOf,
 } from "../lib/thread-filter.ts";
 import { unreadBranchOf } from "../lib/unread.ts";
 import { cn } from "../lib/utils.ts";
@@ -560,6 +558,7 @@ export const Sidebar = ({
   onSetTaskAdditionalDirectories,
   onOpenTaskList,
   onOpenGeneralSettings,
+  routines,
   onOpenRoutines,
   onOpenTagSettings,
   onOpenUsage,
@@ -665,7 +664,8 @@ export const Sidebar = ({
   onOpenEvaluationCases: (environmentId: string | null) => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
-  onOpenRoutines: () => void;
+  routines: readonly { id: string; name: string }[];
+  onOpenRoutines: (id?: string) => void;
   /** スレッド・タスク・ノートを検索する（#115, #365）。 */
   onSearch: (q: string, filters: SearchFilters) => Promise<SearchResult>;
   /** 検索結果を開く。messageId があればその発言へ移動する。 */
@@ -753,13 +753,6 @@ export const Sidebar = ({
   const groupByTag = grouping === "tag";
   const filtering = !isEmptyFilter(filter);
   const showStartTime = sortsByStartAt(filterState.sort);
-  /**
-   * 未所属のスレッドに使う条件（アーカイブ）があるか。タスクについての条件・スレッドの状態だけなら、
-   * ふだんどおり出す（#377・#472）。
-   */
-  const unassignedFiltering = !isEmptyFilter(unassignedFilterOf(filter));
-  /** 「未所属のスレッド」の行を出すか（#362）。 */
-  const showUnassigned = filterState.showUnassigned;
   /** スレッドの状態で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
   const threadFiltering =
     fieldsOf(filter).has("threadState") || fieldsOf(filter).has("archived");
@@ -836,10 +829,11 @@ export const Sidebar = ({
     }
   };
   // 会話はスレッドごとに 1 行にまとめる（#76）
-  const allGroups = groupChats(chats);
-  const groups = filterState.showRoutines
-    ? allGroups
-    : allGroups.filter((group) => !group.primary.fromRoutine);
+  const groups = groupChats(chats);
+  const selectedRoutine = chats.find(
+    (chat) => chat.id === selectedId,
+  )?.routineId;
+  const [moreRoutines, setMoreRoutines] = useState<Set<string>>(new Set());
   const task = tasks.find((p) => p.id === taskId);
 
   const [expanded, setExpanded] = useState<Expanded>(loadExpanded);
@@ -869,9 +863,11 @@ export const Sidebar = ({
   useEffect(() => {
     const keys =
       taskId === null
-        ? selectedId === undefined || !showUnassigned
+        ? selectedId === undefined
           ? []
-          : ["unassigned"]
+          : selectedRoutine
+            ? ["routines", `routine:${selectedRoutine}`]
+            : ["unassigned"]
         : [
             ...(selectedId === undefined ? [] : [`task:${taskId}`]),
             ...(environmentOfTask === undefined
@@ -885,13 +881,22 @@ export const Sidebar = ({
       saveExpanded(next);
       return next;
     });
-  }, [taskId, environmentOfTask, selectedId, showUnassigned]);
+  }, [taskId, environmentOfTask, selectedId, selectedRoutine]);
 
   /** 絞り込みに当てはまるスレッド（スレッドの行を単位にする）。 */
   const subjectOf = (group: ChatGroup): FilterSubject => {
     const owner = tasks.find((item) => item.id === group.primary.taskId);
     return {
-      environmentId: owner?.environmentId ?? null,
+      origin:
+        group.primary.taskId !== null
+          ? "task"
+          : group.primary.routineId
+            ? "routine"
+            : "unassigned",
+      environmentId:
+        group.primary.taskId === null
+          ? group.primary.environmentId
+          : (owner?.environmentId ?? null),
       taskStatus: owner?.status ?? null,
       tagIds: owner?.tags.map((tag) => tag.id) ?? [],
       startAt: owner?.startAt ?? null,
@@ -902,14 +907,9 @@ export const Sidebar = ({
       archived: group.branches.some((chat) => chat.archivedAt !== null),
     };
   };
-  // 未所属のスレッドには、タスクについての条件とスレッドの状態の条件を使わない（#377・#472）
   const matchedGroupIds = new Set(
     groups
-      .filter((group) =>
-        group.primary.taskId === null
-          ? showsUnassignedThread(filter, subjectOf(group))
-          : showsThread(filter, subjectOf(group)),
-      )
+      .filter((group) => showsThread(filter, subjectOf(group)))
       .map((group) => group.groupId),
   );
   // 開いた時点で条件に合っていたスレッドは、開いている間は条件に合わなくなっても一覧に残す（#466）。
@@ -1373,7 +1373,69 @@ export const Sidebar = ({
     (p) =>
       !environments.some((environment) => environment.id === p.environmentId),
   );
-  const unassignedThreads = threadsOf(null);
+  const outsideTasks = threadsOf(null);
+  const unassignedThreads = outsideTasks.filter(
+    (group) => !group.primary.routineId,
+  );
+  const byRoutine = new Map<string, ChatGroup[]>();
+  for (const group of outsideTasks) {
+    const id = group.primary.routineId;
+    if (!id) continue;
+    const items = byRoutine.get(id) ?? [];
+    items.push(group);
+    byRoutine.set(id, items);
+  }
+  const routinesOpen = isExpanded(expanded, "routines");
+  const routineRows = routines.map(({ id, name }) => {
+    const items = byRoutine.get(id);
+    if (!items) return null;
+    const key = `routine:${id}`;
+    const open = isExpanded(expanded, key);
+    const visible = moreRoutines.has(id)
+      ? items
+      : items.filter(
+          (item, index) => index < 3 || openGroupIds.has(item.groupId),
+        );
+    return (
+      <li key={key} data-routine={id}>
+        <TreeRow
+          level={1}
+          expanded={open}
+          onToggle={() => toggle(key)}
+          icon={<CalendarClock aria-hidden />}
+          label={name}
+          actions={
+            <DropdownMenu
+              label={`「${name}」のメニュー`}
+              triggerClassName="size-6"
+              icon={<Settings className="size-3.5" />}
+              items={[
+                {
+                  label: "ルーティンを開く",
+                  icon: <CalendarClock />,
+                  onSelect: () => onOpenRoutines(id),
+                },
+              ]}
+            />
+          }
+        />
+        {open && renderThreads(visible, 2, undefined)}
+        {open && visible.length < items.length && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-10 text-xs"
+            onClick={() =>
+              setMoreRoutines((current) => new Set(current).add(id))
+            }
+          >
+            さらに表示
+          </Button>
+        )}
+      </li>
+    );
+  });
+
   const unassignedOpen =
     isExpanded(expanded, "unassigned") ||
     (threadFiltering && unassignedThreads.length > 0);
@@ -1448,7 +1510,7 @@ export const Sidebar = ({
               {
                 label: "ルーティン",
                 icon: <CalendarClock aria-hidden />,
-                onSelect: onOpenRoutines,
+                onSelect: () => onOpenRoutines(),
               },
               {
                 label: "タグ",
@@ -1684,30 +1746,40 @@ export const Sidebar = ({
               })}
             {groupByEnvironment &&
               orphans.map((orphan) => renderTask(orphan, 0))}
-            {/* 「未所属のスレッドを表示」をオフにしていれば、条件にかかわらず行ごと外す（#362） */}
-            {showUnassigned &&
-              (!unassignedFiltering || unassignedThreads.length > 0) && (
-                <li data-unassigned>
-                  <TreeRow
-                    level={0}
-                    expanded={unassignedOpen}
-                    onToggle={() => toggle("unassigned")}
-                    icon={<MessagesSquare aria-hidden />}
-                    label="未所属のスレッド"
-                    actions={
-                      <RowAction
-                        label="未所属に新しいスレッド"
-                        title="未所属に新しいスレッド（Ctrl+N）"
-                        onClick={() => onNewInTask(null)}
-                      >
-                        <MessageSquarePlus className="size-3.5" />
-                      </RowAction>
-                    }
-                  />
-                  {unassignedOpen &&
-                    renderThreads(unassignedThreads, 1, undefined)}
-                </li>
-              )}
+            {routineRows.some(Boolean) && (
+              <li data-routines>
+                <TreeRow
+                  level={0}
+                  expanded={routinesOpen}
+                  onToggle={() => toggle("routines")}
+                  label="ルーティン"
+                  icon={<CalendarClock aria-hidden />}
+                />
+                {routinesOpen && <ul>{routineRows}</ul>}
+              </li>
+            )}
+            {(!filtering || unassignedThreads.length > 0) && (
+              <li data-unassigned>
+                <TreeRow
+                  level={0}
+                  expanded={unassignedOpen}
+                  onToggle={() => toggle("unassigned")}
+                  icon={<MessagesSquare aria-hidden />}
+                  label="未所属のスレッド"
+                  actions={
+                    <RowAction
+                      label="未所属に新しいスレッド"
+                      title="未所属に新しいスレッド（Ctrl+N）"
+                      onClick={() => onNewInTask(null)}
+                    >
+                      <MessageSquarePlus className="size-3.5" />
+                    </RowAction>
+                  }
+                />
+                {unassignedOpen &&
+                  renderThreads(unassignedThreads, 1, undefined)}
+              </li>
+            )}
           </ul>
         </nav>
       )}
@@ -1742,7 +1814,7 @@ export const Sidebar = ({
       <AddThreadsDialog
         open={addingTo !== undefined}
         taskName={addingTo?.name ?? ""}
-        candidates={allGroups
+        candidates={groups
           .filter(
             (group) =>
               group.primary.taskId === null &&

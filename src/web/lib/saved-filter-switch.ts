@@ -12,7 +12,7 @@ export type SavedFilterSwitchTarget = {
   appliedId: string | undefined;
   /** 適用中の保存済みの絞り込みから、条件・並び順などを変えているか。 */
   modified: boolean;
-  /** 条件なし・既定の並び順・未所属のスレッドを表示のままか（「条件なし」に戻すものが無い）。 */
+  /** 条件なし・既定の並び順・既定のまとめ方のままか（「条件なし」に戻すものが無い）。 */
   isDefault: boolean;
   /** 保存済みの絞り込みを適用する。undefined なら「条件なし」に戻す。 */
   apply: (id: string | undefined) => void;

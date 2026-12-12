@@ -9,7 +9,13 @@ import { isSameDay } from "./date-time.ts";
 import { type TaskSort, taskSortOf } from "./task-sort.ts";
 import { TASK_STATUS_LABELS, TASK_STATUS_ORDER } from "./task-status.ts";
 
+const ORIGINS = {
+  task: "タスク",
+  routine: "ルーティン",
+  unassigned: "未所属",
+} as const;
 export type FilterField =
+  | "origin"
   | "environment"
   | "taskStatus"
   | "tag"
@@ -80,6 +86,7 @@ export const START_AT_LABELS: Record<(typeof START_AT_VALUES)[number], string> =
   };
 
 export const FIELD_LABELS: Record<FilterField, string> = {
+  origin: "所属元",
   environment: "環境",
   taskStatus: "タスクの進捗",
   tag: "タグ",
@@ -94,6 +101,7 @@ export const FIELDS: readonly FilterField[] = [
   "startAt",
   "threadState",
   "archived",
+  "origin",
 ];
 
 /** 条件の値の選択肢。環境は Monet に登録済みのものと「環境なし」、タグは各タグと「タグなし」。 */
@@ -103,6 +111,11 @@ export const valueOptions = (
   tags: readonly FilterTag[] = [],
 ): { value: string; label: string }[] => {
   switch (field) {
+    case "origin":
+      return Object.entries(ORIGINS).map(([value, label]) => ({
+        value,
+        label,
+      }));
     case "environment":
       return [
         ...environments.map((environment) => ({
@@ -177,7 +190,8 @@ const isActiveItem = (item: FilterRule | FilterGroup): boolean =>
 
 /** 絞り込みの対象（スレッド、またはスレッドの無いタスク）。 */
 export type FilterSubject = {
-  /** 所属タスクの環境（未所属・環境の無いタスクは null）。 */
+  origin: keyof typeof ORIGINS;
+  /** タスクがなければスレッドの環境。 */
   environmentId: string | null;
   /** 所属タスクの進捗（未所属は null）。 */
   taskStatus: TaskStatus | null;
@@ -218,6 +232,8 @@ const matchesRule = (
   }
   const actual = (() => {
     switch (rule.field) {
+      case "origin":
+        return subject.origin;
       case "environment":
         return subject.environmentId ?? NO_ENVIRONMENT;
       case "taskStatus":
@@ -291,46 +307,6 @@ export const showsThread = (
   matchesFilter(group, subject, now);
 
 /**
- * 未所属のスレッドには使わない条件の項目。所属タスクについての条件（#377）と、スレッドの状態（#472）。
- * 「未所属のスレッドを表示」をオンにするのは未所属のスレッドを一覧で見たいからなので、
- * スレッドの状態の条件でも消さない。アーカイブの条件だけを使う。
- */
-export const UNASSIGNED_IGNORED_FIELDS: ReadonlySet<FilterField> =
-  new Set<FilterField>([
-    "environment",
-    "taskStatus",
-    "tag",
-    "startAt",
-    "threadState",
-  ]);
-
-/**
- * 未所属のスレッドに使う式（#377・#472）。未所属のスレッドに使わない条件（環境・タスクの進捗・タグ・
- * 開始日時・スレッドの状態）と、それで条件が無くなったグループを取り除く。
- * AND・OR の組み合わせや入れ子はそのまま残す。
- */
-export const unassignedFilterOf = (group: FilterGroup): FilterGroup => ({
-  ...group,
-  rules: group.rules.flatMap((item): (FilterRule | FilterGroup)[] => {
-    if (!isGroup(item)) {
-      return UNASSIGNED_IGNORED_FIELDS.has(item.field) ? [] : [item];
-    }
-    const inner = unassignedFilterOf(item);
-    return isEmptyFilter(inner) ? [] : [inner];
-  }),
-});
-
-/**
- * 未所属のスレッドを出すか（#377・#472）。タスクについての条件とスレッドの状態の条件は使わず、
- * アーカイブの条件だけで決める（指定が無ければ、アーカイブしていないスレッドを出す）。
- */
-export const showsUnassignedThread = (
-  group: FilterGroup,
-  subject: FilterSubject,
-  now: Date = new Date(),
-): boolean => showsThread(unassignedFilterOf(group), subject, now);
-
-/**
  * スレッドが無くてもタスクを出すか。条件の式をタスクの値で評価する。スレッドの状態・アーカイブの条件は、
  * スレッドが無いので当てはまらないとみなす（#482。条件に入っていることだけを理由に外さない）。
  */
@@ -348,6 +324,7 @@ export const showsTaskWithoutThreads = (
       ...subject,
       threadState: null,
       archived: false,
+      origin: "task",
       withoutThread: true,
     },
     now,
@@ -432,18 +409,12 @@ export const SIDEBAR_GROUPING_COMMAND_LABELS: Record<SidebarGrouping, string> =
 const isGroupingValue = (value: unknown): value is SidebarGrouping =>
   typeof value === "string" && isSidebarGrouping(value);
 
-/** 「未所属のスレッドを表示」をオフにしているときの、条件の説明（#362）。 */
-export const UNASSIGNED_HIDDEN_LABEL = "未所属のスレッドを表示しない";
-
 /** 保存した絞り込み。 */
 export type SavedFilter = {
   id: string;
   name: string;
   filter: FilterGroup;
   sort: TaskSort;
-  /** 「未所属のスレッド」の行を出すか（#362）。この項目より前に保存したものは出す。 */
-  showUnassigned?: boolean;
-  showRoutines?: boolean;
   /**
    * 左ペインのタスクのまとめ方（#537）。この項目より前に保存したものは、読み込むときに
    * 移行時点のまとめ方（以前はブラウザに別に覚えていた）を引き継ぐ。
@@ -457,12 +428,6 @@ export type FilterState = {
   current: FilterGroup;
   /** 左ペインのタスクの並び順。 */
   sort: TaskSort;
-  /**
-   * 左ペインに「未所属のスレッド」の行を出すか（#362）。条件の式とは別のフラグで、
-   * オフなら条件にかかわらず行ごと外す。
-   */
-  showUnassigned: boolean;
-  showRoutines: boolean;
   /** 左ペインのタスクのまとめ方（#361・#537）。並び順と同じく、絞り込みの設定に含めて保存する。 */
   grouping: SidebarGrouping;
   /** 適用中の条件を読み込んだ保存済みの絞り込み（無ければ undefined）。 */
@@ -543,6 +508,21 @@ const parseLegacyStatuses = (raw: string | null): TaskStatus[] => {
   }
 };
 
+// 旧チェックボックスの除外条件は式全体に適用する。OR の場合だけ外側に AND を作る。
+const migrateOrigin = (group: FilterGroup, legacy: object): FilterGroup => {
+  const exclusions: FilterRule[] = [];
+  const exclude = (value: string) =>
+    exclusions.push({ id: newId(), field: "origin", operator: "!=", value });
+  if ("showUnassigned" in legacy && legacy.showUnassigned === false)
+    exclude("unassigned");
+  if ("showRoutines" in legacy && legacy.showRoutines === false)
+    exclude("routine");
+  if (!exclusions.length) return group;
+  const base =
+    group.combinator === "and" ? group : { ...emptyFilter(), rules: [group] };
+  return { ...base, rules: [...base.rules, ...exclusions] };
+};
+
 /**
  * 保存した状態を読む。まだ無ければ、以前の進捗の絞り込みを引き継ぐ。
  * まとめ方（#537）を持たない状態・保存済みの絞り込みには、legacyGrouping（移行時点のまとめ方）を使う。
@@ -564,21 +544,18 @@ export const parseFilterState = (
                 isFilterGroup(item.filter),
             )
             .map((item) => ({
-              ...item,
+              id: item.id,
+              name: item.name,
+              filter: migrateOrigin(item.filter, item),
               sort: taskSortOf(item.sort),
-              showUnassigned: item.showUnassigned !== false,
-              showRoutines: item.showRoutines !== false,
               grouping: isGroupingValue(item.grouping)
                 ? item.grouping
                 : legacyGrouping,
             }))
         : [];
       return {
-        current: parsed.current,
+        current: migrateOrigin(parsed.current, parsed),
         sort: taskSortOf(parsed.sort),
-        // 無い・不正な値は出す（これまでと同じ表示）
-        showUnassigned: parsed.showUnassigned !== false,
-        showRoutines: parsed.showRoutines !== false,
         grouping: isGroupingValue(parsed.grouping)
           ? parsed.grouping
           : legacyGrouping,
@@ -594,8 +571,6 @@ export const parseFilterState = (
   return {
     current: fromLegacyStatuses(parseLegacyStatuses(legacyStatuses)),
     sort: "default",
-    showUnassigned: true,
-    showRoutines: true,
     grouping: legacyGrouping,
     appliedId: undefined,
     saved: [],
@@ -616,8 +591,6 @@ export const loadFilterState = (): FilterState => {
     return {
       current: emptyFilter(),
       sort: "default",
-      showUnassigned: true,
-      showRoutines: true,
       grouping: DEFAULT_SIDEBAR_GROUPING,
       appliedId: undefined,
       saved: [],
@@ -653,63 +626,42 @@ export const sameFilter = (a: FilterGroup, b: FilterGroup): boolean => {
 };
 
 /**
- * 保存済みの絞り込みと、適用中の状態が同じか（条件・並び順・スレッドの表示設定・まとめ方）。
+ * 保存済みの絞り込みと、適用中の状態が同じか（条件・並び順・まとめ方）。
  * 適用中の保存済みの絞り込みを変えたか（「変更あり」）を見分ける。
  */
 export const sameFilterState = (
-  saved: Pick<
-    SavedFilter,
-    "filter" | "sort" | "showUnassigned" | "showRoutines" | "grouping"
-  >,
-  state: Pick<
-    FilterState,
-    "current" | "sort" | "showUnassigned" | "showRoutines" | "grouping"
-  >,
+  saved: Pick<SavedFilter, "filter" | "sort" | "grouping">,
+  state: Pick<FilterState, "current" | "sort" | "grouping">,
 ): boolean =>
   saved.sort === state.sort &&
   saved.grouping === state.grouping &&
-  (saved.showUnassigned ?? true) === state.showUnassigned &&
-  (saved.showRoutines ?? true) === state.showRoutines &&
   sameFilter(saved.filter, state.current);
 
 /**
- * 左ペインの表示が、条件なし・既定の並び順・未所属のスレッドを表示・環境ごとにまとめる、のままか
+ * 左ペインの表示が、条件なし・既定の並び順・環境ごとにまとめる、のままか
  * （まとめ方は #537 から含める）。
  */
 export const isDefaultFilterState = (
-  state: Pick<
-    FilterState,
-    "current" | "sort" | "showUnassigned" | "showRoutines" | "grouping"
-  >,
+  state: Pick<FilterState, "current" | "sort" | "grouping">,
 ): boolean =>
   isEmptyFilter(state.current) &&
   state.sort === "default" &&
-  state.showUnassigned &&
-  state.showRoutines &&
   state.grouping === DEFAULT_SIDEBAR_GROUPING;
 
 /**
- * 適用中の状態が、まだ保存されていない条件か（#534）。条件なし・既定の並び順・未所属のスレッドを表示のときや、
- * 保存済みの絞り込みのどれかと条件・並び順・スレッドの表示設定が同じときは、保存済みとみなす
+ * 適用中の状態が、まだ保存されていない条件か（#534）。条件なし・既定の並び順のときや、
+ * 保存済みの絞り込みのどれかと条件・並び順が同じときは、保存済みとみなす
  * （手動で同じ条件に戻したときも）。左ペインのフィルタのアイコンの青いドットに使う。
  */
 export const isUnsavedFilterState = (
-  state: Pick<
-    FilterState,
-    | "current"
-    | "sort"
-    | "showUnassigned"
-    | "showRoutines"
-    | "grouping"
-    | "saved"
-  >,
+  state: Pick<FilterState, "current" | "sort" | "grouping" | "saved">,
 ): boolean =>
   !isDefaultFilterState(state) &&
   !state.saved.some((saved) => sameFilterState(saved, state));
 
 /**
  * 保存済みの絞り込みを適用した状態（#256）。id が undefined なら「条件なし」に戻す
- * （条件・並び順・スレッドの表示設定・まとめ方を既定にする）。保存済みの並び順（#340）と
+ * （条件・並び順・まとめ方を既定にする）。保存済みの並び順（#340）と
  * まとめ方（#537）も復元する。
  * 見つからない id なら、元の状態のまま返す。フィルタパネルとコマンドパレット（#439）で同じ処理を使う。
  */
@@ -722,8 +674,6 @@ export const applySavedFilter = (
       ...state,
       current: emptyFilter(),
       sort: "default",
-      showUnassigned: true,
-      showRoutines: true,
       grouping: DEFAULT_SIDEBAR_GROUPING,
       appliedId: undefined,
     };
@@ -734,8 +684,6 @@ export const applySavedFilter = (
     ...state,
     current: saved.filter,
     sort: saved.sort,
-    showUnassigned: saved.showUnassigned ?? true,
-    showRoutines: saved.showRoutines ?? true,
     grouping: saved.grouping,
     appliedId: saved.id,
   };
