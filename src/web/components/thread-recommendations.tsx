@@ -67,9 +67,10 @@ export const ThreadRecommendedActions = ({
   onOpenFeedbackList?: () => void;
 }) => {
   const [fetchedActions, setActions] = useState<RecommendedAction[]>([]);
-  const actions = fetchedActions.filter(
+  const candidates = fetchedActions.filter(
     (action) => (action.moveToTaskId !== undefined) === (taskId === null),
   );
+  const actions = taskId === null ? candidates.slice(0, 1) : candidates;
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
@@ -332,7 +333,8 @@ export const ThreadRecommendedActions = ({
                     )
                   }
                 >
-                  {running === action.id ? (
+                  {running !== undefined &&
+                  (running === action.id || taskId === null) ? (
                     <Loader2 className="size-4 animate-spin" aria-hidden />
                   ) : action.moveToTaskId === undefined ? (
                     <Play className="size-4" aria-hidden />
@@ -341,6 +343,20 @@ export const ThreadRecommendedActions = ({
                   )}
                   {action.moveToTaskId === undefined ? "実行" : "移動"}
                 </Button>
+                {action.moveToTaskId !== undefined && candidates.length > 1 && (
+                  <DropdownMenu
+                    label="移動先を選ぶ"
+                    icon={<ChevronDown className="size-4" />}
+                    triggerClassName="-ml-1 size-8 shrink-0"
+                    placement="above"
+                    disabled={running !== undefined}
+                    items={candidates.map((candidate) => ({
+                      label: candidate.title,
+                      icon: <MoveRight />,
+                      onSelect: () => void run(candidate, "main"),
+                    }))}
+                  />
+                )}
                 {action.moveToTaskId === undefined && (
                   <DropdownMenu
                     label={`「${action.title}」の実行方法`}

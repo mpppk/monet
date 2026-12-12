@@ -586,17 +586,12 @@ const chatRecommendations = createChatRecommendationService({
       tasks: { id: string; name: string }[];
     };
     const question = conversation.findLast(({ role }) => role === "user")?.text;
-    const task = tasks.find(({ name }) => question?.includes(name));
+    const matches = tasks.filter(({ name }) => question?.includes(name));
     return JSON.stringify({
-      matches:
-        task === undefined
-          ? []
-          : [
-              {
-                taskId: task.id,
-                reason: "会話がこのタスクの作業についてのため。",
-              },
-            ],
+      matches: matches.map((task) => ({
+        taskId: task.id,
+        reason: "会話がこのタスクの作業についてのため。",
+      })),
     });
   },
 });

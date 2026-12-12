@@ -12216,10 +12216,46 @@ test("未所属のスレッドから関連する既存タスクへ推奨アク�
   });
   await expect(move).toBeVisible();
   await expect(unassignedItem(page)).toContainText(question);
+  await expect(main.getByRole("button", { name: "移動先を選ぶ" })).toHaveCount(
+    0,
+  );
   await move.click();
 
   await expect(page).toHaveURL(url);
   await expect(taskItem(page, name)).toContainText(question);
+  await expect(unassignedItem(page)).not.toContainText(question);
+  await expect(move).toHaveCount(0);
+  await expect(main).toContainText(`了解: ${question}`);
+});
+
+test("未所属のスレッドから移動先をメニューで選べる", async ({ page }) => {
+  await open(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const name = "面接資料の準備";
+  await createTask(page, name);
+  await finishEditing(page);
+  const other = "面接日程の確認";
+  await createTask(page, other);
+  await finishEditing(page);
+  await newUnassignedChat(page);
+  const url = page.url();
+  const question = `${name}と${other}の進め方を整理して`;
+  await send(page, question);
+  await expect(main).toContainText(`了解: ${question}`);
+  await idle(page);
+
+  const move = main.getByRole("button", { name: /に移動（スレッド全体）/ });
+  await expect(move).toHaveCount(1);
+  await main.getByRole("button", { name: "移動先を選ぶ" }).click();
+  const items = page.getByRole("menuitem");
+  await expect(items).toHaveCount(2);
+  const first = await items.first().innerText();
+  await expect(move).toHaveAccessibleName(first + "（スレッド全体）");
+  const target = first.includes(name) ? other : name;
+  await items.filter({ hasText: target }).click();
+
+  await expect(page).toHaveURL(url);
+  await expect(taskItem(page, target)).toContainText(question);
   await expect(unassignedItem(page)).not.toContainText(question);
   await expect(move).toHaveCount(0);
   await expect(main).toContainText(`了解: ${question}`);
