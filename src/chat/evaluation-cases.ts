@@ -1,6 +1,4 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { promisify } from "node:util";
 import { z } from "zod";
 import type { ChatRow, MessageRow } from "../db/schema.ts";
 import { restoreWikiReference } from "../wiki/reference-snapshot.ts";
@@ -41,6 +39,7 @@ export type EvaluationSnapshot = {
     tools: string[];
     cwd: string;
     gitCommit: string | null;
+    capturedAtGeneration?: true;
   };
 };
 
@@ -58,21 +57,6 @@ export const evaluationReferencesOf = ({
     title,
     excerpt: referenceExcerpts?.[index] ?? null,
   }));
-
-const execGit = promisify(execFile);
-export const evaluationCommitOf = async (
-  cwd: string,
-): Promise<string | null> => {
-  try {
-    const { stdout } = await execGit("git", ["rev-parse", "--verify", "HEAD"], {
-      cwd,
-      timeout: 2_000,
-    });
-    return stdout.trim();
-  } catch {
-    return null;
-  }
-};
 
 const quotedText = z.object({
   type: z.literal("data-quote"),
@@ -103,16 +87,12 @@ export const evaluationSnapshotOf = ({
   messages,
   answerId,
   environment,
-  task,
-  gitCommit,
   referenceVersionsOf,
 }: {
   chat: ChatRow;
   messages: readonly MessageRow[];
   answerId: string;
   environment: string;
-  task: string;
-  gitCommit: string | null;
   referenceVersionsOf?: Parameters<typeof restoreWikiReference>[2];
 }): EvaluationSnapshot | undefined => {
   const end = messages.findIndex(
@@ -131,6 +111,7 @@ export const evaluationSnapshotOf = ({
     .slice(start + 1, end + 1)
     .map(evaluationMessageOf);
   const metadata = answer.metadata as ChatMessageMetadata | undefined;
+  const conditions = metadata?.evaluationContext;
   const reference = metadata?.wiki?.reference;
   const referenceExcerpts =
     reference === undefined || referenceVersionsOf === undefined
@@ -156,12 +137,13 @@ export const evaluationSnapshotOf = ({
       environment,
       agent: metadata?.agent ?? originalChat.agent,
       model: metadata?.model ?? originalChat.model,
-      task,
+      task: conditions?.task ?? "",
       references: metadata?.wiki?.pages.map(({ title }) => title) ?? [],
       ...(referenceExcerpts === undefined ? {} : { referenceExcerpts }),
       tools: [...tools],
       cwd: chat.cwd,
-      gitCommit,
+      gitCommit: conditions?.gitCommit ?? null,
+      ...(conditions === undefined ? {} : { capturedAtGeneration: true }),
     },
   };
 };
@@ -210,6 +192,7 @@ export const redactEvaluationCase = (
         tools: context.tools.map(text),
         cwd: text(context.cwd),
         gitCommit: context.gitCommit,
+        ...(context.capturedAtGeneration ? { capturedAtGeneration: true } : {}),
       },
     },
   };
