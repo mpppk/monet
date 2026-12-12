@@ -18,6 +18,34 @@ const AGENT_DEFAULTS_KEY = "agent_defaults";
 const PINNED_TASKS_KEY = "pinned_tasks";
 const AUTO_TAGS_KEY = "auto_tags";
 const RELATED_LINK_PATTERNS_KEY = "related_link_patterns";
+const PREVENT_SLEEP_KEY = "prevent_idle_sleep";
+const booleanPreference = (db: Db, key: string) => ({
+  read: (): Result.Result<boolean, DatabaseError> =>
+    Result.try({
+      try: () =>
+        db
+          .select({ value: appState.value })
+          .from(appState)
+          .where(eq(appState.key, key))
+          .get()?.value === true,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  write: (enabled: boolean): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const updatedAt = new Date();
+        db.insert(appState)
+          .values({ key, value: enabled, updatedAt })
+          .onConflictDoUpdate({
+            target: appState.key,
+            set: { value: enabled, updatedAt },
+          })
+          .run();
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+});
 const START_GOAL_ON_CREATE_KEY = "start_goal_on_create";
 
 /** サイドバーでの並び順。先頭が直近にピン留めしたタスク。 */
@@ -225,33 +253,10 @@ export const createPreferencesRepository = (db: Db) => ({
   /**
    * 作成ダイアログでゴール付きのタスクを作ったら、すぐにゴールの実行を始めるか（#402）。既定はオフ。
    */
-  startGoalOnCreate: (): Result.Result<boolean, DatabaseError> =>
-    Result.try({
-      try: () =>
-        db
-          .select({ value: appState.value })
-          .from(appState)
-          .where(eq(appState.key, START_GOAL_ON_CREATE_KEY))
-          .get()?.value === true,
-      catch: (cause) => new DatabaseError({ cause }),
-    }),
-
-  setStartGoalOnCreate: (
-    enabled: boolean,
-  ): Result.Result<void, DatabaseError> =>
-    Result.try({
-      try: () => {
-        const updatedAt = new Date();
-        db.insert(appState)
-          .values({ key: START_GOAL_ON_CREATE_KEY, value: enabled, updatedAt })
-          .onConflictDoUpdate({
-            target: appState.key,
-            set: { value: enabled, updatedAt },
-          })
-          .run();
-      },
-      catch: (cause) => new DatabaseError({ cause }),
-    }),
+  startGoalOnCreate: booleanPreference(db, START_GOAL_ON_CREATE_KEY).read,
+  setStartGoalOnCreate: booleanPreference(db, START_GOAL_ON_CREATE_KEY).write,
+  preventIdleSleep: booleanPreference(db, PREVENT_SLEEP_KEY).read,
+  setPreventIdleSleep: booleanPreference(db, PREVENT_SLEEP_KEY).write,
 
   /** タスクの関連リンクを折りたたむ、アプリ共通の URL パターン（#564）。 */
   relatedLinkPatterns: (): Result.Result<string[], DatabaseError> =>

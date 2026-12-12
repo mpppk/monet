@@ -159,15 +159,21 @@ const TaskEventsSection = ({
   );
 };
 
-/**
- * 「タスク作成時に作業を開始」（#402・#483・#607）。オンなら、タスクを作った直後に
- * 推奨アクションを作り、その 1 件目を新しいスレッドで自動実行する。
- */
-const StartGoalOnCreateSettings = ({
+const BooleanSettings = ({
   api,
+  heading,
+  label,
+  help,
+  read,
+  write,
   open,
 }: {
   api: ApiClient;
+  heading: string;
+  label: string;
+  help: string;
+  read: "startGoalOnCreate" | "preventIdleSleep";
+  write: "setStartGoalOnCreate" | "setPreventIdleSleep";
   open: boolean;
 }) => {
   const [enabled, setEnabled] = useState<boolean>();
@@ -179,16 +185,15 @@ const StartGoalOnCreateSettings = ({
     if (!open) return;
     setError(undefined);
     const started = changes.current;
-    api.preferences
-      .startGoalOnCreate()
+    api.preferences[read]()
       .then((loaded) => {
         if (changes.current === started) setEnabled(loaded);
       })
       .catch(() => setError("設定を読み込めませんでした。"));
-  }, [api, open]);
+  }, [api, open, read]);
   return (
-    <section aria-label="タスクの作成" className="grid gap-2 text-sm">
-      <h3 className="font-medium">タスクの作成</h3>
+    <section aria-label={heading} className="grid gap-2 text-sm">
+      <h3 className="font-medium">{heading}</h3>
       <div className="flex items-center gap-1.5">
         <label className="flex items-center gap-2">
           <input
@@ -203,20 +208,16 @@ const StartGoalOnCreateSettings = ({
               changes.current += 1;
               setEnabled(next);
               setError(undefined);
-              api.preferences
-                .setStartGoalOnCreate({ enabled: next })
-                .catch(() => {
-                  setEnabled(previous);
-                  setError("設定を保存できませんでした。");
-                });
+              api.preferences[write]({ enabled: next }).catch(() => {
+                setEnabled(previous);
+                setError("設定を保存できませんでした。");
+              });
             }}
           />
-          タスク作成時に作業を開始
+          {label}
         </label>
-        <HelpTooltip label="タスク作成時に作業を開始" descriptionId={helpId}>
-          タスクを作成すると、自動で推奨アクションを作り、その 1
-          件目を新しいスレッドで実行します（画面・MCP・URL
-          自動入力のどれから作っても動きます）。
+        <HelpTooltip label={label} descriptionId={helpId}>
+          {help}
         </HelpTooltip>
       </div>
       {error !== undefined && (
@@ -773,7 +774,24 @@ export const GeneralSettingsDialog = ({
       open={open}
       environments={environments}
     />
-    <StartGoalOnCreateSettings api={api} open={open} />
+    <BooleanSettings
+      api={api}
+      open={open}
+      heading="タスクの作成"
+      label="タスク作成時に作業を開始"
+      help="タスクを作成すると、自動で推奨アクションを作り、その 1 件目を新しいスレッドで実行します（画面・MCP・URL 自動入力のどれから作っても動きます）。"
+      read="startGoalOnCreate"
+      write="setStartGoalOnCreate"
+    />
+    <BooleanSettings
+      api={api}
+      open={open}
+      heading="スリープ（macOS）"
+      label="回答の生成中は Mac のスリープを防ぐ"
+      help="承認や質問への回答を待つ間も含め、生成中の会話がある間はアイドルスリープを防ぎます。画面の消灯や、ノート PC の蓋を閉じたときのスリープは防げません。"
+      read="preventIdleSleep"
+      write="setPreventIdleSleep"
+    />
     <TaskEventsSection api={api} open={open} />
     <AutoBackupSection api={api} open={open} />
     <DialogFooter>
