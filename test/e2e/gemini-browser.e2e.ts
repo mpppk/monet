@@ -38,14 +38,42 @@ test("質問の本文をコピーして Gemini を開き、失敗時は下書き
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     question,
   );
-  await expect(input).toHaveValue(question);
+  await expect(input).toHaveValue("");
+  const link = main.getByRole("link", { name: /Gemini で質問しました/ });
+  await expect(link).toHaveAttribute("href", url);
+  await page.evaluate(() => navigator.clipboard.writeText("上書き"));
+  await main.getByText("質問をコピー", { exact: true }).click();
+  await expect(main.getByText("コピーしました", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    question,
+  );
+  const field = main.getByLabel("Gemini の会話の URL");
+  await field.fill("https://example.org/app/123");
+  await field.press("Enter");
+  await expect(
+    main.getByText("Gemini の会話の URL を入力してください。"),
+  ).toBeVisible();
+  await field.fill(`${url}/abc123`);
+  await field.press("Enter");
+  await expect(link).toHaveAttribute("href", `${url}/abc123`);
   const chatId = new URL(page.url()).pathname.split("/").at(-1);
   const result = await page.request.post("/orpc/chats/get", {
     headers: { Authorization: "Bearer e2e-token" },
     data: { json: { id: chatId } },
   });
   expect(result.ok()).toBe(true);
-  expect((await result.json()).json.messages).toEqual([]);
+  expect((await result.json()).json.messages).toMatchObject([
+    {
+      role: "assistant",
+      parts: [
+        {
+          type: "data-gemini-question",
+          data: { question, url: `${url}/abc123` },
+        },
+      ],
+    },
+  ]);
+  await input.fill(question);
 
   await page.evaluate(() => {
     const original = window.open;
@@ -79,6 +107,8 @@ test("質問の本文をコピーして Gemini を開き、失敗時は下書き
     main.getByRole("button", { name: "送信", exact: true }),
   ).toBeEnabled();
   await expect(input).toHaveValue(question);
+  await page.reload();
+  await expect(link).toHaveAttribute("href", `${url}/abc123`);
 });
 
 test("タスク概要の最初の質問も Gemini に引き渡せる（#677）", async ({
@@ -116,8 +146,9 @@ test("タスク概要の最初の質問も Gemini に引き渡せる（#677）",
   ]);
   await expect(tab).toHaveURL(url);
   await tab.close();
-  await expect(composer.getByRole("status")).toContainText("貼り付けて送信");
-  await expect(page.getByText("まだスレッドがありません。")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Gemini で質問しました/ }),
+  ).toContainText("手順を確認する");
 });
 
 test("Gemini に HEAD までの全文・要約を渡し、元の AI に戻せる（#766）", async ({
@@ -171,5 +202,5 @@ test("Gemini に HEAD までの全文・要約を渡し、元の AI に戻せる
   expect(text).not.toContain("後の質問");
   expect(text.endsWith("# 今回の質問\n\n別の意見は？")).toBe(true);
   await agent.selectOption("claude-code");
-  await expect(input).toHaveValue("別の意見は？");
+  await expect(input).toHaveValue("");
 });

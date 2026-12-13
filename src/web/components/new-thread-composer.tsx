@@ -183,6 +183,13 @@ export const NewThreadComposer = ({
         // 画面を移っても、タスクごとに書きかけを残す（#490）
         draftKey={taskDraftKey(taskId)}
         slashCommands={slashCommands}
+        geminiApi={api}
+        onGemini={async (input) => {
+          const chat = await api.chats.create({ taskId });
+          await api.chat.recordGemini({ ...input, chatId: chat.id });
+          markComposing(chat.id);
+          onStarted(chat.id);
+        }}
         gemini={gemini}
         slashMenuPlacement="below"
         toolbar={

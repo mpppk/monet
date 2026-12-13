@@ -80,6 +80,7 @@ import {
   isClaudeResumeAnchorMissing,
   toUserErrorMessage,
 } from "./error-messages.ts";
+import type { GeminiQuestion } from "./gemini-question.ts";
 import { gitCommitOf } from "./git-commit.ts";
 import {
   isWikiPageQuote,
@@ -211,6 +212,7 @@ export type ChatDataParts = {
   "note-ref": NoteRefData;
   /** 分岐から取り込んだ要約（#481。要約だけを持つ assistant のメッセージとして保存する）。 */
   "branch-summary": BranchSummaryData;
+  "gemini-question": GeminiQuestion;
 };
 
 export type ChatUIMessage = UIMessage<ChatMessageMetadata, ChatDataParts>;
