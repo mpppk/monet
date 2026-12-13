@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { readUIMessageStream, streamText, type UIMessage } from "ai";
-import { createClaudeCode, PROVIDER_NAME } from "../../src/provider/index.ts";
+import {
+  createClaudeCode,
+  PROVIDER_NAME,
+  type QueryFunction,
+} from "../../src/provider/index.ts";
+import { createSteeringInput } from "../../src/provider/steering.ts";
 import { createFakeQuery, loadFixture } from "./fake-query.ts";
 
 const setup = async (fixture: string) => {
@@ -289,5 +295,53 @@ describe("doStream", () => {
         ],
       }),
     ).rejects.toMatchObject({ name: "NoUserMessageError" });
+  });
+});
+
+describe("差し込みの SDK イベント", () => {
+  test("取り込みを確認してから中断の結果を飛ばし、最後の結果で入力を閉じる", async () => {
+    const lifecycle = await loadFixture("steering");
+    const recorded = await loadFixture("text-partial");
+    const result = recorded.find((message) => message.type === "result");
+    if (result?.type !== "result") throw new Error("result の記録がありません");
+    const accepted: string[] = [];
+    const steering = createSteeringInput((message) =>
+      accepted.push(message.id),
+    );
+    const query: QueryFunction = ({ prompt, options }) =>
+      (async function* () {
+        expect(options?.extraArgs?.["replay-user-messages"]).toBeNull();
+        if (typeof prompt === "string") throw new Error("入力が開いていません");
+        const iterator = prompt[Symbol.asyncIterator]();
+        await iterator.next();
+        expect(
+          steering.offer({ id: "reservation", text: "続けて調べて" }),
+        ).toBe(true);
+        const sent = await iterator.next();
+        expect(sent.value?.message.content).toBe("続けて調べて");
+        const [queued, started, completed] = lifecycle.map((line) => ({
+          ...line,
+          command_uuid: sent.value?.uuid,
+        })) as SDKMessage[];
+        if (!queued || !started || !completed)
+          throw new Error("差し込みの記録がありません");
+        yield queued;
+        expect(accepted).toEqual([]);
+        yield { ...result, terminal_reason: "aborted_tools" } as SDKMessage;
+        expect(steering.isOpen()).toBe(true);
+        yield started;
+        expect(accepted).toEqual(["reservation"]);
+        yield completed;
+        yield result;
+        expect((await iterator.next()).done).toBe(true);
+      })();
+    const model = createClaudeCode({ query, steering })("haiku");
+    const { stream } = await model.doStream({
+      prompt: [{ role: "user", content: [{ type: "text", text: prompt }] }],
+    });
+    const parts = await collectParts(stream);
+    expect(parts.filter((part) => part.type === "finish")).toHaveLength(1);
+    expect(parts.some((part) => part.type === "error")).toBe(false);
+    expect(steering.pending()).toEqual([]);
   });
 });

@@ -688,6 +688,18 @@ const MessageView = ({
           slackDraftCard(part, draft)
         );
       }
+      case "data-steer":
+        return (
+          <div
+            key={part.data.id}
+            className="rounded-md border bg-muted/40 px-3 py-2 text-sm"
+          >
+            <p className="text-muted-foreground text-xs">
+              差し込んだメッセージ
+            </p>
+            <p className="whitespace-pre-wrap break-words">{part.data.text}</p>
+          </div>
+        );
       case "data-approval":
         // 承認待ちのカードは回答を閉じても操作できる位置に出す。
         return part.data.status === "pending" ? null : part.data.toolName ===
@@ -809,9 +821,13 @@ const MessageView = ({
     });
   };
   // 正常に終わった回答は、途中のコメントとツールの実行を「作業の経過」に畳み、最終回答を出す（#300）
+  const hasSteering = message.parts.some((part) => part.type === "data-steer");
   const finalStart = finalAnswerStart(
     message.parts,
-    !streaming && !interrupted && message.metadata?.aborted !== true,
+    !hasSteering &&
+      !streaming &&
+      !interrupted &&
+      message.metadata?.aborted !== true,
   );
   const work =
     finalStart === undefined ? [] : message.parts.slice(0, finalStart);
@@ -896,7 +912,7 @@ const MessageView = ({
               {message.metadata?.aborted === true && "・中断"}
             </p>
           )}
-          {isLast && canAct && (
+          {isLast && canAct && !hasSteering && (
             <Button
               variant="ghost"
               size="sm"
@@ -3716,6 +3732,7 @@ export const ChatView = ({
                   queue.track(sent.id);
                 })
               }
+              onSteer={(id) => queueAction(() => api.queue.steer({ id }))}
               onResume={() =>
                 queueAction(() => api.queue.resume({ chatId: chat.id }))
               }

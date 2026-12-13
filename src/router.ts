@@ -3921,6 +3921,7 @@ export const router = {
         );
         return {
           paused,
+          canSteer: context.chatService.canSteer(chat.id),
           /** サーバで生成中か（予約が送られて始まった生成を画面に映すため）。 */
           active:
             chat.status === "running" || chat.status === "awaiting_approval",
@@ -4008,6 +4009,22 @@ export const router = {
         context.queueDispatcher.sendNow(input.chatId, item.id);
         return { id: item.id };
       }),
+    /** 送信待ちの予約を、生成中の回答に差し込む。 */
+    steer: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const accepted = await unwrapForOrpc(
+          context.chatService.steer(input.id),
+          ERROR_CODES,
+        );
+        if (!accepted) {
+          throw new ORPCError("CONFLICT", {
+            message:
+              "生成中の Claude Code の回答には、本文だけの予約を差し込めます。",
+          });
+        }
+        return { id: input.id };
+      }),
     /** 送信待ちの予約を先に送る。生成中・承認待ちなら現在の回答を止める。 */
     sendItemNow: base
       .input(z.object({ id: z.string().min(1) }))
@@ -4069,14 +4086,22 @@ export const router = {
     remove: base
       .input(z.object({ id: z.string().min(1) }))
       .handler(async ({ context, input }) => {
-        await unwrapForOrpc(context.queue.remove(input.id), ERROR_CODES);
+        await unwrapForOrpc(context.queue.remove(input.id, true), ERROR_CODES);
         return { id: input.id };
       }),
     /** 保留（送信済みか分からない）の予約を、送信待ちに戻す。 */
     release: base
       .input(z.object({ id: z.string().min(1) }))
       .handler(async ({ context, input }) => {
-        await unwrapForOrpc(context.queue.get(input.id), ERROR_CODES);
+        const item = await unwrapForOrpc(
+          context.queue.get(input.id),
+          ERROR_CODES,
+        );
+        if (item.status !== "held") {
+          throw new ORPCError("CONFLICT", {
+            message: "保留中の予約だけを戻せます。",
+          });
+        }
         await unwrapForOrpc(
           context.queue.setStatus(input.id, "pending"),
           ERROR_CODES,

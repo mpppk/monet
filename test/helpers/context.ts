@@ -207,6 +207,7 @@ export const createTestContext = (
   const chatService = createChatService({
     chats,
     registry,
+    queue,
     approvals,
     onAnswerUsage: usageRecorder.recordAnswer,
     sessionReader: sessions.reader,

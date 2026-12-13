@@ -1,0 +1,3 @@
+{"type":"command_lifecycle","state":"queued","command_uuid":"steered-message"}
+{"type":"command_lifecycle","state":"started","command_uuid":"steered-message"}
+{"type":"command_lifecycle","state":"completed","command_uuid":"steered-message"}

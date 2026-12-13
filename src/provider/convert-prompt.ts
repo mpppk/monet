@@ -155,6 +155,7 @@ export const toQueryPrompt = (
 export const holdOpen = (
   prompt: string | AsyncIterable<SDKUserMessage>,
   until: Promise<void>,
+  additional?: AsyncIterable<SDKUserMessage>,
 ): AsyncIterable<SDKUserMessage> => ({
   async *[Symbol.asyncIterator]() {
     if (typeof prompt === "string") {
@@ -166,6 +167,7 @@ export const holdOpen = (
     } else {
       yield* prompt;
     }
+    if (additional !== undefined) yield* additional;
     await until;
   },
 });

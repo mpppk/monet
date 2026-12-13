@@ -29,6 +29,16 @@ const requireItem = (
     ? Result.fail(new QueuedMessageNotFoundError({ id }))
     : Result.succeed(row);
 
+const sentMessage = (chatId: string, id: string) =>
+  and(
+    eq(messages.chatId, chatId),
+    sql`(${messages.id} = ${id} OR EXISTS (
+      SELECT 1 FROM json_each(${messages.parts}) AS part
+      WHERE json_extract(part.value, '$.type') = 'data-steer'
+        AND json_extract(part.value, '$.data.id') = ${id}
+    ))`,
+  );
+
 /** 予約したメッセージ（#102）の永続化。 */
 export const createQueueRepository = (db: Db) => ({
   /** 会話の予約（送る順）。 */
@@ -215,6 +225,22 @@ export const createQueueRepository = (db: Db) => ({
       Result.andThen((row) => requireItem(row, id)),
     ),
 
+  claimPending: (id: string): Result.Result<boolean, DatabaseError> =>
+    run(
+      () =>
+        db
+          .update(queuedMessages)
+          .set({ status: "sending", updatedAt: new Date() })
+          .where(
+            and(
+              eq(queuedMessages.id, id),
+              eq(queuedMessages.status, "pending"),
+            ),
+          )
+          .returning({ id: queuedMessages.id })
+          .get() !== undefined,
+    ),
+
   setStatus: (
     id: string,
     status: QueueStatus,
@@ -228,6 +254,7 @@ export const createQueueRepository = (db: Db) => ({
 
   remove: (
     id: string,
+    unlessSending = false,
   ): Result.Result<
     QueuedMessageRow,
     QueuedMessageNotFoundError | DatabaseError
@@ -236,7 +263,14 @@ export const createQueueRepository = (db: Db) => ({
       run(() =>
         db
           .delete(queuedMessages)
-          .where(eq(queuedMessages.id, id))
+          .where(
+            and(
+              eq(queuedMessages.id, id),
+              unlessSending
+                ? inArray(queuedMessages.status, ["pending", "held"])
+                : undefined,
+            ),
+          )
           .returning()
           .get(),
       ),
@@ -305,9 +339,7 @@ export const createQueueRepository = (db: Db) => ({
             tx
               .select({ id: messages.id })
               .from(messages)
-              .where(
-                and(eq(messages.chatId, item.chatId), eq(messages.id, item.id)),
-              )
+              .where(sentMessage(item.chatId, item.id))
               .get() !== undefined;
           if (sent) {
             tx.delete(queuedMessages)
