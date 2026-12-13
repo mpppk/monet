@@ -1,7 +1,16 @@
 export const GEMINI_HOME = "https://gemini.google.com/app";
 
+const GEMINI_CONVERSATION_RE =
+  /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/([\w-]+)$/;
+
 export const isGeminiConversation = (url: string): boolean =>
-  /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[\w-]+$/.test(url);
+  GEMINI_CONVERSATION_RE.test(url);
+
+/** Gemini の会話 URL から会話 ID を取り出す（/u/<n>/ の有無・クエリ・ハッシュを吸収する。#791）。 */
+export const geminiConversationId = (url: string): string | null => {
+  const withoutQuery = url.trim().split(/[?#]/)[0] ?? "";
+  return GEMINI_CONVERSATION_RE.exec(withoutQuery)?.[1] ?? null;
+};
 
 export type GeminiQuestion = {
   question: string;

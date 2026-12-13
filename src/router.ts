@@ -126,7 +126,11 @@ import { routineInput, routineScheduleInput } from "./routine/input.ts";
 import { nextRoutineOccurrence } from "./routine/schedule.ts";
 import type { RoutineScheduler } from "./routine/scheduler.ts";
 import { SEARCH_KINDS } from "./search/filters.ts";
-import { canFocusChromeTab, focusChromeTab } from "./server/chrome-focus.ts";
+import {
+  canFocusChromeTab,
+  focusChromeTab,
+  focusGeminiConversationTab,
+} from "./server/chrome-focus.ts";
 import {
   openGeminiTab,
   stopTrackingGeminiMessage,
@@ -1231,6 +1235,12 @@ export const router = {
       .input(z.object({ tabId: z.int().positive() }))
       .handler(async ({ input }) => {
         const result = await focusChromeTab(input.tabId);
+        return Result.isFailure(result) ? ("failed" as const) : result.value;
+      }),
+    focusGeminiTab: base
+      .input(z.object({ url: z.string().trim().refine(isGeminiConversation) }))
+      .handler(async ({ input }) => {
+        const result = await focusGeminiConversationTab(input.url);
         return Result.isFailure(result) ? ("failed" as const) : result.value;
       }),
   },
