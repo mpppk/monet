@@ -197,6 +197,7 @@ export type RouterContext = {
   /** 推奨アクションへのフィードバック（#611）。 */
   recommendationFeedback: RecommendationFeedbackRepository;
   preferences: PreferencesRepository;
+  onPreventIdleSleep?: (enabled: boolean) => void;
   routines?:
     | { repository: RoutineRepository; scheduler: RoutineScheduler }
     | undefined;
@@ -3512,6 +3513,18 @@ export const router = {
           ERROR_CODES,
         ),
       ),
+    preventIdleSleep: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.preventIdleSleep(), ERROR_CODES),
+    ),
+    setPreventIdleSleep: base
+      .input(z.object({ enabled: z.boolean() }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.preferences.setPreventIdleSleep(input.enabled),
+          ERROR_CODES,
+        );
+        context.onPreventIdleSleep?.(input.enabled);
+      }),
     /** タスク作成時に推奨アクションの自動実行を始めるか（#402・#483・#607）。 */
     startGoalOnCreate: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.startGoalOnCreate(), ERROR_CODES),

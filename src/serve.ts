@@ -128,6 +128,7 @@ import {
   notifyWithOsascript,
 } from "./server/answer-notification.ts";
 import { cleanupChromeReturnTabs } from "./server/chrome-return-tab-cleanup.ts";
+import { createIdleSleepGuard } from "./server/idle-sleep.ts";
 import {
   findInstalledPwa,
   type InstalledPwa,
@@ -249,7 +250,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       console.warn(`${found.error.message} 通常のブラウザで開きます。`);
     }
   }
-  const registry = new RunnerRegistry();
+  const idleSleep = createIdleSleepGuard();
+  const registry = new RunnerRegistry({ onCount: idleSleep.setCount });
   let monetOrigin = "";
   let stopChromeReturnTabs: (() => void) | undefined;
   let stopRoutines: (() => void) | undefined;
@@ -849,6 +851,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       refreshTaskCompaction = autoCompaction.refreshTask;
       const preferences = createPreferencesRepository(db);
+      const preventSleep = preferences.preventIdleSleep();
+      if (Result.isSuccess(preventSleep))
+        idleSleep.setEnabled(preventSleep.value);
       const routineScheduler = createRoutineScheduler({
         repository: routineRepository,
         chats,
@@ -1179,6 +1184,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             recommendationFeedback,
             evaluationCases,
             preferences,
+            onPreventIdleSleep: idleSleep.setEnabled,
             autoStarts,
             tags: tagRepository,
             onTaskCreated: taskCreation.mark,
@@ -1291,6 +1297,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
   installShutdownHandlers({
     hasActiveSessions: () => registry.runningChatIds().length > 0,
     shutdown: async () => {
+      idleSleep.shutdown();
       stopAutoBackup?.();
       stopRoutines?.();
       stopChromeReturnTabs?.();
