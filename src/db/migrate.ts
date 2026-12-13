@@ -177,6 +177,9 @@ import threadRequests from "./migrations/0061_thread_requests.sql" with {
 import recommendationHistoryFailure from "./migrations/0062_recommendation_history_failure.sql" with {
   type: "text",
 };
+import readonlyViews from "./migrations/0063_readonly_views.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -258,6 +261,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
     name: "0062_recommendation_history_failure",
     sql: recommendationHistoryFailure,
   },
+  { name: "0063_readonly_views", sql: readonlyViews },
 ];
 
 /**

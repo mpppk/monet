@@ -51,6 +51,7 @@ describe("Skills over MCP で monet のスキルを配る", () => {
     expect(
       listing.skills.map((s) => [s.uri, s.frontmatter.name]).sort(),
     ).toEqual([
+      ["skill://monet/db/SKILL.md", "db"],
       ["skill://monet/tasks/SKILL.md", "tasks"],
       ["skill://monet/wiki/SKILL.md", "wiki"],
     ]);
@@ -77,6 +78,7 @@ describe("Skills over MCP で monet のスキルを配る", () => {
   test("サーバの説明から、スキルの URI を辿れる", () => {
     expect(DESKTOP_TOOL_INSTRUCTIONS).toContain("skill://monet/tasks/SKILL.md");
     expect(DESKTOP_TOOL_INSTRUCTIONS).toContain("skill://monet/wiki/SKILL.md");
+    expect(DESKTOP_TOOL_INSTRUCTIONS).toContain("skill://monet/db/SKILL.md");
   });
 
   test("スキルを渡さなければ、拡張は宣言せずツールだけを公開する", async () => {
@@ -104,6 +106,7 @@ describe("Skills over MCP で monet のスキルを配る", () => {
       expect(skills.supported).toBe(true);
       const listing = await skills.list();
       expect(listing.skills.map((s) => s.frontmatter.name).sort()).toEqual([
+        "db",
         "tasks",
         "wiki",
       ]);
