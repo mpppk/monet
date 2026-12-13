@@ -311,16 +311,24 @@ export const createEnvironmentContext = (deps: {
 }) => {
   return ({
     taskId,
+    environmentId,
     cwd,
   }: {
-    taskId: string;
+    taskId?: string | null | undefined;
+    environmentId?: string | null | undefined;
     /** スレッドの作業ディレクトリ。無ければ環境の先頭のディレクトリ。 */
     cwd?: string | undefined;
   }): string => {
-    const environmentId = deps.environmentIdOf(taskId);
+    const resolvedEnvironmentId =
+      taskId != null
+        ? (() => {
+            const fromTask = deps.environmentIdOf(taskId);
+            return Result.isSuccess(fromTask) ? fromTask.value : null;
+          })()
+        : (environmentId ?? null);
     const environment =
-      Result.isSuccess(environmentId) && environmentId.value !== null
-        ? deps.getEnvironment(environmentId.value)
+      resolvedEnvironmentId !== null
+        ? deps.getEnvironment(resolvedEnvironmentId)
         : undefined;
     const row =
       environment !== undefined && Result.isSuccess(environment)

@@ -103,7 +103,10 @@ export type ChatExchange = {
 
 /** 提案の材料。 */
 export type ChatRecommendationSource = {
-  task: Pick<TaskRow, "name" | "description" | "status" | "progressNote">;
+  task?:
+    | Pick<TaskRow, "name" | "description" | "status" | "progressNote">
+    | null
+    | undefined;
   /** 古い順。 */
   exchanges: readonly ChatExchange[];
   /** 環境の指示の `<environment>` ブロック（#485）。無ければ空か省略。 */
@@ -127,19 +130,25 @@ export const buildChatRecommendationPrompt = ({
   environment,
 }: ChatRecommendationSource): string =>
   [
-    "次のタスクと会話について、この会話の続きとして次に AI に依頼するとよい作業を提案してください。",
+    task == null
+      ? "次の会話について、この会話の続きとして次に AI に依頼するとよい作業を提案してください。"
+      : "次のタスクと会話について、この会話の続きとして次に AI に依頼するとよい作業を提案してください。",
     "<chat-recommendation>",
     ...(environment === undefined || environment === ""
       ? []
       : [neutralize(environment)]),
-    "<task>",
-    `名前: ${block(task.name)}`,
-    `状態: ${TASK_STATUS_LABELS[task.status]}`,
-    "説明:",
-    block(task.description),
-    "進捗メモ:",
-    block(task.progressNote),
-    "</task>",
+    ...(task == null
+      ? []
+      : [
+          "<task>",
+          `名前: ${block(task.name)}`,
+          `状態: ${TASK_STATUS_LABELS[task.status]}`,
+          "説明:",
+          block(task.description),
+          "進捗メモ:",
+          block(task.progressNote),
+          "</task>",
+        ]),
     "<conversation>",
     ...(exchanges.length === 0
       ? ["（まだやりとりはありません）"]
@@ -231,6 +240,8 @@ export const createChatRecommendationRepository = (db: Db) => ({
       record?: boolean;
       model?: string | null;
       promptVersion?: string | null;
+      historyActions?: RecommendedAction[];
+      historyBasis?: string;
     } = {},
   ): Result.Result<void, DatabaseError> =>
     run(() => {
@@ -257,8 +268,84 @@ export const createChatRecommendationRepository = (db: Db) => ({
               kind: "chat",
               taskId: chat?.taskId ?? null,
               chatId,
-              basis,
-              actions,
+              basis: options.historyBasis ?? basis,
+              actions: options.historyActions ?? actions,
+              model,
+              promptVersion,
+              generatedAt,
+            })
+            .run();
+        }
+      });
+    }),
+
+  /**
+   * 未所属スレッドの移動候補または通常候補の片方だけを原子的に差し替えて保存する（#786）。
+   * もう一方の候補と材料の印（basis）を保持し、並列更新でも上書き消失させない。
+   */
+  saveUnassignedPart: (
+    chatId: string,
+    part: "move" | "normal",
+    partActions: RecommendedAction[],
+    partBasis: string,
+    options: {
+      record?: boolean;
+      model?: string | null;
+      promptVersion?: string | null;
+    } = {},
+  ): Result.Result<void, DatabaseError> =>
+    run(() => {
+      const generatedAt = new Date();
+      db.transaction((tx) => {
+        const current = tx
+          .select()
+          .from(chatRecommendations)
+          .where(eq(chatRecommendations.chatId, chatId))
+          .get();
+        const prevBasis = decodeUnassignedBasis(current?.basis);
+        const prevMove =
+          current?.actions.filter(
+            (action) => action.moveToTaskId !== undefined,
+          ) ?? [];
+        const prevNormal =
+          current?.actions.filter(
+            (action) => action.moveToTaskId === undefined,
+          ) ?? [];
+        const nextMove = part === "move" ? partActions : prevMove;
+        const nextNormal = part === "normal" ? partActions : prevNormal;
+        const nextActions = [...nextMove, ...nextNormal];
+        const nextBasis = encodeUnassignedBasis({
+          move: part === "move" ? partBasis : prevBasis.move,
+          normal: part === "normal" ? partBasis : prevBasis.normal,
+        });
+        tx.insert(chatRecommendations)
+          .values({
+            chatId,
+            actions: nextActions,
+            basis: nextBasis,
+            generatedAt,
+          })
+          .onConflictDoUpdate({
+            target: chatRecommendations.chatId,
+            set: { actions: nextActions, basis: nextBasis, generatedAt },
+          })
+          .run();
+        if (options.record === true) {
+          const chat = tx
+            .select({ taskId: chats.taskId })
+            .from(chats)
+            .where(eq(chats.id, chatId))
+            .get();
+          const model = options.model?.trim() || null;
+          const promptVersion = options.promptVersion?.trim() || null;
+          tx.insert(recommendationHistory)
+            .values({
+              id: crypto.randomUUID(),
+              kind: "chat",
+              taskId: chat?.taskId ?? null,
+              chatId,
+              basis: partBasis,
+              actions: partActions,
               model,
               promptVersion,
               generatedAt,
@@ -348,6 +435,50 @@ const basisOf = (
     )
     .digest("hex");
 
+/** 未所属スレッドの通常の推奨アクションの材料の印（#786）。 */
+const unassignedNormalBasisOf = (
+  latestMessageId: string | null,
+  latestMessageText: string,
+  environment: string,
+): string =>
+  `unassigned-normal:${createHash("sha256")
+    .update(
+      JSON.stringify([
+        latestMessageId,
+        latestMessageText,
+        ...(environment === "" ? [] : [hashOf(environment)]),
+      ]),
+    )
+    .digest("hex")}`;
+
+type UnassignedBasis = { move: string; normal: string };
+
+const UNASSIGNED_BASIS_PREFIX = "unassigned:";
+
+const encodeUnassignedBasis = (basis: UnassignedBasis): string =>
+  `${UNASSIGNED_BASIS_PREFIX}${JSON.stringify(basis)}`;
+
+const decodeUnassignedBasis = (basis: string | undefined): UnassignedBasis => {
+  if (basis === undefined) return { move: "", normal: "" };
+  if (basis.startsWith(UNASSIGNED_BASIS_PREFIX)) {
+    try {
+      const parsed = JSON.parse(
+        basis.slice(UNASSIGNED_BASIS_PREFIX.length),
+      ) as Partial<UnassignedBasis>;
+      return {
+        move: typeof parsed.move === "string" ? parsed.move : "",
+        normal: typeof parsed.normal === "string" ? parsed.normal : "",
+      };
+    } catch {
+      return { move: "", normal: "" };
+    }
+  }
+  if (basis.startsWith("created:") || basis.startsWith("move:")) {
+    return { move: basis, normal: "" };
+  }
+  return { move: "", normal: "" };
+};
+
 export type ChatRecommendations = TaskRecommendations;
 export type ThreadMoveSuggestion = { taskId: string; reason?: string };
 
@@ -378,7 +509,11 @@ export const createChatRecommendationService = (deps: {
    * 省略すると渡さない。
    */
   environmentOf?:
-    | ((params: { taskId: string; cwd: string }) => string)
+    | ((params: {
+        taskId?: string | null | undefined;
+        environmentId?: string | null | undefined;
+        cwd: string;
+      }) => string)
     | undefined;
   onError?: (error: unknown) => void;
 }) => {
@@ -392,15 +527,16 @@ export const createChatRecommendationService = (deps: {
     deps.onError ??
     ((error: unknown) =>
       console.warn("スレッドの推奨アクションを作れませんでした:", error));
-  /** 作っている最中の会話（同じ会話で同時に作らない）。 */
+  /** 作っている最中のジョブ（キーごと。未所属では移動候補と通常候補を独立に管理）。 */
   const running = new Map<string, Promise<void>>();
   /**
-   * 生成に失敗した材料の印（会話ごと）。同じ材料でポーリングのたびに再実行し続けないようにする。
+   * 生成に失敗した材料の印（ジョブキーごと）。同じ材料でポーリングのたびに再実行し続けないようにする。
    * やりとりかタスク情報が変われば印も変わるので、そのときは作り直す。
    */
   const failedBases = new Map<string, string>();
 
   const start = (
+    runKey: string,
     chatId: string,
     basis: string,
     request: {
@@ -408,11 +544,19 @@ export const createChatRecommendationService = (deps: {
       prompt: string;
       version: string | null;
       parse: (output: string) => RecommendedAction[] | undefined;
+      save?: (
+        actions: RecommendedAction[],
+        meta: {
+          record: true;
+          model: string | null;
+          promptVersion: string | null;
+        },
+      ) => Result.Result<void, DatabaseError>;
     },
     actions: RecommendedAction[],
   ): ChatRecommendations => {
-    if (running.has(chatId)) return { actions, generating: true };
-    if (failedBases.get(chatId) === basis)
+    if (running.has(runKey)) return { actions, generating: true };
+    if (failedBases.get(runKey) === basis)
       return { actions, generating: false };
 
     const job = (async () => {
@@ -425,36 +569,63 @@ export const createChatRecommendationService = (deps: {
         const parsed = request.parse(output);
         if (parsed === undefined)
           throw new Error("推奨アクションの出力を読めませんでした。");
-        const saved = deps.repository.save(chatId, parsed, basis, {
-          record: true,
+        const meta = {
+          record: true as const,
           model,
           promptVersion: request.version,
-        });
+        };
+        const saved =
+          request.save !== undefined
+            ? request.save(parsed, meta)
+            : deps.repository.save(chatId, parsed, basis, meta);
         if (Result.isFailure(saved)) throw saved.error;
-        failedBases.delete(chatId);
+        failedBases.delete(runKey);
       } catch (error) {
-        failedBases.set(chatId, basis);
+        failedBases.set(runKey, basis);
         onError(error);
       }
-    })().finally(() => running.delete(chatId));
-    running.set(chatId, job);
+    })().finally(() => running.delete(runKey));
+    running.set(runKey, job);
     return { actions, generating: true };
   };
 
   const getUnassigned = (
-    chatId: string,
-    groupId: string,
-    exchanges: readonly ChatExchange[],
+    chat: {
+      id: string;
+      groupId: string;
+      environmentId: string | null;
+      cwd: string;
+    },
+    history: {
+      exchanges: readonly ChatExchange[];
+      latestMessageId: string | null;
+      latestMessageText: string;
+    },
     stored: { basis: string; actions: RecommendedAction[] } | undefined,
   ): Result.Result<ChatRecommendations, DatabaseError> =>
     Result.pipe(
       deps.repository.moveTargets(),
       Result.andThen((targets) => {
+        const chatId = chat.id;
+        const storedBasis = decodeUnassignedBasis(stored?.basis);
+        const storedMove =
+          stored?.actions.filter(
+            (action) => action.moveToTaskId !== undefined,
+          ) ?? [];
+        const storedNormal =
+          stored?.actions.filter(
+            (action) => action.moveToTaskId === undefined,
+          ) ?? [];
+
+        // 1. タスクへの移動候補（このスレッドから作成したタスク優先 → 既存タスク照合）
+        const moveKey = `move:${chatId}`;
+        let moveActions: RecommendedAction[] = [];
+        let moveGenerating = false;
         const createdHere = targets
-          .filter((task) => task.createdFromGroupId === groupId)
+          .filter((task) => task.createdFromGroupId === chat.groupId)
           .slice(0, MAX_RECOMMENDED_ACTIONS);
         if (createdHere.length > 0) {
-          const basis = `created:${hashOf(
+          const moveBasis = `created:${hashOf(
             JSON.stringify(
               createdHere.map(({ id, name, environmentName }) => [
                 id,
@@ -463,46 +634,140 @@ export const createChatRecommendationService = (deps: {
               ]),
             ),
           )}`;
-          if (stored?.basis === basis) {
-            return Result.succeed({
-              actions: stored.actions,
-              generating: false,
-            });
+          if (storedBasis.move === moveBasis) {
+            moveActions = storedMove;
+          } else if (running.has(moveKey)) {
+            moveGenerating = true;
+          } else {
+            const generated = createdHere.map((task) =>
+              moveAction(
+                task,
+                "このスレッドのやりとりから作成したタスクです。",
+              ),
+            );
+            const saved = deps.repository.saveUnassignedPart(
+              chatId,
+              "move",
+              generated,
+              moveBasis,
+              { record: true },
+            );
+            if (Result.isFailure(saved)) return saved;
+            moveActions = generated;
           }
-          if (running.has(chatId)) {
-            return Result.succeed<ChatRecommendations>({
-              actions: [],
-              generating: true,
-            });
+        } else if (
+          targets.length === 0 ||
+          deps.generateTaskMatch === undefined
+        ) {
+          const moveBasis = "none";
+          if (storedMove.length > 0 || storedBasis.move !== moveBasis) {
+            const saved = deps.repository.saveUnassignedPart(
+              chatId,
+              "move",
+              [],
+              moveBasis,
+            );
+            if (Result.isFailure(saved)) return saved;
           }
-          const actions = createdHere.map((task) =>
-            moveAction(task, "このスレッドのやりとりから作成したタスクです。"),
+        } else {
+          const plan = planThreadMoveRecommendations(
+            targets,
+            history.exchanges,
           );
-          return Result.pipe(
-            deps.repository.save(chatId, actions, basis, { record: true }),
-            Result.map(() => ({ actions, generating: false })),
-          );
+          const moveBasis = `move:${hashOf(JSON.stringify([THREAD_MOVE_PROMPT_VERSION, plan.prompt]))}`;
+          if (storedBasis.move === moveBasis) {
+            moveActions = storedMove;
+          } else {
+            const started = start(
+              moveKey,
+              chatId,
+              moveBasis,
+              {
+                ...plan,
+                generate: deps.generateTaskMatch,
+                version: THREAD_MOVE_PROMPT_VERSION,
+                save: (parsed, meta) =>
+                  deps.repository.saveUnassignedPart(
+                    chatId,
+                    "move",
+                    parsed,
+                    moveBasis,
+                    meta,
+                  ),
+              },
+              [],
+            );
+            moveActions = started.actions;
+            moveGenerating = started.generating;
+          }
         }
 
-        if (targets.length === 0 || deps.generateTaskMatch === undefined) {
-          return Result.succeed(noRecommendations);
+        // 2. 通常の推奨アクション（会話のやりとりと環境の指示から提案。#786）
+        const normalKey = `normal:${chatId}`;
+        let normalActions: RecommendedAction[] = storedNormal;
+        let normalGenerating = false;
+        let modelError: string | undefined;
+        const environment =
+          deps.environmentOf?.({
+            taskId: null,
+            environmentId: chat.environmentId,
+            cwd: chat.cwd,
+          }) ?? "";
+        const model = deps.modelStatus?.();
+        if (model?.error) {
+          modelError = model.error;
+        } else if (running.has(normalKey)) {
+          normalGenerating = true;
+        } else {
+          const normalBasis = unassignedNormalBasisOf(
+            history.latestMessageId,
+            history.latestMessageText,
+            recommendationBasis(environment, model),
+          );
+          if (storedBasis.normal === normalBasis) {
+            normalActions = storedNormal;
+          } else if (deps.generate === undefined) {
+            normalActions = [];
+          } else {
+            const prompt = buildChatRecommendationPrompt({
+              task: null,
+              exchanges: history.exchanges,
+              environment,
+            });
+            const started = start(
+              normalKey,
+              chatId,
+              normalBasis,
+              {
+                generate: deps.generate,
+                prompt,
+                version: promptVersion,
+                parse: (output) =>
+                  parseRecommendations(output)?.map((action) => ({
+                    id: crypto.randomUUID(),
+                    ...action,
+                  })),
+                save: (parsed, meta) =>
+                  deps.repository.saveUnassignedPart(
+                    chatId,
+                    "normal",
+                    parsed,
+                    normalBasis,
+                    meta,
+                  ),
+              },
+              storedNormal,
+            );
+            normalActions = started.actions;
+            normalGenerating = started.generating;
+          }
         }
-        const plan = planThreadMoveRecommendations(targets, exchanges);
-        const basis = `move:${hashOf(JSON.stringify([THREAD_MOVE_PROMPT_VERSION, plan.prompt]))}`;
-        return Result.succeed(
-          stored?.basis === basis
-            ? { actions: stored.actions, generating: false }
-            : start(
-                chatId,
-                basis,
-                {
-                  ...plan,
-                  generate: deps.generateTaskMatch,
-                  version: THREAD_MOVE_PROMPT_VERSION,
-                },
-                [],
-              ),
-        );
+
+        return Result.succeed<ChatRecommendations>({
+          actions: [...moveActions, ...normalActions],
+          generating: moveGenerating || normalGenerating,
+          ...(modelError === undefined ? {} : { modelError }),
+        });
       }),
     );
 
@@ -522,6 +787,7 @@ export const createChatRecommendationService = (deps: {
         Result.andThen(({ chat }) => {
           if (
             chat.managesTaskId !== null ||
+            chat.wikiPageId !== null ||
             chat.status === "running" ||
             chat.status === "awaiting_approval"
           ) {
@@ -541,14 +807,9 @@ export const createChatRecommendationService = (deps: {
                 return Result.succeed(noRecommendations);
               }
               if (taskId === null) {
-                return chat.wikiPageId !== null || chat.archivedAt !== null
+                return chat.archivedAt !== null
                   ? Result.succeed(noRecommendations)
-                  : getUnassigned(
-                      chatId,
-                      chat.groupId,
-                      history.exchanges,
-                      stored,
-                    );
+                  : getUnassigned(chat, history, stored);
               }
               return Result.pipe(
                 deps.tasks.getTask(taskId),
@@ -584,6 +845,7 @@ export const createChatRecommendationService = (deps: {
                   });
                   return start(
                     chatId,
+                    chatId,
                     basis,
                     {
                       generate: deps.generate,
@@ -617,7 +879,7 @@ export const createChatRecommendationService = (deps: {
             return Result.succeed<ThreadMoveSuggestion[]>([]);
           }
           if (chat.taskId === null) {
-            if (running.has(chatId))
+            if (running.has(`move:${chatId}`))
               return Result.succeed<ThreadMoveSuggestion[]>([]);
             return Result.pipe(
               Result.do(),

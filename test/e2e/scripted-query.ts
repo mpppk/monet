@@ -480,6 +480,7 @@ export const createScriptedQuery = (
             ),
           ];
           const lastUser = userMessages.at(-1)?.[1]?.trim() ?? "";
+          const subject = name || "会話";
           const noteSummary =
             note !== "" && note !== "（なし）" ? note.slice(0, 12) : "";
           yield* textMessage(
@@ -487,17 +488,17 @@ export const createScriptedQuery = (
               JSON.stringify({
                 actions: [
                   {
-                    title: `${name} の続きを進める`,
+                    title: `${subject} の続きを進める`,
                     reason:
                       "直前の回答で確認した内容をもとに、次の作業に進めるため。",
-                    prompt: `続きの依頼: ${lastUser || name} の次を進めて`,
+                    prompt: `続きの依頼: ${lastUser || subject} の次を進めて`,
                   },
                   {
                     title:
                       noteSummary !== ""
                         ? `${noteSummary} を確認する`
-                        : `${name} の結果を検証する`,
-                    prompt: `続きの検証: ${name} の結果を確かめて`,
+                        : `${subject} の結果を検証する`,
+                    prompt: `続きの検証: ${subject} の結果を確かめて`,
                   },
                 ],
               }),
