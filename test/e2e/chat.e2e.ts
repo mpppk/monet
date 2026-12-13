@@ -8768,6 +8768,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await expect(search).toBeFocused();
   await expect(options).toHaveText([
     "新しいスレッド 作成先: 未所属",
+    "直近開いたスレッド",
     "スレッド・タスク・ノートを検索",
     "タスク一覧",
     "新しいタスク",
