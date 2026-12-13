@@ -23,6 +23,7 @@ import {
 } from "../chat/agent-switch.ts";
 import type { AutomaticCompaction } from "../chat/auto-compaction.ts";
 import type { ChatMessageMetadata } from "../chat/chat-service.ts";
+import { geminiMessage, geminiQuestionOf } from "../chat/gemini-question.ts";
 import {
   type AnswerQuote,
   isWikiPageQuote,
@@ -63,6 +64,19 @@ export class DatabaseError extends ErrorFactory({
 export class WikiChatTaskError extends ErrorFactory({
   name: "WikiChatTaskError",
   message: "Wiki ページの会話は別のタスクに移動できません。",
+}) {}
+
+export class GeminiMessageNotFoundError extends ErrorFactory({
+  name: "GeminiMessageNotFoundError",
+  message: (fields) =>
+    `Gemini message not found: ${fields.chatId}/${fields.messageId}`,
+  fields: ErrorFactory.fields<{ chatId: string; messageId: string }>(),
+}) {}
+
+export class NotGeminiMessageError extends ErrorFactory({
+  name: "NotGeminiMessageError",
+  message: "Gemini の質問項目以外は削除できません。",
+  fields: ErrorFactory.fields<{ chatId: string; messageId: string }>(),
 }) {}
 
 export type MessageSummaryOutcome =
@@ -1422,6 +1436,152 @@ export const createChatRepository = (db: Db) => {
             .where(and(eq(messages.chatId, chatId), gte(messages.seq, seq)))
             .returning({ id: messages.id })
             .all().length,
+      ),
+
+    /**
+     * 「Gemini で質問しました」の項目（data-gemini-question）だけを削除する（#788）。
+     * 後続メッセージの seq を詰め、分岐元の引き継ぎ範囲に含まれていれば inheritedCount も調整する。
+     */
+    deleteGeminiMessage: (
+      chatId: string,
+      messageId: string,
+    ): Result.Result<
+      { inheritedCount: number },
+      | ChatNotFoundError
+      | GeminiMessageNotFoundError
+      | NotGeminiMessageError
+      | DatabaseError
+    > =>
+      Result.pipe(
+        run(() =>
+          db.transaction((tx) => {
+            const chat = tx
+              .select({ id: chats.id, inheritedCount: chats.inheritedCount })
+              .from(chats)
+              .where(eq(chats.id, chatId))
+              .get();
+            if (chat === undefined) {
+              return Result.fail(new ChatNotFoundError({ chatId }));
+            }
+            const row = tx
+              .select({
+                id: messages.id,
+                seq: messages.seq,
+                parts: messages.parts,
+              })
+              .from(messages)
+              .where(
+                and(eq(messages.chatId, chatId), eq(messages.id, messageId)),
+              )
+              .get();
+            if (row === undefined) {
+              return Result.fail(
+                new GeminiMessageNotFoundError({ chatId, messageId }),
+              );
+            }
+            if (!geminiQuestionOf(row)) {
+              return Result.fail(
+                new NotGeminiMessageError({ chatId, messageId }),
+              );
+            }
+            tx.delete(messages)
+              .where(
+                and(eq(messages.chatId, chatId), eq(messages.id, messageId)),
+              )
+              .run();
+            const later = tx
+              .select({ id: messages.id, seq: messages.seq })
+              .from(messages)
+              .where(
+                and(eq(messages.chatId, chatId), gt(messages.seq, row.seq)),
+              )
+              .orderBy(asc(messages.seq))
+              .all();
+            for (const item of later) {
+              tx.update(messages)
+                .set({ seq: item.seq - 1 })
+                .where(eq(messages.id, item.id))
+                .run();
+            }
+            const inheritedCount =
+              row.seq < chat.inheritedCount
+                ? Math.max(0, chat.inheritedCount - 1)
+                : chat.inheritedCount;
+            tx.update(chats)
+              .set({
+                updatedAt: new Date(),
+                ...(inheritedCount !== chat.inheritedCount
+                  ? { inheritedCount }
+                  : {}),
+              })
+              .where(eq(chats.id, chatId))
+              .run();
+            return Result.succeed({ inheritedCount });
+          }),
+        ),
+        Result.andThen((inner) => inner),
+      ),
+
+    /**
+     * 既存の「Gemini で質問しました」項目にだけ URL を保存する（#788）。
+     * 削除済みのメッセージは新しく作らずエラーを返すため、タブ監視による書き戻しを防ぐ。
+     */
+    updateGeminiMessageUrl: (
+      chatId: string,
+      messageId: string,
+      url: string,
+      options: { overwrite?: boolean } = {},
+    ): Result.Result<
+      string,
+      | ChatNotFoundError
+      | GeminiMessageNotFoundError
+      | NotGeminiMessageError
+      | DatabaseError
+    > =>
+      Result.pipe(
+        run(() =>
+          db.transaction((tx) => {
+            const chat = tx
+              .select({ id: chats.id })
+              .from(chats)
+              .where(eq(chats.id, chatId))
+              .get();
+            if (chat === undefined) {
+              return Result.fail(new ChatNotFoundError({ chatId }));
+            }
+            const row = tx
+              .select({ id: messages.id, parts: messages.parts })
+              .from(messages)
+              .where(
+                and(eq(messages.chatId, chatId), eq(messages.id, messageId)),
+              )
+              .get();
+            if (row === undefined) {
+              return Result.fail(
+                new GeminiMessageNotFoundError({ chatId, messageId }),
+              );
+            }
+            const data = geminiQuestionOf(row);
+            if (!data) {
+              return Result.fail(
+                new NotGeminiMessageError({ chatId, messageId }),
+              );
+            }
+            if (options.overwrite === false && data.url) {
+              return Result.succeed(data.url);
+            }
+            tx.update(messages)
+              .set({ parts: geminiMessage(messageId, { ...data, url }).parts })
+              .where(eq(messages.id, messageId))
+              .run();
+            tx.update(chats)
+              .set({ updatedAt: new Date() })
+              .where(eq(chats.id, chatId))
+              .run();
+            return Result.succeed(url);
+          }),
+        ),
+        Result.andThen((inner) => inner),
       ),
   };
 };

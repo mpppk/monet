@@ -2141,7 +2141,12 @@ export const ChatView = ({
   const visibleCount =
     branchIndex < 0 || branchToSide ? messages.length : branchIndex + 1;
   const branchOrigin = branchIndex < 0 ? undefined : messages[branchIndex];
-  const firstVisible = side ? chat.inheritedCount : 0;
+  const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
+  const [inheritedCount, setInheritedCount] = useState(liveChat.inheritedCount);
+  useEffect(() => {
+    setInheritedCount(liveChat.inheritedCount);
+  }, [liveChat.inheritedCount]);
+  const firstVisible = side ? inheritedCount : 0;
   /** 表示しているターンのうち、回答を開閉できるもの（質問の ID）。 */
   const toggleableIds = turns
     .filter(({ start }) => start >= firstVisible && start < visibleCount)
@@ -2642,7 +2647,6 @@ export const ChatView = ({
   };
 
   /** 分岐から取り込んだ要約（#481）。取り込み元を開け、Claude に渡したかを出す。 */
-  const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
   const renderBranchSummary = (message: ChatUIMessage, index: number) => {
     const question = geminiQuestionOf(message);
     if (question)
@@ -2652,6 +2656,13 @@ export const ChatView = ({
           chatId={chat.id}
           messageId={message.id}
           data={question}
+          onDeleted={(nextInheritedCount) => {
+            setMessages((current) =>
+              current.filter((item) => item.id !== message.id),
+            );
+            setInheritedCount(nextInheritedCount);
+            onActivity?.();
+          }}
         />
       );
     const data = branchSummaryOf(message.parts);
@@ -2690,7 +2701,7 @@ export const ChatView = ({
   const [evaluationSaved, setEvaluationSaved] = useState<string>();
   const renderMessage = (message: ChatUIMessage, index: number) => (
     <Fragment key={message.id}>
-      {!side && chat.inheritedCount > 0 && index === chat.inheritedCount && (
+      {!side && inheritedCount > 0 && index === inheritedCount && (
         <InheritedDivider
           parent={forkOriginOf(chat, branches)}
           onOpen={
@@ -2866,10 +2877,10 @@ export const ChatView = ({
     if (
       !side &&
       chat.forkMessageId === quote.sourceMessageId &&
-      chat.inheritedCount > 0 &&
-      chat.inheritedCount <= visibleCount
+      inheritedCount > 0 &&
+      inheritedCount <= visibleCount
     ) {
-      return messages[chat.inheritedCount - 1]?.id;
+      return messages[inheritedCount - 1]?.id;
     }
     // ほかの会話（サイドチャット）が引用して分岐した回答
     return fromChatId === undefined
