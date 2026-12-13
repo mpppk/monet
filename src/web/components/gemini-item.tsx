@@ -1,12 +1,17 @@
 import { Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import {
   GEMINI_HOME,
   type GeminiQuestion,
   isGeminiConversation,
 } from "../../chat/gemini-question.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { ChromeFocusContext } from "../lib/task-links.ts";
 import { Button } from "./ui/button.tsx";
+
+const isLocalHost = () =>
+  typeof location !== "undefined" &&
+  ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
 export const GeminiItem = ({
   api,
@@ -21,6 +26,7 @@ export const GeminiItem = ({
   data: GeminiQuestion;
   onDeleted?: ((inheritedCount: number) => void) | undefined;
 }) => {
+  const canFocusChrome = useContext(ChromeFocusContext) !== undefined;
   const [url, setUrl] = useState(data.url);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState("");
@@ -53,6 +59,36 @@ export const GeminiItem = ({
           target="_blank"
           rel="noreferrer"
           className="block min-w-0 flex-1 space-y-2 hover:underline"
+          onClick={async (event) => {
+            if (
+              !valid ||
+              !canFocusChrome ||
+              !isLocalHost() ||
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            ) {
+              return;
+            }
+            event.preventDefault();
+            // ポップアップブロックを避けるため、クリック内で仮タブを確保し、既存タブを前面に出せたら閉じる（#791）
+            const tab = window.open("about:blank", "_blank");
+            if (tab !== null) tab.opener = null;
+            const status = await api.chrome
+              .focusGeminiTab({ url })
+              .catch(() => "failed" as const);
+            if (status === "focused") {
+              tab?.close();
+              return;
+            }
+            if (tab !== null && !tab.closed) {
+              tab.location.replace(url);
+            } else {
+              window.open(url, "_blank", "noopener,noreferrer");
+            }
+          }}
         >
           <strong>Gemini で質問しました ↗</strong>
           <p className="whitespace-pre-wrap wrap-anywhere">{data.question}</p>

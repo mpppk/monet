@@ -292,3 +292,121 @@ test("「Gemini で質問しました」の項目を削除でき、失敗時は�
   ).toBeVisible();
   await expect(main.getByText("あとで消す Gemini 質問")).toHaveCount(0);
 });
+
+test("「Gemini で質問しました」のリンクは既存 Chrome タブがあれば前面に出し、無ければ新しいタブで開く（#791）", async ({
+  page,
+  context,
+}) => {
+  const savedUrl = "https://gemini.google.com/app/conv-791";
+  const homeUrl = "https://gemini.google.com/app";
+  await context.route("https://gemini.google.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Gemini</title>" }),
+  );
+  let canFocusChromeTab = true;
+  await page.route("**/system/status", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.json.canFocusChromeTab = canFocusChromeTab;
+    await route.fulfill({ response, json: body });
+  });
+
+  const created = await page.request.post("/orpc/chats/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: {} },
+  });
+  const chatId = (await created.json()).json.id as string;
+
+  const savedRec = await page.request.post("/orpc/chat/recordGemini", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: {
+      json: {
+        chatId,
+        question: "URL ありの Gemini 質問",
+        content: "URL ありの Gemini 質問",
+        key: null,
+      },
+    },
+  });
+  const savedMessageId = (await savedRec.json()).json.id as string;
+  await page.request.post("/orpc/chat/geminiUrl", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { chatId, messageId: savedMessageId, url: savedUrl } },
+  });
+
+  await page.request.post("/orpc/chat/recordGemini", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: {
+      json: {
+        chatId,
+        question: "URL なしの Gemini 質問",
+        content: "URL なしの Gemini 質問",
+        key: null,
+      },
+    },
+  });
+
+  let focusStatus: "focused" | "missing" | "failed" = "focused";
+  const focusCalls: string[] = [];
+  await page.route("**/chrome/focusGeminiTab", async (route) => {
+    focusCalls.push(route.request().postDataJSON().json.url);
+    await route.fulfill({ json: { json: focusStatus } });
+  });
+
+  await page.goto(`/c/${chatId}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const savedLink = main.getByRole("link", { name: /URL ありの Gemini 質問/ });
+  const homeLink = main.getByRole("link", { name: /URL なしの Gemini 質問/ });
+  await expect(savedLink).toHaveAttribute("href", savedUrl);
+  await expect(homeLink).toHaveAttribute("href", homeUrl);
+
+  // 1. focused のときは既存タブを前面に出し、新しいタブは残さない
+  const pagesBefore = context.pages().length;
+  await savedLink.click();
+  await expect.poll(() => focusCalls.length).toBe(1);
+  expect(focusCalls).toEqual([savedUrl]);
+  await expect.poll(() => context.pages().length).toBe(pagesBefore);
+
+  // 2. missing のときは新しいタブで保存済み URL を開く
+  focusStatus = "missing";
+  const [missingTab] = await Promise.all([
+    context.waitForEvent("page"),
+    savedLink.click(),
+  ]);
+  await expect(missingTab).toHaveURL(savedUrl);
+  await missingTab.close();
+  expect(focusCalls).toEqual([savedUrl, savedUrl]);
+
+  // 3. failed のときも新しいタブで保存済み URL を開く
+  focusStatus = "failed";
+  const [failedTab] = await Promise.all([
+    context.waitForEvent("page"),
+    savedLink.click(),
+  ]);
+  await expect(failedTab).toHaveURL(savedUrl);
+  await failedTab.close();
+  expect(focusCalls).toEqual([savedUrl, savedUrl, savedUrl]);
+
+  // 4. URL 未保存リンク・修飾キー付きクリックでは focusGeminiTab を呼ばない
+  const [homeTab] = await Promise.all([
+    context.waitForEvent("page"),
+    homeLink.click(),
+  ]);
+  await expect(homeTab).toHaveURL(homeUrl);
+  await homeTab.close();
+  expect(focusCalls).toHaveLength(3);
+
+  await savedLink.click({ modifiers: ["Meta"] });
+  expect(focusCalls).toHaveLength(3);
+
+  // 5. macOS 以外（canFocusChromeTab=false）では focusGeminiTab を呼ばず通常リンクで開く
+  canFocusChromeTab = false;
+  await page.reload();
+  await expect(savedLink).toHaveAttribute("href", savedUrl);
+  const [linuxTab] = await Promise.all([
+    context.waitForEvent("page"),
+    savedLink.click(),
+  ]);
+  await expect(linuxTab).toHaveURL(savedUrl);
+  await linuxTab.close();
+  expect(focusCalls).toHaveLength(3);
+});
