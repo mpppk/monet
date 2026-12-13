@@ -876,7 +876,6 @@ const MessageView = ({
             {renderSegments(message.parts.slice(finalStart), finalStart, false)}
           </>
         )}
-        <AnswerTaskChanges message={message} currentTaskId={chatTaskId} />
         {!streaming && cited.length > 0 && wikiLinks !== undefined && (
           <nav
             aria-label="参照した Wiki"
@@ -903,53 +902,62 @@ const MessageView = ({
             ノートの抜粋を参照しました。
           </p>
         )}
-        <div className="flex items-center gap-2">
-          {usage !== undefined && (
-            <p className="text-muted-foreground text-xs">
-              {[message.metadata?.model, formatUsage(usage)]
-                .filter(Boolean)
-                .join("・")}
-              {message.metadata?.aborted === true && "・中断"}
-            </p>
-          )}
-          {isLast && canAct && !hasSteering && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-muted-foreground text-xs"
-              onClick={onRegenerate}
-            >
-              <RotateCcw className="size-3.5" />
-              {message.parts.some(
-                (part) => part.type === "data-codex-writer-conflict",
-              )
-                ? "再試行"
-                : "再生成"}
-            </Button>
-          )}
-          {branch}
-          {!streaming && (
-            <CopyMessageButton text={textOf(message)} label="回答をコピー" />
-          )}
-          {onSaveEvaluation !== undefined && (
-            <DropdownMenu
-              label="回答のメニュー"
-              triggerClassName="size-7 text-muted-foreground"
-              align="start"
-              icon={<Ellipsis className="size-4" aria-hidden />}
-              items={[
-                { label: "評価ケースに保存", onSelect: onSaveEvaluation },
-              ]}
-            />
-          )}
-          {!streaming && wikiUndo !== undefined && changedWiki(message) && (
-            <AnswerWikiUndo
-              api={wikiUndo.api}
-              messageId={message.id}
-              onChanged={wikiUndo.onChanged}
-            />
-          )}
-        </div>
+        <AnswerTaskChanges
+          message={message}
+          currentTaskId={chatTaskId}
+          before={
+            <>
+              {usage !== undefined && (
+                <p className="text-muted-foreground text-xs">
+                  {[message.metadata?.model, formatUsage(usage)]
+                    .filter(Boolean)
+                    .join("・")}
+                  {message.metadata?.aborted === true && "・中断"}
+                </p>
+              )}
+              {isLast && canAct && !hasSteering && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-muted-foreground text-xs"
+                  onClick={onRegenerate}
+                >
+                  <RotateCcw className="size-3.5" />
+                  {message.parts.some(
+                    (part) => part.type === "data-codex-writer-conflict",
+                  )
+                    ? "再試行"
+                    : "再生成"}
+                </Button>
+              )}
+              {branch}
+              {!streaming && (
+                <CopyMessageButton
+                  text={textOf(message)}
+                  label="回答をコピー"
+                />
+              )}
+              {onSaveEvaluation !== undefined && (
+                <DropdownMenu
+                  label="回答のメニュー"
+                  triggerClassName="size-7 text-muted-foreground"
+                  align="start"
+                  icon={<Ellipsis className="size-4" aria-hidden />}
+                  items={[
+                    { label: "評価ケースに保存", onSelect: onSaveEvaluation },
+                  ]}
+                />
+              )}
+              {!streaming && wikiUndo !== undefined && changedWiki(message) && (
+                <AnswerWikiUndo
+                  api={wikiUndo.api}
+                  messageId={message.id}
+                  onChanged={wikiUndo.onChanged}
+                />
+              )}
+            </>
+          }
+        />
       </div>
     </WikiTermsContext.Provider>
   );

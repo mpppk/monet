@@ -203,4 +203,41 @@ describe("AnswerTaskChanges (#792)", () => {
     );
     expect(unassignedHtml).not.toContain("このタスク");
   });
+
+  test("before を渡すとアクション行と同じ flex-wrap 行に「N件の変更」ボタンを並べ、一覧はその下に出す（#785）", () => {
+    const html = renderToStaticMarkup(
+      <TaskLinksContext.Provider value={taskLinks}>
+        <AnswerTaskChanges
+          message={messageWith({
+            kind: "status",
+            task: TASK_A,
+            before: "not_started",
+            after: "in_progress",
+          })}
+          currentTaskId={TASK_A.id}
+          before={<button type="button">回答をコピー</button>}
+        />
+      </TaskLinksContext.Provider>,
+    );
+    expect(html).toContain("flex-wrap");
+    const copyIndex = html.indexOf("回答をコピー");
+    const toggleIndex = html.indexOf("1件の変更");
+    const listIndex = html.indexOf('aria-label="回答での変更"');
+    expect(copyIndex).toBeGreaterThan(-1);
+    expect(toggleIndex).toBeGreaterThan(copyIndex);
+    expect(listIndex).toBeGreaterThan(toggleIndex);
+    // コピーボタンと「1件の変更」ボタンの間に閉じ </div> が挟まらない（同じ行コンテナ内）
+    expect(html.slice(copyIndex, toggleIndex)).not.toContain("</div>");
+
+    // 変更が 0 件でも before はそのまま描画し、変更ボタンと一覧は出さない
+    const noChangeHtml = renderToStaticMarkup(
+      <AnswerTaskChanges
+        message={{ id: "msg-0", role: "assistant", parts: [] }}
+        before={<button type="button">回答をコピー</button>}
+      />,
+    );
+    expect(noChangeHtml).toContain("回答をコピー");
+    expect(noChangeHtml).not.toContain("件の変更");
+    expect(noChangeHtml).not.toContain('aria-label="回答での変更"');
+  });
 });

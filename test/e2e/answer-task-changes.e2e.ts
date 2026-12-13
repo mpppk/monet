@@ -41,8 +41,24 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await expect(answer).toBeVisible();
   await expect(mainChanges).toHaveAttribute("aria-expanded", "false");
   await expect(changeList).toHaveCount(0);
+  // 開いている回答でも「N件の変更」ボタンがコピーボタンなどと同じ行に並ぶ（#785）
+  const copyButton = main.getByRole("button", { name: "回答をコピー" });
+  const copyBox = await copyButton.boundingBox();
+  const changesBox = await mainChanges.boundingBox();
+  expect(copyBox).not.toBeNull();
+  expect(changesBox).not.toBeNull();
+  if (copyBox && changesBox) {
+    expect(Math.abs(copyBox.y - changesBox.y)).toBeLessThan(8);
+  }
   await mainChanges.click();
   await expect(mainChanges).toHaveAttribute("aria-expanded", "true");
+  const listBox = await changeList.boundingBox();
+  expect(listBox).not.toBeNull();
+  if (changesBox && listBox) {
+    expect(listBox.y).toBeGreaterThanOrEqual(
+      changesBox.y + changesBox.height - 2,
+    );
+  }
   await expect(changeList.getByRole("listitem")).toHaveText([
     "タスク「設計レビュー」を作成",
     "このタスクの状態を「未着手」から「完了」に変更",
