@@ -10,7 +10,10 @@ test("同じスレッドでルーティンを2回実行し、履歴から1回目
   const dialog = page.getByRole("dialog", { name: "ルーティン", exact: true });
   await dialog.getByRole("button", { name: "新しいルーティン" }).click();
   await dialog.getByLabel("名前", { exact: true }).fill("更新の確認");
-  const prompt = dialog.getByLabel("プロンプト", { exact: true });
+  const prompt = dialog.getByRole("textbox", {
+    name: "プロンプト",
+    exact: true,
+  });
   const destination = dialog.getByRole("combobox", { name: "実行先" });
   await expect(destination).toHaveValue("new");
   await destination.selectOption("continue");
