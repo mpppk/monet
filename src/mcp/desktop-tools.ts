@@ -51,6 +51,7 @@ import {
   taskProgressFields,
 } from "../task/inputs.ts";
 import type { TaskUpdateOrigin } from "../task/task-events.ts";
+import type { ThreadTools } from "../task/thread-requests.ts";
 import {
   createTaskToolHandlers,
   type TaskToolError,
@@ -82,6 +83,7 @@ export type DesktopToolError =
   | TaskNotFoundError;
 
 export type DesktopToolDeps = {
+  threads?: ThreadTools;
   routines?: RoutineRepository;
   recordChange?: RecordTaskChange | undefined;
   tasks: TaskRepository;

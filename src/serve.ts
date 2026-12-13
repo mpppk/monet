@@ -201,6 +201,10 @@ import {
   startTaskEventDelivery,
 } from "./task/task-events.ts";
 import { THREAD_MOVE_SYSTEM_PROMPT } from "./task/thread-move-recommendations.ts";
+import {
+  createThreadSubmit,
+  pollThreadRequests,
+} from "./task/thread-requests.ts";
 import { createTaskRetitler, TASK_RETITLE_SETTINGS } from "./task/title.ts";
 import type { UsageKind, UsageScope } from "./usage/kinds.ts";
 import { createUsageRecorder, USAGE_RETENTION_MS } from "./usage/recorder.ts";
@@ -707,6 +711,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         autoStarts,
         onRequested: (taskId) => startAutoStart?.(taskId),
       });
+      let submitThread: ReturnType<typeof createThreadSubmit>;
       const chatService = createChatService({
         chats,
         registry,
@@ -754,6 +759,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         },
         // 所属タスクの読み書きと、monet 全体のタスクの一覧・作成（#187・#436）
         taskTools: createTaskToolServers({
+          threads: { chats, submit: (request) => submitThread(request) },
           routines: routineRepository,
           tasks,
           environments,
@@ -774,13 +780,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           if (dbPath === ":memory:") return undefined;
           const chat = chats.getChatRow(chatId);
           if (Result.isFailure(chat)) return undefined;
-          if (chat.value.taskId === null && chat.value.managesTaskId === null)
+          if (chat.value.taskId === null && chat.value.wikiPageId !== null)
             return undefined;
           return {
             ...(chat.value.managesTaskId !== null
               ? { monet: monetMcpServer(dbPath) }
               : {}),
-            ...(chat.value.taskId !== null
+            ...(chat.value.taskId !== null || chat.value.managesTaskId === null
               ? {
                   task: monetMcpServer(dbPath, {
                     taskThreads: { chatId, origin: monetOrigin },
@@ -1115,6 +1121,17 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         }),
       });
       const dispatcher = queueDispatcher;
+      submitThread = createThreadSubmit({
+        chats,
+        tasks,
+        queue,
+        chatService,
+        environments,
+        preferences,
+        agents: () => agents.get(),
+        dispatch: (id) => dispatcher.dispatch(id),
+        cwd: process.cwd(),
+      });
       dispatchTaskEvents = (chatId) => dispatcher.dispatch(chatId);
       const managerChatIds = listManagerChatIds(db);
       const deliverTaskEvents = dispatchTaskEvents;
@@ -1226,6 +1243,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           setInterval(taskCreation.poll, TASK_CREATION_POLL_MS).unref();
           // 前のサーバが始めている途中で止まった作業を始め直し、別のプロセスの MCP が待ちに入れた作業・
           // 同時生成の上限で待っている作業を拾う（#503）
+          setInterval(() => {
+            try {
+              pollThreadRequests(db, submitThread);
+            } catch (error) {
+              console.warn("スレッド実行依頼を処理できませんでした", error);
+            }
+          }, 500).unref();
           autoStarts.resetStarting();
           void autoStarter.poll();
           setInterval(

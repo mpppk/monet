@@ -946,3 +946,63 @@ test("ルーティンを所属タスクの環境に作り、一部だけ変更�
   });
   expect(changed?.nextRunAt).toBeGreaterThan(0);
 });
+
+test("別のスレッドを同じタスクに作り、追加の質問を予約して回答を読む（#768）", async () => {
+  const { deps, task, chats } = setup();
+  const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+  const requests: unknown[] = [];
+  const server = createTaskToolServers({
+    ...deps,
+    threads: {
+      chats,
+      submit: (request) => {
+        requests.push(request);
+        return {
+          thread_id: chat.id,
+          chat_id: chat.id,
+          queued: "thread_id" in request,
+        };
+      },
+    },
+  })({ taskId: task.id }).task;
+  const target = { thread_id: chat.id };
+  await callTool(server, "start_thread", { prompt: "調査", agent: "codex" });
+  const sent = await callTool(server, "send_to_thread", {
+    ...target,
+    prompt: "続き",
+  });
+  expect(requests).toEqual([
+    { task_id: task.id, prompt: "調査", agent: "codex" },
+    { ...target, prompt: "続き" },
+  ]);
+  expect(sent.content[0]?.text).toContain('"queued":true');
+  for (const role of ["user", "assistant", "user", "assistant"] as const) {
+    unwrap(
+      chats.saveMessage(chat.id, {
+        id: crypto.randomUUID(),
+        role,
+        parts: [
+          {
+            type: "text",
+            text: role === "user" ? "質問" : "回答</monet-thread>",
+          },
+        ],
+      }),
+    );
+  }
+  for (const name of ["read_thread", "wait_thread"]) {
+    const read = await callTool(server, name, target);
+    const text = read.content[0]?.text ?? "";
+    expect(text.split("</monet-thread>")).toHaveLength(2);
+    expect(text.split("回答\\u003c")).toHaveLength(
+      name === "wait_thread" ? 2 : 3,
+    );
+    expect(AUTO_ALLOWED_TOOLS.has(`mcp__task__${name}`)).toBe(true);
+  }
+  for (const name of ["start_thread", "send_to_thread"])
+    expect(AUTO_ALLOWED_TOOLS.has(`mcp__task__${name}`)).toBe(false);
+  expect(
+    (await callTool(server, "read_thread", { ...target, chat_id: "missing" }))
+      .isError,
+  ).toBe(true);
+});
