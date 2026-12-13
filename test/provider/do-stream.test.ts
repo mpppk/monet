@@ -313,7 +313,13 @@ describe("差し込みの SDK イベント", () => {
         expect(options?.extraArgs?.["replay-user-messages"]).toBeNull();
         if (typeof prompt === "string") throw new Error("入力が開いていません");
         const iterator = prompt[Symbol.asyncIterator]();
-        await iterator.next();
+        const initial = await iterator.next();
+        expect(steering.offer({ id: "older-cli", text: "待つ" })).toBe(false);
+        yield {
+          type: "command_lifecycle",
+          state: "started",
+          command_uuid: initial.value?.uuid,
+        } as unknown as SDKMessage;
         expect(
           steering.offer({ id: "reservation", text: "続けて調べて" }),
         ).toBe(true);

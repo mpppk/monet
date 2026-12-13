@@ -6,6 +6,7 @@ export const createSteeringInput = (
   onAccepted: (message: SteeredMessage) => void,
 ) => {
   let input: ReadableStreamDefaultController<SDKUserMessage> | undefined;
+  let supported = false;
   const pending = new Map<string, SteeredMessage>();
   const accepted = new Set<string>();
   const messages = new ReadableStream<SDKUserMessage>({
@@ -18,11 +19,14 @@ export const createSteeringInput = (
   });
   return {
     messages,
-    isOpen: () => input !== undefined,
+    enable: () => {
+      supported = true;
+    },
+    isOpen: () => supported && input !== undefined,
     hasPending: () => pending.size > 0,
     hasAccepted: () => accepted.size > 0,
     offer: (message: SteeredMessage) => {
-      if (input === undefined) return false;
+      if (!supported || input === undefined) return false;
       const uuid = crypto.randomUUID();
       pending.set(uuid, message);
       input.enqueue({
@@ -52,19 +56,21 @@ export const createSteeringInput = (
 
 export type SteeringInput = ReturnType<typeof createSteeringInput>;
 
+export const startedSteeringUuid = (message: unknown): string | undefined =>
+  typeof message === "object" &&
+  message !== null &&
+  "type" in message &&
+  message.type === "command_lifecycle" &&
+  "state" in message &&
+  message.state === "started" &&
+  "command_uuid" in message &&
+  typeof message.command_uuid === "string"
+    ? message.command_uuid
+    : undefined;
+
 /** 受領の通知（queued・replay）だけでは、まだモデルが読んだとは限らない。 */
-export const acceptedSteeringUuids = (message: unknown): string[] => {
+export const echoedSteeringUuids = (message: unknown): string[] => {
   if (typeof message !== "object" || message === null) return [];
-  if (
-    "type" in message &&
-    message.type === "command_lifecycle" &&
-    "state" in message &&
-    message.state === "started" &&
-    "command_uuid" in message &&
-    typeof message.command_uuid === "string"
-  ) {
-    return [message.command_uuid];
-  }
   if (
     "user_message_uuids" in message &&
     Array.isArray(message.user_message_uuids)

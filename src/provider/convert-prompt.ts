@@ -155,7 +155,10 @@ export const toQueryPrompt = (
 export const holdOpen = (
   prompt: string | AsyncIterable<SDKUserMessage>,
   until: Promise<void>,
-  additional?: AsyncIterable<SDKUserMessage>,
+  steering?: {
+    messages: AsyncIterable<SDKUserMessage>;
+    initialUuid: NonNullable<SDKUserMessage["uuid"]>;
+  },
 ): AsyncIterable<SDKUserMessage> => ({
   async *[Symbol.asyncIterator]() {
     if (typeof prompt === "string") {
@@ -163,11 +166,16 @@ export const holdOpen = (
         type: "user",
         parent_tool_use_id: null,
         message: { role: "user", content: prompt },
+        ...(steering === undefined ? {} : { uuid: steering.initialUuid }),
       };
     } else {
-      yield* prompt;
+      for await (const message of prompt) {
+        yield steering === undefined
+          ? message
+          : { ...message, uuid: steering.initialUuid };
+      }
     }
-    if (additional !== undefined) yield* additional;
+    if (steering !== undefined) yield* steering.messages;
     await until;
   },
 });

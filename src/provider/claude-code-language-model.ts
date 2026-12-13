@@ -23,7 +23,7 @@ import {
 } from "./convert-prompt.ts";
 import { classifyThrownError } from "./errors.ts";
 import { StreamMapper } from "./map-stream.ts";
-import { acceptedSteeringUuids } from "./steering.ts";
+import { echoedSteeringUuids, startedSteeringUuid } from "./steering.ts";
 import {
   type ClaudeCodeModelId,
   type ClaudeCodeProviderSettings,
@@ -132,6 +132,10 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
       ? undefined
       : this.settings.onContextUsage;
     const steering = this.settings.steering;
+    const steeringPrompt =
+      steering === undefined
+        ? undefined
+        : { messages: steering.messages, initialUuid: crypto.randomUUID() };
     let releaseInput = () => {};
     const inputDone = new Promise<void>((resolve) => {
       releaseInput = resolve;
@@ -158,7 +162,7 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
             prompt:
               onContextUsage === undefined && steering === undefined
                 ? queryPrompt
-                : holdOpen(queryPrompt, inputDone, steering?.messages),
+                : holdOpen(queryPrompt, inputDone, steeringPrompt),
             options:
               steering === undefined
                 ? queryOptions
@@ -189,9 +193,13 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
               }
             }
             if (steering !== undefined) {
-              for (const uuid of acceptedSteeringUuids(message)) {
-                steering.accept(uuid);
+              const started = startedSteeringUuid(message);
+              if (started !== undefined) {
+                if (started === steeringPrompt?.initialUuid) steering.enable();
+                else steering.accept(started);
               }
+              for (const uuid of echoedSteeringUuids(message))
+                steering.accept(uuid);
               if (!steering.hasPending()) clearTimeout(inputTimeout);
               if (message.type === "result") {
                 const abortedBySteering =

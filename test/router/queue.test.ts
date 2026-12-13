@@ -441,7 +441,12 @@ describe("予約を差し込む（#761）", () => {
           if (typeof params.prompt === "string")
             throw new Error("入力が開いていません");
           const messages = params.prompt[Symbol.asyncIterator]();
-          await messages.next();
+          const initial = await messages.next();
+          yield {
+            type: "command_lifecycle",
+            state: "started",
+            command_uuid: initial.value?.uuid,
+          } as unknown as SDKMessage;
           const inserted = await messages.next();
           if (accept) {
             yield {
