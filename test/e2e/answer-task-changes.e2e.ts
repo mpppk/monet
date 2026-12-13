@@ -45,14 +45,17 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await expect(mainChanges).toHaveAttribute("aria-expanded", "true");
   await expect(changeList.getByRole("listitem")).toHaveText([
     "タスク「設計レビュー」を作成",
-    `タスク「${taskName}」の状態を「未着手」から「完了」に変更`,
-    `タスク「${taskName}」の関連リンク「旧仕様」を追加`,
-    `タスク「${taskName}」の関連リンク「API 仕様」を更新`,
-    `タスク「${taskName}」から関連リンク「API 仕様」を削除`,
+    "このタスクの状態を「未着手」から「完了」に変更",
+    "このタスクの関連リンク「旧仕様」を追加",
+    "このタスクの関連リンク「API 仕様」を更新",
+    "このタスクから関連リンク「API 仕様」を削除",
   ]);
   await expect(
     changeList.getByRole("link", { name: "設計レビュー" }),
   ).toHaveAttribute("href", /^\/t\//);
+  await expect(
+    changeList.getByRole("link", { name: "このタスク" }),
+  ).toHaveCount(0);
   await expect(
     changeList
       .getByRole("listitem")
@@ -68,7 +71,13 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await expect(mainChanges).toHaveAttribute("aria-expanded", "false");
   await mainChanges.click();
   await expect(mainChanges).toHaveAttribute("aria-expanded", "true");
-  await expect(changeList.getByRole("listitem")).toHaveCount(5);
+  await expect(changeList.getByRole("listitem")).toHaveText([
+    "タスク「設計レビュー」を作成",
+    "このタスクの状態を「未着手」から「完了」に変更",
+    "このタスクの関連リンク「旧仕様」を追加",
+    "このタスクの関連リンク「API 仕様」を更新",
+    "このタスクから関連リンク「API 仕様」を削除",
+  ]);
   await expect(answer).toBeHidden();
   await mainChanges.click();
   await expect(changeList).toBeHidden();
@@ -107,7 +116,7 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
     "true",
   );
   await expect(sideChanges).toHaveText(
-    `タスク「${taskName}」の関連リンク「移行ガイド」を追加`,
+    "このタスクの関連リンク「移行ガイド」を追加",
   );
   await expect(
     sideChanges.getByRole("link", { name: "移行ガイド" }),
@@ -120,7 +129,7 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await expect(sideChangesToggle).toHaveAttribute("aria-expanded", "false");
   await sideChangesToggle.click();
   await expect(sideChanges).toHaveText(
-    `タスク「${taskName}」の関連リンク「移行ガイド」を追加`,
+    "このタスクの関連リンク「移行ガイド」を追加",
   );
   await expect(side.getByText("移行ガイドを保存しました。")).toBeHidden();
   const branches = (await api.chats.list()).filter(
@@ -132,7 +141,22 @@ test("確定したタスク・関連リンクの変更だけを該当する回�
   await page.goto(pathForChat(branch.id));
   await expect(
     main.getByRole("list", { name: "回答での変更" }).last(),
-  ).toHaveText(`タスク「${taskName}」の関連リンク「移行ガイド」を追加`);
+  ).toHaveText("このタスクの関連リンク「移行ガイド」を追加");
+
+  // スレッドを未所属に移すと、タスクのタイトルとリンクが表示される（#792）
+  await api.chats.setTask({ id: chatId, taskId: null });
+  await page.goto(pathForChat(chatId));
+  await mainChanges.click();
+  await expect(changeList.getByRole("listitem")).toHaveText([
+    "タスク「設計レビュー」を作成",
+    `タスク「${taskName}」の状態を「未着手」から「完了」に変更`,
+    `タスク「${taskName}」の関連リンク「旧仕様」を追加`,
+    `タスク「${taskName}」の関連リンク「API 仕様」を更新`,
+    `タスク「${taskName}」から関連リンク「API 仕様」を削除`,
+  ]);
+  await expect(
+    changeList.getByRole("link", { name: taskName }).first(),
+  ).toHaveAttribute("href", `/t/${task.id}`);
 
   const noChanges = await api.chats.start({
     taskId: task.id,
@@ -221,11 +245,11 @@ test("変更した項目とスヌーズの終了日時を回答に残す（#680�
   const updates = lists.first();
   const expectUpdates = async () => {
     for (const change of [
-      `タスクの名前を「公開手順の確認」から「${name}」に変更`,
-      `タスク「${name}」の状態を「未着手」から「進行中」に変更`,
-      `タスク「${name}」の説明を更新`,
-      `タスク「${name}」の進捗メモを更新`,
-      `タスク「${name}」の完了期限を「2099-01-02」に変更`,
+      `このタスクの名前を「公開手順の確認」から「${name}」に変更`,
+      "このタスクの状態を「未着手」から「進行中」に変更",
+      "このタスクの説明を更新",
+      "このタスクの進捗メモを更新",
+      "このタスクの完了期限を「2099-01-02」に変更",
     ]) {
       await expect(updates).toContainText(change);
     }
@@ -250,8 +274,8 @@ test("変更した項目とスヌーズの終了日時を回答に残す（#680�
   await approval.getByRole("button", { name: "許可", exact: true }).click();
   const snooze = lists.last();
   await expect(snooze.getByRole("listitem")).toHaveText([
-    `タスク「${name}」の状態を「進行中」から「保留」に変更`,
-    `タスク「${name}」を ${formatted} までスヌーズ（終了後の状態は「要確認」）`,
+    "このタスクの状態を「進行中」から「保留」に変更",
+    `このタスクを ${formatted} までスヌーズ（終了後の状態は「要確認」）`,
   ]);
   await page.reload();
   await expect(snooze).toContainText(`${formatted} までスヌーズ`);

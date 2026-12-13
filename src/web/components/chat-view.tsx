@@ -876,7 +876,7 @@ const MessageView = ({
             {renderSegments(message.parts.slice(finalStart), finalStart, false)}
           </>
         )}
-        <AnswerTaskChanges message={message} />
+        <AnswerTaskChanges message={message} currentTaskId={chatTaskId} />
         {!streaming && cited.length > 0 && wikiLinks !== undefined && (
           <nav
             aria-label="参照した Wiki"
@@ -2642,6 +2642,7 @@ export const ChatView = ({
   };
 
   /** 分岐から取り込んだ要約（#481）。取り込み元を開け、Claude に渡したかを出す。 */
+  const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
   const renderBranchSummary = (message: ChatUIMessage, index: number) => {
     const question = geminiQuestionOf(message);
     if (question)
@@ -2725,7 +2726,7 @@ export const ChatView = ({
             <MessageView
               agent={answerAgents.get(message.id) ?? agent}
               chatId={chat.id}
-              chatTaskId={chat.taskId}
+              chatTaskId={liveChat.taskId}
               message={message}
               {...(chat.taskId === null
                 ? {}
@@ -3058,7 +3059,6 @@ export const ChatView = ({
     quoteAtPoint(sideQuotes.current, x, y);
 
   // 表示中の会話を Claude Desktop で開き、外で足された発言を知らせる（#244）
-  const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
   const latestCompaction = liveChat.lastCompactedMessageId;
   const readCompaction = useRef(chat.lastCompactedMessageId);
   useEffect(() => {
@@ -3473,6 +3473,7 @@ export const ChatView = ({
                       {!open && (
                         <CollapsedAnswerActions
                           answers={answers}
+                          currentTaskId={liveChat.taskId}
                           branchControl={
                             <>
                               {branchControl(answers)}
