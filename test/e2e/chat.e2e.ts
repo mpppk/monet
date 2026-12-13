@@ -3399,10 +3399,10 @@ test("タスク概要でチェック項目を追加・チェック・編集・�
   const edit = items.getByRole("textbox", {
     name: "「観点のレポートを頼む」の本文",
   });
-  await edit.fill("imari さんに観点のレポートを頼む");
+  await edit.fill("田中さんに観点のレポートを頼む");
   await edit.press("Enter");
   await expect(
-    items.getByRole("checkbox", { name: "imari さんに観点のレポートを頼む" }),
+    items.getByRole("checkbox", { name: "田中さんに観点のレポートを頼む" }),
   ).toBeChecked();
   await items.getByRole("button", { name: "「報告する」を削除" }).click();
   await expect(items.getByRole("checkbox")).toHaveCount(2);
@@ -3417,7 +3417,7 @@ test("タスク概要でチェック項目を追加・チェック・編集・�
   await expect
     .poll(bodies)
     .toEqual([
-      "imari さんに観点のレポートを頼む",
+      "田中さんに観点のレポートを頼む",
       "レポートの URL を参加者に送る",
     ]);
 
@@ -3426,7 +3426,7 @@ test("タスク概要でチェック項目を追加・チェック・編集・�
   await expect
     .poll(bodies)
     .toEqual([
-      "imari さんに観点のレポートを頼む",
+      "田中さんに観点のレポートを頼む",
       "レポートの URL を参加者に送る",
     ]);
   await openTaskList(page);
