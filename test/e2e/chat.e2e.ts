@@ -9643,7 +9643,7 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   ).toBeVisible();
 });
 
-test("フィルタパネルは条件の編集フォームを閉じた状態で開き、展開して編集・保存でき、折りたたんでも未保存の変更を保つ（#535）", async ({
+test("フィルタパネルは編集フォームの開閉状態を覚え、折りたたんでも未保存の変更を保つ（#535、#780）", async ({
   page,
 }) => {
   await open(page);
@@ -9729,13 +9729,24 @@ test("フィルタパネルは条件の編集フォームを閉じた状態で�
   await filter.getByRole("button", { name: "上書き保存" }).click();
   await expect(filter.getByText("変更あり")).toHaveCount(0);
 
-  // 閉じて開き直すと、フォームは閉じた状態に戻る
-  await page.keyboard.press("Escape");
-  await expect(filter).toHaveCount(0);
-  await filterButton.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(sort).toHaveCount(0);
-  await toggle.click();
+  // 開いた状態・閉じた状態のどちらも、パネルを開き直したときと再読み込み後に保つ
+  await expect(toggle).toHaveAttribute("title", "条件を編集");
+  await expect(
+    filter.getByText("保存した絞り込み", { exact: true }),
+  ).toHaveCount(0);
+  for (const expanded of [true, false]) {
+    await page.keyboard.press("Escape");
+    await expect(filter).toHaveCount(0);
+    await filterButton.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", String(expanded));
+    await page.reload();
+    await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+    await filterButton.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", String(expanded));
+    if (expanded) await expect(sort).toHaveValue("created_newest");
+    else await expect(sort).toHaveCount(0);
+    await toggle.click();
+  }
   await expect(sort).toHaveValue("created_newest");
 });
 

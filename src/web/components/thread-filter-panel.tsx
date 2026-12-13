@@ -1,11 +1,4 @@
-import {
-  ChevronDown,
-  ChevronRight,
-  Filter,
-  Plus,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Filter, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   type ReactNode,
   useContext,
@@ -46,6 +39,8 @@ import { cn } from "../lib/utils.ts";
 import { Button } from "./ui/button.tsx";
 
 type Environments = readonly { id: string; name: string }[];
+
+const EDITING_KEY = "monet.threadFilter.editing";
 
 const SELECT_CLASS =
   "h-7 min-w-0 rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -398,8 +393,13 @@ export const ThreadFilterPanel = ({
 }) => {
   const { tags } = useContext(TagsContext);
   const [open, setOpen] = useState(false);
-  /** 条件の編集フォームを開いているか（#535）。パネルを開くたびに閉じた状態から始める。 */
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(() => {
+    try {
+      return localStorage.getItem(EDITING_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
   const formId = useId();
   const [naming, setNaming] = useState<"save" | "rename">();
   const panelId = useId();
@@ -600,7 +600,6 @@ export const ThreadFilterPanel = ({
             close(false);
             return;
           }
-          setEditing(false);
           setOpen(true);
         }}
       >
@@ -621,11 +620,30 @@ export const ThreadFilterPanel = ({
           aria-label="絞り込み"
           className="absolute top-full left-2 z-50 flex w-[min(24rem,calc(100vw-1rem))] flex-col gap-2 rounded-md border bg-background p-2 shadow-md"
         >
-          <label className="flex items-center gap-1.5 text-xs">
-            <span className="shrink-0 text-muted-foreground">
-              保存した絞り込み
-            </span>
+          <div className="flex items-center gap-1.5 text-xs">
+            <Button
+              type="button"
+              variant={editing ? "secondary" : "ghost"}
+              size="icon"
+              className="size-7 shrink-0"
+              aria-label="条件を編集"
+              title="条件を編集"
+              aria-expanded={editing}
+              aria-controls={editing ? formId : undefined}
+              onClick={() => {
+                setEditing(!editing);
+                setNaming(undefined);
+                try {
+                  localStorage.setItem(EDITING_KEY, String(!editing));
+                } catch {
+                  // 保存できない場合もこの画面では開閉できる。
+                }
+              }}
+            >
+              <Pencil className="size-3.5" />
+            </Button>
             <select
+              aria-label="保存した絞り込み"
               className={cn(SELECT_CLASS, "flex-1")}
               value={applied?.id ?? ""}
               onChange={(event) => apply(event.target.value)}
@@ -640,26 +658,7 @@ export const ThreadFilterPanel = ({
             {modified && (
               <span className="shrink-0 text-muted-foreground">変更あり</span>
             )}
-          </label>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 self-start px-2 text-xs"
-            aria-expanded={editing}
-            aria-controls={editing ? formId : undefined}
-            onClick={() => {
-              setEditing(!editing);
-              setNaming(undefined);
-            }}
-          >
-            {editing ? (
-              <ChevronDown className="size-3.5" />
-            ) : (
-              <ChevronRight className="size-3.5" />
-            )}
-            条件を編集
-          </Button>
+          </div>
           {editing && (
             // 条件・並び順・まとめ方・スレッドの表示設定・保存は、開いたときだけ出す（#535）。
             // 閉じても適用中の条件と未保存の変更は state に残る
