@@ -5,6 +5,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from "@ai-sdk/provider";
+import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   type Query,
   type SDKControlGetContextUsageResponse,
@@ -22,6 +23,7 @@ import {
 } from "./convert-prompt.ts";
 import { classifyThrownError } from "./errors.ts";
 import { StreamMapper } from "./map-stream.ts";
+import { echoedSteeringUuids, startedSteeringUuid } from "./steering.ts";
 import {
   type ClaudeCodeModelId,
   type ClaudeCodeProviderSettings,
@@ -129,17 +131,28 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
     const onContextUsage = prompt.value.text.trimStart().startsWith("/")
       ? undefined
       : this.settings.onContextUsage;
+    const steering = this.settings.steering;
+    const steeringPrompt =
+      steering === undefined
+        ? undefined
+        : { messages: steering.messages, initialUuid: crypto.randomUUID() };
     let releaseInput = () => {};
     const inputDone = new Promise<void>((resolve) => {
       releaseInput = resolve;
     });
-    abortController.signal.addEventListener("abort", () => releaseInput(), {
+    const closeInput = () => {
+      steering?.close();
+      releaseInput();
+    };
+    abortController.signal.addEventListener("abort", closeInput, {
       once: true,
     });
 
     const stream = new ReadableStream<LanguageModelV4StreamPart>({
       start: async (controller) => {
         controller.enqueue({ type: "stream-start", warnings });
+        let heldResult: SDKResultMessage | undefined;
+        let inputTimeout: ReturnType<typeof setTimeout> | undefined;
         try {
           const queryPrompt = toQueryPrompt({
             ...prompt.value,
@@ -147,10 +160,19 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
           });
           const messages = this.query({
             prompt:
-              onContextUsage === undefined
+              onContextUsage === undefined && steering === undefined
                 ? queryPrompt
-                : holdOpen(queryPrompt, inputDone),
-            options: queryOptions,
+                : holdOpen(queryPrompt, inputDone, steeringPrompt),
+            options:
+              steering === undefined
+                ? queryOptions
+                : {
+                    ...queryOptions,
+                    extraArgs: {
+                      ...queryOptions.extraArgs,
+                      "replay-user-messages": null,
+                    },
+                  },
           });
           for await (const message of messages) {
             // abort 後も SDK はバッファ済みのメッセージを流してくるので捨てる（docs/spikes/sdk-messages.md）
@@ -170,6 +192,37 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
                 // サブエージェントの進捗表示は回答の本体に影響させない
               }
             }
+            if (steering !== undefined) {
+              const started = startedSteeringUuid(message);
+              if (started !== undefined) {
+                if (started === steeringPrompt?.initialUuid) steering.enable();
+                else steering.accept(started);
+              }
+              for (const uuid of echoedSteeringUuids(message))
+                steering.accept(uuid);
+              if (!steering.hasPending()) clearTimeout(inputTimeout);
+              if (message.type === "result") {
+                const abortedBySteering =
+                  (message.terminal_reason === "aborted_streaming" ||
+                    message.terminal_reason === "aborted_tools") &&
+                  (steering.hasPending() || steering.hasAccepted());
+                if (
+                  abortedBySteering ||
+                  (steering.hasPending() && !message.is_error)
+                ) {
+                  // 差し込みのあとに別の結果が届くことがある。取り込まれなければ予約に戻す。
+                  for (const part of mapper.closeOpenBlocks())
+                    controller.enqueue(part);
+                  heldResult = message;
+                  clearTimeout(inputTimeout);
+                  inputTimeout = setTimeout(closeInput, 2_000);
+                  continue;
+                }
+                heldResult = undefined;
+                clearTimeout(inputTimeout);
+                steering.close();
+              }
+            }
             for (const part of mapper.map(message)) {
               controller.enqueue(part);
             }
@@ -187,6 +240,9 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
               releaseInput();
             }
           }
+          if (heldResult !== undefined && !abortController.signal.aborted) {
+            for (const part of mapper.map(heldResult)) controller.enqueue(part);
+          }
         } catch (error) {
           if (!abortController.signal.aborted) {
             controller.enqueue({
@@ -198,7 +254,8 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
             });
           }
         } finally {
-          releaseInput();
+          clearTimeout(inputTimeout);
+          closeInput();
           options.abortSignal?.removeEventListener("abort", abort);
           if (abortController.signal.aborted) {
             for (const part of mapper.closeOpenBlocks()) {

@@ -19,6 +19,8 @@ export type QueryFunction = (params: {
 }) => Query | AsyncIterable<SDKMessage>;
 
 /** Provider 全体の設定。起動時に 1 回決まるもの。 */
+import type { SteeringInput } from "./steering.ts";
+
 export type ClaudeCodeProviderSettings = {
   /** 利用者の `claude` 実行ファイル。単一バイナリでは必須（docs/spikes/compile-agent-sdk.md）。 */
   pathToClaudeCodeExecutable?: string;
@@ -60,6 +62,7 @@ export type ClaudeCodeProviderSettings = {
   onContextUsage?: (usage: SDKControlGetContextUsageResponse) => void;
   /** サブエージェントの開始・進捗・終了イベントが届いたとき（#416）。 */
   onSubagentEvent?: (event: SubagentSdkEvent) => void;
+  steering?: SteeringInput;
   /** Agent SDK の query() の差し替え（テスト用）。 */
   query?: QueryFunction;
 };

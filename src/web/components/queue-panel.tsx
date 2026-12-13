@@ -1,4 +1,5 @@
 import {
+  ArrowDownToLine,
   CircleAlert,
   ListOrdered,
   Merge,
@@ -11,6 +12,7 @@ import {
 import { useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import { noteRefsOf, quotesOf } from "../../chat/quote.ts";
+import { steeringTextOf } from "../../chat/steering-text.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
 
@@ -46,6 +48,7 @@ const QueueRow = ({
   sendNowLabel,
   sendingNow,
   onSendNow,
+  onSteer,
 }: {
   item: QueueItem;
   index: number;
@@ -59,6 +62,7 @@ const QueueRow = ({
   sendNowLabel: string;
   sendingNow: boolean;
   onSendNow: () => Promise<void>;
+  onSteer?: (() => Promise<void>) | undefined;
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -112,6 +116,19 @@ const QueueRow = ({
                 onClick={() => void onSendNow()}
               >
                 <Zap className="size-3.5" />
+              </Button>
+            )}
+            {onSteer !== undefined && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label="差し込む"
+                title="差し込む"
+                disabled={sendingNow}
+                onClick={() => void onSteer()}
+              >
+                <ArrowDownToLine className="size-3.5" />
               </Button>
             )}
             {text !== "" && (
@@ -189,6 +206,7 @@ export const QueuePanel = ({
   onRelease,
   onResume,
   onSendNow,
+  onSteer,
   onMerge,
 }: {
   state: QueueState;
@@ -197,6 +215,7 @@ export const QueuePanel = ({
   onRelease: (id: string) => Promise<void>;
   onResume: () => Promise<void>;
   onSendNow: (id: string) => Promise<void>;
+  onSteer: (id: string) => Promise<void>;
   /** 選んだ予約をマージする（#444）。 */
   onMerge?: ((ids: string[]) => Promise<void>) | undefined;
 }) => {
@@ -320,6 +339,20 @@ export const QueuePanel = ({
             onRelease={() => onRelease(item.id)}
             sendNowLabel={sendNowLabel}
             sendingNow={sendingNow}
+            onSteer={
+              state.canSteer &&
+              item.status === "pending" &&
+              steeringTextOf(item.parts) !== undefined
+                ? async () => {
+                    setSendingNow(true);
+                    try {
+                      await onSteer(item.id);
+                    } finally {
+                      setSendingNow(false);
+                    }
+                  }
+                : undefined
+            }
             onSendNow={async () => {
               setSendingNow(true);
               try {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createRouterClient } from "@orpc/server";
 import type { QueueRepository } from "../../src/db/queue-repository.ts";
 import type { QueryFunction } from "../../src/provider/index.ts";
@@ -6,12 +7,18 @@ import { router } from "../../src/router.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { waitFor } from "../helpers/wait-for.ts";
+import { loadFixture } from "../provider/fake-query.ts";
 
 const setup = (
-  options: { query?: QueryFunction; maxConcurrent?: number } = {},
+  options: {
+    query?: QueryFunction;
+    maxConcurrent?: number;
+    steering?: boolean;
+  } = {},
 ) => {
   const ctx = createTestContext({
     query: options.query ?? createScriptedQuery(),
+    ...(options.steering === true ? { steering: true } : {}),
     ...(options.maxConcurrent === undefined
       ? {}
       : { maxConcurrent: options.maxConcurrent }),
@@ -211,7 +218,7 @@ describe("予約したメッセージ（#102）", () => {
   }, 20_000);
 
   test("サーバ再起動では、送信済みの予約は消し、分からないものは保留にして一時停止する", async () => {
-    const { client, queue } = setup();
+    const { client, queue, context } = setup();
     const chat = await client.chats.create({});
     for await (const _ of await client.chat.send({
       chatId: chat.id,
@@ -222,6 +229,23 @@ describe("予約したメッセージ（#102）", () => {
     const q = queue as QueueRepository;
     q.add({ id: "sent-id", chatId: chat.id, parts: [] });
     q.setStatus("sent-id", "sending");
+    context.chats.saveMessage(chat.id, {
+      id: "steered-answer",
+      role: "assistant",
+      parts: [
+        {
+          type: "data-steer",
+          id: "steered-id",
+          data: { id: "steered-id", text: "取り込み済み" },
+        },
+      ],
+    });
+    q.add({
+      id: "steered-id",
+      chatId: chat.id,
+      parts: message("取り込み済み").parts,
+    });
+    q.setStatus("steered-id", "sending");
     q.add({ id: "unknown-id", chatId: chat.id, parts: message("不明").parts });
     q.setStatus("unknown-id", "sending");
     q.add({ id: "pending-id", chatId: chat.id, parts: message("待ち").parts });
@@ -401,4 +425,87 @@ describe("すぐに送る・予約のマージ（#444）", () => {
     await client.chat.stop({ chatId: chat.id });
     await reading;
   }, 20_000);
+});
+
+describe("予約を差し込む（#761）", () => {
+  const setupSteering = async (accept: boolean) => {
+    const events = await loadFixture("text-partial");
+    const scripted = createScriptedQuery();
+    let first = true;
+    return setup({
+      steering: true,
+      query: (params) => {
+        if (!first) return scripted(params);
+        first = false;
+        return (async function* () {
+          if (typeof params.prompt === "string")
+            throw new Error("入力が開いていません");
+          const messages = params.prompt[Symbol.asyncIterator]();
+          const initial = await messages.next();
+          yield {
+            type: "command_lifecycle",
+            state: "started",
+            command_uuid: initial.value?.uuid,
+          } as unknown as SDKMessage;
+          const inserted = await messages.next();
+          if (accept) {
+            yield {
+              type: "command_lifecycle",
+              state: "started",
+              command_uuid: inserted.value?.uuid,
+            } as unknown as SDKMessage;
+          }
+          for (const event of events)
+            if (event.type !== "__error__") yield event;
+        })();
+      },
+    });
+  };
+
+  test("取り込まれた予約は回答の一部として保存し、同じ質問を送り直さない", async () => {
+    const { client } = await setupSteering(true);
+    const chat = await client.chats.create({});
+    const { reading } = await startSlow(client, chat.id);
+    const slash = await client.queue.add({
+      chatId: chat.id,
+      message: message("/compact"),
+    });
+    await expect(client.queue.steer({ id: slash.id })).rejects.toThrow();
+    await client.queue.remove({ id: slash.id });
+    const queued = await client.queue.add({
+      chatId: chat.id,
+      message: message("続きを確認"),
+    });
+    await client.queue.steer({ id: queued.id });
+    await reading;
+    await idle(client, chat.id);
+    const messages = (await client.chats.get({ id: chat.id })).messages;
+    expect(messages.map((item) => item.role)).toEqual(["user", "assistant"]);
+    await expect(client.chat.regenerate({ chatId: chat.id })).rejects.toThrow(
+      "差し込んだメッセージを含む回答は再生成できません。",
+    );
+    expect(messages.at(-1)?.parts).toContainEqual(
+      expect.objectContaining({
+        type: "data-steer",
+        data: { id: queued.id, text: "続きを確認" },
+      }),
+    );
+  });
+
+  test("受領されたか確認できなかった予約は次の質問として送る", async () => {
+    const { client } = await setupSteering(false);
+    const chat = await client.chats.create({});
+    const { reading } = await startSlow(client, chat.id);
+    const queued = await client.queue.add({
+      chatId: chat.id,
+      message: message("次の質問"),
+    });
+    await client.queue.steer({ id: queued.id });
+    await reading;
+    await idle(client, chat.id);
+    expect((await textsOf(client, chat.id)).slice(-2)).toEqual([
+      "次の質問",
+      "了解: 次の質問",
+    ]);
+  });
 });

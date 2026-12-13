@@ -94,6 +94,7 @@ export const TEST_AGENTS: AgentStatuses = {
 export const createTestContext = (
   options: {
     query?: QueryFunction;
+    steering?: boolean;
     maxConcurrent?: number;
     /** タグの自動割り当てのモデル呼び出し。指定するとタスクの作成後に割り当てる（#361）。 */
     assignTags?: (prompt: string) => Promise<string>;
@@ -207,6 +208,7 @@ export const createTestContext = (
   const chatService = createChatService({
     chats,
     registry,
+    ...(options.steering === true ? { queue } : {}),
     approvals,
     onAnswerUsage: usageRecorder.recordAnswer,
     sessionReader: sessions.reader,
@@ -218,6 +220,7 @@ export const createTestContext = (
         mcpServers,
         onContextUsage,
         onSubagentEvent,
+        steering,
         appendSystemPrompt,
       },
     ) =>
@@ -229,6 +232,7 @@ export const createTestContext = (
         ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
         ...(mcpServers === undefined ? {} : { mcpServers }),
         ...(onSubagentEvent === undefined ? {} : { onSubagentEvent }),
+        ...(steering === undefined ? {} : { steering }),
         // 入力を開けておく形になるので、使うテストだけで有効にする（#245）
         ...(options.contextUsage === true && onContextUsage !== undefined
           ? { onContextUsage }

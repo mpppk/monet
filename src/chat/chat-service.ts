@@ -22,6 +22,7 @@ import type {
   ChatRepository,
   DatabaseError,
 } from "../db/chat-repository.ts";
+import type { QueueRepository } from "../db/queue-repository.ts";
 import type { AgentId, ChatRow, MessageRow } from "../db/schema.ts";
 import {
   type IsDirectory,
@@ -42,6 +43,11 @@ import {
   PROVIDER_NAME,
 } from "../provider/index.ts";
 import type { ProviderPromptCacheObservation } from "../provider/prompt-cache.ts";
+import {
+  createSteeringInput,
+  type SteeredMessage,
+  type SteeringInput,
+} from "../provider/steering.ts";
 import type { RecordTaskChange, TaskChange } from "../task/changes.ts";
 import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
@@ -96,6 +102,7 @@ import type {
   RunnerRegistry,
   TooManyRunnersError,
 } from "./runner-registry.ts";
+import { steeringTextOf } from "./steering-text.ts";
 import {
   type SubagentData,
   type SubagentSdkEvent,
@@ -192,6 +199,7 @@ export type ChatMessageMetadata = {
 };
 
 export type ChatDataParts = {
+  steer: SteeredMessage;
   "agent-switch": AgentSwitchData;
   "codex-writer-conflict": { message: string };
   "claude-resume-anchor-missing": { message: string };
@@ -356,6 +364,7 @@ const isInitMessage = (
 export const createChatService = (deps: {
   chats: ChatRepository;
   registry: RunnerRegistry;
+  queue?: QueueRepository;
   approvals: ApprovalBroker;
   /**
    * 会話ごとの canUseTool（と MCP サーバ）を差し込んだモデルを返す。
@@ -373,6 +382,7 @@ export const createChatService = (deps: {
       onContextUsage?: (usage: SDKControlGetContextUsageResponse) => void;
       /** サブエージェントの開始・進捗・終了イベント（#416）。 */
       onSubagentEvent?: (event: SubagentSdkEvent) => void;
+      steering?: SteeringInput;
       /** システムプロンプトに足す指示（出典の付け方。#258）。 */
       appendSystemPrompt?: string;
       /** Claude Code 以外の AI に渡す、標準入出力の MCP サーバ（#554）。 */
@@ -498,7 +508,8 @@ export const createChatService = (deps: {
     automaticCompaction?: boolean,
   ) => void;
 }) => {
-  const { chats, registry, approvals } = deps;
+  const { chats, registry, approvals, queue } = deps;
+  const steeringByChat = new Map<string, SteeringInput>();
   const automaticCompactions = new Set<string>();
 
   const readWikiPage: WikiPageReader = (taskId, pageId, scope) =>
@@ -629,6 +640,7 @@ export const createChatService = (deps: {
   > =>
     registry.start(params.chatId, (signal) => {
       let failed = false;
+      let steering: SteeringInput | undefined;
       /** 実際に再開したセッションと位置（再開位置から再開できなければ、新しいセッションにする。#724）。 */
       let resume: {
         sessionId: string | null;
@@ -757,10 +769,26 @@ export const createChatService = (deps: {
               task: taskContext ?? "",
             }));
           }
+          if (
+            queue !== undefined &&
+            agent === "claude-code" &&
+            !slashCommand &&
+            !signal.aborted
+          ) {
+            steering = createSteeringInput((message) => {
+              writer.write({
+                type: "data-steer",
+                id: message.id,
+                data: message,
+              });
+            });
+            steeringByChat.set(params.chatId, steering);
+          }
           const result = streamText({
             model: deps.languageModel(params.model, {
               agent,
               canUseTool,
+              ...(steering === undefined ? {} : { steering }),
               ...(mcpServers === undefined ? {} : { mcpServers }),
               ...(hooks === undefined ? {} : { hooks }),
               ...(stdioMcpServers === undefined ? {} : { stdioMcpServers }),
@@ -920,6 +948,8 @@ export const createChatService = (deps: {
           );
         },
         onFinish: async ({ responseMessage, isAborted }) => {
+          steering?.close();
+          steeringByChat.delete(params.chatId);
           try {
             deps.onWikiBatchFinish?.(wikiBatchId, responseMessage.id);
           } catch {
@@ -990,7 +1020,8 @@ export const createChatService = (deps: {
               ? { wikiToolUses: [...wikiToolUses.values()] }
               : {}),
           };
-          if (responseMessage.parts.length > 0) {
+          const saved =
+            responseMessage.parts.length > 0 &&
             chats.saveMessage(params.chatId, {
               id: responseMessage.id,
               role: "assistant",
@@ -1001,6 +1032,26 @@ export const createChatService = (deps: {
                 metadata.claudeCode?.lastAssistantUuid ??
                 null,
             });
+          if (steering !== undefined && queue !== undefined) {
+            const recorded =
+              saved !== false && Result.isSuccess(saved)
+                ? new Set(
+                    responseMessage.parts.flatMap((part) =>
+                      part.type === "data-steer" ? [part.data.id] : [],
+                    ),
+                  )
+                : new Set<string>();
+            for (const id of steering.accepted()) {
+              // 回答に残せなかったものは、自動で送り直さずに保留する。
+              const result = recorded.has(id)
+                ? queue.remove(id)
+                : queue.setStatus(id, "held");
+              if (Result.isFailure(result)) console.warn(result.error);
+            }
+            for (const id of steering.pending()) {
+              const result = queue.setStatus(id, "pending");
+              if (Result.isFailure(result)) console.warn(result.error);
+            }
           }
           if (!isAborted && !failed && responseMessage.parts.length > 0) {
             try {
@@ -1477,6 +1528,21 @@ export const createChatService = (deps: {
         if (user === undefined) {
           return Result.fail(new NothingToRegenerateError());
         }
+        if (
+          messages
+            .slice(index + 1)
+            .some((message) =>
+              (message.parts as ChatUIMessage["parts"]).some(
+                (part) => part.type === "data-steer",
+              ),
+            )
+        ) {
+          return Result.fail(
+            new UnsupportedForAgentError({
+              detail: "差し込んだメッセージを含む回答は再生成できません。",
+            }),
+          );
+        }
         const rejected = messages[index + 1];
         if (
           chat.agent === "codex" &&
@@ -1651,6 +1717,37 @@ export const createChatService = (deps: {
 
   return {
     recoverCodexAnchors,
+    canSteer: (chatId: string): boolean =>
+      steeringByChat.get(chatId)?.isOpen() === true,
+    steer: (id: string) => {
+      if (queue === undefined) return Result.succeed(false);
+      return Result.pipe(
+        queue.get(id),
+        Result.andThen((item) => {
+          const steering = steeringByChat.get(item.chatId);
+          const text = steeringTextOf(item.parts);
+          if (
+            item.status !== "pending" ||
+            steering === undefined ||
+            !steering.isOpen() ||
+            text === undefined
+          ) {
+            return Result.succeed(false);
+          }
+          return Result.pipe(
+            queue.claimPending(id),
+            Result.andThen((claimed) => {
+              if (!claimed) return Result.succeed(false);
+              if (steering.offer({ id, text })) return Result.succeed(true);
+              return Result.pipe(
+                queue.setStatus(id, "pending"),
+                Result.map(() => false),
+              );
+            }),
+          );
+        }),
+      );
+    },
     send,
     sendToWikiPage,
     startInTask,

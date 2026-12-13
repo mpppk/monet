@@ -717,6 +717,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const chatService = createChatService({
         chats,
         registry,
+        queue,
         approvals,
         // 途中の回答から再開する前に、セッションの今の鎖にあるかを確かめる（#724）
         sessionReader: sdkSessionReader,

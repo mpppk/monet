@@ -416,6 +416,7 @@ const chatService = createChatService({
   sessionReader: sessions.reader,
   chats,
   registry,
+  queue,
   approvals,
   languageModel: (modelId, options) =>
     modelId === CODEX_WRITER_FIXTURE_MODEL && options.agent === "codex"
