@@ -56,6 +56,7 @@ const setup = (output = '{"actions": []}') => {
       }),
     );
   return {
+    db,
     history: createRecommendationHistoryRepository(db),
     tasks,
     chats,
@@ -542,4 +543,31 @@ describe("推奨アクションの履歴（#508）", () => {
       }),
     ).toBe("haiku");
   });
+});
+
+test("タスク全体の最新回答を優先し、別スレッドの古い回答は結論と省略の印を残す", () => {
+  const { db, task, chats, say } = setup();
+  const first = unwrap(
+    chats.createChat({ cwd: "/w", taskId: task.id, title: "最初" }),
+  );
+  const second = unwrap(
+    chats.createChat({ cwd: "/w", taskId: task.id, title: "次" }),
+  );
+  const answer = `${"完了".repeat(850)}結論`;
+  say(first.id, "assistant", `${"古".repeat(1100)}前の結論`);
+  say(second.id, "user", "確認");
+  say(second.id, "assistant", answer);
+  const all = unwrap(
+    createRecommendationRepository(db).exchangesOf(task.id),
+  ).exchanges;
+  expect(
+    all.find((item) => item.thread === "次" && item.role === "assistant")?.text,
+  ).toBe(answer);
+  const old = all.find((item) => item.thread === "最初")?.text ?? "";
+  expect(old.length).toBeLessThanOrEqual(800);
+  expect(old).toContain("（monet が省略: 残り ");
+  expect(old.endsWith("前の結論")).toBe(true);
+  expect(RECOMMENDATION_SYSTEM_PROMPT).toContain(
+    "省略を理由に続きを出す作業を提案しない",
+  );
 });
