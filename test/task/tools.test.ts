@@ -440,11 +440,11 @@ describe("チェックリストのツール（#501）", () => {
       handlers.updateChecklistItem({
         id: second.id,
         done: true,
-        text: "imari さんに観点のレポートを頼む",
+        text: "田中さんに観点のレポートを頼む",
       }),
     );
     expect(renamed).toContain(
-      "本文: 観点のレポートを頼む → imari さんに観点のレポートを頼む",
+      "本文: 観点のレポートを頼む → 田中さんに観点のレポートを頼む",
     );
     expect(renamed).toContain("チェックリストは完了 2/2 です。");
     expect(unwrap(handlers.getTask())).toContain(
