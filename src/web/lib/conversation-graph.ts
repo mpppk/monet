@@ -11,6 +11,7 @@ export type ConversationGraphColumn = {
   /** このカラム経路を開いた起点の会話 ID。 */
   openedFromChatId: string;
   kind: "side-chat" | "wiki";
+  chatId?: string | undefined;
   label: string;
   /** 現在表示しているサイドカラムの経路にあるか。 */
   onPath: boolean;
@@ -48,6 +49,7 @@ export const buildConversationGraph = ({
   root: PathGraphItem;
   items: PathGraphItem[];
   targets: Map<string, ConversationGraphDestination>;
+  columnNodes: Map<string, string>;
 } => {
   const byId = new Map(chats.map((chat) => [chat.id, chat]));
   byId.set(currentChat.id, currentChat);
@@ -64,6 +66,23 @@ export const buildConversationGraph = ({
   const columnsByParent = new Map<string, ConversationGraphColumn[]>();
   const chatsWithColumns = new Set<string>();
   const activeOriginChats = new Set<string>();
+  // 分岐の木にあるサイドチャットは会話ノードで表す。子カラムの親と現在地も同じキーに変換する。
+  const columnNodes = new Map<string, string>();
+  const sideByChat = new Map<string, ConversationGraphColumn>();
+  const highlighted = new Set<string>();
+  for (const column of columns) {
+    const id = column.chatId;
+    if (column.kind !== "side-chat" || !id || !byId.has(id)) continue;
+    columnNodes.set(column.key, conversationNode(id));
+    chatsWithColumns.add(id);
+    if (column.onPath || !sideByChat.has(id)) sideByChat.set(id, column);
+    if (!column.onPath) continue;
+    let cursor = byId.get(id);
+    while (cursor && !highlighted.has(cursor.id)) {
+      highlighted.add(cursor.id);
+      cursor = cursor.parentId === null ? undefined : byId.get(cursor.parentId);
+    }
+  }
   for (const column of columns) {
     const ownerId = byId.has(column.openedFromChatId)
       ? column.openedFromChatId
@@ -72,7 +91,11 @@ export const buildConversationGraph = ({
     if (column.onPath && column.parentKey === undefined) {
       activeOriginChats.add(ownerId);
     }
-    const parent = column.parentKey ?? conversationNode(ownerId);
+    if (columnNodes.has(column.key)) continue;
+    const parent =
+      column.parentKey === undefined
+        ? conversationNode(ownerId)
+        : (columnNodes.get(column.parentKey) ?? column.parentKey);
     const list = columnsByParent.get(parent);
     if (list === undefined) columnsByParent.set(parent, [column]);
     else list.push(column);
@@ -114,7 +137,7 @@ export const buildConversationGraph = ({
   const targets = new Map<string, ConversationGraphDestination>();
   const visitedColumns = new Set<string>();
 
-  const visitColumns = (parentKey: string, depth: number, ownerId: string) => {
+  const visitColumns = (parentKey: string, depth: number) => {
     for (const column of columnsByParent.get(parentKey) ?? []) {
       if (visitedColumns.has(column.key)) continue;
       visitedColumns.add(column.key);
@@ -129,10 +152,12 @@ export const buildConversationGraph = ({
       });
       targets.set(column.key, {
         kind: "column",
-        chatId: ownerId,
+        chatId: byId.has(column.openedFromChatId)
+          ? column.openedFromChatId
+          : currentChat.id,
         columnKey: column.key,
       });
-      visitColumns(column.key, depth + 1, ownerId);
+      visitColumns(column.key, depth + 1);
     }
   };
 
@@ -149,22 +174,34 @@ export const buildConversationGraph = ({
         ? chat.title
         : branchLabel(chat)
       : branchLabel(chat);
+    const side = sideByChat.get(chat.id);
     const node: PathGraphItem = {
       key,
       parentKey,
       depth,
-      kind: isRoot ? "root" : "branch",
-      label,
-      onPath: activeOriginChats.has(chat.id),
-      branchEdge: !isRoot,
+      kind: side ? "side-chat" : isRoot ? "root" : "branch",
+      label: side?.label ?? label,
+      onPath: activeOriginChats.has(chat.id) || highlighted.has(chat.id),
+      branchEdge: !isRoot && !highlighted.has(chat.id),
       archived: chat.branchArchivedAt !== null,
     };
     visitedChats.add(chat.id);
-    targets.set(key, { kind: "conversation", chatId: chat.id });
+    targets.set(
+      key,
+      side
+        ? {
+            kind: "column",
+            chatId: byId.has(side.openedFromChatId)
+              ? side.openedFromChatId
+              : currentChat.id,
+            columnKey: side.key,
+          }
+        : { kind: "conversation", chatId: chat.id },
+    );
     if (!isRoot) items.push(node);
 
     // この会話から開いたサイドカラムの経路
-    visitColumns(key, depth + 1, chat.id);
+    visitColumns(key, depth + 1);
 
     // この会話の分岐点ごとに子会話をまとめる
     const directChildren = (childrenByParent.get(chat.id) ?? []).filter(
@@ -176,7 +213,7 @@ export const buildConversationGraph = ({
         forkKey: string;
         messageId: string | null;
         seq: number | null;
-        question: string;
+        label: string;
         branches: ChatDto[];
       }
     >();
@@ -191,14 +228,17 @@ export const buildConversationGraph = ({
           forkKey: `fork:${chat.id}:${groupId}`,
           messageId: messageId ?? null,
           seq: point?.seq ?? null,
-          question: point?.question ?? "",
+          label: !point?.messageId
+            ? "分岐元の回答"
+            : point.answer && point.turnNumber
+              ? `${point.turnNumber} 番目の回答「${point.answer}」`
+              : point.question
+                ? `「${point.question}」`
+                : "分岐元の回答",
           branches: [branch],
         });
       } else {
         existing.branches.push(branch);
-        if (existing.question === "" && point?.question) {
-          existing.question = point.question;
-        }
         if (existing.messageId === null && messageId != null) {
           existing.messageId = messageId;
         }
@@ -228,15 +268,16 @@ export const buildConversationGraph = ({
       );
       if (pending.length === 0) continue;
       if (showForkPoints) {
+        const active = pending.some((child) => highlighted.has(child.id));
         // 分岐点は分岐元の会話と同じ列に置き、分岐先の会話を 1 列右に置く。
         items.push({
           key: fork.forkKey,
           parentKey: key,
           depth,
           kind: "fork",
-          label: fork.question ? `「${fork.question}」` : "分岐元の回答",
-          onPath: false,
-          branchEdge: true,
+          label: fork.label,
+          onPath: active,
+          branchEdge: !active,
           disabled: fork.messageId === null,
         });
         if (fork.messageId !== null) {
@@ -255,5 +296,5 @@ export const buildConversationGraph = ({
   };
 
   const root = visitChat(rootChat, undefined, 0);
-  return { root, items, targets };
+  return { root, items, targets, columnNodes };
 };

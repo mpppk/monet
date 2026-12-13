@@ -52,6 +52,7 @@ const newForm = (): Form => {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     localStart,
     activeHours: null,
+    continueThread: false,
     environmentId: null,
     model: "default",
   };
@@ -75,7 +76,7 @@ export const RoutinesDialog = ({
   onClose: () => void;
   environments: readonly EnvironmentDto[];
   models: readonly ModelInfo[];
-  onOpenChat: (id: string) => void;
+  onOpenChat: (id: string, messageId?: string) => void;
   onDeleted: () => void;
 }) => {
   const [routines, setRoutines] = useState<RoutineRow[]>();
@@ -204,6 +205,7 @@ export const RoutinesDialog = ({
         model,
       } = form;
       const input = {
+        continueThread: form.continueThread,
         name,
         prompt,
         frequency,
@@ -252,7 +254,7 @@ export const RoutinesDialog = ({
   return (
     <Dialog
       title="ルーティン"
-      help="保存したプロンプトを、monet が起動している間に指定時刻に実行します。停止中やスリープ中に過ぎた予定は履歴に残ります。"
+      help="保存したプロンプトを指定時刻に実行します。monet の終了中やスリープ中に予定を逃した場合は、復帰時に最後の1回だけを実行し、それ以前の回はスキップします。"
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose();
@@ -457,6 +459,25 @@ export const RoutinesDialog = ({
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="grid gap-1">
+                    <span>
+                      実行先{" "}
+                      <HelpTooltip label="実行先">
+                        同じスレッドで続けると前回の会話を引き継ぎます。生成中・承認待ちの回はスキップし、削除・アーカイブ後は新しいスレッドを作ります。
+                      </HelpTooltip>
+                    </span>
+                    <select
+                      aria-label="実行先"
+                      className={FIELD_CLASS}
+                      value={form.continueThread ? "continue" : "new"}
+                      onChange={(e) =>
+                        set("continueThread", e.target.value === "continue")
+                      }
+                    >
+                      <option value="new">毎回新しいスレッド</option>
+                      <option value="continue">同じスレッドで続ける</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-1">
                     環境
                     <select
                       className={FIELD_CLASS}
@@ -567,6 +588,17 @@ export const RoutinesDialog = ({
                       >
                         {dateLabel(entry.scheduledAt, entry.timeZone)}
                       </time>
+                      {entry.catchUp && (
+                        <span className="text-xs">
+                          の予定を{" "}
+                          <time
+                            dateTime={new Date(entry.createdAt).toISOString()}
+                          >
+                            {dateLabel(entry.createdAt, entry.timeZone)}
+                          </time>{" "}
+                          に実行
+                        </span>
+                      )}
                       <span className="text-muted-foreground text-xs">
                         {entry.timeZone}
                       </span>
@@ -599,7 +631,10 @@ export const RoutinesDialog = ({
                               return;
                             event.preventDefault();
                             onClose();
-                            onOpenChat(entry.chatId as string);
+                            onOpenChat(
+                              entry.chatId as string,
+                              entry.questionId ?? undefined,
+                            );
                           }}
                         >
                           スレッドを開く

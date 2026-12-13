@@ -27,7 +27,11 @@ export class RunnerRegistry {
   private readonly runners = new Map<string, ChatRunner>();
   readonly maxConcurrent: number;
 
-  constructor(options: { maxConcurrent?: number } = {}) {
+  private readonly onCount: ((count: number) => void) | undefined;
+  constructor(
+    options: { maxConcurrent?: number; onCount?: (count: number) => void } = {},
+  ) {
+    this.onCount = options.onCount;
     this.maxConcurrent = options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
   }
 
@@ -59,9 +63,11 @@ export class RunnerRegistry {
     }
     const runner = new ChatRunner(chatId, start);
     this.runners.set(chatId, runner);
+    this.onCount?.(this.runners.size);
     runner.onFinish(() => {
       if (this.runners.get(chatId) === runner) {
         this.runners.delete(chatId);
+        this.onCount?.(this.runners.size);
       }
     });
     return Result.succeed(runner);

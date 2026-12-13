@@ -168,6 +168,12 @@ import evaluationRuns from "./migrations/0058_evaluation_runs.sql" with {
 import routineActiveHours from "./migrations/0059_routine_active_hours.sql" with {
   type: "text",
 };
+import routineThread from "./migrations/0060_routine_thread.sql" with {
+  type: "text",
+};
+import threadRequests from "./migrations/0061_thread_requests.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -243,6 +249,8 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0057_evaluation_cases", sql: evaluationCases },
   { name: "0058_evaluation_runs", sql: evaluationRuns },
   { name: "0059_routine_active_hours", sql: routineActiveHours },
+  { name: "0060_routine_thread", sql: routineThread },
+  { name: "0061_thread_requests", sql: threadRequests },
 ];
 
 /**

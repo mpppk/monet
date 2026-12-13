@@ -776,6 +776,9 @@ export const routines = sqliteTable(
     frequency: text("frequency", { enum: ROUTINE_FREQUENCIES }).notNull(),
     localStart: text("local_start").notNull(),
     timeZone: text("time_zone").notNull(),
+    continueThread: integer("continue_thread", { mode: "boolean" })
+      .notNull()
+      .default(false),
     activeHours: text("active_hours", { mode: "json" }).$type<number[]>(),
     environmentId: text("environment_id").references(() => environments.id, {
       onDelete: "set null",
@@ -788,6 +791,9 @@ export const routines = sqliteTable(
 );
 
 export type RoutineSnapshot = {
+  continueThread?: boolean;
+  /** 停止中の予定を復帰時に実行した回。 */
+  catchUp?: boolean;
   name: string;
   prompt: string;
   timeZone: string;
@@ -798,7 +804,8 @@ export type RoutineSnapshot = {
 export const routineRuns = sqliteTable(
   "routine_runs",
   {
-    /** 実行で作る会話にもこの ID を使う。会話を削除しても履歴を残す。 */
+    /** 会話を削除しても実行先の記録を残す。 */
+    chatId: text("chat_id"),
     id: text("id").primaryKey(),
     routineId: text("routine_id")
       .notNull()
@@ -814,6 +821,7 @@ export const routineRuns = sqliteTable(
       .notNull(),
   },
   (table) => [
+    index("routine_runs_chat_idx").on(table.chatId),
     index("routine_runs_routine_idx").on(table.routineId, table.createdAt),
     uniqueIndex("routine_runs_scheduled_idx")
       .on(table.routineId, table.scheduledAt)
@@ -1182,3 +1190,13 @@ export const evaluationRuns = sqliteTable(
       .where(sql`${table.status} = 'running'`),
   ],
 );
+
+/** 別プロセスの monet mcp がサーバーに渡す短命の実行依頼。 */
+export const threadRequests = sqliteTable("thread_requests", {
+  id: text("id").primaryKey(),
+  request: text("request", { mode: "json" }).$type<unknown>().notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  result: text("result", { mode: "json" }).$type<
+    { error: string } | { thread_id: string; chat_id: string; queued: boolean }
+  >(),
+});

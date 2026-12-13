@@ -2221,7 +2221,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 onDeleted={() => void refreshChats()}
                 environments={environments}
                 models={models}
-                onOpenChat={select}
+                onOpenChat={openSearchHit}
               />
               <GeneralSettingsDialog
                 open={settingsOpen}

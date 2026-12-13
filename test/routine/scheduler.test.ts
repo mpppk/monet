@@ -151,7 +151,7 @@ test.each([
   },
 );
 
-test("30分おきの予定も承認待ちや停止中はスキップし、再起動で二重に実行しない", async () => {
+test("30分おきの予定も承認待ちと停止中の古い回はスキップし、再起動で二重に実行しない", async () => {
   const state = setup("half_hourly");
   const { scheduler, newScheduler, history, chats, at, requests, repository } =
     state;
@@ -172,12 +172,14 @@ test("30分おきの予定も承認待ちや停止中はスキップし、再起
   restarted.poll();
   restarted.poll();
   expect(history().map(({ run }) => [run.scheduledAt, run.status])).toEqual([
-    [FIRST + 3 * interval, "skipped"],
+    [FIRST + 3 * interval, "running"],
     [FIRST + 2 * interval, "skipped"],
     [FIRST + interval, "skipped"],
     [FIRST, "succeeded"],
   ]);
-  expect(requests).toHaveLength(1);
+  expect(requests).toHaveLength(2);
+  state.active().stream.close();
+  await state.active().runner.done;
   expect(unwrap(repository.list())[0]?.nextRunAt).toBe(FIRST + 4 * interval);
 });
 
@@ -230,19 +232,22 @@ test("同じ予定は一度だけ起動し、前回の実行が残っている�
   expect(unwrap(repository.list())[0]?.nextRunAt).toBe(FIRST + 2 * DAY);
 });
 
-test("停止中に過ぎた予定を自動で起動せず、保存済みの設定で手動再実行できる", async () => {
+test("再起動で最後の予定を実行し、それより古い回は保存済みの設定で手動再実行できる", async () => {
   const testState = setup();
   const { repository, routine, input, newScheduler, history, at, requests } =
     testState;
   at(FIRST + DAY + 500);
   const restarted = newScheduler(456);
   restarted.poll();
-  expect(requests).toHaveLength(0);
+  expect(requests).toHaveLength(1);
   expect(history().map(({ run }) => run.status)).toEqual([
-    "skipped",
+    "running",
     "skipped",
   ]);
-  const skipped = history()[0]?.run;
+  expect(history()[0]?.run.settings.catchUp).toBe(true);
+  testState.active().stream.close();
+  await testState.active().runner.done;
+  const skipped = history()[1]?.run;
   unwrap(
     repository.update(
       routine.id,
@@ -252,7 +257,7 @@ test("停止中に過ぎた予定を自動で起動せず、保存済みの設�
   );
   unwrap(repository.update(routine.id, { enabled: false }, FIRST + DAY + 500));
   unwrap(restarted.retry(skipped?.id ?? ""));
-  expect(requests[0]?.message.parts).toEqual([
+  expect(requests[1]?.message.parts).toEqual([
     { type: "text", text: input.prompt },
   ]);
   const { runner } = testState.active();
@@ -378,3 +383,162 @@ test("MCP が予約した手動実行を一度だけ取得し、古い予約は�
     "interrupted",
   );
 });
+
+test("復帰時に5回分の最後だけを予定時刻付きで実行し、再度の確認でも重複させない", async () => {
+  const state = setup("hourly");
+  const hour = 3600000;
+  state.at(FIRST + 4.5 * hour);
+  state.scheduler.poll();
+  state.scheduler.poll();
+  state.newScheduler(456, () => true).poll();
+  expect(
+    state.history().map(({ run }) => [run.scheduledAt, run.status]),
+  ).toEqual(
+    [4, 3, 2, 1, 0].map((i) => [
+      FIRST + i * hour,
+      i === 4 ? "running" : "skipped",
+    ]),
+  );
+  expect(state.requests).toHaveLength(1);
+  expect(state.requests[0]?.message.parts).toEqual([
+    {
+      type: "text",
+      text: expect.stringMatching(
+        /13:01 の予定を .*13:31 .*Asia\/Tokyo.*\n昨日の作業を整理$/,
+      ),
+    },
+  ]);
+  state.active().stream.close();
+  await state.active().runner.done;
+});
+test("一度だけの予定も復帰時に実行し、完了後に再起動しても増えない", async () => {
+  const state = setup("once");
+  state.at(FIRST + DAY);
+  state.scheduler.poll();
+  expect(state.history()[0]?.run.settings.catchUp).toBe(true);
+  state.active().stream.close();
+  await state.active().runner.done;
+  state.newScheduler(456).poll();
+  expect(state.requests).toHaveLength(1);
+  expect(unwrap(state.repository.list())[0]?.nextRunAt).toBeNull();
+});
+
+test("実行する時から外した予定と、無効にしていた期間は復帰時にも数えない", async () => {
+  const state = setup("hourly");
+  const { repository, routine, scheduler, at, requests, history } = state;
+  const hour = 3600000;
+  unwrap(
+    repository.update(routine.id, { activeHours: [9, 11, 15] }, FIRST - 100),
+  );
+  at(FIRST + 4 * hour);
+  scheduler.poll();
+  expect(history().map(({ run }) => run.scheduledAt)).toEqual([
+    FIRST + 2 * hour,
+    FIRST,
+  ]);
+  expect(requests).toHaveLength(1);
+  state.active().stream.close();
+  await state.active().runner.done;
+  unwrap(repository.update(routine.id, { enabled: false }, FIRST + 4 * hour));
+  at(FIRST + 7 * hour);
+  scheduler.poll();
+  unwrap(repository.update(routine.id, { enabled: true }, FIRST + 7 * hour));
+  scheduler.poll();
+  expect(history()).toHaveLength(2);
+  expect(unwrap(repository.list())[0]?.nextRunAt).toBe(FIRST + DAY);
+});
+
+test("復帰時にも前の回が実行中なら重ねずにスキップする", async () => {
+  const state = setup("hourly");
+  state.at(FIRST);
+  state.scheduler.poll();
+  state.at(FIRST + 90 * 60000);
+  state.scheduler.poll();
+  expect(state.requests).toHaveLength(1);
+  expect(state.history()[0]?.run).toMatchObject({
+    status: "skipped",
+    detail: "前回の実行が終わっていません。",
+  });
+  state.active().stream.close();
+  await state.active().runner.done;
+});
+
+test("同じスレッドを再起動後にも使い、実行ごとの質問を区別する", async () => {
+  const s = setup();
+  unwrap(
+    s.repository.update(s.routine.id, { continueThread: true }, FIRST - 1),
+  );
+  const first = unwrap(s.scheduler.runNow(s.routine.id));
+  s.active().stream.close();
+  await s.active().runner.done;
+  s.at(FIRST + 100);
+  const next = s.newScheduler(456);
+  next.poll();
+  expect(s.requests.map((r) => r.chatId)).toEqual([first.id, first.id]);
+  expect(s.requests.map((r) => r.message.id)).toEqual(
+    s
+      .history()
+      .reverse()
+      .map((h) => h.run.id),
+  );
+  expect(s.history().map((h) => h.chatId)).toEqual([first.id, first.id]);
+  expect(unwrap(s.chats.listChats()).map((c) => c.routineId)).toEqual([
+    s.routine.id,
+  ]);
+  expect(unwrap(s.repository.hasRun(first.id))).toBe(true);
+  s.active().stream.close();
+  await s.active().runner.done;
+});
+test.each(["running", "awaiting_approval"] as const)(
+  "実行先が %s のときはスキップして次回は同じ会話に戻る",
+  async (status) => {
+    const s = setup();
+    unwrap(
+      s.repository.update(s.routine.id, { continueThread: true }, FIRST - 1),
+    );
+    const first = unwrap(s.scheduler.runNow(s.routine.id));
+    s.active().stream.close();
+    await s.active().runner.done;
+    unwrap(s.chats.setStatus(first.id, status));
+    s.at(FIRST);
+    s.scheduler.poll();
+    expect(s.requests).toHaveLength(1);
+    expect(s.history()[0]?.run).toMatchObject({
+      status: "skipped",
+      detail: expect.stringContaining(
+        status === "running" ? "生成中" : "承認待ち",
+      ),
+    });
+    unwrap(s.chats.setStatus(first.id, "idle"));
+    s.at(FIRST + DAY);
+    s.scheduler.poll();
+    expect(s.requests[1]?.chatId).toBe(first.id);
+    s.active().stream.close();
+    await s.active().runner.done;
+  },
+);
+test.each(["削除", "アーカイブ"])(
+  "実行先を%sしたら、新しいスレッドで続ける",
+  async (action) => {
+    const s = setup();
+    unwrap(
+      s.repository.update(s.routine.id, { continueThread: true }, FIRST - 1),
+    );
+    const first = unwrap(s.scheduler.runNow(s.routine.id));
+    s.active().stream.close();
+    await s.active().runner.done;
+    if (action === "削除") unwrap(s.chats.deleteChat(first.id));
+    else unwrap(s.chats.setGroupArchived(first.id, true));
+    s.at(FIRST);
+    s.scheduler.poll();
+    s.active().stream.close();
+    await s.active().runner.done;
+    expect(s.history()[0]?.run.detail).toContain(action);
+    s.at(FIRST + DAY);
+    s.scheduler.poll();
+    expect(s.requests[1]?.chatId).not.toBe(first.id);
+    expect(s.requests[2]?.chatId).toBe(s.requests[1]?.chatId);
+    s.active().stream.close();
+    await s.active().runner.done;
+  },
+);

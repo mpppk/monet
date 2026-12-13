@@ -40,7 +40,7 @@ export const createRoutineScheduler = ({
   const outcomes = new Map<
     string,
     {
-      status: "succeeded" | "failed" | "interrupted";
+      status: "skipped" | "succeeded" | "failed" | "interrupted";
       detail: string | null;
       pid: number;
     }
@@ -48,7 +48,7 @@ export const createRoutineScheduler = ({
   const startedAt = now();
   const finish = (
     runId: string,
-    status: "succeeded" | "failed" | "interrupted",
+    status: "skipped" | "succeeded" | "failed" | "interrupted",
     detail: string | null,
     pid = ownerPid,
   ) => {
@@ -65,28 +65,83 @@ export const createRoutineScheduler = ({
   const start = (run: RoutineRunRow) => {
     const { id, settings } = run;
     running.add(id);
+    let destination: string | undefined;
+    let note: string | null = null;
+    if (settings.continueThread) {
+      const last = repository.lastDestination(run.routineId);
+      if (Result.isFailure(last)) {
+        finish(id, "failed", last.error.message);
+        return;
+      }
+      const previous = last.value;
+      const chat = previous?.chat;
+      if (!previous?.settings.continueThread)
+        note = "同じスレッドで続けるため、新しいスレッドを作成しました。";
+      else if (!chat || chat.archivedAt || chat.branchArchivedAt)
+        note =
+          "前のスレッドが削除またはアーカイブされたため、新しいスレッドを作成しました。";
+      else if (
+        chat.environmentId !== settings.environmentId ||
+        chat.agent !== "claude-code"
+      )
+        note = "環境または AI が変わったため、新しいスレッドを作成しました。";
+      else if (
+        chat.status === "running" ||
+        chat.status === "awaiting_approval"
+      ) {
+        finish(
+          id,
+          "skipped",
+          chat.status === "running"
+            ? "実行先の会話が生成中です。"
+            : "実行先の会話が承認待ちです。",
+        );
+        return;
+      } else destination = chat.id;
+    }
+    const chatId = destination ?? id;
+    const linked = repository.linkChat(id, chatId);
+    if (Result.isFailure(linked)) {
+      finish(id, "failed", linked.error.message);
+      return;
+    }
+    let prompt = settings.prompt;
+    if (!run.manual && settings.catchUp) {
+      const date = new Intl.DateTimeFormat("ja-JP", {
+        dateStyle: "full",
+        timeStyle: "short",
+        timeZone: settings.timeZone,
+      });
+      prompt = `この回は ${date.format(run.scheduledAt)} の予定を ${date.format(run.createdAt)} に後から実行しています（${settings.timeZone}）。\n${prompt}`;
+    }
     const generated = Result.pipe(
       settings.environmentId === null
         ? Result.succeed(null)
         : environments.getEnvironment(settings.environmentId),
       Result.andThen((environment) =>
-        chats.createChat({
-          id,
-          title: settings.name,
-          cwd: environment?.directories[0] ?? cwd,
-          environmentId: settings.environmentId,
-          agent: "claude-code",
-          model: settings.model,
-        }),
+        destination
+          ? Result.succeed(undefined)
+          : Result.pipe(
+              chats.createChat({
+                id,
+                title: settings.name,
+                cwd: environment?.directories[0] ?? cwd,
+                environmentId: settings.environmentId,
+                agent: "claude-code",
+                model: settings.model,
+              }),
+              Result.map(() => undefined),
+            ),
       ),
       Result.andThen(() =>
         chatService.send({
-          chatId: id,
+          chatId,
           model: settings.model,
           message: {
-            id: crypto.randomUUID(),
+            // 実行履歴からこの回の質問を開く。
+            id,
             role: "user",
-            parts: [{ type: "text", text: settings.prompt }],
+            parts: [{ type: "text", text: prompt }],
           },
         }),
       ),
@@ -103,7 +158,7 @@ export const createRoutineScheduler = ({
         finish(id, "interrupted", "実行が中断されました。");
       } else if (failure !== undefined) {
         finish(id, "failed", failure.errorText);
-      } else finish(id, "succeeded", null);
+      } else finish(id, "succeeded", note);
     });
   };
 

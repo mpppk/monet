@@ -31,6 +31,11 @@ import {
 } from "./chat/evaluation-redaction.ts";
 import { originalAnswerOf } from "./chat/evaluation-replay.ts";
 import type { EvaluationRuns } from "./chat/evaluation-runs.ts";
+import {
+  geminiMessage,
+  geminiQuestionOf,
+  isGeminiConversation,
+} from "./chat/gemini-question.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
@@ -122,6 +127,7 @@ import { nextRoutineOccurrence } from "./routine/schedule.ts";
 import type { RoutineScheduler } from "./routine/scheduler.ts";
 import { SEARCH_KINDS } from "./search/filters.ts";
 import { canFocusChromeTab, focusChromeTab } from "./server/chrome-focus.ts";
+import { openGeminiTab, trackGeminiTab } from "./server/gemini-tab.ts";
 import type { Presence } from "./server/presence.ts";
 import { createRecommendationStarter } from "./task/auto-start.ts";
 import {
@@ -191,6 +197,7 @@ export type RouterContext = {
   /** 推奨アクションへのフィードバック（#611）。 */
   recommendationFeedback: RecommendationFeedbackRepository;
   preferences: PreferencesRepository;
+  onPreventIdleSleep?: (enabled: boolean) => void;
   routines?:
     | { repository: RoutineRepository; scheduler: RoutineScheduler }
     | undefined;
@@ -3427,9 +3434,11 @@ export const router = {
             routineServices(context).repository.history(input.id),
             ERROR_CODES,
           )
-        ).map(({ run, chatId, chatStatus }) => ({
+        ).map(({ run, chatId, chatStatus, questionId }) => ({
+          questionId: run.settings.continueThread ? run.id : questionId,
           id: run.id,
           scheduledAt: run.scheduledAt,
+          catchUp: !run.manual && run.settings.catchUp === true,
           createdAt: run.createdAt,
           timeZone: run.settings.timeZone,
           manual: run.manual,
@@ -3504,6 +3513,18 @@ export const router = {
           ERROR_CODES,
         ),
       ),
+    preventIdleSleep: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.preventIdleSleep(), ERROR_CODES),
+    ),
+    setPreventIdleSleep: base
+      .input(z.object({ enabled: z.boolean() }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.preferences.setPreventIdleSleep(input.enabled),
+          ERROR_CODES,
+        );
+        context.onPreventIdleSleep?.(input.enabled);
+      }),
     /** タスク作成時に推奨アクションの自動実行を始めるか（#402・#483・#607）。 */
     startGoalOnCreate: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.startGoalOnCreate(), ERROR_CODES),
@@ -3550,6 +3571,22 @@ export const router = {
       unwrapForOrpc(context.preferences.chatDefaults(), ERROR_CODES),
     ),
     /** コマンドパレットで選んだ既定の AI とモデル（#554）。まだ選んでいなければ null。 */
+    recommendationModel: base.handler(({ context }) =>
+      unwrapForOrpc(context.preferences.recommendationModel(), ERROR_CODES),
+    ),
+    setRecommendationModel: base
+      .input(
+        z.object({
+          agent: z.enum(AGENT_IDS),
+          model: z.string().trim().min(1).max(200),
+        }),
+      )
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.saveRecommendationModel(input),
+          ERROR_CODES,
+        ),
+      ),
     agentDefaults: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.agentDefaults(), ERROR_CODES),
     ),
@@ -4128,6 +4165,76 @@ export const router = {
           ERROR_CODES,
         );
         return { chatId: input.branchId };
+      }),
+    openGeminiTab: base.handler(() => openGeminiTab()),
+    recordGemini: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          question: z.string().min(1),
+          content: z.string().min(1),
+          key: z.string().nullable(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const message = geminiMessage(crypto.randomUUID(), {
+          question: input.question,
+          content: input.content,
+          tracking: !!input.key,
+          openedAt: Date.now(),
+        });
+        await unwrapForOrpc(
+          context.chats.saveMessage(input.chatId, message),
+          ERROR_CODES,
+        );
+        if (input.key)
+          void trackGeminiTab(
+            input.key,
+            context.chats,
+            input.chatId,
+            message.id,
+          );
+        return message;
+      }),
+    geminiUrl: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          messageId: z.string().min(1),
+          url: z.string().trim().refine(isGeminiConversation).optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const found = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
+        const row = found.messages.find((m) => m.id === input.messageId);
+        const data = row && geminiQuestionOf(row);
+        if (!data) throw new ORPCError("NOT_FOUND");
+        if (input.url)
+          await unwrapForOrpc(
+            context.chats.saveMessage(
+              input.chatId,
+              geminiMessage(input.messageId, { ...data, url: input.url }),
+            ),
+            ERROR_CODES,
+          );
+        return input.url ?? data.url ?? null;
+      }),
+    summarizeForGemini: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          untilMessageId: z.string().min(1),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        if (!context.branchMerger) throw new ORPCError("SERVICE_UNAVAILABLE");
+        return unwrapForOrpc(
+          context.branchMerger.summarizeForGemini(input),
+          ERROR_CODES,
+        );
       }),
     /**
      * 分岐のマージ（#481）の要約を作る。取り込み先と共有している履歴を除いた、取り込み元の回答まで終わった

@@ -29,8 +29,10 @@ import {
   IMAGE_MEDIA_TYPES,
   MAX_IMAGES_PER_MESSAGE,
 } from "../../chat/attachments.ts";
+import { GEMINI_HOME } from "../../chat/gemini-question.ts";
 import { clearDraft, loadDraft, saveDraft } from "../lib/composer-drafts.ts";
 import { type ImageAttachment, toImageAttachment } from "../lib/image.ts";
+import type { ApiClient } from "../lib/orpc.ts";
 import { hasShortcutModifier, MODIFIER_LABEL } from "../lib/shortcut.ts";
 import {
   applySlashCommand,
@@ -38,6 +40,7 @@ import {
   filterSlashCommands,
 } from "../lib/slash-commands.ts";
 import { cn } from "../lib/utils.ts";
+import { type GeminiContext, GeminiDialog } from "./gemini-dialog.tsx";
 import { ImagePreview } from "./message-images.tsx";
 import { Button } from "./ui/button.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
@@ -75,6 +78,9 @@ export const Composer = ({
   sendWhileBusy = false,
   pending = false,
   messageLabel = "メッセージ",
+  geminiContext,
+  geminiApi,
+  onGemini,
   gemini = false,
   queueing = false,
   toolbar,
@@ -101,6 +107,13 @@ export const Composer = ({
   pending?: boolean;
   messageLabel?: string;
   /** 入力欄の本文をコピーして、ブラウザで Gemini を開く（#677）。 */
+  geminiApi?: ApiClient;
+  onGemini?: (input: {
+    question: string;
+    content: string;
+    key: string | null;
+  }) => Promise<void>;
+  geminiContext?: GeminiContext | undefined;
   gemini?: boolean;
   /** 送る代わりに予約するか（生成中・送信待ちの予約があるとき）。 */
   queueing?: boolean;
@@ -326,45 +339,69 @@ export const Composer = ({
     setExpanded(false);
   };
 
+  const [preview, setPreview] = useState(false);
+  const openGemini = async (content: string) => {
+    setPreview(false);
+    if (openingGeminiRef.current) return;
+    openingGeminiRef.current = true;
+    setOpeningGemini(true);
+    setGeminiNotice(undefined);
+    let tab: Window | null = null;
+    let copied = false;
+    let opened = false;
+    try {
+      // コピーと新しいタブの確保は両方ともクリック・キー入力の処理中に始める。
+      const copy = navigator.clipboard.writeText(content).then(
+        () => true,
+        () => false,
+      );
+      tab = window.open("about:blank", "_blank");
+      if (tab !== null) tab.opener = null;
+      copied = await copy;
+      if (!copied || !onGemini || !geminiApi) throw new Error();
+      const local = ["localhost", "127.0.0.1", "[::1]"].includes(
+        location.hostname,
+      );
+      const key =
+        local && navigator.platform.startsWith("Mac")
+          ? await geminiApi.chat.openGeminiTab().catch(() => null)
+          : null;
+      if (key) tab?.close();
+      else {
+        if (!tab || tab.closed) throw new Error();
+        tab.location.replace(GEMINI_HOME);
+      }
+      opened = true;
+      await onGemini({ question: input, content, key });
+      if (draftKey !== undefined) clearDraft(draftKey);
+      setInput("");
+      setCursor(0);
+      setExpanded(false);
+      setGeminiNotice({
+        message:
+          "質問をコピーしました。Gemini の入力欄に貼り付けて送信してください。",
+        error: false,
+      });
+    } catch {
+      if (!opened) tab?.close();
+      setGeminiNotice({
+        message: opened
+          ? "Gemini を開きましたが、質問を保存できませんでした。"
+          : copied
+            ? "質問はコピーしました。ブラウザで新しいタブを開けるようにして、もう一度お試しください。"
+            : "質問をコピーできませんでした。ブラウザのクリップボードの許可を確認して、もう一度お試しください。",
+        error: true,
+      });
+    } finally {
+      setOpeningGemini(false);
+      openingGeminiRef.current = false;
+    }
+  };
   const submit = async () => {
     if (!canSend || commandInFlight.current) return;
     if (gemini) {
-      if (openingGeminiRef.current) return;
-      openingGeminiRef.current = true;
-      setOpeningGemini(true);
-      setGeminiNotice(undefined);
-      let tab: Window | null = null;
-      let copied = false;
-      try {
-        // コピーと新しいタブの確保は両方ともクリック・キー入力の処理中に始める。
-        const copy = navigator.clipboard.writeText(input).then(
-          () => true,
-          () => false,
-        );
-        tab = window.open("about:blank", "_blank");
-        if (tab !== null) tab.opener = null;
-        copied = await copy;
-        if (!copied || tab === null || tab.closed) {
-          throw new Error("Gemini への引き渡しに失敗しました。");
-        }
-        tab.location.replace("https://gemini.google.com/app");
-        setGeminiNotice({
-          message:
-            "質問をコピーしました。Gemini の入力欄に貼り付けて送信してください。",
-          error: false,
-        });
-      } catch {
-        tab?.close();
-        setGeminiNotice({
-          message: copied
-            ? "質問はコピーしました。ブラウザで新しいタブを開けるようにして、もう一度お試しください。"
-            : "質問をコピーできませんでした。ブラウザのクリップボードの許可を確認して、もう一度お試しください。",
-          error: true,
-        });
-      } finally {
-        setOpeningGemini(false);
-        openingGeminiRef.current = false;
-      }
+      if (geminiContext?.history) setPreview(true);
+      else await openGemini(input);
       return;
     }
     if (command !== undefined) {
@@ -518,6 +555,15 @@ export const Composer = ({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
+      {preview && gemini && geminiContext && (
+        <GeminiDialog
+          key={geminiContext.history}
+          context={geminiContext}
+          question={input}
+          onClose={() => setPreview(false)}
+          onCopy={openGemini}
+        />
+      )}
       {slashOpen && (
         <div
           id={slashListboxId}
@@ -645,7 +691,7 @@ export const Composer = ({
         }
         rows={1}
         value={input}
-        readOnly={runningCommand}
+        readOnly={runningCommand || openingGemini}
         onChange={(event) => {
           setInput(event.target.value);
           setCursor(event.target.selectionStart ?? event.target.value.length);

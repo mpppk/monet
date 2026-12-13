@@ -1194,6 +1194,10 @@ export const ChatWorkspace = ({
           key: node.key,
           parentKey: node.parent === MAIN_COLUMN ? undefined : node.parent,
           openedFromChatId: node.openedFromChatId,
+          chatId:
+            node.kind === "branch"
+              ? (sideChats[node.key] ?? node.request.id)
+              : undefined,
           kind: node.kind === "page" ? "wiki" : "side-chat",
           label: labelOf(node),
           onPath,
@@ -1345,11 +1349,14 @@ export const ChatWorkspace = ({
           setGraphDialog((current) => ({ ...current, open }))
         }
         title="分岐・経路グラフ"
-        help="このスレッドの会話の分岐と、各会話から開いたサイドカラムの経路です。暗い実線は会話の分岐または非表示の経路、強調された実線は表示中のサイドカラム経路です。ノードを選ぶと、対応する会話・分岐元の回答・カラムへ移動します。"
+        help="このスレッドの会話の分岐と、各会話から開いたサイドカラムの経路です。強調された線は表示中の経路です。サイドチャットの印が付いた会話を選ぶと、右側のペインに移動します。ノードを選ぶと、対応する会話・分岐元の回答・カラムへ移動します。"
         listLabel="経路のグラフ"
         root={conversationGraph.root}
         items={conversationGraph.items}
-        current={graphDialog.current}
+        current={
+          conversationGraph.columnNodes.get(graphDialog.current) ??
+          graphDialog.current
+        }
         onSelect={selectGraphNode}
         controls={
           <label className="flex w-fit items-center gap-2 text-sm">

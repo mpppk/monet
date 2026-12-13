@@ -71,6 +71,7 @@ export const ThreadRecommendedActions = ({
     (action) => (action.moveToTaskId !== undefined) === (taskId === null),
   );
   const actions = taskId === null ? candidates.slice(0, 1) : candidates;
+  const [modelError, setModelError] = useState<string>();
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
@@ -133,14 +134,21 @@ export const ThreadRecommendedActions = ({
         if (cancelled) return;
         setActions(result.actions);
         setGenerating(result.generating);
+        setModelError(result.modelError);
         if (result.generating) timer = setTimeout(() => void load(), POLL_MS);
       } catch {
         // 取れなくても会話はふだんどおり使えるので、候補を出さないだけにする
         if (!cancelled) setGenerating(false);
       }
     };
+    const reload = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      void load();
+    };
+    window.addEventListener("monet-recommendation-model", reload);
     void load();
     return () => {
+      window.removeEventListener("monet-recommendation-model", reload);
       cancelled = true;
       if (timer !== undefined) clearTimeout(timer);
     };
@@ -162,7 +170,11 @@ export const ThreadRecommendedActions = ({
 
   if (
     pendingClarification === undefined &&
-    (!enabled || (actions.length === 0 && !generating && feedbackCount === 0))
+    (!enabled ||
+      (!modelError &&
+        actions.length === 0 &&
+        !generating &&
+        feedbackCount === 0))
   ) {
     return null;
   }
@@ -407,6 +419,11 @@ export const ThreadRecommendedActions = ({
             </Button>
           )}
         </div>
+      )}
+      {modelError && (
+        <p role="alert" className="text-destructive text-sm">
+          {modelError}
+        </p>
       )}
       {error !== undefined && (
         <p role="alert" className="text-destructive text-sm">

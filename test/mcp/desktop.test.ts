@@ -85,7 +85,7 @@ afterEach(() => {
 const idOf = (text: string, key: string) =>
   new RegExp(`${key}: ([\\w-]+)`).exec(text)?.[1] ?? "";
 
-test("会話から起動した stdio MCP には同じタスクの作業サマリを読むツールだけがある（#581）", async () => {
+test("会話から起動した stdio MCP には作業サマリとスレッド操作のツールがある（#581）", async () => {
   const dbPath = path.join(tempDir(), "monet.sqlite");
   const { db, sqlite } = unwrap(openDatabase(dbPath));
   const chats = createChatRepository(db);
@@ -124,7 +124,13 @@ test("会話から起動した stdio MCP には同じタスクの作業サマリ
     const { tools } = await client.listTools();
     expect(
       tools.map(({ name, annotations }) => [name, annotations?.readOnlyHint]),
-    ).toEqual([["list_task_threads", true]]);
+    ).toEqual([
+      ["list_task_threads", true],
+      ["start_thread", false],
+      ["send_to_thread", false],
+      ["read_thread", true],
+      ["wait_thread", true],
+    ]);
     const result = (await client.callTool({
       name: "list_task_threads",
       arguments: {},

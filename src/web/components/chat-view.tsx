@@ -49,6 +49,8 @@ import {
   CLAUDE_WORK_PLAN_TOOLS,
   claudeWorkPlanOf,
 } from "../../chat/claude-work-plan.ts";
+import { geminiHistory } from "../../chat/gemini-context.ts";
+import { geminiQuestionOf } from "../../chat/gemini-question.ts";
 import {
   type AnswerQuote,
   isWikiPageQuote,
@@ -138,6 +140,7 @@ import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { EvaluationCaseEditor } from "./evaluation-cases.tsx";
+import { GeminiItem } from "./gemini-item.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
 import { MergeBranchDialog } from "./merge-branch-dialog.tsx";
 import { imagePartsOf, MessageImages } from "./message-images.tsx";
@@ -1492,7 +1495,9 @@ export const ChatView = ({
    * 分岐した会話・送信済みの会話は、その会話の保存済みの設定を使う。
    */
   const fresh =
-    initialMessages.length === 0 && chat.parentId === null && !chat.hasSession;
+    initialMessages.every((m) => geminiQuestionOf(m)) &&
+    chat.parentId === null &&
+    !chat.hasSession;
   /**
    * 会話に使う AI（#265）。新規スレッドでは最初の送信の前に選び直せる。
    * Claude Code 以外では、その AI のモデル一覧を出し、最後に選んだモデル（Claude 用）は使わない。
@@ -1705,7 +1710,7 @@ export const ChatView = ({
     if (wikiChanged) void refreshTermsRef.current();
   }, [messages]);
   // 初期値や選べるモデルを読み込み終えたら、送る前の新規スレッドに反映する
-  const unsent = messages.length === 0;
+  const unsent = messages.every((m) => geminiQuestionOf(m));
   useEffect(() => {
     if (!fresh || !unsent || pickedSettings.current) return;
     if (agent !== "claude-code" && chatDefaults.agentDefaults?.agent !== agent)
@@ -1817,7 +1822,7 @@ export const ChatView = ({
   };
   const [agentError, setAgentError] = useState<string>();
   const [geminiPicked, setGemini] = useState(false);
-  const gemini = !side && fresh && unsent && geminiPicked;
+  const gemini = !side && geminiPicked;
   const busy = status === "submitted" || status === "streaming";
   const turns = useMemo(() => groupTurns(messages), [messages]);
   const answerAgents = useMemo(() => {
@@ -2156,8 +2161,10 @@ export const ChatView = ({
   const focusMessageId = focusMessage?.messageId;
   const focusIndex = messages.findIndex((m) => m.id === focusMessageId);
   const focusVisible = focusIndex >= 0 && focusIndex < visibleCount;
-  const focusAnswerId = turns.find((turn) =>
-    turn.answers.some((m) => m.id === focusMessageId),
+  const focusAnswerId = turns.find(
+    (turn) =>
+      turn.question?.id === focusMessageId ||
+      turn.answers.some((m) => m.id === focusMessageId),
   )?.question?.id;
   useEffect(() => {
     if (focusMessage === undefined || !focusVisible) {
@@ -2263,7 +2270,9 @@ export const ChatView = ({
         .slice(0, generatingFrom >= 0 ? generatingFrom : visibleCount)
         .findLast(
           (message) =>
-            message.role === "assistant" && !isBranchSummaryMessage(message),
+            message.role === "assistant" &&
+            !geminiQuestionOf(message) &&
+            !isBranchSummaryMessage(message),
         );
   const branchSendBlocker =
     branchBase === undefined
@@ -2573,7 +2582,8 @@ export const ChatView = ({
   const branchControl = (answers: readonly ChatUIMessage[]) => {
     // 分岐から取り込んだ要約（#481）は回答ではないので、その前の回答を末尾とみなす
     const tailId = messages.findLast(
-      (message) => !isBranchSummaryMessage(message),
+      (message) =>
+        !geminiQuestionOf(message) && !isBranchSummaryMessage(message),
     )?.id;
     if (side) return addMessageControl(answers, tailId);
     const createBlocker = createBlockerOf(answers);
@@ -2617,6 +2627,16 @@ export const ChatView = ({
 
   /** 分岐から取り込んだ要約（#481）。取り込み元を開け、Claude に渡したかを出す。 */
   const renderBranchSummary = (message: ChatUIMessage, index: number) => {
+    const question = geminiQuestionOf(message);
+    if (question)
+      return (
+        <GeminiItem
+          api={api}
+          chatId={chat.id}
+          messageId={message.id}
+          data={question}
+        />
+      );
     const data = branchSummaryOf(message.parts);
     if (data === undefined) return undefined;
     const source = branches.find((branch) => branch.id === data.sourceChatId);
@@ -3388,10 +3408,12 @@ export const ChatView = ({
                 // 分岐から取り込んだ要約（#481）は、回答の開閉によらず回答のあとに出す
                 const answers = visibleAnswers.filter(
                   (message) =>
+                    !geminiQuestionOf(message) &&
                     !isBranchSummaryMessage(message) &&
                     agentSwitchIn(message) === undefined,
                 );
                 const merged = visibleAnswers.flatMap((message, index) =>
+                  geminiQuestionOf(message) ||
                   isBranchSummaryMessage(message) ||
                   agentSwitchIn(message) !== undefined
                     ? [{ message, index: answerStart + index }]
@@ -3544,7 +3566,10 @@ export const ChatView = ({
                 !chatBusy &&
                 !queueing &&
                 branchFrom === undefined &&
-                messages.some((message) => message.role === "assistant")
+                messages.some(
+                  (message) =>
+                    message.role === "assistant" && !geminiQuestionOf(message),
+                )
               }
               basis={JSON.stringify([
                 chat.id,
@@ -3828,6 +3853,31 @@ export const ChatView = ({
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
             slashCommands={slashCommands}
             gemini={gemini}
+            geminiApi={api}
+            onGemini={async (input) => {
+              const saved = await api.chat.recordGemini({
+                ...input,
+                chatId: chat.id,
+              });
+              setMessages((current) =>
+                current.some((m) => m.id === saved.id)
+                  ? current
+                  : [...current, saved],
+              );
+              cancelBranch();
+            }}
+            geminiContext={
+              gemini && !unsent
+                ? {
+                    history: geminiHistory(messages.slice(0, visibleCount)),
+                    summarize: () =>
+                      api.chat.summarizeForGemini({
+                        chatId: chat.id,
+                        untilMessageId: messages[visibleCount - 1]?.id ?? "",
+                      }),
+                  }
+                : undefined
+            }
             localCommand={
               agent === "claude-code" && liveChat.taskId === null
                 ? {
@@ -3862,7 +3912,8 @@ export const ChatView = ({
             queueing={queueing && branchFrom === undefined}
             toolbar={
               <>
-                {chat.managesTaskId === null && branchFrom === undefined ? (
+                {chat.managesTaskId === null &&
+                (!side || branchFrom === undefined) ? (
                   <AgentPicker
                     agent={agent}
                     agents={agents}
@@ -3872,9 +3923,8 @@ export const ChatView = ({
                       (queueState?.items.length ?? 0) > 0
                     }
                     gemini={gemini}
-                    {...(!side && fresh && unsent
-                      ? { onGeminiChange: setGemini }
-                      : {})}
+                    {...(!side ? { onGeminiChange: setGemini } : {})}
+                    currentOnly={branchFrom !== undefined}
                     onChange={chooseAgent}
                   />
                 ) : agent !== "claude-code" ? (

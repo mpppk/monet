@@ -2006,18 +2006,23 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
     '[data-graph-kind="side-chat"], [data-graph-kind="wiki"]',
   );
   await expect(nodes).toHaveCount(4);
-  await expect(nodes.nth(0)).toContainText("会話");
-  await expect(nodes.nth(1)).toContainText("ノート「認可」");
-  await expect(nodes.nth(2)).toContainText("ノート「ロール」");
+  const conversation = nodes.filter({ hasText: "会話「" });
+  const draft = nodes.filter({ hasText: "についての質問" });
+  const roleNote = nodes.filter({ hasText: "ノート「ロール」" });
+  await expect(conversation).toContainText("会話");
+  await expect(nodes.filter({ hasText: "ノート「認可」" })).toContainText(
+    "ノート「認可」",
+  );
+  await expect(roleNote).toContainText("ノート「ロール」");
   // 表示している経路（経路 2 のサイドチャット）を強調し、ほかは隠した経路
-  await expect(nodes.nth(3)).toContainText("（表示している経路）");
-  await expect(nodes.nth(3)).toHaveAttribute("aria-current", "location");
-  await expect(nodes.nth(2)).not.toContainText("（表示している経路）");
+  await expect(draft).toContainText("（表示している経路）");
+  await expect(draft).toHaveAttribute("aria-current", "location");
+  await expect(roleNote).not.toContainText("（表示している経路）");
   // ノード名はポインターでも確かめられる
-  await expect(nodes.nth(2)).toHaveAttribute("title", "ノート「ロール」");
+  await expect(roleNote).toHaveAttribute("title", "ノート「ロール」");
 
   // 隠した経路の奥のノード（ロール）をキーボードで選ぶと、途中の親も含めて切り替わり、そのカラムに移る
-  await nodes.nth(2).focus();
+  await roleNote.focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
   await expect(columns).toHaveCount(4);
@@ -2030,11 +2035,11 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
   // 途中のノード（サイドチャット）を選ぶと、その先に表示していたノートも続けて戻る
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
-  await nodes.nth(3).click();
+  await draft.click();
   await expect(columns).toHaveCount(2);
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
-  await nodes.nth(0).click();
+  await conversation.click();
   await expect(columns).toHaveCount(4);
   await expect(notes).toHaveCount(2);
 });
@@ -3394,10 +3399,10 @@ test("タスク概要でチェック項目を追加・チェック・編集・�
   const edit = items.getByRole("textbox", {
     name: "「観点のレポートを頼む」の本文",
   });
-  await edit.fill("imari さんに観点のレポートを頼む");
+  await edit.fill("田中さんに観点のレポートを頼む");
   await edit.press("Enter");
   await expect(
-    items.getByRole("checkbox", { name: "imari さんに観点のレポートを頼む" }),
+    items.getByRole("checkbox", { name: "田中さんに観点のレポートを頼む" }),
   ).toBeChecked();
   await items.getByRole("button", { name: "「報告する」を削除" }).click();
   await expect(items.getByRole("checkbox")).toHaveCount(2);
@@ -3412,7 +3417,7 @@ test("タスク概要でチェック項目を追加・チェック・編集・�
   await expect
     .poll(bodies)
     .toEqual([
-      "imari さんに観点のレポートを頼む",
+      "田中さんに観点のレポートを頼む",
       "レポートの URL を参加者に送る",
     ]);
 
@@ -3421,7 +3426,7 @@ test("タスク概要でチェック項目を追加・チェック・編集・�
   await expect
     .poll(bodies)
     .toEqual([
-      "imari さんに観点のレポートを頼む",
+      "田中さんに観点のレポートを頼む",
       "レポートの URL を参加者に送る",
     ]);
   await openTaskList(page);
@@ -9638,7 +9643,7 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   ).toBeVisible();
 });
 
-test("フィルタパネルは条件の編集フォームを閉じた状態で開き、展開して編集・保存でき、折りたたんでも未保存の変更を保つ（#535）", async ({
+test("フィルタパネルは編集フォームの開閉状態を覚え、折りたたんでも未保存の変更を保つ（#535、#780）", async ({
   page,
 }) => {
   await open(page);
@@ -9724,13 +9729,24 @@ test("フィルタパネルは条件の編集フォームを閉じた状態で�
   await filter.getByRole("button", { name: "上書き保存" }).click();
   await expect(filter.getByText("変更あり")).toHaveCount(0);
 
-  // 閉じて開き直すと、フォームは閉じた状態に戻る
-  await page.keyboard.press("Escape");
-  await expect(filter).toHaveCount(0);
-  await filterButton.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(sort).toHaveCount(0);
-  await toggle.click();
+  // 開いた状態・閉じた状態のどちらも、パネルを開き直したときと再読み込み後に保つ
+  await expect(toggle).toHaveAttribute("title", "条件を編集");
+  await expect(
+    filter.getByText("保存した絞り込み", { exact: true }),
+  ).toHaveCount(0);
+  for (const expanded of [true, false]) {
+    await page.keyboard.press("Escape");
+    await expect(filter).toHaveCount(0);
+    await filterButton.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", String(expanded));
+    await page.reload();
+    await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+    await filterButton.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", String(expanded));
+    if (expanded) await expect(sort).toHaveValue("created_newest");
+    else await expect(sort).toHaveCount(0);
+    await toggle.click();
+  }
   await expect(sort).toHaveValue("created_newest");
 });
 
