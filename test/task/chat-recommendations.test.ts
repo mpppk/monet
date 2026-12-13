@@ -18,28 +18,61 @@ const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   return result.value;
 };
 
-const setup = (output = '{"actions": []}', matchTasks = false) => {
+const setup = (
+  output = '{"actions": []}',
+  matchTasks = false,
+  options: {
+    matchOutput?: string;
+    modelError?: string;
+    withGenerate?: boolean;
+  } = {},
+) => {
   const opened = openDatabase(":memory:");
   if (Result.isFailure(opened)) throw opened.error;
   const { db } = opened.value;
   const tasks = createTaskRepository(db);
   const chats = createChatRepository(db);
   const prompts: string[] = [];
+  const matchPrompts: string[] = [];
   const errors: unknown[] = [];
   let next: string | Error = output;
+  let nextMatch: string | Error = options.matchOutput ?? output;
+  let modelError = options.modelError;
   let environment = "";
-  const environmentCalls: { taskId: string; cwd?: string }[] = [];
+  const environmentCalls: {
+    taskId?: string | null | undefined;
+    environmentId?: string | null | undefined;
+    cwd?: string;
+  }[] = [];
   const generate = async (prompt: string) => {
     prompts.push(prompt);
     if (next instanceof Error) throw next;
     return next;
   };
+  const generateTaskMatch = async (prompt: string) => {
+    matchPrompts.push(prompt);
+    if (nextMatch instanceof Error) throw nextMatch;
+    return nextMatch;
+  };
   const service = createChatRecommendationService({
     chats,
     tasks,
     repository: createChatRecommendationRepository(db),
-    generate,
-    ...(matchTasks ? { generateTaskMatch: generate } : {}),
+    generate: options.withGenerate === false ? undefined : generate,
+    ...(matchTasks ? { generateTaskMatch } : {}),
+    modelStatus: () =>
+      modelError === undefined
+        ? {
+            agent: "claude-code",
+            model: "claude-haiku-4-5",
+            setting: "auto:light",
+          }
+        : {
+            agent: "claude-code",
+            model: "claude-haiku-4-5",
+            setting: "auto:light",
+            error: modelError,
+          },
     environmentOf: (params) => {
       environmentCalls.push(params);
       return environment;
@@ -63,6 +96,7 @@ const setup = (output = '{"actions": []}', matchTasks = false) => {
     service,
     task,
     prompts,
+    matchPrompts,
     errors,
     say,
     environmentCalls,
@@ -71,6 +105,12 @@ const setup = (output = '{"actions": []}', matchTasks = false) => {
     },
     setOutput: (value: string | Error) => {
       next = value;
+    },
+    setMatchOutput: (value: string | Error) => {
+      nextMatch = value;
+    },
+    setModelError: (value: string | undefined) => {
+      modelError = value;
     },
   };
 };
@@ -109,7 +149,7 @@ describe("スレッドの推奨アクション（#457）", () => {
     );
   });
 
-  test("回答が無い・未所属・タスク管理スレッド・アーカイブ済み・生成中/承認待ちには作らない", async () => {
+  test("回答が無い・アーカイブ済み・Wiki 会話・タスク管理スレッド・生成中/承認待ちには作らない", async () => {
     const { chats, tasks, service, task, prompts, say } = setup(TWO);
 
     // 回答が無いスレッド（質問だけ）
@@ -120,11 +160,29 @@ describe("スレッドの推奨アクション（#457）", () => {
       generating: false,
     });
 
-    // 未所属スレッド
-    const unassigned = unwrap(chats.createChat({ cwd: "/w" }));
-    say(unassigned.id, "user", "こんにちは");
-    say(unassigned.id, "assistant", "こんにちは！");
-    expect(unwrap(service.get(unassigned.id))).toEqual({
+    // アーカイブ済みの未所属スレッド
+    const archivedUnassigned = unwrap(chats.createChat({ cwd: "/w" }));
+    say(archivedUnassigned.id, "user", "こんにちは");
+    say(archivedUnassigned.id, "assistant", "こんにちは！");
+    unwrap(chats.setGroupArchived(archivedUnassigned.groupId, true));
+    expect(unwrap(service.get(archivedUnassigned.id))).toEqual({
+      actions: [],
+      generating: false,
+    });
+
+    // Wiki ページの会話
+    const wikiChat = unwrap(
+      chats.createWikiChat({
+        id: crypto.randomUUID(),
+        taskId: task.id,
+        wikiPageId: "page-1",
+        title: "ノート",
+        cwd: "/w",
+      }),
+    );
+    say(wikiChat.id, "user", "ノートを整理して");
+    say(wikiChat.id, "assistant", "整理しました");
+    expect(unwrap(service.get(wikiChat.id))).toEqual({
       actions: [],
       generating: false,
     });
@@ -279,17 +337,18 @@ describe("スレッドの推奨アクション（#457）", () => {
 
 describe("未所属のスレッドの移動先", () => {
   test("既存タスクを照合して候補を保存し、アーカイブした移動先は候補から外す", async () => {
-    const { chats, tasks, service, task, prompts, say, setOutput } = setup(
-      '{"matches":[]}',
-      true,
-    );
+    const { chats, tasks, service, task, matchPrompts, say, setMatchOutput } =
+      setup('{"actions":[]}', true, {
+        matchOutput: '{"matches":[]}',
+        withGenerate: false,
+      });
     const archived = unwrap(tasks.createTask({ name: "昨年の採用" }));
     unwrap(tasks.setArchived(archived.id, true));
     const chat = unwrap(chats.createChat({ cwd: "/w" }));
     say(chat.id, "user", "採用の一次面接の質問案を作って");
     expect(unwrap(service.get(chat.id)).generating).toBe(false);
     say(chat.id, "assistant", "質問案を作りました。");
-    setOutput(
+    setMatchOutput(
       JSON.stringify({
         matches: [
           { taskId: archived.id, reason: "前年のタスク" },
@@ -301,7 +360,7 @@ describe("未所属のスレッドの移動先", () => {
     );
 
     expect(unwrap(service.moveSuggestions(chat.id))).toEqual([]);
-    expect(prompts).toHaveLength(0);
+    expect(matchPrompts).toHaveLength(0);
     expect(unwrap(service.get(chat.id)).generating).toBe(true);
     expect(unwrap(service.get(chat.id)).generating).toBe(true);
     expect(unwrap(service.moveSuggestions(chat.id))).toEqual([]);
@@ -318,9 +377,9 @@ describe("未所属のスレッドの移動先", () => {
       { taskId: task.id, reason: "一次面接の準備を進めているため" },
     ]);
     expect(unwrap(service.get(chat.id))).toEqual(matches);
-    expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain("一次面接の質問案");
-    expect(prompts[0]).not.toContain(archived.id);
+    expect(matchPrompts).toHaveLength(1);
+    expect(matchPrompts[0]).toContain("一次面接の質問案");
+    expect(matchPrompts[0]).not.toContain(archived.id);
 
     unwrap(tasks.setArchived(task.id, true));
     expect(unwrap(service.get(chat.id))).toEqual({
@@ -330,9 +389,10 @@ describe("未所属のスレッドの移動先", () => {
   });
 
   test("未所属のスレッドから作ったタスクはモデルを呼ばず、元の会話からも提案する", async () => {
-    const { chats, tasks, service, prompts, say } = setup(
-      '{"matches":[]}',
+    const { chats, tasks, service, matchPrompts, say } = setup(
+      '{"actions":[]}',
       true,
+      { matchOutput: '{"matches":[]}', withGenerate: false },
     );
     const chat = unwrap(chats.createChat({ cwd: "/w" }));
     const branch = unwrap(
@@ -373,11 +433,86 @@ describe("未所属のスレッドの移動先", () => {
       },
     ]);
     expect(unwrap(service.get(chat.id))).toEqual(result);
-    expect(prompts).toHaveLength(0);
+    expect(matchPrompts).toHaveLength(0);
 
     unwrap(chats.setGroupTask(chat.groupId, created.id));
     expect(unwrap(service.get(chat.id)).actions).toEqual([]);
     await service.settled();
+  });
+
+  test("未所属のスレッドで移動候補と通常の推奨アクションを両方生成し、片方だけ変わってももう一方を残す（#786）", async () => {
+    const {
+      chats,
+      tasks,
+      service,
+      task,
+      prompts,
+      matchPrompts,
+      say,
+      setEnvironment,
+      setMatchOutput,
+      setModelError,
+    } = setup(TWO, true);
+    setMatchOutput(
+      JSON.stringify({
+        matches: [{ taskId: task.id, reason: "採用の進め方の相談のため" }],
+      }),
+    );
+    setEnvironment("<environment>環境ルール</environment>");
+    const chat = unwrap(chats.createChat({ cwd: "/w" }));
+    say(chat.id, "user", "採用の進め方を相談したい");
+    say(chat.id, "assistant", "手順案をまとめました。");
+
+    expect(unwrap(service.get(chat.id)).generating).toBe(true);
+    await service.settled();
+
+    const both = unwrap(service.get(chat.id));
+    expect(both.generating).toBe(false);
+    expect(
+      both.actions.map((a) => ({ title: a.title, move: a.moveToTaskId })),
+    ).toEqual([
+      { title: "「採用」に移動", move: task.id },
+      { title: "質問案を 5 件に絞る", move: undefined },
+      { title: "評価基準を足す", move: undefined },
+    ]);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain("<task>");
+    expect(prompts[0]).toContain("<environment>環境ルール</environment>");
+    expect(prompts[0]).toContain("手順案をまとめました。");
+    expect(matchPrompts).toHaveLength(1);
+
+    // 移動候補の材料だけ変わる（既存タスクをアーカイブして 0 件にする）→ 通常アクションは再生成せず残る
+    unwrap(tasks.setArchived(task.id, true));
+    const afterArchive = unwrap(service.get(chat.id));
+    expect(afterArchive.generating).toBe(false);
+    expect(afterArchive.actions.map((a) => a.title)).toEqual([
+      "質問案を 5 件に絞る",
+      "評価基準を足す",
+    ]);
+    expect(prompts).toHaveLength(1);
+
+    // modelError があるときは modelError を返す
+    setModelError("Copilot CLI が見つかりません。");
+    const withError = unwrap(service.get(chat.id));
+    expect(withError.modelError).toBe("Copilot CLI が見つかりません。");
+    expect(withError.actions.map((a) => a.title)).toEqual([
+      "質問案を 5 件に絞る",
+      "評価基準を足す",
+    ]);
+
+    // タスクへ移動したあとは所属タスクの情報を含む通常アクションへ切り替わる
+    setModelError(undefined);
+    unwrap(tasks.setArchived(task.id, false));
+    unwrap(chats.setGroupTask(chat.groupId, task.id));
+    expect(unwrap(service.get(chat.id)).generating).toBe(true);
+    await service.settled();
+    const afterMove = unwrap(service.get(chat.id));
+    expect(afterMove.actions.every((a) => a.moveToTaskId === undefined)).toBe(
+      true,
+    );
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("<task>");
+    expect(prompts[1]).toContain("名前: 採用");
   });
 });
 
