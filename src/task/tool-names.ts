@@ -10,6 +10,10 @@ const toolName = (name: string) => `mcp__${TASK_MCP_SERVER_NAME}__${name}`;
 
 /** Claude が使うタスクのツールの名前（canUseTool・ツールの表示に届く名前）。 */
 export const TASK_TOOL_NAMES = {
+  startThread: toolName("start_thread"),
+  sendToThread: toolName("send_to_thread"),
+  readThread: toolName("read_thread"),
+  waitThread: toolName("wait_thread"),
   getTask: toolName("get_task"),
   updateTask: toolName("update_task"),
   updateTasks: toolName("update_tasks"),
@@ -49,6 +53,8 @@ export const TASK_TOOL_NAMES = {
 
 /** 承認なしで使える、読むだけのツール。 */
 export const TASK_READ_TOOL_NAMES: readonly string[] = [
+  TASK_TOOL_NAMES.readThread,
+  TASK_TOOL_NAMES.waitThread,
   TASK_TOOL_NAMES.getTask,
   TASK_TOOL_NAMES.listTasks,
   TASK_TOOL_NAMES.listEnvironments,
@@ -62,6 +68,14 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
 export const taskToolLabel = (name: string): string | undefined => {
   switch (name) {
+    case TASK_TOOL_NAMES.startThread:
+      return "スレッドを作って質問する";
+    case TASK_TOOL_NAMES.sendToThread:
+      return "スレッドに質問する";
+    case TASK_TOOL_NAMES.readThread:
+      return "スレッドを読む";
+    case TASK_TOOL_NAMES.waitThread:
+      return "スレッドの回答を待つ";
     case TASK_TOOL_NAMES.getTask:
       return "タスク: 情報を読む";
     case TASK_TOOL_NAMES.updateTask:

@@ -28,6 +28,7 @@ import {
   readTasksFields,
   registerDesktopTaskTools,
   registerRoutineTools,
+  registerThreadTools,
   toCallToolResult,
   updateTaskFields,
   updateTasksFields,
@@ -378,6 +379,16 @@ export const describeTaskToolApproval =
     input: Record<string, unknown>,
     chatId?: string,
   ): string | undefined => {
+    if (
+      toolName === TASK_TOOL_NAMES.startThread ||
+      toolName === TASK_TOOL_NAMES.sendToThread
+    ) {
+      const target =
+        toolName === TASK_TOOL_NAMES.startThread
+          ? `新規スレッド（タスク: ${input.task_id ?? "現在の所属先"}、AI: ${input.agent ?? "既定"}）`
+          : `スレッド: ${input.thread_id}（会話: ${input.chat_id ?? "元の会話"}）`;
+      return `${target}\n質問: ${input.prompt}`;
+    }
     if (toolName === TASK_TOOL_NAMES.deleteRoutine && deps.routines) {
       const rows = deps.routines.list();
       const routine = Result.isSuccess(rows)
@@ -619,6 +630,22 @@ export const createChatTaskMcpServer = (
   const routineTools: NonNullable<
     Parameters<typeof createSdkMcpServer>[0]["tools"]
   > = [];
+  if (deps.threads)
+    registerThreadTools(
+      deps.threads,
+      (name, { description, inputSchema, annotations }, handler) => {
+        routineTools.push(
+          tool(
+            name,
+            description,
+            inputSchema.shape,
+            async (args) => handler(inputSchema.parse(args)),
+            { annotations },
+          ),
+        );
+      },
+      scope,
+    );
   if (deps.routines)
     registerRoutineTools(
       deps.routines,

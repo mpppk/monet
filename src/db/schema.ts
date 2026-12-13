@@ -1190,3 +1190,13 @@ export const evaluationRuns = sqliteTable(
       .where(sql`${table.status} = 'running'`),
   ],
 );
+
+/** 別プロセスの monet mcp がサーバーに渡す短命の実行依頼。 */
+export const threadRequests = sqliteTable("thread_requests", {
+  id: text("id").primaryKey(),
+  request: text("request", { mode: "json" }).$type<unknown>().notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  result: text("result", { mode: "json" }).$type<
+    { error: string } | { thread_id: string; chat_id: string; queued: boolean }
+  >(),
+});
