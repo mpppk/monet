@@ -193,10 +193,11 @@ const ChromeChange = ({
   const [error, setError] = useState("");
   return (
     <>
-      Chrome のタブで「
+      Chrome で「
       <a
         className={LINK_STYLE}
         href={change.url}
+        title={change.fullTitle}
         target="_blank"
         rel="noreferrer"
         onClick={async (event) => {

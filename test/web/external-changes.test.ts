@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   externalChangeContext,
   externalChangesOfPart,
+  formatChromeFallbackTitle,
+  formatChromeTitle,
 } from "../../src/web/lib/external-changes.ts";
 
 type Part = Parameters<typeof externalChangesOfPart>[0];
@@ -240,10 +242,123 @@ describe("Chrome のタブ", () => {
           tool("tabs_context_mcp", {}, result),
         ]),
       ).toEqual([
-        { kind: "chrome", tabId: 2, url, title: url },
+        { kind: "chrome", tabId: 2, url, title: "example.org/docs" },
         { kind: "chrome", tabId: 1, url, title: "資料" },
       ]);
     }
+  });
+  test("Tab Context と get_page_text の Title からタイトルを取り、URL 形のタイトルは無視する（#783）", () => {
+    const url = "https://p.secure.freee.co.jp/approval_requests#/approvals";
+    expect(
+      changesOf([
+        tool(
+          "navigate",
+          { tabId: 10, url },
+          `Navigated\n\nTab Context:\n  • tabId 10: "https://accounts.secure.freee.co.jp/" ("https://accounts.secure.freee.co.jp/")`,
+        ),
+        tool(
+          "read_page",
+          { tabId: 10 },
+          `Page content\n\nTab Context:\n  • tabId 10: "freeeアカウントでログイン | freee" ("https://accounts.secure.freee.co.jp/login")`,
+        ),
+        tool(
+          "computer",
+          { tabId: 10 },
+          `Clicked\n\nTab Context:\n  • tabId 10: "https://p.secure.freee.co.jp/approval_requests" ("${url}")`,
+        ),
+      ]),
+    ).toEqual([
+      {
+        kind: "chrome",
+        tabId: 10,
+        url,
+        title: "freeeアカウントでログイン | freee",
+      },
+    ]);
+
+    // get_page_text の Title: を優先し、さらに後ろのツールで分かった新しいタイトルで上書きする
+    expect(
+      changesOf([
+        go(11, url),
+        tool(
+          "get_page_text",
+          { tabId: 11 },
+          `Title: 承認する | バクラク申請・経費精算\nURL: ${url}\n\n本文`,
+        ),
+        tool(
+          "get_page_text",
+          { tabId: 11 },
+          `Title: No.39637：12月利用分_カード利用報告_14,200円 | バクラク申請・経費精算\nURL: ${url}\n\n詳細`,
+        ),
+      ]),
+    ).toEqual([
+      {
+        kind: "chrome",
+        tabId: 11,
+        url,
+        title: "No.39637：12月利用分_カード利用報告_14,200円",
+        fullTitle:
+          "No.39637：12月利用分_カード利用報告_14,200円 | バクラク申請・経費精算",
+      },
+    ]);
+  });
+  test("長いタイトルはサイト名を落とし、それでも長ければ「…」で切る（#783）", () => {
+    expect(formatChromeTitle("freeeアカウントでログイン | freee")).toEqual({
+      title: "freeeアカウントでログイン | freee",
+    });
+    expect(formatChromeTitle("承認する | バクラク申請・経費精算")).toEqual({
+      title: "承認する | バクラク申請・経費精算",
+    });
+    expect(
+      formatChromeTitle(
+        "No.39637：12月利用分_カード利用報告_14,200円 | バクラク申請・経費精算",
+      ),
+    ).toEqual({
+      title: "No.39637：12月利用分_カード利用報告_14,200円",
+      fullTitle:
+        "No.39637：12月利用分_カード利用報告_14,200円 | バクラク申請・経費精算",
+    });
+    // ハイフン・ダッシュ区切りも落とす
+    expect(
+      formatChromeTitle(
+        "2026年12月度の定例会議アジェンダと議事録まとめ — 社内ドキュメント管理サービス",
+      ),
+    ).toEqual({
+      title: "2026年12月度の定例会議アジェンダと議事録まとめ",
+      fullTitle:
+        "2026年12月度の定例会議アジェンダと議事録まとめ — 社内ドキュメント管理サービス",
+    });
+    // サイト名を落としても長ければ「…」で切る
+    const veryLong =
+      "とても長い日本語のページタイトルで一覧の1行にはどうしても収まらないような詳細な業務申請の画面 | サイト名";
+    const truncated = formatChromeTitle(veryLong);
+    expect(truncated.title.endsWith("…")).toBe(true);
+    expect(truncated.fullTitle).toBe(veryLong);
+    // 先頭が短すぎるときはサイト名を落とさず末尾を切る
+    const shortHead =
+      "設定 - アカウントとセキュリティとプライバシーと通知に関する詳細な管理画面";
+    const shortHeadRes = formatChromeTitle(shortHead);
+    expect(shortHeadRes.title.startsWith("設定 - ")).toBe(true);
+    expect(shortHeadRes.title.endsWith("…")).toBe(true);
+    expect(shortHeadRes.fullTitle).toBe(shortHead);
+  });
+  test("タイトル不明時はホストとパス（? と # を除く）にし、長ければ切る（#783）", () => {
+    expect(
+      formatChromeFallbackTitle(
+        "https://p.secure.freee.co.jp/approval_requests?page=2#/approvals",
+      ),
+    ).toEqual({
+      title: "p.secure.freee.co.jp/approval_requests",
+    });
+    const longUrl =
+      "https://very-long-subdomain.example.com/organizations/engineering/projects/monet/deployments/2026/12/13?tab=logs#top";
+    const fallback = formatChromeFallbackTitle(longUrl);
+    expect(fallback.title.endsWith("…")).toBe(true);
+    expect(fallback.title).not.toContain("?");
+    expect(fallback.title).not.toContain("#");
+    expect(fallback.fullTitle).toBe(
+      "very-long-subdomain.example.com/organizations/engineering/projects/monet/deployments/2026/12/13",
+    );
   });
   test("作成・読み取りだけ、失敗、戻るタブ、危険な URL は除く", () => {
     expect(
