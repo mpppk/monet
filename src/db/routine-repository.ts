@@ -1,11 +1,22 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { and, asc, desc, eq, inArray, isNull, lte } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 import { nextRoutineOccurrence } from "../routine/schedule.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
   chats,
+  messages,
   type RoutineRow,
   type RoutineSnapshot,
   routineRuns,
@@ -20,12 +31,13 @@ export class RoutineStateError extends ErrorFactory({
 
 type RoutineInput = Omit<
   RoutineRow,
-  "id" | "enabled" | "nextRunAt" | "activeHours"
+  "id" | "enabled" | "nextRunAt" | "activeHours" | "continueThread"
 > & {
+  continueThread?: boolean | undefined;
   activeHours?: number[] | null | undefined;
 };
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-type TerminalStatus = "succeeded" | "failed" | "interrupted";
+type TerminalStatus = "skipped" | "succeeded" | "failed" | "interrupted";
 
 const run = <T>(action: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: action, catch: (cause) => new DatabaseError({ cause }) });
@@ -47,12 +59,14 @@ const isRunning = (tx: Tx, routineId: string) =>
 
 const settingsOf = ({
   name,
+  continueThread,
   prompt,
   timeZone,
   environmentId,
   model,
 }: RoutineRow): RoutineSnapshot => ({
   name,
+  continueThread,
   prompt,
   timeZone,
   environmentId,
@@ -123,8 +137,34 @@ export const createRoutineRepository = (db: Db) => ({
         db
           .select({ id: routineRuns.id })
           .from(routineRuns)
-          .where(eq(routineRuns.id, id))
+          .where(eq(routineRuns.chatId, id))
           .get() !== undefined,
+    ),
+
+  // 最新の実行先が削除済みでも、さらに昔の会話には戻らない。
+  lastDestination: (routineId: string) =>
+    run(() =>
+      db
+        .select({ chat: chats, settings: routineRuns.settings })
+        .from(routineRuns)
+        .leftJoin(chats, eq(routineRuns.chatId, chats.id))
+        .where(
+          and(
+            eq(routineRuns.routineId, routineId),
+            isNotNull(routineRuns.chatId),
+          ),
+        )
+        .orderBy(desc(routineRuns.createdAt), desc(sql`routine_runs.rowid`))
+        .limit(1)
+        .get(),
+    ),
+  linkChat: (id: string, chatId: string) =>
+    run(() =>
+      db
+        .update(routineRuns)
+        .set({ chatId })
+        .where(eq(routineRuns.id, id))
+        .run(),
     ),
 
   history: (routineId: string) =>
@@ -134,9 +174,19 @@ export const createRoutineRepository = (db: Db) => ({
           run: routineRuns,
           chatId: chats.id,
           chatStatus: chats.status,
+          // 移行前の履歴は実行 ID と質問 ID が異なる。
+          questionId: messages.id,
         })
         .from(routineRuns)
-        .leftJoin(chats, eq(chats.id, routineRuns.id))
+        .leftJoin(chats, eq(chats.id, routineRuns.chatId))
+        .leftJoin(
+          messages,
+          and(
+            eq(messages.chatId, chats.id),
+            eq(messages.role, "user"),
+            eq(messages.seq, 0),
+          ),
+        )
         .where(eq(routineRuns.routineId, routineId))
         .orderBy(
           desc(routineRuns.createdAt),
@@ -387,14 +437,14 @@ export const createRoutineRepository = (db: Db) => ({
                 eq(routineRuns.ownerPid, ownerPid),
               ),
             )
-            .returning({ id: routineRuns.id })
+            .returning({ chatId: routineRuns.chatId })
             .get();
-          if (saved !== undefined && status === "interrupted") {
+          if (saved?.chatId && status === "interrupted") {
             tx.update(chats)
               .set({ status: "idle" })
               .where(
                 and(
-                  eq(chats.id, id),
+                  eq(chats.id, saved.chatId),
                   inArray(chats.status, ["running", "awaiting_approval"]),
                 ),
               )

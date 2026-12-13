@@ -3427,7 +3427,8 @@ export const router = {
             routineServices(context).repository.history(input.id),
             ERROR_CODES,
           )
-        ).map(({ run, chatId, chatStatus }) => ({
+        ).map(({ run, chatId, chatStatus, questionId }) => ({
+          questionId: run.settings.continueThread ? run.id : questionId,
           id: run.id,
           scheduledAt: run.scheduledAt,
           catchUp: !run.manual && run.settings.catchUp === true,

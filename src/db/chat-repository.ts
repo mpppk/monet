@@ -318,11 +318,12 @@ export const createChatRepository = (db: Db) => {
         db
           .select({
             ...getTableColumns(chats),
-            routineId: routineRuns.routineId,
+            // 同じスレッドで何回実行しても、分岐を含む各会話は1件ずつ返す。
+            routineId: sql<
+              string | null
+            >`(select ${routineRuns.routineId} from ${routineRuns} where ${routineRuns.chatId} = ${chats.groupId} limit 1)`,
           })
           .from(chats)
-          // groupId は元の会話の ID。分岐した会話にも同じ印を付ける（#748）。
-          .leftJoin(routineRuns, eq(chats.groupId, routineRuns.id))
           .orderBy(desc(chats.updatedAt), desc(chats.createdAt))
           .all(),
       ),

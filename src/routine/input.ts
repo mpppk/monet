@@ -25,6 +25,10 @@ export const routineScheduleInput = z.object({
 
 export const routineInput = routineScheduleInput.extend({
   name: z.string().trim().min(1).max(200),
+  continueThread: z
+    .boolean()
+    .optional()
+    .describe("同じスレッドで続ける。既定は毎回新しいスレッド"),
   prompt: z.string().trim().min(1).max(60_000),
   environmentId: z.string().min(1).nullable(),
   model: z.string().trim().min(1).max(200),
