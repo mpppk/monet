@@ -12,6 +12,7 @@ import {
   FolderMinus,
   FolderPlus,
   FolderTree,
+  History,
   LayoutDashboard,
   LayoutList,
   ListChecks,
@@ -105,6 +106,13 @@ import {
 } from "./lib/notify.ts";
 import type { ApiClient } from "./lib/orpc.ts";
 import { usePresenceReport } from "./lib/presence.ts";
+import {
+  loadRecentThreads,
+  pruneRecentThreads,
+  type RecentThreadEntry,
+  recordRecentThread,
+  saveRecentThreads,
+} from "./lib/recent-threads.ts";
 import {
   ARCHIVED_TASK_LIST_PATH,
   chatIdFromPath,
@@ -545,6 +553,9 @@ export const App = ({ api }: { api: ApiClient }) => {
   /** コマンドパレットから分岐・経路グラフを開く要求（#644）。 */
   const [graphOpenRequest, setGraphOpenRequest] = useState(0);
   const [chats, setChats] = useState<ChatDto[]>([]);
+  const [recentThreads, setRecentThreads] = useState<RecentThreadEntry[]>(() =>
+    loadRecentThreads(),
+  );
   const routineIds = JSON.stringify(
     [
       ...new Set(
@@ -1087,6 +1098,126 @@ export const App = ({ api }: { api: ApiClient }) => {
   const taskTitleJob =
     taskTitleKey === undefined ? undefined : titleJobs.get(taskTitleKey);
   const isManagerThread = selectedChat?.managesTaskId != null;
+  // メインのチャットで通常のスレッドを開いたら直近の閲覧履歴へ記録する（#789）
+  useEffect(() => {
+    if (
+      selectedChat === undefined ||
+      showWiki ||
+      selectedChat.managesTaskId !== null ||
+      selectedChat.wikiPageId !== null
+    ) {
+      return;
+    }
+    const groupId =
+      selectedChat.groupId === "" ? selectedChat.id : selectedChat.groupId;
+    setRecentThreads((current) => {
+      const head = current[0];
+      if (head?.groupId === groupId && head.chatId === selectedChat.id) {
+        return current;
+      }
+      const next = recordRecentThread(current, {
+        groupId,
+        chatId: selectedChat.id,
+      });
+      saveRecentThreads(next);
+      return next;
+    });
+  }, [selectedChat, showWiki]);
+  // 読み込み完了後に、削除されたスレッドを履歴から除外して localStorage も整える（#789）
+  useEffect(() => {
+    if (!chatsLoaded) return;
+    const existing = new Set(
+      chats
+        .filter(
+          (item) => item.managesTaskId === null && item.wikiPageId === null,
+        )
+        .map((item) => (item.groupId === "" ? item.id : item.groupId)),
+    );
+    setRecentThreads((current) => {
+      const pruned = pruneRecentThreads(current, existing);
+      if (pruned.length === current.length) return current;
+      saveRecentThreads(pruned);
+      return pruned;
+    });
+  }, [chats, chatsLoaded]);
+  const recentThreadItems = ((): CommandItem[] => {
+    if (recentThreads.length === 0) return [];
+    const eligible = chats.filter(
+      (item) => item.managesTaskId === null && item.wikiPageId === null,
+    );
+    const groups = new Map(
+      groupChats(eligible).map((group) => [group.groupId, group]),
+    );
+    const tasksById = new Map((tasks ?? []).map((item) => [item.id, item]));
+    const routinesById = new Map(routines.map((item) => [item.id, item]));
+    const currentGroupId =
+      selectedChat !== undefined && !showWiki
+        ? selectedChat.groupId === ""
+          ? selectedChat.id
+          : selectedChat.groupId
+        : undefined;
+    const items: CommandItem[] = [];
+    for (const entry of recentThreads) {
+      const group = groups.get(entry.groupId);
+      if (group === undefined) continue;
+      const target =
+        group.branches.find(
+          (branch) =>
+            branch.id === entry.chatId && branch.branchArchivedAt === null,
+        ) ?? group.primary;
+      const label = target.title === "" ? "新しいスレッド" : target.title;
+      const ownerTask =
+        target.taskId === null ? undefined : tasksById.get(target.taskId);
+      const env = environmentOf(target);
+      const routine =
+        target.taskId === null && target.routineId != null
+          ? routinesById.get(target.routineId)
+          : undefined;
+      const originParts: string[] = [];
+      const keywords: string[] = [];
+      if (ownerTask !== undefined) {
+        originParts.push(ownerTask.name);
+        keywords.push(ownerTask.name);
+        if (env !== undefined && env.name !== ownerTask.name) {
+          originParts.push(env.name);
+          keywords.push(env.name);
+        }
+      } else if (target.routineId != null) {
+        const routineLabel =
+          routine !== undefined ? `ルーティン: ${routine.name}` : "ルーティン";
+        originParts.push(routineLabel);
+        keywords.push("ルーティン", "routine");
+        if (routine !== undefined) keywords.push(routine.name);
+        if (env !== undefined) {
+          originParts.push(env.name);
+          keywords.push(env.name);
+        }
+      } else {
+        originParts.push("未所属");
+        keywords.push("未所属", "unassigned");
+        if (env !== undefined) {
+          originParts.push(env.name);
+          keywords.push(env.name);
+        }
+      }
+      if (target.archivedAt !== null) {
+        originParts.push("アーカイブ済み");
+        keywords.push("アーカイブ", "archived");
+      }
+      if (currentGroupId === entry.groupId) {
+        originParts.push("表示中");
+      }
+      items.push({
+        id: `recent-thread:${entry.groupId}`,
+        label,
+        detail: originParts.join("・"),
+        keywords,
+        icon: <MessageSquareText />,
+        run: () => navigate(pathForChat(target.id)),
+      });
+    }
+    return items;
+  })();
   const [moveSuggestions, setMoveSuggestions] = useState<{
     chatId: string;
     taskId: string | null;
@@ -1218,6 +1349,33 @@ export const App = ({ api }: { api: ApiClient }) => {
       run: () => {
         void newChat(taskId).then(setFocusComposerOf);
       },
+    },
+    {
+      id: "recent-threads",
+      label: "直近開いたスレッド",
+      detail: recentThreadItems.length === 0 ? "履歴なし" : undefined,
+      keywords: [
+        "最近",
+        "直近",
+        "履歴",
+        "スレッド",
+        "会話",
+        "戻る",
+        "切り替え",
+        "recent",
+        "history",
+        "thread",
+      ],
+      icon: <History />,
+      disabled: recentThreadItems.length === 0,
+      submenu:
+        recentThreadItems.length === 0
+          ? undefined
+          : {
+              placeholder: "スレッド名・タスク名・環境名を入力",
+              items: recentThreadItems,
+            },
+      run: () => {},
     },
     {
       id: "search-threads",

@@ -365,8 +365,9 @@ export const CommandPalette = ({
               className="px-3 pb-3 text-muted-foreground text-sm"
               role="status"
             >
-              「{query}」に一致する{parent === undefined ? "操作" : "候補"}
-              はありません。
+              {query.trim() === ""
+                ? `${parent === undefined ? "操作" : "候補"}はありません。`
+                : `「${query}」に一致する${parent === undefined ? "操作" : "候補"}はありません。`}
             </p>
           )}
           <p className="border-t px-3 py-1.5 text-muted-foreground text-xs">
