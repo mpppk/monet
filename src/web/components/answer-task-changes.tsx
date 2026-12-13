@@ -22,35 +22,41 @@ const TASK_ACTIONS = {
 
 const LINK_STYLE = "font-medium text-foreground underline underline-offset-2";
 
-const taskUpdateText = (update: TaskUpdateField, taskName: ReactNode) => {
+const taskUpdateText = (
+  update: TaskUpdateField,
+  taskName: ReactNode,
+  isCurrentTask: boolean,
+) => {
+  const subject = isCurrentTask ? "このタスク" : <>タスク「{taskName}」</>;
   switch (update.field) {
     case "name":
       return (
         <>
-          タスクの名前を「{update.before}」から「{taskName}」に変更
+          {isCurrentTask ? "このタスク" : "タスク"}の名前を「{update.before}
+          」から「{taskName}」に変更
         </>
       );
     case "description":
-      return <>タスク「{taskName}」の説明を更新</>;
+      return <>{subject}の説明を更新</>;
     case "progressNote":
-      return <>タスク「{taskName}」の進捗メモを更新</>;
+      return <>{subject}の進捗メモを更新</>;
     case "dueDate":
       return (
         <>
-          タスク「{taskName}」の完了期限を
+          {subject}の完了期限を
           {update.after === null ? "削除" : `「${update.after}」に変更`}
         </>
       );
     case "environment":
-      return <>タスク「{taskName}」の環境を変更</>;
+      return <>{subject}の環境を変更</>;
     case "tags":
-      return <>タスク「{taskName}」のタグを更新</>;
+      return <>{subject}のタグを更新</>;
     case "snooze":
       return update.until === null ? (
-        <>タスク「{taskName}」のスヌーズを解除</>
+        <>{subject}のスヌーズを解除</>
       ) : (
         <>
-          タスク「{taskName}」を {formatDateTime(update.until)} までスヌーズ
+          {subject}を {formatDateTime(update.until)} までスヌーズ
           {update.target !== null &&
             `（終了後の状態は「${TASK_STATUS_LABELS[update.target]}」）`}
         </>
@@ -58,10 +64,18 @@ const taskUpdateText = (update: TaskUpdateField, taskName: ReactNode) => {
   }
 };
 
-const ChangeText = ({ change }: { change: TaskChange }) => {
+const ChangeText = ({
+  change,
+  currentTaskId,
+}: {
+  change: TaskChange;
+  currentTaskId?: string | null | undefined;
+}) => {
   const taskLinks = useContext(TaskLinksContext);
   const { task } = change;
+  const isCurrentTask = currentTaskId != null && task.id === currentTaskId;
   const taskName =
+    !isCurrentTask &&
     taskLinks?.known.has(task.id) === true &&
     !(change.kind === "task" && change.action === "delete") ? (
       <a
@@ -85,7 +99,9 @@ const ChangeText = ({ change }: { change: TaskChange }) => {
     change.fields?.length
   ) {
     return change.fields.map((field) => (
-      <div key={field.field}>{taskUpdateText(field, taskName)}</div>
+      <div key={field.field}>
+        {taskUpdateText(field, taskName, isCurrentTask)}
+      </div>
     ));
   }
   let detail: ReactNode;
@@ -139,7 +155,8 @@ const ChangeText = ({ change }: { change: TaskChange }) => {
   }
   return (
     <>
-      タスク「{taskName}」{detail}
+      {isCurrentTask ? "このタスク" : <>タスク「{taskName}」</>}
+      {detail}
     </>
   );
 };
@@ -274,7 +291,13 @@ const answerChangesOf = (message: ChatUIMessage): AnswerChange[] => {
   });
 };
 
-const ChangeList = ({ changes }: { changes: readonly AnswerChange[] }) => {
+const ChangeList = ({
+  changes,
+  currentTaskId,
+}: {
+  changes: readonly AnswerChange[];
+  currentTaskId?: string | null | undefined;
+}) => {
   if (changes.length === 0) return null;
   return (
     <ul
@@ -288,7 +311,7 @@ const ChangeList = ({ changes }: { changes: readonly AnswerChange[] }) => {
             className="absolute top-1 -left-1.5 size-3 rounded-full bg-background p-0.5"
           />
           {change.kind === "task" ? (
-            <ChangeText change={change.data} />
+            <ChangeText change={change.data} currentTaskId={currentTaskId} />
           ) : (
             <ExternalChangeText change={change.data} />
           )}
@@ -300,10 +323,12 @@ const ChangeList = ({ changes }: { changes: readonly AnswerChange[] }) => {
 
 const ChangeDisclosure = ({
   changes,
+  currentTaskId,
   defaultOpen = false,
   before,
 }: {
   changes: readonly AnswerChange[];
+  currentTaskId?: string | null | undefined;
   defaultOpen?: boolean;
   before?: ReactNode;
 }) => {
@@ -330,29 +355,44 @@ const ChangeDisclosure = ({
       </div>
       {changes.length > 0 && (
         <div id={listId} hidden={!open}>
-          {open && <ChangeList changes={changes} />}
+          {open && (
+            <ChangeList changes={changes} currentTaskId={currentTaskId} />
+          )}
         </div>
       )}
     </>
   );
 };
 
-export const AnswerTaskChanges = ({ message }: { message: ChatUIMessage }) => {
+export const AnswerTaskChanges = ({
+  message,
+  currentTaskId,
+}: {
+  message: ChatUIMessage;
+  currentTaskId?: string | null | undefined;
+}) => {
   const changes = answerChangesOf(message);
   return changes.length === 0 ? null : (
-    <ChangeDisclosure changes={changes} defaultOpen={changes.length <= 3} />
+    <ChangeDisclosure
+      changes={changes}
+      currentTaskId={currentTaskId}
+      defaultOpen={changes.length <= 3}
+    />
   );
 };
 
 export const CollapsedAnswerActions = ({
   answers,
   branchControl,
+  currentTaskId,
 }: {
   answers: readonly ChatUIMessage[];
   branchControl: ReactNode;
+  currentTaskId?: string | null | undefined;
 }) => (
   <ChangeDisclosure
     changes={answers.flatMap(answerChangesOf)}
+    currentTaskId={currentTaskId}
     before={branchControl}
   />
 );
