@@ -213,7 +213,7 @@ describe("予約したメッセージ（#102）", () => {
   }, 20_000);
 
   test("サーバ再起動では、送信済みの予約は消し、分からないものは保留にして一時停止する", async () => {
-    const { client, queue } = setup();
+    const { client, queue, context } = setup();
     const chat = await client.chats.create({});
     for await (const _ of await client.chat.send({
       chatId: chat.id,
@@ -224,6 +224,23 @@ describe("予約したメッセージ（#102）", () => {
     const q = queue as QueueRepository;
     q.add({ id: "sent-id", chatId: chat.id, parts: [] });
     q.setStatus("sent-id", "sending");
+    context.chats.saveMessage(chat.id, {
+      id: "steered-answer",
+      role: "assistant",
+      parts: [
+        {
+          type: "data-steer",
+          id: "steered-id",
+          data: { id: "steered-id", text: "取り込み済み" },
+        },
+      ],
+    });
+    q.add({
+      id: "steered-id",
+      chatId: chat.id,
+      parts: message("取り込み済み").parts,
+    });
+    q.setStatus("steered-id", "sending");
     q.add({ id: "unknown-id", chatId: chat.id, parts: message("不明").parts });
     q.setStatus("unknown-id", "sending");
     q.add({ id: "pending-id", chatId: chat.id, parts: message("待ち").parts });
@@ -453,6 +470,9 @@ describe("予約を差し込む（#761）", () => {
     await idle(client, chat.id);
     const messages = (await client.chats.get({ id: chat.id })).messages;
     expect(messages.map((item) => item.role)).toEqual(["user", "assistant"]);
+    await expect(client.chat.regenerate({ chatId: chat.id })).rejects.toThrow(
+      "差し込んだメッセージを含む回答は再生成できません。",
+    );
     expect(messages.at(-1)?.parts).toContainEqual(
       expect.objectContaining({
         type: "data-steer",

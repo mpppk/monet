@@ -219,6 +219,7 @@ export const createTestContext = (
         mcpServers,
         onContextUsage,
         onSubagentEvent,
+        steering,
         appendSystemPrompt,
       },
     ) =>
@@ -230,6 +231,7 @@ export const createTestContext = (
         ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
         ...(mcpServers === undefined ? {} : { mcpServers }),
         ...(onSubagentEvent === undefined ? {} : { onSubagentEvent }),
+        ...(steering === undefined ? {} : { steering }),
         // 入力を開けておく形になるので、使うテストだけで有効にする（#245）
         ...(options.contextUsage === true && onContextUsage !== undefined
           ? { onContextUsage }
