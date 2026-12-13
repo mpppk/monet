@@ -543,6 +543,141 @@ describe("推奨アクションの履歴（#508）", () => {
       }),
     ).toBe("haiku");
   });
+
+  test("生成や出力読み取りに失敗したとき失敗履歴を DB に残し、ログに task と history ID を出し、成功前提の一覧や実行記録には混ぜない（#790）", async () => {
+    const opened = openDatabase(":memory:");
+    if (Result.isFailure(opened)) throw opened.error;
+    const { db } = opened.value;
+    const tasks = createTaskRepository(db);
+    const repository = createRecommendationRepository(db);
+    const history = createRecommendationHistoryRepository(db);
+    const task = unwrap(
+      tasks.createTask({ name: "採用", directories: ["/w"] }),
+    );
+    const reported: { error: unknown; context?: Record<string, string> }[] = [];
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+
+    try {
+      let mode: "parse-fail" | "throw" | "ok" = "parse-fail";
+      const longBadOutput = `JSONではない回答:${"あ".repeat(300)}`;
+      const service = createRecommendationService({
+        tasks,
+        repository,
+        model: "claude-haiku-4-5",
+        promptVersion: "task-v-test",
+        generate: async () => {
+          if (mode === "parse-fail") {
+            return { text: longBadOutput, model: "claude-haiku-4-5-20251001" };
+          }
+          if (mode === "throw") {
+            throw new Error("モデル呼び出しタイムアウト");
+          }
+          return { text: TWO, model: "claude-haiku-4-5-20251001" };
+        },
+        onError: (error, context) => {
+          reported.push({
+            error,
+            ...(context === undefined ? {} : { context }),
+          });
+        },
+      });
+
+      // 1. 出力の読み取りに失敗 → raw_output 全文・model・promptVersion・error が status="failed" で残る
+      unwrap(tasks.updateProgress(task.id, { progressNote: "一次面接メモ" }));
+      unwrap(service.get(task.id));
+      await service.settled();
+
+      expect(reported).toHaveLength(1);
+      const parseHistoryId = reported[0]?.context?.historyId;
+      expect(reported[0]?.context?.taskId).toBe(task.id);
+      expect(parseHistoryId).toBeString();
+      const parseRow = unwrap(history.findById(parseHistoryId ?? ""));
+      expect(parseRow).toMatchObject({
+        id: parseHistoryId,
+        kind: "task",
+        taskId: task.id,
+        chatId: null,
+        status: "failed",
+        error: "推奨アクションの出力を読めませんでした。",
+        rawOutput: longBadOutput,
+        model: "claude-haiku-4-5-20251001",
+        promptVersion: "task-v-test",
+        actions: [],
+      });
+
+      // 2. 生成そのものが例外で失敗 → rawOutput は null、error に原因が残る
+      mode = "throw";
+      unwrap(tasks.updateProgress(task.id, { progressNote: "二次面接メモ" }));
+      unwrap(service.get(task.id));
+      await service.settled();
+
+      expect(reported).toHaveLength(2);
+      const throwHistoryId = reported[1]?.context?.historyId;
+      expect(throwHistoryId).toBeString();
+      const throwRow = unwrap(history.findById(throwHistoryId ?? ""));
+      expect(throwRow).toMatchObject({
+        id: throwHistoryId,
+        kind: "task",
+        taskId: task.id,
+        status: "failed",
+        error: "モデル呼び出しタイムアウト",
+        rawOutput: null,
+        model: "claude-haiku-4-5",
+        promptVersion: "task-v-test",
+      });
+
+      // 3. 既定の onError は task= と history= を付けて console.warn する
+      const defaultLogService = createRecommendationService({
+        tasks,
+        repository,
+        generate: async () => "壊れた出力",
+      });
+      unwrap(tasks.updateProgress(task.id, { progressNote: "三次面接メモ" }));
+      unwrap(defaultLogService.get(task.id));
+      await defaultLogService.settled();
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(`task=${task.id}`);
+      expect(warnings[0]).toMatch(/history=[0-9a-f-]+/);
+      expect(warnings[0]).toContain("推奨アクションの出力を読めませんでした。");
+
+      // 4. 成功した履歴だけを一覧に返し、失敗行は list / findByActionId / recordRun から除外される
+      mode = "ok";
+      unwrap(tasks.updateProgress(task.id, { progressNote: "最終面接メモ" }));
+      unwrap(service.get(task.id));
+      await service.settled();
+
+      const listed = unwrap(service.listHistory(task.id));
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toMatchObject({
+        status: "succeeded",
+        error: null,
+        rawOutput: null,
+      });
+
+      // 失敗行に仮の actionId が入っていても findByActionId・recordRun の対象にならない
+      unwrap(
+        history.append({
+          kind: "task",
+          taskId: task.id,
+          chatId: null,
+          basis: "failed-with-action",
+          actions: [{ id: "failed-action-1", title: "不正", prompt: "不正" }],
+          status: "failed",
+          error: "保存失敗",
+          rawOutput: "raw",
+          generatedAt: new Date(),
+        }),
+      );
+      expect(unwrap(history.findByActionId("failed-action-1"))).toBeUndefined();
+      expect(unwrap(history.recordRun("failed-action-1", null))).toBe(false);
+    } finally {
+      console.warn = originalWarn;
+    }
+  });
 });
 
 test("タスク全体の最新回答を優先し、別スレッドの古い回答は結論と省略の印を残す", () => {

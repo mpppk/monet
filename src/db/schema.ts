@@ -988,9 +988,15 @@ export const chatRecommendations = sqliteTable("chat_recommendations", {
 export const RECOMMENDATION_KINDS = ["task", "chat"] as const;
 export type RecommendationKind = (typeof RECOMMENDATION_KINDS)[number];
 
+/** 推奨アクション履歴の成否（#790）。既存の行は `succeeded`。 */
+export const RECOMMENDATION_HISTORY_STATUSES = ["succeeded", "failed"] as const;
+export type RecommendationHistoryStatus =
+  (typeof RECOMMENDATION_HISTORY_STATUSES)[number];
+
 /**
  * 推奨アクションの履歴（#508）。作るたびに 1 行を追記し、上書きしない（材料が変わらず作り直さなかったときは足さない）。
  * 今の候補の表示と作り直すかの判断は、これまでどおり task_recommendations・chat_recommendations で行う。
+ * 生成・読み取り・保存に失敗したときも `status: "failed"` として 1 行残す（#790）。
  * タスクを削除したら、そのタスクの履歴も削除する。会話を削除したら、その会話の推奨アクションの履歴も削除する。
  */
 export const recommendationHistory = sqliteTable(
@@ -1017,6 +1023,14 @@ export const recommendationHistory = sqliteTable(
     model: text("model"),
     /** 候補を生成したテンプレートを識別するプロンプトバージョン（未記録の既存履歴は null。#612）。 */
     promptVersion: text("prompt_version"),
+    /** 成否（#790）。既存の行は `succeeded`。 */
+    status: text("status", { enum: RECOMMENDATION_HISTORY_STATUSES })
+      .notNull()
+      .default("succeeded"),
+    /** 失敗した理由（成功時は null。#790）。 */
+    error: text("error"),
+    /** モデルが返した生の出力（読めなかったときの原因調査用。#790）。 */
+    rawOutput: text("raw_output"),
     /** 生成し終えた日時。 */
     generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull(),
   },

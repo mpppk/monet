@@ -346,6 +346,29 @@ export const createRecommendationRepository = (db: Db) => ({
   listHistory: (taskId: string) =>
     createRecommendationHistoryRepository(db).list({ kind: "task", taskId }),
 
+  /** 生成・読み取り・保存の失敗を履歴に残し、履歴 ID を返す（#790）。 */
+  recordFailure: (entry: {
+    taskId: string;
+    basis: string;
+    model?: string | null;
+    promptVersion?: string | null;
+    error: string;
+    rawOutput?: string | null;
+  }): Result.Result<string, DatabaseError> =>
+    createRecommendationHistoryRepository(db).append({
+      kind: "task",
+      taskId: entry.taskId,
+      chatId: null,
+      basis: entry.basis,
+      actions: [],
+      model: nonEmpty(entry.model),
+      promptVersion: nonEmpty(entry.promptVersion),
+      status: "failed",
+      error: entry.error,
+      rawOutput: entry.rawOutput ?? null,
+      generatedAt: new Date(),
+    }),
+
   /**
    * タスクのスレッドの、最近のやりとり（古い順）と、最後のメッセージの id。
    * タスク管理スレッドは含めない。分岐した会話は分岐元の履歴を写すので、同じ本文は 1 回だけにする。
@@ -419,6 +442,34 @@ export type TaskRecommendations = {
   generating: boolean;
 };
 
+/** 推奨アクションの失敗ログに添える識別子（#790）。 */
+export type RecommendationErrorContext = {
+  chatId?: string;
+  groupId?: string;
+  taskId?: string;
+  historyId?: string;
+};
+
+/** 失敗ログに添える識別子表記 `(chat=..., task=..., history=...)` を作る（#790）。 */
+export const formatRecommendationErrorContext = (
+  context?: RecommendationErrorContext,
+): string => {
+  if (context === undefined) return "";
+  const parts = [
+    context.chatId === undefined ? undefined : `chat=${context.chatId}`,
+    context.groupId === undefined ? undefined : `group=${context.groupId}`,
+    context.taskId === undefined ? undefined : `task=${context.taskId}`,
+    context.historyId === undefined
+      ? undefined
+      : `history=${context.historyId}`,
+  ].filter((part): part is string => part !== undefined);
+  return parts.length === 0 ? "" : ` (${parts.join(", ")})`;
+};
+
+/** ログや履歴に残す簡潔な失敗メッセージを取り出す（#790）。 */
+export const recommendationErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 export const createRecommendationService = (deps: {
   tasks: Pick<TaskRepository, "getTask"> &
     Partial<Pick<TaskRepository, "listLinks">>;
@@ -437,7 +488,7 @@ export const createRecommendationService = (deps: {
   promptVersion?: string | null;
   /** タスクの環境の指示の `<environment>` ブロック（#485）。省略すると渡さない。 */
   environmentOf?: ((taskId: string) => string) | undefined;
-  onError?: (error: unknown) => void;
+  onError?: (error: unknown, context?: RecommendationErrorContext) => void;
 }) => {
   const defaultModel =
     deps.model === undefined ? RECOMMENDATION_MODEL : deps.model;
@@ -447,8 +498,10 @@ export const createRecommendationService = (deps: {
       : deps.promptVersion;
   const onError =
     deps.onError ??
-    ((error: unknown) =>
-      console.warn("推奨アクションを作れませんでした:", error));
+    ((error: unknown, context?: RecommendationErrorContext) =>
+      console.warn(
+        `推奨アクションを作れませんでした${formatRecommendationErrorContext(context)}: ${recommendationErrorMessage(error)}`,
+      ));
   /** 作っている最中のタスク（同じタスクで同時に作らない）。 */
   const running = new Map<string, Promise<void>>();
 
@@ -467,12 +520,41 @@ export const createRecommendationService = (deps: {
   ): Promise<
     Result.Result<RecommendedAction[], RecommendationUnavailableError>
   > => {
-    const fail = (reason: string, cause?: unknown) => {
-      onError(cause ?? new Error(reason));
+    const fail = (
+      reason: string,
+      options: {
+        cause?: unknown;
+        model?: string | null;
+        rawOutput?: string | null;
+        recordHistory?: boolean;
+      } = {},
+    ) => {
+      const error = options.cause ?? new Error(reason);
+      let historyId: string | undefined;
+      if (options.recordHistory !== false) {
+        const status = deps.modelStatus?.();
+        const statusModel =
+          status !== undefined && "model" in status ? status.model : undefined;
+        const recorded = deps.repository.recordFailure({
+          taskId,
+          basis,
+          model: options.model ?? statusModel ?? defaultModel,
+          promptVersion,
+          error: recommendationErrorMessage(error),
+          rawOutput: options.rawOutput ?? null,
+        });
+        if (Result.isSuccess(recorded)) historyId = recorded.value;
+      }
+      onError(error, {
+        taskId,
+        ...(historyId === undefined ? {} : { historyId }),
+      });
       return Result.fail(new RecommendationUnavailableError({ reason }));
     };
     if (deps.generate === undefined) {
-      return fail("推奨アクションを作れない設定です。");
+      return fail("推奨アクションを作れない設定です。", {
+        recordHistory: false,
+      });
     }
     let raw: RecommendationGenerationResult;
     try {
@@ -481,8 +563,8 @@ export const createRecommendationService = (deps: {
       });
     } catch (error) {
       return fail(
-        `推奨アクションを作れませんでした（${error instanceof Error ? error.message : String(error)}）。`,
-        error,
+        `推奨アクションを作れませんでした（${recommendationErrorMessage(error)}）。`,
+        { cause: error },
       );
     }
     const { text: output, model } = normalizeRecommendationGenerationResult(
@@ -491,10 +573,11 @@ export const createRecommendationService = (deps: {
     );
     const parsed = parseRecommendations(output);
     if (parsed === undefined) {
-      return fail(
-        "推奨アクションの出力を読めませんでした。",
-        new Error(`出力を読めませんでした: ${output.slice(0, 200)}`),
-      );
+      return fail("推奨アクションの出力を読めませんでした。", {
+        cause: new Error("推奨アクションの出力を読めませんでした。"),
+        model,
+        rawOutput: output,
+      });
     }
     const actions = parsed.map((action) => ({
       id: crypto.randomUUID(),
@@ -506,7 +589,11 @@ export const createRecommendationService = (deps: {
       promptVersion,
     });
     if (Result.isFailure(saved)) {
-      return fail("推奨アクションを保存できませんでした。", saved.error);
+      return fail("推奨アクションを保存できませんでした。", {
+        cause: saved.error,
+        model,
+        rawOutput: output,
+      });
     }
     return Result.succeed(actions);
   };
@@ -667,7 +754,7 @@ export const createRecommendationService = (deps: {
      */
     recordRun: (actionId: string, chatId: string): void => {
       const recorded = deps.repository.recordRun(actionId, chatId);
-      if (Result.isFailure(recorded)) onError(recorded.error);
+      if (Result.isFailure(recorded)) onError(recorded.error, { chatId });
     },
     /** タスクの推奨アクション履歴（古い順。#508・#612）。 */
     listHistory: (taskId: string) => deps.repository.listHistory(taskId),

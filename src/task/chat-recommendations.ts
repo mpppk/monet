@@ -47,12 +47,15 @@ import {
   recommendationBasis,
 } from "./recommendation-model.ts";
 import {
+  formatRecommendationErrorContext,
   MAX_REASON_LENGTH,
   MAX_RECOMMENDED_ACTIONS,
   normalizeRecommendationGenerationResult,
   parseRecommendations,
   RECOMMENDATION_MODEL,
+  type RecommendationErrorContext,
   type RecommendationGenerationResult,
+  recommendationErrorMessage,
   type TaskRecommendations,
 } from "./recommendations.ts";
 import {
@@ -363,6 +366,30 @@ export const createChatRecommendationRepository = (db: Db) => ({
   listHistory: (chatId: string) =>
     createRecommendationHistoryRepository(db).list({ kind: "chat", chatId }),
 
+  /** 生成・読み取り・保存の失敗を履歴に残し、履歴 ID を返す（#790）。 */
+  recordFailure: (entry: {
+    chatId: string;
+    taskId: string | null;
+    basis: string;
+    model?: string | null;
+    promptVersion?: string | null;
+    error: string;
+    rawOutput?: string | null;
+  }): Result.Result<string, DatabaseError> =>
+    createRecommendationHistoryRepository(db).append({
+      kind: "chat",
+      taskId: entry.taskId,
+      chatId: entry.chatId,
+      basis: entry.basis,
+      actions: [],
+      model: entry.model?.trim() || null,
+      promptVersion: entry.promptVersion?.trim() || null,
+      status: "failed",
+      error: entry.error,
+      rawOutput: entry.rawOutput ?? null,
+      generatedAt: new Date(),
+    }),
+
   /**
    * 会話の最近のやりとり（古い順）と、最後のメッセージの id・本文、回答があるか。
    */
@@ -515,7 +542,7 @@ export const createChatRecommendationService = (deps: {
         cwd: string;
       }) => string)
     | undefined;
-  onError?: (error: unknown) => void;
+  onError?: (error: unknown, context?: RecommendationErrorContext) => void;
 }) => {
   const defaultModel =
     deps.model === undefined ? CHAT_RECOMMENDATION_MODEL : deps.model;
@@ -525,8 +552,10 @@ export const createChatRecommendationService = (deps: {
       : deps.promptVersion;
   const onError =
     deps.onError ??
-    ((error: unknown) =>
-      console.warn("スレッドの推奨アクションを作れませんでした:", error));
+    ((error: unknown, context?: RecommendationErrorContext) =>
+      console.warn(
+        `スレッドの推奨アクションを作れませんでした${formatRecommendationErrorContext(context)}: ${recommendationErrorMessage(error)}`,
+      ));
   /** 作っている最中のジョブ（キーごと。未所属では移動候補と通常候補を独立に管理）。 */
   const running = new Map<string, Promise<void>>();
   /**
@@ -537,7 +566,7 @@ export const createChatRecommendationService = (deps: {
 
   const start = (
     runKey: string,
-    chatId: string,
+    target: { chatId: string; groupId: string; taskId: string | null },
     basis: string,
     request: {
       generate: GenerateRecommendation;
@@ -555,17 +584,26 @@ export const createChatRecommendationService = (deps: {
     },
     actions: RecommendedAction[],
   ): ChatRecommendations => {
+    const { chatId, groupId, taskId } = target;
     if (running.has(runKey)) return { actions, generating: true };
     if (failedBases.get(runKey) === basis)
       return { actions, generating: false };
 
     const job = (async () => {
+      const status = deps.modelStatus?.();
+      let usedModel: string | null =
+        (status !== undefined && "model" in status
+          ? status.model
+          : undefined) ?? defaultModel;
+      let rawOutput: string | null = null;
       try {
         const raw = await request.generate(request.prompt, { chatId });
         const { text: output, model } = normalizeRecommendationGenerationResult(
           raw,
           defaultModel,
         );
+        usedModel = model;
+        rawOutput = output;
         const parsed = request.parse(output);
         if (parsed === undefined)
           throw new Error("推奨アクションの出力を読めませんでした。");
@@ -582,7 +620,24 @@ export const createChatRecommendationService = (deps: {
         failedBases.delete(runKey);
       } catch (error) {
         failedBases.set(runKey, basis);
-        onError(error);
+        const recorded = deps.repository.recordFailure({
+          chatId,
+          taskId,
+          basis,
+          model: usedModel,
+          promptVersion: request.version,
+          error: recommendationErrorMessage(error),
+          rawOutput,
+        });
+        const historyId = Result.isSuccess(recorded)
+          ? recorded.value
+          : undefined;
+        onError(error, {
+          chatId,
+          groupId,
+          ...(taskId === null ? {} : { taskId }),
+          ...(historyId === undefined ? {} : { historyId }),
+        });
       }
     })().finally(() => running.delete(runKey));
     running.set(runKey, job);
@@ -680,7 +735,7 @@ export const createChatRecommendationService = (deps: {
           } else {
             const started = start(
               moveKey,
-              chatId,
+              { chatId, groupId: chat.groupId, taskId: null },
               moveBasis,
               {
                 ...plan,
@@ -736,7 +791,7 @@ export const createChatRecommendationService = (deps: {
             });
             const started = start(
               normalKey,
-              chatId,
+              { chatId, groupId: chat.groupId, taskId: null },
               normalBasis,
               {
                 generate: deps.generate,
@@ -762,7 +817,6 @@ export const createChatRecommendationService = (deps: {
             normalGenerating = started.generating;
           }
         }
-
         return Result.succeed<ChatRecommendations>({
           actions: [...moveActions, ...normalActions],
           generating: moveGenerating || normalGenerating,
@@ -845,7 +899,7 @@ export const createChatRecommendationService = (deps: {
                   });
                   return start(
                     chatId,
-                    chatId,
+                    { chatId, groupId: chat.groupId, taskId },
                     basis,
                     {
                       generate: deps.generate,
@@ -917,7 +971,7 @@ export const createChatRecommendationService = (deps: {
      */
     recordRun: (actionId: string, chatId: string): void => {
       const recorded = deps.repository.recordRun(actionId, chatId);
-      if (Result.isFailure(recorded)) onError(recorded.error);
+      if (Result.isFailure(recorded)) onError(recorded.error, { chatId });
     },
     /** 会話の推奨アクション履歴（古い順。#508・#612）。 */
     listHistory: (chatId: string) => deps.repository.listHistory(chatId),

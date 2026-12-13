@@ -696,6 +696,131 @@ describe("スレッドの推奨アクションの履歴（#508）", () => {
     );
     expect(changed).not.toBe(CHAT_RECOMMENDATION_PROMPT_VERSION);
   });
+
+  test("生成や出力読み取りに失敗したとき失敗履歴を残し、ログに chat/group/task/history ID を出し、一覧に混ぜない（#790）", async () => {
+    const opened = openDatabase(":memory:");
+    if (Result.isFailure(opened)) throw opened.error;
+    const { db } = opened.value;
+    const tasks = createTaskRepository(db);
+    const chats = createChatRepository(db);
+    const repository = createChatRecommendationRepository(db);
+    const history = createRecommendationHistoryRepository(db);
+    const task = unwrap(
+      tasks.createTask({ name: "採用", directories: ["/w"] }),
+    );
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    const unassigned = unwrap(chats.createChat({ cwd: "/w" }));
+    const say = (chatId: string, role: "user" | "assistant", text: string) =>
+      unwrap(
+        chats.saveMessage(chatId, {
+          id: crypto.randomUUID(),
+          role,
+          parts: [{ type: "text", text }],
+        }),
+      );
+
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+
+    try {
+      const badOutput = "申し訳ありませんが JSON ではありません。";
+      const service = createChatRecommendationService({
+        chats,
+        tasks,
+        repository,
+        model: "claude-haiku-4-5",
+        promptVersion: "chat-v-test",
+        generate: async () => ({
+          text: badOutput,
+          model: "claude-haiku-4-5-20251001",
+        }),
+        generateTaskMatch: async () => {
+          throw new Error("照合モデルの通信エラー");
+        },
+      });
+
+      // 1. タスク所属スレッドで出力読み取り失敗
+      say(chat.id, "user", "質問案を作って");
+      say(chat.id, "assistant", "作りました");
+      unwrap(service.get(chat.id));
+      await service.settled();
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(`chat=${chat.id}`);
+      expect(warnings[0]).toContain(`group=${chat.groupId}`);
+      expect(warnings[0]).toContain(`task=${task.id}`);
+      const historyIdMatch = warnings[0]?.match(/history=([0-9a-f-]+)/);
+      expect(historyIdMatch).not.toBeNull();
+      const failedRow = unwrap(history.findById(historyIdMatch?.[1] ?? ""));
+      expect(failedRow).toMatchObject({
+        kind: "chat",
+        chatId: chat.id,
+        taskId: task.id,
+        status: "failed",
+        error: "推奨アクションの出力を読めませんでした。",
+        rawOutput: badOutput,
+        model: "claude-haiku-4-5-20251001",
+        promptVersion: "chat-v-test",
+        actions: [],
+      });
+      // 成功前提の履歴一覧には含まれない
+      expect(unwrap(service.listHistory(chat.id))).toEqual([]);
+
+      // 2. 未所属スレッドで移動先照合・通常候補の両方が失敗 → task= は付かず chat/group/history が出て DB にも残る
+      say(unassigned.id, "user", "採用の進め方を相談");
+      say(unassigned.id, "assistant", "案をまとめました");
+      unwrap(service.get(unassigned.id));
+      await service.settled();
+
+      expect(warnings).toHaveLength(3);
+      const unassignedWarnings = warnings.slice(1);
+      for (const warning of unassignedWarnings) {
+        expect(warning).toContain(`chat=${unassigned.id}`);
+        expect(warning).toContain(`group=${unassigned.groupId}`);
+        expect(warning).not.toContain("task=");
+      }
+      const moveWarning = unassignedWarnings.find((w) =>
+        w.includes("照合モデルの通信エラー"),
+      );
+      const moveHistoryMatch = moveWarning?.match(/history=([0-9a-f-]+)/);
+      expect(moveHistoryMatch).not.toBeNull();
+      const moveFailedRow = unwrap(
+        history.findById(moveHistoryMatch?.[1] ?? ""),
+      );
+      expect(moveFailedRow).toMatchObject({
+        kind: "chat",
+        chatId: unassigned.id,
+        taskId: null,
+        status: "failed",
+        error: "照合モデルの通信エラー",
+        rawOutput: null,
+        model: "claude-haiku-4-5",
+      });
+      const normalWarning = unassignedWarnings.find((w) =>
+        w.includes("推奨アクションの出力を読めませんでした。"),
+      );
+      const normalHistoryMatch = normalWarning?.match(/history=([0-9a-f-]+)/);
+      expect(normalHistoryMatch).not.toBeNull();
+      const normalFailedRow = unwrap(
+        history.findById(normalHistoryMatch?.[1] ?? ""),
+      );
+      expect(normalFailedRow).toMatchObject({
+        kind: "chat",
+        chatId: unassigned.id,
+        taskId: null,
+        status: "failed",
+        error: "推奨アクションの出力を読めませんでした。",
+        rawOutput: badOutput,
+        model: "claude-haiku-4-5-20251001",
+      });
+      expect(unwrap(service.listHistory(unassigned.id))).toEqual([]);
+    } finally {
+      console.warn = originalWarn;
+    }
+  });
 });
 
 test("最新の回答を優先し、古い本文の中間を省略しながら結論と文字数の上限を保つ", () => {
