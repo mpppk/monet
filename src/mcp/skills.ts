@@ -13,6 +13,7 @@ import {
 } from "@modelcontextprotocol/server/ext/skills";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
+import dbSkill from "./skills/db/SKILL.md" with { type: "text" };
 import tasksSkill from "./skills/tasks/SKILL.md" with { type: "text" };
 import wikiSkill from "./skills/wiki/SKILL.md" with { type: "text" };
 
@@ -21,6 +22,7 @@ export const MONET_SKILL_PREFIX = "monet";
 
 /** 同梱のスキルのファイル（キーは `<スキル名>/<スキル内のパス>`）。 */
 export const MONET_SKILL_FILES: Readonly<Record<string, string>> = {
+  "db/SKILL.md": dbSkill,
   "tasks/SKILL.md": tasksSkill,
   "wiki/SKILL.md": wikiSkill,
 };
