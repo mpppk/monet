@@ -21,6 +21,8 @@ type ChromeChange = {
   tabId: number;
   url: string;
   title: string;
+  /** 短縮したときの元のタイトル（ホバー用。#783）。短縮していなければ undefined。 */
+  fullTitle?: string | undefined;
 };
 export type ExternalChange =
   | ChromeChange
@@ -318,9 +320,164 @@ function availableTabs(value: unknown): unknown[] {
   return [];
 }
 
-// 最後の navigate の位置に 1 行だけ置く。後続のタブ一覧ではページ情報だけを更新する。
+const CHROME_TITLE_MAX_WIDTH = 30;
+const CHROME_TITLE_MIN_HEAD_WIDTH = 6;
+const CHROME_SITE_SEPARATORS = [" | ", " - ", " – ", " — "] as const;
+
+/** 全角を 1、ASCII を 0.5 として表示幅を見積もる（#783）。 */
+const displayWidth = (text: string): number => {
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    width += code <= 0x7f ? 0.5 : 1;
+  }
+  return width;
+};
+
+/** 表示幅が上限を超えるときは末尾を「…」で切る（#783）。 */
+const truncateByWidth = (text: string, maxWidth: number): string => {
+  if (displayWidth(text) <= maxWidth) return text;
+  const limit = Math.max(0, maxWidth - 1);
+  let width = 0;
+  let result = "";
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    const step = code <= 0x7f ? 0.5 : 1;
+    if (width + step > limit) break;
+    result += ch;
+    width += step;
+  }
+  return `${result.trimEnd()}…`;
+};
+
+/** 長いページタイトルから末尾のサイト名を落とし、それでも長ければ「…」で切る（#783）。 */
+export const formatChromeTitle = (
+  rawTitle: string,
+  maxWidth = CHROME_TITLE_MAX_WIDTH,
+): { title: string; fullTitle?: string } => {
+  const original = rawTitle.trim();
+  if (displayWidth(original) <= maxWidth) return { title: original };
+  let candidate = original;
+  while (displayWidth(candidate) > maxWidth) {
+    let splitAt = -1;
+    for (const sep of CHROME_SITE_SEPARATORS) {
+      const idx = candidate.lastIndexOf(sep);
+      if (idx > splitAt) splitAt = idx;
+    }
+    if (splitAt <= 0) break;
+    const head = candidate.slice(0, splitAt).trimEnd();
+    if (displayWidth(head) < CHROME_TITLE_MIN_HEAD_WIDTH) break;
+    candidate = head;
+  }
+  const shortened = truncateByWidth(candidate, maxWidth);
+  return shortened === original
+    ? { title: original }
+    : { title: shortened, fullTitle: original };
+};
+
+/** タイトルが分からないときに URL のホストとパス（? と # 以降を除く）を作る（#783）。 */
+export const formatChromeFallbackTitle = (
+  urlText: string,
+  maxWidth = CHROME_TITLE_MAX_WIDTH,
+): { title: string; fullTitle?: string } => {
+  const parsed = URL.parse(urlText);
+  const hostPath = parsed
+    ? `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`
+    : urlText;
+  const shortened = truncateByWidth(hostPath, maxWidth);
+  return shortened === hostPath
+    ? { title: hostPath }
+    : { title: shortened, fullTitle: hostPath };
+};
+
+/** navigate 直後などの URL そのまま・URL 形のタイトルを除外する（#783）。 */
+const isUrlLikeTitle = (title: string, urlText: string): boolean => {
+  const trimmed = title.trim();
+  if (trimmed === "") return true;
+  if (/^(?:https?|about|chrome|edge|file):/i.test(trimmed)) return true;
+  if (trimmed === urlText) return true;
+  const parsed = URL.parse(urlText);
+  if (parsed && !/\s/.test(trimmed)) {
+    const withoutScheme = urlText.replace(/^https?:\/\//i, "");
+    if (
+      trimmed === parsed.host ||
+      trimmed === `${parsed.host}/` ||
+      trimmed.startsWith(`${parsed.host}/`) ||
+      trimmed === withoutScheme ||
+      trimmed === withoutScheme.replace(/\/$/, "")
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** ツール出力（文字列・配列・MCP content）からテキスト断片を集める。 */
+const outputTexts = (value: unknown): string[] => {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(outputTexts);
+  const rec = recordOf(value);
+  if (!rec) return [];
+  const texts: string[] = [];
+  if (typeof rec.text === "string") texts.push(rec.text);
+  if (Array.isArray(rec.content))
+    texts.push(...rec.content.flatMap(outputTexts));
+  return texts;
+};
+
+const TAB_CONTEXT_LINE_RE =
+  /^[•*-]\s*tabId\s+(\d+):\s+"(.*)"\s+\("([^"]+)"\)\s*$/;
+
+/** Claude in Chrome ツールの結果に付く `Tab Context:` からタブ一覧を読む（#783）。 */
+const tabContextEntries = (
+  value: unknown,
+): { tabId: number; title: string; url: string }[] => {
+  const entries: { tabId: number; title: string; url: string }[] = [];
+  for (const text of outputTexts(value)) {
+    for (const rawLine of text.split(/\r?\n/)) {
+      const match = TAB_CONTEXT_LINE_RE.exec(rawLine.trim());
+      if (!match) continue;
+      const tabId = Number(match[1]);
+      const title = match[2] ?? "";
+      const url = match[3] ?? "";
+      if (Number.isSafeInteger(tabId) && tabId > 0 && url !== "") {
+        entries.push({ tabId, title, url });
+      }
+    }
+  }
+  return entries;
+};
+
+/** `get_page_text` の結果先頭にある `Title:` / `URL:` の行を読む（#783）。 */
+const pageTextHeader = (
+  value: unknown,
+): { title?: string; url?: string } | undefined => {
+  let title: string | undefined;
+  let url: string | undefined;
+  for (const text of outputTexts(value)) {
+    for (const rawLine of text.split(/\r?\n/).slice(0, 12)) {
+      const trimmed = rawLine.trim();
+      if (trimmed === "" || trimmed.startsWith("Tab Context:")) break;
+      const titleMatch = /^Title:\s*(.+)$/.exec(trimmed);
+      if (titleMatch?.[1] && title === undefined) {
+        title = titleMatch[1].trim();
+        continue;
+      }
+      const urlMatch = /^URL:\s*(https?:\/\/\S+)$/.exec(trimmed);
+      if (urlMatch?.[1] && url === undefined) {
+        url = urlMatch[1].trim();
+      }
+    }
+  }
+  return title === undefined && url === undefined ? undefined : { title, url };
+};
+
+// 最後の navigate の位置に 1 行だけ置く。後続のツール結果からページ情報とタイトルを更新する。
 function chromeChanges(parts: readonly ToolPart[]) {
-  const tabs = new Map<number, { part: ToolPart; change: ChromeChange }>();
+  const tabs = new Map<
+    number,
+    { part: ToolPart; tabId: number; url: string; rawTitle?: string }
+  >();
   const update = (value: unknown, part?: ToolPart) => {
     const data = recordOf(value);
     const id = data?.tabId;
@@ -344,30 +501,75 @@ function chromeChanges(parts: readonly ToolPart[]) {
       tabs.delete(id);
       return;
     }
-    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const candidateTitle =
+      typeof data.title === "string" ? data.title.trim() : "";
+    const validTitle = !isUrlLikeTitle(candidateTitle, data.url)
+      ? candidateTitle
+      : undefined;
+    const preservedTitle =
+      previous !== undefined &&
+      (previous.url === data.url || part === undefined)
+        ? previous.rawTitle
+        : undefined;
+    const rawTitle = validTitle ?? preservedTitle;
     tabs.set(id, {
       part: source,
-      change: {
-        kind: "chrome",
-        tabId: id,
-        url: data.url,
-        title:
-          title ||
-          (previous?.change.url === data.url
-            ? previous.change.title
-            : data.url),
-      },
+      tabId: id,
+      url: data.url,
+      ...(rawTitle === undefined ? {} : { rawTitle }),
     });
   };
   for (const part of parts) {
     if (part.type !== "dynamic-tool" || part.state !== "output-available")
       continue;
-    if (part.toolName === "mcp__claude-in-chrome__navigate")
+    const toolName = part.toolName ?? "";
+    if (!toolName.startsWith("mcp__claude-in-chrome__")) continue;
+    if (toolName === "mcp__claude-in-chrome__navigate") {
       update(part.input, part);
-    if (part.toolName === "mcp__claude-in-chrome__tabs_context_mcp")
-      for (const tab of availableTabs(part.output)) update(tab);
+      for (const entry of tabContextEntries(part.output)) update(entry);
+      continue;
+    }
+    if (toolName === "mcp__claude-in-chrome__tabs_context_mcp") {
+      const updatedFromJson = new Set<number>();
+      for (const tab of availableTabs(part.output)) {
+        const id = recordOf(tab)?.tabId;
+        if (typeof id === "number") updatedFromJson.add(id);
+        update(tab);
+      }
+      for (const entry of tabContextEntries(part.output)) {
+        if (!updatedFromJson.has(entry.tabId)) update(entry);
+      }
+      continue;
+    }
+    for (const entry of tabContextEntries(part.output)) update(entry);
+    if (toolName === "mcp__claude-in-chrome__get_page_text") {
+      const inputTabId = recordOf(part.input)?.tabId;
+      const header = pageTextHeader(part.output);
+      if (typeof inputTabId === "number" && header !== undefined) {
+        const existing = tabs.get(inputTabId);
+        const url = header.url ?? existing?.url;
+        if (url !== undefined) {
+          update({ tabId: inputTabId, url, title: header.title ?? "" });
+        }
+      }
+    }
   }
   return new Map(
-    Array.from(tabs.values(), ({ part, change }) => [part, change]),
+    Array.from(tabs.values(), ({ part, tabId, url, rawTitle }) => {
+      const formatted =
+        rawTitle !== undefined
+          ? formatChromeTitle(rawTitle)
+          : formatChromeFallbackTitle(url);
+      const change: ChromeChange = {
+        kind: "chrome",
+        tabId,
+        url,
+        title: formatted.title,
+        ...(formatted.fullTitle === undefined
+          ? {}
+          : { fullTitle: formatted.fullTitle }),
+      };
+      return [part, change] as const;
+    }),
   );
 }

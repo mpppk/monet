@@ -240,4 +240,50 @@ describe("AnswerTaskChanges (#792)", () => {
     expect(noChangeHtml).not.toContain("件の変更");
     expect(noChangeHtml).not.toContain('aria-label="回答での変更"');
   });
+
+  test("Chrome のタブの行は「Chrome で「〈タイトル〉」を開く」になり、短縮時だけ title 属性を付ける（#783）", () => {
+    const longTitle =
+      "No.39637：12月利用分_カード利用報告_14,200円 | バクラク申請・経費精算";
+    const chromeMessage: ChatUIMessage = {
+      id: "msg-chrome",
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolName: "mcp__claude-in-chrome__navigate",
+          toolCallId: "c1",
+          state: "output-available",
+          input: { tabId: 1, url: "https://app.example.com/requests/39637" },
+          output: "OK",
+        },
+        {
+          type: "dynamic-tool",
+          toolName: "mcp__claude-in-chrome__get_page_text",
+          toolCallId: "c2",
+          state: "output-available",
+          input: { tabId: 1 },
+          output: `Title: ${longTitle}\nURL: https://app.example.com/requests/39637\n\n本文`,
+        },
+        {
+          type: "dynamic-tool",
+          toolName: "mcp__claude-in-chrome__navigate",
+          toolCallId: "c3",
+          state: "output-available",
+          input: {
+            tabId: 2,
+            url: "https://p.secure.freee.co.jp/approval_requests#/approvals",
+          },
+          output: "OK",
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <AnswerTaskChanges message={chromeMessage} />,
+    );
+    expect(html).toContain("Chrome で「");
+    expect(html).not.toContain("Chrome のタブで「");
+    expect(html).toContain(`title="${longTitle}"`);
+    expect(html).toContain(">No.39637：12月利用分_カード利用報告_14,200円</a>");
+    expect(html).toContain(">p.secure.freee.co.jp/approval_requests</a>");
+  });
 });

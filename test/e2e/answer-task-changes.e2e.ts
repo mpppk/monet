@@ -371,6 +371,9 @@ test("Chrome のタブを回答を閉じた後も変更から開ける", async (
   const changeList = main.getByRole("list", { name: "回答での変更" });
 
   const link = changeList.getByRole("link", { name: "開発ガイド" });
+  await expect(changeList.getByRole("listitem").first()).toHaveText(
+    "Chrome で「開発ガイド」を開く",
+  );
   await expect(link).toHaveAttribute("href", "https://example.com/docs");
   await main.getByRole("button", { name: "回答を閉じる", exact: true }).click();
   await main.getByRole("button", { name: "1件の変更" }).click();
