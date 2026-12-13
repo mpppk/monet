@@ -8,6 +8,7 @@ import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
   type RecommendationHistoryRow,
+  type RecommendationHistoryStatus,
   type RecommendationKind,
   type RecommendedAction,
   recommendationHistory,
@@ -29,7 +30,7 @@ export type RecommendationHistoryEntry = RecommendationHistoryRow & {
 };
 
 export const createRecommendationHistoryRepository = (db: Db) => ({
-  /** 作った候補を履歴に追記する（0 件でも残す）。 */
+  /** 作った候補または失敗の記録を履歴に追記し、履歴 ID を返す（0 件でも残す）。 */
   append: (entry: {
     kind: RecommendationKind;
     taskId: string | null;
@@ -40,20 +41,48 @@ export const createRecommendationHistoryRepository = (db: Db) => ({
     model?: string | null;
     /** 候補を生成したプロンプトテンプレートのバージョン（不明・未記録なら null。#612）。 */
     promptVersion?: string | null;
+    /** 成否（省略時は `succeeded`。#790）。 */
+    status?: RecommendationHistoryStatus;
+    /** 失敗した理由（成功時は null。#790）。 */
+    error?: string | null;
+    /** モデルが返した生の出力（読めなかったときの原因調査用。#790）。 */
+    rawOutput?: string | null;
     generatedAt: Date;
-  }): Result.Result<void, DatabaseError> =>
+  }): Result.Result<string, DatabaseError> =>
     run(() => {
+      const id = crypto.randomUUID();
       db.insert(recommendationHistory)
         .values({
-          id: crypto.randomUUID(),
-          ...entry,
+          id,
+          kind: entry.kind,
+          taskId: entry.taskId,
+          chatId: entry.chatId,
+          basis: entry.basis,
+          actions: entry.actions,
           model: entry.model ?? null,
           promptVersion: entry.promptVersion ?? null,
+          status: entry.status ?? "succeeded",
+          error: entry.error ?? null,
+          rawOutput: entry.rawOutput ?? null,
+          generatedAt: entry.generatedAt,
         })
         .run();
+      return id;
     }),
 
-  /** 候補 id から、その候補を作った履歴の行を 1 件探す（無ければ undefined）。 */
+  /** 履歴 ID から 1 件取得する（失敗した行も含む。#790）。 */
+  findById: (
+    id: string,
+  ): Result.Result<RecommendationHistoryRow | undefined, DatabaseError> =>
+    run(() =>
+      db
+        .select()
+        .from(recommendationHistory)
+        .where(eq(recommendationHistory.id, id))
+        .get(),
+    ),
+
+  /** 候補 id から、その候補を作った履歴の行を 1 件探す（成功した行のみ。無ければ undefined）。 */
   findByActionId: (
     actionId: string,
   ): Result.Result<RecommendationHistoryRow | undefined, DatabaseError> =>
@@ -62,7 +91,10 @@ export const createRecommendationHistoryRepository = (db: Db) => ({
         .select()
         .from(recommendationHistory)
         .where(
-          sql`exists (select 1 from json_each(${recommendationHistory.actions}) where json_extract(value, '$.id') = ${actionId})`,
+          and(
+            eq(recommendationHistory.status, "succeeded"),
+            sql`exists (select 1 from json_each(${recommendationHistory.actions}) where json_extract(value, '$.id') = ${actionId})`,
+          ),
         )
         .orderBy(desc(recommendationHistory.generatedAt))
         .limit(1)
@@ -70,7 +102,7 @@ export const createRecommendationHistoryRepository = (db: Db) => ({
     ),
 
   /**
-   * 候補を実行したことを記録する。候補の id から、その候補を作った履歴の行を探して書き込む。
+   * 候補を実行したことを記録する。候補の id から、その候補を作った履歴の行（成功した行のみ）を探して書き込む。
    * 履歴に無い候補（履歴を残す前に作った候補など）なら記録せずに false を返す。
    */
   recordRun: (
@@ -83,7 +115,10 @@ export const createRecommendationHistoryRepository = (db: Db) => ({
         .select({ id: recommendationHistory.id })
         .from(recommendationHistory)
         .where(
-          sql`exists (select 1 from json_each(${recommendationHistory.actions}) where json_extract(value, '$.id') = ${actionId})`,
+          and(
+            eq(recommendationHistory.status, "succeeded"),
+            sql`exists (select 1 from json_each(${recommendationHistory.actions}) where json_extract(value, '$.id') = ${actionId})`,
+          ),
         )
         .orderBy(desc(recommendationHistory.generatedAt))
         .limit(1)
@@ -102,7 +137,7 @@ export const createRecommendationHistoryRepository = (db: Db) => ({
     }),
 
   /**
-   * タスク（タスク概要の推奨アクション）か会話（スレッドの推奨アクション）の履歴。古い順。
+   * タスク（タスク概要の推奨アクション）か会話（スレッドの推奨アクション）の履歴（成功した行のみ）。古い順。
    */
   list: (
     target: { kind: "task"; taskId: string } | { kind: "chat"; chatId: string },
@@ -116,10 +151,12 @@ export const createRecommendationHistoryRepository = (db: Db) => ({
             ? and(
                 eq(recommendationHistory.kind, "task"),
                 eq(recommendationHistory.taskId, target.taskId),
+                eq(recommendationHistory.status, "succeeded"),
               )
             : and(
                 eq(recommendationHistory.kind, "chat"),
                 eq(recommendationHistory.chatId, target.chatId),
+                eq(recommendationHistory.status, "succeeded"),
               ),
         )
         .orderBy(asc(recommendationHistory.generatedAt))
