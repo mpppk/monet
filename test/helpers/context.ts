@@ -94,6 +94,7 @@ export const TEST_AGENTS: AgentStatuses = {
 export const createTestContext = (
   options: {
     query?: QueryFunction;
+    steering?: boolean;
     maxConcurrent?: number;
     /** タグの自動割り当てのモデル呼び出し。指定するとタスクの作成後に割り当てる（#361）。 */
     assignTags?: (prompt: string) => Promise<string>;
@@ -207,7 +208,7 @@ export const createTestContext = (
   const chatService = createChatService({
     chats,
     registry,
-    queue,
+    ...(options.steering === true ? { queue } : {}),
     approvals,
     onAnswerUsage: usageRecorder.recordAnswer,
     sessionReader: sessions.reader,

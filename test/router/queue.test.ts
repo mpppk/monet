@@ -10,10 +10,15 @@ import { waitFor } from "../helpers/wait-for.ts";
 import { loadFixture } from "../provider/fake-query.ts";
 
 const setup = (
-  options: { query?: QueryFunction; maxConcurrent?: number } = {},
+  options: {
+    query?: QueryFunction;
+    maxConcurrent?: number;
+    steering?: boolean;
+  } = {},
 ) => {
   const ctx = createTestContext({
     query: options.query ?? createScriptedQuery(),
+    ...(options.steering === true ? { steering: true } : {}),
     ...(options.maxConcurrent === undefined
       ? {}
       : { maxConcurrent: options.maxConcurrent }),
@@ -428,6 +433,7 @@ describe("予約を差し込む（#761）", () => {
     const scripted = createScriptedQuery();
     let first = true;
     return setup({
+      steering: true,
       query: (params) => {
         if (!first) return scripted(params);
         first = false;
