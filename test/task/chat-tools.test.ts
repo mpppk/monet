@@ -112,6 +112,7 @@ test("ルーティンの会話だけに task_id で関連リンク・説明を�
   );
   const run = unwrap(routines.runNow(routine.id, now, 123));
   const chat = unwrap(chats.createChat({ id: run.id, cwd: "/tmp" }));
+  unwrap(routines.linkChat(run.id, chat.id));
   const ordinary = unwrap(chats.createChat({ cwd: "/tmp" }));
   const servers = createTaskToolServers({
     ...deps,
@@ -901,6 +902,7 @@ test("ルーティンを所属タスクの環境に作り、一部だけ変更�
   }
   const input = {
     name: "朝の確認",
+    continueThread: true,
     prompt: "調査",
     frequency: "daily",
     localStart: "2026-12-01T09:00",

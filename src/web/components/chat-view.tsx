@@ -2161,8 +2161,10 @@ export const ChatView = ({
   const focusMessageId = focusMessage?.messageId;
   const focusIndex = messages.findIndex((m) => m.id === focusMessageId);
   const focusVisible = focusIndex >= 0 && focusIndex < visibleCount;
-  const focusAnswerId = turns.find((turn) =>
-    turn.answers.some((m) => m.id === focusMessageId),
+  const focusAnswerId = turns.find(
+    (turn) =>
+      turn.question?.id === focusMessageId ||
+      turn.answers.some((m) => m.id === focusMessageId),
   )?.question?.id;
   useEffect(() => {
     if (focusMessage === undefined || !focusVisible) {

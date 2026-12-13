@@ -462,3 +462,83 @@ test("復帰時にも前の回が実行中なら重ねずにスキップする",
   state.active().stream.close();
   await state.active().runner.done;
 });
+
+test("同じスレッドを再起動後にも使い、実行ごとの質問を区別する", async () => {
+  const s = setup();
+  unwrap(
+    s.repository.update(s.routine.id, { continueThread: true }, FIRST - 1),
+  );
+  const first = unwrap(s.scheduler.runNow(s.routine.id));
+  s.active().stream.close();
+  await s.active().runner.done;
+  s.at(FIRST + 100);
+  const next = s.newScheduler(456);
+  next.poll();
+  expect(s.requests.map((r) => r.chatId)).toEqual([first.id, first.id]);
+  expect(s.requests.map((r) => r.message.id)).toEqual(
+    s
+      .history()
+      .reverse()
+      .map((h) => h.run.id),
+  );
+  expect(s.history().map((h) => h.chatId)).toEqual([first.id, first.id]);
+  expect(unwrap(s.chats.listChats()).map((c) => c.routineId)).toEqual([
+    s.routine.id,
+  ]);
+  expect(unwrap(s.repository.hasRun(first.id))).toBe(true);
+  s.active().stream.close();
+  await s.active().runner.done;
+});
+test.each(["running", "awaiting_approval"] as const)(
+  "実行先が %s のときはスキップして次回は同じ会話に戻る",
+  async (status) => {
+    const s = setup();
+    unwrap(
+      s.repository.update(s.routine.id, { continueThread: true }, FIRST - 1),
+    );
+    const first = unwrap(s.scheduler.runNow(s.routine.id));
+    s.active().stream.close();
+    await s.active().runner.done;
+    unwrap(s.chats.setStatus(first.id, status));
+    s.at(FIRST);
+    s.scheduler.poll();
+    expect(s.requests).toHaveLength(1);
+    expect(s.history()[0]?.run).toMatchObject({
+      status: "skipped",
+      detail: expect.stringContaining(
+        status === "running" ? "生成中" : "承認待ち",
+      ),
+    });
+    unwrap(s.chats.setStatus(first.id, "idle"));
+    s.at(FIRST + DAY);
+    s.scheduler.poll();
+    expect(s.requests[1]?.chatId).toBe(first.id);
+    s.active().stream.close();
+    await s.active().runner.done;
+  },
+);
+test.each(["削除", "アーカイブ"])(
+  "実行先を%sしたら、新しいスレッドで続ける",
+  async (action) => {
+    const s = setup();
+    unwrap(
+      s.repository.update(s.routine.id, { continueThread: true }, FIRST - 1),
+    );
+    const first = unwrap(s.scheduler.runNow(s.routine.id));
+    s.active().stream.close();
+    await s.active().runner.done;
+    if (action === "削除") unwrap(s.chats.deleteChat(first.id));
+    else unwrap(s.chats.setGroupArchived(first.id, true));
+    s.at(FIRST);
+    s.scheduler.poll();
+    s.active().stream.close();
+    await s.active().runner.done;
+    expect(s.history()[0]?.run.detail).toContain(action);
+    s.at(FIRST + DAY);
+    s.scheduler.poll();
+    expect(s.requests[1]?.chatId).not.toBe(first.id);
+    expect(s.requests[2]?.chatId).toBe(s.requests[1]?.chatId);
+    s.active().stream.close();
+    await s.active().runner.done;
+  },
+);

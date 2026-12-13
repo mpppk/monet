@@ -364,6 +364,7 @@ export const registerRoutineTools = (
             localStart,
             timeZone,
             activeHours,
+            continueThread,
             model,
             nextRunAt,
             environmentId,
@@ -375,6 +376,7 @@ export const registerRoutineTools = (
             localStart,
             timeZone,
             activeHours,
+            continueThread,
             model,
             nextRunAt:
               nextRunAt === null ? null : new Date(nextRunAt).toISOString(),
@@ -389,7 +391,8 @@ export const registerRoutineTools = (
           repository.history(routine_id),
           Result.map((history) => ({
             ...rows[0],
-            history: history.slice(0, 20).map(({ run }) => ({
+            history: history.slice(0, 20).map(({ run, chatId }) => ({
+              chat_id: chatId,
               run_id: run.id,
               status: run.status,
               createdAt: new Date(run.createdAt).toISOString(),
