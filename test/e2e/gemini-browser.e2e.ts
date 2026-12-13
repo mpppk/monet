@@ -315,6 +315,11 @@ test("「Gemini で質問しました」のリンクは既存 Chrome タブが�
     data: { json: {} },
   });
   const chatId = (await created.json()).json.id as string;
+  // 空スレッド再利用（isBlankChat）に拾われないようタイトルを付ける
+  await page.request.post("/orpc/chats/rename", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { id: chatId, title: "Gemini タブフォーカス確認" } },
+  });
 
   const savedRec = await page.request.post("/orpc/chat/recordGemini", {
     headers: { Authorization: "Bearer e2e-token" },
