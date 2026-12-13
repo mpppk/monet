@@ -1443,7 +1443,9 @@ describe("MCP の DB エラーで原因と対処方法を返す（#634）", () =
       repos.sqlite
         .query("INSERT INTO __migrations (name, applied_at) VALUES (?, ?)")
         .run("9999_drop_due_date", Date.now());
-      repos.sqlite.exec("ALTER TABLE tasks DROP COLUMN due_date;");
+      repos.sqlite.exec(
+        "DROP VIEW IF EXISTS v_tasks; ALTER TABLE tasks DROP COLUMN due_date;",
+      );
 
       const result = (await client.callTool({
         name: "create_task",
