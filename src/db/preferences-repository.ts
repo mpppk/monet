@@ -6,6 +6,10 @@ import {
   agentDefaultsOf,
   type ChatDefaults,
 } from "../chat/chat-defaults.ts";
+import {
+  DEFAULT_RECOMMENDATION_MODEL,
+  type RecommendationModel,
+} from "../task/recommendation-model.ts";
 import { relatedLinkPatterns } from "../task/related-link-patterns.ts";
 import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import { DatabaseError } from "./chat-repository.ts";
@@ -14,6 +18,8 @@ import { appState, environments, tasks } from "./schema.ts";
 
 const DEFAULT_UNASSIGNED_ENVIRONMENT_KEY = "default_unassigned_environment";
 const CHAT_DEFAULTS_KEY = "chat_defaults";
+
+const RECOMMENDATION_KEY = "recommendation_model";
 const AGENT_DEFAULTS_KEY = "agent_defaults";
 const PINNED_TASKS_KEY = "pinned_tasks";
 const AUTO_TAGS_KEY = "auto_tags";
@@ -34,6 +40,32 @@ const readPinnedTaskIds = (db: Pick<Db, "select">): string[] => {
 
 /** アプリ全体の設定。サーバを再起動しても引き継ぐよう app_state に保存する。 */
 export const createPreferencesRepository = (db: Db) => ({
+  recommendationModel: (): Result.Result<RecommendationModel, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const saved = parseAgentDefaults(readAppState(db, RECOMMENDATION_KEY));
+        return saved
+          ? { agent: saved.agent, model: saved.model }
+          : DEFAULT_RECOMMENDATION_MODEL;
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+  saveRecommendationModel: (
+    settings: RecommendationModel,
+  ): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const values = {
+          value: { ...settings, effort: null },
+          updatedAt: new Date(),
+        };
+        db.insert(appState)
+          .values({ key: RECOMMENDATION_KEY, ...values })
+          .onConflictDoUpdate({ target: appState.key, set: values })
+          .run();
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
   pinnedTaskIds: (): Result.Result<string[], DatabaseError> =>
     Result.try({
       try: () => readPinnedTaskIds(db),

@@ -33,3 +33,16 @@ test("不正な effort は保存しない", async () => {
   ).rejects.toThrow();
   expect(await client.preferences.chatDefaults()).toBeNull();
 });
+
+test("推奨アクションの生成設定は実行時の既定モデルと独立して保存する", async () => {
+  const { context } = createTestContext({ query: createScriptedQuery() });
+  const { preferences } = createRouterClient(router, { context });
+  expect(await preferences.recommendationModel()).toEqual({
+    agent: "claude-code",
+    model: "auto-light",
+  });
+  const value = { agent: "codex" as const, model: "auto-mid" };
+  await preferences.setRecommendationModel(value);
+  expect(await preferences.recommendationModel()).toEqual(value);
+  expect(await preferences.agentDefaults()).toBeNull();
+});

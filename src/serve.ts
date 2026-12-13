@@ -119,7 +119,7 @@ import {
   PROVIDER_NAME,
 } from "./provider/index.ts";
 import { waitForMcpConnections } from "./provider/mcp-env.ts";
-import { router } from "./router.ts";
+import { AgentUnavailableError, router } from "./router.ts";
 import { createRoutineScheduler } from "./routine/scheduler.ts";
 import type { RuntimeConfig } from "./runtime-config.ts";
 import { generateToken } from "./server/access-control.ts";
@@ -170,10 +170,10 @@ import {
 } from "./task/link-labels.ts";
 import { createTaskManagerToolServers } from "./task/manager-tools.ts";
 import { createEnvironmentContext } from "./task/project-instructions.ts";
+import { resolveRecommendationModel } from "./task/recommendation-model.ts";
 import {
   createRecommendationRepository,
   createRecommendationService,
-  RECOMMENDATION_MODEL,
   RECOMMENDATION_SETTINGS,
   resolveRecommendationModelId,
 } from "./task/recommendations.ts";
@@ -880,12 +880,51 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           reasoning: "none",
         }),
       });
-      // URL からのタスクの下書き（#402）。リンク先を読むので、既定のモデルで WebFetch・接続の読み取りを許す
-      // タスク概要の推奨アクション（#437）。用語抽出と同じく、Claude Code の機能を使わない軽い呼び出し
-      const recommendationModel = createClaudeCode({
-        ...providerSettings,
-        ...RECOMMENDATION_SETTINGS,
-      })(RECOMMENDATION_MODEL);
+      const recommendationStatus = () => {
+        const saved = preferences.recommendationModel();
+        if (Result.isFailure(saved)) return { error: saved.error.message };
+        const resolved = resolveRecommendationModel(
+          saved.value,
+          claude.get(),
+          agents.get(),
+        );
+        return Result.isFailure(resolved)
+          ? { error: resolved.error }
+          : { agent: saved.value.agent, model: resolved.value };
+      };
+
+      // 生成の直前に共通設定を読む。実行時の既定モデルには影響しない。
+      const generateRecommendation =
+        (settings: typeof RECOMMENDATION_SETTINGS) =>
+        async (prompt: string, scope?: UsageScope) => {
+          const status = recommendationStatus();
+          if (status.error !== undefined)
+            throw new AgentUnavailableError({ detail: status.error });
+          const { agent, model: id } = status;
+          // 評価用の隔離されたセッションをツールなしで使う。
+          const isolated = {
+            appendSystemPrompt: settings.systemPrompt,
+            evaluationTools: [],
+          };
+          const model =
+            agent === "codex"
+              ? createCodex({
+                  ...isolated,
+                  spawn: spawnCodexAppServer(codexPath ?? "codex"),
+                  clientVersion: version,
+                })(id)
+              : agent === "copilot"
+                ? new CopilotLanguageModel(id, {
+                    ...isolated,
+                    createClient: () =>
+                      createCopilotClient(copilotPath ?? "copilot"),
+                  })
+                : createClaudeCode({ ...providerSettings, ...settings })(id);
+          return generateWithModel("recommendation", id, model, { agent })(
+            prompt,
+            scope,
+          );
+        };
       // 推奨アクションに、会話の本体が読む環境の指示（AGENTS.md・CLAUDE.md・スキルなど）を渡す（#485）
       const environmentContext = createEnvironmentContext({
         environmentIdOf: (taskId) =>
@@ -898,18 +937,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const recommendations = createRecommendationService({
         tasks,
         repository: createRecommendationRepository(db),
-        generate: generateWithModel(
-          "recommendation",
-          RECOMMENDATION_MODEL,
-          recommendationModel,
-        ),
+        modelStatus: recommendationStatus,
+        generate: generateRecommendation(RECOMMENDATION_SETTINGS),
         environmentOf: (taskId) => environmentContext({ taskId }),
       });
       // スレッドの推奨アクション（#457）。タスク概要の推奨アクションと同じく軽い呼び出し
-      const chatRecommendationModel = createClaudeCode({
-        ...providerSettings,
-        ...CHAT_RECOMMENDATION_SETTINGS,
-      })(CHAT_RECOMMENDATION_MODEL);
       const threadMoveModel = createClaudeCode({
         ...providerSettings,
         ...CHAT_RECOMMENDATION_SETTINGS,
@@ -919,11 +951,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         chats,
         tasks,
         repository: createChatRecommendationRepository(db),
-        generate: generateWithModel(
-          "recommendation",
-          CHAT_RECOMMENDATION_MODEL,
-          chatRecommendationModel,
-        ),
+        modelStatus: recommendationStatus,
+        generate: generateRecommendation(CHAT_RECOMMENDATION_SETTINGS),
         generateTaskMatch: generateWithModel(
           "recommendation",
           CHAT_RECOMMENDATION_MODEL,

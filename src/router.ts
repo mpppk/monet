@@ -3558,6 +3558,22 @@ export const router = {
       unwrapForOrpc(context.preferences.chatDefaults(), ERROR_CODES),
     ),
     /** コマンドパレットで選んだ既定の AI とモデル（#554）。まだ選んでいなければ null。 */
+    recommendationModel: base.handler(({ context }) =>
+      unwrapForOrpc(context.preferences.recommendationModel(), ERROR_CODES),
+    ),
+    setRecommendationModel: base
+      .input(
+        z.object({
+          agent: z.enum(AGENT_IDS),
+          model: z.string().trim().min(1).max(200),
+        }),
+      )
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.saveRecommendationModel(input),
+          ERROR_CODES,
+        ),
+      ),
     agentDefaults: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.agentDefaults(), ERROR_CODES),
     ),
