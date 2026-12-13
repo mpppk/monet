@@ -7,6 +7,7 @@ import { relatedLinkPatterns } from "../../task/related-link-patterns.ts";
 import type { TaskEventSettings } from "../../task/task-events.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import type { Theme } from "../lib/theme.ts";
+import { RecommendationModelSettings } from "./recommendation-model-settings.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
@@ -762,6 +763,7 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    <RecommendationModelSettings api={api} claude={claude} />
     <DefaultAutoCompactionSettings api={api} open={open} />
     <RelatedLinkPatternsSettings
       api={api}

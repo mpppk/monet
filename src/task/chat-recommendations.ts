@@ -38,6 +38,10 @@ import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
 import {
+  type RecommendationModelStatus,
+  recommendationBasis,
+} from "./recommendation-model.ts";
+import {
   MAX_REASON_LENGTH,
   MAX_RECOMMENDED_ACTIONS,
   normalizeRecommendationGenerationResult,
@@ -382,6 +386,7 @@ export const createChatRecommendationService = (deps: {
   chats: Pick<ChatRepository, "getChat" | "getChatRow">;
   tasks: Pick<TaskRepository, "getTask">;
   repository: ChatRecommendationRepository;
+  modelStatus?: () => RecommendationModelStatus;
   /** プロンプトを渡して、モデルの出力（と実際に使ったモデル ID）を返す。 */
   generate: GenerateRecommendation | undefined;
   generateTaskMatch?: GenerateRecommendation;
@@ -577,11 +582,18 @@ export const createChatRecommendationService = (deps: {
                   if (running.has(chatId)) return { actions, generating: true };
                   const environment =
                     deps.environmentOf?.({ taskId, cwd }) ?? "";
+                  const model = deps.modelStatus?.();
+                  if (model?.error)
+                    return {
+                      actions,
+                      generating: false,
+                      modelError: model.error,
+                    };
                   const basis = basisOf(
                     task,
                     history.latestMessageId,
                     history.latestMessageText,
-                    environment,
+                    recommendationBasis(environment, model),
                   );
                   if (stored?.basis === basis)
                     return { actions, generating: false };

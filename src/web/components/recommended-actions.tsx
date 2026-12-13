@@ -66,6 +66,7 @@ export const RecommendedActions = ({
       ? undefined
       : () => openFeedbackListFromContext({ kind: "task", taskId }));
   const [actions, setActions] = useState<RecommendedAction[]>([]);
+  const [modelError, setModelError] = useState<string>();
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
@@ -93,14 +94,21 @@ export const RecommendedActions = ({
         if (cancelled) return;
         setActions(result.actions);
         setGenerating(result.generating);
+        setModelError(result.modelError);
         if (result.generating) timer = setTimeout(() => void load(), POLL_MS);
       } catch {
         // 取れなくても概要は使えるので、候補を出さないだけにする
         if (!cancelled) setGenerating(false);
       }
     };
+    const reload = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      void load();
+    };
+    window.addEventListener("monet-recommendation-model", reload);
     void load();
     return () => {
+      window.removeEventListener("monet-recommendation-model", reload);
       cancelled = true;
       if (timer !== undefined) clearTimeout(timer);
     };
@@ -119,7 +127,8 @@ export const RecommendedActions = ({
     };
   }, [api, taskId]);
 
-  if (actions.length === 0 && !generating && feedbackCount === 0) return null;
+  if (!modelError && actions.length === 0 && !generating && feedbackCount === 0)
+    return null;
 
   /** 実行した候補を履歴に記録する（#508）。記録できなくても実行はできているので、結果は待たない。 */
   const recordRun = (action: RecommendedAction, chatId: string) => {
@@ -338,6 +347,11 @@ export const RecommendedActions = ({
             </Button>
           )}
         </div>
+      )}
+      {modelError && (
+        <p role="alert" className="text-destructive text-sm">
+          {modelError}
+        </p>
       )}
       {error !== undefined && (
         <p role="alert" className="text-destructive text-sm">

@@ -32,6 +32,10 @@ import type {
 import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
+import {
+  type RecommendationModelStatus,
+  recommendationBasis,
+} from "./recommendation-model.ts";
 
 /** 推奨アクションを作れなかった（#483）。 */
 export class RecommendationUnavailableError extends ErrorFactory({
@@ -425,6 +429,7 @@ const basisOf = (
 
 /** 画面に返す推奨アクション。 */
 export type TaskRecommendations = {
+  modelError?: string;
   actions: RecommendedAction[];
   /** 作り直している最中か（終わったら取り直す）。 */
   generating: boolean;
@@ -434,6 +439,7 @@ export const createRecommendationService = (deps: {
   tasks: Pick<TaskRepository, "getTask"> &
     Partial<Pick<TaskRepository, "listLinks">>;
   repository: RecommendationRepository;
+  modelStatus?: () => RecommendationModelStatus;
   /** プロンプトを渡して、モデルの出力（と実際に使ったモデル ID）を返す。 */
   generate:
     | ((
@@ -547,7 +553,12 @@ export const createRecommendationService = (deps: {
           const inFlight = running.has(taskId);
           if (inFlight) return Result.succeed({ actions, generating: true });
           const environment = deps.environmentOf?.(taskId) ?? "";
-          const basis = basisOf(task, history.latestMessageId, environment);
+          const model = deps.modelStatus?.();
+          const basis = basisOf(
+            task,
+            history.latestMessageId,
+            recommendationBasis(environment, model),
+          );
           if (stored?.basis === basis) {
             return Result.succeed({ actions, generating: false });
           }
@@ -569,6 +580,12 @@ export const createRecommendationService = (deps: {
               ),
             );
           }
+          if (model?.error)
+            return Result.succeed({
+              actions,
+              generating: false,
+              modelError: model.error,
+            });
           const job = generate(
             taskId,
             {
@@ -607,7 +624,12 @@ export const createRecommendationService = (deps: {
       if (Result.isFailure(loaded)) return loaded;
       const { task, stored, history } = loaded.value;
       const environment = deps.environmentOf?.(taskId) ?? "";
-      const basis = basisOf(task, history.latestMessageId, environment);
+      const model = deps.modelStatus?.();
+      const basis = basisOf(
+        task,
+        history.latestMessageId,
+        recommendationBasis(environment, model),
+      );
       if (stored?.basis === basis && stored.actions.length > 0) {
         return Result.succeed(stored.actions);
       }
@@ -647,7 +669,10 @@ export const createRecommendationService = (deps: {
                 basisOf(
                   task,
                   history.latestMessageId,
-                  deps.environmentOf?.(taskId) ?? "",
+                  recommendationBasis(
+                    deps.environmentOf?.(taskId) ?? "",
+                    deps.modelStatus?.(),
+                  ),
                 ),
               ),
         ),
