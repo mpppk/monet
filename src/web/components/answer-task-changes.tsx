@@ -9,6 +9,7 @@ import {
 } from "../lib/external-changes.ts";
 import { ChromeFocusContext, TaskLinksContext } from "../lib/task-links.ts";
 import { formatDateTime, TASK_STATUS_LABELS } from "../lib/task-status.ts";
+import { cn } from "../lib/utils.ts";
 import { isHttpUrl } from "./task-links.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -326,17 +327,31 @@ const ChangeDisclosure = ({
   currentTaskId,
   defaultOpen = false,
   before,
+  rowClassName,
 }: {
   changes: readonly AnswerChange[];
   currentTaskId?: string | null | undefined;
   defaultOpen?: boolean;
   before?: ReactNode;
+  rowClassName?: string | undefined;
 }) => {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState<boolean | undefined>(() =>
+    changes.length > 0 ? defaultOpen : undefined,
+  );
+  // 生成中に変更が 0 件から初めて増えたときの初期開閉状態を確定する（#694）
+  if (open === undefined && changes.length > 0) {
+    setOpen(defaultOpen);
+  }
+  const isOpen = open ?? (changes.length > 0 ? defaultOpen : false);
   const listId = useId();
   return (
     <>
-      <div className="flex items-center gap-1 empty:hidden">
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-1 empty:hidden",
+          rowClassName,
+        )}
+      >
         {before}
         {changes.length > 0 && (
           <Button
@@ -344,9 +359,9 @@ const ChangeDisclosure = ({
             variant="ghost"
             size="sm"
             className="h-7 text-muted-foreground"
-            aria-expanded={open}
+            aria-expanded={isOpen}
             aria-controls={listId}
-            onClick={() => setOpen(!open)}
+            onClick={() => setOpen(!isOpen)}
           >
             <History aria-hidden className="size-3.5" />
             {changes.length}件の変更
@@ -354,8 +369,8 @@ const ChangeDisclosure = ({
         )}
       </div>
       {changes.length > 0 && (
-        <div id={listId} hidden={!open}>
-          {open && (
+        <div id={listId} hidden={!isOpen}>
+          {isOpen && (
             <ChangeList changes={changes} currentTaskId={currentTaskId} />
           )}
         </div>
@@ -367,16 +382,21 @@ const ChangeDisclosure = ({
 export const AnswerTaskChanges = ({
   message,
   currentTaskId,
+  before,
 }: {
   message: ChatUIMessage;
   currentTaskId?: string | null | undefined;
+  before?: ReactNode;
 }) => {
   const changes = answerChangesOf(message);
-  return changes.length === 0 ? null : (
+  if (changes.length === 0 && before === undefined) return null;
+  return (
     <ChangeDisclosure
       changes={changes}
       currentTaskId={currentTaskId}
       defaultOpen={changes.length <= 3}
+      before={before}
+      rowClassName={before === undefined ? undefined : "gap-2"}
     />
   );
 };
