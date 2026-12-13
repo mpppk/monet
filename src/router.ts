@@ -127,7 +127,11 @@ import { nextRoutineOccurrence } from "./routine/schedule.ts";
 import type { RoutineScheduler } from "./routine/scheduler.ts";
 import { SEARCH_KINDS } from "./search/filters.ts";
 import { canFocusChromeTab, focusChromeTab } from "./server/chrome-focus.ts";
-import { openGeminiTab, trackGeminiTab } from "./server/gemini-tab.ts";
+import {
+  openGeminiTab,
+  stopTrackingGeminiMessage,
+  trackGeminiTab,
+} from "./server/gemini-tab.ts";
 import type { Presence } from "./server/presence.ts";
 import { createRecommendationStarter } from "./task/auto-start.ts";
 import {
@@ -341,6 +345,8 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   TooManyRunnersError: "TOO_MANY_REQUESTS",
   ApprovalNotFoundError: "NOT_FOUND",
   MessageNotFoundError: "NOT_FOUND",
+  GeminiMessageNotFoundError: "NOT_FOUND",
+  NotGeminiMessageError: "BAD_REQUEST",
   NothingToRegenerateError: "BAD_REQUEST",
   NotBranchableError: "BAD_REQUEST",
   UnsupportedForAgentError: "BAD_REQUEST",
@@ -4237,15 +4243,32 @@ export const router = {
         const row = found.messages.find((m) => m.id === input.messageId);
         const data = row && geminiQuestionOf(row);
         if (!data) throw new ORPCError("NOT_FOUND");
-        if (input.url)
-          await unwrapForOrpc(
-            context.chats.saveMessage(
+        if (input.url) {
+          return unwrapForOrpc(
+            context.chats.updateGeminiMessageUrl(
               input.chatId,
-              geminiMessage(input.messageId, { ...data, url: input.url }),
+              input.messageId,
+              input.url,
+              { overwrite: true },
             ),
             ERROR_CODES,
           );
-        return input.url ?? data.url ?? null;
+        }
+        return data.url ?? null;
+      }),
+    deleteGemini: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          messageId: z.string().min(1),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        stopTrackingGeminiMessage(input.messageId);
+        return unwrapForOrpc(
+          context.chats.deleteGeminiMessage(input.chatId, input.messageId),
+          ERROR_CODES,
+        );
       }),
     summarizeForGemini: base
       .input(

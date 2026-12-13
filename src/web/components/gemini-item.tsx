@@ -1,3 +1,4 @@
+import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   GEMINI_HOME,
@@ -12,15 +13,19 @@ export const GeminiItem = ({
   chatId,
   messageId,
   data,
+  onDeleted,
 }: {
   api: ApiClient;
   chatId: string;
   messageId: string;
   data: GeminiQuestion;
+  onDeleted?: ((inheritedCount: number) => void) | undefined;
 }) => {
   const [url, setUrl] = useState(data.url);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(false);
   useEffect(() => {
     if (url || !data.tracking) return;
     let active = true;
@@ -42,20 +47,54 @@ export const GeminiItem = ({
   const valid = url && isGeminiConversation(url);
   return (
     <article className="space-y-3 rounded-lg border bg-muted/30 p-4 text-sm">
-      <a
-        href={valid ? url : GEMINI_HOME}
-        target="_blank"
-        rel="noreferrer"
-        className="block space-y-2 hover:underline"
-      >
-        <strong>Gemini で質問しました ↗</strong>
-        <p className="whitespace-pre-wrap wrap-anywhere">{data.question}</p>
-      </a>
+      <div className="flex items-start justify-between gap-2">
+        <a
+          href={valid ? url : GEMINI_HOME}
+          target="_blank"
+          rel="noreferrer"
+          className="block min-w-0 flex-1 space-y-2 hover:underline"
+        >
+          <strong>Gemini で質問しました ↗</strong>
+          <p className="whitespace-pre-wrap wrap-anywhere">{data.question}</p>
+        </a>
+        {onDeleted !== undefined && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={deleting}
+            title="この項目を削除"
+            className="h-7 shrink-0 px-2 text-muted-foreground hover:text-destructive"
+            onClick={async () => {
+              setDeleting(true);
+              setError("");
+              setNotice("");
+              try {
+                const result = await api.chat.deleteGemini({
+                  chatId,
+                  messageId,
+                });
+                onDeleted(result.inheritedCount);
+              } catch {
+                setDeleting(false);
+                setError(
+                  "項目を削除できませんでした。もう一度お試しください。",
+                );
+              }
+            }}
+          >
+            <Trash2 aria-hidden className="size-3.5" />
+            削除
+          </Button>
+        )}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
           size="sm"
+          disabled={deleting}
           onClick={async () => {
+            setError("");
             try {
               await navigator.clipboard.writeText(data.content);
               setNotice("コピーしました");
@@ -71,6 +110,7 @@ export const GeminiItem = ({
             className="flex min-w-0 flex-1 gap-2"
             onSubmit={async (e) => {
               e.preventDefault();
+              setError("");
               if (!isGeminiConversation(draft.trim())) {
                 setNotice("Gemini の会話の URL を入力してください。");
                 return;
@@ -93,15 +133,21 @@ export const GeminiItem = ({
               aria-label="Gemini の会話の URL"
               placeholder="https://gemini.google.com/app/…"
               value={draft}
+              disabled={deleting}
               onChange={(e) => setDraft(e.target.value)}
             />
-            <Button size="sm" disabled={!draft.trim()}>
+            <Button size="sm" disabled={deleting || !draft.trim()}>
               保存
             </Button>
           </form>
         )}
       </div>
       {notice && <p role="status">{notice}</p>}
+      {error && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
     </article>
   );
 };

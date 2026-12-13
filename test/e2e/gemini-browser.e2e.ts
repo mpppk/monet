@@ -204,3 +204,91 @@ test("Gemini に HEAD までの全文・要約を渡し、元の AI に戻せる
   await agent.selectOption("claude-code");
   await expect(input).toHaveValue("");
 });
+
+test("「Gemini で質問しました」の項目を削除でき、失敗時は残って案内を出す（#788）", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const url = "https://gemini.google.com/app";
+  await context.route(url, (route) => route.fulfill({ body: "Gemini" }));
+  await page.route("**/chat/openGeminiTab", (route) =>
+    route.fulfill({ json: { json: null } }),
+  );
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  const row = page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .locator("li[data-unassigned] > div.group");
+  await row.hover();
+  await row.getByRole("button", { name: "未所属に新しいスレッド" }).click();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+
+  // まず通常の会話を 1 往復する
+  await input.fill("通常メッセージ");
+  await input.press("Enter");
+  await expect(
+    main.getByText("了解: 通常メッセージ", { exact: true }),
+  ).toBeVisible();
+
+  // 続けて Gemini で質問し、項目を残す
+  const agent = main.getByRole("combobox", { name: "AI", exact: true });
+  await agent.selectOption("gemini-browser");
+  await input.fill("あとで消す Gemini 質問");
+  await main.getByText("Gemini で開く", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Gemini に渡す内容" });
+  const [tab] = await Promise.all([
+    context.waitForEvent("page"),
+    dialog.getByText("コピーして Gemini を開く").click(),
+  ]);
+  await expect(tab).toHaveURL(url);
+  await tab.close();
+  await page.bringToFront();
+
+  const geminiCard = main
+    .locator("article")
+    .filter({ hasText: "あとで消す Gemini 質問" });
+  await expect(geminiCard).toBeVisible();
+
+  // 通常メッセージの削除はサーバー側で拒否される
+  const chatId = new URL(page.url()).pathname.split("/").at(-1);
+  const fetched = await page.request.post("/orpc/chats/get", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { id: chatId } },
+  });
+  const messages = (await fetched.json()).json.messages as {
+    id: string;
+    role: string;
+  }[];
+  const userMessage = messages.find((m) => m.role === "user");
+  expect(userMessage).toBeDefined();
+  const rejected = await page.request.post("/orpc/chat/deleteGemini", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { chatId, messageId: userMessage?.id } },
+  });
+  expect(rejected.status()).toBe(400);
+
+  // 削除 API が失敗したときは項目を残し、エラー案内を出す
+  await page.route("**/chat/deleteGemini", (route) =>
+    route.fulfill({ status: 500, body: "Internal Server Error" }),
+  );
+  await geminiCard.getByRole("button", { name: "削除", exact: true }).click();
+  await expect(geminiCard.getByRole("alert")).toContainText(
+    "項目を削除できませんでした",
+  );
+  await expect(geminiCard).toBeVisible();
+  await page.unroute("**/chat/deleteGemini");
+
+  // 正常に削除すると消え、再読み込み後も復活せず通常メッセージは残る
+  await geminiCard.getByRole("button", { name: "削除", exact: true }).click();
+  await expect(geminiCard).toHaveCount(0);
+  await expect(
+    main.getByText("了解: 通常メッセージ", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    main.getByText("了解: 通常メッセージ", { exact: true }),
+  ).toBeVisible();
+  await expect(main.getByText("あとで消す Gemini 質問")).toHaveCount(0);
+});
