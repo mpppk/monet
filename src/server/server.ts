@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { RPCHandler } from "@orpc/server/fetch";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
@@ -12,6 +13,7 @@ import {
   isCookieAuthenticated,
 } from "./access-control.ts";
 import { AUTH_MODE_PATH, type AuthMode } from "./auth-mode.ts";
+import { createMobileAccess } from "./mobile-access.ts";
 import { pwaRoutes } from "./pwa-assets.ts";
 import { SLACK_ICON_PATH, type SlackIconCache } from "./service-icons.ts";
 
@@ -28,6 +30,7 @@ export class ServerStartError extends ErrorFactory({
 }) {}
 
 export type StartServerOptions = {
+  sqlite?: Database;
   port: number;
   /** API に要求するアクセストークン。null ならトークンを要求しない（MONET_NO_AUTH=1、デバッグ用）。 */
   token: string | null;
@@ -59,6 +62,21 @@ export const startServer = (
   options: StartServerOptions,
 ): Result.Result<RunningServer, PortInUseError | ServerStartError> => {
   const handler = new RPCHandler(options.router);
+  const rpc = async (request: Request, context: RouterContext) => {
+    const result = await handler.handle(request, { prefix: "/orpc", context });
+    return result.matched
+      ? result.response
+      : new Response("Not found", { status: 404 });
+  };
+  const mobile =
+    options.sqlite && options.index
+      ? createMobileAccess(options.sqlite, options.index, (req) =>
+          rpc(req, options.context),
+        )
+      : undefined;
+  const localContext = mobile
+    ? { ...options.context, mobile }
+    : options.context;
   let actualPort = options.port;
 
   return Result.pipe(
@@ -84,13 +102,7 @@ export const startServer = (
               if (Result.isFailure(access)) {
                 return accessErrorResponse(access.error);
               }
-              const { matched, response } = await handler.handle(request, {
-                prefix: "/orpc",
-                context: options.context,
-              });
-              if (!matched) {
-                return new Response("Not found", { status: 404 });
-              }
+              const response = await rpc(request, localContext);
               // Bearer 認証で通った初回レスポンスで HttpOnly セッション Cookie を配り、
               // 同じブラウザの別タブ（Chrome の戻るタブなど。#565）でもトークン文字列を出さずに開けるようにする
               if (
@@ -165,7 +177,10 @@ export const startServer = (
           options.token === null
             ? `http://127.0.0.1:${actualPort}/`
             : `http://127.0.0.1:${actualPort}/#token=${options.token}`,
-        stop: () => server.stop(true),
+        stop: () => {
+          mobile?.stop();
+          return server.stop(true);
+        },
       };
     }),
   );

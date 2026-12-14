@@ -26,6 +26,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Smartphone,
   Tag,
   Trash2,
   X,
@@ -558,6 +559,7 @@ export const Sidebar = ({
   onSetTaskAdditionalDirectories,
   onOpenTaskList,
   onOpenGeneralSettings,
+  onOpenMobile,
   routines,
   onOpenRoutines,
   onOpenTagSettings,
@@ -664,6 +666,7 @@ export const Sidebar = ({
   onOpenEvaluationCases: (environmentId: string | null) => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
+  onOpenMobile: () => void;
   routines: readonly { id: string; name: string }[];
   onOpenRoutines: (id?: string) => void;
   /** スレッド・タスク・ノートを検索する（#115, #365）。 */
@@ -1507,6 +1510,16 @@ export const Sidebar = ({
                 onSelect: onOpenGeneralSettings,
                 separatorBefore: true,
               },
+              ...(typeof location !== "undefined" &&
+              location.protocol === "http:"
+                ? [
+                    {
+                      label: "モバイルアクセス",
+                      icon: <Smartphone />,
+                      onSelect: onOpenMobile,
+                    },
+                  ]
+                : []),
               {
                 label: "ルーティン",
                 icon: <CalendarClock aria-hidden />,

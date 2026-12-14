@@ -58,6 +58,7 @@ import {
 } from "./components/command-palette.tsx";
 import type { EnvironmentInput } from "./components/environment-dialogs.tsx";
 import { EvaluationCaseList } from "./components/evaluation-cases.tsx";
+import { MobileDialog } from "./components/mobile-dialog.tsx";
 import { PaneResizer } from "./components/pane-resizer.tsx";
 import {
   type FeedbackListScope,
@@ -409,6 +410,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const chatDefaults = useChatDefaultsState(api);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [routineId, setRoutineId] = useState<string>();
   const [routines, setRoutines] = useState<
@@ -1980,6 +1982,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetWikiMode={setWikiMode}
                   onOpenTaskList={() => navigate(TASK_LIST_PATH)}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
+                  onOpenMobile={() => setMobileOpen(true)}
                   routines={routines}
                   onOpenRoutines={(id) => {
                     setRoutineId(id);
@@ -2381,6 +2384,9 @@ export const App = ({ api }: { api: ApiClient }) => {
                 models={models}
                 onOpenChat={openSearchHit}
               />
+              {mobileOpen && (
+                <MobileDialog api={api} close={() => setMobileOpen(false)} />
+              )}
               <GeneralSettingsDialog
                 open={settingsOpen}
                 onClose={() => {

@@ -15,7 +15,6 @@ import appState from "./migrations/0008_app_state.sql" with { type: "text" };
 import sharedWikis from "./migrations/0009_shared_wikis.sql" with {
   type: "text",
 };
-
 import wikiPageChats from "./migrations/0010_wiki_page_chats.sql" with {
   type: "text",
 };
@@ -52,21 +51,16 @@ import taskDueDate from "./migrations/0022_task_due_date.sql" with {
 import taskPriority from "./migrations/0023_task_priority.sql" with {
   type: "text",
 };
-
 import taskDescription from "./migrations/0024_task_description.sql" with {
   type: "text",
 };
-
 import taskSnooze from "./migrations/0025_task_snooze.sql" with {
   type: "text",
 };
-
 import taskWiki from "./migrations/0026_task_private_wiki.sql" with {
   type: "text",
 };
-
 import taskTags from "./migrations/0027_task_tags.sql" with { type: "text" };
-
 import taskStatusRequests from "./migrations/0028_task_status_requests.sql" with {
   type: "text",
 };
@@ -103,11 +97,9 @@ import chatAdditionalDirectories from "./migrations/0038_chat_additional_directo
 import recommendationHistory from "./migrations/0039_recommendation_history.sql" with {
   type: "text",
 };
-
 import taskAdditionalDirectories from "./migrations/0040_task_additional_directories.sql" with {
   type: "text",
 };
-
 import autoCompaction from "./migrations/0041_auto_compaction.sql" with {
   type: "text",
 };
@@ -126,7 +118,6 @@ import threadWorkSummaries from "./migrations/0045_thread_work_summaries.sql" wi
 import goalRunClearedSession from "./migrations/0046_goal_run_cleared_session.sql" with {
   type: "text",
 };
-
 import taskFieldEdits from "./migrations/0047_task_field_edits.sql" with {
   type: "text",
 };
@@ -139,11 +130,9 @@ import recommendationHistoryMetadata from "./migrations/0049_recommendation_hist
 import recommendationFeedback from "./migrations/0050_recommendation_feedback.sql" with {
   type: "text",
 };
-
 import chatEnvironment from "./migrations/0051_chat_environment.sql" with {
   type: "text",
 };
-
 import localRoutines from "./migrations/0052_routines.sql" with {
   type: "text",
 };
@@ -178,6 +167,9 @@ import recommendationHistoryFailure from "./migrations/0062_recommendation_histo
   type: "text",
 };
 import readonlyViews from "./migrations/0063_readonly_views.sql" with {
+  type: "text",
+};
+import mobileDevices from "./migrations/0064_mobile_devices.sql" with {
   type: "text",
 };
 
@@ -262,6 +254,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
     sql: recommendationHistoryFailure,
   },
   { name: "0063_readonly_views", sql: readonlyViews },
+  { name: "0064_mobile_devices", sql: mobileDevices },
 ];
 
 /**

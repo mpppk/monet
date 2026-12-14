@@ -1219,3 +1219,10 @@ export const threadRequests = sqliteTable("thread_requests", {
     { error: string } | { thread_id: string; chat_id: string; queued: boolean }
   >(),
 });
+
+export const mobileDevices = sqliteTable("mobile_devices", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  lastSeen: integer("last_seen").notNull(),
+});

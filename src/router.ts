@@ -136,6 +136,7 @@ import {
   stopTrackingGeminiMessage,
   trackGeminiTab,
 } from "./server/gemini-tab.ts";
+import { type MobileAccess, mobileCommand } from "./server/mobile-access.ts";
 import type { Presence } from "./server/presence.ts";
 import { createRecommendationStarter } from "./task/auto-start.ts";
 import {
@@ -174,6 +175,7 @@ import { type SessionWikiNote, wikiUsesOf } from "./wiki/usage.ts";
 
 /** oRPC ハンドラに渡すコンテキスト。 */
 export type RouterContext = {
+  mobile?: MobileAccess;
   chats: ChatRepository;
   tasks: TaskRepository;
   /** タグ（#361）。 */
@@ -1230,6 +1232,10 @@ const userMessage = z.object({
 });
 
 export const router = {
+  mobile: base.input(mobileCommand).handler(({ context, input }) => {
+    if (!context.mobile) throw new ORPCError("FORBIDDEN");
+    return context.mobile.manage(input);
+  }),
   chrome: {
     focusTab: base
       .input(z.object({ tabId: z.int().positive() }))

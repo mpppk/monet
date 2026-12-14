@@ -1166,6 +1166,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         const started = startServer({
           // 本文リンクの Slack のアイコン（#297）。DB の隣に保存して使い回す
           slackIcon,
+          sqlite,
           port,
           token: config.requireToken ? generateToken() : null,
           router,
