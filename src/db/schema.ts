@@ -946,6 +946,11 @@ export type RecommendedAction = {
   reason?: string;
   /** スレッドを移す候補。prompt は画面に出す操作の説明。 */
   moveToTaskId?: string;
+  /**
+   * 表示中の会話を Claude Desktop で開く候補（#742）。Claude Code では扱えない Artifact の操作が要るときに出す。
+   * prompt は画面に出す操作の説明。スレッドの推奨アクションだけで使う。
+   */
+  openInDesktop?: true;
 };
 
 /**

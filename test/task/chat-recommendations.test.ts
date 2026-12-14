@@ -516,6 +516,122 @@ describe("未所属のスレッドの移動先", () => {
   });
 });
 
+describe("Claude Desktop で開く候補（#742）", () => {
+  const DESKTOP = JSON.stringify({
+    actions: [
+      {
+        kind: "open_in_desktop",
+        reason: "ダッシュボードの Artifact の値（ArtifactData）を更新できない",
+        evidence: "Artifact を更新するツールがこの環境にありません",
+      },
+      { title: "値の一覧を表にする", prompt: "更新する値を表にまとめて" },
+    ],
+  });
+
+  test("システムプロンプトで、Artifact のツールが無くて止まった会話だけに出すよう求める", () => {
+    expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain(
+      '{"kind": "open_in_desktop", "reason": "", "evidence": ""}',
+    );
+    expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain(
+      "ツールが無い・使えないためにできないと伝え、作業がそこで止まっているときだけ",
+    );
+    expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain(
+      "書き換えずにそのまま引用する",
+    );
+    expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain(
+      "タスクの名前・説明・進捗メモからの推測では",
+    );
+    expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain(
+      "Artifact の話をしているだけの会話",
+    );
+    expect(CHAT_RECOMMENDATION_SYSTEM_PROMPT).toContain("Claude Docs");
+  });
+
+  test("Claude Code のセッションがある会話では出し、セッションが無い・ほかの AI の会話では外す", async () => {
+    const { chats, service, task, say } = setup(DESKTOP);
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    say(chat.id, "user", "ダッシュボードの値を更新して");
+    say(
+      chat.id,
+      "assistant",
+      "Artifact を更新するツールがこの環境にありません",
+    );
+    unwrap(service.get(chat.id));
+    await service.settled();
+
+    // セッションがまだ無い（保存した候補には残っている）
+    expect(unwrap(service.get(chat.id)).actions.map((a) => a.title)).toEqual([
+      "値の一覧を表にする",
+    ]);
+
+    unwrap(chats.updateChat(chat.id, { sessionId: "session-1" }));
+    const shown = unwrap(service.get(chat.id)).actions;
+    expect(
+      shown.map(({ title, openInDesktop, reason }) => ({
+        title,
+        openInDesktop,
+        reason,
+      })),
+    ).toEqual([
+      {
+        title: "Claude Desktop で開く",
+        openInDesktop: true,
+        reason: "ダッシュボードの Artifact の値（ArtifactData）を更新できない",
+      },
+      {
+        title: "値の一覧を表にする",
+        openInDesktop: undefined,
+        reason: undefined,
+      },
+    ]);
+
+    // 会話の途中で Codex に切り替えた（#679）
+    unwrap(chats.updateChat(chat.id, { agent: "codex" }));
+    expect(unwrap(service.get(chat.id)).actions.map((a) => a.title)).toEqual([
+      "値の一覧を表にする",
+    ]);
+  });
+
+  test("未所属のスレッドでも、通常の候補と同じように出す", async () => {
+    const { chats, service, say } = setup(DESKTOP);
+    const chat = unwrap(chats.createChat({ cwd: "/w" }));
+    unwrap(chats.updateChat(chat.id, { sessionId: "session-1" }));
+    say(chat.id, "user", "ダッシュボードの値を更新して");
+    say(
+      chat.id,
+      "assistant",
+      "Artifact を更新するツールがこの環境にありません",
+    );
+    unwrap(service.get(chat.id));
+    await service.settled();
+    expect(
+      unwrap(service.get(chat.id)).actions.map((a) => a.openInDesktop),
+    ).toEqual([true, undefined]);
+  });
+
+  test("ツールが無いと伝えた回答のあとで話が進んでいれば、その引用では出さない", async () => {
+    const { chats, service, task, prompts, say } = setup(DESKTOP);
+    const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));
+    unwrap(chats.updateChat(chat.id, { sessionId: "session-1" }));
+    say(chat.id, "user", "ダッシュボードの値を更新して");
+    say(
+      chat.id,
+      "assistant",
+      "Artifact を更新するツールがこの環境にありません",
+    );
+    say(chat.id, "user", "では更新する値を表にまとめて");
+    say(chat.id, "assistant", "表にまとめました");
+    unwrap(service.get(chat.id));
+    await service.settled();
+    expect(prompts[0]).toContain(
+      "Artifact を更新するツールがこの環境にありません",
+    );
+    expect(unwrap(service.get(chat.id)).actions.map((a) => a.title)).toEqual([
+      "値の一覧を表にする",
+    ]);
+  });
+});
+
 test("所属済みのスレッドでは今のタスクと点数が 0 のタスクを除き、名前の一致を優先する（#686）", () => {
   const { chats, tasks, service, task, prompts, say } = setup();
   const chat = unwrap(chats.createChat({ cwd: "/w", taskId: task.id }));

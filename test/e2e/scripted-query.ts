@@ -37,6 +37,8 @@ import type { QueryFunction } from "../../src/provider/types.ts";
  *   GitHub のリポジトリなら「<リポジトリ名> のリポジトリ」、判断できなければ空の表示名を返す
  * - 推奨アクション（<task-recommendation>。#437）: 1 秒待ってから、進捗メモかタスク名に「推奨なし」を含めば空、
  *   そうでなければタスク名を使った 2 件の候補を返す
+ * - スレッドの推奨アクション（<chat-recommendation>。#457）: 会話に「Artifact のツールが無い」を含むと、
+ *   Claude Desktop で開く候補（#742）と依頼の候補を 1 件ずつ返す
  * - URL からのタスクの下書き（<task-draft>。#402）: 本文に「500 エラー」を含めば、それを直すタスクの下書き
  *   （本文中のリンクと、名前に「ログイン基盤」を含む環境）を返し、そうでなければ空の下書き（読めない）を返す
  * - 「選択肢で質問」を含む: AskUserQuestion（#422）で言語（単一選択）と機能（複数選択）を尋ね、
@@ -473,6 +475,32 @@ export const createScriptedQuery = (
           note.includes("スレッド推奨なし")
         ) {
           yield* textMessage([JSON.stringify({ actions: [] })], 0);
+        } else if (conversation.includes("Artifact のツールが無い")) {
+          // Claude Code では扱えない Artifact の操作で止まった会話（#742）。根拠には最後の回答を引用する
+          const answers = [
+            ...conversation.matchAll(
+              /<message role="assistant">\n([\s\S]*?)\n<\/message>/g,
+            ),
+          ];
+          yield* textMessage(
+            [
+              JSON.stringify({
+                actions: [
+                  {
+                    kind: "open_in_desktop",
+                    reason:
+                      "ダッシュボードの Artifact の値の更新は、Claude Code のツールやコネクタではできないため。",
+                    evidence: answers.at(-1)?.[1]?.trim() ?? "",
+                  },
+                  {
+                    title: "更新する値を表にまとめる",
+                    prompt: "更新する値を表にまとめて",
+                  },
+                ],
+              }),
+            ],
+            0,
+          );
         } else {
           const userMessages = [
             ...conversation.matchAll(
