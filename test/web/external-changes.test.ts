@@ -221,6 +221,87 @@ describe("Chrome のタブ", () => {
     output,
   });
   const go = (tabId: number, url: string) => tool("navigate", { tabId, url });
+  const context = (ids: number[]) =>
+    [
+      "Tab Context:",
+      ...ids.map(
+        (id) => `  • tabId ${id}: "資料${id}" ("https://example.org/${id}")`,
+      ),
+    ].join("\n");
+  const row = (tabId: number) => ({
+    kind: "chrome" as const,
+    tabId,
+    url: `https://example.org/${tabId}`,
+    title: `資料${tabId}`,
+  });
+  test("browser_batch の navigate だけでも移動後のタイトルと URL が出る", () => {
+    expect(
+      changesOf([
+        tool(
+          "browser_batch",
+          {
+            actions: [
+              {
+                name: "navigate",
+                input: { tabId: 1, url: "https://example.org/" },
+              },
+              { name: "computer", input: { tabId: 2 } },
+            ],
+          },
+          context([1, 2]),
+        ),
+      ]),
+    ).toEqual([row(1)]);
+  });
+  test("同じ browser_batch で移動したタブをそれぞれ 1 行ずつ出す", () => {
+    const batch = tool("browser_batch", {
+      actions: [
+        { name: "navigate", input: { tabId: 1, url: "https://example.org/1" } },
+        {
+          name: "mcp__claude-in-chrome__navigate",
+          input: { tabId: 2, url: "https://example.org/2" },
+        },
+      ],
+    });
+    expect(changesOf([batch])).toEqual(
+      [1, 2].map((id) => ({ ...row(id), title: `example.org/${id}` })),
+    );
+  });
+  test("最初からあるタブを除き、クリックで開いたタブは初出の位置にだけ出す", () => {
+    const initial = tool("tabs_context_mcp", {}, { availableTabs: [row(1)] });
+    const click = tool("computer", { tabId: 1 }, context([1, 2]));
+    const read = tool("read_page", {}, context([1, 2]));
+    const ctx = externalChangeContext([initial, click, read]);
+    expect(externalChangesOfPart(initial, ctx)).toEqual([]);
+    expect(externalChangesOfPart(click, ctx)).toEqual([row(2)]);
+    expect(externalChangesOfPart(read, ctx)).toEqual([]);
+  });
+  test("後から Tab Context と JSON の両方に現れたタブは JSON のタイトルを使う", () => {
+    const output = JSON.stringify({ availableTabs: [row(1), row(2)] });
+    expect(
+      changesOf([
+        tool("read_page", {}, context([1])),
+        tool(
+          "tabs_context_mcp",
+          {},
+          `${output}\n${context([1, 2]).replace("資料2", "読み込み中")}`,
+        ),
+      ]),
+    ).toEqual([row(2)]);
+  });
+  test("戻る・進むは Tab Context の URL を使い、既存タブも移動すれば出す", () => {
+    const initial = tool("read_page", {}, context([1, 2, 3]));
+    const batch = tool("browser_batch", {
+      actions: [
+        { name: "navigate", input: { tabId: 1, url: "back" } },
+        { name: "navigate", input: { tabId: 2, url: "forward" } },
+      ],
+    });
+    expect(changesOf([initial, batch])).toEqual([]);
+    expect(
+      changesOf([initial, batch, tool("read_page", {}, context([1, 2, 3]))]),
+    ).toEqual([row(1), row(2)]);
+  });
   test("移動したタブだけに最後のページとタイトルを出す", () => {
     const url = "https://example.org/docs";
     const output = JSON.stringify({
