@@ -294,7 +294,7 @@ export const externalChangesOfPart = (
 ): ExternalChange[] => {
   if (part.type !== "dynamic-tool") return [];
   const chrome = context.chrome.get(part);
-  if (chrome) return [chrome];
+  if (chrome) return chrome;
   const slack = slackChangeOf(part, context.channels);
   if (slack !== undefined) return [slack];
   return cosenseChangesOf(part, context.statuses);
@@ -472,12 +472,13 @@ const pageTextHeader = (
   return title === undefined && url === undefined ? undefined : { title, url };
 };
 
-// 最後の navigate の位置に 1 行だけ置く。後続のツール結果からページ情報とタイトルを更新する。
+// 最後の navigate（ページ操作で開いた場合は初出）の位置にタブごとに 1 行置く。
 function chromeChanges(parts: readonly ToolPart[]) {
-  const tabs = new Map<
-    number,
-    { part: ToolPart; tabId: number; url: string; rawTitle?: string }
-  >();
+  const sources = new Map<number, ToolPart>();
+  const tabs = new Map<number, { url: string; rawTitle?: string }>();
+  const initialTabs = new Set<number>();
+  let firstResult = true;
+
   const update = (value: unknown, part?: ToolPart) => {
     const data = recordOf(value);
     const id = data?.tabId;
@@ -488,9 +489,12 @@ function chromeChanges(parts: readonly ToolPart[]) {
       typeof data?.url !== "string"
     )
       return;
+    if (part) {
+      sources.set(id, part);
+      if (data.url === "back" || data.url === "forward") return;
+    }
+    if (!sources.has(id)) return;
     const previous = tabs.get(id);
-    const source = part ?? previous?.part;
-    if (!source) return;
     const url = URL.parse(data.url);
     if (
       !url ||
@@ -513,8 +517,6 @@ function chromeChanges(parts: readonly ToolPart[]) {
         : undefined;
     const rawTitle = validTitle ?? preservedTitle;
     tabs.set(id, {
-      part: source,
-      tabId: id,
       url: data.url,
       ...(rawTitle === undefined ? {} : { rawTitle }),
     });
@@ -526,22 +528,41 @@ function chromeChanges(parts: readonly ToolPart[]) {
     if (!toolName.startsWith("mcp__claude-in-chrome__")) continue;
     if (toolName === "mcp__claude-in-chrome__navigate") {
       update(part.input, part);
-      for (const entry of tabContextEntries(part.output)) update(entry);
-      continue;
+    } else if (toolName === "mcp__claude-in-chrome__browser_batch") {
+      const actions = recordOf(part.input)?.actions;
+      if (Array.isArray(actions)) {
+        for (const action of actions) {
+          const item = recordOf(action);
+          if (
+            item?.name === "navigate" ||
+            item?.name === "mcp__claude-in-chrome__navigate"
+          )
+            update(item.input, part);
+        }
+      }
     }
+
+    const entries = tabContextEntries(part.output);
+    for (const { tabId } of entries) {
+      if (firstResult) initialTabs.add(tabId);
+      else if (!initialTabs.has(tabId) && !sources.has(tabId))
+        sources.set(tabId, part);
+    }
+    const updatedFromJson = new Set<number>();
     if (toolName === "mcp__claude-in-chrome__tabs_context_mcp") {
-      const updatedFromJson = new Set<number>();
       for (const tab of availableTabs(part.output)) {
         const id = recordOf(tab)?.tabId;
-        if (typeof id === "number") updatedFromJson.add(id);
+        if (typeof id === "number") {
+          updatedFromJson.add(id);
+          if (firstResult) initialTabs.add(id);
+        }
         update(tab);
       }
-      for (const entry of tabContextEntries(part.output)) {
-        if (!updatedFromJson.has(entry.tabId)) update(entry);
-      }
-      continue;
     }
-    for (const entry of tabContextEntries(part.output)) update(entry);
+    for (const entry of entries) {
+      if (!updatedFromJson.has(entry.tabId)) update(entry);
+    }
+    firstResult = false;
     if (toolName === "mcp__claude-in-chrome__get_page_text") {
       const inputTabId = recordOf(part.input)?.tabId;
       const header = pageTextHeader(part.output);
@@ -554,22 +575,27 @@ function chromeChanges(parts: readonly ToolPart[]) {
       }
     }
   }
-  return new Map(
-    Array.from(tabs.values(), ({ part, tabId, url, rawTitle }) => {
-      const formatted =
-        rawTitle !== undefined
-          ? formatChromeTitle(rawTitle)
-          : formatChromeFallbackTitle(url);
-      const change: ChromeChange = {
-        kind: "chrome",
-        tabId,
-        url,
-        title: formatted.title,
-        ...(formatted.fullTitle === undefined
-          ? {}
-          : { fullTitle: formatted.fullTitle }),
-      };
-      return [part, change] as const;
-    }),
-  );
+  const changes = new Map<ToolPart, ChromeChange[]>();
+  for (const [tabId, part] of sources) {
+    const tab = tabs.get(tabId);
+    if (!tab) continue;
+    const { url, rawTitle } = tab;
+    const formatted =
+      rawTitle !== undefined
+        ? formatChromeTitle(rawTitle)
+        : formatChromeFallbackTitle(url);
+    const change: ChromeChange = {
+      kind: "chrome",
+      tabId,
+      url,
+      title: formatted.title,
+      ...(formatted.fullTitle === undefined
+        ? {}
+        : { fullTitle: formatted.fullTitle }),
+    };
+    const rows = changes.get(part);
+    if (rows) rows.push(change);
+    else changes.set(part, [change]);
+  }
+  return changes;
 }
