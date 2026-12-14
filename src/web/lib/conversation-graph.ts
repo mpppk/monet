@@ -15,6 +15,7 @@ export type ConversationGraphColumn = {
   label: string;
   /** 現在表示しているサイドカラムの経路にあるか。 */
   onPath: boolean;
+  closed?: boolean;
 };
 
 /** グラフのノードを選んだときの移動先（#644）。 */
@@ -74,6 +75,13 @@ export const buildConversationGraph = ({
     const id = column.chatId;
     if (column.kind !== "side-chat" || !id || !byId.has(id)) continue;
     columnNodes.set(column.key, conversationNode(id));
+    if (
+      column.closed &&
+      (id === currentChat.id ||
+        byId.get(id)?.branchArchivedAt !== null ||
+        sideByChat.has(id))
+    )
+      continue;
     chatsWithColumns.add(id);
     if (column.onPath || !sideByChat.has(id)) sideByChat.set(id, column);
     if (!column.onPath) continue;
@@ -83,6 +91,9 @@ export const buildConversationGraph = ({
       cursor = cursor.parentId === null ? undefined : byId.get(cursor.parentId);
     }
   }
+  const openKeys = new Set(
+    columns.filter((column) => !column.closed).map((column) => column.key),
+  );
   for (const column of columns) {
     const ownerId = byId.has(column.openedFromChatId)
       ? column.openedFromChatId
@@ -93,7 +104,7 @@ export const buildConversationGraph = ({
     }
     if (columnNodes.has(column.key)) continue;
     const parent =
-      column.parentKey === undefined
+      column.parentKey === undefined || !openKeys.has(column.parentKey)
         ? conversationNode(ownerId)
         : (columnNodes.get(column.parentKey) ?? column.parentKey);
     const list = columnsByParent.get(parent);
@@ -148,6 +159,7 @@ export const buildConversationGraph = ({
         kind: column.kind,
         label: column.label,
         onPath: column.onPath,
+        closed: column.closed,
         branchEdge: false,
       });
       targets.set(column.key, {
@@ -184,6 +196,10 @@ export const buildConversationGraph = ({
       onPath: activeOriginChats.has(chat.id) || highlighted.has(chat.id),
       branchEdge: !isRoot && !highlighted.has(chat.id),
       archived: chat.branchArchivedAt !== null,
+      closed:
+        side?.closed &&
+        !highlighted.has(chat.id) &&
+        !activeOriginChats.has(chat.id),
     };
     visitedChats.add(chat.id);
     targets.set(

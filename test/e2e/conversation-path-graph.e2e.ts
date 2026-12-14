@@ -301,4 +301,35 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
   await expect(dialog).toBeVisible();
   await expect(rootNode).toHaveAttribute("aria-current", "location");
+
+  // 閉じたノートと送信済みのサイドチャットをグラフから開き直す（#806）。
+  const openGraph = async () => {
+    await branchMenuTrigger.click();
+    await page
+      .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
+      .click();
+    await expect(dialog).toBeVisible();
+  };
+  await page.keyboard.press("Escape");
+  await notes.last().getByRole("button", { name: "ノートを閉じる" }).click();
+  await openGraph();
+  await expect(hiddenWikiRoll).toContainText("閉じた");
+  const key = await hiddenWikiRoll.getAttribute("data-graph-node");
+  await expect(dialog.locator(`[data-graph-edge="${key}"]`)).toHaveAttribute(
+    "stroke-dasharray",
+    /\d/,
+  );
+  await hiddenWikiRoll.click();
+  await expect(dialog).toBeHidden();
+  await expect(notes).toHaveCount(2);
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+  await openGraph();
+  await expect(sideChatNode).toContainText("閉じた");
+  await sideChatNode.click();
+  await expect(dialog).toBeHidden();
+  await expect(side.locator("[data-assistant-message]").last()).toContainText(
+    "認可",
+  );
+  await openGraph();
+  await expect(sideChatNode).not.toContainText("閉じた");
 });

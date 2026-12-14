@@ -389,3 +389,45 @@ test("サイドチャットを分岐先にまとめ、現在地と子ノート�
       expect(graph.items[0]?.label).toBe("1 番目の回答「認証には」");
   }
 });
+
+test("閉じた分岐は会話ノードに統合し、親が閉じたノートは起点の会話につなぐ（#806）", () => {
+  const root = makeChat("root");
+  const branch = makeChat("a", { parentId: "root", forkMessageId: "m" });
+  const graph = buildConversationGraph({
+    chats: [root, branch],
+    currentChat: root,
+    points: [],
+    columns: [
+      {
+        key: "side",
+        kind: "side-chat",
+        chatId: "a",
+        openedFromChatId: "root",
+        parentKey: undefined,
+        label: "質問",
+        closed: true,
+        onPath: false,
+      },
+      {
+        key: "page",
+        kind: "wiki",
+        openedFromChatId: "a",
+        parentKey: "removed",
+        label: "資料",
+        closed: true,
+        onPath: false,
+      },
+    ],
+  });
+  expect(
+    graph.items.filter((item) => item.closed).map((item) => item.key),
+  ).toEqual([conversationNode("a"), "page"]);
+  expect(graph.targets.get(conversationNode("a"))).toEqual({
+    kind: "column",
+    chatId: "root",
+    columnKey: "side",
+  });
+  expect(graph.items.find((item) => item.key === "page")?.parentKey).toBe(
+    conversationNode("a"),
+  );
+});
