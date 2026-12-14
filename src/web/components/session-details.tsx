@@ -1,5 +1,6 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import { BookOpen, ChevronRight, LayoutDashboard, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type { ContextUsage } from "../../db/schema.ts";
 import type {
@@ -203,7 +204,7 @@ const ContextSection = ({
 );
 
 /**
- * セッション詳細（#245）。右側のペインに、表示中の会話のコンテキストの使用量・モデル・環境・
+ * セッション詳細（#245）。右側のドロワーに、表示中の会話のコンテキストの使用量・モデル・環境・
  * タスク・参照した Wiki ノートを出す。開くだけで、メッセージの送信や生成はしない。
  */
 export const SessionDetails = ({
@@ -230,10 +231,6 @@ export const SessionDetails = ({
     | ((taskId: string | null, pageId: string) => void)
     | undefined;
 }) => {
-  const panel = useRef<HTMLElement>(null);
-  useEffect(() => {
-    panel.current?.focus();
-  }, []);
   const wikiScope = JSON.stringify([
     chat.taskId,
     chat.environmentId,
@@ -315,22 +312,16 @@ export const SessionDetails = ({
     };
   }, [api, taskId]);
 
-  return (
+  const panel = (
     <aside
-      ref={panel}
-      tabIndex={-1}
       aria-label="セッション詳細"
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none lg:border-l"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) {
-          event.preventDefault();
-          onClose();
-        }
-      }}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2">
         <div className="min-w-0">
-          <p className="font-medium text-sm">セッション詳細</p>
+          <Dialog.Title className="font-medium text-sm">
+            セッション詳細
+          </Dialog.Title>
           <p
             className="truncate text-muted-foreground text-xs"
             title={chat.title}
@@ -471,5 +462,37 @@ export const SessionDetails = ({
         </section>
       </div>
     </aside>
+  );
+  return (
+    <Dialog.Root
+      open
+      modal={false}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <div
+          aria-hidden
+          className="fixed inset-0 z-30 bg-black/20"
+          data-session-backdrop
+        />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="fixed bottom-0 top-12 right-0 z-40 flex w-[min(28rem,calc(100vw-1.5rem))] border-l bg-background shadow-xl outline-none"
+          onInteractOutside={(event) => {
+            // ヘッダーのトグルではボタン自身が閉じる。二重に反転させない。
+            if (
+              event.target instanceof Element &&
+              event.target.closest("[data-session-details-toggle]")
+            )
+              event.preventDefault();
+          }}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+        >
+          {panel}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };

@@ -9064,8 +9064,11 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await expect(
     details.getByRole("list", { name: "この会話で使った Wiki ノート" }),
   ).toContainText("方式B");
+  await page.keyboard.press("Escape");
+  await expect(toggle).toBeFocused();
   await send(page, "続けて");
   await idle(page);
+  await toggle.click();
   await expect(usage).toContainText("18,000 / 200,000 トークン");
 
   // 開き直しても、最後に取得した値を確かめられる
@@ -9073,6 +9076,11 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await toggle.click();
   await expect(usage).toContainText("18,000 / 200,000 トークン");
 
+  await page
+    .locator("[data-session-backdrop]")
+    .click({ position: { x: 8, y: 80 } });
+  await expect(details).toHaveCount(0);
+  await expect(toggle).toBeFocused();
   // 分岐を切り替えると、その会話の値に切り替わる
   await main.getByRole("button", { name: "回答を開く" }).first().click();
   await main
@@ -9082,8 +9090,11 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
   await send(page, "分岐で質問");
   await expect(main.getByText("了解: 分岐で質問")).toBeVisible();
   await idle(page);
+  await toggle.click();
   await expect(usage).toContainText("16,500 / 200,000 トークン");
+  await toggle.click();
   await branches.select("元の会話");
+  await toggle.click();
   await expect(usage).toContainText("18,000 / 200,000 トークン");
 
   // 参照した Wiki ノートを右側のペインで開ける
@@ -9093,37 +9104,53 @@ test("セッション詳細で、会話のコンテキスト使用量・環境�
     .click();
   const note = page.getByRole("complementary", { name: "ノート" });
   await expect(note).toContainText("非同期で処理する方式。");
-  // ノートは右端のカラムに足し、セッション詳細はそのまま（#248）
-  await expect(details).toBeVisible();
-  await note.getByRole("button", { name: "ノートを閉じる" }).click();
-  await details.getByRole("button", { name: "セッション詳細を閉じる" }).click();
   await expect(details).toHaveCount(0);
+  await toggle.click();
+  await details.getByRole("button", { name: "セッション詳細を閉じる" }).click();
+  await expect(toggle).toBeFocused();
+  await expect(note).toBeVisible();
+  await note.getByRole("button", { name: "ノートを閉じる" }).click();
 
   // サイドチャットの入力途中の内容は、セッション詳細を開け閉めしても残る
   await selectLastAnswerParagraph(page);
   await askSelectionIn(main);
   await sideInput.fill("サイドの下書き");
+  const columnCount = await page.locator("[data-column]").count();
+  const width = await side.evaluate((el) => el.clientWidth);
   await toggle.click();
   await expect(details).toBeVisible();
   await expect(side).toBeVisible();
+  await expect(page.locator("[data-column]")).toHaveCount(columnCount);
+  expect(await side.evaluate((el) => el.clientWidth)).toBe(width);
   await details.getByRole("button", { name: "セッション詳細を閉じる" }).click();
   await expect(sideInput).toHaveValue("サイドの下書き");
 
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
 
-  // 狭い画面でも開閉でき（1 列で表示し、閉じるとメインに戻る）、タスクの概要を開ける
+  // 狭い画面でも開閉でき、タスクの概要を開ける
   await page.setViewportSize({ width: 800, height: 900 });
   await openComposer(page);
   await mainInput.fill("狭い画面の下書き");
   await toggle.click();
   await expect(details).toBeVisible();
-  await expectOnlyColumn(page, details, main);
+  await expect(main).toBeVisible();
+  await expect(page.locator("[data-session-backdrop]")).toBeVisible();
+  expect(await details.evaluate((el) => el.getBoundingClientRect().right)).toBe(
+    800,
+  );
   await details.getByRole("button", { name: "セッション詳細を閉じる" }).click();
   await expect(details).toHaveCount(0);
   await expect(mainInput).toHaveValue("狭い画面の下書き");
   await toggle.click();
   await expect(details).toBeVisible();
+  await details.getByRole("button", { name: "方式B" }).click();
+  await expect(details).toHaveCount(0);
+  await expectOnlyColumn(page, note, main);
+  await note.getByRole("button", { name: "ノートを閉じる" }).click();
+  await expect(mainInput).toHaveValue("狭い画面の下書き");
+  await toggle.click();
   await details.getByRole("button", { name: "詳細の検証" }).click();
+  await expect(details).toHaveCount(0);
   await expect(page).toHaveURL(/\/t\/[^/]+$/);
 });
 

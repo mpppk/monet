@@ -3304,7 +3304,8 @@ export const ChatView = ({
             type="button"
             variant={detailsOpen ? "secondary" : "outline"}
             size="icon"
-            className="size-8"
+            className={cn("size-8", detailsOpen && "relative z-40")}
+            aria-haspopup="dialog"
             data-session-details-toggle
             aria-label="セッション詳細"
             aria-pressed={detailsOpen}

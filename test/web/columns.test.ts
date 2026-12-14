@@ -87,26 +87,10 @@ describe("カラムの経路（#254）", () => {
     expect(restored.nodes.map((node) => node.key)).toEqual(["A", "B"]);
   });
 
-  test("右端にセッション詳細を足しただけならノートを経路に残さない（#342）", () => {
-    const parent = open(emptyTree<Value>(), "A", MAIN_COLUMN, {
-      transient: true,
-    }).tree;
-    const withDetails = open(parent, "details", "end").tree;
-    const switched = open(withDetails, "B", MAIN_COLUMN, {
-      transient: true,
-    }).tree;
-    expect(keys(switched)).toEqual(["B"]);
-    expect(switched.nodes.map((node) => node.key)).toEqual(["B"]);
-  });
-
   test("途中のカラムから開くと、その右だけを入れ替える", () => {
     const tree = open(chain(), "C", "A").tree;
     expect(keys(tree)).toEqual(["A", "C"]);
     expect(keys(switchColumn(tree, "B"))).toEqual(["A", "B"]);
-  });
-
-  test("セッション詳細など（end）は、表示している経路の右端に足す", () => {
-    expect(keys(open(chain(), "D", "end").tree)).toEqual(["A", "B", "D"]);
   });
 
   test("表示している経路（メインを含む）にあるものは開かずにそのカラムを返す。隠した経路にあるものは新しく開く", () => {
@@ -307,12 +291,24 @@ describe("閉じたカラム（#806）", () => {
     const removed = remember(tree, closeColumn(tree, "A"));
     expect(keys(reopenColumn(removed, "B"))).toEqual(["B"]);
   });
-  test("上限で消えたカラムを残し、補助カラムは除く", () => {
-    const tree = open(chain(), "details", "end").tree;
+  test("上限で消えたカラムを残す", () => {
+    const tree = chain();
     const next = open(tree, "C", MAIN_COLUMN, { max: 2 }).tree;
     expect(recentColumns(tree, next).map((node) => node.key)).toEqual([
       "B",
       "A",
     ]);
   });
+});
+
+test("セッション詳細から開いたノートはメインの直下に置き、元の経路も保持する（#808）", () => {
+  const next = openColumn(chain(), {
+    key: "new",
+    from: MAIN_COLUMN,
+    direct: true,
+    identities: ["page:B"],
+    value: { label: "B" },
+  }).tree;
+  expect(keys(next)).toEqual(["new"]);
+  expect(keys(switchToPath(next, "B"))).toEqual(["A", "B"]);
 });
