@@ -133,6 +133,68 @@ describe("推奨アクション（#437）", () => {
     ]);
   });
 
+  test("Claude Desktop で開く候補（#742）は、根拠が最後の回答からの引用のときだけ 1 件にし、タスク概要では捨てる", () => {
+    const answer =
+      "売上ダッシュボードは更新していません。この環境には **ArtifactData** ツールがないためです。\n\n進め方は次の 2 つです。";
+    const desktop = (fields: Record<string, unknown>) => ({
+      kind: "open_in_desktop",
+      reason: "ダッシュボードの値を更新できない",
+      evidence: "この環境には ArtifactData ツールがないためです。",
+      ...fields,
+    });
+    const alternative = {
+      title: "代わりに表を作る",
+      prompt: "値の一覧を表にして",
+    };
+    const parse = (
+      items: unknown[],
+      options?: { openInDesktopEvidence?: string },
+    ) => parseRecommendations(JSON.stringify({ actions: items }), options);
+
+    // 強調の記号・空白・句点の違いは許し、モデルが書いたタイトルと依頼は使わない
+    expect(
+      parse(
+        [
+          desktop({
+            reason: " ダッシュボードの Artifact の値を\n更新するツールが無い",
+            evidence: "この環境には ArtifactData  ツールがないためです",
+            title: "モデルが書いたタイトル",
+            prompt: "モデルが書いた依頼",
+          }),
+          desktop({ reason: "2 件目" }),
+          alternative,
+        ],
+        { openInDesktopEvidence: answer },
+      ),
+    ).toEqual([
+      {
+        title: "Claude Desktop で開く",
+        prompt:
+          "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます。Desktop では Artifact のツールを使って続けられます。",
+        reason: "ダッシュボードの Artifact の値を 更新するツールが無い",
+        openInDesktop: true,
+      },
+      alternative,
+    ]);
+
+    // 理由が無い・根拠が無い・回答に無い文（タスク名などからの推測）・短すぎる引用は捨てる
+    for (const fields of [
+      { reason: "" },
+      { evidence: undefined },
+      { evidence: "Claude Code からは Artifact 上の値を更新できません。" },
+      { evidence: "ArtifactData" },
+    ]) {
+      expect(
+        parse([desktop(fields), alternative], {
+          openInDesktopEvidence: answer,
+        }),
+      ).toEqual([alternative]);
+    }
+
+    // タスク概要（#437）は新しいスレッドを始めるもので、開く会話が決まらないので出さない
+    expect(parse([desktop({}), alternative])).toEqual([alternative]);
+  });
+
   test("プロンプトにタスクの情報とやりとりを入れ、区切りタグを閉じられないようにする", () => {
     const prompt = buildRecommendationPrompt({
       task: {

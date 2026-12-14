@@ -239,9 +239,56 @@ export const RECOMMENDATION_PROMPT_VERSION = computeRecommendationPromptVersion(
   buildRecommendationPrompt,
 );
 
-/** モデルの出力から候補を取り出す。読めなければ undefined（前の候補を残す）。 */
+/** 表示中の会話を Claude Desktop で開く候補（#742）を、モデルが出力で示す種類。 */
+export const OPEN_IN_DESKTOP_KIND = "open_in_desktop";
+
+/**
+ * 表示中の会話を Claude Desktop で開く候補（#742）。タイトルと操作の説明は monet が決め、
+ * モデルには理由（どの操作が Claude Code ではできないか）だけを書かせる。
+ */
+export const openInDesktopAction = (
+  reason: string,
+): Omit<RecommendedAction, "id"> => ({
+  title: "Claude Desktop で開く",
+  prompt:
+    "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます。Desktop では Artifact のツールを使って続けられます。",
+  reason,
+  openInDesktop: true,
+});
+
+/** 引用の照合用に、Markdown の強調・コードの記号と空白の違いをならす。 */
+const normalizeQuote = (value: string): string =>
+  value
+    .normalize("NFKC")
+    .replace(/[*_`>#]/g, "")
+    .replace(/\s+/g, "")
+    .replace(/[。.、,!！?？]+$/u, "");
+
+/** 根拠の引用として短すぎるもの（語句だけ）は、どの回答にも当てはまるので受け付けない。 */
+const MIN_EVIDENCE_LENGTH = 16;
+
+/**
+ * Claude Desktop で開く候補（#742）の根拠（`evidence`）が、会話の最後の回答からの引用になっているか。
+ * モデルがタスクの名前などから推測して出した候補を、回答に書かれていない引用で見分けて捨てる。
+ */
+const quotedIn = (evidence: unknown, answer: string): boolean => {
+  if (typeof evidence !== "string") return false;
+  const quote = normalizeQuote(evidence);
+  return (
+    [...quote].length >= MIN_EVIDENCE_LENGTH &&
+    normalizeQuote(answer).includes(quote)
+  );
+};
+
+/**
+ * モデルの出力から候補を取り出す。読めなければ undefined（前の候補を残す）。
+ * `openInDesktopEvidence`（会話の最後の回答）を渡したときだけ、`kind: "open_in_desktop"` の項目を
+ * Claude Desktop で開く候補（#742）にする（1 件まで）。理由が無いものと、根拠（`evidence`）がその回答からの引用に
+ * なっていないものは捨てる。渡さないとき（タスク概要など）は、その項目をすべて捨てる。
+ */
 export const parseRecommendations = (
   output: string,
+  options: { openInDesktopEvidence?: string } = {},
 ): Omit<RecommendedAction, "id">[] | undefined => {
   const json = /\{[\s\S]*\}/.exec(output)?.[0];
   if (json === undefined) return undefined;
@@ -259,24 +306,37 @@ export const parseRecommendations = (
   const result: Omit<RecommendedAction, "id">[] = [];
   for (const item of actions) {
     if (typeof item !== "object" || item === null) continue;
-    const { title, prompt, reason } = item as {
+    const { title, prompt, reason, kind, evidence } = item as {
       title?: unknown;
       prompt?: unknown;
       reason?: unknown;
+      kind?: unknown;
+      evidence?: unknown;
     };
-    if (typeof title !== "string" || typeof prompt !== "string") continue;
-    if (title.trim() === "" || prompt.trim() === "") continue;
     const normalizedReason =
       typeof reason === "string"
         ? [...reason.trim().replace(/\s+/g, " ")]
             .slice(0, MAX_REASON_LENGTH)
             .join("")
         : "";
-    result.push({
-      title: truncate(title.trim().replace(/\s+/g, " "), MAX_TITLE_LENGTH),
-      prompt: truncate(prompt.trim(), MAX_PROMPT_LENGTH),
-      ...(normalizedReason === "" ? {} : { reason: normalizedReason }),
-    });
+    if (kind === OPEN_IN_DESKTOP_KIND) {
+      if (
+        options.openInDesktopEvidence !== undefined &&
+        normalizedReason !== "" &&
+        quotedIn(evidence, options.openInDesktopEvidence) &&
+        !result.some((action) => action.openInDesktop === true)
+      ) {
+        result.push(openInDesktopAction(normalizedReason));
+      }
+    } else {
+      if (typeof title !== "string" || typeof prompt !== "string") continue;
+      if (title.trim() === "" || prompt.trim() === "") continue;
+      result.push({
+        title: truncate(title.trim().replace(/\s+/g, " "), MAX_TITLE_LENGTH),
+        prompt: truncate(prompt.trim(), MAX_PROMPT_LENGTH),
+        ...(normalizedReason === "" ? {} : { reason: normalizedReason }),
+      });
+    }
     if (result.length >= MAX_RECOMMENDED_ACTIONS) break;
   }
   return result;

@@ -2428,15 +2428,19 @@ export const ChatView = ({
 
   /**
    * スレッドの推奨アクションを実行する（#457）。
-   * 移動の候補は所属を更新する。依頼の候補はこの会話の続きとして予約に足すか、
-   * 分岐した会話をサイドチャットで開いて送る。
+   * 移動の候補は所属を更新する。Claude Desktop で開く候補（#742）は、ヘッダーの「Claude Desktopで開く」と同じく
+   * 表示中の会話を開く。依頼の候補はこの会話の続きとして予約に足すか、分岐した会話をサイドチャットで開いて送る。
    */
   const runRecommendation = async (
     action: RecommendedAction,
     target: "main" | "side",
   ) => {
     let destination = chat.id;
-    if (action.moveToTaskId !== undefined) {
+    if (action.openInDesktop === true) {
+      if (desktopBlocker !== undefined) throw new Error(desktopBlocker);
+      // 開けなかったときは理由を Desktop の案内に出しているので、実行の記録だけを省く
+      if (!(await openInDesktop())) return;
+    } else if (action.moveToTaskId !== undefined) {
       const moved = await api.chats.setTask({
         id: chat.id,
         taskId: action.moveToTaskId,
@@ -3147,7 +3151,8 @@ export const ChatView = ({
       : chatBusy
         ? "生成中の会話は Claude Desktop で開けません。回答が終わってから開いてください。"
         : undefined;
-  const openInDesktop = async () => {
+  /** 開けたら true。開けなかった理由は案内に出す。 */
+  const openInDesktop = async (): Promise<boolean> => {
     setOpeningDesktop(true);
     setDesktopNotice(undefined);
     try {
@@ -3156,6 +3161,7 @@ export const ChatView = ({
         kind: "info",
         text: "Claude Desktop でこの会話を開きました。Desktop で続けた発言は Monet には表示されません。",
       });
+      return true;
     } catch (error) {
       setDesktopNotice({
         kind: "error",
@@ -3164,6 +3170,7 @@ export const ChatView = ({
             ? error.message
             : "Claude Desktop で開けませんでした。",
       });
+      return false;
     } finally {
       setOpeningDesktop(false);
     }
