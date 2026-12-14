@@ -2,7 +2,7 @@ import { createContext } from "react";
 import type { ApiClient } from "./orpc.ts";
 
 export const ChromeFocusContext = createContext<
-  ApiClient["chrome"]["focusTab"] | undefined
+  ApiClient["chrome"] | undefined
 >(undefined);
 
 /**

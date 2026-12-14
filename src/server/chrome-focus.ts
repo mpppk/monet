@@ -95,3 +95,44 @@ export const focusGeminiConversationTab = async (
   if (matched === undefined) return Result.succeed("missing" as const);
   return focusChromeTab(matched.id, platform, run);
 };
+
+export const openChromeTab = async (
+  url: string,
+  platform = process.platform,
+  run: RunAppleScript = runAppleScript,
+) => {
+  const target = URL.parse(url);
+  if (
+    !canFocusChromeTab(platform) ||
+    !target ||
+    !["http:", "https:"].includes(target.protocol)
+  )
+    return null;
+  const result = await run(
+    `on run argv
+  set targetUrl to item 1 of argv
+  tell application "Google Chrome"
+    if (count of windows) is 0 then
+      set w to make new window
+      set t to active tab of w
+      set URL of t to targetUrl
+    else
+      set w to front window
+      tell w
+        set t to make new tab with properties {URL:targetUrl}
+        set active tab index to count of tabs
+      end tell
+    end if
+    if minimized of w then set minimized of w to false
+    activate
+    return id of t as text
+  end tell
+end run`,
+    target.href,
+  );
+  if (Result.isFailure(result)) return null;
+  const id = Number(result.value.trim());
+  return Number.isSafeInteger(id) && id > 0 && /^\d+$/.test(result.value.trim())
+    ? id
+    : null;
+};

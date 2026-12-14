@@ -2439,7 +2439,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   );
   return (
     <ChromeFocusContext
-      value={status?.canFocusChromeTab ? api.chrome.focusTab : undefined}
+      value={status?.canFocusChromeTab ? api.chrome : undefined}
     >
       {content}
     </ChromeFocusContext>

@@ -130,6 +130,7 @@ import {
   canFocusChromeTab,
   focusChromeTab,
   focusGeminiConversationTab,
+  openChromeTab,
 } from "./server/chrome-focus.ts";
 import {
   openGeminiTab,
@@ -1231,6 +1232,9 @@ const userMessage = z.object({
 
 export const router = {
   chrome: {
+    openTab: base
+      .input(z.object({ url: z.httpUrl() }))
+      .handler(({ input }) => openChromeTab(input.url)),
     focusTab: base
       .input(z.object({ tabId: z.int().positive() }))
       .handler(async ({ input }) => {
