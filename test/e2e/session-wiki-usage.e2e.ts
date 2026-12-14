@@ -66,11 +66,11 @@ test("セッション詳細で参照資料と Wiki ツールで読んだ・書�
 
   await row(editTitle).getByRole("button").click();
   const note = page.getByRole("complementary", { name: "ノート" });
+  await expect(details).toHaveCount(0);
   await expect(note).toContainText("確認済み");
   await note.getByRole("button", { name: "ノートを閉じる" }).click();
 
   await post("wiki/delete", { id: read.id });
-  await toggle.click();
   await toggle.click();
   await expect(notes.getByRole("listitem")).toHaveCount(3);
   await expect(row(readTitle)).toHaveCount(0);

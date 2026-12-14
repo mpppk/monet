@@ -33,8 +33,6 @@ export type ColumnNode<T> = Column<T> & {
   shownAt: number;
   /** 子のない間は、同じ元の別のカラムに切り替えたときに取り除く。 */
   transient?: boolean | undefined;
-  /** セッション詳細など、経路をたどる操作以外で右端に足したカラム。 */
-  auxiliary?: boolean | undefined;
   /** 開いた起点（元のカラムの中で強調する。#267）。分からなければ undefined。 */
   origin?: ColumnOrigin | undefined;
   /** サイドチャットで最後に送信した、または選択した会話。 */
@@ -70,9 +68,7 @@ export const recentColumns = <T>(
     ...after.nodes.flatMap((node) => node.identities),
   ]);
   const closed: ColumnNode<T>[] = [];
-  const removed = before.nodes.filter(
-    (node) => !node.auxiliary && !open.has(node.key),
-  );
+  const removed = before.nodes.filter((node) => !open.has(node.key));
   for (const node of [...removed.reverse(), ...(before.closed ?? [])]) {
     if (open.has(node.key) || node.identities.some((id) => seen.has(id)))
       continue;
@@ -143,16 +139,11 @@ const removeSubtree = <T>(tree: ColumnTree<T>, key: string): ColumnTree<T> => {
 /** 表示した時刻を付け、切り替え前の一時的な葉を取り除く。 */
 const stamp = <T>(tree: ColumnTree<T>): ColumnTree<T> => {
   const parents = new Set(tree.nodes.map((node) => node.parent));
-  const continued = new Set(
-    tree.nodes
-      .filter((node) => !node.auxiliary || parents.has(node.key))
-      .map((node) => node.parent),
-  );
   let current = tree;
   for (const node of tree.nodes) {
     if (
       node.transient &&
-      !continued.has(node.key) &&
+      !parents.has(node.key) &&
       current.active[node.parent] !== node.key
     ) {
       current = removeSubtree(current, node.key);
@@ -208,7 +199,6 @@ export type OpenResult<T> =
 
 /**
  * from のカラムから開く（#254）。from のすぐ右に開き、それより右にあった経路は別の経路として隠す。
- * from が "end" なら、表示している経路の右端に足す（たどる対象ではないもの。セッション詳細など）。
  * 表示している経路（メインを含む）にすでにあれば、開かずにそのカラムを返す。
  * そのときは起点を今の起点に移す（最後に選んだ箇所を強調する。#267）。
  */
@@ -218,7 +208,9 @@ export const openColumn = <T>(
     key: string;
     identities: readonly string[];
     value: T;
-    from: string | "end";
+    from: string;
+    /** セッション詳細からは、同じノートが別の親の下にあってもメイン直下に開く。 */
+    direct?: boolean | undefined;
     mainIdentities?: readonly string[];
     max?: number;
     transient?: boolean | undefined;
@@ -226,7 +218,11 @@ export const openColumn = <T>(
   },
 ): OpenResult<T> => {
   const path = pathOf(tree);
-  const existing = findColumn(path, input.identities, input.mainIdentities);
+  const existing = findColumn(
+    input.direct ? path.filter((node) => node.parent === input.from) : path,
+    input.identities,
+    input.mainIdentities,
+  );
   if (existing !== undefined) {
     if (existing === MAIN_COLUMN || input.origin === undefined) {
       return { kind: "existing", key: existing, tree };
@@ -243,12 +239,9 @@ export const openColumn = <T>(
     };
   }
   const parent =
-    input.from === "end"
-      ? (path.at(-1)?.key ?? MAIN_COLUMN)
-      : input.from === MAIN_COLUMN ||
-          path.some((node) => node.key === input.from)
-        ? input.from
-        : (path.at(-1)?.key ?? MAIN_COLUMN);
+    input.from === MAIN_COLUMN || path.some((node) => node.key === input.from)
+      ? input.from
+      : (path.at(-1)?.key ?? MAIN_COLUMN);
   const node = {
     ...input.value,
     key: input.key,
@@ -256,7 +249,6 @@ export const openColumn = <T>(
     parent,
     shownAt: tree.clock,
     transient: input.transient,
-    auxiliary: input.from === "end",
     origin: input.origin,
   } as ColumnNode<T>;
   const opened = stamp({
@@ -347,8 +339,7 @@ export type PathGraphNode<T> = {
 
 /**
  * 経路のグラフ（#351）。表示している経路と、隠している別の経路のカラムを、メインを根とする木として返す。
- * 経路に登録しない一時表示の末端のノート（#342）と、経路をたどらずに右端に足したカラム
- * （セッション詳細など）は含めない。
+ * 経路に登録しない一時表示の末端のノート（#342）は含めない。
  */
 export const pathGraph = <T>(
   tree: ColumnTree<T>,
@@ -359,7 +350,6 @@ export const pathGraph = <T>(
   const includeVisibleTransient = options?.includeVisibleTransient === true;
   const included = tree.nodes.filter(
     (node) =>
-      !node.auxiliary &&
       !(
         node.transient === true &&
         !parents.has(node.key) &&
@@ -460,15 +450,19 @@ export const useColumns = <T>(
   useEffect(trackPointer, []);
 
   /**
-   * from のカラムから開く（"end" なら経路の右端に足す）。開いたカラム（すでにあればそのカラム）のキーを返す。
+   * from のカラムから開く。開いたカラム（すでにあればそのカラム）のキーを返す。
    * origin は開いた起点（#267）。省くと、今の選択範囲・フォーカス・押した要素から決める。null なら付けない。
    */
   const open = useCallback(
     (
       identities: readonly string[],
       value: T,
-      from: string | "end",
-      options?: { origin?: ColumnOrigin | null; transient?: boolean },
+      from: string,
+      options?: {
+        origin?: ColumnOrigin | null;
+        transient?: boolean;
+        direct?: boolean;
+      },
     ): string => {
       const result = openColumn(current.current, {
         key: crypto.randomUUID(),
@@ -477,6 +471,7 @@ export const useColumns = <T>(
         from,
         mainIdentities: mainRef.current,
         transient: options?.transient,
+        direct: options?.direct,
         origin:
           options?.origin === null
             ? undefined

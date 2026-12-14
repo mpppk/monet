@@ -489,8 +489,7 @@ type WorkspaceColumn =
       /** 閉じたときにフォーカスを戻す要素（開いた用語やリンク）。 */
       returnFocus: HTMLElement | null;
       openedFromChatId: string;
-    }
-  | { kind: "details" };
+    };
 
 /** 狭い画面（メインとカラムを 1 列ずつ表示する）か。 */
 const isNarrow = () => window.matchMedia("(max-width: 1023.98px)").matches;
@@ -559,7 +558,7 @@ export const ChatWorkspace = ({
   const originChatIdOf = useCallback((from: string): string => {
     if (from === MAIN_COLUMN) return mainChatIdRef.current;
     const parent = stackAllRef.current.find((column) => column.key === from);
-    if (parent !== undefined && parent.kind !== "details") {
+    if (parent !== undefined) {
       return parent.openedFromChatId;
     }
     return mainChatIdRef.current;
@@ -618,17 +617,7 @@ export const ChatWorkspace = ({
     setQuoteFocus((current) =>
       current?.columnKey === key ? undefined : current,
     );
-    if (column?.kind === "details") {
-      requestAnimationFrame(() => {
-        const toggle = main.current?.ownerDocument.querySelector<HTMLElement>(
-          "[data-session-details-toggle]",
-        );
-        if (toggle?.isConnected) toggle.focus();
-        else focusComposer();
-      });
-    } else {
-      restoreFocus(column?.kind === "page" ? column.returnFocus : null);
-    }
+    restoreFocus(column?.kind === "page" ? column.returnFocus : null);
   };
 
   // カラムで開いている会話（新しい回答の印を外す。#234）
@@ -733,9 +722,15 @@ export const ChatWorkspace = ({
       taskId: string | null,
       pageId: string,
       from: string,
-      options?: { transient?: boolean; source?: NoteSource | undefined },
+      options?: {
+        transient?: boolean;
+        source?: NoteSource | undefined;
+        fromDetails?: boolean;
+      },
     ) => {
-      const active = document.activeElement;
+      const active = options?.fromDetails
+        ? document.querySelector("[data-session-details-toggle]")
+        : document.activeElement;
       const key = open(
         [`page:${pageId}`],
         {
@@ -749,7 +744,7 @@ export const ChatWorkspace = ({
           openedFromChatId: originChatIdOf(from),
         },
         from,
-        options,
+        options?.fromDetails ? { origin: null, direct: true } : options,
       );
       if (options?.source !== undefined) {
         const nextSource = options.source;
@@ -879,8 +874,6 @@ export const ChatWorkspace = ({
   );
   const labelOf = (column: (typeof stack.all)[number]): string => {
     switch (column.kind) {
-      case "details":
-        return "セッション詳細";
       case "page":
         return `ノート「${pageTitles[column.pageId] ?? "…"}」`;
       case "wiki":
@@ -930,30 +923,21 @@ export const ChatWorkspace = ({
     }
     return [];
   });
-  const detailsKey = columns.find((column) => column.kind === "details")?.key;
+  const [detailsWorkspace, setDetailsWorkspace] = useState<string>();
+  const detailsOpen = detailsWorkspace === workspace;
+  if (detailsWorkspace !== undefined && !detailsOpen)
+    setDetailsWorkspace(undefined);
+  const closeDetails = () => {
+    setDetailsWorkspace(undefined);
+    main.current?.ownerDocument
+      .querySelector<HTMLElement>("[data-session-details-toggle]")
+      ?.focus({ preventScroll: true });
+  };
   const liveChat =
     props.branches?.find((branch) => branch.id === props.chat.id) ?? props.chat;
 
   const renderColumn = (column: (typeof columns)[number]) => {
     switch (column.kind) {
-      case "details":
-        return (
-          <SessionDetails
-            api={props.api}
-            chat={liveChat}
-            task={task}
-            relatedLinkPatterns={relatedLinkPatterns}
-            environment={props.environment}
-            wikiRevision={wikiRevision}
-            onClose={() => closeColumn(column.key)}
-            onOpenTask={onOpenTask}
-            onOpenWikiPage={(taskId, pageId) =>
-              openWikiPane(taskId, pageId, column.key, {
-                source: { columnKey: MAIN_COLUMN, chatId: liveChat.id },
-              })
-            }
-          />
-        );
       case "page": {
         const columnTaskId = column.taskId;
         const source = pageSources[column.key];
@@ -1199,7 +1183,6 @@ export const ChatWorkspace = ({
     ...stack.fullGraph.map((item) => ({ ...item, closed: false })),
     ...stack.closed.map((node) => ({ node, onPath: false, closed: true })),
   ].flatMap(({ node, onPath, closed }) => {
-    if (node.kind === "details") return [];
     return [
       {
         key: node.key,
@@ -1315,14 +1298,9 @@ export const ChatWorkspace = ({
                   })
                 }
                 showRateLimit
-                detailsOpen={detailsKey !== undefined}
+                detailsOpen={detailsOpen}
                 onToggleDetails={() =>
-                  detailsKey === undefined
-                    ? // たどる対象ではないので、今の経路の右端に足す（#254）
-                      open(["details"], { kind: "details" }, "end", {
-                        origin: null,
-                      })
-                    : closeColumn(detailsKey)
+                  detailsOpen ? closeDetails() : setDetailsWorkspace(workspace)
                 }
                 quoteFocus={quoteFocus}
                 onQuoteFocusResult={onQuoteFocusResult}
@@ -1354,6 +1332,31 @@ export const ChatWorkspace = ({
           };
         })}
       />
+      {detailsOpen && (
+        <SessionDetails
+          api={props.api}
+          chat={liveChat}
+          task={task}
+          relatedLinkPatterns={relatedLinkPatterns}
+          environment={props.environment}
+          wikiRevision={wikiRevision}
+          onClose={closeDetails}
+          onOpenTask={
+            onOpenTask &&
+            ((id) => {
+              setDetailsWorkspace(undefined);
+              onOpenTask(id);
+            })
+          }
+          onOpenWikiPage={(taskId, pageId) => {
+            setDetailsWorkspace(undefined);
+            openWikiPane(taskId, pageId, MAIN_COLUMN, {
+              source: { columnKey: MAIN_COLUMN, chatId: liveChat.id },
+              fromDetails: true,
+            });
+          }}
+        />
+      )}
       <PathGraphDialog
         open={graphDialog.open}
         onOpenChange={(open) =>
