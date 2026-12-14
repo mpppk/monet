@@ -97,3 +97,61 @@ test("タスク概要とセッション詳細の関連リンクは初期表示�
     detailList.getByRole("link", { name: /自動ログ1/ }),
   ).toBeVisible();
 });
+
+test("Chrome で開いている関連リンクを前面に出し、閉じられていたら通常のタブに戻す", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const task = await api.tasks.create({ name: "Chrome の関連リンク" });
+  const url = "https://example.com/pinned";
+  const other = "https://example.com/folded";
+  await api.preferences.setRelatedLinkPatterns({ patterns: [other] });
+  const link = await api.links.create({ taskId: task.id, url, label: "資料" });
+  await api.links.setPinned({ id: link.id, pinned: true });
+  await api.links.create({ taskId: task.id, url: other, label: "詳細" });
+  const chat = await api.chats.create({ taskId: task.id });
+  await page.route("**/system/status", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.json.canFocusChromeTab = true;
+    await route.fulfill({ response, json: body });
+  });
+  let matches = [url, other];
+  await page.route("**/chrome/matchOpenTabs", async (route) => {
+    expect(route.request().postDataJSON().json.urls).toContain(url);
+    await route.fulfill({ json: { json: matches } });
+  });
+  let calls = 0;
+  await page.route("**/chrome/focusUrl", async (route) => {
+    expect(route.request().postDataJSON().json.url).toBe(url);
+    calls++;
+    if (calls === 2) matches = [];
+    await route.fulfill({ json: { json: calls === 1 } });
+  });
+  await page.context().route(url, (route) => route.fulfill({ body: "Docs" }));
+  await page.goto(`${pathForTask(task.id)}#token=e2e-token`);
+  const list = page.getByRole("list", { name: "関連リンク" });
+  const icons = list.getByRole("img", { name: "Chrome で開いています" });
+  await expect(icons).toHaveCount(1);
+  await list.getByText("他1件").click();
+  await expect(icons).toHaveCount(2);
+  await list.getByRole("link", { name: /資料/ }).click();
+  await expect.poll(() => calls).toBe(1);
+  await expect.poll(() => page.context().pages().length).toBe(1);
+  await page.goto(pathForChat(chat.id));
+  await page.getByRole("button", { name: "セッション詳細" }).click();
+  await expect(icons).toHaveCount(1);
+  const popup = page.waitForEvent("popup");
+  await list.getByRole("link", { name: /資料/ }).click();
+  await expect(await popup).toHaveURL(url);
+  await expect(icons).toHaveCount(0);
+  matches = [url];
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(icons).toHaveCount(1);
+});

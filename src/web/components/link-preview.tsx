@@ -1,3 +1,4 @@
+import { PanelsTopLeft } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -9,6 +10,7 @@ import {
 import type { LinkPreview } from "../../links/preview.ts";
 import { loadLinkPreview, peekLinkPreview } from "../lib/link-preview-cache.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import type { FocusOpenTab } from "../lib/use-open-chrome-tabs.ts";
 import { cn } from "../lib/utils.ts";
 
 type PreviewState =
@@ -57,6 +59,7 @@ export const RelatedLinkWithPreview = ({
   description,
   className,
   linkClassName,
+  focusTab,
   children,
 }: {
   api: ApiClient;
@@ -64,6 +67,7 @@ export const RelatedLinkWithPreview = ({
   description?: string | null | undefined;
   className?: string | undefined;
   linkClassName?: string | undefined;
+  focusTab?: FocusOpenTab | undefined;
   children: ReactNode;
 }) => {
   const savedDescription = description?.trim() || null;
@@ -169,6 +173,7 @@ export const RelatedLinkWithPreview = ({
       <a
         ref={anchor}
         href={url}
+        onClick={focusTab}
         target="_blank"
         rel="noopener noreferrer"
         aria-describedby={open ? popoverId : undefined}
@@ -176,6 +181,18 @@ export const RelatedLinkWithPreview = ({
         onFocus={openPreview}
       >
         {children}
+        {focusTab && (
+          <span
+            title="Chrome で開いています（クリックでタブに移動）"
+            className="shrink-0 text-primary"
+          >
+            <PanelsTopLeft
+              role="img"
+              aria-label="Chrome で開いています"
+              className="size-3.5"
+            />
+          </span>
+        )}
       </a>
       {open && position !== undefined && (
         <div

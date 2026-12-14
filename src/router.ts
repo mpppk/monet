@@ -131,6 +131,7 @@ import {
   focusChromeTab,
   focusGeminiConversationTab,
 } from "./server/chrome-focus.ts";
+import { focusUrl, matchOpenTabs } from "./server/chrome-links.ts";
 import {
   openGeminiTab,
   stopTrackingGeminiMessage,
@@ -1237,6 +1238,12 @@ export const router = {
         const result = await focusChromeTab(input.tabId);
         return Result.isFailure(result) ? ("failed" as const) : result.value;
       }),
+    matchOpenTabs: base
+      .input(z.object({ urls: z.array(z.string()) }))
+      .handler(({ input }) => matchOpenTabs(input.urls)),
+    focusUrl: base
+      .input(z.object({ url: z.httpUrl() }))
+      .handler(({ input }) => focusUrl(input.url)),
     focusGeminiTab: base
       .input(z.object({ url: z.string().trim().refine(isGeminiConversation) }))
       .handler(async ({ input }) => {
