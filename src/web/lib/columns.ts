@@ -42,12 +42,45 @@ export type ColumnNode<T> = Column<T> & {
 };
 
 export type ColumnTree<T> = {
+  /** 同じタブ内で閉じた順（新しいものが先）。 */
+  closed?: readonly ColumnNode<T>[];
   /** 開いた順。 */
   nodes: readonly ColumnNode<T>[];
   /** カラム（とメイン）ごとの、表示している子。 */
   active: Readonly<Record<string, string>>;
   /** shownAt に使う、増え続ける番号。 */
   clock: number;
+};
+
+const withoutDom = <T>(node: ColumnNode<T>): ColumnNode<T> => ({
+  ...node,
+  origin: node.origin?.kind === "sideQuote" ? node.origin : undefined,
+  ...("returnFocus" in node ? { returnFocus: null } : {}),
+});
+
+/** 操作前後の差から、明示的な閉鎖、一時表示の解除、上限超過をまとめて扱う。 */
+export const recentColumns = <T>(
+  before: ColumnTree<T>,
+  after: ColumnTree<T>,
+  main: readonly string[] = [],
+) => {
+  const open = new Set(after.nodes.map((node) => node.key));
+  const seen = new Set([
+    ...main,
+    ...after.nodes.flatMap((node) => node.identities),
+  ]);
+  const closed: ColumnNode<T>[] = [];
+  const removed = before.nodes.filter(
+    (node) => !node.auxiliary && !open.has(node.key),
+  );
+  for (const node of [...removed.reverse(), ...(before.closed ?? [])]) {
+    if (open.has(node.key) || node.identities.some((id) => seen.has(id)))
+      continue;
+    closed.push(withoutDom(node));
+    for (const id of node.identities) seen.add(id);
+    if (closed.length === 5) break;
+  }
+  return closed;
 };
 
 export const emptyTree = <T>(): ColumnTree<T> => ({
@@ -275,6 +308,34 @@ export const switchToPath = <T>(
   return stamp({ ...tree, active });
 };
 
+/** 元の親が残っていればその経路を復元し、なければ起点の会話から開く。 */
+export const reopenColumn = <T>(
+  tree: ColumnTree<T>,
+  key: string,
+): ColumnTree<T> => {
+  const node = tree.closed?.find((item) => item.key === key);
+  if (!node) return tree;
+  const parent = tree.nodes.some((item) => item.key === node.parent)
+    ? node.parent
+    : MAIN_COLUMN;
+  const restored = switchToPath(
+    {
+      ...tree,
+      nodes: [
+        ...tree.nodes,
+        {
+          ...node,
+          parent,
+          origin: parent === node.parent ? node.origin : undefined,
+        },
+      ],
+      closed: tree.closed?.filter((item) => item.key !== key) ?? [],
+    },
+    key,
+  );
+  return evict(restored, MAX_COLUMNS);
+};
+
 /** 経路のグラフの 1 つのノード（#351）。上から順（メインから深さ優先、開いた順）に並べる。 */
 export type PathGraphNode<T> = {
   node: ColumnNode<T>;
@@ -340,6 +401,7 @@ const HIGHLIGHT_MS = 1600;
 export const useColumns = <T>(
   workspace: string,
   mainIdentities: readonly string[] = [],
+  rememberClosed = false,
 ) => {
   const key = `${workspace}:tree`;
   const [live, setLive] = useState<{ key: string; tree: ColumnTree<T> }>();
@@ -364,19 +426,20 @@ export const useColumns = <T>(
   const update = useCallback(
     (next: ColumnTree<T>) => {
       if (next === current.current) return;
+      if (rememberClosed)
+        next = {
+          ...next,
+          closed: recentColumns(current.current, next, mainRef.current),
+        };
       current.current = next;
       writeColumnMemory(key, {
         ...next,
         // 開き直した画面には前の DOM がない。会話の引用元 ID は引き続き使える。
-        nodes: next.nodes.map((node) => ({
-          ...node,
-          origin: node.origin?.kind === "sideQuote" ? node.origin : undefined,
-          ...("returnFocus" in node ? { returnFocus: null } : {}),
-        })),
+        nodes: next.nodes.map(withoutDom),
       });
       if (activeKey.current === key) setLive({ key, tree: next });
     },
-    [current, key],
+    [current, key, rememberClosed],
   );
 
   const show = useCallback(
@@ -442,7 +505,9 @@ export const useColumns = <T>(
   /** key のカラムまでの経路に切り替えて、そのカラムまでスクロールする（#351）。 */
   const switchToPathOf = useCallback(
     (key: string) => {
-      update(switchToPath(current.current, key));
+      const tree = current.current;
+      const restored = reopenColumn(tree, key);
+      update(restored === tree ? switchToPath(tree, key) : restored);
       show(key, false);
     },
     [current, show, update],
@@ -516,6 +581,7 @@ export const useColumns = <T>(
     columns: path,
     /** すべてのカラム（隠した経路を含む。開いた順）。 */
     all: tree.nodes,
+    closed: tree.closed ?? [],
     /** 隠している経路のカラム。消さずに描画しておく。 */
     hidden: tree.nodes.filter((node) => !shown.has(node.key)),
     /** 同じ元から開いたカラム（経路の切り替えの候補）。 */

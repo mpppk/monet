@@ -9,6 +9,8 @@ import {
   openColumn,
   pathGraph,
   pathOf,
+  recentColumns,
+  reopenColumn,
   siblingsOf,
   switchColumn,
   switchToPath,
@@ -260,6 +262,57 @@ describe("経路のグラフ（#351）", () => {
       "A",
       "T",
       "U",
+    ]);
+  });
+});
+
+describe("閉じたカラム（#806）", () => {
+  const remember = (before: ColumnTree<Value>, after: ColumnTree<Value>) => ({
+    ...after,
+    closed: recentColumns(before, after),
+  });
+  test("一時表示の切り替えを新しい順に5件まで記録し、通常の操作で開き直すと除く", () => {
+    let tree = emptyTree<Value>();
+    for (const key of "ABCDEFG")
+      tree = remember(
+        tree,
+        open(tree, key, MAIN_COLUMN, { transient: true }).tree,
+      );
+    expect(tree.closed?.map((node) => node.key)).toEqual([
+      "F",
+      "E",
+      "D",
+      "C",
+      "B",
+    ]);
+    const next = remember(
+      tree,
+      open(tree, "new", MAIN_COLUMN, { identities: ["page:E"] }).tree,
+    );
+    expect(next.closed.map((node) => node.key)).toEqual([
+      "G",
+      "F",
+      "D",
+      "C",
+      "B",
+    ]);
+  });
+  test("親が残っていれば隠れた経路に戻り、親がなければメインの右に開く", () => {
+    const tree = chain();
+    const childClosed = remember(tree, closeColumn(tree, "B"));
+    const hidden = open(childClosed, "C", MAIN_COLUMN).tree;
+    const restored = reopenColumn(hidden, "B");
+    expect(keys(restored)).toEqual(["A", "B"]);
+    expect(restored.closed).toEqual([]);
+    const removed = remember(tree, closeColumn(tree, "A"));
+    expect(keys(reopenColumn(removed, "B"))).toEqual(["B"]);
+  });
+  test("上限で消えたカラムを残し、補助カラムは除く", () => {
+    const tree = open(chain(), "details", "end").tree;
+    const next = open(tree, "C", MAIN_COLUMN, { max: 2 }).tree;
+    expect(recentColumns(tree, next).map((node) => node.key)).toEqual([
+      "B",
+      "A",
     ]);
   });
 });

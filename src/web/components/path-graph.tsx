@@ -29,6 +29,7 @@ export type PathGraphItem = {
    */
   branchEdge?: boolean | undefined;
   /** アーカイブ済みの分岐か。 */
+  closed?: boolean | undefined;
   archived?: boolean | undefined;
   /** 移動先が失われているなどで選択できないノードか。 */
   disabled?: boolean | undefined;
@@ -99,6 +100,7 @@ export const PathGraph = ({
         kind?: undefined;
         branchEdge?: undefined;
         archived?: undefined;
+        closed?: undefined;
         disabled?: undefined;
         clickable: false;
       };
@@ -158,6 +160,7 @@ export const PathGraph = ({
               data-edge-tone={edgeActive ? "active" : "muted"}
               d={`M ${px} ${py} V ${cy - r} Q ${px} ${cy} ${px + r} ${cy} H ${cx}`}
               fill="none"
+              strokeDasharray={item.closed ? "4 3" : undefined}
               strokeWidth={edgeActive ? 2.5 : 1.5}
               className={
                 edgeActive ? "stroke-primary" : "stroke-muted-foreground/50"
@@ -174,6 +177,7 @@ export const PathGraph = ({
               data-graph-dot={item.key ?? "main"}
               cx={x(item.depth)}
               cy={y(row)}
+              opacity={item.closed ? 0.55 : undefined}
               r={DOT}
               strokeWidth={2}
               className={
@@ -246,6 +250,11 @@ export const PathGraph = ({
                 )}
                 {showLabelText && (
                   <span className="min-w-0 truncate">{item.label}</span>
+                )}
+                {item.closed && (
+                  <span className="shrink-0 rounded border border-dashed border-muted-foreground/50 px-1 text-[11px] text-muted-foreground">
+                    閉じた
+                  </span>
                 )}
                 {item.archived === true && (
                   <span className="shrink-0 rounded bg-muted px-1 py-0 text-[10px] text-muted-foreground">

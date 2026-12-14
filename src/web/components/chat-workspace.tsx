@@ -546,7 +546,11 @@ export const ChatWorkspace = ({
 }) => {
   const mainChatId = props.chat.id;
   const workspace = `thread:${props.chat.groupId || mainChatId}`;
-  const stack = useColumns<WorkspaceColumn>(workspace, [`chat:${mainChatId}`]);
+  const stack = useColumns<WorkspaceColumn>(
+    workspace,
+    [`chat:${mainChatId}`],
+    true,
+  );
   const { columns, open, close, closeWhere, addIdentity } = stack;
   const mainChatIdRef = useRef(mainChatId);
   mainChatIdRef.current = mainChatId;
@@ -869,7 +873,10 @@ export const ChatWorkspace = ({
   };
 
   /** 経路の切り替えに出す、カラムの名前（#254）。 */
-  const [pageTitles, setPageTitles] = useState<Record<string, string>>({});
+  const [pageTitles, setPageTitles] = useColumnData<string>(
+    workspace,
+    "pageTitles",
+  );
   const labelOf = (column: (typeof stack.all)[number]): string => {
     switch (column.kind) {
       case "details":
@@ -879,7 +886,8 @@ export const ChatWorkspace = ({
       case "wiki":
         return `ノート「${column.request.title ?? "…"}」についての質問`;
       case "branch": {
-        const chatId = sideChats[column.key] ?? column.request.id;
+        const chatId =
+          sideChats[column.key] ?? column.conversationId ?? column.request.id;
         const chat = props.branches?.find((branch) => branch.id === chatId);
         if (chat !== undefined) return `会話「${branchLabel(chat)}」`;
         return column.request.draft === undefined
@@ -914,7 +922,8 @@ export const ChatWorkspace = ({
     if (origin?.kind === "range" && column.request.draft !== undefined) {
       return [
         {
-          chatId: sideChats[column.key] ?? column.request.id,
+          chatId:
+            sideChats[column.key] ?? column.conversationId ?? column.request.id,
           color: originColorOf(position),
         },
       ];
@@ -1186,25 +1195,27 @@ export const ChatWorkspace = ({
     };
   }, [graphDialog.open, mainChatId, branchCount, props.api]);
 
-  const graphColumns: ConversationGraphColumn[] = stack.fullGraph.flatMap(
-    ({ node, onPath }) => {
-      if (node.kind === "details") return [];
-      return [
-        {
-          key: node.key,
-          parentKey: node.parent === MAIN_COLUMN ? undefined : node.parent,
-          openedFromChatId: node.openedFromChatId,
-          chatId:
-            node.kind === "branch"
-              ? (sideChats[node.key] ?? node.request.id)
-              : undefined,
-          kind: node.kind === "page" ? "wiki" : "side-chat",
-          label: labelOf(node),
-          onPath,
-        },
-      ];
-    },
-  );
+  const graphColumns: ConversationGraphColumn[] = [
+    ...stack.fullGraph.map((item) => ({ ...item, closed: false })),
+    ...stack.closed.map((node) => ({ node, onPath: false, closed: true })),
+  ].flatMap(({ node, onPath, closed }) => {
+    if (node.kind === "details") return [];
+    return [
+      {
+        key: node.key,
+        parentKey: node.parent === MAIN_COLUMN ? undefined : node.parent,
+        openedFromChatId: node.openedFromChatId,
+        chatId:
+          node.kind === "branch"
+            ? (sideChats[node.key] ?? node.conversationId ?? node.request.id)
+            : undefined,
+        kind: node.kind === "page" ? "wiki" : "side-chat",
+        closed,
+        label: labelOf(node),
+        onPath,
+      },
+    ];
+  });
   const conversationGraph = buildConversationGraph({
     chats: props.branches ?? [liveChat],
     currentChat: liveChat,
@@ -1349,7 +1360,7 @@ export const ChatWorkspace = ({
           setGraphDialog((current) => ({ ...current, open }))
         }
         title="分岐・経路グラフ"
-        help="このスレッドの会話の分岐と、各会話から開いたサイドカラムの経路です。強調された線は表示中の経路です。サイドチャットの印が付いた会話を選ぶと、右側のペインに移動します。ノードを選ぶと、対応する会話・分岐元の回答・カラムへ移動します。"
+        help="このスレッドの会話の分岐と、各会話から開いたサイドカラムの経路です。強調された線は表示中の経路です。破線は直近で閉じたノートやサイドチャット（最大5件）です。選ぶと右側のペインで開き直せます。サイドチャットの印が付いた会話を選ぶと、右側のペインに移動します。ノードを選ぶと、対応する会話・分岐元の回答・カラムへ移動します。"
         listLabel="経路のグラフ"
         root={conversationGraph.root}
         items={conversationGraph.items}
