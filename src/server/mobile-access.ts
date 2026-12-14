@@ -63,6 +63,7 @@ export const createMobileAccess = (
   index: Bun.HTMLBundle,
   rpc: (req: Request) => Promise<Response>,
   interfaces = networks,
+  env: Record<string, string | undefined> = process.env,
 ) => {
   const devices = createDevices(db);
   let active: { origin: string; stop: () => void } | undefined;
@@ -85,7 +86,7 @@ export const createMobileAccess = (
       MONET_LAN_CERT: certPath,
       MONET_LAN_KEY: keyPath,
       MONET_LAN_HOST: host = address,
-    } = process.env;
+    } = env;
     if (!certPath || !keyPath) {
       error =
         "MONET_LAN_CERT と MONET_LAN_KEY に証明書と秘密鍵のパスを指定してください。";
