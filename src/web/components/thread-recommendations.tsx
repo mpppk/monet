@@ -300,163 +300,175 @@ export const ThreadRecommendedActions = ({
           />
         </Dialog>
       )}
-      {enabled && onRetitle && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={retitling}
-          onClick={async () => {
-            setRetitling(true);
-            setError(undefined);
-            try {
-              await onRetitle();
-            } catch {
-              setError("スレッドのタイトルを生成できませんでした。");
-            } finally {
-              setRetitling(false);
-            }
-          }}
-        >
-          {retitling ? "タイトルを生成中…" : "スレッドのタイトルをAIで更新"}
-        </Button>
+      {enabled && (onRetitle !== undefined || actions.length > 0) && (
+        <ul className="flex flex-col gap-1.5">
+          {onRetitle !== undefined && (
+            <li className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5">
+              <span className="min-w-0 flex-1 text-sm">
+                スレッドのタイトルをAIで更新
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                aria-label="スレッドのタイトルをAIで更新"
+                disabled={retitling}
+                onClick={async () => {
+                  setRetitling(true);
+                  setError(undefined);
+                  try {
+                    await onRetitle();
+                  } catch {
+                    setError("スレッドのタイトルを生成できませんでした。");
+                  } finally {
+                    setRetitling(false);
+                  }
+                }}
+              >
+                {retitling ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden />
+                ) : (
+                  <Sparkles className="size-4" aria-hidden />
+                )}
+                {retitling ? "生成中…" : "更新"}
+              </Button>
+            </li>
+          )}
+          {actions.map((action) => {
+            const kind =
+              action.moveToTaskId !== undefined
+                ? "move"
+                : action.openInDesktop === true
+                  ? "desktop"
+                  : "prompt";
+            return (
+              <li
+                key={action.id}
+                className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
+              >
+                <RecommendedActionTitle action={action} />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="size-8 shrink-0 text-muted-foreground"
+                  aria-label={`「${action.title}」にフィードバックを送る`}
+                  title="フィードバックを送る"
+                  onClick={() => {
+                    setFeedbackSaved(undefined);
+                    setFeedbackAction(action);
+                  }}
+                >
+                  <MessageSquareText className="size-4" aria-hidden />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  aria-label={
+                    kind === "move"
+                      ? `${action.title}（スレッド全体）`
+                      : `「${action.title}」を実行`
+                  }
+                  title={
+                    kind === "prompt"
+                      ? `${MODIFIER_LABEL}クリックでサイドチャットで実行`
+                      : kind === "desktop"
+                        ? "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます"
+                        : undefined
+                  }
+                  disabled={running !== undefined}
+                  onClick={(event) =>
+                    void run(
+                      action,
+                      kind === "prompt" && hasShortcutModifier(event)
+                        ? "side"
+                        : "main",
+                    )
+                  }
+                >
+                  {running !== undefined &&
+                  (running === action.id ||
+                    (kind === "move" &&
+                      runningAction?.moveToTaskId !== undefined)) ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden />
+                  ) : kind === "move" ? (
+                    <MoveRight className="size-4" aria-hidden />
+                  ) : kind === "desktop" ? (
+                    <MonitorUp className="size-4" aria-hidden />
+                  ) : (
+                    <Play className="size-4" aria-hidden />
+                  )}
+                  {kind === "move"
+                    ? "移動"
+                    : kind === "desktop"
+                      ? "開く"
+                      : "実行"}
+                </Button>
+                {kind === "move" && moveCandidates.length > 1 && (
+                  <DropdownMenu
+                    label="移動先を選ぶ"
+                    icon={<ChevronDown className="size-4" />}
+                    triggerClassName="-ml-1 size-8 shrink-0"
+                    placement="above"
+                    disabled={running !== undefined}
+                    items={moveCandidates.map((candidate) => ({
+                      label: candidate.title,
+                      icon: <MoveRight />,
+                      onSelect: () => void run(candidate, "main"),
+                    }))}
+                  />
+                )}
+                {kind === "prompt" && (
+                  <DropdownMenu
+                    label={`「${action.title}」の実行方法`}
+                    icon={<ChevronDown className="size-4" />}
+                    triggerClassName="-ml-1 size-8 shrink-0"
+                    placement="above"
+                    disabled={running !== undefined}
+                    items={[
+                      {
+                        label: "実行",
+                        icon: <Play />,
+                        onSelect: () => void run(action, "main"),
+                      },
+                      {
+                        label: "サイドチャットで実行",
+                        icon: <GitBranch />,
+                        disabled: sideRunBlocker !== undefined,
+                        title: sideRunBlocker,
+                        onSelect: () => void run(action, "side"),
+                      },
+                      {
+                        label: "入力欄に入れる",
+                        icon: <TextCursorInput />,
+                        onSelect: () => onInsert(action.prompt),
+                      },
+                    ]}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
       {enabled &&
-        (actions.length === 0 ? (
-          generating ? (
-            <p
-              role="status"
-              className="flex items-center gap-1.5 text-muted-foreground text-sm"
-            >
-              <Loader2 className="size-4 animate-spin" aria-hidden />
-              生成中…
-            </p>
-          ) : pendingClarification === undefined && onRetitle === undefined ? (
-            <p className="text-muted-foreground text-xs">
-              現在の推奨アクションはありません。
-            </p>
-          ) : null
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {actions.map((action) => {
-              const kind =
-                action.moveToTaskId !== undefined
-                  ? "move"
-                  : action.openInDesktop === true
-                    ? "desktop"
-                    : "prompt";
-              return (
-                <li
-                  key={action.id}
-                  className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
-                >
-                  <RecommendedActionTitle action={action} />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="size-8 shrink-0 text-muted-foreground"
-                    aria-label={`「${action.title}」にフィードバックを送る`}
-                    title="フィードバックを送る"
-                    onClick={() => {
-                      setFeedbackSaved(undefined);
-                      setFeedbackAction(action);
-                    }}
-                  >
-                    <MessageSquareText className="size-4" aria-hidden />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="shrink-0"
-                    aria-label={
-                      kind === "move"
-                        ? `${action.title}（スレッド全体）`
-                        : `「${action.title}」を実行`
-                    }
-                    title={
-                      kind === "prompt"
-                        ? `${MODIFIER_LABEL}クリックでサイドチャットで実行`
-                        : kind === "desktop"
-                          ? "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます"
-                          : undefined
-                    }
-                    disabled={running !== undefined}
-                    onClick={(event) =>
-                      void run(
-                        action,
-                        kind === "prompt" && hasShortcutModifier(event)
-                          ? "side"
-                          : "main",
-                      )
-                    }
-                  >
-                    {running !== undefined &&
-                    (running === action.id ||
-                      (kind === "move" &&
-                        runningAction?.moveToTaskId !== undefined)) ? (
-                      <Loader2 className="size-4 animate-spin" aria-hidden />
-                    ) : kind === "move" ? (
-                      <MoveRight className="size-4" aria-hidden />
-                    ) : kind === "desktop" ? (
-                      <MonitorUp className="size-4" aria-hidden />
-                    ) : (
-                      <Play className="size-4" aria-hidden />
-                    )}
-                    {kind === "move"
-                      ? "移動"
-                      : kind === "desktop"
-                        ? "開く"
-                        : "実行"}
-                  </Button>
-                  {kind === "move" && moveCandidates.length > 1 && (
-                    <DropdownMenu
-                      label="移動先を選ぶ"
-                      icon={<ChevronDown className="size-4" />}
-                      triggerClassName="-ml-1 size-8 shrink-0"
-                      placement="above"
-                      disabled={running !== undefined}
-                      items={moveCandidates.map((candidate) => ({
-                        label: candidate.title,
-                        icon: <MoveRight />,
-                        onSelect: () => void run(candidate, "main"),
-                      }))}
-                    />
-                  )}
-                  {kind === "prompt" && (
-                    <DropdownMenu
-                      label={`「${action.title}」の実行方法`}
-                      icon={<ChevronDown className="size-4" />}
-                      triggerClassName="-ml-1 size-8 shrink-0"
-                      placement="above"
-                      disabled={running !== undefined}
-                      items={[
-                        {
-                          label: "実行",
-                          icon: <Play />,
-                          onSelect: () => void run(action, "main"),
-                        },
-                        {
-                          label: "サイドチャットで実行",
-                          icon: <GitBranch />,
-                          disabled: sideRunBlocker !== undefined,
-                          title: sideRunBlocker,
-                          onSelect: () => void run(action, "side"),
-                        },
-                        {
-                          label: "入力欄に入れる",
-                          icon: <TextCursorInput />,
-                          onSelect: () => onInsert(action.prompt),
-                        },
-                      ]}
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        ))}
+        actions.length === 0 &&
+        (generating ? (
+          <p
+            role="status"
+            className="flex items-center gap-1.5 text-muted-foreground text-sm"
+          >
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+            生成中…
+          </p>
+        ) : pendingClarification === undefined && onRetitle === undefined ? (
+          <p className="text-muted-foreground text-xs">
+            現在の推奨アクションはありません。
+          </p>
+        ) : null)}
       {feedbackSaved !== undefined && (
         <div
           role="status"

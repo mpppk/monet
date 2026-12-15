@@ -14358,27 +14358,73 @@ test("Slack の返信のパーマリンクで関連リンクを検索できる",
   await expect(page).toHaveURL(/\/t\//);
 });
 
-test("最初の質問が URL で始まるとタイトルの更新を提案する（#818）", async ({
+test("最初の質問が URL で始まるとタイトルの更新を提案し、更新後は隠す（#818）", async ({
   page,
 }) => {
   await open(page);
   await newChat(page);
-  const action = page.getByRole("button", {
+  const recommendations = page.getByRole("region", { name: "推奨アクション" });
+  const action = recommendations.getByRole("button", {
     name: "スレッドのタイトルをAIで更新",
     exact: true,
   });
   await send(page, "このページを確認 https://example.com");
   await idle(page);
   await expect(action).toHaveCount(0);
+
+  // 推奨アクションから更新したらタイトルが変わり、提案も消える
   await newChat(page);
   await send(page, "https://example.com 料金を確認");
   await idle(page);
   await send(page, "料金プランの比較");
   await idle(page);
+  const row = recommendations.locator("li", {
+    hasText: "スレッドのタイトルをAIで更新",
+  });
+  await expect(row).toBeVisible();
+  const label = row.locator("span", {
+    hasText: "スレッドのタイトルをAIで更新",
+  });
+  await expect(label).toHaveCSS("text-align", /^(left|start)$/);
+  const [rowBox, labelBox] = await Promise.all([
+    row.boundingBox(),
+    label.boundingBox(),
+  ]);
+  expect(rowBox).not.toBeNull();
+  expect(labelBox).not.toBeNull();
+  // 他の推奨アクションと同じく左揃えで表示される（行の左端 px-3 に近い）
+  if (rowBox !== null && labelBox !== null) {
+    expect(labelBox.x - rowBox.x).toBeLessThan(24);
+  }
   await action.click();
   await expect(page.getByRole("main").locator("header").first()).toContainText(
     "料金プランの比較 の話",
   );
+  await expect(action).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+
+  // コマンドパレットからタイトルを更新して URL 始まりでなくなった場合も提案を隠す
+  await newChat(page);
+  await send(page, "https://example.com/docs 仕様を確認");
+  await idle(page);
+  await send(page, "API 仕様の確認");
+  await idle(page);
+  await expect(action).toBeVisible();
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const search = palette.getByRole("combobox", { name: "コマンドを検索" });
+  const command = palette.getByRole("option", {
+    name: "スレッドのタイトルをAIで更新",
+  });
+  await page.keyboard.press("ControlOrMeta+K");
+  await search.fill("タイトル");
+  await expect(command).not.toHaveAttribute("aria-disabled", "true");
+  await command.click();
+  await expect(palette).toHaveCount(0);
+  await expect(page.getByRole("main").locator("header").first()).toContainText(
+    "API 仕様の確認 の話",
+  );
+  await expect(action).toHaveCount(0);
+  await expect(row).toHaveCount(0);
 });
 
 test("長い回答をスクロールしても最後の質問だけが上端に残る（#831）", async ({

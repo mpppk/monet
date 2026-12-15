@@ -18,3 +18,14 @@ export const makeTitle = (text: string): string => {
     ? `${chars.slice(0, TITLE_MAX_LENGTH - 1).join("")}…`
     : normalized;
 };
+
+/**
+ * 文字列が http(s) の URL で始まるかを判定する。
+ * `makeTitle` が長い URL の末尾を `…` で切ったタイトルでも判定できるよう、末尾の `…` は除いて検証する。
+ */
+export const startsWithUrl = (text: string): boolean => {
+  const trimmed = text.trimStart();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  const head = (trimmed.split(/\s+/, 1)[0] ?? "").replace(/…$/, "");
+  return URL.canParse(head);
+};

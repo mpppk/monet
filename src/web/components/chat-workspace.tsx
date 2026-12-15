@@ -902,8 +902,8 @@ export const ChatWorkspace = ({
   // 会話で Claude が Wiki を編集したかもしれないので、送信・完了のたびに開いているノートを読み直す
   const [wikiRevision, setWikiRevision] = useState(0);
   const onActivity = () => {
-    props.onActivity?.();
     setWikiRevision((revision) => revision + 1);
+    return props.onActivity?.();
   };
 
   /**

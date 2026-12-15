@@ -765,9 +765,8 @@ export const App = ({ api }: { api: ApiClient }) => {
    * 会話の送信・回答のあと。Claude がツールでタスクの進捗や名前を変えることがあるので（#187）、
    * スレッドと一緒にタスクも取り直す。
    */
-  const refreshAfterActivity = useCallback(() => {
-    void refreshChats();
-    void refreshTasks();
+  const refreshAfterActivity = useCallback(async () => {
+    await Promise.all([refreshChats(), refreshTasks()]);
   }, [refreshChats, refreshTasks]);
 
   /** 検索結果から開いた発言（#115）。開いた会話でその発言へ移動する。 */
