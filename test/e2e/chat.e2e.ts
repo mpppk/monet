@@ -14278,3 +14278,26 @@ test("Slack の返信のパーマリンクで関連リンクを検索できる",
   await hit.click();
   await expect(page).toHaveURL(/\/t\//);
 });
+
+test("最初の質問が URL で始まるとタイトルの更新を提案する（#818）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const action = page.getByRole("button", {
+    name: "スレッドのタイトルをAIで更新",
+    exact: true,
+  });
+  await send(page, "このページを確認 https://example.com");
+  await idle(page);
+  await expect(action).toHaveCount(0);
+  await newChat(page);
+  await send(page, "https://example.com 料金を確認");
+  await idle(page);
+  await send(page, "料金プランの比較");
+  await idle(page);
+  await action.click();
+  await expect(page.getByRole("main").locator("header").first()).toContainText(
+    "料金プランの比較 の話",
+  );
+});

@@ -40,6 +40,7 @@ export const ThreadRecommendedActions = ({
   enabled,
   basis,
   clarificationAnswerId,
+  onRetitle,
   onClarify,
   onRun,
   onInsert,
@@ -64,6 +65,7 @@ export const ThreadRecommendedActions = ({
   /** サイドチャットで実行できない理由。 */
   sideRunBlocker?: string | undefined;
   clarificationAnswerId: string | undefined;
+  onRetitle?: (() => Promise<void>) | undefined;
   onClarify: (text: string, answerId: string) => Promise<void>;
   /** このスレッドのフィードバック一覧を開く（#611）。 */
   onOpenFeedbackList?: () => void;
@@ -81,6 +83,7 @@ export const ThreadRecommendedActions = ({
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
+  const [retitling, setRetitling] = useState(false);
   const [error, setError] = useState<string>();
   /** フィードバックを入力している候補（#611）。 */
   const [feedbackAction, setFeedbackAction] = useState<RecommendedAction>();
@@ -181,6 +184,7 @@ export const ThreadRecommendedActions = ({
     pendingClarification === undefined &&
     (!enabled ||
       (!modelError &&
+        onRetitle === undefined &&
         actions.length === 0 &&
         !generating &&
         feedbackCount === 0))
@@ -296,6 +300,27 @@ export const ThreadRecommendedActions = ({
           />
         </Dialog>
       )}
+      {enabled && onRetitle && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={retitling}
+          onClick={async () => {
+            setRetitling(true);
+            setError(undefined);
+            try {
+              await onRetitle();
+            } catch {
+              setError("スレッドのタイトルを生成できませんでした。");
+            } finally {
+              setRetitling(false);
+            }
+          }}
+        >
+          {retitling ? "タイトルを生成中…" : "スレッドのタイトルをAIで更新"}
+        </Button>
+      )}
       {enabled &&
         (actions.length === 0 ? (
           generating ? (
@@ -306,7 +331,7 @@ export const ThreadRecommendedActions = ({
               <Loader2 className="size-4 animate-spin" aria-hidden />
               生成中…
             </p>
-          ) : pendingClarification === undefined ? (
+          ) : pendingClarification === undefined && onRetitle === undefined ? (
             <p className="text-muted-foreground text-xs">
               現在の推奨アクションはありません。
             </p>
