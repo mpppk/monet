@@ -215,6 +215,36 @@ test("ヘッダとサイドバーで省略されたスレッド名にホバー�
   await expect(tooltip).toHaveCount(0);
 });
 
+test("サイドバーで省略されたタスク名にホバーすると全文を読める", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "短いタスク名");
+  const longName =
+    "本番環境へのリリース手順と障害時の切り戻し手順について、担当者と確認項目を整理するタスク".repeat(
+      2,
+    );
+  await createTask(page, longName);
+
+  const longLabel = taskRow(page, longName).getByText(longName, {
+    exact: true,
+  });
+  const taskTooltip = page.getByRole("tooltip").filter({ hasText: longName });
+  await longLabel.hover();
+  await expect(taskTooltip).toBeVisible();
+  await page.mouse.move(900, 500);
+  await expect(taskTooltip).toHaveCount(0);
+  await longLabel.hover();
+  await expect(taskTooltip).toBeVisible();
+  await longLabel.click();
+  await expect(taskTooltip).toHaveCount(0);
+
+  await taskRow(page, "短いタスク名")
+    .getByText("短いタスク名", { exact: true })
+    .hover();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+});
+
 test("質問の本文の URL をリンクにし、長い URL は吹き出しの幅で折り返す（#399）", async ({
   page,
 }) => {

@@ -259,6 +259,7 @@ const ChatItem = ({
             asChild
             enabled={truncated}
             describeTrigger={false}
+            interactive={false}
             triggerContent={
               <span ref={labelRef} className="truncate">
                 {label}
@@ -446,6 +447,12 @@ const TreeRow = ({
   selected?: boolean;
   actions?: ReactNode;
 }) => {
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+  const checkTruncated = () => {
+    const span = labelRef.current;
+    if (span) setTruncated(span.scrollWidth > span.clientWidth);
+  };
   const chevron = (
     <ChevronRight
       aria-hidden
@@ -461,7 +468,22 @@ const TreeRow = ({
         {icon}
       </span>
       {prefix}
-      <span className={cn("truncate", selected && "font-medium")}>{label}</span>
+      <Tooltip
+        asChild
+        enabled={truncated}
+        describeTrigger={false}
+        interactive={false}
+        triggerContent={
+          <span
+            ref={labelRef}
+            className={cn("truncate", selected && "font-medium")}
+          >
+            {label}
+          </span>
+        }
+      >
+        {label}
+      </Tooltip>
       {badge}
     </>
   );
@@ -478,7 +500,12 @@ const TreeRow = ({
           type="button"
           className="flex min-w-0 flex-1 items-center text-left before:absolute before:inset-0 before:rounded-md before:content-['']"
           aria-expanded={expanded}
-          onClick={onToggle}
+          onMouseEnter={checkTruncated}
+          onMouseLeave={() => setTruncated(false)}
+          onClick={() => {
+            setTruncated(false);
+            onToggle();
+          }}
         >
           <span className="relative flex min-w-0 flex-1 items-center gap-1.5">
             {chevron}
@@ -506,7 +533,12 @@ const TreeRow = ({
             type="button"
             className="flex min-w-0 flex-1 items-center text-left before:absolute before:inset-0 before:rounded-md before:content-['']"
             aria-current={selected ? "page" : undefined}
-            onClick={onOpen}
+            onMouseEnter={checkTruncated}
+            onMouseLeave={() => setTruncated(false)}
+            onClick={() => {
+              setTruncated(false);
+              onOpen();
+            }}
           >
             <span className="relative flex min-w-0 flex-1 items-center gap-1.5">
               {name}
