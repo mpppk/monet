@@ -73,11 +73,7 @@ import {
   sessionBeforeCompaction,
 } from "./auto-compaction.ts";
 import { buildBranchTranscript } from "./branch-merge.ts";
-import {
-  type BranchSummaryData,
-  branchSummaryText,
-  pendingBranchSummaries,
-} from "./branch-summary.ts";
+import { type BranchSummaryData, pendingContext } from "./branch-summary.ts";
 import type { ChatRunner } from "./chat-runner.ts";
 import { CHROME_RETURN_TAB_INSTRUCTIONS } from "./chrome-return-tab.ts";
 import { type AnswerCitations, CITATION_INSTRUCTIONS } from "./citations.ts";
@@ -300,27 +296,6 @@ export const toUserContent = (parts: ChatUIMessage["parts"]): UserContent => {
   ];
 };
 
-/**
- * ユーザー発話の content の前に、まだ Claude に渡していない「分岐から取り込んだ要約」（#481）を、
- * 質問とは別のブロックで添える。スラッシュコマンドは Claude Code が解釈できるようにそのまま送る。
- */
-const withBranchSummaries = (
-  summaries: readonly BranchSummaryData[],
-  parts: ChatUIMessage["parts"],
-): UserContent => {
-  const content = toUserContent(parts) as Exclude<UserContent, string>;
-  if (summaries.length === 0 || textOf(parts).trimStart().startsWith("/")) {
-    return content;
-  }
-  return [
-    ...summaries.map((data) => ({
-      type: "text" as const,
-      text: branchSummaryText(data),
-    })),
-    ...content,
-  ];
-};
-
 /** 引き継いだ会話履歴の前置き（なぜ引き継いだか）。 */
 const HANDOFF_PREFACES = {
   "agent-switch":
@@ -337,7 +312,7 @@ const handoffHistory = (
   messages: readonly MessageRow[],
   reason: keyof typeof HANDOFF_PREFACES = "agent-switch",
 ): string | undefined => {
-  const transcript = buildBranchTranscript(messages);
+  const transcript = buildBranchTranscript(messages, { includeGemini: true });
   return transcript === ""
     ? undefined
     : [
@@ -741,6 +716,18 @@ export const createChatService = (deps: {
           // タスクの情報と Wiki の参照資料は、質問とは別のブロックで渡す。
           // スラッシュコマンド（`/goal …` など）は、Claude Code が解釈できるようにそのまま送る（#198）
           const slashCommand = params.question.trimStart().startsWith("/");
+          // 再開の可否が確定してから添える。履歴を引き継ぐ場合は、その中に同じ記録がある。
+          const content =
+            slashCommand ||
+            resume.handoff !== undefined ||
+            typeof params.content === "string"
+              ? params.content
+              : [
+                  ...pendingContext(params.resumeFallback?.history ?? []).map(
+                    (text) => ({ type: "text" as const, text }),
+                  ),
+                  ...params.content,
+                ];
           const taskContext =
             slashCommand || params.taskId === null
               ? undefined
@@ -824,7 +811,7 @@ export const createChatService = (deps: {
                 }
               },
             }),
-            messages: [{ role: "user", content: params.content }],
+            messages: [{ role: "user", content }],
             ...(params.effort === null ? {} : { reasoning: params.effort }),
             providerOptions: {
               [PROVIDER_NAME]: {
@@ -1114,8 +1101,6 @@ export const createChatService = (deps: {
       messages.some((message) => agentSwitchIn(message) !== undefined)
         ? handoffHistory(messages)
         : undefined;
-    const summaries =
-      handoff === undefined ? pendingBranchSummaries(messages) : [];
     return startGeneration({
       chatId: chat.id,
       agent: chat.agent,
@@ -1125,7 +1110,7 @@ export const createChatService = (deps: {
       handoff,
       // 分岐した会話の最初の送信で、分岐点から再開できなければ、引き継いだ履歴で始める（#724）
       resumeFallback: { history: messages },
-      content: withBranchSummaries(summaries, parts),
+      content: toUserContent(parts),
       taskId: chat.taskId,
       wikiPageId: chat.wikiPageId,
       ...workspaceOf(chat),
@@ -1491,11 +1476,7 @@ export const createChatService = (deps: {
             forkSessionId === null && lastSwitch >= 0
               ? handoffHistory(prior)
               : undefined,
-          // 前の質問のあとに取り込んだ分岐の要約（#481）は、作り直す質問と一緒に渡し直す
-          content: withBranchSummaries(
-            pendingBranchSummaries(messages, index),
-            userMessage.parts,
-          ),
+          content: toUserContent(userMessage.parts),
           taskId: chat.taskId,
           wikiPageId: chat.wikiPageId,
           ...workspaceOf(chat),

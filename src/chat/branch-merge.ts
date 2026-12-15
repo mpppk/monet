@@ -13,13 +13,14 @@ import {
   branchSummaryOf,
 } from "./branch-summary.ts";
 import { geminiTurns } from "./gemini-context.ts";
+import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
 import { noteRefsOf, questionTextOf, quotesOf } from "./quote.ts";
 
 /**
  * 分岐のマージ（#481）。分岐した会話のやり取りのうち、取り込み先と共有している履歴より後ろを AI で要約し、
  * 利用者がプレビューで確かめてから、取り込み先の末尾に「分岐から取り込んだ要約」として足す。
  * 取り込みそのものでは回答の生成を始めない。取り込み先の次の送信で、要約を質問とは別のブロックでモデルに渡す
- * （`pendingBranchSummaries`）。
+ * （`pendingContext`）。
  */
 
 export class MergeTargetError extends ErrorFactory({
@@ -161,6 +162,7 @@ const textPartsOf = (parts: readonly unknown[]): string =>
 /** 要約するやり取りを、モデルに渡すテキストにする。ツールの呼び出しなどは省き、本文だけを渡す。 */
 export const buildBranchTranscript = (
   messages: readonly MessageRow[],
+  options?: { includeGemini: boolean },
 ): string => {
   const entries = messages.flatMap((message) => {
     const parts = message.parts as { type: string; data?: unknown }[];
@@ -179,6 +181,10 @@ export const buildBranchTranscript = (
         : [
             `<turn role="user">\n${truncate(text, MAX_MESSAGE_LENGTH)}\n</turn>`,
           ];
+    }
+    if (options?.includeGemini) {
+      const gemini = geminiQuestionOf(message);
+      if (gemini) return [geminiQuestionText(gemini)];
     }
     const merged = branchSummaryOf(parts);
     const text = merged === undefined ? textPartsOf(parts) : merged.summary;

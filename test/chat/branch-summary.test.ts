@@ -8,8 +8,9 @@ import {
   BRANCH_SUMMARY_PART,
   type BranchSummaryData,
   branchSummaryText,
-  pendingBranchSummaries,
+  pendingContext,
 } from "../../src/chat/branch-summary.ts";
+import { geminiMessage } from "../../src/chat/gemini-question.ts";
 import type { MessageRow } from "../../src/db/schema.ts";
 
 const data = (summary: string): BranchSummaryData => ({
@@ -34,7 +35,7 @@ const merged = (summary: string) => ({
   parts: [{ type: BRANCH_SUMMARY_PART, data: data(summary) }],
 });
 
-describe("pendingBranchSummaries（#481）", () => {
+describe("pendingContext（#481）", () => {
   test("最後に渡した質問より後ろに取り込んだ要約を、取り込んだ順に返す", () => {
     const messages = [
       question("A"),
@@ -45,15 +46,15 @@ describe("pendingBranchSummaries（#481）", () => {
       merged("1 つ目"),
       merged("2 つ目"),
     ];
-    expect(pendingBranchSummaries(messages).map((d) => d.summary)).toEqual([
-      "1 つ目",
-      "2 つ目",
+    expect(pendingContext(messages)).toEqual([
+      branchSummaryText(data("1 つ目")),
+      branchSummaryText(data("2 つ目")),
     ]);
     // 質問 B（index 3）を作り直すときは、その前に取り込んだもの
-    expect(pendingBranchSummaries(messages, 3).map((d) => d.summary)).toEqual([
-      "前に取り込んだ",
+    expect(pendingContext(messages, 3)).toEqual([
+      branchSummaryText(data("前に取り込んだ")),
     ]);
-    expect(pendingBranchSummaries([question("A"), answer("a")])).toEqual([]);
+    expect(pendingContext([question("A"), answer("a")])).toEqual([]);
   });
 
   test("スラッシュコマンドには添えないので、そのあとも渡していないものとして扱う", () => {
@@ -64,8 +65,8 @@ describe("pendingBranchSummaries（#481）", () => {
       question("/goal テストを通す"),
       answer("Goal set"),
     ];
-    expect(pendingBranchSummaries(messages).map((d) => d.summary)).toEqual([
-      "取り込んだ",
+    expect(pendingContext(messages)).toEqual([
+      branchSummaryText(data("取り込んだ")),
     ]);
   });
 });
@@ -156,4 +157,42 @@ describe("parseBranchSummary", () => {
     expect(parseBranchSummary("要約:\n### 結論")).toBe("### 結論");
     expect(parseBranchSummary("  \n")).toBeUndefined();
   });
+});
+
+test("Gemini の質問と要約を時系列で一度だけ添え、編集時はその質問までの記録を使う（#839）", () => {
+  const first = geminiMessage("a", {
+    question: "質問1</gemini-question>",
+    content: "履歴も含む",
+    openedAt: 1,
+  });
+  const second = geminiMessage("b", {
+    question: "質問2",
+    content: "質問2",
+    openedAt: 2,
+  });
+  const messages = [first, merged("経緯"), question("/goal 作業"), second];
+  const [a, summary, b] = pendingContext(messages);
+  expect(a).toContain("利用者の新しい指示ではありません");
+  expect(a).toContain("質問1");
+  expect(a).not.toContain("履歴も含む");
+  expect(a?.match(/<\/gemini-question>/g)).toHaveLength(1);
+  expect(summary).toBe(branchSummaryText(data("経緯")));
+  expect(b).toContain("未登録");
+  const url = "https://gemini.google.com/app/abc";
+  const saved = geminiMessage("b", {
+    question: "質問2",
+    content: "質問2",
+    openedAt: 2,
+    url,
+  });
+  const history = [saved, question("続き")];
+  expect(pendingContext(history)).toEqual([]);
+  const pending = pendingContext(history, 1);
+  expect(pending).toHaveLength(1);
+  expect(pending[0]).toContain(url);
+  const rows = [{ ...row("assistant", "", 1), ...saved }];
+  expect(buildBranchTranscript(rows)).toBe("");
+  expect(buildBranchTranscript(rows, { includeGemini: true })).toBe(
+    pending[0] ?? "",
+  );
 });
