@@ -60,6 +60,7 @@ import {
   type QuoteRange,
   quotesOf,
 } from "../../chat/quote.ts";
+import { startsWithUrl } from "../../chat/title.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
@@ -1376,7 +1377,7 @@ export type ChatViewProps = {
   /** 選べるモデル（system.status から）。 */
   models: ModelInfo[];
   /** 送信・完了など、一覧の表示（タイトル・状態）が変わりうるときに呼ぶ。 */
-  onActivity?: () => void;
+  onActivity?: () => unknown;
   /** 回答から引用された Wiki ページを開く（Wiki 画面へ移る）。 */
   onOpenWikiPage?: (taskId: string, pageId: string) => void;
   /**
@@ -2426,17 +2427,14 @@ export const ChatView = ({
     });
   };
 
+  /** 現在のタイトルが URL で始まるときだけ、推奨アクションにタイトル更新を出す（#818）。 */
+  const suggestRetitle = startsWithUrl(liveChat.title);
+
   /**
    * スレッドの推奨アクションを実行する（#457）。
    * 移動の候補は所属を更新する。Claude Desktop で開く候補（#742）は、ヘッダーの「Claude Desktopで開く」と同じく
    * 表示中の会話を開く。依頼の候補はこの会話の続きとして予約に足すか、分岐した会話をサイドチャットで開いて送る。
    */
-  const firstQuestion = messages.find((message) => message.role === "user");
-  const suggestRetitle =
-    firstQuestion !== undefined &&
-    URL.canParse(textOf(firstQuestion).trimStart().split(/\s+/, 1)[0] ?? "") &&
-    /^https?:\/\//i.test(textOf(firstQuestion).trimStart());
-
   const runRecommendation = async (
     action: RecommendedAction,
     target: "main" | "side",
@@ -3655,7 +3653,7 @@ export const ChatView = ({
                 suggestRetitle
                   ? async () => {
                       await api.chats.generateTitle({ id: chat.id });
-                      onActivity?.();
+                      await Promise.resolve(onActivity?.()).catch(() => {});
                     }
                   : undefined
               }
