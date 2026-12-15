@@ -41,6 +41,11 @@ test("質問の本文をコピーして Gemini を開き、失敗時は下書き
   await expect(input).toHaveValue("");
   const link = main.getByRole("link", { name: /Gemini で質問しました/ });
   await expect(link).toHaveAttribute("href", url);
+  const thread = tree.getByRole("button", {
+    name: "公開手順を確認して 期限も整理して。",
+    exact: true,
+  });
+  await expect(thread).toBeVisible();
   await page.evaluate(() => navigator.clipboard.writeText("上書き"));
   await main.getByText("質問をコピー", { exact: true }).click();
   await expect(main.getByText("コピーしました", { exact: true })).toBeVisible();
@@ -109,6 +114,7 @@ test("質問の本文をコピーして Gemini を開き、失敗時は下書き
   await expect(input).toHaveValue(question);
   await page.reload();
   await expect(link).toHaveAttribute("href", `${url}/abc123`);
+  await expect(thread).toBeVisible();
 });
 
 test("タスク概要の最初の質問も Gemini に引き渡せる（#677）", async ({
@@ -149,6 +155,11 @@ test("タスク概要の最初の質問も Gemini に引き渡せる（#677）",
   await expect(
     page.getByRole("link", { name: /Gemini で質問しました/ }),
   ).toContainText("手順を確認する");
+  await expect(
+    page
+      .getByRole("navigation", { name: "スレッド一覧" })
+      .getByRole("button", { name: "手順を確認する", exact: true }),
+  ).toBeVisible();
 });
 
 test("Gemini に HEAD までの全文・要約を渡し、元の AI に戻せる（#766）", async ({
@@ -250,6 +261,11 @@ test("「Gemini で質問しました」の項目を削除でき、失敗時は�
     .locator("article")
     .filter({ hasText: "あとで消す Gemini 質問" });
   await expect(geminiCard).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "スレッド一覧" })
+      .getByRole("button", { name: "通常メッセージ", exact: true }),
+  ).toBeVisible();
 
   // 通常メッセージの削除はサーバー側で拒否される
   const chatId = new URL(page.url()).pathname.split("/").at(-1);

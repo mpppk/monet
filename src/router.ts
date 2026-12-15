@@ -42,6 +42,7 @@ import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
+import { makeTitle } from "./chat/title.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
 import type { AutoBackupService } from "./db/backup.ts";
 import {
@@ -4263,7 +4264,11 @@ export const router = {
           openedAt: Date.now(),
         });
         await unwrapForOrpc(
-          context.chats.saveMessage(input.chatId, message),
+          context.chats.saveMessage(
+            input.chatId,
+            message,
+            makeTitle(input.question),
+          ),
           ERROR_CODES,
         );
         if (input.key)

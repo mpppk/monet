@@ -3931,6 +3931,7 @@ export const ChatView = ({
                   : [...current, saved],
               );
               cancelBranch();
+              onActivity?.();
             }}
             geminiContext={
               gemini && !unsent
