@@ -5467,6 +5467,21 @@ test("回答を引用して質問するとき、メイン・サイドチャッ�
   await expect(side.getByText("サイドの続き", { exact: true })).toHaveCount(0);
   await branches.expectCount(3);
 
+  // サイドの回答全体からも同じカラムで分岐できる（#826）。
+  const fork = side.getByRole("button", { name: "ここから分岐", exact: true });
+  await expect(fork).toBeEnabled();
+  await side
+    .getByRole("button", { name: "回答を閉じる", exact: true })
+    .last()
+    .click();
+  await fork.click();
+  await expect(branchNotice).toBeVisible();
+  await sideInput.fill("回答全体からの質問");
+  await sideInput.press("Enter");
+  await expect(side.getByText("了解: 回答全体からの質問")).toBeVisible();
+  await expect(side).toHaveCount(1);
+  await branches.expectCount(4);
+
   // 分岐元の会話は、会話の切り替えから再び開ける
   await branches.select("サイドの質問（元の会話 から分岐）");
   await expect(

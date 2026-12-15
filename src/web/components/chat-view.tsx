@@ -2610,7 +2610,7 @@ export const ChatView = ({
    * 回答の「ここから分岐」（#242, #287）。閉じたターンの見出しでは、そのターンの回答をまとめて渡す。
    * 分岐できる回答（分岐元の位置が分かる回答）と、すでに分岐した会話のある回答を起点にする。
    * 会話の末尾の回答も同じに扱い、今の会話に続けて書くのは「メッセージを追加」と入力欄に任せる（#459）。
-   * サイドチャットでは分岐を作らないので、末尾の回答に「メッセージを追加」だけを出す。
+   * サイドチャットの末尾では、分岐と同じ会話へのメッセージ追加を並べる。
    */
   const branchControl = (answers: readonly ChatUIMessage[]) => {
     // 分岐から取り込んだ要約（#481）は回答ではないので、その前の回答を末尾とみなす
@@ -2618,23 +2618,27 @@ export const ChatView = ({
       (message) =>
         !geminiQuestionOf(message) && !isBranchSummaryMessage(message),
     )?.id;
-    if (side) return addMessageControl(answers, tailId);
+    const append = side ? addMessageControl(answers, tailId) : undefined;
     const createBlocker = createBlockerOf(answers);
     const points = branchPointsOf(answers, {
       forksOf: (id) => forksOf([id]),
       onCreate: createBlocker === undefined ? startBranch : undefined,
     });
-    return points.length === 0 ? undefined : (
-      <BranchFromHere
-        points={points}
-        createBlocker={createBlocker}
-        current={chat}
-        branches={branches}
-        unread={unreadChatIds}
-        disabled={branchFrom !== undefined}
-        onSelect={(id) => onSelectBranch?.(id)}
-        onOpenSide={onOpenSideBranch}
-      />
+    if (points.length === 0) return append;
+    return (
+      <>
+        <BranchFromHere
+          points={points}
+          createBlocker={createBlocker}
+          current={chat}
+          branches={branches}
+          unread={unreadChatIds}
+          disabled={branchFrom !== undefined}
+          onSelect={(id) => onSelectBranch?.(id)}
+          onOpenSide={onOpenSideBranch}
+        />
+        {append}
+      </>
     );
   };
   /** サイドチャットの末尾の回答の「メッセージを追加」（#272）。入力欄を開いてフォーカスする。 */
