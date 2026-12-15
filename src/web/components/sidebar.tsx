@@ -7,6 +7,7 @@ import {
   CalendarClock,
   ChartColumn,
   Check,
+  CheckCheck,
   ChevronRight,
   FileText,
   FlaskConical,
@@ -563,6 +564,7 @@ export const Sidebar = ({
   onOpenMobile,
   routines,
   onOpenRoutines,
+  onReadRoutine,
   onOpenTagSettings,
   onOpenUsage,
   onOpenRecommendationFeedback,
@@ -669,6 +671,7 @@ export const Sidebar = ({
   onOpenGeneralSettings: () => void;
   onOpenMobile: () => void;
   routines: readonly { id: string; name: string }[];
+  onReadRoutine: (id: string) => Promise<void>;
   onOpenRoutines: (id?: string) => void;
   /** スレッド・タスク・ノートを検索する（#115, #365）。 */
   onSearch: (q: string, filters: SearchFilters) => Promise<SearchResult>;
@@ -692,14 +695,14 @@ export const Sidebar = ({
     return () => clearInterval(timer);
   }, [hasPromptCache]);
   const [savingPin, setSavingPin] = useState(false);
-  const [taskActionError, setTaskActionError] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
   const changePin = async (task: TaskDto, pinned: boolean) => {
-    setTaskActionError(undefined);
+    setActionError(undefined);
     setSavingPin(true);
     try {
       await onSetTaskPinned(task.id, pinned);
     } catch {
-      setTaskActionError(`「${task.name}」のピン留めを変更できませんでした。`);
+      setActionError(`「${task.name}」のピン留めを変更できませんでした。`);
     } finally {
       setSavingPin(false);
     }
@@ -1310,12 +1313,12 @@ export const Sidebar = ({
                           label: "確認済みにする",
                           icon: <Check />,
                           onSelect: () => {
-                            setTaskActionError(undefined);
+                            setActionError(undefined);
                             void onAcknowledgeSnoozeExpiry(
                               item.id,
                               snoozeExpiry.expiredAt,
                             ).catch(() => {
-                              setTaskActionError(
+                              setActionError(
                                 `「${item.name}」を確認済みにできませんでした。`,
                               );
                             });
@@ -1409,18 +1412,33 @@ export const Sidebar = ({
           icon={<CalendarClock aria-hidden />}
           label={name}
           actions={
-            <DropdownMenu
-              label={`「${name}」のメニュー`}
-              triggerClassName="size-6"
-              icon={<Settings className="size-3.5" />}
-              items={[
-                {
-                  label: "ルーティンを開く",
-                  icon: <CalendarClock />,
-                  onSelect: () => onOpenRoutines(id),
-                },
-              ]}
-            />
+            <>
+              <RowAction
+                label={`「${name}」のスレッドをすべて既読にする`}
+                onClick={() => {
+                  setActionError(undefined);
+                  void onReadRoutine(id).catch(() =>
+                    setActionError(
+                      `「${name}」のスレッドを既読にできませんでした。`,
+                    ),
+                  );
+                }}
+              >
+                <CheckCheck className="size-3.5" />
+              </RowAction>
+              <DropdownMenu
+                label={`「${name}」のメニュー`}
+                triggerClassName="size-6"
+                icon={<Settings className="size-3.5" />}
+                items={[
+                  {
+                    label: "ルーティンを開く",
+                    icon: <CalendarClock />,
+                    onSelect: () => onOpenRoutines(id),
+                  },
+                ]}
+              />
+            </>
           }
         />
         {open && renderThreads(visible, 2, undefined)}
@@ -1580,9 +1598,9 @@ export const Sidebar = ({
           className="flex-1 overflow-y-auto px-2 pb-2"
           aria-label="スレッド一覧"
         >
-          {taskActionError !== undefined && (
+          {actionError !== undefined && (
             <p role="alert" className="py-1 text-destructive text-xs">
-              {taskActionError}
+              {actionError}
             </p>
           )}
           <ul className="flex flex-col gap-0.5">

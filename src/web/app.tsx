@@ -2024,6 +2024,10 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
                   onOpenMobile={() => setMobileOpen(true)}
                   routines={routines}
+                  onReadRoutine={async (id) => {
+                    await api.routines.markAllRead({ id });
+                    await refreshChats();
+                  }}
                   onOpenRoutines={(id) => {
                     setRoutineId(id);
                     setRoutinesOpen(true);

@@ -3415,6 +3415,15 @@ export const router = {
       }),
   },
   routines: {
+    markAllRead: base
+      .input(z.object({ id: z.string().uuid() }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.chats.markRoutineRead(input.id),
+          ERROR_CODES,
+        );
+        return { id: input.id };
+      }),
     delete: base
       .input(z.object({ id: z.string().uuid() }))
       .handler(async ({ context, input }) => {
