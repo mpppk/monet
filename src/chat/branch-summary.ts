@@ -1,3 +1,4 @@
+import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
 /**
  * 分岐から取り込んだ要約（#481）。分岐した会話のやり取りを AI で要約し、同じスレッドの別の会話（取り込み先）の
  * 末尾に足したもの。サーバと Web UI の両方で使うので、ほかに依存しない。
@@ -66,18 +67,12 @@ const isSlashCommand = (parts: readonly unknown[]): boolean =>
     .trimStart()
     .startsWith("/");
 
-/**
- * index 番目に送る質問と一緒に Claude へ渡す、分岐から取り込んだ要約。直前に Claude へ渡した質問より後ろに
- * 取り込んだもの（まだ渡していないもの）を、取り込んだ順に返す。リロードしても、保存した履歴から同じように決まる。
- *
- * スラッシュコマンド（`/goal …` など）は Claude Code が解釈できるようにそのまま送り、要約を添えないので、
- * その質問のあとも渡していないものとして扱う。
- */
-export const pendingBranchSummaries = (
+/** 直前の通常の質問以降に追加された記録を古い順に渡す。スラッシュコマンドは記録を消費しない。 */
+export const pendingContext = (
   messages: readonly { role: string; parts: readonly unknown[] }[],
   index: number = messages.length,
-): BranchSummaryData[] => {
-  const pending: BranchSummaryData[] = [];
+): string[] => {
+  const pending: string[] = [];
   for (let i = Math.min(index, messages.length) - 1; i >= 0; i--) {
     const message = messages[i];
     if (message === undefined) continue;
@@ -85,10 +80,12 @@ export const pendingBranchSummaries = (
       if (isSlashCommand(message.parts)) continue;
       break;
     }
-    const data = branchSummaryOf(message.parts);
-    if (data !== undefined) pending.unshift(data);
+    const summary = branchSummaryOf(message.parts);
+    if (summary) pending.push(branchSummaryText(summary));
+    const gemini = geminiQuestionOf(message);
+    if (gemini) pending.push(geminiQuestionText(gemini));
   }
-  return pending;
+  return pending.reverse();
 };
 
 const stripTags = (text: string): string =>

@@ -1,5 +1,12 @@
 import { expect, test } from "./fixtures.ts";
 
+// macOS でも実際の Chrome を開かず、テスト用タブへの遷移を確かめる。
+test.beforeEach(async ({ page }) => {
+  await page.route("**/chat/openGeminiTab", (route) =>
+    route.fulfill({ json: { json: null } }),
+  );
+});
+
 test("質問の本文をコピーして Gemini を開き、失敗時は下書きを残す（#677）", async ({
   page,
   context,
@@ -223,9 +230,6 @@ test("「Gemini で質問しました」の項目を削除でき、失敗時は�
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const url = "https://gemini.google.com/app";
   await context.route(url, (route) => route.fulfill({ body: "Gemini" }));
-  await page.route("**/chat/openGeminiTab", (route) =>
-    route.fulfill({ json: { json: null } }),
-  );
   await page.goto("/#token=e2e-token");
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   const row = page
