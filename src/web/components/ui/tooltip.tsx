@@ -18,6 +18,7 @@ export const Tooltip = ({
   asChild = false,
   enabled = true,
   describeTrigger = true,
+  interactive = true,
   label,
   children,
   descriptionId,
@@ -27,6 +28,8 @@ export const Tooltip = ({
   asChild?: boolean;
   enabled?: boolean;
   describeTrigger?: boolean;
+  /** false にするとツールチップ自体でポインタ操作を遮らない（下の行を押せるようにする）。 */
+  interactive?: boolean;
   label?: string | undefined;
   children: ReactNode;
   descriptionId?: string | undefined;
@@ -124,9 +127,9 @@ export const Tooltip = ({
             id={tooltipId}
             ref={tooltip}
             role="tooltip"
-            className="pointer-events-auto fixed z-[60] w-max max-w-[min(22rem,calc(100vw-1rem))] whitespace-normal break-words rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg"
-            onMouseEnter={enter}
-            onMouseLeave={exit}
+            className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} fixed z-[60] w-max max-w-[min(22rem,calc(100vw-1rem))] whitespace-normal break-words rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg`}
+            onMouseEnter={interactive ? enter : undefined}
+            onMouseLeave={interactive ? exit : undefined}
           >
             {children}
           </span>,

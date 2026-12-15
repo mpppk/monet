@@ -259,6 +259,7 @@ const ChatItem = ({
             asChild
             enabled={truncated}
             describeTrigger={false}
+            interactive={false}
             triggerContent={
               <span ref={labelRef} className="truncate">
                 {label}
@@ -471,6 +472,7 @@ const TreeRow = ({
         asChild
         enabled={truncated}
         describeTrigger={false}
+        interactive={false}
         triggerContent={
           <span
             ref={labelRef}
