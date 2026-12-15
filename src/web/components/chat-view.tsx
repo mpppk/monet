@@ -207,9 +207,13 @@ const textOf = (message: ChatUIMessage): string =>
 const CopyMessageButton = ({
   text,
   label,
+  statusSide = "right",
+  revealOnHover = false,
 }: {
   text: string;
   label: string;
+  statusSide?: "left" | "right";
+  revealOnHover?: boolean;
 }) => {
   const [result, setResult] = useState<"copied" | "error">();
   useEffect(() => {
@@ -229,7 +233,15 @@ const CopyMessageButton = ({
   };
 
   return (
-    <div className="flex items-center gap-1 text-muted-foreground">
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-1 text-muted-foreground",
+        statusSide === "left" && "flex-row-reverse",
+        revealOnHover &&
+          result === undefined &&
+          "opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100",
+      )}
+    >
       <Button
         type="button"
         variant="ghost"
@@ -245,7 +257,7 @@ const CopyMessageButton = ({
           <Copy className="size-3.5" aria-hidden />
         )}
       </Button>
-      <span role="status" className="text-xs empty:hidden">
+      <span role="status" className="whitespace-nowrap text-xs empty:hidden">
         {result === "copied"
           ? "コピーしました"
           : result === "error"
@@ -439,11 +451,17 @@ const UserMessage = ({
       className="group flex items-start justify-end gap-1"
       data-user-message={message.id}
     >
+      <CopyMessageButton
+        text={text}
+        label="質問をコピー"
+        statusSide="left"
+        revealOnHover
+      />
       {canEdit && (
         <Button
           variant="ghost"
           size="icon"
-          className="size-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          className="size-7 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
           aria-label="この発話を編集"
           onClick={() => {
             setDraft(textOf(message));
@@ -453,7 +471,7 @@ const UserMessage = ({
           <Pencil className="size-3.5" />
         </Button>
       )}
-      <div className="flex max-w-[80%] flex-col items-end gap-2">
+      <div className="flex min-w-0 max-w-[80%] flex-col items-end gap-2">
         {noteRefsOf(message.parts).map((ref, i) => (
           <div
             // biome-ignore lint/suspicious/noArrayIndexKey: パーツの順番は変わらない
@@ -480,7 +498,6 @@ const UserMessage = ({
             <LinkifiedText text={text} />
           </div>
         )}
-        <CopyMessageButton text={text} label="質問をコピー" />
       </div>
     </div>
   );
