@@ -886,12 +886,15 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const task = tasks?.find((p) => p.id === taskId);
   /** 開いているタスクのスレッド（タスク概要に出す）。 */
-  const taskGroups =
-    task === undefined
-      ? []
-      : groupChats(listedChats(chats, selectedId)).filter(
-          (group) => group.primary.taskId === task.id,
-        );
+  const taskGroups = useMemo(
+    () =>
+      task === undefined
+        ? []
+        : groupChats(listedChats(chats, selectedId)).filter(
+            (group) => group.primary.taskId === task.id,
+          ),
+    [chats, selectedId, task],
+  );
   const environmentWiki = wikiRoute?.environmentWiki ?? false;
   const wikiId = environmentWiki ? task?.environmentWikiId : task?.wikiId;
   const showWiki =
@@ -2245,6 +2248,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                         onChatChange={applyChatChange}
                         unreadChatIds={unreadChatIds}
                         composerFocusRequest={composerFocusRequest}
+                        taskGroups={taskGroups}
                         graphOpenRequest={graphOpenRequest}
                         noteAskRequest={pendingNoteAsk}
                         onSideChatsChange={setSideChatIds}

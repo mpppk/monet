@@ -332,4 +332,29 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   );
   await openGraph();
   await expect(sideChatNode).not.toContainText("閉じた");
+
+  // 同じタスクの別スレッドから、元のスレッドの分岐へ移動できる。
+  await page.keyboard.press("Escape");
+  await taskRowGroup.hover();
+  await taskRowGroup
+    .getByRole("button", { name: "「分岐経路グラフ確認」に新しいスレッド" })
+    .click();
+  await expect(page).not.toHaveURL(rootUrl);
+  await send("別のスレッドの質問");
+  await page.keyboard.press("ControlOrMeta+k");
+  await palette.getByRole("combobox").fill("分岐・経路グラフ");
+  await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
+  const allThreads = dialog.getByRole("checkbox", {
+    name: "タスクの全スレッドを表示",
+  });
+  await expect(allThreads).toBeChecked();
+  await expect(rootNode).toHaveCount(2);
+  await expect(rootNode.first()).toHaveAttribute("aria-current", "location");
+  await expect(rootForkNode).toBeVisible();
+  await allThreads.uncheck();
+  await expect(rootNode).toHaveCount(1);
+  await expect(branchAChildNode).toHaveCount(0);
+  await allThreads.check();
+  await branchAChildNode.click();
+  await expect(page).toHaveURL(branchAChildUrl);
 });

@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -32,7 +33,7 @@ import {
   type ConversationGraphColumn,
   conversationNode,
 } from "../lib/conversation-graph.ts";
-import { branchLabel } from "../lib/groups.ts";
+import { branchLabel, type ChatGroup } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import { useSlashCommands } from "../lib/slash-commands.ts";
@@ -514,6 +515,7 @@ export const ChatWorkspace = ({
   onOpenTask,
   relatedLinkPatterns,
   chatById,
+  taskGroups,
   graphOpenRequest,
   ...props
 }: Omit<ChatViewProps, "onOpenWikiPage"> & {
@@ -541,6 +543,7 @@ export const ChatWorkspace = ({
   /** タスクの概要を開く（セッション詳細から。#245）。 */
   onOpenTask?: ((taskId: string) => void) | undefined;
   /** コマンドパレットから分岐・経路グラフを開く要求（#644）。 */
+  taskGroups: readonly ChatGroup[];
   graphOpenRequest?: number | undefined;
 }) => {
   const mainChatId = props.chat.id;
@@ -1140,6 +1143,7 @@ export const ChatWorkspace = ({
       return true;
     }
   });
+  const [showTaskThreads, setShowTaskThreads] = useState(true);
   const [forkPoints, setForkPoints] = useState<GroupForkPoint[]>([]);
   const openGraph = useCallback((currentKey: string) => {
     setGraphDialog({ open: true, current: currentKey });
@@ -1160,24 +1164,40 @@ export const ChatWorkspace = ({
     openGraph(activeInGraph ? active : conversationNode(mainChatId));
   }, [graphOpenRequest, mainChatId, openGraph, stack.fullGraph]);
 
+  const otherThreads = useMemo(
+    () =>
+      graphDialog.open && showTaskThreads && liveChat.taskId !== null
+        ? taskGroups.filter(
+            (group) =>
+              group.primary.taskId === liveChat.taskId &&
+              group.groupId !== liveChat.groupId,
+          )
+        : [],
+    [
+      graphDialog.open,
+      showTaskThreads,
+      liveChat.taskId,
+      liveChat.groupId,
+      taskGroups,
+    ],
+  );
   const branchCount = props.branches?.length ?? 0;
   useEffect(() => {
     if (!graphDialog.open) return;
-    if (branchCount <= 1) {
-      setForkPoints([]);
-      return;
+    const ids = branchCount > 1 ? [mainChatId] : [];
+    for (const group of otherThreads) {
+      if (group.branches.length > 1) ids.push(group.primary.id);
     }
     let cancelled = false;
-    void props.api.chats
-      .groupForkPoints({ id: mainChatId })
-      .then((points) => {
-        if (!cancelled) setForkPoints(points);
-      })
-      .catch(() => {});
+    void Promise.all(
+      ids.map((id) => props.api.chats.groupForkPoints({ id }).catch(() => [])),
+    ).then((results) => {
+      if (!cancelled) setForkPoints(results.flat());
+    });
     return () => {
       cancelled = true;
     };
-  }, [graphDialog.open, mainChatId, branchCount, props.api]);
+  }, [graphDialog.open, mainChatId, branchCount, props.api, otherThreads]);
 
   const graphColumns: ConversationGraphColumn[] = [
     ...stack.fullGraph.map((item) => ({ ...item, closed: false })),
@@ -1206,6 +1226,19 @@ export const ChatWorkspace = ({
     points: forkPoints,
     showForkPoints,
   });
+  // 他のスレッドは独立した木として並べ、サイドカラムは現在のスレッドだけに出す。
+  for (const group of otherThreads) {
+    const graph = buildConversationGraph({
+      chats: group.branches,
+      currentChat: group.primary,
+      columns: [],
+      points: forkPoints,
+      showForkPoints,
+    });
+    conversationGraph.items.push(graph.root, ...graph.items);
+    for (const [key, target] of graph.targets)
+      conversationGraph.targets.set(key, target);
+  }
   const selectGraphNode = (key: string) => {
     const destination = conversationGraph.targets.get(key);
     if (destination === undefined) return;
@@ -1363,7 +1396,7 @@ export const ChatWorkspace = ({
           setGraphDialog((current) => ({ ...current, open }))
         }
         title="分岐・経路グラフ"
-        help="このスレッドの会話の分岐と、各会話から開いたサイドカラムの経路です。強調された線は表示中の経路です。破線は直近で閉じたノートやサイドチャット（最大5件）です。選ぶと右側のペインで開き直せます。サイドチャットの印が付いた会話を選ぶと、右側のペインに移動します。ノードを選ぶと、対応する会話・分岐元の回答・カラムへ移動します。"
+        help="会話の分岐をスレッドごとに表示します。今開いているスレッドにはサイドカラムの経路も表示します。強調された線は表示中の経路です。破線は直近で閉じたノートやサイドチャット（最大5件）です。選ぶと右側のペインで開き直せます。サイドチャットの印が付いた会話を選ぶと、右側のペインに移動します。ノードを選ぶと、対応する会話・分岐元の回答・カラムへ移動します。"
         listLabel="経路のグラフ"
         root={conversationGraph.root}
         items={conversationGraph.items}
@@ -1373,25 +1406,39 @@ export const ChatWorkspace = ({
         }
         onSelect={selectGraphNode}
         controls={
-          <label className="flex w-fit items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={showForkPoints}
-              onChange={(event) => {
-                const checked = event.currentTarget.checked;
-                setShowForkPoints(checked);
-                try {
-                  localStorage.setItem(
-                    SHOW_FORK_POINTS_KEY,
-                    checked ? "1" : "0",
-                  );
-                } catch {
-                  // 保存できない環境でも開いているグラフは切り替えられる。
-                }
-              }}
-            />
-            分岐点を表示
-          </label>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {liveChat.taskId !== null && (
+              <label className="flex w-fit items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={showTaskThreads}
+                  onChange={(event) =>
+                    setShowTaskThreads(event.currentTarget.checked)
+                  }
+                />
+                タスクの全スレッドを表示
+              </label>
+            )}
+            <label className="flex w-fit items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={showForkPoints}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setShowForkPoints(checked);
+                  try {
+                    localStorage.setItem(
+                      SHOW_FORK_POINTS_KEY,
+                      checked ? "1" : "0",
+                    );
+                  } catch {
+                    // 保存できない環境でも開いているグラフは切り替えられる。
+                  }
+                }}
+              />
+              分岐点を表示
+            </label>
+          </div>
         }
       />
     </>
