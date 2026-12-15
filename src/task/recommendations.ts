@@ -282,13 +282,13 @@ const quotedIn = (evidence: unknown, answer: string): boolean => {
 
 /**
  * モデルの出力から候補を取り出す。読めなければ undefined（前の候補を残す）。
- * `openInDesktopEvidence`（会話の最後の回答）を渡したときだけ、`kind: "open_in_desktop"` の項目を
+ * `latestAnswer`（会話の最後の回答）を渡したときだけ、`kind: "open_in_desktop"` の項目を
  * Claude Desktop で開く候補（#742）にする（1 件まで）。理由が無いものと、根拠（`evidence`）がその回答からの引用に
  * なっていないものは捨てる。渡さないとき（タスク概要など）は、その項目をすべて捨てる。
  */
 export const parseRecommendations = (
   output: string,
-  options: { openInDesktopEvidence?: string } = {},
+  options: { latestAnswer?: string } = {},
 ): Omit<RecommendedAction, "id">[] | undefined => {
   const json = /\{[\s\S]*\}/.exec(output)?.[0];
   if (json === undefined) return undefined;
@@ -306,12 +306,13 @@ export const parseRecommendations = (
   const result: Omit<RecommendedAction, "id">[] = [];
   for (const item of actions) {
     if (typeof item !== "object" || item === null) continue;
-    const { title, prompt, reason, kind, evidence } = item as {
+    const { title, prompt, reason, kind, evidence, clarification } = item as {
       title?: unknown;
       prompt?: unknown;
       reason?: unknown;
       kind?: unknown;
       evidence?: unknown;
+      clarification?: unknown;
     };
     const normalizedReason =
       typeof reason === "string"
@@ -321,9 +322,9 @@ export const parseRecommendations = (
         : "";
     if (kind === OPEN_IN_DESKTOP_KIND) {
       if (
-        options.openInDesktopEvidence !== undefined &&
+        options.latestAnswer !== undefined &&
         normalizedReason !== "" &&
-        quotedIn(evidence, options.openInDesktopEvidence) &&
+        quotedIn(evidence, options.latestAnswer) &&
         !result.some((action) => action.openInDesktop === true)
       ) {
         result.push(openInDesktopAction(normalizedReason));
@@ -334,6 +335,14 @@ export const parseRecommendations = (
       result.push({
         title: truncate(title.trim().replace(/\s+/g, " "), MAX_TITLE_LENGTH),
         prompt: truncate(prompt.trim(), MAX_PROMPT_LENGTH),
+        ...(typeof clarification === "string" &&
+        clarification.trim() &&
+        options.latestAnswer !== undefined &&
+        normalizeQuote(options.latestAnswer).includes(
+          normalizeQuote(clarification),
+        )
+          ? { clarification: clarification.trim() }
+          : {}),
         ...(normalizedReason === "" ? {} : { reason: normalizedReason }),
       });
     }

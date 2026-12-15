@@ -945,6 +945,8 @@ export type RecommendedAction = {
   title: string;
   prompt: string;
   reason?: string;
+  /** 同じ操作を尋ねた、直前の回答中の確認事項（#838）。 */
+  clarification?: string;
   /** スレッドを移す候補。prompt は画面に出す操作の説明。 */
   moveToTaskId?: string;
   /**

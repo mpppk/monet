@@ -81,13 +81,14 @@ export const CHAT_RECOMMENDATION_SYSTEM_PROMPT = [
   `- title: 画面のボタンの横に出す短い名前（${MAX_TITLE_LENGTH} 文字まで）。「〜する」の形で、やることが分かるようにする`,
   "- prompt: この会話の続きとして AI にそのまま送る依頼の本文。これまでのやりとりは会話に残っているので、すでに済んだ背景は繰り返さず、次にやってほしいことを簡潔に具体的に書く",
   `- reason: 既知の状況に照らして、なぜ今この作業を推奨するのか（${MAX_REASON_LENGTH} 文字まで）`,
+  "- clarification: 会話の最後の回答で、その候補と同じ操作を行ってよいか利用者に尋ねている場合だけ、その質問文を省略せず原文のまま引用する。対象・操作・条件が異なる場合や、選択肢の一部だけに対応する場合は空文字にする",
   "- 利用者の確認や判断が要る作業は、AI が調べて案を出すところまでを依頼にする",
   `- Claude Desktop で開く候補: 会話の最後の回答で AI が、claude.ai の Artifact の操作（ダッシュボードなどの Artifact が持つ値の更新、Artifact のコメントの読み書きなど）に要るツールが無い・使えないためにできないと伝え、作業がそこで止まっているときだけ、{"kind": "${OPEN_IN_DESKTOP_KIND}", "reason": "", "evidence": ""} を 1 件だけ、最初に出す（title・prompt は書かない）。Claude Desktop の Code タブでは、この会話を Artifact のツールで続けられる`,
   `- ${OPEN_IN_DESKTOP_KIND} の evidence: 最後の回答から、ツールが無い・使えないためにできないと伝えた一文を、書き換えずにそのまま引用する。そうした一文が無ければ ${OPEN_IN_DESKTOP_KIND} を出さない`,
   `- ${OPEN_IN_DESKTOP_KIND} の reason: どの Artifact の操作が Claude Code（ツールや claude.ai のコネクタ）ではできないかを書く`,
   `- タスクの名前・説明・進捗メモからの推測では ${OPEN_IN_DESKTOP_KIND} を出さない。Artifact の話をしているだけの会話や、Claude Code のツール・コネクタ（Claude Docs でのドキュメントの読み書き、Claude Data でのライブクエリの結果の読み取りなど）で済んだ・済む操作の会話でも出さない`,
   ...ENVIRONMENT_RULES,
-  `- 出力形式: {"actions": [{"title": "", "prompt": "", "reason": ""}]}。Claude Desktop で開く候補は {"kind": "${OPEN_IN_DESKTOP_KIND}", "reason": "", "evidence": ""}`,
+  `- 出力形式: {"actions": [{"title": "", "prompt": "", "reason": "", "clarification": ""}]}。Claude Desktop で開く候補は {"kind": "${OPEN_IN_DESKTOP_KIND}", "reason": "", "evidence": ""}`,
 ].join("\n");
 
 /** スレッドの推奨アクションの生成に使うモデル。 */
@@ -539,7 +540,7 @@ const parseChatRecommendations =
   (exchanges: readonly ChatExchange[]) =>
   (output: string): RecommendedAction[] | undefined =>
     parseRecommendations(output, {
-      openInDesktopEvidence: latestAnswerOf(exchanges),
+      latestAnswer: latestAnswerOf(exchanges),
     })?.map((action) => ({
       id: crypto.randomUUID(),
       ...action,

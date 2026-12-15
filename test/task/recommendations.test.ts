@@ -146,10 +146,8 @@ describe("推奨アクション（#437）", () => {
       title: "代わりに表を作る",
       prompt: "値の一覧を表にして",
     };
-    const parse = (
-      items: unknown[],
-      options?: { openInDesktopEvidence?: string },
-    ) => parseRecommendations(JSON.stringify({ actions: items }), options);
+    const parse = (items: unknown[], options?: { latestAnswer?: string }) =>
+      parseRecommendations(JSON.stringify({ actions: items }), options);
 
     // 強調の記号・空白・句点の違いは許し、モデルが書いたタイトルと依頼は使わない
     expect(
@@ -164,7 +162,7 @@ describe("推奨アクション（#437）", () => {
           desktop({ reason: "2 件目" }),
           alternative,
         ],
-        { openInDesktopEvidence: answer },
+        { latestAnswer: answer },
       ),
     ).toEqual([
       {
@@ -186,7 +184,7 @@ describe("推奨アクション（#437）", () => {
     ]) {
       expect(
         parse([desktop(fields), alternative], {
-          openInDesktopEvidence: answer,
+          latestAnswer: answer,
         }),
       ).toEqual([alternative]);
     }
@@ -767,4 +765,26 @@ test("タスク全体の最新回答を優先し、別スレッドの古い回�
   expect(RECOMMENDATION_SYSTEM_PROMPT).toContain(
     "省略を理由に続きを出す作業を提案しない",
   );
+});
+
+test("スレッドの最後の回答にある確認事項の引用だけを残す（#838）", () => {
+  const clarification =
+    "この2ファイルの変更で、ブランチを切ってPRを作りますか？";
+  const action = {
+    title: "ブランチを切ってPRを作る",
+    prompt: "PRを作ってください",
+    clarification,
+  };
+  const output = JSON.stringify({ actions: [action] });
+  expect(
+    parseRecommendations(output, {
+      latestAnswer: `変更しました。${clarification}`,
+    }),
+  ).toEqual([action]);
+  expect(
+    parseRecommendations(output, {
+      latestAnswer: "テストを実行しますか？",
+    })?.[0]?.clarification,
+  ).toBeUndefined();
+  expect(parseRecommendations(output)?.[0]?.clarification).toBeUndefined();
 });
