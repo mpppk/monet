@@ -14323,3 +14323,37 @@ test("最初の質問が URL で始まるとタイトルの更新を提案する
     "料金プランの比較 の話",
   );
 });
+
+test("長い回答をスクロールしても最後の質問だけが上端に残る（#831）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  await send(page, "最初の質問");
+  await idle(page);
+  await send(page, "ゆっくり数えて");
+  const questions = page.locator("[data-message-id]:has([data-user-message])");
+  await expect(questions).toHaveCount(2);
+  const last = questions.last();
+  await expect(last).toHaveCSS("position", "sticky");
+  await expect(questions.first()).toHaveCSS("position", "static");
+  await idle(page);
+  const scroll = (bottom: boolean) =>
+    last.evaluate((question, bottom) => {
+      const pane = question.closest(".overflow-y-auto:not([data-message-id])");
+      if (!pane) throw new Error("会話のスクロール領域がありません");
+      pane.scrollTop = bottom ? pane.scrollHeight : 0;
+      return (
+        question.getBoundingClientRect().top - pane.getBoundingClientRect().top
+      );
+    }, bottom);
+  expect(await scroll(true)).toBeCloseTo(0, 0);
+  expect(await scroll(false)).toBeGreaterThan(0);
+  await send(page, "長い質問です。".repeat(200));
+  await idle(page);
+  await expect(questions).toHaveCount(3);
+  await expect(questions.nth(1)).toHaveCSS("position", "static");
+  expect(await last.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(
+    true,
+  );
+});
