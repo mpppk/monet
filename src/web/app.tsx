@@ -165,7 +165,6 @@ import {
   SIDEBAR_GROUPING_LABELS,
   type SidebarGrouping,
 } from "./lib/thread-filter.ts";
-import { useUnreadChats } from "./lib/unread.ts";
 import { useWikiPages } from "./lib/use-wiki-pages.ts";
 import { cn } from "./lib/utils.ts";
 
@@ -952,7 +951,33 @@ export const App = ({ api }: { api: ApiClient }) => {
     showWiki ? undefined : chatViewId,
     ...sideChatIds,
   ].filter((id): id is string => id !== undefined);
-  const unreadChatIds = useUnreadChats(chats, openChatIds);
+  const unreadChatIds = new Set(
+    chats.filter((chat) => chat.unreadToken).map((chat) => chat.id),
+  );
+  const visibleKey = JSON.stringify(openChatIds);
+  const reading = useRef(new Set<string>());
+  useEffect(() => {
+    const visible = new Set<string>(JSON.parse(visibleKey));
+    for (const { id, unreadToken } of chats) {
+      if (!unreadToken || !visible.has(id) || reading.current.has(unreadToken))
+        continue;
+      reading.current.add(unreadToken);
+      void api.chats
+        .markRead({ id, token: unreadToken })
+        .then(() => {
+          setChats((current) =>
+            current.map((chat) => {
+              if (chat.id !== id || chat.unreadToken !== unreadToken)
+                return chat;
+              const { unreadToken: _, ...read } = chat;
+              return read;
+            }),
+          );
+        })
+        .catch(() => {})
+        .finally(() => reading.current.delete(unreadToken));
+    }
+  }, [api, chats, visibleKey]);
   const workspace = chatViewId === undefined ? undefined : current;
   /** タスクに所属している間はタスクの環境を使う。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {

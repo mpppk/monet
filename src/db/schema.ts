@@ -270,6 +270,7 @@ export const chats = sqliteTable(
       .$type<string[]>()
       .notNull()
       .default([]),
+    unreadToken: text("unread_token"),
     status: text("status", { enum: CHAT_STATUSES }).notNull().default("idle"),
     /**
      * スレッド（会話のまとまり）の ID（#76）。元の会話では自分の id。

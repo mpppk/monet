@@ -298,3 +298,22 @@ describe("未所属のスレッドのディレクトリ（#509）", () => {
     expect(unwrap(repo.getChat(root.id)).chat.cwd).toBe("/x");
   });
 });
+
+test("途中の状態変更は未読にせず、前の回答の既読通知は次の未読を消さない", () => {
+  const { id } = unwrap(repo.createChat({ cwd: "/work" }));
+  const token = () => unwrap(repo.getChat(id)).chat.unreadToken;
+  unwrap(repo.setStatus(id, "running"));
+  unwrap(repo.setStatus(id, "awaiting_approval"));
+  expect(token()).toBeNull();
+  unwrap(repo.setStatus(id, "error"));
+  const first = token();
+  if (!first) throw new Error("未読の印がありません");
+  unwrap(repo.setStatus(id, "running"));
+  unwrap(repo.setStatus(id, "idle"));
+  const second = token();
+  if (!second) throw new Error("未読の印がありません");
+  unwrap(repo.markRead(id, first));
+  expect(token()).toBe(second);
+  unwrap(repo.markRead(id, second));
+  expect(token()).toBeNull();
+});

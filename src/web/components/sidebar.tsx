@@ -173,7 +173,8 @@ const ChatItem = ({
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(chat.title);
   const label = chat.title === "" ? "新しいスレッド" : chat.title;
-  const showUnread = unread && chat.status === "idle";
+  const showUnread =
+    unread && (chat.status === "idle" || chat.status === "error");
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -916,7 +917,7 @@ export const Sidebar = ({
       .map((group) => group.groupId),
   );
   // 開いた時点で条件に合っていたスレッドは、開いている間は条件に合わなくなっても一覧に残す（#466）。
-  // useLayoutEffect で保存するので、親の useUnreadChats（useEffect）が既読にするより先に記録される。
+  // useLayoutEffect で保存するので、親の useEffectが既読にするより先に記録される。
   const openChatSet = new Set(
     openChatIds ?? (selectedId === undefined ? [] : [selectedId]),
   );

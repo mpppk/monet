@@ -431,6 +431,8 @@ export type ChatDto = Pick<
   | "autoCompact"
   | "lastCompactedMessageId"
 > & {
+  /** 未読の回答を識別する。古い画面から後続の回答を既読にしないために使う。 */
+  unreadToken?: string;
   hasSession: boolean;
   /** ルーティンが作ったスレッド（一覧のみ）。 */
   routineId?: string;
@@ -455,6 +457,7 @@ export type MessageDto = {
 
 const toChatDto = (row: ChatRow): ChatDto => ({
   id: row.id,
+  ...(row.unreadToken ? { unreadToken: row.unreadToken } : {}),
   groupId: row.groupId,
   parentId: row.parentId,
   forkMessageId: row.forkMessageId,
@@ -3197,6 +3200,15 @@ export const router = {
       await unwrapForOrpc(context.chats.deleteGroup(chat.groupId), ERROR_CODES);
       return { id: input.id };
     }),
+    markRead: base
+      .input(z.object({ id: z.string(), token: z.string() }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.chats.markRead(input.id, input.token),
+          ERROR_CODES,
+        );
+        return { id: input.id };
+      }),
     /** この会話を開いたことを記録する（スレッドを開き直したときにこの会話を表示する）。 */
     select: base.input(chatId).handler(async ({ context, input }) => {
       await unwrapForOrpc(context.chats.getChat(input.id), ERROR_CODES);

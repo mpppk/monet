@@ -994,6 +994,14 @@ export const createChatRepository = (db: Db) => {
         db.update(chats).set({ status }).where(eq(chats.id, chatId)).run();
       }),
 
+    markRead: (id: string, token: string): Result.Result<void, DatabaseError> =>
+      run(() => {
+        db.update(chats)
+          .set({ unreadToken: null })
+          .where(and(eq(chats.id, id), eq(chats.unreadToken, token)))
+          .run();
+      }),
+
     deleteChat: (
       chatId: string,
     ): Result.Result<ChatRow, ChatNotFoundError | DatabaseError> =>

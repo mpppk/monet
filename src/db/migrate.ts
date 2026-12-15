@@ -172,6 +172,9 @@ import readonlyViews from "./migrations/0063_readonly_views.sql" with {
 import mobileDevices from "./migrations/0064_mobile_devices.sql" with {
   type: "text",
 };
+import chatUnread from "./migrations/0065_chat_unread.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -255,6 +258,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   },
   { name: "0063_readonly_views", sql: readonlyViews },
   { name: "0064_mobile_devices", sql: mobileDevices },
+  { name: "0065_chat_unread", sql: chatUnread },
 ];
 
 /**
