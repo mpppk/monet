@@ -263,9 +263,10 @@ export const TaskLinks = ({
         </p>
       ) : (
         <RelatedLinksList
+          api={api}
           links={links}
           patterns={patterns}
-          renderLink={(link) =>
+          renderLink={(link, focus) =>
             editMode && editing === link.id ? (
               <li key={link.id} className="rounded-md border p-2">
                 <LinkForm
@@ -292,6 +293,7 @@ export const TaskLinks = ({
                 className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent"
               >
                 <RelatedLinkWithPreview
+                  focusTab={focus}
                   api={api}
                   url={link.url}
                   description={link.description}

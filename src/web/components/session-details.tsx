@@ -400,12 +400,14 @@ export const SessionDetails = ({
               </div>
               {links.length > 0 && (
                 <RelatedLinksList
+                  api={api}
                   key={chat.id}
                   links={links}
                   patterns={relatedLinkPatterns}
-                  renderLink={(link) => (
+                  renderLink={(link, focus) => (
                     <li key={link.id}>
                       <RelatedLinkWithPreview
+                        focusTab={focus}
                         api={api}
                         url={link.url}
                         description={link.description}

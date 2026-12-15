@@ -3,6 +3,12 @@ import type { ReactNode } from "react";
 import type { TaskLinkDto } from "../../router.ts";
 import { createRelatedLinkMatcher } from "../../task/related-link-patterns.ts";
 
+import type { ApiClient } from "../lib/orpc.ts";
+import {
+  type FocusOpenTab,
+  useOpenChromeTabs,
+} from "../lib/use-open-chrome-tabs.ts";
+
 export const RelatedLinkIcon = ({
   link,
   className,
@@ -43,25 +49,27 @@ export const RelatedLinksList = ({
   links,
   patterns,
   renderLink,
+  api,
 }: {
   links: readonly TaskLinkDto[];
   patterns: readonly string[];
-  renderLink: (link: TaskLinkDto) => ReactNode;
+  api?: ApiClient;
+  renderLink: (link: TaskLinkDto, focus: FocusOpenTab | undefined) => ReactNode;
 }) => {
+  const focusFor = useOpenChromeTabs(api, links);
+  const render = (link: TaskLinkDto) => renderLink(link, focusFor(link.url));
   const { visible, folded } = partitionRelatedLinks(links, patterns);
 
   return (
     <ul aria-label="関連リンク" className="flex flex-col gap-1">
-      {visible.map(renderLink)}
+      {visible.map(render)}
       {folded.length > 0 && (
         <li>
           <details>
             <summary className="w-fit cursor-pointer rounded-sm px-2 py-1 text-muted-foreground text-sm hover:bg-accent">
               他{folded.length}件
             </summary>
-            <ul className="mt-1 flex flex-col gap-1">
-              {folded.map(renderLink)}
-            </ul>
+            <ul className="mt-1 flex flex-col gap-1">{folded.map(render)}</ul>
           </details>
         </li>
       )}
