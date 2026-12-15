@@ -114,6 +114,7 @@ import { ThreadFilterPanel } from "./thread-filter-panel.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
+import { Tooltip } from "./ui/tooltip.tsx";
 
 type PromptCacheLifetime = {
   expiresAt: number;
@@ -173,6 +174,8 @@ const ChatItem = ({
 }) => {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(chat.title);
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
   const label = chat.title === "" ? "新しいスレッド" : chat.title;
   const showUnread =
     unread && (chat.status === "idle" || chat.status === "error");
@@ -232,6 +235,10 @@ const ChatItem = ({
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center text-left before:absolute before:inset-0 before:rounded-md before:content-['']"
+        onMouseEnter={() => {
+          const span = labelRef.current;
+          if (span) setTruncated(span.scrollWidth > span.clientWidth);
+        }}
         onClick={onSelect}
         aria-current={selected ? "page" : undefined}
       >
@@ -245,7 +252,18 @@ const ChatItem = ({
               <BookOpen aria-hidden className="size-3.5" />
             </span>
           )}
-          <span className="truncate">{label}</span>
+          <Tooltip
+            asChild
+            enabled={truncated}
+            describeTrigger={false}
+            triggerContent={
+              <span ref={labelRef} className="truncate">
+                {label}
+              </span>
+            }
+          >
+            {label}
+          </Tooltip>
           {branchCount > 1 && (
             <span
               className="shrink-0 text-muted-foreground text-xs"
