@@ -157,7 +157,7 @@ test("トークンを URL から消し、送信した発話に回答がストリ
   ).toBeVisible();
 });
 
-test("省略されたスレッド名にホバーすると全文を読める（#579）", async ({
+test("ヘッダとサイドバーで省略されたスレッド名にホバーすると全文を読める（#579、#833）", async ({
   page,
 }) => {
   await open(page);
@@ -185,6 +185,23 @@ test("省略されたスレッド名にホバーすると全文を読める（#5
   await title.hover();
   await expect(tooltip).toBeVisible();
   await expect(tooltip).toHaveText(longTitle);
+
+  const sidebar = page.getByRole("navigation", { name: "スレッド一覧" });
+  const longLabel = sidebar.getByText(longTitle, { exact: true });
+  await longLabel.hover();
+  await expect(tooltip).toBeHidden();
+  const sidebarTooltip = page
+    .getByRole("tooltip")
+    .filter({ hasText: longTitle });
+  await expect(sidebarTooltip).toBeVisible();
+  await page.mouse.move(900, 500);
+  await expect(sidebarTooltip).toHaveCount(0);
+  await longLabel.hover();
+  await expect(sidebarTooltip).toBeVisible();
+  await longLabel.click();
+  await expect(sidebarTooltip).toHaveCount(0);
+  await sidebar.getByText("短いスレッド名", { exact: true }).hover();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
 
   await page.setViewportSize({ width: 2300, height: 800 });
   await expect(tooltip).toHaveCount(0);
