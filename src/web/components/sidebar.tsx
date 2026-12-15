@@ -239,6 +239,7 @@ const ChatItem = ({
           const span = labelRef.current;
           if (span) setTruncated(span.scrollWidth > span.clientWidth);
         }}
+        onMouseLeave={() => setTruncated(false)}
         onClick={() => {
           setTruncated(false);
           onSelect();
