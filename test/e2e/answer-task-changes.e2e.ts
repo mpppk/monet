@@ -390,11 +390,12 @@ test("Chrome のタブを回答を閉じた後も変更から開ける", async (
   await (await popup).close();
   // OS の操作は行わず、サーバがタブを見つけられなかった場合と操作失敗時の表示を確かめる。
   canFocusChromeTab = true;
-  let focusStatus: "missing" | "failed" = "missing";
+  let expectedId = 42;
+  let focusStatus: "focused" | "missing" | "failed" = "missing";
   let focusCalls = 0;
   await page.route("**/chrome/focusTab", async (route) => {
     focusCalls += 1;
-    expect(route.request().postDataJSON().json.tabId).toBe(42);
+    expect(route.request().postDataJSON().json.tabId).toBe(expectedId);
     await route.fulfill({ json: { json: focusStatus } });
   });
   await page.reload();
@@ -410,10 +411,32 @@ test("Chrome のタブを回答を閉じた後も変更から開ける", async (
     changeList.getByRole("link", { name: "新しいタブで開く" }),
   ).toHaveAttribute("href", "https://example.com/docs");
 
+  const reopen = changeList.getByRole("link", { name: "新しいタブで開く" });
+  await page.route("**/chrome/openTab", async (route) => {
+    expect(route.request().postDataJSON().json.url).toBe(
+      "https://example.com/docs",
+    );
+    await route.fulfill({ json: { json: 73 } });
+  });
+  await reopen.click();
+  await expect(reopen).toBeHidden();
+  expectedId = 73;
+  focusStatus = "focused";
+  await page.reload();
+  await link.click();
+  await expect.poll(() => focusCalls).toBe(2);
+  focusStatus = "missing";
+  await link.click();
+  await expect(reopen).toBeVisible();
+  expectedId = 42;
   focusStatus = "failed";
   await link.click();
-  expect(focusCalls).toBe(2);
+  await expect.poll(() => focusCalls).toBe(4);
   await expect(changeList.getByRole("status")).toContainText(
     "Chrome を操作できませんでした",
   );
+  const fallback = page.waitForEvent("popup");
+  await reopen.click();
+  await expect(await fallback).toHaveURL("https://example.com/docs");
+  await expect(reopen).toBeHidden();
 });

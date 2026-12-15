@@ -184,12 +184,17 @@ const ExternalLink = ({
     children
   );
 
+const missingTab = "タブはもう閉じられています。";
+const failedTab =
+  "Chrome を操作できませんでした。オートメーションの許可を確認してください。";
+
 const ChromeChange = ({
   change,
 }: {
   change: Extract<ExternalChange, { kind: "chrome" }>;
 }) => {
-  const focus = useContext(ChromeFocusContext);
+  const chrome = useContext(ChromeFocusContext);
+  const key = `monet:chrome-reopened:${change.tabId}:${change.url}`;
   const [error, setError] = useState("");
   return (
     <>
@@ -202,7 +207,7 @@ const ChromeChange = ({
         rel="noreferrer"
         onClick={async (event) => {
           if (
-            !focus ||
+            !chrome ||
             event.button !== 0 ||
             event.metaKey ||
             event.ctrlKey ||
@@ -212,14 +217,15 @@ const ChromeChange = ({
             return;
           event.preventDefault();
           setError("");
-          const status = await focus({ tabId: change.tabId }).catch(
-            () => "failed",
-          );
-          if (status === "missing") setError("タブはもう閉じられています。");
-          else if (status !== "focused")
-            setError(
-              "Chrome を操作できませんでした。オートメーションの許可を確認してください。",
-            );
+          const saved = Number(localStorage.getItem(key));
+          const tabId =
+            Number.isSafeInteger(saved) && saved > 0 ? saved : change.tabId;
+          const status = await chrome.focusTab({ tabId }).catch(() => "failed");
+          if (status === "missing") {
+            if (localStorage.getItem(key) === String(tabId))
+              localStorage.removeItem(key);
+            setError(missingTab);
+          } else if (status !== "focused") setError(failedTab);
         }}
       >
         {change.title}
@@ -228,7 +234,37 @@ const ChromeChange = ({
       {error && (
         <span className="block" role="status">
           {error}
-          <ExternalLink url={change.url}>新しいタブで開く</ExternalLink>
+          <a
+            className={LINK_STYLE}
+            href={change.url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={async (event) => {
+              if (
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              if (!chrome || error !== missingTab) {
+                setError("");
+                return;
+              }
+              event.preventDefault();
+              const id = await chrome
+                .openTab({ url: change.url })
+                .catch(() => null);
+              if (id === null) setError(failedTab);
+              else {
+                localStorage.setItem(key, String(id));
+                setError("");
+              }
+            }}
+          >
+            新しいタブで開く
+          </a>
         </span>
       )}
     </>

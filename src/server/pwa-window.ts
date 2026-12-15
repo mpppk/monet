@@ -18,6 +18,7 @@ export class PwaWindowError extends ErrorFactory({
 /** osascript で AppleScript を動かし、標準出力を返す。 */
 export type RunAppleScript = (
   script: string,
+  ...args: string[]
 ) => Result.ResultAsync<string, PwaWindowError>;
 
 export type ChromeWindow = { id: string; tabs: number; url: string };
@@ -77,9 +78,9 @@ export const pwaWindowsOf = (
 ): ChromeWindow[] =>
   windows.filter((w) => w.tabs === 1 && w.url.startsWith(origin));
 
-export const runAppleScript: RunAppleScript = async (script) => {
+export const runAppleScript: RunAppleScript = async (script, ...args) => {
   try {
-    const child = Bun.spawn(["osascript", "-e", script], {
+    const child = Bun.spawn(["osascript", "-e", script, ...args], {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",

@@ -4,6 +4,7 @@ import { geminiConversationId } from "../../src/chat/gemini-question.ts";
 import {
   focusChromeTab,
   focusGeminiConversationTab,
+  openChromeTab,
 } from "../../src/server/chrome-focus.ts";
 import { PwaWindowError } from "../../src/server/pwa-window.ts";
 
@@ -91,4 +92,25 @@ test("focusGeminiConversationTab は URL を AppleScript に埋め込まずに�
   expect(
     await focusGeminiConversationTab(targetUrl, "darwin", async () => denied),
   ).toEqual(denied);
+});
+
+test("開き直す URL は引数で渡し、正のタブ ID だけを受け取る", async () => {
+  const url = "https://example.org/?q=%22#part";
+  expect(
+    await openChromeTab(url, "darwin", async (script, arg) => {
+      expect(script).not.toContain(url);
+      expect(arg).toBe(url);
+      return Result.succeed("73\n");
+    }),
+  ).toBe(73);
+  for (const value of ["0", "-1", "1e2", "bad"])
+    expect(
+      await openChromeTab(url, "darwin", async () => Result.succeed(value)),
+    ).toBeNull();
+  for (const value of ["javascript:alert(1)", "file:///tmp", "bad"])
+    expect(
+      await openChromeTab(value, "darwin", async () => {
+        throw Error("unexpected");
+      }),
+    ).toBeNull();
 });
