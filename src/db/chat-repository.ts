@@ -994,6 +994,24 @@ export const createChatRepository = (db: Db) => {
         db.update(chats).set({ status }).where(eq(chats.id, chatId)).run();
       }),
 
+    markRoutineRead: (routineId: string): Result.Result<void, DatabaseError> =>
+      run(() => {
+        const groups = db
+          .select({ groupId: routineRuns.chatId })
+          .from(routineRuns)
+          .where(eq(routineRuns.routineId, routineId));
+        db.update(chats)
+          .set({ unreadToken: null })
+          .where(
+            and(
+              isNull(chats.taskId),
+              isNotNull(chats.unreadToken),
+              inArray(chats.groupId, groups),
+            ),
+          )
+          .run();
+      }),
+
     markRead: (id: string, token: string): Result.Result<void, DatabaseError> =>
       run(() => {
         db.update(chats)
