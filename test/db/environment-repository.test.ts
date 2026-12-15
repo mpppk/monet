@@ -264,6 +264,7 @@ describe("migration 0012_environments", () => {
       "0062_recommendation_history_failure",
       "0063_readonly_views",
       "0064_mobile_devices",
+      "0065_chat_unread",
     ]);
     const db = drizzle(sqlite, { schema });
     const repo = createEnvironmentRepository(db);
@@ -417,6 +418,7 @@ describe("Wiki を使わない環境（#232）", () => {
       "0062_recommendation_history_failure",
       "0063_readonly_views",
       "0064_mobile_devices",
+      "0065_chat_unread",
     ]);
     expect(
       sqlite.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get(),
