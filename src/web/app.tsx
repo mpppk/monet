@@ -775,12 +775,17 @@ export const App = ({ api }: { api: ApiClient }) => {
   /** Wiki 画面から「元のチャットに追加」「元のチャットから分岐」を選んだときの指示（#557）。 */
   const [pendingNoteAsk, setPendingNoteAsk] = useState<NoteAskRequest>();
 
+  const [wikiChatRequest, setWikiChatRequest] = useState<{ chatId: string }>();
+  const [wikiChatId, setWikiChatId] = useState<string>();
+  const navigationVersion = useRef(0);
   // 選んだ会話・タスクを URL に反映し、ブラウザの戻る・進むにも対応する
   const navigate = useCallback(
     (
       next: string,
       state?: { returnTo?: string; noteSource?: WikiPaneOpenSource },
     ) => {
+      navigationVersion.current++;
+      setWikiChatRequest(undefined);
       setFocus(undefined);
       if (isMobileScreen()) setSidebarOpen(false);
       if (window.location.pathname !== next) {
@@ -814,6 +819,32 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     [navigate, api, refreshChats],
   );
+  const selectThread = async (id: string) => {
+    const chat = chats.find((item) => item.id === id);
+    const task = tasks?.find((item) => item.id === chat?.taskId);
+    if (chat?.wikiPageId == null || task === undefined) {
+      select(id);
+      return;
+    }
+    const pageId = chat.wikiPageId;
+    // タスク限定 Wiki と環境の Wiki が異なる場合は、ノートの所属先を確認する。
+    let environment = false;
+    if (
+      task.environmentWikiId !== null &&
+      task.environmentWikiId !== task.wikiId
+    ) {
+      const version = ++navigationVersion.current;
+      const page = await api.wiki.get({ id: pageId }).catch(() => undefined);
+      if (version !== navigationVersion.current) return;
+      environment = page?.wikiId === task.environmentWikiId;
+    }
+    if (!environment && task.wikiId === null) {
+      select(id);
+      return;
+    }
+    navigate(pathForWiki(task.id, pageId, environment));
+    setWikiChatRequest({ chatId: id });
+  };
   // 回答完了の通知を、開いているタブからブラウザの通知で出す。クリックでそのスレッドを開く（#495）
   useAnswerNotices(api, select);
 
@@ -838,6 +869,8 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   useEffect(() => {
     const onPopState = () => {
+      navigationVersion.current++;
+      setWikiChatRequest(undefined);
       setFocus(undefined);
       setPath(window.location.pathname);
       setSearch(window.location.search);
@@ -951,7 +984,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   // 右側のペインで開いている会話。メインの会話とともに、新しい回答の印を外す（#234）
   const [sideChatIds, setSideChatIds] = useState<string[]>([]);
   const openChatIds = [
-    showWiki ? undefined : chatViewId,
+    showWiki ? wikiChatId : chatViewId,
     ...sideChatIds,
   ].filter((id): id is string => id !== undefined);
   const unreadChatIds = new Set(
@@ -1956,7 +1989,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   wikis={wikis}
                   defaultDirectory={status?.cwd}
                   taskId={taskId}
-                  selectedId={selectedId}
+                  selectedId={showWiki ? wikiChatId : selectedId}
                   openChatIds={openChatIds}
                   openTaskId={
                     selectedId === undefined && wikiRoute === undefined
@@ -1972,7 +2005,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onNewInTask={(id) =>
                     void newChat(id).then(setFocusComposerOf)
                   }
-                  onSelect={select}
+                  onSelect={selectThread}
                   onRename={rename}
                   onDelete={remove}
                   onOpenTask={(id) => navigate(pathForTask(id))}
@@ -2320,6 +2353,8 @@ export const App = ({ api }: { api: ApiClient }) => {
                       headerActions={headerActions}
                       onOpenTask={(id) => navigate(pathForTask(id))}
                       pageId={wikiRoute.pageId}
+                      chatRequest={wikiChatRequest}
+                      onChatChange={setWikiChatId}
                       models={models}
                       hasPageChat={chats.some(
                         (chat) =>

@@ -6501,7 +6501,7 @@ test("Wiki ページから始めたスレッドに、最初の回答のあとで
   ).toBeVisible();
 });
 
-test("ノートから質問したスレッドを開くと、元のノートを示し、そこから開ける", async ({
+test("サイドバーでノートのスレッドを選ぶと本文の右に選んだ会話を開く（#828）", async ({
   page,
 }) => {
   await open(page);
@@ -6531,26 +6531,36 @@ test("ノートから質問したスレッドを開くと、元のノートを�
   // サイドチャットには出さない（見出しにノート名がある）
   await expect(side.getByRole("note", { name: "元のノート" })).toHaveCount(0);
 
-  // スレッドのタイトルが変わっても、メインで開くと元のノートが分かる
   const threads = taskItem(page, "元のノートの検証");
-  await expect(threads.getByText("保持期間は？ の論点")).toBeVisible({
-    timeout: 10_000,
-  });
-  await threads.getByText("保持期間は？ の論点").click();
+  const first = threads.getByText("保持期間は？ の論点");
+  await expect(first).toBeVisible({ timeout: 10_000 });
+  await askNoteNew(page);
+  await composer.fill("期限を過ぎたら？");
+  await composer.press("Enter");
+  const second = threads.getByText("期限を過ぎたら？ の論点");
+  await expect(second).toBeVisible({ timeout: 10_000 });
+
+  await newChat(page);
   const main = page.getByRole("region", { name: "メインのチャット" });
-  const source = main.getByRole("note", { name: "元のノート" });
-  await expect(source).toContainText(
-    "ノート データ保持方針 から質問したスレッド",
+  await expect(main).toBeVisible();
+  await first.click();
+  const body = page.getByText("保持期間は 3 年。", { exact: true });
+  await expect(body).toBeVisible();
+  await expect(side.getByText("保持期間は？", { exact: true })).toBeVisible();
+  await expect(main).toBeHidden();
+  expect((await side.boundingBox())?.x).toBeGreaterThan(
+    (await body.boundingBox())?.x ?? Infinity,
   );
 
-  // 押すと右側のペインでノートを開く
-  await source.getByRole("button", { name: "ノートを開く" }).click();
-  const pane = page.getByRole("complementary", { name: "ノート" });
-  await expect(pane.getByText("保持期間は 3 年。")).toBeVisible();
-
-  // ふつうのスレッドには出さない
-  await newChat(page);
-  await expect(main.getByRole("note", { name: "元のノート" })).toHaveCount(0);
+  await second.click();
+  await expect(
+    side.getByText("期限を過ぎたら？", { exact: true }),
+  ).toBeVisible();
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+  await second.click();
+  await expect(
+    side.getByText("期限を過ぎたら？", { exact: true }),
+  ).toBeVisible();
 });
 
 test("環境に説明を付けて、設定で確かめて変えられる（#160）", async ({

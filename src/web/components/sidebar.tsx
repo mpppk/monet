@@ -248,7 +248,6 @@ const ChatItem = ({
       >
         <span className="relative flex min-w-0 flex-1 items-center gap-2">
           {chat.wikiPageId !== null && (
-            // どのノートかは、スレッドを開くとチャットの先頭に出す
             <span
               className="shrink-0 text-muted-foreground"
               title="ノートから質問したスレッド"

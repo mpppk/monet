@@ -258,6 +258,8 @@ export const WikiView = ({
   onOpenTask,
   pageId,
   models,
+  chatRequest,
+  onChatChange,
   hasPageChat,
   onChatActivity,
   onNavigate,
@@ -302,6 +304,9 @@ export const WikiView = ({
   /** 開いているページ。undefined なら一覧。 */
   pageId: string | undefined;
   models: ModelInfo[];
+  /** サイドバーでスレッドを選ぶたびに届く。 */
+  chatRequest: { chatId: string } | undefined;
+  onChatChange: (id: string | undefined) => void;
   hasPageChat: boolean;
   onChatActivity: () => void;
   onNavigate: (pageId: string | undefined) => void;
@@ -466,6 +471,25 @@ export const WikiView = ({
           openedWikiChatId(column) !== undefined,
       ),
     );
+  useEffect(() => {
+    if (pageId === undefined || chatRequest === undefined) return;
+    const { chatId } = chatRequest;
+    openColumn(
+      [wikiChatIdentity(taskId, pageId, chatId)],
+      { kind: "chat", pageId, chatId },
+      MAIN_COLUMN,
+      { direct: true, origin: null },
+    );
+  }, [chatRequest, openColumn, pageId, taskId]);
+
+  const first = stack.columns[0];
+  const selectedChatId =
+    first?.kind === "chat" ? (first.conversationId ?? first.chatId) : undefined;
+  useEffect(() => {
+    onChatChange(selectedChatId);
+    return () => onChatChange(undefined);
+  }, [onChatChange, selectedChatId]);
+
   const currentConversationId = openedIdFor(pageId);
   const conversations = useWikiConversations(
     api,
