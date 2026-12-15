@@ -82,6 +82,8 @@ test.describe("環境の Wiki とタスク限定 Wiki の併用（#550）", () =
     await expect(
       page.getByRole("heading", { name: "デプロイ手順" }),
     ).toBeVisible();
+    // ノートを開いた直後は既定でノート一覧が折りたたまれているため展開する（#845）
+    await page.getByRole("button", { name: "ノート一覧を開く" }).click();
     const notesList = page.getByRole("navigation", { name: "ノート一覧" });
     await expect(notesList).toContainText("環境の Wiki");
 

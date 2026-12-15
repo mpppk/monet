@@ -2168,6 +2168,7 @@ test("Wiki 画面とサイドパネルのノートで、アウトラインを開
   await expect(body.getByText("二つ目の背景の本文。")).toBeInViewport();
 
   // 見出しの無いノートには出さない
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   await page
     .getByRole("list", { name: "ノート" })
     .getByText("見出しなし")
@@ -2734,7 +2735,8 @@ test("Wiki ページを作り、タスクのスレッドの回答から参照・
   await expect(page.getByText("3 つ組")).toBeVisible();
   const pageUrl = page.url();
 
-  // ページの一覧は Wiki 画面の左に出て、開いているページが分かる
+  // ページの一覧は展開すると Wiki 画面の左に出て、開いているページが分かる
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   const wikiPages = page.getByRole("list", { name: "ノート" });
   await expect(
     wikiPages.getByRole("button", { name: /関係タプル/ }),
@@ -3112,6 +3114,7 @@ test("ノートの本文の用語から、説明と同じ Wiki の別のノー�
   await expect(terms).toHaveCount(0);
 
   // 本文の選択メニューはそのまま使える
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   await page.getByRole("button", { name: "ロール" }).click();
   await expect(page.getByRole("heading", { name: "ロール" })).toBeVisible();
   await body.getByText("をまとめたもの").selectText();
@@ -7933,6 +7936,7 @@ test("Wiki ページの本文の選択範囲から、ページを作ったり引
     .filter({ hasText: "「冪等性キー」のノートを作成しました。" });
   await expect(created).toBeVisible();
   await expect(page).toHaveURL(url);
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   await expect(
     page
       .getByRole("navigation", { name: "ノート一覧" })
