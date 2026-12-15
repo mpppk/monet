@@ -9525,6 +9525,31 @@ test("ルーティンのスレッドだけを左ペインから隠し、保存�
   await expect(tree).not.toContainText("毎朝のレポート");
 });
 
+test("絞り込み中も未所属のスレッドを折りたたんで開き直せる（#822）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  await send(page, "折りたたみの確認");
+  await idle(page);
+  await openFilterForm(page);
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await addFilterRule(filter, "スレッドの状態", "回答完了・既読");
+  await page.keyboard.press("Escape");
+  const nav = page.getByRole("navigation", { name: "スレッド一覧" });
+  const toggle = nav.getByRole("button", {
+    name: "未所属のスレッド",
+    exact: true,
+  });
+  const child = nav.getByText("折りたたみの確認", { exact: true });
+  await expect(child).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(child).toHaveCount(0);
+  await toggle.click();
+  await expect(child).toBeVisible();
+});
+
 test("所属元で未所属を除外し、再読み込みとリセット後の表示を確認する", async ({
   page,
 }) => {

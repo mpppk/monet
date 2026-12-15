@@ -1081,12 +1081,12 @@ export const Sidebar = ({
       </ul>
     );
 
-  /** タスクのスレッド一覧を開いているか（絞り込み中に閉じたものは閉じたまま。#382）。 */
-  const isTaskOpen = (key: string) =>
+  /** スレッド一覧を開いているか（絞り込み中に閉じたものは閉じたまま。#382）。 */
+  const isThreadListOpen = (key: string) =>
     isExpanded(expanded, key) ||
     (threadFiltering && !expanded[`${FILTER_COLLAPSED_PREFIX}${key}`]);
-  /** タスクのスレッド一覧をまとめて開閉する（個別の開閉と同じく保存する。#382）。 */
-  const setTasksOpen = (keys: readonly string[], open: boolean) => {
+  /** スレッド一覧をまとめて開閉する（個別の開閉と同じく保存する。#382）。 */
+  const setThreadListsOpen = (keys: readonly string[], open: boolean) => {
     setExpanded((current) => {
       const next = { ...current };
       for (const key of keys) {
@@ -1099,7 +1099,8 @@ export const Sidebar = ({
       return next;
     });
   };
-  const toggleTask = (key: string) => setTasksOpen([key], !isTaskOpen(key));
+  const toggleThreadList = (key: string) =>
+    setThreadListsOpen([key], !isThreadListOpen(key));
   // コマンドパレットの一括開閉（#382）。対象は、いまの絞り込みで出すスレッドがあるタスク
   // （まとめ方によらず。タグごとに複数のグループに出るタスクも、開閉は 1 つを共有する）
   const taskToggleRef = useRef<() => TaskThreadToggleTarget>(undefined);
@@ -1113,8 +1114,8 @@ export const Sidebar = ({
     ];
     return {
       total: keys.length,
-      openCount: keys.filter(isTaskOpen).length,
-      setAll: (open) => setTasksOpen(keys, open),
+      openCount: keys.filter(isThreadListOpen).length,
+      setAll: (open) => setThreadListsOpen(keys, open),
     };
   };
   useEffect(
@@ -1135,7 +1136,7 @@ export const Sidebar = ({
     const threads = threadsOf(item.id);
     // 表示するスレッドが無いタスクは開閉しない（矢印も出さない。#312）
     const expandable = threads.length > 0;
-    const open = expandable && isTaskOpen(key);
+    const open = expandable && isThreadListOpen(key);
     // 畳んでいる間は、隠れたスレッド（分岐を含む）の生成中をタスクの行に 1 つだけ出す（#323）
     const runningWhileCollapsed =
       !open &&
@@ -1254,7 +1255,7 @@ export const Sidebar = ({
           level={level}
           expanded={open}
           expandable={expandable}
-          onToggle={() => toggleTask(key)}
+          onToggle={() => toggleThreadList(key)}
           // 名前を押すとタスクの概要を開く（開閉の状態は変えない。#312）
           onOpen={() => onOpenTask(item.id)}
           icon={
@@ -1458,9 +1459,7 @@ export const Sidebar = ({
     );
   });
 
-  const unassignedOpen =
-    isExpanded(expanded, "unassigned") ||
-    (threadFiltering && unassignedThreads.length > 0);
+  const unassignedOpen = isThreadListOpen("unassigned");
 
   return (
     <aside
@@ -1795,7 +1794,7 @@ export const Sidebar = ({
                 <TreeRow
                   level={0}
                   expanded={unassignedOpen}
-                  onToggle={() => toggle("unassigned")}
+                  onToggle={() => toggleThreadList("unassigned")}
                   icon={<MessagesSquare aria-hidden />}
                   label="未所属のスレッド"
                   actions={
