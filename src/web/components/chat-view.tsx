@@ -2738,6 +2738,9 @@ export const ChatView = ({
         {...(branchFrom === message.id ? { "data-branch-origin": "" } : {})}
         className={cn(
           "rounded-lg transition-shadow",
+          // 最後の質問はターン内で上端に残す。長文でも回答を読む領域を確保する。
+          index === lastQuestionIndex &&
+            "sticky top-0 z-10 max-h-[30cqh] overflow-y-auto rounded-none bg-background py-2",
           // 新しい分岐の起点の回答（#242）
           branchFrom === message.id &&
             "outline-2 outline-sky-500/60 outline-dashed outline-offset-4",
@@ -3391,7 +3394,7 @@ export const ChatView = ({
         <div
           ref={transcript}
           className={cn(
-            "flex-1 overflow-y-auto",
+            "flex-1 overflow-y-auto [container-type:size]",
             onSideQuote && "cursor-pointer",
           )}
           onMouseMove={(event) => {
