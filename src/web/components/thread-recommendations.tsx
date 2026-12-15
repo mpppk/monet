@@ -11,6 +11,7 @@ import {
   TextCursorInput,
 } from "lucide-react";
 import { useContext, useEffect, useId, useState } from "react";
+import { normalizeInlineMarkdown } from "../../chat/clarification-questions.ts";
 import type { RecommendedAction } from "../../db/schema.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { hasShortcutModifier, MODIFIER_LABEL } from "../lib/shortcut.ts";
@@ -96,14 +97,35 @@ export const ThreadRecommendedActions = ({
     answerId: string;
     questions: Question[];
   }>();
-  const [openAnswerId, setOpenAnswerId] = useState<string>();
+  const [opened, setOpened] = useState<typeof clarification>();
   const [submittedAnswerId, setSubmittedAnswerId] = useState<string>();
-  const pendingClarification =
+  const current =
     clarification !== undefined &&
     clarification.answerId === clarificationAnswerId &&
     clarification.questions.length > 0 &&
     clarificationAnswerId !== submittedAnswerId
       ? clarification
+      : undefined;
+
+  // 回答中に推奨アクションが届いても、入力を始めた質問は残す。
+  const editing = opened !== undefined && opened.answerId === current?.answerId;
+  const matched = new Set<string>();
+  const questions = current?.questions.filter(({ question }) => {
+    if (!enabled) return true;
+    const text = normalizeInlineMarkdown(question);
+    const action = actions.find(
+      (candidate) =>
+        candidate.clarification &&
+        normalizeInlineMarkdown(candidate.clarification) === text,
+    );
+    if (!action) return true;
+    matched.add(action.id);
+    return false;
+  });
+  const pendingClarification = editing
+    ? opened
+    : current && questions?.length
+      ? { ...current, questions }
       : undefined;
 
   useEffect(() => {
@@ -264,7 +286,7 @@ export const ThreadRecommendedActions = ({
             size="sm"
             variant="outline"
             className="shrink-0"
-            onClick={() => setOpenAnswerId(pendingClarification.answerId)}
+            onClick={() => setOpened(pendingClarification)}
           >
             確認事項に回答する
           </Button>
@@ -272,9 +294,9 @@ export const ThreadRecommendedActions = ({
       )}
       {pendingClarification !== undefined && (
         <Dialog
-          open={openAnswerId === pendingClarification.answerId}
+          open={editing}
           onOpenChange={(open) => {
-            if (!open) setOpenAnswerId(undefined);
+            if (!open) setOpened(undefined);
           }}
           title="AIからの確認事項"
           description="すべての回答をまとめて、この会話に1件のメッセージとして送信します。"
@@ -284,7 +306,7 @@ export const ThreadRecommendedActions = ({
             questions={pendingClarification.questions}
             clarification
             dismissLabel="閉じる"
-            onDismiss={async () => setOpenAnswerId(undefined)}
+            onDismiss={async () => setOpened(undefined)}
             onAnswer={async (answers) => {
               const message = pendingClarification.questions
                 .map(
@@ -295,7 +317,7 @@ export const ThreadRecommendedActions = ({
                 .join("\n\n");
               await onClarify(message, pendingClarification.answerId);
               setSubmittedAnswerId(pendingClarification.answerId);
-              setOpenAnswerId(undefined);
+              setOpened(undefined);
             }}
           />
         </Dialog>
@@ -347,6 +369,13 @@ export const ThreadRecommendedActions = ({
                 key={action.id}
                 className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5"
               >
+                {matched.has(action.id) && (
+                  <MessageCircleQuestion
+                    className="size-4 shrink-0 text-sky-600"
+                    role="img"
+                    aria-label="AIからの確認事項"
+                  />
+                )}
                 <RecommendedActionTitle action={action} />
                 <Button
                   type="button"
