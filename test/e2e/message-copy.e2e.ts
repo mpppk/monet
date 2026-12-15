@@ -26,7 +26,42 @@ test("質問と回答の本文全体をコピーできる（#725）", async ({
   await composer.press("Enter");
   await expect(main.getByText("太字", { exact: true })).toBeVisible();
 
-  await main.getByRole("button", { name: "質問をコピー" }).click();
+  const userMessage = main.locator("[data-user-message]");
+  const copyQuestionButton = userMessage.getByRole("button", {
+    name: "質問をコピー",
+  });
+  const effectiveOpacity = (locator: typeof copyQuestionButton) =>
+    locator.evaluate((el) => {
+      let opacity = 1;
+      for (
+        let cur: Element | null = el;
+        cur !== null;
+        cur = cur.parentElement
+      ) {
+        opacity *= Number(getComputedStyle(cur).opacity);
+      }
+      return opacity;
+    });
+
+  // hover する前は非表示（opacity 0）で、hover すると質問の左側に表示され、ポインタを外すと戻る（#841）
+  await expect.poll(() => effectiveOpacity(copyQuestionButton)).toBe(0);
+  await userMessage.hover();
+  await expect.poll(() => effectiveOpacity(copyQuestionButton)).toBe(1);
+  const copyBox = await copyQuestionButton.boundingBox();
+  const editBox = await userMessage
+    .getByRole("button", { name: "この発話を編集" })
+    .boundingBox();
+  const bubbleBox = await userMessage.getByText(question).boundingBox();
+  if (copyBox === null || editBox === null || bubbleBox === null) {
+    throw new Error("質問とアクションボタンの位置を取得できませんでした");
+  }
+  expect(copyBox.x + copyBox.width).toBeLessThanOrEqual(bubbleBox.x);
+  expect(editBox.x + editBox.width).toBeLessThanOrEqual(bubbleBox.x);
+  await composer.hover();
+  await expect.poll(() => effectiveOpacity(copyQuestionButton)).toBe(0);
+
+  await userMessage.hover();
+  await copyQuestionButton.click();
   await expect(main.getByText("コピーしました", { exact: true })).toBeVisible();
   expect(await clipboard()).toBe(question);
 
