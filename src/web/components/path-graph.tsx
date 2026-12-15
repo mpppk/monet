@@ -141,6 +141,7 @@ export const PathGraph = ({
           ...items.filter((item) => item.branchEdge === true || !item.onPath),
           ...items.filter((item) => item.branchEdge !== true && item.onPath),
         ].map((item) => {
+          if (item.kind === "root") return null;
           const row = rowOf.get(item.key) ?? 0;
           const parentRow =
             item.parentKey === undefined ? 0 : (rowOf.get(item.parentKey) ?? 0);
