@@ -5,6 +5,19 @@ import { expect, type Locator, type Page, test } from "./fixtures.ts";
 
 const TOKEN = "e2e-token";
 
+const unreadCount = async (page: Page, titles: string[]) => {
+  const response = await page.request.post("/orpc/chats/list", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: { json: {} },
+  });
+  expect(response.ok()).toBe(true);
+  const { json } = (await response.json()) as {
+    json: { title: string; unreadToken?: string }[];
+  };
+  return json.filter((chat) => titles.includes(chat.title) && chat.unreadToken)
+    .length;
+};
+
 const open = async (page: Page) => {
   await page.goto(`/#token=${TOKEN}`);
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
@@ -10250,34 +10263,12 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   // 回答が終わると未読として出続け、開いて既読になっても開いている間は一覧に残り、離れると消える（#466）
   await expect(thread("ゆっくり未読にする")).toBeVisible();
   await expect
-    .poll(
-      () =>
-        page.evaluate(
-          () =>
-            (
-              JSON.parse(
-                localStorage.getItem("monet.unreadChats") ?? "[]",
-              ) as unknown[]
-            ).length,
-        ),
-      { timeout: 15_000 },
-    )
+    .poll(() => unreadCount(page, ["ゆっくり未読にする"]), { timeout: 15_000 })
     .toBeGreaterThan(0);
   await expect(thread("ゆっくり未読にする")).toBeVisible();
   await thread("ゆっくり未読にする").click();
   await expect(thread("ゆっくり未読にする")).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            JSON.parse(
-              localStorage.getItem("monet.unreadChats") ?? "[]",
-            ) as unknown[]
-          ).length,
-      ),
-    )
-    .toBe(0);
+  await expect.poll(() => unreadCount(page, ["ゆっくり未読にする"])).toBe(0);
   await expect(thread("ゆっくり未読にする")).toBeVisible();
   // 別の画面へ離れると、既読なので一覧から消える
   await taskRow(page, "開発").click();
@@ -12554,18 +12545,9 @@ test("左ペインの絞り込みで、開いているスレッドは既読や�
   await openTask(page, "未読残しA");
   await finishEditing(page);
   await expect
-    .poll(
-      () =>
-        page.evaluate(
-          () =>
-            (
-              JSON.parse(
-                localStorage.getItem("monet.unreadChats") ?? "[]",
-              ) as unknown[]
-            ).length,
-        ),
-      { timeout: 15_000 },
-    )
+    .poll(() => unreadCount(page, ["ゆっくり未読A", "ゆっくり未読B"]), {
+      timeout: 15_000,
+    })
     .toBeGreaterThanOrEqual(2);
 
   // 「スレッドの状態 = 回答完了・未読」で絞り込む

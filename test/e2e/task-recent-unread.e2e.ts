@@ -64,13 +64,17 @@ test("タスク概要はアーカイブ済みを含めて未読をすべて優�
     "告知文を確認する",
     "公開前の確認項目をまとめる",
   ];
-  const unreadIds = [branch, archived];
-  for (const title of unreadTitles) unreadIds.push(await start(title));
+  for (const title of unreadTitles) await start(title);
   const readTitles = ["日程を決める", "公開日を共有する"] as const;
-  for (const title of readTitles) await start(title);
-  await page.addInitScript((ids) => {
-    localStorage.setItem("monet.unreadChats", JSON.stringify(ids));
-  }, unreadIds);
+  for (const id of [
+    root,
+    await start(readTitles[0]),
+    await start(readTitles[1]),
+  ]) {
+    const { chat } = await api.chats.get({ id });
+    if (!chat.unreadToken) throw new Error("未読の回答がありません");
+    await api.chats.markRead({ id, token: chat.unreadToken });
+  }
 
   await page.goto(`${pathForTask(task.id)}#token=e2e-token`);
   const section = page.getByRole("region", { name: "最近のスレッド" });

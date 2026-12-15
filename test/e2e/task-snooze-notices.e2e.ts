@@ -57,17 +57,25 @@ test("満了で一覧に戻ったタスクにドットを出し、確認済み�
   const task = await post<TaskDto>(page, "tasks/create", {
     name: "リリース手順を確認",
   });
-  const chat = await post<{ id: string }>(page, "chats/create", {
+  const chat = await post<{ chatId: string }>(page, "chats/start", {
     taskId: task.id,
+    chatId: crypto.randomUUID(),
+    message: {
+      id: crypto.randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "切り戻し手順の調査" }],
+    },
   });
-  await post(page, "chats/rename", {
-    id: chat.id,
-    title: "切り戻し手順の調査",
-  });
-  await page.evaluate(
-    (id) => localStorage.setItem("monet.unreadChats", JSON.stringify([id])),
-    chat.id,
-  );
+  await expect
+    .poll(async () => {
+      const chats = await post<{ id: string; unreadToken?: string }[]>(
+        page,
+        "chats/list",
+        {},
+      );
+      return Boolean(chats.find((c) => c.id === chat.chatId)?.unreadToken);
+    })
+    .toBe(true);
   await snooze(page, task, "needs_review");
   await filterBy(page, ["not_started", "needs_review"]);
   const row = rowFor(page, task);
