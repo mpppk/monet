@@ -1,9 +1,10 @@
-import { X } from "lucide-react";
+import { Filter, X } from "lucide-react";
 import {
   type ComponentProps,
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -1144,6 +1145,9 @@ export const ChatWorkspace = ({
     }
   });
   const [showTaskThreads, setShowTaskThreads] = useState(true);
+  const [showArchived, setShowArchived] = useState(false);
+  const [showGraphFilters, setShowGraphFilters] = useState(false);
+  const graphFiltersId = useId();
   const [forkPoints, setForkPoints] = useState<GroupForkPoint[]>([]);
   const openGraph = useCallback((currentKey: string) => {
     setGraphDialog({ open: true, current: currentKey });
@@ -1170,12 +1174,15 @@ export const ChatWorkspace = ({
         ? taskGroups.filter(
             (group) =>
               group.primary.taskId === liveChat.taskId &&
-              group.groupId !== liveChat.groupId,
+              group.groupId !== liveChat.groupId &&
+              (showArchived ||
+                group.branches.every((chat) => chat.archivedAt === null)),
           )
         : [],
     [
       graphDialog.open,
       showTaskThreads,
+      showArchived,
       liveChat.taskId,
       liveChat.groupId,
       taskGroups,
@@ -1225,6 +1232,7 @@ export const ChatWorkspace = ({
     columns: graphColumns,
     points: forkPoints,
     showForkPoints,
+    showArchived,
   });
   // 他のスレッドは独立した木として並べ、サイドカラムは現在のスレッドだけに出す。
   for (const group of otherThreads) {
@@ -1234,11 +1242,16 @@ export const ChatWorkspace = ({
       columns: [],
       points: forkPoints,
       showForkPoints,
+      showArchived,
     });
     conversationGraph.items.push(graph.root, ...graph.items);
     for (const [key, target] of graph.targets)
       conversationGraph.targets.set(key, target);
   }
+  const graphFilterCustomized =
+    showArchived ||
+    !showForkPoints ||
+    (liveChat.taskId !== null && !showTaskThreads);
   const selectGraphNode = (key: string) => {
     const destination = conversationGraph.targets.get(key);
     if (destination === undefined) return;
@@ -1392,9 +1405,10 @@ export const ChatWorkspace = ({
       )}
       <PathGraphDialog
         open={graphDialog.open}
-        onOpenChange={(open) =>
-          setGraphDialog((current) => ({ ...current, open }))
-        }
+        onOpenChange={(open) => {
+          setGraphDialog((current) => ({ ...current, open }));
+          if (!open) setShowGraphFilters(false);
+        }}
         title="分岐・経路グラフ"
         help="会話の分岐をスレッドごとに表示します。今開いているスレッドにはサイドカラムの経路も表示します。強調された線は表示中の経路です。破線は直近で閉じたノートやサイドチャット（最大5件）です。選ぶと右側のペインで開き直せます。サイドチャットの印が付いた会話を選ぶと、右側のペインに移動します。ノードを選ぶと、対応する会話・分岐元の回答・カラムへ移動します。"
         listLabel="経路のグラフ"
@@ -1405,40 +1419,76 @@ export const ChatWorkspace = ({
           graphDialog.current
         }
         onSelect={selectGraphNode}
+        headerAction={
+          <Button
+            type="button"
+            variant={showGraphFilters ? "secondary" : "ghost"}
+            size="icon"
+            className="relative size-8"
+            aria-label="表示フィルタ"
+            title="表示フィルタ"
+            aria-expanded={showGraphFilters}
+            aria-controls={showGraphFilters ? graphFiltersId : undefined}
+            onClick={() => setShowGraphFilters((open) => !open)}
+          >
+            <Filter className="size-4" aria-hidden />
+            {graphFilterCustomized && (
+              <span
+                aria-hidden
+                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
+              />
+            )}
+          </Button>
+        }
         controls={
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {liveChat.taskId !== null && (
+          showGraphFilters ? (
+            <div
+              id={graphFiltersId}
+              className="flex flex-col gap-2 rounded-md border bg-muted/30 px-3 py-2.5"
+            >
+              {liveChat.taskId !== null && (
+                <label className="flex w-fit items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={showTaskThreads}
+                    onChange={(event) =>
+                      setShowTaskThreads(event.currentTarget.checked)
+                    }
+                  />
+                  タスクの全スレッドを表示
+                </label>
+              )}
               <label className="flex w-fit items-center gap-2 text-sm">
                 <input
                   type="checkbox"
-                  checked={showTaskThreads}
+                  checked={showForkPoints}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setShowForkPoints(checked);
+                    try {
+                      localStorage.setItem(
+                        SHOW_FORK_POINTS_KEY,
+                        checked ? "1" : "0",
+                      );
+                    } catch {
+                      // 保存できない環境でも開いているグラフは切り替えられる。
+                    }
+                  }}
+                />
+                分岐点を表示
+              </label>
+              <label className="flex w-fit items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={showArchived}
                   onChange={(event) =>
-                    setShowTaskThreads(event.currentTarget.checked)
+                    setShowArchived(event.currentTarget.checked)
                   }
                 />
-                タスクの全スレッドを表示
+                アーカイブ済みのスレッドと分岐も表示する
               </label>
-            )}
-            <label className="flex w-fit items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={showForkPoints}
-                onChange={(event) => {
-                  const checked = event.currentTarget.checked;
-                  setShowForkPoints(checked);
-                  try {
-                    localStorage.setItem(
-                      SHOW_FORK_POINTS_KEY,
-                      checked ? "1" : "0",
-                    );
-                  } catch {
-                    // 保存できない環境でも開いているグラフは切り替えられる。
-                  }
-                }}
-              />
-              分岐点を表示
-            </label>
-          </div>
+            </div>
+          ) : undefined
         }
       />
     </>

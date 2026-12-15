@@ -40,12 +40,14 @@ export const buildConversationGraph = ({
   columns,
   points,
   showForkPoints = true,
+  showArchived = false,
 }: {
   chats: readonly ChatDto[];
   currentChat: ChatDto;
   columns: readonly ConversationGraphColumn[];
   points: readonly GroupForkPoint[];
   showForkPoints?: boolean;
+  showArchived?: boolean;
 }): {
   root: PathGraphItem;
   items: PathGraphItem[];
@@ -78,7 +80,7 @@ export const buildConversationGraph = ({
     if (
       column.closed &&
       (id === currentChat.id ||
-        byId.get(id)?.branchArchivedAt !== null ||
+        (!showArchived && byId.get(id)?.branchArchivedAt !== null) ||
         sideByChat.has(id))
     )
       continue;
@@ -112,10 +114,12 @@ export const buildConversationGraph = ({
     else list.push(column);
   }
 
-  // 表示する会話を決める（非アーカイブ・現在表示中・カラム起点、およびそれらの祖先）
+  // 表示する会話を決める（非アーカイブ・現在表示中・カラム起点、およびそれらの祖先。
+  // showArchived が true のときはアーカイブ済みの分岐もすべて表示する）
   const visibleChats = new Set<string>();
   for (const chat of byId.values()) {
     if (
+      !showArchived &&
       chat.branchArchivedAt !== null &&
       chat.id !== currentChat.id &&
       !chatsWithColumns.has(chat.id)
@@ -195,7 +199,9 @@ export const buildConversationGraph = ({
       label: side?.label ?? label,
       onPath: activeOriginChats.has(chat.id) || highlighted.has(chat.id),
       branchEdge: !isRoot && !highlighted.has(chat.id),
-      archived: chat.branchArchivedAt !== null,
+      archived: isRoot
+        ? chat.archivedAt !== null || chat.branchArchivedAt !== null
+        : chat.branchArchivedAt !== null,
       closed:
         side?.closed &&
         !highlighted.has(chat.id) &&

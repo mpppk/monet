@@ -10,6 +10,7 @@ export const Dialog = ({
   title,
   description,
   help,
+  headerAction,
   trigger,
   children,
   className,
@@ -20,6 +21,8 @@ export const Dialog = ({
   description?: ReactNode;
   /** 機能の説明。確認や警告には description を使う。 */
   help?: ReactNode;
+  /** タイトル行の右端に置く操作ボタン。 */
+  headerAction?: ReactNode;
   /** ダイアログを開くボタン。閉じるとフォーカスがここに戻る。 */
   trigger?: ReactNode;
   children?: ReactNode;
@@ -61,6 +64,11 @@ export const Dialog = ({
             </DialogPrimitive.Title>
             {help !== undefined && (
               <HelpTooltip label={title}>{help}</HelpTooltip>
+            )}
+            {headerAction !== undefined && (
+              <div className="ml-auto flex items-center gap-1">
+                {headerAction}
+              </div>
             )}
           </div>
           {description !== undefined && (
