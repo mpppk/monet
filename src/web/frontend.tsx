@@ -37,8 +37,9 @@ const render = (access: Access) =>
   access.kind === "missing" ? (
     <div className="flex h-full items-center justify-center p-8 text-center">
       <p>
-        アクセス用のトークンがありません。ターミナルに表示された URL
-        から開いてください。
+        {location.protocol === "https:"
+          ? "接続が解除されました。PC のモバイルアクセス設定から新しい QR コードを読み取ってください。"
+          : "アクセス用のトークンがありません。ターミナルに表示された URL から開いてください。"}
       </p>
     </div>
   ) : (

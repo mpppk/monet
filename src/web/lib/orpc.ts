@@ -13,6 +13,12 @@ export const createApiClient = (token: string | undefined): ApiClient =>
   createORPCClient(
     new RPCLink({
       url: `${window.location.origin}/orpc`,
+      fetch: async (request, init) => {
+        const response = await fetch(request, init);
+        if (response.status === 401 && location.protocol === "https:")
+          location.reload();
+        return response;
+      },
       headers: (): Record<string, string> =>
         token === undefined ? {} : { authorization: `Bearer ${token}` },
     }),

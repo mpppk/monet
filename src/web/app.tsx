@@ -58,6 +58,7 @@ import {
 } from "./components/command-palette.tsx";
 import type { EnvironmentInput } from "./components/environment-dialogs.tsx";
 import { EvaluationCaseList } from "./components/evaluation-cases.tsx";
+import { MobileDialog } from "./components/mobile-dialog.tsx";
 import { PaneResizer } from "./components/pane-resizer.tsx";
 import {
   type FeedbackListScope,
@@ -205,7 +206,10 @@ const ClaudeStatusBadge = ({ status }: { status: Status | undefined }) => {
 const SIDEBAR_KEY = "cc-manabu.sidebarOpen";
 
 /** サイドバーを開いているか（ブラウザに覚える。既定は開く）。 */
+const isMobileScreen = () =>
+  location.protocol === "https:" && window.innerWidth < 640;
 const loadSidebarOpen = (): boolean => {
+  if (isMobileScreen()) return location.pathname === "/";
   try {
     return localStorage.getItem(SIDEBAR_KEY) !== "0";
   } catch {
@@ -409,6 +413,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const chatDefaults = useChatDefaultsState(api);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [routineId, setRoutineId] = useState<string>();
   const [routines, setRoutines] = useState<
@@ -438,6 +443,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   // 左サイドバーの幅（#185）。保存していなければ既定の幅で開き、画面の幅に収めて表示する
   const [savedSidebarWidth, setSavedSidebarWidth] = useState(loadSidebarWidth);
   const viewportWidth = useViewportWidth();
+  const mobileScreen = location.protocol === "https:" && viewportWidth < 640;
   // 右側のペインを開いている間は、メインと右側のペインの操作に必要な幅を残す（#209）
   const reservedMainWidth = useReservedMainWidth();
   const sidebarReserved =
@@ -777,6 +783,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       state?: { returnTo?: string; noteSource?: WikiPaneOpenSource },
     ) => {
       setFocus(undefined);
+      if (isMobileScreen()) setSidebarOpen(false);
       if (window.location.pathname !== next) {
         window.history.pushState(state ?? null, "", next);
       }
@@ -1893,11 +1900,21 @@ export const App = ({ api }: { api: ApiClient }) => {
         <TaskLinksContext.Provider value={taskLinks}>
           <TagsContext.Provider value={tagList}>
             <RecommendationFeedbackContext.Provider value={openFeedbackList}>
-              <div className="flex h-full">
+              <div
+                className={
+                  mobileScreen
+                    ? "flex h-full [&>#sidebar]:fixed [&>#sidebar]:inset-y-0 [&>#sidebar]:left-0 [&>#sidebar]:z-40"
+                    : "flex h-full"
+                }
+              >
                 <Sidebar
                   id="sidebar"
                   hidden={!sidebarOpen}
-                  width={sidebarWidth}
+                  width={
+                    mobileScreen
+                      ? Math.min(viewportWidth - 48, 320)
+                      : sidebarWidth
+                  }
                   chats={listedChats(chats, selectedId)}
                   tasks={tasks ?? []}
                   snoozeNoticesReady={tasks !== undefined && chatsLoaded}
@@ -1980,6 +1997,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetWikiMode={setWikiMode}
                   onOpenTaskList={() => navigate(TASK_LIST_PATH)}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
+                  onOpenMobile={() => setMobileOpen(true)}
                   routines={routines}
                   onOpenRoutines={(id) => {
                     setRoutineId(id);
@@ -1995,7 +2013,15 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onOpenSearchHit={openSearchHit}
                   request={sidebarRequest}
                 />
-                {sidebarOpen && (
+                {sidebarOpen && mobileScreen && (
+                  <button
+                    type="button"
+                    aria-label="会話に戻る"
+                    className="fixed inset-0 z-30 bg-black/30"
+                    onClick={toggleSidebar}
+                  />
+                )}
+                {sidebarOpen && !mobileScreen && (
                   <PaneResizer
                     side="left"
                     label="サイドバーの幅"
@@ -2103,9 +2129,14 @@ export const App = ({ api }: { api: ApiClient }) => {
                         ref={setHeaderActions}
                         className="flex items-center gap-1 empty:hidden"
                       />
-                      <ClaudeStatusBadge status={status} />
+                      {!mobileScreen && <ClaudeStatusBadge status={status} />}
                     </div>
                   </header>
+                  {mobileScreen && (
+                    <div className="px-2 break-words empty:hidden">
+                      <ClaudeStatusBadge status={status} />
+                    </div>
+                  )}
                   {workspace !== undefined && (
                     <div
                       className={showWiki ? "hidden" : "flex min-h-0 flex-1"}
@@ -2381,6 +2412,9 @@ export const App = ({ api }: { api: ApiClient }) => {
                 models={models}
                 onOpenChat={openSearchHit}
               />
+              {mobileOpen && (
+                <MobileDialog api={api} close={() => setMobileOpen(false)} />
+              )}
               <GeneralSettingsDialog
                 open={settingsOpen}
                 onClose={() => {
