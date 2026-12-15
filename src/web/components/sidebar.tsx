@@ -239,7 +239,10 @@ const ChatItem = ({
           const span = labelRef.current;
           if (span) setTruncated(span.scrollWidth > span.clientWidth);
         }}
-        onClick={onSelect}
+        onClick={() => {
+          setTruncated(false);
+          onSelect();
+        }}
         aria-current={selected ? "page" : undefined}
       >
         <span className="relative flex min-w-0 flex-1 items-center gap-2">

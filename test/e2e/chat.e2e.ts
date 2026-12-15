@@ -187,13 +187,18 @@ test("ヘッダとサイドバーで省略されたスレッド名にホバー�
   await expect(tooltip).toHaveText(longTitle);
 
   const sidebar = page.getByRole("navigation", { name: "スレッド一覧" });
-  await sidebar.getByText(longTitle, { exact: true }).hover();
+  const longLabel = sidebar.getByText(longTitle, { exact: true });
+  await longLabel.hover();
   await expect(tooltip).toBeHidden();
   const sidebarTooltip = page
     .getByRole("tooltip")
     .filter({ hasText: longTitle });
   await expect(sidebarTooltip).toBeVisible();
   await page.mouse.move(900, 500);
+  await expect(sidebarTooltip).toHaveCount(0);
+  await longLabel.hover();
+  await expect(sidebarTooltip).toBeVisible();
+  await longLabel.click();
   await expect(sidebarTooltip).toHaveCount(0);
   await sidebar.getByText("短いスレッド名", { exact: true }).hover();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
