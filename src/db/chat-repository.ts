@@ -1080,10 +1080,12 @@ export const createChatRepository = (db: Db) => {
 
     /**
      * メッセージを末尾に追加する。同じ id があれば内容を更新する（生成中の assistant メッセージの保存に使う）。
+     * titleIfEmpty を指定した場合は、空のスレッドタイトルも同じトランザクションで設定する。
      */
     saveMessage: (
       chatId: string,
       message: NewMessage,
+      titleIfEmpty?: string,
     ): Result.Result<MessageRow, DatabaseError> =>
       run(() =>
         db.transaction((tx) => {
@@ -1122,6 +1124,16 @@ export const createChatRepository = (db: Db) => {
             .set({ updatedAt: new Date() })
             .where(eq(chats.id, chatId))
             .run();
+          if (titleIfEmpty !== undefined) {
+            const group = tx
+              .select({ groupId: chats.groupId })
+              .from(chats)
+              .where(eq(chats.id, chatId));
+            tx.update(chats)
+              .set({ title: titleIfEmpty })
+              .where(and(inArray(chats.groupId, group), eq(chats.title, "")))
+              .run();
+          }
           return saved;
         }),
       ),
