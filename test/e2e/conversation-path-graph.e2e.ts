@@ -219,8 +219,19 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   ]);
   expect(branchClass).toBe(hiddenClass);
 
+  const filterButton = dialog.getByRole("button", { name: "表示フィルタ" });
   const showForkPoints = dialog.getByRole("checkbox", { name: "分岐点を表示" });
+  const allThreads = dialog.getByRole("checkbox", {
+    name: "タスクの全スレッドを表示",
+  });
+  const showArchived = dialog.getByRole("checkbox", {
+    name: "アーカイブ済みのスレッドと分岐も表示する",
+  });
+  await expect(showForkPoints).toHaveCount(0);
+  await filterButton.click();
+  await expect(allThreads).toBeChecked();
   await expect(showForkPoints).toBeChecked();
+  await expect(showArchived).not.toBeChecked();
   await showForkPoints.uncheck();
   await expect(graphList.locator('[data-graph-kind="fork"]')).toHaveCount(0);
   await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
@@ -235,6 +246,8 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page
     .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
     .click();
+  await expect(showForkPoints).toHaveCount(0);
+  await filterButton.click();
   await expect(showForkPoints).not.toBeChecked();
   await showForkPoints.check();
   await expect(rootForkNode).toBeVisible();
@@ -249,6 +262,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page
     .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
     .click();
+  await filterButton.click();
   await showForkPoints.uncheck();
   await branchANode.click();
   await expect(page).toHaveURL(branchAUrl);
@@ -269,6 +283,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
   await expect(dialog).toBeVisible();
+  await filterButton.click();
   await expect(showForkPoints).not.toBeChecked();
   const sideChatNode = graphList
     .locator('[data-graph-kind="side-chat"]', { hasText: "会話「認可 とは」" })
@@ -286,6 +301,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await palette.getByRole("combobox").fill("分岐・経路グラフ");
   await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
   await expect(dialog).toBeVisible();
+  await filterButton.click();
   await expect(showForkPoints).not.toBeChecked();
   await expect(hiddenWikiRoll).toHaveAttribute("aria-current", "location");
   await showForkPoints.check();
@@ -344,9 +360,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await page.keyboard.press("ControlOrMeta+k");
   await palette.getByRole("combobox").fill("分岐・経路グラフ");
   await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
-  const allThreads = dialog.getByRole("checkbox", {
-    name: "タスクの全スレッドを表示",
-  });
+  await filterButton.click();
   await expect(allThreads).toBeChecked();
   await expect(rootNode).toHaveCount(2);
   await expect(rootNode.first()).toHaveAttribute("aria-current", "location");
@@ -357,4 +371,36 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await allThreads.check();
   await branchAChildNode.click();
   await expect(page).toHaveURL(branchAChildUrl);
+
+  // 分岐と別スレッドをアーカイブし、デフォルトでは非表示・チェックで表示されることを確認する。
+  await branchMenuTrigger.click();
+  await page
+    .getByRole("button", { name: "「分岐Aの深掘り」をアーカイブ" })
+    .click();
+  await expect(page).toHaveURL(rootUrl);
+
+  const otherThreadRow = taskRow
+    .locator("li")
+    .filter({ hasText: "別のスレッドの質問" })
+    .first();
+  await otherThreadRow.hover();
+  await otherThreadRow
+    .getByRole("button", { name: /「.*別のスレッドの質問.*」をアーカイブ/ })
+    .click();
+  await expect(otherThreadRow).toHaveCount(0);
+
+  await openGraph();
+  await expect(rootNode).toHaveCount(1);
+  await expect(branchAChildNode).toHaveCount(0);
+  await filterButton.click();
+  await expect(showArchived).not.toBeChecked();
+  await showArchived.check();
+  await expect(rootNode).toHaveCount(2);
+  await expect(
+    graphList.locator('[data-graph-kind="root"]', {
+      hasText: "別のスレッドの質問",
+    }),
+  ).toContainText("アーカイブ済み");
+  await expect(branchAChildNode).toBeVisible();
+  await expect(branchAChildNode).toContainText("アーカイブ済み");
 });

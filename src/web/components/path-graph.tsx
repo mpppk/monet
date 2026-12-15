@@ -28,8 +28,9 @@ export type PathGraphItem = {
    * サイドカラムの経路は false/undefined で、onPath に応じて強調表示する。
    */
   branchEdge?: boolean | undefined;
-  /** アーカイブ済みの分岐か。 */
+  /** 直近で閉じたサイドカラムか。 */
   closed?: boolean | undefined;
+  /** アーカイブ済みのスレッドまたは分岐か。 */
   archived?: boolean | undefined;
   /** 移動先が失われているなどで選択できないノードか。 */
   disabled?: boolean | undefined;
@@ -293,6 +294,7 @@ export const PathGraphDialog = ({
   title = "経路をグラフで表示",
   help = "メインから開いたカラムの経路です。塗りつぶした線とノードが、いま表示している経路です。ノードを選ぶと、その経路に切り替えます。",
   listLabel = "経路のグラフ",
+  headerAction,
   controls,
 }: {
   open: boolean;
@@ -304,6 +306,7 @@ export const PathGraphDialog = ({
   title?: string | undefined;
   help?: string | undefined;
   listLabel?: string | undefined;
+  headerAction?: ReactNode;
   controls?: ReactNode;
 }) => (
   <Dialog
@@ -311,6 +314,7 @@ export const PathGraphDialog = ({
     onOpenChange={onOpenChange}
     title={title}
     help={help}
+    headerAction={headerAction}
     className="max-w-xl"
   >
     {controls}

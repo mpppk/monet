@@ -320,6 +320,55 @@ describe("buildConversationGraph（#644）", () => {
     expect(missingFork?.disabled).toBe(true);
     expect(missingFork?.label).toBe("分岐元の回答");
     expect(graph.targets.has("fork:root:a2")).toBe(false);
+
+    // showArchived が true なら末端のアーカイブ済み分岐も表示する
+    const withArchived = buildConversationGraph({
+      chats: [root, archivedLeaf, archivedParent, activeChild],
+      currentChat: root,
+      columns: [],
+      points: [],
+      showArchived: true,
+    });
+    const archivedLeafNode = withArchived.items.find(
+      (item) => item.key === "conversation:archived-leaf",
+    );
+    expect(archivedLeafNode).toBeDefined();
+    expect(archivedLeafNode?.archived).toBe(true);
+  });
+
+  test("アーカイブ済みスレッドはルートノードにアーカイブ済みを付け、分岐は分岐単位のアーカイブだけ示す", () => {
+    const archivedAt = new Date("2026-01-03T00:00:00Z");
+    const root = makeChat("root", { archivedAt });
+    const branch = makeChat("branch", {
+      parentId: "root",
+      forkMessageId: "a1",
+      branchTitle: "通常の分岐",
+      archivedAt,
+    });
+    const archivedBranch = makeChat("archived-branch", {
+      parentId: "root",
+      forkMessageId: "a2",
+      branchTitle: "アーカイブ済みの分岐",
+      archivedAt,
+      branchArchivedAt: new Date("2026-01-04T00:00:00Z"),
+    });
+
+    const graph = buildConversationGraph({
+      chats: [root, branch, archivedBranch],
+      currentChat: root,
+      columns: [],
+      points: [],
+      showArchived: true,
+    });
+
+    expect(graph.root.archived).toBe(true);
+    expect(
+      graph.items.find((item) => item.key === "conversation:branch")?.archived,
+    ).toBe(false);
+    expect(
+      graph.items.find((item) => item.key === "conversation:archived-branch")
+        ?.archived,
+    ).toBe(true);
   });
 });
 
