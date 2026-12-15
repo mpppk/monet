@@ -2168,6 +2168,7 @@ test("Wiki 画面とサイドパネルのノートで、アウトラインを開
   await expect(body.getByText("二つ目の背景の本文。")).toBeInViewport();
 
   // 見出しの無いノートには出さない
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   await page
     .getByRole("list", { name: "ノート" })
     .getByText("見出しなし")
@@ -2734,7 +2735,8 @@ test("Wiki ページを作り、タスクのスレッドの回答から参照・
   await expect(page.getByText("3 つ組")).toBeVisible();
   const pageUrl = page.url();
 
-  // ページの一覧は Wiki 画面の左に出て、開いているページが分かる
+  // ページの一覧は展開すると Wiki 画面の左に出て、開いているページが分かる
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   const wikiPages = page.getByRole("list", { name: "ノート" });
   await expect(
     wikiPages.getByRole("button", { name: /関係タプル/ }),
@@ -3112,6 +3114,7 @@ test("ノートの本文の用語から、説明と同じ Wiki の別のノー�
   await expect(terms).toHaveCount(0);
 
   // 本文の選択メニューはそのまま使える
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   await page.getByRole("button", { name: "ロール" }).click();
   await expect(page.getByRole("heading", { name: "ロール" })).toBeVisible();
   await body.getByText("をまとめたもの").selectText();
@@ -7933,6 +7936,7 @@ test("Wiki ページの本文の選択範囲から、ページを作ったり引
     .filter({ hasText: "「冪等性キー」のノートを作成しました。" });
   await expect(created).toBeVisible();
   await expect(page).toHaveURL(url);
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   await expect(
     page
       .getByRole("navigation", { name: "ノート一覧" })
@@ -10667,9 +10671,10 @@ test("右側のペインの幅をドラッグとキーボードで変え、開�
   await expect(handle).toHaveCount(0);
   await askNoteNew(page);
   await expect(side).toBeVisible();
-  // 並べる領域 = 1600 - サイドバー 256 - ノートの一覧 240 = 1104
-  await expect.poll(() => widthOf(side)).toBe(Math.round(1104 * 0.42));
-  await expect(handle).toHaveAttribute("aria-valuemax", String(1104 - 360));
+  // 並べる領域 = 1600 - サイドバー 256 = 1344（ノート一覧は既定で折りたたみ。#845）
+  const baseWidth = Math.round(1344 * 0.42);
+  await expect.poll(() => widthOf(side)).toBe(baseWidth);
+  await expect(handle).toHaveAttribute("aria-valuemax", String(1344 - 360));
 
   // 左へドラッグすると広がり、右端は画面の端のまま
   const box = await handle.boundingBox();
@@ -10679,29 +10684,32 @@ test("右側のペインの幅をドラッグとキーボードで変え、開�
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x - 60, y, { steps: 4 });
-  await expect.poll(() => widthOf(side)).toBe(464 + 60);
+  await expect.poll(() => widthOf(side)).toBe(baseWidth + 60);
   await page.mouse.move(x - 100, y, { steps: 4 });
   await page.mouse.up();
-  await expect.poll(() => widthOf(side)).toBe(564);
+  await expect.poll(() => widthOf(side)).toBe(baseWidth + 100);
   await expect.poll(() => rightOf(side)).toBe(1600);
-  await expect(handle).toHaveAttribute("aria-valuenow", "564");
+  await expect(handle).toHaveAttribute(
+    "aria-valuenow",
+    String(baseWidth + 100),
+  );
 
   // キーボードでは → で狭まる
   await handle.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(handle).toHaveAttribute("aria-valuenow", "548");
-  await expect.poll(() => widthOf(side)).toBe(548);
+  await expect(handle).toHaveAttribute("aria-valuenow", String(baseWidth + 84));
+  await expect.poll(() => widthOf(side)).toBe(baseWidth + 84);
 
   // 閉じて開き直しても、再読み込みしても戻る
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
   await expect(handle).toHaveCount(0);
   await askNoteNew(page);
-  await expect.poll(() => widthOf(side)).toBe(548);
+  await expect.poll(() => widthOf(side)).toBe(baseWidth + 84);
   await page.reload();
   await askNoteNew(page);
-  await expect.poll(() => widthOf(side)).toBe(548);
+  await expect.poll(() => widthOf(side)).toBe(baseWidth + 84);
 
-  // 左サイドバーを広げきっても、ノートの本文と右側のペインの幅を残す
+  // 左サイドバーを広げきっても、ノートの本文と右側のペインの幅を残す（ノート一覧展開時は一覧の幅も残す）
   const sidebarHandle = page.getByRole("separator", {
     name: "サイドバーの幅",
   });
@@ -10709,9 +10717,15 @@ test("右側のペインの幅をドラッグとキーボードで変え、開�
   await page.keyboard.press("End");
   await expect(sidebarHandle).toHaveAttribute(
     "aria-valuenow",
-    String(1600 - 360 - 240 - 320),
+    String(1600 - 360 - 320),
   );
   await expect.poll(() => widthOf(side)).toBe(320);
+  await page.getByRole("button", { name: "ノート一覧を開く" }).click();
+  await expect(sidebarHandle).toHaveAttribute(
+    "aria-valuemax",
+    String(1600 - 360 - 240 - 320),
+  );
+  await page.getByRole("button", { name: "ノート一覧を折りたたむ" }).click();
   // 右側のペインを閉じると、サイドバーはまた広げられる
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
   await expect(sidebarHandle).toHaveAttribute(

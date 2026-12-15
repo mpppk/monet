@@ -4,6 +4,8 @@ import {
   FilePlus,
   History,
   MessageCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   RotateCcw,
   Search,
@@ -33,6 +35,11 @@ import {
   wikiContinueChoices,
   wikiConversationTitle,
 } from "../lib/wiki-conversations.ts";
+import {
+  isWikiNoteListVisible,
+  loadWikiNoteListOpen,
+  saveWikiNoteListOpen,
+} from "../lib/wiki-note-list.ts";
 import { AskNoteMenu } from "./ask-note-menu.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
@@ -315,6 +322,16 @@ export const WikiView = ({
 }) => {
   const [mode, setMode] = useState<"view" | "new" | "edit">("view");
   const [deleting, setDeleting] = useState(false);
+  /** ノートを開いているとき、左側のノート一覧を展開しているか（既定は折りたたみ。#845）。 */
+  const [noteListOpen, setNoteListOpen] = useState(() =>
+    loadWikiNoteListOpen(),
+  );
+  const setAndSaveNoteListOpen = useCallback((open: boolean) => {
+    setNoteListOpen(open);
+    saveWikiNoteListOpen(open);
+  }, []);
+  const canCollapseNoteList = pageId !== undefined;
+  const noteListVisible = isWikiNoteListVisible(pageId, noteListOpen);
   /**
    * 本文から選んで、次の質問に添える引用（引用元のノート ID ごと）。右側のペインで開いた
    * 別のノートからも引用して質問できる（#556）。
@@ -621,35 +638,65 @@ export const WikiView = ({
       />
     );
 
+  const openNoteListButton =
+    canCollapseNoteList && !noteListVisible ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label="ノート一覧を開く"
+        title="ノート一覧を開く"
+        aria-expanded={false}
+        aria-controls="wiki-note-list"
+        onClick={() => setAndSaveNoteListOpen(true)}
+      >
+        <PanelLeftOpen className="size-3.5" />
+        ノート一覧
+      </Button>
+    ) : null;
+
   const body = (() => {
     if (loadError !== undefined) {
       return (
-        <p className="text-destructive text-sm" role="alert">
-          {loadError}
-        </p>
+        <div className="flex flex-col items-start gap-3">
+          {openNoteListButton}
+          <p className="text-destructive text-sm" role="alert">
+            {loadError}
+          </p>
+        </div>
       );
     }
     if (pages === undefined) {
-      return <p className="text-muted-foreground text-sm">読み込み中…</p>;
+      return (
+        <div className="flex flex-col items-start gap-3">
+          {openNoteListButton}
+          <p className="text-muted-foreground text-sm">読み込み中…</p>
+        </div>
+      );
     }
     if (mode === "new") {
       return (
-        <PageEditor
-          initial={toDraft()}
-          onCancel={() => setMode("view")}
-          onSave={async (draft) => {
-            const created = await api.wiki.create({
-              taskId,
-              environmentWiki,
-              title: draft.title,
-              aliases: parseAliases(draft.aliases),
-              body: draft.body,
-            });
-            await refresh();
-            setMode("view");
-            onNavigate(created.id);
-          }}
-        />
+        <div className="flex flex-col gap-3">
+          {openNoteListButton !== null && (
+            <div className="flex items-center gap-1">{openNoteListButton}</div>
+          )}
+          <PageEditor
+            initial={toDraft()}
+            onCancel={() => setMode("view")}
+            onSave={async (draft) => {
+              const created = await api.wiki.create({
+                taskId,
+                environmentWiki,
+                title: draft.title,
+                aliases: parseAliases(draft.aliases),
+                body: draft.body,
+              });
+              await refresh();
+              setMode("view");
+              onNavigate(created.id);
+            }}
+          />
+        </div>
       );
     }
     if (pageId === undefined) {
@@ -665,6 +712,7 @@ export const WikiView = ({
       const deleted = deletedPages.find((version) => version.pageId === pageId);
       return (
         <div className="flex flex-col items-start gap-3">
+          {openNoteListButton}
           {deleted === undefined ? (
             <p className="text-muted-foreground">
               このノートは削除されたか、存在しません。
@@ -707,25 +755,31 @@ export const WikiView = ({
     }
     if (mode === "edit") {
       return (
-        <PageEditor
-          initial={toDraft(page)}
-          onCancel={() => setMode("view")}
-          onSave={async (draft) => {
-            await api.wiki.update({
-              id: page.id,
-              title: draft.title,
-              aliases: parseAliases(draft.aliases),
-              body: draft.body,
-            });
-            await refresh();
-            setMode("view");
-          }}
-        />
+        <div className="flex flex-col gap-3">
+          {openNoteListButton !== null && (
+            <div className="flex items-center gap-1">{openNoteListButton}</div>
+          )}
+          <PageEditor
+            initial={toDraft(page)}
+            onCancel={() => setMode("view")}
+            onSave={async (draft) => {
+              await api.wiki.update({
+                id: page.id,
+                title: draft.title,
+                aliases: parseAliases(draft.aliases),
+                body: draft.body,
+              });
+              await refresh();
+              setMode("view");
+            }}
+          />
+        </div>
       );
     }
     return (
       <article className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-1">
+          {openNoteListButton}
           {returnTo !== undefined && (
             <Button
               variant="ghost"
@@ -843,9 +897,34 @@ export const WikiView = ({
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <aside
-        className="flex shrink-0 flex-col border-r pt-3"
+        id="wiki-note-list"
+        hidden={!noteListVisible}
+        className={cn(
+          "shrink-0 flex-col border-r pt-3",
+          noteListVisible ? "flex" : "hidden",
+        )}
         style={{ width: WIKI_PAGE_LIST_WIDTH }}
       >
+        {canCollapseNoteList && (
+          <div className="flex items-center justify-between gap-2 px-3 pb-2">
+            <span className="font-medium text-muted-foreground text-xs">
+              ノート一覧
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-7 text-muted-foreground"
+              aria-label="ノート一覧を折りたたむ"
+              title="ノート一覧を折りたたむ"
+              aria-expanded={true}
+              aria-controls="wiki-note-list"
+              onClick={() => setAndSaveNoteListOpen(false)}
+            >
+              <PanelLeftClose className="size-4" />
+            </Button>
+          </div>
+        )}
         {dualWiki !== undefined && (
           <fieldset
             aria-label="表示する Wiki の切り替え"
@@ -922,8 +1001,12 @@ export const WikiView = ({
       <ColumnStack
         reveal={stack.reveal}
         highlight={stack.highlight}
-        // 左サイドバーを広げても、ノートの一覧・本文・右側のカラムが並ぶ幅を残す
-        reserveMainWidth={WIKI_PAGE_LIST_WIDTH + MIN_SIDE_PANEL_WIDTH}
+        // 左サイドバーを広げても、表示中のノート一覧・本文・右側のカラムが並ぶ幅を残す
+        reserveMainWidth={
+          noteListVisible
+            ? WIKI_PAGE_LIST_WIDTH + MIN_SIDE_PANEL_WIDTH
+            : MIN_SIDE_PANEL_WIDTH
+        }
         main={
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
             <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6">
