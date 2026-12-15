@@ -2431,6 +2431,12 @@ export const ChatView = ({
    * 移動の候補は所属を更新する。Claude Desktop で開く候補（#742）は、ヘッダーの「Claude Desktopで開く」と同じく
    * 表示中の会話を開く。依頼の候補はこの会話の続きとして予約に足すか、分岐した会話をサイドチャットで開いて送る。
    */
+  const firstQuestion = messages.find((message) => message.role === "user");
+  const suggestRetitle =
+    firstQuestion !== undefined &&
+    URL.canParse(textOf(firstQuestion).trimStart().split(/\s+/, 1)[0] ?? "") &&
+    /^https?:\/\//i.test(textOf(firstQuestion).trimStart());
+
   const runRecommendation = async (
     action: RecommendedAction,
     target: "main" | "side",
@@ -3640,6 +3646,14 @@ export const ChatView = ({
                 branchFrom === undefined &&
                 messages.at(-1)?.role === "assistant"
                   ? messages.at(-1)?.id
+                  : undefined
+              }
+              onRetitle={
+                suggestRetitle
+                  ? async () => {
+                      await api.chats.generateTitle({ id: chat.id });
+                      onActivity?.();
+                    }
                   : undefined
               }
               onClarify={sendFollowUp}
