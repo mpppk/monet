@@ -555,8 +555,14 @@ export const App = ({ api }: { api: ApiClient }) => {
   /** 開いたらメインの入力欄にフォーカスする会話（左ペイン・コマンドパレットの「新しいスレッド」。#243・#468）。 */
   const [focusComposerOf, setFocusComposerOf] = useState<string>();
   const [composerFocusRequest, setComposerFocusRequest] = useState<number>();
-  /** コマンドパレットから分岐・経路グラフを開く要求（#644）。 */
+  /** コマンドパレットから分岐・経路グラフを開く要求（#644・#863）。 */
   const [graphOpenRequest, setGraphOpenRequest] = useState(0);
+  /** 左ペインに分岐・経路グラフを表示しているか（#863）。 */
+  const [sidebarGraphOpen, setSidebarGraphOpen] = useState(false);
+  /** 左ペインの分岐・経路グラフの描画先コンテナ（#863）。 */
+  const [sidebarGraphSlot, setSidebarGraphSlot] = useState<HTMLElement | null>(
+    null,
+  );
   const [chats, setChats] = useState<ChatDto[]>([]);
   const [recentThreads, setRecentThreads] = useState<RecentThreadEntry[]>(() =>
     loadRecentThreads(),
@@ -1014,6 +1020,11 @@ export const App = ({ api }: { api: ApiClient }) => {
     }
   }, [api, chats, visibleKey]);
   const workspace = chatViewId === undefined ? undefined : current;
+  const isThreadScreen = workspace !== undefined && !showWiki;
+  // スレッド以外の画面（タスク一覧・タスク概要・Wiki など）へ移ったら、左ペインをスレッド一覧へ戻す（#863）
+  useEffect(() => {
+    if (!isThreadScreen) setSidebarGraphOpen(false);
+  }, [isThreadScreen]);
   /** タスクに所属している間はタスクの環境を使う。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {
     const environmentId =
@@ -1511,9 +1522,13 @@ export const App = ({ api }: { api: ApiClient }) => {
         "graph",
       ],
       icon: <Network />,
-      // スレッドを開いているときだけ（#644）
+      // スレッドを開いているときだけ（#644・#863）
       disabled: workspace === undefined || showWiki,
-      run: () => setGraphOpenRequest((count) => count + 1),
+      run: () => {
+        setSidebarOpen(true);
+        setSidebarGraphOpen(true);
+        setGraphOpenRequest((count) => count + 1);
+      },
     },
     // 開いているスレッドのタイトルを AI で付け直す（#547）。スレッドを開いているときだけ出す
     ...(titleTarget === undefined
@@ -2076,6 +2091,16 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSearch={searchChats}
                   onOpenSearchHit={openSearchHit}
                   request={sidebarRequest}
+                  graphOpen={
+                    sidebarGraphOpen && workspace !== undefined && !showWiki
+                  }
+                  graphSlotRef={setSidebarGraphSlot}
+                  canShowGraph={workspace !== undefined && !showWiki}
+                  onOpenGraph={() => {
+                    setSidebarOpen(true);
+                    setSidebarGraphOpen(true);
+                    setGraphOpenRequest((count) => count + 1);
+                  }}
                 />
                 {sidebarOpen && mobileScreen && (
                   <button
@@ -2282,6 +2307,12 @@ export const App = ({ api }: { api: ApiClient }) => {
                         composerFocusRequest={composerFocusRequest}
                         taskGroups={taskGroups}
                         graphOpenRequest={graphOpenRequest}
+                        graphOpen={sidebarGraphOpen && !showWiki}
+                        onGraphOpenChange={(open) => {
+                          if (open) setSidebarOpen(true);
+                          setSidebarGraphOpen(open);
+                        }}
+                        graphSlot={showWiki ? null : sidebarGraphSlot}
                         noteAskRequest={pendingNoteAsk}
                         onSideChatsChange={setSideChatIds}
                       />

@@ -80,6 +80,8 @@ export const PathGraph = ({
   items,
   current,
   onSelect,
+  onHoverNode,
+  onLeaveGraph,
   listLabel = "経路のグラフ",
 }: {
   /** 根のノード（省略時は従来の静的な「メイン」行を出す）。 */
@@ -88,6 +90,10 @@ export const PathGraph = ({
   /** いまの現在地（強調する会話またはカラムの key）。 */
   current: string;
   onSelect: (key: string) => void;
+  /** ノードへホバー・ホバー解除したときの通知（#863）。 */
+  onHoverNode?: ((key: string | undefined) => void) | undefined;
+  /** グラフ領域からポインターが離れたときの通知（#863）。 */
+  onLeaveGraph?: (() => void) | undefined;
   listLabel?: string | undefined;
 }) => {
   type RowItem =
@@ -131,7 +137,11 @@ export const PathGraph = ({
   const width = x(maxDepth) + DOT + 4;
   const height = rows.length * ROW;
   return (
-    <div className="relative" style={{ height }} data-path-graph>
+    <div
+      className="relative"
+      style={{ height, minWidth: width + 180 }}
+      data-path-graph
+    >
       <svg
         aria-hidden
         className="pointer-events-none absolute top-0 left-0"
@@ -191,7 +201,11 @@ export const PathGraph = ({
           );
         })}
       </svg>
-      <ol aria-label={listLabel} className="relative">
+      <ol
+        aria-label={listLabel}
+        className="relative"
+        onMouseLeave={onLeaveGraph}
+      >
         {rows.map((item) => {
           const style = {
             height: ROW,
@@ -238,6 +252,8 @@ export const PathGraph = ({
                         : "text-muted-foreground",
                 )}
                 onClick={() => onSelect(key)}
+                onMouseEnter={() => onHoverNode?.(key)}
+                onMouseLeave={() => onHoverNode?.(undefined)}
               >
                 {badge !== undefined && (
                   <span

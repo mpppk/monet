@@ -1,4 +1,4 @@
-import { Filter, X } from "lucide-react";
+import { ArrowLeft, Filter, X } from "lucide-react";
 import {
   type ComponentProps,
   useCallback,
@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   type ChatDefaults,
   resolveChatDefaults,
@@ -52,10 +53,15 @@ import {
 } from "./chat-view.tsx";
 import { ColumnStack } from "./column-stack.tsx";
 import { Composer } from "./composer.tsx";
+import {
+  GraphPreviewOverlay,
+  type GraphPreviewTarget,
+} from "./graph-preview.tsx";
 import { ModelPicker } from "./model-picker.tsx";
-import { PathGraphDialog } from "./path-graph.tsx";
+import { PathGraph } from "./path-graph.tsx";
 import { SessionDetails } from "./session-details.tsx";
 import { Button } from "./ui/button.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 import { WikiPane } from "./wiki-pane.tsx";
 
 const SHOW_FORK_POINTS_KEY = "monet.conversationGraph.showForkPoints";
@@ -518,6 +524,9 @@ export const ChatWorkspace = ({
   chatById,
   taskGroups,
   graphOpenRequest,
+  graphOpen = false,
+  onGraphOpenChange,
+  graphSlot = null,
   ...props
 }: Omit<ChatViewProps, "onOpenWikiPage"> & {
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
@@ -546,6 +555,12 @@ export const ChatWorkspace = ({
   /** コマンドパレットから分岐・経路グラフを開く要求（#644）。 */
   taskGroups: readonly ChatGroup[];
   graphOpenRequest?: number | undefined;
+  /** 左ペインに分岐・経路グラフを表示しているか（#863）。 */
+  graphOpen?: boolean | undefined;
+  /** 左ペインの分岐・経路グラフの開閉を親へ伝える（#863）。 */
+  onGraphOpenChange?: ((open: boolean) => void) | undefined;
+  /** 左ペイン内の描画先コンテナ（#863）。 */
+  graphSlot?: HTMLElement | null | undefined;
 }) => {
   const mainChatId = props.chat.id;
   const workspace = `thread:${props.chat.groupId || mainChatId}`;
@@ -1133,10 +1148,12 @@ export const ChatWorkspace = ({
     }
   };
 
-  const [graphDialog, setGraphDialog] = useState<{
-    open: boolean;
-    current: string;
-  }>(() => ({ open: false, current: conversationNode(mainChatId) }));
+  const [graphCurrent, setGraphCurrent] = useState<string>(() =>
+    conversationNode(mainChatId),
+  );
+  const [hoveredGraphKey, setHoveredGraphKey] = useState<string>();
+  const [previewCacheEpoch, setPreviewCacheEpoch] = useState(0);
+  const pendingGraphCurrentRef = useRef<string | undefined>(undefined);
   const [showForkPoints, setShowForkPoints] = useState(() => {
     try {
       return localStorage.getItem(SHOW_FORK_POINTS_KEY) !== "0";
@@ -1149,9 +1166,33 @@ export const ChatWorkspace = ({
   const [showGraphFilters, setShowGraphFilters] = useState(false);
   const graphFiltersId = useId();
   const [forkPoints, setForkPoints] = useState<GroupForkPoint[]>([]);
-  const openGraph = useCallback((currentKey: string) => {
-    setGraphDialog({ open: true, current: currentKey });
-  }, []);
+  const openGraph = useCallback(
+    (currentKey: string) => {
+      setGraphCurrent(currentKey);
+      onGraphOpenChange?.(true);
+    },
+    [onGraphOpenChange],
+  );
+  const closeGraph = useCallback(() => {
+    setHoveredGraphKey(undefined);
+    setShowGraphFilters(false);
+    onGraphOpenChange?.(false);
+  }, [onGraphOpenChange]);
+  useEffect(() => {
+    if (!graphOpen) {
+      setHoveredGraphKey(undefined);
+      setShowGraphFilters(false);
+      setPreviewCacheEpoch((epoch) => epoch + 1);
+    }
+  }, [graphOpen]);
+  useEffect(() => {
+    if (pendingGraphCurrentRef.current !== undefined) {
+      setGraphCurrent(pendingGraphCurrentRef.current);
+      pendingGraphCurrentRef.current = undefined;
+      return;
+    }
+    setGraphCurrent(conversationNode(mainChatId));
+  }, [mainChatId]);
   const handledGraphRequest = useRef(graphOpenRequest ?? 0);
   useEffect(() => {
     if (
@@ -1170,7 +1211,7 @@ export const ChatWorkspace = ({
 
   const otherThreads = useMemo(
     () =>
-      graphDialog.open && showTaskThreads && liveChat.taskId !== null
+      graphOpen && showTaskThreads && liveChat.taskId !== null
         ? taskGroups.filter(
             (group) =>
               group.primary.taskId === liveChat.taskId &&
@@ -1180,7 +1221,7 @@ export const ChatWorkspace = ({
           )
         : [],
     [
-      graphDialog.open,
+      graphOpen,
       showTaskThreads,
       showArchived,
       liveChat.taskId,
@@ -1190,7 +1231,7 @@ export const ChatWorkspace = ({
   );
   const branchCount = props.branches?.length ?? 0;
   useEffect(() => {
-    if (!graphDialog.open) return;
+    if (!graphOpen) return;
     const ids = branchCount > 1 ? [mainChatId] : [];
     for (const group of otherThreads) {
       if (group.branches.length > 1) ids.push(group.primary.id);
@@ -1204,7 +1245,7 @@ export const ChatWorkspace = ({
     return () => {
       cancelled = true;
     };
-  }, [graphDialog.open, mainChatId, branchCount, props.api, otherThreads]);
+  }, [graphOpen, mainChatId, branchCount, props.api, otherThreads]);
 
   const graphColumns: ConversationGraphColumn[] = [
     ...stack.fullGraph.map((item) => ({ ...item, closed: false })),
@@ -1248,28 +1289,109 @@ export const ChatWorkspace = ({
     for (const [key, target] of graph.targets)
       conversationGraph.targets.set(key, target);
   }
+  const graphItemByKey = new Map([
+    [conversationGraph.root.key, conversationGraph.root],
+    ...conversationGraph.items.map((item) => [item.key, item] as const),
+  ]);
+  const columnNodeByKey = new Map(
+    [...stack.fullGraph.map(({ node }) => node), ...stack.closed].map(
+      (node) => [node.key, node] as const,
+    ),
+  );
+  const previewTarget: GraphPreviewTarget | undefined = (() => {
+    if (!graphOpen || hoveredGraphKey === undefined) return undefined;
+    const item = graphItemByKey.get(hoveredGraphKey);
+    const destination = conversationGraph.targets.get(hoveredGraphKey);
+    if (item === undefined || destination === undefined || item.disabled) {
+      return undefined;
+    }
+    switch (destination.kind) {
+      case "conversation":
+        // 現在メインに表示している会話自身へのホバーはオーバーレイを重ねない
+        if (destination.chatId === mainChatId) return undefined;
+        return {
+          kind: item.kind === "root" ? "root" : "branch",
+          key: hoveredGraphKey,
+          label: item.label,
+          chatId: destination.chatId,
+        };
+      case "fork":
+        return {
+          kind: "fork",
+          key: hoveredGraphKey,
+          label: item.label,
+          chatId: destination.chatId,
+          messageId: destination.messageId,
+        };
+      case "column": {
+        const node = columnNodeByKey.get(destination.columnKey);
+        if (node === undefined) return undefined;
+        if (node.kind === "page") {
+          return {
+            kind: "wiki",
+            key: hoveredGraphKey,
+            label: item.label,
+            pageId: node.pageId,
+          };
+        }
+        if (node.kind === "branch") {
+          const persistedId =
+            sideChats[node.key] ??
+            node.conversationId ??
+            (node.request.draft === undefined ? node.request.id : undefined);
+          return {
+            kind: "side-chat",
+            key: hoveredGraphKey,
+            label: item.label,
+            chatId: persistedId,
+            draftQuote: node.request.draft?.quote,
+          };
+        }
+        const persistedId =
+          sideChats[node.key] ?? node.conversationId ?? node.request.chatId;
+        return {
+          kind: "side-chat",
+          key: hoveredGraphKey,
+          label: item.label,
+          chatId: persistedId,
+          draftQuote: node.request.quote,
+          draftNoteTitle: node.request.title,
+        };
+      }
+    }
+  })();
+
   const graphFilterCustomized =
     showArchived ||
     !showForkPoints ||
     (liveChat.taskId !== null && !showTaskThreads);
   const selectGraphNode = (key: string) => {
+    setHoveredGraphKey(undefined);
     const destination = conversationGraph.targets.get(key);
     if (destination === undefined) return;
     switch (destination.kind) {
       case "conversation":
         if (isNarrow()) stack.backToMain();
         activeColumnRef.current = MAIN_COLUMN;
+        setGraphCurrent(key);
         if (destination.chatId !== mainChatId) {
+          pendingGraphCurrentRef.current = key;
           props.onSelectBranch?.(destination.chatId);
         }
         return;
       case "fork":
         if (isNarrow()) stack.backToMain();
         activeColumnRef.current = MAIN_COLUMN;
+        setGraphCurrent(key);
+        if (destination.chatId !== mainChatId) {
+          pendingGraphCurrentRef.current = key;
+        }
         onFocusMessage?.(destination.chatId, destination.messageId);
         return;
       case "column":
+        setGraphCurrent(destination.columnKey);
         if (destination.chatId !== mainChatId) {
+          pendingGraphCurrentRef.current = destination.columnKey;
           pendingColumnTargetRef.current = destination.columnKey;
           props.onSelectBranch?.(destination.chatId);
         } else {
@@ -1287,12 +1409,17 @@ export const ChatWorkspace = ({
         highlight={stack.highlight}
         onColumnActivate={(key) => {
           activeColumnRef.current = key;
+          if (graphOpen) {
+            setGraphCurrent(
+              key === MAIN_COLUMN ? conversationNode(mainChatId) : key,
+            );
+          }
         }}
         main={
           <section
             ref={main}
             aria-label="メインのチャット"
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col"
           >
             {loading ? (
               <p role="status" className="m-auto text-muted-foreground">
@@ -1353,6 +1480,13 @@ export const ChatWorkspace = ({
                 onQuoteFocusResult={onQuoteFocusResult}
               />
             )}
+            {previewTarget !== undefined && (
+              <GraphPreviewOverlay
+                api={props.api}
+                target={previewTarget}
+                clearCacheSignal={previewCacheEpoch}
+              />
+            )}
           </section>
         }
         columns={stack.all.map((column) => {
@@ -1404,94 +1538,119 @@ export const ChatWorkspace = ({
           }}
         />
       )}
-      <PathGraphDialog
-        open={graphDialog.open}
-        onOpenChange={(open) => {
-          setGraphDialog((current) => ({ ...current, open }));
-          if (!open) setShowGraphFilters(false);
-        }}
-        title="分岐・経路グラフ"
-        help="会話の分岐をスレッドごとに表示します。今開いているスレッドにはサイドカラムの経路も表示します。強調された線は表示中の経路です。破線は直近で閉じたノートやサイドチャット（最大5件）です。選ぶと右側のペインで開き直せます。サイドチャットの印が付いた会話を選ぶと、右側のペインに移動します。ノードを選ぶと、対応する会話・分岐元の回答・カラムへ移動します。"
-        listLabel="経路のグラフ"
-        root={conversationGraph.root}
-        items={conversationGraph.items}
-        current={
-          conversationGraph.columnNodes.get(graphDialog.current) ??
-          graphDialog.current
-        }
-        onSelect={selectGraphNode}
-        headerAction={
-          <Button
-            type="button"
-            variant={showGraphFilters ? "secondary" : "ghost"}
-            size="icon"
-            className="relative size-8"
-            aria-label="表示フィルタ"
-            title="表示フィルタ"
-            aria-expanded={showGraphFilters}
-            aria-controls={showGraphFilters ? graphFiltersId : undefined}
-            onClick={() => setShowGraphFilters((open) => !open)}
+      {graphOpen &&
+        graphSlot !== null &&
+        createPortal(
+          <section
+            aria-label="分岐・経路グラフ"
+            data-sidebar-path-graph
+            className="flex min-h-0 flex-1 flex-col"
           >
-            <Filter className="size-4" aria-hidden />
-            {graphFilterCustomized && (
-              <span
-                aria-hidden
-                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
-              />
-            )}
-          </Button>
-        }
-        controls={
-          showGraphFilters ? (
-            <div
-              id={graphFiltersId}
-              className="flex flex-col gap-2 rounded-md border bg-muted/30 px-3 py-2.5"
-            >
-              {liveChat.taskId !== null && (
-                <label className="flex w-fit items-center gap-2 text-sm">
+            <header className="flex shrink-0 items-center gap-1 border-b px-2 py-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0"
+                aria-label="スレッド一覧に戻る"
+                title="スレッド一覧に戻る"
+                onClick={closeGraph}
+              >
+                <ArrowLeft className="size-4" aria-hidden />
+              </Button>
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <h2 className="truncate font-medium text-sm">
+                  分岐・経路グラフ
+                </h2>
+                <HelpTooltip label="分岐・経路グラフ">
+                  会話の分岐をスレッドごとに表示します。今開いているスレッドにはサイドカラムの経路も表示します。項目にポインターを合わせるとメインパネルにプレビューを表示し、クリックするとその会話・分岐元の回答・カラムへ移動します。強調された線は表示中の経路、破線は直近で閉じたノートやサイドチャット（最大5件）です。
+                </HelpTooltip>
+              </div>
+              <Button
+                type="button"
+                variant={showGraphFilters ? "secondary" : "ghost"}
+                size="icon"
+                className="relative size-8 shrink-0"
+                aria-label="表示フィルタ"
+                title="表示フィルタ"
+                aria-expanded={showGraphFilters}
+                aria-controls={showGraphFilters ? graphFiltersId : undefined}
+                onClick={() => setShowGraphFilters((open) => !open)}
+              >
+                <Filter className="size-4" aria-hidden />
+                {graphFilterCustomized && (
+                  <span
+                    aria-hidden
+                    className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
+                  />
+                )}
+              </Button>
+            </header>
+            {showGraphFilters && (
+              <div
+                id={graphFiltersId}
+                className="flex shrink-0 flex-col gap-2 border-b bg-muted/30 px-3 py-2.5"
+              >
+                {liveChat.taskId !== null && (
+                  <label className="flex w-fit items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={showTaskThreads}
+                      onChange={(event) =>
+                        setShowTaskThreads(event.currentTarget.checked)
+                      }
+                    />
+                    タスクの全スレッドを表示
+                  </label>
+                )}
+                <label className="flex w-fit items-center gap-2 text-xs">
                   <input
                     type="checkbox"
-                    checked={showTaskThreads}
+                    checked={showForkPoints}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setShowForkPoints(checked);
+                      try {
+                        localStorage.setItem(
+                          SHOW_FORK_POINTS_KEY,
+                          checked ? "1" : "0",
+                        );
+                      } catch {
+                        // 保存できない環境でも開いているグラフは切り替えられる。
+                      }
+                    }}
+                  />
+                  分岐点を表示
+                </label>
+                <label className="flex w-fit items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={showArchived}
                     onChange={(event) =>
-                      setShowTaskThreads(event.currentTarget.checked)
+                      setShowArchived(event.currentTarget.checked)
                     }
                   />
-                  タスクの全スレッドを表示
+                  アーカイブ済みのスレッドと分岐も表示する
                 </label>
-              )}
-              <label className="flex w-fit items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={showForkPoints}
-                  onChange={(event) => {
-                    const checked = event.currentTarget.checked;
-                    setShowForkPoints(checked);
-                    try {
-                      localStorage.setItem(
-                        SHOW_FORK_POINTS_KEY,
-                        checked ? "1" : "0",
-                      );
-                    } catch {
-                      // 保存できない環境でも開いているグラフは切り替えられる。
-                    }
-                  }}
-                />
-                分岐点を表示
-              </label>
-              <label className="flex w-fit items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={showArchived}
-                  onChange={(event) =>
-                    setShowArchived(event.currentTarget.checked)
-                  }
-                />
-                アーカイブ済みのスレッドと分岐も表示する
-              </label>
+              </div>
+            )}
+            <div className="min-h-0 flex-1 overflow-auto p-2">
+              <PathGraph
+                root={conversationGraph.root}
+                items={conversationGraph.items}
+                current={
+                  conversationGraph.columnNodes.get(graphCurrent) ??
+                  graphCurrent
+                }
+                listLabel="経路のグラフ"
+                onSelect={selectGraphNode}
+                onHoverNode={setHoveredGraphKey}
+                onLeaveGraph={() => setHoveredGraphKey(undefined)}
+              />
             </div>
-          ) : undefined
-        }
-      />
+          </section>,
+          graphSlot,
+        )}
     </>
   );
 };
