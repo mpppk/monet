@@ -1,4 +1,8 @@
-import { CodexResumeBusyError } from "../provider/codex/app-server.ts";
+import {
+  CodexAppServerError,
+  CodexImageInputError,
+  CodexResumeBusyError,
+} from "../provider/codex/app-server.ts";
 import { CopilotError } from "../provider/copilot/client.ts";
 import {
   ClaudeCodeApiError,
@@ -20,6 +24,16 @@ export const isClaudeResumeAnchorMissing = (error: unknown) =>
 /** 生成中のエラーを、UI に出す日本語のメッセージにする。 */
 export const toUserErrorMessage = (error: unknown): string => {
   if (error instanceof CodexResumeBusyError) return CODEX_WRITER_BUSY_MESSAGE;
+  if (error instanceof CodexImageInputError) {
+    return error.detail.trim() === ""
+      ? "画像を Codex に渡せませんでした。PNG・JPEG・GIF・WebP の画像と、画像に対応したモデルか確認してください。"
+      : `画像を Codex に渡せませんでした（${error.detail}）。PNG・JPEG・GIF・WebP の画像と、画像に対応したモデルか確認してください。`;
+  }
+  if (error instanceof CodexAppServerError) {
+    return error.detail.trim() === ""
+      ? "Codex の実行に失敗しました。"
+      : `Codex の実行に失敗しました（${error.detail}）。`;
+  }
   if (error instanceof CopilotError) {
     return `GitHub Copilot の実行に失敗しました（${error.message}）。モデルやログインの状態を確認してください。`;
   }

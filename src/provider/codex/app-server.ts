@@ -23,6 +23,13 @@ export class CodexResumeBusyError extends ErrorFactory({
   fields: ErrorFactory.fields<Record<never, never>>(),
 }) {}
 
+/** 画像を Codex に渡せなかった（#850）。 */
+export class CodexImageInputError extends ErrorFactory({
+  name: "CodexImageInputError",
+  message: ({ detail }) => detail,
+  fields: ErrorFactory.fields<{ detail: string }>(),
+}) {}
+
 /** App Server のプロセス（テストでは差し替える）。 */
 export type AppServerProcess = {
   write: (line: string) => void;
