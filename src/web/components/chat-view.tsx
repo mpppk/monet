@@ -118,6 +118,7 @@ import {
 } from "../lib/slack-draft.ts";
 import { useSlashCommands } from "../lib/slash-commands.ts";
 import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
+import { measureStickyLastQuestion } from "../lib/sticky-question.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
@@ -496,7 +497,10 @@ const UserMessage = ({
         <MessageImages images={images} />
         {text !== "" && (
           // 長い URL も吹き出しの幅で折り返す（#399）
-          <div className="max-w-full whitespace-pre-wrap rounded-2xl bg-secondary px-4 py-2 [overflow-wrap:anywhere]">
+          <div
+            data-user-message-body
+            className="max-w-full whitespace-pre-wrap rounded-2xl bg-secondary px-4 py-2 [overflow-wrap:anywhere]"
+          >
             <LinkifiedText text={text} />
           </div>
         )}
@@ -2634,6 +2638,48 @@ export const ChatView = ({
   const lastQuestionIndex = messages.findLastIndex(
     (message) => message.role === "user",
   );
+  const lastQuestion =
+    lastQuestionIndex >= 0 ? messages[lastQuestionIndex] : undefined;
+  const lastQuestionId = lastQuestion?.id;
+  const lastQuestionText =
+    lastQuestion === undefined ? "" : textOf(lastQuestion);
+  const lastQuestionPartsCount = lastQuestion?.parts.length ?? 0;
+  const lastQuestionRef = useRef<HTMLDivElement | null>(null);
+  const [stickyLastQuestion, setStickyLastQuestion] = useState(false);
+  const stickyLastQuestionRef = useRef(stickyLastQuestion);
+  stickyLastQuestionRef.current = stickyLastQuestion;
+  // 最後の送信メッセージは、本文が 3 行以内かつ固定領域がチャット表示領域の 20% 以内のときだけ上端に固定する（#853）
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 最後の質問の内容や構成が変わったときにも実描画高さを測り直す
+  useLayoutEffect(() => {
+    const questionEl = lastQuestionRef.current;
+    const viewportEl = transcript.current;
+    if (
+      lastQuestionId === undefined ||
+      questionEl === null ||
+      viewportEl === null
+    ) {
+      stickyLastQuestionRef.current = false;
+      setStickyLastQuestion(false);
+      return;
+    }
+    const update = () => {
+      const next = measureStickyLastQuestion(
+        questionEl,
+        viewportEl,
+        stickyLastQuestionRef.current,
+      );
+      if (stickyLastQuestionRef.current !== next) {
+        stickyLastQuestionRef.current = next;
+        setStickyLastQuestion(next);
+      }
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(viewportEl);
+    observer.observe(questionEl);
+    return () => observer.disconnect();
+  }, [lastQuestionId, lastQuestionText, lastQuestionPartsCount]);
   const generatingIds = new Set(
     busy && lastQuestionIndex >= 0
       ? messages.slice(lastQuestionIndex).map((message) => message.id)
@@ -2773,13 +2819,18 @@ export const ChatView = ({
         />
       )}
       <div
+        ref={index === lastQuestionIndex ? lastQuestionRef : undefined}
         data-message-id={message.id}
+        {...(index === lastQuestionIndex
+          ? { "data-sticky-question": stickyLastQuestion ? "true" : "false" }
+          : {})}
         {...(branchFrom === message.id ? { "data-branch-origin": "" } : {})}
         className={cn(
           "rounded-lg transition-shadow",
-          // 最後の質問はターン内で上端に残す。長文でも回答を読む領域を確保する。
+          // 最後の質問は短文かつ表示領域の 20% 以内だけ上端に固定し、長文は通常スクロールで全文を読めるようにする（#853）
           index === lastQuestionIndex &&
-            "sticky top-0 z-10 max-h-[30cqh] overflow-y-auto rounded-none bg-background py-2",
+            stickyLastQuestion &&
+            "sticky top-0 z-10 rounded-none bg-background py-2",
           // 新しい分岐の起点の回答（#242）
           branchFrom === message.id &&
             "outline-2 outline-sky-500/60 outline-dashed outline-offset-4",
