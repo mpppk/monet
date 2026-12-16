@@ -737,7 +737,13 @@ const VisualEditor = ({
           見たままの編集欄を開けませんでした。「Markdown」に切り替えて編集してください。
         </p>
       )}
-      <div ref={rootRef} className={cn(disabled && "opacity-60")} />
+      <div
+        ref={rootRef}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto",
+          disabled && "opacity-60",
+        )}
+      />
     </>
   );
 };
@@ -817,7 +823,7 @@ export const NoteEditor = ({
   );
 
   return (
-    <div className="flex flex-col rounded-md border bg-background">
+    <div className="flex min-h-0 flex-1 flex-col rounded-md border bg-background">
       {mode === "visual" ? (
         <VisualEditor
           key={visualKey}
@@ -834,7 +840,7 @@ export const NoteEditor = ({
           </div>
           <textarea
             ref={textareaRef}
-            className="min-h-80 resize-y rounded-b-md bg-background px-3 py-2 font-mono text-sm outline-none"
+            className="min-h-48 flex-1 resize-y rounded-b-md bg-background px-3 py-2 font-mono text-sm outline-none"
             aria-label="本文（Markdown）"
             placeholder="本文（Markdown）"
             disabled={disabled}

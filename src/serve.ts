@@ -119,7 +119,7 @@ import {
   PROVIDER_NAME,
 } from "./provider/index.ts";
 import { waitForMcpConnections } from "./provider/mcp-env.ts";
-import { AgentUnavailableError, router } from "./router.ts";
+import { AgentUnavailableError, type RouterContext, router } from "./router.ts";
 import { createRoutineScheduler } from "./routine/scheduler.ts";
 import { createWatchCheckRunner } from "./routine/watch.ts";
 import type { RuntimeConfig } from "./runtime-config.ts";
@@ -736,6 +736,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       let submitThread: ReturnType<typeof createThreadSubmit>;
       const taskTools = createTaskToolServers({
+        evaluationContext: () => routerContext,
         threads: { chats, submit: (request) => submitThread(request) },
         routines: routineRepository,
         tasks,
@@ -1305,6 +1306,71 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ? undefined
             : path.join(path.dirname(dbPath), "cache"),
       });
+      const routerContext: RouterContext = {
+        chats,
+        tasks,
+        environments,
+        wiki,
+        queue,
+        queueDispatcher,
+        search: createSearchRepository(db),
+        rateLimits,
+        readAgentRateLimits,
+        usage,
+        recommendationFeedback,
+        evaluationCases,
+        preferences,
+        onPreventIdleSleep: idleSleep.setEnabled,
+        autoStarts,
+        tags: tagRepository,
+        onTaskCreated: taskCreation.mark,
+        onUnlabeledLink: (link) => void labelLink(link),
+        draftTask,
+        backgroundTaskDraft,
+        recommendations,
+        chatRecommendations,
+        clarificationQuestions,
+        snoozeSuggestions,
+        taskEvents,
+        presence,
+        wikiHistory,
+        chatService,
+        autoCompaction,
+        routines: {
+          repository: routineRepository,
+          scheduler: routineScheduler,
+        },
+        approvals,
+        claude,
+        agents,
+        listAgentCommands: createAgentCommandsLoader({
+          claudePath: () =>
+            Result.isSuccess(claudePath) ? claudePath.value : undefined,
+          createCopilot: () =>
+            copilotPath === null
+              ? undefined
+              : () => createCopilotClient(copilotPath),
+        }),
+        generateWikiPage,
+        cwd: process.cwd(),
+        pickDirectory: createDirectoryPicker(),
+        sessionSync: createSessionSync({
+          chats,
+          reader: sdkSessionReader,
+          launchDesktop: createDesktopLauncher(
+            Result.isSuccess(claudePath) ? claudePath.value : undefined,
+          ),
+        }),
+        previewLink,
+        branchMerger: createBranchMerger({
+          chats,
+          summarize: summarizeBranch,
+          isRunning: (chatId) => registry.get(chatId) !== undefined,
+        }),
+        threadRetitler: retitleThread,
+        taskRetitler: retitleTask,
+        autoBackup,
+      };
       const start = (port: number) => {
         const started = startServer({
           // 本文リンクの Slack のアイコン（#297）。DB の隣に保存して使い回す
@@ -1315,71 +1381,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           router,
           index,
           development: process.env.NODE_ENV !== "production",
-          context: {
-            chats,
-            tasks,
-            environments,
-            wiki,
-            queue,
-            queueDispatcher,
-            search: createSearchRepository(db),
-            rateLimits,
-            readAgentRateLimits,
-            usage,
-            recommendationFeedback,
-            evaluationCases,
-            preferences,
-            onPreventIdleSleep: idleSleep.setEnabled,
-            autoStarts,
-            tags: tagRepository,
-            onTaskCreated: taskCreation.mark,
-            onUnlabeledLink: (link) => void labelLink(link),
-            draftTask,
-            backgroundTaskDraft,
-            recommendations,
-            chatRecommendations,
-            clarificationQuestions,
-            snoozeSuggestions,
-            taskEvents,
-            presence,
-            wikiHistory,
-            chatService,
-            autoCompaction,
-            routines: {
-              repository: routineRepository,
-              scheduler: routineScheduler,
-            },
-            approvals,
-            claude,
-            agents,
-            listAgentCommands: createAgentCommandsLoader({
-              claudePath: () =>
-                Result.isSuccess(claudePath) ? claudePath.value : undefined,
-              createCopilot: () =>
-                copilotPath === null
-                  ? undefined
-                  : () => createCopilotClient(copilotPath),
-            }),
-            generateWikiPage,
-            cwd: process.cwd(),
-            pickDirectory: createDirectoryPicker(),
-            sessionSync: createSessionSync({
-              chats,
-              reader: sdkSessionReader,
-              launchDesktop: createDesktopLauncher(
-                Result.isSuccess(claudePath) ? claudePath.value : undefined,
-              ),
-            }),
-            previewLink,
-            branchMerger: createBranchMerger({
-              chats,
-              summarize: summarizeBranch,
-              isRunning: (chatId) => registry.get(chatId) !== undefined,
-            }),
-            threadRetitler: retitleThread,
-            taskRetitler: retitleTask,
-            autoBackup,
-          },
+          context: routerContext,
         });
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);

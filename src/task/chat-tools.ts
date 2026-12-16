@@ -45,11 +45,13 @@ import {
   listTaskThreads,
   listTaskThreadsFields,
 } from "../mcp/thread-work-summary-tools.ts";
+import type { RouterContext } from "../router.ts";
 import {
   DEFAULT_WATCH_DURATION_MINUTES,
   DEFAULT_WATCH_MAX_RUNS,
 } from "../routine/schedule.ts";
 import type { RecordTaskChange } from "./changes.ts";
+import { evaluationTools } from "./evaluation-tools.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -64,6 +66,7 @@ export type ChatTaskToolDeps = Omit<DesktopToolDeps, "wikiToolHint"> & {
     ChatRepository,
     "getChatRow" | "searchThreadGroups" | "moveUnassignedGroups"
   >;
+  evaluationContext?: () => RouterContext;
   workSummaries?: ThreadWorkSummaries;
   isRoutineChat?: (chatId: string) => boolean;
 };
@@ -802,6 +805,9 @@ export const createChatTaskMcpServer = (
             }),
           )),
       ...globalTaskTools(global, scope.taskId !== null),
+      ...(deps.evaluationContext && scope.chatId
+        ? evaluationTools(deps.evaluationContext(), scope.chatId)
+        : []),
       ...(scope.taskId !== null &&
       scope.chatId !== undefined &&
       deps.workSummaries !== undefined

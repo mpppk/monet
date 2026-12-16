@@ -100,7 +100,7 @@ test("ノートを表示と同じ見た目のまま編集でき、変えてい�
   await page.keyboard.press("ControlOrMeta+b");
   await expect(bold).toHaveAttribute("aria-pressed", "true");
 
-  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "追加した見出し" }),
   ).toBeVisible();
@@ -138,7 +138,7 @@ test("ノートを表示と同じ見た目のまま編集でき、変えてい�
   await page.getByRole("button", { name: "Markdown", exact: true }).click();
   const source = page.getByRole("textbox", { name: "本文（Markdown）" });
   await expect(source).toHaveValue(saved.body);
-  await page.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await page.getByRole("button", { name: "閲覧", exact: true }).click();
   await page.getByRole("button", { name: "編集", exact: true }).click();
   await expect(source).toBeVisible();
   await source.fill("# 書き直した本文\n\n- [ ] やること");
@@ -152,7 +152,7 @@ test("ノートを表示と同じ見た目のまま編集でき、変えてい�
   await expect(checkbox).not.toBeChecked();
   await checkbox.click();
   await expect(checkbox).toBeChecked();
-  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "書き直した本文" }),
   ).toBeVisible();

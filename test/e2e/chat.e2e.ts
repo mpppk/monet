@@ -2876,7 +2876,7 @@ test("回答から用語ノートが自動で作られ、編集を保ち、設�
   await page
     .getByRole("textbox", { name: "本文（Markdown）" })
     .fill("利用者が書いた説明");
-  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(page.getByText("利用者が書いた説明")).toBeVisible();
   await openTask(page, "用語の検証");
   await page
@@ -3026,7 +3026,7 @@ test("回答中の用語から説明を開き、Wiki へ移って回答に戻れ
   await page
     .getByRole("textbox", { name: "本文（Markdown）" })
     .fill("編集後の説明");
-  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(page.getByText("編集後の説明")).toBeVisible();
   await openTask(page, "用語プレビュー");
   await page
@@ -6981,7 +6981,7 @@ test("ノートの変更履歴・差分・復元、元に戻す / やり直す�
   const editBody = async (text: string) => {
     await page.getByRole("button", { name: "編集", exact: true }).click();
     await page.getByRole("textbox", { name: "本文（Markdown）" }).fill(text);
-    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await page.getByRole("button", { name: "閲覧", exact: true }).click();
     await expect(body).toHaveText(text);
   };
 
@@ -7892,6 +7892,21 @@ test("サイドパネルの Wiki ノートから質問し、Wiki 本画面で履
     `出典 1: Wiki「${title}」`,
   );
   await expect(side.getByText(question, { exact: true })).toBeVisible();
+  // グラフを開き直してもノートの名前と質問が別々に表示される（#871）。
+  const graph = page.getByRole("region", { name: "分岐・経路グラフ" });
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+    await palette.getByRole("combobox").fill("分岐・経路グラフ");
+    await palette
+      .getByRole("option", { name: /分岐・経路グラフを表示/ })
+      .click();
+    await expect(
+      graph.locator('[data-graph-kind="side-chat"]').first(),
+    ).toContainText(question);
+    await expect(graph).toContainText(`ノート「${title}」`);
+    await page.keyboard.press("Escape");
+  }
   await askNoteContinue(note);
   await expect(composer).toBeFocused();
   await expect(side).toHaveCount(1);

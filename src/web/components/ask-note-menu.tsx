@@ -1,5 +1,4 @@
 import {
-  ChevronDown,
   GitBranch,
   MessageCircle,
   MessageSquarePlus,
@@ -211,6 +210,8 @@ export const AskNoteMenu = ({
     <div ref={rootRef} className="relative">
       <Button
         ref={buttonRef}
+        aria-label={label}
+        title={label}
         variant="outline"
         size="sm"
         aria-haspopup="menu"
@@ -225,8 +226,6 @@ export const AskNoteMenu = ({
         }}
       >
         <MessageCircle className="size-3.5" aria-hidden />
-        {label}
-        <ChevronDown className="size-3.5 opacity-60" aria-hidden />
       </Button>
       {open && (
         <div
