@@ -170,8 +170,16 @@ import {
   LINK_LABEL_SETTINGS,
 } from "./task/link-labels.ts";
 import { createTaskManagerToolServers } from "./task/manager-tools.ts";
-import { createEnvironmentContext } from "./task/project-instructions.ts";
+import {
+  createEnvironmentContext,
+  createEnvironmentResolver,
+} from "./task/project-instructions.ts";
 import { resolveRecommendationModel } from "./task/recommendation-model.ts";
+import {
+  createCodexRecommendationTools,
+  createCopilotRecommendationTools,
+  createReadOnlyRecommendationCanUseTool,
+} from "./task/recommendation-tools.ts";
 import {
   createRecommendationRepository,
   createRecommendationService,
@@ -311,6 +319,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             reasoning?: "none";
             timeoutMs?: number;
             agent?: AgentId;
+            providerOptions?: Parameters<
+              typeof generateText
+            >[0]["providerOptions"];
           } = {},
         ) =>
         async (prompt: string, scope?: UsageScope) => {
@@ -320,6 +331,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ...(options.reasoning === undefined
               ? {}
               : { reasoning: options.reasoning }),
+            ...(options.providerOptions === undefined
+              ? {}
+              : { providerOptions: options.providerOptions }),
             ...(options.timeoutMs === undefined
               ? {}
               : { abortSignal: AbortSignal.timeout(options.timeoutMs) }),
@@ -913,39 +927,15 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           : { agent: saved.value.agent, model: resolved.value };
       };
 
-      // 生成の直前に共通設定を読む。実行時の既定モデルには影響しない。
-      const generateRecommendation =
-        (settings: typeof RECOMMENDATION_SETTINGS) =>
-        async (prompt: string, scope?: UsageScope) => {
-          const status = recommendationStatus();
-          if (status.error !== undefined)
-            throw new AgentUnavailableError({ detail: status.error });
-          const { agent, model: id } = status;
-          // 評価用の隔離されたセッションをツールなしで使う。
-          const isolated = {
-            appendSystemPrompt: settings.systemPrompt,
-            evaluationTools: [],
-          };
-          const model =
-            agent === "codex"
-              ? createCodex({
-                  ...isolated,
-                  spawn: spawnCodexAppServer(codexPath ?? "codex"),
-                  clientVersion: version,
-                })(id)
-              : agent === "copilot"
-                ? new CopilotLanguageModel(id, {
-                    ...isolated,
-                    createClient: () =>
-                      createCopilotClient(copilotPath ?? "copilot"),
-                  })
-                : createClaudeCode({ ...providerSettings, ...settings })(id);
-          return generateWithModel("recommendation", id, model, { agent })(
-            prompt,
-            scope,
-          );
-        };
-      // 推奨アクションに、会話の本体が読む環境の指示（AGENTS.md・CLAUDE.md・スキルなど）を渡す（#485）
+      // 推奨アクションに、会話の本体が読む環境の指示（AGENTS.md・CLAUDE.md・スキルなど）と作業ディレクトリを渡す（#485・#864）
+      const environmentResolver = createEnvironmentResolver({
+        environmentIdOf: (taskId) =>
+          Result.pipe(
+            tasks.getTask(taskId),
+            Result.map((task) => task.environmentId),
+          ),
+        getEnvironment: environments.getEnvironment,
+      });
       const environmentContext = createEnvironmentContext({
         environmentIdOf: (taskId) =>
           Result.pipe(
@@ -954,12 +944,97 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           ),
         getEnvironment: environments.getEnvironment,
       });
+
+      // 生成の直前に共通設定を読む。実行時の既定モデルには影響しない。
+      const generateRecommendation =
+        (
+          settings:
+            | typeof RECOMMENDATION_SETTINGS
+            | typeof CHAT_RECOMMENDATION_SETTINGS,
+          options: { allowSkillRead?: boolean } = {},
+        ) =>
+        async (prompt: string, scope?: UsageScope) => {
+          const status = recommendationStatus();
+          if (status.error !== undefined)
+            throw new AgentUnavailableError({ detail: status.error });
+          const { agent, model: id } = status;
+          const resolvedEnv =
+            options.allowSkillRead && scope?.taskId !== undefined
+              ? environmentResolver({ taskId: scope.taskId })
+              : undefined;
+          const readScope =
+            options.allowSkillRead && resolvedEnv !== undefined
+              ? {
+                  cwd: resolvedEnv.cwd,
+                  additionalDirectories: resolvedEnv.additionalDirectories,
+                }
+              : undefined;
+          const externalReadHint =
+            readScope !== undefined
+              ? "\n作業ディレクトリやスキルディレクトリ内の SKILL.md などを読むときは evaluation_read_file と evaluation_list_directory を使ってください。"
+              : "";
+          const model =
+            agent === "codex"
+              ? createCodex({
+                  appendSystemPrompt: `${settings.systemPrompt}${externalReadHint}`,
+                  evaluationTools:
+                    readScope === undefined
+                      ? []
+                      : createCodexRecommendationTools(readScope),
+                  spawn: spawnCodexAppServer(codexPath ?? "codex"),
+                  clientVersion: version,
+                })(id)
+              : agent === "copilot"
+                ? new CopilotLanguageModel(id, {
+                    appendSystemPrompt: `${settings.systemPrompt}${externalReadHint}`,
+                    evaluationTools:
+                      readScope === undefined
+                        ? []
+                        : createCopilotRecommendationTools(readScope),
+                    createClient: () =>
+                      createCopilotClient(copilotPath ?? "copilot"),
+                  })
+                : createClaudeCode({
+                    ...providerSettings,
+                    ...settings,
+                    ...(readScope === undefined
+                      ? {}
+                      : {
+                          ...(readScope.cwd === undefined
+                            ? {}
+                            : { cwd: readScope.cwd }),
+                          canUseTool:
+                            createReadOnlyRecommendationCanUseTool(readScope),
+                        }),
+                  })(id);
+          const providerOptions =
+            readScope?.cwd === undefined
+              ? undefined
+              : {
+                  [PROVIDER_NAME]: {
+                    cwd: readScope.cwd,
+                    ...(readScope.additionalDirectories.length === 0
+                      ? {}
+                      : {
+                          additionalDirectories:
+                            readScope.additionalDirectories,
+                        }),
+                  },
+                };
+          return generateWithModel("recommendation", id, model, {
+            agent,
+            providerOptions,
+          })(prompt, scope);
+        };
       const recommendations = createRecommendationService({
         tasks,
         repository: createRecommendationRepository(db),
         modelStatus: recommendationStatus,
-        generate: generateRecommendation(RECOMMENDATION_SETTINGS),
-        environmentOf: (taskId) => environmentContext({ taskId }),
+        generate: generateRecommendation(RECOMMENDATION_SETTINGS, {
+          allowSkillRead: true,
+        }),
+        environmentOf: (taskId) => environmentResolver({ taskId }).prompt,
+        environmentBasisOf: (taskId) => environmentResolver({ taskId }).basis,
       });
       // スレッドの推奨アクション（#457）。タスク概要の推奨アクションと同じく軽い呼び出し
       const threadMoveModel = createClaudeCode({
