@@ -1,8 +1,11 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { type FormEvent, useEffect, useState } from "react";
-import type { RoutineRow } from "../../db/schema.ts";
-import type { EnvironmentDto } from "../../router.ts";
-import { hasHourlyInterval } from "../../routine/schedule.ts";
+import type { EnvironmentDto, RoutineDto } from "../../router.ts";
+import {
+  hasHourlyInterval,
+  MAX_INTERVAL_MINUTES,
+  MIN_INTERVAL_MINUTES,
+} from "../../routine/schedule.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
 import { Button } from "./ui/button.tsx";
@@ -10,7 +13,15 @@ import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 type History = Awaited<ReturnType<ApiClient["routines"]["history"]>>;
-type Form = Omit<RoutineRow, "id" | "enabled" | "nextRunAt">;
+type Form = Omit<
+  RoutineDto,
+  | "id"
+  | "enabled"
+  | "nextRunAt"
+  | "runCount"
+  | "targetChatTitle"
+  | "targetChatAvailable"
+>;
 
 const STATUS_LABELS: Record<History[number]["status"], string> = {
   running: "実行中",
@@ -23,6 +34,7 @@ const STATUS_LABELS: Record<History[number]["status"], string> = {
 
 const FREQUENCY_LABELS: Record<Form["frequency"], string> = {
   once: "1回",
+  interval: "指定分おき",
   half_hourly: "30分おき",
   hourly: "1時間おき",
   daily: "毎日",
@@ -55,6 +67,11 @@ const newForm = (): Form => {
     continueThread: false,
     environmentId: null,
     model: "default",
+    targetChatId: null,
+    mode: "normal",
+    intervalMinutes: null,
+    maxRuns: null,
+    expiresAt: null,
   };
 };
 
@@ -71,7 +88,7 @@ export const RoutinesDialog = ({
   onDeleted,
 }: {
   api: ApiClient;
-  initialRoutine: RoutineRow | undefined;
+  initialRoutine: RoutineDto | undefined;
   open: boolean;
   onClose: () => void;
   environments: readonly EnvironmentDto[];
@@ -79,7 +96,7 @@ export const RoutinesDialog = ({
   onOpenChat: (id: string, messageId?: string) => void;
   onDeleted: () => void;
 }) => {
-  const [routines, setRoutines] = useState<RoutineRow[]>();
+  const [routines, setRoutines] = useState<RoutineDto[]>();
   const [selection, setSelection] = useState<string | undefined>(
     initialRoutine?.id,
   );
@@ -88,16 +105,23 @@ export const RoutinesDialog = ({
   const [error, setError] = useState<string>();
   const [loadingError, setLoadingError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState<RoutineRow>();
+  const [deleting, setDeleting] = useState<RoutineDto>();
   const [nextPreview, setNextPreview] = useState<number | null>();
   const active = routines?.find((routine) => routine.id === selection);
   const frequency = form?.frequency;
+  const intervalMinutes = form?.intervalMinutes ?? null;
   const localStart = form?.localStart;
   const timeZone = form?.timeZone;
   const activeHours = form?.activeHours ?? null;
   const showHours = frequency !== undefined && hasHourlyInterval(frequency);
   const emptyHours = showHours && activeHours?.length === 0;
-  const edit = (routine?: RoutineRow) => {
+  const invalidInterval =
+    frequency === "interval" &&
+    (intervalMinutes === null ||
+      !Number.isInteger(intervalMinutes) ||
+      intervalMinutes < MIN_INTERVAL_MINUTES ||
+      intervalMinutes > MAX_INTERVAL_MINUTES);
+  const edit = (routine?: RoutineDto) => {
     setSelection(routine?.id);
     setForm(routine ?? newForm());
     setError(undefined);
@@ -138,6 +162,7 @@ export const RoutinesDialog = ({
       !localStart ||
       !timeZone ||
       emptyHours ||
+      invalidInterval ||
       active?.enabled === false
     )
       return;
@@ -148,6 +173,7 @@ export const RoutinesDialog = ({
           frequency,
           localStart,
           timeZone,
+          intervalMinutes: frequency === "interval" ? intervalMinutes : null,
           activeHours: showHours ? activeHours : null,
         })
         .then(
@@ -167,12 +193,14 @@ export const RoutinesDialog = ({
     api,
     open,
     frequency,
+    intervalMinutes,
     localStart,
     timeZone,
     activeHours,
     active?.enabled,
     showHours,
     emptyHours,
+    invalidInterval,
   ]);
 
   const apply = async (action: () => Promise<void>) => {
@@ -193,7 +221,7 @@ export const RoutinesDialog = ({
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (form === undefined || emptyHours) return;
+    if (form === undefined || emptyHours || invalidInterval) return;
     void apply(async () => {
       const {
         name,
@@ -203,9 +231,13 @@ export const RoutinesDialog = ({
         timeZone,
         environmentId,
         model,
+        targetChatId,
+        mode,
+        maxRuns,
+        expiresAt,
       } = form;
       const input = {
-        continueThread: form.continueThread,
+        continueThread: targetChatId !== null ? false : form.continueThread,
         name,
         prompt,
         frequency,
@@ -213,6 +245,12 @@ export const RoutinesDialog = ({
         timeZone,
         environmentId,
         model,
+        targetChatId,
+        mode,
+        intervalMinutes:
+          frequency === "interval" ? (form.intervalMinutes ?? 5) : null,
+        maxRuns,
+        expiresAt,
         activeHours: showHours ? activeHours : null,
       };
       const updated =
@@ -224,7 +262,7 @@ export const RoutinesDialog = ({
     });
   };
 
-  const toggle = (routine: RoutineRow) =>
+  const toggle = (routine: RoutineDto) =>
     void apply(async () => {
       await api.routines.setEnabled({
         id: routine.id,
@@ -233,7 +271,7 @@ export const RoutinesDialog = ({
       setRoutines(await api.routines.list());
     });
 
-  const runNow = (routine: RoutineRow) =>
+  const runNow = (routine: RoutineDto) =>
     void apply(async () => {
       await api.routines.runNow({ id: routine.id });
       setHistory(await api.routines.history({ id: routine.id }));
@@ -301,8 +339,13 @@ export const RoutinesDialog = ({
                 edit(routine);
               }}
             >
-              <span className="break-all font-medium text-sm">
-                {routine.name}
+              <span className="flex flex-wrap items-center gap-1.5 break-all font-medium text-sm">
+                <span>{routine.name}</span>
+                {routine.mode === "watch" && (
+                  <span className="rounded bg-primary/10 px-1.5 py-0.5 font-normal text-[11px] text-primary">
+                    監視
+                  </span>
+                )}
               </span>
               <span className="text-muted-foreground text-xs">
                 {routine.enabled
@@ -311,6 +354,20 @@ export const RoutinesDialog = ({
                     : `次回 ${dateLabel(routine.nextRunAt, routine.timeZone)}`
                   : "停止中"}
               </span>
+              {routine.targetChatId !== null && (
+                <span className="truncate text-muted-foreground text-xs">
+                  紐づけ先:{" "}
+                  {routine.targetChatAvailable
+                    ? (routine.targetChatTitle ?? "スレッド")
+                    : "削除・アーカイブ済み"}
+                </span>
+              )}
+              {routine.mode === "watch" && routine.maxRuns !== null && (
+                <span className="text-muted-foreground text-xs">
+                  残り {Math.max(0, routine.maxRuns - routine.runCount)} /{" "}
+                  {routine.maxRuns} 回
+                </span>
+              )}
               {routine.nextRunAt !== null && (
                 <span className="text-muted-foreground text-xs">
                   {routine.timeZone}
@@ -321,6 +378,72 @@ export const RoutinesDialog = ({
         </section>
         {form !== undefined && (
           <div className="grid min-w-0 content-start gap-5">
+            {active !== undefined &&
+              (active.targetChatId !== null || active.mode === "watch") && (
+                <section
+                  aria-label="紐づけ先と監視の状態"
+                  className="grid gap-1.5 rounded-md border bg-muted/40 p-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">
+                      {active.mode === "watch"
+                        ? "監視モード"
+                        : "スレッド紐づけ実行"}
+                    </span>
+                    <span className="rounded bg-background px-1.5 py-0.5 text-muted-foreground">
+                      {active.enabled ? "有効" : "停止中"}
+                    </span>
+                  </div>
+                  {active.targetChatId !== null && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-muted-foreground">
+                        紐づけ先スレッド:
+                      </span>
+                      {active.targetChatAvailable ? (
+                        <a
+                          className="text-primary underline"
+                          href={pathForChat(active.targetChatId)}
+                          onClick={(event) => {
+                            if (
+                              event.metaKey ||
+                              event.ctrlKey ||
+                              event.shiftKey ||
+                              event.altKey
+                            )
+                              return;
+                            event.preventDefault();
+                            onClose();
+                            onOpenChat(active.targetChatId as string);
+                          }}
+                        >
+                          {active.targetChatTitle ?? "スレッドを開く"}
+                        </a>
+                      ) : (
+                        <span className="text-muted-foreground">
+                          削除またはアーカイブ済み
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {active.mode === "watch" && (
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                      <span>
+                        チェック回数: {active.runCount} /{" "}
+                        {active.maxRuns ?? "—"} 回
+                        {active.maxRuns !== null
+                          ? `（残り ${Math.max(0, active.maxRuns - active.runCount)} 回）`
+                          : ""}
+                      </span>
+                      <span>
+                        監視期限:{" "}
+                        {active.expiresAt !== null
+                          ? dateLabel(active.expiresAt, active.timeZone)
+                          : "—"}
+                      </span>
+                    </div>
+                  )}
+                </section>
+              )}
             <form
               aria-label="ルーティンの設定"
               className="grid gap-3 text-sm"
@@ -354,12 +477,23 @@ export const RoutinesDialog = ({
                     <select
                       className={FIELD_CLASS}
                       value={form.frequency}
-                      onChange={(event) =>
-                        set(
-                          "frequency",
-                          event.target.value as Form["frequency"],
-                        )
-                      }
+                      onChange={(event) => {
+                        const nextFrequency = event.target
+                          .value as Form["frequency"];
+                        setForm((current) =>
+                          current === undefined
+                            ? current
+                            : {
+                                ...current,
+                                frequency: nextFrequency,
+                                intervalMinutes:
+                                  nextFrequency === "interval"
+                                    ? (current.intervalMinutes ??
+                                      MIN_INTERVAL_MINUTES)
+                                    : null,
+                              },
+                        );
+                      }}
                     >
                       {Object.entries(FREQUENCY_LABELS).map(
                         ([value, label]) => (
@@ -385,6 +519,32 @@ export const RoutinesDialog = ({
                     />
                   </label>
                 </div>
+                {form.frequency === "interval" && (
+                  <label className="grid gap-1">
+                    <span>
+                      繰り返し間隔（分）{" "}
+                      <HelpTooltip label="繰り返し間隔">
+                        {MIN_INTERVAL_MINUTES} 分から {MAX_INTERVAL_MINUTES}{" "}
+                        分の間で指定します。
+                      </HelpTooltip>
+                    </span>
+                    <input
+                      className={FIELD_CLASS}
+                      type="number"
+                      min={MIN_INTERVAL_MINUTES}
+                      max={MAX_INTERVAL_MINUTES}
+                      required
+                      value={form.intervalMinutes ?? MIN_INTERVAL_MINUTES}
+                      onChange={(event) => {
+                        const parsed = Number.parseInt(event.target.value, 10);
+                        set(
+                          "intervalMinutes",
+                          Number.isNaN(parsed) ? null : parsed,
+                        );
+                      }}
+                    />
+                  </label>
+                )}
                 <div className="grid gap-1">
                   <div className="flex items-center gap-1.5">
                     <label htmlFor="routine-time-zone">タイムゾーン</label>
@@ -458,25 +618,27 @@ export const RoutinesDialog = ({
                       : dateLabel(nextPreview, form.timeZone)}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="grid gap-1">
-                    <span>
-                      実行先{" "}
-                      <HelpTooltip label="実行先">
-                        同じスレッドで続けると前回の会話を引き継ぎます。生成中・承認待ちの回はスキップし、削除・アーカイブ後は新しいスレッドを作ります。
-                      </HelpTooltip>
-                    </span>
-                    <select
-                      aria-label="実行先"
-                      className={FIELD_CLASS}
-                      value={form.continueThread ? "continue" : "new"}
-                      onChange={(e) =>
-                        set("continueThread", e.target.value === "continue")
-                      }
-                    >
-                      <option value="new">毎回新しいスレッド</option>
-                      <option value="continue">同じスレッドで続ける</option>
-                    </select>
-                  </label>
+                  {form.targetChatId === null && (
+                    <label className="grid gap-1">
+                      <span>
+                        実行先{" "}
+                        <HelpTooltip label="実行先">
+                          同じスレッドで続けると前回の会話を引き継ぎます。生成中・承認待ちの回はスキップし、削除・アーカイブ後は新しいスレッドを作ります。
+                        </HelpTooltip>
+                      </span>
+                      <select
+                        aria-label="実行先"
+                        className={FIELD_CLASS}
+                        value={form.continueThread ? "continue" : "new"}
+                        onChange={(e) =>
+                          set("continueThread", e.target.value === "continue")
+                        }
+                      >
+                        <option value="new">毎回新しいスレッド</option>
+                        <option value="continue">同じスレッドで続ける</option>
+                      </select>
+                    </label>
+                  )}
                   <label className="grid gap-1">
                     環境
                     <select
@@ -516,6 +678,32 @@ export const RoutinesDialog = ({
                     </select>
                   </label>
                 </div>
+                {form.frequency === "interval" && (
+                  <label className="grid gap-1">
+                    <span>
+                      繰り返し間隔（分）{" "}
+                      <HelpTooltip label="繰り返し間隔">
+                        {MIN_INTERVAL_MINUTES} 分から {MAX_INTERVAL_MINUTES}{" "}
+                        分の間で指定します。
+                      </HelpTooltip>
+                    </span>
+                    <input
+                      className={FIELD_CLASS}
+                      type="number"
+                      min={MIN_INTERVAL_MINUTES}
+                      max={MAX_INTERVAL_MINUTES}
+                      required
+                      value={form.intervalMinutes ?? MIN_INTERVAL_MINUTES}
+                      onChange={(event) => {
+                        const parsed = Number.parseInt(event.target.value, 10);
+                        set(
+                          "intervalMinutes",
+                          Number.isNaN(parsed) ? null : parsed,
+                        );
+                      }}
+                    />
+                  </label>
+                )}
               </fieldset>
               {error !== undefined && (
                 <p role="alert" className="text-destructive">
@@ -523,7 +711,11 @@ export const RoutinesDialog = ({
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" size="sm" disabled={saving || emptyHours}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={saving || emptyHours || invalidInterval}
+                >
                   保存
                 </Button>
                 {active !== undefined && (

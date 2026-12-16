@@ -35,7 +35,11 @@ import {
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "../chat/thread-work-summary.ts";
 import { resolveClaudePath } from "../claude/detect.ts";
-import { createChatRepository, DatabaseError } from "../db/chat-repository.ts";
+import {
+  type ChatRepository,
+  createChatRepository,
+  DatabaseError,
+} from "../db/chat-repository.ts";
 import { createEnvironmentRepository } from "../db/environment-repository.ts";
 import { type Db, openDatabase } from "../db/index.ts";
 import { findUnknownMigrations } from "../db/migrate.ts";
@@ -57,6 +61,13 @@ import { readEnv } from "../env.ts";
 import { createClaudeCode, PROVIDER_NAME } from "../provider/index.ts";
 import type { ClaudeCodeProviderMetadata } from "../provider/map-stream.ts";
 import { routineInput } from "../routine/input.ts";
+import {
+  localStartAfterMinutes,
+  MAX_INTERVAL_MINUTES,
+  MIN_INTERVAL_MINUTES,
+  parseExpiresAt,
+  ROUTINE_MODES,
+} from "../routine/schedule.ts";
 import { createAutoStartRequester } from "../task/auto-start.ts";
 import {
   MAX_TASK_NAME_LENGTH,
@@ -332,7 +343,7 @@ type DesktopTaskToolRegistrar = <Shape extends z.ZodRawShape>(
 ) => void;
 
 export const ROUTINE_INSTRUCTIONS =
-  "ルーティンの作成・変更・即時実行・再実行は利用者が求めたときだけ行う。ルーティンの削除は利用者が削除を求めたときだけ行う。list_routines で対象を確かめ、実行履歴も消えることを伝える。";
+  'ルーティンの作成・変更・即時実行・再実行は利用者が求めたときだけ行う。現在のスレッドを対象に「N分後に実行」するときは target_thread: "current" と delay_minutes を指定し、「返信待ちなどの監視」を行うときは target_thread: "current", mode: "watch", interval_minutes（最小 5 分）を指定する（監視モードは未達成時に元スレッドを汚さず、条件達成または上限到達時のみ元スレッドへ記録を残す）。ルーティンの削除は利用者が削除を求めたときだけ行う。list_routines で対象を確かめ、実行履歴も消えることを伝える。';
 const routineResult = <T>(
   result: Result.Result<T, DatabaseError | RoutineStateError>,
 ) =>
@@ -469,8 +480,11 @@ export const registerThreadTools = (
 export const registerRoutineTools = (
   repository: RoutineRepository,
   register: DesktopTaskToolRegistrar,
-  deps: Pick<DesktopToolDeps, "tasks" | "environments">,
+  deps: Pick<DesktopToolDeps, "tasks" | "environments"> & {
+    chats?: Pick<ChatRepository, "getChatRow">;
+  },
   taskId: string | null = null,
+  chatId?: string,
 ) => {
   const routineId = z.string().uuid().describe("list_routines の routine_id");
   const validEnvironment = (id: string | null | undefined) =>
@@ -480,7 +494,7 @@ export const registerRoutineTools = (
     {
       title: "ルーティン一覧",
       description:
-        "ルーティンの ID・名前・頻度・次回の実行日時・環境・有効かどうかを返す。routine_id 指定時は直近の実行履歴と再試行用 run_id も返す。",
+        "ルーティンの ID・名前・頻度・次回の実行日時・環境・紐づけ先スレッド・監視モードと上限・有効かどうかを返す。routine_id 指定時は直近の実行履歴と再試行用 run_id も返す。",
       inputSchema: z.object({ routine_id: routineId.optional() }),
       annotations: READ_ONLY,
     },
@@ -502,6 +516,12 @@ export const registerRoutineTools = (
             nextRunAt,
             environmentId,
             enabled,
+            targetChatId,
+            mode,
+            intervalMinutes,
+            maxRuns,
+            expiresAt,
+            runCount,
           }) => ({
             routine_id: id,
             name,
@@ -515,6 +535,13 @@ export const registerRoutineTools = (
               nextRunAt === null ? null : new Date(nextRunAt).toISOString(),
             environmentId,
             enabled,
+            targetChatId,
+            mode,
+            intervalMinutes,
+            maxRuns,
+            expiresAt:
+              expiresAt === null ? null : new Date(expiresAt).toISOString(),
+            runCount,
           }),
         );
       if (!routine_id) return routineResult(Result.succeed(rows));
@@ -524,10 +551,11 @@ export const registerRoutineTools = (
           repository.history(routine_id),
           Result.map((history) => ({
             ...rows[0],
-            history: history.slice(0, 20).map(({ run, chatId }) => ({
-              chat_id: chatId,
+            history: history.slice(0, 20).map(({ run, chatId: runChatId }) => ({
+              chat_id: runChatId,
               run_id: run.id,
               status: run.status,
+              detail: run.detail,
               createdAt: new Date(run.createdAt).toISOString(),
             })),
           })),
@@ -540,16 +568,164 @@ export const registerRoutineTools = (
     {
       title: "ルーティンの作成",
       description:
-        "利用者が依頼したルーティンを作る。localStart は YYYY-MM-DDTHH:mm。timeZone は既定で端末のタイムゾーン、environmentId は所属タスクの環境。",
+        '利用者が依頼したルーティンを作る。target_thread に "current" を指定するとこのスレッド自身に紐づける（"reuse" は同じスレッドで続ける、"new" は毎回新しいスレッド）。delay_minutes（現在から N 分後に 1 回実行）、frequency: "interval" + interval_minutes（5 分以上の短い間隔）、mode: "watch"（条件達成で自動終了する監視モード。max_runs / duration_minutes / expires_at で上限指定、省略時は 50 回 / 24 時間）を指定できる。',
       inputSchema: routineInput.extend({
+        frequency: routineInput.shape.frequency.optional(),
+        localStart: routineInput.shape.localStart.optional(),
         timeZone: routineInput.shape.timeZone.optional(),
         environmentId: routineInput.shape.environmentId.optional(),
         model: routineInput.shape.model.optional(),
+        target_thread: z
+          .enum(["new", "reuse", "current"])
+          .optional()
+          .describe(
+            "実行先スレッド。current はこのスレッド自身、reuse は同じスレッドで続ける、new は毎回新しいスレッド",
+          ),
+        delay_minutes: z
+          .number()
+          .int()
+          .min(1)
+          .max(10_080)
+          .optional()
+          .describe("現在時刻から N 分後に 1 回実行する相対指定"),
+        interval_minutes: z
+          .number()
+          .int()
+          .min(MIN_INTERVAL_MINUTES)
+          .max(MAX_INTERVAL_MINUTES)
+          .optional()
+          .describe(
+            `短い繰り返し間隔（分、${MIN_INTERVAL_MINUTES}〜${MAX_INTERVAL_MINUTES}）`,
+          ),
+        mode: z
+          .enum(ROUTINE_MODES)
+          .optional()
+          .describe(
+            "normal（通常実行）または watch（条件達成まで裏で監視し、達成・上限到達時だけ元スレッドへ記録）",
+          ),
+        max_runs: z
+          .number()
+          .int()
+          .min(1)
+          .max(1000)
+          .optional()
+          .describe("監視モードの最大チェック回数（既定 50）"),
+        duration_minutes: z
+          .number()
+          .int()
+          .min(1)
+          .max(43_200)
+          .optional()
+          .describe(
+            "監視モードの期限を現在時刻からの分数で指定（既定 1440 = 24 時間）",
+          ),
+        expires_at: z
+          .string()
+          .optional()
+          .describe("監視モードの期限（ISO 8601 または YYYY-MM-DDTHH:mm）"),
       }),
       annotations: WRITE,
     },
     async (args) => {
+      const now = Date.now();
+      const timeZone =
+        args.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const mode = args.mode ?? "normal";
+      const intervalMinutes = args.interval_minutes ?? args.intervalMinutes;
+      const frequency =
+        args.frequency ??
+        (intervalMinutes != null
+          ? "interval"
+          : args.delay_minutes !== undefined
+            ? "once"
+            : undefined);
+      if (frequency === undefined) {
+        return routineFailure(
+          "frequency（または delay_minutes / interval_minutes）を指定してください。",
+        );
+      }
+      if (
+        frequency === "interval" &&
+        (intervalMinutes == null || intervalMinutes < MIN_INTERVAL_MINUTES)
+      ) {
+        return routineFailure(
+          `frequency が interval のときは interval_minutes（${MIN_INTERVAL_MINUTES} 以上）を指定してください。`,
+        );
+      }
+      const localStart =
+        args.localStart ??
+        (args.delay_minutes !== undefined
+          ? localStartAfterMinutes(now, args.delay_minutes, timeZone)
+          : frequency === "interval" && intervalMinutes != null
+            ? localStartAfterMinutes(now, intervalMinutes, timeZone)
+            : undefined);
+      if (localStart === undefined) {
+        return routineFailure(
+          "localStart（YYYY-MM-DDTHH:mm）または delay_minutes を指定してください。",
+        );
+      }
+
+      let targetChatId: string | null = args.targetChatId ?? null;
+      let continueThread = args.continueThread ?? false;
       let environmentId = args.environmentId;
+      const effectiveTargetThread =
+        args.target_thread ??
+        (mode === "watch" && targetChatId === null && chatId !== undefined
+          ? "current"
+          : undefined);
+      if (effectiveTargetThread === "current") {
+        if (chatId === undefined) {
+          return routineFailure(
+            '現在のスレッドを特定できないため、target_thread: "current" はスレッド内の会話から指定してください。',
+          );
+        }
+        const chatRow = deps.chats?.getChatRow(chatId);
+        if (chatRow !== undefined) {
+          if (Result.isFailure(chatRow)) {
+            return routineFailure("現在のスレッドを確認できません。");
+          }
+          if (
+            chatRow.value.archivedAt !== null ||
+            chatRow.value.branchArchivedAt !== null ||
+            chatRow.value.managesTaskId !== null
+          ) {
+            return routineFailure(
+              "このスレッドにはルーティンを紐づけられません。",
+            );
+          }
+          if (environmentId === undefined) {
+            environmentId = chatRow.value.environmentId ?? undefined;
+          }
+        }
+        targetChatId = chatId;
+        continueThread = false;
+      } else if (effectiveTargetThread === "reuse") {
+        targetChatId = null;
+        continueThread = true;
+      } else if (effectiveTargetThread === "new") {
+        targetChatId = null;
+        continueThread = false;
+      }
+
+      if (mode === "watch" && targetChatId === null) {
+        return routineFailure(
+          '監視モードでは target_thread に "current" を指定してください。',
+        );
+      }
+
+      let expiresAt: number | null | undefined = args.expiresAt;
+      if (args.expires_at !== undefined) {
+        const parsed = parseExpiresAt(args.expires_at, timeZone);
+        if (parsed === null) {
+          return routineFailure(
+            "有効な監視期限（expires_at: ISO 8601 または YYYY-MM-DDTHH:mm）を指定してください。",
+          );
+        }
+        expiresAt = parsed;
+      } else if (args.duration_minutes !== undefined) {
+        expiresAt = now + args.duration_minutes * 60_000;
+      }
+
       if (environmentId === undefined && taskId !== null) {
         const task = deps.tasks.getTask(taskId);
         if (Result.isFailure(task))
@@ -558,20 +734,39 @@ export const registerRoutineTools = (
       }
       if (!validEnvironment(environmentId))
         return routineFailure("環境が見つかりません。");
+
+      const maxRuns = args.max_runs ?? args.maxRuns;
       return routineResult(
         Result.pipe(
           repository.create(
             {
-              ...args,
+              name: args.name,
+              prompt: args.prompt,
+              frequency,
+              localStart,
+              timeZone,
+              activeHours: args.activeHours,
+              continueThread,
               environmentId: environmentId ?? null,
-              timeZone:
-                args.timeZone ??
-                Intl.DateTimeFormat().resolvedOptions().timeZone,
               model: args.model ?? "default",
+              targetChatId,
+              mode,
+              intervalMinutes:
+                frequency === "interval" ? (intervalMinutes ?? null) : null,
+              maxRuns,
+              expiresAt,
             },
-            Date.now(),
+            now,
           ),
-          Result.map(({ id, nextRunAt }) => ({ routine_id: id, nextRunAt })),
+          Result.map((created) => ({
+            routine_id: created.id,
+            nextRunAt: created.nextRunAt,
+            targetChatId: created.targetChatId,
+            mode: created.mode,
+            intervalMinutes: created.intervalMinutes,
+            maxRuns: created.maxRuns,
+            expiresAt: created.expiresAt,
+          })),
         ),
       );
     },

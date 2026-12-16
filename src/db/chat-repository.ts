@@ -14,6 +14,7 @@ import {
   isNull,
   lte,
   ne,
+  or,
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -45,6 +46,7 @@ import {
   type MessageRow,
   messages,
   routineRuns,
+  routines,
   tasks,
   threadWorkSummaries,
   wikis,
@@ -333,9 +335,10 @@ export const createChatRepository = (db: Db) => {
           .select({
             ...getTableColumns(chats),
             // 同じスレッドで何回実行しても、分岐を含む各会話は1件ずつ返す。
+            // 既存スレッドに紐づけたルーティン（target_chat_id = chats.group_id）は除外する（#852）。
             routineId: sql<
               string | null
-            >`(select ${routineRuns.routineId} from ${routineRuns} where ${routineRuns.chatId} = ${chats.groupId} limit 1)`,
+            >`(select rr.routine_id from routine_runs rr inner join routines rt on rt.id = rr.routine_id where rr.chat_id = chats.group_id and (rt.target_chat_id is null or rt.target_chat_id != chats.group_id) limit 1)`,
           })
           .from(chats)
           .orderBy(desc(chats.updatedAt), desc(chats.createdAt))
@@ -999,7 +1002,16 @@ export const createChatRepository = (db: Db) => {
         const groups = db
           .select({ groupId: routineRuns.chatId })
           .from(routineRuns)
-          .where(eq(routineRuns.routineId, routineId));
+          .innerJoin(routines, eq(routines.id, routineRuns.routineId))
+          .where(
+            and(
+              eq(routineRuns.routineId, routineId),
+              or(
+                isNull(routines.targetChatId),
+                sql`${routines.targetChatId} != ${routineRuns.chatId}`,
+              ),
+            ),
+          );
         db.update(chats)
           .set({ unreadToken: null })
           .where(

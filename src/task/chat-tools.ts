@@ -45,6 +45,10 @@ import {
   listTaskThreads,
   listTaskThreadsFields,
 } from "../mcp/thread-work-summary-tools.ts";
+import {
+  DEFAULT_WATCH_DURATION_MINUTES,
+  DEFAULT_WATCH_MAX_RUNS,
+} from "../routine/schedule.ts";
 import type { RecordTaskChange } from "./changes.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
@@ -391,6 +395,95 @@ export const describeTaskToolApproval =
           : `スレッド: ${input.thread_id}（会話: ${input.chat_id ?? "元の会話"}）`;
       return `${target}\n質問: ${input.prompt}`;
     }
+    if (toolName === TASK_TOOL_NAMES.createRoutine) {
+      const name =
+        typeof input.name === "string" && input.name.trim() !== ""
+          ? input.name.trim()
+          : "（無題）";
+      const isWatch = input.mode === "watch";
+      const targetThread =
+        input.target_thread ??
+        (isWatch && chatId !== undefined ? "current" : undefined);
+      let targetLabel =
+        input.continueThread === true || targetThread === "reuse"
+          ? "同じスレッドで続ける"
+          : "毎回新しいスレッド";
+      if (targetThread === "current") {
+        const current =
+          chatId === undefined ? undefined : deps.chats.getChatRow(chatId);
+        const title =
+          current !== undefined && Result.isSuccess(current)
+            ? threadName(current.value.title)
+            : undefined;
+        targetLabel =
+          title === undefined ? "このスレッド" : `このスレッド（「${title}」）`;
+      }
+      const delayMinutes =
+        typeof input.delay_minutes === "number"
+          ? input.delay_minutes
+          : undefined;
+      const intervalMinutes =
+        typeof input.interval_minutes === "number"
+          ? input.interval_minutes
+          : typeof input.intervalMinutes === "number"
+            ? input.intervalMinutes
+            : undefined;
+      const frequency =
+        typeof input.frequency === "string"
+          ? input.frequency
+          : intervalMinutes !== undefined
+            ? "interval"
+            : delayMinutes !== undefined
+              ? "once"
+              : undefined;
+      const frequencyLabels: Record<string, string> = {
+        once: "1回",
+        interval:
+          intervalMinutes !== undefined
+            ? `${intervalMinutes}分おき`
+            : "指定分おき",
+        half_hourly: "30分おき",
+        hourly: "1時間おき",
+        daily: "毎日",
+        weekly: "毎週",
+      };
+      const scheduleLabel =
+        delayMinutes !== undefined && frequency === "once"
+          ? `${delayMinutes}分後に1回実行`
+          : [
+              frequency ? (frequencyLabels[frequency] ?? frequency) : undefined,
+              typeof input.localStart === "string"
+                ? `開始: ${input.localStart}`
+                : undefined,
+            ]
+              .filter(Boolean)
+              .join(" / ");
+      const lines = [
+        `ルーティン名: ${name}`,
+        `対象スレッド: ${targetLabel}`,
+        `モード: ${isWatch ? "監視モード（条件達成で自動終了）" : "通常実行"}`,
+      ];
+      if (scheduleLabel) lines.push(`スケジュール: ${scheduleLabel}`);
+      if (isWatch) {
+        const maxRuns =
+          typeof input.max_runs === "number"
+            ? input.max_runs
+            : typeof input.maxRuns === "number"
+              ? input.maxRuns
+              : DEFAULT_WATCH_MAX_RUNS;
+        const expiryLabel =
+          typeof input.expires_at === "string"
+            ? input.expires_at
+            : typeof input.duration_minutes === "number"
+              ? `${input.duration_minutes}分後`
+              : `${Math.round(DEFAULT_WATCH_DURATION_MINUTES / 60)}時間後（既定）`;
+        lines.push(`上限: 最大 ${maxRuns} 回 / 期限: ${expiryLabel}`);
+      }
+      if (typeof input.prompt === "string" && input.prompt.trim() !== "") {
+        lines.push(`実行内容: ${input.prompt.trim()}`);
+      }
+      return lines.join("\n");
+    }
     if (toolName === TASK_TOOL_NAMES.deleteRoutine && deps.routines) {
       const rows = deps.routines.list();
       const routine = Result.isSuccess(rows)
@@ -665,6 +758,7 @@ export const createChatTaskMcpServer = (
       },
       deps,
       scope.taskId,
+      scope.chatId,
     );
   const threadTools =
     scope.taskId === null && scope.chatId !== undefined
