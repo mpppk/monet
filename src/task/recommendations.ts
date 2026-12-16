@@ -41,6 +41,7 @@ import {
   type RecommendationModelStatus,
   recommendationBasis,
 } from "./recommendation-model.ts";
+import { READ_ONLY_RECOMMENDATION_TOOLS } from "./recommendation-tools.ts";
 
 /** 推奨アクションを作れなかった（#483）。 */
 export class RecommendationUnavailableError extends ErrorFactory({
@@ -67,8 +68,10 @@ export const RECOMMENDATION_SYSTEM_PROMPT = [
   "- prompt: 新しいスレッドの最初のメッセージとして AI にそのまま送る依頼の本文。前のスレッドの内容を知らない AI が読んでも分かるよう、必要な背景（決まったこと・対象・前提）を含めて具体的に書く。タスクの進捗メモは別に渡るので、繰り返さなくてよい",
   `- reason: 既知の状況に照らして、なぜ今この作業を推奨するのか（${MAX_REASON_LENGTH} 文字まで）`,
   "- 利用者の確認や判断が要る作業は、AI が調べて案を出すところまでを依頼にする",
+  "- <environment> の <skills> にこのタスクに関連するスキルがある場合は、依頼を作る前に参照専用の読み取りツールでその SKILL.md（必要なら関連ファイルも）の本文を読み、スキルで定められた最初の作業手順や出力形式（表の項目・判定記号・根拠の書き方など）を title と prompt に具体的に反映する",
+  "- 候補生成中にファイルの変更・作成や外部サービスへの書き込みは行わない（実行は新しいスレッドで行う）",
   ...ENVIRONMENT_RULES,
-  '- 出力形式: {"actions": [{"title": "", "prompt": "", "reason": ""}]}',
+  '- 最終出力は JSON のみを返す（説明や前置きを付けない）: {"actions": [{"title": "", "prompt": "", "reason": ""}]}',
 ].join("\n");
 
 /** 推奨アクションの生成関数が返す結果（本文だけ、または実際に使ったモデル ID 付き。#612）。 */
@@ -115,15 +118,18 @@ export const resolveRecommendationModelId = (input: {
 export const RECOMMENDATION_MODEL = "haiku";
 
 /**
- * 推奨アクションの Provider 設定。Claude Code のシステムプロンプト・ツール・設定ファイルを使わず、
- * セッションも保存しない（用語抽出と同じ軽い呼び出し）。
+ * 推奨アクションの Provider 設定（#864）。
+ * タスク環境の関連スキル本文を参照専用の読み取りツールで読めるようにしつつ、
+ * セッション保存・変更ツール・外部 MCP サーバは無効にする。
  */
 export const RECOMMENDATION_SETTINGS = {
   systemPrompt: RECOMMENDATION_SYSTEM_PROMPT,
-  tools: [] as string[],
+  tools: [...READ_ONLY_RECOMMENDATION_TOOLS] as string[],
   settingSources: [] as [],
   persistSession: false,
-  maxTurns: 1,
+  strictMcpConfig: true,
+  mcpServers: {},
+  maxTurns: 6,
 };
 
 /** 提案の材料にするやりとりの 1 件。 */
@@ -286,18 +292,76 @@ const quotedIn = (evidence: unknown, answer: string): boolean => {
  * Claude Desktop で開く候補（#742）にする（1 件まで）。理由が無いものと、根拠（`evidence`）がその回答からの引用に
  * なっていないものは捨てる。渡さないとき（タスク概要など）は、その項目をすべて捨てる。
  */
+/** ツール呼び出し前後の説明文が混ざっても末尾寄りの JSON オブジェクトを安全に取り出す。 */
+const parseActionsJson = (output: string): unknown => {
+  const candidates: string[] = [];
+  const trimmed = output.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    candidates.push(trimmed);
+  }
+  for (const match of [
+    ...output.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi),
+  ].reverse()) {
+    const inner = match[1]?.trim();
+    if (inner) candidates.push(inner);
+  }
+  const greedy = /\{[\s\S]*\}/.exec(output)?.[0];
+  if (greedy !== undefined) candidates.push(greedy);
+  // 文字列リテラル外の波括弧を数え、末尾に近いトップレベルオブジェクトから順に試す
+  const starts: number[] = [];
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  for (let i = 0; i < output.length; i++) {
+    const ch = output[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      if (depth === 0) starts.push(i);
+      depth++;
+    } else if (ch === "}") {
+      if (depth > 0) depth--;
+      if (depth === 0 && starts.length > 0) {
+        const start = starts[starts.length - 1];
+        if (start !== undefined) {
+          candidates.push(output.slice(start, i + 1));
+        }
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        Array.isArray((parsed as { actions?: unknown }).actions)
+      ) {
+        return parsed;
+      }
+    } catch {
+      // 次の候補を試す
+    }
+  }
+  return undefined;
+};
+
 export const parseRecommendations = (
   output: string,
   options: { latestAnswer?: string } = {},
 ): Omit<RecommendedAction, "id">[] | undefined => {
-  const json = /\{[\s\S]*\}/.exec(output)?.[0];
-  if (json === undefined) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch {
-    return undefined;
-  }
+  const parsed = parseActionsJson(output);
+  if (parsed === undefined) return undefined;
   const actions =
     typeof parsed === "object" && parsed !== null
       ? (parsed as { actions?: unknown }).actions
@@ -557,6 +621,8 @@ export const createRecommendationService = (deps: {
   promptVersion?: string | null;
   /** タスクの環境の指示の `<environment>` ブロック（#485）。省略すると渡さない。 */
   environmentOf?: ((taskId: string) => string) | undefined;
+  /** キャッシュ判定に使う環境の指紋（スキル本文の更新を含む。#864）。省略時は environmentOf を使う。 */
+  environmentBasisOf?: ((taskId: string) => string) | undefined;
   onError?: (error: unknown, context?: RecommendationErrorContext) => void;
 }) => {
   const defaultModel =
@@ -693,11 +759,13 @@ export const createRecommendationService = (deps: {
           const inFlight = running.has(taskId);
           if (inFlight) return Result.succeed({ actions, generating: true });
           const environment = deps.environmentOf?.(taskId) ?? "";
+          const environmentKey =
+            deps.environmentBasisOf?.(taskId) ?? environment;
           const model = deps.modelStatus?.();
           const basis = basisOf(
             task,
             history.latestMessageId,
-            recommendationBasis(environment, model),
+            recommendationBasis(environmentKey, model),
           );
           if (stored?.basis === basis) {
             return Result.succeed({ actions, generating: false });
@@ -764,11 +832,12 @@ export const createRecommendationService = (deps: {
       if (Result.isFailure(loaded)) return loaded;
       const { task, stored, history } = loaded.value;
       const environment = deps.environmentOf?.(taskId) ?? "";
+      const environmentKey = deps.environmentBasisOf?.(taskId) ?? environment;
       const model = deps.modelStatus?.();
       const basis = basisOf(
         task,
         history.latestMessageId,
-        recommendationBasis(environment, model),
+        recommendationBasis(environmentKey, model),
       );
       if (stored?.basis === basis && stored.actions.length > 0) {
         return Result.succeed(stored.actions);
@@ -810,7 +879,9 @@ export const createRecommendationService = (deps: {
                   task,
                   history.latestMessageId,
                   recommendationBasis(
-                    deps.environmentOf?.(taskId) ?? "",
+                    deps.environmentBasisOf?.(taskId) ??
+                      deps.environmentOf?.(taskId) ??
+                      "",
                     deps.modelStatus?.(),
                   ),
                 ),
