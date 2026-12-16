@@ -210,33 +210,57 @@ const notifyProgressSaved = (
 
 /** タスクの永続化。会話の所属は chats.task_id に持つ。 */
 const fieldEditsAfter = (
+  tx: Parameters<Parameters<Db["transaction"]>[0]>[0],
   before: TaskRow | undefined,
   values: {
     description?: string | undefined;
     progressNote?: string | undefined;
+    status?: TaskStatus | undefined;
   },
   origin: TaskUpdateOrigin,
   now: Date,
+  options?: { forceStatus?: boolean },
 ): TaskFieldEdits | null => {
+  const descriptionChanged =
+    values.description !== undefined &&
+    values.description !== before?.description;
+  const progressNoteChanged =
+    values.progressNote !== undefined &&
+    values.progressNote !== before?.progressNote;
+  const statusChanged =
+    values.status !== undefined &&
+    (options?.forceStatus === true || values.status !== before?.status);
+  if (!descriptionChanged && !progressNoteChanged && !statusChanged) {
+    return before?.fieldEdits ?? null;
+  }
+  const chatContext =
+    origin.source === "chat" && origin.chatId !== undefined
+      ? (() => {
+          const row = tx
+            .select({ id: chats.id, groupId: chats.groupId })
+            .from(chats)
+            .where(eq(chats.id, origin.chatId))
+            .get();
+          const threadId =
+            row === undefined
+              ? origin.chatId
+              : row.groupId === ""
+                ? row.id
+                : row.groupId;
+          return { chat_id: origin.chatId, thread_id: threadId };
+        })()
+      : {};
   const edit = {
     source: origin.source,
     edited_by: origin.editedBy ?? null,
     edited_at: now.toISOString(),
+    ...chatContext,
   };
   const changed: TaskFieldEdits = {};
-  if (
-    values.description !== undefined &&
-    values.description !== before?.description
-  )
-    changed.description = edit;
-  if (
-    values.progressNote !== undefined &&
-    values.progressNote !== before?.progressNote
-  )
-    changed.progress_note = edit;
-  return Object.keys(changed).length === 0
-    ? (before?.fieldEdits ?? null)
-    : { ...before?.fieldEdits, ...changed };
+  if (descriptionChanged) changed.description = edit;
+  if (progressNoteChanged) changed.progress_note = edit;
+  if (statusChanged) changed.status = edit;
+  return { ...before?.fieldEdits, ...changed };
 };
 
 // リンクを削除した場合も list_tasks の差分に含めるため、同じトランザクションで更新する。
@@ -339,6 +363,7 @@ export const createTaskRepository = (
                   ? {}
                   : { progressNote: progress.progressNote }),
                 fieldEdits: fieldEditsAfter(
+                  tx,
                   undefined,
                   { description: input.description, ...progress },
                   input.origin ?? { source: "task_screen" },
@@ -640,6 +665,7 @@ export const createTaskRepository = (
               .set({
                 description,
                 fieldEdits: fieldEditsAfter(
+                  tx,
                   before,
                   { description },
                   origin,
@@ -818,7 +844,7 @@ export const createTaskRepository = (
                 ...(progress.priority === undefined
                   ? {}
                   : { priority: progress.priority }),
-                fieldEdits: fieldEditsAfter(before, progress, origin, now),
+                fieldEdits: fieldEditsAfter(tx, before, progress, origin, now),
                 ...(updatesProgress ? { progressUpdatedAt: now } : {}),
                 updatedAt: now,
               })
@@ -870,7 +896,22 @@ export const createTaskRepository = (
                 snoozeTarget: snooze?.target ?? null,
                 ...(snooze === null
                   ? {}
-                  : { status: "on_hold" as const, snoozeExpiry: null }),
+                  : {
+                      status: "on_hold" as const,
+                      snoozeExpiry: null,
+                      fieldEdits: fieldEditsAfter(
+                        tx,
+                        before,
+                        { status: "on_hold" },
+                        origin,
+                        now,
+                        {
+                          forceStatus:
+                            origin.source === "chat" &&
+                            origin.chatId !== undefined,
+                        },
+                      ),
+                    }),
                 ...(snooze !== null && before.status !== "on_hold"
                   ? { progressUpdatedAt: now }
                   : {}),

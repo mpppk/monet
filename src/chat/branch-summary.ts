@@ -1,4 +1,5 @@
 import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
+import { threadNoteOf, threadNoteText } from "./thread-note.ts";
 /**
  * 分岐から取り込んだ要約（#481）。分岐した会話のやり取りを AI で要約し、同じスレッドの別の会話（取り込み先）の
  * 末尾に足したもの。サーバと Web UI の両方で使うので、ほかに依存しない。
@@ -82,6 +83,8 @@ export const pendingContext = (
     }
     const summary = branchSummaryOf(message.parts);
     if (summary) pending.push(branchSummaryText(summary));
+    const note = threadNoteOf(message.parts);
+    if (note) pending.push(threadNoteText(note));
     const gemini = geminiQuestionOf(message);
     if (gemini) pending.push(geminiQuestionText(gemini));
   }

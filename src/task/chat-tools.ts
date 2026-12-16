@@ -161,6 +161,7 @@ export const createGlobalTaskToolHandlers = (
       progress_note?: string | undefined;
       due_date?: string | null | undefined;
       edited_by?: string | undefined;
+      reason?: string | undefined;
     }): Result.Result<string, DesktopToolError> =>
       handlers.updateTask({
         task_id: input.task_id,
@@ -169,6 +170,7 @@ export const createGlobalTaskToolHandlers = (
         progress_note: input.progress_note,
         due_date: input.due_date,
         edited_by: input.edited_by,
+        reason: input.reason,
       }),
 
     /**
@@ -584,6 +586,7 @@ const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
             progress_note: updateTaskFields.progress_note,
             due_date: updateTaskFields.due_date,
             edited_by: updateTaskFields.edited_by,
+            reason: updateTaskFields.reason,
           },
           async (args) => toCallToolResult(handlers.updateTask(args)),
         ),

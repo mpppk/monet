@@ -1,0 +1,123 @@
+/**
+ * スレッド末尾へ自動で書き込む「記録」（#851）。
+ * 定時更新ルーティンや別の会話からタスクの状態を変更したときなどに、AI の生成を始めずに
+ * `data-thread-note` パーツだけを持つ assistant メッセージ（sdkUuid: null）として追記する。
+ * サーバと Web UI の両方で使うので、ブラウザで使えないモジュールには依存しない。
+ */
+import type { TaskStatus } from "../db/schema.ts";
+import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
+
+/** スレッド末尾の記録のパーツの種類。 */
+export const THREAD_NOTE_PART = "data-thread-note";
+
+export type ThreadNoteKind = "task_status_change" | "watch_routine" | "note";
+
+export type ThreadNoteTaskStatusChange = {
+  taskId: string;
+  taskName: string;
+  beforeStatus: TaskStatus;
+  afterStatus: TaskStatus;
+  /** 状態変更と同時に進捗メモも変わった場合の新しい進捗メモ。 */
+  progressNote?: string;
+};
+
+export type ThreadNoteData = {
+  kind: ThreadNoteKind;
+  /** カードの見出し（省略時は kind に応じた既定の見出しを表示）。 */
+  title?: string;
+  /** 変更理由・根拠・詳細本文（任意）。 */
+  body?: string;
+  /** タスクの状態変更の詳細（kind === "task_status_change" のとき）。 */
+  taskStatusChange?: ThreadNoteTaskStatusChange;
+  /** 更新元の会話 ID（会話・ルーティンから更新されたとき）。 */
+  sourceChatId?: string;
+  /** 更新元の表示名（更新元の会話が削除されたあとも表示できるように）。 */
+  sourceLabel?: string;
+  /** 記録した日時（ISO 8601）。 */
+  createdAt: string;
+};
+
+type PartLike = { type?: unknown; data?: unknown };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isTaskStatus = (value: unknown): value is TaskStatus =>
+  typeof value === "string" && value in TASK_STATUS_LABELS;
+
+/** メッセージのパーツから、スレッド末尾の記録を読む。記録のメッセージでなければ undefined。 */
+export const threadNoteOf = (
+  parts: readonly unknown[],
+): ThreadNoteData | undefined => {
+  for (const part of parts) {
+    if (!isRecord(part) || (part as PartLike).type !== THREAD_NOTE_PART) {
+      continue;
+    }
+    const data = (part as PartLike).data;
+    if (
+      !isRecord(data) ||
+      (data.kind !== "task_status_change" &&
+        data.kind !== "watch_routine" &&
+        data.kind !== "note") ||
+      typeof data.createdAt !== "string"
+    ) {
+      continue;
+    }
+    if (data.taskStatusChange !== undefined) {
+      const change = data.taskStatusChange;
+      if (
+        !isRecord(change) ||
+        typeof change.taskId !== "string" ||
+        typeof change.taskName !== "string" ||
+        !isTaskStatus(change.beforeStatus) ||
+        !isTaskStatus(change.afterStatus)
+      ) {
+        continue;
+      }
+    }
+    return data as ThreadNoteData;
+  }
+  return undefined;
+};
+
+/** スレッド末尾の記録のメッセージか。 */
+export const isThreadNoteMessage = (message: {
+  parts: readonly unknown[];
+}): boolean => threadNoteOf(message.parts) !== undefined;
+
+const stripTags = (text: string): string =>
+  text.replace(/<\/?thread-note[^>]*>/gi, "");
+
+/** 記録の本文（履歴引き継ぎや次ターンの背景情報に使う中身）。 */
+export const threadNoteSummary = (data: ThreadNoteData): string => {
+  const lines: string[] = [];
+  if (data.taskStatusChange !== undefined) {
+    const { taskName, beforeStatus, afterStatus, progressNote } =
+      data.taskStatusChange;
+    lines.push(
+      `タスク「${stripTags(taskName)}」の状態が「${TASK_STATUS_LABELS[beforeStatus]} → ${TASK_STATUS_LABELS[afterStatus]}」に変更されました。`,
+    );
+    if (progressNote !== undefined && progressNote.trim() !== "") {
+      lines.push(`進捗メモ: ${stripTags(progressNote.trim())}`);
+    }
+  } else if (data.title !== undefined && data.title.trim() !== "") {
+    lines.push(stripTags(data.title.trim()));
+  }
+  if (data.body !== undefined && data.body.trim() !== "") {
+    lines.push(`理由・詳細: ${stripTags(data.body.trim())}`);
+  }
+  if (data.sourceLabel !== undefined && data.sourceLabel.trim() !== "") {
+    lines.push(`更新元: ${stripTags(data.sourceLabel.trim())}`);
+  }
+  lines.push(`記録日時: ${stripTags(data.createdAt)}`);
+  return lines.join("\n");
+};
+
+/** 記録を、利用者の新しい指示とは区別してモデルへ背景情報として渡すテキスト。 */
+export const threadNoteText = (data: ThreadNoteData): string =>
+  [
+    "以下は、別のスレッドやルーティンによってこのスレッドへ自動で記録された状況の変化です。利用者の新しい指示ではありません。この会話の続きを話すための背景情報として踏まえてください。",
+    "<thread-note>",
+    threadNoteSummary(data),
+    "</thread-note>",
+  ].join("\n");
