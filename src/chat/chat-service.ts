@@ -79,7 +79,9 @@ import { CHROME_RETURN_TAB_INSTRUCTIONS } from "./chrome-return-tab.ts";
 import { type AnswerCitations, CITATION_INSTRUCTIONS } from "./citations.ts";
 import { toContextUsage } from "./context-usage.ts";
 import {
+  formatStreamErrorLog,
   isClaudeResumeAnchorMissing,
+  isSleepInterruptionError,
   toUserErrorMessage,
 } from "./error-messages.ts";
 import type { GeminiQuestion } from "./gemini-question.ts";
@@ -199,6 +201,8 @@ export type ChatDataParts = {
   "agent-switch": AgentSwitchData;
   "codex-writer-conflict": { message: string };
   "claude-resume-anchor-missing": { message: string };
+  /** PC のスリープによって回答が途中で中断された（#848）。 */
+  "sleep-interrupted": { message: string };
   /**
    * 再開位置がセッションの今の鎖から外れていた（Claude Desktop などでコンパクションした）ので、
    * monet に保存した履歴を渡して新しいセッションで答えた（#724）。
@@ -482,6 +486,10 @@ export const createChatService = (deps: {
     outcome: "success" | "aborted" | "error",
     automaticCompaction?: boolean,
   ) => void;
+  /** macOS でスリープ防止設定がオフのとき true（#848）。 */
+  shouldSuggestPreventIdleSleep?: () => boolean;
+  /** streamText のエラーログ出力（テストでは差し替える。#848）。 */
+  onStreamError?: (error: unknown) => void;
 }) => {
   const { chats, registry, approvals, queue } = deps;
   const steeringByChat = new Map<string, SteeringInput>();
@@ -834,6 +842,18 @@ export const createChatService = (deps: {
             },
             abortSignal: signal,
             includeRawChunks: true,
+            onError: ({ error }) => {
+              if (deps.onStreamError !== undefined) {
+                deps.onStreamError(error);
+                return;
+              }
+              const formatted = formatStreamErrorLog(error);
+              if (formatted !== undefined) {
+                console.warn(formatted);
+              } else {
+                console.error("[chat] unexpected stream error:", error);
+              }
+            },
             onChunk: ({ chunk }) => {
               if (chunk.type !== "raw") return;
               if (params.compactAfter !== undefined) {
@@ -860,7 +880,10 @@ export const createChatService = (deps: {
               sendReasoning: true,
               onError: (error) => {
                 failed = true;
-                const message = toUserErrorMessage(error);
+                const message = toUserErrorMessage(error, {
+                  suggestPreventIdleSleep:
+                    deps.shouldSuggestPreventIdleSleep?.() === true,
+                });
                 if (error instanceof CodexResumeBusyError) {
                   writer.write({
                     type: "data-codex-writer-conflict",
@@ -870,6 +893,12 @@ export const createChatService = (deps: {
                 if (isClaudeResumeAnchorMissing(error)) {
                   writer.write({
                     type: "data-claude-resume-anchor-missing",
+                    data: { message },
+                  });
+                }
+                if (isSleepInterruptionError(error)) {
+                  writer.write({
+                    type: "data-sleep-interrupted",
                     data: { message },
                   });
                 }

@@ -844,6 +844,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           if (automatic) return;
           if (outcome === "success") autoCompaction.refresh(chatId);
         },
+        shouldSuggestPreventIdleSleep: () => {
+          if (process.platform !== "darwin") return false;
+          const enabled = preferences.preventIdleSleep();
+          return Result.isSuccess(enabled) && !enabled.value;
+        },
       });
       const autoCompaction = createAutoCompactionScheduler({
         chats,

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   CODEX_WRITER_BUSY_MESSAGE,
+  formatStreamErrorLog,
+  isSleepInterruptionError,
   toUserErrorMessage,
 } from "../../src/chat/error-messages.ts";
 import {
@@ -8,6 +10,7 @@ import {
   CodexImageInputError,
   CodexResumeBusyError,
 } from "../../src/provider/codex/app-server.ts";
+import { ClaudeCodeApiError } from "../../src/provider/index.ts";
 
 describe("toUserErrorMessage", () => {
   test("CodexImageInputError は画像を渡せなかった理由と確認ポイントを返す", () => {
@@ -31,5 +34,46 @@ describe("toUserErrorMessage", () => {
     expect(toUserErrorMessage(new CodexResumeBusyError())).toBe(
       CODEX_WRITER_BUSY_MESSAGE,
     );
+  });
+
+  test("PC のスリープによる中断（server_error + went to sleep mid-response）を判別して原因と設定案内を返す（#848）", () => {
+    const sleepError = new ClaudeCodeApiError({
+      kind: "server_error",
+      detail:
+        "API Error: Your computer went to sleep mid-response. The response above may be incomplete.",
+    });
+    expect(isSleepInterruptionError(sleepError)).toBe(true);
+    expect(toUserErrorMessage(sleepError)).toBe(
+      "PC がスリープしたため回答が途中で中断されました。",
+    );
+    expect(
+      toUserErrorMessage(sleepError, { suggestPreventIdleSleep: true }),
+    ).toContain("回答の生成中は Mac のスリープを防ぐ");
+
+    const normalServerError = new ClaudeCodeApiError({
+      kind: "server_error",
+      detail: "Internal server error",
+    });
+    expect(isSleepInterruptionError(normalServerError)).toBe(false);
+    expect(toUserErrorMessage(normalServerError)).toBe(
+      "Claude が混み合っています。しばらく待ってから送信してください。",
+    );
+  });
+});
+
+describe("formatStreamErrorLog（#848）", () => {
+  test("想定内の API・実行エラーは簡潔な 1 行ログに整え、想定外エラーは undefined にする", () => {
+    const sleepError = new ClaudeCodeApiError({
+      kind: "server_error",
+      detail:
+        "API Error: Your computer went to sleep mid-response. The response above may be incomplete.",
+    });
+    expect(formatStreamErrorLog(sleepError)).toBe(
+      "[chat] ClaudeCodeApiError (server_error): API Error: Your computer went to sleep mid-response. The response above may be incomplete.",
+    );
+    expect(
+      formatStreamErrorLog(new CodexAppServerError({ detail: "closed" })),
+    ).toBe("[chat] CodexAppServerError: closed");
+    expect(formatStreamErrorLog(new Error("unexpected"))).toBeUndefined();
   });
 });
