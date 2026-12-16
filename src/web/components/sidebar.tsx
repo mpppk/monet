@@ -74,6 +74,7 @@ import {
   isEmptyFilter,
   loadFilterState,
   nextRetainedGroupIds,
+  nextWithinHoursExpiry,
   sameFilter,
   sameFilterState,
   saveFilterState,
@@ -120,6 +121,22 @@ type PromptCacheLifetime = {
   expiresAt: number;
   ttlSeconds: number;
   source: ChatDto["promptCacheSource"];
+};
+
+/** スレッド（会話のまとまり）の最終更新日時（有効な会話のうち最も新しい更新日時。#856）。 */
+const threadUpdatedAt = (group: ChatGroup): Date => {
+  const active = activeBranchesOf(group.branches);
+  const candidates = active.length > 0 ? active : group.branches;
+  let latest = candidates[0]?.updatedAt ?? group.primary.updatedAt;
+  let latestMs = new Date(latest).getTime();
+  for (const chat of candidates) {
+    const ms = new Date(chat.updatedAt).getTime();
+    if (ms > latestMs) {
+      latest = chat.updatedAt;
+      latestMs = ms;
+    }
+  }
+  return latest;
 };
 
 /** 会話のうち、キャッシュがいちばん長く残る期限と TTL。 */
@@ -736,17 +753,11 @@ export const Sidebar = ({
   request?: SidebarRequest | undefined;
 }) => {
   const [deleting, setDeleting] = useState<ChatDto>();
-  // スレッドのキャッシュの印（#515）。期限のある会話があれば、30 秒ごとに数え直す
+  // スレッドのキャッシュの印（#515）および時刻ベースの絞り込み（#443・#856）に使う現在時刻。
   const hasPromptCache = chats.some(
     (chat) => chat.promptCacheExpiresAt !== undefined,
   );
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!hasPromptCache) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [hasPromptCache]);
   const [savingPin, setSavingPin] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const changePin = async (task: TaskDto, pinned: boolean) => {
@@ -807,15 +818,33 @@ export const Sidebar = ({
     [],
   );
   const filter = filterState.current;
+  const filterFields = fieldsOf(filter);
   // タスクのまとめ方（#361）。並び順と同じく、絞り込みの設定に含める（#537）
   const grouping = filterState.grouping;
   const groupByEnvironment = grouping === "environment";
   const groupByTag = grouping === "tag";
   const filtering = !isEmptyFilter(filter);
   const showStartTime = sortsByStartAt(filterState.sort);
-  /** スレッドの状態で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
+  /** スレッドの状態・最終更新で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
   const threadFiltering =
-    fieldsOf(filter).has("threadState") || fieldsOf(filter).has("archived");
+    filterFields.has("threadState") ||
+    filterFields.has("archived") ||
+    filterFields.has("updatedAt");
+  const hasTimeBasedFilter =
+    filterFields.has("updatedAt") || filterFields.has("startAt");
+  useEffect(() => {
+    if (!hasPromptCache && !hasTimeBasedFilter) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") setNow(Date.now());
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [hasPromptCache, hasTimeBasedFilter]);
   // アーカイブしたタスクは、タスク一覧の「アーカイブ済み」から開く（#241）
   const activeTasks = tasks.filter((item) => item.archivedAt === null);
   const searchId = useId();
@@ -944,6 +973,28 @@ export const Sidebar = ({
   }, [taskId, environmentOfTask, selectedId, selectedRoutine]);
 
   /** 絞り込みに当てはまるスレッド（スレッドの行を単位にする）。 */
+  const evaluationNowMs = Math.max(now, Date.now());
+  const evaluationNow = new Date(evaluationNowMs);
+  const nextExpiryMs = filterFields.has("updatedAt")
+    ? nextWithinHoursExpiry(
+        filter,
+        [
+          ...groups.map((group) => threadUpdatedAt(group)),
+          ...activeTasks.map((item) => item.updatedAt),
+        ],
+        evaluationNowMs,
+      )
+    : undefined;
+  useEffect(() => {
+    if (nextExpiryMs === undefined) return;
+    const delay = Math.max(
+      50,
+      Math.min(nextExpiryMs - Date.now(), 2_147_483_647),
+    );
+    const timer = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [nextExpiryMs]);
+
   const subjectOf = (group: ChatGroup): FilterSubject => {
     const owner = tasks.find((item) => item.id === group.primary.taskId);
     return {
@@ -960,6 +1011,7 @@ export const Sidebar = ({
       taskStatus: owner?.status ?? null,
       tagIds: owner?.tags.map((tag) => tag.id) ?? [],
       startAt: owner?.startAt ?? null,
+      updatedAt: threadUpdatedAt(group),
       threadState: threadStateOf(
         activeBranchesOf(group.branches),
         unreadChatIds,
@@ -969,7 +1021,7 @@ export const Sidebar = ({
   };
   const matchedGroupIds = new Set(
     groups
-      .filter((group) => showsThread(filter, subjectOf(group)))
+      .filter((group) => showsThread(filter, subjectOf(group), evaluationNow))
       .map((group) => group.groupId),
   );
   // 開いた時点で条件に合っていたスレッドは、開いている間は条件に合わなくなっても一覧に残す（#466）。
@@ -1008,13 +1060,19 @@ export const Sidebar = ({
     item: TaskDto,
     snapshot: FilterGroup,
     status: TaskStatus = item.status,
+    at: Date = evaluationNow,
   ) =>
-    showsTaskWithoutThreads(snapshot, {
-      environmentId: item.environmentId,
-      taskStatus: status,
-      tagIds: item.tags.map((tag) => tag.id),
-      startAt: item.startAt,
-    });
+    showsTaskWithoutThreads(
+      snapshot,
+      {
+        environmentId: item.environmentId,
+        taskStatus: status,
+        tagIds: item.tags.map((tag) => tag.id),
+        startAt: item.startAt,
+        updatedAt: item.updatedAt,
+      },
+      at,
+    );
   const wasRevealed = (
     item: TaskDto,
     expiry: SnoozeExpiry,
@@ -1035,11 +1093,12 @@ export const Sidebar = ({
     ) {
       return false;
     }
+    const at = new Date(expiry.expiredAt);
     const subjects = taskGroups.map(subjectOf);
     const matches = (status: TaskStatus) =>
-      matchesTask(item, snapshot, status) ||
+      matchesTask(item, snapshot, status, at) ||
       subjects.some((subject) =>
-        showsThread(snapshot, { ...subject, taskStatus: status }),
+        showsThread(snapshot, { ...subject, taskStatus: status }, at),
       );
     return !matches(expiry.from) && matches(expiry.to);
   };
