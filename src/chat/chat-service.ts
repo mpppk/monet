@@ -1205,6 +1205,7 @@ export const createChatService = (deps: {
 
   const sendToWikiPage = (
     input: Omit<SendInput, "chatId"> & {
+      agent?: AgentId | undefined;
       taskId: string;
       pageId: string;
       environmentWiki?: boolean | undefined;
@@ -1224,6 +1225,7 @@ export const createChatService = (deps: {
       Result.andThen((page) =>
         Result.pipe(
           chats.createWikiChat({
+            agent: input.agent ?? "claude-code",
             id,
             taskId: input.taskId,
             wikiPageId: page.id,
@@ -1301,6 +1303,7 @@ export const createChatService = (deps: {
    * fork し、新しいセッションを新しい会話に保存する。分岐元の会話はそのまま残る。
    */
   const branch = (input: {
+    agent?: AgentId | undefined;
     parentId: string;
     /** 分岐点にする、分岐元の完了した assistant メッセージ。 */
     messageId: string;
@@ -1359,25 +1362,53 @@ export const createChatService = (deps: {
                 forkSessionId,
                 forkFromUuid,
                 model:
-                  parent.agent === chat.agent
+                  parent.agent === (input.agent ?? chat.agent)
                     ? (input.model ?? parent.model)
                     : parent.model,
                 effort:
-                  input.effort === undefined || parent.agent !== chat.agent
+                  input.effort === undefined ||
+                  parent.agent !== (input.agent ?? chat.agent)
                     ? parent.effort
                     : (input.effort ?? null),
                 selectBranch: input.selectBranch ?? true,
               }),
-              Result.map((created) => ({
-                created,
-                context,
-                history: messages.filter((m) => m.seq <= fork.seq),
-              })),
+              Result.andThen((created) => {
+                const history = messages.filter((m) => m.seq <= fork.seq);
+                if (!input.agent || input.agent === created.agent)
+                  return Result.succeed({
+                    created,
+                    context,
+                    history,
+                    switched: false,
+                  });
+                // 親のセッションは別の AI で再開できない。子だけに切り替えを記録する。
+                return Result.pipe(
+                  chats.switchAgent(created.id, {
+                    agent: input.agent,
+                    model: input.model ?? "default",
+                    effort: input.effort ?? null,
+                  }),
+                  Result.andThen((changed) =>
+                    changed
+                      ? Result.succeed({
+                          created: changed,
+                          context,
+                          history,
+                          switched: true,
+                        })
+                      : Result.fail(
+                          new NotBranchableError({
+                            messageId: input.messageId,
+                          }),
+                        ),
+                  ),
+                );
+              }),
             ),
           ),
         );
       }),
-      Result.andThen(({ created, context, history }) =>
+      Result.andThen(({ created, context, history, switched }) =>
         Result.pipe(
           chats.saveMessage(created.id, {
             id: input.message.id,
@@ -1392,7 +1423,9 @@ export const createChatService = (deps: {
               effort: (created.effort as Effort | null) ?? null,
               ...resumeOf(created),
               // 分岐点から再開できなければ、分岐点までの履歴を渡して新しいセッションで始める（#724）
-              resumeFallback: { history },
+              ...(switched
+                ? { handoff: handoffHistory(history) }
+                : { resumeFallback: { history } }),
               content: toUserContent(input.message.parts),
               taskId: created.taskId,
               wikiPageId: created.wikiPageId,

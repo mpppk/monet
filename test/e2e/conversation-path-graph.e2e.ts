@@ -468,3 +468,36 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(branchAChildNode).toBeVisible();
   await expect(branchAChildNode).toContainText("アーカイブ済み");
 });
+
+test("引用を保って初回から別の AI に分岐し、親は元の AI のまま（#872）", async ({
+  page,
+}) => {
+  await page.goto("/#token=e2e-token");
+  const row = page.locator("li[data-unassigned] > div.group");
+  await row.hover();
+  await row.getByRole("button", { name: "未所属に新しいスレッド" }).click();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill("合言葉は青い灯台です");
+  await box.press("Enter");
+  await expect(main.getByText("了解: 合言葉は青い灯台です")).toBeVisible();
+  await askSelectionIn(main);
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("引き継いだ合言葉を確認");
+  const picker = side.getByRole("combobox", { name: "AI", exact: true });
+  await picker.selectOption("codex");
+  await expect(picker).toHaveValue("codex");
+  await expect(input).toHaveValue("引き継いだ合言葉を確認");
+  await expect(side.locator("blockquote")).toContainText("青い灯台");
+  await input.press("Enter");
+  await expect(
+    side.getByText("新しいセッションに青い灯台を引き継ぎました。"),
+  ).toBeVisible();
+  await expect(picker).toHaveValue("codex");
+  await expect(
+    main.getByRole("combobox", { name: "AI", exact: true }),
+  ).toHaveValue("claude-code");
+});

@@ -256,6 +256,7 @@ export const createChatRepository = (db: Db) => {
       ),
 
     createWikiChat: (input: {
+      agent?: AgentId;
       id: string;
       taskId: string;
       wikiPageId: string;
