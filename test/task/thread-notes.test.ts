@@ -1,0 +1,536 @@
+import { describe, expect, test } from "bun:test";
+import { Result } from "@praha/byethrow";
+import { buildBranchTranscript } from "../../src/chat/branch-merge.ts";
+import { pendingContext } from "../../src/chat/branch-summary.ts";
+import {
+  THREAD_NOTE_PART,
+  type ThreadNoteData,
+  threadNoteOf,
+} from "../../src/chat/thread-note.ts";
+import { createChatRepository } from "../../src/db/chat-repository.ts";
+import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
+import { openDatabase } from "../../src/db/index.ts";
+import { createQueueRepository } from "../../src/db/queue-repository.ts";
+import { createTagRepository } from "../../src/db/tag-repository.ts";
+import { createTaskRepository } from "../../src/db/task-repository.ts";
+import { createWikiRepository } from "../../src/db/wiki-repository.ts";
+import { createDesktopToolHandlers } from "../../src/mcp/desktop-tools.ts";
+import {
+  createTaskEventPublisherForDb,
+  createTaskEventSettingsRepository,
+} from "../../src/task/task-events.ts";
+import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
+import { createTaskToolHandlers } from "../../src/task/tools.ts";
+
+const unwrap = <T>(result: Result.Result<T, unknown>): T => {
+  if (Result.isFailure(result)) throw result.error;
+  return result.value;
+};
+
+const setup = () => {
+  const { db, sqlite } = unwrap(openDatabase(":memory:"));
+  const chats = createChatRepository(db);
+  const queue = createQueueRepository(db);
+  const taskEventSettings = createTaskEventSettingsRepository(db);
+  const queuedEvents: string[] = [];
+  const publishTaskEvent = createTaskEventPublisherForDb(db, {
+    settings: taskEventSettings.get,
+    queue,
+    cwd: "/work",
+    onQueued: (chatId) => queuedEvents.push(chatId),
+  });
+  const writeTaskThreadNote = createTaskThreadNoteWriterForDb(db);
+  const tasks = createTaskRepository(db, {
+    onProgressSaved: (before, after, origin) => {
+      publishTaskEvent(before, after, origin);
+      writeTaskThreadNote(before, after, origin);
+    },
+  });
+  const environments = createEnvironmentRepository(db);
+  const wiki = createWikiRepository(db);
+  const tags = createTagRepository(db);
+  const env = unwrap(
+    environments.createEnvironment({ name: "開発", directories: ["/work"] }),
+  );
+  const task = unwrap(
+    tasks.createTask({ name: "返信待ちタスク", environmentId: env.id }),
+  );
+  return {
+    db,
+    sqlite,
+    chats,
+    queue,
+    taskEventSettings,
+    queuedEvents,
+    tasks,
+    environments,
+    wiki,
+    tags,
+    env,
+    task,
+  };
+};
+
+describe("タスク変更時の依頼元スレッドへの記録書き込み（#851）", () => {
+  test("スレッドからの update_task / snooze_task で chat_id・thread_id が記録され、get_task / read_task / read_tasks / v_tasks で確認できる", () => {
+    const { sqlite, chats, tasks, environments, wiki, tags, task } = setup();
+    try {
+      const rootChat = unwrap(
+        chats.createChat({
+          cwd: "/work",
+          taskId: task.id,
+          title: "依頼元の会話",
+        }),
+      );
+      const branchChat = unwrap(
+        chats.createBranch({
+          id: crypto.randomUUID(),
+          parent: rootChat,
+          forkMessageId: "m0",
+          upToSeq: -1,
+          branchTitle: "分岐A",
+          forkSessionId: "sess-1",
+          forkFromUuid: "uuid-0",
+          model: rootChat.model,
+          effort: rootChat.effort,
+          selectBranch: false,
+        }),
+      );
+
+      const branchTools = createTaskToolHandlers({ tasks }, task.id, {
+        source: "chat",
+        chatId: branchChat.id,
+      });
+      unwrap(
+        branchTools.updateTask({
+          status: "on_hold",
+          progress_note: "Slack の返信待ち",
+        }),
+      );
+
+      // get_task（テキスト）
+      const getText = unwrap(branchTools.getTask());
+      expect(getText).toContain(`"chat_id":"${branchChat.id}"`);
+      expect(getText).toContain(`"thread_id":"${rootChat.groupId}"`);
+
+      // read_task（テキスト）/ get_task（json）/ read_tasks（json）
+      const desktop = createDesktopToolHandlers({
+        tasks,
+        environments,
+        wiki,
+        tags,
+      });
+      const readJson = JSON.parse(
+        unwrap(desktop.getTask({ task_id: task.id, format: "json" })),
+      );
+      expect(readJson.field_edits.status).toMatchObject({
+        source: "chat",
+        chat_id: branchChat.id,
+        thread_id: rootChat.groupId,
+      });
+      expect(readJson.field_edits.progress_note).toMatchObject({
+        source: "chat",
+        chat_id: branchChat.id,
+        thread_id: rootChat.groupId,
+      });
+
+      const batchJson = JSON.parse(
+        unwrap(desktop.readTasks({ task_ids: [task.id] })),
+      );
+      expect(batchJson[0].field_edits.status.chat_id).toBe(branchChat.id);
+      expect(batchJson[0].field_edits.status.thread_id).toBe(rootChat.groupId);
+
+      // v_tasks ビュー
+      const viewRow = sqlite
+        .query<
+          {
+            status_chat_id: string | null;
+            status_thread_id: string | null;
+            progress_note_chat_id: string | null;
+            progress_note_thread_id: string | null;
+          },
+          [string]
+        >(
+          "SELECT status_chat_id, status_thread_id, progress_note_chat_id, progress_note_thread_id FROM v_tasks WHERE task_id = ?",
+        )
+        .get(task.id);
+      expect(viewRow).toEqual({
+        status_chat_id: branchChat.id,
+        status_thread_id: rootChat.groupId,
+        progress_note_chat_id: branchChat.id,
+        progress_note_thread_id: rootChat.groupId,
+      });
+
+      // snooze_task でも依頼元の会話が記録される
+      const anotherChat = unwrap(
+        chats.createChat({
+          cwd: "/work",
+          taskId: task.id,
+          title: "スヌーズ依頼",
+        }),
+      );
+      const snoozeTools = createTaskToolHandlers(
+        { tasks, now: () => new Date("2026-12-16T10:00:00+09:00") },
+        task.id,
+        { source: "chat", chatId: anotherChat.id },
+      );
+      unwrap(
+        snoozeTools.snoozeTask({
+          until: "2026-12-17T10:00:00+09:00",
+          resume_status: "in_progress",
+        }),
+      );
+      const afterSnooze = unwrap(tasks.getTask(task.id));
+      expect(afterSnooze.fieldEdits?.status).toMatchObject({
+        source: "chat",
+        chat_id: anotherChat.id,
+        thread_id: anotherChat.groupId,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("別スレッドからの update_task / update_tasks で状態を変更すると依頼元スレッド末尾に記録が追記され未読になり、AI は起動しない", () => {
+    const { sqlite, chats, tasks, environments, wiki, tags, task } = setup();
+    try {
+      const requester = unwrap(
+        chats.createChat({
+          cwd: "/work",
+          taskId: task.id,
+          title: "保留依頼スレッド",
+        }),
+      );
+      unwrap(
+        chats.saveMessage(requester.id, {
+          id: "u1",
+          role: "user",
+          parts: [{ type: "text", text: "Slack 返信まで保留にして" }],
+        }),
+      );
+      unwrap(
+        chats.saveMessage(requester.id, {
+          id: "a1",
+          role: "assistant",
+          sdkUuid: "sdk-a1",
+          parts: [{ type: "text", text: "保留にしました。" }],
+        }),
+      );
+
+      // 依頼元スレッドから保留にする
+      const requesterTools = createTaskToolHandlers({ tasks }, task.id, {
+        source: "chat",
+        chatId: requester.id,
+      });
+      unwrap(
+        requesterTools.updateTask({
+          status: "on_hold",
+          progress_note: "Slack 返信待ち",
+        }),
+      );
+
+      // 別スレッド（定時更新ルーティン想定）から update_task で進行中に戻す
+      const routineChat = unwrap(
+        chats.createChat({
+          cwd: "/work",
+          title: "定時更新ルーティン",
+        }),
+      );
+      const routineTools = createDesktopToolHandlers(
+        { tasks, environments, wiki, tags },
+        { source: "chat", chatId: routineChat.id },
+      );
+      unwrap(
+        routineTools.updateTask({
+          task_id: task.id,
+          status: "in_progress",
+          progress_note: "Slack で承認の返信を確認",
+          reason: "Slack スレッドで担当者から OK の返信がありました",
+        }),
+      );
+
+      const loaded = unwrap(chats.getChat(requester.id));
+      expect(loaded.chat.status).toBe("idle");
+      expect(loaded.chat.unreadToken).toBeTruthy();
+      expect(loaded.messages).toHaveLength(3);
+
+      const noteMessage = loaded.messages[2];
+      expect(noteMessage?.role).toBe("assistant");
+      expect(noteMessage?.sdkUuid).toBeNull();
+      const note = threadNoteOf(noteMessage?.parts ?? []);
+      expect(note).toMatchObject({
+        kind: "task_status_change",
+        body: "Slack スレッドで担当者から OK の返信がありました",
+        sourceChatId: routineChat.id,
+        sourceLabel: "定時更新ルーティン",
+        taskStatusChange: {
+          taskId: task.id,
+          taskName: "返信待ちタスク",
+          beforeStatus: "on_hold",
+          afterStatus: "in_progress",
+          progressNote: "Slack で承認の返信を確認",
+        },
+      });
+
+      // update_tasks 経由でも同様に記録が追記される
+      const task2 = unwrap(
+        tasks.createTask({
+          name: "バッチ確認タスク",
+          environmentId: task.environmentId ?? undefined,
+        }),
+      );
+      const requester2 = unwrap(
+        chats.createChat({ cwd: "/work", taskId: task2.id, title: "依頼2" }),
+      );
+      unwrap(
+        createTaskToolHandlers({ tasks }, task2.id, {
+          source: "chat",
+          chatId: requester2.id,
+        }).updateTask({ progress_note: "確認待ち" }),
+      );
+      unwrap(
+        routineTools.updateTasks({
+          tasks: [
+            {
+              task_id: task2.id,
+              status: "needs_review",
+              reason: "一括確認で条件を満たしました",
+            },
+          ],
+        }),
+      );
+      const loaded2 = unwrap(chats.getChat(requester2.id));
+      expect(loaded2.chat.unreadToken).toBeTruthy();
+      expect(loaded2.messages).toHaveLength(1);
+      expect(threadNoteOf(loaded2.messages[0]?.parts ?? [])).toMatchObject({
+        body: "一括確認で条件を満たしました",
+        sourceChatId: routineChat.id,
+        taskStatusChange: {
+          beforeStatus: "not_started",
+          afterStatus: "needs_review",
+        },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("依頼元スレッド自身からの更新・アーカイブ済み・削除済み・タスク管理スレッドへの書き込みはスキップし、タスク更新は成功する", () => {
+    const {
+      sqlite,
+      chats,
+      tasks,
+      taskEventSettings,
+      queuedEvents,
+      environments,
+      wiki,
+      tags,
+      task,
+    } = setup();
+    try {
+      const requester = unwrap(
+        chats.createChat({ cwd: "/work", taskId: task.id, title: "依頼元" }),
+      );
+      const branch = unwrap(
+        chats.createBranch({
+          id: crypto.randomUUID(),
+          parent: requester,
+          forkMessageId: "m0",
+          upToSeq: -1,
+          branchTitle: "分岐",
+          forkSessionId: "sess-2",
+          forkFromUuid: "uuid-0",
+          model: requester.model,
+          effort: requester.effort,
+          selectBranch: false,
+        }),
+      );
+      const routine = unwrap(
+        chats.createChat({ cwd: "/work", title: "定時更新" }),
+      );
+      const routineTools = createDesktopToolHandlers(
+        { tasks, environments, wiki, tags },
+        { source: "chat", chatId: routine.id },
+      );
+
+      // 1. 同一スレッド（分岐含む）からの更新は書き込まない
+      unwrap(
+        createTaskToolHandlers({ tasks }, task.id, {
+          source: "chat",
+          chatId: requester.id,
+        }).updateTask({ status: "on_hold" }),
+      );
+      unwrap(
+        createTaskToolHandlers({ tasks }, task.id, {
+          source: "chat",
+          chatId: branch.id,
+        }).updateTask({ status: "in_progress" }),
+      );
+      expect(unwrap(chats.getChat(requester.id)).messages).toHaveLength(0);
+      expect(unwrap(chats.getChat(requester.id)).chat.unreadToken).toBeNull();
+
+      // 2. アーカイブ済みスレッドへは書き込まずタスク更新は成功する
+      unwrap(
+        createTaskToolHandlers({ tasks }, task.id, {
+          source: "chat",
+          chatId: requester.id,
+        }).updateTask({ status: "on_hold" }),
+      );
+      unwrap(chats.setGroupArchived(requester.groupId, true));
+      unwrap(
+        routineTools.updateTask({
+          task_id: task.id,
+          status: "in_progress",
+          reason: "アーカイブ済みの確認",
+        }),
+      );
+      expect(unwrap(tasks.getTask(task.id)).status).toBe("in_progress");
+      expect(unwrap(chats.getChat(requester.id)).messages).toHaveLength(0);
+
+      // 3. 削除済みスレッドへは書き込まずタスク更新は成功する
+      const tempChat = unwrap(
+        chats.createChat({ cwd: "/work", taskId: task.id, title: "消す会話" }),
+      );
+      unwrap(
+        createTaskToolHandlers({ tasks }, task.id, {
+          source: "chat",
+          chatId: tempChat.id,
+        }).updateTask({ status: "on_hold" }),
+      );
+      unwrap(chats.deleteChat(tempChat.id));
+      unwrap(
+        routineTools.updateTask({
+          task_id: task.id,
+          status: "needs_review",
+          reason: "削除済みの確認",
+        }),
+      );
+      expect(unwrap(tasks.getTask(task.id)).status).toBe("needs_review");
+
+      // 4. タスク管理スレッドが有効でも干渉・ループせず、タスク管理スレッド自体には記録を書き込まない
+      unwrap(taskEventSettings.save({ enabled: true, skill: null }));
+      const regular = unwrap(
+        chats.createChat({
+          cwd: "/work",
+          taskId: task.id,
+          title: "通常スレッド",
+        }),
+      );
+      unwrap(
+        createTaskToolHandlers({ tasks }, task.id, {
+          source: "chat",
+          chatId: regular.id,
+        }).updateTask({ status: "on_hold" }),
+      );
+      const eventsBefore = queuedEvents.length;
+      unwrap(
+        routineTools.updateTask({
+          task_id: task.id,
+          status: "in_progress",
+          reason: "イベント共存確認",
+        }),
+      );
+      // タスク管理スレッドへ 1 件だけイベントが積まれ、通常スレッドには記録が 1 件追記される
+      expect(queuedEvents.length).toBe(eventsBefore + 1);
+      expect(unwrap(chats.getChat(regular.id)).messages).toHaveLength(1);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("pendingContext と buildBranchTranscript は未送信の記録だけを背景情報として渡し、スラッシュコマンドでは消費しない", () => {
+    const note: ThreadNoteData = {
+      kind: "task_status_change",
+      taskStatusChange: {
+        taskId: "t1",
+        taskName: "返信待ちタスク",
+        beforeStatus: "on_hold",
+        afterStatus: "in_progress",
+      },
+      body: "Slack で返信がありました",
+      sourceChatId: "routine-1",
+      sourceLabel: "定時更新",
+      createdAt: "2026-12-16T10:00:00.000Z",
+    };
+    const baseMessages = [
+      {
+        id: "m1",
+        chatId: "c1",
+        role: "user" as const,
+        seq: 0,
+        parts: [{ type: "text", text: "保留にして" }],
+        metadata: null,
+        sdkUuid: null,
+        createdAt: new Date("2026-12-16T09:00:00Z"),
+      },
+      {
+        id: "m2",
+        chatId: "c1",
+        role: "assistant" as const,
+        seq: 1,
+        parts: [{ type: "text", text: "保留にしました。" }],
+        metadata: null,
+        sdkUuid: "uuid-1",
+        createdAt: new Date("2026-12-16T09:00:05Z"),
+      },
+      {
+        id: "m3",
+        chatId: "c1",
+        role: "assistant" as const,
+        seq: 2,
+        parts: [{ type: THREAD_NOTE_PART, data: note }],
+        metadata: null,
+        sdkUuid: null,
+        createdAt: new Date("2026-12-16T10:00:00Z"),
+      },
+    ];
+
+    // 次の質問前には背景情報として取り出せる
+    const pending1 = pendingContext(baseMessages);
+    expect(pending1).toHaveLength(1);
+    expect(pending1[0]).toContain("利用者の新しい指示ではありません");
+    expect(pending1[0]).toContain("<thread-note>");
+    expect(pending1[0]).toContain("保留 → 進行中");
+    expect(pending1[0]).toContain("Slack で返信がありました");
+
+    // スラッシュコマンドを挟んでも消費されない
+    const afterSlash = [
+      ...baseMessages,
+      {
+        id: "m4",
+        chatId: "c1",
+        role: "user" as const,
+        seq: 3,
+        parts: [{ type: "text", text: "/compact" }],
+        metadata: null,
+        sdkUuid: null,
+        createdAt: new Date("2026-12-16T10:01:00Z"),
+      },
+    ];
+    expect(pendingContext(afterSlash)).toHaveLength(1);
+
+    // 通常の質問を送ったあとは次ターン以降重ねて渡されない
+    const afterQuestion = [
+      ...afterSlash,
+      {
+        id: "m5",
+        chatId: "c1",
+        role: "user" as const,
+        seq: 4,
+        parts: [{ type: "text", text: "状況どうなった？" }],
+        metadata: null,
+        sdkUuid: null,
+        createdAt: new Date("2026-12-16T10:02:00Z"),
+      },
+    ];
+    expect(pendingContext(afterQuestion)).toEqual([]);
+
+    // handoffHistory（buildBranchTranscript）でも記録が抜けない
+    const transcript = buildBranchTranscript(baseMessages, {
+      includeGemini: true,
+    });
+    expect(transcript).toContain('<turn role="thread-note">');
+    expect(transcript).toContain("保留 → 進行中");
+    expect(transcript).toContain("Slack で返信がありました");
+  });
+});

@@ -1110,6 +1110,32 @@ export const createScriptedQuery = (
           due_date: "2099-01-02",
         });
         yield* textMessage(["公開手順の確認を始めました。"], 0);
+      } else if (text.includes("届いた背景記録を教えて")) {
+        const noteBody = /<thread-note>\n([\s\S]*?)\n<\/thread-note>/.exec(
+          text,
+        )?.[1];
+        yield* textMessage(
+          [
+            noteBody === undefined
+              ? "背景記録なし"
+              : `背景記録あり:\n${noteBody}`,
+          ],
+          0,
+        );
+      } else if (text.includes("Slack返信まで保留にして")) {
+        yield* toolCall("task", "update_task", {
+          status: "on_hold",
+          progress_note: "Slack 返信待ち",
+        });
+        yield* textMessage(["保留にしました。"], 0);
+      } else if (text.includes("別スレッドから保留解除:")) {
+        const task_id = /別スレッドから保留解除:\s*(\S+)/.exec(text)?.[1] ?? "";
+        yield* toolCall("task", "update_task", {
+          task_id,
+          status: "in_progress",
+          reason: "Slack で担当者から承認の返信がありました",
+        });
+        yield* textMessage(["進行中に更新しました。"], 0);
       } else if (text === "変更なしの操作を試す") {
         yield* toolCall("task", "get_task", {});
         yield* toolCall("task", "update_task", { status: "done" });

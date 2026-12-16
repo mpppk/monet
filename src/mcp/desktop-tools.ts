@@ -220,6 +220,7 @@ type UpdateTaskInput = {
   description?: string | undefined;
   progress_note?: string | undefined;
   due_date?: string | null | undefined;
+  reason?: string | undefined;
   environment_id?: string | undefined;
   /** タグのタイトル（置き換える。空の配列ですべて外す。#361）。 */
   tags?: readonly string[] | undefined;
@@ -716,6 +717,7 @@ export const createDesktopToolHandlers = (
         status: rawStatus,
         tags: tagTitles,
         edited_by,
+        reason,
         ...rest
       } = input;
       const status = taskProgressFields.status.safeParse(rawStatus);
@@ -756,6 +758,7 @@ export const createDesktopToolHandlers = (
             ? createTaskToolHandlers(deps, task.id, origin).updateTask({
                 ...fields,
                 edited_by,
+                reason,
               })
             : Result.succeed(undefined),
         ),

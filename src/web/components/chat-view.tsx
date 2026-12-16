@@ -62,6 +62,7 @@ import {
   quotesOf,
 } from "../../chat/quote.ts";
 import { SLEEP_CONTINUE_PROMPT } from "../../chat/sleep-interruption.ts";
+import { isThreadNoteMessage, threadNoteOf } from "../../chat/thread-note.ts";
 import { startsWithUrl } from "../../chat/title.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
@@ -174,6 +175,7 @@ import { SlackDraftCard } from "./slack-draft-card.tsx";
 import { StepGroup, WorkProcess } from "./step-group.tsx";
 import { SubagentStatusCard } from "./subagent-status.tsx";
 import { ThreadDirectoriesPopover } from "./thread-directories-popover.tsx";
+import { ThreadNoteItem } from "./thread-note-item.tsx";
 import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
@@ -1410,6 +1412,8 @@ export type ChatViewProps = {
   branches?: ChatDto[];
   /** 会話を開く（分岐して作った会話を開くのにも使う）。 */
   onSelectBranch?: (chatId: string) => void;
+  /** 別のスレッドの会話を開く（タスク変更の記録の更新元など。#851）。 */
+  onOpenChat?: (chatId: string) => void;
   onArchiveBranch?: (chatId: string, archived: boolean) => Promise<void>;
   /**
    * メインで開いている会話を保ったまま、同じスレッドの別の会話をサイドで開く。
@@ -1527,6 +1531,7 @@ export const ChatView = ({
   onOpenWikiPane,
   branches = [],
   onSelectBranch,
+  onOpenChat,
   onArchiveBranch,
   onOpenSideBranch,
   sideQuoteOrigins,
@@ -2196,6 +2201,22 @@ export const ChatView = ({
     branchIndex < 0 || branchToSide ? messages.length : branchIndex + 1;
   const branchOrigin = branchIndex < 0 ? undefined : messages[branchIndex];
   const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
+  // 別スレッドからの記録追記などでサーバ側の更新日時が進んだら、待機中の会話を読み直す（#851）
+  const liveUpdatedAtMs = new Date(liveChat.updatedAt).getTime();
+  const syncedUpdatedAtRef = useRef(liveUpdatedAtMs);
+  useEffect(() => {
+    if (busy) {
+      syncedUpdatedAtRef.current = Math.max(
+        syncedUpdatedAtRef.current,
+        liveUpdatedAtMs,
+      );
+      return;
+    }
+    if (liveUpdatedAtMs > syncedUpdatedAtRef.current) {
+      syncedUpdatedAtRef.current = liveUpdatedAtMs;
+      void syncFromServerRef.current();
+    }
+  }, [busy, liveUpdatedAtMs]);
   const [inheritedCount, setInheritedCount] = useState(liveChat.inheritedCount);
   useEffect(() => {
     setInheritedCount(liveChat.inheritedCount);
@@ -2347,7 +2368,8 @@ export const ChatView = ({
           (message) =>
             message.role === "assistant" &&
             !geminiQuestionOf(message) &&
-            !isBranchSummaryMessage(message),
+            !isBranchSummaryMessage(message) &&
+            !isThreadNoteMessage(message),
         );
   const branchSendBlocker =
     branchBase === undefined
@@ -2707,7 +2729,9 @@ export const ChatView = ({
     // 分岐から取り込んだ要約（#481）は回答ではないので、その前の回答を末尾とみなす
     const tailId = messages.findLast(
       (message) =>
-        !geminiQuestionOf(message) && !isBranchSummaryMessage(message),
+        !geminiQuestionOf(message) &&
+        !isBranchSummaryMessage(message) &&
+        !isThreadNoteMessage(message),
     )?.id;
     const append = side ? addMessageControl(answers, tailId) : undefined;
     const createBlocker = createBlockerOf(answers);
@@ -2772,6 +2796,30 @@ export const ChatView = ({
           }}
         />
       );
+    const note = threadNoteOf(message.parts);
+    if (note !== undefined) {
+      const openChat = onOpenChat ?? onSelectBranch;
+      const sourceChatId = note.sourceChatId;
+      return (
+        <ThreadNoteItem
+          data={note}
+          delivered={messages
+            .slice(index + 1)
+            .some(
+              (later) =>
+                later.role === "user" &&
+                !textOf(later).trimStart().startsWith("/"),
+            )}
+          onOpenSource={
+            sourceChatId === undefined ||
+            openChat === undefined ||
+            branchFrom !== undefined
+              ? undefined
+              : () => openChat(sourceChatId)
+          }
+        />
+      );
+    }
     const data = branchSummaryOf(message.parts);
     if (data === undefined) return undefined;
     const source = branches.find((branch) => branch.id === data.sourceChatId);
@@ -3552,16 +3600,18 @@ export const ChatView = ({
                   0,
                   visibleCount - answerStart,
                 );
-                // 分岐から取り込んだ要約（#481）は、回答の開閉によらず回答のあとに出す
+                // 分岐から取り込んだ要約（#481）や記録（#851）は、回答の開閉によらず回答のあとに出す
                 const answers = visibleAnswers.filter(
                   (message) =>
                     !geminiQuestionOf(message) &&
                     !isBranchSummaryMessage(message) &&
+                    !isThreadNoteMessage(message) &&
                     agentSwitchIn(message) === undefined,
                 );
                 const merged = visibleAnswers.flatMap((message, index) =>
                   geminiQuestionOf(message) ||
                   isBranchSummaryMessage(message) ||
+                  isThreadNoteMessage(message) ||
                   agentSwitchIn(message) !== undefined
                     ? [{ message, index: answerStart + index }]
                     : [],

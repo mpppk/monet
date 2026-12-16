@@ -141,15 +141,19 @@ export const environments = sqliteTable("environments", {
 export const TASK_WIKI_MODES = ["environment", "task", "both"] as const;
 export type TaskWikiMode = (typeof TASK_WIKI_MODES)[number];
 
-/** タスクの文章欄を最後に書いた経路・名前・日時。 */
+/** タスクの欄を最後に書いた経路・名前・日時・変更元の会話（#851）。 */
 export type TaskFieldEdit = {
   source: TaskEventSource;
   edited_by: string | null;
   edited_at: string;
+  /** 会話のツール（source: "chat"）から更新したときの会話 ID。 */
+  chat_id?: string | null;
+  /** 会話のツール（source: "chat"）から更新したときのスレッド ID（group_id）。 */
+  thread_id?: string | null;
 };
 
 export type TaskFieldEdits = Partial<
-  Record<"description" | "progress_note", TaskFieldEdit>
+  Record<"description" | "progress_note" | "status", TaskFieldEdit>
 >;
 
 /** 複数のスレッドをまとめる単位。1 つの環境に属する。 */

@@ -145,6 +145,7 @@ import {
   createTaskEventSettingsRepository,
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
+import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
 import {
   createTaskRetitler,
   TASK_RETITLE_SETTINGS,
@@ -226,6 +227,7 @@ const publishTaskEvent = createTaskEventPublisherForDb(opened.value.db, {
   cwd: "/e2e",
   onQueued: (chatId) => dispatchTaskEvents?.(chatId),
 });
+const writeTaskThreadNote = createTaskThreadNoteWriterForDb(opened.value.db);
 const tasks = createTaskRepository(opened.value.db, {
   onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
   onProgressSaved: (before, after, origin) => {
@@ -233,6 +235,7 @@ const tasks = createTaskRepository(opened.value.db, {
       refreshTaskCompaction?.(after.id);
     }
     publishTaskEvent(before, after, origin);
+    writeTaskThreadNote(before, after, origin);
   },
 });
 startSnoozeExpiry(tasks);

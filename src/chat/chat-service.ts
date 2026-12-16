@@ -107,6 +107,7 @@ import {
   SubagentTracker,
 } from "./subagent.ts";
 import type { TaskContextBuilder } from "./task-context.ts";
+import type { ThreadNoteData } from "./thread-note.ts";
 import { makeTitle } from "./title.ts";
 
 export class MessageNotFoundError extends ErrorFactory({
@@ -220,6 +221,8 @@ export type ChatDataParts = {
   "note-ref": NoteRefData;
   /** 分岐から取り込んだ要約（#481。要約だけを持つ assistant のメッセージとして保存する）。 */
   "branch-summary": BranchSummaryData;
+  /** 定時更新など別スレッドからのタスク状態変更の記録（#851）。 */
+  "thread-note": ThreadNoteData;
   "gemini-question": GeminiQuestion;
 };
 

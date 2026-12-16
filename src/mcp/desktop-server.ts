@@ -69,6 +69,7 @@ import {
   createTaskEventPublisherForDb,
   createTaskEventSettingsRepository,
 } from "../task/task-events.ts";
+import { createTaskThreadNoteWriterForDb } from "../task/thread-notes.ts";
 import { taskToolDescription } from "../task/tools.ts";
 import { createUsageRecorder } from "../usage/recorder.ts";
 import { version } from "../version.ts";
@@ -252,6 +253,13 @@ export const updateTaskFields = {
   due_date: taskUpdateFields.dueDate.describe(
     "完了期限（YYYY-MM-DD、null で解除）",
   ),
+  reason: z
+    .string()
+    .max(4000)
+    .optional()
+    .describe(
+      "状態変更の理由や根拠（任意。依頼元のスレッドへ自動で書き込む記録にも残る）",
+    ),
   environment_id: z
     .string()
     .optional()
@@ -995,8 +1003,12 @@ const desktopServerFactory = async (db: Db, sqlite: Database) => {
     queue: createQueueRepository(db),
     cwd: process.cwd(),
   });
+  const writeTaskThreadNote = createTaskThreadNoteWriterForDb(db);
   const tasks = createTaskRepository(db, {
-    onProgressSaved: publishTaskEvent,
+    onProgressSaved: (before, after, origin) => {
+      publishTaskEvent(before, after, origin);
+      writeTaskThreadNote(before, after, origin);
+    },
   });
   const preferences = createPreferencesRepository(db);
   // 同梱のスキルを読めなくても、タスクと Wiki のツールは使えるようにする

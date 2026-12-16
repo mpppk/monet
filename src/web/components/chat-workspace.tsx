@@ -1302,6 +1302,7 @@ export const ChatWorkspace = ({
               <ChatView
                 key={props.chat.id}
                 {...props}
+                onOpenChat={onOpenChat}
                 noteAskRequest={activeMainNoteAsk}
                 {...(onOpenWikiPage === undefined
                   ? {}
