@@ -28,6 +28,7 @@ import {
   readCodexRateLimits,
   toCodexTurnInput,
 } from "../../src/provider/codex/codex-language-model.ts";
+import { slackDraftOf } from "../../src/web/lib/slack-draft.ts";
 
 import { createCodexWriterFixture } from "../helpers/codex-writer-fixture.ts";
 
@@ -1037,6 +1038,115 @@ test("評価ケースの再実行では、保存しない新しいスレッド�
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+test("Codex の mcpToolCall（slack_send_message_draft）の変換結果が Slack 下書きカードとして読める（#849）", async () => {
+  const server = fakeAppServer((message, send) => {
+    if (message.method === "thread/start")
+      return { thread: { id: "th-slack" } };
+    if (message.method === "turn/start") {
+      setTimeout(() => {
+        send({
+          method: "item/completed",
+          params: {
+            threadId: "th-slack",
+            item: {
+              type: "mcpToolCall",
+              id: "mcp-1",
+              server: "slack",
+              tool: "slack_send_message_draft",
+              status: "completed",
+              arguments: {
+                channel_id: "C0123",
+                thread_ts: "1700000000.000200",
+                message: "**了解です**\n確認しました。",
+              },
+              result: {
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({
+                      channel_link: "https://example.slack.com/archives/C0123",
+                      channel_info: { id: "C0123", name: "dev-team" },
+                      draft_id: "Dr0123",
+                      widget_id: "W0123",
+                    }),
+                  },
+                ],
+                structuredContent: null,
+                _meta: null,
+              },
+            },
+          },
+        });
+        send({
+          method: "item/completed",
+          params: {
+            threadId: "th-slack",
+            item: {
+              type: "mcpToolCall",
+              id: "mcp-2",
+              server: "slack",
+              tool: "slack_send_message_draft",
+              status: "failed",
+              arguments: {
+                channel_id: "C0123",
+                message: "失敗した下書き",
+              },
+              error: { message: "not_in_channel" },
+            },
+          },
+        });
+        send({
+          method: "turn/completed",
+          params: {
+            threadId: "th-slack",
+            turn: { id: "t-slack", status: "completed", error: null },
+          },
+        });
+      }, 0);
+      return { turn: { id: "t-slack" } };
+    }
+    return undefined;
+  });
+
+  const parts = await collect(createCodex({ spawn: server.spawn })("gpt-test"));
+  const successCall = parts.find(
+    (p) => p.type === "tool-call" && p.toolCallId === "mcp-1",
+  );
+  const successResult = parts.find(
+    (p) => p.type === "tool-result" && p.toolCallId === "mcp-1",
+  );
+  expect(successCall?.toolName).toBe("mcp__slack__slack_send_message_draft");
+  expect(
+    slackDraftOf({
+      toolName: String(successCall?.toolName),
+      state: "output-available",
+      input: successCall?.input,
+      output: successResult?.output,
+    }),
+  ).toEqual({
+    channelName: "dev-team",
+    threadReply: true,
+    message: "**了解です**\n確認しました。",
+    url: "https://example.slack.com/archives/C0123/p1700000000000200",
+  });
+
+  const failedCall = parts.find(
+    (p) => p.type === "tool-call" && p.toolCallId === "mcp-2",
+  );
+  const failedError = parts.find(
+    (p) => p.type === "tool-error" && p.toolCallId === "mcp-2",
+  );
+  expect(failedError).toBeDefined();
+  expect(
+    slackDraftOf({
+      toolName: String(failedCall?.toolName),
+      state: "output-error",
+      input: failedCall?.input,
+      output: undefined,
+    }),
+  ).toBeUndefined();
 });
 
 describe("Codex への画像添付（#850）", () => {

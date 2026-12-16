@@ -1,11 +1,24 @@
 import type { DynamicToolUIPart } from "ai";
 import { ExternalLink, Send } from "lucide-react";
 import { useState } from "react";
+import type { AgentId } from "../../db/schema.ts";
 import type { SlackDraft } from "../lib/slack-draft.ts";
 import { Markdown } from "./markdown.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
 import { ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
+
+const SENDER_LABELS: Record<AgentId, string> = {
+  "claude-code": "Claude",
+  codex: "Codex",
+  copilot: "GitHub Copilot",
+};
+
+/** 送信依頼後に表示する案内文（#849）。 */
+export const slackDraftSentNotice = (agent?: AgentId): string => {
+  const sender = agent === undefined ? "AI" : SENDER_LABELS[agent];
+  return `「送って」を送りました。${sender} が同じ本文を Slack に送ります。`;
+};
 
 /**
  * Slack の下書きツールの結果（#477）。宛先・本文と「Slackで開く」「送る」を出す。
@@ -17,10 +30,13 @@ import { Button } from "./ui/button.tsx";
 export const SlackDraftCard = ({
   part,
   draft,
+  agent,
   onSend,
 }: {
   part: DynamicToolUIPart;
   draft: SlackDraft;
+  /** この会話で送信依頼を処理する AI（#849）。 */
+  agent?: AgentId | undefined;
   /** 「送って」をこのスレッドに送る。送れない場所（サイドチャットの読み取りなど）では undefined。 */
   onSend?: (() => Promise<void>) | undefined;
 }) => {
@@ -84,7 +100,7 @@ export const SlackDraftCard = ({
         )}
         {sending === "sent" && (
           <span role="status" className="text-muted-foreground text-xs">
-            「送って」を送りました。Claude が同じ本文を Slack に送ります。
+            {slackDraftSentNotice(agent)}
           </span>
         )}
         {error !== undefined && (
