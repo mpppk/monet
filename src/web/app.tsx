@@ -543,8 +543,37 @@ export const App = ({ api }: { api: ApiClient }) => {
   }, []);
   /** コマンドパレットからサイドバーに頼む操作（検索欄を開く・タスクを作る）。 */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest>();
-  const requestSidebar = (kind: "search" | "createTask") =>
-    setSidebarRequest((prev) => ({ kind, nonce: (prev?.nonce ?? 0) + 1 }));
+  const requestSidebar = useCallback(
+    (kind: "search" | "createTask") =>
+      setSidebarRequest((prev) => ({ kind, nonce: (prev?.nonce ?? 0) + 1 })),
+    [],
+  );
+  const openFullTextSearch = useCallback(() => {
+    setSidebarOpen(true);
+    requestSidebar("search");
+  }, [requestSidebar]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !hasShortcutModifier(event) ||
+        !event.shiftKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.defaultPrevented ||
+        event.key.toLowerCase() !== "f" ||
+        paletteOpen ||
+        document.querySelector(
+          'dialog[open], [role="dialog"], [role="alertdialog"]',
+        )
+      )
+        return;
+      event.preventDefault();
+      openFullTextSearch();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openFullTextSearch, paletteOpen]);
   /** 環境の設定を開く（ダイアログはサイドバーが持つ。閉じていても開ける。#271）。 */
   const editEnvironment = (environmentId: string) =>
     setSidebarRequest((prev) => ({
@@ -1470,10 +1499,8 @@ export const App = ({ api }: { api: ApiClient }) => {
         "find",
       ],
       icon: <Search />,
-      run: () => {
-        setSidebarOpen(true);
-        requestSidebar("search");
-      },
+      shortcut: USE_COMMAND_SHORTCUT ? "⌘⇧F" : "Ctrl+Shift+F",
+      run: openFullTextSearch,
     },
     {
       id: "task-list",
