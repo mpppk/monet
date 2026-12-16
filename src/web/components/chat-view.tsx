@@ -535,6 +535,7 @@ const MessageView = ({
   chatId,
   chatTaskId,
   agent,
+  sendAgent,
   message,
   streaming,
   canAct,
@@ -555,6 +556,8 @@ const MessageView = ({
   chatId: string;
   chatTaskId: string | null;
   agent: AgentId;
+  /** この会話で次の送信を処理する AI（#849）。省くと agent を使う。 */
+  sendAgent?: AgentId | undefined;
   message: ChatUIMessage;
   streaming: boolean;
   /** 中断・エラーで終わった（作業の経過を畳まない。#300）。 */
@@ -654,6 +657,7 @@ const MessageView = ({
       key={part.toolCallId}
       part={part}
       draft={draft}
+      agent={sendAgent ?? agent}
       onSend={
         onSendFollowUp === undefined
           ? undefined
@@ -2796,6 +2800,7 @@ export const ChatView = ({
           })() ?? (
             <MessageView
               agent={answerAgents.get(message.id) ?? agent}
+              sendAgent={agent}
               chatId={chat.id}
               chatTaskId={liveChat.taskId}
               message={message}

@@ -10,9 +10,9 @@
  * - Slack: claude.ai の Slack コネクタの下書き（`slack_send_message_draft`）と送信（`slack_send_message`）
  */
 import {
+  isSlackDraftTool,
   parseOutput,
   recordOf,
-  SLACK_DRAFT_TOOL,
   slackDraftOf,
 } from "./slack-draft.ts";
 
@@ -58,7 +58,6 @@ type ToolPart = {
 };
 
 const SLACK_SEND_PATTERN = /^mcp__.+__slack_send_message$/;
-const SLACK_DRAFT_PATTERN = /^mcp__.+__slack_send_message_draft$/;
 
 /** Bash のツールの入力のコマンド。Bash でなければ undefined。 */
 const commandOf = (part: ToolPart): string | undefined => {
@@ -234,10 +233,9 @@ const slackChangeOf = (
   const channelId = input?.channel_id;
   const channel =
     typeof channelId === "string" ? channels.get(channelId) : undefined;
-  if (SLACK_DRAFT_PATTERN.test(toolName)) {
-    // 下書きのカードと同じ判定にする（コネクタの名前が違っても読めるように、ツール名だけそろえる）
+  if (isSlackDraftTool(toolName)) {
     const draft = slackDraftOf({
-      toolName: SLACK_DRAFT_TOOL,
+      toolName,
       state: part.state,
       input: part.input,
       output: part.output,
@@ -254,7 +252,15 @@ const slackChangeOf = (
   if (SLACK_SEND_PATTERN.test(toolName)) {
     const output = parseOutput(part.output);
     if (output === undefined) return undefined;
-    if (output.ok === false || output.error !== undefined) return undefined;
+    if (
+      output.ok === false ||
+      (output.error !== undefined &&
+        output.error !== null &&
+        output.error !== "" &&
+        output.error !== false)
+    ) {
+      return undefined;
+    }
     const link = output.message_link;
     return {
       kind: "slack",

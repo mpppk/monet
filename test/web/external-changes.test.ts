@@ -206,6 +206,50 @@ describe("Slack", () => {
       },
     ]);
   });
+
+  test("Codex の MCP 結果形式の Slack 下書きも読む（#849）", () => {
+    expect(
+      changesOf([
+        {
+          type: "dynamic-tool",
+          toolName: "mcp__slack__slack_send_message_draft",
+          state: "output-available",
+          input: {
+            channel_id: "C1",
+            thread_ts: "1.2",
+            message: "Codex からの下書き",
+          },
+          output: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  channel_link: "https://example.slack.com/archives/C1",
+                  channel_info: {
+                    channel_id: "C1",
+                    name: "dev-team",
+                    is_dm: false,
+                  },
+                  draft_id: "Dr1",
+                  widget_id: "W1",
+                }),
+              },
+            ],
+            structuredContent: null,
+            _meta: null,
+          },
+        },
+      ]),
+    ).toEqual([
+      {
+        kind: "slack",
+        action: "draft",
+        channel: "dev-team",
+        threadReply: true,
+        url: "https://example.slack.com/archives/C1/p12",
+      },
+    ]);
+  });
 });
 
 describe("Chrome のタブ", () => {
