@@ -2057,11 +2057,11 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
   await expect(columns).toHaveCount(2);
   await expect(notes).toHaveCount(0);
 
-  // 「グラフで表示」で、元の会話を根に 2 つの経路と分岐を確かめる（#351・#644）
+  // 「グラフで表示」で、元の会話を根に 2 つの経路と分岐を左ペインで確かめる（#351・#644・#863）
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
-  const dialog = page.getByRole("dialog", { name: "分岐・経路グラフ" });
-  const graph = dialog.getByRole("list", { name: "経路のグラフ" });
+  const graphPane = page.getByRole("region", { name: "分岐・経路グラフ" });
+  const graph = graphPane.getByRole("list", { name: "経路のグラフ" });
   const nodes = graph.locator(
     '[data-graph-kind="side-chat"], [data-graph-kind="wiki"]',
   );
@@ -2081,10 +2081,11 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
   // ノード名はポインターでも確かめられる
   await expect(roleNote).toHaveAttribute("title", "ノート「ロール」");
 
-  // 隠した経路の奥のノード（ロール）をキーボードで選ぶと、途中の親も含めて切り替わり、そのカラムに移る
+  // 隠した経路の奥のノード（ロール）をキーボードで選ぶと、左ペインはグラフのまま途中の親も含めて切り替わり、そのカラムに移る
   await roleNote.focus();
   await page.keyboard.press("Enter");
-  await expect(dialog).toHaveCount(0);
+  await expect(graphPane).toBeVisible();
+  await expect(roleNote).toHaveAttribute("aria-current", "location");
   await expect(columns).toHaveCount(4);
   await expect(notes).toHaveCount(2);
   await expect(
@@ -2092,14 +2093,12 @@ test("経路の切り替えメニューの「グラフで表示」から、隠�
   ).toBeVisible();
   await expect.poll(() => inView(columns.last())).toBe(true);
 
-  // 途中のノード（サイドチャット）を選ぶと、その先に表示していたノートも続けて戻る
-  await page.getByRole("button", { name: "別の経路に切り替える" }).click();
-  await page.getByRole("menuitem", { name: "グラフで表示" }).click();
+  // 途中のノード（サイドチャット）を選ぶと、左ペインは開いたままその先に表示していたノートも続けて戻る
   await draft.click();
+  await expect(graphPane).toBeVisible();
   await expect(columns).toHaveCount(2);
-  await page.getByRole("button", { name: "別の経路に切り替える" }).click();
-  await page.getByRole("menuitem", { name: "グラフで表示" }).click();
   await conversation.click();
+  await expect(graphPane).toBeVisible();
   await expect(columns).toHaveCount(4);
   await expect(notes).toHaveCount(2);
 });

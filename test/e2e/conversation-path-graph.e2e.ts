@@ -23,7 +23,7 @@ const askSelectionIn = async (area: Locator) => {
     .click();
 };
 
-test("会話の分岐とサイドカラムの経路をひとつのグラフで確認し、3つの入口から移動できる（#644）", async ({
+test("分岐・経路グラフを左ペインに表示し、ホバーでメインパネルに全種別プレビュー、クリック後もグラフを維持できる（#644・#863）", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -123,7 +123,7 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
     .click();
   await expect(notes).toHaveCount(2);
 
-  // 経路 2: 元の会話から別のサイドチャットを開く（経路 1 は隠れる）
+  // 経路 2: 元の会話から別の未送信サイドチャット（下書き）を開く（経路 1 は隠れる）
   await askSelectionIn(main);
   await expect(notes).toHaveCount(0);
 
@@ -147,15 +147,25 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   const branchMenuTrigger = page.getByRole("button", {
     name: "会話を切り替える",
   });
-  const dialog = page.getByRole("dialog", { name: "分岐・経路グラフ" });
-  const graphList = dialog.getByRole("list", { name: "経路のグラフ" });
+  const graphPane = page.getByRole("region", { name: "分岐・経路グラフ" });
+  const graphList = graphPane.getByRole("list", { name: "経路のグラフ" });
+  const preview = main.locator("[data-graph-preview]");
+  const backToListButton = graphPane.getByRole("button", {
+    name: "スレッド一覧に戻る",
+  });
 
-  // 入口 1: 右上の分岐選択メニューから開く → 表示中の会話（分岐Aの深掘り）が強調される
+  // サイドバーを閉じた状態から入口 1（右上の分岐選択メニュー）で開くと、サイドバーが自動で開いて左ペインにグラフが出る
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  await expect(page.locator("#sidebar")).toBeHidden();
   await branchMenuTrigger.click();
   await page
     .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
     .click();
-  await expect(dialog).toBeVisible();
+  await expect(page.locator("#sidebar")).toBeVisible();
+  await expect(graphPane).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "分岐・経路グラフ" }),
+  ).toHaveCount(0);
 
   // 分岐点に回答番号と抜粋があり、種別バッジで分岐・サイドチャット・Wikiノートを見分けられる
   const rootNode = graphList.locator('[data-graph-kind="root"]');
@@ -171,14 +181,25 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   const branchAChildNode = graphList.locator('[data-graph-kind="branch"]', {
     hasText: "分岐Aの深掘り",
   });
+  const sideChatNode = graphList
+    .locator('[data-graph-kind="side-chat"]', { hasText: "会話「認可 とは」" })
+    .first();
+  const draftSideChatNode = graphList
+    .locator('[data-graph-kind="side-chat"]', { hasText: "についての質問" })
+    .first();
+  const hiddenWikiRoll = graphList.locator('[data-graph-kind="wiki"]', {
+    hasText: "ノート「ロール」",
+  });
+
   await expect(rootNode).toContainText("元の会話");
   await expect(rootForkNode).toBeVisible();
   await expect(branchAForkNode).toBeVisible();
   await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
   await expect(branchAChildNode).toContainText("分岐");
   await expect(branchAChildNode).toContainText("現在地");
+  await expect(hiddenWikiRoll).toContainText("Wikiノート");
 
-  // 各分岐点は分岐元の会話と同じ列、分岐先は右の列に表示される。
+  // 各分岐点は分岐元の会話と同じ列、分岐先は右の列に表示される
   const left = (node: Locator) =>
     node.evaluate((element) => element.getBoundingClientRect().left);
   const [rootX, rootForkX, branchAX, branchAForkX, branchAChildX] =
@@ -194,19 +215,14 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   expect(branchAForkX).toBe(branchAX);
   expect(branchAChildX).toBeGreaterThan(branchAForkX);
 
-  const hiddenWikiRoll = graphList.locator('[data-graph-kind="wiki"]', {
-    hasText: "ノート「ロール」",
-  });
-  await expect(hiddenWikiRoll).toContainText("Wikiノート");
-
   // 会話の分岐の線は、既存の非表示サイドカラム経路と同じ暗い実線（muted・幅 1.5）で描かれる
-  const branchEdge = dialog
+  const branchEdge = graphPane
     .locator('svg path[data-edge-kind="branch"]')
     .first();
-  const hiddenColumnEdge = dialog
+  const hiddenColumnEdge = graphPane
     .locator('svg path[data-edge-kind="column"][data-edge-tone="muted"]')
     .first();
-  const activeColumnEdge = dialog
+  const activeColumnEdge = graphPane
     .locator('svg path[data-edge-kind="column"][data-edge-tone="active"]')
     .first();
   await expect(branchEdge).toHaveAttribute("data-edge-tone", "muted");
@@ -219,12 +235,78 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   ]);
   expect(branchClass).toBe(hiddenClass);
 
-  const filterButton = dialog.getByRole("button", { name: "表示フィルタ" });
-  const showForkPoints = dialog.getByRole("checkbox", { name: "分岐点を表示" });
-  const allThreads = dialog.getByRole("checkbox", {
+  // --- ホバープレビュー検証（全ノード種別・下書き保持・URL不変・markRead/select不発） ---
+  await composer.fill("入力中の下書きを失わない");
+  let mutatedDuringHover = false;
+  const onRequest = (req: { url: () => string }) => {
+    const url = req.url();
+    if (
+      url.includes("/orpc/chats/markRead") ||
+      url.includes("/orpc/chats/select")
+    ) {
+      mutatedDuringHover = true;
+    }
+  };
+  page.on("request", onRequest);
+
+  // 1) 元の会話 (root) のホバープレビュー
+  await rootNode.hover();
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveAttribute("data-graph-preview-kind", "root");
+  await expect(preview).toContainText("認可 の方式を比べて");
+  await expect(page).toHaveURL(branchAChildUrl);
+
+  // 2) 分岐 (branch) のホバープレビュー
+  await branchANode.hover();
+  await expect(preview).toHaveAttribute("data-graph-preview-kind", "branch");
+  await expect(preview).toContainText("分岐Aの方針");
+  await expect(page).toHaveURL(branchAChildUrl);
+
+  // 3) 分岐点 (fork) のホバープレビュー（該当回答が強調される）
+  await branchAForkNode.hover();
+  await expect(preview).toHaveAttribute("data-graph-preview-kind", "fork");
+  await expect(
+    preview.locator('[data-preview-highlighted="true"]'),
+  ).toContainText("了解: 分岐Aの方針");
+  await expect(page).toHaveURL(branchAChildUrl);
+
+  // 4) サイドチャット (送信済み・未送信下書き) のホバープレビュー
+  await sideChatNode.hover();
+  await expect(preview).toHaveAttribute("data-graph-preview-kind", "side-chat");
+  await expect(preview).toContainText("認可 とは");
+
+  await draftSideChatNode.hover();
+  await expect(preview).toHaveAttribute("data-graph-preview-kind", "side-chat");
+  await expect(preview).toContainText(
+    "まだ送信されていないサイドチャット（下書き）",
+  );
+
+  // 5) Wiki ノート (wiki) のホバープレビュー
+  await hiddenWikiRoll.hover();
+  await expect(preview).toHaveAttribute("data-graph-preview-kind", "wiki");
+  await expect(
+    preview.getByRole("heading", { name: "ロール", level: 2 }),
+  ).toBeVisible();
+  await expect(preview).toContainText("認可 で使う権限のまとまり。");
+
+  // マウスをグラフ領域の外へ離すとプレビューが消え、元の会話と入力中の下書きがそのまま残る
+  await page.mouse.move(700, 200);
+  await expect(preview).toHaveCount(0);
+  await expect(page).toHaveURL(branchAChildUrl);
+  await expect(composer).toHaveValue("入力中の下書きを失わない");
+  expect(mutatedDuringHover).toBe(false);
+  page.off("request", onRequest);
+  await composer.fill("");
+
+  // フィルタ操作
+  const filterButton = graphPane.getByRole("button", { name: "表示フィルタ" });
+  const showForkPoints = graphPane.getByRole("checkbox", {
+    name: "分岐点を表示",
+  });
+  const allThreads = graphPane.getByRole("checkbox", {
     name: "タスクの全スレッドを表示",
   });
-  const showArchived = dialog.getByRole("checkbox", {
+  const showArchived = graphPane.getByRole("checkbox", {
     name: "アーカイブ済みのスレッドと分岐も表示する",
   });
   await expect(showForkPoints).toHaveCount(0);
@@ -236,61 +318,46 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await expect(graphList.locator('[data-graph-kind="fork"]')).toHaveCount(0);
   await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
 
-  // 分岐先のノード（分岐Aの方針）を選ぶとその会話を開く
+  // クリック後も左ペインはグラフを表示したまま、現在地表示が移動先へ追従する
   await branchANode.click();
-  await expect(dialog).toHaveCount(0);
+  await expect(graphPane).toBeVisible();
+  await expect(preview).toHaveCount(0);
   await expect(page).toHaveURL(branchAUrl);
+  await expect(branchANode).toHaveAttribute("aria-current", "location");
+  await expect(branchANode).toContainText("現在地");
 
-  // 分岐点を選ぶと分岐元の該当回答へ移動して強調される
-  await branchMenuTrigger.click();
-  await page
-    .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
-    .click();
-  await expect(showForkPoints).toHaveCount(0);
-  await filterButton.click();
-  await expect(showForkPoints).not.toBeChecked();
+  // 分岐点を選ぶと分岐元の該当回答へ移動して強調され、左ペインはグラフのまま
   await showForkPoints.check();
   await expect(rootForkNode).toBeVisible();
   await rootForkNode.click();
-  await expect(dialog).toHaveCount(0);
+  await expect(graphPane).toBeVisible();
   await expect(page).toHaveURL(rootUrl);
   await expect(main.locator("[data-message-id].ring-amber-400")).toBeVisible();
 
   // 分岐Aへ移ってから、元の会話配下の隠れたサイドカラム（ノート「ロール」）を選ぶと
-  // 起点の会話（元の会話）と「ロール」までのカラム経路が開く
-  await branchMenuTrigger.click();
-  await page
-    .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
-    .click();
-  await filterButton.click();
-  await showForkPoints.uncheck();
+  // 起点の会話（元の会話）と「ロール」までのカラム経路が開き、グラフは開いたまま現在地が「ロール」になる
   await branchANode.click();
   await expect(page).toHaveURL(branchAUrl);
-
-  await branchMenuTrigger.click();
-  await page
-    .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
-    .click();
   await hiddenWikiRoll.click();
-  await expect(dialog).toHaveCount(0);
+  await expect(graphPane).toBeVisible();
   await expect(page).toHaveURL(rootUrl);
   await expect(notes).toHaveCount(2);
   await expect(
     notes.last().getByRole("heading", { name: "ロール", level: 2 }),
   ).toBeVisible();
+  await expect(hiddenWikiRoll).toHaveAttribute("aria-current", "location");
+
+  // ヘッダーの「スレッド一覧に戻る」で通常の左ペインへ戻せる
+  await backToListButton.click();
+  await expect(graphPane).toHaveCount(0);
+  await expect(tree).toBeVisible();
 
   // 入口 2: カラム上部の「経路」メニューから開く → 操作元のカラムが強調される
   await page.getByRole("button", { name: "別の経路に切り替える" }).click();
   await page.getByRole("menuitem", { name: "グラフで表示" }).click();
-  await expect(dialog).toBeVisible();
-  await filterButton.click();
-  await expect(showForkPoints).not.toBeChecked();
-  const sideChatNode = graphList
-    .locator('[data-graph-kind="side-chat"]', { hasText: "会話「認可 とは」" })
-    .first();
+  await expect(graphPane).toBeVisible();
   await expect(sideChatNode).toHaveAttribute("aria-current", "location");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  await backToListButton.click();
 
   // 入口 3: コマンドパレットの「分岐・経路グラフを表示」
   // サイドカラム（ノート「ロール」）を操作対象にしているときは、そのカラムを強調する
@@ -300,14 +367,9 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await expect(palette).toBeVisible();
   await palette.getByRole("combobox").fill("分岐・経路グラフ");
   await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
-  await expect(dialog).toBeVisible();
-  await filterButton.click();
-  await expect(showForkPoints).not.toBeChecked();
+  await expect(graphPane).toBeVisible();
   await expect(hiddenWikiRoll).toHaveAttribute("aria-current", "location");
-  await showForkPoints.check();
-  await expect(rootForkNode).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  await backToListButton.click();
 
   // メインのチャットを操作対象にしているときは、表示中の会話（元の会話）を強調する
   await main.locator("[data-assistant-message]").last().click();
@@ -315,42 +377,39 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await expect(palette).toBeVisible();
   await palette.getByRole("combobox").fill("分岐・経路グラフ");
   await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
-  await expect(dialog).toBeVisible();
+  await expect(graphPane).toBeVisible();
   await expect(rootNode).toHaveAttribute("aria-current", "location");
 
-  // 閉じたノートと送信済みのサイドチャットをグラフから開き直す（#806）。
-  const openGraph = async () => {
-    await branchMenuTrigger.click();
-    await page
-      .getByRole("button", { name: "分岐・経路グラフを表示", exact: true })
-      .click();
-    await expect(dialog).toBeVisible();
-  };
-  await page.keyboard.press("Escape");
+  // 閉じたノートと送信済みのサイドチャットをグラフから開き直す（#806）
   await notes.last().getByRole("button", { name: "ノートを閉じる" }).click();
-  await openGraph();
   await expect(hiddenWikiRoll).toContainText("閉じた");
   const key = await hiddenWikiRoll.getAttribute("data-graph-node");
-  await expect(dialog.locator(`[data-graph-edge="${key}"]`)).toHaveAttribute(
+  await expect(graphPane.locator(`[data-graph-edge="${key}"]`)).toHaveAttribute(
     "stroke-dasharray",
     /\d/,
   );
   await hiddenWikiRoll.click();
-  await expect(dialog).toBeHidden();
+  await expect(graphPane).toBeVisible();
   await expect(notes).toHaveCount(2);
+
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
-  await openGraph();
   await expect(sideChatNode).toContainText("閉じた");
   await sideChatNode.click();
-  await expect(dialog).toBeHidden();
+  await expect(graphPane).toBeVisible();
   await expect(side.locator("[data-assistant-message]").last()).toContainText(
     "認可",
   );
-  await openGraph();
   await expect(sideChatNode).not.toContainText("閉じた");
 
-  // 同じタスクの別スレッドから、元のスレッドの分岐へ移動できる。
-  await page.keyboard.press("Escape");
+  // スレッド以外の画面（タスク概要）へ移動したら自動で通常のスレッド一覧へ戻る
+  await page
+    .getByRole("button", { name: "「分岐経路グラフ確認」のタスク概要を開く" })
+    .click();
+  await expect(page).toHaveURL(/\/t\/.+/);
+  await expect(graphPane).toHaveCount(0);
+  await expect(tree).toBeVisible();
+
+  // 同じタスクの別スレッドから、元のスレッドの分岐へ移動できる
   await taskRowGroup.hover();
   await taskRowGroup
     .getByRole("button", { name: "「分岐経路グラフ確認」に新しいスレッド" })
@@ -371,14 +430,16 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
   await allThreads.check();
   await branchAChildNode.click();
   await expect(page).toHaveURL(branchAChildUrl);
+  await expect(graphPane).toBeVisible();
 
-  // 分岐と別スレッドをアーカイブし、デフォルトでは非表示・チェックで表示されることを確認する。
+  // 分岐と別スレッドをアーカイブし、デフォルトでは非表示・チェックで表示されることを確認する
   await branchMenuTrigger.click();
   await page
     .getByRole("button", { name: "「分岐Aの深掘り」をアーカイブ" })
     .click();
   await expect(page).toHaveURL(rootUrl);
 
+  await backToListButton.click();
   const otherThreadRow = taskRow
     .locator("li")
     .filter({ hasText: "別のスレッドの質問" })
@@ -389,7 +450,10 @@ test("会話の分岐とサイドカラムの経路をひとつのグラフで�
     .click();
   await expect(otherThreadRow).toHaveCount(0);
 
-  await openGraph();
+  await page
+    .getByRole("button", { name: "分岐・経路グラフに切り替え" })
+    .click();
+  await expect(graphPane).toBeVisible();
   await expect(rootNode).toHaveCount(1);
   await expect(branchAChildNode).toHaveCount(0);
   await filterButton.click();
