@@ -10,6 +10,10 @@ const toolName = (name: string) => `mcp__${TASK_MCP_SERVER_NAME}__${name}`;
 
 /** Claude が使うタスクのツールの名前（canUseTool・ツールの表示に届く名前）。 */
 export const TASK_TOOL_NAMES = {
+  listEvaluationCases: toolName("list_evaluation_cases"),
+  getEvaluationCase: toolName("get_evaluation_case"),
+  previewEvaluationCase: toolName("preview_evaluation_case"),
+  saveEvaluationCase: toolName("save_evaluation_case"),
   startThread: toolName("start_thread"),
   sendToThread: toolName("send_to_thread"),
   readThread: toolName("read_thread"),
@@ -53,6 +57,8 @@ export const TASK_TOOL_NAMES = {
 
 /** 承認なしで使える、読むだけのツール。 */
 export const TASK_READ_TOOL_NAMES: readonly string[] = [
+  TASK_TOOL_NAMES.listEvaluationCases,
+  TASK_TOOL_NAMES.getEvaluationCase,
   TASK_TOOL_NAMES.readThread,
   TASK_TOOL_NAMES.waitThread,
   TASK_TOOL_NAMES.getTask,
@@ -68,6 +74,14 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
 export const taskToolLabel = (name: string): string | undefined => {
   switch (name) {
+    case TASK_TOOL_NAMES.listEvaluationCases:
+      return "評価ケースを一覧する";
+    case TASK_TOOL_NAMES.getEvaluationCase:
+      return "評価ケースを読む";
+    case TASK_TOOL_NAMES.previewEvaluationCase:
+      return "評価ケースの置き換え候補を確認する";
+    case TASK_TOOL_NAMES.saveEvaluationCase:
+      return "評価ケースを保存する";
     case TASK_TOOL_NAMES.startThread:
       return "スレッドを作って質問する";
     case TASK_TOOL_NAMES.sendToThread:

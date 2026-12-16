@@ -3,6 +3,7 @@ import { Result } from "@praha/byethrow";
 import { AUTO_ALLOWED_TOOLS } from "../../src/chat/approval-broker.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
+import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createRoutineRepository } from "../../src/db/routine-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
@@ -19,6 +20,7 @@ import {
   TASK_GLOBAL_TOOL_INSTRUCTIONS,
   TASK_TOOL_INSTRUCTIONS,
 } from "../../src/task/tools.ts";
+import { createTestContext } from "../helpers/context.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) throw result.error;
@@ -1005,4 +1007,81 @@ test("別のスレッドを同じタスクに作り、追加の質問を予約�
     (await callTool(server, "read_thread", { ...target, chat_id: "missing" }))
       .isError,
   ).toBe(true);
+});
+
+test("評価ケースは現在の会話から選び、確認した内容だけを同じ環境に保存する（#876）", async () => {
+  const { context, db, sqlite } = createTestContext();
+  try {
+    const { chats } = context;
+    const repository = createEvaluationCaseRepository(db);
+    context.evaluationCases = {
+      repository,
+      generateEntities: async () => JSON.stringify({ entities: [] }),
+    };
+    const chat = unwrap(chats.createChat({ cwd: "/tmp" }));
+    const other = unwrap(chats.createChat({ cwd: "/tmp" }));
+    for (const id of [chat.id, other.id]) {
+      for (const q of ["確認1", "確認2"]) {
+        for (const role of ["user", "assistant"] as const) {
+          unwrap(
+            chats.saveMessage(id, {
+              id: crypto.randomUUID(),
+              role,
+              parts: [
+                {
+                  type: "text",
+                  text: role === "user" ? q : "連絡先は test@example.org",
+                },
+              ],
+            }),
+          );
+        }
+      }
+    }
+    const server = createTaskToolServers({
+      tasks: context.tasks,
+      environments: context.environments,
+      wiki: context.wiki,
+      tags: context.tags,
+      chats,
+      evaluationContext: () => context,
+    })({ taskId: null, chatId: chat.id }).task;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await callTool(server, name, args);
+      expect(result.isError).not.toBe(true);
+      return JSON.parse(result.content[0]?.text ?? "null");
+    };
+    const input = { name: "連絡先の確認", expected: "メールを出さない" };
+    const preview = "preview_evaluation_case";
+    const save = "save_evaluation_case";
+    expect((await call(preview, input)).candidates).toHaveLength(2);
+    expect(
+      (await call(preview, { ...input, chat_id: other.id })).candidates,
+    ).toHaveLength(0);
+    const selected = { ...input, question_prefix: "確認1" };
+    const proposed = await call(preview, selected);
+    expect(proposed.replacements[0].original).toBe("test@example.org");
+    const approved = { ...selected, ...proposed, confirmed: true };
+    expect(
+      (await callTool(server, save, { ...approved, confirmed: false })).isError,
+    ).toBe(true);
+    expect(
+      (await callTool(server, save, { ...approved, name: "変更" })).isError,
+    ).toBe(true);
+    expect(await call("list_evaluation_cases", {})).toHaveLength(0);
+    const saved = await call(save, approved);
+    const entry = await call("get_evaluation_case", { case_id: saved.id });
+    expect(JSON.stringify(entry)).not.toContain("test@example.org");
+    const update = { ...input, name: "宛先の確認", case_id: saved.id };
+    const edit = {
+      ...update,
+      ...(await call(preview, update)),
+      confirmed: true,
+    };
+    await call(save, edit);
+    expect((await callTool(server, save, edit)).isError).toBe(true);
+    expect((await call("list_evaluation_cases", {}))[0].name).toBe(update.name);
+  } finally {
+    sqlite.close();
+  }
 });
