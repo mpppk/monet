@@ -6,15 +6,20 @@ import {
   type FilterGroup,
   type FilterSubject,
   fromLegacyStatuses,
+  hasInvalidRule,
+  isActiveRule,
   isDefaultFilterState,
   isEmptyFilter,
   isUnsavedFilterState,
   matchesFilter,
   nextRetainedGroupIds,
+  nextWithinHoursExpiry,
   parseFilterState,
   parseLegacyGrouping,
+  parseWithinHours,
   sameFilter,
   sameFilterState,
+  sanitizeFilterGroup,
   showsTaskWithoutThreads,
   showsThread,
   threadStateOf,
@@ -812,5 +817,212 @@ describe("nextRetainedGroupIds（#466）", () => {
       filterChanged: true,
     });
     expect([...next]).toEqual([]);
+  });
+});
+
+describe("最終更新の「直近 N 時間以内」（#856）", () => {
+  const within = (value: string) => ({
+    id: crypto.randomUUID(),
+    field: "updatedAt" as const,
+    operator: "withinHours" as const,
+    value,
+  });
+  const group = (
+    rules: FilterGroup["rules"],
+    combinator: FilterGroup["combinator"] = "and",
+  ): FilterGroup => ({
+    id: "root",
+    combinator,
+    rules,
+  });
+
+  test("正の整数だけを有効な時間数として受け付け、空欄や不正値は無効にする", () => {
+    expect(parseWithinHours("1")).toBe(1);
+    expect(parseWithinHours("6")).toBe(6);
+    expect(parseWithinHours("24")).toBe(24);
+    expect(parseWithinHours("72")).toBe(72);
+    expect(parseWithinHours(" 12 ")).toBe(12);
+
+    for (const invalid of ["", "  ", "0", "-1", "1.5", "024", "1e2", "abc"]) {
+      expect(parseWithinHours(invalid)).toBeUndefined();
+      const g = group([within(invalid)]);
+      expect(isActiveRule(within(invalid))).toBe(false);
+      expect(hasInvalidRule(g)).toBe(true);
+      expect(isEmptyFilter(g)).toBe(true);
+      expect(describeFilter(g, [])).toBe("条件なし");
+      expect(sanitizeFilterGroup(g).rules).toEqual([]);
+    }
+  });
+
+  test("現在時刻から N 時間前以降を対象とし、ちょうど N 時間前も含め、日付をまたいでも同じ基準で判定する", () => {
+    // 確認例: 現在が 12月16日 10時で「直近12時間以内」
+    const now = new Date("2026-12-16T10:00:00+09:00");
+    const filter = group([within("12")]);
+
+    // 12月15日 22時ちょうどは含む
+    expect(
+      showsThread(
+        filter,
+        subject({ updatedAt: new Date("2026-12-15T22:00:00+09:00") }),
+        now,
+      ),
+    ).toBe(true);
+    // 同日 21時59分は含まない
+    expect(
+      showsThread(
+        filter,
+        subject({ updatedAt: new Date("2026-12-15T21:59:00+09:00") }),
+        now,
+      ),
+    ).toBe(false);
+    // 同日 22時より後（未所属スレッドも含む）は含む
+    expect(
+      showsThread(
+        filter,
+        subject({
+          origin: "unassigned",
+          environmentId: null,
+          taskStatus: null,
+          updatedAt: new Date("2026-12-16T09:30:00+09:00"),
+        }),
+        now,
+      ),
+    ).toBe(true);
+    // スレッドの無いタスクはタスク自身の最終更新日時で判定する
+    expect(
+      showsTaskWithoutThreads(
+        filter,
+        {
+          environmentId: "dev",
+          taskStatus: "in_progress",
+          updatedAt: new Date("2026-12-15T22:00:00+09:00"),
+        },
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      showsTaskWithoutThreads(
+        filter,
+        {
+          environmentId: "dev",
+          taskStatus: "in_progress",
+          updatedAt: new Date("2026-12-15T21:59:59+09:00"),
+        },
+        now,
+      ),
+    ).toBe(false);
+  });
+
+  test("AND／OR 条件と組み合わせられ、保存した時間数で再適用時点から判定する", () => {
+    const combined = group([rule("taskStatus", "in_progress"), within("24")]);
+    expect(describeFilter(combined, [])).toBe(
+      "タスクの進捗 = 進行中 かつ 最終更新 直近24時間以内",
+    );
+
+    const restored = parseFilterState(
+      JSON.stringify({
+        current: combined,
+        saved: [
+          {
+            id: "s1",
+            name: "進行中・直近24時間",
+            filter: combined,
+            sort: "default",
+            grouping: "environment",
+          },
+        ],
+        appliedId: "s1",
+      }),
+      null,
+    );
+    const firstSaved = restored.saved[0];
+    expect(firstSaved).toBeDefined();
+    if (firstSaved === undefined) return;
+    const savedFilter = firstSaved.filter;
+    const updatedAt = new Date("2026-12-16T00:00:00+09:00");
+
+    // 2026-12-16 12:00 時点では 12 時間前なので一致
+    expect(
+      matchesFilter(
+        savedFilter,
+        subject({ taskStatus: "in_progress", updatedAt }),
+        new Date("2026-12-16T12:00:00+09:00"),
+      ),
+    ).toBe(true);
+    // 2026-12-17 01:00 時点では 25 時間前なので不一致（固定時刻ではなく時間数を保持）
+    expect(
+      matchesFilter(
+        savedFilter,
+        subject({ taskStatus: "in_progress", updatedAt }),
+        new Date("2026-12-17T01:00:00+09:00"),
+      ),
+    ).toBe(false);
+    // 進捗が異なれば AND で不一致
+    expect(
+      matchesFilter(
+        savedFilter,
+        subject({ taskStatus: "on_hold", updatedAt }),
+        new Date("2026-12-16T12:00:00+09:00"),
+      ),
+    ).toBe(false);
+    // OR との組み合わせ
+    const orFilter = group(
+      [rule("taskStatus", "needs_review"), within("6")],
+      "or",
+    );
+    expect(
+      matchesFilter(
+        orFilter,
+        subject({
+          taskStatus: "needs_review",
+          updatedAt: new Date("2026-12-10T00:00:00+09:00"),
+        }),
+        new Date("2026-12-16T12:00:00+09:00"),
+      ),
+    ).toBe(true);
+  });
+
+  test("不正な時間数を含む保存データは有効な条件として読み込まない", () => {
+    const parsed = parseFilterState(
+      JSON.stringify({
+        current: group([within("24")]),
+        saved: [
+          {
+            id: "bad-empty",
+            name: "空欄",
+            filter: group([within("")]),
+            sort: "default",
+            grouping: "environment",
+          },
+          {
+            id: "bad-zero",
+            name: "ゼロ",
+            filter: group([within("0")]),
+            sort: "default",
+            grouping: "environment",
+          },
+          {
+            id: "good",
+            name: "有効",
+            filter: group([within("6")]),
+            sort: "default",
+            grouping: "environment",
+          },
+        ],
+      }),
+      null,
+    );
+    expect(parsed.saved.map((item) => item.id)).toEqual(["good"]);
+  });
+
+  test("nextWithinHoursExpiry は次に条件から外れる最も早い時刻を返す", () => {
+    const now = new Date("2026-12-16T10:00:00+09:00").getTime();
+    const filter = group([within("12")]);
+    const older = new Date("2026-12-15T20:00:00+09:00"); // すでに期限切れ
+    const soon = new Date("2026-12-15T22:05:00+09:00"); // 10:05:00.001 に期限切れ
+    const later = new Date("2026-12-16T01:00:00+09:00"); // 13:00:00.001 に期限切れ
+    expect(nextWithinHoursExpiry(filter, [older, later, soon], now)).toBe(
+      new Date("2026-12-16T10:05:00.001+09:00").getTime(),
+    );
   });
 });
