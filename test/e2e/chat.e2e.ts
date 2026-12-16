@@ -14470,7 +14470,7 @@ test("長い回答をスクロールしても最後の質問だけが上端に�
   await idle(page);
   await expect(questions).toHaveCount(3);
   await expect(questions.nth(1)).toHaveCSS("position", "static");
-  expect(await last.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(
-    true,
-  );
+  // 長文は上端に固定せず、内部スクロールなしで全文を通常表示する（#853）
+  await expect(last).toHaveCSS("position", "static");
+  await expect(last).toHaveCSS("overflow-y", "visible");
 });
