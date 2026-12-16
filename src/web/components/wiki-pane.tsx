@@ -10,8 +10,10 @@ import {
 } from "react";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { WikiPageDto } from "../../router.ts";
+import { linkWikiCitations } from "../../wiki/citations.ts";
 import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { pathForWiki } from "../lib/route.ts";
 import { useWikiPages } from "../lib/use-wiki-pages.ts";
 import { cn } from "../lib/utils.ts";
 import {
@@ -298,7 +300,45 @@ const WikiPageBody = ({
   actions: WikiSelectionActions | undefined;
   terms: WikiNoteTerms | undefined;
 }) => {
-  const { termMatcher, termsContext } = useNoteTerms(terms, page.id);
+  const { termMatcher, termsContext } = useNoteTerms(
+    page.scope === "task" ? undefined : terms,
+    page.id,
+  );
+  const api = actions?.api;
+  const taskId = actions?.taskId;
+  const pages = terms?.pages;
+  const [extra, setExtra] = useState<{
+    taskId: string;
+    pages: typeof pages;
+    ids: string[];
+  }>();
+  const hasLinks = page.body.includes("wiki:");
+  useEffect(() => {
+    if (!hasLinks || !api || !taskId) return;
+    let active = true;
+    api.wiki.taskPages({ taskId }).then(
+      (notes) => {
+        if (active)
+          setExtra({ taskId, pages, ids: notes.map((note) => note.id) });
+      },
+      () => {
+        if (active) setExtra(undefined);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, taskId, pages, hasLinks]);
+  const allowed = new Set<string>();
+  if (hasLinks && terms && taskId) {
+    for (const note of pages ?? []) {
+      if (page.scope === "task" || page.wikiId === note.wikiId)
+        allowed.add(note.id);
+    }
+    if (extra?.taskId === taskId && extra.pages === pages) {
+      for (const id of extra.ids) allowed.add(id);
+    }
+  }
   return (
     <WikiSelectionArea
       page={page}
@@ -308,7 +348,16 @@ const WikiPageBody = ({
       <div data-wiki-page-body={page.id}>
         <WikiTermsContext.Provider value={termsContext}>
           <Markdown
-            text={page.body}
+            text={linkWikiCitations(page.body, allowed)}
+            wikiLinks={{
+              href: (id) =>
+                taskId && allowed.has(id)
+                  ? pathForWiki(taskId, id, actions?.environmentWiki)
+                  : "#",
+              onOpen: (id) => {
+                if (allowed.has(id)) terms?.open(id);
+              },
+            }}
             {...(termMatcher === undefined ? {} : { termMatcher })}
           />
         </WikiTermsContext.Provider>
@@ -780,7 +829,7 @@ export const WikiPane = ({
                 onOpenChat={onOpenChat}
                 compact
                 selectionActions={selectionActions}
-                terms={isWikiScope ? terms : undefined}
+                terms={pageScope === "thread" ? undefined : terms}
                 quoteMarks={
                   askable && taskId !== null
                     ? {
