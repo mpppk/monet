@@ -10,7 +10,11 @@ import {
 } from "drizzle-orm/sqlite-core";
 import type { EvaluationSnapshot } from "../chat/evaluation-cases.ts";
 import type { EvaluationAttempt } from "../chat/evaluation-replay.ts";
-import { ROUTINE_FREQUENCIES } from "../routine/schedule.ts";
+import {
+  ROUTINE_FREQUENCIES,
+  ROUTINE_MODES,
+  type RoutineMode,
+} from "../routine/schedule.ts";
 import { TASK_PRIORITIES } from "../task/priority.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget } from "../task/snooze.ts";
 import type { TaskEventSource } from "../task/task-events.ts";
@@ -791,8 +795,23 @@ export const routines = sqliteTable(
     model: text("model").notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     nextRunAt: integer("next_run_at"),
+    /** 既存スレッドへ紐づける場合の会話 ID（#852）。 */
+    targetChatId: text("target_chat_id"),
+    /** 通常実行か、条件達成で終了する監視モードか（#852）。 */
+    mode: text("mode", { enum: ROUTINE_MODES }).notNull().default("normal"),
+    /** `frequency === "interval"` のときの実行間隔（分、最小 5。#852）。 */
+    intervalMinutes: integer("interval_minutes"),
+    /** 監視モードの最大チェック回数（#852）。 */
+    maxRuns: integer("max_runs"),
+    /** 監視モードの期限（epoch ms。#852）。 */
+    expiresAt: integer("expires_at"),
+    /** 実行済みの監視チェック回数（#852）。 */
+    runCount: integer("run_count").notNull().default(0),
   },
-  (table) => [index("routines_next_run_idx").on(table.nextRunAt)],
+  (table) => [
+    index("routines_next_run_idx").on(table.nextRunAt),
+    index("routines_target_chat_idx").on(table.targetChatId),
+  ],
 );
 
 export type RoutineSnapshot = {
@@ -804,6 +823,11 @@ export type RoutineSnapshot = {
   timeZone: string;
   environmentId: string | null;
   model: string;
+  targetChatId?: string | null;
+  mode?: RoutineMode;
+  intervalMinutes?: number | null;
+  maxRuns?: number | null;
+  expiresAt?: number | null;
 };
 
 export const routineRuns = sqliteTable(

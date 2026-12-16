@@ -145,7 +145,10 @@ import {
   createTaskEventSettingsRepository,
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
-import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
+import {
+  appendThreadNote,
+  createTaskThreadNoteWriterForDb,
+} from "../../src/task/thread-notes.ts";
 import {
   createTaskRetitler,
   TASK_RETITLE_SETTINGS,
@@ -734,6 +737,50 @@ const routineScheduler = createRoutineScheduler({
   chatService,
   environments,
   cwd: "/e2e",
+  appendNote: (targetChatId, data) =>
+    appendThreadNote(opened.value.db, targetChatId, data),
+  queue,
+  dispatch: (chatId) => queueDispatcher.dispatch(chatId),
+  runWatchCheck: async ({ routine, prompt, history }) => {
+    const contextText = history
+      .flatMap((m) =>
+        m.parts.map((p) =>
+          typeof p === "object" && p !== null && "text" in p
+            ? String((p as { text?: unknown }).text ?? "")
+            : "",
+        ),
+      )
+      .join("\n");
+    if (prompt.includes("常に未達成")) {
+      return Result.succeed({
+        met: false,
+        summary: "まだ条件を満たしていません。",
+      });
+    }
+    if (prompt.includes("2回目で達成")) {
+      const met = routine.runCount >= 1;
+      return Result.succeed(
+        met
+          ? {
+              met: true,
+              summary: "返信を確認しました。",
+              evidence: `元スレッド文脈あり（文字数: ${contextText.length}）`,
+            }
+          : {
+              met: false,
+              summary: "まだ返信が届いていません。",
+            },
+      );
+    }
+    return Result.succeed({
+      met: true,
+      summary: "監視条件を達成しました。",
+      evidence:
+        contextText.length > 0
+          ? "元スレッドの文脈を引き継ぎました。"
+          : undefined,
+    });
+  },
 });
 const started = startServer({
   // Slack のアイコン（#297）。E2E では Slack に取りに行かず、テスト用の画像を返す

@@ -71,6 +71,7 @@ import {
   type EvaluationCaseRow,
   type MessageRow,
   RECOMMENDATION_KINDS,
+  type RoutineRow,
   TASK_STATUSES,
   TASK_WIKI_MODES,
   type TagRow,
@@ -843,6 +844,42 @@ const workspaceForNewThread = (
     })),
   );
 };
+
+const toRoutineDto = (context: RouterContext, row: RoutineRow) => {
+  if (row.targetChatId === null) {
+    return {
+      ...row,
+      targetChatTitle: null as string | null,
+      targetChatAvailable: false,
+    };
+  }
+  const found = context.chats.getChatRow(row.targetChatId);
+  if (Result.isFailure(found)) {
+    return {
+      ...row,
+      targetChatTitle: null as string | null,
+      targetChatAvailable: false,
+    };
+  }
+  const chat = found.value;
+  let available =
+    chat.archivedAt === null &&
+    chat.branchArchivedAt === null &&
+    chat.managesTaskId === null;
+  if (available && chat.groupId !== "" && chat.groupId !== chat.id) {
+    const root = context.chats.getChatRow(chat.groupId);
+    if (Result.isFailure(root) || root.value.archivedAt !== null) {
+      available = false;
+    }
+  }
+  return {
+    ...row,
+    targetChatTitle: chat.title.trim() === "" ? "無題のスレッド" : chat.title,
+    targetChatAvailable: available,
+  };
+};
+
+export type RoutineDto = ReturnType<typeof toRoutineDto>;
 
 const routineServices = (context: RouterContext) => {
   if (context.routines === undefined) {
@@ -3199,6 +3236,9 @@ export const router = {
         context.chatService.stop(branch.id);
       }
       await unwrapForOrpc(context.chats.deleteGroup(chat.groupId), ERROR_CODES);
+      context.routines?.repository.disableByTargetChat(
+        branches.map((branch) => branch.id),
+      );
       return { id: input.id };
     }),
     markRead: base
@@ -3236,13 +3276,19 @@ export const router = {
           context.chats.getChat(input.id),
           ERROR_CODES,
         );
+        const groupId = chat.groupId === "" ? chat.id : chat.groupId;
         await unwrapForOrpc(
-          context.chats.setGroupArchived(
-            chat.groupId === "" ? chat.id : chat.groupId,
-            input.archived,
-          ),
+          context.chats.setGroupArchived(groupId, input.archived),
           ERROR_CODES,
         );
+        if (input.archived) {
+          const branches = context.chats.listGroup(groupId);
+          if (Result.isSuccess(branches)) {
+            context.routines?.repository.disableByTargetChat(
+              branches.value.map((branch) => branch.id),
+            );
+          }
+        }
         context.autoCompaction?.refreshGroup(chat.groupId || chat.id);
         return { id: input.id };
       }),
@@ -3263,6 +3309,9 @@ export const router = {
           context.chats.setBranchArchived(input.id, input.archived),
           ERROR_CODES,
         );
+        if (input.archived) {
+          context.routines?.repository.disableByTargetChat([input.id]);
+        }
         context.autoCompaction?.refresh(input.id);
         return { id: input.id, rootId: chat.groupId || chat.id };
       }),
@@ -3438,47 +3487,61 @@ export const router = {
       nextRunAt: nextRoutineOccurrence(input, Date.now()),
     })),
     list: base.handler(async ({ context }) =>
-      unwrapForOrpc(routineServices(context).repository.list(), ERROR_CODES),
+      (
+        await unwrapForOrpc(
+          routineServices(context).repository.list(),
+          ERROR_CODES,
+        )
+      ).map((row) => toRoutineDto(context, row)),
     ),
     create: base.input(routineInput).handler(async ({ context, input }) =>
-      unwrapForOrpc(
-        Result.pipe(
-          optionalEnvironment(context, input.environmentId),
-          Result.andThen(() =>
-            routineServices(context).repository.create(input, Date.now()),
+      toRoutineDto(
+        context,
+        await unwrapForOrpc(
+          Result.pipe(
+            optionalEnvironment(context, input.environmentId),
+            Result.andThen(() =>
+              routineServices(context).repository.create(input, Date.now()),
+            ),
           ),
+          ERROR_CODES,
         ),
-        ERROR_CODES,
       ),
     ),
     update: base
       .input(routineInput.extend({ id: z.string().uuid() }))
       .handler(async ({ context, input }) => {
         const { id, ...settings } = input;
-        return unwrapForOrpc(
-          Result.pipe(
-            optionalEnvironment(context, settings.environmentId),
-            Result.andThen(() =>
-              routineServices(context).repository.update(
-                id,
-                settings,
-                Date.now(),
+        return toRoutineDto(
+          context,
+          await unwrapForOrpc(
+            Result.pipe(
+              optionalEnvironment(context, settings.environmentId),
+              Result.andThen(() =>
+                routineServices(context).repository.update(
+                  id,
+                  settings,
+                  Date.now(),
+                ),
               ),
             ),
+            ERROR_CODES,
           ),
-          ERROR_CODES,
         );
       }),
     setEnabled: base
       .input(z.object({ id: z.string().uuid(), enabled: z.boolean() }))
       .handler(async ({ context, input }) =>
-        unwrapForOrpc(
-          routineServices(context).repository.update(
-            input.id,
-            { enabled: input.enabled },
-            Date.now(),
+        toRoutineDto(
+          context,
+          await unwrapForOrpc(
+            routineServices(context).repository.update(
+              input.id,
+              { enabled: input.enabled },
+              Date.now(),
+            ),
+            ERROR_CODES,
           ),
-          ERROR_CODES,
         ),
       ),
     history: base

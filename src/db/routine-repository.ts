@@ -9,9 +9,17 @@ import {
   isNotNull,
   isNull,
   lte,
+  ne,
+  or,
   sql,
 } from "drizzle-orm";
-import { nextRoutineOccurrence } from "../routine/schedule.ts";
+import {
+  DEFAULT_WATCH_DURATION_MINUTES,
+  DEFAULT_WATCH_MAX_RUNS,
+  MIN_INTERVAL_MINUTES,
+  nextRoutineOccurrence,
+  type RoutineMode,
+} from "../routine/schedule.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
@@ -31,10 +39,25 @@ export class RoutineStateError extends ErrorFactory({
 
 type RoutineInput = Omit<
   RoutineRow,
-  "id" | "enabled" | "nextRunAt" | "activeHours" | "continueThread"
+  | "id"
+  | "enabled"
+  | "nextRunAt"
+  | "activeHours"
+  | "continueThread"
+  | "targetChatId"
+  | "mode"
+  | "intervalMinutes"
+  | "maxRuns"
+  | "expiresAt"
+  | "runCount"
 > & {
   continueThread?: boolean | undefined;
   activeHours?: number[] | null | undefined;
+  targetChatId?: string | null | undefined;
+  mode?: RoutineMode | undefined;
+  intervalMinutes?: number | null | undefined;
+  maxRuns?: number | null | undefined;
+  expiresAt?: number | null | undefined;
 };
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type TerminalStatus = "skipped" | "succeeded" | "failed" | "interrupted";
@@ -64,6 +87,11 @@ const settingsOf = ({
   timeZone,
   environmentId,
   model,
+  targetChatId,
+  mode,
+  intervalMinutes,
+  maxRuns,
+  expiresAt,
 }: RoutineRow): RoutineSnapshot => ({
   name,
   continueThread,
@@ -71,6 +99,11 @@ const settingsOf = ({
   timeZone,
   environmentId,
   model,
+  targetChatId,
+  mode,
+  intervalMinutes,
+  maxRuns,
+  expiresAt,
 });
 
 const pendingManual = (id: string) =>
@@ -131,14 +164,83 @@ export const createRoutineRepository = (db: Db) => ({
       Result.andThen((result) => result),
     ),
 
+  get: (id: string) =>
+    run(() => db.select().from(routines).where(eq(routines.id, id)).get()),
+
+  /**
+   * ルーティン自身が作成した専用スレッドかどうかを判定する。
+   * 既存スレッドに紐づけたルーティン（`routines.target_chat_id = chatId`）は除外し、
+   * 元スレッドの所属元やツール構成を上書きしない（#852）。
+   */
   hasRun: (id: string) =>
     run(
       () =>
         db
           .select({ id: routineRuns.id })
           .from(routineRuns)
-          .where(eq(routineRuns.chatId, id))
+          .innerJoin(routines, eq(routineRuns.routineId, routines.id))
+          .where(
+            and(
+              eq(routineRuns.chatId, id),
+              or(isNull(routines.targetChatId), ne(routines.targetChatId, id)),
+            ),
+          )
           .get() !== undefined,
+    ),
+
+  disable: (id: string) =>
+    run(() =>
+      db
+        .update(routines)
+        .set({ enabled: false, nextRunAt: null })
+        .where(eq(routines.id, id))
+        .returning()
+        .get(),
+    ),
+
+  disableByTargetChat: (chatIds: readonly string[]) =>
+    chatIds.length === 0
+      ? Result.succeed(0)
+      : run(
+          () =>
+            db
+              .update(routines)
+              .set({ enabled: false, nextRunAt: null })
+              .where(
+                and(
+                  eq(routines.enabled, true),
+                  inArray(routines.targetChatId, [...chatIds]),
+                ),
+              )
+              .returning({ id: routines.id })
+              .all().length,
+        ),
+
+  incrementRunCount: (id: string) =>
+    run(() =>
+      db
+        .update(routines)
+        .set({ runCount: sql`${routines.runCount} + 1` })
+        .where(eq(routines.id, id))
+        .returning()
+        .get(),
+    ),
+
+  expiredWatches: (now: number) =>
+    run(() =>
+      db
+        .select()
+        .from(routines)
+        .where(
+          and(
+            eq(routines.enabled, true),
+            eq(routines.mode, "watch"),
+            isNotNull(routines.expiresAt),
+            lte(routines.expiresAt, now),
+          ),
+        )
+        .orderBy(asc(routines.expiresAt))
+        .all(),
     ),
 
   // 最新の実行先が削除済みでも、さらに昔の会話には戻らない。
@@ -197,7 +299,35 @@ export const createRoutineRepository = (db: Db) => ({
     ),
 
   create: (input: RoutineInput, now: number) => {
-    const nextRunAt = nextRoutineOccurrence(input, now);
+    const mode: RoutineMode = input.mode ?? "normal";
+    const targetChatId = input.targetChatId ?? null;
+    const intervalMinutes =
+      input.frequency === "interval" ? (input.intervalMinutes ?? null) : null;
+    if (
+      input.frequency === "interval" &&
+      (intervalMinutes === null || intervalMinutes < MIN_INTERVAL_MINUTES)
+    ) {
+      return inactive(
+        `繰り返し間隔は ${MIN_INTERVAL_MINUTES} 分以上で指定してください。`,
+      );
+    }
+    if (mode === "watch" && targetChatId === null) {
+      return inactive(
+        "監視モードでは紐づけ先のスレッド（targetChatId）が必要です。",
+      );
+    }
+    const maxRuns =
+      mode === "watch"
+        ? (input.maxRuns ?? DEFAULT_WATCH_MAX_RUNS)
+        : (input.maxRuns ?? null);
+    const expiresAt =
+      mode === "watch"
+        ? (input.expiresAt ?? now + DEFAULT_WATCH_DURATION_MINUTES * 60_000)
+        : (input.expiresAt ?? null);
+    if (expiresAt !== null && expiresAt <= now) {
+      return inactive("監視期限は未来の日時を指定してください。");
+    }
+    const nextRunAt = nextRoutineOccurrence({ ...input, intervalMinutes }, now);
     if (nextRunAt === null)
       return inactive("実行日時を未来に設定してください。");
     return run(() =>
@@ -206,6 +336,12 @@ export const createRoutineRepository = (db: Db) => ({
         .values({
           ...input,
           id: crypto.randomUUID(),
+          targetChatId,
+          mode,
+          intervalMinutes,
+          maxRuns,
+          expiresAt,
+          runCount: 0,
           nextRunAt,
         })
         .returning()
@@ -229,15 +365,48 @@ export const createRoutineRepository = (db: Db) => ({
               .get();
             if (current === undefined)
               return inactive("ルーティンが見つかりません。");
-            const next = { ...current, ...input };
+            const nextFrequency = input.frequency ?? current.frequency;
+            const nextIntervalMinutes =
+              nextFrequency === "interval"
+                ? input.intervalMinutes !== undefined
+                  ? input.intervalMinutes
+                  : current.intervalMinutes
+                : null;
+            if (
+              nextFrequency === "interval" &&
+              (nextIntervalMinutes === null ||
+                nextIntervalMinutes < MIN_INTERVAL_MINUTES)
+            ) {
+              return inactive(
+                `繰り返し間隔は ${MIN_INTERVAL_MINUTES} 分以上で指定してください。`,
+              );
+            }
+            const next = {
+              ...current,
+              ...input,
+              intervalMinutes: nextIntervalMinutes,
+            };
+            if (next.mode === "watch" && next.targetChatId === null) {
+              return inactive(
+                "監視モードでは紐づけ先のスレッド（targetChatId）が必要です。",
+              );
+            }
+            const reEnabling = next.enabled && !current.enabled;
+            if (
+              next.enabled &&
+              next.expiresAt !== null &&
+              next.expiresAt <= now
+            ) {
+              return inactive("監視期限は未来の日時を指定してください。");
+            }
             const scheduleChanged =
               next.frequency !== current.frequency ||
               next.localStart !== current.localStart ||
               next.timeZone !== current.timeZone ||
+              next.intervalMinutes !== current.intervalMinutes ||
               JSON.stringify(next.activeHours) !==
                 JSON.stringify(current.activeHours);
-            const needsSchedule =
-              scheduleChanged || (next.enabled && !current.enabled);
+            const needsSchedule = scheduleChanged || reEnabling;
             const nextRunAt = next.enabled
               ? needsSchedule
                 ? nextRoutineOccurrence(next, now)
@@ -246,10 +415,20 @@ export const createRoutineRepository = (db: Db) => ({
             if (next.enabled && needsSchedule && nextRunAt === null) {
               return inactive("実行日時を未来に設定してください。");
             }
+            const resetRunCount =
+              reEnabling &&
+              next.mode === "watch" &&
+              next.maxRuns !== null &&
+              current.runCount >= next.maxRuns;
             return Result.succeed(
               tx
                 .update(routines)
-                .set({ ...input, nextRunAt })
+                .set({
+                  ...input,
+                  intervalMinutes: nextIntervalMinutes,
+                  nextRunAt,
+                  ...(resetRunCount ? { runCount: 0 } : {}),
+                })
                 .where(eq(routines.id, id))
                 .returning()
                 .get(),
