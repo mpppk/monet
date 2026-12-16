@@ -1,6 +1,7 @@
 import { FolderOpen, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { useState } from "react";
 import type { ApprovalData } from "../../chat/approval-broker.ts";
+import { ELICITATION_TOOL, elicitationForm } from "../../chat/elicitation.ts";
 import { TASK_TOOL_NAMES, taskToolLabel } from "../../task/tool-names.ts";
 import { wikiToolLabel } from "../../wiki/tool-names.ts";
 import { summarizeToolInput, toolLabel } from "../lib/tool-display.ts";
@@ -15,7 +16,9 @@ import { Button } from "./ui/button.tsx";
 export const ApprovalCard = ({
   approval,
   onRespond,
+  onForm,
 }: {
+  onForm?: (answers: Record<string, string>) => Promise<void>;
   approval: ApprovalData;
   onRespond: (
     behavior: "allow" | "deny",
@@ -24,6 +27,12 @@ export const ApprovalCard = ({
     grantDirectories?: boolean,
   ) => Promise<void>;
 }) => {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const parsed =
+    approval.toolName === ELICITATION_TOOL
+      ? elicitationForm.safeParse(approval.input)
+      : undefined;
+  const form = parsed?.success ? parsed.data : undefined;
   const [reason, setReason] = useState("");
   const [denying, setDenying] = useState(false);
   const [sending, setSending] = useState(false);
@@ -36,6 +45,10 @@ export const ApprovalCard = ({
     setSending(true);
     setError(undefined);
     try {
+      if (form && onForm && behavior === "allow") {
+        await onForm(answers);
+        return;
+      }
       await onRespond(
         behavior,
         behavior === "deny" && reason.trim() !== "" ? reason.trim() : undefined,
@@ -55,6 +68,20 @@ export const ApprovalCard = ({
 
   if (approval.status !== "pending") {
     const allowed = approval.status === "allowed";
+    if (form) {
+      const choices = form.fields
+        .map(
+          (field) =>
+            field.options[Number(approval.answers?.[field.key])]?.label,
+        )
+        .filter(Boolean);
+      return (
+        <p className="text-muted-foreground text-xs">
+          {form.message} —{" "}
+          {allowed ? choices.join("、") || "許可しました" : "拒否しました"}
+        </p>
+      );
+    }
     return (
       <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
         {allowed ? (
@@ -101,7 +128,9 @@ export const ApprovalCard = ({
               approval.toolName}{" "}
             を実行してもよいですか？
           </p>
-          {deletingRoutine ? (
+          {form ? (
+            <p className="whitespace-pre-wrap break-words">{form.message}</p>
+          ) : deletingRoutine ? (
             <p className="text-destructive text-xs">
               ルーティンと実行履歴を削除します。スレッドは残ります。この操作は取り消せません。
             </p>
@@ -124,7 +153,32 @@ export const ApprovalCard = ({
           )}
         </div>
       </header>
-      <InputView toolName={approval.toolName} input={approval.input} />
+      {form ? (
+        form.fields.map((field) => (
+          <label key={field.key} className="flex flex-col gap-1">
+            {field.label}
+            <select
+              className="rounded border bg-background p-2"
+              disabled={sending}
+              value={answers[field.key] ?? ""}
+              onChange={(event) =>
+                setAnswers({ ...answers, [field.key]: event.target.value })
+              }
+            >
+              <option value="" disabled>
+                選択してください
+              </option>
+              {field.options.map((option, index) => (
+                <option key={String(option.value)} value={index}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))
+      ) : (
+        <InputView toolName={approval.toolName} input={approval.input} />
+      )}
       {grantable.length > 0 && !denying && (
         <div className="flex flex-col gap-1 rounded-md border bg-background/60 p-2 text-xs">
           <p className="text-muted-foreground">
@@ -199,7 +253,14 @@ export const ApprovalCard = ({
                     : "default"
               }
               size="sm"
-              disabled={sending}
+              disabled={
+                sending ||
+                (form !== undefined &&
+                  (!onForm ||
+                    form.fields.some(
+                      (field) => !Object.hasOwn(answers, field.key),
+                    )))
+              }
               title={
                 grantable.length > 0
                   ? "今回の実行だけを許可します（フォルダは足しません）"
@@ -207,7 +268,11 @@ export const ApprovalCard = ({
               }
               onClick={() => void respond("allow")}
             >
-              {isDestructiveDelete ? "削除を許可" : "許可"}
+              {form?.fields.length
+                ? "選択した内容を送信"
+                : isDestructiveDelete
+                  ? "削除を許可"
+                  : "許可"}
             </Button>
             {grantable.length > 0 && (
               <Button

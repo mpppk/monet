@@ -3731,6 +3731,9 @@ export const ChatView = ({
                         <ApprovalCard
                           key={data.approvalId}
                           approval={data}
+                          onForm={(answers) =>
+                            respond(data.approvalId, { answers })
+                          }
                           onRespond={(behavior, reason, grantDirectories) =>
                             respond(data.approvalId, {
                               behavior,
