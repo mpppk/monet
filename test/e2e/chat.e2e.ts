@@ -8803,7 +8803,7 @@ test("macOS のコマンドパレットでは、Ctrl+P／Ctrl+N で検索欄か�
   );
   await search.fill("タスク");
   await expect(options).toHaveText([
-    "スレッド・タスク・ノートを検索",
+    "スレッド・タスク・ノートを検索⌘⇧F",
     "タスク一覧",
     "新しいタスク",
     "所属タスクを変更",
@@ -8832,6 +8832,41 @@ test("macOS のコマンドパレットでは、Ctrl+P／Ctrl+N で検索欄か�
   await expect(page).toHaveURL(/\/tasks$/);
 });
 
+test("全文検索を開き、再度のショートカットで検索語を選択する（#874）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const mod = await page.evaluate(() =>
+    /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control",
+  );
+  const shortcut = mod + "+Shift+f";
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  const input = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await input.focus();
+  await input.dispatchEvent("keydown", {
+    key: "F",
+    shiftKey: true,
+    ctrlKey: mod === "Control",
+    metaKey: mod === "Meta",
+    isComposing: true,
+  });
+  await expect(input).toBeFocused();
+  await input.press(shortcut);
+  const search = page.getByRole("searchbox", { name: "検索" });
+  await expect(search).toBeFocused();
+  await search.fill("検索語");
+  await input.press(shortcut);
+  await expect(search).toHaveValue("検索語");
+  await page.keyboard.type("new");
+  await expect(search).toHaveValue("new");
+  await page.keyboard.press(mod + "+k");
+  await page.keyboard.press(shortcut);
+  await expect(
+    page.getByRole("combobox", { name: "コマンドを検索" }),
+  ).toBeFocused();
+});
+
 test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操作をキーボードとクリックで実行できる（#243）", async ({
   page,
 }) => {
@@ -8857,7 +8892,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await expect(options).toHaveText([
     "新しいスレッド 作成先: 未所属",
     "直近開いたスレッド",
-    "スレッド・タスク・ノートを検索",
+    `スレッド・タスク・ノートを検索${mac ? "⌘⇧F" : "Ctrl+Shift+F"}`,
     "タスク一覧",
     "新しいタスク",
     "進捗の状態を変更…",
@@ -8885,7 +8920,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await page.keyboard.press(shortcut);
   await search.fill("タスク");
   await expect(options).toHaveText([
-    "スレッド・タスク・ノートを検索",
+    `スレッド・タスク・ノートを検索${mac ? "⌘⇧F" : "Ctrl+Shift+F"}`,
     "タスク一覧",
     "新しいタスク",
     "所属タスクを変更",

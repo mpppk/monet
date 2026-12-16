@@ -894,10 +894,11 @@ export const Sidebar = ({
       setTaskDialog({ kind: "settings", taskId: requestTask });
     } else if (requestKind === "search") {
       setSearchOpen(true);
-      document
+      const input = document
         .getElementById(searchId)
-        ?.querySelector<HTMLInputElement>("input")
-        ?.focus();
+        ?.querySelector<HTMLInputElement>("input");
+      input?.focus();
+      input?.select();
     } else if (requestKind === "createTask") {
       setTaskDialog({ kind: "create" });
     }
