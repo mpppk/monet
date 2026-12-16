@@ -141,7 +141,9 @@ export const SideChat = ({
       >)
     | undefined;
   /** 開いている会話が変わったとき（閉じたときは undefined。#234）。 */
-  onConversation?: ((chatId: string | undefined) => void) | undefined;
+  onConversation?:
+    | ((chatId: string | undefined, question?: string) => void)
+    | undefined;
   /**
    * 引用元を示そうとしたが、メインで開いている会話に引用元が無かったとき（#239）。
    * onOpenSource があれば、引用元の会話をメインで開ける。
@@ -236,9 +238,18 @@ export const SideChat = ({
 
   // 開いている会話を伝える（新しい回答の印を外す。#234）
   const conversationId = conversation?.chat.id;
+  // 引用や参照資料のパートは含めず、入力された質問だけを経路の名前にする。
+  const question =
+    wiki === undefined
+      ? undefined
+      : conversation?.messages
+          .find((message) => message.role === "user")
+          ?.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
+          .join(" ")
+          .trim();
   useEffect(() => {
-    onConversation?.(conversationId);
-  }, [conversationId, onConversation]);
+    onConversation?.(conversationId, question);
+  }, [conversationId, onConversation, question]);
   useEffect(() => () => onConversation?.(undefined), [onConversation]);
 
   const submit = async (text: string, images: ImageAttachment[]) => {
@@ -641,8 +652,19 @@ export const ChatWorkspace = ({
 
   // カラムで開いている会話（新しい回答の印を外す。#234）
   const [sideChats, setSideChats] = useState<Record<string, string>>({});
+  const [questions, setQuestions] = useColumnData<string>(
+    workspace,
+    "wikiQuestions",
+  );
   const onConversationOf = useCallback(
-    (key: string) => (chatId: string | undefined) => {
+    (key: string) => (chatId: string | undefined, question?: string) => {
+      if (chatId && question) {
+        setQuestions((current) =>
+          current[chatId] === question
+            ? current
+            : { ...current, [chatId]: question },
+        );
+      }
       if (chatId !== undefined) addIdentity(key, `chat:${chatId}`);
       setSideChats((current) => {
         if (current[key] === chatId) return current;
@@ -650,7 +672,7 @@ export const ChatWorkspace = ({
         return chatId === undefined ? rest : { ...rest, [key]: chatId };
       });
     },
-    [addIdentity],
+    [addIdentity, setQuestions],
   );
   const conversationCallbacks = useRef(
     new Map<string, (chatId: string | undefined) => void>(),
@@ -895,8 +917,16 @@ export const ChatWorkspace = ({
     switch (column.kind) {
       case "page":
         return `ノート「${pageTitles[column.pageId] ?? "…"}」`;
-      case "wiki":
-        return `ノート「${column.request.title ?? "…"}」についての質問`;
+      case "wiki": {
+        const id =
+          sideChats[column.key] ??
+          column.conversationId ??
+          column.request.chatId;
+        const question = id && questions[id];
+        return question
+          ? `会話「${question}」`
+          : `ノート「${column.request.title ?? "…"}」についての質問`;
+      }
       case "branch": {
         const chatId =
           sideChats[column.key] ?? column.conversationId ?? column.request.id;
