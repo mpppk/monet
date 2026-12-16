@@ -7,7 +7,7 @@
  * - 書き込みに失敗しても、タスクの保存には影響させない
  */
 import { Result } from "@praha/byethrow";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { THREAD_NOTE_PART, type ThreadNoteData } from "../chat/thread-note.ts";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
@@ -33,7 +33,12 @@ const sourceLabelOf = (db: Db, chat: ChatRow): string => {
     .select({ name: routines.name })
     .from(routineRuns)
     .innerJoin(routines, eq(routineRuns.routineId, routines.id))
-    .where(eq(routineRuns.chatId, chat.id))
+    .where(
+      and(
+        eq(routineRuns.chatId, chat.id),
+        or(isNull(routines.targetChatId), ne(routines.targetChatId, chat.id)),
+      ),
+    )
     .get();
   if (routine !== undefined && routine.name.trim() !== "") {
     return routine.name.trim();

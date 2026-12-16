@@ -121,6 +121,7 @@ import {
 import { waitForMcpConnections } from "./provider/mcp-env.ts";
 import { AgentUnavailableError, router } from "./router.ts";
 import { createRoutineScheduler } from "./routine/scheduler.ts";
+import { createWatchCheckRunner } from "./routine/watch.ts";
 import type { RuntimeConfig } from "./runtime-config.ts";
 import { generateToken } from "./server/access-control.ts";
 import {
@@ -202,7 +203,10 @@ import {
   startTaskEventDelivery,
 } from "./task/task-events.ts";
 import { THREAD_MOVE_SYSTEM_PROMPT } from "./task/thread-move-recommendations.ts";
-import { createTaskThreadNoteWriterForDb } from "./task/thread-notes.ts";
+import {
+  appendThreadNote,
+  createTaskThreadNoteWriterForDb,
+} from "./task/thread-notes.ts";
 import {
   createThreadSubmit,
   pollThreadRequests,
@@ -717,6 +721,22 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onRequested: (taskId) => startAutoStart?.(taskId),
       });
       let submitThread: ReturnType<typeof createThreadSubmit>;
+      const taskTools = createTaskToolServers({
+        threads: { chats, submit: (request) => submitThread(request) },
+        routines: routineRepository,
+        tasks,
+        environments,
+        chats,
+        workSummaries,
+        isRoutineChat: (chatId) => {
+          const found = routineRepository.hasRun(chatId);
+          return Result.isSuccess(found) && found.value;
+        },
+        wiki,
+        tags: tagRepository,
+        onTaskCreated: (taskId) => markTaskCreated?.(taskId),
+        requestAutoStart,
+      });
       const chatService = createChatService({
         chats,
         registry,
@@ -764,22 +784,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           })(modelId);
         },
         // 所属タスクの読み書きと、monet 全体のタスクの一覧・作成（#187・#436）
-        taskTools: createTaskToolServers({
-          threads: { chats, submit: (request) => submitThread(request) },
-          routines: routineRepository,
-          tasks,
-          environments,
-          chats,
-          workSummaries,
-          isRoutineChat: (chatId) => {
-            const found = routineRepository.hasRun(chatId);
-            return Result.isSuccess(found) && found.value;
-          },
-          wiki,
-          tags: tagRepository,
-          onTaskCreated: (taskId) => markTaskCreated?.(taskId),
-          requestAutoStart,
-        }),
+        taskTools,
         // Codex・GitHub Copilot のタスク管理スレッドには、monet のツールを `monet mcp` で渡す（#554）
         stdioTools: ({ chatId }) => {
           const dbPath = resolveDbPath();
@@ -863,12 +868,67 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const preventSleep = preferences.preventIdleSleep();
       if (Result.isSuccess(preventSleep))
         idleSleep.setEnabled(preventSleep.value);
+      const runWatchCheck = createWatchCheckRunner({
+        createModel: ({
+          agent,
+          model,
+          cwd: watchCwd,
+          appendSystemPrompt,
+          mcpServers,
+          canUseTool,
+          codexTools,
+          copilotTools,
+          maxTurns,
+        }) => {
+          if (agent === "codex") {
+            return createCodex({
+              spawn: spawnCodexAppServer(codexPath ?? "codex"),
+              clientVersion: version,
+              appendSystemPrompt,
+              evaluationTools: codexTools,
+            })(model);
+          }
+          if (agent === "copilot") {
+            return new CopilotLanguageModel(model, {
+              createClient: () => createCopilotClient(copilotPath ?? "copilot"),
+              appendSystemPrompt,
+              evaluationTools: copilotTools,
+            });
+          }
+          return createClaudeCode({
+            ...providerSettings,
+            cwd: watchCwd,
+            appendSystemPrompt,
+            mcpServers,
+            canUseTool,
+            persistSession: false,
+            maxTurns,
+            env: chatEnv,
+          })(model);
+        },
+        taskServerOf: ({ taskId, chatId }) => {
+          const servers = taskTools({
+            taskId,
+            chatId,
+            recordChange: () => {},
+          });
+          return servers as Record<
+            string,
+            import("@anthropic-ai/claude-agent-sdk").McpSdkServerConfigWithInstance
+          >;
+        },
+      });
       const routineScheduler = createRoutineScheduler({
         repository: routineRepository,
         chats,
         chatService,
         environments,
         cwd: process.cwd(),
+        appendNote: (targetChatId, data) =>
+          appendThreadNote(db, targetChatId, data),
+        queue,
+        dispatch: (chatId) => queueDispatcher?.dispatch(chatId),
+        runWatchCheck,
       });
       // タグの自動割り当て（#361）。用語抽出と同じく、Claude Code の機能を使わない軽い呼び出し
       const tagModel = createClaudeCode({

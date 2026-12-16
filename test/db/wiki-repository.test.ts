@@ -292,6 +292,7 @@ test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持
     "0064_mobile_devices",
     "0065_chat_unread",
     "0066_v_tasks_field_edits",
+    "0067_routine_watch_and_target",
   ]);
   const db = drizzle(sqlite, { schema });
   const repoTasks = createTaskRepository(db);
