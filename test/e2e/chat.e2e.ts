@@ -7892,6 +7892,21 @@ test("サイドパネルの Wiki ノートから質問し、Wiki 本画面で履
     `出典 1: Wiki「${title}」`,
   );
   await expect(side.getByText(question, { exact: true })).toBeVisible();
+  // グラフを開き直してもノートの名前と質問が別々に表示される（#871）。
+  const graph = page.getByRole("region", { name: "分岐・経路グラフ" });
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+    await palette.getByRole("combobox").fill("分岐・経路グラフ");
+    await palette
+      .getByRole("option", { name: /分岐・経路グラフを表示/ })
+      .click();
+    await expect(
+      graph.locator('[data-graph-kind="side-chat"]').first(),
+    ).toContainText(question);
+    await expect(graph).toContainText(`ノート「${title}」`);
+    await page.keyboard.press("Escape");
+  }
   await askNoteContinue(note);
   await expect(composer).toBeFocused();
   await expect(side).toHaveCount(1);

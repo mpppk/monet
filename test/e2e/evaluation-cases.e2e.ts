@@ -203,7 +203,7 @@ test("評価ケースは回答時点の Wiki・タスク・コミットを保存
     .click();
   await page.getByRole("button", { name: "編集", exact: true }).click();
   await body.fill("新しい窓口です。");
-  await save.click();
+  await page.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(note).toHaveText("新しい窓口です。");
 
   await page.goto(chatUrl);
