@@ -132,6 +132,10 @@ export const createTestContext = (
     generateThreadTitle?: (prompt: string) => Promise<string>;
     /** タスクの推奨アクションのモデル呼び出し（#437・#483）。省略すると推奨アクションを使わない。 */
     recommend?: (prompt: string) => Promise<string>;
+    /** macOS でスリープ防止設定がオフのとき true（#848）。 */
+    shouldSuggestPreventIdleSleep?: () => boolean;
+    /** streamText のエラーログ出力（#848）。 */
+    onStreamError?: (error: unknown) => void;
   } = {},
 ) => {
   const opened = openDatabase(":memory:");
@@ -267,6 +271,14 @@ export const createTestContext = (
     ...(options.onAnswerSaved === undefined
       ? {}
       : { onAnswerSaved: options.onAnswerSaved }),
+    ...(options.shouldSuggestPreventIdleSleep === undefined
+      ? {}
+      : {
+          shouldSuggestPreventIdleSleep: options.shouldSuggestPreventIdleSleep,
+        }),
+    ...(options.onStreamError === undefined
+      ? {}
+      : { onStreamError: options.onStreamError }),
     ...(writeTermPages === undefined
       ? {}
       : {

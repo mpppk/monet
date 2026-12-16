@@ -46,3 +46,13 @@ test("推奨アクションの生成設定は実行時の既定モデルと独�
   expect(await preferences.recommendationModel()).toEqual(value);
   expect(await preferences.agentDefaults()).toBeNull();
 });
+
+test("スリープ防止設定（preventIdleSleep）は既定でオンで、オフに保存できる（#848）", async () => {
+  const { context } = createTestContext({ query: createScriptedQuery() });
+  const { preferences } = createRouterClient(router, { context });
+  expect(await preferences.preventIdleSleep()).toBe(true);
+  await preferences.setPreventIdleSleep({ enabled: false });
+  expect(await preferences.preventIdleSleep()).toBe(false);
+  await preferences.setPreventIdleSleep({ enabled: true });
+  expect(await preferences.preventIdleSleep()).toBe(true);
+});

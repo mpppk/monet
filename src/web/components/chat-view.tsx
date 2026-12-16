@@ -16,6 +16,7 @@ import {
   LocateFixed,
   MessageSquarePlus,
   Pencil,
+  Play,
   RotateCcw,
   Square,
   X,
@@ -60,6 +61,7 @@ import {
   type QuoteRange,
   quotesOf,
 } from "../../chat/quote.ts";
+import { SLEEP_CONTINUE_PROMPT } from "../../chat/sleep-interruption.ts";
 import { startsWithUrl } from "../../chat/title.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
@@ -745,6 +747,7 @@ const MessageView = ({
         );
       case "data-codex-writer-conflict":
       case "data-claude-resume-anchor-missing":
+      case "data-sleep-interrupted":
         return (
           <p key={i} className="text-destructive text-sm" role="alert">
             {part.data.message}
@@ -933,6 +936,23 @@ const MessageView = ({
                   {message.metadata?.aborted === true && "・中断"}
                 </p>
               )}
+              {isLast &&
+                canAct &&
+                !hasSteering &&
+                onSendFollowUp !== undefined &&
+                message.parts.some(
+                  (part) => part.type === "data-sleep-interrupted",
+                ) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => void onSendFollowUp(SLEEP_CONTINUE_PROMPT)}
+                  >
+                    <Play className="size-3.5" />
+                    続きを頼む
+                  </Button>
+                )}
               {isLast && canAct && !hasSteering && (
                 <Button
                   variant="ghost"
@@ -3767,7 +3787,9 @@ export const ChatView = ({
                 .at(-1)
                 ?.parts.some(
                   (part) =>
-                    part.type === "data-codex-writer-conflict" &&
+                    (part.type === "data-codex-writer-conflict" ||
+                      part.type === "data-claude-resume-anchor-missing" ||
+                      part.type === "data-sleep-interrupted") &&
                     part.data.message === error.message,
                 ) && (
                 <p className="text-destructive text-sm" role="alert">
