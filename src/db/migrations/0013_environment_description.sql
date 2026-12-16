@@ -1,1 +1,0 @@
-ALTER TABLE `environments` ADD `description` text DEFAULT '' NOT NULL;
