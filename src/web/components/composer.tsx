@@ -313,10 +313,14 @@ export const Composer = ({
     queueing &&
     onQueue !== undefined &&
     !sendWhileBusy;
+  /** 生成中の予約は独立ボタンを出さず、送信メニューに統合する（#854）。 */
+  const queueInMenu = queue && busy;
   const showSendMenu =
     !gemini &&
     command === undefined &&
-    (branchSend !== undefined || (queue && onSendNow !== undefined));
+    (queueInMenu ||
+      branchSend !== undefined ||
+      (queue && onSendNow !== undefined));
   const hasContent =
     !pending &&
     !runningCommand &&
@@ -789,10 +793,10 @@ export const Composer = ({
             <ChevronDown />
           </Button>
         )}
-        {queue && (
+        {queue && !busy && (
           <Button
             size="icon"
-            variant={busy ? "outline" : "default"}
+            variant="default"
             className="size-8 rounded-full"
             aria-label="送信を予約"
             title="送信を予約（Enter。Shift+Enter で改行）。今の回答が終わったあとに順に送ります"
@@ -846,6 +850,25 @@ export const Composer = ({
             triggerClassName="size-8 text-muted-foreground"
             placement="above"
             items={[
+              ...(queueInMenu
+                ? [
+                    {
+                      label: "送信を予約",
+                      badge: "既定",
+                      emphasis: true,
+                      icon: <ListPlus />,
+                      shortcut: "Enter",
+                      disabled: !canSend,
+                      title: canSend
+                        ? "既定の操作（Enter。Shift+Enter で改行）。今の回答が終わったあとに順に送ります"
+                        : "送るメッセージを入力してください",
+                      onSelect: () => {
+                        void submit();
+                        textarea.current?.focus();
+                      },
+                    },
+                  ]
+                : []),
               ...(queue && onSendNow !== undefined
                 ? [
                     {
