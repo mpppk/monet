@@ -478,7 +478,44 @@ export const WikiView = ({
     setComposerFocus(undefined);
   }, [pageId]);
 
-  const page = pages?.find((p) => p.id === pageId);
+  // タスク限定ノートは Wiki の一覧に混ぜず、表示対象だけを同じタスクから補う。
+  const wikiPage = pages?.find((p) => p.id === pageId);
+  const [fallback, setFallback] = useState<{
+    taskId: string;
+    pageId: string;
+    pages: WikiPageDto[];
+    page?: WikiPageDto | undefined;
+    failed?: boolean;
+  }>();
+  useEffect(() => {
+    if (pages === undefined || pageId === undefined || wikiPage !== undefined)
+      return;
+    let active = true;
+    api.wiki.taskPages({ taskId }).then(
+      (notes) => {
+        if (active)
+          setFallback({
+            taskId,
+            pageId,
+            pages,
+            page: notes.find((note) => note.id === pageId),
+          });
+      },
+      () => {
+        if (active) setFallback({ taskId, pageId, pages, failed: true });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, taskId, pages, pageId, wikiPage]);
+  const taskNote =
+    fallback?.taskId === taskId &&
+    fallback.pageId === pageId &&
+    fallback.pages === pages
+      ? fallback
+      : undefined;
+  const page = wikiPage ?? taskNote?.page;
   const openedIdFor = (id: string | undefined) =>
     openedWikiChatId(
       stack.columns.findLast(
@@ -656,17 +693,20 @@ export const WikiView = ({
     ) : null;
 
   const body = (() => {
-    if (loadError !== undefined) {
+    if (loadError !== undefined || taskNote?.failed) {
       return (
         <div className="flex flex-col items-start gap-3">
           {openNoteListButton}
           <p className="text-destructive text-sm" role="alert">
-            {loadError}
+            {loadError ?? "タスク限定ノートを読み込めませんでした。"}
           </p>
         </div>
       );
     }
-    if (pages === undefined) {
+    if (
+      pages === undefined ||
+      (pageId !== undefined && wikiPage === undefined && taskNote === undefined)
+    ) {
       return (
         <div className="flex flex-col items-start gap-3">
           {openNoteListButton}

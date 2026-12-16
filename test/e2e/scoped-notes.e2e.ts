@@ -732,11 +732,22 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
     await expect(
       list.getByRole("button", { name: /生成したページ/ }),
     ).toBeVisible();
+
+    // タスク限定ノートのスレッドをサイドバーから開き直す（#875）。
+    await page.goto("/tasks");
+    await page
+      .locator(`li[data-task-id="${task.id}"]`)
+      .getByText("これはどういう意味？ の論点")
+      .click();
+    await expect(
+      page.locator("article [data-wiki-page-body]").first(),
+    ).toContainText("リトライ戦略 は回答に出てきた語。");
+    await expect(
+      side.getByText("これはどういう意味？", { exact: true }).first(),
+    ).toBeVisible();
   });
 
-  test("Wiki 画面で右側のペインに開いたノートからも、選んだ部分を引用して質問できる", async ({
-    page,
-  }) => {
+  const setupWiki = async (page: Page) => {
     await open(page);
     const taskRes = await page.request.post("/orpc/tasks/create", {
       headers,
@@ -752,6 +763,36 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
       expect(res.ok()).toBe(true);
       return (await res.json()).json as { id: string };
     };
+    return { task, createNote };
+  };
+
+  test("ノート本文から見えるページだけにリンクする（#869）", async ({
+    page,
+  }) => {
+    const { task, createNote } = await setupWiki(page);
+    const target = await createNote("参照先", "参照先の本文");
+    const source = await createNote(
+      "リンクのテスト",
+      `[表示名](wiki:${target.id}) [削除済み](wiki:missing) [外部](https://example.org/) [危険](javascript:alert)`,
+    );
+    await page.goto(`/t/${task.id}/wiki/${source.id}`);
+    const content = page.locator("[data-wiki-page-body]");
+    await expect(content).toContainText("削除済み");
+    await expect(content).not.toContainText("削除済み [blocked]");
+    await expect(content.getByRole("link", { name: "削除済み" })).toHaveCount(
+      0,
+    );
+    await expect(content.locator('a[href^="javascript:"]')).toHaveCount(0);
+    await expect(content.getByRole("button", { name: "外部" })).toBeVisible();
+    await expect(content).toContainText("危険 [blocked]");
+    await content.getByRole("link", { name: "表示名" }).click();
+    await expect(page.getByText("参照先の本文")).toBeVisible();
+  });
+
+  test("Wiki 画面で右側のペインに開いたノートからも、選んだ部分を引用して質問できる", async ({
+    page,
+  }) => {
+    const { task, createNote } = await setupWiki(page);
     const payment = await createNote("決済フロー", "決済フローの説明。");
     await createNote("べき等キー", "べき等キーは再送を見分けるための値。");
 

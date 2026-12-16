@@ -27,13 +27,16 @@ test("コマンドパレットから直近開いたスレッドの履歴を新�
   const chat3 = await api.chats.create({});
   await api.chats.rename({ id: chat3.id, title: "雑談メモ" });
 
-  // 履歴が空の状態でタスク概要を開くと、「直近開いたスレッド」は無効
+  // 履歴が空の状態でタスク概要を開くと、全スレッドを名前で検索できる
   await page.goto(`${pathForTask(taskA.id)}#token=e2e-token`);
   await expect(page.getByRole("heading", { name: taskA.name })).toBeVisible();
   await page.keyboard.press(shortcut);
   const dialog = page.getByRole("dialog", { name: "コマンドパレット" });
-  const recentCmd = dialog.getByRole("option", { name: /直近開いたスレッド/ });
-  await expect(recentCmd).toHaveAttribute("aria-disabled", "true");
+  const recentCmd = dialog.getByRole("option", { name: /スレッドへ移動/ });
+  await recentCmd.click();
+  await expect(dialog.getByRole("option")).toHaveCount(0);
+  await dialog.getByRole("combobox").fill(taskB.name);
+  await expect(dialog.getByRole("option")).toContainText("インデックス設計");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
@@ -69,16 +72,26 @@ test("コマンドパレットから直近開いたスレッドの履歴を新�
   // Backspace で 1 段目に戻れる
   await input.press("Backspace");
   await expect(
-    dialog.getByRole("option", { name: /直近開いたスレッド/ }),
+    dialog.getByRole("option", { name: /スレッドへ移動/ }),
   ).toBeVisible();
 
   // 再度 2 段目を開いて所属タスク名で絞り込み、Enter で移動
-  await dialog.getByRole("option", { name: /直近開いたスレッド/ }).click();
+  await dialog.getByRole("option", { name: /スレッドへ移動/ }).click();
   await input.fill(taskB.name);
   await expect(options).toHaveCount(1);
   await expect(options.first()).toContainText("インデックス設計");
   await input.press("Enter");
   await expect(page).toHaveURL(new RegExp(`${pathForChat(chat2.id)}$`));
+
+  const quick = process.platform === "darwin" ? "Meta+p" : "Control+p";
+  await page.keyboard.press(quick);
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press(quick);
+  await expect(options.nth(2)).toHaveAttribute("aria-selected", "true");
+  await input.press("Escape");
+  await page.keyboard.press(quick);
+  await input.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`${pathForChat(chat1.id)}$`));
 
   // chat3 を削除すると履歴から除外される
   await api.chats.delete({ id: chat3.id });
@@ -87,7 +100,7 @@ test("コマンドパレットから直近開いたスレッドの履歴を新�
     page.getByRole("region", { name: "メインのチャット" }),
   ).toBeVisible();
   await page.keyboard.press(shortcut);
-  await dialog.getByRole("option", { name: /直近開いたスレッド/ }).click();
+  await dialog.getByRole("option", { name: /スレッドへ移動/ }).click();
   await expect(dialog.getByRole("option")).toHaveCount(2);
   await expect(dialog.getByText("雑談メモ")).toHaveCount(0);
 });
