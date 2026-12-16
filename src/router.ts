@@ -2266,8 +2266,15 @@ export const router = {
     ),
     /** 初回送信で会話を作る。回答は通常どおり chat.reconnect で受け取る。 */
     ask: base
-      .input(wikiChatTarget.extend({ message: userMessage, ...sendSettings }))
+      .input(
+        wikiChatTarget.extend({
+          message: userMessage,
+          agent: z.enum(AGENT_IDS).optional(),
+          ...sendSettings,
+        }),
+      )
       .handler(async ({ context, input }) => {
+        await unwrapForOrpc(requireAgent(context, input.agent), ERROR_CODES);
         const runner = await unwrapForOrpc(
           Result.pipe(
             cwdForTask(context, input.taskId),
@@ -4280,10 +4287,12 @@ export const router = {
           branchId: z.string().uuid(),
           message: userMessage,
           selectBranch: z.boolean().default(true),
+          agent: z.enum(AGENT_IDS).optional(),
           ...sendSettings,
         }),
       )
       .handler(async ({ context, input }) => {
+        await unwrapForOrpc(requireAgent(context, input.agent), ERROR_CODES);
         const { chat, messages } = await unwrapForOrpc(
           context.chats.getChat(input.parentId),
           ERROR_CODES,
@@ -4295,6 +4304,7 @@ export const router = {
         }
         await unwrapForOrpc(
           context.chatService.branch({
+            agent: input.agent,
             parentId: input.parentId,
             messageId: input.messageId,
             branchId: input.branchId,

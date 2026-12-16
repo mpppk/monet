@@ -10,10 +10,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  type ChatDefaults,
-  resolveChatDefaults,
-} from "../../chat/chat-defaults.ts";
+import type { ChatDefaults } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type {
   AnswerQuote,
@@ -23,6 +20,7 @@ import type {
 import type { GroupForkPoint } from "../../db/chat-repository.ts";
 import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
+import { AgentsContext } from "../lib/agents.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import type { SendSettings } from "../lib/chat-transport.ts";
 import { useColumnData } from "../lib/column-memory.ts";
@@ -43,6 +41,14 @@ import {
   openedWikiChatId,
   wikiChatIdentity,
 } from "../lib/wiki-conversations.ts";
+import {
+  AgentPicker,
+  AgentUnavailableNotice,
+  agentStatusOf,
+  firstSettingsOfAgent,
+  hasAgentNotice,
+  modelsOfAgent,
+} from "./agent-picker.tsx";
 import {
   ChatView,
   type ChatViewProps,
@@ -152,8 +158,13 @@ export const SideChat = ({
 }) => {
   const wiki = request.kind === "wiki" ? request : undefined;
   const taskId = wiki?.taskId;
+  const agents = useContext(AgentsContext);
+  const [agent, setAgent] = useState<AgentId>(
+    wiki ? "claude-code" : (defaultAgent ?? "claude-code"),
+  );
+  const [notice, setNotice] = useState<AgentId>();
   const draftSlashCommands = useSlashCommands(api, {
-    agent: wiki !== undefined ? "claude-code" : (defaultAgent ?? "claude-code"),
+    agent,
     cwd: defaultCwd,
     taskId: wiki?.environmentWiki ? null : (taskId ?? defaultTaskId),
   });
@@ -185,8 +196,24 @@ export const SideChat = ({
   // Wiki ページについての最初の質問は、最後に選んだモデルと effort で送る（#164）
   const chatDefaults = useContext(ChatDefaultsContext);
   const [pickedSettings, setPickedSettings] = useState<ChatDefaults>();
+  const initial = firstSettingsOfAgent(
+    agents,
+    agent,
+    chatDefaults.defaults,
+    models,
+    chatDefaults.agentDefaults,
+  );
   const firstSettings =
-    pickedSettings ?? resolveChatDefaults(chatDefaults.defaults, models);
+    pickedSettings ??
+    (draft && agent === defaultAgent
+      ? {
+          model: draft.settings.model ?? initial.model,
+          effort:
+            draft.settings.effort === undefined
+              ? initial.effort
+              : draft.settings.effort,
+        }
+      : initial);
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     panel.current?.focus();
@@ -265,6 +292,7 @@ export const SideChat = ({
               environmentWiki: wiki.environmentWiki,
               pageId: wiki.pageId,
               message,
+              agent,
               ...firstSettings,
             })
           : draft !== undefined && branchId !== undefined
@@ -279,7 +307,8 @@ export const SideChat = ({
                     ...message.parts,
                   ],
                 },
-                ...draft.settings,
+                agent,
+                ...firstSettings,
                 selectBranch: false,
               })
             : undefined;
@@ -449,6 +478,13 @@ export const SideChat = ({
                 {error}
               </p>
             )}
+            {notice && (
+              <AgentUnavailableNotice
+                agent={notice}
+                status={agentStatusOf(agents, notice)}
+                onDismiss={() => setNotice(undefined)}
+              />
+            )}
             <Composer
               busy={false}
               pending={creating}
@@ -462,21 +498,33 @@ export const SideChat = ({
                     ? quoteDraftKey(draft.messageId, draft.quote.text)
                     : undefined
               }
-              {...(wiki === undefined
-                ? {}
-                : {
-                    toolbar: (
-                      <ModelPicker
-                        models={models}
-                        model={firstSettings.model}
-                        effort={firstSettings.effort}
-                        onChange={(next) => {
-                          setPickedSettings(next);
-                          chatDefaults.choose(next);
-                        }}
-                      />
-                    ),
-                  })}
+              toolbar={
+                <>
+                  <AgentPicker
+                    agents={agents}
+                    agent={agent}
+                    disabled={creating}
+                    onChange={(next) => {
+                      const status = agentStatusOf(agents, next);
+                      setNotice(hasAgentNotice(status) ? next : undefined);
+                      if (status.state !== "ready") {
+                        setNotice(next);
+                        return;
+                      }
+                      setError(undefined);
+                      setAgent(next);
+                      setPickedSettings(undefined);
+                    }}
+                  />
+                  <ModelPicker
+                    models={modelsOfAgent(agents, agent, models)}
+                    model={firstSettings.model}
+                    effort={firstSettings.effort}
+                    disabled={creating}
+                    onChange={setPickedSettings}
+                  />
+                </>
+              }
               onSubmit={submit}
             />
           </div>

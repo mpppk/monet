@@ -63,3 +63,38 @@ test("キャッシュの警告を確認し、話の途中で AI を切り替え�
   ).toBeVisible();
   await expect(agent).toHaveValue("claude-code");
 });
+
+test("ノートからの初回質問は選んだAIの会話を作る（#872）", async ({ page }) => {
+  const post = async (path: string, json: Record<string, unknown>) => {
+    const response = await page.request.post("/orpc/" + path, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  const task = await post("tasks/create", { name: "ノートのAI選択" });
+  const note = await post("wiki/create", {
+    taskId: task.id,
+    title: "参照先",
+    aliases: [],
+    body: "手順の確認",
+  });
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=e2e-token`);
+  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await page.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("手順は？");
+  const agent = side.getByRole("combobox", { name: "AI", exact: true });
+  await agent.selectOption("codex");
+  await expect(input).toHaveValue("手順は？");
+  await expect(side).toContainText("参照先");
+  await input.press("Enter");
+  await expect(side.locator("[data-assistant-message]").first()).toBeVisible();
+  await expect(agent).toHaveValue("codex");
+  const chats = await post("wiki/chats", { taskId: task.id, pageId: note.id });
+  expect(chats[0].agent).toBe("codex");
+});
