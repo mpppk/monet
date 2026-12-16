@@ -6,7 +6,6 @@ import {
   MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
-  Pencil,
   RotateCcw,
   Search,
   Trash2,
@@ -44,6 +43,7 @@ import { AskNoteMenu } from "./ask-note-menu.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
+import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { NoteEditor } from "./note-editor.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
 import { Button } from "./ui/button.tsx";
@@ -793,27 +793,66 @@ export const WikiView = ({
         </div>
       );
     }
+    const askMenu = (
+      <AskNoteMenu
+        triggerRef={askButton}
+        actions={{
+          onAskNew: () => askNote(page.id),
+          continueActions: continueChoices.map(({ label, chatId }) => ({
+            label,
+            onSelect: () => askNote(page.id, MAIN_COLUMN, chatId),
+          })),
+          onAskAppend:
+            noteSource !== undefined && onAskInSourceChat !== undefined
+              ? () =>
+                  onAskInSourceChat({
+                    chatId: noteSource.chatId,
+                    mode: "append",
+                    note: { pageId: page.id, title: page.title },
+                    nonce: Date.now() + Math.random(),
+                  })
+              : undefined,
+          onAskBranch:
+            noteSource?.messageId !== undefined &&
+            noteSource.branchable !== false &&
+            onAskInSourceChat !== undefined
+              ? () =>
+                  onAskInSourceChat({
+                    chatId: noteSource.chatId,
+                    mode: "branch",
+                    messageId: noteSource.messageId,
+                    note: { pageId: page.id, title: page.title },
+                    nonce: Date.now() + Math.random(),
+                  })
+              : undefined,
+          branchDisabledReason:
+            noteSource?.messageId !== undefined &&
+            noteSource.branchable === false &&
+            onAskInSourceChat !== undefined
+              ? "この回答からは分岐できません。回答が終わってから選んでください。"
+              : undefined,
+        }}
+      />
+    );
     if (mode === "edit") {
       return (
-        <div className="flex flex-col gap-3">
-          {openNoteListButton !== null && (
-            <div className="flex items-center gap-1">{openNoteListButton}</div>
+        <ExistingNoteEditor
+          key={page.id}
+          api={api}
+          page={page}
+          header={(controls) => (
+            <div className="flex flex-wrap items-center gap-1">
+              {openNoteListButton}
+              <div className="flex-1" />
+              {askMenu}
+              {controls}
+            </div>
           )}
-          <PageEditor
-            initial={toDraft(page)}
-            onCancel={() => setMode("view")}
-            onSave={async (draft) => {
-              await api.wiki.update({
-                id: page.id,
-                title: draft.title,
-                aliases: parseAliases(draft.aliases),
-                body: draft.body,
-              });
-              await refresh();
-              setMode("view");
-            }}
-          />
-        </div>
+          onDone={async () => {
+            await refresh();
+            setMode("view");
+          }}
+        />
       );
     }
     return (
@@ -831,51 +870,8 @@ export const WikiView = ({
             </Button>
           )}
           <div className="flex-1" />
-          <AskNoteMenu
-            triggerRef={askButton}
-            actions={{
-              onAskNew: () => askNote(page.id),
-              continueActions: continueChoices.map(({ label, chatId }) => ({
-                label,
-                onSelect: () => askNote(page.id, MAIN_COLUMN, chatId),
-              })),
-              onAskAppend:
-                noteSource !== undefined && onAskInSourceChat !== undefined
-                  ? () =>
-                      onAskInSourceChat({
-                        chatId: noteSource.chatId,
-                        mode: "append",
-                        note: { pageId: page.id, title: page.title },
-                        nonce: Date.now() + Math.random(),
-                      })
-                  : undefined,
-              onAskBranch:
-                noteSource?.messageId !== undefined &&
-                noteSource.branchable !== false &&
-                onAskInSourceChat !== undefined
-                  ? () =>
-                      onAskInSourceChat({
-                        chatId: noteSource.chatId,
-                        mode: "branch",
-                        messageId: noteSource.messageId,
-                        note: { pageId: page.id, title: page.title },
-                        nonce: Date.now() + Math.random(),
-                      })
-                  : undefined,
-              branchDisabledReason:
-                noteSource?.messageId !== undefined &&
-                noteSource.branchable === false &&
-                onAskInSourceChat !== undefined
-                  ? "この回答からは分岐できません。回答が終わってから選んでください。"
-                  : undefined,
-            }}
-          />
           {openChatButton}
           {historyButton}
-          <Button variant="outline" size="sm" onClick={() => setMode("edit")}>
-            <Pencil className="size-3.5" />
-            編集
-          </Button>
           <Button
             variant="ghost"
             size="sm"
@@ -884,6 +880,8 @@ export const WikiView = ({
           >
             <Trash2 className="size-3.5" />
           </Button>
+          {askMenu}
+          <NoteModes editing={false} toggle={() => setMode("edit")} />
         </div>
         <WikiPageContent
           page={page}
@@ -1049,7 +1047,9 @@ export const WikiView = ({
         }
         main={
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-            <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6">
+            <div
+              className={`mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 ${mode === "edit" ? "h-full" : ""}`}
+            >
               {body}
             </div>
             {header}

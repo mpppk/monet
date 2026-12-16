@@ -1,6 +1,5 @@
-import { BookOpen, Pencil, X } from "lucide-react";
+import { BookOpen, X } from "lucide-react";
 import {
-  type FormEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -26,8 +25,8 @@ import {
   AskNoteMenu,
   hasAskNoteActions,
 } from "./ask-note-menu.tsx";
+import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { Markdown } from "./markdown.tsx";
-import { NoteEditor } from "./note-editor.tsx";
 import { NoteOutline } from "./note-outline.tsx";
 import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
@@ -551,14 +550,9 @@ export const WikiPane = ({
   }, []);
 
   const [editing, setEditing] = useState(false);
-  const [draftBody, setDraftBody] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string>();
-
   const load = useCallback(async () => {
     setState({ status: "loading" });
     setEditing(false);
-    setSaveError(undefined);
     try {
       setState({ status: "ready", page: await api.wiki.get({ id: pageId }) });
     } catch (failure) {
@@ -594,41 +588,7 @@ export const WikiPane = ({
   const pageWikiKind =
     state.status === "ready" ? state.page.wikiKind : undefined;
   const isWikiScope = pageScope === "wiki";
-  // タスク限定ノート・スレッド限定ノートはこのパネルで直接編集する（#648）
-  const editable =
-    state.status === "ready" &&
-    (pageScope === "task" || pageScope === "thread");
-  const startEditing = () => {
-    if (state.status !== "ready") return;
-    setDraftBody(state.page.body);
-    setSaveError(undefined);
-    setEditing(true);
-  };
-  const cancelEditing = () => {
-    if (saving) return;
-    setEditing(false);
-    setSaveError(undefined);
-  };
-  const saveEdit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (state.status !== "ready" || saving) return;
-    setSaving(true);
-    setSaveError(undefined);
-    try {
-      const updated = await api.wiki.update({
-        id: state.page.id,
-        title: state.page.title,
-        aliases: state.page.aliases,
-        body: draftBody,
-      });
-      setState({ status: "ready", page: updated });
-      setEditing(false);
-    } catch {
-      setSaveError("保存できませんでした。もう一度お試しください。");
-    } finally {
-      setSaving(false);
-    }
-  };
+  const editable = state.status === "ready";
   // Wiki のノートとタスク限定ノート（#442）は、タスクの会話で質問できる
   const askable = pageScope === "wiki" || pageScope === "task";
   const headerLabel =
@@ -718,6 +678,45 @@ export const WikiPane = ({
           branchDisabledReason,
         };
 
+  const header = (controls?: ReactNode) => (
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
+      <div className="min-w-36 flex-1">
+        <p className="truncate font-medium text-sm">{headerLabel}</p>
+        {title !== undefined && (
+          <p className="truncate text-muted-foreground text-xs" title={title}>
+            {title}
+          </p>
+        )}
+      </div>
+      <div className="flex max-w-full flex-wrap items-center gap-1">
+        {askActions !== undefined && hasAskNoteActions(askActions) && (
+          <AskNoteMenu actions={askActions} />
+        )}
+        {editable &&
+          (controls ?? (
+            <NoteModes editing={false} toggle={() => setEditing(true)} />
+          ))}
+        {isWikiScope && onOpenFull !== undefined && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenFull(pageWikiKind === "environment")}
+          >
+            <BookOpen className="size-3.5" />
+            Wiki で開く
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="ノートを閉じる"
+          onClick={onClose}
+        >
+          <X aria-hidden />
+        </Button>
+      </div>
+    </header>
+  );
   return (
     <aside
       ref={panel}
@@ -731,122 +730,75 @@ export const WikiPane = ({
         }
       }}
     >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-        <div className="min-w-36 flex-1">
-          <p className="truncate font-medium text-sm">{headerLabel}</p>
-          {title !== undefined && (
-            <p className="truncate text-muted-foreground text-xs" title={title}>
-              {title}
-            </p>
-          )}
-        </div>
-        <div className="flex max-w-full flex-wrap items-center gap-1">
-          {!editing &&
-            askActions !== undefined &&
-            hasAskNoteActions(askActions) && (
-              <AskNoteMenu actions={askActions} />
-            )}
-          {editable && !editing && (
-            <Button variant="outline" size="sm" onClick={startEditing}>
-              <Pencil className="size-3.5" />
-              編集
-            </Button>
-          )}
-          {isWikiScope && onOpenFull !== undefined && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenFull(pageWikiKind === "environment")}
-            >
-              <BookOpen className="size-3.5" />
-              Wiki で開く
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="ノートを閉じる"
-            onClick={onClose}
-          >
-            <X aria-hidden />
-          </Button>
-        </div>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none">
-        <div className="flex flex-col gap-3 p-4">
-          {state.status === "loading" && (
-            <p role="status" className="text-muted-foreground text-sm">
-              読み込み中…
-            </p>
-          )}
-          {state.status === "missing" && (
-            <p className="text-muted-foreground text-sm">
-              このノートは削除されたか、存在しません。
-            </p>
-          )}
-          {state.status === "error" && (
-            <div className="flex flex-col items-start gap-2 text-sm">
-              <p role="alert" className="text-destructive">
-                ノートを読み込めませんでした。
-              </p>
-              <Button size="sm" variant="outline" onClick={() => void load()}>
-                再読み込み
-              </Button>
-            </div>
-          )}
-          {state.status === "ready" &&
-            (editing ? (
-              <form className="flex flex-col gap-3" onSubmit={saveEdit}>
-                <h2 className="font-bold text-xl">{state.page.title}</h2>
-                <NoteEditor
-                  value={draftBody}
-                  onChange={setDraftBody}
-                  disabled={saving}
-                  autoFocus
-                />
-                {saveError !== undefined && (
-                  <p className="text-destructive text-sm" role="alert">
-                    {saveError}
+      {editing && state.status === "ready" ? (
+        <ExistingNoteEditor
+          compact
+          key={pageId}
+          api={api}
+          page={state.page}
+          header={header}
+          onDone={(updated) => {
+            setState({ status: "ready", page: updated });
+            setEditing(false);
+            void refreshPages();
+            if (taskId) onWikiPageCreated?.(taskId);
+          }}
+        />
+      ) : (
+        <>
+          {header()}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none">
+            <div className="flex flex-col gap-3 p-4">
+              {state.status === "loading" && (
+                <p role="status" className="text-muted-foreground text-sm">
+                  読み込み中…
+                </p>
+              )}
+              {state.status === "missing" && (
+                <p className="text-muted-foreground text-sm">
+                  このノートは削除されたか、存在しません。
+                </p>
+              )}
+              {state.status === "error" && (
+                <div className="flex flex-col items-start gap-2 text-sm">
+                  <p role="alert" className="text-destructive">
+                    ノートを読み込めませんでした。
                   </p>
-                )}
-                <div className="flex justify-end gap-2">
                   <Button
-                    type="button"
+                    size="sm"
                     variant="outline"
-                    disabled={saving}
-                    onClick={cancelEditing}
+                    onClick={() => void load()}
                   >
-                    キャンセル
-                  </Button>
-                  <Button type="submit" disabled={saving}>
-                    保存
+                    再読み込み
                   </Button>
                 </div>
-              </form>
-            ) : (
-              <WikiPageContent
-                page={state.page}
-                onOpenChat={onOpenChat}
-                compact
-                selectionActions={selectionActions}
-                terms={pageScope === "thread" ? undefined : terms}
-                quoteMarks={
-                  askable && taskId !== null
-                    ? {
-                        api,
-                        taskId,
-                        revision,
-                        onOpen:
-                          onAskNote === undefined
-                            ? undefined
-                            : (chatId) => onAskNote(state.page.title, chatId),
-                      }
-                    : undefined
-                }
-              />
-            ))}
-        </div>
-      </div>
+              )}
+              {state.status === "ready" && (
+                <WikiPageContent
+                  page={state.page}
+                  onOpenChat={onOpenChat}
+                  compact
+                  selectionActions={selectionActions}
+                  terms={pageScope === "thread" ? undefined : terms}
+                  quoteMarks={
+                    askable && taskId !== null
+                      ? {
+                          api,
+                          taskId,
+                          revision,
+                          onOpen:
+                            onAskNote === undefined
+                              ? undefined
+                              : (chatId) => onAskNote(state.page.title, chatId),
+                        }
+                      : undefined
+                  }
+                />
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </aside>
   );
 };
