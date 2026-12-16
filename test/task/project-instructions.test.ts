@@ -78,12 +78,21 @@ describe("環境の指示の読み込み（#485）", () => {
       home: join(root, "home"),
     });
     expect(loaded.skills).toEqual([
-      { name: "no-frontmatter", description: "" },
+      {
+        name: "no-frontmatter",
+        description: "",
+        path: ".claude/skills/no-frontmatter/SKILL.md",
+      },
       {
         name: "slack-post",
         description: "Slack に投稿する。 送る前に利用者に確認する",
+        path: ".claude/skills/slack/SKILL.md",
       },
-      { name: "review", description: "コードをレビューする" },
+      {
+        name: "review",
+        description: "コードをレビューする",
+        path: "~/.claude/skills/review/SKILL.md",
+      },
     ]);
   });
 

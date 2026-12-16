@@ -33,7 +33,12 @@ export type InstructionFile = {
   text: string;
 };
 
-export type SkillSummary = { name: string; description: string };
+export type SkillSummary = {
+  name: string;
+  description: string;
+  /** SKILL.md の表示パス（作業ディレクトリからの相対パスか `~/…`）。#864 */
+  path?: string | undefined;
+};
 
 export type ProjectInstructions = {
   /** 環境の説明（無ければ空）。 */
@@ -42,6 +47,8 @@ export type ProjectInstructions = {
   skills: SkillSummary[];
   /** 長すぎて省いたファイルがあるか。 */
   omitted: boolean;
+  /** スキル本文（SKILL.md 全体）のハッシュ。本文変更時にキャッシュを無効化する（#864）。 */
+  skillsHash?: string | undefined;
 };
 
 const truncate = (value: string, max: number): string => {
@@ -111,7 +118,11 @@ export const frontmatterValue = (
   return unquoted.trim();
 };
 
-const skillsIn = (directory: string): SkillSummary[] => {
+const skillsIn = (
+  directory: string,
+  cwd: string | undefined,
+  home: string,
+): (SkillSummary & { contentHash: string })[] => {
   let entries: string[];
   try {
     entries = readdirSync(directory).sort();
@@ -119,7 +130,8 @@ const skillsIn = (directory: string): SkillSummary[] => {
     return [];
   }
   return entries.flatMap((entry) => {
-    const text = readText(join(directory, entry, "SKILL.md"));
+    const filePath = join(directory, entry, "SKILL.md");
+    const text = readText(filePath);
     if (text === undefined) return [];
     const description = frontmatterValue(text, "description") ?? "";
     return [
@@ -129,6 +141,8 @@ const skillsIn = (directory: string): SkillSummary[] => {
           description.replace(/\s+/g, " "),
           MAX_SKILL_DESCRIPTION_LENGTH,
         ).replace(/\n…（以下省略）$/, "…"),
+        path: labelOf(filePath, cwd, home),
+        contentHash: hashOf(text),
       },
     ];
   });
@@ -217,15 +231,27 @@ export const loadProjectInstructions = (params: {
   for (const path of paths) add(path, 0);
 
   const skills: SkillSummary[] = [];
+  const skillHashes: string[] = [];
   const names = new Set<string>();
-  for (const directory of [
-    ...(cwd === undefined ? [] : [join(cwd, ".claude", "skills")]),
+  const skillDirectories = [
+    ...(cwd === undefined
+      ? []
+      : [
+          join(cwd, ".claude", "skills"),
+          join(cwd, ".agents", "skills"),
+          join(cwd, ".codex", "skills"),
+        ]),
     join(home, ".claude", "skills"),
-  ]) {
-    for (const skill of skillsIn(directory)) {
+    join(home, ".agents", "skills"),
+    join(home, ".codex", "skills"),
+  ];
+  for (const directory of skillDirectories) {
+    for (const skill of skillsIn(directory, cwd, home)) {
       if (names.has(skill.name) || skills.length >= MAX_SKILLS) continue;
       names.add(skill.name);
-      skills.push(skill);
+      const { contentHash, ...summary } = skill;
+      skills.push(summary);
+      skillHashes.push(`${skill.name}:${skill.path ?? ""}:${contentHash}`);
     }
   }
 
@@ -237,6 +263,9 @@ export const loadProjectInstructions = (params: {
     files,
     skills,
     omitted,
+    ...(skillHashes.length === 0
+      ? {}
+      : { skillsHash: hashOf(skillHashes.join("\n")) }),
   };
 };
 
@@ -280,13 +309,17 @@ export const formatProjectInstructions = (
       ? []
       : [
           "<skills>",
-          ...skills.map((skill) =>
-            neutralize(
+          ...skills.map((skill) => {
+            const pathPart =
+              skill.path === undefined || skill.path === ""
+                ? ""
+                : `（path: ${skill.path}）`;
+            return neutralize(
               skill.description === ""
-                ? `- ${skill.name}`
-                : `- ${skill.name}: ${skill.description}`,
-            ),
-          ),
+                ? `- ${skill.name}${pathPart}`
+                : `- ${skill.name}${pathPart}: ${skill.description}`,
+            );
+          }),
           "</skills>",
         ]),
     "</environment>",
@@ -297,11 +330,21 @@ export const formatProjectInstructions = (
 export const hashOf = (text: string): string =>
   createHash("sha256").update(text).digest("hex");
 
+export type ResolvedEnvironmentContext = {
+  /** プロンプトに渡す `<environment>` ブロック。 */
+  prompt: string;
+  /** キャッシュの比較に使う文字列（スキル本文の更新も検知する）。 */
+  basis: string;
+  /** タスク環境の先頭の作業ディレクトリ（実在しない場合は undefined）。 */
+  cwd: string | undefined;
+  /** 追加の作業ディレクトリ。 */
+  additionalDirectories: string[];
+};
+
 /**
- * タスク（とスレッドの作業ディレクトリ）から、推奨アクションに渡す `<environment>` ブロックを作る。
- * タスクや環境が読めないときは、分かる範囲（利用者の指示など）で作る。
+ * タスク（とスレッドの作業ディレクトリ）から、推奨アクションに渡す環境情報と作業ディレクトリを解決する（#485・#864）。
  */
-export const createEnvironmentContext = (deps: {
+export const createEnvironmentResolver = (deps: {
   /** タスクの環境 id。 */
   environmentIdOf: (taskId: string) => Result.Result<string | null, unknown>;
   getEnvironment: (
@@ -318,7 +361,7 @@ export const createEnvironmentContext = (deps: {
     environmentId?: string | null | undefined;
     /** スレッドの作業ディレクトリ。無ければ環境の先頭のディレクトリ。 */
     cwd?: string | undefined;
-  }): string => {
+  }): ResolvedEnvironmentContext => {
     const resolvedEnvironmentId =
       taskId != null
         ? (() => {
@@ -334,14 +377,52 @@ export const createEnvironmentContext = (deps: {
       environment !== undefined && Result.isSuccess(environment)
         ? environment.value
         : undefined;
-    return formatProjectInstructions(
-      loadProjectInstructions({
-        cwd: cwd ?? row?.directories[0],
-        description: row?.description,
-        home: deps.home,
-      }),
+    const primaryCwd = cwd ?? row?.directories[0];
+    const resolvedCwd =
+      primaryCwd !== undefined && primaryCwd !== "" && isDirectory(primaryCwd)
+        ? resolve(primaryCwd)
+        : undefined;
+    const additionalDirectories = (row?.directories.slice(1) ?? []).filter(
+      (dir) => dir !== "" && isDirectory(dir),
     );
+    const loaded = loadProjectInstructions({
+      cwd: primaryCwd,
+      description: row?.description,
+      home: deps.home,
+    });
+    const prompt = formatProjectInstructions(loaded);
+    const basis =
+      loaded.skillsHash === undefined
+        ? prompt
+        : `${prompt}\n<!--skills:${loaded.skillsHash}-->`;
+    return {
+      prompt,
+      basis,
+      cwd: resolvedCwd,
+      additionalDirectories,
+    };
   };
+};
+
+/**
+ * タスク（とスレッドの作業ディレクトリ）から、推奨アクションに渡す `<environment>` ブロックを作る。
+ * タスクや環境が読めないときは、分かる範囲（利用者の指示など）で作る。
+ */
+export const createEnvironmentContext = (deps: {
+  /** タスクの環境 id。 */
+  environmentIdOf: (taskId: string) => Result.Result<string | null, unknown>;
+  getEnvironment: (
+    environmentId: string,
+  ) => Result.Result<{ directories: string[]; description: string }, unknown>;
+  home?: string | undefined;
+}) => {
+  const resolveEnv = createEnvironmentResolver(deps);
+  return (input: {
+    taskId?: string | null | undefined;
+    environmentId?: string | null | undefined;
+    /** スレッドの作業ディレクトリ。無ければ環境の先頭のディレクトリ。 */
+    cwd?: string | undefined;
+  }): string => resolveEnv(input).prompt;
 };
 
 export type EnvironmentContext = ReturnType<typeof createEnvironmentContext>;
