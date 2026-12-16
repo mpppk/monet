@@ -1,0 +1,195 @@
+import { Eye, Pencil } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { WikiPageDto } from "../../router.ts";
+import type { ApiClient } from "../lib/orpc.ts";
+import { NoteEditor } from "./note-editor.tsx";
+import { Button } from "./ui/button.tsx";
+
+export const NoteModes = ({
+  editing,
+  toggle,
+}: {
+  editing: boolean;
+  toggle: () => void;
+}) => (
+  <fieldset
+    aria-label="ノートの表示モード"
+    className="inline-flex rounded-md border p-0.5"
+  >
+    {(
+      [
+        ["閲覧", Eye, !editing],
+        ["編集", Pencil, editing],
+      ] as const
+    ).map(([name, Icon, selected]) => (
+      <Button
+        key={name}
+        type="button"
+        variant={selected ? "secondary" : "ghost"}
+        size="icon"
+        className="size-7"
+        title={name}
+        aria-label={name}
+        aria-pressed={selected}
+        onClick={selected ? undefined : toggle}
+      >
+        <Icon aria-hidden />
+      </Button>
+    ))}
+  </fieldset>
+);
+
+type Draft = { title: string; aliases: string; body: string };
+
+export const ExistingNoteEditor = ({
+  api,
+  page,
+  header,
+  onDone,
+  compact = false,
+}: {
+  api: ApiClient;
+  page: WikiPageDto;
+  header: (controls: ReactNode) => ReactNode;
+  onDone: (page: WikiPageDto) => void;
+  compact?: boolean;
+}) => {
+  const [draft, setDraft] = useState<Draft>(() => ({
+    title: page.title,
+    aliases: page.aliases.join(", "),
+    body: page.body,
+  }));
+  const [status, setStatus] = useState("保存済み");
+  const [error, setError] = useState(false);
+  const pending = useRef<Draft | undefined>(undefined);
+  const saved = useRef(page);
+  const running = useRef(false);
+  const leaving = useRef(false);
+  const composing = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mounted = useRef(true);
+  // 同時に書くのは1件だけ。保存中に変わった場合は最新の下書きを続けて送る。
+  const flush = async () => {
+    clearTimeout(timer.current);
+    if (running.current || composing.current) return;
+    running.current = true;
+    setError(false);
+    try {
+      while (pending.current && !composing.current) {
+        const value = pending.current;
+        if (!value.title.trim()) {
+          setError(true);
+          leaving.current = false;
+          return;
+        }
+        setStatus("保存中…");
+        saved.current = await api.wiki.update({
+          id: page.id,
+          title: value.title,
+          aliases: value.aliases
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          body: value.body,
+        });
+        if (pending.current === value) pending.current = undefined;
+      }
+      if (!pending.current) {
+        setStatus("保存済み");
+        if (leaving.current && mounted.current) onDone(saved.current);
+      }
+    } catch {
+      clearTimeout(timer.current);
+      leaving.current = false;
+      setError(true);
+    } finally {
+      running.current = false;
+    }
+  };
+  const latest = useRef(flush);
+  latest.current = flush;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(timer.current);
+      if (pending.current && !running.current) void latest.current();
+    };
+  }, []);
+  const schedule = () => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void latest.current(), 500);
+  };
+  const change = (patch: Partial<Draft>) => {
+    const next = { ...(pending.current ?? draft), ...patch };
+    pending.current = next;
+    setDraft(next);
+    setStatus("未保存");
+    setError(false);
+    if (!composing.current) schedule();
+  };
+  return (
+    <div
+      className="flex h-full min-h-0 flex-col gap-2"
+      onCompositionStart={() => {
+        composing.current = true;
+        clearTimeout(timer.current);
+      }}
+      onCompositionEnd={() => {
+        composing.current = false;
+        schedule();
+      }}
+    >
+      {header(
+        <>
+          {error ? (
+            <span role="alert" className="text-destructive text-xs">
+              {draft.title.trim()
+                ? "保存できませんでした。"
+                : "タイトルを入力してください。"}
+              <Button variant="outline" size="sm" onClick={() => void flush()}>
+                再試行
+              </Button>
+            </span>
+          ) : (
+            <span role="status" className="text-muted-foreground text-xs">
+              {status}
+            </span>
+          )}
+          <NoteModes
+            editing
+            toggle={() => {
+              leaving.current = true;
+              void flush();
+            }}
+          />
+        </>,
+      )}
+      {compact ? (
+        <h2 className="truncate font-bold text-xl">{page.title}</h2>
+      ) : (
+        <>
+          <input
+            className="rounded-md border px-3 py-2 font-semibold text-lg"
+            aria-label="ノートのタイトル"
+            maxLength={200}
+            value={draft.title}
+            onChange={(e) => change({ title: e.target.value })}
+          />
+          <input
+            className="rounded-md border px-3 py-2 text-sm"
+            aria-label="別名（カンマ区切り）"
+            placeholder="別名（カンマ区切り）"
+            value={draft.aliases}
+            onChange={(e) => change({ aliases: e.target.value })}
+          />
+        </>
+      )}
+      <NoteEditor
+        value={draft.body}
+        onChange={(body) => change({ body })}
+        autoFocus={compact}
+      />
+    </div>
+  );
+};

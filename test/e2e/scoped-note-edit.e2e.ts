@@ -29,7 +29,7 @@ const hoverAndClick = async (row: Locator, button: Locator) => {
   }).toPass({ timeout: 15_000 });
 };
 
-test("タスク限定ノートとスレッド限定ノートをサイドパネルで編集・保存・キャンセルできる（#648）", async ({
+test("タスク限定ノートとスレッド限定ノートをサイドパネルで編集・自動保存できる（#648）", async ({
   page,
 }) => {
   await page.goto("/#token=e2e-token");
@@ -82,14 +82,14 @@ test("タスク限定ノートとスレッド限定ノートをサイドパネ�
   await expect(pane).toContainText("タスク限定ノート");
   await expect(pane).toContainText("初期のタスク限定本文です。");
 
-  // キャンセルで保存前の本文に戻る
+  // 閲覧に戻る前に自動保存される
   await pane.getByRole("button", { name: "編集", exact: true }).click();
   const bodyEditor = pane.getByRole("textbox", { name: "本文（Markdown）" });
   await expect(bodyEditor).toHaveValue("初期のタスク限定本文です。");
-  await bodyEditor.fill("キャンセルする仮の内容");
-  await pane.getByRole("button", { name: "キャンセル", exact: true }).click();
-  await expect(pane).toContainText("初期のタスク限定本文です。");
-  await expect(pane).not.toContainText("キャンセルする仮の内容");
+  await bodyEditor.fill("自動保存された本文");
+  await expect(pane.getByText("保存済み")).toBeVisible();
+  await pane.getByRole("button", { name: "閲覧", exact: true }).click();
+  await expect(pane).toContainText("自動保存された本文");
 
   // 保存に失敗した場合は入力を残し、再試行して保存できる
   await pane.getByRole("button", { name: "編集", exact: true }).click();
@@ -108,12 +108,12 @@ test("タスク限定ノートとスレッド限定ノートをサイドパネ�
     }
     await route.continue();
   });
-  await pane.getByRole("button", { name: "保存", exact: true }).click();
+  await pane.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(pane.getByRole("alert")).toContainText("保存できませんでした");
   await expect(bodyEditor).toHaveValue(nextTaskBody);
 
   // 再試行で保存成功し、同じパネルに更新後の本文と公開範囲が表示される
-  await pane.getByRole("button", { name: "保存", exact: true }).click();
+  await pane.getByRole("button", { name: "閲覧", exact: true }).click();
   await page.unroute("**/orpc/wiki/update");
   await expect(pane).toContainText("タスク限定ノート");
   await expect(pane).toContainText("更新後のタスク限定本文です。");
@@ -127,7 +127,7 @@ test("タスク限定ノートとスレッド限定ノートをサイドパネ�
   await expect(pane).toContainText("更新後のタスク限定本文です。");
   await expect(pane).toContainText("確認項目1");
 
-  // 2. スレッド限定ノートをスレッド内で作成して編集・保存・キャンセルできる
+  // 2. スレッド限定ノートをスレッド内で作成して編集・自動保存できる
   const unassignedRow = tree.locator("li[data-unassigned] > div.group");
   await hoverAndClick(
     unassignedRow,
@@ -159,17 +159,17 @@ test("タスク限定ノートとスレッド限定ノートをサイドパネ�
   await expect(pane).toContainText("スレッド限定ノート");
   await expect(pane).toContainText("分散ロック は回答に出てきた語。");
 
-  // キャンセルで保存前の本文に戻る
+  // 閲覧に戻る前に自動保存される
   await pane.getByRole("button", { name: "編集", exact: true }).click();
   await expect(bodyEditor).toHaveValue(/分散ロック は回答に出てきた語。/);
-  await bodyEditor.fill("取り消すスレッドノート本文");
-  await pane.getByRole("button", { name: "キャンセル", exact: true }).click();
-  await expect(pane).toContainText("分散ロック は回答に出てきた語。");
+  await bodyEditor.fill("変更したスレッドノート本文");
+  await pane.getByRole("button", { name: "閲覧", exact: true }).click();
+  await expect(pane).toContainText("変更したスレッドノート本文");
 
   // 編集して保存し、直後と開き直し後の両方で更新されている
   await pane.getByRole("button", { name: "編集", exact: true }).click();
   await bodyEditor.fill("スレッド限定で編集した本文です。\n\n- メモA");
-  await pane.getByRole("button", { name: "保存", exact: true }).click();
+  await pane.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(pane).toContainText("スレッド限定ノート");
   await expect(pane).toContainText("スレッド限定で編集した本文です。");
   await expect(pane).toContainText("メモA");
