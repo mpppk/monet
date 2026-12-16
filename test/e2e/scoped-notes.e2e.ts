@@ -732,6 +732,19 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
     await expect(
       list.getByRole("button", { name: /生成したページ/ }),
     ).toBeVisible();
+
+    // タスク限定ノートのスレッドをサイドバーから開き直す（#875）。
+    await page.goto("/tasks");
+    await page
+      .locator(`li[data-task-id="${task.id}"]`)
+      .getByText("これはどういう意味？ の論点")
+      .click();
+    await expect(
+      page.locator("article [data-wiki-page-body]").first(),
+    ).toContainText("リトライ戦略 は回答に出てきた語。");
+    await expect(
+      side.getByText("これはどういう意味？", { exact: true }).first(),
+    ).toBeVisible();
   });
 
   test("Wiki 画面で右側のペインに開いたノートからも、選んだ部分を引用して質問できる", async ({
