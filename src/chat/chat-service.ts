@@ -1323,7 +1323,7 @@ export const createChatService = (deps: {
                 parent,
                 forkMessageId: fork.id,
                 upToSeq: fork.seq,
-                branchTitle: makeTitle(textOf(input.message.parts)),
+                branchTitle: titleOf(input.message.parts),
                 forkSessionId,
                 forkFromUuid,
                 model:
