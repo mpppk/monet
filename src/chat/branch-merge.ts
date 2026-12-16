@@ -15,6 +15,7 @@ import {
 import { geminiTurns } from "./gemini-context.ts";
 import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
 import { noteRefsOf, questionTextOf, quotesOf } from "./quote.ts";
+import { threadNoteOf, threadNoteSummary } from "./thread-note.ts";
 
 /**
  * 分岐のマージ（#481）。分岐した会話のやり取りのうち、取り込み先と共有している履歴より後ろを AI で要約し、
@@ -185,6 +186,12 @@ export const buildBranchTranscript = (
     if (options?.includeGemini) {
       const gemini = geminiQuestionOf(message);
       if (gemini) return [geminiQuestionText(gemini)];
+    }
+    const note = threadNoteOf(parts);
+    if (note !== undefined) {
+      return [
+        `<turn role="thread-note">\n${truncate(threadNoteSummary(note), MAX_MESSAGE_LENGTH)}\n</turn>`,
+      ];
     }
     const merged = branchSummaryOf(parts);
     const text = merged === undefined ? textPartsOf(parts) : merged.summary;

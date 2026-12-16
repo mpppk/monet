@@ -63,6 +63,10 @@ DB ファイルは次の順で探す（`resolveDbPath` と同じ順）。
 | `snooze_target` | スヌーズ終了後に戻す状態 |
 | `archived_at` | アーカイブした日時（UTC）。状態とは別で、アーカイブしても `status` は変わらない。通常の一覧に出るのは `archived_at IS NULL` |
 | `progress_updated_at` | 状態か進捗メモを最後に変えた日時（UTC）。まだ変えていなければ null |
+| `status_chat_id` | 状態を最後に変更した会話の ID（会話からの更新でなければ null） |
+| `status_thread_id` | 状態を最後に変更したスレッドの ID（会話からの更新でなければ null） |
+| `progress_note_chat_id` | 進捗メモを最後に変更した会話の ID（会話からの更新でなければ null） |
+| `progress_note_thread_id` | 進捗メモを最後に変更したスレッドの ID（会話からの更新でなければ null） |
 | `created_at` | 作成日時（UTC） |
 | `updated_at` | 更新日時（UTC） |
 

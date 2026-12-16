@@ -66,6 +66,7 @@ export const createTaskManagerToolHandlers = (deps: Deps, chatId: string) => {
       description?: string | undefined;
       progress_note?: string | undefined;
       edited_by?: string | undefined;
+      reason?: string | undefined;
     }) => {
       const { task_id, ...fields } = input;
       return withTask(deps, task_id, () =>
@@ -145,6 +146,11 @@ export const createTaskManagerMcpServer = (
             .string()
             .optional()
             .describe("進捗メモ全体（置き換える）"),
+          reason: z
+            .string()
+            .max(4000)
+            .optional()
+            .describe("状態変更の理由や根拠（任意）"),
         },
         async (args) => toCallToolResult(handlers.updateTask(args)),
       ),

@@ -772,6 +772,11 @@ describe("list_tasks・get_task の JSON（#308）", () => {
           edited_by: null,
           edited_at: expect.any(String),
         },
+        status: {
+          source: "mcp",
+          edited_by: null,
+          edited_at: expect.any(String),
+        },
       },
       tags: [],
       links: [{ id: link?.id, label: "A", url: "https://example.com/a" }],
@@ -1310,10 +1315,12 @@ test("MCP の単件・一括作成と更新で、複数行の説明と欄ごと�
         edited_at: expect.any(String),
       },
       progress_note: null,
+      status: null,
     });
     expect(await getEdits(blank.id)).toEqual({
       description: null,
       progress_note: null,
+      status: null,
     });
 
     await call("update_task", {
@@ -1339,6 +1346,7 @@ test("MCP の単件・一括作成と更新で、複数行の説明と欄ごと�
         edited_by: "second-sync",
         edited_at: expect.any(String),
       },
+      status: null,
     });
     expect(await getEdits(multiple.id)).toMatchObject({
       description: { source: "mcp", edited_by: "batch-sync" },

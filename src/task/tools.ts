@@ -128,6 +128,7 @@ const snoozeText = (task: TaskRow) =>
 export const taskFieldEditsOf = (task: Pick<TaskRow, "fieldEdits">) => ({
   description: task.fieldEdits?.description ?? null,
   progress_note: task.fieldEdits?.progress_note ?? null,
+  status: task.fieldEdits?.status ?? null,
 });
 
 const taskText = (
@@ -346,6 +347,7 @@ export const createTaskToolHandlers = (
       progress_note?: string | undefined;
       due_date?: string | null | undefined;
       edited_by?: string | undefined;
+      reason?: string | undefined;
     }): Result.Result<string, TaskToolError> => {
       const targetTaskId = input.task_id?.trim() || taskId;
       if (targetTaskId !== taskId && input.description !== undefined) {
@@ -386,6 +388,9 @@ export const createTaskToolHandlers = (
         Result.bind("editedBy", () =>
           parse(taskEditedBy, input.edited_by, "edited_by"),
         ),
+        Result.bind("reason", () =>
+          parse(z.string().max(4000).optional(), input.reason, "reason"),
+        ),
         Result.bind("before", () => tasks.getTask(targetTaskId)),
         Result.bind("renamed", ({ name, before }) =>
           name === undefined
@@ -397,10 +402,11 @@ export const createTaskToolHandlers = (
                 ),
               ),
         ),
-        Result.andThen(({ progress, before, renamed, editedBy }) => {
+        Result.andThen(({ progress, before, renamed, editedBy, reason }) => {
           const hasChanges = Object.values(progress).some(
             (value) => value !== undefined,
           );
+          const trimmedReason = reason?.trim();
           return Result.pipe(
             hasChanges
               ? tasks.updateProgress(
@@ -419,7 +425,14 @@ export const createTaskToolHandlers = (
                       ? {}
                       : { dueDate: progress.dueDate }),
                   },
-                  { ...origin, editedBy: editedBy || undefined },
+                  {
+                    ...origin,
+                    editedBy: editedBy || undefined,
+                    reason:
+                      trimmedReason && trimmedReason !== ""
+                        ? trimmedReason
+                        : origin.reason,
+                  },
                 )
               : Result.succeed(renamed),
             Result.map((after) => {
@@ -725,7 +738,7 @@ const READONLY_VIEW_NOTES = [
   "- DB パスの優先順: 環境変数 MONET_DB（CC_MANABU_DB）→ $XDG_DATA_HOME/monet/db.sqlite → ~/.local/share/monet/db.sqlite（無ければ cc-manabu/db.sqlite）",
   "- 利用できるビューと主な列（*_at は UTC の YYYY-MM-DD HH:MM:SS で datetime('now', '-7 days') とそのまま比較可、due_date は YYYY-MM-DD で date('now', 'localtime') と比較可）:",
   "  - v_environments(environment_id, name, description, directories, created_at, updated_at)",
-  "  - v_tasks(task_id, name, status, priority, environment_id, environment_name, description, progress_note, due_date, start_at, snoozed_until, snooze_target, archived_at, progress_updated_at, created_at, updated_at)",
+  "  - v_tasks(task_id, name, status, priority, environment_id, environment_name, description, progress_note, due_date, start_at, snoozed_until, snooze_target, archived_at, progress_updated_at, status_chat_id, status_thread_id, progress_note_chat_id, progress_note_thread_id, created_at, updated_at)",
   "  - v_task_links(task_id, link_id, url, label, description, pinned, created_at)",
   "  - v_task_checklist_items(task_id, item_id, position, body, done, completed_at)",
   "  - v_task_tags(task_id, tag_id, tag, tag_description, origin)",
@@ -819,6 +832,13 @@ export const taskScopedTools = (handlers: TaskToolHandlers) => [
       due_date: taskUpdateFields.dueDate.describe(
         "完了期限（YYYY-MM-DD、null で解除）",
       ),
+      reason: z
+        .string()
+        .max(4000)
+        .optional()
+        .describe(
+          "状態変更の理由や根拠（任意。依頼元のスレッドへ自動で書き込む記録にも残る）",
+        ),
     },
     async (args) => toTaskToolResult(handlers.updateTask(args)),
   ),

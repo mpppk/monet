@@ -56,6 +56,7 @@ import {
   createTaskEventSettingsRepository,
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
+import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
 import { createUsageRecorder } from "../../src/usage/recorder.ts";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
 import {
@@ -152,8 +153,12 @@ export const createTestContext = (
     cwd: "/e2e",
     onQueued: (chatId) => dispatchTaskEvents?.(chatId),
   });
+  const writeTaskThreadNote = createTaskThreadNoteWriterForDb(opened.value.db);
   const tasks = createTaskRepository(opened.value.db, {
-    onProgressSaved: publishTaskEvent,
+    onProgressSaved: (before, after, origin) => {
+      publishTaskEvent(before, after, origin);
+      writeTaskThreadNote(before, after, origin);
+    },
   });
   const environments = createEnvironmentRepository(opened.value.db);
   const wiki = createWikiRepository(opened.value.db);

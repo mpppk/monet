@@ -210,6 +210,7 @@ import {
   startTaskEventDelivery,
 } from "./task/task-events.ts";
 import { THREAD_MOVE_SYSTEM_PROMPT } from "./task/thread-move-recommendations.ts";
+import { createTaskThreadNoteWriterForDb } from "./task/thread-notes.ts";
 import {
   createThreadSubmit,
   pollThreadRequests,
@@ -286,6 +287,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         cwd: process.cwd(),
         onQueued: (chatId) => dispatchTaskEvents?.(chatId),
       });
+      const writeTaskThreadNote = createTaskThreadNoteWriterForDb(db);
       const tasks = createTaskRepository(db, {
         onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
         onProgressSaved: (before, after, origin) => {
@@ -293,6 +295,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             refreshTaskCompaction?.(after.id);
           }
           publishTaskEvent(before, after, origin);
+          writeTaskThreadNote(before, after, origin);
         },
       });
       const environments = createEnvironmentRepository(db);
