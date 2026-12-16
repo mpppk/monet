@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  isSlackDraftTool,
   SLACK_DRAFT_TOOL,
   slackDraftOf,
   slackThreadUrl,
@@ -92,5 +93,117 @@ describe("Slack の下書きツールの結果（#477）", () => {
         "1700000000.000200",
       ),
     ).toBe("https://example.slack.com/archives/C0123/p1700000000000200");
+  });
+
+  test("Codex の MCP ツール名と McpToolCallResult 形式の出力から下書きを読む（#849）", () => {
+    expect(isSlackDraftTool("mcp__slack__slack_send_message_draft")).toBe(true);
+    expect(isSlackDraftTool("mcp__codex_apps__slack_send_message_draft")).toBe(
+      true,
+    );
+    expect(isSlackDraftTool("slack_send_message_draft")).toBe(true);
+    expect(isSlackDraftTool("mcp__slack__slack_send_message")).toBe(false);
+
+    const codexReply = {
+      channel_link: "https://example.slack.com/archives/C0123",
+      channel_info: { id: "C0123", name: "dev-team" },
+      draft_id: "Dr0123",
+      widget_id: "W0123",
+    };
+
+    // content 配列の JSON テキスト（スレッド返信）
+    expect(
+      slackDraftOf(
+        part({
+          toolName: "mcp__slack__slack_send_message_draft",
+          output: {
+            content: [{ type: "text", text: JSON.stringify(codexReply) }],
+            structuredContent: null,
+            _meta: null,
+          },
+        }),
+      ),
+    ).toEqual({
+      channelName: "dev-team",
+      threadReply: true,
+      message: "*了解です*。明日までに直します。",
+      url: "https://example.slack.com/archives/C0123/p1700000000000200",
+    });
+
+    // structuredContent に直接入る形式（チャンネル投稿・error: null を含む）
+    expect(
+      slackDraftOf(
+        part({
+          toolName: "mcp__codex_apps__slack_send_message_draft",
+          input: { channel_id: "C0123", message: "お知らせです" },
+          output: {
+            content: [],
+            structuredContent: { ...codexReply, error: null },
+            _meta: null,
+          },
+        }),
+      ),
+    ).toEqual({
+      channelName: "dev-team",
+      threadReply: false,
+      message: "お知らせです",
+      url: "https://example.slack.com/archives/C0123",
+    });
+  });
+
+  test("Codex の MCP 結果が失敗・非 JSON・isError のときは通常のツール表示にする（#849）", () => {
+    expect(
+      slackDraftOf(
+        part({
+          toolName: "mcp__slack__slack_send_message_draft",
+          output: {
+            isError: true,
+            content: [{ type: "text", text: JSON.stringify(output) }],
+            structuredContent: null,
+            _meta: null,
+          },
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      slackDraftOf(
+        part({
+          toolName: "mcp__slack__slack_send_message_draft",
+          output: {
+            content: [{ type: "text", text: "Error: not_in_channel" }],
+            structuredContent: null,
+            _meta: null,
+          },
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      slackDraftOf(
+        part({
+          toolName: "mcp__slack__slack_send_message_draft",
+          output: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  ok: false,
+                  error: "attached_draft_exists",
+                }),
+              },
+            ],
+            structuredContent: null,
+            _meta: null,
+          },
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      slackDraftOf(
+        part({
+          toolName: "mcp__slack__slack_send_message_draft",
+          state: "output-error",
+          output: undefined,
+        }),
+      ),
+    ).toBeUndefined();
   });
 });
