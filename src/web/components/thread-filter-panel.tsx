@@ -17,21 +17,24 @@ import {
   FIELD_LABELS,
   FIELDS,
   FILTER_OPERATOR_LABELS,
-  FILTER_OPERATORS,
   type FilterField,
   type FilterGroup,
   type FilterRule,
   type FilterState,
+  hasInvalidRule,
   isDefaultFilterState,
   isEmptyFilter,
   isFilterGroupItem,
   isSidebarGrouping,
   isUnsavedFilterState,
   newRule,
+  operatorsForField,
+  parseWithinHours,
   ruleValues,
   SIDEBAR_GROUPING_LABELS,
   SIDEBAR_GROUPINGS,
   sameFilterState,
+  sanitizeFilterGroup,
   updateIn,
   valueOptions,
 } from "../lib/thread-filter.ts";
@@ -59,7 +62,11 @@ const RuleEditor = ({
 }) => {
   const { tags } = useContext(TagsContext);
   const options = valueOptions(rule.field, environments, tags);
+  const operators = operatorsForField(rule.field);
   const selected = ruleValues(rule);
+  const invalidHours =
+    rule.operator === "withinHours" &&
+    parseWithinHours(rule.value) === undefined;
   return (
     <li
       data-filter-rule
@@ -72,9 +79,9 @@ const RuleEditor = ({
         onChange={(event) => {
           const field = event.target.value as FilterField;
           const next = { ...newRule(field, environments, tags), id: rule.id };
-          // 「いずれかを含む」のまま項目を変えたら、値を選び直す（#536）
+          // 「いずれかを含む」のまま項目を変えたら、その項目でも使える場合だけ値を選び直す（#536）
           onChange(
-            rule.operator === "in"
+            rule.operator === "in" && operatorsForField(field).includes("in")
               ? { ...next, operator: "in", values: [] }
               : next,
           );
@@ -91,7 +98,7 @@ const RuleEditor = ({
         className={SELECT_CLASS}
         value={rule.operator}
         onChange={(event) => {
-          const operator = FILTER_OPERATORS.find(
+          const operator = operators.find(
             (item) => item === event.target.value,
           );
           if (operator === undefined || operator === rule.operator) return;
@@ -115,13 +122,35 @@ const RuleEditor = ({
           });
         }}
       >
-        {FILTER_OPERATORS.map((operator) => (
+        {operators.map((operator) => (
           <option key={operator} value={operator}>
             {FILTER_OPERATOR_LABELS[operator]}
           </option>
         ))}
       </select>
-      {rule.operator !== "in" && (
+      {rule.operator === "withinHours" && (
+        <div className="flex flex-1 items-center gap-1">
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label="時間数"
+            aria-invalid={invalidHours || undefined}
+            placeholder="24"
+            className={cn(
+              SELECT_CLASS,
+              "w-16 text-right tabular-nums",
+              invalidHours &&
+                "border-destructive focus-visible:ring-destructive",
+            )}
+            value={rule.value}
+            onChange={(event) =>
+              onChange({ ...rule, value: event.target.value })
+            }
+          />
+          <span className="shrink-0 text-xs">時間以内</span>
+        </div>
+      )}
+      {rule.operator !== "in" && rule.operator !== "withinHours" && (
         <select
           aria-label="値"
           className={cn(SELECT_CLASS, "flex-1")}
@@ -146,6 +175,14 @@ const RuleEditor = ({
       >
         <X className="size-3.5" />
       </Button>
+      {invalidHours && (
+        <span
+          role="alert"
+          className="basis-full px-1 pb-0.5 text-destructive text-xs"
+        >
+          1以上の整数を入力してください
+        </span>
+      )}
       {rule.operator === "in" && (
         // 「いずれかを含む」（#536）は、値を複数選ぶ。選んでいない間は判定に含めない
         <fieldset
@@ -323,12 +360,14 @@ const NameForm = ({
   label,
   submitLabel,
   initial,
+  submitDisabled = false,
   onSubmit,
   onCancel,
 }: {
   label: string;
   submitLabel: string;
   initial: string;
+  submitDisabled?: boolean;
   onSubmit: (name: string) => void;
   onCancel: () => void;
 }) => {
@@ -338,7 +377,7 @@ const NameForm = ({
       className="flex items-center gap-1"
       onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim() !== "") onSubmit(name.trim());
+        if (!submitDisabled && name.trim() !== "") onSubmit(name.trim());
       }}
     >
       <input
@@ -359,7 +398,7 @@ const NameForm = ({
         type="submit"
         size="sm"
         className="h-7 px-2 text-xs"
-        disabled={name.trim() === ""}
+        disabled={submitDisabled || name.trim() === ""}
       >
         {submitLabel}
       </Button>
@@ -408,6 +447,7 @@ export const ThreadFilterPanel = ({
   const applied = state.saved.find((item) => item.id === state.appliedId);
   const modified = applied !== undefined && !sameFilterState(applied, state);
   const noConditions = isEmptyFilter(state.current);
+  const hasInvalid = hasInvalidRule(state.current);
   const defaultSort = state.sort === "default";
   const empty = isDefaultFilterState(state);
   // 青いドットは、適用中の条件がどの保存済みの絞り込みとも違うときだけ出す（#534）
@@ -471,17 +511,21 @@ export const ThreadFilterPanel = ({
         label="絞り込みの名前"
         submitLabel="保存"
         initial=""
+        submitDisabled={hasInvalid}
         onCancel={() => setNaming(undefined)}
         onSubmit={(newName) => {
+          if (hasInvalid) return;
           const id = crypto.randomUUID();
+          const normalized = sanitizeFilterGroup(state.current);
           onChange({
             ...state,
+            current: normalized,
             saved: [
               ...state.saved,
               {
                 id,
                 name: newName,
-                filter: state.current,
+                filter: normalized,
                 sort: state.sort,
                 grouping: state.grouping,
               },
@@ -519,22 +563,25 @@ export const ThreadFilterPanel = ({
             variant="outline"
             size="sm"
             className="h-7 px-2 text-xs"
-            disabled={!modified}
-            onClick={() =>
+            disabled={!modified || hasInvalid}
+            onClick={() => {
+              if (hasInvalid) return;
+              const normalized = sanitizeFilterGroup(state.current);
               onChange({
                 ...state,
+                current: normalized,
                 saved: state.saved.map((item) =>
                   item.id === applied.id
                     ? {
                         ...item,
-                        filter: state.current,
+                        filter: normalized,
                         sort: state.sort,
                         grouping: state.grouping,
                       }
                     : item,
                 ),
-              })
-            }
+              });
+            }}
           >
             上書き保存
           </Button>
@@ -544,7 +591,7 @@ export const ThreadFilterPanel = ({
           variant="outline"
           size="sm"
           className="h-7 px-2 text-xs"
-          disabled={empty}
+          disabled={empty || hasInvalid}
           onClick={() => setNaming("save")}
         >
           名前を付けて保存

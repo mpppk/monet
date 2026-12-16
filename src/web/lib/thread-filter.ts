@@ -20,15 +20,53 @@ export type FilterField =
   | "taskStatus"
   | "tag"
   | "startAt"
+  | "updatedAt"
   | "threadState"
   | "archived";
-/** 比較。`in` は「いずれかを含む」（#536）で、values のどれかに一致すれば当てはまる。 */
-export type FilterOperator = "=" | "!=" | "in";
-export const FILTER_OPERATORS: readonly FilterOperator[] = ["=", "!=", "in"];
+/**
+ * 比較。
+ * - `in`: 「いずれかを含む」（#536）。values のどれかに一致すれば当てはまる。
+ * - `withinHours`: 最終更新が直近 N 時間以内（#856）。value に正の整数（時間数）を持つ。
+ */
+export type FilterOperator = "=" | "!=" | "in" | "withinHours";
+export const FILTER_OPERATORS: readonly FilterOperator[] = [
+  "=",
+  "!=",
+  "in",
+  "withinHours",
+];
+export const CHOICE_FILTER_OPERATORS: readonly FilterOperator[] = [
+  "=",
+  "!=",
+  "in",
+];
 export const FILTER_OPERATOR_LABELS: Record<FilterOperator, string> = {
   "=": "=",
   "!=": "≠",
   in: "いずれかを含む",
+  withinHours: "直近",
+};
+export const operatorsForField = (
+  field: FilterField,
+): readonly FilterOperator[] =>
+  field === "updatedAt" ? ["withinHours"] : CHOICE_FILTER_OPERATORS;
+
+export const HOUR_MS = 60 * 60 * 1000;
+const DEFAULT_WITHIN_HOURS = "24";
+const POSITIVE_INT = /^[1-9]\d*$/;
+
+/**
+ * 「直近 N 時間以内」（#856）の時間数（正の整数）を読む。
+ * 空欄・0 以下・小数・数値以外・安全に計算できない大きさは undefined。
+ */
+export const parseWithinHours = (value: string): number | undefined => {
+  const trimmed = value.trim();
+  if (!POSITIVE_INT.test(trimmed)) return undefined;
+  const hours = Number(trimmed);
+  if (!Number.isSafeInteger(hours) || !Number.isSafeInteger(hours * HOUR_MS)) {
+    return undefined;
+  }
+  return hours;
 };
 export type FilterCombinator = "and" | "or";
 
@@ -91,6 +129,7 @@ export const FIELD_LABELS: Record<FilterField, string> = {
   taskStatus: "タスクの進捗",
   tag: "タグ",
   startAt: "開始日時",
+  updatedAt: "最終更新",
   threadState: "スレッドの状態",
   archived: "スレッドのアーカイブ",
 };
@@ -99,6 +138,7 @@ export const FIELDS: readonly FilterField[] = [
   "taskStatus",
   "tag",
   "startAt",
+  "updatedAt",
   "threadState",
   "archived",
   "origin",
@@ -139,6 +179,8 @@ export const valueOptions = (
         value,
         label: START_AT_LABELS[value],
       }));
+    case "updatedAt":
+      return [];
     case "threadState":
       return THREAD_STATES.map((state) => ({
         value: state,
@@ -164,12 +206,20 @@ export const newRule = (
   field: FilterField,
   environments: readonly { id: string; name: string }[],
   tags: readonly FilterTag[] = [],
-): FilterRule => ({
-  id: newId(),
-  field,
-  operator: "=",
-  value: valueOptions(field, environments, tags)[0]?.value ?? "",
-});
+): FilterRule =>
+  field === "updatedAt"
+    ? {
+        id: newId(),
+        field,
+        operator: "withinHours",
+        value: DEFAULT_WITHIN_HOURS,
+      }
+    : {
+        id: newId(),
+        field,
+        operator: "=",
+        value: valueOptions(field, environments, tags)[0]?.value ?? "",
+      };
 
 const isGroup = (item: FilterRule | FilterGroup): item is FilterGroup =>
   "rules" in item;
@@ -179,10 +229,39 @@ export const ruleValues = (rule: FilterRule): readonly string[] =>
   rule.values ?? [];
 
 /**
- * 判定に使う条件か。「いずれかを含む」で値をまだ選んでいない編集中の条件は、判定に含めない（#536）。
+ * 判定に使う条件か。「いずれかを含む」で値をまだ選んでいない条件（#536）や、
+ * 「最終更新」で正の整数がまだ入っていない条件（#856）は、判定に含めない。
  */
-export const isActiveRule = (rule: FilterRule): boolean =>
-  rule.operator !== "in" || ruleValues(rule).length > 0;
+export const isActiveRule = (rule: FilterRule): boolean => {
+  if (rule.operator === "in") return ruleValues(rule).length > 0;
+  if (rule.operator === "withinHours") {
+    return parseWithinHours(rule.value) !== undefined;
+  }
+  return true;
+};
+
+/** 保存できない不正な条件（最終更新の時間数が空欄・正の整数以外など）を含むか（#856）。 */
+export const hasInvalidRule = (group: FilterGroup): boolean =>
+  group.rules.some((item) =>
+    isGroup(item)
+      ? hasInvalidRule(item)
+      : item.operator === "withinHours" &&
+        parseWithinHours(item.value) === undefined,
+  );
+
+/**
+ * 保存用に条件を整える（#856）。不正な `withinHours` 条件は除き、正の整数は前後空白を詰めた形にそろえる。
+ */
+export const sanitizeFilterGroup = (group: FilterGroup): FilterGroup => ({
+  ...group,
+  rules: group.rules.flatMap<FilterRule | FilterGroup>((item) => {
+    if (isGroup(item)) return [sanitizeFilterGroup(item)];
+    if (item.operator !== "withinHours") return [item];
+    const hours = parseWithinHours(item.value);
+    if (hours === undefined) return [];
+    return [{ ...item, value: String(hours) }];
+  }),
+});
 
 /** 判定に使うか（空のグループ・値を選んでいない条件は使わない）。 */
 const isActiveItem = (item: FilterRule | FilterGroup): boolean =>
@@ -199,6 +278,8 @@ export type FilterSubject = {
   tagIds?: readonly string[] | undefined;
   /** 所属タスクの開始日時（未所属・未設定は null。#443）。 */
   startAt?: Date | string | null | undefined;
+  /** 最終更新日時（スレッドの最新更新日時、またはスレッドのないタスクの更新日時。#856）。 */
+  updatedAt?: Date | string | null | undefined;
   /** スレッドの状態。どれにも当たらない（エラー・まだ回答が無い）ときや、タスクだけのときは null。 */
   threadState: ThreadState | null;
   /** スレッドがアーカイブ済みか。タスクだけのときは false。 */
@@ -223,6 +304,13 @@ const matchesRule = (
       value === NO_TAG ? tagIds.length === 0 : tagIds.includes(value);
     if (rule.operator === "in") return ruleValues(rule).some(has);
     return rule.operator === "=" ? has(rule.value) : !has(rule.value);
+  }
+  if (rule.field === "updatedAt") {
+    const hours = parseWithinHours(rule.value);
+    if (hours === undefined || subject.updatedAt == null) return false;
+    const updatedAtMs = new Date(subject.updatedAt).getTime();
+    if (Number.isNaN(updatedAtMs)) return false;
+    return updatedAtMs >= now.getTime() - hours * HOUR_MS;
   }
   if (
     subject.withoutThread === true &&
@@ -314,7 +402,7 @@ export const showsTaskWithoutThreads = (
   group: FilterGroup,
   subject: Pick<
     FilterSubject,
-    "environmentId" | "taskStatus" | "tagIds" | "startAt"
+    "environmentId" | "taskStatus" | "tagIds" | "startAt" | "updatedAt"
   >,
   now: Date = new Date(),
 ): boolean => {
@@ -368,6 +456,10 @@ export const describeFilter = (
 ): string => {
   const parts = group.rules.filter(isActiveItem).map((item) => {
     if (isGroup(item)) return describeFilter(item, environments, true, tags);
+    if (item.operator === "withinHours") {
+      const hours = parseWithinHours(item.value);
+      return `${FIELD_LABELS[item.field]} 直近${hours ?? item.value}時間以内`;
+    }
     const options = valueOptions(item.field, environments, tags);
     const labelOf = (value: string) =>
       options.find((option) => option.value === value)?.label ?? "（不明）";
@@ -459,6 +551,28 @@ const isRuleValues = (values: unknown): boolean =>
   values === undefined ||
   (Array.isArray(values) && values.every((value) => typeof value === "string"));
 
+const isFilterRule = (value: unknown): value is FilterRule => {
+  if (typeof value !== "object" || value === null) return false;
+  const rule = value as Partial<FilterRule>;
+  if (
+    typeof rule.id !== "string" ||
+    typeof rule.field !== "string" ||
+    !FIELDS.includes(rule.field as FilterField) ||
+    typeof rule.operator !== "string" ||
+    !operatorsForField(rule.field as FilterField).includes(
+      rule.operator as FilterOperator,
+    ) ||
+    typeof rule.value !== "string" ||
+    !isRuleValues(rule.values)
+  ) {
+    return false;
+  }
+  if (rule.operator === "withinHours") {
+    return parseWithinHours(rule.value) !== undefined;
+  }
+  return true;
+};
+
 const isFilterGroup = (value: unknown): value is FilterGroup => {
   if (typeof value !== "object" || value === null) return false;
   const group = value as Partial<FilterGroup>;
@@ -466,17 +580,7 @@ const isFilterGroup = (value: unknown): value is FilterGroup => {
     typeof group.id === "string" &&
     (group.combinator === "and" || group.combinator === "or") &&
     Array.isArray(group.rules) &&
-    group.rules.every(
-      (item) =>
-        isFilterGroup(item) ||
-        (typeof item === "object" &&
-          item !== null &&
-          typeof (item as FilterRule).id === "string" &&
-          FIELDS.includes((item as FilterRule).field) &&
-          FILTER_OPERATORS.includes((item as FilterRule).operator) &&
-          typeof (item as FilterRule).value === "string" &&
-          isRuleValues((item as FilterRule).values)),
-    )
+    group.rules.every((item) => isFilterGroup(item) || isFilterRule(item))
   );
 };
 
@@ -600,7 +704,15 @@ export const loadFilterState = (): FilterState => {
 
 export const saveFilterState = (state: FilterState) => {
   try {
-    localStorage.setItem(STATE_KEY, JSON.stringify(state));
+    const sanitized: FilterState = {
+      ...state,
+      current: sanitizeFilterGroup(state.current),
+      saved: state.saved.map((item) => ({
+        ...item,
+        filter: sanitizeFilterGroup(item.filter),
+      })),
+    };
+    localStorage.setItem(STATE_KEY, JSON.stringify(sanitized));
   } catch {
     // 覚えられなくても絞り込みはできる
   }
@@ -610,19 +722,67 @@ export const saveFilterState = (state: FilterState) => {
 export const sameFilter = (a: FilterGroup, b: FilterGroup): boolean => {
   const strip = (group: FilterGroup): unknown => ({
     combinator: group.combinator,
-    rules: group.rules.map((item) =>
-      isGroup(item)
-        ? strip(item)
-        : item.operator === "in"
-          ? {
-              field: item.field,
-              operator: item.operator,
-              values: ruleValues(item),
-            }
-          : { field: item.field, operator: item.operator, value: item.value },
-    ),
+    rules: group.rules.map((item) => {
+      if (isGroup(item)) return strip(item);
+      if (item.operator === "in") {
+        return {
+          field: item.field,
+          operator: item.operator,
+          values: ruleValues(item),
+        };
+      }
+      if (item.operator === "withinHours") {
+        const hours = parseWithinHours(item.value);
+        return {
+          field: item.field,
+          operator: item.operator,
+          value: hours === undefined ? item.value : String(hours),
+        };
+      }
+      return { field: item.field, operator: item.operator, value: item.value };
+    }),
   });
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+};
+
+/**
+ * 「直近 N 時間以内」の条件を含むとき、現在一覧にある更新日時のうち最も早く条件から外れる時刻（ms）を返す（#856）。
+ * ちょうど N 時間前までは含むため、その 1ms 後を再判定の目安にする。
+ */
+export const nextWithinHoursExpiry = (
+  group: FilterGroup,
+  updatedAts: readonly (Date | string | null | undefined)[],
+  nowMs: number,
+): number | undefined => {
+  const hoursList: number[] = [];
+  const collect = (current: FilterGroup) => {
+    for (const item of current.rules) {
+      if (isGroup(item)) {
+        collect(item);
+      } else if (item.operator === "withinHours") {
+        const hours = parseWithinHours(item.value);
+        if (hours !== undefined) hoursList.push(hours);
+      }
+    }
+  };
+  collect(group);
+  if (hoursList.length === 0) return undefined;
+  let earliest: number | undefined;
+  for (const raw of updatedAts) {
+    if (raw == null) continue;
+    const updatedMs = new Date(raw).getTime();
+    if (Number.isNaN(updatedMs)) continue;
+    for (const hours of hoursList) {
+      const expiresAt = updatedMs + hours * HOUR_MS + 1;
+      if (
+        expiresAt > nowMs &&
+        (earliest === undefined || expiresAt < earliest)
+      ) {
+        earliest = expiresAt;
+      }
+    }
+  }
+  return earliest;
 };
 
 /**
