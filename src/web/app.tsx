@@ -508,16 +508,32 @@ export const App = ({ api }: { api: ApiClient }) => {
   );
   const paletteOpen = palette.open;
   /** 操作の 2 段目の一覧を直接開く（#510。ヘッダーの「…」の「所属タスクを変更」）。 */
-  const openPaletteSubmenu = (submenu: string) =>
-    setPalette({
-      open: true,
-      answers: currentAnswerToggle(),
-      threads: currentTaskThreadToggle(),
-      filters: currentSavedFilterSwitch(),
-      submenu,
-    });
+  const openPaletteSubmenu = useCallback(
+    (submenu: string) =>
+      setPalette({
+        open: true,
+        answers: currentAnswerToggle(),
+        threads: currentTaskThreadToggle(),
+        filters: currentSavedFilterSwitch(),
+        submenu,
+      }),
+    [],
+  );
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        hasShortcutModifier(event) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.defaultPrevented &&
+        event.key.toLowerCase() === "p"
+      ) {
+        event.preventDefault();
+        openPaletteSubmenu("recent-threads");
+        return;
+      }
       if (
         hasShortcutModifier(event) &&
         !event.shiftKey &&
@@ -540,7 +556,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [openPaletteSubmenu]);
   /** コマンドパレットからサイドバーに頼む操作（検索欄を開く・タスクを作る）。 */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest>();
   const requestSidebar = useCallback(
@@ -1247,8 +1263,8 @@ export const App = ({ api }: { api: ApiClient }) => {
       return pruned;
     });
   }, [chats, chatsLoaded]);
-  const recentThreadItems = ((): CommandItem[] => {
-    if (recentThreads.length === 0) return [];
+  const threadMenu = (() => {
+    if (!paletteOpen) return { items: [], searchItems: [], initialIndex: 0 };
     const eligible = chats.filter(
       (item) => item.managesTaskId === null && item.wikiPageId === null,
     );
@@ -1264,7 +1280,15 @@ export const App = ({ api }: { api: ApiClient }) => {
           : selectedChat.groupId
         : undefined;
     const items: CommandItem[] = [];
-    for (const entry of recentThreads) {
+    const recent: CommandItem[] = [];
+    const history = new Set(recentThreads.map((entry) => entry.groupId));
+    const entries = [
+      ...recentThreads,
+      ...Array.from(groups.values())
+        .filter((group) => !history.has(group.groupId))
+        .map((group) => ({ groupId: group.groupId, chatId: group.primary.id })),
+    ];
+    for (const entry of entries) {
       const group = groups.get(entry.groupId);
       if (group === undefined) continue;
       const target =
@@ -1314,16 +1338,25 @@ export const App = ({ api }: { api: ApiClient }) => {
       if (currentGroupId === entry.groupId) {
         originParts.push("表示中");
       }
-      items.push({
+      const item: CommandItem = {
         id: `recent-thread:${entry.groupId}`,
         label,
         detail: originParts.join("・"),
         keywords,
         icon: <MessageSquareText />,
         run: () => navigate(pathForChat(target.id)),
-      });
+      };
+      items.push(item);
+      if (history.has(entry.groupId)) recent.push(item);
     }
-    return items;
+    return {
+      items: recent,
+      searchItems: items,
+      initialIndex:
+        recent.length > 1 && recent[0]?.id === `recent-thread:${currentGroupId}`
+          ? 1
+          : 0,
+    };
   })();
   const [moveSuggestions, setMoveSuggestions] = useState<{
     chatId: string;
@@ -1459,10 +1492,11 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     {
       id: "recent-threads",
-      label: "直近開いたスレッド",
-      detail: recentThreadItems.length === 0 ? "履歴なし" : undefined,
+      label: "スレッドへ移動",
+      shortcut: USE_COMMAND_SHORTCUT ? "⌘P" : "Ctrl+P",
       keywords: [
         "最近",
+        "直近開いたスレッド",
         "直近",
         "履歴",
         "スレッド",
@@ -1474,14 +1508,10 @@ export const App = ({ api }: { api: ApiClient }) => {
         "thread",
       ],
       icon: <History />,
-      disabled: recentThreadItems.length === 0,
-      submenu:
-        recentThreadItems.length === 0
-          ? undefined
-          : {
-              placeholder: "スレッド名・タスク名・環境名を入力",
-              items: recentThreadItems,
-            },
+      submenu: {
+        placeholder: "スレッド名・タスク名・環境名・ルーティン名を入力",
+        ...threadMenu,
+      },
       run: () => {},
     },
     {

@@ -13,7 +13,11 @@ import {
   type PaletteCommand,
   paletteStep,
 } from "../lib/commands.ts";
-import { MODIFIER_LABEL, USE_COMMAND_SHORTCUT } from "../lib/shortcut.ts";
+import {
+  hasShortcutModifier,
+  MODIFIER_LABEL,
+  USE_COMMAND_SHORTCUT,
+} from "../lib/shortcut.ts";
 import { cn } from "../lib/utils.ts";
 
 export type CommandItem = PaletteCommand & {
@@ -32,6 +36,8 @@ export type CommandSubmenu = {
   /** 検索欄の案内（例: 移動先のタスク名・環境名を入力）。 */
   placeholder: string;
   items: readonly CommandItem[];
+  searchItems?: readonly CommandItem[];
+  initialIndex?: number;
   onOpen?: () => void;
 };
 
@@ -83,7 +89,10 @@ export const CommandPalette = ({
   const pending = useRef<CommandItem | undefined>(undefined);
   /** 開く前にフォーカスしていた要素（何もせずに閉じたら戻す）。 */
   const returnTo = useRef<HTMLElement | null>(null);
-  const filtered = filterCommands(items, query);
+  const filtered = filterCommands(
+    query.trim() ? (parent?.submenu?.searchItems ?? items) : items,
+    query,
+  );
   const matched = [
     ...filtered.filter((command) => command.recommended === true),
     ...filtered.filter((command) => command.recommended !== true),
@@ -95,7 +104,6 @@ export const CommandPalette = ({
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    setActive(0);
     const initial =
       initialSubmenu === undefined
         ? undefined
@@ -105,6 +113,7 @@ export const CommandPalette = ({
               command.submenu !== undefined &&
               command.disabled !== true,
           );
+    setActive(initial?.submenu?.initialIndex ?? 0);
     setPathIds(initial === undefined ? [] : [initial.id]);
     initial?.submenu?.onOpen?.();
     setDirect(initial !== undefined);
@@ -147,7 +156,7 @@ export const CommandPalette = ({
       setPathIds([...path.map(({ id }) => id), command.id]);
       command.submenu.onOpen?.();
       setQuery("");
-      setActive(0);
+      setActive(command.submenu.initialIndex ?? 0);
       // クリックで選んでも、続けて候補を絞り込めるよう検索欄に戻す
       input.current?.focus();
       return;
@@ -177,17 +186,25 @@ export const CommandPalette = ({
       return;
     }
     // 上下矢印キーと、macOS の Ctrl+P／Ctrl+N（#396）。検索文字列はそのまま
-    const step = paletteStep(
-      {
-        key: event.key,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        altKey: event.altKey,
-        shiftKey: event.shiftKey,
-        isComposing: event.nativeEvent.isComposing,
-      },
-      USE_COMMAND_SHORTCUT,
-    );
+    const nextThread =
+      parent?.id === "recent-threads" &&
+      hasShortcutModifier(event) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "p";
+    const step = nextThread
+      ? 1
+      : paletteStep(
+          {
+            key: event.key,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            altKey: event.altKey,
+            shiftKey: event.shiftKey,
+            isComposing: event.nativeEvent.isComposing,
+          },
+          USE_COMMAND_SHORTCUT,
+        );
     if (step !== undefined) {
       event.preventDefault();
       if (matched.length === 0) return;
