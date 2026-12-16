@@ -24,6 +24,10 @@ export type DropdownMenuItem = {
   title?: string;
   /** 右端に出すショートカット（例: ⌘Enter）。 */
   shortcut?: string;
+  /** ラベルの横に添える短い補足（例: 既定）。 */
+  badge?: string;
+  /** 既定の操作など、少し強調して表示する。 */
+  emphasis?: boolean;
 };
 
 /** ボタンから開くメニュー（WAI-ARIA の menu button パターン）。 */
@@ -165,6 +169,7 @@ export const DropdownMenu = ({
                 title={item.title}
                 className={cn(
                   "flex items-center gap-2 whitespace-nowrap rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus:bg-accent [&_svg]:size-4 [&_svg]:shrink-0",
+                  item.emphasis === true && "font-medium",
                   item.variant === "destructive" && "text-destructive",
                   item.disabled === true &&
                     "cursor-not-allowed text-muted-foreground hover:bg-transparent",
@@ -179,6 +184,11 @@ export const DropdownMenu = ({
               >
                 {item.icon}
                 {item.label}
+                {item.badge !== undefined && (
+                  <span className="rounded bg-muted px-1 py-0.5 font-normal text-[10px] text-muted-foreground">
+                    {item.badge}
+                  </span>
+                )}
                 {item.shortcut !== undefined && (
                   <kbd className="ml-auto pl-4 font-sans text-muted-foreground text-xs">
                     {item.shortcut}
