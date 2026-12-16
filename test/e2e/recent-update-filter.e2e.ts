@@ -83,13 +83,13 @@ test("最終更新が直近N時間以内のフィルタで絞り込み・保存�
   expect(emptyTaskRow).toBeDefined();
   if (!activeChatRow || !unassignedChatRow || !emptyTaskRow) return;
 
-  // 最も新しい更新時刻を基準に、ちょうど 12 時間後 - 2 秒の時刻に時計を合わせて再読み込みする
-  const latestMs = Math.max(
+  // 最も古い更新時刻でも 60 秒余裕が残る時刻（12 時間後 - 60 秒）に時計を合わせて再読み込みする
+  const earliestMs = Math.min(
     new Date(activeChatRow.updatedAt).getTime(),
     new Date(unassignedChatRow.updatedAt).getTime(),
     new Date(emptyTaskRow.updatedAt).getTime(),
   );
-  const nearExpiryMs = latestMs + 12 * 60 * 60 * 1000 - 2_000;
+  const nearExpiryMs = earliestMs + 12 * 60 * 60 * 1000 - 60_000;
   await page.clock.install({ time: nearExpiryMs });
   await open(page);
 
@@ -155,11 +155,11 @@ test("最終更新が直近N時間以内のフィルタで絞り込み・保存�
   await expect(emptyTaskItem).toBeVisible();
   await expect(unassignedItem).toBeVisible();
 
-  // 未所属スレッドを開いた状態で 5 秒進める（12 時間を超える）
+  // 未所属スレッドを開いた状態で 3 分進める（すべての項目の 12 時間を超える）
   await unassignedItem.click();
   await expect(page).toHaveURL(new RegExp(`/c/${unassignedChatId}`));
 
-  await page.clock.fastForward(5_000);
+  await page.clock.fastForward(180_000);
 
   // 開いていないタスク・スレッドは時間経過で一覧から消える
   await expect(activeTaskItem).toHaveCount(0);
