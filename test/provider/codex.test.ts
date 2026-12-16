@@ -18,12 +18,15 @@ import { createCodexEvaluationModel } from "../../src/chat/evaluation-replay.ts"
 import type { RateLimitSnapshot } from "../../src/chat/rate-limit.ts";
 import {
   type AppServerProcess,
+  CodexAppServerError,
+  CodexImageInputError,
   CodexResumeBusyError,
   codexVersionOf,
 } from "../../src/provider/codex/app-server.ts";
 import {
   createCodex,
   readCodexRateLimits,
+  toCodexTurnInput,
 } from "../../src/provider/codex/codex-language-model.ts";
 
 import { createCodexWriterFixture } from "../helpers/codex-writer-fixture.ts";
@@ -1034,4 +1037,265 @@ test("評価ケースの再実行では、保存しない新しいスレッド�
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+describe("Codex への画像添付（#850）", () => {
+  test("toCodexTurnInput は本文と複数画像を turn/start の input に変換する", () => {
+    expect(toCodexTurnInput("こんにちは", [])).toEqual([
+      { type: "text", text: "こんにちは", text_elements: [] },
+    ]);
+    expect(
+      toCodexTurnInput("2 枚を比較して", [
+        { mediaType: "image/png", base64: "AQID" },
+        { mediaType: "image/jpeg", base64: "BAUG" },
+      ]),
+    ).toEqual([
+      { type: "text", text: "2 枚を比較して", text_elements: [] },
+      { type: "image", url: "data:image/png;base64,AQID" },
+      { type: "image", url: "data:image/jpeg;base64,BAUG" },
+    ]);
+    expect(
+      toCodexTurnInput("", [{ mediaType: "image/webp", base64: "WFla" }]),
+    ).toEqual([{ type: "image", url: "data:image/webp;base64,WFla" }]);
+  });
+
+  test("複数枚の添付画像を本文と一緒に turn/start へ渡し、警告を出さない", async () => {
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "thread/start")
+        return { thread: { id: "th-img" } };
+      if (message.method === "turn/start") {
+        setTimeout(() => {
+          send({
+            method: "item/agentMessage/delta",
+            params: { threadId: "th-img", itemId: "m1", delta: "確認しました" },
+          });
+          send({
+            method: "turn/completed",
+            params: {
+              threadId: "th-img",
+              turn: { id: "turn-img", status: "completed", error: null },
+            },
+          });
+        }, 0);
+        return { turn: { id: "turn-img" } };
+      }
+      return undefined;
+    });
+    const model = createCodex({ spawn: server.spawn })("gpt-test");
+    const result = streamText({
+      model,
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "file",
+              mediaType: "image/png",
+              data: "data:image/png;base64,AQID",
+            },
+            {
+              type: "file",
+              mediaType: "image/jpeg",
+              data: "data:image/jpeg;base64,BAUG",
+            },
+            {
+              type: "file",
+              mediaType: "image/gif",
+              data: "data:image/gif;base64,R0lG",
+            },
+            {
+              type: "file",
+              mediaType: "image/webp",
+              data: "data:image/webp;base64,WFla",
+            },
+            { type: "text", text: "画像の内容を教えて" },
+          ],
+        },
+      ],
+      providerOptions: { "claude-code": { context: "参照資料" } as never },
+    });
+    const parts: { type: string; [key: string]: unknown }[] = [];
+    for await (const part of result.fullStream) parts.push(part);
+
+    const startStep = parts.find((p) => p.type === "start-step");
+    expect(startStep?.warnings).toEqual([]);
+    const turn = server.requests.find((r) => r.method === "turn/start");
+    expect(turn?.params.input).toEqual([
+      {
+        type: "text",
+        text: "参照資料\n\n画像の内容を教えて",
+        text_elements: [],
+      },
+      { type: "image", url: "data:image/png;base64,AQID" },
+      { type: "image", url: "data:image/jpeg;base64,BAUG" },
+      { type: "image", url: "data:image/gif;base64,R0lG" },
+      { type: "image", url: "data:image/webp;base64,WFla" },
+    ]);
+    expect(
+      parts
+        .filter((p) => p.type === "text-delta")
+        .map((p) => p.text)
+        .join(""),
+    ).toBe("確認しました");
+  });
+
+  test("分岐（サイドチャット）でも画像のみ・画像付き送信が turn/start に届く", async () => {
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "thread/fork")
+        return { thread: { id: "fork-img" } };
+      if (message.method === "turn/start") {
+        setTimeout(() => {
+          send({
+            method: "turn/completed",
+            params: {
+              threadId: "fork-img",
+              turn: { id: "turn-2", status: "completed", error: null },
+            },
+          });
+        }, 0);
+        return { turn: { id: "turn-2" } };
+      }
+      return undefined;
+    });
+    const model = createCodex({ spawn: server.spawn })("gpt-test");
+    const result = streamText({
+      model,
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "file",
+              mediaType: "image/png",
+              data: "data:image/png;base64,AQID",
+            },
+          ],
+        },
+      ],
+      providerOptions: {
+        "claude-code": {
+          sessionId: "parent-thread",
+          resumeSessionAt: "parent-turn",
+          forkSession: true,
+        } as never,
+      },
+    });
+    for await (const _ of result.fullStream) {
+      // consume
+    }
+    const turn = server.requests.find((r) => r.method === "turn/start");
+    expect(turn?.params.threadId).toBe("fork-img");
+    expect(turn?.params.input).toEqual([
+      { type: "image", url: "data:image/png;base64,AQID" },
+    ]);
+  });
+
+  test("Codex に渡せないファイルパーツがある場合は turn/start を呼ばず CodexImageInputError にする", async () => {
+    let spawned = false;
+    const model = createCodex({
+      spawn: () => {
+        spawned = true;
+        throw new Error("should not spawn");
+      },
+    })("gpt-test");
+    const { stream } = await model.doStream({
+      prompt: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "file",
+              mediaType: "image/svg+xml",
+              data: { type: "data", data: new Uint8Array([1, 2, 3]) },
+            },
+            { type: "text", text: "これを読んで" },
+          ],
+        },
+      ],
+    });
+    const parts: { type: string; error?: unknown }[] = [];
+    for await (const part of stream) parts.push(part as never);
+
+    expect(spawned).toBe(false);
+    const error = parts.find((p) => p.type === "error")?.error;
+    expect(error).toBeInstanceOf(CodexImageInputError);
+    expect((error as CodexImageInputError).detail).toContain("image/svg+xml");
+  });
+
+  test("画像付き送信で Codex が画像非対応エラーを返したときは CodexImageInputError にする", async () => {
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "thread/start")
+        return { thread: { id: "th-err" } };
+      if (message.method === "turn/start") {
+        setTimeout(() => {
+          send({
+            method: "turn/completed",
+            params: {
+              threadId: "th-err",
+              turn: {
+                id: "turn-err",
+                status: "failed",
+                error: { message: "Model does not support image inputs" },
+              },
+            },
+          });
+        }, 0);
+        return { turn: { id: "turn-err" } };
+      }
+      return undefined;
+    });
+    const model = createCodex({ spawn: server.spawn })("gpt-test");
+    const { stream } = await model.doStream({
+      prompt: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "file",
+              mediaType: "image/png",
+              data: { type: "data", data: new Uint8Array([1, 2, 3]) },
+            },
+            { type: "text", text: "読んで" },
+          ],
+        },
+      ],
+    });
+    const parts: { type: string; error?: unknown }[] = [];
+    for await (const part of stream) parts.push(part as never);
+
+    const error = parts.find((p) => p.type === "error")?.error;
+    expect(error).toBeInstanceOf(CodexImageInputError);
+    expect((error as CodexImageInputError).detail).toContain(
+      "Model does not support image inputs",
+    );
+  });
+
+  test("画像なし送信の turn/completed 失敗は CodexAppServerError にする", async () => {
+    const server = fakeAppServer((message, send) => {
+      if (message.method === "thread/start") return { thread: { id: "th-f" } };
+      if (message.method === "turn/start") {
+        setTimeout(() => {
+          send({
+            method: "turn/completed",
+            params: {
+              threadId: "th-f",
+              turn: {
+                id: "turn-f",
+                status: "failed",
+                error: { message: "rate limit exceeded" },
+              },
+            },
+          });
+        }, 0);
+        return { turn: { id: "turn-f" } };
+      }
+      return undefined;
+    });
+    const parts = await collect(
+      createCodex({ spawn: server.spawn })("gpt-test"),
+    );
+    const error = parts.find((p) => p.type === "error")?.error;
+    expect(error).toBeInstanceOf(CodexAppServerError);
+    expect(error).not.toBeInstanceOf(CodexImageInputError);
+  });
 });

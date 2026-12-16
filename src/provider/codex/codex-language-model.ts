@@ -26,12 +26,16 @@ import {
 import type { StdioMcpServer } from "../../mcp/command.ts";
 import { readCallOptions } from "../call-options.ts";
 import { collectStream } from "../collect-stream.ts";
-import { extractLatestUserPrompt } from "../convert-prompt.ts";
+import {
+  extractLatestUserPrompt,
+  type PromptImage,
+} from "../convert-prompt.ts";
 import type { ProviderPromptCacheObservation } from "../prompt-cache.ts";
 import { PROVIDER_NAME } from "../types.ts";
 import {
   type CodexAppServer,
   CodexAppServerError,
+  CodexImageInputError,
   CodexResumeBusyError,
   connectCodex,
   type SpawnAppServer,
@@ -233,6 +237,75 @@ const reserveWriter = (threadId: string, exited: Promise<void>) => {
   return previous;
 };
 
+/** Codex App Server の `turn/start` に渡す入力要素（#850）。 */
+export type CodexTurnInput =
+  | { type: "text"; text: string; text_elements: never[] }
+  | { type: "image"; url: string };
+
+/** テキストと添付画像から Codex App Server の `turn/start` の `input` を組み立てる（#850）。 */
+export const toCodexTurnInput = (
+  text: string,
+  images: readonly PromptImage[],
+): CodexTurnInput[] => {
+  const imageInputs: CodexTurnInput[] = images.map((image) => ({
+    type: "image",
+    url: `data:${image.mediaType};base64,${image.base64}`,
+  }));
+  if (imageInputs.length === 0) {
+    return [{ type: "text", text, text_elements: [] }];
+  }
+  return text === ""
+    ? imageInputs
+    : [{ type: "text", text, text_elements: [] }, ...imageInputs];
+};
+
+const CODEX_IMAGE_ERROR_PATTERN =
+  /image|vision|modalit|unsupported.*(file|input|media|mime)|invalid.*(image|data.?url|base64|mime)|does not support/i;
+
+const CODEX_TRANSPORT_ERROR_PATTERN =
+  /^Codex App Server (が終了しました|との接続|に書き込めませんでした)/;
+
+const unsupportedFileDetail = (
+  warnings: readonly SharedV4Warning[],
+  images: readonly PromptImage[],
+): string | undefined => {
+  const fileWarning = warnings.find(
+    (warning): warning is Extract<SharedV4Warning, { type: "unsupported" }> =>
+      warning.type === "unsupported" && warning.feature.startsWith("file part"),
+  );
+  if (fileWarning !== undefined) {
+    return fileWarning.feature;
+  }
+  if (images.some((image) => image.base64.trim() === "")) {
+    return "empty image data";
+  }
+  return undefined;
+};
+
+const toCodexTurnError = (
+  detail: string,
+  hasImages: boolean,
+  options?: { fromTurnStart?: boolean; cause?: unknown },
+): CodexAppServerError | CodexImageInputError => {
+  if (
+    hasImages &&
+    (CODEX_IMAGE_ERROR_PATTERN.test(detail) ||
+      (options?.fromTurnStart === true &&
+        !CODEX_TRANSPORT_ERROR_PATTERN.test(detail)))
+  ) {
+    return new CodexImageInputError(
+      options?.cause === undefined
+        ? { detail }
+        : { detail, cause: options.cause },
+    );
+  }
+  return new CodexAppServerError(
+    options?.cause === undefined
+      ? { detail }
+      : { detail, cause: options.cause },
+  );
+};
+
 export class CodexLanguageModel implements LanguageModelV4 {
   readonly specificationVersion = "v4";
   readonly provider = CODEX_PROVIDER_NAME;
@@ -279,16 +352,12 @@ export class CodexLanguageModel implements LanguageModelV4 {
             forkSession: false,
           };
     const warnings: SharedV4Warning[] = [...prompt.value.warnings];
-    if (prompt.value.images.length > 0) {
-      warnings.push({
-        type: "unsupported",
-        feature: "images",
-        details: "Monet does not send images to Codex yet.",
-      });
-    }
+    const imageProblem = unsupportedFileDetail(warnings, prompt.value.images);
     const text = [call.context, prompt.value.text]
       .filter((part): part is string => part !== undefined && part !== "")
       .join("\n\n");
+    const turnInput = toCodexTurnInput(text, prompt.value.images);
+    const hasImages = prompt.value.images.length > 0;
     const effort = toCodexEffort(options.reasoning);
     const model = this.modelId === "default" ? undefined : this.modelId;
     const settings = this.settings;
@@ -307,6 +376,16 @@ export class CodexLanguageModel implements LanguageModelV4 {
             // 閉じたあと（停止後など）は捨てる
           }
         };
+        if (imageProblem !== undefined) {
+          if (!signal?.aborted && !cancelled) {
+            enqueue({
+              type: "error",
+              error: new CodexImageInputError({ detail: imageProblem }),
+            });
+          }
+          if (!cancelled) controller.close();
+          return;
+        }
         const released = Promise.withResolvers<void>();
         const resumedThreadId = call.forkSession ? undefined : call.sessionId;
         if (resumedThreadId !== undefined) {
@@ -510,8 +589,9 @@ export class CodexLanguageModel implements LanguageModelV4 {
               failed = true;
               enqueue({
                 type: "error",
-                error: new Error(
+                error: toCodexTurnError(
                   error?.message ?? "Codex でエラーが起きました。",
+                  hasImages,
                 ),
               });
               return;
@@ -534,8 +614,9 @@ export class CodexLanguageModel implements LanguageModelV4 {
                 failed = true;
                 enqueue({
                   type: "error",
-                  error: new Error(
+                  error: toCodexTurnError(
                     turn.error?.message ?? "Codex の回答が失敗しました。",
+                    hasImages,
                   ),
                 });
               }
@@ -766,7 +847,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
             "turn/start",
             {
               threadId,
-              input: [{ type: "text", text, text_elements: [] }],
+              input: turnInput,
               ...(call.cwd === undefined ? {} : { cwd: call.cwd }),
               ...(model === undefined ? {} : { model }),
               ...(effort === undefined ? {} : { effort }),
@@ -774,7 +855,13 @@ export class CodexLanguageModel implements LanguageModelV4 {
           );
           if (Result.isFailure(turn)) {
             if (!signal?.aborted) {
-              enqueue({ type: "error", error: turn.error });
+              enqueue({
+                type: "error",
+                error: toCodexTurnError(turn.error.detail, hasImages, {
+                  fromTurnStart: true,
+                  cause: turn.error,
+                }),
+              });
             }
             return;
           }
@@ -817,6 +904,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
       request: {
         body: {
           prompt: prompt.value.text,
+          images: prompt.value.images.map((image) => image.mediaType),
           context: call.context,
           model: this.modelId,
           threadId: call.sessionId,
