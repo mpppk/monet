@@ -404,7 +404,7 @@ export const GraphPreviewOverlay = ({
                             )?.citations?.sources
                           }
                           wikiLinks={{
-                            pages: new Map(),
+                            href: (pageId) => `#wiki-${pageId}`,
                             onOpen: () => {},
                           }}
                         />
