@@ -68,7 +68,7 @@ test("既存スレッドに紐づけた監視ルーティンを RoutinesDialog �
   });
 
   // 3. RoutinesDialog で紐づけ先スレッド・監視バッジ・残り回数を確認し、1回目（未達成）を実行
-  await page.getByRole("button", { name: "設定" }).click();
+  await page.getByRole("button", { name: "設定", exact: true }).click();
   await page.getByRole("menuitem", { name: "ルーティン" }).click();
   const dialog = page.getByRole("dialog", { name: "ルーティン" });
   await expect(dialog).toBeVisible();
