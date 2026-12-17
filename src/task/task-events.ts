@@ -301,13 +301,20 @@ export const createManagerChatDefaults = (deps: {
       return;
     }
     const next = resolved.value;
-    const { agent, model, effort } = chat.value;
-    if (agent === next.agent && model === next.model && effort === next.effort)
+    const nextFastMode = next.agent === "codex" && next.fastMode === true;
+    const { agent, model, effort, fastMode } = chat.value;
+    if (
+      agent === next.agent &&
+      model === next.model &&
+      effort === next.effort &&
+      fastMode === nextFastMode
+    )
       return;
     const updated = deps.chats.updateChat(chatId, {
       agent: next.agent,
       model: next.model,
       effort: next.effort,
+      fastMode: nextFastMode,
       // AI のセッションは AI ごとなので、AI が変わったら新しいセッションで始める
       ...(agent === next.agent ? {} : { sessionId: null }),
     });

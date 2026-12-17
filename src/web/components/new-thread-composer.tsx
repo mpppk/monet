@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ChatDefaults } from "../../chat/chat-defaults.ts";
 import type { AgentId } from "../../db/schema.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
@@ -18,6 +17,7 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { useSlashCommands } from "../lib/slash-commands.ts";
 import {
   AgentPicker,
+  type AgentRunSettings,
   AgentUnavailableNotice,
   agentStatusOf,
   defaultAgentOf,
@@ -59,10 +59,10 @@ export const NewThreadComposer = ({
     pickedAgent ?? defaultAgentOf(agents, chatDefaults.agentDefaults);
   const slashCommands = useSlashCommands(api, { agent, taskId });
   /**
-   * 利用者が選んだモデルと effort。選ぶまでは既定の AI とモデル（#554）、
+   * 利用者が選んだモデルと effort・Fast モード。選ぶまでは既定の AI とモデル（#554）、
    * なければ最後に選んだもの（#164）を使う。
    */
-  const [picked, setPicked] = useState<ChatDefaults>();
+  const [picked, setPicked] = useState<AgentRunSettings>();
   const settings =
     picked ??
     firstSettingsOfAgent(
@@ -130,6 +130,7 @@ export const NewThreadComposer = ({
         },
         model: settings.model,
         effort: settings.effort,
+        ...(agent === "codex" ? { fastMode: settings.fastMode } : {}),
       });
     } catch (failure) {
       setError(
@@ -207,11 +208,26 @@ export const NewThreadComposer = ({
                 models={modelsOfAgent(agents, agent, models)}
                 model={settings.model}
                 effort={settings.effort}
+                showFastMode={agent === "codex"}
+                fastMode={settings.fastMode}
                 disabled={sending}
                 onChange={(next) => {
-                  setPicked(next);
+                  const updated: AgentRunSettings = {
+                    model: next.model,
+                    effort: next.effort,
+                    fastMode:
+                      agent === "codex"
+                        ? (next.fastMode ?? settings.fastMode)
+                        : false,
+                  };
+                  setPicked(updated);
                   // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                  if (agent === "claude-code") chatDefaults.choose(next);
+                  if (agent === "claude-code") {
+                    chatDefaults.choose({
+                      model: updated.model,
+                      effort: updated.effort,
+                    });
+                  }
                 }}
               />
             )}

@@ -265,6 +265,10 @@ export const chats = sqliteTable(
     sessionId: text("session_id"),
     model: text("model").notNull().default("default"),
     effort: text("effort"),
+    /** Codex の Fast モードを使うか。Codex 以外の会話では false。 */
+    fastMode: integer("fast_mode", { mode: "boolean" })
+      .notNull()
+      .default(false),
     cwd: text("cwd").notNull(),
     autoCompact: integer("auto_compact", { mode: "boolean" })
       .notNull()

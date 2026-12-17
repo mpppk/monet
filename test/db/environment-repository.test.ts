@@ -267,6 +267,7 @@ describe("migration 0012_environments", () => {
       "0065_chat_unread",
       "0066_v_tasks_field_edits",
       "0067_routine_watch_and_target",
+      "0068_chat_fast_mode",
     ]);
     const db = drizzle(sqlite, { schema });
     const repo = createEnvironmentRepository(db);
@@ -423,6 +424,7 @@ describe("Wiki を使わない環境（#232）", () => {
       "0065_chat_unread",
       "0066_v_tasks_field_edits",
       "0067_routine_watch_and_target",
+      "0068_chat_fast_mode",
     ]);
     expect(
       sqlite.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get(),

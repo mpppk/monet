@@ -181,6 +181,9 @@ import vTasksFieldEdits from "./migrations/0066_v_tasks_field_edits.sql" with {
 import routineWatchAndTarget from "./migrations/0067_routine_watch_and_target.sql" with {
   type: "text",
 };
+import chatFastMode from "./migrations/0068_chat_fast_mode.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -267,6 +270,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0065_chat_unread", sql: chatUnread },
   { name: "0066_v_tasks_field_edits", sql: vTasksFieldEdits },
   { name: "0067_routine_watch_and_target", sql: routineWatchAndTarget },
+  { name: "0068_chat_fast_mode", sql: chatFastMode },
 ];
 
 /**

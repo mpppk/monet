@@ -27,6 +27,7 @@ const chatDto = (id: string, title: string): ChatDto => ({
   agent: "claude-code",
   model: "sonnet",
   effort: null,
+  fastMode: false,
   cwd: "/w",
   status: "idle",
   createdAt: new Date(0),

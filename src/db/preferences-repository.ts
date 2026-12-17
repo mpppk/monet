@@ -243,6 +243,9 @@ export const createPreferencesRepository = (db: Db) => ({
           agent: defaults.agent,
           model: defaults.model,
           effort: defaults.effort,
+          ...(defaults.agent === "codex" && defaults.fastMode === true
+            ? { fastMode: true }
+            : {}),
         };
         db.insert(appState)
           .values({ key: AGENT_DEFAULTS_KEY, value, updatedAt })

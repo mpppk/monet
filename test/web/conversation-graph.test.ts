@@ -24,6 +24,7 @@ const makeChat = (id: string, overrides: Partial<ChatDto> = {}): ChatDto => ({
   agent: "claude-code",
   model: "default",
   effort: null,
+  fastMode: false,
   cwd: "/tmp",
   status: "idle",
   createdAt: new Date("2026-01-01T00:00:00Z"),

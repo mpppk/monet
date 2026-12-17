@@ -14318,6 +14318,16 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
   await aiSearch.press("Enter");
   await expect(palette.getByRole("option")).toHaveText(["GPT Test"]);
   await modelSearch.press("Enter");
+  // Codex の Fast 対応モデルでは標準 / Fast モードを選ぶサブメニューが開く
+  const speedSearch = palette.getByRole("combobox", {
+    name: "GPT Test: 候補を検索",
+  });
+  await expect(speedSearch).toBeFocused();
+  await expect(palette.getByRole("option")).toHaveText([
+    /^標準/,
+    /^Fast モード/,
+  ]);
+  await speedSearch.press("Enter");
   await expect(palette).toHaveCount(0);
   await expect(notice).toHaveText(
     /デフォルトで使うAI・モデルを「Codex \/ GPT Test」にしました。/,

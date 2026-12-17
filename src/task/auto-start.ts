@@ -118,6 +118,9 @@ export const createRecommendationStarter =
               },
               model: settings.model,
               effort: settings.effort,
+              ...(settings.agent === "codex" && settings.fastMode === true
+                ? { fastMode: true }
+                : {}),
             }),
           ),
           Result.map((runner) => ({ chatId: runner.chatId })),

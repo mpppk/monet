@@ -10,7 +10,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import type { ChatDefaults } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type {
   AnswerQuote,
@@ -43,6 +42,7 @@ import {
 } from "../lib/wiki-conversations.ts";
 import {
   AgentPicker,
+  type AgentRunSettings,
   AgentUnavailableNotice,
   agentStatusOf,
   firstSettingsOfAgent,
@@ -197,7 +197,7 @@ export const SideChat = ({
   const [error, setError] = useState<string>();
   // Wiki ページについての最初の質問は、最後に選んだモデルと effort で送る（#164）
   const chatDefaults = useContext(ChatDefaultsContext);
-  const [pickedSettings, setPickedSettings] = useState<ChatDefaults>();
+  const [pickedSettings, setPickedSettings] = useState<AgentRunSettings>();
   const initial = firstSettingsOfAgent(
     agents,
     agent,
@@ -205,7 +205,7 @@ export const SideChat = ({
     models,
     chatDefaults.agentDefaults,
   );
-  const firstSettings =
+  const firstSettings: AgentRunSettings =
     pickedSettings ??
     (draft && agent === defaultAgent
       ? {
@@ -214,6 +214,10 @@ export const SideChat = ({
             draft.settings.effort === undefined
               ? initial.effort
               : draft.settings.effort,
+          fastMode:
+            agent === "codex"
+              ? (draft.settings.fastMode ?? initial.fastMode)
+              : false,
         }
       : initial);
   const panel = useRef<HTMLElement>(null);
@@ -531,8 +535,19 @@ export const SideChat = ({
                     models={modelsOfAgent(agents, agent, models)}
                     model={firstSettings.model}
                     effort={firstSettings.effort}
+                    showFastMode={agent === "codex"}
+                    fastMode={firstSettings.fastMode}
                     disabled={creating}
-                    onChange={setPickedSettings}
+                    onChange={(next) =>
+                      setPickedSettings({
+                        model: next.model,
+                        effort: next.effort,
+                        fastMode:
+                          agent === "codex"
+                            ? (next.fastMode ?? firstSettings.fastMode)
+                            : false,
+                      })
+                    }
                   />
                 </>
               }

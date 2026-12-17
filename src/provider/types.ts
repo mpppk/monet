@@ -87,6 +87,8 @@ export type ClaudeCodeCallOptions = {
   cwd?: string;
   /** 作業ディレクトリのほかに Claude Code が扱えるディレクトリ（--add-dir）。 */
   additionalDirectories?: string[];
+  /** Codex の Fast モード。true で Fast、false で標準を明示指定する。未指定は Codex の設定に従う。 */
+  fastMode?: boolean;
 };
 
 export const PROVIDER_NAME = "claude-code";

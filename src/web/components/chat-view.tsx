@@ -127,6 +127,7 @@ import { cn } from "../lib/utils.ts";
 import {
   AGENT_NAMES,
   AgentPicker,
+  type AgentRunSettings,
   AgentUnavailableNotice,
   agentStatusOf,
   firstSettingsOfAgent,
@@ -1593,10 +1594,7 @@ export const ChatView = ({
     target === "claude-code" || chatDefaults.agentDefaults?.agent === target;
   /** 選ぼうとした AI が使えなかったとき、その理由を出す。 */
   const [unavailableAgent, setUnavailableAgent] = useState<AgentId>();
-  const [settings, setSettings] = useState<{
-    model: string;
-    effort: Effort | null;
-  }>(() =>
+  const [settings, setSettings] = useState<AgentRunSettings>(() =>
     fresh && usesDefaults(chat.agent)
       ? firstSettingsOfAgent(
           agents,
@@ -1605,7 +1603,11 @@ export const ChatView = ({
           models,
           chatDefaults.agentDefaults,
         )
-      : { model: chat.model, effort: (chat.effort as Effort | null) ?? null },
+      : {
+          model: chat.model,
+          effort: (chat.effort as Effort | null) ?? null,
+          fastMode: chat.agent === "codex" && chat.fastMode,
+        },
   );
   /** この会話で利用者がモデルか effort を選んだか。選んだら初期値で上書きしない。 */
   const pickedSettings = useRef(false);
@@ -1833,8 +1835,9 @@ export const ChatView = ({
     setSettings({
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
+      fastMode: chat.agent === "codex" && chat.fastMode,
     });
-  }, [fresh, chat.agent, chat.model, chat.effort]);
+  }, [fresh, chat.agent, chat.model, chat.effort, chat.fastMode]);
   const [switchingAgent, setSwitchingAgent] = useState(false);
   const [agentWarning, setAgentWarning] = useState<{
     next: AgentId;
@@ -2287,7 +2290,7 @@ export const ChatView = ({
     setBranchError(undefined);
     const branchId = crypto.randomUUID();
     try {
-      const { model, effort } = settingsRef.current;
+      const { model, effort, fastMode } = settingsRef.current;
       await api.chat.branch({
         parentId: chat.id,
         messageId: parentMessageId,
@@ -2295,6 +2298,7 @@ export const ChatView = ({
         message: { id: crypto.randomUUID(), role: "user", parts },
         model,
         ...(effort === undefined ? {} : { effort }),
+        ...(agent === "codex" ? { fastMode } : {}),
         ...(side ? { selectBranch: false } : {}),
       });
       cancelBranch();
@@ -2394,7 +2398,7 @@ export const ChatView = ({
     setBranchError(undefined);
     const branchId = crypto.randomUUID();
     try {
-      const { model, effort } = settingsRef.current;
+      const { model, effort, fastMode } = settingsRef.current;
       await api.chat.branch({
         parentId: chat.id,
         messageId: branchBase.id,
@@ -2407,6 +2411,7 @@ export const ChatView = ({
         },
         model,
         ...(effort === undefined ? {} : { effort }),
+        ...(agent === "codex" ? { fastMode } : {}),
       });
       // メインの会話と現在地（HEAD）はそのまま。回答はサイドチャットに出す
       options.onSent?.();
@@ -4150,12 +4155,27 @@ export const ChatView = ({
                     models={agentModels}
                     model={settings.model}
                     effort={settings.effort}
+                    showFastMode={agent === "codex"}
+                    fastMode={settings.fastMode}
                     disabled={busy || switchingAgent}
                     onChange={(next) => {
+                      const updated: AgentRunSettings = {
+                        model: next.model,
+                        effort: next.effort,
+                        fastMode:
+                          agent === "codex"
+                            ? (next.fastMode ?? settings.fastMode)
+                            : false,
+                      };
                       pickedSettings.current = true;
-                      setSettings(next);
+                      setSettings(updated);
                       // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                      if (agent === "claude-code") chatDefaults.choose(next);
+                      if (agent === "claude-code") {
+                        chatDefaults.choose({
+                          model: updated.model,
+                          effort: updated.effort,
+                        });
+                      }
                     }}
                   />
                 )}
