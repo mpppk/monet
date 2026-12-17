@@ -1,10 +1,10 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Bot, Check, Cpu, RotateCcw, Zap } from "lucide-react";
+import type { AgentStatuses } from "../../agents/status.ts";
 import {
-  type AgentStatuses,
+  type AgentDefaults,
   modelSupportsFastMode,
-} from "../../agents/status.ts";
-import type { AgentDefaults } from "../../chat/chat-defaults.ts";
+} from "../../chat/chat-defaults.ts";
 import type { AgentId } from "../../db/schema.ts";
 import { AGENT_NAMES, agentStatusOf, modelsOfAgent } from "./agent-picker.tsx";
 import type { CommandItem } from "./command-palette.tsx";

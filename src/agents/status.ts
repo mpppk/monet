@@ -94,14 +94,6 @@ const codexModelSupportsFastMode = (model: CodexModel): boolean | undefined => {
   return undefined;
 };
 
-/**
- * モデルが Fast モードを選べるか（Codex 向け）。
- * 明示的に非対応（false）と分かっているモデルだけ無効にし、未提供（undefined）の CLI では選択可能にする。
- */
-export const modelSupportsFastMode = (
-  model: Pick<ModelInfo, "supportsFastMode"> | undefined,
-): boolean => model?.supportsFastMode !== false;
-
 /** Codex で選べるモデルの系列（#533）。この順に並べる（既定のモデルは先頭）。 */
 export const CODEX_MODEL_SERIES = ["astra", "sol", "terra", "luna"] as const;
 export type CodexModelSeries = (typeof CODEX_MODEL_SERIES)[number];

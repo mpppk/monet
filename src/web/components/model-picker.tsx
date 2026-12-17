@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { modelSupportsFastMode } from "../../agents/status.ts";
+import { modelSupportsFastMode } from "../../chat/chat-defaults.ts";
 import type { Effort } from "../../chat/chat-service.ts";
 import { cn } from "../lib/utils.ts";
 
