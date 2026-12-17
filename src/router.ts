@@ -422,6 +422,7 @@ export type ChatDto = Pick<
   | "agent"
   | "model"
   | "effort"
+  | "fastMode"
   | "cwd"
   | "status"
   | "createdAt"
@@ -475,6 +476,7 @@ const toChatDto = (row: ChatRow): ChatDto => ({
   agent: row.agent,
   model: row.model,
   effort: row.effort,
+  fastMode: row.fastMode,
   cwd: row.cwd,
   status: row.status,
   createdAt: row.createdAt,
@@ -1181,6 +1183,7 @@ const sendSettings = {
     .enum(["low", "medium", "high", "xhigh", "max"])
     .nullable()
     .optional(),
+  fastMode: z.boolean().optional(),
 };
 
 const userMessage = z.object({
@@ -2866,6 +2869,7 @@ export const router = {
           agent: z.enum(AGENT_IDS).optional(),
           model: z.string().min(1).optional(),
           effort: z.string().min(1).nullable().optional(),
+          fastMode: z.boolean().optional(),
         }),
       )
       .handler(async ({ context, input }) =>
@@ -2887,6 +2891,9 @@ export const router = {
                   taskId: input.taskId ?? null,
                   model: input.model,
                   effort: input.effort,
+                  ...(input.fastMode === undefined
+                    ? {}
+                    : { fastMode: input.fastMode }),
                   ...(input.agent === undefined ? {} : { agent: input.agent }),
                 }),
               ),
@@ -2927,6 +2934,7 @@ export const router = {
                 >[0]["message"],
                 model: input.model,
                 effort: input.effort,
+                fastMode: input.fastMode,
               }),
             ),
           ),
@@ -2941,6 +2949,7 @@ export const router = {
           agent: z.enum(AGENT_IDS),
           model: z.string().min(1),
           effort: z.string().min(1).nullable(),
+          fastMode: z.boolean().optional(),
         }),
       )
       .handler(async ({ context, input }) => {
@@ -2972,6 +2981,9 @@ export const router = {
             agent: input.agent,
             model: input.model,
             effort: input.effort,
+            ...(input.fastMode === undefined
+              ? {}
+              : { fastMode: input.fastMode }),
           }),
           ERROR_CODES,
         );
@@ -3722,6 +3734,7 @@ export const router = {
           agent: z.enum(AGENT_IDS),
           model: sendSettings.model.unwrap(),
           effort: sendSettings.effort.unwrap(),
+          fastMode: z.boolean().optional(),
         }),
       )
       .handler(async ({ context, input }) => {
@@ -4270,6 +4283,7 @@ export const router = {
             >[0]["message"],
             model: input.model,
             effort: input.effort,
+            fastMode: input.fastMode,
           }),
           ERROR_CODES,
         );
@@ -4314,6 +4328,7 @@ export const router = {
             >[0]["message"],
             model: input.model,
             effort: input.effort,
+            fastMode: input.fastMode,
           }),
           ERROR_CODES,
         );

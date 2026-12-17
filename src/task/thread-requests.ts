@@ -117,6 +117,7 @@ export const createThreadSubmit =
           (same && (!input.model || input.model === defaults.model)
             ? defaults.effort
             : null),
+        ...(same && defaults.fastMode === true ? { fastMode: true } : {}),
       },
       status,
     );

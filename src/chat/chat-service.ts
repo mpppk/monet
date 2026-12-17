@@ -236,6 +236,7 @@ export type SendInput = {
   message: { id: string; role: "user"; parts: ChatUIMessage["parts"] };
   model?: string;
   effort?: Effort | null;
+  fastMode?: boolean;
 };
 
 export type SendError =
@@ -596,6 +597,7 @@ export const createChatService = (deps: {
     agent?: AgentId;
     model: string;
     effort: Effort | null;
+    fastMode?: boolean;
     sessionId: string | null;
     content: UserContent;
     /** 会話の所属タスク（回答後の用語ページ作成に使う）。 */
@@ -841,6 +843,9 @@ export const createChatService = (deps: {
                 ...(params.additionalDirectories.length === 0
                   ? {}
                   : { additionalDirectories: params.additionalDirectories }),
+                ...(agent === "codex"
+                  ? { fastMode: params.fastMode === true }
+                  : {}),
               },
             },
             abortSignal: signal,
@@ -1138,6 +1143,7 @@ export const createChatService = (deps: {
       agent: chat.agent,
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
+      fastMode: chat.fastMode,
       ...resumeOf(chat),
       handoff,
       // 分岐した会話の最初の送信で、分岐点から再開できなければ、引き継いだ履歴で始める（#724）
@@ -1165,6 +1171,9 @@ export const createChatService = (deps: {
       chats.updateChat(chat.id, {
         ...(input.model === undefined ? {} : { model: input.model }),
         ...(input.effort === undefined ? {} : { effort: input.effort }),
+        ...(input.fastMode === undefined
+          ? {}
+          : { fastMode: chat.agent === "codex" && input.fastMode }),
         // 最初の発話でタイトルを付ける（名前を変えていればそのまま）
         ...(titled ? { title: titleOf(input.message.parts) } : {}),
       }),
@@ -1231,6 +1240,9 @@ export const createChatService = (deps: {
             wikiPageId: page.id,
             title: page.title,
             cwd: input.cwd,
+            ...(input.fastMode === undefined
+              ? {}
+              : { fastMode: input.fastMode }),
           }),
           Result.andThen((chat) =>
             Result.pipe(
@@ -1283,6 +1295,7 @@ export const createChatService = (deps: {
           cwd: input.cwd,
           ...(input.model === undefined ? {} : { model: input.model }),
           ...(input.effort === undefined ? {} : { effort: input.effort }),
+          ...(input.fastMode === undefined ? {} : { fastMode: input.fastMode }),
           ...(input.agent === undefined ? {} : { agent: input.agent }),
         }),
       ),
@@ -1312,6 +1325,7 @@ export const createChatService = (deps: {
     message: SendInput["message"];
     model?: string;
     effort?: Effort | null;
+    fastMode?: boolean;
     /** サイドチャットはメインで最後に開いた会話を変更しない。 */
     selectBranch?: boolean;
   }): Result.Result<
@@ -1370,6 +1384,11 @@ export const createChatService = (deps: {
                   parent.agent !== (input.agent ?? chat.agent)
                     ? parent.effort
                     : (input.effort ?? null),
+                fastMode:
+                  input.fastMode === undefined ||
+                  parent.agent !== (input.agent ?? chat.agent)
+                    ? parent.fastMode
+                    : input.fastMode,
                 selectBranch: input.selectBranch ?? true,
               }),
               Result.andThen((created) => {
@@ -1387,6 +1406,8 @@ export const createChatService = (deps: {
                     agent: input.agent,
                     model: input.model ?? "default",
                     effort: input.effort ?? null,
+                    fastMode:
+                      input.agent === "codex" && input.fastMode === true,
                   }),
                   Result.andThen((changed) =>
                     changed
@@ -1421,6 +1442,7 @@ export const createChatService = (deps: {
               agent: created.agent,
               model: created.model,
               effort: (created.effort as Effort | null) ?? null,
+              fastMode: created.fastMode,
               ...resumeOf(created),
               // 分岐点から再開できなければ、分岐点までの履歴を渡して新しいセッションで始める（#724）
               ...(switched
@@ -1514,6 +1536,7 @@ export const createChatService = (deps: {
               agent: historical.agent,
               model: historical.model,
               effort: historical.effort,
+              fastMode: historical.fastMode,
               sessionId: null,
               forkSessionId: null,
               forkFromUuid: null,
@@ -1534,6 +1557,7 @@ export const createChatService = (deps: {
           agent: historical.agent,
           model: historical.model,
           effort: (historical.effort as Effort | null) ?? null,
+          fastMode: historical.fastMode,
           // 分岐点が無ければ（最初の発話からやり直すなら）新しいセッションにする。
           // 分岐した会話でまだ自分のセッションが無ければ、分岐元のセッションから fork する
           sessionId: forkSessionId,
@@ -1704,6 +1728,7 @@ export const createChatService = (deps: {
       agent: chat.agent,
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
+      fastMode: chat.fastMode,
       sessionId: target.sessionId,
       ...(target.assistantUuid === undefined
         ? {}

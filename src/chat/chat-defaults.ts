@@ -44,6 +44,8 @@ export type AgentDefaults = {
   agent: AgentId;
   model: string;
   effort: Effort | null;
+  /** Codex の Fast モードを使うか（Codex かつオンのとき true）。 */
+  fastMode?: boolean;
 };
 
 /**

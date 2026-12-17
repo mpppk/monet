@@ -162,6 +162,9 @@ export const RecommendedActions = ({
         },
         model: settings.model,
         effort: settings.effort,
+        ...(settings.agent === "codex" && settings.fastMode === true
+          ? { fastMode: true }
+          : {}),
       });
     } catch (failure) {
       setError(

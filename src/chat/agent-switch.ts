@@ -6,7 +6,9 @@ export type AgentSwitchData = {
   from: Pick<
     ChatRow,
     "agent" | "model" | "effort" | "sessionId" | "forkSessionId"
-  >;
+  > & {
+    fastMode?: boolean;
+  };
   to: AgentId;
 };
 
@@ -36,7 +38,12 @@ export const chatAtMessage = (
     const change = agentSwitchIn(message);
     if (change !== undefined) {
       return {
-        chat: { ...chat, ...change.from },
+        chat: {
+          ...chat,
+          ...change.from,
+          fastMode:
+            change.from.agent === "codex" && change.from.fastMode === true,
+        },
         history: messages.slice(0, index),
       };
     }

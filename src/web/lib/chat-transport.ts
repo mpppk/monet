@@ -6,6 +6,7 @@ import { peekIterable, toReadableStream } from "./stream.ts";
 export type SendSettings = {
   model?: string;
   effort?: Effort | null;
+  fastMode?: boolean;
 };
 
 /**
@@ -52,7 +53,7 @@ export class OrpcChatTransport implements ChatTransport<ChatUIMessage> {
         await this.api.chat.edit({ chatId, messageId, text }, options),
       );
     }
-    const { model, effort } = this.settings();
+    const { model, effort, fastMode } = this.settings();
     return toReadableStream(
       await this.api.chat.send(
         {
@@ -60,6 +61,7 @@ export class OrpcChatTransport implements ChatTransport<ChatUIMessage> {
           message: { id: last.id, role: "user", parts: last.parts },
           ...(model === undefined ? {} : { model }),
           ...(effort === undefined ? {} : { effort }),
+          ...(fastMode === undefined ? {} : { fastMode }),
         },
         options,
       ),

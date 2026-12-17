@@ -87,5 +87,6 @@ export const readCallOptions = (
           (dir): dir is string => typeof dir === "string",
         )
       : undefined,
+    ...(typeof raw.fastMode === "boolean" ? { fastMode: raw.fastMode } : {}),
   };
 };

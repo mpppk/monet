@@ -1,7 +1,11 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Bot } from "lucide-react";
 import { useId } from "react";
-import type { AgentStatus, AgentStatuses } from "../../agents/status.ts";
+import {
+  type AgentStatus,
+  type AgentStatuses,
+  modelSupportsFastMode,
+} from "../../agents/status.ts";
 import {
   type AgentDefaults,
   type ChatDefaults,
@@ -9,6 +13,9 @@ import {
   resolveChatDefaults,
 } from "../../chat/chat-defaults.ts";
 import type { AgentId } from "../../db/schema.ts";
+
+/** 入力欄で扱うモデル・effort・Fast モードの設定。 */
+export type AgentRunSettings = ChatDefaults & { fastMode: boolean };
 
 /** AI の表示名（#265）。 */
 export const AGENT_NAMES: Record<AgentId, string> = {
@@ -44,13 +51,24 @@ export const modelsOfAgent = (
  * fallback にし、effort がそのモデルで使えなければ既定の effort にする。一覧がまだ無ければ保存値のまま。
  */
 const resolveSettings = (
-  saved: ChatDefaults,
+  saved: AgentRunSettings,
   models: readonly ModelInfo[],
-  fallback: ChatDefaults,
-): ChatDefaults => {
-  if (models.length === 0) return saved;
+  fallback: AgentRunSettings,
+  agent: AgentId,
+): AgentRunSettings => {
+  const fastMode = agent === "codex" && saved.fastMode;
+  if (models.length === 0) return { ...saved, fastMode };
   const model = models.find((m) => m.value === saved.model);
-  if (model === undefined) return fallback;
+  if (model === undefined) {
+    const fallbackModel = models.find((m) => m.value === fallback.model);
+    return {
+      ...fallback,
+      fastMode:
+        agent === "codex" &&
+        fallback.fastMode &&
+        modelSupportsFastMode(fallbackModel),
+    };
+  }
   const efforts =
     model.supportsEffort === true ? (model.supportedEffortLevels ?? []) : [];
   return {
@@ -59,12 +77,13 @@ const resolveSettings = (
       saved.effort !== null && (efforts as string[]).includes(saved.effort)
         ? saved.effort
         : null,
+    fastMode: fastMode && modelSupportsFastMode(model),
   };
 };
 
 /**
- * 新規スレッドで AI を選んだときのモデルと effort。既定の AI とモデル（#554）がその AI のものなら、それを使う。
- * それ以外は、Claude Code は最後に選んだもの（#164）、ほかの AI はその AI の先頭のモデルにする。
+ * 新規スレッドで AI を選んだときのモデルと effort・Fast モード。既定の AI とモデル（#554）がその AI のものなら、
+ * それを使う。それ以外は、Claude Code は最後に選んだもの（#164）、ほかの AI はその AI の先頭のモデルにする。
  */
 export const firstSettingsOfAgent = (
   agents: AgentStatuses | undefined,
@@ -72,21 +91,33 @@ export const firstSettingsOfAgent = (
   defaults: ChatDefaults | null | undefined,
   claudeModels: ModelInfo[],
   agentDefaults?: AgentDefaults | null | undefined,
-): ChatDefaults => {
+): AgentRunSettings => {
   const models = modelsOfAgent(agents, agent, claudeModels);
-  const fallback =
+  const fallback: AgentRunSettings =
     agent === "claude-code"
-      ? FALLBACK_CHAT_DEFAULTS
-      : { model: models[0]?.value ?? "default", effort: null };
+      ? { ...FALLBACK_CHAT_DEFAULTS, fastMode: false }
+      : {
+          model: models[0]?.value ?? "default",
+          effort: null,
+          fastMode:
+            agent === "codex" &&
+            agentDefaults?.agent === "codex" &&
+            agentDefaults.fastMode === true,
+        };
   if (agentDefaults != null && agentDefaults.agent === agent) {
     return resolveSettings(
-      { model: agentDefaults.model, effort: agentDefaults.effort },
+      {
+        model: agentDefaults.model,
+        effort: agentDefaults.effort,
+        fastMode: agent === "codex" && agentDefaults.fastMode === true,
+      },
       models,
       fallback,
+      agent,
     );
   }
   return agent === "claude-code"
-    ? resolveChatDefaults(defaults, claudeModels)
+    ? { ...resolveChatDefaults(defaults, claudeModels), fastMode: false }
     : fallback;
 };
 
@@ -110,15 +141,18 @@ export const defaultRunOf = (
   agentDefaults: AgentDefaults | null | undefined,
 ): AgentDefaults => {
   const agent = defaultAgentOf(agents, agentDefaults);
+  const settings = firstSettingsOfAgent(
+    agents,
+    agent,
+    defaults,
+    claudeModels,
+    agentDefaults,
+  );
   return {
     agent,
-    ...firstSettingsOfAgent(
-      agents,
-      agent,
-      defaults,
-      claudeModels,
-      agentDefaults,
-    ),
+    model: settings.model,
+    effort: settings.effort,
+    ...(agent === "codex" && settings.fastMode ? { fastMode: true } : {}),
   };
 };
 

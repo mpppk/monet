@@ -355,7 +355,13 @@ export const SessionDetails = ({
             <dt className="text-muted-foreground">モデル</dt>
             <dd className="min-w-0 break-words">
               {chat.model}
-              {chat.effort === null ? "" : `（effort: ${chat.effort}）`}
+              {(() => {
+                const details = [
+                  ...(chat.effort === null ? [] : [`effort: ${chat.effort}`]),
+                  ...(chat.agent === "codex" && chat.fastMode ? ["Fast"] : []),
+                ];
+                return details.length === 0 ? "" : `（${details.join("・")}）`;
+              })()}
             </dd>
             <dt className="text-muted-foreground">環境</dt>
             <dd className="min-w-0 break-words">
