@@ -137,7 +137,9 @@ test("Codex の入力欄とコマンドパレットで Fast モードをオン�
   await expect(fastSwitch).toHaveAttribute("aria-checked", "true");
 
   // セッション詳細にも Fast が表示される
-  await main.getByRole("button", { name: "セッション詳細" }).click();
+  await page
+    .getByRole("button", { name: "セッション詳細", exact: true })
+    .click();
   const details = page.getByRole("complementary", { name: "セッション詳細" });
   await expect(details).toContainText("gpt-test（Fast）");
   await details.getByRole("button", { name: "セッション詳細を閉じる" }).click();
