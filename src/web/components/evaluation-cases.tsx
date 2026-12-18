@@ -709,7 +709,9 @@ export const EvaluationCaseList = ({
       (item) =>
         supportsEvaluationReplay(item.agent) &&
         (!current || !failedOnly || failed.includes(item.id)),
-    ).length ?? 0) * (current?.defaultRepeat ?? Number(batchCount));
+    ).length ?? 0) *
+    (current?.defaultRepeat ?? Number(batchCount)) *
+    Math.max(1, current?.plan.candidates.length ?? 0);
   const runBatch = async () => {
     setBatchStarting(true);
     setBatchOutcome(undefined);
@@ -1016,7 +1018,10 @@ export const EvaluationCaseList = ({
                 </label>
               )}
               <p className="text-muted-foreground text-sm">
-                {visible.some((i) => i.agent === "claude-code") && (
+                {(current?.plan.candidates.length
+                  ? current.plan.candidates
+                  : visible
+                ).some((i) => i.agent === "claude-code") && (
                   <>
                     Claude Code にも試行の履歴が残ります。
                     <br />

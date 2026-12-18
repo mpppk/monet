@@ -424,3 +424,78 @@ test("評価の実行で版・試行・採点を保存し、前回の不合格�
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("回答候補を並行実行して候補順で保存し、利用枠に達したら中断する", async () => {
+  const { db } = Result.unwrap(openDatabase(":memory:"));
+  const repository = createEvaluationCaseRepository(db);
+  const entry = Result.unwrap(
+    repository.create(null, { name: "担当者", expected: "氏名", snapshot }),
+  );
+  const judge = { judgeAgent: "claude-code" as const, judgeModel: "haiku" };
+  const set = Result.unwrap(
+    repository.sets.create({
+      name: "候補",
+      description: "",
+      environmentId: null,
+      ...judge,
+      defaultRepeat: 1,
+      plan: {
+        candidates: [
+          { agent: "claude-code", model: "sonnet", effort: "default" },
+          { agent: "codex", model: "gpt-test", effort: "high" },
+        ],
+        minRate: null,
+        concurrency: 2,
+      },
+    }),
+  );
+  let calls = 0,
+    active = 0,
+    peak = 0;
+  const runs = createEvaluationRuns({
+    repository: createEvaluationRunRepository(db),
+    generate: async (e, _, effort) => {
+      calls++;
+      active++;
+      peak = Math.max(peak, active);
+      if (calls > 2) throw new Error("HTTP 429");
+      if (e.snapshot.context.agent === "claude-code") await Bun.sleep(25);
+      active--;
+      return [e.snapshot.context.agent, e.snapshot.context.model, effort].join(
+        "/",
+      );
+    },
+    judge: async () => JSON.stringify({ passed: true, reason: "一致" }),
+  });
+  const start = (concurrency: number) =>
+    Result.unwrap(
+      runs.startMany([{ entry, cwd: "." }], 1, judge, {
+        ...set,
+        plan: { ...set.plan, concurrency },
+      }),
+    )[0];
+  const first = start(2);
+  if (!first?.batchId) throw new Error();
+  await waitFor(
+    () => Result.unwrap(runs.list(entry.id))[0]?.status === "done",
+    3000,
+  );
+  expect(peak).toBe(2);
+  const batch = Result.unwrap(runs.batch(first.batchId));
+  expect(batch?.runs[0]?.trials.map((t) => t.attempt.answer)).toEqual([
+    "claude-code/sonnet/default",
+    "codex/gpt-test/high",
+  ]);
+  expect(batch?.settings.plan).toEqual(set.plan);
+  expect(Result.unwrap(repository.get(entry.id))?.snapshot.context.model).toBe(
+    "haiku",
+  );
+  const last = start(1);
+  if (!last?.batchId) throw new Error();
+  await waitFor(
+    () => Result.unwrap(runs.list(entry.id))[0]?.status === "interrupted",
+    3000,
+  );
+  expect(calls).toBe(3);
+  expect(Result.unwrap(runs.batch(last.batchId))?.status).toBe("interrupted");
+});

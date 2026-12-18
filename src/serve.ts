@@ -326,7 +326,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           modelId: string,
           model: LanguageModel,
           options: {
-            reasoning?: "none";
+            reasoning?: "none" | "low" | "medium" | "high" | "xhigh";
             timeoutMs?: number;
             agent?: AgentId;
             providerOptions?: Parameters<
@@ -336,6 +336,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         ) =>
         async (prompt: string, scope?: UsageScope) => {
           const result = await generateText({
+            ...(kind === "evaluation-replay" || kind === "evaluation-judge"
+              ? { maxRetries: 0 }
+              : {}),
             model,
             prompt,
             ...(options.reasoning === undefined
@@ -1202,6 +1205,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           },
         ),
       );
+      const evaluationLimit = (info: SDKRateLimitInfo) => {
+        onRateLimit(info);
+        if (info.status === "rejected")
+          throw new Error("evaluation rate limit");
+      };
       const trialModel = (
         cwd: string,
         snapshot: Parameters<typeof createEvaluationTools>[1],
@@ -1212,6 +1220,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           ...providerSettings,
           ...EVALUATION_MODEL_SETTINGS,
           persistSession: true,
+          onRateLimit: evaluationLimit,
           systemPrompt: REPLAY_INSTRUCTIONS,
           maxTurns: 10,
           mcpServers: {
@@ -1242,14 +1251,20 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             )(question);
             return reply.text;
           },
-          generate: (entry, cwd) => {
+          generate: (entry, cwd, effort) => {
             const calls: EvaluationCall[] = [];
             const replay = async (model: LanguageModel) => {
               const output = await generateWithModel(
                 "evaluation-replay",
                 modelId,
                 model,
-                { agent, timeoutMs: 120000 },
+                {
+                  agent,
+                  timeoutMs: 120000,
+                  ...(effort && effort !== "default"
+                    ? { reasoning: effort }
+                    : {}),
+                },
               )(evaluationReplayPrompt(entry));
               return {
                 ...output,
@@ -1300,6 +1315,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
                   : createClaudeCode({
                       ...providerSettings,
                       ...EVALUATION_MODEL_SETTINGS,
+                      onRateLimit: evaluationLimit,
                       systemPrompt: JUDGE_INSTRUCTIONS,
                       maxTurns: 1,
                     })(id);

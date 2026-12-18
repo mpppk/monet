@@ -166,6 +166,25 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   ).toHaveCount(2);
   await pair.getByRole("button", { name: "ツール呼び出し" }).click();
   await pair.getByRole("button", { name: "閉じる" }).click();
+  await list.getByRole("button", { name: "セットを編集" }).click();
+  const plan = page.getByRole("dialog", { name: "セットを編集" });
+  await plan.getByRole("button", { name: "候補を追加" }).click();
+  await plan.getByLabel("回答モデル 1").fill("haiku");
+  await plan.getByRole("button", { name: "候補を追加" }).click();
+  await plan.getByLabel("回答 AI 2").selectOption("codex");
+  await plan.getByLabel("回答モデル 2").fill("gpt-test");
+  await plan.getByLabel("同時実行数").fill("2");
+  await plan.getByRole("button", { name: "保存" }).click();
+  await expect(list.getByText(/回答 2 回・採点 2 回/)).toBeVisible();
+  await list.getByRole("button", { name: "まとめて再実行" }).click();
+  await list.getByRole("button", { name: /完了.*gpt-test/ }).click();
+  await expect(
+    list
+      .getByRole("region", { name: "候補の比較" })
+      .getByText(/codex.*gpt-test/),
+  ).toBeVisible();
+  await finished.last().click();
+  await expect(list.getByRole("region", { name: "候補の比較" })).toHaveCount(0);
   await list.getByRole("button", { name: "セットを削除" }).click();
   await page.getByRole("button", { name: "評価セットを削除" }).click();
   const remove = list.getByRole("button", {

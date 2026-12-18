@@ -321,7 +321,7 @@ export const EvaluationRunDetails = ({
                         {trial && (
                           <>
                             <p className="my-2 text-xs text-muted-foreground">
-                              所要時間{" "}
+                              {trial.agent} / {trial.model} ・ 所要時間{" "}
                               {trial.durationMs == null
                                 ? "未取得"
                                 : trial.durationMs + " ms"}{" "}
