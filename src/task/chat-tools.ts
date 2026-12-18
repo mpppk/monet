@@ -157,28 +157,25 @@ export const createGlobalTaskToolHandlers = (
         Result.map(readTaskText),
       ),
 
-    /**
-     * 未所属のスレッドから、task_id を指定して既存タスクの名前・状態・進捗メモ・完了期限を更新する（#614）。
-     * 最後に書いた経路（source: "chat", chatId）と書き手（edited_by）も記録する（#593）。
-     */
-    updateTask: (input: {
-      task_id: string;
-      name?: string | undefined;
-      status?: Parameters<typeof handlers.updateTask>[0]["status"];
-      progress_note?: string | undefined;
-      due_date?: string | null | undefined;
-      edited_by?: string | undefined;
-      reason?: string | undefined;
-    }): Result.Result<string, DesktopToolError> =>
-      handlers.updateTask({
-        task_id: input.task_id,
-        name: input.name,
-        status: input.status,
-        progress_note: input.progress_note,
-        due_date: input.due_date,
-        edited_by: input.edited_by,
-        reason: input.reason,
-      }),
+    updateTask: (
+      input: Omit<Parameters<typeof handlers.updateTask>[0], "tags">,
+    ): Result.Result<string, DesktopToolError> => {
+      const target = input.task_id?.trim() || taskId;
+      if (!target)
+        return Result.fail(
+          new DesktopToolInputError({
+            reason: "list_tasks で task_id を確かめてください。",
+          }),
+        );
+      if (input.description !== undefined && target !== taskId)
+        return Result.fail(
+          new DesktopToolInputError({
+            reason:
+              "description を変更できるのは、この会話が属するタスクだけです。",
+          }),
+        );
+      return handlers.updateTask({ ...input, task_id: target });
+    },
 
     /**
      * タスクを作る。タスクに属する会話で環境（environment_id・directory）を省いたら、その会話のタスクと
@@ -609,6 +606,8 @@ const readTaskTool = (handlers: GlobalTaskToolHandlers) =>
   );
 
 /** monet 全体のタスクを一覧・作成・読むツール（#436・#497）。 */
+const moveEnvironmentHint =
+  "移動先の environment_id は list_environments で確かめ、不明なら候補を利用者に示して確認する。";
 const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
   tool(
     "list_tasks",
@@ -654,11 +653,12 @@ const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
     ? [
         tool(
           "update_tasks",
-          "利用者が明示的に求めたときに複数のタスクを更新し、要素ごとの成否を返す。各要素に list_tasks で確かめた task_id を指定でき、省略するとこの会話が属するタスクを更新する。",
+          "利用者が明示的に求めたときに複数のタスクを更新し、要素ごとの成否を返す。各要素に list_tasks で確かめた task_id を指定でき、省略するとこの会話が属するタスクを更新する。" +
+            moveEnvironmentHint,
           {
             tasks: z.array(
               updateTasksFields.tasks.element
-                .omit({ environment_id: true, tags: true })
+                .omit({ tags: true })
                 .extend({ task_id: z.string().optional() }),
             ),
           },
@@ -669,6 +669,7 @@ const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
         tool(
           "update_task",
           [
+            moveEnvironmentHint,
             "task_id を指定して、既存のタスクの名前・状態・進捗メモ・完了期限を更新する。指定した項目だけを変える。",
             "task_id は list_tasks で確かめたものを使い、利用者が明示的に求めたときだけ実行する。",
           ].join(""),
@@ -677,6 +678,7 @@ const globalTaskTools = (handlers: GlobalTaskToolHandlers, inTask: boolean) => [
               .string()
               .min(1)
               .describe("更新するタスクの task_id（list_tasks で確かめる）"),
+            environment_id: updateTaskFields.environment_id,
             name: updateTaskFields.name,
             status: updateTaskFields.status,
             progress_note: updateTaskFields.progress_note,
@@ -803,6 +805,7 @@ export const createChatTaskMcpServer = (
               source: "chat",
               chatId: scope.chatId,
             }),
+            (args) => toCallToolResult(global.updateTask(args)),
           )),
       ...globalTaskTools(global, scope.taskId !== null),
       ...(deps.evaluationContext && scope.chatId
