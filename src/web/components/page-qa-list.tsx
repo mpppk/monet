@@ -2,12 +2,15 @@ import {
   ChevronRight,
   MessageCircleQuestion,
   MessagesSquare,
+  Trash2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { WikiPageDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
+import { Button } from "./ui/button.tsx";
+import { Dialog } from "./ui/dialog.tsx";
 import {
   useNoteTerms,
   type WikiNoteTerms,
@@ -58,17 +61,36 @@ export const PageQaList = ({
   const [qas, setQas] = useState<Qa[]>([]);
   /** 回答を開いている Q&A の id。 */
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [deleting, setDeleting] = useState<Qa | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // 削除前の読み込みが遅れて返ってきても、消した項目を再表示しない。
+  const removed = useRef(new Set<string>());
+  const remove = async (qaId: string) => {
+    setBusy(true);
+    try {
+      await api.wiki.deleteQa({ taskId, pageId, qaId });
+      removed.current.add(qaId);
+      setQas((current) => current.filter((qa) => qa.id !== qaId));
+      setDeleting(null);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
   const count = useRef(0);
   count.current = qas.length;
   const { termMatcher, termsContext } = useNoteTerms(terms, pageId);
 
   useEffect(() => {
     let active = true;
+    setDeleting(null);
     setQas([]);
     setExpanded(new Set());
     api.wiki.qas({ taskId, pageId }).then(
       (loaded) => {
-        if (active) setQas(loaded);
+        if (active) setQas(loaded.filter((qa) => !removed.current.has(qa.id)));
       },
       () => {
         // 読み込めなくてもページは読める
@@ -90,7 +112,8 @@ export const PageQaList = ({
       times++;
       const loaded = await api.wiki.qas({ taskId, pageId }).catch(() => null);
       if (!active) return;
-      if (loaded !== null) setQas(loaded);
+      if (loaded !== null)
+        setQas(loaded.filter((qa) => !removed.current.has(qa.id)));
       if ((loaded === null || loaded.length === before) && times < POLL_TIMES) {
         timer = setTimeout(() => void poll(), POLL_MS);
       }
@@ -169,16 +192,31 @@ export const PageQaList = ({
                         <span className="text-muted-foreground">A.</span>
                         {text(qa, qa.answer)}
                       </div>
-                      {onOpenAnswer !== undefined && (
+                      <div className="flex items-center gap-3">
+                        {onOpenAnswer !== undefined && (
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1 self-start text-primary text-xs underline-offset-2 hover:underline"
+                            onClick={() =>
+                              onOpenAnswer(qa.chatId, qa.messageId)
+                            }
+                          >
+                            <MessagesSquare className="size-3.5" aria-hidden />
+                            元のスレッドを開く
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="inline-flex items-center gap-1 self-start text-primary text-xs underline-offset-2 hover:underline"
-                          onClick={() => onOpenAnswer(qa.chatId, qa.messageId)}
+                          className="ml-auto inline-flex items-center gap-1 text-muted-foreground text-xs hover:text-destructive"
+                          onClick={() => {
+                            setFailed(false);
+                            setDeleting(qa);
+                          }}
                         >
-                          <MessagesSquare className="size-3.5" aria-hidden />
-                          元のスレッドを開く
+                          <Trash2 className="size-3.5" aria-hidden />
+                          Q&A を削除
                         </button>
-                      )}
+                      </div>
                     </div>
                   )}
                 </li>
@@ -187,6 +225,37 @@ export const PageQaList = ({
           </ul>
         </WikiSelectionArea>
       </WikiTermsContext.Provider>
+      <Dialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open && !busy) setDeleting(null);
+        }}
+        title="この Q&A を削除しますか？"
+        description="削除すると元に戻せません。元の会話と回答は残ります。"
+      >
+        <p className="text-sm wrap-anywhere">{deleting?.question}</p>
+        {failed && (
+          <p role="alert" className="text-destructive text-sm">
+            Q&A を削除できませんでした。
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => setDeleting(null)}
+          >
+            キャンセル
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={busy}
+            onClick={() => deleting && void remove(deleting.id)}
+          >
+            削除
+          </Button>
+        </div>
+      </Dialog>
     </section>
   );
 };

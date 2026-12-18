@@ -12,7 +12,10 @@ import {
   type TaskRepository,
   type TaskWithoutWikiError,
 } from "../db/task-repository.ts";
-import type { WikiRepository } from "../db/wiki-repository.ts";
+import {
+  WikiPageQaNotFoundError,
+  type WikiRepository,
+} from "../db/wiki-repository.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import { type WikiPageReader, WikiPageUnavailableError } from "./context.ts";
 import {
@@ -140,12 +143,6 @@ export class AnswerNotFoundError extends ErrorFactory({
   name: "AnswerNotFoundError",
   message: (fields) => `Assistant message not found: ${fields.messageId}`,
   fields: ErrorFactory.fields<{ messageId: string }>(),
-}) {}
-
-export class WikiPageQaNotFoundError extends ErrorFactory({
-  name: "WikiPageQaNotFoundError",
-  message: (fields) => `Q&A not found: ${fields.qaId}`,
-  fields: ErrorFactory.fields<{ qaId: string }>(),
 }) {}
 
 export class InvalidPageTermError extends ErrorFactory({
