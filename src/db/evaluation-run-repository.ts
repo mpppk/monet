@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type {
   EvaluationAttempt,
   EvaluationGeneration,
@@ -40,18 +40,41 @@ function finishBatch(tx: Pick<Db, "select" | "update">, batchId: string) {
 
 export const createEvaluationRunRepository = (db: Db) => ({
   batches: (environmentId: string | null) =>
-    run(() =>
-      db
+    run(() => {
+      const scope =
+        environmentId === null
+          ? isNull(batches.environmentId)
+          : eq(batches.environmentId, environmentId);
+      const rows = db
+        .select({
+          batchId: batches.id,
+          caseId: evaluationRuns.caseId,
+          status: evaluationRuns.status,
+          requested: evaluationRuns.requested,
+          passed: sql<number>`count(case when ${scores.passed}=1 then 1 end)`,
+          total: sql<number>`count(${trialsTable.id})`,
+        })
+        .from(batches)
+        .innerJoin(evaluationRuns, eq(evaluationRuns.batchId, batches.id))
+        .leftJoin(trialsTable, eq(trialsTable.runId, evaluationRuns.id))
+        .leftJoin(scores, eq(scores.attemptId, trialsTable.id))
+        .where(scope)
+        .groupBy(evaluationRuns.id)
+        .all();
+      const groups = new Map<string, typeof rows>();
+      for (const row of rows) {
+        const group = groups.get(row.batchId) ?? [];
+        group.push(row);
+        groups.set(row.batchId, group);
+      }
+      return db
         .select()
         .from(batches)
-        .where(
-          environmentId === null
-            ? isNull(batches.environmentId)
-            : eq(batches.environmentId, environmentId),
-        )
-        .orderBy(desc(batches.createdAt))
-        .all(),
-    ),
+        .where(scope)
+        .orderBy(desc(batches.createdAt), desc(batches.id))
+        .all()
+        .map((batch) => ({ ...batch, results: groups.get(batch.id) ?? [] }));
+    }),
   batch: (id: string) =>
     run(() => {
       const batch = db.select().from(batches).where(eq(batches.id, id)).get();
@@ -233,6 +256,20 @@ export const createEvaluationRunRepository = (db: Db) => ({
           .run();
         if (batchId) finishBatch(tx, batchId);
       }),
+    ),
+  trialDetails: (caseId: string) =>
+    run(() =>
+      db
+        .select({
+          id: trialsTable.id,
+          toolCalls: trialsTable.toolCalls,
+          durationMs: trialsTable.durationMs,
+          usage: trialsTable.usage,
+        })
+        .from(trialsTable)
+        .innerJoin(evaluationRuns, eq(trialsTable.runId, evaluationRuns.id))
+        .where(eq(evaluationRuns.caseId, caseId))
+        .all(),
     ),
   list: (caseId: string) =>
     run(() =>

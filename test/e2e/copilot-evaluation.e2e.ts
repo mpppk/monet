@@ -53,9 +53,9 @@ test("GitHub Copilot のケースを個別・一括で再実行する（#721）"
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   await palette.getByRole("combobox").fill("評価ケースを開く");
   await palette.getByRole("option", { name: "評価ケースを開く" }).click();
-  const list = page.getByRole("dialog", { name: "評価ケース", exact: true });
+  const list = page.getByRole("main", { name: "評価ケース", exact: true });
   await list.getByRole("button", { name: "Copilot の請求書チェック" }).click();
-  const detail = page.getByRole("dialog", {
+  const detail = page.getByRole("region", {
     name: "Copilot の請求書チェック",
   });
   await detail.getByRole("spinbutton", { name: "再実行の回数" }).fill("1");

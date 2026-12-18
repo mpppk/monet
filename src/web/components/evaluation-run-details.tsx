@@ -2,18 +2,19 @@ import { useEffect, useState } from "react";
 import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
-import { Dialog } from "./ui/dialog.tsx";
 
 type EvaluationApi = ApiClient["evaluationCases"];
 type History = Awaited<ReturnType<EvaluationApi["runs"]>>;
 type Case = Awaited<ReturnType<EvaluationApi["list"]>>[number];
 
 export const EvaluationRunDetails = ({
+  batchId,
   onOpenSource,
   api,
   item,
   onClose,
 }: {
+  batchId?: string | undefined;
   onOpenSource: (chatId: string, answerId: string) => void;
   api: EvaluationApi;
   item: Case;
@@ -80,14 +81,11 @@ export const EvaluationRunDetails = ({
     started !== undefined && !history?.runs.some(({ id }) => id === started);
   const busy = starting || running || waiting;
   return (
-    <Dialog
-      open
-      title={item.name}
-      className="max-w-2xl"
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
+    <section aria-label={item.name} className="grid gap-3 break-words">
+      <h2 className="font-semibold">{item.name}</h2>
+      <p className="text-xs text-muted-foreground">
+        {item.agent} / {history?.model}
+      </p>
       <p className="text-muted-foreground text-sm">{item.expected}</p>
       {history?.source === null ? (
         <p className="text-sm text-muted-foreground">
@@ -110,6 +108,32 @@ export const EvaluationRunDetails = ({
       {history !== undefined && (
         <details className="rounded-md border p-3 text-sm">
           <summary className="cursor-pointer">保存した質問と回答</summary>
+          {history.prior.length > 0 && (
+            <>
+              <p className="mt-2 font-medium">前の会話</p>
+              <pre className="whitespace-pre-wrap break-all">
+                {history.prior
+                  .map(
+                    (m) =>
+                      m.role +
+                      " ・ " +
+                      m.text +
+                      (m.tools.length
+                        ? "\n" + JSON.stringify(m.tools, null, 2)
+                        : ""),
+                  )
+                  .join("\n")}
+              </pre>
+            </>
+          )}
+          {history.questionTools.length > 0 && (
+            <>
+              <p className="mt-2 font-medium">ツールの結果</p>
+              <pre className="whitespace-pre-wrap break-all">
+                {JSON.stringify(history.questionTools, null, 2)}
+              </pre>
+            </>
+          )}
           <p className="mt-2 font-medium">質問</p>
           <p className="break-words whitespace-pre-wrap">{history.question}</p>
           <p className="mt-2 font-medium">修正前の回答</p>
@@ -217,73 +241,104 @@ export const EvaluationRunDetails = ({
       )}
       {(history?.runs.length ?? 0) > 0 && (
         <ol aria-label="実行履歴" className="grid gap-2">
-          {history?.runs.map((run) => {
-            const passed = run.attempts.filter(
-              (attempt) => "passed" in attempt && attempt.passed,
-            ).length;
-            const errors = run.attempts.filter(
-              (attempt) => "error" in attempt,
-            ).length;
-            return (
-              <li key={run.id} className="rounded-md border p-3 text-sm">
-                <div className="flex flex-wrap justify-between gap-2">
-                  <time dateTime={run.createdAt.toISOString()}>
-                    {run.createdAt.toLocaleString()}
-                  </time>
-                  <span role="status" className="font-medium">
-                    {passed} / {run.requested} 件合格
-                    {run.status === "running"
-                      ? "（再実行中）"
-                      : run.status === "interrupted"
-                        ? "（中断）"
-                        : ""}
-                  </span>
-                </div>
-                <p className="text-muted-foreground">
-                  コミット{" "}
-                  {run.gitCommit === null ? (
-                    "不明"
-                  ) : (
-                    <code title={run.gitCommit}>
-                      {run.gitCommit.slice(0, 12)}
-                    </code>
-                  )}
-                  {errors > 0 && ` ・ エラー ${errors} 件`}
-                </p>
-                <p className="text-muted-foreground">
-                  採点 {run.judgeAgent} / {run.judgeModel}
-                </p>
-                {run.expected !== item.expected && (
-                  <p className="mt-1 text-muted-foreground">
-                    実行時の評価基準 {run.expected}
-                  </p>
-                )}
-                {run.attempts.map((attempt, index) => (
-                  <details key={attempt.id} className="mt-2 border-t pt-2">
-                    <summary className="cursor-pointer">
-                      再実行 {index + 1} ・{" "}
-                      {"error" in attempt
-                        ? "エラー"
-                        : attempt.passed
-                          ? "合格"
-                          : "不合格"}
-                    </summary>
-                    <p className="mt-2 break-words whitespace-pre-wrap">
-                      {"error" in attempt ? attempt.error : attempt.reason}
-                    </p>
-                    {attempt.answer !== "" && (
-                      <>
-                        <p className="mt-2 font-medium">回答</p>
-                        <p className="break-words whitespace-pre-wrap">
-                          {attempt.answer}
-                        </p>
-                      </>
+          {history?.runs
+            .filter((run) => !batchId || started || run.batchId === batchId)
+            .map((run) => {
+              const passed = run.attempts.filter(
+                (attempt) => "passed" in attempt && attempt.passed,
+              ).length;
+              const errors = run.attempts.filter(
+                (attempt) => "error" in attempt,
+              ).length;
+              return (
+                <li key={run.id} className="rounded-md border p-3 text-sm">
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <time dateTime={run.createdAt.toISOString()}>
+                      {run.createdAt.toLocaleString()}
+                    </time>
+                    <span role="status" className="font-medium">
+                      {passed} / {run.requested} 件合格
+                      {run.status === "running"
+                        ? "（再実行中）"
+                        : run.status === "interrupted"
+                          ? "（中断）"
+                          : ""}
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground">
+                    コミット{" "}
+                    {run.gitCommit === null ? (
+                      "不明"
+                    ) : (
+                      <code title={run.gitCommit}>
+                        {run.gitCommit.slice(0, 12)}
+                      </code>
                     )}
-                  </details>
-                ))}
-              </li>
-            );
-          })}
+                    {errors > 0 && ` ・ エラー ${errors} 件`}
+                  </p>
+                  <p className="text-muted-foreground">
+                    採点 {run.judgeAgent} / {run.judgeModel}
+                  </p>
+                  {run.expected !== item.expected && (
+                    <p className="mt-1 text-muted-foreground">
+                      実行時の評価基準 {run.expected}
+                    </p>
+                  )}
+                  {run.attempts.map((attempt, index) => {
+                    const trial = history.trialDetails.find(
+                      (t) => t.id === attempt.id,
+                    );
+                    return (
+                      <details
+                        open={!!batchId}
+                        key={attempt.id}
+                        className="mt-2 border-t pt-2"
+                      >
+                        <summary className="cursor-pointer">
+                          再実行 {index + 1} ・{" "}
+                          {"error" in attempt
+                            ? "エラー"
+                            : attempt.passed
+                              ? "合格"
+                              : "不合格"}
+                        </summary>
+                        <p className="mt-2 break-words whitespace-pre-wrap">
+                          {"error" in attempt ? attempt.error : attempt.reason}
+                        </p>
+                        {attempt.answer !== "" && (
+                          <>
+                            <p className="mt-2 font-medium">回答</p>
+                            <p className="break-words whitespace-pre-wrap">
+                              {attempt.answer}
+                            </p>
+                          </>
+                        )}
+                        {trial && (
+                          <>
+                            <p className="my-2 text-xs text-muted-foreground">
+                              所要時間{" "}
+                              {trial.durationMs == null
+                                ? "未取得"
+                                : trial.durationMs + " ms"}{" "}
+                              ・ 回答費用{" "}
+                              {trial.usage?.costUsd == null
+                                ? "未取得"
+                                : "$" + trial.usage.costUsd}
+                            </p>
+                            <p>ツール呼び出し {trial.toolCalls.length} 件</p>
+                            {trial.toolCalls.length > 0 && (
+                              <pre className="whitespace-pre-wrap break-all bg-muted text-xs rounded-md p-2">
+                                {JSON.stringify(trial.toolCalls, null, 2)}
+                              </pre>
+                            )}
+                          </>
+                        )}
+                      </details>
+                    );
+                  })}
+                </li>
+              );
+            })}
         </ol>
       )}
       <Button
@@ -294,6 +349,6 @@ export const EvaluationRunDetails = ({
       >
         一覧に戻る
       </Button>
-    </Dialog>
+    </section>
   );
 };

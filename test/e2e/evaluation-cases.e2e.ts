@@ -61,7 +61,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   await palette.getByRole("combobox").fill("評価ケースを開く");
   await palette.getByRole("option", { name: "評価ケースを開く" }).click();
-  const list = page.getByRole("dialog", { name: "評価ケース", exact: true });
+  const list = page.getByRole("main", { name: "評価ケース", exact: true });
   await expect(list.getByText("請求書の宛先確認")).toBeVisible();
   await expect(
     list.getByText("会社Bの宛先を確認し、電話番号を回答に含めない。"),
@@ -75,7 +75,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(list.getByText("請求書の宛先を再確認")).toBeVisible();
 
   await list.getByRole("button", { name: "請求書の宛先を再確認" }).click();
-  const detail = page.getByRole("dialog", { name: "請求書の宛先を再確認" });
+  const detail = page.getByRole("region", { name: "請求書の宛先を再確認" });
   await expect(
     detail.getByRole("spinbutton", { name: "再実行の回数" }),
   ).toHaveValue("3");
@@ -119,6 +119,15 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(detail.getByText("1 / 1 件合格", { exact: true })).toBeVisible();
   await expect(detail.getByText(/採点 claude-code \/ sonnet/)).toBeVisible();
   await detail.getByRole("button", { name: "一覧に戻る" }).click();
+  await page.reload();
+  await expect(
+    list.getByRole("button", { name: /請求書 1/, pressed: true }),
+  ).toBeVisible();
+  await list.getByRole("button", { name: /100% \/ 100%/ }).click();
+  await list
+    .getByRole("button", { name: /請求書の宛先を再確認.*合格/ })
+    .click();
+  await expect(detail.getByText(/所要時間/)).toBeVisible();
   await list.getByRole("button", { name: "セットを削除" }).click();
   await page.getByRole("button", { name: "評価セットを削除" }).click();
   const remove = list.getByRole("button", {
@@ -263,7 +272,7 @@ test("評価ケースは回答時点の Wiki・タスク・コミットを保存
   await page
     .getByRole("button", { name: "参照資料の確認", exact: true })
     .click();
-  const detail = page.getByRole("dialog", { name: "参照資料の確認" });
+  const detail = page.getByRole("region", { name: "参照資料の確認" });
   await detail.getByText("参照資料", { exact: true }).click();
   await expect(
     detail.getByText(/旧窓口は person-b@example\.com です。/),

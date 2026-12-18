@@ -102,6 +102,7 @@ export const createEvaluationRuns = ({
   return {
     list: repository.list,
     batches: repository.batches,
+    trialDetails: repository.trialDetails,
     batch: repository.batch,
     failed: repository.failed,
     startMany,
