@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { AUTO_ALLOWED_TOOLS } from "../../src/chat/approval-broker.ts";
+import {
+  evaluationJudgePrompt,
+  recordedEvaluationTools,
+} from "../../src/chat/evaluation-replay.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
@@ -1061,7 +1065,7 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
     expect((await call(preview, input)).candidates).toHaveLength(2);
     expect(
       (await call(preview, { ...input, chat_id: other.id })).candidates,
-    ).toHaveLength(0);
+    ).toHaveLength(2);
     const selected = { ...input, question_prefix: "確認1" };
     const proposed = await call(preview, selected);
     expect(proposed.replacements[0].original).toBe("test@example.org");
@@ -1103,6 +1107,66 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
     ).toBeDefined();
     expect(await call(remove, deletion)).toEqual({ id: saved.id });
     expect(await call("list_evaluation_cases", {})).toEqual([]);
+    const custom = {
+      history: [{ role: "user", text: "依頼" }],
+      tools: [
+        {
+          toolName: "Read",
+          input: { path: "demo" },
+          output: "test@example.org",
+        },
+      ],
+      conditions: { agent: "codex", model: "demo-model" },
+    };
+    const manual = { ...input, question: "連絡先は？", custom };
+    const checked = await call(preview, manual);
+    expect(checked.replacements[0].original).toBe("test@example.org");
+    const created = await call(save, {
+      ...manual,
+      ...checked,
+      confirmed: true,
+    });
+    const stored = await call("get_evaluation_case", { case_id: created.id });
+    expect(stored.snapshot.manual).toBe(true);
+    expect(stored.snapshot.context.agent).toBe("codex");
+    expect(stored.snapshot.history[0].text).toBe("依頼");
+    expect(JSON.stringify(stored)).not.toContain("test@example.org");
+    const lookup = recordedEvaluationTools(stored.snapshot);
+    expect(lookup("Read", { path: "other" })).toBeUndefined();
+    expect(lookup("Read", { path: "demo" })?.text).toContain(
+      "person-a@example.com",
+    );
+    expect(
+      JSON.parse(evaluationJudgePrompt(stored, "回答")),
+    ).not.toHaveProperty("originalAnswer");
+    const env = unwrap(
+      context.environments.createEnvironment({
+        name: "別環境",
+        directories: ["/tmp"],
+      }),
+    );
+    const foreign = unwrap(
+      chats.createChat({ cwd: "/tmp", environmentId: env.id }),
+    );
+    expect(
+      (await call(preview, { ...input, chat_id: foreign.id })).conversations,
+    ).toEqual([]);
+    const otherAnswer = {
+      ...input,
+      chat_id: other.id,
+      answer_number: 2,
+      custom: { omitAnswer: true, tools: [] },
+    };
+    const checkOther = await call(preview, otherAnswer);
+    const savedOther = await call(save, {
+      ...otherAnswer,
+      ...checkOther,
+      confirmed: true,
+    });
+    const data = await call("get_evaluation_case", { case_id: savedOther.id });
+    expect(data.snapshot.source.chatId).toBe(other.id);
+    expect(data.snapshot.history).toEqual([]);
+    expect(data.snapshot.originalAnswer[0].text).toBe("");
   } finally {
     sqlite.close();
   }

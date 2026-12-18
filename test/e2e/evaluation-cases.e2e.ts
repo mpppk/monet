@@ -284,3 +284,32 @@ test("評価ケースは回答時点の Wiki・タスク・コミットを保存
     contentType: "image/png",
   });
 });
+
+test("手入力の質問とツールを確認して保存する（#908）", async ({ page }) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("評価ケースを開く");
+  await palette.getByRole("option", { name: "評価ケースを開く" }).click();
+  await page.getByRole("button", { name: "ケースを作成", exact: true }).click();
+  await page.getByRole("button", { name: "質問を手入力" }).click();
+  const form = page.getByRole("dialog", { name: "評価ケースに保存" });
+  await form.getByLabel("名前", { exact: true }).fill("架空の宛先");
+  await form.getByLabel("質問", { exact: true }).fill("請求書の宛先は？");
+  await form.getByLabel("本来どうしてほしかったか").fill("社名のみ");
+  await form
+    .getByPlaceholder(/toolName/)
+    .fill(
+      JSON.stringify([
+        { toolName: "Read", input: { path: "test" }, output: "サンプル商事" },
+      ]),
+    );
+  await form.getByRole("button", { name: "置き換え候補を確認" }).click();
+  await expect(form.getByLabel("元の語 1")).toHaveValue("サンプル商事");
+  await form.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByText("手入力あり")).toBeVisible();
+  await page.getByRole("button", { name: "架空の宛先" }).click();
+  await page.getByText("保存した質問と回答").click();
+  await expect(page.getByText("なし（期待値で採点）")).toBeVisible();
+});

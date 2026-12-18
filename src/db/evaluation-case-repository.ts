@@ -17,6 +17,7 @@ export const createEvaluationCaseRepository = (db: Db) => ({
         .select({
           id: evaluationCases.id,
           name: evaluationCases.name,
+          manual: sql<number>`coalesce(json_extract(${evaluationCases.snapshot}, '$.manual'),0)`,
           expected: evaluationCases.expected,
           agent: sql<AgentId>`json_extract(${evaluationCases.snapshot}, '$.context.agent')`,
           updatedAt: evaluationCases.updatedAt,
