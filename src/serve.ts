@@ -34,6 +34,7 @@ import {
   createCopilotEvaluationModel,
   createEvaluationTools,
   EVALUATION_MODEL_SETTINGS,
+  type EvaluationCall,
   evaluationReplayPrompt,
   JUDGE_INSTRUCTIONS,
   REPLAY_INSTRUCTIONS,
@@ -220,7 +221,11 @@ import {
 } from "./task/thread-requests.ts";
 import { createTaskRetitler, TASK_RETITLE_SETTINGS } from "./task/title.ts";
 import type { UsageKind, UsageScope } from "./usage/kinds.ts";
-import { createUsageRecorder, USAGE_RETENTION_MS } from "./usage/recorder.ts";
+import {
+  amountOfUsage,
+  createUsageRecorder,
+  USAGE_RETENTION_MS,
+} from "./usage/recorder.ts";
 import { version } from "./version.ts";
 import index from "./web/index.html";
 import { createTermPageWriter } from "./wiki/auto-terms.ts";
@@ -355,6 +360,34 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           });
           return {
             text: result.text,
+            turns: metadata?.numTurns ?? result.steps.length,
+            usage:
+              amountOfUsage(result.totalUsage, metadata?.costUsd ?? null) ??
+              null,
+            toolCalls:
+              kind === "evaluation-replay"
+                ? result.steps.flatMap((step) =>
+                    step.toolCalls.map((call) => {
+                      const response = step.content.find(
+                        (part) =>
+                          (part.type === "tool-result" ||
+                            part.type === "tool-error") &&
+                          part.toolCallId === call.toolCallId,
+                      );
+                      return {
+                        name: call.toolName,
+                        input: call.input,
+                        output:
+                          response?.type === "tool-result"
+                            ? response.output
+                            : response?.type === "tool-error"
+                              ? String(response.error)
+                              : null,
+                        error: response?.type === "tool-error",
+                      };
+                    }),
+                  )
+                : [],
             model: resolveRecommendationModelId({
               modelUsage: metadata?.modelUsage,
               responseModelId: result.response?.modelId,
@@ -1170,27 +1203,40 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         runs: createEvaluationRuns({
           repository: createEvaluationRunRepository(db),
           generate: (entry, cwd) => {
+            const calls: EvaluationCall[] = [];
+            const replay = async (model: LanguageModel) => {
+              const output = await generateWithModel(
+                "evaluation-replay",
+                modelId,
+                model,
+                { agent, timeoutMs: 120000 },
+              )(evaluationReplayPrompt(entry));
+              return {
+                ...output,
+                toolCalls: calls.length ? calls : output.toolCalls,
+              };
+            };
             const { agent, model: modelId } = entry.snapshot.context;
             if (agent === "codex") {
-              const model = createCodexEvaluationModel(cwd, entry.snapshot, {
-                spawn: spawnCodexAppServer(codexPath ?? "codex"),
-                clientVersion: version,
-              });
-              return generateWith("evaluation-replay", modelId, model, {
-                agent,
-                timeoutMs: 120_000,
-              })(evaluationReplayPrompt(entry));
+              const model = createCodexEvaluationModel(
+                cwd,
+                entry.snapshot,
+                {
+                  spawn: spawnCodexAppServer(codexPath ?? "codex"),
+                  clientVersion: version,
+                },
+                calls,
+              );
+              return replay(model);
             }
             if (agent === "copilot") {
               const model = createCopilotEvaluationModel(
                 cwd,
                 entry.snapshot,
                 () => createCopilotClient(copilotPath ?? "copilot"),
+                calls,
               );
-              return generateWith("evaluation-replay", modelId, model, {
-                agent,
-                timeoutMs: 120_000,
-              })(evaluationReplayPrompt(entry));
+              return replay(model);
             }
             const model = createClaudeCode({
               ...providerSettings,
@@ -1198,7 +1244,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               systemPrompt: REPLAY_INSTRUCTIONS,
               maxTurns: 10,
               mcpServers: {
-                evaluation: createEvaluationTools(cwd, entry.snapshot),
+                evaluation: createEvaluationTools(cwd, entry.snapshot, calls),
               },
               canUseTool: async (name) =>
                 name.startsWith("mcp__evaluation__")
@@ -1208,9 +1254,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
                       message: "評価の再実行中はこのツールを実行できません。",
                     },
             })(modelId);
-            return generateWith("evaluation-replay", modelId, model, {
-              timeoutMs: 120_000,
-            })(evaluationReplayPrompt(entry));
+            return replay(model);
           },
           judge: (prompt, { judgeAgent: agent, judgeModel: id }) => {
             const model =

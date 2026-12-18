@@ -960,13 +960,10 @@ const requireEvaluationRuns = (context: RouterContext) => {
   return runs;
 };
 
-const startEvaluation = async (
+const evaluationJob = async (
   context: RouterContext,
   entry: EvaluationCaseRow,
-  count: number,
-  judge?: EvaluationJudge,
 ) => {
-  const runs = requireEvaluationRuns(context);
   const { cwd } = entry.snapshot.context;
   const environment =
     entry.environmentId === null
@@ -978,7 +975,30 @@ const startEvaluation = async (
   const directory = isDirectoryOnDisk(cwd)
     ? cwd
     : (environment?.directories[0] ?? cwd);
-  return unwrapForOrpc(runs.start(entry, directory, count, judge), ERROR_CODES);
+  return { entry, cwd: directory };
+};
+const startGroup = async (
+  context: RouterContext,
+  entries: EvaluationCaseRow[],
+  count: number,
+  judge?: EvaluationJudge,
+  set?: { id: string; name: string },
+) => {
+  const supported = entries.filter((entry) =>
+    supportsEvaluationReplay(entry.snapshot.context.agent),
+  );
+  const jobs = await Promise.all(
+    supported.map((entry) => evaluationJob(context, entry)),
+  );
+  const rows = await unwrapForOrpc(
+    requireEvaluationRuns(context).startMany(jobs, count, judge, set),
+    ERROR_CODES,
+  );
+  return {
+    started: rows.length,
+    busy: jobs.length - rows.length,
+    unsupported: entries.length - jobs.length,
+  };
 };
 
 const rawEvaluationSource = async (
@@ -1491,34 +1511,66 @@ const evaluationSetsRouter = {
   }),
   addCases: setCasesProcedure(true),
   removeCases: setCasesProcedure(false),
-  run: base.input(setIdInput).handler(async ({ context, input }) => {
-    const set = await unwrapForOrpc(
-      evaluationServices(context).repository.sets.get(input.id),
-      ERROR_CODES,
-    );
-    if (!set)
-      throw new ORPCError("NOT_FOUND", { message: "評価セットがありません。" });
-    let started = 0,
-      busy = 0,
-      unsupported = 0;
-    for (const entry of set.entries) {
-      if (!supportsEvaluationReplay(entry.snapshot.context.agent))
-        unsupported++;
-      else if (
-        await startEvaluation(context, entry, set.defaultRepeat, {
-          judgeAgent: set.judgeAgent,
-          judgeModel: set.judgeModel,
-        })
-      )
-        started++;
-      else busy++;
-    }
-    return { started, busy, unsupported };
-  }),
+  failed: base
+    .input(setIdInput)
+    .handler(({ context, input }) =>
+      unwrapForOrpc(
+        requireEvaluationRuns(context).failed(input.id),
+        ERROR_CODES,
+      ),
+    ),
+  run: base
+    .input(setIdInput.extend({ failedOnly: z.boolean().optional() }))
+    .handler(async ({ context, input }) => {
+      const set = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.get(input.id),
+        ERROR_CODES,
+      );
+      if (!set)
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価セットがありません。",
+        });
+      const failed = input.failedOnly
+        ? new Set(
+            await unwrapForOrpc(
+              requireEvaluationRuns(context).failed(input.id),
+              ERROR_CODES,
+            ),
+          )
+        : undefined;
+      return startGroup(
+        context,
+        set.entries.filter((e) => !failed || failed.has(e.id)),
+        set.defaultRepeat,
+        { judgeAgent: set.judgeAgent, judgeModel: set.judgeModel },
+        { id: set.id, name: set.name },
+      );
+    }),
 };
 
 export const router = {
   evaluationSets: evaluationSetsRouter,
+  evaluationBatches: {
+    list: base
+      .input(z.object({ environmentId: z.string().nullable() }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          requireEvaluationRuns(context).batches(input.environmentId),
+          ERROR_CODES,
+        ),
+      ),
+    get: base.input(setIdInput).handler(async ({ context, input }) => {
+      const batch = await unwrapForOrpc(
+        requireEvaluationRuns(context).batch(input.id),
+        ERROR_CODES,
+      );
+      if (!batch)
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価の実行がありません。",
+        });
+      return batch;
+    }),
+  },
   mobile: base.input(mobileCommand).handler(({ context, input }) => {
     if (!context.mobile) throw new ORPCError("FORBIDDEN");
     return context.mobile.manage(input);
@@ -3257,7 +3309,7 @@ export const router = {
         if (loaded.value.agent === "codex") {
           throw new ORPCError("BAD_REQUEST", {
             message:
-              "自動コンパクションは Claude Code と GitHub Copilot の会話で利用できます。",
+              "自動コンパクションは Claude Code、Codex、GitHub Copilot の会話で利用できます。",
           });
         }
         const saved = await unwrapForOrpc(
@@ -4193,7 +4245,11 @@ export const router = {
             message:
               "再実行は Claude Code と GitHub Copilot の会話に対応しています。",
           });
-        const started = await startEvaluation(context, entry, input.count);
+        const { cwd } = await evaluationJob(context, entry);
+        const started = await unwrapForOrpc(
+          requireEvaluationRuns(context).start(entry, cwd, input.count),
+          ERROR_CODES,
+        );
         if (started === undefined)
           throw new ORPCError("CONFLICT", {
             message: "この評価ケースは再実行中です。",
@@ -4213,22 +4269,10 @@ export const router = {
           repository.list(input.environmentId),
           ERROR_CODES,
         );
-        let started = 0;
-        let busy = 0;
-        let unsupported = 0;
-        for (const item of cases) {
-          if (!supportsEvaluationReplay(item.agent)) {
-            unsupported++;
-            continue;
-          }
-          const entry = await requireEvaluationCase(context, item.id);
-          if (
-            (await startEvaluation(context, entry, input.count)) === undefined
-          )
-            busy++;
-          else started++;
-        }
-        return { started, busy, unsupported };
+        const entries = await Promise.all(
+          cases.map((item) => requireEvaluationCase(context, item.id)),
+        );
+        return startGroup(context, entries, input.count);
       }),
     list: base
       .input(z.object({ environmentId: z.string().nullable() }))

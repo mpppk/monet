@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -242,7 +243,24 @@ test("0070 より前の評価履歴は Claude Code の Haiku として保持す�
     sqlite.exec(
       "INSERT INTO evaluation_runs(id,case_id,expected,requested,attempts,status,created_at) VALUES('r','c','B',3,'[]','done',1)",
     );
+    sqlite.query("UPDATE evaluation_runs SET attempts=?").run(
+      JSON.stringify([
+        { id: "old", answer: "例", passed: false, reason: "不足" },
+        { id: "err", answer: "", error: "中断" },
+      ]),
+    );
     runMigrations(sqlite);
+    expect(
+      sqlite.query("SELECT passed,reason FROM evaluation_scores").get(),
+    ).toEqual({ passed: 0, reason: "不足" });
+    expect(
+      sqlite
+        .query("SELECT error FROM evaluation_attempts WHERE id='err'")
+        .get(),
+    ).toEqual({ error: "中断" });
+    expect(sqlite.query("SELECT batch_id FROM evaluation_runs").get()).toEqual({
+      batch_id: "r",
+    });
     expect(
       sqlite
         .query(
@@ -257,5 +275,125 @@ test("0070 より前の評価履歴は Claude Code の Haiku として保持す�
     expect(runMigrations(sqlite)).toEqual([]);
   } finally {
     sqlite.close();
+  }
+});
+
+test("評価の実行で版・試行・採点を保存し、前回の不合格とエラーだけを再実行する", async () => {
+  const { db, context, sqlite } = createTestContext();
+  const cwd = await mkdtemp(join(tmpdir(), "monet-version-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd });
+    git("init", "-q");
+    await writeFile(join(cwd, "file name"), "a");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-qm",
+      "initial",
+    );
+    await writeFile(join(cwd, "file name"), "b");
+    await writeFile(join(cwd, "new"), "new");
+    const repository = createEvaluationCaseRepository(db);
+    const runs = createEvaluationRuns({
+      repository: createEvaluationRunRepository(db),
+      generate: async (entry) => {
+        if (entry.name === "error") throw new Error("error");
+        return {
+          text: entry.name,
+          turns: 2,
+          usage: {
+            inputTokens: 8,
+            outputTokens: 3,
+            cacheReadTokens: 0,
+            cacheCreationTokens: 0,
+            costUsd: null,
+          },
+          toolCalls: [
+            {
+              name: "recorded_result",
+              input: { name: "Read", input: { path: "new" } },
+              output: "new",
+            },
+          ],
+        };
+      },
+      judge: async (prompt) =>
+        JSON.stringify({
+          passed: JSON.parse(prompt).answer === "pass",
+          reason: "テスト",
+        }),
+    });
+    context.evaluationCases = {
+      repository,
+      runs,
+      generateEntities: async () => "",
+    };
+    const api = createRouterClient(router, { context });
+    const cases = ["pass", "fail", "error"].map((name, i) =>
+      Result.unwrap(
+        repository.create(null, {
+          name,
+          expected: name,
+          snapshot: {
+            ...snapshot,
+            context: {
+              ...snapshot.context,
+              cwd,
+              agent: i === 0 ? "claude-code" : i === 1 ? "codex" : "copilot",
+            },
+          },
+        }),
+      ),
+    );
+    const { id } = await api.evaluationSets.create({
+      environmentId: null,
+      settings: { name: "全件", defaultRepeat: 1 },
+    });
+    await api.evaluationSets.addCases({ id, caseIds: cases.map((c) => c.id) });
+    expect((await api.evaluationSets.run({ id })).started).toBe(3);
+    const list = () => Result.unwrap(runs.batches(null));
+    await waitFor(() => list()[0]?.status === "done");
+    expect(list()).toHaveLength(1);
+    const batch = await api.evaluationBatches.get({ id: list()[0]?.id ?? "" });
+    expect(batch.runs).toHaveLength(3);
+    expect(batch.finishedAt).toBeInstanceOf(Date);
+    const first = cases[0];
+    if (!first) throw new Error();
+    expect(batch.version[first.id]?.changes.map((c) => c.path).sort()).toEqual([
+      "file name",
+      "new",
+    ]);
+    expect(batch.version[first.id]?.changes[0]?.hash).toMatch(
+      /^[a-f0-9]{40,64}$/,
+    );
+    expect(batch.caseRevisions[0]?.expectedHash).toHaveLength(64);
+    const trial = batch.runs.find((r) => r.caseId === first.id)?.trials[0];
+    expect(trial?.attempt).toMatchObject({
+      turns: 2,
+      usage: { inputTokens: 8, costUsd: null },
+      answer: "pass",
+    });
+    expect(trial?.attempt.toolCalls[0]?.name).toBe("recorded_result");
+    expect(trial?.attempt.durationMs).toBeGreaterThanOrEqual(0);
+    expect(trial?.score?.passed).toBe(true);
+    expect((await api.evaluationSets.failed({ id })).sort()).toEqual(
+      cases
+        .slice(1)
+        .map((c) => c.id)
+        .sort(),
+    );
+    expect(
+      (await api.evaluationSets.run({ id, failedOnly: true })).started,
+    ).toBe(2);
+    await waitFor(() => list()[0]?.status === "done");
+    expect(list()).toHaveLength(2);
+    expect(Result.unwrap(runs.list(first.id))).toHaveLength(1);
+  } finally {
+    sqlite.close();
+    await rm(cwd, { recursive: true, force: true });
   }
 });

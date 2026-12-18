@@ -190,13 +190,16 @@ export const EvaluationRunDetails = ({
               onChange={(event) => setCount(event.target.value)}
             />
           </label>
+          <p className="text-muted-foreground text-xs self-center">
+            回答 {Number(count)} 回・採点 {Number(count)} 回
+          </p>
           <Button type="submit" disabled={busy}>
             {busy ? "再実行中…" : "再実行"}
           </Button>
         </form>
       ) : (
         <p className="text-muted-foreground text-sm">
-          再実行は Claude Code と GitHub Copilot の会話に対応しています。
+          再実行は Claude Code、Codex、GitHub Copilot の会話に対応しています。
         </p>
       )}
       {error !== undefined && (

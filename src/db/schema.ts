@@ -9,7 +9,11 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { EvaluationSnapshot } from "../chat/evaluation-cases.ts";
-import type { EvaluationAttempt } from "../chat/evaluation-replay.ts";
+import type {
+  EvaluationAttempt,
+  EvaluationCall,
+} from "../chat/evaluation-replay.ts";
+import type { EvaluationVersion } from "../chat/evaluation-version.ts";
 import {
   ROUTINE_FREQUENCIES,
   ROUTINE_MODES,
@@ -1265,10 +1269,41 @@ export const evaluationSetCases = sqliteTable(
   ],
 );
 
+export type CaseRevision = {
+  id: string;
+  expectedHash: string | null;
+  agent: AgentId;
+  model: string;
+};
+export const evaluationBatches = sqliteTable("evaluation_batches", {
+  id: text("id").primaryKey(),
+  setId: text("set_id").references(() => evaluationSets.id, {
+    onDelete: "set null",
+  }),
+  environmentId: text("environment_id").references(() => environments.id, {
+    onDelete: "set null",
+  }),
+  settings: text("settings", { mode: "json" })
+    .$type<EvaluationJudge & { requested: number; setName?: string }>()
+    .notNull(),
+  version: text("version", { mode: "json" })
+    .$type<Record<string, EvaluationVersion | null>>()
+    .notNull(),
+  caseRevisions: text("case_revisions", { mode: "json" })
+    .$type<CaseRevision[]>()
+    .notNull(),
+  status: text("status", {
+    enum: ["running", "done", "interrupted"],
+  }).notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+});
+
 export const evaluationRuns = sqliteTable(
   "evaluation_runs",
   {
     id: text("id").primaryKey(),
+    batchId: text("batch_id").references(() => evaluationBatches.id),
     caseId: text("case_id")
       .notNull()
       .references(() => evaluationCases.id, { onDelete: "cascade" }),
@@ -1307,4 +1342,35 @@ export const mobileDevices = sqliteTable("mobile_devices", {
   name: text("name").notNull(),
   tokenHash: text("token_hash").notNull().unique(),
   lastSeen: integer("last_seen").notNull(),
+});
+export const evaluationAttempts = sqliteTable("evaluation_attempts", {
+  id: text("id").primaryKey(),
+  runId: text("run_id")
+    .references(() => evaluationRuns.id, { onDelete: "cascade" })
+    .notNull(),
+  position: integer("position").notNull(),
+  agent: text("agent", { enum: AGENT_IDS }).notNull(),
+  model: text("model").notNull(),
+  answer: text("answer").notNull(),
+  toolCalls: text("tool_calls", { mode: "json" })
+    .$type<EvaluationCall[]>()
+    .notNull(),
+  durationMs: integer("duration_ms"),
+  turns: integer("turns"),
+  usage: text("usage", { mode: "json" }).$type<UsageAmount>(),
+  error: text("error"),
+  sessionId: text("session_id"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});
+export const evaluationScores = sqliteTable("evaluation_scores", {
+  id: text("id").primaryKey(),
+  attemptId: text("attempt_id")
+    .references(() => evaluationAttempts.id, { onDelete: "cascade" })
+    .notNull(),
+  scorer: text("scorer", { mode: "json" })
+    .$type<{ kind: "ai"; agent: AgentId; model: string } | { kind: "human" }>()
+    .notNull(),
+  passed: integer("passed", { mode: "boolean" }),
+  reason: text("reason").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 });

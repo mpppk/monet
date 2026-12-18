@@ -641,13 +641,43 @@ export const EvaluationCaseList = ({
     };
   }, [api, setsApi, creating, action, editing, environmentId]);
 
+  const [failedOnly, setFailedOnly] = useState(false);
+  const [failed, setFailed] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    setFailedOnly(false);
+    setFailed([]);
+    const refresh = () => {
+      if (setId && !opened && !batchStarting)
+        void setsApi.failed({ id: setId }).then(
+          (ids) => {
+            if (active) setFailed(ids);
+          },
+          (cause) => {
+            if (active) setError(errorMessage(cause));
+          },
+        );
+    };
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [setId, setsApi, opened, batchStarting]);
+  const planned =
+    (visible?.filter(
+      (item) =>
+        supportsEvaluationReplay(item.agent) &&
+        (!current || !failedOnly || failed.includes(item.id)),
+    ).length ?? 0) * (current?.defaultRepeat ?? Number(batchCount));
   const runBatch = async () => {
     setBatchStarting(true);
     setBatchOutcome(undefined);
     setError(undefined);
     try {
       const { started, busy, unsupported } = current
-        ? await setsApi.run({ id: current.id })
+        ? await setsApi.run({ id: current.id, failedOnly })
         : await api.runAll({
             environmentId,
             count: Number(batchCount),
@@ -913,36 +943,57 @@ export const EvaluationCaseList = ({
         )}
       </div>
       {visible?.some(({ agent }) => supportsEvaluationReplay(agent)) && (
-        <form
-          className="flex items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void runBatch();
-          }}
-        >
-          {current ? (
-            <p className="self-center flex-1 text-sm break-words">
-              採点 {current.judgeAgent} / {current.judgeModel} ・ 各{" "}
-              {current.defaultRepeat} 回
-            </p>
-          ) : (
-            <label className="grid gap-1 text-sm">
-              ケースごとの回数
+        <>
+          {current && (
+            <label className="flex gap-2 text-sm">
               <input
-                type="number"
-                min={1}
-                max={10}
-                required
-                className="w-24 rounded-md border bg-background px-2 py-1.5"
-                value={batchCount}
-                onChange={(event) => setBatchCount(event.target.value)}
+                type="checkbox"
+                checked={failedOnly}
+                disabled={batchStarting || !failed.length}
+                onChange={(e) => setFailedOnly(e.target.checked)}
               />
+              前回の不合格・エラーのみ（
+              {visible.filter((item) => failed.includes(item.id)).length} 件）
             </label>
           )}
-          <Button type="submit" variant="outline" disabled={batchStarting}>
-            まとめて再実行
-          </Button>
-        </form>
+          <p className="text-muted-foreground text-sm">
+            AI 呼び出し予定　回答 {planned} 回・採点 {planned} 回
+          </p>
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void runBatch();
+            }}
+          >
+            {current ? (
+              <p className="self-center flex-1 text-sm break-words">
+                採点 {current.judgeAgent} / {current.judgeModel} ・ 各{" "}
+                {current.defaultRepeat} 回
+              </p>
+            ) : (
+              <label className="grid gap-1 text-sm">
+                ケースごとの回数
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  required
+                  className="w-24 rounded-md border bg-background px-2 py-1.5"
+                  value={batchCount}
+                  onChange={(event) => setBatchCount(event.target.value)}
+                />
+              </label>
+            )}
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={batchStarting || !planned}
+            >
+              まとめて再実行
+            </Button>
+          </form>
+        </>
       )}
       {batchOutcome !== undefined && (
         <p role="status" className="text-muted-foreground text-sm">
