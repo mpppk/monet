@@ -1,7 +1,8 @@
 import { Result } from "@praha/byethrow";
 import type { EvaluationRunRepository } from "../db/evaluation-run-repository.ts";
-import type { EvaluationCaseRow } from "../db/schema.ts";
+import type { EvaluationCaseRow, EvaluationJudge } from "../db/schema.ts";
 import {
+  EVALUATION_JUDGE_MODEL,
   type EvaluationAttempt,
   evaluationJudgePrompt,
   parseEvaluationScore,
@@ -15,7 +16,7 @@ export const createEvaluationRuns = ({
 }: {
   repository: EvaluationRunRepository;
   generate: (entry: EvaluationCaseRow, cwd: string) => Promise<string>;
-  judge: (prompt: string) => Promise<string>;
+  judge: (prompt: string, settings: EvaluationJudge) => Promise<string>;
 }) => {
   const recovered = repository.recover();
   if (Result.isFailure(recovered)) throw recovered.error;
@@ -23,9 +24,19 @@ export const createEvaluationRuns = ({
 
   return {
     list: repository.list,
-    start: (entry: EvaluationCaseRow, cwd: string, requested: number) => {
+    start: (
+      entry: EvaluationCaseRow,
+      cwd: string,
+      requested: number,
+      settings: EvaluationJudge = {
+        judgeAgent: "claude-code",
+        judgeModel: EVALUATION_JUDGE_MODEL,
+      },
+    ) => {
       const result = repository.start({
         caseId: entry.id,
+        judgeAgent: settings.judgeAgent,
+        judgeModel: settings.judgeModel,
         gitCommit: null,
         expected: entry.expected,
         requested,
@@ -44,7 +55,7 @@ export const createEvaluationRuns = ({
               answer = (await generate(entry, cwd)).trim();
               if (answer === "") throw new Error("空の回答");
               const score = parseEvaluationScore(
-                await judge(evaluationJudgePrompt(entry, answer)),
+                await judge(evaluationJudgePrompt(entry, answer), settings),
               );
               attempts.push({ id: attemptId, answer, ...score });
             } catch {

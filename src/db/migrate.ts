@@ -187,6 +187,9 @@ import chatFastMode from "./migrations/0068_chat_fast_mode.sql" with {
 import routineWeekdays from "./migrations/0069_routine_weekdays.sql" with {
   type: "text",
 };
+import evaluationSets from "./migrations/0070_evaluation_sets.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -275,6 +278,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0067_routine_watch_and_target", sql: routineWatchAndTarget },
   { name: "0068_chat_fast_mode", sql: chatFastMode },
   { name: "0069_routine_weekdays", sql: routineWeekdays },
+  { name: "0070_evaluation_sets", sql: evaluationSets },
 ];
 
 /**

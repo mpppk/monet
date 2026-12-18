@@ -5,6 +5,11 @@ import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { EvaluationRunDetails } from "./evaluation-run-details.tsx";
+import {
+  type EvaluationSet,
+  EvaluationSetEditor,
+  type SetAction,
+} from "./evaluation-set-editor.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
 
@@ -251,12 +256,14 @@ export const EvaluationCaseEditor = ({
 };
 
 export const EvaluationCaseList = ({
+  setsApi,
   api,
   environments,
   initialEnvironmentId,
   onClose,
 }: {
   api: EvaluationApi;
+  setsApi: ApiClient["evaluationSets"];
   environments: readonly EnvironmentDto[];
   initialEnvironmentId: string | null;
   onClose: () => void;
@@ -268,18 +275,33 @@ export const EvaluationCaseList = ({
   const [editing, setEditing] = useState<EvaluationCase>();
   const [error, setError] = useState<string>();
   const [opened, setOpened] = useState<EvaluationCase>();
+  const [sets, setSets] = useState<EvaluationSet[]>();
+  const [setId, setSetId] = useState("");
+  const [action, setAction] = useState<SetAction>();
+  const current = sets?.find((set) => set.id === setId);
+  const visible = current
+    ? items?.filter((item) => current.caseIds.includes(item.id))
+    : items;
   const [batchCount, setBatchCount] = useState("3");
   const [batchStarting, setBatchStarting] = useState(false);
   const [batchOutcome, setBatchOutcome] = useState<string>();
 
   useEffect(() => {
-    if (editing !== undefined) return;
+    if (editing !== undefined || action !== undefined) return;
     let active = true;
     setItems(undefined);
     setError(undefined);
-    void api.list({ environmentId }).then(
-      (list) => {
-        if (active) setItems(list);
+    setSets(undefined);
+    void Promise.all([
+      api.list({ environmentId }),
+      setsApi.list({ environmentId }),
+    ]).then(
+      ([list, groups]) => {
+        if (active) {
+          setItems(list);
+          setSets(groups);
+          setSetId((id) => (groups.some((group) => group.id === id) ? id : ""));
+        }
       },
       (cause) => {
         if (active) setError(errorMessage(cause));
@@ -288,17 +310,19 @@ export const EvaluationCaseList = ({
     return () => {
       active = false;
     };
-  }, [api, editing, environmentId]);
+  }, [api, setsApi, action, editing, environmentId]);
 
   const runBatch = async () => {
     setBatchStarting(true);
     setBatchOutcome(undefined);
     setError(undefined);
     try {
-      const { started, busy, unsupported } = await api.runAll({
-        environmentId,
-        count: Number(batchCount),
-      });
+      const { started, busy, unsupported } = current
+        ? await setsApi.run({ id: current.id })
+        : await api.runAll({
+            environmentId,
+            count: Number(batchCount),
+          });
       setBatchOutcome(
         [
           `${started} 件の再実行を受け付けました。`,
@@ -317,6 +341,22 @@ export const EvaluationCaseList = ({
     }
   };
 
+  if (action)
+    return (
+      <EvaluationSetEditor
+        action={action}
+        api={setsApi}
+        current={current}
+        items={items ?? []}
+        environmentId={environmentId}
+        onClose={() => setAction(undefined)}
+        onSaved={(id) => {
+          setSetId(id);
+          setAction(undefined);
+          setBatchOutcome(undefined);
+        }}
+      />
+    );
   if (target) {
     const cancel = () => {
       if (!deleting) {
@@ -333,6 +373,12 @@ export const EvaluationCaseList = ({
           environmentId,
           revision: target.updatedAt.getTime(),
         });
+        setSets((groups) =>
+          groups?.map((group) => ({
+            ...group,
+            caseIds: group.caseIds.filter((id) => id !== target.id),
+          })),
+        );
         setItems((current) => current?.filter((item) => item.id !== target.id));
         setTarget(undefined);
         setBatchOutcome(undefined);
@@ -410,6 +456,9 @@ export const EvaluationCaseList = ({
           disabled={batchStarting}
           onChange={(event) => {
             setEnvironmentId(event.target.value || null);
+            setSetId("");
+            setItems(undefined);
+            setSets(undefined);
             setBatchOutcome(undefined);
           }}
         >
@@ -421,7 +470,84 @@ export const EvaluationCaseList = ({
           ))}
         </select>
       </label>
-      {items?.some(({ agent }) => supportsEvaluationReplay(agent)) && (
+      <div className="grid gap-2">
+        <div className="flex items-end gap-2">
+          <label className="grid flex-1 min-w-0 gap-1 text-sm">
+            評価セット
+            <select
+              className="rounded-md border bg-background px-3 py-2 min-w-0"
+              disabled={batchStarting || !sets}
+              value={setId}
+              onChange={(e) => {
+                setSetId(e.target.value);
+                setBatchOutcome(undefined);
+              }}
+            >
+              <option value="">環境の全ケース</option>
+              {sets?.map((set) => (
+                <option key={set.id} value={set.id}>
+                  {set.name}（{set.caseIds.length} 件）
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            variant="outline"
+            disabled={batchStarting}
+            onClick={() => setAction("create")}
+          >
+            セットを作成
+          </Button>
+        </div>
+        {current && (
+          <>
+            {current.description && (
+              <p className="break-words whitespace-pre-wrap text-sm text-muted-foreground">
+                {current.description}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  batchStarting ||
+                  !items?.some((item) => !current.caseIds.includes(item.id))
+                }
+                onClick={() => setAction("add")}
+              >
+                セットに追加
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={batchStarting || !visible?.length}
+                onClick={() => setAction("remove")}
+              >
+                セットから外す
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={batchStarting}
+                onClick={() => setAction("edit")}
+              >
+                セットを編集
+              </Button>
+              <Button
+                variant="ghost"
+                className="text-destructive"
+                size="sm"
+                disabled={batchStarting}
+                onClick={() => setAction("delete")}
+              >
+                セットを削除
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+      {visible?.some(({ agent }) => supportsEvaluationReplay(agent)) && (
         <form
           className="flex items-end gap-2"
           onSubmit={(event) => {
@@ -429,18 +555,25 @@ export const EvaluationCaseList = ({
             void runBatch();
           }}
         >
-          <label className="grid gap-1 text-sm">
-            ケースごとの回数
-            <input
-              type="number"
-              min={1}
-              max={10}
-              required
-              className="w-24 rounded-md border bg-background px-2 py-1.5"
-              value={batchCount}
-              onChange={(event) => setBatchCount(event.target.value)}
-            />
-          </label>
+          {current ? (
+            <p className="self-center flex-1 text-sm break-words">
+              採点 {current.judgeAgent} / {current.judgeModel} ・ 各{" "}
+              {current.defaultRepeat} 回
+            </p>
+          ) : (
+            <label className="grid gap-1 text-sm">
+              ケースごとの回数
+              <input
+                type="number"
+                min={1}
+                max={10}
+                required
+                className="w-24 rounded-md border bg-background px-2 py-1.5"
+                value={batchCount}
+                onChange={(event) => setBatchCount(event.target.value)}
+              />
+            </label>
+          )}
           <Button type="submit" variant="outline" disabled={batchStarting}>
             まとめて再実行
           </Button>
@@ -460,13 +593,15 @@ export const EvaluationCaseList = ({
         <p role="status" className="text-muted-foreground text-sm">
           読み込み中…
         </p>
-      ) : items?.length === 0 ? (
+      ) : visible?.length === 0 ? (
         <p className="text-muted-foreground text-sm">
-          この環境に評価ケースはありません。
+          {current
+            ? "このセットに評価ケースはありません。"
+            : "この環境に評価ケースはありません。"}
         </p>
       ) : (
         <ul className="grid gap-2">
-          {items?.map((item) => (
+          {visible?.map((item) => (
             <li
               key={item.id}
               className="flex items-start gap-2 rounded-md border p-3"
