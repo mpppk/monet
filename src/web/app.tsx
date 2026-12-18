@@ -663,6 +663,15 @@ export const App = ({ api }: { api: ApiClient }) => {
   };
   const [path, setPath] = useState(() => window.location.pathname);
   const evaluationList = evaluationRoute(path);
+  // oRPC の子プロキシを固定し、親の再描画で選択中の詳細を再マウントしない。
+  const evaluationApis = useMemo(
+    () => ({
+      api: api.evaluationCases,
+      setsApi: api.evaluationSets,
+      batchesApi: api.evaluationBatches,
+    }),
+    [api],
+  );
   const [search, setSearch] = useState(() => window.location.search);
   const { targets: historyTargets, traverse } = useNavigationHistory();
   const selectedId = chatIdFromPath(path);
@@ -2211,9 +2220,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   <EvaluationCaseList
                     key={path}
                     {...evaluationList}
-                    api={api.evaluationCases}
-                    setsApi={api.evaluationSets}
-                    batchesApi={api.evaluationBatches}
+                    {...evaluationApis}
                     environments={environments}
                     onOpenSource={openSearchHit}
                     onChange={(environment, set) =>

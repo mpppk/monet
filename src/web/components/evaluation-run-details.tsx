@@ -194,7 +194,7 @@ export const EvaluationRunDetails = ({
           </ul>
         </details>
       )}
-      {supportsEvaluationReplay(item.agent) ? (
+      {history === undefined ? null : supportsEvaluationReplay(item.agent) ? (
         <form
           className="flex items-end gap-2"
           onSubmit={(event) => {
