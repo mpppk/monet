@@ -39,7 +39,9 @@ test("既存スレッドに紐づけた監視ルーティンを RoutinesDialog �
   const input = main.getByRole("textbox");
   await input.fill("田中さんからの返信待ちです。");
   await main.getByRole("button", { name: "送信", exact: true }).click();
-  await expect(main.getByText("田中さんからの返信待ちです。")).toBeVisible();
+  await expect(
+    main.getByText("田中さんからの返信待ちです。", { exact: true }),
+  ).toBeVisible();
   await expect(main.getByText(/応答|モック|了解|確認|返答/)).toBeVisible({
     timeout: 15_000,
   });

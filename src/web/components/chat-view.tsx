@@ -2720,6 +2720,11 @@ export const ChatView = ({
     observer.observe(questionEl);
     return () => observer.disconnect();
   }, [lastQuestionId, lastQuestionText, lastQuestionPartsCount]);
+  const retry =
+    busy && branchFrom === undefined && messages.at(-1)?.role === "assistant"
+      ? messages.at(-1)?.parts.findLast((p) => p.type === "data-retry-notice")
+          ?.data
+      : null;
   const generatingIds = new Set(
     busy && lastQuestionIndex >= 0
       ? messages.slice(lastQuestionIndex).map((message) => message.id)
@@ -3830,6 +3835,26 @@ export const ChatView = ({
                   </div>
                 );
               })}
+            {retry && (
+              <div
+                role="status"
+                className="space-y-1 rounded-lg border bg-muted/40 p-3 text-sm"
+              >
+                <p className="font-medium">
+                  再試行を待っています
+                  {retry.attempt &&
+                    `（${retry.attempt}${retry.maximum ? `/${retry.maximum}` : ""} 回目）`}
+                  {retry.retryAt !== undefined &&
+                    ` · ${new Date(retry.retryAt).toLocaleTimeString("ja-JP")} ごろ`}
+                </p>
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {retry.message}
+                </p>
+                <p className="text-muted-foreground">
+                  今の回答を止めてすぐに送信すると、再試行の待ち時間が最初からになります。
+                </p>
+              </div>
+            )}
             <ThreadRecommendedActions
               key={`thread-recommendations:${chat.id}`}
               api={api}

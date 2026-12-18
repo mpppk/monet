@@ -103,6 +103,7 @@ import {
   quotesOf,
   quoteText,
 } from "./quote.ts";
+import { type RetryNotice, retryNotice } from "./retry-notice.ts";
 import type {
   ChatAlreadyRunningError,
   RunnerRegistry,
@@ -223,6 +224,7 @@ export type ChatDataParts = {
   approval: ApprovalData;
   /** サブエージェントの実行状況（id は実行キー。進捗・終了で同じ id を上書きする。#416）。 */
   subagent: SubagentData;
+  "retry-notice": RetryNotice | null;
   /** 質問の対象として選んだ回答の一部（ユーザー発話に付ける）。 */
   quote: QuoteData;
   /** 質問の対象として明示的に指定したノート（ユーザー発話に付ける。#557）。 */
@@ -852,6 +854,8 @@ export const createChatService = (deps: {
             });
             steeringByChat.set(params.chatId, steering);
           }
+          let waitingForRetry = false;
+          const retryId = crypto.randomUUID();
           const result = streamText({
             model: deps.languageModel(params.model, {
               agent,
@@ -931,7 +935,31 @@ export const createChatService = (deps: {
               }
             },
             onChunk: ({ chunk }) => {
+              if (
+                waitingForRetry &&
+                (chunk.type === "text-delta" ||
+                  chunk.type === "reasoning-delta" ||
+                  chunk.type === "tool-call" ||
+                  chunk.type === "tool-input-start")
+              ) {
+                writer.write({
+                  type: "data-retry-notice",
+                  id: retryId,
+                  data: null,
+                });
+                waitingForRetry = false;
+              }
               if (chunk.type !== "raw") return;
+              const retry = retryNotice(chunk.rawValue);
+              if (retry) {
+                writer.write({
+                  type: "data-retry-notice",
+                  id: retryId,
+                  data: retry,
+                });
+                waitingForRetry = true;
+                return;
+              }
               if (params.compactAfter !== undefined) {
                 boundary = compactionBoundary(chunk.rawValue) ?? boundary;
                 return;

@@ -182,9 +182,13 @@ test("自動バックアップで作成したファイルから別の起動で�
     ).toBeVisible();
 
     // 会話履歴を確認（タスク配下のスレッド一覧を展開して開く）
-    await restoredTree
-      .getByRole("button", { name: "「バックアップ復元タスク」のスレッド一覧" })
-      .click();
+    // 読み込み順によって最初のスレッドの追加時に自動展開される（#312）。
+    const threads = restoredTree.getByRole("button", {
+      name: "「バックアップ復元タスク」のスレッド一覧",
+    });
+    if ((await threads.getAttribute("aria-expanded")) === "false") {
+      await threads.click();
+    }
     await restoredTree
       .getByRole("button", { name: /復元の確認メッセージ/ })
       .click();
