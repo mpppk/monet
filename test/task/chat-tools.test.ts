@@ -535,7 +535,7 @@ describe("会話のタスクのツールで、ほかのタスクの詳細を読�
       expect(instructions).toContain("読むだけ");
     }
     expect(TASK_TOOL_INSTRUCTIONS).toContain(
-      "ほかのタスクの名前・状態・進捗メモ・完了期限を更新できます",
+      "ほかのタスクの名前・状態・進捗メモ・完了期限・環境を更新できます",
     );
   });
   test("read_tasks は会話で保存内容を背景情報として渡す", async () => {
@@ -1084,4 +1084,48 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
   } finally {
     sqlite.close();
   }
+});
+
+test("会話から所属・別タスクの環境を移す。環境がなければ更新しない（#889）", async () => {
+  const { deps, task, other, chats, tasks } = setup();
+  const chat = unwrap(chats.createChat({ taskId: task.id, cwd: "/w" }));
+  const changes: unknown[] = [];
+  const server = createTaskToolServers({
+    ...deps,
+  })({
+    taskId: task.id,
+    chatId: chat.id,
+    recordChange: (c) => changes.push(c),
+  }).task;
+  const bad = await callTool(server, "update_task", {
+    name: "変えない",
+    environment_id: "missing",
+  });
+  expect(bad.isError).toBe(true);
+  expect(bad.content[0]?.text).toContain("list_environments");
+  expect(unwrap(tasks.getTask(task.id)).name).toBe(task.name);
+  const moved = await callTool(server, "update_task", {
+    environment_id: other.environmentId,
+  });
+  expect(moved.content[0]?.text).toContain("経費精算");
+  expect(moved.content[0]?.text).toContain("次の質問");
+  expect(unwrap(chats.getChatRow(chat.id)).cwd).toBe("/x");
+  expect(unwrap(tasks.getTask(task.id)).wikiId).toBe(other.wikiId);
+  expect(changes).toContainEqual(
+    expect.objectContaining({ fields: [{ field: "environment" }] }),
+  );
+  await callTool(server, "update_tasks", {
+    tasks: [{ task_id: other.id, environment_id: task.environmentId }],
+  });
+  expect(unwrap(tasks.getTask(other.id)).environmentId).toBe(
+    task.environmentId,
+  );
+  const free = createTaskToolServers(deps)({ taskId: null }).task;
+  await callTool(free, "update_task", {
+    task_id: other.id,
+    environment_id: other.environmentId,
+  });
+  expect(unwrap(tasks.getTask(other.id)).environmentId).toBe(
+    other.environmentId,
+  );
 });
