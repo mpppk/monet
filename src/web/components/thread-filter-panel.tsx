@@ -124,7 +124,9 @@ const RuleEditor = ({
       >
         {operators.map((operator) => (
           <option key={operator} value={operator}>
-            {FILTER_OPERATOR_LABELS[operator]}
+            {rule.field === "dueDate"
+              ? "まで"
+              : FILTER_OPERATOR_LABELS[operator]}
           </option>
         ))}
       </select>
