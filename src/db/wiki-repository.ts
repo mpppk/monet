@@ -24,6 +24,12 @@ export class WikiPageNotFoundError extends ErrorFactory({
   fields: ErrorFactory.fields<{ pageId: string }>(),
 }) {}
 
+export class WikiPageQaNotFoundError extends ErrorFactory({
+  name: "WikiPageQaNotFoundError",
+  message: (fields) => `Q&A not found: ${fields.qaId}`,
+  fields: ErrorFactory.fields<{ qaId: string }>(),
+}) {}
+
 const run = <T>(fn: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
 
@@ -52,6 +58,27 @@ export type ScopedWikiPage = WikiPageRow & {
 
 /** Wiki ページの永続化。ページは Wiki（複数のタスクで共有できる）に属する。 */
 export const createWikiRepository = (db: Db) => ({
+  deleteQa: (taskId: string, pageId: string, qaId: string) =>
+    Result.pipe(
+      run(() =>
+        db
+          .delete(wikiPageQas)
+          .where(
+            and(
+              eq(wikiPageQas.id, qaId),
+              eq(wikiPageQas.taskId, taskId),
+              eq(wikiPageQas.wikiPageId, pageId),
+            ),
+          )
+          .returning({ id: wikiPageQas.id })
+          .get(),
+      ),
+      Result.andThen((row) =>
+        row === undefined
+          ? Result.fail(new WikiPageQaNotFoundError({ qaId }))
+          : Result.succeed(row),
+      ),
+    ),
   /** タスクとページの組の Q&A（作った順。#159）。 */
   listQas: (
     taskId: string,

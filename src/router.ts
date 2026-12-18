@@ -2267,6 +2267,14 @@ export const router = {
         createdAt: row.createdAt,
       })),
     ),
+    deleteQa: base
+      .input(wikiChatTarget.extend({ qaId: z.string().min(1) }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          context.wiki.deleteQa(input.taskId, input.pageId, input.qaId),
+          ERROR_CODES,
+        ),
+      ),
     /** 初回送信で会話を作る。回答は通常どおり chat.reconnect で受け取る。 */
     ask: base
       .input(

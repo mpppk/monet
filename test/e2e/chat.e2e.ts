@@ -6962,6 +6962,19 @@ test("ノートの Q&A は質問だけを並べ、項目ごとに回答と元の
   await page.goto(noteUrl);
   await expect(qas).toHaveCount(2);
   await expect(answerOf(0)).toHaveCount(0);
+  for (const remaining of [1, 0]) {
+    await qas.first().getByRole("button", { name: "回答を開く" }).click();
+    await qas.first().getByRole("button", { name: "Q&A を削除" }).click();
+    await page
+      .getByRole("dialog", { name: "この Q&A を削除しますか？" })
+      .getByRole("button", { name: "削除", exact: true })
+      .click();
+    await expect(qas).toHaveCount(remaining);
+    await page.reload();
+    await expect(page.locator("[data-wiki-page-body]")).toBeVisible();
+    await expect(qas).toHaveCount(remaining);
+  }
+  await expect(page.getByRole("region", { name: "Q&A" })).toHaveCount(0);
 });
 
 test("ノートの変更履歴・差分・復元、元に戻す / やり直す、回答ごとの取り消し、チェックポイント（#166）", async ({
