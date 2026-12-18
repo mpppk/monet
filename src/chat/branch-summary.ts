@@ -51,10 +51,35 @@ export const branchSummaryOf = (
   return undefined;
 };
 
-/** 分岐から取り込んだ要約のメッセージか。 */
+export const MERGE_RECEIPT_PART = "data-merge-receipt";
+export type MergeReceipt = {
+  sourceChatId: string;
+  targetChatId: string;
+  targetLabel: string;
+};
+export const mergeReceiptOf = (
+  parts: readonly unknown[],
+): MergeReceipt | undefined => {
+  for (const part of parts) {
+    if (!isRecord(part) || part.type !== MERGE_RECEIPT_PART) continue;
+    const data = part.data;
+    if (
+      isRecord(data) &&
+      typeof data.sourceChatId === "string" &&
+      typeof data.targetChatId === "string" &&
+      typeof data.targetLabel === "string"
+    )
+      return data as MergeReceipt;
+  }
+  return undefined;
+};
+
+/** 通常の回答と区別して表示する、マージに伴う記録か。 */
 export const isBranchSummaryMessage = (message: {
   parts: readonly unknown[];
-}): boolean => branchSummaryOf(message.parts) !== undefined;
+}): boolean =>
+  branchSummaryOf(message.parts) !== undefined ||
+  mergeReceiptOf(message.parts) !== undefined;
 
 /** 質問の本文（テキストのパーツ）がスラッシュコマンドか。 */
 const isSlashCommand = (parts: readonly unknown[]): boolean =>

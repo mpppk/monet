@@ -1106,6 +1106,35 @@ export const createChatRepository = (db: Db) => {
           .get(),
       ),
 
+    /** 取り込み先の要約と取り込み元の記録を必ず一緒に保存する（#887）。 */
+    saveBranchMerge: (
+      targetId: string,
+      summary: NewMessage,
+      sourceId: string,
+      receipt: NewMessage,
+    ) =>
+      run(() =>
+        db.transaction((tx) => {
+          for (const [chatId, message] of [
+            [targetId, summary],
+            [sourceId, receipt],
+          ] as const) {
+            tx.insert(messages)
+              .values({
+                ...message,
+                chatId,
+                seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${chatId})`,
+              })
+              .run();
+          }
+          tx.update(chats)
+            .set({ updatedAt: new Date() })
+            .where(inArray(chats.id, [sourceId, targetId]))
+            .run();
+          return summary;
+        }),
+      ),
+
     /**
      * メッセージを末尾に追加する。同じ id があれば内容を更新する（生成中の assistant メッセージの保存に使う）。
      * titleIfEmpty を指定した場合は、空のスレッドタイトルも同じトランザクションで設定する。

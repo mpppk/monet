@@ -73,7 +73,11 @@ import {
   sessionBeforeCompaction,
 } from "./auto-compaction.ts";
 import { buildBranchTranscript } from "./branch-merge.ts";
-import { type BranchSummaryData, pendingContext } from "./branch-summary.ts";
+import {
+  type BranchSummaryData,
+  type MergeReceipt,
+  pendingContext,
+} from "./branch-summary.ts";
 import type { ChatRunner } from "./chat-runner.ts";
 import { CHROME_RETURN_TAB_INSTRUCTIONS } from "./chrome-return-tab.ts";
 import { type AnswerCitations, CITATION_INSTRUCTIONS } from "./citations.ts";
@@ -221,6 +225,7 @@ export type ChatDataParts = {
   "note-ref": NoteRefData;
   /** 分岐から取り込んだ要約（#481。要約だけを持つ assistant のメッセージとして保存する）。 */
   "branch-summary": BranchSummaryData;
+  "merge-receipt": MergeReceipt;
   /** 定時更新など別スレッドからのタスク状態変更の記録（#851）。 */
   "thread-note": ThreadNoteData;
   "gemini-question": GeminiQuestion;
