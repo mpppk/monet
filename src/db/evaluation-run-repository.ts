@@ -53,6 +53,7 @@ export const createEvaluationRunRepository = (db: Db) => ({
           requested: evaluationRuns.requested,
           passed: sql<number>`count(case when ${scores.passed}=1 then 1 end)`,
           total: sql<number>`count(${trialsTable.id})`,
+          errors: sql<number>`count(${trialsTable.error})`,
         })
         .from(batches)
         .innerJoin(evaluationRuns, eq(evaluationRuns.batchId, batches.id))

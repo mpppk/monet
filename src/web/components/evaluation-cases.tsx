@@ -1064,6 +1064,7 @@ export const EvaluationCaseList = ({
             </p>
           )}
           <EvaluationHistory
+            api={batchesApi}
             batches={batches.filter((b) => !setId || b.setId === setId)}
             items={items ?? []}
             open={(id, batch) => {

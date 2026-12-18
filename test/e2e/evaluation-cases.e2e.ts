@@ -128,6 +128,26 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
     .getByRole("button", { name: /請求書の宛先を再確認.*合格/ })
     .click();
   await expect(detail.getByText(/所要時間/)).toBeVisible();
+  await detail.getByRole("button", { name: "一覧に戻る" }).click();
+  await list.getByRole("button", { name: "まとめて再実行" }).click();
+  const finished = list.getByRole("button", { name: /100% \/ 100%.*完了/ });
+  await expect(finished).toHaveCount(2);
+  await finished.first().click();
+  const comparison = list.getByRole("region", { name: "実行の比較" });
+  await comparison.getByRole("button", { name: "悪化 0" }).click();
+  await expect(
+    comparison.getByText("該当するケースはありません。"),
+  ).toBeVisible();
+  await comparison.getByRole("button", { name: "変化なし 1" }).click();
+  await comparison
+    .getByRole("button", { name: /請求書の宛先を再確認/ })
+    .click();
+  const pair = page.getByRole("dialog", { name: "請求書の宛先を再確認" });
+  await expect(
+    pair.getByText("会社Bの人物A宛です。", { exact: true }),
+  ).toHaveCount(2);
+  await pair.getByRole("button", { name: "ツール呼び出し" }).click();
+  await pair.getByRole("button", { name: "閉じる" }).click();
   await list.getByRole("button", { name: "セットを削除" }).click();
   await page.getByRole("button", { name: "評価セットを削除" }).click();
   const remove = list.getByRole("button", {
