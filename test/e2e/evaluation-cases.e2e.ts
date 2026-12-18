@@ -97,6 +97,25 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(detail.getByText("2 / 2 件合格", { exact: true })).toBeVisible();
   await expect(detail.getByText("3 / 3 件合格", { exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "一覧に戻る" }).click();
+  await list.getByRole("button", { name: "セットを作成" }).click();
+  const form = page.getByRole("dialog", { name: "評価セットを作成" });
+  await form.getByLabel("セット名").fill("請求書");
+  await form.getByLabel("採点モデル").fill("sonnet");
+  await form.getByLabel("ケースごとの回数").fill("1");
+  await form.getByRole("button", { name: "評価セットを作成" }).click();
+  await list.getByRole("button", { name: "セットに追加" }).click();
+  const add = page.getByRole("dialog", { name: "セットに追加" });
+  await add.getByRole("checkbox", { name: /請求書の宛先を再確認/ }).check();
+  await add.getByRole("button", { name: "セットに追加" }).click();
+  await expect(list.getByText(/sonnet/)).toBeVisible();
+  await list.getByRole("button", { name: "まとめて再実行" }).click();
+  await expect(list.getByText("1 件の再実行を受け付けました。")).toBeVisible();
+  await list.getByRole("button", { name: "請求書の宛先を再確認" }).click();
+  await expect(detail.getByText("1 / 1 件合格", { exact: true })).toBeVisible();
+  await expect(detail.getByText(/採点 claude-code \/ sonnet/)).toBeVisible();
+  await detail.getByRole("button", { name: "一覧に戻る" }).click();
+  await list.getByRole("button", { name: "セットを削除" }).click();
+  await page.getByRole("button", { name: "評価セットを削除" }).click();
   const remove = list.getByRole("button", {
     name: "評価ケースを削除",
   });

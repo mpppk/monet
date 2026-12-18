@@ -1220,6 +1220,51 @@ export const evaluationCases = sqliteTable(
 
 export type EvaluationCaseRow = typeof evaluationCases.$inferSelect;
 
+export const JUDGE_AGENTS = ["claude-code", "codex", "copilot"] as const;
+const judgeColumns = () => ({
+  judgeAgent: text("judge_agent", { enum: JUDGE_AGENTS })
+    .notNull()
+    .default("claude-code"),
+  judgeModel: text("judge_model").notNull().default("haiku"),
+});
+export const evaluationSets = sqliteTable(
+  "evaluation_sets",
+  {
+    id: text("id").primaryKey(),
+    environmentId: text("environment_id").references(() => environments.id, {
+      onDelete: "set null",
+    }),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    ...judgeColumns(),
+    defaultRepeat: integer("default_repeat").notNull().default(3),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [index("evaluation_sets_environment_idx").on(t.environmentId)],
+);
+export type EvaluationSetRow = typeof evaluationSets.$inferSelect;
+export type EvaluationJudge = Pick<
+  EvaluationSetRow,
+  "judgeAgent" | "judgeModel"
+>;
+export const evaluationSetCases = sqliteTable(
+  "evaluation_set_cases",
+  {
+    setId: text("set_id")
+      .notNull()
+      .references(() => evaluationSets.id, { onDelete: "cascade" }),
+    caseId: text("case_id")
+      .notNull()
+      .references(() => evaluationCases.id, { onDelete: "cascade" }),
+    addedAt: integer("added_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.setId, t.caseId] }),
+    index("evaluation_set_cases_case_idx").on(t.caseId),
+  ],
+);
+
 export const evaluationRuns = sqliteTable(
   "evaluation_runs",
   {
@@ -1229,6 +1274,7 @@ export const evaluationRuns = sqliteTable(
       .references(() => evaluationCases.id, { onDelete: "cascade" }),
     gitCommit: text("git_commit"),
     expected: text("expected").notNull(),
+    ...judgeColumns(),
     requested: integer("requested").notNull(),
     attempts: text("attempts", { mode: "json" })
       .$type<EvaluationAttempt[]>()

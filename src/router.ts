@@ -69,6 +69,8 @@ import {
   type AgentId,
   type ChatRow,
   type EvaluationCaseRow,
+  type EvaluationJudge,
+  JUDGE_AGENTS,
   type MessageRow,
   RECOMMENDATION_KINDS,
   type RoutineRow,
@@ -940,6 +942,7 @@ const startEvaluation = async (
   context: RouterContext,
   entry: EvaluationCaseRow,
   count: number,
+  judge?: EvaluationJudge,
 ) => {
   const runs = requireEvaluationRuns(context);
   const { cwd } = entry.snapshot.context;
@@ -953,7 +956,7 @@ const startEvaluation = async (
   const directory = isDirectoryOnDisk(cwd)
     ? cwd
     : (environment?.directories[0] ?? cwd);
-  return unwrapForOrpc(runs.start(entry, directory, count), ERROR_CODES);
+  return unwrapForOrpc(runs.start(entry, directory, count, judge), ERROR_CODES);
 };
 
 const evaluationSource = async (
@@ -1280,7 +1283,128 @@ const userMessage = z.object({
     }),
 });
 
+const evaluationSetSettings = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(5000).default(""),
+    judgeAgent: z.enum(JUDGE_AGENTS).default("claude-code"),
+    judgeModel: z.string().trim().min(1).max(200).optional(),
+    defaultRepeat: evaluationRunCount,
+  })
+  .transform(({ judgeModel, ...rest }) => {
+    if (!judgeModel && rest.judgeAgent !== "claude-code")
+      throw new ORPCError("BAD_REQUEST", {
+        message: "採点モデルを指定してください。",
+      });
+    return { ...rest, judgeModel: judgeModel ?? "haiku" };
+  });
+const setIdInput = z.object({ id: z.string().min(1) });
+const setCasesProcedure = (add: boolean) =>
+  base
+    .input(
+      setIdInput.extend({
+        caseIds: z.array(z.string().min(1)).min(1).max(1000),
+      }),
+    )
+    .handler(async ({ context, input }) => {
+      const status = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.changeCases(
+          input.id,
+          input.caseIds,
+          add,
+        ),
+        ERROR_CODES,
+      );
+      if (status === "missing")
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価セットがありません。",
+        });
+      if (status === "invalid")
+        throw new ORPCError("BAD_REQUEST", {
+          message: "同じ環境の評価ケースだけを選択してください。",
+        });
+      return { id: input.id };
+    });
+const evaluationSetsRouter = {
+  list: base
+    .input(z.object({ environmentId: z.string().nullable() }))
+    .handler(({ context, input }) =>
+      unwrapForOrpc(
+        evaluationServices(context).repository.sets.list(input.environmentId),
+        ERROR_CODES,
+      ),
+    ),
+  create: base
+    .input(
+      z.object({
+        environmentId: z.string().nullable(),
+        settings: evaluationSetSettings,
+      }),
+    )
+    .handler(({ context, input }) =>
+      unwrapForOrpc(
+        evaluationServices(context).repository.sets.create({
+          ...input.settings,
+          environmentId: input.environmentId,
+        }),
+        ERROR_CODES,
+      ),
+    ),
+  update: base
+    .input(setIdInput.extend({ settings: evaluationSetSettings }))
+    .handler(async ({ context, input }) => {
+      const row = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.update(
+          input.id,
+          input.settings,
+        ),
+        ERROR_CODES,
+      );
+      if (!row)
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価セットがありません。",
+        });
+      return row;
+    }),
+  delete: base.input(setIdInput).handler(async ({ context, input }) => {
+    const row = await unwrapForOrpc(
+      evaluationServices(context).repository.sets.delete(input.id),
+      ERROR_CODES,
+    );
+    if (!row)
+      throw new ORPCError("NOT_FOUND", { message: "評価セットがありません。" });
+    return row;
+  }),
+  addCases: setCasesProcedure(true),
+  removeCases: setCasesProcedure(false),
+  run: base.input(setIdInput).handler(async ({ context, input }) => {
+    const set = await unwrapForOrpc(
+      evaluationServices(context).repository.sets.get(input.id),
+      ERROR_CODES,
+    );
+    if (!set)
+      throw new ORPCError("NOT_FOUND", { message: "評価セットがありません。" });
+    let started = 0,
+      busy = 0,
+      unsupported = 0;
+    for (const entry of set.entries) {
+      if (!supportsEvaluationReplay(entry.snapshot.context.agent))
+        unsupported++;
+      else if (
+        await startEvaluation(context, entry, set.defaultRepeat, {
+          judgeAgent: set.judgeAgent,
+          judgeModel: set.judgeModel,
+        })
+      )
+        started++;
+      else busy++;
+    }
+    return { started, busy, unsupported };
+  }),
+};
+
 export const router = {
+  evaluationSets: evaluationSetsRouter,
   mobile: base.input(mobileCommand).handler(({ context, input }) => {
     if (!context.mobile) throw new ORPCError("FORBIDDEN");
     return context.mobile.manage(input);

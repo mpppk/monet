@@ -227,6 +227,9 @@ export const EvaluationRunDetails = ({
                   )}
                   {errors > 0 && ` ・ エラー ${errors} 件`}
                 </p>
+                <p className="text-muted-foreground">
+                  採点 {run.judgeAgent} / {run.judgeModel}
+                </p>
                 {run.expected !== item.expected && (
                   <p className="mt-1 text-muted-foreground">
                     実行時の評価基準 {run.expected}

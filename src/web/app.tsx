@@ -2644,6 +2644,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               />
               {evaluationList !== undefined && (
                 <EvaluationCaseList
+                  setsApi={api.evaluationSets}
                   api={api.evaluationCases}
                   environments={environments}
                   initialEnvironmentId={evaluationList.environmentId}

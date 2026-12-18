@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import { and, desc, eq, isNull, notExists, sql } from "drizzle-orm";
 import type { EvaluationContent } from "../chat/evaluation-cases.ts";
 import { DatabaseError } from "./chat-repository.ts";
+import { createEvaluationSetRepository } from "./evaluation-set-repository.ts";
 import type { Db } from "./index.ts";
 import { type AgentId, evaluationCases, evaluationRuns } from "./schema.ts";
 
@@ -9,6 +10,7 @@ const run = <T>(fn: () => T) =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
 
 export const createEvaluationCaseRepository = (db: Db) => ({
+  sets: createEvaluationSetRepository(db),
   list: (environmentId: string | null) =>
     run(() =>
       db

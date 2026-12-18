@@ -33,7 +33,6 @@ import {
   createCodexEvaluationModel,
   createCopilotEvaluationModel,
   createEvaluationTools,
-  EVALUATION_JUDGE_MODEL,
   EVALUATION_MODEL_SETTINGS,
   evaluationReplayPrompt,
   JUDGE_INSTRUCTIONS,
@@ -1213,17 +1212,36 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               timeoutMs: 120_000,
             })(evaluationReplayPrompt(entry));
           },
-          judge: generateWith(
-            "evaluation-judge",
-            EVALUATION_JUDGE_MODEL,
-            createClaudeCode({
-              ...providerSettings,
-              ...EVALUATION_MODEL_SETTINGS,
-              systemPrompt: JUDGE_INSTRUCTIONS,
-              maxTurns: 1,
-            })(EVALUATION_JUDGE_MODEL),
-            { reasoning: "none", timeoutMs: 60_000 },
-          ),
+          judge: (prompt, { judgeAgent: agent, judgeModel: id }) => {
+            const model =
+              agent === "codex"
+                ? createCodex({
+                    appendSystemPrompt: JUDGE_INSTRUCTIONS,
+                    evaluationTools: [],
+                    spawn: spawnCodexAppServer(codexPath ?? "codex"),
+                    clientVersion: version,
+                  })(id)
+                : agent === "copilot"
+                  ? new CopilotLanguageModel(id, {
+                      appendSystemPrompt: JUDGE_INSTRUCTIONS,
+                      evaluationTools: [],
+                      createClient: () =>
+                        createCopilotClient(copilotPath ?? "copilot"),
+                    })
+                  : createClaudeCode({
+                      ...providerSettings,
+                      ...EVALUATION_MODEL_SETTINGS,
+                      systemPrompt: JUDGE_INSTRUCTIONS,
+                      maxTurns: 1,
+                    })(id);
+            return generateWith("evaluation-judge", id, model, {
+              agent,
+              timeoutMs: 60_000,
+              ...(agent === "claude-code"
+                ? { reasoning: "none" as const }
+                : {}),
+            })(prompt);
+          },
         }),
         generateEntities: generateWith(
           "evaluation-redaction",

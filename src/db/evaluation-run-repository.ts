@@ -3,7 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { EvaluationAttempt } from "../chat/evaluation-replay.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
-import { evaluationRuns } from "./schema.ts";
+import { type EvaluationJudge, evaluationRuns } from "./schema.ts";
 
 const run = <T>(fn: () => T) =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
@@ -19,12 +19,14 @@ export const createEvaluationRunRepository = (db: Db) => ({
         .all(),
     ),
 
-  start: (entry: {
-    caseId: string;
-    gitCommit: string | null;
-    expected: string;
-    requested: number;
-  }) =>
+  start: (
+    entry: Partial<EvaluationJudge> & {
+      caseId: string;
+      gitCommit: string | null;
+      expected: string;
+      requested: number;
+    },
+  ) =>
     run(() =>
       db
         .insert(evaluationRuns)
