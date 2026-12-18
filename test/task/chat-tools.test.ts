@@ -939,14 +939,18 @@ test("ルーティンを所属タスクの環境に作り、一部だけ変更�
     model: "sonnet",
     frequency: "hourly",
     activeHours: [13, 9, 9],
+    weekdays: [5, 1, 3],
   });
   const changed = unwrap(routines.list())[0];
   expect(changed).toMatchObject({
     enabled: true,
     model: "sonnet",
     activeHours: [9, 13],
+    weekdays: [1, 3, 5],
   });
   expect(changed?.nextRunAt).toBeGreaterThan(0);
+  await callTool(server, "update_routine", { routine_id, name: "曜日を維持" });
+  expect(unwrap(routines.list())[0]?.weekdays).toEqual([1, 3, 5]);
 });
 
 test("別のスレッドを同じタスクに作り、追加の質問を予約して回答を読む（#768）", async () => {

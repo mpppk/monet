@@ -792,6 +792,7 @@ export const routines = sqliteTable(
     continueThread: integer("continue_thread", { mode: "boolean" })
       .notNull()
       .default(false),
+    weekdays: text("weekdays", { mode: "json" }).$type<number[]>(),
     activeHours: text("active_hours", { mode: "json" }).$type<number[]>(),
     environmentId: text("environment_id").references(() => environments.id, {
       onDelete: "set null",
