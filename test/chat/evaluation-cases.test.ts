@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { z } from "zod";
 import {
@@ -6,13 +7,16 @@ import {
   redactEvaluationCase,
 } from "../../src/chat/evaluation-cases.ts";
 import { suggestEvaluationReplacements } from "../../src/chat/evaluation-redaction.ts";
+import { createEvaluationRuns } from "../../src/chat/evaluation-runs.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
+import { router } from "../../src/router.ts";
 import { buildReferenceText } from "../../src/wiki/reference.ts";
 import { wikiReferenceSnapshot } from "../../src/wiki/reference-snapshot.ts";
+import { createTestContext } from "../helpers/context.ts";
 
 test("対象ターンまでの会話とツールの入出力を同じダミーで保存する", async () => {
   const { db, sqlite } = Result.unwrap(openDatabase(":memory:"));
@@ -234,4 +238,114 @@ test("保存済みのダミーが会話で繰り返されても、新しい宛�
   expect(rows).toEqual([
     { original: "new@example.org", dummy: "person-b@example.com" },
   ]);
+});
+
+test("分割して候補を抽出し、200件に達した範囲を通知する", async () => {
+  let calls = 0,
+    limit = false;
+  const rows = await suggestEvaluationReplacements(
+    `${"あ".repeat(9000)}見本商事`,
+    async (prompt) => {
+      calls++;
+      expect(prompt.length).toBeLessThan(8100);
+      return JSON.stringify({
+        entities: prompt.includes("見本商事")
+          ? Array(200).fill({ value: "見本商事", kind: "company" })
+          : [],
+      });
+    },
+    () => {
+      limit = true;
+    },
+  );
+  expect(calls).toBe(2);
+  expect(limit).toBe(true);
+  expect(rows).toEqual([{ original: "見本商事", dummy: "会社A" }]);
+});
+test("前の会話とツールの選択、サイズ制限、残った候補、元の回答の参照", async () => {
+  const { context, db, sqlite } = createTestContext();
+  try {
+    const repository = createEvaluationCaseRepository(db);
+    let calls = 0;
+    context.evaluationCases = {
+      repository,
+      runs: createEvaluationRuns({
+        repository: createEvaluationRunRepository(db),
+        generate: async () => "",
+        judge: async () => "",
+      }),
+      generateEntities: async (prompt) => {
+        calls++;
+        expect(prompt).not.toContain("前のツール結果");
+        return JSON.stringify({
+          entities: calls === 2 ? [{ value: "見本商事", kind: "company" }] : [],
+        });
+      },
+    };
+    const api = createRouterClient(router.evaluationCases, { context });
+    const chat = Result.unwrap(context.chats.createChat({ cwd: "/tmp" }));
+    for (const [id, role, text] of [
+      ["q1", "user", "以前の質問"],
+      ["a1", "assistant", "前の回答"],
+      ["q2", "user", "宛先は？"],
+      ["a2", "assistant", "見本商事"],
+    ] as const) {
+      Result.unwrap(
+        context.chats.saveMessage(chat.id, {
+          id,
+          role,
+          parts: [
+            { type: "text", text },
+            ...(role === "assistant"
+              ? [
+                  {
+                    type: "dynamic-tool" as const,
+                    toolName: "Read",
+                    toolCallId: id,
+                    state: "output-available" as const,
+                    input: {},
+                    output:
+                      id === "a1"
+                        ? "前のツール結果".repeat(20000)
+                        : "今回の結果",
+                  },
+                ]
+              : []),
+          ],
+        }),
+      );
+    }
+    const source = { kind: "answer" as const, chatId: chat.id, answerId: "a2" };
+    const input = { source, name: "確認", expected: "社名" };
+    await expect(
+      api.preview({ ...input, selection: { turns: [1], tools: [1] } }),
+    ).rejects.toThrow("10万文字");
+    expect(calls).toBe(0);
+    const preview = await api.preview(input);
+    expect(preview.remaining[0]?.original).toBe("見本商事");
+    const { id } = await api.save({ ...input, ...preview });
+    const saved = Result.unwrap(repository.get(id));
+    expect(saved?.snapshot.history).toEqual([]);
+    expect(saved?.snapshot.originalAnswer[0]?.tools[0]?.output).toBe(
+      "今回の結果",
+    );
+    expect((await api.runs({ id })).source?.answerId).toBe("a2");
+    const partial = {
+      ...input,
+      selection: { turns: [1], tools: [], answerTools: [] },
+    };
+    const next = await api.save({
+      ...partial,
+      ...(await api.preview(partial)),
+    });
+    const entry = Result.unwrap(repository.get(next.id));
+    expect(entry?.snapshot.history.map((m) => m.text)).toEqual([
+      "以前の質問",
+      "前の回答",
+    ]);
+    expect(entry?.snapshot.history[1]?.tools).toEqual([]);
+    expect(entry?.snapshot.originalAnswer[0]?.tools).toEqual([]);
+  } finally {
+    sqlite.close();
+  }
 });

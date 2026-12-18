@@ -1083,6 +1083,8 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
       confirmed: true,
     };
     edit.replacements.push({ original: "連絡先", dummy: "窓口" });
+    expect((await callTool(server, save, edit)).isError).toBe(true);
+    Object.assign(edit, await call(preview, edit));
     await call(save, edit);
     expect(
       (await call("get_evaluation_case", { case_id: saved.id })).snapshot

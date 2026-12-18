@@ -4,10 +4,21 @@ import { Result } from "@praha/byethrow";
 import { z } from "zod";
 import { agentSwitchIn } from "../chat/agent-switch.ts";
 import { evaluationReplacement } from "../chat/evaluation-redaction.ts";
+import { selectionSchema } from "../chat/evaluation-selection.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import { type RouterContext, router } from "../router.ts";
 
 const sourceFields = {
+  selection: selectionSchema
+    .optional()
+    .describe(
+      "前の会話の turns とその tools は1始まりの番号で指定。既定は空。対象回答の answerTools は省略時すべて。既存ケースは selection 省略で維持。",
+    ),
+  replacements: z
+    .array(evaluationReplacement)
+    .max(1000)
+    .optional()
+    .describe("置き換えを変更したら一覧を指定し直して残りを再確認する"),
   case_id: z
     .string()
     .min(1)
@@ -218,23 +229,26 @@ export const evaluationTools = (context: RouterContext, chatId: string) => {
     ),
     tool(
       "preview_evaluation_case",
-      "この会話の回答を評価ケースにするか既存ケースを編集する。候補が複数なら回答番号を指定し直す。置き換えの一覧を利用者に見せ、確認を待つ。",
+      "この会話の回答を評価ケースにするか既存ケースを編集する。候補が複数なら回答番号を指定し直す。置き換え一覧・残った候補 remaining・上限到達 truncated・文字数を利用者に見せ、確認を待つ。",
       sourceFields,
       async (args) =>
         run(async () => {
           const input = sourceSchema.parse(args);
           const result = resolve(input);
           if (!result.source) return result;
-          return api.preview({
+          const preview = await api.preview({
+            ...input,
             source: result.source,
-            name: input.name,
-            expected: input.expected,
           });
+          return {
+            ...preview,
+            ...(await api.scope({ source: result.source })),
+          };
         }),
     ),
     tool(
       "save_evaluation_case",
-      "preview_evaluation_case と同じ指定・fingerprint と、利用者に提示し確認を受けた置き換え一覧でのみ保存する。確認なしで実行しない。",
+      "preview_evaluation_case と同じ指定・fingerprint と、残った候補も含め利用者に提示し確認を受けた置き換え一覧でのみ保存する。確認なしで実行しない。",
       saveFields,
       async (args) =>
         run(async () => {

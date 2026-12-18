@@ -2644,6 +2644,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               />
               {evaluationList !== undefined && (
                 <EvaluationCaseList
+                  onOpenSource={openSearchHit}
                   setsApi={api.evaluationSets}
                   api={api.evaluationCases}
                   environments={environments}
