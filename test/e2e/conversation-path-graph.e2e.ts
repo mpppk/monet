@@ -149,7 +149,7 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   });
   const graphPane = page.getByRole("region", { name: "分岐・経路グラフ" });
   const graphList = graphPane.getByRole("list", { name: "経路のグラフ" });
-  const preview = main.locator("[data-graph-preview]");
+  const preview = page.locator("[data-graph-preview]");
   const backToListButton = graphPane.getByRole("button", {
     name: "スレッド一覧に戻る",
   });
@@ -346,6 +346,21 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
     notes.last().getByRole("heading", { name: "ロール", level: 2 }),
   ).toBeVisible();
   await expect(hiddenWikiRoll).toHaveAttribute("aria-current", "location");
+
+  // 右端にスクロールしていてもプレビューはパネル全体を覆い、離れると元の位置に戻る（#895）。
+  const stack = page.locator("[data-column-stack]").first();
+  const offset = await stack.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+    return el.scrollLeft;
+  });
+  expect(offset).toBeGreaterThan(0);
+  await rootNode.hover();
+  await expect(preview).toContainText("認可 の方式を比べて");
+  expect(await preview.boundingBox()).toEqual(await stack.boundingBox());
+  await page.mouse.move(700, 200);
+  await expect(preview).toHaveCount(0);
+  expect(await stack.evaluate((el) => el.scrollLeft)).toBe(offset);
+  await expect(notes).toHaveCount(2);
 
   // ヘッダーの「スレッド一覧に戻る」で通常の左ペインへ戻せる
   await backToListButton.click();
