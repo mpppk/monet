@@ -3434,7 +3434,7 @@ export const ChatView = ({
           return;
         }
         setMergeNotice(
-          `「${branchLabel(target)}」にマージしました。その会話で次に送るときに、要約を Claude へ渡します。`,
+          `「${branchLabel(target)}」にマージしました。その会話で次に送るときに、要約を AI へ渡します。`,
         );
       }}
     />

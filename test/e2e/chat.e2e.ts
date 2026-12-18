@@ -13028,7 +13028,7 @@ test("Slack の下書きツールの結果に、宛先・本文と「Slackで開
   await expect(card).toHaveCount(0);
 });
 
-test("分岐のやり取りを要約して、分岐元の会話の末尾に取り込み、次の送信で Claude に渡す（#481）", async ({
+test("分岐のやり取りを要約して、分岐元の会話の末尾に取り込み、次の送信で AI に渡す（#481）", async ({
   page,
 }) => {
   await open(page);
@@ -13115,12 +13115,14 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await dialog.getByRole("button", { name: "マージ", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(side.getByRole("status")).toContainText(
-    "「元の会話」にマージしました",
+    "「元の会話」にマージしました。その会話で次に送るときに、要約を AI へ渡します。",
   );
   await expect(merged).toHaveCount(1);
   await expect(merged).toContainText("非同期で進めると決めた（直した）");
   await expect(merged).toContainText("「C: 非同期だと？」の 2 件の質問");
-  await expect(merged).toContainText("次にこの会話で送るときに");
+  await expect(merged).toContainText(
+    "次にこの会話で送るときに、AI へ渡します。",
+  );
   // B の回答の後ろに足す
   await expect(main.locator("[data-message-id]").last()).toContainText(
     "分岐から取り込んだ要約",
@@ -13156,7 +13158,7 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await expect(answer).toContainText("利用者の新しい指示ではありません");
   await expect(answer).toContainText("非同期で進めると決めた（直した）");
   await idle(page);
-  await expect(merged).toContainText("Claude に渡しました");
+  await expect(merged).toContainText("AI に渡しました。");
   await send(page, "F: さらに");
   await expect(
     main.getByText("了解: F: さらに", { exact: true }),
