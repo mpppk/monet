@@ -5,9 +5,17 @@
  * あとから条件の編集にライブラリを使っても、保存した条件をそのまま読めるようにする。
  */
 import type { TaskStatus } from "../../db/schema.ts";
+import {
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABELS,
+  type TaskPriority,
+} from "../../task/priority.ts";
 import { isSameDay } from "./date-time.ts";
 import { type TaskSort, taskSortOf } from "./task-sort.ts";
 import { TASK_STATUS_LABELS, TASK_STATUS_ORDER } from "./task-status.ts";
+
+// 日付のみの期限はブラウザの現地時間で翌日 0 時に切れる。
+const deadlineMs = (date: string) => new Date(`${date}T24:00:00`).getTime();
 
 const ORIGINS = {
   task: "タスク",
@@ -17,6 +25,8 @@ const ORIGINS = {
 export type FilterField =
   | "origin"
   | "environment"
+  | "priority"
+  | "dueDate"
   | "taskStatus"
   | "tag"
   | "startAt"
@@ -26,7 +36,7 @@ export type FilterField =
 /**
  * 比較。
  * - `in`: 「いずれかを含む」（#536）。values のどれかに一致すれば当てはまる。
- * - `withinHours`: 最終更新が直近 N 時間以内（#856）。value に正の整数（時間数）を持つ。
+ * - `withinHours`: 完了期限まで、または最終更新から N 時間以内（#856）。value に正の整数（時間数）を持つ。
  */
 export type FilterOperator = "=" | "!=" | "in" | "withinHours";
 export const FILTER_OPERATORS: readonly FilterOperator[] = [
@@ -49,7 +59,9 @@ export const FILTER_OPERATOR_LABELS: Record<FilterOperator, string> = {
 export const operatorsForField = (
   field: FilterField,
 ): readonly FilterOperator[] =>
-  field === "updatedAt" ? ["withinHours"] : CHOICE_FILTER_OPERATORS;
+  field === "updatedAt" || field === "dueDate"
+    ? ["withinHours"]
+    : CHOICE_FILTER_OPERATORS;
 
 export const HOUR_MS = 60 * 60 * 1000;
 const DEFAULT_WITHIN_HOURS = "24";
@@ -127,6 +139,8 @@ export const FIELD_LABELS: Record<FilterField, string> = {
   origin: "所属元",
   environment: "環境",
   taskStatus: "タスクの進捗",
+  priority: "優先度",
+  dueDate: "完了期限",
   tag: "タグ",
   startAt: "開始日時",
   updatedAt: "最終更新",
@@ -136,6 +150,8 @@ export const FIELD_LABELS: Record<FilterField, string> = {
 export const FIELDS: readonly FilterField[] = [
   "environment",
   "taskStatus",
+  "priority",
+  "dueDate",
   "tag",
   "startAt",
   "updatedAt",
@@ -179,6 +195,15 @@ export const valueOptions = (
         value,
         label: START_AT_LABELS[value],
       }));
+    case "priority":
+      return [
+        ...TASK_PRIORITIES.map((value) => ({
+          value,
+          label: TASK_PRIORITY_LABELS[value],
+        })),
+        { value: "unset", label: "未設定" },
+      ];
+    case "dueDate":
     case "updatedAt":
       return [];
     case "threadState":
@@ -207,7 +232,7 @@ export const newRule = (
   environments: readonly { id: string; name: string }[],
   tags: readonly FilterTag[] = [],
 ): FilterRule =>
-  field === "updatedAt"
+  field === "updatedAt" || field === "dueDate"
     ? {
         id: newId(),
         field,
@@ -274,6 +299,8 @@ export type FilterSubject = {
   environmentId: string | null;
   /** 所属タスクの進捗（未所属は null）。 */
   taskStatus: TaskStatus | null;
+  priority?: TaskPriority | null;
+  dueDate?: string | null;
   /** 所属タスクのタグ（未所属・無ければ空。#361）。 */
   tagIds?: readonly string[] | undefined;
   /** 所属タスクの開始日時（未所属・未設定は null。#443）。 */
@@ -305,6 +332,13 @@ const matchesRule = (
     if (rule.operator === "in") return ruleValues(rule).some(has);
     return rule.operator === "=" ? has(rule.value) : !has(rule.value);
   }
+  if (rule.field === "dueDate") {
+    const hours = parseWithinHours(rule.value);
+    if (hours === undefined || !subject.dueDate) return false;
+    const remaining = deadlineMs(subject.dueDate) - now.getTime();
+    return remaining > 0 && remaining <= hours * HOUR_MS;
+  }
+  if (rule.field === "priority" && subject.origin !== "task") return false;
   if (rule.field === "updatedAt") {
     const hours = parseWithinHours(rule.value);
     if (hours === undefined || subject.updatedAt == null) return false;
@@ -324,6 +358,8 @@ const matchesRule = (
         return subject.origin;
       case "environment":
         return subject.environmentId ?? NO_ENVIRONMENT;
+      case "priority":
+        return subject.priority ?? "unset";
       case "taskStatus":
         return subject.taskStatus;
       case "startAt":
@@ -402,7 +438,13 @@ export const showsTaskWithoutThreads = (
   group: FilterGroup,
   subject: Pick<
     FilterSubject,
-    "environmentId" | "taskStatus" | "tagIds" | "startAt" | "updatedAt"
+    | "environmentId"
+    | "taskStatus"
+    | "tagIds"
+    | "startAt"
+    | "updatedAt"
+    | "priority"
+    | "dueDate"
   >,
   now: Date = new Date(),
 ): boolean => {
@@ -458,6 +500,8 @@ export const describeFilter = (
     if (isGroup(item)) return describeFilter(item, environments, true, tags);
     if (item.operator === "withinHours") {
       const hours = parseWithinHours(item.value);
+      if (item.field === "dueDate")
+        return `完了期限まで${hours ?? item.value}時間以内`;
       return `${FIELD_LABELS[item.field]} 直近${hours ?? item.value}時間以内`;
     }
     const options = valueOptions(item.field, environments, tags);
@@ -753,7 +797,9 @@ export const nextWithinHoursExpiry = (
   group: FilterGroup,
   updatedAts: readonly (Date | string | null | undefined)[],
   nowMs: number,
+  dueDates: readonly (string | null)[] = [],
 ): number | undefined => {
+  const dueHours: number[] = [];
   const hoursList: number[] = [];
   const collect = (current: FilterGroup) => {
     for (const item of current.rules) {
@@ -761,13 +807,24 @@ export const nextWithinHoursExpiry = (
         collect(item);
       } else if (item.operator === "withinHours") {
         const hours = parseWithinHours(item.value);
-        if (hours !== undefined) hoursList.push(hours);
+        if (hours !== undefined)
+          (item.field === "dueDate" ? dueHours : hoursList).push(hours);
       }
     }
   };
   collect(group);
-  if (hoursList.length === 0) return undefined;
   let earliest: number | undefined;
+  for (const hours of dueHours) {
+    for (const date of dueDates) {
+      if (!date) continue;
+      const end = deadlineMs(date);
+      const start = end - hours * HOUR_MS;
+      const next = start > nowMs ? start : end;
+      if (next > nowMs && (earliest === undefined || next < earliest))
+        earliest = next;
+    }
+  }
+  if (hoursList.length === 0) return earliest;
   for (const raw of updatedAts) {
     if (raw == null) continue;
     const updatedMs = new Date(raw).getTime();

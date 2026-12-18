@@ -844,7 +844,9 @@ export const Sidebar = ({
     filterFields.has("archived") ||
     filterFields.has("updatedAt");
   const hasTimeBasedFilter =
-    filterFields.has("updatedAt") || filterFields.has("startAt");
+    filterFields.has("updatedAt") ||
+    filterFields.has("startAt") ||
+    filterFields.has("dueDate");
   useEffect(() => {
     if (!hasPromptCache && !hasTimeBasedFilter) return;
     setNow(Date.now());
@@ -989,16 +991,18 @@ export const Sidebar = ({
   /** 絞り込みに当てはまるスレッド（スレッドの行を単位にする）。 */
   const evaluationNowMs = Math.max(now, Date.now());
   const evaluationNow = new Date(evaluationNowMs);
-  const nextExpiryMs = filterFields.has("updatedAt")
-    ? nextWithinHoursExpiry(
-        filter,
-        [
-          ...groups.map((group) => threadUpdatedAt(group)),
-          ...activeTasks.map((item) => item.updatedAt),
-        ],
-        evaluationNowMs,
-      )
-    : undefined;
+  const nextExpiryMs =
+    filterFields.has("updatedAt") || filterFields.has("dueDate")
+      ? nextWithinHoursExpiry(
+          filter,
+          [
+            ...groups.map((group) => threadUpdatedAt(group)),
+            ...activeTasks.map((item) => item.updatedAt),
+          ],
+          evaluationNowMs,
+          activeTasks.map((item) => item.dueDate),
+        )
+      : undefined;
   useEffect(() => {
     if (nextExpiryMs === undefined) return;
     const delay = Math.max(
@@ -1023,6 +1027,8 @@ export const Sidebar = ({
           ? group.primary.environmentId
           : (owner?.environmentId ?? null),
       taskStatus: owner?.status ?? null,
+      priority: owner?.priority ?? null,
+      dueDate: owner?.dueDate ?? null,
       tagIds: owner?.tags.map((tag) => tag.id) ?? [],
       startAt: owner?.startAt ?? null,
       updatedAt: threadUpdatedAt(group),
@@ -1081,6 +1087,8 @@ export const Sidebar = ({
       {
         environmentId: item.environmentId,
         taskStatus: status,
+        priority: item.priority,
+        dueDate: item.dueDate,
         tagIds: item.tags.map((tag) => tag.id),
         startAt: item.startAt,
         updatedAt: item.updatedAt,
