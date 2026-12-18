@@ -11530,8 +11530,21 @@ test("タスク名の先頭に優先度アイコンを表示し、変更・解�
     });
     await expect(sidebarIcon).toBeVisible();
     await expect(sidebarIcon).toHaveAttribute("title", item.label);
+    await expect(sidebarIcon.locator("svg")).toHaveClass(
+      /lucide-layout-dashboard/,
+    );
+    await expect(
+      taskRow(page, item.name).locator("[data-task-priority]"),
+    ).toHaveCount(1);
   }
 
+  await openTaskMenu(page, "優先度アイコン高", "ピン留め");
+  await expect(
+    taskRow(page, "優先度アイコン高")
+      .getByRole("img", { name: "ピン留め中・優先度 高" })
+      .locator("svg"),
+  ).toHaveClass(/lucide-pin/);
+  await openTaskMenu(page, "優先度アイコン高", "ピン留めを解除");
   // 未設定のタスクには優先度アイコンを出さない
   await createTask(page, "優先度アイコンなし");
   await expect(
