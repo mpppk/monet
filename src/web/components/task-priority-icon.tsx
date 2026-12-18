@@ -21,12 +21,17 @@ const PRIORITY_ICON: Record<
 export const TaskPriorityIcon = ({
   priority,
   className,
+  icon,
+  labelPrefix = "",
 }: {
   priority: TaskPriority;
   className?: string;
+  icon?: typeof ArrowUp;
+  labelPrefix?: string;
 }) => {
-  const { Icon, color } = PRIORITY_ICON[priority];
-  const label = `優先度 ${TASK_PRIORITY_LABELS[priority]}`;
+  const { color } = PRIORITY_ICON[priority];
+  const Icon = icon ?? PRIORITY_ICON[priority].Icon;
+  const label = `${labelPrefix}優先度 ${TASK_PRIORITY_LABELS[priority]}`;
   return (
     <span
       role="img"

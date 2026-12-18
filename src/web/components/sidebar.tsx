@@ -1385,27 +1385,20 @@ export const Sidebar = ({
           // 名前を押すとタスクの概要を開く（開閉の状態は変えない。#312）
           onOpen={() => onOpenTask(item.id)}
           icon={
-            pinned ? (
+            item.priority !== null ? (
+              <TaskPriorityIcon
+                priority={item.priority}
+                icon={pinned ? Pin : LayoutDashboard}
+                labelPrefix={pinned ? "ピン留め中・" : ""}
+                className="size-3.5"
+              />
+            ) : pinned ? (
               <Pin role="img" aria-label="ピン留め中" />
             ) : (
               <LayoutDashboard aria-hidden />
             )
           }
-          {...(item.priority !== null || startTime !== undefined
-            ? {
-                prefix: (
-                  <>
-                    {startTime}
-                    {item.priority !== null && (
-                      <TaskPriorityIcon
-                        priority={item.priority}
-                        className="size-3.5"
-                      />
-                    )}
-                  </>
-                ),
-              }
-            : {})}
+          {...(startTime !== undefined ? { prefix: startTime } : {})}
           label={item.name}
           selected={openTaskId === item.id}
           {...(badges.length > 0 ? { badge: badges } : {})}
