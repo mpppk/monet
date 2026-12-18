@@ -270,6 +270,7 @@ describe("migration 0012_environments", () => {
       "0068_chat_fast_mode",
       "0069_routine_weekdays",
       "0070_evaluation_sets",
+      "0071_evaluation_batches",
     ]);
     const db = drizzle(sqlite, { schema });
     const repo = createEnvironmentRepository(db);
@@ -429,6 +430,7 @@ describe("Wiki を使わない環境（#232）", () => {
       "0068_chat_fast_mode",
       "0069_routine_weekdays",
       "0070_evaluation_sets",
+      "0071_evaluation_batches",
     ]);
     expect(
       sqlite.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get(),

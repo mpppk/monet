@@ -296,6 +296,7 @@ test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持
     "0068_chat_fast_mode",
     "0069_routine_weekdays",
     "0070_evaluation_sets",
+    "0071_evaluation_batches",
   ]);
   const db = drizzle(sqlite, { schema });
   const repoTasks = createTaskRepository(db);
