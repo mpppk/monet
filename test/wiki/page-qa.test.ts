@@ -184,3 +184,29 @@ test("作成に失敗しても例外を投げず、何も保存しない", async
   expect(errors).toHaveLength(1);
   expect(unwrap(wiki.listQas(taskId, pageId))).toEqual([]);
 });
+
+test("作業の指示は skip を優先し、次の質問だけを保存する（#898）", async () => {
+  expect(
+    parsePageQa('{"skip":true,"question":"編集して","answer":"完了"}'),
+  ).toBeUndefined();
+  const chat = wikiChat();
+  const instruction = "調査結果を Wiki ノートにまとめてください。";
+  const write = createPageQaWriter({
+    chats,
+    wiki,
+    generate: async (prompt) =>
+      prompt.includes(`<question>\n${instruction}\n</question>`)
+        ? '{"skip":true}'
+        : '{"question":"調査対象は？","answer":"評価ツール9種です。"}',
+  });
+  for (const [question, answer] of [
+    [instruction, "まとめました。"],
+    ["調査対象は？", "評価ツール9種です。"],
+  ] as const) {
+    const messageId = converse(chat.id, [[question, answer]]);
+    await write({ chatId: chat.id, messageId, question, answer });
+    expect(
+      unwrap(wiki.listQas(taskId, pageId)).map((qa) => qa.question),
+    ).toEqual(question === instruction ? [] : ["調査対象は？"]);
+  }
+});
