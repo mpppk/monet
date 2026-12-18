@@ -228,3 +228,19 @@ describe("リンク先のサービスのアイコン（#275）", () => {
     }
   });
 });
+
+test("埋め込み WebP は表示し、SVG・HTML・リンクの data URL は許可しない（#896）", () => {
+  const src =
+    "data:image/webp;base64,UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoBAAEAAgA0JaACdLoB+AADsAD+8MQL/yC5YXXI1/8gP+QH/ID/+PIAAAA=";
+  const html = renderToString(<Markdown text={`![サンプル](${src})`} />);
+  expect(html).toContain(`src="${src}"`);
+  for (const text of [
+    "![SVG](data:image/svg+xml;base64,AAAA)",
+    "![HTML](data:text/html;base64,AAAA)",
+    `[リンク](${src})`,
+  ]) {
+    const blocked = renderToString(<Markdown text={text} />);
+    expect(blocked).not.toContain('src="data:');
+    expect(blocked).not.toContain('href="data:');
+  }
+});
