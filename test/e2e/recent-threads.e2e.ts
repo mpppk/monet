@@ -104,3 +104,54 @@ test("コマンドパレットから直近開いたスレッドの履歴を新�
   await expect(dialog.getByRole("option")).toHaveCount(2);
   await expect(dialog.getByText("雑談メモ")).toHaveCount(0);
 });
+
+test("ツールチップの有無にかかわらずパレットを Esc 1 回で閉じ、下書きに戻る（#926）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const chat = await api.chats.create({});
+  const title =
+    "リリースに向けた進捗の確認と課題の整理を行うための長いスレッド名";
+  await api.chats.rename({ id: chat.id, title });
+  await page.goto(`${pathForChat(chat.id)}#token=e2e-token`);
+  const draft = page
+    .getByRole("region", { name: "メインのチャット" })
+    .getByRole("textbox", { name: "メッセージ", exact: true });
+  await draft.fill("入力途中のメモ");
+  const dialog = page.getByRole("dialog");
+  const search = dialog.getByRole("combobox");
+  for (const key of [
+    shortcut,
+    process.platform === "darwin" ? "Meta+p" : "Control+p",
+  ]) {
+    for (const hover of [false, true]) {
+      for (const query of ["", "確認"]) {
+        await page.mouse.move(900, 500);
+        if (hover) {
+          await page.locator("aside").getByText(title, { exact: true }).hover();
+          await expect(
+            page.getByRole("tooltip").filter({ hasText: title }),
+          ).toBeVisible();
+        }
+        await page.keyboard.press(key);
+        await expect(search).toBeFocused();
+        if (query) await search.fill(query);
+        await search.dispatchEvent("keydown", {
+          key: "Escape",
+          isComposing: true,
+        });
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+        await expect(draft).toBeFocused();
+        await expect(draft).toHaveValue("入力途中のメモ");
+      }
+    }
+  }
+});
