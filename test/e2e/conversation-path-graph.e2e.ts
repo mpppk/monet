@@ -501,3 +501,56 @@ test("引用を保って初回から別の AI に分岐し、親は元の AI の
     main.getByRole("combobox", { name: "AI", exact: true }),
   ).toHaveValue("claude-code");
 });
+
+test("全スレッドを表示中のグラフからタスクのスレッドを追加・再利用する（#897）", async ({
+  page,
+}) => {
+  const post = async (path: string, json: Record<string, unknown>) => {
+    const response = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  const task = await post("tasks/create", { name: "設計" });
+  const chat = await post("chats/create", { taskId: task.id });
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("検討事項");
+  await composer.press("Enter");
+  await expect(page.locator("[data-assistant-message]").last()).toContainText(
+    "検討事項",
+  );
+  const open = page.getByRole("button", { name: "分岐・経路グラフに切り替え" });
+  const pane = page.getByRole("region", { name: "分岐・経路グラフ" });
+  const add = pane.getByRole("button", { name: "スレッドを追加" });
+  await open.click();
+  await pane.getByRole("button", { name: "表示フィルタ" }).click();
+  const all = pane.getByRole("checkbox", { name: "タスクの全スレッドを表示" });
+  await all.uncheck();
+  await expect(add).toHaveCount(0);
+  await all.check();
+  await add.click();
+  await expect(pane).toHaveCount(0);
+  await expect(page).not.toHaveURL(new RegExp(chat.id));
+  await expect(composer).toBeFocused();
+  const url = page.url();
+  const chats = await post("chats/list", {});
+  expect(chats).toContainEqual(
+    expect.objectContaining({ id: url.split("/c/")[1], taskId: task.id }),
+  );
+  await open.click();
+  await add.click();
+  await expect(pane).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(page).toHaveURL(url);
+  const unassigned = await post("chats/create", { taskId: null });
+  await page.goto(`/c/${unassigned.id}`);
+  await open.click();
+  await expect(pane).toBeVisible();
+  await expect(add).toHaveCount(0);
+});
