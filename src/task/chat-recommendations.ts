@@ -892,7 +892,8 @@ export const createChatRecommendationService = (deps: {
         Result.andThen(({ chat }) => {
           if (
             chat.managesTaskId !== null ||
-            chat.wikiPageId !== null ||
+            chat.archivedAt !== null ||
+            chat.branchArchivedAt !== null ||
             chat.status === "running" ||
             chat.status === "awaiting_approval"
           ) {
@@ -912,9 +913,7 @@ export const createChatRecommendationService = (deps: {
                 return Result.succeed(noRecommendations);
               }
               if (taskId === null) {
-                return chat.archivedAt !== null
-                  ? Result.succeed(noRecommendations)
-                  : getUnassigned(chat, history, stored);
+                return getUnassigned(chat, history, stored);
               }
               return Result.pipe(
                 deps.tasks.getTask(taskId),
@@ -977,7 +976,7 @@ export const createChatRecommendationService = (deps: {
       Result.pipe(
         deps.chats.getChatRow(chatId),
         Result.andThen((chat) => {
-          if (chat.managesTaskId !== null || chat.wikiPageId !== null) {
+          if (chat.managesTaskId !== null || chat.archivedAt !== null) {
             return Result.succeed<ThreadMoveSuggestion[]>([]);
           }
           if (chat.taskId === null) {

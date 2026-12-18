@@ -73,6 +73,27 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
   await expect(page).toHaveURL(mainPath);
   await expect(main.locator("[data-user-message]")).toHaveCount(1);
   await expect(mainInput).toHaveValue(draft);
+  const sideActions = side.getByRole("region", { name: "推奨アクション" });
+  await sideActions
+    .getByRole("button", { name: /の実行方法/ })
+    .first()
+    .click();
+  await expect(sideActions.getByRole("menuitem")).toHaveText([
+    "実行",
+    "入力欄に入れる",
+  ]);
+  await sideActions.getByRole("menuitem", { name: "入力欄に入れる" }).click();
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await expect(sideInput).not.toHaveValue("");
+  await expect(mainInput).toHaveValue(draft);
+  await sideActions
+    .getByRole("button", { name: /を実行$/ })
+    .first()
+    .click();
+  await expect(side.locator("[data-user-message]")).toHaveCount(2);
+  await expect(main.locator("[data-user-message]")).toHaveCount(1);
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
 
   const secondAction = `${name} の結果を検証する`;

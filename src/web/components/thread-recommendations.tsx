@@ -45,6 +45,7 @@ export const ThreadRecommendedActions = ({
   onClarify,
   onRun,
   onInsert,
+  side = false,
   sideRunBlocker,
   onOpenFeedbackList,
 }: {
@@ -64,6 +65,7 @@ export const ThreadRecommendedActions = ({
   onRun: (action: RecommendedAction, target: "main" | "side") => Promise<void>;
   onInsert: (prompt: string) => void;
   /** サイドチャットで実行できない理由。 */
+  side?: boolean | undefined;
   sideRunBlocker?: string | undefined;
   clarificationAnswerId: string | undefined;
   onRetitle?: (() => Promise<void>) | undefined;
@@ -73,7 +75,7 @@ export const ThreadRecommendedActions = ({
 }) => {
   const [fetchedActions, setActions] = useState<RecommendedAction[]>([]);
   const moveCandidates =
-    taskId === null
+    !side && taskId === null
       ? fetchedActions.filter((action) => action.moveToTaskId !== undefined)
       : [];
   const regularActions = fetchedActions.filter(
@@ -402,7 +404,7 @@ export const ThreadRecommendedActions = ({
                       : `「${action.title}」を実行`
                   }
                   title={
-                    kind === "prompt"
+                    !side && kind === "prompt"
                       ? `${MODIFIER_LABEL}クリックでサイドチャットで実行`
                       : kind === "desktop"
                         ? "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます"
@@ -412,7 +414,7 @@ export const ThreadRecommendedActions = ({
                   onClick={(event) =>
                     void run(
                       action,
-                      kind === "prompt" && hasShortcutModifier(event)
+                      !side && kind === "prompt" && hasShortcutModifier(event)
                         ? "side"
                         : "main",
                     )
@@ -463,13 +465,17 @@ export const ThreadRecommendedActions = ({
                         icon: <Play />,
                         onSelect: () => void run(action, "main"),
                       },
-                      {
-                        label: "サイドチャットで実行",
-                        icon: <GitBranch />,
-                        disabled: sideRunBlocker !== undefined,
-                        title: sideRunBlocker,
-                        onSelect: () => void run(action, "side"),
-                      },
+                      ...(side
+                        ? []
+                        : [
+                            {
+                              label: "サイドチャットで実行",
+                              icon: <GitBranch />,
+                              disabled: sideRunBlocker !== undefined,
+                              title: sideRunBlocker,
+                              onSelect: () => void run(action, "side"),
+                            },
+                          ]),
                       {
                         label: "入力欄に入れる",
                         icon: <TextCursorInput />,

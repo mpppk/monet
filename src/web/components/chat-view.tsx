@@ -3757,17 +3757,16 @@ export const ChatView = ({
               key={`thread-recommendations:${chat.id}`}
               api={api}
               chatId={chat.id}
-              taskId={
-                side || liveChat.managesTaskId !== null ? null : liveChat.taskId
-              }
+              taskId={liveChat.taskId}
+              side={side}
               enabled={
-                !side &&
                 liveChat.managesTaskId === null &&
-                (liveChat.taskId === null
-                  ? liveChat.wikiPageId === null && liveChat.archivedAt === null
-                  : task?.archivedAt === null) &&
+                liveChat.archivedAt === null &&
+                liveChat.branchArchivedAt === null &&
+                task?.archivedAt == null &&
                 !chatBusy &&
                 !queueing &&
+                queueState?.items.length === 0 &&
                 branchFrom === undefined &&
                 messages.some(
                   (message) =>
