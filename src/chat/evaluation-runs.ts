@@ -14,9 +14,16 @@ type Job = { entry: EvaluationCaseRow; cwd: string };
 export const createEvaluationRuns = ({
   repository,
   generate,
+  followup,
   judge,
 }: {
   repository: EvaluationRunRepository;
+  followup?: (
+    job: Job,
+    sessionId: string,
+    model: string,
+    question: string,
+  ) => Promise<string>;
   generate: (
     entry: EvaluationCaseRow,
     cwd: string,
@@ -99,7 +106,32 @@ export const createEvaluationRuns = ({
     }
     return result;
   };
+  const pendingQuestions = new Set<string>();
   return {
+    async ask(job: Job, id: string, question: string) {
+      const target = Result.unwrap(repository.followupTarget(id, job.entry.id));
+      if (
+        !followup ||
+        target?.agent !== "claude-code" ||
+        !target.sessionId ||
+        pendingQuestions.has(id)
+      )
+        return;
+      pendingQuestions.add(id);
+      try {
+        const answer = await followup(
+          job,
+          target.sessionId,
+          target.model,
+          question,
+        );
+        if (!answer.trim()) throw new Error("空の回答");
+        return Result.unwrap(repository.appendFollowup(id, question, answer))
+          ?.followups;
+      } finally {
+        pendingQuestions.delete(id);
+      }
+    },
     list: repository.list,
     batches: repository.batches,
     trialDetails: repository.trialDetails,

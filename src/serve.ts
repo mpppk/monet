@@ -36,6 +36,7 @@ import {
   EVALUATION_MODEL_SETTINGS,
   type EvaluationCall,
   evaluationReplayPrompt,
+  isEvaluationTool,
   JUDGE_INSTRUCTIONS,
   REPLAY_INSTRUCTIONS,
 } from "./chat/evaluation-replay.ts";
@@ -359,6 +360,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             scope,
           });
           return {
+            ...(metadata?.sessionId && kind === "evaluation-replay"
+              ? { sessionId: metadata.sessionId }
+              : {}),
             text: result.text,
             turns: metadata?.numTurns ?? result.steps.length,
             usage:
@@ -1198,10 +1202,46 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           },
         ),
       );
+      const trialModel = (
+        cwd: string,
+        snapshot: Parameters<typeof createEvaluationTools>[1],
+        modelId: string,
+        calls: EvaluationCall[] = [],
+      ) =>
+        createClaudeCode({
+          ...providerSettings,
+          ...EVALUATION_MODEL_SETTINGS,
+          persistSession: true,
+          systemPrompt: REPLAY_INSTRUCTIONS,
+          maxTurns: 10,
+          mcpServers: {
+            evaluation: createEvaluationTools(cwd, snapshot, calls),
+          },
+          canUseTool: async (name) =>
+            isEvaluationTool(name)
+              ? { behavior: "allow" }
+              : {
+                  behavior: "deny",
+                  message: "評価の再実行中はこのツールを実行できません。",
+                },
+        })(modelId);
       const evaluationCases = {
         repository: createEvaluationCaseRepository(db),
         runs: createEvaluationRuns({
           repository: createEvaluationRunRepository(db),
+          followup: async ({ entry, cwd }, sessionId, modelId, question) => {
+            const reply = await generateWithModel(
+              "evaluation-followup",
+              modelId,
+              trialModel(cwd, entry.snapshot, modelId),
+              {
+                agent: "claude-code",
+                timeoutMs: 120000,
+                providerOptions: { [PROVIDER_NAME]: { sessionId } },
+              },
+            )(question);
+            return reply.text;
+          },
           generate: (entry, cwd) => {
             const calls: EvaluationCall[] = [];
             const replay = async (model: LanguageModel) => {
@@ -1238,22 +1278,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               );
               return replay(model);
             }
-            const model = createClaudeCode({
-              ...providerSettings,
-              ...EVALUATION_MODEL_SETTINGS,
-              systemPrompt: REPLAY_INSTRUCTIONS,
-              maxTurns: 10,
-              mcpServers: {
-                evaluation: createEvaluationTools(cwd, entry.snapshot, calls),
-              },
-              canUseTool: async (name) =>
-                name.startsWith("mcp__evaluation__")
-                  ? { behavior: "allow" }
-                  : {
-                      behavior: "deny",
-                      message: "評価の再実行中はこのツールを実行できません。",
-                    },
-            })(modelId);
+            const model = trialModel(cwd, entry.snapshot, modelId, calls);
             return replay(model);
           },
           judge: (prompt, { judgeAgent: agent, judgeModel: id }) => {

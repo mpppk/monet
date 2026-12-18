@@ -814,6 +814,11 @@ const started = startServer({
       repository: createEvaluationCaseRepository(opened.value.db),
       runs: createEvaluationRuns({
         repository: createEvaluationRunRepository(opened.value.db),
+        followup: async (_, sessionId, model, question) => {
+          if (!sessionId.startsWith("trial-") || !model || !question)
+            throw new Error("試行を再開できません");
+          return "記録した Read の結果から宛先を確認しました。";
+        },
         generate: async (entry) => {
           const prompt = evaluationReplayPrompt(entry);
           if (
@@ -845,7 +850,13 @@ const started = startServer({
             ? "GitHub Copilot で確認しました。会社Bの人物A宛です。"
             : agent === "codex"
               ? "Codex で確認しました。会社Bの人物A宛です。"
-              : "会社Bの人物A宛です。";
+              : {
+                  text: "会社Bの人物A宛です。",
+                  turns: 1,
+                  usage: null,
+                  toolCalls: [],
+                  sessionId: "trial-" + crypto.randomUUID(),
+                };
         },
         judge: async (prompt) =>
           JSON.stringify({

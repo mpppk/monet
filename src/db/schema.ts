@@ -1360,6 +1360,10 @@ export const evaluationAttempts = sqliteTable("evaluation_attempts", {
   usage: text("usage", { mode: "json" }).$type<UsageAmount>(),
   error: text("error"),
   sessionId: text("session_id"),
+  followups: text("followups", { mode: "json" })
+    .$type<{ question: string; answer: string }[]>()
+    .notNull()
+    .default([]),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 });
 export const evaluationScores = sqliteTable("evaluation_scores", {

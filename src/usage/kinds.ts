@@ -22,6 +22,7 @@ export const USAGE_KINDS = [
   "task-draft",
   "evaluation-redaction",
   "evaluation-replay",
+  "evaluation-followup",
   "evaluation-judge",
 ] as const;
 
@@ -47,6 +48,7 @@ export const USAGE_KIND_LABELS: Record<UsageKind, string> = {
   "task-draft": "URL からのタスクの下書き",
   "evaluation-redaction": "評価ケースの置き換え候補",
   "evaluation-replay": "評価ケースの再実行",
+  "evaluation-followup": "評価の試行への質問",
   "evaluation-judge": "評価ケースの採点",
 };
 

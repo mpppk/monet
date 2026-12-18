@@ -796,7 +796,8 @@ export const EvaluationCaseList = ({
       >
         <p className="break-words text-sm">
           「{target.name}
-          」とその実行記録をすべて削除します。この操作は取り消せません。
+          」とその実行記録をすべて削除します。Claude Code
+          側の履歴は残ります。この操作は取り消せません。
         </p>
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -1015,6 +1016,12 @@ export const EvaluationCaseList = ({
                 </label>
               )}
               <p className="text-muted-foreground text-sm">
+                {visible.some((i) => i.agent === "claude-code") && (
+                  <>
+                    Claude Code にも試行の履歴が残ります。
+                    <br />
+                  </>
+                )}
                 AI 呼び出し予定　回答 {planned} 回・採点 {planned} 回
               </p>
               <form

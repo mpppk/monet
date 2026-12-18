@@ -4124,6 +4124,34 @@ export const router = {
       }),
   },
   evaluationCases: {
+    ask: base
+      .input(
+        z.object({
+          caseId: z.string(),
+          attemptId: z.string(),
+          question: z.string().trim().min(1).max(10000),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const job = await evaluationJob(
+          context,
+          await requireEvaluationCase(context, input.caseId),
+        );
+        const runs = requireEvaluationRuns(context);
+        const turns = await runs
+          .ask(job, input.attemptId, input.question)
+          .catch(() => {
+            throw new ORPCError("INTERNAL_SERVER_ERROR", {
+              message:
+                "試行の会話を再開できませんでした。Claude Code のセッションを確認してください。",
+            });
+          });
+        if (!turns)
+          throw new ORPCError("CONFLICT", {
+            message: "この試行は質問中か、再開できる会話がありません。",
+          });
+        return turns;
+      }),
     conversations: base
       .input(z.object({ environmentId: z.string().nullable() }))
       .handler(async ({ context, input }) => {

@@ -258,11 +258,40 @@ export const createEvaluationRunRepository = (db: Db) => ({
         if (batchId) finishBatch(tx, batchId);
       }),
     ),
+  followupTarget: (id: string, caseId: string) =>
+    run(() =>
+      db
+        .select({
+          sessionId: trialsTable.sessionId,
+          agent: trialsTable.agent,
+          model: trialsTable.model,
+        })
+        .from(trialsTable)
+        .innerJoin(evaluationRuns, eq(trialsTable.runId, evaluationRuns.id))
+        .where(and(eq(trialsTable.id, id), eq(evaluationRuns.caseId, caseId)))
+        .get(),
+    ),
+  appendFollowup: (id: string, question: string, answer: string) =>
+    run(() =>
+      db
+        .update(trialsTable)
+        .set({
+          followups: sql`json_insert(${trialsTable.followups}, '$[#]',json_object('question',${question},'answer',${answer}))`,
+        })
+        .where(eq(trialsTable.id, id))
+        .returning({ followups: trialsTable.followups })
+        .get(),
+    ),
   trialDetails: (caseId: string) =>
     run(() =>
       db
         .select({
           id: trialsTable.id,
+          agent: trialsTable.agent,
+          followups: trialsTable.followups,
+          canResume: sql<boolean>`${trialsTable.sessionId} is not null`.mapWith(
+            Boolean,
+          ),
           toolCalls: trialsTable.toolCalls,
           durationMs: trialsTable.durationMs,
           usage: trialsTable.usage,

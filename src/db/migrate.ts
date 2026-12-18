@@ -193,6 +193,9 @@ import evaluationSets from "./migrations/0070_evaluation_sets.sql" with {
 import batches from "./migrations/0071_evaluation_batches.sql" with {
   type: "text",
 };
+import followups from "./migrations/0072_evaluation_followups.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -283,6 +286,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0069_routine_weekdays", sql: routineWeekdays },
   { name: "0070_evaluation_sets", sql: evaluationSets },
   { name: "0071_evaluation_batches", sql: batches },
+  { name: "0072_evaluation_followups", sql: followups },
 ];
 
 /**

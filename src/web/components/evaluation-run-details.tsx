@@ -194,6 +194,11 @@ export const EvaluationRunDetails = ({
           </ul>
         </details>
       )}
+      {item.agent === "claude-code" && (
+        <p className="text-xs text-muted-foreground">
+          再実行すると Claude Code にも試行の履歴が残ります。
+        </p>
+      )}
       {history === undefined ? null : supportsEvaluationReplay(item.agent) ? (
         <form
           className="flex items-end gap-2"
@@ -333,6 +338,9 @@ export const EvaluationRunDetails = ({
                             )}
                           </>
                         )}
+                        {trial && (
+                          <TrialChat trial={trial} api={api} caseId={item.id} />
+                        )}
                       </details>
                     );
                   })}
@@ -352,3 +360,110 @@ export const EvaluationRunDetails = ({
     </section>
   );
 };
+
+function TrialChat({
+  trial,
+  caseId,
+  api,
+}: {
+  trial: History["trialDetails"][number];
+  caseId: string;
+  api: EvaluationApi;
+}) {
+  const [open, setOpen] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [turns, setTurns] = useState(trial.followups);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  if (trial.agent !== "claude-code")
+    return (
+      <p className="mt-2 text-muted-foreground">
+        この AI の試行には、まだ質問できません。
+      </p>
+    );
+  if (!trial.canResume)
+    return (
+      <p className="mt-2 text-muted-foreground">
+        この試行には再開できるセッションがありません。
+      </p>
+    );
+  const send = async () => {
+    if (pending || !question.trim()) return;
+    setError(undefined);
+    setPending(true);
+    try {
+      setTurns(await api.ask({ caseId, attemptId: trial.id, question }));
+      setQuestion("");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "質問を送れませんでした。",
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <section
+      aria-label="試行への質問"
+      className="mt-3 grid gap-3 rounded border p-3"
+    >
+      <Button
+        size="sm"
+        variant="outline"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? "質問を閉じる" : "この試行に質問"}
+      </Button>
+      {open && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            記録した結果と作業ディレクトリの読み取りだけを許可します。質問と回答はこの試行と
+            Claude Code の履歴に残ります。
+          </p>
+          {turns.map((turn, index) => (
+            <div
+              className="grid gap-2 whitespace-pre-wrap break-words"
+              // biome-ignore lint/suspicious/noArrayIndexKey: 保存順で追記する会話
+              key={index}
+            >
+              <p className="ml-4 rounded-md bg-muted p-2">{turn.question}</p>
+              <p>{turn.answer}</p>
+            </div>
+          ))}
+          <form
+            className="grid gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send();
+            }}
+          >
+            <textarea
+              autoComplete="off"
+              rows={3}
+              className="rounded-md border p-2"
+              aria-label="試行について質問"
+              placeholder="どの手順を参考にしましたか？"
+              value={question}
+              disabled={pending}
+              maxLength={10000}
+              onChange={(e) => setQuestion(e.target.value)}
+            />
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
+            <Button
+              size="sm"
+              type="submit"
+              disabled={!question.trim() || pending}
+            >
+              {pending ? "回答を待っています…" : "質問を送信"}
+            </Button>
+          </form>
+        </>
+      )}
+    </section>
+  );
+}

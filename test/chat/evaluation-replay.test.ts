@@ -300,9 +300,12 @@ test("評価の実行で版・試行・採点を保存し、前回の不合格�
     const repository = createEvaluationCaseRepository(db);
     const runs = createEvaluationRuns({
       repository: createEvaluationRunRepository(db),
+      followup: async (_, session, model, question) =>
+        [session, model, question].join("/"),
       generate: async (entry) => {
         if (entry.name === "error") throw new Error("error");
         return {
+          sessionId: "test-session",
           text: entry.name,
           turns: 2,
           usage: {
@@ -380,6 +383,30 @@ test("評価の実行で版・試行・採点を保存し、前回の不合格�
     expect(trial?.attempt.toolCalls[0]?.name).toBe("recorded_result");
     expect(trial?.attempt.durationMs).toBeGreaterThanOrEqual(0);
     expect(trial?.score?.passed).toBe(true);
+    if (!trial || !cases[1]) throw new Error();
+    const ask = {
+      caseId: first.id,
+      attemptId: trial.attempt.id,
+      question: "理由は？",
+    };
+    expect(await api.evaluationCases.ask(ask)).toEqual([
+      {
+        question: ask.question,
+        answer: `test-session/${first.snapshot.context.model}/理由は？`,
+      },
+    ]);
+    await expect(
+      api.evaluationCases.ask({ ...ask, caseId: cases[1].id }),
+    ).rejects.toThrow();
+    const other = batch.runs.find((r) => r.caseId === cases[1]?.id)?.trials[0];
+    if (!other) throw new Error();
+    await expect(
+      api.evaluationCases.ask({
+        ...ask,
+        caseId: cases[1].id,
+        attemptId: other.attempt.id,
+      }),
+    ).rejects.toThrow();
     expect((await api.evaluationSets.failed({ id })).sort()).toEqual(
       cases
         .slice(1)
