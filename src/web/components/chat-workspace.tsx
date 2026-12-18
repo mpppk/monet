@@ -1,4 +1,4 @@
-import { ArrowLeft, Filter, X } from "lucide-react";
+import { ArrowLeft, Filter, Plus, X } from "lucide-react";
 import {
   type ComponentProps,
   useCallback,
@@ -588,6 +588,7 @@ type NoteSource = WikiPaneOpenSource & {
  */
 export const ChatWorkspace = ({
   loading,
+  onAddTaskThread,
   onOpenChat,
   onFocusMessage,
   onOpenWikiPage,
@@ -606,6 +607,7 @@ export const ChatWorkspace = ({
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
   onSideChatsChange?: ((chatIds: string[]) => void) | undefined;
   loading: boolean;
+  onAddTaskThread: (taskId: string) => void;
   /** 別のスレッドの会話を開く（Wiki ページの「元の回答を開く」）。 */
   onOpenChat?: (chatId: string) => void;
   /** 指定した会話の該当発言へ移動して強調する（分岐・経路グラフの分岐点など。#644）。 */
@@ -1740,6 +1742,22 @@ export const ChatWorkspace = ({
                 onHoverNode={setHoveredGraphKey}
                 onLeaveGraph={() => setHoveredGraphKey(undefined)}
               />
+              {showTaskThreads && liveChat.taskId !== null && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2 w-full"
+                  onClick={() => {
+                    if (liveChat.taskId === null) return;
+                    closeGraph();
+                    onAddTaskThread(liveChat.taskId);
+                  }}
+                >
+                  <Plus className="size-4" aria-hidden />
+                  スレッドを追加
+                </Button>
+              )}
             </div>
           </section>,
           graphSlot,

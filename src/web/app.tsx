@@ -2288,6 +2288,9 @@ export const App = ({ api }: { api: ApiClient }) => {
                       className={showWiki ? "hidden" : "flex min-h-0 flex-1"}
                     >
                       <ChatWorkspace
+                        onAddTaskThread={(id) =>
+                          void newChat(id).then(setFocusComposerOf)
+                        }
                         key={workspaceGroup || workspace.chat.id}
                         api={api}
                         relatedLinkPatterns={relatedLinkPatterns ?? []}
