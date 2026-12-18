@@ -1400,8 +1400,9 @@ export const ChatWorkspace = ({
     }
     switch (destination.kind) {
       case "conversation":
-        // 現在メインに表示している会話自身へのホバーはオーバーレイを重ねない
-        if (destination.chatId === mainChatId) return undefined;
+        // 複数カラムではメインの会話も画面外にある場合がある（#895）。
+        if (destination.chatId === mainChatId && columns.length === 0)
+          return undefined;
         return {
           kind: item.kind === "root" ? "root" : "branch",
           key: hoveredGraphKey,
@@ -1497,115 +1498,121 @@ export const ChatWorkspace = ({
 
   return (
     <>
-      <ColumnStack
-        reveal={stack.reveal}
-        highlight={stack.highlight}
-        onColumnActivate={(key) => {
-          activeColumnRef.current = key;
-          if (graphOpen) {
-            setGraphCurrent(
-              key === MAIN_COLUMN ? conversationNode(mainChatId) : key,
-            );
-          }
-        }}
-        main={
-          <section
-            ref={main}
-            aria-label="メインのチャット"
-            className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-          >
-            {loading ? (
-              <p role="status" className="m-auto text-muted-foreground">
-                読み込み中…
-              </p>
-            ) : (
-              <ChatView
-                key={props.chat.id}
-                {...props}
-                onOpenChat={onOpenChat}
-                noteAskRequest={activeMainNoteAsk}
-                {...(onOpenWikiPage === undefined
-                  ? {}
-                  : {
-                      onOpenWikiPage: (taskId, pageId) =>
-                        onOpenWikiPage(taskId, pageId, {
-                          chatId: props.chat.id,
-                        }),
-                    })}
-                task={task}
-                taskWikiId={task?.wikiId}
-                onActivity={onActivity}
-                onOpenGraph={() => openGraph(conversationNode(liveChat.id))}
-                onAskSelection={(quote, settings) =>
-                  openBranch(
-                    {
-                      kind: "branch",
-                      id: crypto.randomUUID(),
-                      draft: {
-                        parentId: props.chat.id,
-                        messageId: quote.sourceMessageId,
-                        quote,
-                        settings,
+      <div className="relative isolate flex min-h-0 min-w-0 flex-1">
+        <ColumnStack
+          reveal={stack.reveal}
+          highlight={stack.highlight}
+          onColumnActivate={(key) => {
+            activeColumnRef.current = key;
+            if (graphOpen) {
+              setGraphCurrent(
+                key === MAIN_COLUMN ? conversationNode(mainChatId) : key,
+              );
+            }
+          }}
+          main={
+            <section
+              ref={main}
+              aria-label="メインのチャット"
+              className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+            >
+              {loading ? (
+                <p role="status" className="m-auto text-muted-foreground">
+                  読み込み中…
+                </p>
+              ) : (
+                <ChatView
+                  key={props.chat.id}
+                  {...props}
+                  onOpenChat={onOpenChat}
+                  noteAskRequest={activeMainNoteAsk}
+                  {...(onOpenWikiPage === undefined
+                    ? {}
+                    : {
+                        onOpenWikiPage: (taskId, pageId) =>
+                          onOpenWikiPage(taskId, pageId, {
+                            chatId: props.chat.id,
+                          }),
+                      })}
+                  task={task}
+                  taskWikiId={task?.wikiId}
+                  onActivity={onActivity}
+                  onOpenGraph={() => openGraph(conversationNode(liveChat.id))}
+                  onAskSelection={(quote, settings) =>
+                    openBranch(
+                      {
+                        kind: "branch",
+                        id: crypto.randomUUID(),
+                        draft: {
+                          parentId: props.chat.id,
+                          messageId: quote.sourceMessageId,
+                          quote,
+                          settings,
+                        },
                       },
-                    },
-                    MAIN_COLUMN,
-                  )
-                }
-                onOpenSideBranch={(id, origin) =>
-                  openBranch({ kind: "branch", id }, MAIN_COLUMN, origin)
-                }
-                sideQuoteOrigins={sideQuoteOrigins}
-                onOpenWikiPane={(taskId, pageId, origin) =>
-                  openWikiPane(taskId, pageId, MAIN_COLUMN, {
-                    transient: true,
-                    source:
-                      origin !== undefined
-                        ? { columnKey: MAIN_COLUMN, ...origin }
-                        : { columnKey: MAIN_COLUMN, chatId: props.chat.id },
-                  })
-                }
-                showRateLimit
-                detailsOpen={detailsOpen}
-                onToggleDetails={() =>
-                  detailsOpen ? closeDetails() : setDetailsWorkspace(workspace)
-                }
-                quoteFocus={quoteFocus}
-                onQuoteFocusResult={onQuoteFocusResult}
-              />
-            )}
-            {previewTarget !== undefined && (
-              <GraphPreviewOverlay
-                api={props.api}
-                target={previewTarget}
-                clearCacheSignal={previewCacheEpoch}
-              />
-            )}
-          </section>
-        }
-        columns={stack.all.map((column) => {
-          const position = columns.findIndex((item) => item.key === column.key);
-          const siblings = stack.siblingsOf(column.key);
-          return {
-            key: column.key,
-            node: renderColumn(column),
-            position: position < 0 ? undefined : position,
-            origin: column.origin,
-            paths:
-              siblings.length > 1
-                ? {
-                    options: siblings.map((sibling) => ({
-                      key: sibling.key,
-                      label: labelOf(sibling),
-                    })),
-                    onSwitch: stack.switchTo,
-                    graph: {
-                      onOpen: () => openGraph(column.key),
-                    },
+                      MAIN_COLUMN,
+                    )
                   }
-                : undefined,
-          };
-        })}
-      />
+                  onOpenSideBranch={(id, origin) =>
+                    openBranch({ kind: "branch", id }, MAIN_COLUMN, origin)
+                  }
+                  sideQuoteOrigins={sideQuoteOrigins}
+                  onOpenWikiPane={(taskId, pageId, origin) =>
+                    openWikiPane(taskId, pageId, MAIN_COLUMN, {
+                      transient: true,
+                      source:
+                        origin !== undefined
+                          ? { columnKey: MAIN_COLUMN, ...origin }
+                          : { columnKey: MAIN_COLUMN, chatId: props.chat.id },
+                    })
+                  }
+                  showRateLimit
+                  detailsOpen={detailsOpen}
+                  onToggleDetails={() =>
+                    detailsOpen
+                      ? closeDetails()
+                      : setDetailsWorkspace(workspace)
+                  }
+                  quoteFocus={quoteFocus}
+                  onQuoteFocusResult={onQuoteFocusResult}
+                />
+              )}
+            </section>
+          }
+          columns={stack.all.map((column) => {
+            const position = columns.findIndex(
+              (item) => item.key === column.key,
+            );
+            const siblings = stack.siblingsOf(column.key);
+            return {
+              key: column.key,
+              node: renderColumn(column),
+              position: position < 0 ? undefined : position,
+              origin: column.origin,
+              paths:
+                siblings.length > 1
+                  ? {
+                      options: siblings.map((sibling) => ({
+                        key: sibling.key,
+                        label: labelOf(sibling),
+                      })),
+                      onSwitch: stack.switchTo,
+                      graph: {
+                        onOpen: () => openGraph(column.key),
+                      },
+                    }
+                  : undefined,
+            };
+          })}
+        />
+        {previewTarget !== undefined && (
+          <GraphPreviewOverlay
+            api={props.api}
+            target={previewTarget}
+            clearCacheSignal={previewCacheEpoch}
+          />
+        )}
+      </div>
       {detailsOpen && (
         <SessionDetails
           api={props.api}
