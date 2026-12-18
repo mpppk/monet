@@ -149,7 +149,25 @@ describe("スレッドの推奨アクション（#457）", () => {
     );
   });
 
-  test("回答が無い・アーカイブ済み・Wiki 会話・タスク管理スレッド・生成中/承認待ちには作らない", async () => {
+  test("ノートについての会話でも回答後に推奨アクションを作る（#894）", async () => {
+    const { chats, service, task, say } = setup(TWO);
+    // Wiki ページの会話
+    const wikiChat = unwrap(
+      chats.createWikiChat({
+        id: crypto.randomUUID(),
+        taskId: task.id,
+        wikiPageId: "page-1",
+        title: "ノート",
+        cwd: "/w",
+      }),
+    );
+    say(wikiChat.id, "user", "ノートを整理して");
+    say(wikiChat.id, "assistant", "整理しました");
+    expect(unwrap(service.get(wikiChat.id)).generating).toBe(true);
+    await service.settled();
+    expect(unwrap(service.get(wikiChat.id)).actions).toHaveLength(2);
+  });
+  test("回答が無い・アーカイブ済み・タスク管理スレッド・生成中/承認待ちには作らない", async () => {
     const { chats, tasks, service, task, prompts, say } = setup(TWO);
 
     // 回答が無いスレッド（質問だけ）
@@ -166,23 +184,6 @@ describe("スレッドの推奨アクション（#457）", () => {
     say(archivedUnassigned.id, "assistant", "こんにちは！");
     unwrap(chats.setGroupArchived(archivedUnassigned.groupId, true));
     expect(unwrap(service.get(archivedUnassigned.id))).toEqual({
-      actions: [],
-      generating: false,
-    });
-
-    // Wiki ページの会話
-    const wikiChat = unwrap(
-      chats.createWikiChat({
-        id: crypto.randomUUID(),
-        taskId: task.id,
-        wikiPageId: "page-1",
-        title: "ノート",
-        cwd: "/w",
-      }),
-    );
-    say(wikiChat.id, "user", "ノートを整理して");
-    say(wikiChat.id, "assistant", "整理しました");
-    expect(unwrap(service.get(wikiChat.id))).toEqual({
       actions: [],
       generating: false,
     });
