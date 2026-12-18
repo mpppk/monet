@@ -3834,6 +3834,34 @@ export const router = {
       }),
   },
   evaluationCases: {
+    delete: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          revision: z.number().int(),
+          environmentId: z.string().nullable(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const row = await requireEvaluationCase(context, input.id);
+        if (row.environmentId !== input.environmentId)
+          throw new ORPCError("NOT_FOUND", {
+            message: "この環境に評価ケースがありません。",
+          });
+        const deleted = await unwrapForOrpc(
+          evaluationServices(context).repository.delete(
+            input.id,
+            new Date(input.revision),
+          ),
+          ERROR_CODES,
+        );
+        if (!deleted)
+          throw new ORPCError("CONFLICT", {
+            message:
+              "評価ケースが更新されたか、再実行中です。一覧を開き直してください。",
+          });
+        return deleted;
+      }),
     runs: base
       .input(z.object({ id: z.string() }))
       .handler(async ({ context, input }) => {
@@ -3914,9 +3942,7 @@ export const router = {
       const { content, revision } = await evaluationSource(context, input);
       try {
         const replacements = await suggestEvaluationReplacements(
-          input.source.kind === "answer"
-            ? JSON.parse(JSON.stringify(content))
-            : { name: content.name, expected: content.expected },
+          JSON.parse(JSON.stringify(content)),
           services.generateEntities,
         );
         return {

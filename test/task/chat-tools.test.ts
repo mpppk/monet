@@ -1082,9 +1082,25 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
       ...(await call(preview, update)),
       confirmed: true,
     };
+    edit.replacements.push({ original: "連絡先", dummy: "窓口" });
     await call(save, edit);
+    expect(
+      (await call("get_evaluation_case", { case_id: saved.id })).snapshot
+        .originalAnswer[0].text,
+    ).toContain("窓口");
     expect((await callTool(server, save, edit)).isError).toBe(true);
     expect((await call("list_evaluation_cases", {}))[0].name).toBe(update.name);
+    const deletion = { case_id: saved.id, name: update.name, confirmed: true };
+    const remove = "delete_evaluation_case";
+    expect(
+      (await callTool(server, remove, { ...deletion, confirmed: false }))
+        .isError,
+    ).toBe(true);
+    expect(
+      (await call(remove, { ...deletion, name: "別のケース" })).error,
+    ).toBeDefined();
+    expect(await call(remove, deletion)).toEqual({ id: saved.id });
+    expect(await call("list_evaluation_cases", {})).toEqual([]);
   } finally {
     sqlite.close();
   }

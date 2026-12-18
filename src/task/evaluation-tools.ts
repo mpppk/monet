@@ -12,7 +12,9 @@ const sourceFields = {
     .string()
     .min(1)
     .optional()
-    .describe("既存ケースの名前・期待値を更新する場合だけ指定"),
+    .describe(
+      "既存ケースの名前・期待値の更新や会話の伏せ直しをする場合だけ指定",
+    ),
   chat_id: z
     .string()
     .min(1)
@@ -47,6 +49,11 @@ const saveFields = {
     .literal(true)
     .describe("利用者が置き換え一覧を確認して保存を承認した場合のみ true"),
 };
+const deleteSchema = z.object({
+  case_id: z.string().min(1),
+  name: z.string().min(1).describe("確認したケース名"),
+  confirmed: z.literal(true),
+});
 const saveSchema = z.object(saveFields);
 const run = async (action: () => Promise<unknown>) => {
   try {
@@ -188,6 +195,26 @@ export const evaluationTools = (context: RouterContext, chatId: string) => {
             findCase(case_id) ?? { error: "評価ケースが見つかりません。" },
         ),
       { annotations: { readOnlyHint: true } },
+    ),
+    tool(
+      "delete_evaluation_case",
+      "利用者が削除を明示的に依頼したときだけ、現在の環境の評価ケースを削除する。名前と実行記録も消えることを利用者に確認する。取り消せない。",
+      deleteSchema.shape,
+      async (args) =>
+        run(async () => {
+          const { case_id, name } = deleteSchema.parse(args);
+          const row = findCase(case_id);
+          if (!row || row.name !== name)
+            return {
+              error: "削除する評価ケースの名前と確認内容を確かめてください。",
+            };
+          return api.delete({
+            id: row.id,
+            revision: row.updatedAt.getTime(),
+            environmentId: row.environmentId,
+          });
+        }),
+      { annotations: { destructiveHint: true } },
     ),
     tool(
       "preview_evaluation_case",

@@ -124,6 +124,9 @@ export const EvaluationCaseEditor = ({
             <p className="text-muted-foreground text-sm">
               会話・ツールの入出力・評価基準に含まれる情報を確認し、必要な語をダミーに置き換えて保存します。
             </p>
+            {source.kind === "case" && (
+              <p className="text-sm">過去の実行記録は変更されません。</p>
+            )}
             {rows.length === 0 ? (
               <p className="text-muted-foreground text-sm">
                 置き換え候補はありません。
@@ -260,6 +263,8 @@ export const EvaluationCaseList = ({
 }) => {
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const [items, setItems] = useState<EvaluationCase[]>();
+  const [target, setTarget] = useState<EvaluationCase>();
+  const [deleting, setDeleting] = useState(false);
   const [editing, setEditing] = useState<EvaluationCase>();
   const [error, setError] = useState<string>();
   const [opened, setOpened] = useState<EvaluationCase>();
@@ -311,6 +316,60 @@ export const EvaluationCaseList = ({
       setBatchStarting(false);
     }
   };
+
+  if (target) {
+    const cancel = () => {
+      if (!deleting) {
+        setTarget(undefined);
+        setError(undefined);
+      }
+    };
+    const remove = async () => {
+      setDeleting(true);
+      setError(undefined);
+      try {
+        await api.delete({
+          id: target.id,
+          environmentId,
+          revision: target.updatedAt.getTime(),
+        });
+        setItems((current) => current?.filter((item) => item.id !== target.id));
+        setTarget(undefined);
+        setBatchOutcome(undefined);
+      } catch (cause) {
+        setError(errorMessage(cause));
+      } finally {
+        setDeleting(false);
+      }
+    };
+    return (
+      <Dialog
+        open
+        title="評価ケースを削除しますか？"
+        onOpenChange={(open) => {
+          if (!open) cancel();
+        }}
+      >
+        <p className="break-words text-sm">
+          「{target.name}
+          」とその実行記録をすべて削除します。この操作は取り消せません。
+        </p>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" disabled={deleting} onClick={cancel}>
+            キャンセル
+          </Button>
+          <Button variant="destructive" disabled={deleting} onClick={remove}>
+            {deleting ? "削除中…" : "削除する"}
+          </Button>
+        </div>
+      </Dialog>
+    );
+  }
 
   if (opened !== undefined) {
     return (
@@ -432,6 +491,21 @@ export const EvaluationCaseList = ({
                 onClick={() => setEditing(item)}
               >
                 編集
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-destructive"
+                aria-label="評価ケースを削除"
+                aria-description={item.name}
+                disabled={batchStarting}
+                onClick={() => {
+                  setError(undefined);
+                  setTarget(item);
+                }}
+              >
+                <Trash2 />
               </Button>
             </li>
           ))}

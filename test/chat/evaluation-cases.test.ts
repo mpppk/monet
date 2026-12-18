@@ -9,6 +9,7 @@ import { suggestEvaluationReplacements } from "../../src/chat/evaluation-redacti
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
+import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { buildReferenceText } from "../../src/wiki/reference.ts";
 import { wikiReferenceSnapshot } from "../../src/wiki/reference-snapshot.ts";
@@ -201,4 +202,36 @@ test("対象ターンまでの会話とツールの入出力を同じダミー�
   expect(
     Result.unwrap(repository.update(saved.id, saved.updatedAt, content)),
   ).toBeUndefined();
+  if (!updated) return;
+  expect(
+    Result.unwrap(repository.delete(saved.id, saved.updatedAt)),
+  ).toBeUndefined();
+  const runs = createEvaluationRunRepository(db);
+  const run = Result.unwrap(
+    runs.start({
+      caseId: saved.id,
+      gitCommit: null,
+      expected: saved.expected,
+      requested: 1,
+    }),
+  );
+  expect(
+    Result.unwrap(repository.delete(saved.id, updated.updatedAt)),
+  ).toBeUndefined();
+  expect(run).toBeDefined();
+  Result.unwrap(runs.recover());
+  expect(Result.unwrap(repository.delete(saved.id, updated.updatedAt))).toEqual(
+    { id: saved.id },
+  );
+  expect(Result.unwrap(runs.list(saved.id))).toEqual([]);
+});
+
+test("保存済みのダミーが会話で繰り返されても、新しい宛先だけを別のダミーにする", async () => {
+  const rows = await suggestEvaluationReplacements(
+    ["person-a@example.com", "person-a@example.com", "new@example.org"],
+    async () => '{"entities":[]}',
+  );
+  expect(rows).toEqual([
+    { original: "new@example.org", dummy: "person-b@example.com" },
+  ]);
 });

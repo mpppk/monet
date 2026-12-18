@@ -1,9 +1,9 @@
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, notExists, sql } from "drizzle-orm";
 import type { EvaluationContent } from "../chat/evaluation-cases.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
-import { type AgentId, evaluationCases } from "./schema.ts";
+import { type AgentId, evaluationCases, evaluationRuns } from "./schema.ts";
 
 const run = <T>(fn: () => T) =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
@@ -31,6 +31,30 @@ export const createEvaluationCaseRepository = (db: Db) => ({
   get: (id: string) =>
     run(() =>
       db.select().from(evaluationCases).where(eq(evaluationCases.id, id)).get(),
+    ),
+  delete: (id: string, revision: Date) =>
+    run(() =>
+      db
+        .delete(evaluationCases)
+        .where(
+          and(
+            eq(evaluationCases.id, id),
+            eq(evaluationCases.updatedAt, revision),
+            notExists(
+              db
+                .select()
+                .from(evaluationRuns)
+                .where(
+                  and(
+                    eq(evaluationRuns.caseId, id),
+                    eq(evaluationRuns.status, "running"),
+                  ),
+                ),
+            ),
+          ),
+        )
+        .returning({ id: evaluationCases.id })
+        .get(),
     ),
   create: (environmentId: string | null, content: EvaluationContent) =>
     run(() =>
