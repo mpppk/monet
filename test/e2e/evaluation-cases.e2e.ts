@@ -94,6 +94,24 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
       .locator("details[open]")
       .getByText("会社Bの人物A宛です。", { exact: true }),
   ).toBeVisible();
+  await detail.getByRole("button", { name: "この試行に質問" }).click();
+  await detail
+    .getByLabel("試行について質問")
+    .fill("宛先は何から判断しましたか？");
+  await detail.getByRole("button", { name: "質問を送信" }).click();
+  await expect(
+    detail.getByText("記録した Read の結果から宛先を確認しました。"),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "一覧に戻る" }).click();
+  await list.getByRole("button", { name: "請求書の宛先を再確認" }).click();
+  await detail.getByText("再実行 1 ・ 合格", { exact: true }).click();
+  await detail.getByRole("button", { name: "この試行に質問" }).click();
+  await expect(detail.getByText("宛先は何から判断しましたか？")).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "スレッド一覧" })
+      .getByText("宛先は何から判断しましたか？"),
+  ).toHaveCount(0);
   await detail.getByRole("button", { name: "一覧に戻る" }).click();
   await list.getByRole("spinbutton", { name: "ケースごとの回数" }).fill("2");
   await list.getByRole("button", { name: "まとめて再実行" }).click();

@@ -75,6 +75,11 @@ test("GitHub Copilot のケースを個別・一括で再実行する（#721）"
   await expect(
     first
       .locator("details[open]")
+      .getByText("この AI の試行には、まだ質問できません。"),
+  ).toBeVisible();
+  await expect(
+    first
+      .locator("details[open]")
       .getByText("GitHub Copilot で確認しました。会社Bの人物A宛です。"),
   ).toBeVisible();
   await testInfo.attach("Copilot の個別・一括再実行の履歴", {
