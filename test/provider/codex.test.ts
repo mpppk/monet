@@ -1529,3 +1529,44 @@ describe("Codex Fast モード（serviceTier）", () => {
     );
   });
 });
+
+test("再試行するエラーは通知だけを流し、続く回答を受け取る（#888）", async () => {
+  const server = fakeAppServer((m, send) => {
+    if (m.method === "thread/start") return { thread: { id: "thread" } };
+    if (m.method === "turn/start") {
+      setTimeout(() => {
+        send({
+          method: "error",
+          params: {
+            threadId: "thread",
+            willRetry: true,
+            error: { message: "Reconnecting 1/5: server_overloaded" },
+          },
+        });
+        send({
+          method: "item/agentMessage/delta",
+          params: {
+            threadId: "thread",
+            itemId: "answer",
+            delta: "再開しました",
+          },
+        });
+        send({
+          method: "turn/completed",
+          params: {
+            threadId: "thread",
+            turn: { id: "turn", status: "completed" },
+          },
+        });
+      }, 0);
+      return { turn: { id: "turn" } };
+    }
+  });
+  const parts = await collect(createCodex({ spawn: server.spawn })("gpt-test"));
+  expect(parts.some((p) => p.type === "error")).toBe(false);
+  expect(parts.filter((p) => p.type === "raw").at(-1)?.rawValue).toMatchObject({
+    subtype: "api_retry",
+    error: "Reconnecting 1/5: server_overloaded",
+  });
+  expect(parts.find((p) => p.type === "text-delta")?.text).toBe("再開しました");
+});

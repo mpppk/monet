@@ -597,8 +597,25 @@ export class CodexLanguageModel implements LanguageModelV4 {
               return;
             }
             case "error": {
-              if (params.willRetry === true) return;
-              const error = params.error as { message?: string } | undefined;
+              const error = params.error as
+                | { message?: string; additionalDetails?: string }
+                | undefined;
+              if (params.willRetry === true) {
+                if (includeRaw)
+                  enqueue({
+                    type: "raw",
+                    rawValue: {
+                      type: "system",
+                      subtype: "api_retry",
+                      error: error?.message,
+                      details: error?.additionalDetails,
+                      attempt: params.attempt,
+                      max_retries: params.maxRetries,
+                      retry_delay_ms: params.retryDelayMs,
+                    },
+                  });
+                return;
+              }
               failed = true;
               enqueue({
                 type: "error",
