@@ -99,6 +99,7 @@ import {
   listedChats,
   threadSendTargets,
 } from "./lib/groups.ts";
+import { lastView, rememberView } from "./lib/last-view.ts";
 import { useNavigationHistory } from "./lib/navigation-history.ts";
 import {
   newlyAwaiting,
@@ -1033,6 +1034,32 @@ export const App = ({ api }: { api: ApiClient }) => {
   const models = status?.claude.state === "ready" ? status.claude.models : [];
   // 右側のペインで開いている会話。メインの会話とともに、新しい回答の印を外す（#234）
   const [sideChatIds, setSideChatIds] = useState<string[]>([]);
+  // 初回の / だけで復元する。読み込み中の操作や明示的なリンクを上書きしない（#924）。
+  const restorePending = useRef(path === "/" && search === "");
+  useEffect(() => {
+    if (!restorePending.current || !chatsLoaded || !tasks) return;
+    restorePending.current = false;
+    if (navigationVersion.current !== 0 || path !== "/") return;
+    const next = lastView(chats, tasks);
+    if (!next) return;
+    window.history.replaceState(null, "", next);
+    setPath(next);
+    if (isMobileScreen()) setSidebarOpen(false);
+  }, [chatsLoaded, chats, tasks, path]);
+
+  const loadedChatId = current?.chat.id;
+  const loadedTaskId = task?.id;
+  useEffect(() => {
+    if (returnTaskId !== undefined) return;
+    if (selectedId && selectedId === loadedChatId) {
+      rememberView(pathForChat(sideChatIds.at(-1) ?? selectedId));
+    } else if (loadedTaskId && taskIdFromPath(path) === loadedTaskId) {
+      rememberView(pathForTask(loadedTaskId));
+    } else if (path === "/" && navigationVersion.current > 0) {
+      rememberView(null);
+    }
+  }, [selectedId, loadedChatId, sideChatIds, loadedTaskId, path, returnTaskId]);
+
   const openChatIds = [
     showWiki ? wikiChatId : chatViewId,
     ...sideChatIds,

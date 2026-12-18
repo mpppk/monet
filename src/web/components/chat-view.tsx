@@ -100,6 +100,7 @@ import { chatDraftKey } from "../lib/composer-drafts.ts";
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
+import { rememberView } from "../lib/last-view.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
 import { linkify } from "../lib/linkify.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
@@ -111,7 +112,7 @@ import {
 } from "../lib/quote-highlight.ts";
 import { findQuoteRange, wholeAnswerRange } from "../lib/quote-range.ts";
 import { pendingTermId } from "../lib/rehype-wiki-terms.ts";
-import { pathForWiki } from "../lib/route.ts";
+import { pathForChat, pathForWiki } from "../lib/route.ts";
 import {
   SLACK_SEND_REQUEST,
   type SlackDraft,
@@ -2239,6 +2240,10 @@ export const ChatView = ({
     });
   // コマンドパレットの「すべての回答を展開／折りたたむ」の対象として登録する（#285）
   const answerToggleKey = useId();
+  const activateChat = () => {
+    activateAnswerToggle(answerToggleKey);
+    rememberView(pathForChat(liveChat.id));
+  };
   const answerToggle = useRef<AnswerToggleTarget>({
     total: 0,
     openCount: 0,
@@ -3530,8 +3535,8 @@ export const ChatView = ({
       <div
         ref={root}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
-        onPointerDownCapture={() => activateAnswerToggle(answerToggleKey)}
-        onFocusCapture={() => activateAnswerToggle(answerToggleKey)}
+        onPointerDownCapture={activateChat}
+        onFocusCapture={activateChat}
       >
         {/* biome-ignore lint/a11y/noStaticElementInteractions: 下線を押すとサイドチャットを開く。キーボードでは「この回答から分岐」から開ける */}
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: 同上 */}
