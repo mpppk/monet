@@ -1059,3 +1059,21 @@ test("完了期限の当日末までの残り時間と優先度で絞る（#911�
   expect(showsThread(unset, subject({ priority: null }))).toBe(true);
   expect(showsThread(unset, subject({ origin: "unassigned" }))).toBe(false);
 });
+
+test("ピン留め条件はタスクと配下のスレッドにだけ適用する（#890）", () => {
+  const pinned = { ...emptyFilter(), rules: [rule("pinned", "yes")] };
+  const unpinned = { ...emptyFilter(), rules: [rule("pinned", "no")] };
+  const task = subject({ pinned: true });
+  expect(showsTaskWithoutThreads(pinned, task)).toBe(true);
+  expect(showsThread(pinned, task)).toBe(true);
+  expect(showsThread(unpinned, task)).toBe(false);
+  expect(showsThread(unpinned, { ...task, pinned: false })).toBe(true);
+  expect(showsThread(unpinned, subject({ origin: "unassigned" }))).toBe(false);
+  expect(showsThread(unpinned, subject({ origin: "routine" }))).toBe(false);
+  const combined = {
+    ...pinned,
+    rules: [...pinned.rules, rule("priority", "high")],
+  };
+  expect(showsThread(combined, task)).toBe(false);
+  expect(showsThread({ ...combined, combinator: "or" }, task)).toBe(true);
+});

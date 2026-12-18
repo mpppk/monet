@@ -1013,6 +1013,7 @@ export const Sidebar = ({
     return () => clearTimeout(timer);
   }, [nextExpiryMs]);
 
+  const pinnedIds = new Set(pinnedTaskIds);
   const subjectOf = (group: ChatGroup): FilterSubject => {
     const owner = tasks.find((item) => item.id === group.primary.taskId);
     return {
@@ -1026,6 +1027,7 @@ export const Sidebar = ({
         group.primary.taskId === null
           ? group.primary.environmentId
           : (owner?.environmentId ?? null),
+      pinned: owner !== undefined && pinnedIds.has(owner.id),
       taskStatus: owner?.status ?? null,
       priority: owner?.priority ?? null,
       dueDate: owner?.dueDate ?? null,
@@ -1086,6 +1088,7 @@ export const Sidebar = ({
       snapshot,
       {
         environmentId: item.environmentId,
+        pinned: pinnedIds.has(item.id),
         taskStatus: status,
         priority: item.priority,
         dueDate: item.dueDate,
@@ -1144,7 +1147,6 @@ export const Sidebar = ({
     filterState.sort,
   );
 
-  const pinnedIds = new Set(pinnedTaskIds);
   const visibleById = new Map(visibleTasks.map((task) => [task.id, task]));
   const pinnedTasks = sortTasks(
     [...pinnedIds].flatMap((id) => {
