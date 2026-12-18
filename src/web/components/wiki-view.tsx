@@ -577,6 +577,7 @@ export const WikiView = ({
   );
   /** 本文・Q&A の選択範囲から、質問・ノートの作成をするための設定。 */
   const selectionActions = (id: string): WikiSelectionActions => ({
+    sourceChatId: noteSource?.chatId ?? currentConversationId,
     api,
     taskId,
     environmentWiki,
@@ -1145,6 +1146,7 @@ export const WikiView = ({
                   const paneSource = paneSources[column.key];
                   return (
                     <WikiPane
+                      chatId={paneSource?.chatId ?? noteSource?.chatId}
                       api={api}
                       taskId={taskId}
                       environmentWiki={environmentWiki}

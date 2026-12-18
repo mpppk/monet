@@ -103,6 +103,7 @@ import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { rememberView } from "../lib/last-view.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
 import { linkify } from "../lib/linkify.ts";
+import { registerNoteModel } from "../lib/note-model.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { estimatePromptCache } from "../lib/prompt-cache.ts";
@@ -152,6 +153,7 @@ import { Markdown, type WikiLinks } from "./markdown.tsx";
 import { MergeBranchDialog } from "./merge-branch-dialog.tsx";
 import { imagePartsOf, MessageImages } from "./message-images.tsx";
 import { ModelPicker } from "./model-picker.tsx";
+import { NoteApprovals } from "./note-approvals.tsx";
 import { PromptCacheTimer } from "./prompt-cache-timer.tsx";
 import { QuestionCard } from "./question-card.tsx";
 import { QueuePanel, type QueueState } from "./queue-panel.tsx";
@@ -1615,6 +1617,10 @@ export const ChatView = ({
   // transport は作り直さず、送信時に最新の設定を読む
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  useEffect(
+    () => registerNoteModel(chat.id, agent, settings.model),
+    [chat.id, agent, settings.model],
+  );
   /** 選択範囲から AI で作っている最中のページの語句。 */
   const [generatingTerms, setGeneratingTerms] = useState<string[]>([]);
   /** ページ作成の結果（すでにある・失敗）を、元の回答の下に少しのあいだ出す。 */
@@ -2123,6 +2129,7 @@ export const ChatView = ({
     setGeneratingTerms((current) => [...current, term]);
     try {
       const { page, created } = await api.wiki.generate({
+        selection: { agent, model: settings.model },
         chatId: chat.id,
         messageId,
         term,
@@ -3758,6 +3765,9 @@ export const ChatView = ({
                   </div>
                 );
               })}
+            {generatingTerms.length > 0 && (
+              <NoteApprovals api={api} chatId={chat.id} />
+            )}
             <ThreadRecommendedActions
               key={`thread-recommendations:${chat.id}`}
               api={api}

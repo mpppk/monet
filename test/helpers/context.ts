@@ -115,7 +115,7 @@ export const createTestContext = (
     /** フォルダを選ぶダイアログ。省略するとキャンセルした扱い。 */
     pickDirectory?: RouterContext["pickDirectory"];
     /** 選択範囲からのページ生成のモデル呼び出し。省略すると、呼ばれたら失敗する。 */
-    generatePage?: (prompt: string) => Promise<string>;
+    generatePage?: Parameters<typeof createWikiPageGenerator>[0]["generate"];
     /**
      * タスクと環境の情報を参照情報として渡す（#186）。既定では渡さない
      * （ほかのテストが送ったプロンプトをそのまま比べられるように）。
