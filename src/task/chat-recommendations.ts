@@ -692,6 +692,13 @@ export const createChatRecommendationService = (deps: {
     return { actions, generating: true };
   };
 
+  // 完了したタスクも手動で移動できるように、未所属の推奨候補だけを絞る（#892）。
+  const unassignedTargets = () =>
+    Result.pipe(
+      deps.repository.moveTargets(),
+      Result.map((targets) => targets.filter((task) => task.status !== "done")),
+    );
+
   const getUnassigned = (
     chat: {
       id: string;
@@ -707,7 +714,7 @@ export const createChatRecommendationService = (deps: {
     stored: { basis: string; actions: RecommendedAction[] } | undefined,
   ): Result.Result<ChatRecommendations, DatabaseError> =>
     Result.pipe(
-      deps.repository.moveTargets(),
+      unassignedTargets(),
       Result.andThen((targets) => {
         const chatId = chat.id;
         const storedBasis = decodeUnassignedBasis(stored?.basis);
@@ -979,7 +986,7 @@ export const createChatRecommendationService = (deps: {
             return Result.pipe(
               Result.do(),
               Result.bind("stored", () => deps.repository.get(chatId)),
-              Result.bind("targets", () => deps.repository.moveTargets()),
+              Result.bind("targets", () => unassignedTargets()),
               Result.map(({ stored, targets }) => {
                 const active = new Set(targets.map(({ id }) => id));
                 return (stored?.actions ?? []).flatMap((action) =>
