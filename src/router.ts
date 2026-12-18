@@ -9,6 +9,7 @@ import type {
   AgentSlashCommand,
 } from "./agents/commands.ts";
 import { AGENT_LABELS, type AgentStatusHolder } from "./agents/status.ts";
+import { agentSwitchIn } from "./chat/agent-switch.ts";
 import type { ApprovalBroker } from "./chat/approval-broker.ts";
 import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
 import type { AutoCompactionScheduler } from "./chat/auto-compaction.ts";
@@ -28,6 +29,10 @@ import {
   redactEvaluationCase,
 } from "./chat/evaluation-cases.ts";
 import {
+  customEvaluationInput,
+  customizeEvaluation,
+} from "./chat/evaluation-input.ts";
+import {
   type EvaluationReplacement,
   evaluationReplacement,
   suggestEvaluationReplacements,
@@ -46,6 +51,7 @@ import {
 } from "./chat/gemini-question.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
+import { questionTextOf } from "./chat/quote.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
@@ -903,12 +909,19 @@ const routineServices = (context: RouterContext) => {
 };
 
 const evaluationInput = z.object({
+  custom: customEvaluationInput.optional(),
   selection: selectionSchema.optional(),
   source: z.discriminatedUnion("kind", [
     z.object({
       kind: z.literal("answer"),
       chatId: z.string(),
       answerId: z.string(),
+      environmentId: z.string().nullable().optional(),
+    }),
+    z.object({
+      kind: z.literal("text"),
+      environmentId: z.string().nullable(),
+      question: z.string().trim().min(1).max(100000),
     }),
     z.object({ kind: z.literal("case"), id: z.string() }),
   ]),
@@ -973,6 +986,40 @@ const rawEvaluationSource = async (
   input: z.infer<typeof evaluationInput>,
 ) => {
   const { name, expected, source } = input;
+  if (source.kind === "text") {
+    const environment =
+      source.environmentId === null
+        ? undefined
+        : await unwrapForOrpc(
+            context.environments.getEnvironment(source.environmentId),
+            ERROR_CODES,
+          );
+    const content: EvaluationContent = {
+      name,
+      expected,
+      snapshot: {
+        manual: true,
+        history: [],
+        question: { role: "user", text: source.question, tools: [] },
+        originalAnswer: [],
+        context: {
+          environment: environment?.name ?? "",
+          agent: "claude-code",
+          model: "haiku",
+          task: "",
+          references: [],
+          tools: [],
+          cwd: environment?.directories[0] ?? process.cwd(),
+          gitCommit: null,
+        },
+      },
+    };
+    return {
+      environmentId: source.environmentId,
+      content,
+      revision: undefined,
+    };
+  }
   if (source.kind === "case") {
     const row = await unwrapForOrpc(
       evaluationServices(context).repository.get(source.id),
@@ -1005,6 +1052,13 @@ const rawEvaluationSource = async (
           context.environments.getEnvironment(environmentId),
           ERROR_CODES,
         );
+  if (
+    source.environmentId !== undefined &&
+    environmentId !== source.environmentId
+  )
+    throw new ORPCError("NOT_FOUND", {
+      message: "この環境に回答がありません。",
+    });
   const snapshot = evaluationSnapshotOf({
     chat,
     messages,
@@ -1036,7 +1090,15 @@ const evaluationSource = async (
     raw.content.snapshot,
     input.selection,
   );
-  return { ...raw, content: { ...raw.content, snapshot } };
+  return {
+    ...raw,
+    content: {
+      ...raw.content,
+      snapshot: input.custom
+        ? customizeEvaluation(snapshot, input.custom)
+        : snapshot,
+    },
+  };
 };
 const checkSize = (content: EvaluationContent) => {
   const characters = [...JSON.stringify(content)].length;
@@ -4010,6 +4072,67 @@ export const router = {
       }),
   },
   evaluationCases: {
+    conversations: base
+      .input(z.object({ environmentId: z.string().nullable() }))
+      .handler(async ({ context, input }) => {
+        const tasks = await unwrapForOrpc(
+          context.tasks.listTasks(),
+          ERROR_CODES,
+        );
+        const envs = new Map(
+          tasks.map((task) => [task.id, task.environmentId]),
+        );
+        const chats = await unwrapForOrpc(
+          context.chats.listChats(),
+          ERROR_CODES,
+        );
+        return chats
+          .filter(
+            (row) =>
+              (row.taskId === null
+                ? row.environmentId
+                : envs.get(row.taskId)) === input.environmentId,
+          )
+          .map((row) => ({ id: row.id, title: row.branchTitle ?? row.title }));
+      }),
+    answers: base
+      .input(
+        z.object({ environmentId: z.string().nullable(), chatId: z.string() }),
+      )
+      .handler(async ({ context, input }) => {
+        const { chat, messages } = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
+        const env =
+          chat.taskId === null
+            ? chat.environmentId
+            : (
+                await unwrapForOrpc(
+                  context.tasks.getTask(chat.taskId),
+                  ERROR_CODES,
+                )
+              ).environmentId;
+        if (env !== input.environmentId)
+          throw new ORPCError("NOT_FOUND", {
+            message: "この環境に回答がありません。",
+          });
+        let question: string | undefined;
+        return messages.flatMap((m) => {
+          if (m.role === "user") {
+            question = questionTextOf(m.parts);
+            return [];
+          }
+          if (question === undefined || agentSwitchIn(m)) return [];
+          return [
+            {
+              id: m.id,
+              question: question.slice(0, 150),
+              answer: questionTextOf(m.parts).slice(0, 100),
+            },
+          ];
+        });
+      }),
     delete: base
       .input(
         z.object({
@@ -4047,6 +4170,7 @@ export const router = {
             requireEvaluationRuns(context).list(entry.id),
             ERROR_CODES,
           ),
+          manual: entry.snapshot.manual ?? false,
           source: originOf(context, entry),
           question: entry.snapshot.question.text,
           originalAnswer: originalAnswerOf(entry.snapshot),

@@ -1,17 +1,21 @@
 import { FlaskConical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
+import { customEvaluationInput } from "../../chat/evaluation-input.ts";
 import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { AGENT_NAMES } from "./agent-picker.tsx";
 import { EvaluationRunDetails } from "./evaluation-run-details.tsx";
 import {
   type EvaluationSet,
   EvaluationSetEditor,
   type SetAction,
 } from "./evaluation-set-editor.tsx";
+import { EvaluationSourcePicker } from "./evaluation-source-picker.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 type EvaluationApi = ApiClient["evaluationCases"];
 type EditorInput = Parameters<EvaluationApi["preview"]>[0];
@@ -36,6 +40,18 @@ export const EvaluationCaseEditor = ({
   onSaved: () => void;
 }) => {
   const fieldId = useId();
+  const field = "min-w-0 w-full rounded-md border bg-background px-3 py-2";
+  const [question, setQuestion] = useState(
+    source.kind === "text" ? source.question : "",
+  );
+  const [prior, setPrior] = useState("");
+  const [toolsText, setToolsText] = useState("");
+  const [omitAnswer, setOmitAnswer] = useState(false);
+  const [override, setOverride] = useState(source.kind === "text");
+  const [agent, setAgent] = useState<"claude-code" | "copilot" | "codex">(
+    "claude-code",
+  );
+  const [model, setModel] = useState("haiku");
   const [name, setName] = useState(initialName);
   const [expected, setExpected] = useState(initialExpected);
   const [preview, setPreview] =
@@ -74,6 +90,10 @@ export const EvaluationCaseEditor = ({
   useEffect(() => {
     const { api, source } = initialRequest;
     let active = true;
+    if (source.kind === "text") {
+      setScope({ historyOptions: [], answerOptions: [] });
+      return;
+    }
     api.scope({ source }).then(
       (result) => {
         if (!active) return;
@@ -106,9 +126,40 @@ export const EvaluationCaseEditor = ({
     setPending(true);
     setError(undefined);
     try {
+      let tools: unknown;
+      if (toolsText.trim()) {
+        try {
+          tools = JSON.parse(toolsText);
+        } catch {
+          setError("ツールの記録を JSON 配列で入力してください。");
+          return;
+        }
+      }
+      const custom = customEvaluationInput.safeParse({
+        history: prior.trim()
+          ? prior
+              .trim()
+              .split("\n")
+              .filter((s) => s.trim())
+              .map((text, i) => ({ role: i % 2 ? "assistant" : "user", text }))
+          : undefined,
+        tools,
+        omitAnswer,
+        conditions: override ? { agent, model } : undefined,
+      });
+      if (!custom.success) {
+        setError(
+          "回答モデルとツールの記録（toolName・input・output）を確認してください。",
+        );
+        return;
+      }
+      const request = {
+        source: source.kind === "text" ? { ...source, question } : source,
+        ...(source.kind === "case" ? {} : { custom: custom.data }),
+      };
       if (fingerprint === undefined || changed) {
         const preview = await api.preview({
-          source,
+          ...request,
           name,
           expected,
           selection,
@@ -123,7 +174,7 @@ export const EvaluationCaseEditor = ({
         setPreview(preview);
       } else {
         await api.save({
-          source,
+          ...request,
           name,
           expected,
           fingerprint,
@@ -142,7 +193,7 @@ export const EvaluationCaseEditor = ({
   return (
     <Dialog
       open
-      title={source.kind === "answer" ? "評価ケースに保存" : "評価ケースを編集"}
+      title={source.kind !== "case" ? "評価ケースに保存" : "評価ケースを編集"}
       className="max-w-2xl"
       onOpenChange={(open) => {
         if (!open && !pending) onClose();
@@ -168,6 +219,18 @@ export const EvaluationCaseEditor = ({
               onChange={(event) => setName(event.target.value)}
             />
           </label>
+          {source.kind === "text" && (
+            <label className="grid gap-1 text-sm">
+              質問
+              <textarea
+                required
+                className={field}
+                value={question}
+                readOnly={reviewing}
+                onChange={(e) => setQuestion(e.target.value)}
+              />
+            </label>
+          )}
           <label className="grid gap-1.5 text-sm">
             本来どうしてほしかったか
             <textarea
@@ -179,7 +242,102 @@ export const EvaluationCaseEditor = ({
               onChange={(event) => setExpected(event.target.value)}
             />
           </label>
-          {!reviewing && scope && (
+          {!reviewing && source.kind !== "case" && (
+            <details
+              className="rounded-md border p-3 text-sm"
+              open={source.kind === "text"}
+            >
+              <summary className="cursor-pointer">回答の条件と手入力</summary>
+              <div className="mt-3 grid gap-3">
+                {source.kind === "answer" && (
+                  <>
+                    <label className="flex gap-2">
+                      <input
+                        type="checkbox"
+                        checked={omitAnswer}
+                        onChange={(e) => setOmitAnswer(e.target.checked)}
+                      />
+                      修正前の回答を含めない
+                    </label>
+                    <label className="flex gap-2">
+                      <input
+                        type="checkbox"
+                        checked={override}
+                        onChange={(e) => setOverride(e.target.checked)}
+                      />
+                      回答する AI とモデルを指定
+                    </label>
+                  </>
+                )}
+                {override && (
+                  <div className="grid gap-2 grid-cols-2">
+                    <label className="grid gap-1">
+                      回答する AI
+                      <select
+                        className={field}
+                        value={agent}
+                        onChange={(e) => {
+                          setAgent(e.target.value as typeof agent);
+                          setModel(
+                            e.target.value === "claude-code" ? "haiku" : "",
+                          );
+                        }}
+                      >
+                        {(["claude-code", "codex", "copilot"] as const).map(
+                          (id) => (
+                            <option key={id} value={id}>
+                              {AGENT_NAMES[id]}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </label>
+                    <label className="grid gap-1">
+                      回答モデル
+                      <input
+                        className={field}
+                        required
+                        value={model}
+                        onChange={(e) => setModel(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
+                <label className="grid gap-1">
+                  前の会話を手入力（任意）
+                  <textarea
+                    className={field}
+                    value={prior}
+                    onChange={(e) => setPrior(e.target.value)}
+                    placeholder="質問と回答を交互に1行ずつ入力"
+                  />
+                </label>
+                <label className="grid gap-1">
+                  <span>
+                    ツールの記録を手入力（任意）{" "}
+                    <HelpTooltip label="ツールの記録">
+                      入力した配列で元のツール記録を置き換えます。ツール名と入力の
+                      JSON
+                      が一致した呼び出しにだけ結果を返します。空配列にするとすべて除外します。
+                    </HelpTooltip>
+                  </span>
+                  <textarea
+                    className={field}
+                    value={toolsText}
+                    onChange={(e) => setToolsText(e.target.value)}
+                    placeholder={
+                      '[{"toolName":"Read","input":{"path":"a"},"output":"資料"}]'
+                    }
+                  />
+                </label>
+                {(toolsText.trim() || prior.trim()) &&
+                  source.kind === "answer" && (
+                    <p>手入力した項目は元の記録を置き換えます。</p>
+                  )}
+              </div>
+            </details>
+          )}
+          {!reviewing && scope && source.kind !== "text" && (
             <fieldset
               className="grid gap-2 text-sm rounded-md border p-3"
               disabled={pending}
@@ -442,6 +600,7 @@ export const EvaluationCaseList = ({
   const [items, setItems] = useState<EvaluationCase[]>();
   const [target, setTarget] = useState<EvaluationCase>();
   const [deleting, setDeleting] = useState(false);
+  const [creating, setCreating] = useState<"choose" | EditorInput["source"]>();
   const [editing, setEditing] = useState<EvaluationCase>();
   const [error, setError] = useState<string>();
   const [opened, setOpened] = useState<EvaluationCase>();
@@ -457,7 +616,7 @@ export const EvaluationCaseList = ({
   const [batchOutcome, setBatchOutcome] = useState<string>();
 
   useEffect(() => {
-    if (editing !== undefined || action !== undefined) return;
+    if (creating || editing !== undefined || action !== undefined) return;
     let active = true;
     setItems(undefined);
     setError(undefined);
@@ -480,7 +639,7 @@ export const EvaluationCaseList = ({
     return () => {
       active = false;
     };
-  }, [api, setsApi, action, editing, environmentId]);
+  }, [api, setsApi, creating, action, editing, environmentId]);
 
   const runBatch = async () => {
     setBatchStarting(true);
@@ -601,6 +760,28 @@ export const EvaluationCaseList = ({
     );
   }
 
+  if (creating === "choose")
+    return (
+      <EvaluationSourcePicker
+        api={api}
+        environmentId={environmentId}
+        choose={setCreating}
+        close={() => setCreating(undefined)}
+      />
+    );
+  if (creating)
+    return (
+      <EvaluationCaseEditor
+        api={api}
+        source={creating}
+        onClose={() => setCreating(undefined)}
+        onSaved={() => {
+          setCreating(undefined);
+          setSetId("");
+          setBatchOutcome(undefined);
+        }}
+      />
+    );
   if (editing !== undefined) {
     return (
       <EvaluationCaseEditor
@@ -618,6 +799,16 @@ export const EvaluationCaseList = ({
     <Dialog
       open
       title="評価ケース"
+      headerAction={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={batchStarting}
+          onClick={() => setCreating("choose")}
+        >
+          ケースを作成
+        </Button>
+      }
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -789,6 +980,11 @@ export const EvaluationCaseList = ({
                 >
                   {item.name}
                 </button>
+                {item.manual === 1 && (
+                  <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">
+                    手入力あり
+                  </span>
+                )}
                 <p className="break-words text-muted-foreground text-sm">
                   {item.expected}
                 </p>

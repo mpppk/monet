@@ -26,6 +26,7 @@ type EvaluationMessage = {
 };
 
 export type EvaluationSnapshot = {
+  manual?: boolean;
   source?: { chatId: string; answerId: string };
   history: EvaluationMessage[];
   question: EvaluationMessage;
@@ -179,6 +180,7 @@ export const redactEvaluationCase = (
     name: text(content.name),
     expected: text(content.expected),
     snapshot: {
+      ...(content.snapshot.manual ? { manual: true } : {}),
       ...(content.snapshot.source ? { source: content.snapshot.source } : {}),
       history: content.snapshot.history.map(message),
       question: message(content.snapshot.question),

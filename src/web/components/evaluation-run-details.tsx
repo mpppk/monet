@@ -114,7 +114,7 @@ export const EvaluationRunDetails = ({
           <p className="break-words whitespace-pre-wrap">{history.question}</p>
           <p className="mt-2 font-medium">修正前の回答</p>
           <p className="break-words whitespace-pre-wrap">
-            {history.originalAnswer}
+            {history.originalAnswer || "なし（期待値で採点）"}
           </p>
         </details>
       )}

@@ -3,12 +3,26 @@ import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { z } from "zod";
 import { agentSwitchIn } from "../chat/agent-switch.ts";
+import { customEvaluationInput } from "../chat/evaluation-input.ts";
 import { evaluationReplacement } from "../chat/evaluation-redaction.ts";
 import { selectionSchema } from "../chat/evaluation-selection.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import { type RouterContext, router } from "../router.ts";
 
 const sourceFields = {
+  question: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "回答を使わず手入力する質問。既定の回答モデルは Claude Code の haiku",
+    ),
+  custom: customEvaluationInput
+    .optional()
+    .describe(
+      "history は前の会話、tools は記録を置き換えるツールの配列。toolName と JSON 入力が完全一致すると output を返す。omitAnswer で元の回答を除外。conditions で回答AIとモデルを指定。",
+    ),
   selection: selectionSchema
     .optional()
     .describe(
@@ -30,7 +44,7 @@ const sourceFields = {
     .string()
     .min(1)
     .optional()
-    .describe("同じスレッド内の会話。省略時は現在の会話"),
+    .describe("同じ環境内の会話。省略時は現在の会話"),
   answer_number: z
     .number()
     .int()
@@ -89,12 +103,11 @@ const run = async (action: () => Promise<unknown>) => {
   }
 };
 
-// 画面と同じ手順で、現在のスレッドと環境の範囲だけを扱う。
+// 画面と同じ手順で、現在の環境の範囲だけを扱う。
 export const evaluationTools = (context: RouterContext, chatId: string) => {
   const api = createRouterClient(router.evaluationCases, { context });
   const current = () => Result.unwrap(context.chats.getChatRow(chatId));
-  const environmentId = () => {
-    const chat = current();
+  const environmentId = (chat = current()) => {
     return chat.taskId === null
       ? chat.environmentId
       : Result.unwrap(context.tasks.getTask(chat.taskId)).environmentId;
@@ -105,6 +118,22 @@ export const evaluationTools = (context: RouterContext, chatId: string) => {
     return row && row.environmentId === environmentId() ? row : undefined;
   };
   const resolve = (input: z.infer<typeof sourceSchema>) => {
+    if (input.question) {
+      if (
+        input.case_id ||
+        input.chat_id ||
+        input.answer_number ||
+        input.question_prefix
+      )
+        return { error: "手入力の質問と回答の指定は併用できません。" };
+      return {
+        source: {
+          kind: "text" as const,
+          question: input.question,
+          environmentId: environmentId(),
+        },
+      };
+    }
     if (input.case_id) {
       if (
         input.chat_id ||
@@ -116,7 +145,13 @@ export const evaluationTools = (context: RouterContext, chatId: string) => {
       return { source: { kind: "case" as const, id: input.case_id } };
     }
     const chat = current();
-    const group = Result.unwrap(context.chats.listGroup(chat.groupId));
+    const group = input.chat_id
+      ? [Result.unwrap(context.chats.getChatRow(input.chat_id))].filter(
+          (row) => environmentId(row) === environmentId(),
+        )
+      : Result.unwrap(context.chats.listGroup(chat.groupId)).filter(
+          (row) => environmentId(row) === environmentId(),
+        );
     const candidates = group
       .filter((row) => row.id === (input.chat_id ?? chatId))
       .flatMap((row) => {
@@ -165,6 +200,7 @@ export const evaluationTools = (context: RouterContext, chatId: string) => {
     return {
       source: {
         kind: "answer" as const,
+        environmentId: environmentId(),
         chatId: target.chat_id,
         answerId: target.answer_id,
       },
@@ -229,7 +265,7 @@ export const evaluationTools = (context: RouterContext, chatId: string) => {
     ),
     tool(
       "preview_evaluation_case",
-      "この会話の回答を評価ケースにするか既存ケースを編集する。候補が複数なら回答番号を指定し直す。置き換え一覧・残った候補 remaining・上限到達 truncated・文字数を利用者に見せ、確認を待つ。",
+      "質問の手入力、同じ環境の会話の回答、既存ケースの編集に対応。候補が複数なら回答番号を指定し直す。置き換え一覧・残った候補 remaining・上限到達 truncated・文字数を利用者に見せ、確認を待つ。",
       sourceFields,
       async (args) =>
         run(async () => {
