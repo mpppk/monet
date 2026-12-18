@@ -26,6 +26,15 @@ export const routineScheduleBase = z.object({
     .max(120)
     .refine(validTimeZone, "有効なタイムゾーンを指定してください。"),
   intervalMinutes: routineIntervalMinutes,
+  weekdays: z
+    .array(z.number().int().min(1).max(7))
+    .min(1)
+    .max(7)
+    .transform((days) => [...new Set(days)].sort((a, b) => a - b))
+    .nullish()
+    .describe(
+      "通常の毎日・間隔指定で実行する曜日。月曜=1〜日曜=7、null は全曜日",
+    ),
   activeHours: z
     .array(z.number().int().min(0).max(23))
     .min(1)

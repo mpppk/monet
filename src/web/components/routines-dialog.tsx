@@ -41,6 +41,7 @@ const FREQUENCY_LABELS: Record<Form["frequency"], string> = {
   weekly: "毎週",
 };
 
+const DAYS = [1, 2, 3, 4, 5, 6, 7];
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 const dateLabel = (time: number, timeZone: string) =>
@@ -63,6 +64,7 @@ const newForm = (): Form => {
     frequency: "once",
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     localStart,
+    weekdays: null,
     activeHours: null,
     continueThread: false,
     environmentId: null,
@@ -114,6 +116,10 @@ export const RoutinesDialog = ({
   const timeZone = form?.timeZone;
   const activeHours = form?.activeHours ?? null;
   const showHours = frequency !== undefined && hasHourlyInterval(frequency);
+  const showDays =
+    form?.mode !== "watch" && (showHours || frequency === "daily");
+  const weekdays = form?.weekdays ?? null;
+  const emptyDays = showDays && weekdays?.length === 0;
   const emptyHours = showHours && activeHours?.length === 0;
   const invalidInterval =
     frequency === "interval" &&
@@ -161,6 +167,7 @@ export const RoutinesDialog = ({
       frequency === undefined ||
       !localStart ||
       !timeZone ||
+      emptyDays ||
       emptyHours ||
       invalidInterval ||
       active?.enabled === false
@@ -174,6 +181,7 @@ export const RoutinesDialog = ({
           localStart,
           timeZone,
           intervalMinutes: frequency === "interval" ? intervalMinutes : null,
+          weekdays: showDays ? weekdays : null,
           activeHours: showHours ? activeHours : null,
         })
         .then(
@@ -200,6 +208,9 @@ export const RoutinesDialog = ({
     active?.enabled,
     showHours,
     emptyHours,
+    emptyDays,
+    showDays,
+    weekdays,
     invalidInterval,
   ]);
 
@@ -221,7 +232,8 @@ export const RoutinesDialog = ({
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (form === undefined || emptyHours || invalidInterval) return;
+    if (form === undefined || emptyDays || emptyHours || invalidInterval)
+      return;
     void apply(async () => {
       const {
         name,
@@ -251,6 +263,7 @@ export const RoutinesDialog = ({
           frequency === "interval" ? (form.intervalMinutes ?? 5) : null,
         maxRuns,
         expiresAt,
+        weekdays: showDays ? weekdays : null,
         activeHours: showHours ? activeHours : null,
       };
       const updated =
@@ -568,6 +581,60 @@ export const RoutinesDialog = ({
                     ))}
                   </datalist>
                 </div>
+                {showDays && (
+                  <fieldset className="grid gap-2">
+                    <legend className="flex items-center gap-1.5">
+                      実行する曜日
+                      <HelpTooltip label="実行する曜日">
+                        設定したタイムゾーンの曜日で判定します。祝日も選択した曜日なら実行します。
+                      </HelpTooltip>
+                    </legend>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => set("weekdays", DAYS.slice(0, 5))}
+                      >
+                        月〜金
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => set("weekdays", null)}
+                      >
+                        すべての曜日
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {DAYS.map((day) => (
+                        <label
+                          key={day}
+                          className="flex items-center gap-1 rounded-md border p-1.5 text-xs"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={(weekdays ?? DAYS).includes(day)}
+                            onChange={(event) => {
+                              const selected = weekdays ?? DAYS;
+                              const next = event.target.checked
+                                ? [...selected, day].sort((a, b) => a - b)
+                                : selected.filter((d) => d !== day);
+                              set("weekdays", next.length === 7 ? null : next);
+                            }}
+                          />
+                          {"月火水木金土日"[day - 1]}
+                        </label>
+                      ))}
+                    </div>
+                    {emptyDays && (
+                      <p role="alert" className="text-destructive text-sm">
+                        実行する曜日を1つ以上選んでください。
+                      </p>
+                    )}
+                  </fieldset>
+                )}
                 {showHours && (
                   <fieldset className="grid gap-2">
                     <legend className="flex items-center gap-1.5">
@@ -714,7 +781,9 @@ export const RoutinesDialog = ({
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={saving || emptyHours || invalidInterval}
+                  disabled={
+                    saving || emptyDays || emptyHours || invalidInterval
+                  }
                 >
                   保存
                 </Button>

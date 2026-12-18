@@ -16,6 +16,7 @@ import {
 import {
   DEFAULT_WATCH_DURATION_MINUTES,
   DEFAULT_WATCH_MAX_RUNS,
+  isRoutineDay,
   MIN_INTERVAL_MINUTES,
   nextRoutineOccurrence,
   type RoutineMode,
@@ -42,6 +43,7 @@ type RoutineInput = Omit<
   | "id"
   | "enabled"
   | "nextRunAt"
+  | "weekdays"
   | "activeHours"
   | "continueThread"
   | "targetChatId"
@@ -52,6 +54,7 @@ type RoutineInput = Omit<
   | "runCount"
 > & {
   continueThread?: boolean | undefined;
+  weekdays?: number[] | null | undefined;
   activeHours?: number[] | null | undefined;
   targetChatId?: string | null | undefined;
   mode?: RoutineMode | undefined;
@@ -404,6 +407,9 @@ export const createRoutineRepository = (db: Db) => ({
               next.localStart !== current.localStart ||
               next.timeZone !== current.timeZone ||
               next.intervalMinutes !== current.intervalMinutes ||
+              next.mode !== current.mode ||
+              JSON.stringify(next.weekdays) !==
+                JSON.stringify(current.weekdays) ||
               JSON.stringify(next.activeHours) !==
                 JSON.stringify(current.activeHours);
             const needsSchedule = scheduleChanged || reEnabling;
@@ -479,11 +485,12 @@ export const createRoutineRepository = (db: Db) => ({
             .set({ nextRunAt: following })
             .where(eq(routines.id, id))
             .run();
-          const detail = skipOlder
-            ? "予定時刻に monet が停止中、または端末がスリープ中でした。"
-            : isRunning(tx, id)
-              ? "前回の実行が終わっていません。"
-              : null;
+          const detail =
+            skipOlder || !isRoutineDay(current, now)
+              ? "予定時刻に monet が停止中、または端末がスリープ中でした。"
+              : isRunning(tx, id)
+                ? "前回の実行が終わっていません。"
+                : null;
           return tx
             .insert(routineRuns)
             .values({

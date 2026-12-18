@@ -28,6 +28,8 @@ export type RoutineSchedule = {
   localStart: string;
   timeZone: string;
   intervalMinutes?: number | null | undefined;
+  mode?: RoutineMode | undefined;
+  weekdays?: readonly number[] | null | undefined;
   activeHours?: readonly number[] | null | undefined;
 };
 
@@ -114,17 +116,33 @@ const intervalMsOf = (
   return null;
 };
 
+const daysOf = (schedule: RoutineSchedule) =>
+  schedule.mode !== "watch" &&
+  (hasHourlyInterval(schedule.frequency) || schedule.frequency === "daily")
+    ? schedule.weekdays
+    : null;
+
+export const isRoutineDay = (schedule: RoutineSchedule, at: number) => {
+  const days = daysOf(schedule);
+  return (
+    days == null ||
+    days.includes(
+      Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO(
+        schedule.timeZone,
+      ).dayOfWeek,
+    )
+  );
+};
+
 /** 指定時刻の直後に来る予定。日次・週次は現地時刻を保ち、短い間隔は開始からの経過時間で数える。 */
 export const nextRoutineOccurrence = (
-  {
-    frequency,
-    localStart,
-    timeZone,
-    intervalMinutes,
-    activeHours,
-  }: RoutineSchedule,
+  schedule: RoutineSchedule,
   after: number,
 ): number | null => {
+  const { frequency, localStart, timeZone, intervalMinutes, activeHours } =
+    schedule;
+  const weekdays = daysOf(schedule);
+  if (weekdays?.length === 0) return null;
   const first = Temporal.PlainDateTime.from(localStart);
   const timeOf = (value: Temporal.PlainDateTime) =>
     value.toZonedDateTime(timeZone).epochMilliseconds;
@@ -135,18 +153,46 @@ export const nextRoutineOccurrence = (
     let candidate =
       firstAt +
       Math.max(0, Math.floor((after - firstAt) / interval) + 1) * interval;
-    if (activeHours == null || activeHours.length === 24) return candidate;
-    if (activeHours.length === 0) return null;
-    while (
-      !activeHours.includes(
+    if (!weekdays && (activeHours == null || activeHours.length === 24))
+      return candidate;
+    // 開始時刻を基準とする間隔を維持する。指定した曜日・時に到達できない組み合わせでも停止する。
+    if (activeHours?.length === 0) return null;
+    const limit = candidate + 7 * 24 * 60 * interval;
+    while (candidate < limit) {
+      const local =
         Temporal.Instant.fromEpochMilliseconds(candidate).toZonedDateTimeISO(
           timeZone,
-        ).hour,
+        );
+      if (
+        (!weekdays || weekdays.includes(local.dayOfWeek)) &&
+        (!activeHours || activeHours.includes(local.hour))
       )
-    ) {
-      candidate += interval;
+        return candidate;
+      const boundary =
+        !weekdays || weekdays.includes(local.dayOfWeek)
+          ? local
+              .with({ minute: 0, second: 0, millisecond: 0 })
+              .add({ hours: 1 })
+          : local.add({ days: 1 }).startOfDay();
+      candidate +=
+        Math.max(
+          1,
+          Math.ceil((boundary.epochMilliseconds - candidate) / interval),
+        ) * interval;
     }
-    return candidate;
+    return null;
+  }
+  if (weekdays) {
+    const today = Temporal.Instant.fromEpochMilliseconds(after)
+      .toZonedDateTimeISO(timeZone)
+      .toPlainDate();
+    const delta = Math.max(0, first.toPlainDate().until(today).days);
+    for (let d = delta; d <= delta + 7; d++) {
+      const day = first.add({ days: d });
+      const at = timeOf(day);
+      if (at > after && isRoutineDay(schedule, at)) return at;
+    }
+    return null;
   }
   if (firstAt > after) return firstAt;
   if (frequency === "once") return null;

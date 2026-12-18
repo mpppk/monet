@@ -542,3 +542,46 @@ test.each(["削除", "アーカイブ"])(
     await s.active().runner.done;
   },
 );
+
+test("曜日と時間帯をルーティンの現地時刻で判定し、週末を飛ばす（#893）", () => {
+  const common = { timeZone: "Asia/Tokyo", weekdays: [1, 2, 3, 4, 5] };
+  const hourly = {
+    ...common,
+    frequency: "hourly",
+    localStart: "2026-01-01T00:00",
+    activeHours: [9, 10, 11, 12, 13, 14, 15, 16, 17],
+  } as const;
+  expect(
+    nextRoutineOccurrence(hourly, Date.parse("2026-01-02T17:00+09:00")),
+  ).toBe(Date.parse("2026-01-05T09:00+09:00"));
+  const daily = {
+    ...common,
+    frequency: "daily",
+    localStart: "2026-01-03T09:15",
+  } as const;
+  expect(nextRoutineOccurrence(daily, FIRST)).toBe(
+    Date.parse("2026-01-05T09:15+09:00"),
+  );
+  expect(
+    nextRoutineOccurrence(
+      { ...daily, frequency: "interval", intervalMinutes: 45 },
+      FIRST,
+    ),
+  ).toBe(Date.parse("2026-01-05T00:15+09:00"));
+});
+
+test("土曜日に復帰しても金曜分を実行せず、除外日は履歴にも残さない（#893）", () => {
+  const { repository, routine, at, scheduler, history, requests } =
+    setup("daily");
+  unwrap(
+    repository.update(routine.id, { weekdays: [1, 2, 3, 4, 5] }, FIRST - 100),
+  );
+  at(FIRST + 2 * DAY);
+  scheduler.poll();
+  expect(requests).toHaveLength(0);
+  expect(history().map(({ run }) => run.scheduledAt)).toEqual([
+    FIRST + DAY,
+    FIRST,
+  ]);
+  expect(unwrap(repository.list())[0]?.nextRunAt).toBe(FIRST + 4 * DAY);
+});
