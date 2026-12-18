@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ApiClient } from "../lib/orpc.ts";
+import { EvaluationComparison } from "./evaluation-comparison.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 export type Batch = Awaited<
@@ -19,10 +20,12 @@ function version(batch: Batch) {
 }
 export function EvaluationHistory({
   batches,
+  api,
   items,
   open,
 }: {
   batches: Batch[];
+  api: ApiClient["evaluationBatches"];
   items: { id: string; name: string }[];
   open: (caseId: string, batchId: string) => void;
 }) {
@@ -87,6 +90,15 @@ export function EvaluationHistory({
           );
         })}
       </div>
+      {current && (
+        <EvaluationComparison
+          key={current.id}
+          api={api}
+          batches={batches}
+          items={items}
+          current={current}
+        />
+      )}
       {current && (
         <div className="grid gap-1">
           <h3 className="font-medium">
