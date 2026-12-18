@@ -46,6 +46,10 @@ export function comparisonWarnings(a: Batch, b: Batch) {
     a.settings.judgeModel !== b.settings.judgeModel
   )
     warnings.add("採点の AI またはモデルが違います。");
+  const lhs = a.settings.plan?.candidates ?? [],
+    rhs = b.settings.plan?.candidates ?? [];
+  if (JSON.stringify(lhs) !== JSON.stringify(rhs))
+    warnings.add("回答の AI またはモデルが違います。");
   const previous = new Map(a.caseRevisions.map((r) => [r.id, r]));
   for (const r of b.caseRevisions) {
     const old = previous.get(r.id);
@@ -56,7 +60,11 @@ export function comparisonWarnings(a: Batch, b: Batch) {
     previous.delete(r.id);
     if (old.expectedHash !== r.expectedHash)
       warnings.add("期待が変更されています。");
-    if (old.agent !== r.agent || old.model !== r.model)
+    if (
+      !lhs.length &&
+      !rhs.length &&
+      (old.agent !== r.agent || old.model !== r.model)
+    )
       warnings.add("回答の AI またはモデルが違います。");
   }
   if (previous.size) warnings.add("今回含まれないケースがあります。");

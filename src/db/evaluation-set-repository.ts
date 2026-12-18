@@ -9,7 +9,7 @@ import {
   evaluationSets as sets,
 } from "./schema.ts";
 
-type Settings = Pick<
+type Settings = { plan?: EvaluationSetRow["plan"] } & Pick<
   EvaluationSetRow,
   "name" | "description" | "judgeAgent" | "judgeModel" | "defaultRepeat"
 >;

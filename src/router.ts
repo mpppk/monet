@@ -84,6 +84,7 @@ import {
   type ChatRow,
   type EvaluationCaseRow,
   type EvaluationJudge,
+  type EvaluationPlan,
   JUDGE_AGENTS,
   type MessageRow,
   RECOMMENDATION_KINDS,
@@ -982,7 +983,7 @@ const startGroup = async (
   entries: EvaluationCaseRow[],
   count: number,
   judge?: EvaluationJudge,
-  set?: { id: string; name: string },
+  set?: { id: string; name: string; plan: EvaluationPlan },
 ) => {
   const supported = entries.filter((entry) =>
     supportsEvaluationReplay(entry.snapshot.context.agent),
@@ -1424,6 +1425,27 @@ const evaluationSetSettings = z
     judgeAgent: z.enum(JUDGE_AGENTS).default("claude-code"),
     judgeModel: z.string().trim().min(1).max(200).optional(),
     defaultRepeat: evaluationRunCount,
+    plan: z
+      .object({
+        candidates: z
+          .array(
+            z.object({
+              agent: z.enum(JUDGE_AGENTS),
+              model: z.string().trim().min(1).max(200),
+              effort: z.enum(["default", "low", "medium", "high", "xhigh"]),
+            }),
+          )
+          .max(12)
+          .refine(
+            (items) =>
+              new Set(items.map((c) => JSON.stringify(c))).size ===
+              items.length,
+            "同じ候補が重複しています。",
+          ),
+        minRate: z.number().min(0).max(100).nullable(),
+        concurrency: z.number().int().min(1).max(10),
+      })
+      .optional(),
   })
   .transform(({ judgeModel, ...rest }) => {
     if (!judgeModel && rest.judgeAgent !== "claude-code")
@@ -1543,7 +1565,7 @@ const evaluationSetsRouter = {
         set.entries.filter((e) => !failed || failed.has(e.id)),
         set.defaultRepeat,
         { judgeAgent: set.judgeAgent, judgeModel: set.judgeModel },
-        { id: set.id, name: set.name },
+        { id: set.id, name: set.name, plan: set.plan },
       );
     }),
 };

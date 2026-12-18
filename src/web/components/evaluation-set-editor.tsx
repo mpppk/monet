@@ -1,8 +1,9 @@
 import { useContext, useState } from "react";
-import type { EvaluationJudge } from "../../db/schema.ts";
+import type { EvaluationJudge, EvaluationPlan } from "../../db/schema.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { AGENT_NAMES, modelsOfAgent } from "./agent-picker.tsx";
+import { PlanEditor } from "./evaluation-candidates.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
 
@@ -44,6 +45,9 @@ export function EvaluationSetEditor({
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [repeat, setRepeat] = useState(String(initial?.defaultRepeat ?? 3));
+  const [plan, setPlan] = useState<EvaluationPlan>(
+    initial?.plan ?? { candidates: [], minRate: null, concurrency: 1 },
+  );
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -66,6 +70,7 @@ export function EvaluationSetEditor({
         judgeAgent,
         judgeModel,
         defaultRepeat: Number(repeat),
+        plan,
       };
       if (action === "create")
         onSaved((await api.create({ environmentId, settings })).id);
@@ -210,6 +215,7 @@ export function EvaluationSetEditor({
                 onChange={(e) => setRepeat(e.target.value)}
               />
             </label>
+            <PlanEditor value={plan} change={setPlan} />
           </>
         )}
         {error && (

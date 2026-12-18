@@ -12,6 +12,7 @@ import {
   evaluationBatches as batches,
   type EvaluationCaseRow,
   type EvaluationJudge,
+  type EvaluationPlan,
   evaluationRuns,
   evaluationScores as scores,
   evaluationAttempts as trialsTable,
@@ -126,7 +127,7 @@ export const createEvaluationRunRepository = (db: Db) => ({
   reserve: (
     entries: EvaluationCaseRow[],
     settings: EvaluationJudge & { requested: number },
-    set?: { id: string; name: string },
+    set?: { id: string; name: string; plan?: EvaluationPlan },
   ) =>
     run(() =>
       db.transaction((tx) => {
@@ -143,7 +144,12 @@ export const createEvaluationRunRepository = (db: Db) => ({
             id: batchId,
             environmentId: entries[0]?.environmentId ?? null,
             setId: set?.id ?? null,
-            settings: { ...settings, ...(set ? { setName: set.name } : {}) },
+            settings: {
+              ...settings,
+              ...(set
+                ? { setName: set.name, ...(set.plan ? { plan: set.plan } : {}) }
+                : {}),
+            },
             version: {},
             caseRevisions: revisions,
             status: "running",
@@ -189,16 +195,17 @@ export const createEvaluationRunRepository = (db: Db) => ({
     generation: EvaluationGeneration | undefined,
     durationMs: number,
     version: EvaluationVersion | null,
+    position = attempts.length - 1,
+    attempt = attempts.at(-1),
   ) =>
     run(() =>
       db.transaction((tx) => {
-        const attempt = attempts.at(-1);
         if (!attempt || !row.batchId) return;
         const createdAt = new Date();
         tx.insert(trialsTable)
           .values({
             id: attempt.id,
-            position: attempts.length - 1,
+            position,
             runId: row.id,
             agent: entry.snapshot.context.agent,
             model: entry.snapshot.context.model,
@@ -287,6 +294,7 @@ export const createEvaluationRunRepository = (db: Db) => ({
       db
         .select({
           id: trialsTable.id,
+          model: trialsTable.model,
           agent: trialsTable.agent,
           followups: trialsTable.followups,
           canResume: sql<boolean>`${trialsTable.sessionId} is not null`.mapWith(

@@ -1231,6 +1231,16 @@ const judgeColumns = () => ({
     .default("claude-code"),
   judgeModel: text("judge_model").notNull().default("haiku"),
 });
+export type EvaluationCandidate = {
+  agent: AgentId;
+  model: string;
+  effort: "default" | "low" | "medium" | "high" | "xhigh";
+};
+export type EvaluationPlan = {
+  candidates: EvaluationCandidate[];
+  minRate: number | null;
+  concurrency: number;
+};
 export const evaluationSets = sqliteTable(
   "evaluation_sets",
   {
@@ -1242,6 +1252,10 @@ export const evaluationSets = sqliteTable(
     description: text("description").notNull().default(""),
     ...judgeColumns(),
     defaultRepeat: integer("default_repeat").notNull().default(3),
+    plan: text("plan", { mode: "json" })
+      .$type<EvaluationPlan>()
+      .notNull()
+      .default({ candidates: [], minRate: null, concurrency: 1 }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
@@ -1284,7 +1298,13 @@ export const evaluationBatches = sqliteTable("evaluation_batches", {
     onDelete: "set null",
   }),
   settings: text("settings", { mode: "json" })
-    .$type<EvaluationJudge & { requested: number; setName?: string }>()
+    .$type<
+      EvaluationJudge & {
+        requested: number;
+        setName?: string;
+        plan?: EvaluationPlan;
+      }
+    >()
     .notNull(),
   version: text("version", { mode: "json" })
     .$type<Record<string, EvaluationVersion | null>>()

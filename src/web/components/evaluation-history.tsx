@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { candidateLabel } from "../lib/evaluation-candidates.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { CandidateTable } from "./evaluation-candidates.tsx";
 import { EvaluationComparison } from "./evaluation-comparison.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
@@ -52,9 +54,13 @@ export function EvaluationHistory({
           const passed = b.results.reduce((sum, r) => sum + r.passed, 0);
           const total = b.results.reduce((sum, r) => sum + r.total, 0);
           const all = b.results.filter((r) => r.passed === r.requested).length;
-          const models = [
-            ...new Set(b.caseRevisions.map((r) => r.agent + " / " + r.model)),
-          ].join("、");
+          const models = b.settings.plan?.candidates.length
+            ? b.settings.plan.candidates.map(candidateLabel).join("、")
+            : [
+                ...new Set(
+                  b.caseRevisions.map((r) => r.agent + " / " + r.model),
+                ),
+              ].join("、");
           return (
             <button
               type="button"
@@ -90,9 +96,18 @@ export function EvaluationHistory({
           );
         })}
       </div>
+      {current?.settings.plan?.candidates.length &&
+      current.status !== "running" ? (
+        <CandidateTable
+          key={`plan-${current.id}`}
+          id={current.id}
+          api={api}
+          items={items}
+        />
+      ) : null}
       {current && (
         <EvaluationComparison
-          key={current.id}
+          key={`comparison-${current.id}`}
           api={api}
           batches={batches}
           items={items}
