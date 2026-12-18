@@ -25,6 +25,7 @@ const ORIGINS = {
 export type FilterField =
   | "origin"
   | "environment"
+  | "pinned"
   | "priority"
   | "dueDate"
   | "taskStatus"
@@ -139,6 +140,7 @@ export const FIELD_LABELS: Record<FilterField, string> = {
   origin: "所属元",
   environment: "環境",
   taskStatus: "タスクの進捗",
+  pinned: "ピン留め",
   priority: "優先度",
   dueDate: "完了期限",
   tag: "タグ",
@@ -150,6 +152,7 @@ export const FIELD_LABELS: Record<FilterField, string> = {
 export const FIELDS: readonly FilterField[] = [
   "environment",
   "taskStatus",
+  "pinned",
   "priority",
   "dueDate",
   "tag",
@@ -195,6 +198,11 @@ export const valueOptions = (
         value,
         label: START_AT_LABELS[value],
       }));
+    case "pinned":
+      return [
+        { value: "yes", label: "ピン留め済み" },
+        { value: "no", label: "未ピン留め" },
+      ];
     case "priority":
       return [
         ...TASK_PRIORITIES.map((value) => ({
@@ -299,6 +307,7 @@ export type FilterSubject = {
   environmentId: string | null;
   /** 所属タスクの進捗（未所属は null）。 */
   taskStatus: TaskStatus | null;
+  pinned?: boolean;
   priority?: TaskPriority | null;
   dueDate?: string | null;
   /** 所属タスクのタグ（未所属・無ければ空。#361）。 */
@@ -338,7 +347,11 @@ const matchesRule = (
     const remaining = deadlineMs(subject.dueDate) - now.getTime();
     return remaining > 0 && remaining <= hours * HOUR_MS;
   }
-  if (rule.field === "priority" && subject.origin !== "task") return false;
+  if (
+    (rule.field === "priority" || rule.field === "pinned") &&
+    subject.origin !== "task"
+  )
+    return false;
   if (rule.field === "updatedAt") {
     const hours = parseWithinHours(rule.value);
     if (hours === undefined || subject.updatedAt == null) return false;
@@ -358,6 +371,8 @@ const matchesRule = (
         return subject.origin;
       case "environment":
         return subject.environmentId ?? NO_ENVIRONMENT;
+      case "pinned":
+        return subject.pinned ? "yes" : "no";
       case "priority":
         return subject.priority ?? "unset";
       case "taskStatus":
@@ -443,6 +458,7 @@ export const showsTaskWithoutThreads = (
     | "tagIds"
     | "startAt"
     | "updatedAt"
+    | "pinned"
     | "priority"
     | "dueDate"
   >,

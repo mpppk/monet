@@ -171,3 +171,53 @@ test("最終更新が直近N時間以内のフィルタで絞り込み・保存�
   await page.goto(`/tasks#token=${TOKEN}`);
   await expect(unassignedItem).toHaveCount(0);
 });
+
+test("保存したピン留め条件を再適用し、解除するとタスクと配下のスレッドが消える（#890）", async ({
+  page,
+}) => {
+  const name = "ピン留め条件の確認";
+  const task = await post<TaskDto>(page, "tasks/create", { name });
+  const chat = await post<ChatDto>(page, "chats/create", { taskId: task.id });
+  await post(page, "chats/rename", {
+    id: chat.id,
+    title: "配下のスレッドを確認",
+  });
+  await post(page, "preferences/setTaskPinned", { id: task.id, pinned: true });
+  await open(page);
+  const sidebar = page.locator("aside");
+  await sidebar.getByRole("button", { name: /^フィルタ/ }).click();
+  const dialog = page.getByRole("dialog", { name: "絞り込み" });
+  const edit = dialog.getByRole("button", { name: "条件を編集" });
+  if ((await edit.getAttribute("aria-expanded")) !== "true") await edit.click();
+  await dialog.getByRole("button", { name: "条件を追加", exact: true }).click();
+  const row = dialog.locator("[data-filter-rule]").last();
+  await row
+    .getByRole("combobox", { name: "項目" })
+    .selectOption({ label: "ピン留め" });
+  await row
+    .getByRole("combobox")
+    .last()
+    .selectOption({ label: "ピン留め済み" });
+  await dialog.getByRole("button", { name: "名前を付けて保存" }).click();
+  await dialog
+    .getByRole("textbox", { name: "絞り込みの名前" })
+    .fill("ピン留めのみ");
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await page.reload();
+  const toggle = sidebar
+    .getByRole("button", { name: `「${name}」のスレッド一覧` })
+    .first();
+  if ((await toggle.getAttribute("aria-expanded")) === "false")
+    await toggle.click();
+  const child = sidebar.getByText("配下のスレッドを確認", { exact: true });
+  await expect(child.first()).toBeVisible();
+  const parent = sidebar.getByText(name, { exact: true });
+  await parent.first().hover();
+  await sidebar
+    .getByRole("button", { name: `「${name}」のメニュー` })
+    .first()
+    .click();
+  await page.getByRole("menuitem", { name: "ピン留めを解除" }).click();
+  await expect(parent).toHaveCount(0);
+  await expect(child).toHaveCount(0);
+});
