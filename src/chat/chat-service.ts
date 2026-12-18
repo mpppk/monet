@@ -66,7 +66,11 @@ import {
 } from "./agent-switch.ts";
 import { citationsOfMessage } from "./answer-citations.ts";
 import type { AnswerFinished } from "./answer-summary.ts";
-import type { ApprovalBroker, ApprovalData } from "./approval-broker.ts";
+import {
+  type ApprovalBroker,
+  type ApprovalData,
+  createApprovalBroker,
+} from "./approval-broker.ts";
 import {
   type AutomaticCompaction,
   compactionBoundary,
@@ -354,6 +358,7 @@ export const createChatService = (deps: {
   registry: RunnerRegistry;
   queue?: QueueRepository;
   approvals: ApprovalBroker;
+  noteApprovals?: ApprovalBroker;
   /**
    * 会話ごとの canUseTool（と MCP サーバ）を差し込んだモデルを返す。
    * agent は会話に使う AI（#265）。Claude Code 以外では MCP サーバ・コンテキストの使用量は使わない。
@@ -551,6 +556,84 @@ export const createChatService = (deps: {
     ].filter((dir) => dir !== chat.cwd),
   });
 
+  const toolServers = (
+    params: {
+      taskId: string | null;
+      chatId: string;
+      wikiPageId: string | null;
+      question: string;
+    },
+    wikiBatchId: string,
+    recordChange: RecordTaskChange,
+    onUse: (use: WikiToolUse) => void,
+  ) => {
+    // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
+    const servers = [
+      ...(params.taskId === null
+        ? []
+        : [
+            deps.wikiTools?.({
+              taskId: params.taskId,
+              pageId: params.wikiPageId,
+              chatId: params.chatId,
+              batchId: wikiBatchId,
+              question: params.question,
+              onUse,
+            }),
+          ]),
+      // タスクに属さない会話にも、タスクを一覧・作成するツールを渡す（#436）
+      deps.taskTools?.({
+        taskId: params.taskId,
+        chatId: params.chatId,
+        recordChange,
+      }),
+      deps.chatTools?.({ chatId: params.chatId, recordChange }),
+    ].filter((server) => server !== undefined);
+    return servers.length === 0 ? undefined : Object.assign({}, ...servers);
+  };
+  // ノートの承認は通常の生成と同時に起こり得る。元の回答の状態や承認待ちを変更しない。
+  const noteApprovals = deps.noteApprovals ?? createApprovalBroker();
+  const noteModel = (
+    chat: ChatRow,
+    question: string,
+    appendSystemPrompt: string,
+  ) => {
+    const { agent, id: chatId, taskId, wikiPageId } = chat;
+    const workspace = workspaceOf(chat);
+    const mcpServers =
+      agent === "claude-code"
+        ? toolServers(
+            { chatId, taskId, wikiPageId, question },
+            crypto.randomUUID(),
+            () => {},
+            () => {},
+          )
+        : undefined;
+    const stdioMcpServers =
+      agent === "claude-code"
+        ? undefined
+        : deps.stdioTools?.({ chatId, agent });
+    const hooks =
+      agent === "claude-code" ? deps.hooksFor?.({ chatId, taskId }) : undefined;
+    const model = deps.languageModel(chat.model, {
+      agent,
+      appendSystemPrompt,
+      canUseTool: noteApprovals.createCanUseTool(chatId, () => {}, workspace),
+      ...(mcpServers ? { mcpServers } : {}),
+      ...(stdioMcpServers ? { stdioMcpServers } : {}),
+      ...(hooks ? { hooks } : {}),
+    });
+    return {
+      model,
+      providerOptions: {
+        [PROVIDER_NAME]: {
+          ...workspace,
+          ...(agent === "codex" ? { fastMode: chat.fastMode } : {}),
+        },
+      },
+    };
+  };
+
   /** ページにひも付く会話は、ページを参照できない場合に生成を始めない。 */
   const contextFor = (chat: ChatRow, parts: ChatUIMessage["parts"]) => {
     const { taskId, wikiPageId } = chat;
@@ -705,32 +788,12 @@ export const createChatService = (deps: {
                   },
                   () => capabilities,
                 );
-          // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
-          const servers = [
-            ...(params.taskId === null
-              ? []
-              : [
-                  deps.wikiTools?.({
-                    taskId: params.taskId,
-                    pageId: params.wikiPageId,
-                    chatId: params.chatId,
-                    batchId: wikiBatchId,
-                    question: params.question,
-                    onUse: (use) => {
-                      wikiToolUses.set(`${use.kind}:${use.pageId}`, use);
-                    },
-                  }),
-                ]),
-            // タスクに属さない会話にも、タスクを一覧・作成するツールを渡す（#436）
-            deps.taskTools?.({
-              taskId: params.taskId,
-              chatId: params.chatId,
-              recordChange,
-            }),
-            deps.chatTools?.({ chatId: params.chatId, recordChange }),
-          ].filter((server) => server !== undefined);
-          const mcpServers =
-            servers.length === 0 ? undefined : Object.assign({}, ...servers);
+          const mcpServers = toolServers(
+            params,
+            wikiBatchId,
+            recordChange,
+            (use) => wikiToolUses.set(`${use.kind}:${use.pageId}`, use),
+          );
           // タスクの情報と Wiki の参照資料は、質問とは別のブロックで渡す。
           // スラッシュコマンド（`/goal …` など）は、Claude Code が解釈できるようにそのまま送る（#198）
           const slashCommand = params.question.trimStart().startsWith("/");
@@ -1793,6 +1856,8 @@ export const createChatService = (deps: {
 
   return {
     recoverCodexAnchors,
+    noteModel,
+    noteApprovals,
     canSteer: (chatId: string): boolean =>
       steeringByChat.get(chatId)?.isOpen() === true,
     steer: (id: string) => {

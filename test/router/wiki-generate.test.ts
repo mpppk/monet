@@ -378,3 +378,63 @@ describe("Wiki ページの選択範囲からのページ生成", () => {
     expect(prompts).toHaveLength(0);
   });
 });
+
+test("ノートからの作成は起点の会話と送信前のモデル選択を渡す（#925）", async () => {
+  const calls: unknown[] = [];
+  const { context } = createTestContext({
+    generatePage: async (_prompt, scope, selection) => {
+      calls.push({ scope, selection });
+      return "参照した資料の説明です。";
+    },
+  });
+  const client = createRouterClient(router, { context });
+  const { task, chat } = await taskChat(client);
+  const page = await client.wiki.create({
+    taskId: task.id,
+    title: "参考資料",
+    aliases: [],
+    body: "資料の用語",
+  });
+  const selection = { agent: "claude-code" as const, model: "sonnet" };
+  await client.wiki.generateFromPage({
+    taskId: task.id,
+    pageId: page.id,
+    term: "用語",
+    sourceChatId: chat.id,
+    selection,
+  });
+  await client.wiki.generateFromPage({
+    taskId: task.id,
+    pageId: page.id,
+    term: "資料",
+  });
+  expect(calls).toEqual([
+    { scope: { taskId: task.id, chatId: chat.id }, selection },
+    { scope: { taskId: task.id, chatId: null }, selection: undefined },
+  ]);
+});
+
+test("ノートのツール承認は同じ会話で生成中の回答と混ざらない（#925）", async () => {
+  const { client, chatService, approvals } = setup();
+  const { chat } = await taskChat(client);
+  const ask = chatService.noteApprovals.createCanUseTool(chat.id, () => {}, {
+    cwd: "/work",
+    additionalDirectories: [],
+  });
+  const result = ask("Bash", { command: "pwd" }, {
+    signal: new AbortController().signal,
+    suggestions: [],
+    toolUseID: "note",
+  } as never);
+  const [pending] = await client.approvals.pendingForNote({ id: chat.id });
+  expect(pending?.toolName).toBe("Bash");
+  expect(approvals.pendingFor(chat.id)).toEqual([]);
+  await client.approvals.respond({
+    note: true,
+    chatId: chat.id,
+    approvalId: pending?.approvalId ?? "",
+    behavior: "deny",
+  });
+  expect(await result).toMatchObject({ behavior: "deny" });
+  expect(await client.approvals.pendingForNote({ id: chat.id })).toEqual([]);
+});

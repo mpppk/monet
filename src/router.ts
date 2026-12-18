@@ -1177,6 +1177,9 @@ const wikiTarget = z.object({
   environmentWiki: z.boolean().optional(),
 });
 const wikiChatTarget = wikiTarget.extend({ pageId: z.string().min(1) });
+const noteSelection = z
+  .object({ agent: z.enum(AGENT_IDS), model: z.string().min(1) })
+  .optional();
 const sendSettings = {
   model: z.string().min(1).optional(),
   effort: z
@@ -2590,7 +2593,7 @@ export const router = {
         ),
       ),
     /**
-     * 回答の中で選んだ語句のページを Claude に書かせて保存する。
+     * 回答の中で選んだ語句のページを AI に書かせて保存する。
      * 同じ名前のページがすでにあれば作らずに返す（created: false）。
      * target で作成先（スレッド限定・タスク限定・Wiki）を選べる（#407）。
      */
@@ -2599,6 +2602,7 @@ export const router = {
         z.object({
           chatId: z.string().min(1),
           messageId: z.string().min(1),
+          selection: noteSelection,
           term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
           target: z.enum(NOTE_TARGETS).optional(),
         }),
@@ -2611,13 +2615,15 @@ export const router = {
         return { page: toWikiPageDto(page, scope), created };
       }),
     /**
-     * Wiki ページの本文で選んだ語句のページを Claude に書かせて保存する。
+     * Wiki ページの本文で選んだ語句のページを AI に書かせて保存する。
      * 同じ名前のページがすでにあれば作らずに返す（created: false）。
      */
     generateFromPage: base
       .input(
         z.union([
           wikiChatTarget.extend({
+            sourceChatId: z.string().min(1).optional(),
+            selection: noteSelection,
             term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
             /** ページの Q&A の中で選んだときの Q&A（#205）。その Q&A を資料にする。 */
             qaId: z.string().min(1).optional(),
@@ -2629,6 +2635,7 @@ export const router = {
           z.object({
             chatId: z.string().min(1),
             pageId: z.string().min(1),
+            selection: noteSelection,
             term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
           }),
         ]),
@@ -4534,6 +4541,11 @@ export const router = {
       })),
   },
   approvals: {
+    pendingForNote: base
+      .input(chatId)
+      .handler(({ context, input }) =>
+        context.chatService.noteApprovals.pendingFor(input.id),
+      ),
     /**
      * ツール実行の承認要求に答える。AskUserQuestion（#422）には、answers（質問文 → 答え）で答えるか、
      * unanswered（答えずに閉じた）で返す。
@@ -4544,6 +4556,7 @@ export const router = {
           z.object({
             chatId: z.string().min(1),
             approvalId: z.string().min(1),
+            note: z.boolean().optional(),
             behavior: z.enum(["allow", "deny"]),
             message: z.string().max(1000).optional(),
             /** 許可するときに、カードのフォルダを会話に足す（#513）。 */
@@ -4552,17 +4565,25 @@ export const router = {
           z.object({
             chatId: z.string().min(1),
             approvalId: z.string().min(1),
+            note: z.boolean().optional(),
             answers: z.record(z.string().max(4000), z.string().max(4000)),
           }),
           z.object({
             chatId: z.string().min(1),
             approvalId: z.string().min(1),
+            note: z.boolean().optional(),
             unanswered: z.enum(["dismissed", "replied_in_chat"]),
           }),
         ]),
       )
       .handler(async ({ context, input }) => {
-        await unwrapForOrpc(context.approvals.respond(input), ERROR_CODES);
+        await unwrapForOrpc(
+          (input.note
+            ? context.chatService.noteApprovals
+            : context.approvals
+          ).respond(input),
+          ERROR_CODES,
+        );
         return { ok: true as const };
       }),
   },

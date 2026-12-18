@@ -143,6 +143,7 @@ const questionsOf = (input: Record<string, unknown>): string[] =>
  */
 export const createApprovalBroker = (
   options: {
+    grantedDirectories?: Map<string, Set<string>>;
     onPendingChange?: (chatId: string, pendingCount: number) => void;
     /**
      * 会話ごとに、承認を求めずに許可するツールの呼び出し（#372。タスク管理スレッドで、
@@ -166,7 +167,7 @@ export const createApprovalBroker = (
    * 「このフォルダへのアクセスを許可」で会話に足したディレクトリ（#513）。会話の間（monet を起動している間）だけ
    * 覚えておき、次の質問からも Claude Code に渡す。別の会話（分岐した会話も）には引き継がない。
    */
-  const granted = new Map<string, Set<string>>();
+  const granted = options.grantedDirectories ?? new Map<string, Set<string>>();
   const grantedFor = (chatId: string): string[] => [
     ...(granted.get(chatId) ?? []),
   ];
