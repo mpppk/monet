@@ -1,14 +1,239 @@
+import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
-import { and, desc, eq } from "drizzle-orm";
-import type { EvaluationAttempt } from "../chat/evaluation-replay.ts";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import type {
+  EvaluationAttempt,
+  EvaluationGeneration,
+} from "../chat/evaluation-replay.ts";
+import type { EvaluationVersion } from "../chat/evaluation-version.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
-import { type EvaluationJudge, evaluationRuns } from "./schema.ts";
+import {
+  evaluationBatches as batches,
+  type EvaluationCaseRow,
+  type EvaluationJudge,
+  evaluationRuns,
+  evaluationScores as scores,
+  evaluationAttempts as trialsTable,
+} from "./schema.ts";
 
 const run = <T>(fn: () => T) =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
 
+function finishBatch(tx: Pick<Db, "select" | "update">, batchId: string) {
+  const states = tx
+    .select({ status: evaluationRuns.status })
+    .from(evaluationRuns)
+    .where(eq(evaluationRuns.batchId, batchId))
+    .all();
+  if (!states.some((row) => row.status === "running"))
+    tx.update(batches)
+      .set({
+        status: states.some((row) => row.status === "interrupted")
+          ? "interrupted"
+          : "done",
+        finishedAt: new Date(),
+      })
+      .where(eq(batches.id, batchId))
+      .run();
+}
+
 export const createEvaluationRunRepository = (db: Db) => ({
+  batches: (environmentId: string | null) =>
+    run(() =>
+      db
+        .select()
+        .from(batches)
+        .where(
+          environmentId === null
+            ? isNull(batches.environmentId)
+            : eq(batches.environmentId, environmentId),
+        )
+        .orderBy(desc(batches.createdAt))
+        .all(),
+    ),
+  batch: (id: string) =>
+    run(() => {
+      const batch = db.select().from(batches).where(eq(batches.id, id)).get();
+      if (!batch) return undefined;
+      const runs = db
+        .select()
+        .from(evaluationRuns)
+        .where(eq(evaluationRuns.batchId, id))
+        .all();
+      const trials = db
+        .select({ attempt: trialsTable, score: scores })
+        .from(trialsTable)
+        .innerJoin(evaluationRuns, eq(evaluationRuns.id, trialsTable.runId))
+        .leftJoin(scores, eq(scores.attemptId, trialsTable.id))
+        .where(eq(evaluationRuns.batchId, id))
+        .orderBy(trialsTable.position)
+        .all();
+      return {
+        ...batch,
+        runs: runs.map((row) => ({
+          ...row,
+          trials: trials.filter((t) => t.attempt.runId === row.id),
+        })),
+      };
+    }),
+  failed: (setId: string) =>
+    run(() => {
+      const batch = db
+        .select()
+        .from(batches)
+        .where(eq(batches.setId, setId))
+        .orderBy(desc(batches.createdAt), desc(batches.id))
+        .get();
+      if (!batch) return [];
+      return db
+        .select()
+        .from(evaluationRuns)
+        .where(eq(evaluationRuns.batchId, batch.id))
+        .all()
+        .filter(
+          (row) =>
+            row.status !== "running" &&
+            (row.status === "interrupted" ||
+              row.attempts.some((a) => "error" in a || !a.passed)),
+        )
+        .map((row) => row.caseId);
+    }),
+  reserve: (
+    entries: EvaluationCaseRow[],
+    settings: EvaluationJudge & { requested: number },
+    set?: { id: string; name: string },
+  ) =>
+    run(() =>
+      db.transaction((tx) => {
+        const batchId = crypto.randomUUID();
+        const createdAt = new Date();
+        const revisions = entries.map(({ id, expected, snapshot }) => ({
+          id,
+          expectedHash: createHash("sha256").update(expected).digest("hex"),
+          agent: snapshot.context.agent,
+          model: snapshot.context.model,
+        }));
+        tx.insert(batches)
+          .values({
+            id: batchId,
+            environmentId: entries[0]?.environmentId ?? null,
+            setId: set?.id ?? null,
+            settings: { ...settings, ...(set ? { setName: set.name } : {}) },
+            version: {},
+            caseRevisions: revisions,
+            status: "running",
+            createdAt,
+          })
+          .run();
+        const rows = entries.flatMap((entry) => {
+          const row = tx
+            .insert(evaluationRuns)
+            .values({
+              ...settings,
+              batchId,
+              caseId: entry.id,
+              id: crypto.randomUUID(),
+              expected: entry.expected,
+              createdAt,
+              attempts: [],
+              status: "running",
+            })
+            .onConflictDoNothing()
+            .returning()
+            .get();
+          return row ? [row] : [];
+        });
+        if (!rows.length)
+          tx.delete(batches).where(eq(batches.id, batchId)).run();
+        else if (rows.length !== entries.length)
+          tx.update(batches)
+            .set({
+              caseRevisions: revisions.filter((revision) =>
+                rows.some((row) => row.caseId === revision.id),
+              ),
+            })
+            .where(eq(batches.id, batchId))
+            .run();
+        return rows;
+      }),
+    ),
+  record: (
+    row: typeof evaluationRuns.$inferSelect,
+    entry: EvaluationCaseRow,
+    attempts: EvaluationAttempt[],
+    generation: EvaluationGeneration | undefined,
+    durationMs: number,
+    version: EvaluationVersion | null,
+  ) =>
+    run(() =>
+      db.transaction((tx) => {
+        const attempt = attempts.at(-1);
+        if (!attempt || !row.batchId) return;
+        const createdAt = new Date();
+        tx.insert(trialsTable)
+          .values({
+            id: attempt.id,
+            position: attempts.length - 1,
+            runId: row.id,
+            agent: entry.snapshot.context.agent,
+            model: entry.snapshot.context.model,
+            answer: attempt.answer,
+            toolCalls: generation?.toolCalls ?? [],
+            turns: generation?.turns ?? null,
+            usage: generation?.usage ?? null,
+            sessionId: generation?.sessionId ?? null,
+            error: "error" in attempt ? attempt.error : null,
+            durationMs,
+            createdAt,
+          })
+          .run();
+        if ("passed" in attempt)
+          tx.insert(scores)
+            .values({
+              id: crypto.randomUUID(),
+              attemptId: attempt.id,
+              scorer: {
+                kind: "ai",
+                agent: row.judgeAgent,
+                model: row.judgeModel,
+              },
+              passed: attempt.passed,
+              reason: attempt.reason,
+              createdAt,
+            })
+            .run();
+        const batch = tx
+          .select()
+          .from(batches)
+          .where(eq(batches.id, row.batchId))
+          .get();
+        if (batch)
+          tx.update(batches)
+            .set({ version: { ...batch.version, [entry.id]: version } })
+            .where(eq(batches.id, row.batchId))
+            .run();
+        tx.update(evaluationRuns)
+          .set({
+            attempts,
+            gitCommit: version?.commit ?? null,
+            status: attempts.length === row.requested ? "done" : "running",
+          })
+          .where(eq(evaluationRuns.id, row.id))
+          .run();
+        finishBatch(tx, row.batchId);
+      }),
+    ),
+  interrupt: (id: string, batchId: string | null) =>
+    run(() =>
+      db.transaction((tx) => {
+        tx.update(evaluationRuns)
+          .set({ status: "interrupted" })
+          .where(eq(evaluationRuns.id, id))
+          .run();
+        if (batchId) finishBatch(tx, batchId);
+      }),
+    ),
   list: (caseId: string) =>
     run(() =>
       db
@@ -59,6 +284,10 @@ export const createEvaluationRunRepository = (db: Db) => ({
 
   recover: () =>
     run(() => {
+      db.update(batches)
+        .set({ status: "interrupted", finishedAt: new Date() })
+        .where(eq(batches.status, "running"))
+        .run();
       db.update(evaluationRuns)
         .set({ status: "interrupted" })
         .where(eq(evaluationRuns.status, "running"))

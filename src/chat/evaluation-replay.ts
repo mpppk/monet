@@ -46,6 +46,19 @@ const score = z.object({
 export const parseEvaluationScore = (raw: string) =>
   score.parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")));
 
+export type EvaluationCall = {
+  name: string;
+  input: unknown;
+  output?: unknown;
+  error?: boolean;
+};
+export type EvaluationGeneration = {
+  text: string;
+  toolCalls: EvaluationCall[];
+  turns: number;
+  usage: import("../db/schema.ts").UsageAmount | null;
+  sessionId?: string;
+};
 export type EvaluationAttempt =
   | { id: string; answer: string; passed: boolean; reason: string }
   | { id: string; answer: string; error: string };
@@ -157,6 +170,7 @@ const evaluationTool = <Shape extends z.ZodRawShape>(
   name: string,
   description: string,
   shape: Shape,
+  log: EvaluationCall[] | undefined,
   handler: (
     input: z.output<z.ZodObject<Shape>>,
   ) => Promise<ReturnType<typeof result>>,
@@ -164,9 +178,16 @@ const evaluationTool = <Shape extends z.ZodRawShape>(
   const schema = z.object(shape);
   const run = async (input: unknown) => {
     const parsed = schema.safeParse(input);
-    return parsed.success
-      ? handler(parsed.data)
+    const response = parsed.success
+      ? await handler(parsed.data)
       : result("評価ツールの入力形式を確認してください。", true);
+    log?.push({
+      name,
+      input,
+      output: response.content[0]?.text,
+      error: response.isError,
+    });
+    return response;
   };
   return {
     claude: () => tool(name, description, shape, run),
@@ -200,7 +221,11 @@ const evaluationTool = <Shape extends z.ZodRawShape>(
   };
 };
 
-const evaluationTools = (cwd: string, snapshot: EvaluationSnapshot) => {
+const evaluationTools = (
+  cwd: string,
+  snapshot: EvaluationSnapshot,
+  log?: EvaluationCall[],
+) => {
   const lookup = recordedEvaluationTools(snapshot);
   return [
     evaluationTool(
@@ -210,6 +235,7 @@ const evaluationTools = (cwd: string, snapshot: EvaluationSnapshot) => {
         name: z.string(),
         input: z.json(),
       },
+      log,
       async ({ name, input }) => {
         const found = lookup(name, input);
         return found === undefined
@@ -226,6 +252,7 @@ const evaluationTools = (cwd: string, snapshot: EvaluationSnapshot) => {
       {
         path: z.string(),
       },
+      log,
       async ({ path }) => {
         try {
           return result(await readEvaluationFile(cwd, path));
@@ -243,6 +270,7 @@ const evaluationTools = (cwd: string, snapshot: EvaluationSnapshot) => {
       {
         path: z.string(),
       },
+      log,
       async ({ path }) => {
         try {
           const entries = await readdir(await workspacePath(cwd, path), {
@@ -269,21 +297,23 @@ const evaluationTools = (cwd: string, snapshot: EvaluationSnapshot) => {
 export const createEvaluationTools = (
   cwd: string,
   snapshot: EvaluationSnapshot,
+  log?: EvaluationCall[],
 ) =>
   createSdkMcpServer({
     name: "evaluation",
-    tools: evaluationTools(cwd, snapshot).map(({ claude }) => claude()),
+    tools: evaluationTools(cwd, snapshot, log).map(({ claude }) => claude()),
   });
 
 export const createCopilotEvaluationModel = (
   cwd: string,
   snapshot: EvaluationSnapshot,
   createClient: CreateCopilotClient,
+  log?: EvaluationCall[],
 ) =>
   new CopilotLanguageModel(snapshot.context.model, {
     createClient,
     appendSystemPrompt: `${REPLAY_INSTRUCTIONS}\nGitHub Copilot 用の手順は .github/copilot-instructions.md や .github/skills 内の SKILL.md も確認できます。`,
-    evaluationTools: evaluationTools(cwd, snapshot).map(({ copilot }) =>
+    evaluationTools: evaluationTools(cwd, snapshot, log).map(({ copilot }) =>
       copilot(),
     ),
   });
@@ -296,9 +326,12 @@ export const createCodexEvaluationModel = (
   cwd: string,
   snapshot: EvaluationSnapshot,
   settings: Pick<CodexProviderSettings, "spawn" | "clientVersion"> = {},
+  log?: EvaluationCall[],
 ) =>
   new CodexLanguageModel(snapshot.context.model, {
     ...settings,
     appendSystemPrompt: `${REPLAY_INSTRUCTIONS}\nCodex 用の手順は AGENTS.md や .agents/skills・.codex/skills 内の SKILL.md も確認できます。作業ディレクトリのファイルは evaluation_read_file と evaluation_list_directory で読んでください。`,
-    evaluationTools: evaluationTools(cwd, snapshot).map(({ codex }) => codex()),
+    evaluationTools: evaluationTools(cwd, snapshot, log).map(({ codex }) =>
+      codex(),
+    ),
   });

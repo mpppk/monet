@@ -58,3 +58,15 @@ SELECT t.id,t.id,json_object('kind','ai','agent',r.judge_agent,'model',r.judge_m
  a.value->>'passed',coalesce(a.value->>'reason',''),r.created_at
 FROM evaluation_runs r,json_each(r.attempts) a JOIN evaluation_attempts t ON t.run_id=r.id AND t.position=a.key
 WHERE json_type(a.value,'$.passed') IS NOT NULL;
+
+-- ケースの削除で空になった実行や、削除したケースの作業パスを残さない。
+CREATE TRIGGER evaluation_run_removed AFTER DELETE ON evaluation_runs
+WHEN OLD.batch_id IS NOT NULL BEGIN
+  UPDATE evaluation_batches SET
+    case_revisions=(SELECT json_group_array(json(value)) FROM json_each(case_revisions)
+                    WHERE value->>'id' != OLD.case_id),
+    version=json_remove(version, '$."'||OLD.case_id||'"')
+  WHERE id=OLD.batch_id;
+  DELETE FROM evaluation_batches WHERE id=OLD.batch_id
+    AND NOT EXISTS(SELECT 1 FROM evaluation_runs WHERE batch_id=OLD.batch_id);
+END;
