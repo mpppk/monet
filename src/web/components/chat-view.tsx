@@ -43,6 +43,7 @@ import {
 import {
   branchSummaryOf,
   isBranchSummaryMessage,
+  mergeReceiptOf,
 } from "../../chat/branch-summary.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
@@ -2783,6 +2784,22 @@ export const ChatView = ({
   };
 
   /** 分岐から取り込んだ要約（#481）。取り込み元を開け、Claude に渡したかを出す。 */
+  const archiveMergedBranch = async (id: string) => {
+    setBranchError(undefined);
+    try {
+      if (onArchiveBranch) await onArchiveBranch(id, true);
+      else {
+        await api.chats.setBranchArchived({ id, archived: true });
+        onActivity?.();
+      }
+    } catch (error) {
+      setBranchError(
+        error instanceof Error
+          ? error.message
+          : "分岐をアーカイブできませんでした。",
+      );
+    }
+  };
   const renderBranchSummary = (message: ChatUIMessage, index: number) => {
     const question = geminiQuestionOf(message);
     if (question)
@@ -2825,6 +2842,45 @@ export const ChatView = ({
         />
       );
     }
+    const receipt = mergeReceiptOf(message.parts);
+    if (receipt) {
+      const target = branches.find(
+        (branch) => branch.id === receipt.targetChatId,
+      );
+      const open = onOpenChat ?? onSelectBranch;
+      return (
+        <section
+          aria-label="マージ記録"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed bg-muted/30 p-3 text-sm"
+        >
+          <GitMerge className="size-4" aria-hidden />
+          <span>
+            「{target ? branchLabel(target) : receipt.targetLabel}
+            」にマージしました。
+          </span>
+          {open && (side || target) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => open(receipt.targetChatId)}
+            >
+              取り込み先を開く
+            </Button>
+          )}
+          {receipt.sourceChatId === liveChat.id &&
+            liveChat.branchArchivedAt === null &&
+            !branchFrom && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void archiveMergedBranch(liveChat.id)}
+              >
+                この分岐をアーカイブ
+              </Button>
+            )}
+        </section>
+      );
+    }
     const data = branchSummaryOf(message.parts);
     if (data === undefined) return undefined;
     const source = branches.find((branch) => branch.id === data.sourceChatId);
@@ -2835,6 +2891,14 @@ export const ChatView = ({
     return (
       <BranchSummaryItem
         data={data}
+        onArchive={
+          source &&
+          source.parentId !== null &&
+          source.branchArchivedAt === null &&
+          !branchFrom
+            ? () => void archiveMergedBranch(source.id)
+            : undefined
+        }
         sourceLabel={source === undefined ? undefined : branchLabel(source)}
         delivered={messages
           .slice(index + 1)
@@ -3426,6 +3490,7 @@ export const ChatView = ({
       open={merging}
       onOpenChange={setMerging}
       onMerged={(target) => {
+        notifyChatUpdated(liveChat.id);
         notifyChatUpdated(target.id);
         onActivity?.();
         if (!side && onSelectBranch !== undefined) {

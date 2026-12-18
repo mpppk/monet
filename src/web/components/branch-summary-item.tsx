@@ -12,7 +12,9 @@ export const BranchSummaryItem = ({
   sourceLabel,
   delivered,
   onOpenSource,
+  onArchive,
 }: {
+  onArchive?: (() => void) | undefined;
   data: BranchSummaryData;
   /** 取り込み元の今の名前。取り込み元が無くなっていれば undefined（取り込んだときの名前を出す）。 */
   sourceLabel: string | undefined;
@@ -49,6 +51,11 @@ export const BranchSummaryItem = ({
             取り込み元の会話は削除されています。
           </span>
         )
+      )}
+      {onArchive && (
+        <Button variant="outline" size="sm" onClick={onArchive}>
+          取り込み元をアーカイブ
+        </Button>
       )}
       <span className="text-muted-foreground text-xs" data-branch-summary-state>
         {delivered

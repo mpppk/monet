@@ -13117,6 +13117,15 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await expect(side.getByRole("status")).toContainText(
     "「元の会話」にマージしました。その会話で次に送るときに、要約を AI へ渡します。",
   );
+  const receipt = side.getByRole("region", { name: "マージ記録" });
+  await expect(receipt).toContainText("「元の会話」にマージしました。");
+  await expect(
+    receipt.getByRole("button", { name: "取り込み先を開く" }),
+  ).toBeVisible();
+  const archiveSource = merged.getByRole("button", {
+    name: "取り込み元をアーカイブ",
+  });
+  await expect(archiveSource).toBeVisible();
   await expect(merged).toHaveCount(1);
   await expect(merged).toContainText("非同期で進めると決めた（直した）");
   await expect(merged).toContainText("「C: 非同期だと？」の 2 件の質問");
@@ -13169,6 +13178,10 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await merged.getByRole("button", { name: "取り込み元を開く" }).click();
   await expect(side.getByText("了解: 要約失敗 のテスト")).toBeVisible();
   await expect(side.getByText("C: 非同期だと？").first()).toBeVisible();
+  await expect(receipt).toHaveCount(1);
+  await receipt.getByRole("button", { name: "この分岐をアーカイブ" }).click();
+  await expect(archiveSource).toHaveCount(0);
+  await expect(merged).toBeVisible();
 });
 
 test("絞り込みにスレッドの条件があっても、スレッドの無いタスクを式で評価して出す（#482）", async ({
