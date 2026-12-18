@@ -14561,3 +14561,62 @@ test("長い回答をスクロールしても最後の質問だけが上端に�
   await expect(last).toHaveCSS("position", "static");
   await expect(last).toHaveCSS("overflow-y", "visible");
 });
+
+test("起動時に最後のタスク、スレッド、操作したサイドチャットを復元する（#924）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "復元対象のタスク");
+  const task = page.url();
+  await page.goto("/");
+  await expect(page).toHaveURL(task);
+  await newChat(page);
+  await send(page, "秋の計画を確認");
+  await idle(page);
+  const root = page.url();
+  await page.goto("/");
+  await expect(page).toHaveURL(root);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await expect(main.getByText("了解: 秋の計画を確認")).toBeVisible();
+  await selectLastAnswerParagraph(page);
+  await askSelectionIn(main);
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("対象の日程");
+  await input.press("Enter");
+  await expect(
+    side
+      .locator("[data-assistant-message]")
+      .filter({ hasText: "対象の日程" })
+      .last(),
+  ).toBeVisible();
+  await main.getByText("了解: 秋の計画を確認").click();
+  const saved = () =>
+    page.evaluate(() => localStorage.getItem("monet.lastView"));
+  await expect.poll(saved).toBe(new URL(root).pathname);
+  await side
+    .locator("[data-assistant-message]")
+    .filter({ hasText: "対象の日程" })
+    .last()
+    .click();
+  await expect.poll(saved).not.toBe(new URL(root).pathname);
+  await page.goto("/");
+  await expect(
+    main
+      .locator("[data-assistant-message]")
+      .filter({ hasText: "対象の日程" })
+      .last(),
+  ).toBeVisible();
+  await page.goto(task);
+  await expect(
+    page.getByRole("heading", { name: "復元対象のタスク" }),
+  ).toBeVisible();
+  await page.evaluate(() =>
+    localStorage.setItem("monet.lastView", "/c/missing"),
+  );
+  await page.goto("/");
+  await expect.poll(saved).toBeNull();
+  await expect(page).toHaveURL(/\/$/);
+});
