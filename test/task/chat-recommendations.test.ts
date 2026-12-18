@@ -381,6 +381,16 @@ describe("未所属のスレッドの移動先", () => {
     expect(matchPrompts[0]).toContain("一次面接の質問案");
     expect(matchPrompts[0]).not.toContain(archived.id);
 
+    unwrap(tasks.updateProgress(task.id, { status: "done" }));
+    expect(unwrap(service.moveSuggestions(chat.id))).toEqual([]);
+    expect(unwrap(service.get(chat.id))).toEqual({
+      actions: [],
+      generating: false,
+    });
+    unwrap(tasks.updateProgress(task.id, { status: "in_progress" }));
+    unwrap(service.get(chat.id));
+    await service.settled();
+    expect(unwrap(service.get(chat.id)).actions).toHaveLength(1);
     unwrap(tasks.setArchived(task.id, true));
     expect(unwrap(service.get(chat.id))).toEqual({
       actions: [],
@@ -435,6 +445,11 @@ describe("未所属のスレッドの移動先", () => {
     expect(unwrap(service.get(chat.id))).toEqual(result);
     expect(matchPrompts).toHaveLength(0);
 
+    unwrap(tasks.updateProgress(created.id, { status: "done" }));
+    expect(unwrap(service.moveSuggestions(chat.id))).toEqual([]);
+    expect(unwrap(service.get(chat.id)).actions).toEqual([]);
+    await service.settled();
+    expect(matchPrompts[0]).not.toContain(created.id);
     unwrap(chats.setGroupTask(chat.groupId, created.id));
     expect(unwrap(service.get(chat.id)).actions).toEqual([]);
     await service.settled();
