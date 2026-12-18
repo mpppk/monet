@@ -4224,6 +4224,13 @@ export const router = {
           ),
           manual: entry.snapshot.manual ?? false,
           source: originOf(context, entry),
+          prior: entry.snapshot.history,
+          model: entry.snapshot.context.model,
+          questionTools: entry.snapshot.question.tools,
+          trialDetails: await unwrapForOrpc(
+            requireEvaluationRuns(context).trialDetails(entry.id),
+            ERROR_CODES,
+          ),
           question: entry.snapshot.question.text,
           originalAnswer: originalAnswerOf(entry.snapshot),
           references: evaluationReferencesOf(entry.snapshot.context),

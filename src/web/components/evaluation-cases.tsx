@@ -6,6 +6,11 @@ import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { AGENT_NAMES } from "./agent-picker.tsx";
+import {
+  type Batch,
+  EvaluationHistory,
+  failedBatch,
+} from "./evaluation-history.tsx";
 import { EvaluationRunDetails } from "./evaluation-run-details.tsx";
 import {
   type EvaluationSet,
@@ -586,26 +591,38 @@ export const EvaluationCaseList = ({
   setsApi,
   api,
   environments,
-  initialEnvironmentId,
+  environmentId,
+  setId,
+  onChange,
+  batchesApi,
   onClose,
 }: {
   api: EvaluationApi;
   onOpenSource: (chatId: string, answerId: string) => void;
   setsApi: ApiClient["evaluationSets"];
   environments: readonly EnvironmentDto[];
-  initialEnvironmentId: string | null;
+  environmentId: string | null;
+  setId: string;
+  onChange: (env: string | null, set: string) => void;
+  batchesApi: ApiClient["evaluationBatches"];
   onClose: () => void;
 }) => {
-  const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
+  const setSetId = (id: string) => onChange(environmentId, id);
+  const [query, setQuery] = useState("");
+  const [failFilter, setFailFilter] = useState(false);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [batchId, setBatchId] = useState<string>();
+
   const [items, setItems] = useState<EvaluationCase[]>();
   const [target, setTarget] = useState<EvaluationCase>();
   const [deleting, setDeleting] = useState(false);
   const [creating, setCreating] = useState<"choose" | EditorInput["source"]>();
   const [editing, setEditing] = useState<EvaluationCase>();
   const [error, setError] = useState<string>();
-  const [opened, setOpened] = useState<EvaluationCase>();
+  const [openedId, setOpenedId] = useState<string>();
+  const opened = items?.find((item) => item.id === openedId);
   const [sets, setSets] = useState<EvaluationSet[]>();
-  const [setId, setSetId] = useState("");
+
   const [action, setAction] = useState<SetAction>();
   const current = sets?.find((set) => set.id === setId);
   const visible = current
@@ -629,7 +646,6 @@ export const EvaluationCaseList = ({
         if (active) {
           setItems(list);
           setSets(groups);
-          setSetId((id) => (groups.some((group) => group.id === id) ? id : ""));
         }
       },
       (cause) => {
@@ -641,6 +657,29 @@ export const EvaluationCaseList = ({
     };
   }, [api, setsApi, creating, action, editing, environmentId]);
 
+  useEffect(() => {
+    if (batchStarting || !items) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await batchesApi.list({ environmentId });
+        if (!active) return;
+        setBatches(next);
+        timer = setTimeout(
+          poll,
+          next.some((b) => b.status === "running") ? 1000 : 10000,
+        );
+      } catch (e) {
+        if (active) setError(errorMessage(e));
+      }
+    };
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [batchesApi, environmentId, batchStarting, items]);
   const [failedOnly, setFailedOnly] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
   useEffect(() => {
@@ -776,20 +815,6 @@ export const EvaluationCaseList = ({
     );
   }
 
-  if (opened !== undefined) {
-    return (
-      <EvaluationRunDetails
-        onOpenSource={(chatId, answerId) => {
-          onClose();
-          onOpenSource(chatId, answerId);
-        }}
-        api={api}
-        item={opened}
-        onClose={() => setOpened(undefined)}
-      />
-    );
-  }
-
   if (creating === "choose")
     return (
       <EvaluationSourcePicker
@@ -825,11 +850,18 @@ export const EvaluationCaseList = ({
     );
   }
 
+  const groups = [
+    { id: "", name: "すべてのケース", caseIds: items ?? [] },
+    ...(sets ?? []),
+  ];
   return (
-    <Dialog
-      open
-      title="評価ケース"
-      headerAction={
+    <main
+      aria-label="評価ケース"
+      className="flex flex-col min-w-0 flex-1 bg-background"
+    >
+      <header className="flex items-center gap-2 border-b p-3">
+        <FlaskConical className="size-4" />
+        <h1 className="font-semibold mr-auto">評価ケース</h1>
         <Button
           size="sm"
           variant="outline"
@@ -838,54 +870,74 @@ export const EvaluationCaseList = ({
         >
           ケースを作成
         </Button>
-      }
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <label className="grid gap-1.5 text-sm">
-        環境
-        <select
-          className="rounded-md border bg-background px-3 py-2"
-          value={environmentId ?? ""}
-          disabled={batchStarting}
-          onChange={(event) => {
-            setEnvironmentId(event.target.value || null);
-            setSetId("");
-            setItems(undefined);
-            setSets(undefined);
-            setBatchOutcome(undefined);
-          }}
-        >
-          <option value="">環境未設定</option>
-          {environments.map((environment) => (
-            <option key={environment.id} value={environment.id}>
-              {environment.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="grid gap-2">
-        <div className="flex items-end gap-2">
-          <label className="grid flex-1 min-w-0 gap-1 text-sm">
-            評価セット
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          閉じる
+        </Button>
+      </header>
+      <div className="grid flex-1 min-h-0 overflow-auto md:grid-cols-[minmax(200px,0.65fr)_minmax(330px,1.2fr)_minmax(320px,1fr)]">
+        <aside className="flex flex-col gap-3 border-r p-4 md:overflow-auto bg-muted/20">
+          <label className="grid gap-1.5 text-sm">
+            環境
             <select
-              className="rounded-md border bg-background px-3 py-2 min-w-0"
-              disabled={batchStarting || !sets}
-              value={setId}
-              onChange={(e) => {
-                setSetId(e.target.value);
-                setBatchOutcome(undefined);
+              className="rounded-md border bg-background px-3 py-2"
+              value={environmentId ?? ""}
+              disabled={batchStarting}
+              onChange={(event) => {
+                onChange(event.target.value || null, "");
               }}
             >
-              <option value="">環境の全ケース</option>
-              {sets?.map((set) => (
-                <option key={set.id} value={set.id}>
-                  {set.name}（{set.caseIds.length} 件）
+              <option value="">環境未設定</option>
+              {environments.map((environment) => (
+                <option key={environment.id} value={environment.id}>
+                  {environment.name}
                 </option>
               ))}
             </select>
           </label>
+          <h2 className="text-sm font-medium">評価セット</h2>
+          <input
+            type="search"
+            aria-label="セット名で検索"
+            placeholder="セット名で検索"
+            className="rounded-md border p-2 text-sm"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={failFilter}
+              onChange={(e) => setFailFilter(e.target.checked)}
+            />
+            前回に不合格あり
+          </label>
+          <nav aria-label="評価セット" className="grid gap-1">
+            {groups
+              .filter((g) => {
+                const last = g.id
+                  ? batches.find((b) => b.setId === g.id)
+                  : batches[0];
+                return (
+                  g.name.toLowerCase().includes(query.trim().toLowerCase()) &&
+                  (!failFilter || (last && failedBatch(last)))
+                );
+              })
+              .map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  aria-pressed={g.id === setId}
+                  disabled={batchStarting}
+                  className="rounded-md px-2 py-2 text-left text-sm hover:bg-muted aria-pressed:bg-accent aria-pressed:font-semibold flex justify-between gap-1"
+                  onClick={() => setSetId(g.id)}
+                >
+                  <span className="break-all">{g.name}</span>
+                  <span className="text-muted-foreground">
+                    {g.caseIds.length}
+                  </span>
+                </button>
+              ))}
+          </nav>
           <Button
             variant="outline"
             disabled={batchStarting}
@@ -893,188 +945,216 @@ export const EvaluationCaseList = ({
           >
             セットを作成
           </Button>
-        </div>
-        {current && (
-          <>
-            {current.description && (
-              <p className="break-words whitespace-pre-wrap text-sm text-muted-foreground">
-                {current.description}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={
-                  batchStarting ||
-                  !items?.some((item) => !current.caseIds.includes(item.id))
-                }
-                onClick={() => setAction("add")}
-              >
-                セットに追加
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={batchStarting || !visible?.length}
-                onClick={() => setAction("remove")}
-              >
-                セットから外す
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={batchStarting}
-                onClick={() => setAction("edit")}
-              >
-                セットを編集
-              </Button>
-              <Button
-                variant="ghost"
-                className="text-destructive"
-                size="sm"
-                disabled={batchStarting}
-                onClick={() => setAction("delete")}
-              >
-                セットを削除
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
-      {visible?.some(({ agent }) => supportsEvaluationReplay(agent)) && (
-        <>
-          {current && (
-            <label className="flex gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={failedOnly}
-                disabled={batchStarting || !failed.length}
-                onChange={(e) => setFailedOnly(e.target.checked)}
-              />
-              前回の不合格・エラーのみ（
-              {visible.filter((item) => failed.includes(item.id)).length} 件）
-            </label>
-          )}
-          <p className="text-muted-foreground text-sm">
-            AI 呼び出し予定　回答 {planned} 回・採点 {planned} 回
-          </p>
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void runBatch();
-            }}
-          >
-            {current ? (
-              <p className="self-center flex-1 text-sm break-words">
-                採点 {current.judgeAgent} / {current.judgeModel} ・ 各{" "}
-                {current.defaultRepeat} 回
-              </p>
-            ) : (
-              <label className="grid gap-1 text-sm">
-                ケースごとの回数
-                <input
-                  type="number"
-                  min={1}
-                  max={10}
-                  required
-                  className="w-24 rounded-md border bg-background px-2 py-1.5"
-                  value={batchCount}
-                  onChange={(event) => setBatchCount(event.target.value)}
-                />
-              </label>
-            )}
-            <Button
-              type="submit"
-              variant="outline"
-              disabled={batchStarting || !planned}
-            >
-              まとめて再実行
-            </Button>
-          </form>
-        </>
-      )}
-      {batchOutcome !== undefined && (
-        <p role="status" className="text-muted-foreground text-sm">
-          {batchOutcome}
-        </p>
-      )}
-      {error !== undefined && (
-        <p role="alert" className="text-destructive text-sm">
-          {error}
-        </p>
-      )}
-      {items === undefined && error === undefined ? (
-        <p role="status" className="text-muted-foreground text-sm">
-          読み込み中…
-        </p>
-      ) : visible?.length === 0 ? (
-        <p className="text-muted-foreground text-sm">
-          {current
-            ? "このセットに評価ケースはありません。"
-            : "この環境に評価ケースはありません。"}
-        </p>
-      ) : (
-        <ul className="grid gap-2">
-          {visible?.map((item) => (
-            <li
-              key={item.id}
-              className="flex items-start gap-2 rounded-md border p-3"
-            >
-              <FlaskConical className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 flex-1">
-                <button
-                  type="button"
-                  className="break-words text-left font-medium text-sm hover:underline"
-                  onClick={() => setOpened(item)}
-                >
-                  {item.name}
-                </button>
-                {item.manual === 1 && (
-                  <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">
-                    手入力あり
-                  </span>
+        </aside>
+        <div className="space-y-3 border-r p-4 md:overflow-auto">
+          <h2 className="font-semibold break-all">
+            {current?.name ?? "すべてのケース"}
+          </h2>
+          <div className="grid gap-2">
+            {current && (
+              <>
+                {current.description && (
+                  <p className="break-words whitespace-pre-wrap text-sm text-muted-foreground">
+                    {current.description}
+                  </p>
                 )}
-                <p className="break-words text-muted-foreground text-sm">
-                  {item.expected}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setEditing(item)}
-              >
-                編集
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-destructive"
-                aria-label="評価ケースを削除"
-                aria-description={item.name}
-                disabled={batchStarting}
-                onClick={() => {
-                  setError(undefined);
-                  setTarget(item);
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      batchStarting ||
+                      !items?.some((item) => !current.caseIds.includes(item.id))
+                    }
+                    onClick={() => setAction("add")}
+                  >
+                    セットに追加
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={batchStarting || !visible?.length}
+                    onClick={() => setAction("remove")}
+                  >
+                    セットから外す
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={batchStarting}
+                    onClick={() => setAction("edit")}
+                  >
+                    セットを編集
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="text-destructive"
+                    size="sm"
+                    disabled={batchStarting}
+                    onClick={() => setAction("delete")}
+                  >
+                    セットを削除
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+          {visible?.some(({ agent }) => supportsEvaluationReplay(agent)) && (
+            <>
+              {current && (
+                <label className="flex gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={failedOnly}
+                    disabled={batchStarting || !failed.length}
+                    onChange={(e) => setFailedOnly(e.target.checked)}
+                  />
+                  前回の不合格・エラーのみ（
+                  {visible.filter((item) => failed.includes(item.id)).length}{" "}
+                  件）
+                </label>
+              )}
+              <p className="text-muted-foreground text-sm">
+                AI 呼び出し予定　回答 {planned} 回・採点 {planned} 回
+              </p>
+              <form
+                className="flex items-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void runBatch();
                 }}
               >
-                <Trash2 />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <Button
-        type="button"
-        variant="outline"
-        className="justify-self-end"
-        onClick={onClose}
-      >
-        閉じる
-      </Button>
-    </Dialog>
+                {current ? (
+                  <p className="self-center flex-1 text-sm break-words">
+                    採点 {current.judgeAgent} / {current.judgeModel} ・ 各{" "}
+                    {current.defaultRepeat} 回
+                  </p>
+                ) : (
+                  <label className="grid gap-1 text-sm">
+                    ケースごとの回数
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      required
+                      className="w-24 rounded-md border bg-background px-2 py-1.5"
+                      value={batchCount}
+                      onChange={(event) => setBatchCount(event.target.value)}
+                    />
+                  </label>
+                )}
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={batchStarting || !planned}
+                >
+                  まとめて再実行
+                </Button>
+              </form>
+            </>
+          )}
+          {batchOutcome !== undefined && (
+            <p role="status" className="text-muted-foreground text-sm">
+              {batchOutcome}
+            </p>
+          )}
+          {error !== undefined && (
+            <p role="alert" className="text-destructive text-sm">
+              {error}
+            </p>
+          )}
+          <EvaluationHistory
+            batches={batches.filter((b) => !setId || b.setId === setId)}
+            items={items ?? []}
+            open={(id, batch) => {
+              setOpenedId(id);
+              setBatchId(batch);
+            }}
+          />
+          <h2 className="font-medium text-sm">ケース一覧</h2>
+          {items === undefined && error === undefined ? (
+            <p role="status" className="text-muted-foreground text-sm">
+              読み込み中…
+            </p>
+          ) : visible?.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              {current
+                ? "このセットに評価ケースはありません。"
+                : "この環境に評価ケースはありません。"}
+            </p>
+          ) : (
+            <ul className="grid gap-2">
+              {visible?.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-start gap-2 rounded-md border p-3"
+                >
+                  <FlaskConical className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      className="break-words text-left font-medium text-sm hover:underline"
+                      onClick={() => {
+                        setOpenedId(item.id);
+                        setBatchId(undefined);
+                      }}
+                    >
+                      {item.name}
+                    </button>
+                    {item.manual === 1 && (
+                      <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">
+                        手入力あり
+                      </span>
+                    )}
+                    <p className="break-words text-muted-foreground text-sm">
+                      {item.expected}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditing(item)}
+                  >
+                    編集
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive"
+                    aria-label="評価ケースを削除"
+                    aria-description={item.name}
+                    disabled={batchStarting}
+                    onClick={() => {
+                      setError(undefined);
+                      setTarget(item);
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="p-4 md:overflow-auto">
+          {opened ? (
+            <EvaluationRunDetails
+              key={opened.id + (batchId ?? "")}
+              batchId={batchId}
+              onOpenSource={onOpenSource}
+              api={api}
+              item={opened}
+              onClose={() => setOpenedId(undefined)}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              実行結果またはケースを選ぶと、ここに詳細が表示されます。
+            </p>
+          )}
+        </div>
+      </div>
+    </main>
   );
 };
