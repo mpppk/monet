@@ -302,6 +302,70 @@ export const RoutinesDialog = ({
       current === undefined ? current : { ...current, [key]: value },
     );
 
+  const renderRun = (entry: History[number]) => (
+    <article key={entry.id} className="grid gap-1 rounded-md border px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <time dateTime={new Date(entry.scheduledAt).toISOString()}>
+          {dateLabel(entry.scheduledAt, entry.timeZone)}
+        </time>
+        {entry.catchUp && (
+          <span className="text-xs">
+            の予定を{" "}
+            <time dateTime={new Date(entry.createdAt).toISOString()}>
+              {dateLabel(entry.createdAt, entry.timeZone)}
+            </time>{" "}
+            に実行
+          </span>
+        )}
+        <span className="text-muted-foreground text-xs">{entry.timeZone}</span>
+        <span className="rounded bg-muted px-2 text-xs">
+          {STATUS_LABELS[entry.status]}
+        </span>
+        {entry.manual && (
+          <span className="text-muted-foreground text-xs">手動実行</span>
+        )}
+      </div>
+      {entry.detail !== null && (
+        <p className="break-words text-muted-foreground text-xs">
+          {entry.detail}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {entry.chatId !== null && (
+          <a
+            className="text-primary underline"
+            href={pathForChat(entry.chatId)}
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              onClose();
+              onOpenChat(entry.chatId as string, entry.questionId ?? undefined);
+            }}
+          >
+            スレッドを開く
+          </a>
+        )}
+        {(entry.status === "skipped" ||
+          entry.status === "failed" ||
+          entry.status === "interrupted") && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={saving}
+            onClick={() => retry(entry.id)}
+          >
+            再実行
+          </Button>
+        )}
+      </div>
+    </article>
+  );
   return (
     <Dialog
       title="ルーティン"
@@ -838,84 +902,22 @@ export const RoutinesDialog = ({
                     実行履歴はありません。
                   </p>
                 )}
-                {history?.map((entry) => (
-                  <article
-                    key={entry.id}
-                    className="grid gap-1 rounded-md border px-3 py-2"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <time
-                        dateTime={new Date(entry.scheduledAt).toISOString()}
-                      >
-                        {dateLabel(entry.scheduledAt, entry.timeZone)}
-                      </time>
-                      {entry.catchUp && (
-                        <span className="text-xs">
-                          の予定を{" "}
-                          <time
-                            dateTime={new Date(entry.createdAt).toISOString()}
-                          >
-                            {dateLabel(entry.createdAt, entry.timeZone)}
-                          </time>{" "}
-                          に実行
-                        </span>
-                      )}
-                      <span className="text-muted-foreground text-xs">
-                        {entry.timeZone}
+                {history?.slice(0, 3).map(renderRun)}
+                {history && history.length > 3 && (
+                  <details key={active.id} className="group">
+                    <summary className="cursor-pointer text-sm font-medium text-muted-foreground hover:text-foreground">
+                      <span className="group-open:hidden">
+                        以前の実行を表示（{history.length - 3}件）
                       </span>
-                      <span className="rounded bg-muted px-2 text-xs">
-                        {STATUS_LABELS[entry.status]}
+                      <span className="hidden group-open:inline">
+                        以前の実行を折りたたむ
                       </span>
-                      {entry.manual && (
-                        <span className="text-muted-foreground text-xs">
-                          手動実行
-                        </span>
-                      )}
+                    </summary>
+                    <div className="mt-2 grid gap-2">
+                      {history.slice(3).map(renderRun)}
                     </div>
-                    {entry.detail !== null && (
-                      <p className="break-words text-muted-foreground text-xs">
-                        {entry.detail}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2">
-                      {entry.chatId !== null && (
-                        <a
-                          className="text-primary underline"
-                          href={pathForChat(entry.chatId)}
-                          onClick={(event) => {
-                            if (
-                              event.metaKey ||
-                              event.ctrlKey ||
-                              event.shiftKey ||
-                              event.altKey
-                            )
-                              return;
-                            event.preventDefault();
-                            onClose();
-                            onOpenChat(
-                              entry.chatId as string,
-                              entry.questionId ?? undefined,
-                            );
-                          }}
-                        >
-                          スレッドを開く
-                        </a>
-                      )}
-                      {(entry.status === "skipped" ||
-                        entry.status === "failed" ||
-                        entry.status === "interrupted") && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={saving}
-                          onClick={() => retry(entry.id)}
-                        >
-                          再実行
-                        </Button>
-                      )}
-                    </div>
-                  </article>
-                ))}
+                  </details>
+                )}
               </section>
             )}
           </div>
