@@ -48,6 +48,8 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(editor.getByLabel("元の語 4", { exact: true })).toHaveValue(
     "サンプル商事",
   );
+  await editor.getByRole("button", { name: "置き換え後を再確認" }).click();
+  await expect(editor.getByText(/保存時 .*100,000/)).toBeVisible();
   await editor.getByRole("button", { name: "保存", exact: true }).click();
   await expect(main.getByText("評価ケースを保存しました。")).toBeVisible();
 
@@ -77,6 +79,9 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(
     detail.getByRole("spinbutton", { name: "再実行の回数" }),
   ).toHaveValue("3");
+  await expect(
+    detail.getByRole("button", { name: "元の回答を開く" }),
+  ).toBeVisible();
   const tools = detail.getByText("記録されたツール", { exact: true });
   await tools.click();
   await expect(detail.getByRole("listitem").getByText("Read")).toBeVisible();

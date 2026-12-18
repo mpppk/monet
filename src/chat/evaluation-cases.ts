@@ -26,6 +26,7 @@ type EvaluationMessage = {
 };
 
 export type EvaluationSnapshot = {
+  source?: { chatId: string; answerId: string };
   history: EvaluationMessage[];
   question: EvaluationMessage;
   originalAnswer: EvaluationMessage[];
@@ -130,6 +131,7 @@ export const evaluationSnapshotOf = ({
   ]);
 
   return {
+    source: { chatId: chat.id, answerId },
     history,
     question: evaluationMessageOf(question),
     originalAnswer,
@@ -177,6 +179,7 @@ export const redactEvaluationCase = (
     name: text(content.name),
     expected: text(content.expected),
     snapshot: {
+      ...(content.snapshot.source ? { source: content.snapshot.source } : {}),
       history: content.snapshot.history.map(message),
       question: message(content.snapshot.question),
       originalAnswer: content.snapshot.originalAnswer.map(message),

@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { eventIterator, ORPCError, os } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
@@ -20,17 +21,24 @@ import {
 } from "./chat/clarification-questions.ts";
 import { supportsEvaluationReplay } from "./chat/evaluation-agents.ts";
 import {
+  type EvaluationContent,
   evaluationFingerprint,
   evaluationReferencesOf,
   evaluationSnapshotOf,
   redactEvaluationCase,
 } from "./chat/evaluation-cases.ts";
 import {
+  type EvaluationReplacement,
   evaluationReplacement,
   suggestEvaluationReplacements,
 } from "./chat/evaluation-redaction.ts";
 import { originalAnswerOf } from "./chat/evaluation-replay.ts";
 import type { EvaluationRuns } from "./chat/evaluation-runs.ts";
+import {
+  MAX_CASE_CHARACTERS,
+  selectEvaluationContent,
+  selectionSchema,
+} from "./chat/evaluation-selection.ts";
 import {
   geminiMessage,
   geminiQuestionOf,
@@ -895,6 +903,7 @@ const routineServices = (context: RouterContext) => {
 };
 
 const evaluationInput = z.object({
+  selection: selectionSchema.optional(),
   source: z.discriminatedUnion("kind", [
     z.object({
       kind: z.literal("answer"),
@@ -959,7 +968,7 @@ const startEvaluation = async (
   return unwrapForOrpc(runs.start(entry, directory, count, judge), ERROR_CODES);
 };
 
-const evaluationSource = async (
+const rawEvaluationSource = async (
   context: RouterContext,
   input: z.infer<typeof evaluationInput>,
 ) => {
@@ -1015,6 +1024,49 @@ const evaluationSource = async (
     revision: undefined,
     content: { name, expected, snapshot },
   };
+};
+
+const evaluationSource = async (
+  context: RouterContext,
+  input: z.infer<typeof evaluationInput>,
+) => {
+  const raw = await rawEvaluationSource(context, input);
+  if (input.source.kind === "case" && !input.selection) return raw;
+  const { snapshot } = selectEvaluationContent(
+    raw.content.snapshot,
+    input.selection,
+  );
+  return { ...raw, content: { ...raw.content, snapshot } };
+};
+const checkSize = (content: EvaluationContent) => {
+  const characters = [...JSON.stringify(content)].length;
+  if (characters > MAX_CASE_CHARACTERS)
+    throw new ORPCError("BAD_REQUEST", {
+      message: `保存対象は${characters.toLocaleString("ja-JP")}文字です。10万文字以内になるように前の会話やツールの結果を減らしてください。`,
+    });
+  return characters;
+};
+const reviewKey = randomBytes(32);
+const reviewFingerprint = (
+  content: EvaluationContent,
+  revision: Date | undefined,
+  replacements: EvaluationReplacement[],
+) =>
+  createHmac("sha256", reviewKey)
+    .update(evaluationFingerprint(content, revision))
+    .update(JSON.stringify(replacements))
+    .digest("hex");
+
+const originOf = (context: RouterContext, entry: EvaluationCaseRow) => {
+  const source = entry.snapshot.source;
+  if (!source) return undefined;
+  const chat = context.chats.getChat(source.chatId);
+  if (
+    Result.isFailure(chat) ||
+    !chat.value.messages.some((m) => m.id === source.answerId)
+  )
+    return null;
+  return source;
 };
 
 /** クライアントに返す Wiki（複数のタスクで共有できる）。 */
@@ -3995,6 +4047,7 @@ export const router = {
             requireEvaluationRuns(context).list(entry.id),
             ERROR_CODES,
           ),
+          source: originOf(context, entry),
           question: entry.snapshot.question.text,
           originalAnswer: originalAnswerOf(entry.snapshot),
           references: evaluationReferencesOf(entry.snapshot.context),
@@ -4061,25 +4114,71 @@ export const router = {
           ERROR_CODES,
         ),
       ),
-    preview: base.input(evaluationInput).handler(async ({ context, input }) => {
-      const services = evaluationServices(context);
-      const { content, revision } = await evaluationSource(context, input);
-      try {
-        const replacements = await suggestEvaluationReplacements(
-          JSON.parse(JSON.stringify(content)),
-          services.generateEntities,
-        );
-        return {
-          fingerprint: evaluationFingerprint(content, revision),
-          replacements,
-        };
-      } catch {
-        throw new ORPCError("SERVICE_UNAVAILABLE", {
-          message:
-            "置き換え候補を作れませんでした。時間をおいて再試行してください。",
+    scope: base
+      .input(evaluationInput.pick({ source: true }))
+      .handler(async ({ context, input }) => {
+        const { content } = await rawEvaluationSource(context, {
+          ...input,
+          name: "",
+          expected: "",
         });
-      }
-    }),
+        const { historyOptions, answerOptions } = selectEvaluationContent(
+          content.snapshot,
+        );
+        return { historyOptions, answerOptions };
+      }),
+    preview: base
+      .input(
+        evaluationInput.extend({
+          replacements: z.array(evaluationReplacement).max(1000).optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const services = evaluationServices(context);
+        const { content, revision } = await evaluationSource(context, input);
+        const characters = checkSize(content);
+        try {
+          let truncated = false;
+          const extract = async (value: EvaluationContent) =>
+            suggestEvaluationReplacements(
+              JSON.parse(
+                JSON.stringify({
+                  ...value,
+                  snapshot: { ...value.snapshot, source: undefined },
+                }),
+              ),
+              services.generateEntities,
+              () => {
+                truncated = true;
+              },
+            );
+          const replacements = input.replacements ?? (await extract(content));
+          if (replacements.length > 1000)
+            throw new ORPCError("BAD_REQUEST", {
+              message:
+                "置き換え候補が1,000件を超えました。会話やツールを減らしてください。",
+            });
+          const sanitized = redactEvaluationCase(content, replacements);
+          const savedCharacters = checkSize(sanitized);
+          const remaining = (await extract(sanitized)).filter(
+            (row) => !replacements.some((r) => r.dummy === row.original),
+          );
+          return {
+            fingerprint: reviewFingerprint(content, revision, replacements),
+            replacements,
+            characters,
+            savedCharacters,
+            remaining,
+            truncated,
+          };
+        } catch (error) {
+          if (error instanceof ORPCError) throw error;
+          throw new ORPCError("SERVICE_UNAVAILABLE", {
+            message:
+              "置き換え候補を確認できませんでした。置き換え一覧を見直すか、再試行してください。",
+          });
+        }
+      }),
     save: base
       .input(
         evaluationInput.extend({
@@ -4093,7 +4192,11 @@ export const router = {
           context,
           input,
         );
-        if (evaluationFingerprint(content, revision) !== input.fingerprint)
+        checkSize(content);
+        if (
+          reviewFingerprint(content, revision, input.replacements) !==
+          input.fingerprint
+        )
           throw new ORPCError("CONFLICT", {
             message:
               "評価ケースの内容が変わりました。置き換え候補を作り直してください。",
@@ -4109,6 +4212,7 @@ export const router = {
                 : "置き換えを適用できません。",
           });
         }
+        checkSize(sanitized);
         const saved = await unwrapForOrpc(
           input.source.kind === "case" && revision !== undefined
             ? repository.update(input.source.id, revision, sanitized)

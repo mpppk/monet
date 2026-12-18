@@ -38,7 +38,26 @@ export const EvaluationCaseEditor = ({
   const fieldId = useId();
   const [name, setName] = useState(initialName);
   const [expected, setExpected] = useState(initialExpected);
-  const [fingerprint, setFingerprint] = useState<string>();
+  const [preview, setPreview] =
+    useState<Awaited<ReturnType<EvaluationApi["preview"]>>>();
+  const [scope, setScope] =
+    useState<Awaited<ReturnType<EvaluationApi["scope"]>>>();
+  const [selection, setSelection] = useState<{
+    turns: number[];
+    tools: number[];
+    answerTools: number[];
+  }>({ turns: [], tools: [], answerTools: [] });
+  const toggle = (key: keyof typeof selection, value: number) => {
+    setError(undefined);
+    setSelection((old) => ({
+      ...old,
+      [key]: old[key].includes(value)
+        ? old[key].filter((n) => n !== value)
+        : [...old[key], value],
+    }));
+  };
+  const fingerprint = preview?.fingerprint;
+
   const [rows, setRows] = useState<(EvaluationReplacement & { key: string })[]>(
     [],
   );
@@ -51,30 +70,65 @@ export const EvaluationCaseEditor = ({
     );
   };
 
+  const [initialRequest] = useState(() => ({ api, source }));
+  useEffect(() => {
+    const { api, source } = initialRequest;
+    let active = true;
+    api.scope({ source }).then(
+      (result) => {
+        if (!active) return;
+        const existing = source.kind === "case";
+        setScope(result);
+        setSelection({
+          turns: existing ? result.historyOptions.map((t) => t.number) : [],
+          tools: existing
+            ? result.historyOptions.flatMap((t) =>
+                t.tools.map((tool) => tool.number),
+              )
+            : [],
+          answerTools: result.answerOptions.map((tool) => tool.number),
+        });
+      },
+      (cause) => {
+        if (active) setError(errorMessage(cause));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [initialRequest]);
+  const replacements = rows.map(({ original, dummy }) => ({ original, dummy }));
+  const changed =
+    reviewing &&
+    JSON.stringify(replacements) !== JSON.stringify(preview?.replacements);
   const submit = async () => {
     if (pending) return;
     setPending(true);
     setError(undefined);
     try {
-      if (fingerprint === undefined) {
-        const preview = await api.preview({ source, name, expected });
+      if (fingerprint === undefined || changed) {
+        const preview = await api.preview({
+          source,
+          name,
+          expected,
+          selection,
+          ...(changed ? { replacements } : {}),
+        });
         setRows(
           preview.replacements.map((row) => ({
             ...row,
             key: crypto.randomUUID(),
           })),
         );
-        setFingerprint(preview.fingerprint);
+        setPreview(preview);
       } else {
         await api.save({
           source,
           name,
           expected,
           fingerprint,
-          replacements: rows.map(({ original, dummy }) => ({
-            original,
-            dummy,
-          })),
+          selection,
+          replacements,
         });
         onSaved();
       }
@@ -101,115 +155,223 @@ export const EvaluationCaseEditor = ({
           void submit();
         }}
       >
-        <label htmlFor={fieldId} className="grid gap-1.5 text-sm">
-          名前
-          <input
-            id={fieldId}
-            className="rounded-md border bg-background px-3 py-2"
-            required
-            maxLength={200}
-            value={name}
-            readOnly={reviewing}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        <label className="grid gap-1.5 text-sm">
-          本来どうしてほしかったか
-          <textarea
-            className="min-h-20 rounded-md border bg-background px-3 py-2"
-            required
-            maxLength={20_000}
-            value={expected}
-            readOnly={reviewing}
-            onChange={(event) => setExpected(event.target.value)}
-          />
-        </label>
-        {reviewing && (
-          <section aria-label="置き換え候補" className="grid gap-2">
-            <p className="text-muted-foreground text-sm">
-              会話・ツールの入出力・評価基準に含まれる情報を確認し、必要な語をダミーに置き換えて保存します。
-            </p>
-            {source.kind === "case" && (
-              <p className="text-sm">過去の実行記録は変更されません。</p>
-            )}
-            {rows.length === 0 ? (
-              <p className="text-muted-foreground text-sm">
-                置き換え候補はありません。
-              </p>
-            ) : (
-              <table className="w-full table-fixed text-left text-sm">
-                <thead>
-                  <tr>
-                    <th scope="col">元の語</th>
-                    <th scope="col">ダミー</th>
-                    <th scope="col" className="w-10">
-                      <span className="sr-only">操作</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(({ key, original, dummy }, index) => (
-                    <tr key={key}>
-                      <td className="py-1 pr-2">
-                        <input
-                          aria-label={`元の語 ${index + 1}`}
-                          className="w-full rounded-md border bg-background px-2 py-1.5"
-                          required
-                          maxLength={4096}
-                          value={original}
-                          onChange={(event) =>
-                            updateRow(key, { original: event.target.value })
-                          }
-                        />
-                      </td>
-                      <td className="py-1 pr-2">
-                        <input
-                          aria-label={`ダミー ${index + 1}`}
-                          className="w-full rounded-md border bg-background px-2 py-1.5"
-                          required
-                          maxLength={4096}
-                          value={dummy}
-                          onChange={(event) =>
-                            updateRow(key, { dummy: event.target.value })
-                          }
-                        />
-                      </td>
-                      <td>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`置き換え ${index + 1} を外す`}
-                          onClick={() =>
-                            setRows((current) =>
-                              current.filter((row) => row.key !== key),
-                            )
-                          }
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="justify-self-start"
-              onClick={() =>
-                setRows((current) => [
-                  ...current,
-                  { key: crypto.randomUUID(), original: "", dummy: "" },
-                ])
-              }
+        <fieldset className="grid gap-4 min-w-0" disabled={pending}>
+          <label htmlFor={fieldId} className="grid gap-1.5 text-sm">
+            名前
+            <input
+              id={fieldId}
+              className="rounded-md border bg-background px-3 py-2"
+              required
+              maxLength={200}
+              value={name}
+              readOnly={reviewing}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="grid gap-1.5 text-sm">
+            本来どうしてほしかったか
+            <textarea
+              className="min-h-20 rounded-md border bg-background px-3 py-2"
+              required
+              maxLength={20_000}
+              value={expected}
+              readOnly={reviewing}
+              onChange={(event) => setExpected(event.target.value)}
+            />
+          </label>
+          {!reviewing && scope && (
+            <fieldset
+              className="grid gap-2 text-sm rounded-md border p-3"
+              disabled={pending}
             >
-              <Plus className="size-4" /> 置き換えを追加
-            </Button>
-          </section>
-        )}
+              <legend className="px-1 font-medium">保存する範囲</legend>
+              <details
+                open={
+                  scope.historyOptions.length > 0 &&
+                  scope.historyOptions.length < 5
+                }
+              >
+                <summary className="cursor-pointer">
+                  前の会話（{selection.turns.length} /{" "}
+                  {scope.historyOptions.length} ターン）
+                </summary>
+                {scope.historyOptions.map((turn) => (
+                  <div key={turn.number} className="mt-2">
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selection.turns.includes(turn.number)}
+                        onChange={() => toggle("turns", turn.number)}
+                      />
+                      <span className="break-words min-w-0">
+                        {turn.number}. {turn.text}
+                      </span>
+                    </label>
+                    {selection.turns.includes(turn.number) &&
+                      turn.tools.map((tool) => (
+                        <label
+                          className="flex gap-2 ml-6 mt-1"
+                          key={tool.number}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selection.tools.includes(tool.number)}
+                            onChange={() => toggle("tools", tool.number)}
+                          />
+                          {tool.number}. {tool.name}
+                        </label>
+                      ))}
+                  </div>
+                ))}
+              </details>
+              {scope.answerOptions.length > 0 && (
+                <details open={scope.answerOptions.length < 5}>
+                  <summary className="cursor-pointer">
+                    対象の回答のツール結果（{selection.answerTools.length} /{" "}
+                    {scope.answerOptions.length} 件）
+                  </summary>
+                  {scope.answerOptions.map((tool) => (
+                    <label className="flex gap-2 ml-3 mt-1" key={tool.number}>
+                      <input
+                        type="checkbox"
+                        checked={selection.answerTools.includes(tool.number)}
+                        onChange={() => toggle("answerTools", tool.number)}
+                      />
+                      {tool.number}. {tool.name}
+                    </label>
+                  ))}
+                </details>
+              )}
+            </fieldset>
+          )}
+          {preview && !changed && (
+            <div className="grid gap-2 text-sm">
+              <p>
+                置き換え前 {preview.characters.toLocaleString()} 文字 ・ 保存時{" "}
+                {preview.savedCharacters.toLocaleString()} / 100,000 文字
+              </p>
+              {preview.truncated && (
+                <p role="alert" className="text-destructive">
+                  一部の範囲で候補の上限（200
+                  件）に達しました。見落としがないか確認してください。
+                </p>
+              )}
+              {preview.remaining.length > 0 ? (
+                <div className="rounded-md border p-3 break-words">
+                  <p>
+                    置き換え後にも候補が残っています。保存すると以下の語が残ります。
+                  </p>
+                  {preview.remaining.map((row) => (
+                    <Button
+                      key={row.original}
+                      type="button"
+                      disabled={pending}
+                      size="sm"
+                      variant="outline"
+                      className="m-1 h-auto whitespace-normal max-w-full"
+                      onClick={() =>
+                        setRows((old) => [
+                          ...old,
+                          { ...row, key: crypto.randomUUID() },
+                        ])
+                      }
+                    >
+                      ＋ {row.original}
+                    </Button>
+                  ))}
+                </div>
+              ) : (
+                <p>置き換え後の再検査で追加の候補はありません。</p>
+              )}
+            </div>
+          )}
+          {reviewing && (
+            <section aria-label="置き換え候補" className="grid gap-2">
+              <p className="text-muted-foreground text-sm">
+                会話・ツールの入出力・評価基準に含まれる情報を確認し、必要な語をダミーに置き換えて保存します。
+              </p>
+              {source.kind === "case" && (
+                <p className="text-sm">過去の実行記録は変更されません。</p>
+              )}
+              {rows.length === 0 ? (
+                <p className="text-muted-foreground text-sm">
+                  置き換え候補はありません。
+                </p>
+              ) : (
+                <table className="w-full table-fixed text-left text-sm">
+                  <thead>
+                    <tr>
+                      <th scope="col">元の語</th>
+                      <th scope="col">ダミー</th>
+                      <th scope="col" className="w-10">
+                        <span className="sr-only">操作</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(({ key, original, dummy }, index) => (
+                      <tr key={key}>
+                        <td className="py-1 pr-2">
+                          <input
+                            aria-label={`元の語 ${index + 1}`}
+                            className="w-full rounded-md border bg-background px-2 py-1.5"
+                            required
+                            maxLength={4096}
+                            value={original}
+                            onChange={(event) =>
+                              updateRow(key, { original: event.target.value })
+                            }
+                          />
+                        </td>
+                        <td className="py-1 pr-2">
+                          <input
+                            aria-label={`ダミー ${index + 1}`}
+                            className="w-full rounded-md border bg-background px-2 py-1.5"
+                            required
+                            maxLength={4096}
+                            value={dummy}
+                            onChange={(event) =>
+                              updateRow(key, { dummy: event.target.value })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`置き換え ${index + 1} を外す`}
+                            onClick={() =>
+                              setRows((current) =>
+                                current.filter((row) => row.key !== key),
+                              )
+                            }
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="justify-self-start"
+                onClick={() =>
+                  setRows((current) => [
+                    ...current,
+                    { key: crypto.randomUUID(), original: "", dummy: "" },
+                  ])
+                }
+              >
+                <Plus className="size-4" /> 置き換えを追加
+              </Button>
+            </section>
+          )}
+        </fieldset>
         {error !== undefined && (
           <p role="alert" className="text-destructive text-sm">
             {error}
@@ -230,7 +392,7 @@ export const EvaluationCaseEditor = ({
               variant="outline"
               disabled={pending}
               onClick={() => {
-                setFingerprint(undefined);
+                setPreview(undefined);
                 setError(undefined);
               }}
             >
@@ -239,15 +401,21 @@ export const EvaluationCaseEditor = ({
           )}
           <Button
             type="submit"
-            disabled={pending || name.trim() === "" || expected.trim() === ""}
+            disabled={
+              !scope || pending || name.trim() === "" || expected.trim() === ""
+            }
           >
-            {reviewing
-              ? pending
-                ? "保存中…"
-                : "保存"
-              : pending
-                ? "候補を確認中…"
-                : "置き換え候補を確認"}
+            {changed
+              ? "置き換え後を再確認"
+              : reviewing
+                ? pending
+                  ? "保存中…"
+                  : preview?.remaining.length || preview?.truncated
+                    ? "残りを確認して保存"
+                    : "保存"
+                : pending
+                  ? "候補を確認中…"
+                  : "置き換え候補を確認"}
           </Button>
         </div>
       </form>
@@ -256,6 +424,7 @@ export const EvaluationCaseEditor = ({
 };
 
 export const EvaluationCaseList = ({
+  onOpenSource,
   setsApi,
   api,
   environments,
@@ -263,6 +432,7 @@ export const EvaluationCaseList = ({
   onClose,
 }: {
   api: EvaluationApi;
+  onOpenSource: (chatId: string, answerId: string) => void;
   setsApi: ApiClient["evaluationSets"];
   environments: readonly EnvironmentDto[];
   initialEnvironmentId: string | null;
@@ -420,6 +590,10 @@ export const EvaluationCaseList = ({
   if (opened !== undefined) {
     return (
       <EvaluationRunDetails
+        onOpenSource={(chatId, answerId) => {
+          onClose();
+          onOpenSource(chatId, answerId);
+        }}
         api={api}
         item={opened}
         onClose={() => setOpened(undefined)}

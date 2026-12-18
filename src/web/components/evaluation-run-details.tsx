@@ -9,10 +9,12 @@ type History = Awaited<ReturnType<EvaluationApi["runs"]>>;
 type Case = Awaited<ReturnType<EvaluationApi["list"]>>[number];
 
 export const EvaluationRunDetails = ({
+  onOpenSource,
   api,
   item,
   onClose,
 }: {
+  onOpenSource: (chatId: string, answerId: string) => void;
   api: EvaluationApi;
   item: Case;
   onClose: () => void;
@@ -87,6 +89,24 @@ export const EvaluationRunDetails = ({
       }}
     >
       <p className="text-muted-foreground text-sm">{item.expected}</p>
+      {history?.source === null ? (
+        <p className="text-sm text-muted-foreground">
+          元のスレッドまたは回答は削除されています。
+        </p>
+      ) : (
+        history?.source && (
+          <Button
+            variant="outline"
+            className="justify-self-start"
+            onClick={() => {
+              const source = history.source;
+              if (source) onOpenSource(source.chatId, source.answerId);
+            }}
+          >
+            元の回答を開く
+          </Button>
+        )
+      )}
       {history !== undefined && (
         <details className="rounded-md border p-3 text-sm">
           <summary className="cursor-pointer">保存した質問と回答</summary>

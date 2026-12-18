@@ -3599,6 +3599,7 @@ export const ChatView = ({
       )}
       {evaluationSource !== undefined && (
         <EvaluationCaseEditor
+          key={evaluationSource.answerId}
           api={api.evaluationCases}
           source={{ kind: "answer", ...evaluationSource }}
           onClose={() => setEvaluationSource(undefined)}
