@@ -97,6 +97,19 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(detail.getByText("2 / 2 件合格", { exact: true })).toBeVisible();
   await expect(detail.getByText("3 / 3 件合格", { exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "一覧に戻る" }).click();
+  const remove = list.getByRole("button", {
+    name: "評価ケースを削除",
+  });
+  await remove.click();
+  const confirmation = page.getByRole("dialog", {
+    name: "評価ケースを削除しますか？",
+  });
+  await confirmation.getByRole("button", { name: "キャンセル" }).click();
+  await remove.click();
+  await confirmation.getByRole("button", { name: "削除する" }).click();
+  await expect(
+    list.getByText("この環境に評価ケースはありません。"),
+  ).toBeVisible();
   await list.getByRole("button", { name: "閉じる" }).click();
   const threads = page.locator("li[data-unassigned] ul > li");
   await expect(

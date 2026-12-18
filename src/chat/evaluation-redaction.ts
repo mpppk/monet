@@ -75,8 +75,12 @@ export const suggestEvaluationReplacements = async (
     dummy: (index: number) => string,
   ) => {
     let index = 0;
-    for (const value of values) {
-      if (!replacements.has(value)) replacements.set(value, dummy(index++));
+    for (const value of new Set(values)) {
+      if (replacements.has(value)) continue;
+      let candidate = dummy(index++);
+      if (value === candidate) continue;
+      while (source.includes(candidate)) candidate = dummy(index++);
+      replacements.set(value, candidate);
     }
   };
   addMatches(
