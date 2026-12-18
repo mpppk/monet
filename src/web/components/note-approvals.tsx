@@ -49,7 +49,10 @@ export function NoteApprovals({
   };
   if (!pending.length) return null;
   return (
-    <section aria-label="ノート作成の承認" className="space-y-2">
+    <section
+      aria-label="ノート作成の承認"
+      className="mx-auto mb-2 max-h-[40vh] max-w-3xl space-y-2 overflow-y-auto"
+    >
       <p className="text-sm font-medium">ノート作成のためのツール利用</p>
       {pending.map((data) =>
         data.toolName === ASK_USER_QUESTION_TOOL ? (

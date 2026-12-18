@@ -3765,9 +3765,6 @@ export const ChatView = ({
                   </div>
                 );
               })}
-            {generatingTerms.length > 0 && (
-              <NoteApprovals api={api} chatId={chat.id} />
-            )}
             <ThreadRecommendedActions
               key={`thread-recommendations:${chat.id}`}
               api={api}
@@ -3991,6 +3988,9 @@ export const ChatView = ({
                 </Button>
               )}
             </div>
+          )}
+          {generatingTerms.length > 0 && (
+            <NoteApprovals api={api} chatId={chat.id} />
           )}
           {!composerOpen && (
             <div className="mx-auto flex max-w-3xl items-center gap-2">
