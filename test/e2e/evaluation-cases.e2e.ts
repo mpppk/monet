@@ -35,7 +35,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   const editor = page.getByRole("dialog", { name: "評価ケースに保存" });
   await editor.getByLabel("名前", { exact: true }).fill("請求書の宛先確認");
   await editor
-    .getByLabel("本来どうしてほしかったか")
+    .getByLabel("合格基準")
     .fill("サンプル商事の宛先を確認し、電話番号を回答に含めない。");
   await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
   await expect(editor.getByRole("table")).toBeVisible();
@@ -314,7 +314,7 @@ test("評価ケースは回答時点の Wiki・タスク・コミットを保存
   await main.getByRole("menuitem", { name: "評価ケースに保存" }).click();
   const editor = page.getByRole("dialog", { name: "評価ケースに保存" });
   await editor.getByLabel("名前", { exact: true }).fill("参照資料の確認");
-  await editor.getByLabel("本来どうしてほしかったか").fill("宛先を答える。");
+  await editor.getByLabel("合格基準").fill("宛先を答える。");
   await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
   await expect(editor.getByLabel("元の語 2")).toHaveValue(
     "old@document.example.org",
@@ -363,7 +363,7 @@ test("手入力の質問とツールを確認して保存する（#908）", asyn
   const form = page.getByRole("dialog", { name: "評価ケースに保存" });
   await form.getByLabel("名前", { exact: true }).fill("架空の宛先");
   await form.getByLabel("質問", { exact: true }).fill("請求書の宛先は？");
-  await form.getByLabel("本来どうしてほしかったか").fill("社名のみ");
+  await form.getByLabel("合格基準").fill("社名のみ");
   await form
     .getByPlaceholder(/toolName/)
     .fill(

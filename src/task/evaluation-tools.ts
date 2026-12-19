@@ -63,7 +63,7 @@ const sourceFields = {
     .trim()
     .min(1)
     .max(20000)
-    .describe("本来どうしてほしかったか"),
+    .describe("合格基準"),
 };
 const sourceSchema = z.object(sourceFields);
 const saveFields = {

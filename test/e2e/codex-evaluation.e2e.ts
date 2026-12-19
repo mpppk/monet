@@ -41,7 +41,7 @@ test("Codex のケースを個別・一括で再実行し、回答と判定理�
   await editor
     .getByLabel("名前", { exact: true })
     .fill("Codex の請求書チェック");
-  await editor.getByLabel("本来どうしてほしかったか").fill("宛先を答える。");
+  await editor.getByLabel("合格基準").fill("宛先を答える。");
   await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
   await expect(editor.getByRole("table")).toBeVisible();
   await editor.getByRole("button", { name: "保存", exact: true }).click();

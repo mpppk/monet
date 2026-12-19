@@ -237,7 +237,7 @@ export const EvaluationCaseEditor = ({
             </label>
           )}
           <label className="grid gap-1.5 text-sm">
-            本来どうしてほしかったか
+            合格基準
             <textarea
               className="min-h-20 rounded-md border bg-background px-3 py-2"
               required
