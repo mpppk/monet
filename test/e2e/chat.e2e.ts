@@ -6619,8 +6619,13 @@ test("環境に説明を付けて、設定で確かめて変えられる（#160�
     page.getByRole("button", { name: "新しい環境", exact: true }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "設定", exact: true }).click();
-  await page.getByRole("menuitem", { name: "新しい環境", exact: true }).click();
+  await page.getByRole("menuitem", { name: "環境一覧", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "環境一覧" });
+  await list.getByRole("button", { name: "新しい環境" }).click();
   const create = page.getByRole("dialog", { name: "新しい環境" });
+  await create.getByRole("button", { name: "キャンセル" }).click();
+  await expect(list).toBeVisible();
+  await list.getByRole("button", { name: "新しい環境" }).click();
   await create.getByRole("textbox", { name: "環境の名前" }).fill("個人情報");
   await create
     .getByRole("textbox", { name: "環境の説明" })
@@ -6633,7 +6638,7 @@ test("環境に説明を付けて、設定で確かめて変えられる（#160�
   const description = page
     .getByRole("dialog", { name: "環境の設定" })
     .getByRole("textbox", { name: "環境の説明" });
-  await openEnvironmentMenu(page, "個人情報", "環境の設定");
+  await list.getByRole("button", { name: "環境「個人情報」の設定" }).click();
   await expect(description).toHaveValue("個人情報の取扱いを検討する");
   await description.fill("仮名加工情報の使い方を検討する");
   await page
@@ -6642,6 +6647,7 @@ test("環境に説明を付けて、設定で確かめて変えられる（#160�
     .click();
   await expect(description).toHaveCount(0);
 
+  await expect(list.getByText("仮名加工情報の使い方を検討する")).toBeVisible();
   // 開き直しても、保存した説明が出る
   await page.reload();
   await openEnvironmentMenu(page, "個人情報", "環境の設定");
@@ -6653,7 +6659,9 @@ test("Wiki を使わない環境を作り、あとから Wiki を使うように
 }) => {
   await open(page);
   await page.getByRole("button", { name: "設定", exact: true }).click();
-  await page.getByRole("menuitem", { name: "新しい環境", exact: true }).click();
+  await page.getByRole("menuitem", { name: "環境一覧", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "環境一覧" });
+  await list.getByRole("button", { name: "新しい環境" }).click();
   const create = page.getByRole("dialog", { name: "新しい環境" });
   await create.getByRole("textbox", { name: "環境の名前" }).fill("下調べ");
   await create.getByRole("button", { name: "/e2e を外す" }).click();
@@ -6661,6 +6669,7 @@ test("Wiki を使わない環境を作り、あとから Wiki を使うように
   await create.getByRole("radio", { name: "Wiki を使わない" }).check();
   await create.getByRole("button", { name: "作成" }).click();
   await expect(create).toHaveCount(0);
+  await list.getByRole("button", { name: "閉じる" }).click();
   const wikiAction = environmentRow(page, "下調べ").getByRole("button", {
     name: "環境「下調べ」の Wiki を開く",
   });
