@@ -1,4 +1,4 @@
-import { ArrowLeft, Filter, Plus, X } from "lucide-react";
+import { ArrowLeft, Filter, FlaskConical, Plus, X } from "lucide-react";
 import {
   type ComponentProps,
   useCallback,
@@ -600,6 +600,7 @@ export const ChatWorkspace = ({
   taskGroups,
   graphOpenRequest,
   graphOpen = false,
+  onOpenEvaluation,
   onGraphOpenChange,
   graphSlot = null,
   ...props
@@ -634,6 +635,7 @@ export const ChatWorkspace = ({
   /** 左ペインに分岐・経路グラフを表示しているか（#863）。 */
   graphOpen?: boolean | undefined;
   /** 左ペインの分岐・経路グラフの開閉を親へ伝える（#863）。 */
+  onOpenEvaluation: () => void;
   onGraphOpenChange?: ((open: boolean) => void) | undefined;
   /** 左ペイン内の描画先コンテナ（#863）。 */
   graphSlot?: HTMLElement | null | undefined;
@@ -1659,6 +1661,16 @@ export const ChatWorkspace = ({
                 onClick={closeGraph}
               >
                 <ArrowLeft className="size-4" aria-hidden />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0"
+                aria-label="評価に切り替え"
+                title="評価に切り替え"
+                onClick={onOpenEvaluation}
+              >
+                <FlaskConical />
               </Button>
               <div className="flex min-w-0 flex-1 items-center gap-1">
                 <h2 className="truncate font-medium text-sm">

@@ -22,17 +22,24 @@ function version(batch: Batch) {
 }
 export function EvaluationHistory({
   batches,
+  initialBatch,
+  sets,
+  openSet,
   api,
   items,
   open,
 }: {
+  sets: { id: string; name: string }[];
+  openSet: (id: string) => void;
   batches: Batch[];
+  initialBatch: string;
   api: ApiClient["evaluationBatches"];
   items: { id: string; name: string }[];
   open: (caseId: string, batchId: string) => void;
 }) {
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState<string>(initialBatch);
   const current = batches.find((b) => b.id === selected);
+  const sourceSet = sets.find((s) => s.id === current?.setId);
   return (
     <section className="grid gap-2 border-t pt-3 text-sm">
       <h2 className="flex items-center gap-1 font-medium">
@@ -70,6 +77,10 @@ export function EvaluationHistory({
               onClick={() => select(b.id)}
             >
               <span className="flex flex-wrap justify-between gap-1 font-medium">
+                <span>
+                  {sets.find((s) => s.id === b.setId)?.name ??
+                    (b.setId ? "削除済みのセット" : "すべてのケース")}
+                </span>
                 <time>{b.createdAt.toLocaleString()}</time>
                 <span>
                   {rate(passed, total)} / {rate(all, b.results.length)}
@@ -96,6 +107,15 @@ export function EvaluationHistory({
           );
         })}
       </div>
+      {sourceSet && (
+        <button
+          type="button"
+          className="text-left underline"
+          onClick={() => openSet(sourceSet.id)}
+        >
+          評価セット「{sourceSet.name}」を開く
+        </button>
+      )}
       {current?.settings.plan?.candidates.length &&
       current.status !== "running" ? (
         <CandidateTable
