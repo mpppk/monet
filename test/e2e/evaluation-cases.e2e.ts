@@ -64,8 +64,8 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   const list = page.getByRole("main", { name: "評価ケース", exact: true });
   await expect(list.getByText("請求書の宛先確認")).toBeVisible();
   await expect(
-    list.getByText("会社Bの宛先を確認し、電話番号を回答に含めない。"),
-  ).toBeVisible();
+    list.getByRole("list", { name: "ケース一覧" }),
+  ).not.toContainText("会社Bの宛先");
   await list.getByRole("button", { name: "編集" }).click();
   const edit = page.getByRole("dialog", { name: "評価ケースを編集" });
   await edit.getByLabel("名前", { exact: true }).fill("請求書の宛先を再確認");
@@ -363,7 +363,8 @@ test("手入力の質問とツールを確認して保存する（#908）", asyn
   const form = page.getByRole("dialog", { name: "評価ケースに保存" });
   await form.getByLabel("名前", { exact: true }).fill("架空の宛先");
   await form.getByLabel("質問", { exact: true }).fill("請求書の宛先は？");
-  await form.getByLabel("合格基準").fill("社名のみ");
+  const criteria = "社名のみ。" + "個人名や電話番号を記載しない。".repeat(12);
+  await form.getByLabel("合格基準").fill(criteria);
   await form.getByText("条件を追加", { exact: true }).click();
   await form.getByLabel("ツール名 1").fill("read_file");
   await form.getByLabel("入力 JSON 1").fill('{"path":"AGENTS.md"}');
@@ -384,6 +385,13 @@ test("手入力の質問とツールを確認して保存する（#908）", asyn
   );
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "架空の宛先" }).click();
+  const detail = page.getByRole("region", { name: "架空の宛先" });
+  await expect(detail.getByText(criteria)).toBeVisible();
+  await detail.getByRole("button", { name: "合格基準を編集" }).click();
+  await expect(page.getByLabel("合格基準", { exact: true })).toHaveValue(
+    criteria,
+  );
+  await page.keyboard.press("Escape");
   await page.getByText("保存した質問と回答").click();
   await expect(page.getByText("なし（期待値で採点）")).toBeVisible();
 });
