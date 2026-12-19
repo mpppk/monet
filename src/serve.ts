@@ -22,6 +22,7 @@ import {
   BRANCH_SUMMARY_SETTINGS,
   createBranchMerger,
 } from "./chat/branch-merge.ts";
+import { collectionPrompt, collectProposal } from "./chat/case-proposals.ts";
 import { createChatService } from "./chat/chat-service.ts";
 import { createChromeReturnTabTracker } from "./chat/chrome-return-tab.ts";
 import {
@@ -881,6 +882,20 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           void workSummaries.refresh(event.chatId);
           void wikiThreadTitler.onAnswerFinish(event);
           void writePageQa(event);
+          setTimeout(() => {
+            void collectProposal(
+              event,
+              evaluationCases.repository,
+              chats,
+              tasks,
+              generateRecommendation({
+                ...CHAT_RECOMMENDATION_SETTINGS,
+                systemPrompt: collectionPrompt,
+              }),
+            ).catch(() =>
+              console.warn("評価ケース候補を抽出できませんでした。"),
+            );
+          }, 0);
         },
         onAnswerSaved: (event) => void notifyAnswer?.(event),
         onAnswerUsage: usageRecorder.recordAnswer,

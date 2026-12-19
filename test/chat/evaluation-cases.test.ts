@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { z } from "zod";
+import { collectProposal } from "../../src/chat/case-proposals.ts";
 import {
   evaluationSnapshotOf,
   redactEvaluationCase,
@@ -345,6 +346,150 @@ test("前の会話とツールの選択、サイズ制限、残った候補、�
     ]);
     expect(entry?.snapshot.history[1]?.tools).toEqual([]);
     expect(entry?.snapshot.originalAnswer[0]?.tools).toEqual([]);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("訂正の抽出をまとめ、却下と承認を重複させず、訂正前の入力だけを保存する（#951）", async () => {
+  const { context, db, sqlite } = createTestContext();
+  try {
+    const repo = createEvaluationCaseRepository(db);
+    context.evaluationCases = {
+      repository: repo,
+      generateEntities: async () => '{"entities":[]}',
+    };
+    const api = createRouterClient(router.evaluationCases, { context });
+    const chat = Result.unwrap(context.chats.createChat({ cwd: "/tmp" }));
+    for (const [id, role, text] of [
+      ["q", "user", "期限は？"],
+      ["a", "assistant", "30日"],
+      ["c", "user", "14日が正しいです"],
+      ["b", "assistant", "14日に訂正します"],
+      ["e", "user", "規約も必要です"],
+      ["d", "assistant", "規約を追加します"],
+    ] as const) {
+      Result.unwrap(
+        context.chats.saveMessage(chat.id, {
+          id,
+          role,
+          parts: [{ type: "text", text }],
+        }),
+      );
+    }
+    const create = (name: string, enabled: boolean) =>
+      Result.unwrap(
+        repo.sets.create({
+          name,
+          defaultRepeat: 1,
+          description: "",
+          environmentId: null,
+          judgeAgent: "claude-code",
+          judgeModel: "haiku",
+          plan: {
+            concurrency: 1,
+            minRate: null,
+            candidates: [],
+            collection: { enabled, condition: "期限の訂正" },
+          },
+        }),
+      ).id;
+    const disabled = create("対象外", false);
+    let calls = 0;
+    const ids: string[] = [];
+    const collect = (messageId: string) =>
+      collectProposal(
+        { messageId, chatId: chat.id, question: "", answer: "" },
+        repo,
+        context.chats,
+        context.tasks,
+        async (prompt) => {
+          calls++;
+          expect(prompt).not.toContain(disabled);
+          return {
+            text: JSON.stringify({
+              name: messageId === "b" ? "期限" : "規約の提示",
+              expected: "規約を参照",
+              reason: "訂正",
+              setIds: [disabled, ...ids],
+            }),
+          };
+        },
+      );
+    await collect("b");
+    expect(calls).toBe(0);
+    ids.push(create("一次対応", true), create("規約", true));
+    await collect("b");
+    await collect("b");
+    expect(calls).toBe(1);
+    expect(
+      (
+        await api.proposals({ environmentId: null })
+      ).rows[0]?.suggestion.setIds.sort(),
+    ).toEqual([...ids].sort());
+    expect(Result.unwrap(repo.list(null))).toHaveLength(0);
+    const input = {
+      name: "期限",
+      expected: "規約を参照",
+      source: { kind: "answer" as const, chatId: chat.id, answerId: "a" },
+    };
+    const preview = await api.preview(input);
+    await expect(
+      api.save({ ...input, ...preview, proposalSets: ["missing"] }),
+    ).rejects.toThrow();
+    const saved = await api.save({ ...input, ...preview, proposalSets: ids });
+    await expect(
+      api.save({ ...input, ...preview, proposalSets: ids }),
+    ).rejects.toThrow();
+    expect(
+      JSON.stringify(Result.unwrap(repo.get(saved.id))?.snapshot),
+    ).not.toContain("14日");
+    for (const id of ids)
+      expect(
+        Result.unwrap(repo.sets.get(id))?.entries.map((c) => c.id),
+      ).toEqual([saved.id]);
+    await collect("d");
+    await api.rejectProposal({ answerId: "b" });
+    await collect("d");
+    expect(calls).toBe(2);
+    expect(
+      (await api.proposals({ environmentId: null })).rows
+        .map((r) => r.status)
+        .sort(),
+    ).toEqual(["approved", "rejected"]);
+    expect(Result.unwrap(repo.list(null))).toHaveLength(1);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("環境の削除によって未所属の会話の収集が有効にならない（#951）", () => {
+  const { db, sqlite } = Result.unwrap(openDatabase(":memory:"));
+  try {
+    const envs = createEnvironmentRepository(db);
+    const env = Result.unwrap(
+      envs.createEnvironment({ name: "検証用", directories: ["/tmp"] }),
+    );
+    const repo = createEvaluationCaseRepository(db);
+    Result.unwrap(
+      repo.sets.create({
+        name: "検証用",
+        defaultRepeat: 1,
+        description: "",
+        environmentId: env.id,
+        judgeAgent: "claude-code",
+        judgeModel: "haiku",
+        plan: {
+          concurrency: 1,
+          minRate: null,
+          candidates: [],
+          collection: { enabled: true, condition: "誤り" },
+        },
+      }),
+    );
+    expect(Result.unwrap(repo.proposals.enabled())).toBe(true);
+    Result.unwrap(envs.deleteEnvironment(env.id));
+    expect(Result.unwrap(repo.proposals.enabled())).toBe(false);
   } finally {
     sqlite.close();
   }

@@ -23,6 +23,7 @@ import {
   BRANCH_SUMMARY_SETTINGS,
   createBranchMerger,
 } from "../../src/chat/branch-merge.ts";
+import { collectProposal } from "../../src/chat/case-proposals.ts";
 import { createChatService } from "../../src/chat/chat-service.ts";
 import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
 import {
@@ -487,6 +488,14 @@ const chatService = createChatService({
     void workSummaries.refresh(event.chatId);
     void wikiThreadTitler.onAnswerFinish(event);
     void writePageQa(event);
+    void collectProposal(
+      event,
+      createEvaluationCaseRepository(opened.value.db),
+      chats,
+      tasks,
+      async (prompt) =>
+        generateText({ model: chatRecommendationModel, prompt }),
+    );
     if (event.question.includes("バックグラウンド完了通知")) {
       const found = chats.getChat(event.chatId);
       if (Result.isSuccess(found) && found.value.chat.sessionId !== null) {

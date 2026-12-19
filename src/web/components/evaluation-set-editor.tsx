@@ -166,6 +166,43 @@ export function EvaluationSetEditor({
                 onChange={(e) => setDescription(e.target.value)}
               />
             </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={plan.collection?.enabled ?? false}
+                onChange={(e) =>
+                  setPlan({
+                    ...plan,
+                    collection: {
+                      enabled: e.target.checked,
+                      condition: plan.collection?.condition ?? "",
+                    },
+                  })
+                }
+              />
+              評価ケース候補の自動収集
+            </label>
+            {plan.collection?.enabled && (
+              <label className="grid gap-1">
+                収集条件
+                <textarea
+                  className={field}
+                  maxLength={1000}
+                  placeholder="例　根拠が不足し、ユーザーが判断を訂正した場合"
+                  value={plan.collection.condition}
+                  onChange={(e) =>
+                    setPlan({
+                      ...plan,
+                      collection: { enabled: true, condition: e.target.value },
+                    })
+                  }
+                />
+                <span className="text-xs text-muted-foreground">
+                  この環境の直近の会話と既存ケースの基準を推奨アクション用 AI
+                  に送信します。登録には承認が必要です。
+                </span>
+              </label>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <label className="grid gap-1">
                 採点する AI

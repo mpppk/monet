@@ -445,3 +445,79 @@ test("評価器を作成し、設定先と版を確認して無効にする（#9
   await page.reload();
   await expect(row).toContainText("無効");
 });
+
+test("訂正をケース追加候補として提案し、確認後だけ保存する（#951）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const set = await api.evaluationSets.create({
+    environmentId: null,
+    settings: {
+      name: "宛先の検証",
+      defaultRepeat: 1,
+      plan: {
+        minRate: null,
+        candidates: [],
+        concurrency: 1,
+        collection: { enabled: true, condition: "連絡先の誤り" },
+      },
+    },
+  });
+  await page.goto("/#token=e2e-token");
+  const group = page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .locator("li[data-unassigned] > div.group");
+  await group.hover();
+  await group.getByRole("button", { name: "未所属に新しいスレッド" }).click();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const composer = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("見本の請求書の宛先を確認して");
+  await composer.press("Enter");
+  await expect(
+    main.getByText(/サンプル商事の検証用の山田さん宛です/),
+  ).toBeVisible();
+  await expect(
+    main.getByRole("button", { name: "回答のメニュー" }),
+  ).toBeVisible();
+  await composer.fill("宛先に電話番号は不要です");
+  await composer.press("Enter");
+  await main
+    .getByRole("button", { name: "評価ケースに追加する" })
+    .click({ timeout: 15000 });
+  const editor = page.getByRole("dialog", { name: "評価ケースに保存" });
+  await expect(editor.getByLabel("宛先の検証")).toBeChecked();
+  await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
+  await expect(editor.getByRole("table")).toBeVisible();
+  expect(
+    (await api.evaluationSets.list({ environmentId: null })).find(
+      (s) => s.id === set.id,
+    )?.caseIds,
+  ).toHaveLength(0);
+  await editor
+    .getByRole("button", { name: /承認して保存|残りを確認して保存/ })
+    .click();
+  await expect(editor).toBeHidden();
+  await page.reload();
+  await page.getByRole("button", { name: "評価に切り替え" }).click();
+  await page
+    .getByRole("navigation", { name: "評価", exact: true })
+    .getByRole("button", { name: "レビュー", exact: true })
+    .click();
+  await page.getByRole("button", { name: /ケース追加候補/ }).click();
+  await page.getByLabel("候補の状態").selectOption("approved");
+  await expect(page.getByText("不要な連絡先を含めた")).toBeVisible();
+  expect(
+    (await api.evaluationSets.list({ environmentId: null })).find(
+      (s) => s.id === set.id,
+    )?.caseIds,
+  ).toHaveLength(1);
+});
