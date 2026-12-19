@@ -1730,7 +1730,7 @@ test("設定から評価セット、コマンドパレットからカンバン�
   );
   await page.getByRole("menuitem", { name: "評価セット" }).click();
   await expect(page).toHaveURL(/\/evaluations\/-\/all$/);
-  await expect(page.getByRole("main", { name: "評価ケース" })).toBeVisible();
+  await expect(page.getByRole("main", { name: "評価セット" })).toBeVisible();
   await openTaskList(page);
 });
 
@@ -8959,7 +8959,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "すべての回答を折りたたむ",
     "使用量",
     "推奨アクションのフィードバック",
-    "評価ケースを開く",
+    "評価セットを開く",
     "タスクのグルーピング 環境ごと",
   ]);
   await search.press("Escape");
@@ -14657,4 +14657,22 @@ test("起動時に最後のタスク、スレッド、操作したサイドチ�
   await page.goto("/");
   await expect.poll(saved).toBeNull();
   await expect(page).toHaveURL(/\/$/);
+});
+
+test("評価・分岐グラフ・スレッド一覧を切り替える（#947）", async ({ page }) => {
+  await open(page);
+  await newChat(page);
+  const url = page.url();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("評価に切り替え").click();
+  await button("分岐・経路グラフに切り替え").click();
+  await expect(page).toHaveURL(url);
+  await expect(page.locator("[data-sidebar-path-graph]")).toBeVisible();
+  await button("評価に切り替え").click();
+  await button("スレッド一覧に戻る").click();
+  await expect(page).toHaveURL(url);
+  await expect(
+    page.getByRole("navigation", { name: "スレッド一覧" }),
+  ).toBeVisible();
 });

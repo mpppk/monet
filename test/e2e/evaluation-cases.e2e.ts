@@ -59,9 +59,9 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   ).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
-  await palette.getByRole("combobox").fill("評価ケースを開く");
-  await palette.getByRole("option", { name: "評価ケースを開く" }).click();
-  const list = page.getByRole("main", { name: "評価ケース", exact: true });
+  await palette.getByRole("combobox").fill("評価セットを開く");
+  await palette.getByRole("option", { name: "評価セットを開く" }).click();
+  const list = page.getByRole("main");
   await expect(list.getByText("請求書の宛先確認")).toBeVisible();
   await expect(
     list.getByRole("list", { name: "ケース一覧" }),
@@ -138,16 +138,31 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(detail.getByText(/採点 claude-code \/ sonnet/)).toBeVisible();
   await detail.getByRole("button", { name: "一覧に戻る" }).click();
   await page.reload();
+  const nav = page.getByRole("navigation", { name: "評価", exact: true });
+  await expect(nav.getByRole("button", { name: "評価セット" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await expect(
-    list.getByRole("button", { name: /請求書 1/, pressed: true }),
+    list.getByRole("heading", { name: "請求書", exact: true }),
   ).toBeVisible();
+  const results = list.getByRole("button", { name: "実行結果を開く" });
+  const back = list.getByRole("button", { name: "セット詳細に戻る" });
+  await nav.getByRole("button", { name: "実行結果" }).click();
+  await page.reload();
+  await expect(nav.getByRole("button", { name: "実行結果" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await list.getByRole("button", { name: /100% \/ 100%/ }).click();
   await list
     .getByRole("button", { name: /請求書の宛先を再確認.*合格/ })
     .click();
   await expect(detail.getByText(/所要時間/)).toBeVisible();
   await detail.getByRole("button", { name: "一覧に戻る" }).click();
+  await back.click();
   await list.getByRole("button", { name: "まとめて再実行" }).click();
+  await results.click();
   const finished = list.getByRole("button", { name: /100% \/ 100%.*完了/ });
   await expect(finished).toHaveCount(2);
   await finished.first().click();
@@ -166,6 +181,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   ).toHaveCount(2);
   await pair.getByRole("button", { name: "ツール呼び出し" }).click();
   await pair.getByRole("button", { name: "閉じる" }).click();
+  await back.click();
   await list.getByRole("button", { name: "セットを編集" }).click();
   const plan = page.getByRole("dialog", { name: "セットを編集" });
   await plan.getByRole("button", { name: "候補を追加" }).click();
@@ -177,6 +193,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await plan.getByRole("button", { name: "保存" }).click();
   await expect(list.getByText(/回答 2 回・採点 2 回/)).toBeVisible();
   await list.getByRole("button", { name: "まとめて再実行" }).click();
+  await results.click();
   await list.getByRole("button", { name: /完了.*gpt-test/ }).click();
   await expect(
     list
@@ -185,6 +202,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   ).toBeVisible();
   await finished.last().click();
   await expect(list.getByRole("region", { name: "候補の比較" })).toHaveCount(0);
+  await back.click();
   await list.getByRole("button", { name: "セットを削除" }).click();
   await page.getByRole("button", { name: "評価セットを削除" }).click();
   const remove = list.getByRole("button", {
@@ -200,7 +218,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(
     list.getByText("この環境に評価ケースはありません。"),
   ).toBeVisible();
-  await list.getByRole("button", { name: "閉じる" }).click();
+  await list.getByRole("button", { name: "閉じる", exact: true }).click();
   const threads = page.locator("li[data-unassigned] ul > li");
   await expect(
     threads.filter({ hasText: "見本の請求書の宛先を確認して" }),
@@ -324,8 +342,8 @@ test("評価ケースは回答時点の Wiki・タスク・コミットを保存
 
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
-  await palette.getByRole("combobox").fill("評価ケースを開く");
-  await palette.getByRole("option", { name: "評価ケースを開く" }).click();
+  await palette.getByRole("combobox").fill("評価セットを開く");
+  await palette.getByRole("option", { name: "評価セットを開く" }).click();
   await page
     .getByRole("button", { name: "参照資料の確認", exact: true })
     .click();
@@ -356,8 +374,8 @@ test("手入力の質問とツールを確認して保存する（#908）", asyn
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
-  await palette.getByRole("combobox").fill("評価ケースを開く");
-  await palette.getByRole("option", { name: "評価ケースを開く" }).click();
+  await palette.getByRole("combobox").fill("評価セットを開く");
+  await palette.getByRole("option", { name: "評価セットを開く" }).click();
   await page.getByRole("button", { name: "ケースを作成", exact: true }).click();
   await page.getByRole("button", { name: "質問を手入力" }).click();
   const form = page.getByRole("dialog", { name: "評価ケースに保存" });
