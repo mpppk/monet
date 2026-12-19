@@ -919,6 +919,7 @@ export const Sidebar = ({
       });
     }
   };
+  const [environmentListOpen, setEnvironmentListOpen] = useState(false);
   const [environmentDialog, setEnvironmentDialog] =
     useState<EnvironmentDialog>();
   /** 環境のダイアログを閉じたときにフォーカスを戻す要素（サイドバーの外から開いたとき）。 */
@@ -1660,11 +1661,11 @@ export const Sidebar = ({
                   onSelect: onOpenTaskList,
                 },
                 {
-                  label: "新しい環境",
-                  icon: <PackagePlus />,
+                  label: "環境一覧",
+                  icon: <Boxes />,
                   onSelect: () => {
                     environmentReturnFocus.current = null;
-                    setEnvironmentDialog({ kind: "create" });
+                    setEnvironmentListOpen(true);
                   },
                 },
                 {
@@ -1984,6 +1985,67 @@ export const Sidebar = ({
         onSetAdditionalDirectories={onSetTaskAdditionalDirectories}
         onPickDirectory={onPickDirectory}
       />
+      <Dialog
+        open={environmentListOpen && environmentDialog === undefined}
+        onOpenChange={setEnvironmentListOpen}
+        title="環境一覧"
+        headerAction={
+          <Button
+            size="sm"
+            onClick={() => setEnvironmentDialog({ kind: "create" })}
+          >
+            <PackagePlus />
+            新しい環境
+          </Button>
+        }
+      >
+        {environments.length === 0 ? (
+          <p className="text-muted-foreground text-sm">
+            環境はまだありません。
+          </p>
+        ) : (
+          <ul className="min-w-0 divide-y">
+            {environments.map((environment) => (
+              <li key={environment.id}>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-3 rounded-md px-2 py-3 text-left hover:bg-muted"
+                  aria-label={`環境「${environment.name}」の設定`}
+                  onClick={() =>
+                    setEnvironmentDialog({
+                      kind: "settings",
+                      environmentId: environment.id,
+                    })
+                  }
+                >
+                  <span className="grid min-w-0 flex-1 gap-1">
+                    <span
+                      className="truncate text-sm font-medium"
+                      title={environment.name}
+                    >
+                      {environment.name}
+                    </span>
+                    {environment.description && (
+                      <span className="truncate text-xs text-muted-foreground">
+                        {environment.description}
+                      </span>
+                    )}
+                  </span>
+                  <SlidersHorizontal className="size-4 shrink-0 text-muted-foreground" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => setEnvironmentListOpen(false)}
+          >
+            閉じる
+          </Button>
+        </DialogFooter>
+      </Dialog>
       <EnvironmentDialogs
         dialog={environmentDialog}
         onClose={closeEnvironmentDialog}
