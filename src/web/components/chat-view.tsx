@@ -148,7 +148,7 @@ import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
-import { EvaluationCaseEditor } from "./evaluation-cases.tsx";
+import { EvaluationCaseEditor, ThreadProposals } from "./evaluation-cases.tsx";
 import { GeminiItem } from "./gemini-item.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
 import { MergeBranchDialog } from "./merge-branch-dialog.tsx";
@@ -3855,6 +3855,19 @@ export const ChatView = ({
                   今の回答を止めてすぐに送信すると、再試行の待ち時間が最初からになります。
                 </p>
               </div>
+            )}
+            {!chatBusy && messages.at(-1)?.role === "assistant" && (
+              <ThreadProposals
+                key={chat.id}
+                api={api}
+                chatId={chat.id}
+                environmentId={
+                  liveChat.taskId === null
+                    ? liveChat.environmentId
+                    : (task?.environmentId ?? null)
+                }
+                last={messages.at(-1)?.id}
+              />
             )}
             <ThreadRecommendedActions
               key={`thread-recommendations:${chat.id}`}

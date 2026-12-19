@@ -1436,6 +1436,12 @@ const evaluationSetSettings = z
     defaultRepeat: evaluationRunCount,
     plan: z
       .object({
+        collection: z
+          .object({
+            enabled: z.boolean(),
+            condition: z.string().trim().max(1000),
+          })
+          .optional(),
         evaluatorIds: z.array(z.string().min(1)).max(30).optional(),
         candidates: z
           .array(
@@ -4156,6 +4162,42 @@ export const router = {
       }),
   },
   evaluationCases: {
+    proposals: base
+      .input(
+        z.object({
+          environmentId: z.string().nullable(),
+          chatId: z.string().min(1).optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const repo = evaluationServices(context).repository;
+        const rows = await unwrapForOrpc(
+          repo.proposals.list(input.environmentId, input.chatId),
+          ERROR_CODES,
+        );
+        const enabled =
+          !!input.chatId &&
+          (
+            await unwrapForOrpc(
+              repo.sets.list(input.environmentId),
+              ERROR_CODES,
+            )
+          ).some((set) => set.plan.collection?.enabled);
+        return { rows, enabled };
+      }),
+    rejectProposal: base
+      .input(z.object({ answerId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const result = await unwrapForOrpc(
+          evaluationServices(context).repository.proposals.reject(
+            input.answerId,
+          ),
+          ERROR_CODES,
+        );
+        if (!result)
+          throw new ORPCError("CONFLICT", { message: "候補は確認済みです。" });
+        return result;
+      }),
     evaluators: base
       .input(z.object({ environmentId: z.string().nullable() }))
       .handler(({ context, input }) =>
@@ -4505,6 +4547,7 @@ export const router = {
     save: base
       .input(
         evaluationInput.extend({
+          proposalSets: z.array(z.string().min(1)).min(1).max(100).optional(),
           fingerprint: z.string().length(64),
           replacements: z.array(evaluationReplacement).max(1_000),
         }),
@@ -4539,7 +4582,15 @@ export const router = {
         const saved = await unwrapForOrpc(
           input.source.kind === "case" && revision !== undefined
             ? repository.update(input.source.id, revision, sanitized)
-            : repository.create(environmentId, sanitized),
+            : input.proposalSets && input.source.kind === "answer"
+              ? repository.proposals.approve(
+                  environmentId,
+                  sanitized,
+                  input.source.chatId,
+                  input.source.answerId,
+                  input.proposalSets,
+                )
+              : repository.create(environmentId, sanitized),
           ERROR_CODES,
         );
         if (saved === undefined)

@@ -10,6 +10,7 @@ import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
 import type { Evaluator } from "../../chat/evaluator-config.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { pathForChat } from "../lib/route.ts";
 import { AGENT_NAMES } from "./agent-picker.tsx";
 import {
   type Batch,
@@ -39,6 +40,7 @@ const errorMessage = (error: unknown) =>
 export const EvaluationCaseEditor = ({
   api,
   source,
+  proposal,
   initialName = "",
   initialExpected = "",
   initialTools = [],
@@ -47,6 +49,11 @@ export const EvaluationCaseEditor = ({
 }: {
   api: EvaluationApi;
   source: EditorInput["source"];
+  proposal?: {
+    sets: EvaluationSet[];
+    ids: string[];
+    setIds: (ids: string[]) => void;
+  };
   initialName?: string;
   initialExpected?: string;
   initialTools?: ToolRequirement[];
@@ -208,6 +215,7 @@ export const EvaluationCaseEditor = ({
         setPreview(preview);
       } else {
         await api.save({
+          ...(proposal ? { proposalSets: proposal.ids } : {}),
           ...request,
           name,
           expected,
@@ -241,6 +249,27 @@ export const EvaluationCaseEditor = ({
         }}
       >
         <fieldset className="grid gap-4 min-w-0" disabled={pending}>
+          {proposal && (
+            <fieldset className="grid gap-1">
+              <legend>登録先セット</legend>
+              {proposal.sets.map((set) => (
+                <label key={set.id} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={proposal.ids.includes(set.id)}
+                    onChange={(e) =>
+                      proposal.setIds(
+                        e.target.checked
+                          ? [...proposal.ids, set.id]
+                          : proposal.ids.filter((id) => id !== set.id),
+                      )
+                    }
+                  />
+                  {set.name}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <label htmlFor={fieldId} className="grid gap-1.5 text-sm">
             名前
             <input
@@ -676,7 +705,11 @@ export const EvaluationCaseEditor = ({
           <Button
             type="submit"
             disabled={
-              !scope || pending || name.trim() === "" || expected.trim() === ""
+              proposal?.ids.length === 0 ||
+              !scope ||
+              pending ||
+              name.trim() === "" ||
+              expected.trim() === ""
             }
           >
             {changed
@@ -686,7 +719,9 @@ export const EvaluationCaseEditor = ({
                   ? "保存中…"
                   : preview?.remaining.length || preview?.truncated
                     ? "残りを確認して保存"
-                    : "保存"
+                    : proposal
+                      ? "承認して保存"
+                      : "保存"
                 : pending
                   ? "候補を確認中…"
                   : "置き換え候補を確認"}
@@ -706,6 +741,7 @@ export const EvaluationCaseList = ({
   setId,
   results,
   review,
+  showProposals,
   initialBatch,
   evaluatorId,
   openEvaluators,
@@ -723,6 +759,7 @@ export const EvaluationCaseList = ({
   setId: string;
   results: boolean;
   review: boolean;
+  showProposals: boolean;
   initialBatch: string;
   evaluatorId: string | undefined;
   openEvaluators: (environmentId: string | null, id?: string) => void;
@@ -756,6 +793,18 @@ export const EvaluationCaseList = ({
   const opened = items?.find((item) => item.id === openedId);
   const [evaluators, setEvaluators] = useState<Evaluator[]>([]);
   const [sets, setSets] = useState<EvaluationSet[]>();
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const toggle = (visible: boolean) =>
+    onChange(environmentId, setId, false, true, visible ? "proposals" : "");
+  const [status, filter] = useState("pending");
+  const [revision, refresh] = useState(0);
+  const scoped = proposals.filter(
+    (p) =>
+      p.environmentId === environmentId &&
+      (!setId || p.suggestion.setIds.includes(setId)),
+  );
+  const count = scoped.filter((p) => p.status === "pending").length;
+  const filtered = scoped.filter((p) => p.status === status);
 
   const [action, setAction] = useState<SetAction>();
   const current = sets?.find((set) => set.id === setId);
@@ -766,6 +815,7 @@ export const EvaluationCaseList = ({
   const [batchStarting, setBatchStarting] = useState(false);
   const [batchOutcome, setBatchOutcome] = useState<string>();
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 承認・却下後とレビューへの切り替え時に再取得する
   useEffect(() => {
     if (creating || editing !== undefined || action !== undefined) return;
     let active = true;
@@ -776,12 +826,14 @@ export const EvaluationCaseList = ({
       api.list({ environmentId }),
       setsApi.list({ environmentId }),
       api.evaluators({ environmentId }),
+      api.proposals({ environmentId }),
     ]).then(
-      ([list, groups, values]) => {
+      ([list, groups, values, suggestions]) => {
         if (active) {
           setItems(list);
           setSets(groups);
           setEvaluators(values);
+          setProposals(suggestions.rows);
         }
       },
       (cause) => {
@@ -791,7 +843,16 @@ export const EvaluationCaseList = ({
     return () => {
       active = false;
     };
-  }, [api, setsApi, creating, action, editing, environmentId]);
+  }, [
+    api,
+    setsApi,
+    creating,
+    action,
+    editing,
+    environmentId,
+    revision,
+    review,
+  ]);
 
   useEffect(() => {
     if (batchStarting || !items) return;
@@ -1061,7 +1122,13 @@ export const EvaluationCaseList = ({
                   if (evaluatorId !== undefined)
                     openEvaluators(event.target.value || null);
                   else
-                    onChange(event.target.value || null, "", results, review);
+                    onChange(
+                      event.target.value || null,
+                      "",
+                      results,
+                      review,
+                      showProposals ? "proposals" : "",
+                    );
                 }}
               >
                 <option value="">環境未設定</option>
@@ -1080,7 +1147,13 @@ export const EvaluationCaseList = ({
                     className="rounded-md border bg-background px-3 py-2 max-w-64"
                     value={setId}
                     onChange={(e) =>
-                      onChange(environmentId, e.target.value, results, review)
+                      onChange(
+                        environmentId,
+                        e.target.value,
+                        results,
+                        review,
+                        showProposals ? "proposals" : "",
+                      )
                     }
                   >
                     <option value="">すべてのセット</option>
@@ -1131,29 +1204,71 @@ export const EvaluationCaseList = ({
           ) : missing ? (
             <p>{sets ? "評価セットが見つかりません。" : "読み込み中…"}</p>
           ) : review ? (
-            <ReviewQueue
-              environmentId={environmentId}
-              api={api}
-              batches={batches}
-              setId={setId}
-              items={items ?? []}
-              openSet={setSetId}
-              selected={trialId}
-              openResult={(batch) =>
-                onChange(
-                  environmentId,
-                  batch.setId ?? "",
-                  true,
-                  false,
-                  batch.id,
-                )
-              }
-              open={(id, batch, trial) => {
-                setOpenedId(id);
-                setBatchId(batch);
-                setTrialId(trial);
-              }}
-            />
+            <>
+              <div className="flex gap-2">
+                <Button
+                  variant={showProposals ? "outline" : "default"}
+                  onClick={() => toggle(false)}
+                >
+                  実行結果のレビュー
+                </Button>
+                <Button
+                  variant={showProposals ? "default" : "outline"}
+                  onClick={() => toggle(true)}
+                >
+                  ケース追加候補（{count}）
+                </Button>
+              </div>
+              {showProposals ? (
+                <div className="grid gap-3">
+                  <select
+                    aria-label="候補の状態"
+                    className="w-fit rounded-md border bg-background p-2"
+                    value={status}
+                    onChange={(e) => filter(e.target.value)}
+                  >
+                    <option value="pending">未確認</option>
+                    <option value="approved">承認済み</option>
+                    <option value="rejected">却下済み</option>
+                  </select>
+                  {filtered.map((row) => (
+                    <ProposalCard
+                      key={row.answerId}
+                      row={row}
+                      onOpenSource={onOpenSource}
+                      api={api}
+                      sets={sets ?? []}
+                      refresh={() => refresh((n) => n + 1)}
+                    />
+                  ))}
+                  {!filtered.length && <p>該当する候補はありません。</p>}
+                </div>
+              ) : (
+                <ReviewQueue
+                  environmentId={environmentId}
+                  api={api}
+                  batches={batches}
+                  setId={setId}
+                  items={items ?? []}
+                  openSet={setSetId}
+                  selected={trialId}
+                  openResult={(batch) =>
+                    onChange(
+                      environmentId,
+                      batch.setId ?? "",
+                      true,
+                      false,
+                      batch.id,
+                    )
+                  }
+                  open={(id, batch, trial) => {
+                    setOpenedId(id);
+                    setBatchId(batch);
+                    setTrialId(trial);
+                  }}
+                />
+              )}
+            </>
           ) : results ? (
             <EvaluationHistory
               initialBatch={initialBatch}
@@ -1213,6 +1328,16 @@ export const EvaluationCaseList = ({
                     </p>
                   )}
                 </>
+              )}
+              {current && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    toggle(true);
+                  }}
+                >
+                  ケース追加候補（未確認 {count} 件）
+                </Button>
               )}
               <div className="flex items-center gap-2 border-t pt-3">
                 <h2 className="font-semibold break-all mr-auto">
@@ -1469,3 +1594,164 @@ export const EvaluationCaseList = ({
     </main>
   );
 };
+
+type Proposal = Awaited<ReturnType<EvaluationApi["proposals"]>>["rows"][number];
+function ProposalCard({
+  onOpenSource,
+  api,
+  row,
+  sets,
+  refresh,
+}: {
+  api: EvaluationApi;
+  row: Proposal;
+  onOpenSource?: (chatId: string, answerId: string) => void;
+  sets: EvaluationSet[];
+  refresh: () => void;
+}) {
+  const [editing, edit] = useState(false);
+  const [error, setError] = useState("");
+  const { suggestion: s, chatId, answerId, environmentId, status } = row;
+  const [ids, setIds] = useState(
+    s.setIds.filter((id) => sets.some((set) => set.id === id)),
+  );
+  return (
+    <article className="grid gap-2 rounded-lg border bg-background p-3 text-sm break-words">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong>{s.name}</strong>
+        <span className="text-xs text-muted-foreground">
+          {s.updateId ? "合格基準の更新候補" : "新規候補"} ・{" "}
+          {sets
+            .filter((set) => s.setIds.includes(set.id))
+            .map((set) => set.name)
+            .join("、")}
+        </span>
+        <a
+          className="ml-auto underline"
+          href={pathForChat(chatId)}
+          onClick={(event) => {
+            if (
+              onOpenSource &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.shiftKey
+            ) {
+              event.preventDefault();
+              onOpenSource(chatId, answerId);
+            }
+          }}
+          target="_blank"
+          rel="noreferrer"
+        >
+          元の会話
+        </a>
+      </div>
+      <p>{s.reason}</p>
+      <p className="text-muted-foreground">合格基準案　{s.expected}</p>
+      {status === "pending" && (
+        <>
+          {s.updateId && (
+            <p>既存ケースは変更せず、別のケースとして登録します。</p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => edit(true)}>
+              評価ケースに追加する
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                try {
+                  await api.rejectProposal({ answerId });
+                  refresh();
+                } catch (e) {
+                  setError(errorMessage(e));
+                }
+              }}
+            >
+              却下
+            </Button>
+          </div>
+          {editing && (
+            <EvaluationCaseEditor
+              api={api}
+              source={{ kind: "answer", chatId, answerId, environmentId }}
+              initialName={s.name}
+              initialExpected={s.expected}
+              proposal={{ sets, ids, setIds }}
+              onClose={() => edit(false)}
+              onSaved={() => {
+                edit(false);
+                refresh();
+              }}
+            />
+          )}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </article>
+  );
+}
+
+export function ThreadProposals({
+  api,
+  chatId,
+  environmentId,
+  last,
+}: {
+  api: ApiClient;
+  chatId: string;
+  environmentId: string | null;
+  last: string | undefined;
+}) {
+  const [entries, setEntries] = useState<Proposal[]>([]);
+  const [sets, setSets] = useState<EvaluationSet[]>([]);
+  useEffect(() => {
+    if (!last) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async (attempt: number) => {
+      try {
+        const { rows, enabled } = await api.evaluationCases.proposals({
+          environmentId,
+          chatId,
+        });
+        if (!active) return;
+        if (rows.length) {
+          const options = await api.evaluationSets.list({ environmentId });
+          if (!active) return;
+          setSets(options);
+        }
+        setEntries(rows);
+        if (!enabled) return;
+      } catch {
+        /* レビュー画面からも確認できる */
+      }
+      if (active && attempt < 5)
+        timer = setTimeout(() => void load(attempt + 1), 2000 * 2 ** attempt);
+    };
+    void load(0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [api, chatId, last, environmentId]);
+  return entries.length ? (
+    <section
+      aria-label="評価ケースの推奨アクション"
+      className="max-h-48 overflow-y-auto"
+    >
+      {entries.map((row) => (
+        <ProposalCard
+          key={row.answerId}
+          api={api.evaluationCases}
+          row={row}
+          sets={sets}
+          refresh={() =>
+            setEntries((old) => old.filter((p) => p.answerId !== row.answerId))
+          }
+        />
+      ))}
+    </section>
+  ) : null;
+}

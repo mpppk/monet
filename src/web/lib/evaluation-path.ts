@@ -18,6 +18,7 @@ export function evaluationRoute(path: string) {
     setId: match[2] === "all" ? "" : match[2],
     results: match[3] === "results",
     review: match[3] === "review",
+    showProposals: match[3] === "review" && match[4] === "proposals",
     initialBatch: match[3] === "results" ? (match[4] ?? "") : "",
     evaluatorId: match[3] === "evaluators" ? (match[4] ?? "") : undefined,
   };

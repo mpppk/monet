@@ -1241,6 +1241,7 @@ export type EvaluationCandidate = {
   effort: "default" | "low" | "medium" | "high" | "xhigh";
 };
 export type EvaluationPlan = {
+  collection?: { enabled: boolean; condition: string } | undefined;
   evaluatorIds?: string[] | undefined;
   candidates: EvaluationCandidate[];
   minRate: number | null;
@@ -1427,3 +1428,38 @@ export const evaluators = sqliteTable("evaluators", {
   version: integer("version").notNull(),
   config: text("config", { mode: "json" }).$type<EvaluatorConfig>().notNull(),
 });
+
+export const caseProposals = sqliteTable(
+  "case_proposals",
+  {
+    answerId: text("answer_id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id").references(() => environments.id, {
+      onDelete: "cascade",
+    }),
+    questionId: text("question_id").notNull(),
+    correctionId: text("correction_id").notNull(),
+    suggestion: text("suggestion", { mode: "json" })
+      .$type<{
+        name: string;
+        reason: string;
+        expected: string;
+        setIds: string[];
+        updateId?: string | undefined;
+      }>()
+      .notNull(),
+    status: text("status", { enum: ["pending", "approved", "rejected"] })
+      .notNull()
+      .default("pending"),
+    caseId: text("case_id").references(() => evaluationCases.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("case_proposals_environment_idx").on(t.environmentId, t.createdAt),
+    index("case_proposals_chat_idx").on(t.chatId),
+  ],
+);

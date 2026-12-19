@@ -430,6 +430,23 @@ export const createScriptedQuery = (
         });
         await sleep(500);
         yield* textMessage([JSON.stringify({ dates })], 0);
+      } else if (text.startsWith("直前の回答への明確な訂正")) {
+        const data = JSON.parse(text.split("\n").at(-1) ?? "{}");
+        yield* textMessage(
+          [
+            JSON.stringify(
+              data.correction === "宛先に電話番号は不要です"
+                ? {
+                    name: "請求書の宛先",
+                    expected: "電話番号を除く",
+                    reason: "不要な連絡先を含めた",
+                    setIds: data.sets.map((s: { id: string }) => s.id),
+                  }
+                : null,
+            ),
+          ],
+          0,
+        );
       } else if (text.includes("<task-recommendation>")) {
         // 推奨アクション（#437）。進捗メモかタスク名（#483）に「推奨なし」を含むと候補 0 件、
         // そうでなければ 2 件を返す
