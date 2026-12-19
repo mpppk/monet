@@ -1,7 +1,11 @@
 import { FlaskConical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
-import { customEvaluationInput } from "../../chat/evaluation-input.ts";
+import {
+  customEvaluationInput,
+  type ToolRequirement,
+  toolRequirements,
+} from "../../chat/evaluation-input.ts";
 import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -34,6 +38,7 @@ export const EvaluationCaseEditor = ({
   source,
   initialName = "",
   initialExpected = "",
+  initialTools = [],
   onClose,
   onSaved,
 }: {
@@ -41,6 +46,7 @@ export const EvaluationCaseEditor = ({
   source: EditorInput["source"];
   initialName?: string;
   initialExpected?: string;
+  initialTools?: ToolRequirement[];
   onClose: () => void;
   onSaved: () => void;
 }) => {
@@ -59,6 +65,13 @@ export const EvaluationCaseEditor = ({
   const [model, setModel] = useState("haiku");
   const [name, setName] = useState(initialName);
   const [expected, setExpected] = useState(initialExpected);
+  const [requirements, setRequirements] = useState(() =>
+    initialTools.map(({ name, input }) => ({
+      id: crypto.randomUUID(),
+      name,
+      json: JSON.stringify(input),
+    })),
+  );
   const [preview, setPreview] =
     useState<Awaited<ReturnType<EvaluationApi["preview"]>>>();
   const [scope, setScope] =
@@ -158,7 +171,20 @@ export const EvaluationCaseEditor = ({
         );
         return;
       }
+      let requiredTools: ToolRequirement[];
+      try {
+        requiredTools = toolRequirements.parse(
+          requirements.map(({ name, json }) => ({
+            name,
+            input: JSON.parse(json),
+          })),
+        );
+      } catch {
+        setError("必須条件のツール名と入力（JSON）を確認してください。");
+        return;
+      }
       const request = {
+        requiredTools,
         source: source.kind === "text" ? { ...source, question } : source,
         ...(source.kind === "case" ? {} : { custom: custom.data }),
       };
@@ -236,9 +262,16 @@ export const EvaluationCaseEditor = ({
               />
             </label>
           )}
-          <label className="grid gap-1.5 text-sm">
-            合格基準
+          <div className="grid gap-1.5 text-sm">
+            <div className="flex items-center gap-1">
+              <label htmlFor={fieldId + "-expected"}>合格基準</label>
+              <HelpTooltip label="回答の採点">
+                LLM
+                が再実行した回答をこの基準で採点します。必須条件がある場合は、すべて満たしたときだけ合格になります。
+              </HelpTooltip>
+            </div>
             <textarea
+              id={fieldId + "-expected"}
               className="min-h-20 rounded-md border bg-background px-3 py-2"
               required
               maxLength={20_000}
@@ -246,7 +279,82 @@ export const EvaluationCaseEditor = ({
               readOnly={reviewing}
               onChange={(event) => setExpected(event.target.value)}
             />
-          </label>
+          </div>
+          <div className="grid gap-2 text-sm">
+            <div className="flex items-center gap-1">
+              ツールの必須条件
+              <HelpTooltip label="ツールの必須条件">
+                試行中にツール名と入力が一致し、成功した呼び出しが必要です。入力は
+                JSON
+                で指定します。元の記録は試行中に取得した場合だけ照合します。
+              </HelpTooltip>
+              {!reviewing && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto"
+                  disabled={requirements.length >= 50}
+                  onClick={() =>
+                    setRequirements((old) => [
+                      ...old,
+                      { id: crypto.randomUUID(), name: "", json: "" },
+                    ])
+                  }
+                >
+                  条件を追加
+                </Button>
+              )}
+            </div>
+            {requirements.map(({ id, name, json }, i) => (
+              <div key={id} className="flex gap-2 items-center">
+                <input
+                  className={field + " flex-1"}
+                  placeholder="read_file"
+                  aria-label={`ツール名 ${i + 1}`}
+                  required
+                  maxLength={200}
+                  readOnly={reviewing}
+                  value={name}
+                  onChange={(e) =>
+                    setRequirements(
+                      requirements.map((r) =>
+                        r.id === id ? { ...r, name: e.target.value } : r,
+                      ),
+                    )
+                  }
+                />
+                <input
+                  className={field + " flex-[2] font-mono"}
+                  placeholder='{"path":"AGENTS.md"}'
+                  aria-label={`入力 JSON ${i + 1}`}
+                  required
+                  readOnly={reviewing}
+                  value={json}
+                  onChange={(e) =>
+                    setRequirements(
+                      requirements.map((r) =>
+                        r.id === id ? { ...r, json: e.target.value } : r,
+                      ),
+                    )
+                  }
+                />
+                {!reviewing && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`条件 ${i + 1} を削除`}
+                    onClick={() =>
+                      setRequirements(requirements.filter((r) => r.id !== id))
+                    }
+                  >
+                    <Trash2 size={16} />
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
           {!reviewing && source.kind !== "case" && (
             <details
               className="rounded-md border p-3 text-sm"
@@ -847,6 +955,7 @@ export const EvaluationCaseList = ({
         source={{ kind: "case", id: editing.id }}
         initialName={editing.name}
         initialExpected={editing.expected}
+        initialTools={editing.requiredTools ?? []}
         onClose={() => setEditing(undefined)}
         onSaved={() => setEditing(undefined)}
       />

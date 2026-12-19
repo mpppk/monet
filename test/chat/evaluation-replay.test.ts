@@ -499,3 +499,70 @@ test("回答候補を並行実行して候補順で保存し、利用枠に達�
   expect(calls).toBe(3);
   expect(Result.unwrap(runs.batch(last.batchId))?.status).toBe("interrupted");
 });
+
+test("同じ回答でも試行の成功記録と LLM の両方が合格に必要 (#944)", async () => {
+  const { db } = Result.unwrap(openDatabase(":memory:"));
+  const read = { name: "read_file", input: { path: "AGENTS.md" } };
+  const lookup = {
+    name: "external.lookup",
+    input: { active: true, organization: "会社A" },
+  };
+  const replay = {
+    name: "recorded_result",
+    input: {
+      name: lookup.name,
+      input: { organization: "会社A", active: true },
+    },
+  };
+  const entry = Result.unwrap(
+    createEvaluationCaseRepository(db).create(null, {
+      name: "検証",
+      expected: "氏名",
+      snapshot: { ...snapshot, requiredTools: [read, lookup] },
+    }),
+  );
+  const calls = [
+    [read, replay],
+    [read],
+    [{ ...read, input: { path: "README.md" } }, replay],
+    [{ ...read, error: true }, replay],
+    [read, replay],
+  ];
+  let i = 0;
+  const runs = createEvaluationRuns({
+    repository: createEvaluationRunRepository(db),
+    generate: async () => ({
+      text: "人物A",
+      turns: 1,
+      usage: null,
+      toolCalls: calls[i++] ?? [],
+    }),
+    judge: async () => JSON.stringify({ passed: i !== 5, reason: "氏名" }),
+  });
+  Result.unwrap(runs.start(entry, ".", 5));
+  await waitFor(() => Result.unwrap(runs.list(entry.id))[0]?.status === "done");
+  const attempts = Result.unwrap(runs.list(entry.id))[0]?.attempts;
+  expect(attempts?.map((a) => "passed" in a && a.passed)).toEqual([
+    true,
+    false,
+    false,
+    false,
+    false,
+  ]);
+  expect(attempts?.[1]).toMatchObject({
+    llmPassed: true,
+    toolChecks: [
+      { passed: true },
+      { passed: false, reason: "呼び出されませんでした。" },
+    ],
+  });
+  expect(attempts?.[2]).toMatchObject({
+    toolChecks: [{ reason: "入力が一致しません。" }, { passed: true }],
+  });
+  expect(attempts?.[3]).toMatchObject({
+    toolChecks: [
+      { reason: "呼び出しがエラーになりました。" },
+      { passed: true },
+    ],
+  });
+});

@@ -135,7 +135,13 @@ export const createEvaluationRunRepository = (db: Db) => ({
         const createdAt = new Date();
         const revisions = entries.map(({ id, expected, snapshot }) => ({
           id,
-          expectedHash: createHash("sha256").update(expected).digest("hex"),
+          expectedHash: createHash("sha256")
+            .update(
+              snapshot.requiredTools?.length
+                ? JSON.stringify([expected, snapshot.requiredTools])
+                : expected,
+            )
+            .digest("hex"),
           agent: snapshot.context.agent,
           model: snapshot.context.model,
         }));

@@ -7,6 +7,7 @@ import type {
   EvaluationPlan,
 } from "../db/schema.ts";
 import {
+  checkRequiredTools,
   EVALUATION_JUDGE_MODEL,
   type EvaluationAttempt,
   type EvaluationGeneration,
@@ -136,7 +137,23 @@ export const createEvaluationRuns = ({
             const score = parseEvaluationScore(
               await judge(evaluationJudgePrompt(entry, answer), settings),
             );
-            attempt = { id, answer, ...score };
+            const toolChecks = checkRequiredTools(
+              entry.snapshot.requiredTools ?? [],
+              generation.toolCalls,
+            );
+            attempt = {
+              id,
+              answer,
+              ...score,
+              ...(toolChecks.length
+                ? {
+                    llmPassed: score.passed,
+                    toolChecks,
+                    passed:
+                      score.passed && toolChecks.every((check) => check.passed),
+                  }
+                : {}),
+            };
           } catch (cause) {
             const limit = isUsageLimit(cause);
             if (limit) stopped = true;

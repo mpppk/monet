@@ -58,12 +58,7 @@ const sourceFields = {
     .optional()
     .describe("質問の先頭の文"),
   name: z.string().trim().min(1).max(200),
-  expected: z
-    .string()
-    .trim()
-    .min(1)
-    .max(20000)
-    .describe("合格基準"),
+  expected: z.string().trim().min(1).max(20000).describe("合格基準"),
 };
 const sourceSchema = z.object(sourceFields);
 const saveFields = {

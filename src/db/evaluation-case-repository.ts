@@ -19,6 +19,14 @@ export const createEvaluationCaseRepository = (db: Db) => ({
           name: evaluationCases.name,
           manual: sql<number>`coalesce(json_extract(${evaluationCases.snapshot}, '$.manual'),0)`,
           expected: evaluationCases.expected,
+          requiredTools: sql<
+            string | null
+          >`json_extract(${evaluationCases.snapshot}, '$.requiredTools')`.mapWith(
+            (value: string) =>
+              JSON.parse(
+                value,
+              ) as import("../chat/evaluation-input.ts").ToolRequirement[],
+          ),
           agent: sql<AgentId>`json_extract(${evaluationCases.snapshot}, '$.context.agent')`,
           updatedAt: evaluationCases.updatedAt,
         })

@@ -31,6 +31,7 @@ import {
 import {
   customEvaluationInput,
   customizeEvaluation,
+  toolRequirements,
 } from "./chat/evaluation-input.ts";
 import {
   type EvaluationReplacement,
@@ -910,6 +911,7 @@ const routineServices = (context: RouterContext) => {
 };
 
 const evaluationInput = z.object({
+  requiredTools: toolRequirements.optional(),
   custom: customEvaluationInput.optional(),
   selection: selectionSchema.optional(),
   source: z.discriminatedUnion("kind", [
@@ -1106,6 +1108,12 @@ const evaluationSource = async (
   input: z.infer<typeof evaluationInput>,
 ) => {
   const raw = await rawEvaluationSource(context, input);
+  if (input.requiredTools !== undefined) {
+    raw.content.snapshot = {
+      ...raw.content.snapshot,
+      requiredTools: input.requiredTools,
+    };
+  }
   if (input.source.kind === "case" && !input.selection) return raw;
   const { snapshot } = selectEvaluationContent(
     raw.content.snapshot,
