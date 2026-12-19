@@ -1103,8 +1103,8 @@ export const App = ({ api }: { api: ApiClient }) => {
   const isThreadScreen = workspace !== undefined && !showWiki;
   // スレッド以外の画面（タスク一覧・タスク概要・Wiki など）へ移ったら、左ペインをスレッド一覧へ戻す（#863）
   useEffect(() => {
-    if (!isThreadScreen && selectedId === undefined) setSidebarGraphOpen(false);
-  }, [isThreadScreen, selectedId]);
+    if (!isThreadScreen) setSidebarGraphOpen(false);
+  }, [isThreadScreen]);
   /** タスクに所属している間はタスクの環境を使う。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {
     const environmentId =
@@ -1504,25 +1504,6 @@ export const App = ({ api }: { api: ApiClient }) => {
       });
     }
   };
-  const openEvaluation = (
-    environmentId: string | null,
-    setId = "",
-    results = false,
-  ) => {
-    if (!isMobileScreen()) setSidebarOpen(true);
-    navigate(evaluationPath(environmentId, setId, results), {
-      returnTo: evaluationList ? wikiState?.returnTo : path,
-    });
-  };
-  const openEvaluationSets = () =>
-    openEvaluation(
-      evaluationList
-        ? evaluationList.environmentId
-        : selectedChat
-          ? (environmentOf(selectedChat)?.id ?? null)
-          : (task?.environmentId ?? null),
-    );
-  const leaveEvaluation = () => navigate(wikiState?.returnTo ?? "/");
   const commands: CommandItem[] = [
     {
       id: "new-thread",
@@ -1827,10 +1808,18 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     {
       id: "evaluation-cases",
-      label: "評価セットを開く",
-      keywords: ["評価", "評価セット", "評価ケースを開く", "evals"],
+      label: "評価ケースを開く",
+      keywords: ["評価", "評価ケース", "evals"],
       icon: <MessageSquareText />,
-      run: openEvaluationSets,
+      run: () =>
+        navigate(
+          evaluationPath(
+            selectedChat === undefined
+              ? null
+              : (environmentOf(selectedChat)?.id ?? null),
+          ),
+          { returnTo: path },
+        ),
     },
     // 左ペインの保存済みの絞り込みの切り替え（#439）。フィルタパネルで選んだときと同じ処理で適用する
     ...savedFilterCommands(palette.filters, () => setSidebarOpen(true)),
@@ -2175,7 +2164,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetTask={setTask}
                   onSetAutoTerms={setAutoTerms}
                   onSetWikiMode={setWikiMode}
-                  onOpenEvaluationSets={openEvaluationSets}
+                  onOpenTaskList={() => navigate(TASK_LIST_PATH)}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
                   onOpenMobile={() => setMobileOpen(true)}
                   routines={routines}
@@ -2190,26 +2179,8 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onOpenTagSettings={() => setTagsOpen(true)}
                   onOpenUsage={() => setUsageOpen(true)}
                   onOpenRecommendationFeedback={() => openFeedbackList()}
-                  onOpenEvaluationCases={openEvaluation}
-                  evaluation={
-                    evaluationList && {
-                      results: evaluationList.results,
-                      leave: leaveEvaluation,
-                      showResults: () =>
-                        openEvaluation(
-                          evaluationList.environmentId,
-                          evaluationList.setId,
-                          true,
-                        ),
-                      graph: chatIdFromPath(wikiState?.returnTo ?? "")
-                        ? () => {
-                            leaveEvaluation();
-                            setSidebarOpen(true);
-                            setSidebarGraphOpen(true);
-                            setGraphOpenRequest((count) => count + 1);
-                          }
-                        : undefined,
-                    }
+                  onOpenEvaluationCases={(environmentId) =>
+                    navigate(evaluationPath(environmentId), { returnTo: path })
                   }
                   onSearch={searchChats}
                   onOpenSearchHit={openSearchHit}
@@ -2252,10 +2223,12 @@ export const App = ({ api }: { api: ApiClient }) => {
                     {...evaluationApis}
                     environments={environments}
                     onOpenSource={openSearchHit}
-                    onChange={openEvaluation}
-                    sidebarOpen={sidebarOpen}
-                    toggleSidebar={toggleSidebar}
-                    onClose={leaveEvaluation}
+                    onChange={(environment, set) =>
+                      navigate(evaluationPath(environment, set), {
+                        returnTo: wikiState?.returnTo,
+                      })
+                    }
+                    onClose={() => navigate(wikiState?.returnTo ?? "/")}
                   />
                 ) : (
                   <main
@@ -2458,7 +2431,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                           taskGroups={taskGroups}
                           graphOpenRequest={graphOpenRequest}
                           graphOpen={sidebarGraphOpen && !showWiki}
-                          onOpenEvaluation={openEvaluationSets}
                           onGraphOpenChange={(open) => {
                             if (open) setSidebarOpen(true);
                             setSidebarGraphOpen(open);
