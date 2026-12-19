@@ -1708,15 +1708,31 @@ const dragCardTo = async (page: Page, name: string, status: string) => {
   });
 };
 
-/** 左ペインの「設定」から、タスク一覧（カンバン）を開く（#538）。 */
+/** コマンドパレットからタスク一覧を開く（#946）。 */
 const openTaskList = async (page: Page) => {
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("カンバン");
+  await palette.getByRole("option", { name: "タスク一覧" }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+};
+
+test("設定から評価セット、コマンドパレットからカンバンを開ける（#946）", async ({
+  page,
+}) => {
+  await page.goto("/#token=e2e-token");
   await page
     .getByRole("complementary", { name: "サイドバー" })
     .getByRole("button", { name: "設定", exact: true })
     .click();
-  await page.getByRole("menuitem", { name: "タスク一覧" }).click();
-  await expect(page).toHaveURL(/\/tasks$/);
-};
+  await expect(page.getByRole("menuitem", { name: "タスク一覧" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("menuitem", { name: "評価セット" }).click();
+  await expect(page).toHaveURL(/\/evaluations\/-\/all$/);
+  await expect(page.getByRole("main", { name: "評価セット" })).toBeVisible();
+  await openTaskList(page);
+});
 
 /** 設定の「一般」を開く。 */
 const openGeneralSettings = async (page: Page) => {
@@ -8934,7 +8950,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "すべての回答を折りたたむ",
     "使用量",
     "推奨アクションのフィードバック",
-    "評価ケースを開く",
+    "評価セットを開く",
     "タスクのグルーピング 環境ごと",
   ]);
   await search.press("Escape");
@@ -14632,4 +14648,22 @@ test("起動時に最後のタスク、スレッド、操作したサイドチ�
   await page.goto("/");
   await expect.poll(saved).toBeNull();
   await expect(page).toHaveURL(/\/$/);
+});
+
+test("評価・分岐グラフ・スレッド一覧を切り替える（#947）", async ({ page }) => {
+  await open(page);
+  await newChat(page);
+  const url = page.url();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("評価に切り替え").click();
+  await button("分岐・経路グラフに切り替え").click();
+  await expect(page).toHaveURL(url);
+  await expect(page.locator("[data-sidebar-path-graph]")).toBeVisible();
+  await button("評価に切り替え").click();
+  await button("スレッド一覧に戻る").click();
+  await expect(page).toHaveURL(url);
+  await expect(
+    page.getByRole("navigation", { name: "スレッド一覧" }),
+  ).toBeVisible();
 });

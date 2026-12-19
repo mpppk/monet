@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Archive,
   ArchiveRestore,
+  ArrowLeft,
   BookOpen,
   Boxes,
   CalendarClock,
@@ -630,7 +631,7 @@ export const Sidebar = ({
   onSetWikiMode,
   onSetTaskEnvironment,
   onSetTaskAdditionalDirectories,
-  onOpenTaskList,
+  onOpenEvaluationSets,
   onOpenGeneralSettings,
   onOpenMobile,
   routines,
@@ -643,6 +644,7 @@ export const Sidebar = ({
   onSearch,
   onOpenSearchHit,
   request,
+  evaluation,
   graphOpen = false,
   graphSlotRef,
   canShowGraph = false,
@@ -734,7 +736,7 @@ export const Sidebar = ({
     taskId: string,
     directories: string[],
   ) => Promise<void>;
-  onOpenTaskList: () => void;
+  onOpenEvaluationSets: () => void;
   /** 設定の「タグ」を開く（#361）。 */
   onOpenTagSettings: () => void;
   /** 使用量の画面を開く（#489）。 */
@@ -757,6 +759,14 @@ export const Sidebar = ({
    */
   request?: SidebarRequest | undefined;
   /** 左ペインに分岐・経路グラフを表示しているか（#863）。 */
+  evaluation?:
+    | {
+        results: boolean;
+        leave: () => void;
+        showResults: () => void;
+        graph: (() => void) | undefined;
+      }
+    | undefined;
   graphOpen?: boolean | undefined;
   /** 分岐・経路グラフを差し込むコンテナの ref（#863）。 */
   graphSlotRef?: ((node: HTMLElement | null) => void) | undefined;
@@ -1602,7 +1612,56 @@ export const Sidebar = ({
         ref={graphSlotRef}
         className={graphOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}
       />
-      <div className={graphOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+      {evaluation && (
+        <nav aria-label="評価" className="flex flex-col gap-1 p-2">
+          <div className="flex items-center gap-1 mb-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="スレッド一覧に戻る"
+              title="スレッド一覧に戻る"
+              onClick={evaluation.leave}
+            >
+              <ArrowLeft />
+            </Button>
+            <h2 className="flex-1 text-sm font-semibold">評価</h2>
+            {evaluation.graph && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="分岐・経路グラフに切り替え"
+                title="分岐・経路グラフに切り替え"
+                onClick={evaluation.graph}
+              >
+                <Network />
+              </Button>
+            )}
+          </div>
+          <Button
+            variant={!evaluation.results ? "secondary" : "ghost"}
+            className="justify-start"
+            aria-current={!evaluation.results ? "page" : undefined}
+            onClick={onOpenEvaluationSets}
+          >
+            <FlaskConical />
+            評価セット
+          </Button>
+          <Button
+            variant={evaluation.results ? "secondary" : "ghost"}
+            className="justify-start"
+            aria-current={evaluation.results ? "page" : undefined}
+            onClick={evaluation.showResults}
+          >
+            <ChartColumn />
+            実行結果
+          </Button>
+        </nav>
+      )}
+      <div
+        className={
+          graphOpen || evaluation ? "hidden" : "flex min-h-0 flex-1 flex-col"
+        }
+      >
         <div className="relative flex items-center p-2">
           <div className="flex items-center">
             <Button
@@ -1637,6 +1696,15 @@ export const Sidebar = ({
               environments={environments}
               onChange={changeFilter}
             />
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="評価に切り替え"
+              title="評価に切り替え"
+              onClick={onOpenEvaluationSets}
+            >
+              <FlaskConical />
+            </Button>
             {canShowGraph && onOpenGraph !== undefined && (
               <Button
                 variant="ghost"
@@ -1655,9 +1723,9 @@ export const Sidebar = ({
               triggerClassName="size-9"
               items={[
                 {
-                  label: "タスク一覧",
+                  label: "評価セット",
                   icon: <LayoutList />,
-                  onSelect: onOpenTaskList,
+                  onSelect: onOpenEvaluationSets,
                 },
                 {
                   label: "新しい環境",
@@ -1881,7 +1949,7 @@ export const Sidebar = ({
                               icon={<Settings className="size-3.5" />}
                               items={[
                                 {
-                                  label: "評価ケース",
+                                  label: "評価セット",
                                   icon: <FlaskConical />,
                                   onSelect: () =>
                                     onOpenEvaluationCases(environment.id),
