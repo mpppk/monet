@@ -1504,6 +1504,15 @@ export const App = ({ api }: { api: ApiClient }) => {
       });
     }
   };
+  const openEvaluationSets = () =>
+    navigate(
+      evaluationPath(
+        selectedChat === undefined
+          ? null
+          : (environmentOf(selectedChat)?.id ?? null),
+      ),
+      { returnTo: path },
+    );
   const commands: CommandItem[] = [
     {
       id: "new-thread",
@@ -1809,17 +1818,9 @@ export const App = ({ api }: { api: ApiClient }) => {
     {
       id: "evaluation-cases",
       label: "評価ケースを開く",
-      keywords: ["評価", "評価ケース", "evals"],
+      keywords: ["評価", "評価セット", "評価ケース", "evals"],
       icon: <MessageSquareText />,
-      run: () =>
-        navigate(
-          evaluationPath(
-            selectedChat === undefined
-              ? null
-              : (environmentOf(selectedChat)?.id ?? null),
-          ),
-          { returnTo: path },
-        ),
+      run: openEvaluationSets,
     },
     // 左ペインの保存済みの絞り込みの切り替え（#439）。フィルタパネルで選んだときと同じ処理で適用する
     ...savedFilterCommands(palette.filters, () => setSidebarOpen(true)),
@@ -2164,7 +2165,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetTask={setTask}
                   onSetAutoTerms={setAutoTerms}
                   onSetWikiMode={setWikiMode}
-                  onOpenTaskList={() => navigate(TASK_LIST_PATH)}
+                  onOpenEvaluationSets={openEvaluationSets}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
                   onOpenMobile={() => setMobileOpen(true)}
                   routines={routines}
