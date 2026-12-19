@@ -7,6 +7,7 @@ import {
   toolRequirements,
 } from "../../chat/evaluation-input.ts";
 import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
+import type { Evaluator } from "../../chat/evaluator-config.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { AGENT_NAMES } from "./agent-picker.tsx";
@@ -23,6 +24,7 @@ import {
   type SetAction,
 } from "./evaluation-set-editor.tsx";
 import { EvaluationSourcePicker } from "./evaluation-source-picker.tsx";
+import { Evaluators } from "./evaluators.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
@@ -705,6 +707,8 @@ export const EvaluationCaseList = ({
   results,
   review,
   initialBatch,
+  evaluatorId,
+  openEvaluators,
   sidebarOpen,
   toggleSidebar,
   onChange,
@@ -720,6 +724,8 @@ export const EvaluationCaseList = ({
   results: boolean;
   review: boolean;
   initialBatch: string;
+  evaluatorId: string | undefined;
+  openEvaluators: (environmentId: string | null, id?: string) => void;
   sidebarOpen: boolean;
   toggleSidebar: () => void;
   onChange: (
@@ -748,6 +754,7 @@ export const EvaluationCaseList = ({
   const [error, setError] = useState<string>();
   const [openedId, setOpenedId] = useState<string>();
   const opened = items?.find((item) => item.id === openedId);
+  const [evaluators, setEvaluators] = useState<Evaluator[]>([]);
   const [sets, setSets] = useState<EvaluationSet[]>();
 
   const [action, setAction] = useState<SetAction>();
@@ -768,11 +775,13 @@ export const EvaluationCaseList = ({
     void Promise.all([
       api.list({ environmentId }),
       setsApi.list({ environmentId }),
+      api.evaluators({ environmentId }),
     ]).then(
-      ([list, groups]) => {
+      ([list, groups, values]) => {
         if (active) {
           setItems(list);
           setSets(groups);
+          setEvaluators(values);
         }
       },
       (cause) => {
@@ -831,6 +840,14 @@ export const EvaluationCaseList = ({
       clearInterval(timer);
     };
   }, [setId, setsApi, opened, batchStarting]);
+  const judgeCount =
+    1 +
+    evaluators.filter(
+      (e) =>
+        e.config.enabled &&
+        e.config.rule.kind === "judge" &&
+        current?.plan.evaluatorIds?.includes(e.id),
+    ).length;
   const planned =
     (visible?.filter(
       (item) =>
@@ -872,6 +889,7 @@ export const EvaluationCaseList = ({
     return (
       <EvaluationSetEditor
         action={action}
+        evaluators={evaluators}
         api={setsApi}
         current={current}
         items={items ?? []}
@@ -990,7 +1008,14 @@ export const EvaluationCaseList = ({
     const last = batches.find((batch) => batch.setId === group.id);
     return last && failedBatch(last);
   });
-  const title = review ? "レビュー" : results ? "実行結果" : "評価セット";
+  const title =
+    evaluatorId !== undefined
+      ? "評価器"
+      : review
+        ? "レビュー"
+        : results
+          ? "実行結果"
+          : "評価セット";
   const missing = setId !== "" && !current;
   return (
     <main
@@ -1033,7 +1058,10 @@ export const EvaluationCaseList = ({
                 value={environmentId ?? ""}
                 disabled={batchStarting}
                 onChange={(event) => {
-                  onChange(event.target.value || null, "", results, review);
+                  if (evaluatorId !== undefined)
+                    openEvaluators(event.target.value || null);
+                  else
+                    onChange(event.target.value || null, "", results, review);
                 }}
               >
                 <option value="">環境未設定</option>
@@ -1044,7 +1072,7 @@ export const EvaluationCaseList = ({
                 ))}
               </select>
             </label>
-            {results || review ? (
+            {evaluatorId !== undefined ? null : results || review ? (
               <>
                 <label className="grid gap-1.5 text-sm">
                   評価セット
@@ -1091,7 +1119,16 @@ export const EvaluationCaseList = ({
               {error}
             </p>
           )}
-          {missing ? (
+          {evaluatorId !== undefined ? (
+            <Evaluators
+              api={api}
+              values={evaluators}
+              environmentId={environmentId}
+              sets={sets ?? []}
+              change={setEvaluators}
+              initialId={evaluatorId}
+            />
+          ) : missing ? (
             <p>{sets ? "評価セットが見つかりません。" : "読み込み中…"}</p>
           ) : review ? (
             <ReviewQueue
@@ -1291,7 +1328,8 @@ export const EvaluationCaseList = ({
                             <br />
                           </>
                         )}
-                        AI 呼び出し予定　回答 {planned} 回・採点 {planned} 回
+                        AI 呼び出し予定　回答 {planned} 回・採点{" "}
+                        {planned * judgeCount} 回
                       </p>
                       <form
                         className="flex items-end gap-2"
@@ -1412,6 +1450,8 @@ export const EvaluationCaseList = ({
           <div className="p-4 border-l md:overflow-auto">
             <EvaluationRunDetails
               onEdit={() => setEditing(opened)}
+              evaluators={evaluators}
+              editEvaluator={(id) => openEvaluators(environmentId, id)}
               trialId={trialId}
               key={opened.id + (batchId ?? "") + (trialId ?? "")}
               batchId={batchId}

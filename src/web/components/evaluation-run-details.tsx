@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
+import type { Evaluator } from "../../chat/evaluator-config.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { TrialGrades } from "./evaluators.tsx";
 import { Button } from "./ui/button.tsx";
 
 type EvaluationApi = ApiClient["evaluationCases"];
@@ -14,6 +16,8 @@ export const EvaluationRunDetails = ({
   api,
   item,
   onEdit,
+  evaluators,
+  editEvaluator,
   onClose,
 }: {
   batchId?: string | undefined;
@@ -22,6 +26,8 @@ export const EvaluationRunDetails = ({
   api: EvaluationApi;
   item: Case;
   onEdit: () => void;
+  evaluators: Evaluator[];
+  editEvaluator: (id: string) => void;
   onClose: () => void;
 }) => {
   const [flagged, setFlagged] = useState<Set<string>>(new Set());
@@ -361,6 +367,16 @@ export const EvaluationRunDetails = ({
                               {attempt.answer}
                             </p>
                           </>
+                        )}
+                        {trial && attempt.answer && (
+                          <TrialGrades
+                            api={api}
+                            caseId={item.id}
+                            attemptId={trial.id}
+                            grades={trial.grades}
+                            evaluators={evaluators}
+                            edit={editEvaluator}
+                          />
                         )}
                         {trial && !trialId && (
                           <Button
