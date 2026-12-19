@@ -15,6 +15,8 @@ import {
   parseEvaluationScore,
 } from "./evaluation-replay.ts";
 import { evaluationVersion } from "./evaluation-version.ts";
+import { gradeEvaluator } from "./evaluator.ts";
+import type { Evaluator, EvaluatorGrade } from "./evaluator-config.ts";
 
 function isUsageLimit(error: unknown) {
   for (let depth = 0; depth < 5 && error; depth++) {
@@ -68,6 +70,15 @@ export const createEvaluationRuns = ({
     set?: { id: string; name: string; plan?: EvaluationPlan },
   ) => {
     const candidates = set?.plan?.candidates ?? [];
+    const ids = set?.plan?.evaluatorIds ?? [];
+    const active: Evaluator[] = [];
+    if (ids.length) {
+      const list = repository.evaluators(jobs[0]?.entry.environmentId ?? null);
+      if (Result.isFailure(list)) return list;
+      for (const { id, version, config } of list.value)
+        if (config.enabled && ids.includes(id))
+          active.push({ id, version, config });
+    }
     const count = requested * Math.max(1, candidates.length);
     const result = repository.reserve(
       jobs.map((job) => job.entry),
@@ -124,6 +135,7 @@ export const createEvaluationRuns = ({
             start = performance.now();
           let answer = "";
           let generation: EvaluationGeneration | undefined;
+          const grades: EvaluatorGrade[] = [];
           let attempt: EvaluationAttempt;
           try {
             const output = await generate(entry, cwd, candidate?.effort);
@@ -141,16 +153,32 @@ export const createEvaluationRuns = ({
               entry.snapshot.requiredTools ?? [],
               generation.toolCalls,
             );
+            for (const evaluator of active)
+              grades.push(
+                await gradeEvaluator(
+                  evaluator,
+                  {
+                    question: entry.snapshot.question.text,
+                    criteria: row.expected,
+                    answer,
+                    tools: generation.toolCalls,
+                  },
+                  settings,
+                  judge,
+                ),
+              );
             attempt = {
               id,
               answer,
               ...score,
-              ...(toolChecks.length
+              ...(toolChecks.length || grades.length
                 ? {
                     llmPassed: score.passed,
                     toolChecks,
                     passed:
-                      score.passed && toolChecks.every((check) => check.passed),
+                      score.passed &&
+                      toolChecks.every((check) => check.passed) &&
+                      grades.every((g) => g.passed),
                   }
                 : {}),
             };
@@ -181,6 +209,7 @@ export const createEvaluationRuns = ({
             revision,
             position,
             attempt,
+            grades,
           );
           if (Result.isFailure(saved)) {
             attempts.delete(position);
@@ -226,6 +255,33 @@ export const createEvaluationRuns = ({
       } finally {
         pendingQuestions.delete(id);
       }
+    },
+    evaluators: repository.evaluators,
+    saveEvaluator: repository.saveEvaluator,
+    async rescore(
+      entry: EvaluationCaseRow,
+      attemptId: string,
+      evaluatorId: string,
+    ) {
+      const input = Result.unwrap(repository.gradingInput(entry.id, attemptId));
+      const evaluator = Result.unwrap(
+        repository.evaluators(entry.environmentId),
+      ).find((e) => e.id === evaluatorId && e.config.enabled);
+      if (!input?.answer || !evaluator) return;
+      const { id, version, config } = evaluator;
+      const grade = await gradeEvaluator(
+        { id, version, config },
+        {
+          question: entry.snapshot.question.text,
+          criteria: input.criteria,
+          answer: input.answer,
+          tools: input.tools,
+        },
+        input,
+        judge,
+        true,
+      );
+      return Result.unwrap(repository.appendGrade(attemptId, grade))?.grades;
     },
     list: repository.list,
     batches: repository.batches,

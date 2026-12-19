@@ -202,6 +202,7 @@ import candidates from "./migrations/0073_evaluation_candidates.sql" with {
 import reviews from "./migrations/0074_evaluation_reviews.sql" with {
   type: "text",
 };
+import evaluators from "./migrations/0075_evaluators.sql" with { type: "text" };
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -295,6 +296,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0072_evaluation_followups", sql: followups },
   { name: "0073_evaluation_candidates", sql: candidates },
   { name: "0074_evaluation_reviews", sql: reviews },
+  { name: "0075_evaluators", sql: evaluators },
 ];
 
 /**
