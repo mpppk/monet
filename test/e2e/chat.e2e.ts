@@ -1708,31 +1708,15 @@ const dragCardTo = async (page: Page, name: string, status: string) => {
   });
 };
 
-/** コマンドパレットからタスク一覧を開く（#946）。 */
+/** 左ペインの「設定」から、タスク一覧（カンバン）を開く（#538）。 */
 const openTaskList = async (page: Page) => {
-  await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
-  await palette.getByRole("combobox").fill("カンバン");
-  await palette.getByRole("option", { name: "タスク一覧" }).click();
-  await expect(page).toHaveURL(/\/tasks$/);
-};
-
-test("設定から評価セット、コマンドパレットからカンバンを開ける（#946）", async ({
-  page,
-}) => {
-  await page.goto("/#token=e2e-token");
   await page
     .getByRole("complementary", { name: "サイドバー" })
     .getByRole("button", { name: "設定", exact: true })
     .click();
-  await expect(page.getByRole("menuitem", { name: "タスク一覧" })).toHaveCount(
-    0,
-  );
-  await page.getByRole("menuitem", { name: "評価セット" }).click();
-  await expect(page).toHaveURL(/\/evaluations\/-\/all$/);
-  await expect(page.getByRole("main", { name: "評価ケース" })).toBeVisible();
-  await openTaskList(page);
-});
+  await page.getByRole("menuitem", { name: "タスク一覧" }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+};
 
 /** 設定の「一般」を開く。 */
 const openGeneralSettings = async (page: Page) => {

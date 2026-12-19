@@ -630,7 +630,7 @@ export const Sidebar = ({
   onSetWikiMode,
   onSetTaskEnvironment,
   onSetTaskAdditionalDirectories,
-  onOpenEvaluationSets,
+  onOpenTaskList,
   onOpenGeneralSettings,
   onOpenMobile,
   routines,
@@ -734,7 +734,7 @@ export const Sidebar = ({
     taskId: string,
     directories: string[],
   ) => Promise<void>;
-  onOpenEvaluationSets: () => void;
+  onOpenTaskList: () => void;
   /** 設定の「タグ」を開く（#361）。 */
   onOpenTagSettings: () => void;
   /** 使用量の画面を開く（#489）。 */
@@ -1655,9 +1655,9 @@ export const Sidebar = ({
               triggerClassName="size-9"
               items={[
                 {
-                  label: "評価セット",
+                  label: "タスク一覧",
                   icon: <LayoutList />,
-                  onSelect: onOpenEvaluationSets,
+                  onSelect: onOpenTaskList,
                 },
                 {
                   label: "新しい環境",
