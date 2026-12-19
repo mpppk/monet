@@ -308,8 +308,35 @@ export const EvaluationRunDetails = ({
                               : "不合格"}
                         </summary>
                         <p className="mt-2 break-words whitespace-pre-wrap">
-                          {"error" in attempt ? attempt.error : attempt.reason}
+                          {"error" in attempt ? (
+                            attempt.error
+                          ) : (
+                            <>
+                              {attempt.llmPassed !== undefined && (
+                                <strong>
+                                  LLM の採点{" "}
+                                  {attempt.llmPassed ? "合格" : "不合格"} ・{" "}
+                                </strong>
+                              )}
+                              {attempt.reason}
+                            </>
+                          )}
                         </p>
+                        {"toolChecks" in attempt &&
+                          attempt.toolChecks?.map((check, i) => (
+                            <p
+                              // biome-ignore lint/suspicious/noArrayIndexKey: 保存済みの試行は条件の順序が変わらない
+                              key={`${check.name}-${i}`}
+                              className="mt-1 break-all"
+                            >
+                              必須条件 {i + 1} ・{" "}
+                              {check.passed ? "合格" : "不合格"} ・{" "}
+                              <code>
+                                {check.name} {JSON.stringify(check.input)}
+                              </code>{" "}
+                              ・ {check.reason}
+                            </p>
+                          ))}
                         {attempt.answer !== "" && (
                           <>
                             <p className="mt-2 font-medium">回答</p>

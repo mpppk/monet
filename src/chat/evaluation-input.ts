@@ -1,6 +1,16 @@
 import { z } from "zod";
 import type { EvaluationSnapshot } from "./evaluation-cases.ts";
 
+export const toolRequirements = z
+  .array(
+    z.object({
+      name: z.string().trim().min(1).max(200),
+      input: z.json(),
+    }),
+  )
+  .max(50);
+export type ToolRequirement = z.infer<typeof toolRequirements>[number];
+
 export const customEvaluationInput = z.object({
   history: z
     .array(

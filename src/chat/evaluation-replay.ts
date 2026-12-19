@@ -67,7 +67,14 @@ export type EvaluationGeneration = {
   sessionId?: string;
 };
 export type EvaluationAttempt =
-  | { id: string; answer: string; passed: boolean; reason: string }
+  | {
+      id: string;
+      answer: string;
+      passed: boolean;
+      reason: string;
+      llmPassed?: boolean;
+      toolChecks?: ReturnType<typeof checkRequiredTools>;
+    }
   | { id: string; answer: string; error: string };
 
 export const originalAnswerOf = (snapshot: EvaluationSnapshot) =>
@@ -116,6 +123,45 @@ const canonicalJson = (value: EvaluationJson): EvaluationJson => {
 
 const toolKey = (name: string, input: EvaluationJson | undefined) =>
   JSON.stringify([name, canonicalJson(input === undefined ? {} : input)]);
+
+const recordedInput = z.object({ name: z.string(), input: z.json() });
+
+// 元の記録は、試行中に recorded_result で取得した分だけ照合する。
+export function checkRequiredTools(
+  required: NonNullable<EvaluationSnapshot["requiredTools"]>,
+  calls: EvaluationCall[],
+) {
+  const observed = calls.flatMap((call) => {
+    const direct = { name: call.name, input: call.input, error: call.error };
+    if (call.name !== "recorded_result") return [direct];
+    const replay = recordedInput.safeParse(call.input);
+    return replay.success
+      ? [direct, { ...replay.data, error: call.error }]
+      : [direct];
+  });
+  return required.map(({ name, input }) => {
+    const named = observed.filter((call) => call.name === name);
+    const matches = named.filter((call) => {
+      const parsed = z.json().safeParse(call.input);
+      return (
+        parsed.success && toolKey(name, parsed.data) === toolKey(name, input)
+      );
+    });
+    const passed = matches.some((call) => !call.error);
+    return {
+      name,
+      input,
+      passed,
+      reason: passed
+        ? "指定した入力で成功しました。"
+        : !named.length
+          ? "呼び出されませんでした。"
+          : !matches.length
+            ? "入力が一致しません。"
+            : "呼び出しがエラーになりました。",
+    };
+  });
+}
 
 export const recordedEvaluationTools = (snapshot: EvaluationSnapshot) => {
   const recordings = new Map<string, { text: string; error: boolean }[]>();
