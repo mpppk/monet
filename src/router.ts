@@ -4154,37 +4154,6 @@ export const router = {
       }),
   },
   evaluationCases: {
-    reviews: base
-      .input(z.object({ environmentId: z.string().nullable() }))
-      .handler(({ context, input }) =>
-        unwrapForOrpc(
-          requireEvaluationRuns(context).reviews(input.environmentId),
-          ERROR_CODES,
-        ),
-      ),
-    flag: base
-      .input(z.object({ attemptId: z.string().min(1) }))
-      .handler(({ context, input }) =>
-        unwrapForOrpc(
-          requireEvaluationRuns(context).flag(input.attemptId),
-          ERROR_CODES,
-        ),
-      ),
-    saveReview: base
-      .input(
-        z.object({
-          attemptId: z.string().min(1),
-          passed: z.boolean().nullable(),
-          comment: z.string().max(4000),
-          reviewed: z.boolean(),
-        }),
-      )
-      .handler(({ context, input }) =>
-        unwrapForOrpc(
-          requireEvaluationRuns(context).saveReview(input),
-          ERROR_CODES,
-        ),
-      ),
     ask: base
       .input(
         z.object({

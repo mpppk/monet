@@ -1398,15 +1398,3 @@ export const evaluationScores = sqliteTable("evaluation_scores", {
   reason: text("reason").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 });
-
-// AI の採点・集計を変えず、試行ごとに本人のレビューを残す。
-export const evaluationReviews = sqliteTable("evaluation_reviews", {
-  attemptId: text("attempt_id")
-    .primaryKey()
-    .references(() => evaluationAttempts.id, { onDelete: "cascade" }),
-  flagged: integer("flagged", { mode: "boolean" }).notNull().default(false),
-  reviewed: integer("reviewed", { mode: "boolean" }).notNull().default(false),
-  passed: integer("passed", { mode: "boolean" }),
-  comment: text("comment").notNull().default(""),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-});
