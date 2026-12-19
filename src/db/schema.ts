@@ -14,10 +14,6 @@ import type {
   EvaluationCall,
 } from "../chat/evaluation-replay.ts";
 import type { EvaluationVersion } from "../chat/evaluation-version.ts";
-import type {
-  EvaluatorConfig,
-  EvaluatorGrade,
-} from "../chat/evaluator-config.ts";
 import {
   ROUTINE_FREQUENCIES,
   ROUTINE_MODES,
@@ -1241,7 +1237,6 @@ export type EvaluationCandidate = {
   effort: "default" | "low" | "medium" | "high" | "xhigh";
 };
 export type EvaluationPlan = {
-  evaluatorIds?: string[] | undefined;
   candidates: EvaluationCandidate[];
   minRate: number | null;
   concurrency: number;
@@ -1369,10 +1364,6 @@ export const mobileDevices = sqliteTable("mobile_devices", {
   lastSeen: integer("last_seen").notNull(),
 });
 export const evaluationAttempts = sqliteTable("evaluation_attempts", {
-  grades: text("grades", { mode: "json" })
-    .$type<EvaluatorGrade[]>()
-    .notNull()
-    .default([]),
   id: text("id").primaryKey(),
   runId: text("run_id")
     .references(() => evaluationRuns.id, { onDelete: "cascade" })
@@ -1418,12 +1409,4 @@ export const evaluationReviews = sqliteTable("evaluation_reviews", {
   passed: integer("passed", { mode: "boolean" }),
   comment: text("comment").notNull().default(""),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-});
-export const evaluators = sqliteTable("evaluators", {
-  id: text("id").primaryKey(),
-  environmentId: text("environment_id").references(() => environments.id, {
-    onDelete: "set null",
-  }),
-  version: integer("version").notNull(),
-  config: text("config", { mode: "json" }).$type<EvaluatorConfig>().notNull(),
 });

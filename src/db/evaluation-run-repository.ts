@@ -6,10 +6,6 @@ import type {
   EvaluationGeneration,
 } from "../chat/evaluation-replay.ts";
 import type { EvaluationVersion } from "../chat/evaluation-version.ts";
-import type {
-  EvaluatorConfig,
-  EvaluatorGrade,
-} from "../chat/evaluator-config.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
@@ -18,7 +14,6 @@ import {
   type EvaluationJudge,
   type EvaluationPlan,
   evaluationRuns,
-  evaluators,
   evaluationReviews as reviews,
   evaluationScores as scores,
   evaluationAttempts as trialsTable,
@@ -46,79 +41,6 @@ function finishBatch(tx: Pick<Db, "select" | "update">, batchId: string) {
 }
 
 export const createEvaluationRunRepository = (db: Db) => ({
-  evaluators: (environmentId: string | null) =>
-    run(() =>
-      db
-        .select()
-        .from(evaluators)
-        .where(
-          environmentId === null
-            ? isNull(evaluators.environmentId)
-            : eq(evaluators.environmentId, environmentId),
-        )
-        .orderBy(evaluators.id)
-        .all(),
-    ),
-  saveEvaluator: (
-    environmentId: string | null,
-    config: EvaluatorConfig,
-    existing?: { id: string; version: number },
-  ) =>
-    run(() =>
-      existing
-        ? db
-            .update(evaluators)
-            .set({ config, version: existing.version + 1 })
-            .where(
-              and(
-                eq(evaluators.id, existing.id),
-                eq(evaluators.version, existing.version),
-                environmentId === null
-                  ? isNull(evaluators.environmentId)
-                  : eq(evaluators.environmentId, environmentId),
-              ),
-            )
-            .returning()
-            .get()
-        : db
-            .insert(evaluators)
-            .values({
-              id: crypto.randomUUID(),
-              environmentId,
-              config,
-              version: 1,
-            })
-            .returning()
-            .get(),
-    ),
-  gradingInput: (caseId: string, attemptId: string) =>
-    run(() =>
-      db
-        .select({
-          answer: trialsTable.answer,
-          tools: trialsTable.toolCalls,
-          criteria: evaluationRuns.expected,
-          judgeAgent: evaluationRuns.judgeAgent,
-          judgeModel: evaluationRuns.judgeModel,
-        })
-        .from(trialsTable)
-        .innerJoin(evaluationRuns, eq(evaluationRuns.id, trialsTable.runId))
-        .where(
-          and(eq(evaluationRuns.caseId, caseId), eq(trialsTable.id, attemptId)),
-        )
-        .get(),
-    ),
-  appendGrade: (attemptId: string, grade: EvaluatorGrade) =>
-    run(() =>
-      db
-        .update(trialsTable)
-        .set({
-          grades: sql`json_insert(${trialsTable.grades}, '$[#]',json(${JSON.stringify(grade)}))`,
-        })
-        .where(eq(trialsTable.id, attemptId))
-        .returning({ grades: trialsTable.grades })
-        .get(),
-    ),
   reviews: (environmentId: string | null) =>
     run(() =>
       db
@@ -344,7 +266,6 @@ export const createEvaluationRunRepository = (db: Db) => ({
     version: EvaluationVersion | null,
     position = attempts.length - 1,
     attempt = attempts.at(-1),
-    grades: EvaluatorGrade[] = [],
   ) =>
     run(() =>
       db.transaction((tx) => {
@@ -353,7 +274,6 @@ export const createEvaluationRunRepository = (db: Db) => ({
         tx.insert(trialsTable)
           .values({
             id: attempt.id,
-            grades,
             position,
             runId: row.id,
             agent: entry.snapshot.context.agent,
@@ -443,7 +363,6 @@ export const createEvaluationRunRepository = (db: Db) => ({
       db
         .select({
           id: trialsTable.id,
-          grades: trialsTable.grades,
           flagged:
             sql<boolean>`exists(select 1 from evaluation_reviews where attempt_id = ${trialsTable.id} and flagged=1)`.mapWith(
               Boolean,

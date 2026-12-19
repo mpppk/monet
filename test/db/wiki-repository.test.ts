@@ -300,7 +300,6 @@ test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持
     "0072_evaluation_followups",
     "0073_evaluation_candidates",
     "0074_evaluation_reviews",
-    "0075_evaluators",
   ]);
   const db = drizzle(sqlite, { schema });
   const repoTasks = createTaskRepository(db);
