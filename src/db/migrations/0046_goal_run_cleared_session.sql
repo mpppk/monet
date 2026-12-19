@@ -1,1 +1,0 @@
-ALTER TABLE `goal_runs` ADD `cleared_session_id` text;
