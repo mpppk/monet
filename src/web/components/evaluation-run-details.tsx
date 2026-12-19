@@ -9,6 +9,7 @@ type Case = Awaited<ReturnType<EvaluationApi["list"]>>[number];
 
 export const EvaluationRunDetails = ({
   batchId,
+  trialId,
   onOpenSource,
   api,
   item,
@@ -16,12 +17,14 @@ export const EvaluationRunDetails = ({
   onClose,
 }: {
   batchId?: string | undefined;
+  trialId?: string | undefined;
   onOpenSource: (chatId: string, answerId: string) => void;
   api: EvaluationApi;
   item: Case;
   onEdit: () => void;
   onClose: () => void;
 }) => {
+  const [flagged, setFlagged] = useState<Set<string>>(new Set());
   const [history, setHistory] = useState<History>();
   const [error, setError] = useState<string>();
   const [count, setCount] = useState("3");
@@ -118,7 +121,7 @@ export const EvaluationRunDetails = ({
         )
       )}
       {history !== undefined && (
-        <details className="rounded-md border p-3 text-sm">
+        <details open={!!trialId} className="rounded-md border p-3 text-sm">
           <summary className="cursor-pointer">保存した質問と回答</summary>
           {history.prior.length > 0 && (
             <>
@@ -302,6 +305,8 @@ export const EvaluationRunDetails = ({
                     </p>
                   )}
                   {run.attempts.map((attempt, index) => {
+                    if (trialId && attempt.id !== trialId && !started)
+                      return null;
                     const trial = history.trialDetails.find(
                       (t) => t.id === attempt.id,
                     );
@@ -356,6 +361,25 @@ export const EvaluationRunDetails = ({
                               {attempt.answer}
                             </p>
                           </>
+                        )}
+                        {trial && !trialId && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={trial.flagged || flagged.has(trial.id)}
+                            onClick={async () => {
+                              try {
+                                await api.flag({ attemptId: trial.id });
+                                setFlagged((old) => new Set(old).add(trial.id));
+                              } catch {
+                                setError("レビューに登録できませんでした。");
+                              }
+                            }}
+                          >
+                            {trial.flagged || flagged.has(trial.id)
+                              ? "レビューに登録済み"
+                              : "レビューに登録"}
+                          </Button>
                         )}
                         {trial && (
                           <>

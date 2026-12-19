@@ -762,6 +762,8 @@ export const Sidebar = ({
   evaluation?:
     | {
         results: boolean;
+        review: boolean;
+        showReview: () => void;
         leave: () => void;
         showResults: () => void;
         graph: (() => void) | undefined;
@@ -1639,9 +1641,13 @@ export const Sidebar = ({
             )}
           </div>
           <Button
-            variant={!evaluation.results ? "secondary" : "ghost"}
+            variant={
+              !evaluation.results && !evaluation.review ? "secondary" : "ghost"
+            }
             className="justify-start"
-            aria-current={!evaluation.results ? "page" : undefined}
+            aria-current={
+              !evaluation.results && !evaluation.review ? "page" : undefined
+            }
             onClick={onOpenEvaluationSets}
           >
             <FlaskConical />
@@ -1655,6 +1661,15 @@ export const Sidebar = ({
           >
             <ChartColumn />
             実行結果
+          </Button>
+          <Button
+            variant={evaluation.review ? "secondary" : "ghost"}
+            className="justify-start"
+            aria-current={evaluation.review ? "page" : undefined}
+            onClick={evaluation.showReview}
+          >
+            <CheckCheck />
+            レビュー
           </Button>
         </nav>
       )}

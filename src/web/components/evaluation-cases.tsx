@@ -15,6 +15,7 @@ import {
   EvaluationHistory,
   failedBatch,
 } from "./evaluation-history.tsx";
+import { ReviewQueue } from "./evaluation-review.tsx";
 import { EvaluationRunDetails } from "./evaluation-run-details.tsx";
 import {
   type EvaluationSet,
@@ -702,6 +703,8 @@ export const EvaluationCaseList = ({
   environmentId,
   setId,
   results,
+  review,
+  initialBatch,
   sidebarOpen,
   toggleSidebar,
   onChange,
@@ -715,9 +718,17 @@ export const EvaluationCaseList = ({
   environmentId: string | null;
   setId: string;
   results: boolean;
+  review: boolean;
+  initialBatch: string;
   sidebarOpen: boolean;
   toggleSidebar: () => void;
-  onChange: (env: string | null, set: string, results?: boolean) => void;
+  onChange: (
+    env: string | null,
+    set: string,
+    results?: boolean,
+    review?: boolean,
+    initialBatch?: string,
+  ) => void;
   batchesApi: ApiClient["evaluationBatches"];
   onClose: () => void;
 }) => {
@@ -726,6 +737,7 @@ export const EvaluationCaseList = ({
   const [showAll, setShowAll] = useState(false);
   const [failFilter, setFailFilter] = useState(false);
   const [batches, setBatches] = useState<Batch[]>([]);
+  const [trialId, setTrialId] = useState<string>();
   const [batchId, setBatchId] = useState<string>();
 
   const [items, setItems] = useState<EvaluationCase[]>();
@@ -978,7 +990,7 @@ export const EvaluationCaseList = ({
     const last = batches.find((batch) => batch.setId === group.id);
     return last && failedBatch(last);
   });
-  const title = results ? "実行結果" : "評価セット";
+  const title = review ? "レビュー" : results ? "実行結果" : "評価セット";
   const missing = setId !== "" && !current;
   return (
     <main
@@ -1021,7 +1033,7 @@ export const EvaluationCaseList = ({
                 value={environmentId ?? ""}
                 disabled={batchStarting}
                 onChange={(event) => {
-                  onChange(event.target.value || null, "", results);
+                  onChange(event.target.value || null, "", results, review);
                 }}
               >
                 <option value="">環境未設定</option>
@@ -1032,7 +1044,7 @@ export const EvaluationCaseList = ({
                 ))}
               </select>
             </label>
-            {results ? (
+            {results || review ? (
               <>
                 <label className="grid gap-1.5 text-sm">
                   評価セット
@@ -1040,7 +1052,7 @@ export const EvaluationCaseList = ({
                     className="rounded-md border bg-background px-3 py-2 max-w-64"
                     value={setId}
                     onChange={(e) =>
-                      onChange(environmentId, e.target.value, true)
+                      onChange(environmentId, e.target.value, results, review)
                     }
                   >
                     <option value="">すべてのセット</option>
@@ -1081,8 +1093,33 @@ export const EvaluationCaseList = ({
           )}
           {missing ? (
             <p>{sets ? "評価セットが見つかりません。" : "読み込み中…"}</p>
+          ) : review ? (
+            <ReviewQueue
+              environmentId={environmentId}
+              api={api}
+              batches={batches}
+              setId={setId}
+              items={items ?? []}
+              openSet={setSetId}
+              selected={trialId}
+              openResult={(batch) =>
+                onChange(
+                  environmentId,
+                  batch.setId ?? "",
+                  true,
+                  false,
+                  batch.id,
+                )
+              }
+              open={(id, batch, trial) => {
+                setOpenedId(id);
+                setBatchId(batch);
+                setTrialId(trial);
+              }}
+            />
           ) : results ? (
             <EvaluationHistory
+              initialBatch={initialBatch}
               sets={sets ?? []}
               openSet={setSetId}
               api={batchesApi}
@@ -1375,12 +1412,16 @@ export const EvaluationCaseList = ({
           <div className="p-4 border-l md:overflow-auto">
             <EvaluationRunDetails
               onEdit={() => setEditing(opened)}
-              key={opened.id + (batchId ?? "")}
+              trialId={trialId}
+              key={opened.id + (batchId ?? "") + (trialId ?? "")}
               batchId={batchId}
               onOpenSource={onOpenSource}
               api={api}
               item={opened}
-              onClose={() => setOpenedId(undefined)}
+              onClose={() => {
+                setOpenedId(undefined);
+                setTrialId(undefined);
+              }}
             />
           </div>
         )}

@@ -14,6 +14,7 @@ import {
   type EvaluationJudge,
   type EvaluationPlan,
   evaluationRuns,
+  evaluationReviews as reviews,
   evaluationScores as scores,
   evaluationAttempts as trialsTable,
 } from "./schema.ts";
@@ -40,6 +41,68 @@ function finishBatch(tx: Pick<Db, "select" | "update">, batchId: string) {
 }
 
 export const createEvaluationRunRepository = (db: Db) => ({
+  reviews: (environmentId: string | null) =>
+    run(() =>
+      db
+        .select({
+          id: trialsTable.id,
+          position: trialsTable.position,
+          model: trialsTable.model,
+          caseId: evaluationRuns.caseId,
+          batchId: batches.id,
+          error: sql<boolean>`${trialsTable.error} is not null`.mapWith(
+            Boolean,
+          ),
+          passed: scores.passed,
+          review: reviews,
+        })
+        .from(trialsTable)
+        .innerJoin(evaluationRuns, eq(evaluationRuns.id, trialsTable.runId))
+        .innerJoin(batches, eq(batches.id, evaluationRuns.batchId))
+        .leftJoin(scores, eq(scores.attemptId, trialsTable.id))
+        .leftJoin(reviews, eq(reviews.attemptId, trialsTable.id))
+        .where(
+          environmentId === null
+            ? isNull(batches.environmentId)
+            : eq(batches.environmentId, environmentId),
+        )
+        .orderBy(
+          desc(batches.createdAt),
+          desc(batches.id),
+          trialsTable.position,
+        )
+        .all(),
+    ),
+  flag: (attemptId: string) =>
+    run(() =>
+      db
+        .insert(reviews)
+        .values({ attemptId, flagged: true, updatedAt: new Date() })
+        .onConflictDoUpdate({
+          target: reviews.attemptId,
+          set: { flagged: true, updatedAt: new Date() },
+        })
+        .returning()
+        .get(),
+    ),
+  saveReview: ({
+    attemptId,
+    ...input
+  }: {
+    attemptId: string;
+    passed: boolean | null;
+    comment: string;
+    reviewed: boolean;
+  }) =>
+    run(() => {
+      const values = { ...input, updatedAt: new Date() };
+      return db
+        .insert(reviews)
+        .values({ attemptId, ...values })
+        .onConflictDoUpdate({ target: reviews.attemptId, set: values })
+        .returning()
+        .get();
+    }),
   batches: (environmentId: string | null) =>
     run(() => {
       const scope =
@@ -300,6 +363,10 @@ export const createEvaluationRunRepository = (db: Db) => ({
       db
         .select({
           id: trialsTable.id,
+          flagged:
+            sql<boolean>`exists(select 1 from evaluation_reviews where attempt_id = ${trialsTable.id} and flagged=1)`.mapWith(
+              Boolean,
+            ),
           model: trialsTable.model,
           agent: trialsTable.agent,
           followups: trialsTable.followups,

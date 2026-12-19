@@ -22,6 +22,7 @@ function version(batch: Batch) {
 }
 export function EvaluationHistory({
   batches,
+  initialBatch,
   sets,
   openSet,
   api,
@@ -31,11 +32,12 @@ export function EvaluationHistory({
   sets: { id: string; name: string }[];
   openSet: (id: string) => void;
   batches: Batch[];
+  initialBatch: string;
   api: ApiClient["evaluationBatches"];
   items: { id: string; name: string }[];
   open: (caseId: string, batchId: string) => void;
 }) {
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState<string>(initialBatch);
   const current = batches.find((b) => b.id === selected);
   const sourceSet = sets.find((s) => s.id === current?.setId);
   return (

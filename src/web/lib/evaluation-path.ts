@@ -2,15 +2,22 @@ export const evaluationPath = (
   environmentId: string | null,
   setId = "",
   results = false,
+  review = false,
+  initialBatch = "",
 ) =>
-  `/evaluations/${environmentId ?? "-"}/${setId || "all"}${results ? "/results" : ""}`;
+  `/evaluations/${environmentId ?? "-"}/${setId || "all"}${review ? "/review" : results ? "/results" : ""}${initialBatch ? "/" + initialBatch : ""}`;
 
 export function evaluationRoute(path: string) {
-  const match = /^\/evaluations\/([\w-]+)\/([\w-]+)(\/results)?$/.exec(path);
+  const match =
+    /^\/evaluations\/([\w-]+)\/([\w-]+)(?:\/(results|review)(?:\/([\w-]+))?)?$/.exec(
+      path,
+    );
   if (!match?.[1] || !match[2]) return undefined;
   return {
     environmentId: match[1] === "-" ? null : match[1],
     setId: match[2] === "all" ? "" : match[2],
-    results: Boolean(match[3]),
+    results: match[3] === "results",
+    review: match[3] === "review",
+    initialBatch: match[4] ?? "",
   };
 }

@@ -1508,11 +1508,16 @@ export const App = ({ api }: { api: ApiClient }) => {
     environmentId: string | null,
     setId = "",
     results = false,
+    review = false,
+    initialBatch = "",
   ) => {
     if (!isMobileScreen()) setSidebarOpen(true);
-    navigate(evaluationPath(environmentId, setId, results), {
-      returnTo: evaluationList ? wikiState?.returnTo : path,
-    });
+    navigate(
+      evaluationPath(environmentId, setId, results, review, initialBatch),
+      {
+        returnTo: evaluationList ? wikiState?.returnTo : path,
+      },
+    );
   };
   const openEvaluationSets = () =>
     openEvaluation(
@@ -2194,6 +2199,14 @@ export const App = ({ api }: { api: ApiClient }) => {
                   evaluation={
                     evaluationList && {
                       results: evaluationList.results,
+                      review: evaluationList.review,
+                      showReview: () =>
+                        openEvaluation(
+                          evaluationList.environmentId,
+                          "",
+                          false,
+                          true,
+                        ),
                       leave: leaveEvaluation,
                       showResults: () =>
                         openEvaluation(
