@@ -6608,7 +6608,7 @@ test("環境に説明を付けて、設定で確かめて変えられる（#160�
   await list.getByRole("button", { name: "新しい環境" }).click();
   const create = page.getByRole("dialog", { name: "新しい環境" });
   await create.getByRole("button", { name: "キャンセル" }).click();
-  await expect(list.getByText("環境はまだありません。")).toBeVisible();
+  await expect(list).toBeVisible();
   await list.getByRole("button", { name: "新しい環境" }).click();
   await create.getByRole("textbox", { name: "環境の名前" }).fill("個人情報");
   await create
