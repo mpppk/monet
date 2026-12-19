@@ -45,6 +45,7 @@ import {
   selectEvaluationContent,
   selectionSchema,
 } from "./chat/evaluation-selection.ts";
+import { evaluatorConfig } from "./chat/evaluator-config.ts";
 import {
   geminiMessage,
   geminiQuestionOf,
@@ -1435,6 +1436,7 @@ const evaluationSetSettings = z
     defaultRepeat: evaluationRunCount,
     plan: z
       .object({
+        evaluatorIds: z.array(z.string().min(1)).max(30).optional(),
         candidates: z
           .array(
             z.object({
@@ -4154,6 +4156,63 @@ export const router = {
       }),
   },
   evaluationCases: {
+    evaluators: base
+      .input(z.object({ environmentId: z.string().nullable() }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          requireEvaluationRuns(context).evaluators(input.environmentId),
+          ERROR_CODES,
+        ),
+      ),
+    saveEvaluator: base
+      .input(
+        z.object({
+          environmentId: z.string().nullable(),
+          config: evaluatorConfig,
+          existing: z
+            .object({
+              id: z.string().min(1),
+              version: z.number().int().positive(),
+            })
+            .optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const value = await unwrapForOrpc(
+          requireEvaluationRuns(context).saveEvaluator(
+            input.environmentId,
+            input.config,
+            input.existing,
+          ),
+          ERROR_CODES,
+        );
+        if (!value)
+          throw new ORPCError("CONFLICT", {
+            message: "評価器が更新されています。開き直してください。",
+          });
+        return value;
+      }),
+    rescore: base
+      .input(
+        z.object({
+          caseId: z.string(),
+          attemptId: z.string(),
+          evaluatorId: z.string(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const entry = await requireEvaluationCase(context, input.caseId);
+        const grades = await requireEvaluationRuns(context).rescore(
+          entry,
+          input.attemptId,
+          input.evaluatorId,
+        );
+        if (!grades)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "回答または有効な評価器が見つかりません。",
+          });
+        return grades;
+      }),
     reviews: base
       .input(z.object({ environmentId: z.string().nullable() }))
       .handler(({ context, input }) =>

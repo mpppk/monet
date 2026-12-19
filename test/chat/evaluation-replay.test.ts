@@ -566,3 +566,116 @@ test("同じ回答でも試行の成功記録と LLM の両方が合格に必要
     ],
   });
 });
+
+test("共通評価器の版を固定し、再採点は回答と最初の判定を変えない (#949)", async () => {
+  const { db } = Result.unwrap(openDatabase(":memory:"));
+  const cases = createEvaluationCaseRepository(db);
+  const entry = Result.unwrap(
+    cases.create(null, { name: "確認", expected: "氏名", snapshot }),
+  );
+  const repository = createEvaluationRunRepository(db);
+  let calls = 0;
+  const prompts: string[] = [];
+  const runs = createEvaluationRuns({
+    repository,
+    generate: async () => {
+      calls++;
+      return {
+        text: '{"name":"人物A"}',
+        turns: 1,
+        usage: null,
+        toolCalls: [{ name: "Read", input: { path: "test" } }],
+      };
+    },
+    judge: async (prompt) => {
+      prompts.push(prompt);
+      return JSON.stringify({ passed: true, reason: "一致" });
+    },
+  });
+  const config = {
+    name: "敬称",
+    description: "",
+    enabled: true,
+    rule: { kind: "contains" as const, text: "様" },
+  };
+  const initial = Result.unwrap(runs.saveEvaluator(null, config));
+  const ai = Result.unwrap(
+    runs.saveEvaluator(null, {
+      ...config,
+      name: "個人名",
+      rule: { kind: "judge", instruction: "氏名を確認" },
+    }),
+  );
+  const json = Result.unwrap(
+    runs.saveEvaluator(null, {
+      ...config,
+      rule: { kind: "json", keys: ["name"] },
+    }),
+  );
+  const tools = Result.unwrap(
+    runs.saveEvaluator(null, {
+      ...config,
+      rule: {
+        kind: "tools",
+        requirements: [{ name: "Read", input: { path: "test" } }],
+      },
+    }),
+  );
+  const settings = { judgeAgent: "claude-code" as const, judgeModel: "haiku" };
+  const plan = {
+    candidates: [],
+    minRate: null,
+    concurrency: 1,
+    evaluatorIds: [initial.id, ai.id, json.id, tools.id],
+  };
+  for (const name of ["顧客対応", "返信"]) {
+    const set = Result.unwrap(
+      cases.sets.create({
+        name,
+        environmentId: null,
+        description: "",
+        defaultRepeat: 1,
+        ...settings,
+        plan,
+      }),
+    );
+    Result.unwrap(runs.startMany([{ entry, cwd: "." }], 1, settings, set));
+    await waitFor(() =>
+      Result.unwrap(runs.list(entry.id)).every((r) => r.status === "done"),
+    );
+  }
+  expect(calls).toBe(2);
+  expect(prompts.filter((p) => p.includes("氏名を確認"))).toHaveLength(2);
+  const trials = Result.unwrap(runs.trialDetails(entry.id));
+  expect(trials).toHaveLength(2);
+  const trial = trials[0];
+  if (!trial) throw new Error();
+  expect(trial.grades).toHaveLength(4);
+  expect(
+    trial.grades.filter((g) => !g.passed).map((g) => g.evaluator.id),
+  ).toEqual([initial.id]);
+  const updated = Result.unwrap(
+    runs.saveEvaluator(
+      null,
+      { ...config, rule: { kind: "contains", text: "人物A" } },
+      initial,
+    ),
+  );
+  expect(updated.version).toBe(2);
+  const grades = await runs.rescore(entry, trial.id, initial.id);
+  expect(grades?.at(-1)).toMatchObject({
+    passed: true,
+    rescored: true,
+    evaluator: { version: 2 },
+  });
+  expect(grades?.slice(0, 4)).toEqual(trial.grades);
+  expect(calls).toBe(2);
+  expect(Result.unwrap(runs.list(entry.id))[0]?.attempts[0]).toMatchObject({
+    passed: false,
+    llmPassed: true,
+  });
+  Result.unwrap(
+    runs.saveEvaluator(null, { ...config, enabled: false }, updated),
+  );
+  expect(await runs.rescore(entry, trial.id, initial.id)).toBeUndefined();
+});

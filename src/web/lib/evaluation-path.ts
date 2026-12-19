@@ -9,7 +9,7 @@ export const evaluationPath = (
 
 export function evaluationRoute(path: string) {
   const match =
-    /^\/evaluations\/([\w-]+)\/([\w-]+)(?:\/(results|review)(?:\/([\w-]+))?)?$/.exec(
+    /^\/evaluations\/([\w-]+)\/([\w-]+)(?:\/(results|review|evaluators)(?:\/([\w-]+))?)?$/.exec(
       path,
     );
   if (!match?.[1] || !match[2]) return undefined;
@@ -18,6 +18,7 @@ export function evaluationRoute(path: string) {
     setId: match[2] === "all" ? "" : match[2],
     results: match[3] === "results",
     review: match[3] === "review",
-    initialBatch: match[4] ?? "",
+    initialBatch: match[3] === "results" ? (match[4] ?? "") : "",
+    evaluatorId: match[3] === "evaluators" ? (match[4] ?? "") : undefined,
   };
 }

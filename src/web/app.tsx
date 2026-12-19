@@ -1519,6 +1519,11 @@ export const App = ({ api }: { api: ApiClient }) => {
       },
     );
   };
+  const openEvaluators = (environmentId: string | null, id = "") =>
+    navigate(
+      `${evaluationPath(environmentId)}/evaluators${id ? `/${id}` : ""}`,
+      { returnTo: wikiState?.returnTo },
+    );
   const openEvaluationSets = () =>
     openEvaluation(
       evaluationList
@@ -2200,6 +2205,9 @@ export const App = ({ api }: { api: ApiClient }) => {
                     evaluationList && {
                       results: evaluationList.results,
                       review: evaluationList.review,
+                      evaluators: evaluationList.evaluatorId !== undefined,
+                      showEvaluators: () =>
+                        openEvaluators(evaluationList.environmentId),
                       showReview: () =>
                         openEvaluation(
                           evaluationList.environmentId,
@@ -2266,6 +2274,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                     environments={environments}
                     onOpenSource={openSearchHit}
                     onChange={openEvaluation}
+                    openEvaluators={openEvaluators}
                     sidebarOpen={sidebarOpen}
                     toggleSidebar={toggleSidebar}
                     onClose={leaveEvaluation}

@@ -413,3 +413,35 @@ test("手入力の質問とツールを確認して保存する（#908）", asyn
   await page.getByText("保存した質問と回答").click();
   await expect(page.getByText("なし（期待値で採点）")).toBeVisible();
 });
+
+test("評価器を作成し、設定先と版を確認して無効にする（#949）", async ({
+  page,
+}) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("評価に切り替え").click();
+  const nav = page.getByRole("navigation", { name: "評価", exact: true });
+  await nav.getByRole("button", { name: "評価器" }).click();
+  await button("評価器を作成").click();
+  await page.getByLabel("評価器名").fill("受付番号チェック");
+  await page.getByLabel("回答に必要な文字列").fill("受付番号");
+  await button("保存").click();
+  const row = page.getByRole("button", { name: /受付番号チェック v/ });
+  await expect(row).toBeVisible();
+  await nav.getByRole("button", { name: "評価セット" }).click();
+  await button("セットを作成").click();
+  await page.getByLabel("セット名", { exact: true }).fill("受付確認");
+  await page.getByRole("checkbox", { name: /受付番号チェック/ }).check();
+  await button("評価セットを作成").click();
+  await expect(button("セットを編集")).toBeVisible();
+  await nav.getByRole("button", { name: "評価器" }).click();
+  await expect(row).toContainText("受付確認");
+  await row.click();
+  await page.getByRole("checkbox", { name: "有効", exact: true }).uncheck();
+  await button("保存").click();
+  await expect(row).toContainText("v2");
+  await page.reload();
+  await expect(row).toContainText("無効");
+});

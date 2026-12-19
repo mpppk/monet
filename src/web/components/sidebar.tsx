@@ -764,6 +764,8 @@ export const Sidebar = ({
         results: boolean;
         review: boolean;
         showReview: () => void;
+        evaluators: boolean;
+        showEvaluators: () => void;
         leave: () => void;
         showResults: () => void;
         graph: (() => void) | undefined;
@@ -1642,11 +1644,19 @@ export const Sidebar = ({
           </div>
           <Button
             variant={
-              !evaluation.results && !evaluation.review ? "secondary" : "ghost"
+              !evaluation.results &&
+              !evaluation.review &&
+              !evaluation.evaluators
+                ? "secondary"
+                : "ghost"
             }
             className="justify-start"
             aria-current={
-              !evaluation.results && !evaluation.review ? "page" : undefined
+              !evaluation.results &&
+              !evaluation.review &&
+              !evaluation.evaluators
+                ? "page"
+                : undefined
             }
             onClick={onOpenEvaluationSets}
           >
@@ -1670,6 +1680,15 @@ export const Sidebar = ({
           >
             <CheckCheck />
             レビュー
+          </Button>
+          <Button
+            variant={evaluation.evaluators ? "secondary" : "ghost"}
+            className="justify-start"
+            aria-current={evaluation.evaluators ? "page" : undefined}
+            onClick={evaluation.showEvaluators}
+          >
+            <SlidersHorizontal />
+            評価器
           </Button>
         </nav>
       )}

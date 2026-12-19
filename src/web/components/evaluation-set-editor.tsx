@@ -1,4 +1,5 @@
 import { useContext, useState } from "react";
+import type { Evaluator } from "../../chat/evaluator-config.ts";
 import type { EvaluationJudge, EvaluationPlan } from "../../db/schema.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -6,6 +7,7 @@ import { AGENT_NAMES, modelsOfAgent } from "./agent-picker.tsx";
 import { PlanEditor } from "./evaluation-candidates.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 export type EvaluationSet = Awaited<
   ReturnType<ApiClient["evaluationSets"]["list"]>
@@ -22,6 +24,7 @@ const field = "w-full min-w-0 rounded-md border bg-background px-3 py-2";
 export function EvaluationSetEditor({
   api,
   action,
+  evaluators,
   current,
   environmentId,
   items,
@@ -30,6 +33,7 @@ export function EvaluationSetEditor({
 }: {
   api: ApiClient["evaluationSets"];
   action: SetAction;
+  evaluators: Evaluator[];
   current: EvaluationSet | undefined;
   environmentId: string | null;
   items: readonly { id: string; name: string; expected: string }[];
@@ -215,6 +219,36 @@ export function EvaluationSetEditor({
                 onChange={(e) => setRepeat(e.target.value)}
               />
             </label>
+            {evaluators.length > 0 && (
+              <fieldset className="grid gap-2">
+                <legend className="flex items-center gap-1">
+                  共通評価器
+                  <HelpTooltip label="共通評価器">
+                    ケースの条件に加えて、選択した有効な評価器がすべて合格した場合に試行が合格します。AI
+                    の評価器はセットの採点モデルを使用します。
+                  </HelpTooltip>
+                </legend>
+                {evaluators.map((e) => (
+                  <label key={e.id} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={plan.evaluatorIds?.includes(e.id) ?? false}
+                      onChange={(event) => {
+                        const ids = plan.evaluatorIds ?? [];
+                        setPlan({
+                          ...plan,
+                          evaluatorIds: event.target.checked
+                            ? [...ids, e.id]
+                            : ids.filter((id) => id !== e.id),
+                        });
+                      }}
+                    />
+                    {e.config.name} v{e.version}
+                    {!e.config.enabled && "（無効）"}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <PlanEditor value={plan} change={setPlan} />
           </>
         )}
