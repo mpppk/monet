@@ -12,12 +12,14 @@ export const EvaluationRunDetails = ({
   onOpenSource,
   api,
   item,
+  onEdit,
   onClose,
 }: {
   batchId?: string | undefined;
   onOpenSource: (chatId: string, answerId: string) => void;
   api: EvaluationApi;
   item: Case;
+  onEdit: () => void;
   onClose: () => void;
 }) => {
   const [history, setHistory] = useState<History>();
@@ -86,7 +88,17 @@ export const EvaluationRunDetails = ({
       <p className="text-xs text-muted-foreground">
         {item.agent} / {history?.model}
       </p>
-      <p className="text-muted-foreground text-sm">{item.expected}</p>
+      <div>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-medium">合格基準</h3>
+          <Button size="sm" variant="ghost" onClick={onEdit}>
+            合格基準を編集
+          </Button>
+        </div>
+        <p className="whitespace-pre-wrap text-muted-foreground text-sm">
+          {item.expected}
+        </p>
+      </div>
       {history?.source === null ? (
         <p className="text-sm text-muted-foreground">
           元のスレッドまたは回答は削除されています。

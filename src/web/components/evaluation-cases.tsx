@@ -1205,33 +1205,32 @@ export const EvaluationCaseList = ({
                 : "この環境に評価ケースはありません。"}
             </p>
           ) : (
-            <ul className="grid gap-2">
+            <ul
+              aria-label="ケース一覧"
+              className="divide-y rounded-md border overflow-hidden"
+            >
               {visible?.map((item) => (
                 <li
                   key={item.id}
-                  className="flex items-start gap-2 rounded-md border p-3"
+                  className="flex items-center gap-1 pr-1 hover:bg-muted/60 has-aria-pressed:bg-accent"
                 >
-                  <FlaskConical className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      className="break-words text-left font-medium text-sm hover:underline"
-                      onClick={() => {
-                        setOpenedId(item.id);
-                        setBatchId(undefined);
-                      }}
-                    >
-                      {item.name}
-                    </button>
+                  <button
+                    type="button"
+                    aria-pressed={openedId === item.id}
+                    title={item.name}
+                    className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left text-sm focus-visible:outline-offset-[-2px]"
+                    onClick={() => {
+                      setOpenedId(item.id);
+                      setBatchId(undefined);
+                    }}
+                  >
+                    <span className="truncate font-medium">{item.name}</span>
                     {item.manual === 1 && (
-                      <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">
+                      <span className="shrink-0 rounded bg-muted px-1.5 text-xs">
                         手入力あり
                       </span>
                     )}
-                    <p className="break-words text-muted-foreground text-sm">
-                      {item.expected}
-                    </p>
-                  </div>
+                  </button>
                   <Button
                     type="button"
                     variant="outline"
@@ -1263,6 +1262,7 @@ export const EvaluationCaseList = ({
         <div className="p-4 md:overflow-auto">
           {opened ? (
             <EvaluationRunDetails
+              onEdit={() => setEditing(opened)}
               key={opened.id + (batchId ?? "")}
               batchId={batchId}
               onOpenSource={onOpenSource}
