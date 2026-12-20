@@ -6,8 +6,10 @@ import { chatAtMessage } from "./agent-switch.ts";
 import type { ChatMessageMetadata } from "./chat-service.ts";
 import {
   createEvaluationRedactor,
+  type EvaluationJson,
   type EvaluationReplacement,
 } from "./evaluation-redaction.ts";
+import type { EvaluationToolDefinition } from "./evaluation-tool-definitions.ts";
 import { questionTextOf } from "./quote.ts";
 
 const toolPart = z.object({
@@ -40,6 +42,7 @@ export type EvaluationSnapshot = {
     references: string[];
     referenceExcerpts?: string[];
     tools: string[];
+    toolDefinitions?: EvaluationToolDefinition[];
     cwd: string;
     gitCommit: string | null;
     capturedAtGeneration?: true;
@@ -91,12 +94,14 @@ export const evaluationSnapshotOf = ({
   answerId,
   environment,
   referenceVersionsOf,
+  toolDefinitions,
 }: {
   chat: ChatRow;
   messages: readonly MessageRow[];
   answerId: string;
   environment: string;
   referenceVersionsOf?: Parameters<typeof restoreWikiReference>[2];
+  toolDefinitions?: readonly EvaluationToolDefinition[];
 }): EvaluationSnapshot | undefined => {
   const end = messages.findIndex(
     ({ id, role }) => id === answerId && role === "assistant",
@@ -131,6 +136,7 @@ export const evaluationSnapshotOf = ({
       tools.map(({ toolName }) => toolName),
     ),
   ]);
+  const definitions = toolDefinitions?.filter(({ name }) => tools.has(name));
 
   return {
     source: { chatId: chat.id, answerId },
@@ -145,6 +151,7 @@ export const evaluationSnapshotOf = ({
       references: metadata?.wiki?.pages.map(({ title }) => title) ?? [],
       ...(referenceExcerpts === undefined ? {} : { referenceExcerpts }),
       tools: [...tools],
+      ...(definitions?.length ? { toolDefinitions: definitions } : {}),
       cwd: chat.cwd,
       gitCommit: conditions?.gitCommit ?? null,
       ...(conditions === undefined ? {} : { capturedAtGeneration: true }),
@@ -177,6 +184,19 @@ export const redactEvaluationCase = (
     })),
   });
   const { context } = content.snapshot;
+  const redactDefinition = ({
+    name,
+    description,
+    inputSchema,
+  }: EvaluationToolDefinition): EvaluationToolDefinition => ({
+    name: text(name),
+    ...(description === undefined ? {} : { description: text(description) }),
+    ...(inputSchema === undefined
+      ? {}
+      : {
+          inputSchema: redact(inputSchema) as Record<string, EvaluationJson>,
+        }),
+  });
   return {
     name: text(content.name),
     expected: text(content.expected),
@@ -203,6 +223,9 @@ export const redactEvaluationCase = (
           ? {}
           : { referenceExcerpts: context.referenceExcerpts.map(text) }),
         tools: context.tools.map(text),
+        ...(context.toolDefinitions?.length
+          ? { toolDefinitions: context.toolDefinitions.map(redactDefinition) }
+          : {}),
         cwd: text(context.cwd),
         gitCommit: context.gitCommit,
         ...(context.capturedAtGeneration ? { capturedAtGeneration: true } : {}),
