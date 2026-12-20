@@ -3,7 +3,10 @@ import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { z } from "zod";
 import { agentSwitchIn } from "../chat/agent-switch.ts";
-import { customEvaluationInput } from "../chat/evaluation-input.ts";
+import {
+  customEvaluationInput,
+  toolRequirements,
+} from "../chat/evaluation-input.ts";
 import { evaluationReplacement } from "../chat/evaluation-redaction.ts";
 import { selectionSchema } from "../chat/evaluation-selection.ts";
 import { questionTextOf } from "../chat/quote.ts";
@@ -21,12 +24,17 @@ const sourceFields = {
   custom: customEvaluationInput
     .optional()
     .describe(
-      "history は前の会話、tools は記録を置き換えるツールの配列。toolName と JSON 入力が完全一致すると output を返す。omitAnswer で元の回答を除外。conditions で回答AIとモデルを指定。",
+      "history は前の会話、tools は記録を置き換えるツールの配列。match は exact（完全一致・既定）/ name（名前だけ）/ fields（一部の項目だけ・matchFields 必須）。omitAnswer で元の回答を除外。conditions で回答AIとモデルを指定。",
     ),
   selection: selectionSchema
     .optional()
     .describe(
-      "前の会話の turns とその tools は1始まりの番号で指定。既定は空。対象回答の answerTools は省略時すべて。既存ケースは selection 省略で維持。",
+      "前の会話の turns とその tools は1始まりの番号で指定。既定は空。対象回答の answerTools は省略時すべて。toolMatches で記録ごとの照合（scope: history/answer, number, match: exact/name/fields, matchFields）を指定できる。既存ケースは selection 省略で維持。",
+    ),
+  requiredTools: toolRequirements
+    .optional()
+    .describe(
+      "試行中に成功が必要なツールの条件配列。match は exact（既定）/ name（名前だけ・input 省略可）/ fields（matchFields 必須）。",
     ),
   replacements: z
     .array(evaluationReplacement)

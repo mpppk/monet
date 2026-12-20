@@ -21,6 +21,7 @@ import {
   type EvaluationSnapshot,
   evaluationReferencesOf,
 } from "./evaluation-cases.ts";
+import type { ToolMatchMode } from "./evaluation-input.ts";
 import type { EvaluationJson } from "./evaluation-redaction.ts";
 import {
   type ResolvedEvaluationToolDefinition,
@@ -134,55 +135,160 @@ const canonicalJson = (value: EvaluationJson): EvaluationJson => {
   );
 };
 
-const toolKey = (name: string, input: EvaluationJson | undefined) =>
-  JSON.stringify([name, canonicalJson(input === undefined ? {} : input)]);
+const isPlainObject = (
+  value: EvaluationJson | undefined,
+): value is Record<string, EvaluationJson> =>
+  value !== undefined &&
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value);
+
+const fieldValueOf = (
+  obj: Record<string, EvaluationJson>,
+  field: string,
+): { found: true; value: EvaluationJson } | { found: false } => {
+  if (Object.hasOwn(obj, field))
+    return { found: true, value: obj[field] as EvaluationJson };
+  if (!field.includes(".")) return { found: false };
+  let current: EvaluationJson = obj;
+  for (const segment of field.split(".")) {
+    if (!isPlainObject(current) || !Object.hasOwn(current, segment))
+      return { found: false };
+    current = current[segment] as EvaluationJson;
+  }
+  return { found: true, value: current };
+};
+
+const canonicalJsonString = (value: EvaluationJson | undefined) =>
+  JSON.stringify(canonicalJson(value === undefined ? {} : value));
+
+export const matchesToolInput = (
+  expected: EvaluationJson | undefined,
+  actual: EvaluationJson,
+  match: ToolMatchMode = "exact",
+  matchFields?: readonly string[],
+): boolean => {
+  if (match === "name") return true;
+  if (match === "fields") {
+    if (!matchFields?.length) return false;
+    if (!isPlainObject(expected) || !isPlainObject(actual)) return false;
+    return matchFields.every((field) => {
+      const exp = fieldValueOf(expected, field);
+      const act = fieldValueOf(actual, field);
+      if (!exp.found || !act.found) return exp.found === act.found;
+      return canonicalJsonString(exp.value) === canonicalJsonString(act.value);
+    });
+  }
+  return canonicalJsonString(actual) === canonicalJsonString(expected);
+};
 
 export function checkRequiredTools(
   required: NonNullable<EvaluationSnapshot["requiredTools"]>,
   calls: EvaluationCall[],
 ) {
-  return required.map(({ name, input }) => {
+  return required.map(({ name, input, match, matchFields }) => {
+    const mode = match ?? "exact";
     const named = calls.filter((call) => call.name === name);
     const matches = named.filter((call) => {
-      const parsed = z.json().safeParse(call.input);
+      if (mode === "name") return true;
+      const parsed = z
+        .json()
+        .safeParse(call.input === undefined ? {} : call.input);
       return (
-        parsed.success && toolKey(name, parsed.data) === toolKey(name, input)
+        parsed.success &&
+        matchesToolInput(input, parsed.data, mode, matchFields)
       );
     });
     const passed = matches.some((call) => !call.error);
     return {
       name,
-      input,
+      ...(input === undefined ? {} : { input }),
+      ...(match === undefined ? {} : { match }),
+      ...(matchFields?.length ? { matchFields } : {}),
       passed,
       reason: passed
-        ? "指定した入力で成功しました。"
+        ? mode === "name"
+          ? "呼び出しに成功しました。"
+          : mode === "fields"
+            ? "指定した項目が一致し、成功しました。"
+            : "指定した入力で成功しました。"
         : !named.length
           ? "呼び出されませんでした。"
           : !matches.length
-            ? "入力が一致しません。"
+            ? mode === "fields"
+              ? "指定した項目が一致しません。"
+              : "入力が一致しません。"
             : "呼び出しがエラーになりました。",
     };
   });
 }
 
+const specificityOf = (
+  match: ToolMatchMode,
+  matchFields?: readonly string[],
+) => {
+  if (match === "exact") return 2_000_000;
+  if (match === "fields") return 1_000_000 + (matchFields?.length ?? 0);
+  return 0;
+};
+
 export const recordedEvaluationTools = (snapshot: EvaluationSnapshot) => {
-  const recordings = new Map<string, { text: string; error: boolean }[]>();
-  // 対象ターンの結果を優先し、同じ呼び出しが複数あれば記録順に返す。
+  type RecordedEntry = {
+    input: EvaluationJson | undefined;
+    match: ToolMatchMode;
+    matchFields?: readonly string[];
+    text: string;
+    error: boolean;
+    used: boolean;
+  };
+  const recordings = new Map<string, RecordedEntry[]>();
+  // 対象ターンの結果を優先し、同じ優先度の中では記録順に返す。
   for (const message of [
     ...snapshot.originalAnswer,
     ...snapshot.history.toReversed(),
   ]) {
-    for (const { toolName, input, output, errorText } of message.tools) {
+    for (const {
+      toolName,
+      input,
+      output,
+      errorText,
+      match,
+      matchFields,
+    } of message.tools) {
       const text = output === undefined ? errorText : JSON.stringify(output);
       if (text === undefined) continue;
-      const key = toolKey(toolName, input);
-      const entries = recordings.get(key) ?? [];
-      entries.push({ text, error: errorText !== undefined });
-      recordings.set(key, entries);
+      const entries = recordings.get(toolName) ?? [];
+      entries.push({
+        input,
+        match: match ?? "exact",
+        ...(matchFields?.length ? { matchFields } : {}),
+        text,
+        error: errorText !== undefined,
+        used: false,
+      });
+      recordings.set(toolName, entries);
     }
   }
-  return (name: string, input: EvaluationJson) =>
-    recordings.get(toolKey(name, input))?.shift();
+  return (name: string, input: EvaluationJson) => {
+    const entries = recordings.get(name);
+    if (!entries?.length) return undefined;
+    // 優先順: 完全一致 > 一部の項目だけ（一致項目数が多い順） > 名前だけ。同順位は記録順。
+    let best: RecordedEntry | undefined;
+    let bestScore = -1;
+    for (const entry of entries) {
+      if (entry.used) continue;
+      if (!matchesToolInput(entry.input, input, entry.match, entry.matchFields))
+        continue;
+      const score = specificityOf(entry.match, entry.matchFields);
+      if (score > bestScore) {
+        best = entry;
+        bestScore = score;
+      }
+    }
+    if (!best) return undefined;
+    best.used = true;
+    return { text: best.text, error: best.error };
+  };
 };
 
 const workspacePath = async (cwd: string, requested: string) => {

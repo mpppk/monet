@@ -355,7 +355,12 @@ export const EvaluationRunDetails = ({
                               必須条件 {i + 1} ・{" "}
                               {check.passed ? "合格" : "不合格"} ・{" "}
                               <code>
-                                {check.name} {JSON.stringify(check.input)}
+                                {check.name}
+                                {check.match === "name"
+                                  ? "（名前だけ）"
+                                  : check.match === "fields"
+                                    ? ` ${JSON.stringify(check.input)}（項目: ${check.matchFields?.join(", ") ?? ""}）`
+                                    : ` ${JSON.stringify(check.input)}`}
                               </code>{" "}
                               ・ {check.reason}
                             </p>

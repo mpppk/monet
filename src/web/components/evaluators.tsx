@@ -222,8 +222,17 @@ function Editor({
           ))}
         </select>
       </label>
-      <label>
-        {prompts[kind]}
+      <label className="grid gap-1">
+        <span className="flex items-center gap-1">
+          {prompts[kind]}
+          {kind === "tools" && (
+            <HelpTooltip label="ツールの照合条件">
+              各条件に match を指定できます。省略または exact は入力 JSON
+              の完全一致、name は名前だけ（input 省略可）、fields は matchFields
+              に挙げた項目だけの一致で判定します。
+            </HelpTooltip>
+          )}
+        </span>
         <textarea
           className={field}
           rows={4}
@@ -231,7 +240,7 @@ function Editor({
           onChange={(e) => setValue(e.target.value)}
           placeholder={
             kind === "tools"
-              ? '[{"name":"Read","input":{"path":"README.md"}}]'
+              ? '[{"name":"WebSearch","match":"name"}]'
               : undefined
           }
         />

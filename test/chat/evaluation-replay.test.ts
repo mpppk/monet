@@ -16,6 +16,12 @@ import {
   redactEvaluationCase,
 } from "../../src/chat/evaluation-cases.ts";
 import {
+  customEvaluationInput,
+  customizeEvaluation,
+  toolRequirements,
+} from "../../src/chat/evaluation-input.ts";
+import {
+  checkRequiredTools,
   createEvaluationToolServers,
   type EvaluationCall,
   evaluationReplayPrompt,
@@ -23,6 +29,7 @@ import {
   recordedEvaluationTools,
 } from "../../src/chat/evaluation-replay.ts";
 import { createEvaluationRuns } from "../../src/chat/evaluation-runs.ts";
+import { selectEvaluationContent } from "../../src/chat/evaluation-selection.ts";
 import { extractSdkMcpToolDefinitions } from "../../src/chat/evaluation-tool-definitions.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
@@ -856,4 +863,229 @@ test("元のツールを元の名前・説明・入力形式で渡し、recorded
     await taskConn.close();
     await evalConn.close();
   }
+});
+
+test("ツールの記録を名前だけ・一部の項目だけで照合でき、完全一致を優先する (#961)", async () => {
+  const mixed: EvaluationSnapshot = {
+    ...snapshot,
+    originalAnswer: [
+      {
+        role: "assistant",
+        text: "",
+        tools: [
+          {
+            toolName: "WebSearch",
+            match: "name",
+            output: "名前一致1",
+          },
+          {
+            toolName: "WebSearch",
+            input: { query: "monet", allowed_domains: ["example.com"] },
+            match: "fields",
+            matchFields: ["query"],
+            output: "項目一致",
+          },
+          {
+            toolName: "WebSearch",
+            input: { query: "monet", allowed_domains: ["example.com"] },
+            output: "完全一致",
+          },
+          {
+            toolName: "WebSearch",
+            match: "name",
+            output: "名前一致2",
+          },
+          {
+            toolName: "Read",
+            input: { file_path: "AGENTS.md", limit: 20, meta: { env: "prod" } },
+            match: "fields",
+            matchFields: ["file_path", "meta.env"],
+            output: "AGENTS本文",
+          },
+        ],
+      },
+    ],
+    context: {
+      ...snapshot.context,
+      tools: ["WebSearch", "Read"],
+    },
+  };
+
+  const lookup = recordedEvaluationTools(mixed);
+  // 完全一致 > 一部の項目だけ > 名前だけ の順で返り、同じ優先度では記録順
+  expect(
+    lookup("WebSearch", { query: "monet", allowed_domains: ["example.com"] })
+      ?.text,
+  ).toBe('"完全一致"');
+  expect(
+    lookup("WebSearch", { query: "monet", allowed_domains: ["other.org"] })
+      ?.text,
+  ).toBe('"項目一致"');
+  expect(lookup("WebSearch", { query: "別の検索語" })?.text).toBe(
+    '"名前一致1"',
+  );
+  expect(lookup("WebSearch", { query: "さらに別の検索語" })?.text).toBe(
+    '"名前一致2"',
+  );
+  expect(lookup("WebSearch", { query: "もう無い" })).toBeUndefined();
+
+  // 一部の項目だけ: 指定した項目が一致すれば他の項目が違っても返る
+  expect(
+    lookup("Read", {
+      file_path: "AGENTS.md",
+      limit: 100,
+      offset: 5,
+      meta: { env: "prod", extra: true },
+    })?.text,
+  ).toBe('"AGENTS本文"');
+  // 指定項目が違えば返らない
+  const lookup2 = recordedEvaluationTools(mixed);
+  expect(
+    lookup2("Read", { file_path: "README.md", meta: { env: "prod" } }),
+  ).toBeUndefined();
+  expect(
+    lookup2("Read", { file_path: "AGENTS.md", meta: { env: "dev" } }),
+  ).toBeUndefined();
+
+  // #960 の評価用ツール経由でも同じ照合が動く
+  const { mcpServers } = createEvaluationToolServers(process.cwd(), mixed);
+  const evalServer = mcpServers.evaluation;
+  if (!evalServer) throw new Error("missing evaluation server");
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await evalServer.instance.connect(st);
+  const client = new Client({ name: "test-961", version: "1.0.0" });
+  await client.connect(ct);
+  try {
+    const res = await client.callTool({
+      name: "WebSearch",
+      arguments: { query: "言い換えた検索語" },
+    });
+    expect(res.isError).toBe(false);
+    expect(res.content).toEqual([{ type: "text", text: '"名前一致1"' }]);
+  } finally {
+    await client.close();
+    await evalServer.instance.close();
+  }
+});
+
+test("選択・手入力・匿名化・必須条件で照合方式を保持して判定できる (#961)", () => {
+  // selection の toolMatches で既存記録に照合方式を設定し、scope で読み出せる
+  const first = selectEvaluationContent(snapshot, {
+    answerTools: [1, 2],
+    toolMatches: [
+      { scope: "answer", number: 1, match: "name" },
+      {
+        scope: "answer",
+        number: 2,
+        match: "fields",
+        matchFields: ["organization"],
+      },
+    ],
+  });
+  expect(first.answerOptions[0]).toMatchObject({
+    number: 1,
+    name: "external.lookup",
+    match: "exact",
+    inputKeys: ["organization", "active"],
+  });
+  expect(first.snapshot.originalAnswer[0]?.tools[0]?.match).toBe("name");
+  expect(first.snapshot.originalAnswer[0]?.tools[1]).toMatchObject({
+    match: "fields",
+    matchFields: ["organization"],
+  });
+
+  // toolMatches を省略した再選択では既存の照合設定を維持する
+  const second = selectEvaluationContent(first.snapshot, {
+    answerTools: [1, 2],
+  });
+  expect(second.answerOptions[0]?.match).toBe("name");
+  expect(second.answerOptions[1]).toMatchObject({
+    match: "fields",
+    matchFields: ["organization"],
+  });
+
+  // 手入力のバリデーション
+  expect(
+    customEvaluationInput.safeParse({
+      tools: [{ toolName: "WebSearch", match: "name", output: "ok" }],
+    }).success,
+  ).toBe(true);
+  expect(
+    customEvaluationInput.safeParse({
+      tools: [
+        { toolName: "WebSearch", match: "fields", input: {}, output: "ok" },
+      ],
+    }).success,
+  ).toBe(false);
+  expect(
+    customEvaluationInput.safeParse({
+      tools: [{ toolName: "WebSearch", output: "ok" }],
+    }).success,
+  ).toBe(false);
+
+  const customized = customizeEvaluation(
+    snapshot,
+    customEvaluationInput.parse({
+      tools: [
+        { toolName: "WebSearch", match: "name", output: "検索結果" },
+        {
+          toolName: "Read",
+          input: { 会社A_key: "値", limit: 10 },
+          match: "fields",
+          matchFields: ["会社A_key"],
+          output: "本文",
+        },
+      ],
+    }),
+  );
+  const redacted = redactEvaluationCase(
+    {
+      name: "確認",
+      expected: "結果",
+      snapshot: {
+        ...customized,
+        requiredTools: toolRequirements.parse([
+          { name: "WebSearch", match: "name" },
+          {
+            name: "Read",
+            input: { 会社A_key: "値" },
+            match: "fields",
+            matchFields: ["会社A_key"],
+          },
+        ]),
+      },
+    },
+    [{ original: "会社A", dummy: "ダミー社" }],
+  );
+  const savedTools = redacted.snapshot.originalAnswer.flatMap((m) => m.tools);
+  expect(savedTools[0]?.match).toBe("name");
+  expect(savedTools[1]?.matchFields).toEqual(["ダミー社_key"]);
+  expect(redacted.snapshot.requiredTools).toEqual([
+    { name: "WebSearch", match: "name" },
+    {
+      name: "Read",
+      input: { ダミー社_key: "値" },
+      match: "fields",
+      matchFields: ["ダミー社_key"],
+    },
+  ]);
+
+  // 必須条件でも名前だけ・一部の項目だけを判定できる
+  const checks = checkRequiredTools(redacted.snapshot.requiredTools ?? [], [
+    { name: "WebSearch", input: { query: "何でもよい" } },
+    { name: "Read", input: { ダミー社_key: "値", limit: 99 } },
+  ]);
+  expect(checks.map((c) => c.passed)).toEqual([true, true]);
+
+  const failedChecks = checkRequiredTools(
+    redacted.snapshot.requiredTools ?? [],
+    [
+      { name: "WebSearch", input: { query: "何でもよい" }, error: true },
+      { name: "Read", input: { ダミー社_key: "別の値", limit: 99 } },
+    ],
+  );
+  expect(failedChecks).toMatchObject([
+    { passed: false, reason: "呼び出しがエラーになりました。" },
+    { passed: false, reason: "指定した項目が一致しません。" },
+  ]);
 });
