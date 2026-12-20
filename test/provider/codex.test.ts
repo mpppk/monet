@@ -917,9 +917,8 @@ test("評価ケースの再実行では、保存しない新しいスレッド�
         send(toolCall(901, "evaluation_read_file", { path: "AGENTS.md" }));
         send(toolCall(902, "evaluation_read_file", { path: "../outside" }));
         send(
-          toolCall(903, "evaluation_recorded_result", {
-            name: "external.lookup",
-            input: { organization: "会社A" },
+          toolCall(903, "external_lookup", {
+            organization: "会社A",
           }),
         );
         send(toolCall(904, "shell", { command: "ls" }));
@@ -1001,7 +1000,7 @@ test("評価ケースの再実行では、保存しない新しいスレッド�
     expect(
       start?.params.dynamicTools.map((tool: { name: string }) => tool.name),
     ).toEqual([
-      "evaluation_recorded_result",
+      "external_lookup",
       "evaluation_read_file",
       "evaluation_list_directory",
     ]);

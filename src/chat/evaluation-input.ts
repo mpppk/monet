@@ -53,6 +53,14 @@ export function customizeEvaluation(
   const previous =
     history?.map((m) => ({ ...m, tools: [] })) ??
     snapshot.history.map((m) => (tools ? { ...m, tools: [] } : m));
+  const customToolNames = tools
+    ? [...new Set(tools.map((t) => t.toolName))]
+    : undefined;
+  const toolDefinitions = customToolNames
+    ? snapshot.context.toolDefinitions?.filter((def) =>
+        customToolNames.includes(def.name),
+      )
+    : snapshot.context.toolDefinitions;
   return {
     ...snapshot,
     history: previous,
@@ -61,7 +69,10 @@ export function customizeEvaluation(
     context: {
       ...snapshot.context,
       ...conditions,
-      ...(tools ? { tools: [...new Set(tools.map((t) => t.toolName))] } : {}),
+      ...(customToolNames ? { tools: customToolNames } : {}),
+      ...(toolDefinitions?.length
+        ? { toolDefinitions }
+        : { toolDefinitions: undefined }),
     },
   };
 }

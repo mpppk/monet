@@ -33,7 +33,7 @@ import { EVALUATION_ENTITY_SETTINGS } from "./chat/evaluation-redaction.ts";
 import {
   createCodexEvaluationModel,
   createCopilotEvaluationModel,
-  createEvaluationTools,
+  createEvaluationToolServers,
   EVALUATION_MODEL_SETTINGS,
   type EvaluationCall,
   evaluationReplayPrompt,
@@ -42,6 +42,7 @@ import {
   REPLAY_INSTRUCTIONS,
 } from "./chat/evaluation-replay.ts";
 import { createEvaluationRuns } from "./chat/evaluation-runs.ts";
+import { extractSdkMcpToolDefinitions } from "./chat/evaluation-tool-definitions.ts";
 import {
   createQueueDispatcher,
   type QueueDispatcher,
@@ -782,6 +783,15 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onTaskCreated: (taskId) => markTaskCreated?.(taskId),
         requestAutoStart,
       });
+      const chatTools = createTaskManagerToolServers({
+        tasks,
+        isManagerChat: chatIsManager(db),
+      });
+      const wikiTools = createWikiToolServers({
+        wiki,
+        tasks,
+        history: wikiHistory,
+      });
       const chatService = createChatService({
         chats,
         registry,
@@ -853,16 +863,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           };
         },
         // タスク管理スレッドに、任意のタスクの進捗を読み書きするツールを渡す（#372）
-        chatTools: createTaskManagerToolServers({
-          tasks,
-          isManagerChat: chatIsManager(db),
-        }),
+        chatTools,
         hooksFor: chromeReturnTabs.hooksFor,
-        wikiTools: createWikiToolServers({
-          wiki,
-          tasks,
-          history: wikiHistory,
-        }),
+        wikiTools,
         onWikiBatchFinish: (batchId, messageId) =>
           wikiHistory.attachAnswer(batchId, messageId),
         wikiContext: createWikiContextBuilder(wiki, tasks),
@@ -1227,30 +1230,54 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       };
       const trialModel = (
         cwd: string,
-        snapshot: Parameters<typeof createEvaluationTools>[1],
+        snapshot: Parameters<typeof createEvaluationToolServers>[1],
         modelId: string,
         calls: EvaluationCall[] = [],
-      ) =>
-        createClaudeCode({
+      ) => {
+        const { mcpServers, toolAliases, allowedTools } =
+          createEvaluationToolServers(cwd, snapshot, calls);
+        return createClaudeCode({
           ...providerSettings,
           ...EVALUATION_MODEL_SETTINGS,
           persistSession: true,
           onRateLimit: evaluationLimit,
           systemPrompt: REPLAY_INSTRUCTIONS,
           maxTurns: 10,
-          mcpServers: {
-            evaluation: createEvaluationTools(cwd, snapshot, calls),
-          },
+          mcpServers,
+          ...(Object.keys(toolAliases).length ? { toolAliases } : {}),
           canUseTool: async (name) =>
-            isEvaluationTool(name)
+            isEvaluationTool(name, allowedTools)
               ? { behavior: "allow" }
               : {
                   behavior: "deny",
                   message: "評価の再実行中はこのツールを実行できません。",
                 },
         })(modelId);
+      };
       const evaluationCases = {
         repository: createEvaluationCaseRepository(db),
+        toolDefinitionsOf: async (chat: {
+          id: string;
+          taskId: string | null;
+          wikiPageId: string | null;
+        }) => {
+          const servers = Object.assign(
+            {},
+            taskTools({ taskId: chat.taskId, chatId: chat.id }),
+            chatTools({ chatId: chat.id }) ?? {},
+            chat.taskId === null
+              ? {}
+              : wikiTools({
+                  taskId: chat.taskId,
+                  pageId: chat.wikiPageId,
+                  chatId: chat.id,
+                  batchId: "",
+                  question: "",
+                  onUse: () => {},
+                }),
+          );
+          return extractSdkMcpToolDefinitions(servers);
+        },
         runs: createEvaluationRuns({
           repository: createEvaluationRunRepository(db),
           followup: async ({ entry, cwd }, sessionId, modelId, question) => {

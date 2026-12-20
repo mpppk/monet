@@ -45,6 +45,7 @@ import {
   selectEvaluationContent,
   selectionSchema,
 } from "./chat/evaluation-selection.ts";
+import type { EvaluationToolDefinition } from "./chat/evaluation-tool-definitions.ts";
 import { evaluatorConfig } from "./chat/evaluator-config.ts";
 import {
   geminiMessage,
@@ -274,6 +275,9 @@ export type RouterContext = {
         repository: EvaluationCaseRepository;
         generateEntities: (prompt: string) => Promise<string>;
         runs?: EvaluationRuns;
+        toolDefinitionsOf?: (
+          chat: ChatRow,
+        ) => Promise<EvaluationToolDefinition[]>;
       }
     | undefined;
   /** スヌーズの終了日時の候補（#445）。無ければ候補を出さない。 */
@@ -1083,6 +1087,8 @@ const rawEvaluationSource = async (
     throw new ORPCError("NOT_FOUND", {
       message: "この環境に回答がありません。",
     });
+  const toolDefinitions =
+    await context.evaluationCases?.toolDefinitionsOf?.(chat);
   const snapshot = evaluationSnapshotOf({
     chat,
     messages,
@@ -1092,6 +1098,7 @@ const rawEvaluationSource = async (
       const versions = context.wikiHistory.listPageVersions(pageId);
       return Result.isSuccess(versions) ? versions.value : [];
     },
+    ...(toolDefinitions?.length ? { toolDefinitions } : {}),
   });
   if (snapshot === undefined)
     throw new ORPCError("NOT_FOUND", {

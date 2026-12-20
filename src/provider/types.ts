@@ -45,6 +45,8 @@ export type ClaudeCodeProviderSettings = {
   canUseTool?: CanUseTool;
   /** Claude に渡す MCP サーバ（in-process のサーバを含む）。 */
   mcpServers?: Record<string, McpServerConfig>;
+  /** ツール名の別名マッピング（組み込みツール名を評価用の MCP ツールへ振り替えるなど。#960）。 */
+  toolAliases?: Record<string, string>;
   strictMcpConfig?: boolean;
   /** Claude Agent SDK のフック（PostToolUse など。#565）。 */
   hooks?: Options["hooks"];

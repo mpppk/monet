@@ -4,15 +4,26 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
-import type { EvaluationSnapshot } from "../../src/chat/evaluation-cases.ts";
+import { z } from "zod";
 import {
+  type EvaluationContent,
+  type EvaluationSnapshot,
+  redactEvaluationCase,
+} from "../../src/chat/evaluation-cases.ts";
+import {
+  createEvaluationToolServers,
+  type EvaluationCall,
   evaluationReplayPrompt,
   readEvaluationFile,
   recordedEvaluationTools,
 } from "../../src/chat/evaluation-replay.ts";
 import { createEvaluationRuns } from "../../src/chat/evaluation-runs.ts";
+import { extractSdkMcpToolDefinitions } from "../../src/chat/evaluation-tool-definitions.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
@@ -317,8 +328,8 @@ test("評価の実行で版・試行・採点を保存し、前回の不合格�
           },
           toolCalls: [
             {
-              name: "recorded_result",
-              input: { name: "Read", input: { path: "new" } },
+              name: "Read",
+              input: { file_path: "new" },
               output: "new",
             },
           ],
@@ -380,7 +391,7 @@ test("評価の実行で版・試行・採点を保存し、前回の不合格�
       usage: { inputTokens: 8, costUsd: null },
       answer: "pass",
     });
-    expect(trial?.attempt.toolCalls[0]?.name).toBe("recorded_result");
+    expect(trial?.attempt.toolCalls[0]?.name).toBe("Read");
     expect(trial?.attempt.durationMs).toBeGreaterThanOrEqual(0);
     expect(trial?.score?.passed).toBe(true);
     if (!trial || !cases[1]) throw new Error();
@@ -507,12 +518,9 @@ test("同じ回答でも試行の成功記録と LLM の両方が合格に必要
     name: "external.lookup",
     input: { active: true, organization: "会社A" },
   };
-  const replay = {
-    name: "recorded_result",
-    input: {
-      name: lookup.name,
-      input: { organization: "会社A", active: true },
-    },
+  const directLookup = {
+    name: lookup.name,
+    input: { organization: "会社A", active: true },
   };
   const entry = Result.unwrap(
     createEvaluationCaseRepository(db).create(null, {
@@ -522,11 +530,11 @@ test("同じ回答でも試行の成功記録と LLM の両方が合格に必要
     }),
   );
   const calls = [
-    [read, replay],
+    [read, directLookup],
     [read],
-    [{ ...read, input: { path: "README.md" } }, replay],
-    [{ ...read, error: true }, replay],
-    [read, replay],
+    [{ ...read, input: { path: "README.md" } }, directLookup],
+    [{ ...read, error: true }, directLookup],
+    [read, directLookup],
   ];
   let i = 0;
   const runs = createEvaluationRuns({
@@ -678,4 +686,174 @@ test("共通評価器の版を固定し、再採点は回答と最初の判定�
     runs.saveEvaluator(null, { ...config, enabled: false }, updated),
   );
   expect(await runs.rescore(entry, trial.id, initial.id)).toBeUndefined();
+});
+
+test("元のツールを元の名前・説明・入力形式で渡し、recorded_result を出さない (#960)", async () => {
+  const sourceServer = createSdkMcpServer({
+    name: "task",
+    tools: [
+      tool(
+        "list_tasks",
+        "会社Aのタスクを一覧する",
+        { status: z.string().describe("状態") },
+        async () => ({ content: [{ type: "text", text: "real" }] }),
+      ),
+    ],
+  });
+  const extracted = await extractSdkMcpToolDefinitions({ task: sourceServer });
+  expect(extracted).toEqual([
+    {
+      name: "mcp__task__list_tasks",
+      description: "会社Aのタスクを一覧する",
+      inputSchema: expect.objectContaining({
+        type: "object",
+        properties: expect.objectContaining({
+          status: expect.objectContaining({ type: "string" }),
+        }),
+      }),
+    },
+  ]);
+
+  const rawContent: EvaluationContent = {
+    name: "ツール定義の保持",
+    expected: "結果を使う",
+    snapshot: {
+      ...snapshot,
+      originalAnswer: [
+        {
+          role: "assistant" as const,
+          text: "",
+          tools: [
+            {
+              toolName: "mcp__task__list_tasks",
+              input: { status: "open" },
+              output: [{ id: "t1" }],
+            },
+            {
+              toolName: "WebSearch",
+              input: { query: "会社A" },
+              output: "検索結果",
+            },
+            {
+              toolName: "external.lookup",
+              input: { organization: "会社A", active: true },
+              output: { owner: "人物A" },
+            },
+          ],
+        },
+      ],
+      context: {
+        ...snapshot.context,
+        tools: ["mcp__task__list_tasks", "WebSearch", "external.lookup"],
+        toolDefinitions: extracted,
+      },
+    },
+  };
+  const redacted = redactEvaluationCase(rawContent, [
+    { original: "会社A", dummy: "ダミー社" },
+  ]);
+  expect(redacted.snapshot.context.toolDefinitions?.[0]?.description).toBe(
+    "ダミー社のタスクを一覧する",
+  );
+
+  const calls: EvaluationCall[] = [];
+  const { mcpServers, toolAliases, allowedTools } = createEvaluationToolServers(
+    process.cwd(),
+    redacted.snapshot,
+    calls,
+  );
+  expect(Object.keys(mcpServers).sort()).toEqual(["evaluation", "task"]);
+  expect(toolAliases).toEqual({
+    WebSearch: "mcp__evaluation__WebSearch",
+    "external.lookup": "mcp__evaluation__external_lookup",
+  });
+  expect(allowedTools.has("mcp__evaluation__recorded_result")).toBe(false);
+  expect(allowedTools.has("mcp__task__list_tasks")).toBe(true);
+  expect(allowedTools.has("mcp__evaluation__WebSearch")).toBe(true);
+
+  const connect = async (serverName: string) => {
+    const server = mcpServers[serverName];
+    if (!server) throw new Error(`missing ${serverName}`);
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.instance.connect(st);
+    const client = new Client({ name: "test", version: "1.0.0" });
+    await client.connect(ct);
+    return {
+      client,
+      close: async () => {
+        await client.close();
+        await server.instance.close();
+      },
+    };
+  };
+
+  const taskConn = await connect("task");
+  const evalConn = await connect("evaluation");
+  try {
+    const taskTools = await taskConn.client.listTools();
+    expect(taskTools.tools.map((t) => t.name)).toEqual(["list_tasks"]);
+    expect(taskTools.tools[0]?.description).toBe("ダミー社のタスクを一覧する");
+    expect(taskTools.tools[0]?.inputSchema).toMatchObject({
+      type: "object",
+      properties: { status: { type: "string" } },
+    });
+
+    const evalTools = await evalConn.client.listTools();
+    expect(evalTools.tools.map((t) => t.name)).toEqual([
+      "read_file",
+      "list_directory",
+      "WebSearch",
+      "external_lookup",
+    ]);
+    // 定義未保存のツールも記録済みの入力からスキーマを補完する（既存ケース互換）
+    const legacy = evalTools.tools.find((t) => t.name === "external_lookup");
+    expect(legacy?.inputSchema).toMatchObject({
+      type: "object",
+      properties: {
+        organization: { type: "string" },
+        active: { type: "boolean" },
+      },
+      additionalProperties: true,
+    });
+
+    const okMcp = await taskConn.client.callTool({
+      name: "list_tasks",
+      arguments: { status: "open" },
+    });
+    expect(okMcp.isError).toBe(false);
+    expect(okMcp.content).toEqual([{ type: "text", text: '[{"id":"t1"}]' }]);
+
+    const missMcp = await taskConn.client.callTool({
+      name: "list_tasks",
+      arguments: { status: "closed" },
+    });
+    expect(missMcp.isError).toBe(true);
+
+    const okWeb = await evalConn.client.callTool({
+      name: "WebSearch",
+      arguments: { query: "ダミー社" },
+    });
+    expect(okWeb.isError).toBe(false);
+    expect(okWeb.content).toEqual([{ type: "text", text: '"検索結果"' }]);
+
+    const okLegacy = await evalConn.client.callTool({
+      name: "external_lookup",
+      arguments: { active: true, organization: "ダミー社" },
+    });
+    expect(okLegacy.isError).toBe(false);
+    expect(okLegacy.content).toEqual([
+      { type: "text", text: '{"owner":"人物A"}' },
+    ]);
+
+    // ログには元のツール名（サニタイズ前）が記録される
+    expect(calls.map((c) => [c.name, c.error])).toEqual([
+      ["mcp__task__list_tasks", false],
+      ["mcp__task__list_tasks", true],
+      ["WebSearch", false],
+      ["external.lookup", false],
+    ]);
+  } finally {
+    await taskConn.close();
+    await evalConn.close();
+  }
 });
