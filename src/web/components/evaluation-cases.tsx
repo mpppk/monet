@@ -3,6 +3,8 @@ import { useEffect, useId, useState } from "react";
 import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
 import {
   customEvaluationInput,
+  normalizeToolMatch,
+  type ToolMatchMode,
   type ToolRequirement,
   toolRequirements,
 } from "../../chat/evaluation-input.ts";
@@ -33,6 +35,18 @@ import { HelpTooltip } from "./ui/help-tooltip.tsx";
 type EvaluationApi = ApiClient["evaluationCases"];
 type EditorInput = Parameters<EvaluationApi["preview"]>[0];
 type EvaluationCase = Awaited<ReturnType<EvaluationApi["list"]>>[number];
+
+const MATCH_MODE_LABELS: Record<ToolMatchMode, string> = {
+  exact: "完全一致",
+  name: "名前だけ",
+  fields: "一部の項目だけ",
+};
+
+const parseFieldsText = (raw: string) =>
+  raw
+    .split(/[,\n、]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "評価ケースを操作できませんでした。";
@@ -76,10 +90,12 @@ export const EvaluationCaseEditor = ({
   const [name, setName] = useState(initialName);
   const [expected, setExpected] = useState(initialExpected);
   const [requirements, setRequirements] = useState(() =>
-    initialTools.map(({ name, input }) => ({
+    initialTools.map(({ name, input, match, matchFields }) => ({
       id: crypto.randomUUID(),
       name,
-      json: JSON.stringify(input),
+      json: input === undefined ? "" : JSON.stringify(input),
+      match: (match ?? "exact") as ToolMatchMode,
+      fieldsText: matchFields?.join(", ") ?? "",
     })),
   );
   const [preview, setPreview] =
@@ -91,6 +107,23 @@ export const EvaluationCaseEditor = ({
     tools: number[];
     answerTools: number[];
   }>({ turns: [], tools: [], answerTools: [] });
+  const [toolMatchState, setToolMatchState] = useState<
+    Record<string, { match: ToolMatchMode; fieldsText: string }>
+  >({});
+  const updateToolMatch = (
+    key: string,
+    change: Partial<{ match: ToolMatchMode; fieldsText: string }>,
+  ) => {
+    setError(undefined);
+    setToolMatchState((old) => ({
+      ...old,
+      [key]: {
+        match: old[key]?.match ?? "exact",
+        fieldsText: old[key]?.fieldsText ?? "",
+        ...change,
+      },
+    }));
+  };
   const toggle = (key: keyof typeof selection, value: number) => {
     setError(undefined);
     setSelection((old) => ({
@@ -136,6 +169,25 @@ export const EvaluationCaseEditor = ({
             : [],
           answerTools: result.answerOptions.map((tool) => tool.number),
         });
+        const initialMatches: Record<
+          string,
+          { match: ToolMatchMode; fieldsText: string }
+        > = {};
+        for (const turn of result.historyOptions) {
+          for (const tool of turn.tools) {
+            initialMatches[`history:${tool.number}`] = {
+              match: tool.match,
+              fieldsText: tool.matchFields.join(", "),
+            };
+          }
+        }
+        for (const tool of result.answerOptions) {
+          initialMatches[`answer:${tool.number}`] = {
+            match: tool.match,
+            fieldsText: tool.matchFields.join(", "),
+          };
+        }
+        setToolMatchState(initialMatches);
       },
       (cause) => {
         if (active) setError(errorMessage(cause));
@@ -177,22 +229,72 @@ export const EvaluationCaseEditor = ({
       });
       if (!custom.success) {
         setError(
-          "回答モデルとツールの記録（toolName・input・output）を確認してください。",
+          "回答モデルとツールの記録（toolName・input・output・match）を確認してください。",
         );
         return;
       }
       let requiredTools: ToolRequirement[];
       try {
         requiredTools = toolRequirements.parse(
-          requirements.map(({ name, json }) => ({
-            name,
-            input: JSON.parse(json),
-          })),
+          requirements.map(({ name, json, match, fieldsText }) => {
+            const matchFields = parseFieldsText(fieldsText);
+            return {
+              name,
+              ...(match === "name" ? {} : { input: JSON.parse(json) }),
+              ...normalizeToolMatch(match, matchFields),
+            };
+          }),
         );
       } catch {
-        setError("必須条件のツール名と入力（JSON）を確認してください。");
+        setError(
+          "必須条件のツール名・照合方式・入力（JSON）・照合項目を確認してください。",
+        );
         return;
       }
+      const toolMatches: {
+        scope: "history" | "answer";
+        number: number;
+        match: ToolMatchMode;
+        matchFields?: string[];
+      }[] = [];
+      for (const number of selection.tools) {
+        const entry = toolMatchState[`history:${number}`];
+        if (!entry) continue;
+        const fields = parseFieldsText(entry.fieldsText);
+        if (entry.match === "fields" && !fields.length) {
+          setError(
+            "一部の項目だけで照合するツールは、項目名を 1 つ以上入力してください。",
+          );
+          return;
+        }
+        toolMatches.push({
+          scope: "history",
+          number,
+          match: entry.match,
+          ...(entry.match === "fields" ? { matchFields: fields } : {}),
+        });
+      }
+      for (const number of selection.answerTools) {
+        const entry = toolMatchState[`answer:${number}`];
+        if (!entry) continue;
+        const fields = parseFieldsText(entry.fieldsText);
+        if (entry.match === "fields" && !fields.length) {
+          setError(
+            "一部の項目だけで照合するツールは、項目名を 1 つ以上入力してください。",
+          );
+          return;
+        }
+        toolMatches.push({
+          scope: "answer",
+          number,
+          match: entry.match,
+          ...(entry.match === "fields" ? { matchFields: fields } : {}),
+        });
+      }
+      const selectionWithMatches = {
+        ...selection,
+        ...(toolMatches.length ? { toolMatches } : {}),
+      };
       const request = {
         requiredTools,
         source: source.kind === "text" ? { ...source, question } : source,
@@ -203,7 +305,7 @@ export const EvaluationCaseEditor = ({
           ...request,
           name,
           expected,
-          selection,
+          selection: selectionWithMatches,
           ...(changed ? { replacements } : {}),
         });
         setRows(
@@ -220,7 +322,7 @@ export const EvaluationCaseEditor = ({
           name,
           expected,
           fingerprint,
-          selection,
+          selection: selectionWithMatches,
           replacements,
         });
         onSaved();
@@ -316,9 +418,9 @@ export const EvaluationCaseEditor = ({
             <div className="flex items-center gap-1">
               ツールの必須条件
               <HelpTooltip label="ツールの必須条件">
-                試行中にツール名と入力が一致し、成功した呼び出しが必要です。入力は
+                試行中に条件を満たす成功した呼び出しが必要です。「完全一致」はツール名と入力
                 JSON
-                で指定します。元の記録は試行中に取得した場合だけ照合します。
+                の全体、「名前だけ」はツール名のみ、「一部の項目だけ」は指定した項目（カンマ区切り）の一致で判定します。元の記録は試行中に呼び出された場合だけ照合します。
               </HelpTooltip>
               {!reviewing && (
                 <Button
@@ -330,7 +432,13 @@ export const EvaluationCaseEditor = ({
                   onClick={() =>
                     setRequirements((old) => [
                       ...old,
-                      { id: crypto.randomUUID(), name: "", json: "" },
+                      {
+                        id: crypto.randomUUID(),
+                        name: "",
+                        json: "",
+                        match: "exact" as ToolMatchMode,
+                        fieldsText: "",
+                      },
                     ])
                   }
                 >
@@ -338,51 +446,97 @@ export const EvaluationCaseEditor = ({
                 </Button>
               )}
             </div>
-            {requirements.map(({ id, name, json }, i) => (
-              <div key={id} className="flex gap-2 items-center">
-                <input
-                  className={field + " flex-1"}
-                  placeholder="read_file"
-                  aria-label={`ツール名 ${i + 1}`}
-                  required
-                  maxLength={200}
-                  readOnly={reviewing}
-                  value={name}
-                  onChange={(e) =>
-                    setRequirements(
-                      requirements.map((r) =>
-                        r.id === id ? { ...r, name: e.target.value } : r,
-                      ),
-                    )
-                  }
-                />
-                <input
-                  className={field + " flex-[2] font-mono"}
-                  placeholder='{"path":"AGENTS.md"}'
-                  aria-label={`入力 JSON ${i + 1}`}
-                  required
-                  readOnly={reviewing}
-                  value={json}
-                  onChange={(e) =>
-                    setRequirements(
-                      requirements.map((r) =>
-                        r.id === id ? { ...r, json: e.target.value } : r,
-                      ),
-                    )
-                  }
-                />
-                {!reviewing && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`条件 ${i + 1} を削除`}
-                    onClick={() =>
-                      setRequirements(requirements.filter((r) => r.id !== id))
+            {requirements.map(({ id, name, json, match, fieldsText }, i) => (
+              <div key={id} className="grid gap-1.5">
+                <div className="flex gap-2 items-center">
+                  <input
+                    className={field + " flex-1"}
+                    placeholder="read_file"
+                    aria-label={`ツール名 ${i + 1}`}
+                    required
+                    maxLength={200}
+                    readOnly={reviewing}
+                    value={name}
+                    onChange={(e) =>
+                      setRequirements(
+                        requirements.map((r) =>
+                          r.id === id ? { ...r, name: e.target.value } : r,
+                        ),
+                      )
+                    }
+                  />
+                  <select
+                    className="rounded-md border bg-background px-2 py-2 text-sm"
+                    aria-label={`照合方式 ${i + 1}`}
+                    disabled={reviewing}
+                    value={match}
+                    onChange={(e) =>
+                      setRequirements(
+                        requirements.map((r) =>
+                          r.id === id
+                            ? { ...r, match: e.target.value as ToolMatchMode }
+                            : r,
+                        ),
+                      )
                     }
                   >
-                    <Trash2 size={16} />
-                  </Button>
+                    {(Object.keys(MATCH_MODE_LABELS) as ToolMatchMode[]).map(
+                      (mode) => (
+                        <option key={mode} value={mode}>
+                          {MATCH_MODE_LABELS[mode]}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                  {match !== "name" && (
+                    <input
+                      className={field + " flex-[2] font-mono"}
+                      placeholder='{"path":"AGENTS.md"}'
+                      aria-label={`入力 JSON ${i + 1}`}
+                      required
+                      readOnly={reviewing}
+                      value={json}
+                      onChange={(e) =>
+                        setRequirements(
+                          requirements.map((r) =>
+                            r.id === id ? { ...r, json: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    />
+                  )}
+                  {!reviewing && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`条件 ${i + 1} を削除`}
+                      onClick={() =>
+                        setRequirements(requirements.filter((r) => r.id !== id))
+                      }
+                    >
+                      <Trash2 size={16} />
+                    </Button>
+                  )}
+                </div>
+                {match === "fields" && (
+                  <input
+                    className={field + " font-mono text-xs"}
+                    placeholder="照合する項目名をカンマ区切りで入力（例: path, query）"
+                    aria-label={`照合項目 ${i + 1}`}
+                    required
+                    readOnly={reviewing}
+                    value={fieldsText}
+                    onChange={(e) =>
+                      setRequirements(
+                        requirements.map((r) =>
+                          r.id === id
+                            ? { ...r, fieldsText: e.target.value }
+                            : r,
+                        ),
+                      )
+                    }
+                  />
                 )}
               </div>
             ))}
@@ -461,9 +615,12 @@ export const EvaluationCaseEditor = ({
                   <span>
                     ツールの記録を手入力（任意）{" "}
                     <HelpTooltip label="ツールの記録">
-                      入力した配列で元のツール記録を置き換えます。ツール名と入力の
-                      JSON
-                      が一致した呼び出しにだけ結果を返します。空配列にするとすべて除外します。
+                      入力した配列で元のツール記録を置き換えます。各項目で match
+                      に exact（既定・完全一致）・name（名前だけ・input
+                      省略可）・fields（一部の項目だけ・matchFields
+                      を指定）を設定できます。複数一致する場合は「完全一致 ＞
+                      一部の項目だけ ＞
+                      名前だけ」の順（同順位は記録順）で返します。空配列にするとすべて除外します。
                     </HelpTooltip>
                   </span>
                   <textarea
@@ -471,7 +628,7 @@ export const EvaluationCaseEditor = ({
                     value={toolsText}
                     onChange={(e) => setToolsText(e.target.value)}
                     placeholder={
-                      '[{"toolName":"Read","input":{"path":"a"},"output":"資料"}]'
+                      '[{"toolName":"WebSearch","match":"name","output":"検索結果"}]'
                     }
                   />
                 </label>
@@ -487,7 +644,14 @@ export const EvaluationCaseEditor = ({
               className="grid gap-2 text-sm rounded-md border p-3"
               disabled={pending}
             >
-              <legend className="px-1 font-medium">保存する範囲</legend>
+              <legend className="px-1 font-medium flex items-center gap-1">
+                保存する範囲
+                <HelpTooltip label="ツールの照合方式">
+                  記録ごとに「完全一致」「名前だけ」「一部の項目だけ」を選べます。一致する記録が複数ある場合は「完全一致
+                  ＞ 一部の項目だけ ＞
+                  名前だけ」の優先順（同じ優先度では対象ターン・記録順）で返します。
+                </HelpTooltip>
+              </legend>
               <details
                 open={
                   scope.historyOptions.length > 0 &&
@@ -511,19 +675,70 @@ export const EvaluationCaseEditor = ({
                       </span>
                     </label>
                     {selection.turns.includes(turn.number) &&
-                      turn.tools.map((tool) => (
-                        <label
-                          className="flex gap-2 ml-6 mt-1"
-                          key={tool.number}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selection.tools.includes(tool.number)}
-                            onChange={() => toggle("tools", tool.number)}
-                          />
-                          {tool.number}. {tool.name}
-                        </label>
-                      ))}
+                      turn.tools.map((tool) => {
+                        const key = `history:${tool.number}`;
+                        const checked = selection.tools.includes(tool.number);
+                        const state = toolMatchState[key] ?? {
+                          match: tool.match,
+                          fieldsText: tool.matchFields.join(", "),
+                        };
+                        return (
+                          <div
+                            key={tool.number}
+                            className="ml-6 mt-1 grid gap-1"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggle("tools", tool.number)}
+                                />
+                                {tool.number}. {tool.name}
+                              </label>
+                              {checked && (
+                                <select
+                                  className="rounded-md border bg-background px-2 py-0.5 text-xs"
+                                  aria-label={`前の会話のツール ${tool.number} の照合方式`}
+                                  value={state.match}
+                                  onChange={(e) =>
+                                    updateToolMatch(key, {
+                                      match: e.target.value as ToolMatchMode,
+                                    })
+                                  }
+                                >
+                                  {(
+                                    Object.keys(
+                                      MATCH_MODE_LABELS,
+                                    ) as ToolMatchMode[]
+                                  ).map((mode) => (
+                                    <option key={mode} value={mode}>
+                                      {MATCH_MODE_LABELS[mode]}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                            {checked && state.match === "fields" && (
+                              <input
+                                className="ml-5 rounded-md border bg-background px-2 py-1 font-mono text-xs"
+                                aria-label={`前の会話のツール ${tool.number} の照合項目`}
+                                placeholder={
+                                  tool.inputKeys.length
+                                    ? `項目名（例: ${tool.inputKeys.join(", ")}）`
+                                    : "項目名をカンマ区切りで入力"
+                                }
+                                value={state.fieldsText}
+                                onChange={(e) =>
+                                  updateToolMatch(key, {
+                                    fieldsText: e.target.value,
+                                  })
+                                }
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
                   </div>
                 ))}
               </details>
@@ -533,16 +748,69 @@ export const EvaluationCaseEditor = ({
                     対象の回答のツール結果（{selection.answerTools.length} /{" "}
                     {scope.answerOptions.length} 件）
                   </summary>
-                  {scope.answerOptions.map((tool) => (
-                    <label className="flex gap-2 ml-3 mt-1" key={tool.number}>
-                      <input
-                        type="checkbox"
-                        checked={selection.answerTools.includes(tool.number)}
-                        onChange={() => toggle("answerTools", tool.number)}
-                      />
-                      {tool.number}. {tool.name}
-                    </label>
-                  ))}
+                  {scope.answerOptions.map((tool) => {
+                    const key = `answer:${tool.number}`;
+                    const checked = selection.answerTools.includes(tool.number);
+                    const state = toolMatchState[key] ?? {
+                      match: tool.match,
+                      fieldsText: tool.matchFields.join(", "),
+                    };
+                    return (
+                      <div key={tool.number} className="ml-3 mt-1 grid gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                toggle("answerTools", tool.number)
+                              }
+                            />
+                            {tool.number}. {tool.name}
+                          </label>
+                          {checked && (
+                            <select
+                              className="rounded-md border bg-background px-2 py-0.5 text-xs"
+                              aria-label={`対象回答のツール ${tool.number} の照合方式`}
+                              value={state.match}
+                              onChange={(e) =>
+                                updateToolMatch(key, {
+                                  match: e.target.value as ToolMatchMode,
+                                })
+                              }
+                            >
+                              {(
+                                Object.keys(
+                                  MATCH_MODE_LABELS,
+                                ) as ToolMatchMode[]
+                              ).map((mode) => (
+                                <option key={mode} value={mode}>
+                                  {MATCH_MODE_LABELS[mode]}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                        {checked && state.match === "fields" && (
+                          <input
+                            className="ml-5 rounded-md border bg-background px-2 py-1 font-mono text-xs"
+                            aria-label={`対象回答のツール ${tool.number} の照合項目`}
+                            placeholder={
+                              tool.inputKeys.length
+                                ? `項目名（例: ${tool.inputKeys.join(", ")}）`
+                                : "項目名をカンマ区切りで入力"
+                            }
+                            value={state.fieldsText}
+                            onChange={(e) =>
+                              updateToolMatch(key, {
+                                fieldsText: e.target.value,
+                              })
+                            }
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 </details>
               )}
             </fieldset>

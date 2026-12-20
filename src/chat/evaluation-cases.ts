@@ -4,6 +4,7 @@ import type { ChatRow, MessageRow } from "../db/schema.ts";
 import { restoreWikiReference } from "../wiki/reference-snapshot.ts";
 import { chatAtMessage } from "./agent-switch.ts";
 import type { ChatMessageMetadata } from "./chat-service.ts";
+import type { ToolMatchMode } from "./evaluation-input.ts";
 import {
   createEvaluationRedactor,
   type EvaluationJson,
@@ -20,7 +21,10 @@ const toolPart = z.object({
   errorText: z.string().optional(),
 });
 
-type EvaluationTool = Omit<z.infer<typeof toolPart>, "type">;
+export type EvaluationTool = Omit<z.infer<typeof toolPart>, "type"> & {
+  match?: ToolMatchMode;
+  matchFields?: string[];
+};
 type EvaluationMessage = {
   role: "user" | "assistant";
   text: string;
@@ -176,12 +180,16 @@ export const redactEvaluationCase = (
   const message = (value: EvaluationMessage): EvaluationMessage => ({
     role: value.role,
     text: text(value.text),
-    tools: value.tools.map(({ toolName, input, output, errorText }) => ({
-      toolName: text(toolName),
-      ...(input === undefined ? {} : { input: redact(input) }),
-      ...(output === undefined ? {} : { output: redact(output) }),
-      ...(errorText === undefined ? {} : { errorText: text(errorText) }),
-    })),
+    tools: value.tools.map(
+      ({ toolName, input, output, errorText, match, matchFields }) => ({
+        toolName: text(toolName),
+        ...(input === undefined ? {} : { input: redact(input) }),
+        ...(output === undefined ? {} : { output: redact(output) }),
+        ...(errorText === undefined ? {} : { errorText: text(errorText) }),
+        ...(match === undefined ? {} : { match }),
+        ...(matchFields?.length ? { matchFields: matchFields.map(text) } : {}),
+      }),
+    ),
   });
   const { context } = content.snapshot;
   const redactDefinition = ({
@@ -204,7 +212,14 @@ export const redactEvaluationCase = (
       ...(content.snapshot.requiredTools?.length
         ? {
             requiredTools: content.snapshot.requiredTools.map(
-              ({ name, input }) => ({ name: text(name), input: redact(input) }),
+              ({ name, input, match, matchFields }) => ({
+                name: text(name),
+                ...(input === undefined ? {} : { input: redact(input) }),
+                ...(match === undefined ? {} : { match }),
+                ...(matchFields?.length
+                  ? { matchFields: matchFields.map(text) }
+                  : {}),
+              }),
             ),
           }
         : {}),
