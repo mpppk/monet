@@ -4,6 +4,12 @@
 
 「自動実装モード」の実行を依頼されたら、[monet-auto-implement](.agents/skills/monet-auto-implement/SKILL.md) を読んで手順に従う。説明や設定変更の相談だけでは実行しない。
 
+## PR への画像添付
+
+- PR に画像や動画を添付するときは、`gh` CLI の `--attach`（`gh pr create --attach` / `gh pr edit --attach` / `gh pr comment --attach`）を使う。
+- リポジトリに orphan ブランチや画像ファイルを追加するなど、別手段での代替は行わない。
+- 環境の制約などで `--attach` による添付ができない場合は、未完了として保留し理由を記録する。
+
 ## UI の補足説明
 
 - 機能や設定項目の使い方は、見出し・ラベルの横に `HelpTooltip` を置いて伝える。ダイアログ全体の説明は `Dialog` の `help` を使う。
