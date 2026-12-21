@@ -447,9 +447,17 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(rootNode).toHaveCount(1);
   await expect(branchAChildNode).toHaveCount(0);
   await allThreads.check();
+  const threadOrder = () =>
+    rootNode.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("data-graph-node")),
+    );
+  await expect(rootNode).toHaveCount(2);
+  const beforeSelection = await threadOrder();
   await branchAChildNode.click();
   await expect(page).toHaveURL(branchAChildUrl);
   await expect(graphPane).toBeVisible();
+  await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
+  await expect.poll(threadOrder).toEqual(beforeSelection);
 
   // 分岐と別スレッドをアーカイブし、デフォルトでは非表示・チェックで表示されることを確認する
   await branchMenuTrigger.click();
