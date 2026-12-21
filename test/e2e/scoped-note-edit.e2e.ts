@@ -86,8 +86,29 @@ test("タスク限定ノートとスレッド限定ノートをサイドパネ�
   await pane.getByRole("button", { name: "編集", exact: true }).click();
   const bodyEditor = pane.getByRole("textbox", { name: "本文（Markdown）" });
   await expect(bodyEditor).toHaveValue("初期のタスク限定本文です。");
+  // 更新を保留して応答速度に依存せず保存中の表示を確認する（#973）。
+  const gate = Promise.withResolvers<void>();
+  await page.route(
+    "**/orpc/wiki/update",
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const status = pane.locator(
+    'fieldset[aria-label="ノートの表示モード"] + [role="status"]',
+  );
   await bodyEditor.fill("自動保存された本文");
-  await expect(pane.getByText("保存済み")).toBeVisible();
+  try {
+    await expect(status).toHaveAccessibleName("保存中…");
+    await expect(status.locator("svg.animate-spin")).toBeVisible();
+  } finally {
+    gate.resolve();
+  }
+  await expect(status).toHaveAccessibleName("保存済み");
+  await expect(status.locator("svg.lucide-check")).toBeVisible();
+  await expect(status).toHaveText("");
   await pane.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(pane).toContainText("自動保存された本文");
 
@@ -110,6 +131,7 @@ test("タスク限定ノートとスレッド限定ノートをサイドパネ�
   });
   await pane.getByRole("button", { name: "閲覧", exact: true }).click();
   await expect(pane.getByRole("alert")).toContainText("保存できませんでした");
+  await expect(status).toHaveCount(0);
   await expect(bodyEditor).toHaveValue(nextTaskBody);
 
   // 再試行で保存成功し、同じパネルに更新後の本文と公開範囲が表示される
