@@ -134,6 +134,7 @@ test("ルーティンの会話だけに task_id で関連リンク・説明を�
     "create_task",
     "create_tasks",
     "update_task",
+    "snooze_task",
     "list_threads",
     "move_thread_to_task",
   ]);
@@ -211,6 +212,7 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
       "create_task",
       "create_tasks",
       "update_task",
+      "snooze_task",
     ]);
   });
 
@@ -590,6 +592,7 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
       "create_task",
       "create_tasks",
       "update_task",
+      "snooze_task",
       "list_threads",
       "move_thread_to_task",
     ]);
@@ -765,6 +768,53 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
     expect(
       detailOf(TASK_TOOL_NAMES.createTask, { name: "新規" }),
     ).toBeUndefined();
+  });
+
+  test("未所属の会話から複数タスクを順にスヌーズし、個別に変更・解除する（#972）", async () => {
+    const context = setup();
+    const { task, other, tasks, deps } = context;
+    const { chat } = unassigned(context);
+    const servers = createTaskToolServers(deps);
+    const server = servers({ taskId: null, chatId: chat.id }).task;
+    const until = new Date(Date.now() + 86400000).toISOString();
+    const later = new Date(Date.now() + 172800000).toISOString();
+    const snooze = (task_id: string, args: Record<string, unknown>) =>
+      callTool(server, "snooze_task", { task_id, ...args });
+    for (const invalid of ["2000-01-01T00:00:00Z", until.slice(0, -1)]) {
+      expect((await snooze(task.id, { until: invalid })).isError).toBe(true);
+    }
+    for (const { id } of [task, other]) {
+      expect(
+        (await snooze(id, { until, resume_status: "in_progress" })).isError,
+      ).toBeUndefined();
+      expect(unwrap(tasks.getTask(id))).toMatchObject({
+        status: "on_hold",
+        snoozeTarget: "in_progress",
+        snoozedUntil: new Date(until),
+      });
+    }
+    expect(
+      describeTaskToolApproval(deps)(
+        TASK_TOOL_NAMES.snoozeTask,
+        { task_id: other.id },
+        chat.id,
+      ),
+    ).toContain(other.name);
+    await snooze(other.id, { until: later });
+    await snooze(task.id, { cancel: true });
+    expect(unwrap(tasks.getTask(task.id)).snoozedUntil).toBeNull();
+    expect(unwrap(tasks.getTask(other.id))).toMatchObject({
+      snoozedUntil: new Date(later),
+      snoozeTarget: "in_progress",
+    });
+    // 所属タスクのツールに別の ID を混ぜても、別のタスクを変更できない。
+    await callTool(servers({ taskId: task.id }).task, "snooze_task", {
+      task_id: other.id,
+      cancel: true,
+    });
+    expect(unwrap(tasks.getTask(other.id)).snoozedUntil).toEqual(
+      new Date(later),
+    );
   });
 
   test("タスクに属さない会話から task_id を指定して既存タスクを更新でき、経路と書き手が残る（#614）", async () => {
