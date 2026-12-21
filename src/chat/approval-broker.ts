@@ -13,6 +13,11 @@ import { WIKI_READ_TOOL_NAMES } from "../wiki/tool-names.ts";
 import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
 import { CLAUDE_WORK_PLAN_TOOLS } from "./claude-work-plan.ts";
 import {
+  ELICITATION_TOOL,
+  elicitationContent,
+  elicitationForm,
+} from "./elicitation.ts";
+import {
   CHROME_FILE_UPLOAD_TOOL,
   directoriesToGrant,
   isReadInWorkspace,
@@ -285,6 +290,7 @@ export const createApprovalBroker = (
         });
         // Claude in Chrome の添付は、外のファイルがあれば自動で許可しない（ツールの側で断られるため。#513）
         const autoAllowed =
+          toolName !== ELICITATION_TOOL &&
           options.autoAllow?.(chatId, toolName, input) === true &&
           !(toolName === CHROME_FILE_UPLOAD_TOOL && grantable.length > 0);
         if (autoAllowed) {
@@ -348,6 +354,28 @@ export const createApprovalBroker = (
         return Result.fail(
           new ApprovalNotFoundError({ approvalId: input.approvalId }),
         );
+      }
+      if (
+        entry.data.toolName === ELICITATION_TOOL &&
+        !("behavior" in input && input.behavior === "deny")
+      ) {
+        const form = elicitationForm.safeParse(entry.data.input);
+        if (
+          !form.success ||
+          !("answers" in input) ||
+          !elicitationContent(form.data, input.answers)
+        ) {
+          return Result.fail(
+            new ApprovalNotFoundError({ approvalId: input.approvalId }),
+          );
+        }
+        settle(
+          input.approvalId,
+          { behavior: "allow", updatedInput: { answers: input.answers } },
+          undefined,
+          { answers: input.answers },
+        );
+        return Result.succeed();
       }
       if (entry.data.toolName === ASK_USER_QUESTION_TOOL) {
         if ("answers" in input) {
