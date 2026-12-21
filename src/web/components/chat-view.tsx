@@ -147,6 +147,7 @@ import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
 import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
+import { useColumnDocument } from "./column-window.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { EvaluationCaseEditor, ThreadProposals } from "./evaluation-cases.tsx";
@@ -2002,6 +2003,7 @@ export const ChatView = ({
   const [pendingNoteRef, setPendingNoteRef] = useState<NoteRefData>();
   const transcript = useRef<HTMLDivElement>(null);
   // 回答の選択範囲は、どの会話でも引用して質問できる（#222）
+  const popupDocument = useColumnDocument();
   const selection = useTextSelection(
     transcript,
     "data-assistant-message",
@@ -2068,7 +2070,7 @@ export const ChatView = ({
           const quote = selectedQuote();
           if (quote === undefined) return;
           onAskSelection(quote, settingsRef.current);
-          window.getSelection()?.removeAllRanges();
+          (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
   /** 表示中の会話に、引用を添えて続ける（#222）。 */
@@ -2080,7 +2082,7 @@ export const ChatView = ({
           setBranchFrom(undefined);
           setBranchError(undefined);
           setOwnQuote({ quote, branch: false });
-          window.getSelection()?.removeAllRanges();
+          (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
   /** 選んだ回答を起点に、同じスレッドの別の会話へ分岐して質問する（サイドチャット。#222）。 */
@@ -2092,7 +2094,7 @@ export const ChatView = ({
           setBranchError(undefined);
           setBranchFrom(selectedAnswer.id);
           setOwnQuote({ quote, branch: true });
-          window.getSelection()?.removeAllRanges();
+          (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
   const askChoices: AskChoice[] = side
@@ -2184,7 +2186,7 @@ export const ChatView = ({
     createPageBlocker === undefined
       ? () => {
           void generatePage(selection.sourceId, selectedTerm, target);
-          window.getSelection()?.removeAllRanges();
+          (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
   const createPageChoices: AskChoice[] =
@@ -3659,7 +3661,11 @@ export const ChatView = ({
           }}
           onClick={(event) => {
             // 文字を選んでいる途中のクリックでは開かない
-            if (window.getSelection()?.isCollapsed === false) return;
+            if (
+              event.currentTarget.ownerDocument.getSelection()?.isCollapsed ===
+              false
+            )
+              return;
             const quote = sideQuoteAt(event.clientX, event.clientY);
             if (quote !== undefined) {
               setHoveredSideQuote(undefined);

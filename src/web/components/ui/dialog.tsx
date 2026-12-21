@@ -1,6 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { type ComponentProps, type ReactNode, useRef } from "react";
 import { cn } from "../../lib/utils.ts";
+import { useColumnDocument } from "../column-window.tsx";
 import { HelpTooltip } from "./help-tooltip.tsx";
 
 /** 確認ダイアログ（shadcn/ui の Dialog を簡略化したもの）。 */
@@ -28,13 +29,14 @@ export const Dialog = ({
   children?: ReactNode;
   className?: string;
 }) => {
+  const popupDocument = useColumnDocument();
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       {trigger !== undefined && (
         <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>
       )}
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={popupDocument?.body ?? null}>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <DialogPrimitive.Content
           {...(description === undefined

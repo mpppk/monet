@@ -1,0 +1,187 @@
+import { expect, type Page, test } from "./fixtures.ts";
+
+const newThread = async (page: Page) => {
+  const row = page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .locator("li[data-unassigned] > div.group");
+  await row.hover();
+  await row.getByRole("button", { name: "未所属に新しいスレッド" }).click();
+  await expect(page).toHaveURL(/\/c\/.+/);
+};
+
+test("開いた会話を切り離しても下書きを保持し、別の会話へ移動しても元に戻せる", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await newThread(page);
+  const original = page.url();
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("切り離しの確認");
+  await composer.press("Enter");
+  await expect(page.getByText("了解: 切り離しの確認")).toBeVisible();
+  await composer.fill("送っていない下書き");
+
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+  ]);
+  const remoteComposer = popup.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await expect(remoteComposer).toHaveValue("送っていない下書き");
+  await expect(
+    popup.getByRole("navigation", { name: "スレッド一覧" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("別ウィンドウで表示中", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("original-window.png") });
+  await popup.screenshot({ path: testInfo.outputPath("chat-popout.png") });
+
+  await newThread(page);
+  await expect(page).not.toHaveURL(original);
+  await expect(remoteComposer).toHaveValue("送っていない下書き");
+  await remoteComposer.fill("別ウィンドウ側で編集");
+  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  await page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .getByRole("button", { name: "切り離しの確認", exact: true })
+    .click();
+  await expect(page).toHaveURL(original);
+  await expect(composer).toHaveValue("別ウィンドウ側で編集");
+});
+
+test("ポップアップが拒否されたら元のカラムを残す", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await newThread(page);
+  await page.getByRole("button", { name: "別ウィンドウで開く" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "別ウィンドウを開けませんでした",
+  );
+  await expect(
+    page.getByRole("textbox", { name: "メッセージ", exact: true }),
+  ).toBeVisible();
+});
+
+test("サイドチャットとメインを同時に開き、手動で閉じた側だけ元へ戻る", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await newThread(page);
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("サイドチャットの起点");
+  await composer.press("Enter");
+  const answer = page
+    .getByRole("region", { name: "メインのチャット" })
+    .getByText("了解: サイドチャットの起点", { exact: true });
+  await expect(answer).toBeVisible();
+  await answer.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+  });
+  const toolbar = page.getByRole("toolbar", { name: "選択範囲の操作" });
+  await toolbar.getByRole("button", { name: "質問", exact: true }).click();
+  await toolbar.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideColumn = page.locator("[data-column]").filter({ has: side });
+  const [sideWindow] = await Promise.all([
+    page.waitForEvent("popup"),
+    sideColumn.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+  ]);
+  const [mainWindow] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+  ]);
+  const sideComposer = sideWindow.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await sideComposer.fill("別ウィンドウでの補足");
+  await sideComposer.press("Enter");
+  await expect(
+    sideWindow.locator("[data-assistant-message]").last(),
+  ).toContainText("別ウィンドウでの補足");
+  await expect(
+    mainWindow.getByText("了解: サイドチャットの起点"),
+  ).toBeVisible();
+  await sideWindow.screenshot({ path: testInfo.outputPath("side-popout.png") });
+  await sideWindow.close();
+  await expect(side.locator("[data-assistant-message]").last()).toContainText(
+    "別ウィンドウでの補足",
+  );
+  await expect(
+    page.getByText("別ウィンドウで表示中", { exact: true }),
+  ).toBeVisible();
+  await mainWindow.close();
+  await expect(answer).toBeVisible();
+});
+
+test("ノートの編集画面を切り離しても編集を続けられる", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "タスクの名前" })
+    .fill("別窓ノートの検証");
+  await page
+    .getByRole("combobox", { name: "タスクの環境" })
+    .selectOption({ label: "新しい環境を作る（起動したディレクトリ）" });
+  await page.getByRole("button", { name: "作成", exact: true }).click();
+  await expect(page).toHaveURL(/\/t\/[^/]+$/);
+  const environment = page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .locator("div.group")
+    .filter({
+      has: page.locator(
+        '[aria-label="環境「別窓ノートの検証」に新しいタスク"]',
+      ),
+    })
+    .last();
+  await environment.hover();
+  await environment
+    .getByRole("button", {
+      name: "環境「別窓ノートの検証」の Wiki を開く",
+      exact: true,
+    })
+    .click();
+  await page.getByRole("button", { name: "新しいノート" }).click();
+  await page
+    .getByRole("textbox", { name: "ノートのタイトル" })
+    .fill("別窓ノート");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill("切り離す前の本文");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "別窓ノート" })).toBeVisible();
+
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+  ]);
+  await expect(popup.getByText("切り離す前の本文")).toBeVisible();
+  await popup.getByRole("button", { name: "編集", exact: true }).click();
+  const editor = popup.getByRole("textbox", { name: "本文（Markdown）" });
+  await expect(editor).toHaveValue("切り離す前の本文");
+  await editor.fill("切り離した後の本文");
+  await popup.screenshot({ path: testInfo.outputPath("note-popout.png") });
+  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "本文（Markdown）" }),
+  ).toHaveValue("切り離した後の本文");
+});

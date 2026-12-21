@@ -36,6 +36,7 @@ import { AskNoteMenu } from "./ask-note-menu.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
+import { useColumnWindowScope, useDetachedColumns } from "./column-window.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { NewNoteForm } from "./new-note-form.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
@@ -242,6 +243,10 @@ export const WikiView = ({
   onOpenAnswer?: (chatId: string, messageId?: string) => void;
 }) => {
   const focusBody = useRef(false);
+  const { active: activeWorkspace } = useColumnWindowScope();
+  const detached = useDetachedColumns();
+  const [windowHeader, setWindowHeader] = useState<HTMLDivElement | null>(null);
+  const mainDetached = detached?.has(MAIN_COLUMN) === true;
   const [mode, setMode] = useState<"view" | "new" | "edit">("view");
   const [deleting, setDeleting] = useState(false);
   /** ノートを開いているとき、左側のノート一覧を展開しているか（既定は折りたたみ。#845）。 */
@@ -462,9 +467,10 @@ export const WikiView = ({
   const selectedChatId =
     first?.kind === "chat" ? (first.conversationId ?? first.chatId) : undefined;
   useEffect(() => {
+    if (!activeWorkspace) return;
     onChatChange(selectedChatId);
     return () => onChatChange(undefined);
-  }, [onChatChange, selectedChatId]);
+  }, [onChatChange, selectedChatId, activeWorkspace]);
 
   const currentConversationId = openedIdFor(pageId);
   const conversations = useWikiConversations(
@@ -546,8 +552,13 @@ export const WikiView = ({
     );
 
   // Wiki の概要と操作ボタンは、画面上部のヘッダーの右側に出す（#213）
+  const headerHost = mainDetached
+    ? windowHeader
+    : activeWorkspace
+      ? headerActions
+      : null;
   const header =
-    headerActions !== null &&
+    headerHost !== null &&
     createPortal(
       <>
         <WikiOverviewButton
@@ -572,7 +583,7 @@ export const WikiView = ({
           </>
         )}
       </>,
-      headerActions,
+      headerHost,
     );
   const historyButton = (
     <Button
@@ -966,6 +977,11 @@ export const WikiView = ({
         )}
       </aside>
       <ColumnStack
+        mainWindowTitle={
+          pageId === undefined
+            ? undefined
+            : (pages?.find((p) => p.id === pageId)?.title ?? "ノート")
+        }
         reveal={stack.reveal}
         highlight={stack.highlight}
         // 左サイドバーを広げても、表示中のノート一覧・本文・右側のカラムが並ぶ幅を残す
@@ -983,6 +999,10 @@ export const WikiView = ({
             <div
               className={`mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 ${mode === "view" ? "h-full overflow-y-auto [scrollbar-gutter:stable]" : mode === "edit" ? "h-full" : ""}`}
             >
+              <div
+                ref={setWindowHeader}
+                className="flex items-center justify-end gap-1 empty:hidden"
+              />
               {body}
             </div>
             {header}
@@ -1002,6 +1022,7 @@ export const WikiView = ({
               : `ノート「${titleOf(item.pageId)}」`;
           return {
             key: column.key,
+            windowTitle: labelOf(column),
             position: position < 0 ? undefined : position,
             origin: column.origin,
             paths:
@@ -1020,6 +1041,7 @@ export const WikiView = ({
                         depth,
                         onPath,
                         label: labelOf(node),
+                        detached: detached?.has(node.key),
                       })),
                       onSelect: stack.switchToPath,
                     },

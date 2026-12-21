@@ -1,0 +1,327 @@
+import { ArrowDownLeft, ExternalLink } from "lucide-react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
+
+const ColumnDocumentContext = createContext<Document | undefined>(undefined);
+export const useColumnDocument = () => useContext(ColumnDocumentContext);
+
+const ScopeContext = createContext({ scope: "", active: true });
+export const useColumnWindowScope = () => useContext(ScopeContext);
+
+type Detached = { focus: () => void };
+let windows = new Map<string, ReadonlyMap<string, Detached>>();
+const subscribers = new Set<() => void>();
+const subscribe = (callback: () => void) => {
+  subscribers.add(callback);
+  return () => {
+    subscribers.delete(callback);
+  };
+};
+const snapshot = () => windows;
+const register = (scope: string, key: string, value?: Detached) => {
+  const entries = new Map(windows.get(scope));
+  if (value === undefined) entries.delete(key);
+  else entries.set(key, value);
+  windows = new Map(windows);
+  if (entries.size === 0) windows.delete(scope);
+  else windows.set(scope, entries);
+  for (const fn of subscribers) fn();
+};
+export const useDetachedColumns = () => {
+  const { scope } = useColumnWindowScope();
+  return useSyncExternalStore(subscribe, snapshot, snapshot).get(scope);
+};
+
+type View = {
+  identity: string;
+  family: string;
+  node: ReactNode;
+  loading?: boolean;
+};
+type Entry = View & { scope: string; pinned: boolean };
+
+/** Keep only ordinary active views and views that have actually been opened in a separate window. */
+export function RetainedColumnView({ view }: { view?: View | undefined }) {
+  const detached = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const id = useState(() => crypto.randomUUID())[0];
+  const committed = useRef<{ active?: string; entries: Entry[] }>({
+    entries: [],
+  });
+  const old = committed.current;
+  const current = old.entries.find((entry) => entry.scope === old.active);
+  const match =
+    view === undefined
+      ? undefined
+      : (old.entries.find((entry) => entry.identity === view.identity) ??
+        (current?.family === view.family && !detached.has(current.scope)
+          ? current
+          : undefined));
+  const active =
+    view === undefined
+      ? undefined
+      : {
+          ...view,
+          node:
+            view.loading && match !== undefined && detached.has(match.scope)
+              ? match.node
+              : view.node,
+          scope: match?.scope ?? `${id}:${view.identity}`,
+          pinned: match !== undefined && detached.has(match.scope),
+        };
+  const entries = old.entries
+    .map((entry) =>
+      entry.scope === active?.scope
+        ? active
+        : {
+            ...entry,
+            pinned: entry.pinned || detached.has(entry.scope),
+          },
+    )
+    .filter((entry) => entry.scope === active?.scope || entry.pinned);
+  if (
+    active !== undefined &&
+    !entries.some((entry) => entry.scope === active.scope)
+  )
+    entries.push(active);
+  useLayoutEffect(() => {
+    committed.current = {
+      entries,
+      ...(active === undefined ? {} : { active: active.scope }),
+    };
+  });
+  return entries.map((entry) => (
+    <ScopeContext.Provider
+      key={entry.scope}
+      value={{ scope: entry.scope, active: entry.scope === active?.scope }}
+    >
+      <div className={entry.scope === active?.scope ? "contents" : "hidden"}>
+        {entry.node}
+      </div>
+    </ScopeContext.Provider>
+  ));
+}
+
+const preservePosition = (host: HTMLElement, move: () => void) => {
+  const scroll = [host, ...host.querySelectorAll<HTMLElement>("*")]
+    .filter((el) => el.scrollTop !== 0 || el.scrollLeft !== 0)
+    .map((el) => ({ el, top: el.scrollTop, left: el.scrollLeft }));
+  const active = host.ownerDocument.activeElement as HTMLElement | null;
+  const focus =
+    active !== null &&
+    typeof active.focus === "function" &&
+    host.contains(active)
+      ? active
+      : undefined;
+  move();
+  const restore = () => {
+    for (const { el, top, left } of scroll) {
+      el.scrollTop = top;
+      el.scrollLeft = left;
+    }
+    focus?.focus({ preventScroll: true });
+  };
+  restore();
+  return restore;
+};
+
+function prepareDocument(popup: Window, title: string) {
+  const doc = popup.document;
+  doc.title = title;
+  doc.documentElement.lang = document.documentElement.lang;
+  const base = doc.createElement("base");
+  base.href = document.baseURI;
+  doc.head.append(base);
+  for (const link of document.querySelectorAll(
+    'link[rel="stylesheet"], style',
+  )) {
+    doc.head.append(doc.importNode(link, true));
+  }
+  const syncTheme = () => {
+    doc.documentElement.className = document.documentElement.className;
+    doc.body.className = `${document.body.className} bg-background text-foreground`;
+  };
+  syncTheme();
+  doc.body.style.cssText =
+    "display:flex;min-width:0;height:100dvh;margin:0;overflow:hidden";
+  const observer = new MutationObserver(syncTheme);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  observer.observe(document.body, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  return () => observer.disconnect();
+}
+
+const iconClass =
+  "inline-flex size-7 items-center justify-center rounded hover:bg-accent focus-visible:ring-2";
+
+/** The portal host is permanent; move the DOM node, not the React tree. */
+export function ColumnWindow({
+  columnKey,
+  title,
+  children,
+  keepPlaceholder = false,
+}: {
+  columnKey: string;
+  title: string;
+  children: ReactNode;
+  keepPlaceholder?: boolean;
+}) {
+  const { scope } = useColumnWindowScope();
+  const home = useRef<HTMLDivElement>(null);
+  const host = useState(() => {
+    const el = document.createElement("div");
+    el.className = "flex min-h-0 min-w-0 flex-1 flex-col";
+    return el;
+  })[0];
+  const current = useRef<
+    | { popup: Window; finish: (close: boolean, render: boolean) => void }
+    | undefined
+  >(undefined);
+  const [popped, setPopped] = useState(false);
+  const restoreAfterLayout = useRef<(() => void) | undefined>(undefined);
+  const [error, setError] = useState(false);
+  useLayoutEffect(() => {
+    home.current?.append(host);
+  }, [host]);
+  useLayoutEffect(() => {
+    restoreAfterLayout.current?.();
+    restoreAfterLayout.current = undefined;
+  });
+  useEffect(() => {
+    const closePopup = () => current.current?.finish(true, false);
+    window.addEventListener("pagehide", closePopup);
+    return () => {
+      window.removeEventListener("pagehide", closePopup);
+      closePopup();
+    };
+  }, []);
+  const open = () => {
+    if (current.current !== undefined && !current.current.popup.closed) {
+      current.current.popup.focus();
+      return;
+    }
+    let popup: Window | null = null;
+    try {
+      popup = window.open("", "_blank", "popup,width=880,height=760");
+      if (popup === null || popup.closed) {
+        setError(true);
+        return;
+      }
+      const target = popup;
+      const disconnect = prepareDocument(target, title);
+      const restore = () => finish(false, true);
+      const timer = window.setInterval(() => {
+        if (target.closed) restore();
+      }, 350);
+      const finish = (close: boolean, render: boolean) => {
+        if (current.current?.popup !== target) return;
+        current.current = undefined;
+        window.clearInterval(timer);
+        disconnect();
+        target.removeEventListener("pagehide", restore);
+        restoreAfterLayout.current = preservePosition(host, () =>
+          home.current?.append(host),
+        );
+        register(scope, columnKey);
+        if (render) setPopped(false);
+        if (close && !target.closed) target.close();
+      };
+      current.current = { popup: target, finish };
+      target.addEventListener("pagehide", restore);
+      restoreAfterLayout.current = preservePosition(host, () =>
+        target.document.body.append(host),
+      );
+      register(scope, columnKey, { focus: () => target.focus() });
+      setError(false);
+      setPopped(true);
+    } catch {
+      current.current?.finish(true, true);
+      popup?.close();
+      setError(true);
+    }
+  };
+
+  return (
+    <>
+      <div
+        ref={home}
+        className={
+          popped && !keepPlaceholder
+            ? "hidden"
+            : "flex min-h-0 min-w-0 flex-1 flex-col"
+        }
+      >
+        {popped && keepPlaceholder && (
+          <div className="m-auto flex flex-col items-center gap-3 p-4 text-sm text-muted-foreground">
+            <p>別ウィンドウで表示中</p>
+            <button
+              type="button"
+              className="rounded border px-3 py-1"
+              onClick={open}
+            >
+              別ウィンドウに移動
+            </button>
+            <button
+              type="button"
+              className="rounded border px-3 py-1"
+              onClick={() => current.current?.finish(true, true)}
+            >
+              元のウィンドウに戻す
+            </button>
+          </div>
+        )}
+      </div>
+      {createPortal(
+        <>
+          <div className="flex shrink-0 items-center justify-end gap-2 border-b px-2">
+            {error && (
+              <p role="alert" className="mr-auto text-xs text-destructive">
+                別ウィンドウを開けませんでした。ブラウザのポップアップ設定を確認してください。
+              </p>
+            )}
+            {popped ? (
+              <button
+                type="button"
+                className={iconClass}
+                aria-label="元のウィンドウに戻す"
+                title="元のウィンドウに戻す"
+                onClick={() => current.current?.finish(true, true)}
+              >
+                <ArrowDownLeft aria-hidden className="size-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={iconClass}
+                aria-label="別ウィンドウで開く"
+                title="別ウィンドウで開く"
+                onClick={open}
+              >
+                <ExternalLink aria-hidden className="size-4" />
+              </button>
+            )}
+          </div>
+          <ColumnDocumentContext.Provider
+            value={popped ? host.ownerDocument : undefined}
+          >
+            {children}
+          </ColumnDocumentContext.Provider>
+        </>,
+        host,
+      )}
+    </>
+  );
+}
