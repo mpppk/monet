@@ -598,6 +598,7 @@ type NoteSource = WikiPaneOpenSource & {
 export const ChatWorkspace = ({
   loading,
   onAddTaskThread,
+  onArchiveThread,
   onOpenChat,
   onFocusMessage,
   onOpenWikiPage,
@@ -617,6 +618,7 @@ export const ChatWorkspace = ({
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
   onSideChatsChange?: ((chatIds: string[]) => void) | undefined;
   loading: boolean;
+  onArchiveThread: (id: string, archived: boolean) => Promise<void>;
   onAddTaskThread: (taskId: string) => void;
   /** 別のスレッドの会話を開く（Wiki ページの「元の回答を開く」）。 */
   onOpenChat?: (chatId: string) => void;
@@ -1807,6 +1809,12 @@ export const ChatWorkspace = ({
                 }
                 listLabel="経路のグラフ"
                 onSelect={selectGraphNode}
+                onArchive={async (target, archived) => {
+                  setHoveredGraphKey(undefined);
+                  if (target.kind === "thread")
+                    await onArchiveThread(target.id, archived);
+                  else await props.onArchiveBranch?.(target.id, archived);
+                }}
                 onDismissNote={(key) => {
                   setHoveredGraphKey(undefined);
                   stack.dismissClosed(key);

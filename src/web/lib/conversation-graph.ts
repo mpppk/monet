@@ -200,6 +200,10 @@ export const buildConversationGraph = ({
       label: side?.label ?? label,
       onPath: activeOriginChats.has(chat.id) || highlighted.has(chat.id),
       branchEdge: !isRoot && !highlighted.has(chat.id),
+      archiveTarget: {
+        id: chat.id,
+        kind: chat.parentId === null ? "thread" : "branch",
+      },
       archived: isRoot
         ? chat.archivedAt !== null || chat.branchArchivedAt !== null
         : chat.branchArchivedAt !== null,

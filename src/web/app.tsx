@@ -758,6 +758,11 @@ export const App = ({ api }: { api: ApiClient }) => {
     setChatsLoaded(true);
   }, [api]);
 
+  const archiveThread = async (id: string, archived: boolean) => {
+    await api.chats.setArchived({ id, archived });
+    await refreshChats();
+  };
+
   const returnTaskId = isChromeReturnTab(search)
     ? taskIdFromPath(path)
     : undefined;
@@ -2196,10 +2201,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onRenameTask={renameTask}
                   onDeleteTask={deleteTask}
                   onArchiveTask={(id) => setTaskArchived(id, true)}
-                  onArchiveThread={async (id, archived) => {
-                    await api.chats.setArchived({ id, archived });
-                    await refreshChats();
-                  }}
+                  onArchiveThread={archiveThread}
                   unreadChatIds={unreadChatIds}
                   onLoadThreadPreview={(chatId) =>
                     api.chats.preview({ id: chatId })
@@ -2444,6 +2446,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                           chatById={(id) =>
                             chats.find((chat) => chat.id === id)
                           }
+                          onArchiveThread={archiveThread}
                           onArchiveBranch={async (id, archived) => {
                             const { rootId } =
                               await api.chats.setBranchArchived({
