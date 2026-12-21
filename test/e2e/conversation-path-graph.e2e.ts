@@ -679,3 +679,65 @@ test("最近閉じたノートを1件だけ非表示にしてもタスク概要�
     .click();
   await expect(note.last()).toContainText("新芽が出た。");
 });
+
+test("閲覧・編集しているノートを保ってパレットからタスクのグラフを開く（#987）", async ({
+  page,
+}) => {
+  const post = async (path: string, json: Record<string, unknown>) =>
+    (
+      await (
+        await page.request.post(`/orpc/${path}`, {
+          headers: { Authorization: "Bearer e2e-token" },
+          data: { json },
+        })
+      ).json()
+    ).json;
+  const { id: taskId } = await post("tasks/create", { name: "設計" });
+  const parent = await post("chats/create", { taskId });
+  await page.goto(`/c/${parent.id}#token=e2e-token`);
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("設計候補");
+  await composer.press("Enter");
+  await expect(page.locator("[data-assistant-message]").last()).toContainText(
+    "設計候補",
+  );
+  const note = await post("wiki/create", {
+    taskId,
+    title: "検討メモ",
+    aliases: [],
+    body: "設計案の比較",
+  });
+  await page.goto(`/t/${taskId}/wiki/${note.id}#token=e2e-token`);
+  const graph = page.getByRole("region", { name: "分岐・経路グラフ" });
+  const openGraph = async () => {
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+    await palette.getByRole("combobox").fill("分岐・経路グラフ");
+    await palette
+      .getByRole("option", { name: /分岐・経路グラフを表示/ })
+      .click();
+    await expect(graph.locator('[aria-current="location"]')).toContainText(
+      "検討メモ",
+    );
+    await expect(graph).toContainText("設計候補");
+  };
+  await expect(page.getByRole("heading", { name: "検討メモ" })).toBeVisible();
+  await openGraph();
+  await graph.getByRole("button", { name: "スレッド一覧に戻る" }).click();
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const md = page.getByRole("textbox", { name: "本文（Markdown）" });
+  await md.fill("調査中の内容。");
+  await openGraph();
+  await expect(md).toHaveValue("調査中の内容。");
+  await expect(
+    page.getByRole("button", { name: "編集", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await graph
+    .locator('[data-graph-kind="root"]')
+    .filter({ hasText: "設計候補" })
+    .click();
+  await expect(page).toHaveURL(new RegExp("/c/" + parent.id));
+});

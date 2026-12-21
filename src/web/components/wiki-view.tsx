@@ -170,6 +170,7 @@ export type DualWikiSwitcher = {
 };
 
 export const WikiView = ({
+  onGraphPageChange,
   api,
   pages,
   loadError,
@@ -239,6 +240,7 @@ export const WikiView = ({
   onChatActivity: () => void;
   onNavigate: (pageId: string | undefined) => void;
   /** 変更履歴の Claude の版から、元の会話・回答を開く（#166）。 */
+  onGraphPageChange?: (page: WikiPageDto | undefined) => void;
   onOpenAnswer?: (chatId: string, messageId?: string) => void;
 }) => {
   const focusBody = useRef(false);
@@ -438,6 +440,10 @@ export const WikiView = ({
       ? fallback
       : undefined;
   const page = wikiPage ?? taskNote?.page;
+  useEffect(() => {
+    onGraphPageChange?.(mode === "new" ? undefined : page);
+    return () => onGraphPageChange?.(undefined);
+  }, [page, mode, onGraphPageChange]);
   const openedIdFor = (id: string | undefined) =>
     openedWikiChatId(
       stack.columns.findLast(
