@@ -759,7 +759,7 @@ export const WikiPane = ({
       ) : (
         <>
           {header()}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none [scrollbar-gutter:stable]">
             <div className="flex flex-col gap-3 p-4">
               {state.status === "loading" && (
                 <p role="status" className="text-muted-foreground text-sm">

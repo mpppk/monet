@@ -968,8 +968,9 @@ export const WikiView = ({
         }
         main={
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            {/* 閲覧と編集で同じ最大幅の内側にスクロールバーの幅を確保する。 */}
             <div
-              className={`mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 ${mode === "edit" ? "h-full" : ""}`}
+              className={`mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 ${mode === "view" ? "h-full overflow-y-auto [scrollbar-gutter:stable]" : mode === "edit" ? "h-full" : ""}`}
             >
               {body}
             </div>
