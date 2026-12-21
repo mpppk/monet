@@ -620,3 +620,62 @@ for (const scoped of [true, false]) {
     await expect(note).toContainText("確認した内容");
   });
 }
+
+test("最近閉じたノートを1件だけ非表示にしてもタスク概要から開き直せる（#965）", async ({
+  page,
+}) => {
+  const post = async (path: string, json: Record<string, unknown>) =>
+    (
+      await (
+        await page.request.post(`/orpc/${path}`, {
+          headers: { Authorization: "Bearer e2e-token" },
+          data: { json },
+        })
+      ).json()
+    ).json;
+  const { id: taskId } = await post("tasks/create", { name: "植物の観察" });
+  const chat = await post("chats/create", { taskId });
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const open = button("分岐・経路グラフに切り替え");
+  await open.click();
+  await button("表示フィルタ").click();
+  await page
+    .getByRole("checkbox", { name: "タスクの全スレッドを表示" })
+    .uncheck();
+  await button("表示フィルタ").click();
+
+  const note = page.getByRole("complementary", { name: "ノート" });
+  const nodes = page.locator('[data-graph-kind="wiki"]');
+  for (const [title, body] of [
+    ["観察記録", "新芽が出た。"],
+    ["作業メモ", "観察記録 を確認する。"],
+  ] as const) {
+    await button("ノートを追加").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("ノートのタイトル").fill(title);
+    await dialog.getByLabel("本文（Markdown）").fill(body);
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(note).toContainText(body);
+    await button("ノートを閉じる").click();
+  }
+  await expect(nodes).toHaveCount(2);
+  await page
+    .getByRole("button", { name: /観察記録.*を履歴から非表示/ })
+    .click();
+  await expect(note).toHaveCount(0);
+  await expect(nodes).toHaveCount(1);
+  await button("スレッド一覧に戻る").click();
+  await open.click();
+  await expect(nodes).toHaveCount(1);
+  await expect(nodes).toContainText("作業メモ");
+  await nodes.click();
+  await expect(note).toContainText("観察記録 を確認する。");
+  await page.goto(`/t/${taskId}`);
+  await page
+    .getByRole("button", { name: /観察記録/ })
+    .first()
+    .click();
+  await expect(note.last()).toContainText("新芽が出た。");
+});
