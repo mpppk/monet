@@ -1,4 +1,4 @@
-import { Eye, Pencil } from "lucide-react";
+import { Check, Clock, Eye, LoaderCircle, Pencil } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { WikiPageDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -142,6 +142,13 @@ export const ExistingNoteEditor = ({
     >
       {header(
         <>
+          <NoteModes
+            editing
+            toggle={() => {
+              leaving.current = true;
+              void flush();
+            }}
+          />
           {error ? (
             <span role="alert" className="text-destructive text-xs">
               {draft.title.trim()
@@ -152,17 +159,21 @@ export const ExistingNoteEditor = ({
               </Button>
             </span>
           ) : (
-            <span role="status" className="text-muted-foreground text-xs">
-              {status}
+            <span
+              role="status"
+              title={status}
+              aria-label={status}
+              className="inline-flex size-4 shrink-0 text-muted-foreground"
+            >
+              {status === "保存済み" ? (
+                <Check className="size-4" aria-hidden />
+              ) : status === "未保存" ? (
+                <Clock className="size-4" aria-hidden />
+              ) : (
+                <LoaderCircle className="size-4 animate-spin" aria-hidden />
+              )}
             </span>
           )}
-          <NoteModes
-            editing
-            toggle={() => {
-              leaving.current = true;
-              void flush();
-            }}
-          />
         </>,
       )}
       {compact ? (
