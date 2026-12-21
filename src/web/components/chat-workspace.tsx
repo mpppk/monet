@@ -1,4 +1,11 @@
-import { ArrowLeft, Filter, FlaskConical, Plus, X } from "lucide-react";
+import {
+  ArrowLeft,
+  FilePlus,
+  Filter,
+  FlaskConical,
+  Plus,
+  X,
+} from "lucide-react";
 import {
   type ComponentProps,
   useCallback,
@@ -64,9 +71,11 @@ import {
   type GraphPreviewTarget,
 } from "./graph-preview.tsx";
 import { ModelPicker } from "./model-picker.tsx";
+import { NewNoteForm } from "./new-note-form.tsx";
 import { PathGraph } from "./path-graph.tsx";
 import { SessionDetails } from "./session-details.tsx";
 import { Button } from "./ui/button.tsx";
+import { Dialog } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 import { WikiPane } from "./wiki-pane.tsx";
 
@@ -1275,6 +1284,8 @@ export const ChatWorkspace = ({
       return true;
     }
   });
+  const [addingNote, setAddingNote] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
   const [showTaskThreads, setShowTaskThreads] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
   const [showGraphFilters, setShowGraphFilters] = useState(false);
@@ -1797,6 +1808,50 @@ export const ChatWorkspace = ({
                   スレッドを追加
                 </Button>
               )}
+              <Dialog
+                open={addingNote}
+                onOpenChange={(open) => {
+                  if (!savingNote) setAddingNote(open);
+                }}
+                title={
+                  liveChat.taskId === null
+                    ? "スレッド限定ノートを追加"
+                    : "タスク限定ノートを追加"
+                }
+                className="sm:max-w-2xl"
+                trigger={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="mt-2 w-full"
+                  >
+                    <FilePlus className="size-4" aria-hidden />
+                    ノートを追加
+                  </Button>
+                }
+              >
+                <NewNoteForm
+                  saving={savingNote}
+                  onCancel={() => setAddingNote(false)}
+                  onSave={async (draft) => {
+                    setSavingNote(true);
+                    try {
+                      const page = await props.api.wiki.createScoped({
+                        chatId: mainChatId,
+                        ...draft,
+                      });
+                      setAddingNote(false);
+                      openWikiPane(liveChat.taskId, page.id, MAIN_COLUMN);
+                      setWikiRevision((v) => v + 1);
+                      if (liveChat.taskId !== null)
+                        props.onWikiPageCreated?.(liveChat.taskId);
+                    } finally {
+                      setSavingNote(false);
+                    }
+                  }}
+                />
+              </Dialog>
             </div>
           </section>,
           graphSlot,

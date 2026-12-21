@@ -2907,6 +2907,31 @@ export const router = {
           ),
         ),
       ),
+    /** 会話の所属から保存先を決め、共有 Wiki には書き込まない（#968）。 */
+    createScoped: base
+      .input(wikiPageInput.extend({ chatId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const { chat } = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
+        const wikiId = await unwrapForOrpc(
+          chat.taskId === null
+            ? context.wiki.ensureThreadScopeWiki(chat.groupId)
+            : context.wiki.ensureTaskScopeWiki(chat.taskId),
+          ERROR_CODES,
+        );
+        const page = await unwrapForOrpc(
+          context.wiki.createPage({
+            wikiId,
+            title: input.title,
+            aliases: input.aliases,
+            body: input.body,
+          }),
+          ERROR_CODES,
+        );
+        return toWikiPageDto(page, chat.taskId === null ? "thread" : "task");
+      }),
     create: base
       .input(wikiPageInput.extend(wikiTarget.shape))
       .handler(async ({ context, input }) =>
