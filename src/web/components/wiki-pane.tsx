@@ -11,6 +11,7 @@ import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { WikiPageDto } from "../../router.ts";
 import { linkWikiCitations } from "../../wiki/citations.ts";
 import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
+import { noteModelFor } from "../lib/note-model.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForWiki } from "../lib/route.ts";
 import { useWikiPages } from "../lib/use-wiki-pages.ts";
@@ -27,6 +28,7 @@ import {
 } from "./ask-note-menu.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { Markdown } from "./markdown.tsx";
+import { NoteApprovals } from "./note-approvals.tsx";
 import { NoteOutline } from "./note-outline.tsx";
 import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
@@ -35,6 +37,7 @@ import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 本文の選択範囲から、質問やページの作成をするための設定。 */
 export type WikiSelectionActions = {
+  sourceChatId?: string | undefined;
   api: ApiClient;
   /**
    * ページを作る Wiki のタスク（Wiki のノート・タスク限定ノート）。
@@ -123,6 +126,7 @@ export const WikiSelectionArea = ({
   qa?: boolean;
   children: ReactNode;
 }) => {
+  const sourceChatId = actions?.chatId ?? actions?.sourceChatId;
   const container = useRef<HTMLDivElement>(null);
   const selection = useTextSelection(
     container,
@@ -148,6 +152,7 @@ export const WikiSelectionArea = ({
           ? {
               taskId,
               environmentWiki: actions.environmentWiki,
+              sourceChatId: actions.sourceChatId,
               pageId: page.id,
               term,
               ...(qaId === undefined ? {} : { qaId }),
@@ -157,7 +162,10 @@ export const WikiSelectionArea = ({
     setNotice(undefined);
     setGenerating((current) => [...current, term]);
     try {
-      const result = await actions.api.wiki.generateFromPage(input);
+      const result = await actions.api.wiki.generateFromPage({
+        ...input,
+        selection: noteModelFor(sourceChatId),
+      });
       actions.onPageCreated?.();
       setNotice({
         tone: "info",
@@ -202,6 +210,9 @@ export const WikiSelectionArea = ({
 
   return (
     <>
+      {generating.length > 0 && actions && sourceChatId && (
+        <NoteApprovals api={actions.api} chatId={sourceChatId} />
+      )}
       {selection !== undefined && actions !== undefined && (
         <SelectionPopup
           selection={selection}
@@ -641,6 +652,7 @@ export const WikiPane = ({
         : {
             api,
             taskId,
+            sourceChatId: chatId,
             environmentWiki:
               pageWikiKind === "environment" ? true : environmentWiki,
             onAsk,
@@ -720,6 +732,7 @@ export const WikiPane = ({
   return (
     <aside
       ref={panel}
+      data-note-pane=""
       tabIndex={-1}
       aria-label="ノート"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none lg:border-l"
@@ -747,7 +760,7 @@ export const WikiPane = ({
       ) : (
         <>
           {header()}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none [scrollbar-gutter:stable]">
             <div className="flex flex-col gap-3 p-4">
               {state.status === "loading" && (
                 <p role="status" className="text-muted-foreground text-sm">

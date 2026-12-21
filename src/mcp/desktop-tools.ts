@@ -825,6 +825,9 @@ export const createDesktopToolHandlers = (
           [
             updated,
             moved,
+            moved !== undefined && origin.source === "chat"
+              ? "移動したタスクの会話では、次の質問から移動先の環境を使います。"
+              : undefined,
             tagged,
             environment_id !== undefined && environment === undefined
               ? "環境はすでに指定のものです。"

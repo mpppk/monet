@@ -430,6 +430,23 @@ export const createScriptedQuery = (
         });
         await sleep(500);
         yield* textMessage([JSON.stringify({ dates })], 0);
+      } else if (text.startsWith("直前の回答への明確な訂正")) {
+        const data = JSON.parse(text.split("\n").at(-1) ?? "{}");
+        yield* textMessage(
+          [
+            JSON.stringify(
+              data.correction === "宛先に電話番号は不要です"
+                ? {
+                    name: "請求書の宛先",
+                    expected: "電話番号を除く",
+                    reason: "不要な連絡先を含めた",
+                    setIds: data.sets.map((s: { id: string }) => s.id),
+                  }
+                : null,
+            ),
+          ],
+          0,
+        );
       } else if (text.includes("<task-recommendation>")) {
         // 推奨アクション（#437）。進捗メモかタスク名（#483）に「推奨なし」を含むと候補 0 件、
         // そうでなければ 2 件を返す
@@ -742,6 +759,31 @@ export const createScriptedQuery = (
             yield* textMessage(["補足: 管理者のロールは admin です。"], 0);
           }
         }
+      } else if (text.includes("可視化の確認:")) {
+        yield* textMessage(["可視化の前の説明です。"], 0);
+        const kind = text.includes("可視化の確認: 折れ線") ? "line" : "bar";
+        yield* toolCall("monet_visuals", "visualize", {
+          kind,
+          title: "月ごとの集計",
+          unit: "件",
+          categories: ["4月", "5月", "6月"],
+          series: [
+            { name: "東", values: [5, 8, 10] },
+            { name: "西", values: [3, 1, 4] },
+          ],
+        });
+        if (kind === "line") {
+          yield* toolCall("monet_visuals", "visualize", {
+            kind: "flow",
+            title: "集計の流れ",
+            nodes: [
+              { id: "a", label: "受付" },
+              { id: "b", label: "集計" },
+            ],
+            edges: [{ from: "a", to: "b" }],
+          });
+        }
+        yield* textMessage(["可視化の後の説明です。"], 0);
       } else if (text.includes("Slack の下書き")) {
         // claude.ai の Slack コネクタの下書きツール（#477）
         yield* textMessage(["返信の下書きを作ります。"], 0);

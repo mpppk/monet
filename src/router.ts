@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { eventIterator, ORPCError, os } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
@@ -8,6 +9,7 @@ import type {
   AgentSlashCommand,
 } from "./agents/commands.ts";
 import { AGENT_LABELS, type AgentStatusHolder } from "./agents/status.ts";
+import { agentSwitchIn } from "./chat/agent-switch.ts";
 import type { ApprovalBroker } from "./chat/approval-broker.ts";
 import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
 import type { AutoCompactionScheduler } from "./chat/auto-compaction.ts";
@@ -20,17 +22,31 @@ import {
 } from "./chat/clarification-questions.ts";
 import { supportsEvaluationReplay } from "./chat/evaluation-agents.ts";
 import {
+  type EvaluationContent,
   evaluationFingerprint,
   evaluationReferencesOf,
   evaluationSnapshotOf,
   redactEvaluationCase,
 } from "./chat/evaluation-cases.ts";
 import {
+  customEvaluationInput,
+  customizeEvaluation,
+  toolRequirements,
+} from "./chat/evaluation-input.ts";
+import {
+  type EvaluationReplacement,
   evaluationReplacement,
   suggestEvaluationReplacements,
 } from "./chat/evaluation-redaction.ts";
 import { originalAnswerOf } from "./chat/evaluation-replay.ts";
 import type { EvaluationRuns } from "./chat/evaluation-runs.ts";
+import {
+  MAX_CASE_CHARACTERS,
+  selectEvaluationContent,
+  selectionSchema,
+} from "./chat/evaluation-selection.ts";
+import type { EvaluationToolDefinition } from "./chat/evaluation-tool-definitions.ts";
+import { evaluatorConfig } from "./chat/evaluator-config.ts";
 import {
   geminiMessage,
   geminiQuestionOf,
@@ -38,6 +54,7 @@ import {
 } from "./chat/gemini-question.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
+import { questionTextOf } from "./chat/quote.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
@@ -69,6 +86,9 @@ import {
   type AgentId,
   type ChatRow,
   type EvaluationCaseRow,
+  type EvaluationJudge,
+  type EvaluationPlan,
+  JUDGE_AGENTS,
   type MessageRow,
   RECOMMENDATION_KINDS,
   type RoutineRow,
@@ -255,6 +275,9 @@ export type RouterContext = {
         repository: EvaluationCaseRepository;
         generateEntities: (prompt: string) => Promise<string>;
         runs?: EvaluationRuns;
+        toolDefinitionsOf?: (
+          chat: ChatRow,
+        ) => Promise<EvaluationToolDefinition[]>;
       }
     | undefined;
   /** スヌーズの終了日時の候補（#445）。無ければ候補を出さない。 */
@@ -422,6 +445,7 @@ export type ChatDto = Pick<
   | "agent"
   | "model"
   | "effort"
+  | "fastMode"
   | "cwd"
   | "status"
   | "createdAt"
@@ -475,6 +499,7 @@ const toChatDto = (row: ChatRow): ChatDto => ({
   agent: row.agent,
   model: row.model,
   effort: row.effort,
+  fastMode: row.fastMode,
   cwd: row.cwd,
   status: row.status,
   createdAt: row.createdAt,
@@ -891,11 +916,20 @@ const routineServices = (context: RouterContext) => {
 };
 
 const evaluationInput = z.object({
+  requiredTools: toolRequirements.optional(),
+  custom: customEvaluationInput.optional(),
+  selection: selectionSchema.optional(),
   source: z.discriminatedUnion("kind", [
     z.object({
       kind: z.literal("answer"),
       chatId: z.string(),
       answerId: z.string(),
+      environmentId: z.string().nullable().optional(),
+    }),
+    z.object({
+      kind: z.literal("text"),
+      environmentId: z.string().nullable(),
+      question: z.string().trim().min(1).max(100000),
     }),
     z.object({ kind: z.literal("case"), id: z.string() }),
   ]),
@@ -934,12 +968,10 @@ const requireEvaluationRuns = (context: RouterContext) => {
   return runs;
 };
 
-const startEvaluation = async (
+const evaluationJob = async (
   context: RouterContext,
   entry: EvaluationCaseRow,
-  count: number,
 ) => {
-  const runs = requireEvaluationRuns(context);
   const { cwd } = entry.snapshot.context;
   const environment =
     entry.environmentId === null
@@ -951,14 +983,71 @@ const startEvaluation = async (
   const directory = isDirectoryOnDisk(cwd)
     ? cwd
     : (environment?.directories[0] ?? cwd);
-  return unwrapForOrpc(runs.start(entry, directory, count), ERROR_CODES);
+  return { entry, cwd: directory };
+};
+const startGroup = async (
+  context: RouterContext,
+  entries: EvaluationCaseRow[],
+  count: number,
+  judge?: EvaluationJudge,
+  set?: { id: string; name: string; plan: EvaluationPlan },
+) => {
+  const supported = entries.filter((entry) =>
+    supportsEvaluationReplay(entry.snapshot.context.agent),
+  );
+  const jobs = await Promise.all(
+    supported.map((entry) => evaluationJob(context, entry)),
+  );
+  const rows = await unwrapForOrpc(
+    requireEvaluationRuns(context).startMany(jobs, count, judge, set),
+    ERROR_CODES,
+  );
+  return {
+    started: rows.length,
+    busy: jobs.length - rows.length,
+    unsupported: entries.length - jobs.length,
+  };
 };
 
-const evaluationSource = async (
+const rawEvaluationSource = async (
   context: RouterContext,
   input: z.infer<typeof evaluationInput>,
 ) => {
   const { name, expected, source } = input;
+  if (source.kind === "text") {
+    const environment =
+      source.environmentId === null
+        ? undefined
+        : await unwrapForOrpc(
+            context.environments.getEnvironment(source.environmentId),
+            ERROR_CODES,
+          );
+    const content: EvaluationContent = {
+      name,
+      expected,
+      snapshot: {
+        manual: true,
+        history: [],
+        question: { role: "user", text: source.question, tools: [] },
+        originalAnswer: [],
+        context: {
+          environment: environment?.name ?? "",
+          agent: "claude-code",
+          model: "haiku",
+          task: "",
+          references: [],
+          tools: [],
+          cwd: environment?.directories[0] ?? process.cwd(),
+          gitCommit: null,
+        },
+      },
+    };
+    return {
+      environmentId: source.environmentId,
+      content,
+      revision: undefined,
+    };
+  }
   if (source.kind === "case") {
     const row = await unwrapForOrpc(
       evaluationServices(context).repository.get(source.id),
@@ -991,6 +1080,15 @@ const evaluationSource = async (
           context.environments.getEnvironment(environmentId),
           ERROR_CODES,
         );
+  if (
+    source.environmentId !== undefined &&
+    environmentId !== source.environmentId
+  )
+    throw new ORPCError("NOT_FOUND", {
+      message: "この環境に回答がありません。",
+    });
+  const toolDefinitions =
+    await context.evaluationCases?.toolDefinitionsOf?.(chat);
   const snapshot = evaluationSnapshotOf({
     chat,
     messages,
@@ -1000,6 +1098,7 @@ const evaluationSource = async (
       const versions = context.wikiHistory.listPageVersions(pageId);
       return Result.isSuccess(versions) ? versions.value : [];
     },
+    ...(toolDefinitions?.length ? { toolDefinitions } : {}),
   });
   if (snapshot === undefined)
     throw new ORPCError("NOT_FOUND", {
@@ -1010,6 +1109,63 @@ const evaluationSource = async (
     revision: undefined,
     content: { name, expected, snapshot },
   };
+};
+
+const evaluationSource = async (
+  context: RouterContext,
+  input: z.infer<typeof evaluationInput>,
+) => {
+  const raw = await rawEvaluationSource(context, input);
+  if (input.requiredTools !== undefined) {
+    raw.content.snapshot = {
+      ...raw.content.snapshot,
+      requiredTools: input.requiredTools,
+    };
+  }
+  if (input.source.kind === "case" && !input.selection) return raw;
+  const { snapshot } = selectEvaluationContent(
+    raw.content.snapshot,
+    input.selection,
+  );
+  return {
+    ...raw,
+    content: {
+      ...raw.content,
+      snapshot: input.custom
+        ? customizeEvaluation(snapshot, input.custom)
+        : snapshot,
+    },
+  };
+};
+const checkSize = (content: EvaluationContent) => {
+  const characters = [...JSON.stringify(content)].length;
+  if (characters > MAX_CASE_CHARACTERS)
+    throw new ORPCError("BAD_REQUEST", {
+      message: `保存対象は${characters.toLocaleString("ja-JP")}文字です。10万文字以内になるように前の会話やツールの結果を減らしてください。`,
+    });
+  return characters;
+};
+const reviewKey = randomBytes(32);
+const reviewFingerprint = (
+  content: EvaluationContent,
+  revision: Date | undefined,
+  replacements: EvaluationReplacement[],
+) =>
+  createHmac("sha256", reviewKey)
+    .update(evaluationFingerprint(content, revision))
+    .update(JSON.stringify(replacements))
+    .digest("hex");
+
+const originOf = (context: RouterContext, entry: EvaluationCaseRow) => {
+  const source = entry.snapshot.source;
+  if (!source) return undefined;
+  const chat = context.chats.getChat(source.chatId);
+  if (
+    Result.isFailure(chat) ||
+    !chat.value.messages.some((m) => m.id === source.answerId)
+  )
+    return null;
+  return source;
 };
 
 /** クライアントに返す Wiki（複数のタスクで共有できる）。 */
@@ -1175,12 +1331,16 @@ const wikiTarget = z.object({
   environmentWiki: z.boolean().optional(),
 });
 const wikiChatTarget = wikiTarget.extend({ pageId: z.string().min(1) });
+const noteSelection = z
+  .object({ agent: z.enum(AGENT_IDS), model: z.string().min(1) })
+  .optional();
 const sendSettings = {
   model: z.string().min(1).optional(),
   effort: z
     .enum(["low", "medium", "high", "xhigh", "max"])
     .nullable()
     .optional(),
+  fastMode: z.boolean().optional(),
 };
 
 const userMessage = z.object({
@@ -1274,7 +1434,188 @@ const userMessage = z.object({
     }),
 });
 
+const evaluationSetSettings = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(5000).default(""),
+    judgeAgent: z.enum(JUDGE_AGENTS).default("claude-code"),
+    judgeModel: z.string().trim().min(1).max(200).optional(),
+    defaultRepeat: evaluationRunCount,
+    plan: z
+      .object({
+        collection: z
+          .object({
+            enabled: z.boolean(),
+            condition: z.string().trim().max(1000),
+          })
+          .optional(),
+        evaluatorIds: z.array(z.string().min(1)).max(30).optional(),
+        candidates: z
+          .array(
+            z.object({
+              agent: z.enum(JUDGE_AGENTS),
+              model: z.string().trim().min(1).max(200),
+              effort: z.enum(["default", "low", "medium", "high", "xhigh"]),
+            }),
+          )
+          .max(12)
+          .refine(
+            (items) =>
+              new Set(items.map((c) => JSON.stringify(c))).size ===
+              items.length,
+            "同じ候補が重複しています。",
+          ),
+        minRate: z.number().min(0).max(100).nullable(),
+        concurrency: z.number().int().min(1).max(10),
+      })
+      .optional(),
+  })
+  .transform(({ judgeModel, ...rest }) => {
+    if (!judgeModel && rest.judgeAgent !== "claude-code")
+      throw new ORPCError("BAD_REQUEST", {
+        message: "採点モデルを指定してください。",
+      });
+    return { ...rest, judgeModel: judgeModel ?? "haiku" };
+  });
+const setIdInput = z.object({ id: z.string().min(1) });
+const setCasesProcedure = (add: boolean) =>
+  base
+    .input(
+      setIdInput.extend({
+        caseIds: z.array(z.string().min(1)).min(1).max(1000),
+      }),
+    )
+    .handler(async ({ context, input }) => {
+      const status = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.changeCases(
+          input.id,
+          input.caseIds,
+          add,
+        ),
+        ERROR_CODES,
+      );
+      if (status === "missing")
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価セットがありません。",
+        });
+      if (status === "invalid")
+        throw new ORPCError("BAD_REQUEST", {
+          message: "同じ環境の評価ケースだけを選択してください。",
+        });
+      return { id: input.id };
+    });
+const evaluationSetsRouter = {
+  list: base
+    .input(z.object({ environmentId: z.string().nullable() }))
+    .handler(({ context, input }) =>
+      unwrapForOrpc(
+        evaluationServices(context).repository.sets.list(input.environmentId),
+        ERROR_CODES,
+      ),
+    ),
+  create: base
+    .input(
+      z.object({
+        environmentId: z.string().nullable(),
+        settings: evaluationSetSettings,
+      }),
+    )
+    .handler(({ context, input }) =>
+      unwrapForOrpc(
+        evaluationServices(context).repository.sets.create({
+          ...input.settings,
+          environmentId: input.environmentId,
+        }),
+        ERROR_CODES,
+      ),
+    ),
+  update: base
+    .input(setIdInput.extend({ settings: evaluationSetSettings }))
+    .handler(async ({ context, input }) => {
+      const row = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.update(
+          input.id,
+          input.settings,
+        ),
+        ERROR_CODES,
+      );
+      if (!row)
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価セットがありません。",
+        });
+      return row;
+    }),
+  delete: base.input(setIdInput).handler(async ({ context, input }) => {
+    const row = await unwrapForOrpc(
+      evaluationServices(context).repository.sets.delete(input.id),
+      ERROR_CODES,
+    );
+    if (!row)
+      throw new ORPCError("NOT_FOUND", { message: "評価セットがありません。" });
+    return row;
+  }),
+  addCases: setCasesProcedure(true),
+  removeCases: setCasesProcedure(false),
+  failed: base
+    .input(setIdInput)
+    .handler(({ context, input }) =>
+      unwrapForOrpc(
+        requireEvaluationRuns(context).failed(input.id),
+        ERROR_CODES,
+      ),
+    ),
+  run: base
+    .input(setIdInput.extend({ failedOnly: z.boolean().optional() }))
+    .handler(async ({ context, input }) => {
+      const set = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.get(input.id),
+        ERROR_CODES,
+      );
+      if (!set)
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価セットがありません。",
+        });
+      const failed = input.failedOnly
+        ? new Set(
+            await unwrapForOrpc(
+              requireEvaluationRuns(context).failed(input.id),
+              ERROR_CODES,
+            ),
+          )
+        : undefined;
+      return startGroup(
+        context,
+        set.entries.filter((e) => !failed || failed.has(e.id)),
+        set.defaultRepeat,
+        { judgeAgent: set.judgeAgent, judgeModel: set.judgeModel },
+        { id: set.id, name: set.name, plan: set.plan },
+      );
+    }),
+};
+
 export const router = {
+  evaluationSets: evaluationSetsRouter,
+  evaluationBatches: {
+    list: base
+      .input(z.object({ environmentId: z.string().nullable() }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          requireEvaluationRuns(context).batches(input.environmentId),
+          ERROR_CODES,
+        ),
+      ),
+    get: base.input(setIdInput).handler(async ({ context, input }) => {
+      const batch = await unwrapForOrpc(
+        requireEvaluationRuns(context).batch(input.id),
+        ERROR_CODES,
+      );
+      if (!batch)
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価の実行がありません。",
+        });
+      return batch;
+    }),
+  },
   mobile: base.input(mobileCommand).handler(({ context, input }) => {
     if (!context.mobile) throw new ORPCError("FORBIDDEN");
     return context.mobile.manage(input);
@@ -2264,10 +2605,25 @@ export const router = {
         createdAt: row.createdAt,
       })),
     ),
+    deleteQa: base
+      .input(wikiChatTarget.extend({ qaId: z.string().min(1) }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          context.wiki.deleteQa(input.taskId, input.pageId, input.qaId),
+          ERROR_CODES,
+        ),
+      ),
     /** 初回送信で会話を作る。回答は通常どおり chat.reconnect で受け取る。 */
     ask: base
-      .input(wikiChatTarget.extend({ message: userMessage, ...sendSettings }))
+      .input(
+        wikiChatTarget.extend({
+          message: userMessage,
+          agent: z.enum(AGENT_IDS).optional(),
+          ...sendSettings,
+        }),
+      )
       .handler(async ({ context, input }) => {
+        await unwrapForOrpc(requireAgent(context, input.agent), ERROR_CODES);
         const runner = await unwrapForOrpc(
           Result.pipe(
             cwdForTask(context, input.taskId),
@@ -2551,6 +2907,31 @@ export const router = {
           ),
         ),
       ),
+    /** 会話の所属から保存先を決め、共有 Wiki には書き込まない（#968）。 */
+    createScoped: base
+      .input(wikiPageInput.extend({ chatId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const { chat } = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
+        const wikiId = await unwrapForOrpc(
+          chat.taskId === null
+            ? context.wiki.ensureThreadScopeWiki(chat.groupId)
+            : context.wiki.ensureTaskScopeWiki(chat.taskId),
+          ERROR_CODES,
+        );
+        const page = await unwrapForOrpc(
+          context.wiki.createPage({
+            wikiId,
+            title: input.title,
+            aliases: input.aliases,
+            body: input.body,
+          }),
+          ERROR_CODES,
+        );
+        return toWikiPageDto(page, chat.taskId === null ? "thread" : "task");
+      }),
     create: base
       .input(wikiPageInput.extend(wikiTarget.shape))
       .handler(async ({ context, input }) =>
@@ -2572,7 +2953,7 @@ export const router = {
         ),
       ),
     /**
-     * 回答の中で選んだ語句のページを Claude に書かせて保存する。
+     * 回答の中で選んだ語句のページを AI に書かせて保存する。
      * 同じ名前のページがすでにあれば作らずに返す（created: false）。
      * target で作成先（スレッド限定・タスク限定・Wiki）を選べる（#407）。
      */
@@ -2581,6 +2962,7 @@ export const router = {
         z.object({
           chatId: z.string().min(1),
           messageId: z.string().min(1),
+          selection: noteSelection,
           term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
           target: z.enum(NOTE_TARGETS).optional(),
         }),
@@ -2593,13 +2975,15 @@ export const router = {
         return { page: toWikiPageDto(page, scope), created };
       }),
     /**
-     * Wiki ページの本文で選んだ語句のページを Claude に書かせて保存する。
+     * Wiki ページの本文で選んだ語句のページを AI に書かせて保存する。
      * 同じ名前のページがすでにあれば作らずに返す（created: false）。
      */
     generateFromPage: base
       .input(
         z.union([
           wikiChatTarget.extend({
+            sourceChatId: z.string().min(1).optional(),
+            selection: noteSelection,
             term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
             /** ページの Q&A の中で選んだときの Q&A（#205）。その Q&A を資料にする。 */
             qaId: z.string().min(1).optional(),
@@ -2611,6 +2995,7 @@ export const router = {
           z.object({
             chatId: z.string().min(1),
             pageId: z.string().min(1),
+            selection: noteSelection,
             term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
           }),
         ]),
@@ -2859,6 +3244,7 @@ export const router = {
           agent: z.enum(AGENT_IDS).optional(),
           model: z.string().min(1).optional(),
           effort: z.string().min(1).nullable().optional(),
+          fastMode: z.boolean().optional(),
         }),
       )
       .handler(async ({ context, input }) =>
@@ -2880,6 +3266,9 @@ export const router = {
                   taskId: input.taskId ?? null,
                   model: input.model,
                   effort: input.effort,
+                  ...(input.fastMode === undefined
+                    ? {}
+                    : { fastMode: input.fastMode }),
                   ...(input.agent === undefined ? {} : { agent: input.agent }),
                 }),
               ),
@@ -2920,6 +3309,7 @@ export const router = {
                 >[0]["message"],
                 model: input.model,
                 effort: input.effort,
+                fastMode: input.fastMode,
               }),
             ),
           ),
@@ -2934,6 +3324,7 @@ export const router = {
           agent: z.enum(AGENT_IDS),
           model: z.string().min(1),
           effort: z.string().min(1).nullable(),
+          fastMode: z.boolean().optional(),
         }),
       )
       .handler(async ({ context, input }) => {
@@ -2965,6 +3356,9 @@ export const router = {
             agent: input.agent,
             model: input.model,
             effort: input.effort,
+            ...(input.fastMode === undefined
+              ? {}
+              : { fastMode: input.fastMode }),
           }),
           ERROR_CODES,
         );
@@ -2985,7 +3379,7 @@ export const router = {
         if (loaded.value.agent === "codex") {
           throw new ORPCError("BAD_REQUEST", {
             message:
-              "自動コンパクションは Claude Code と GitHub Copilot の会話で利用できます。",
+              "自動コンパクションは Claude Code、Codex、GitHub Copilot の会話で利用できます。",
           });
         }
         const saved = await unwrapForOrpc(
@@ -3715,6 +4109,7 @@ export const router = {
           agent: z.enum(AGENT_IDS),
           model: sendSettings.model.unwrap(),
           effort: sendSettings.effort.unwrap(),
+          fastMode: z.boolean().optional(),
         }),
       )
       .handler(async ({ context, input }) => {
@@ -3799,6 +4194,247 @@ export const router = {
       }),
   },
   evaluationCases: {
+    proposals: base
+      .input(
+        z.object({
+          environmentId: z.string().nullable(),
+          chatId: z.string().min(1).optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const repo = evaluationServices(context).repository;
+        const rows = await unwrapForOrpc(
+          repo.proposals.list(input.environmentId, input.chatId),
+          ERROR_CODES,
+        );
+        const enabled =
+          !!input.chatId &&
+          (
+            await unwrapForOrpc(
+              repo.sets.list(input.environmentId),
+              ERROR_CODES,
+            )
+          ).some((set) => set.plan.collection?.enabled);
+        return { rows, enabled };
+      }),
+    rejectProposal: base
+      .input(z.object({ answerId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const result = await unwrapForOrpc(
+          evaluationServices(context).repository.proposals.reject(
+            input.answerId,
+          ),
+          ERROR_CODES,
+        );
+        if (!result)
+          throw new ORPCError("CONFLICT", { message: "候補は確認済みです。" });
+        return result;
+      }),
+    evaluators: base
+      .input(z.object({ environmentId: z.string().nullable() }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          requireEvaluationRuns(context).evaluators(input.environmentId),
+          ERROR_CODES,
+        ),
+      ),
+    saveEvaluator: base
+      .input(
+        z.object({
+          environmentId: z.string().nullable(),
+          config: evaluatorConfig,
+          existing: z
+            .object({
+              id: z.string().min(1),
+              version: z.number().int().positive(),
+            })
+            .optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const value = await unwrapForOrpc(
+          requireEvaluationRuns(context).saveEvaluator(
+            input.environmentId,
+            input.config,
+            input.existing,
+          ),
+          ERROR_CODES,
+        );
+        if (!value)
+          throw new ORPCError("CONFLICT", {
+            message: "評価器が更新されています。開き直してください。",
+          });
+        return value;
+      }),
+    rescore: base
+      .input(
+        z.object({
+          caseId: z.string(),
+          attemptId: z.string(),
+          evaluatorId: z.string(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const entry = await requireEvaluationCase(context, input.caseId);
+        const grades = await requireEvaluationRuns(context).rescore(
+          entry,
+          input.attemptId,
+          input.evaluatorId,
+        );
+        if (!grades)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "回答または有効な評価器が見つかりません。",
+          });
+        return grades;
+      }),
+    reviews: base
+      .input(z.object({ environmentId: z.string().nullable() }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          requireEvaluationRuns(context).reviews(input.environmentId),
+          ERROR_CODES,
+        ),
+      ),
+    flag: base
+      .input(z.object({ attemptId: z.string().min(1) }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          requireEvaluationRuns(context).flag(input.attemptId),
+          ERROR_CODES,
+        ),
+      ),
+    saveReview: base
+      .input(
+        z.object({
+          attemptId: z.string().min(1),
+          passed: z.boolean().nullable(),
+          comment: z.string().max(4000),
+          reviewed: z.boolean(),
+        }),
+      )
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          requireEvaluationRuns(context).saveReview(input),
+          ERROR_CODES,
+        ),
+      ),
+    ask: base
+      .input(
+        z.object({
+          caseId: z.string(),
+          attemptId: z.string(),
+          question: z.string().trim().min(1).max(10000),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const job = await evaluationJob(
+          context,
+          await requireEvaluationCase(context, input.caseId),
+        );
+        const runs = requireEvaluationRuns(context);
+        const turns = await runs
+          .ask(job, input.attemptId, input.question)
+          .catch(() => {
+            throw new ORPCError("INTERNAL_SERVER_ERROR", {
+              message:
+                "試行の会話を再開できませんでした。Claude Code のセッションを確認してください。",
+            });
+          });
+        if (!turns)
+          throw new ORPCError("CONFLICT", {
+            message: "この試行は質問中か、再開できる会話がありません。",
+          });
+        return turns;
+      }),
+    conversations: base
+      .input(z.object({ environmentId: z.string().nullable() }))
+      .handler(async ({ context, input }) => {
+        const tasks = await unwrapForOrpc(
+          context.tasks.listTasks(),
+          ERROR_CODES,
+        );
+        const envs = new Map(
+          tasks.map((task) => [task.id, task.environmentId]),
+        );
+        const chats = await unwrapForOrpc(
+          context.chats.listChats(),
+          ERROR_CODES,
+        );
+        return chats
+          .filter(
+            (row) =>
+              (row.taskId === null
+                ? row.environmentId
+                : envs.get(row.taskId)) === input.environmentId,
+          )
+          .map((row) => ({ id: row.id, title: row.branchTitle ?? row.title }));
+      }),
+    answers: base
+      .input(
+        z.object({ environmentId: z.string().nullable(), chatId: z.string() }),
+      )
+      .handler(async ({ context, input }) => {
+        const { chat, messages } = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
+        const env =
+          chat.taskId === null
+            ? chat.environmentId
+            : (
+                await unwrapForOrpc(
+                  context.tasks.getTask(chat.taskId),
+                  ERROR_CODES,
+                )
+              ).environmentId;
+        if (env !== input.environmentId)
+          throw new ORPCError("NOT_FOUND", {
+            message: "この環境に回答がありません。",
+          });
+        let question: string | undefined;
+        return messages.flatMap((m) => {
+          if (m.role === "user") {
+            question = questionTextOf(m.parts);
+            return [];
+          }
+          if (question === undefined || agentSwitchIn(m)) return [];
+          return [
+            {
+              id: m.id,
+              question: question.slice(0, 150),
+              answer: questionTextOf(m.parts).slice(0, 100),
+            },
+          ];
+        });
+      }),
+    delete: base
+      .input(
+        z.object({
+          id: z.string().min(1),
+          revision: z.number().int(),
+          environmentId: z.string().nullable(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const row = await requireEvaluationCase(context, input.id);
+        if (row.environmentId !== input.environmentId)
+          throw new ORPCError("NOT_FOUND", {
+            message: "この環境に評価ケースがありません。",
+          });
+        const deleted = await unwrapForOrpc(
+          evaluationServices(context).repository.delete(
+            input.id,
+            new Date(input.revision),
+          ),
+          ERROR_CODES,
+        );
+        if (!deleted)
+          throw new ORPCError("CONFLICT", {
+            message:
+              "評価ケースが更新されたか、再実行中です。一覧を開き直してください。",
+          });
+        return deleted;
+      }),
     runs: base
       .input(z.object({ id: z.string() }))
       .handler(async ({ context, input }) => {
@@ -3806,6 +4442,15 @@ export const router = {
         return {
           runs: await unwrapForOrpc(
             requireEvaluationRuns(context).list(entry.id),
+            ERROR_CODES,
+          ),
+          manual: entry.snapshot.manual ?? false,
+          source: originOf(context, entry),
+          prior: entry.snapshot.history,
+          model: entry.snapshot.context.model,
+          questionTools: entry.snapshot.question.tools,
+          trialDetails: await unwrapForOrpc(
+            requireEvaluationRuns(context).trialDetails(entry.id),
             ERROR_CODES,
           ),
           question: entry.snapshot.question.text,
@@ -3829,7 +4474,11 @@ export const router = {
             message:
               "再実行は Claude Code と GitHub Copilot の会話に対応しています。",
           });
-        const started = await startEvaluation(context, entry, input.count);
+        const { cwd } = await evaluationJob(context, entry);
+        const started = await unwrapForOrpc(
+          requireEvaluationRuns(context).start(entry, cwd, input.count),
+          ERROR_CODES,
+        );
         if (started === undefined)
           throw new ORPCError("CONFLICT", {
             message: "この評価ケースは再実行中です。",
@@ -3849,22 +4498,10 @@ export const router = {
           repository.list(input.environmentId),
           ERROR_CODES,
         );
-        let started = 0;
-        let busy = 0;
-        let unsupported = 0;
-        for (const item of cases) {
-          if (!supportsEvaluationReplay(item.agent)) {
-            unsupported++;
-            continue;
-          }
-          const entry = await requireEvaluationCase(context, item.id);
-          if (
-            (await startEvaluation(context, entry, input.count)) === undefined
-          )
-            busy++;
-          else started++;
-        }
-        return { started, busy, unsupported };
+        const entries = await Promise.all(
+          cases.map((item) => requireEvaluationCase(context, item.id)),
+        );
+        return startGroup(context, entries, input.count);
       }),
     list: base
       .input(z.object({ environmentId: z.string().nullable() }))
@@ -3874,30 +4511,75 @@ export const router = {
           ERROR_CODES,
         ),
       ),
-    preview: base.input(evaluationInput).handler(async ({ context, input }) => {
-      const services = evaluationServices(context);
-      const { content, revision } = await evaluationSource(context, input);
-      try {
-        const replacements = await suggestEvaluationReplacements(
-          input.source.kind === "answer"
-            ? JSON.parse(JSON.stringify(content))
-            : { name: content.name, expected: content.expected },
-          services.generateEntities,
-        );
-        return {
-          fingerprint: evaluationFingerprint(content, revision),
-          replacements,
-        };
-      } catch {
-        throw new ORPCError("SERVICE_UNAVAILABLE", {
-          message:
-            "置き換え候補を作れませんでした。時間をおいて再試行してください。",
+    scope: base
+      .input(evaluationInput.pick({ source: true }))
+      .handler(async ({ context, input }) => {
+        const { content } = await rawEvaluationSource(context, {
+          ...input,
+          name: "",
+          expected: "",
         });
-      }
-    }),
+        const { historyOptions, answerOptions } = selectEvaluationContent(
+          content.snapshot,
+        );
+        return { historyOptions, answerOptions };
+      }),
+    preview: base
+      .input(
+        evaluationInput.extend({
+          replacements: z.array(evaluationReplacement).max(1000).optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const services = evaluationServices(context);
+        const { content, revision } = await evaluationSource(context, input);
+        const characters = checkSize(content);
+        try {
+          let truncated = false;
+          const extract = async (value: EvaluationContent) =>
+            suggestEvaluationReplacements(
+              JSON.parse(
+                JSON.stringify({
+                  ...value,
+                  snapshot: { ...value.snapshot, source: undefined },
+                }),
+              ),
+              services.generateEntities,
+              () => {
+                truncated = true;
+              },
+            );
+          const replacements = input.replacements ?? (await extract(content));
+          if (replacements.length > 1000)
+            throw new ORPCError("BAD_REQUEST", {
+              message:
+                "置き換え候補が1,000件を超えました。会話やツールを減らしてください。",
+            });
+          const sanitized = redactEvaluationCase(content, replacements);
+          const savedCharacters = checkSize(sanitized);
+          const remaining = (await extract(sanitized)).filter(
+            (row) => !replacements.some((r) => r.dummy === row.original),
+          );
+          return {
+            fingerprint: reviewFingerprint(content, revision, replacements),
+            replacements,
+            characters,
+            savedCharacters,
+            remaining,
+            truncated,
+          };
+        } catch (error) {
+          if (error instanceof ORPCError) throw error;
+          throw new ORPCError("SERVICE_UNAVAILABLE", {
+            message:
+              "置き換え候補を確認できませんでした。置き換え一覧を見直すか、再試行してください。",
+          });
+        }
+      }),
     save: base
       .input(
         evaluationInput.extend({
+          proposalSets: z.array(z.string().min(1)).min(1).max(100).optional(),
           fingerprint: z.string().length(64),
           replacements: z.array(evaluationReplacement).max(1_000),
         }),
@@ -3908,7 +4590,11 @@ export const router = {
           context,
           input,
         );
-        if (evaluationFingerprint(content, revision) !== input.fingerprint)
+        checkSize(content);
+        if (
+          reviewFingerprint(content, revision, input.replacements) !==
+          input.fingerprint
+        )
           throw new ORPCError("CONFLICT", {
             message:
               "評価ケースの内容が変わりました。置き換え候補を作り直してください。",
@@ -3924,10 +4610,19 @@ export const router = {
                 : "置き換えを適用できません。",
           });
         }
+        checkSize(sanitized);
         const saved = await unwrapForOrpc(
           input.source.kind === "case" && revision !== undefined
             ? repository.update(input.source.id, revision, sanitized)
-            : repository.create(environmentId, sanitized),
+            : input.proposalSets && input.source.kind === "answer"
+              ? repository.proposals.approve(
+                  environmentId,
+                  sanitized,
+                  input.source.chatId,
+                  input.source.answerId,
+                  input.proposalSets,
+                )
+              : repository.create(environmentId, sanitized),
           ERROR_CODES,
         );
         if (saved === undefined)
@@ -4263,6 +4958,7 @@ export const router = {
             >[0]["message"],
             model: input.model,
             effort: input.effort,
+            fastMode: input.fastMode,
           }),
           ERROR_CODES,
         );
@@ -4280,10 +4976,12 @@ export const router = {
           branchId: z.string().uuid(),
           message: userMessage,
           selectBranch: z.boolean().default(true),
+          agent: z.enum(AGENT_IDS).optional(),
           ...sendSettings,
         }),
       )
       .handler(async ({ context, input }) => {
+        await unwrapForOrpc(requireAgent(context, input.agent), ERROR_CODES);
         const { chat, messages } = await unwrapForOrpc(
           context.chats.getChat(input.parentId),
           ERROR_CODES,
@@ -4295,6 +4993,7 @@ export const router = {
         }
         await unwrapForOrpc(
           context.chatService.branch({
+            agent: input.agent,
             parentId: input.parentId,
             messageId: input.messageId,
             branchId: input.branchId,
@@ -4304,6 +5003,7 @@ export const router = {
             >[0]["message"],
             model: input.model,
             effort: input.effort,
+            fastMode: input.fastMode,
           }),
           ERROR_CODES,
         );
@@ -4501,6 +5201,11 @@ export const router = {
       })),
   },
   approvals: {
+    pendingForNote: base
+      .input(chatId)
+      .handler(({ context, input }) =>
+        context.chatService.noteApprovals.pendingFor(input.id),
+      ),
     /**
      * ツール実行の承認要求に答える。AskUserQuestion（#422）には、answers（質問文 → 答え）で答えるか、
      * unanswered（答えずに閉じた）で返す。
@@ -4511,6 +5216,7 @@ export const router = {
           z.object({
             chatId: z.string().min(1),
             approvalId: z.string().min(1),
+            note: z.boolean().optional(),
             behavior: z.enum(["allow", "deny"]),
             message: z.string().max(1000).optional(),
             /** 許可するときに、カードのフォルダを会話に足す（#513）。 */
@@ -4519,17 +5225,25 @@ export const router = {
           z.object({
             chatId: z.string().min(1),
             approvalId: z.string().min(1),
+            note: z.boolean().optional(),
             answers: z.record(z.string().max(4000), z.string().max(4000)),
           }),
           z.object({
             chatId: z.string().min(1),
             approvalId: z.string().min(1),
+            note: z.boolean().optional(),
             unanswered: z.enum(["dismissed", "replied_in_chat"]),
           }),
         ]),
       )
       .handler(async ({ context, input }) => {
-        await unwrapForOrpc(context.approvals.respond(input), ERROR_CODES);
+        await unwrapForOrpc(
+          (input.note
+            ? context.chatService.noteApprovals
+            : context.approvals
+          ).respond(input),
+          ERROR_CODES,
+        );
         return { ok: true as const };
       }),
   },

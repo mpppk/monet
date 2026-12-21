@@ -71,4 +71,22 @@ test("Q&A はタスクとページの組ごとに返し、Wiki を共有して�
       (qa) => qa.question,
     ),
   ).toEqual(["B の質問"]);
+  const target = { taskId: taskA.id, pageId: page.id };
+  const [qa] = await client.wiki.qas(target);
+  if (!qa) throw Error("missing QA");
+  const input = { ...target, qaId: qa.id };
+  for (const invalid of [
+    { ...input, taskId: taskB.id },
+    { ...input, pageId: other.id },
+  ]) {
+    await expect(client.wiki.deleteQa(invalid)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  }
+  await client.wiki.deleteQa(input);
+  expect(await client.wiki.qas(target)).toEqual([]);
+  expect(Result.isSuccess(chats.getChatRow(qa.chatId))).toBe(true);
+  await expect(client.wiki.deleteQa(input)).rejects.toMatchObject({
+    code: "NOT_FOUND",
+  });
 });

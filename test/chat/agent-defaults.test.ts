@@ -6,8 +6,11 @@ import {
   parseAgentDefaults,
   resolveAgentDefaults,
 } from "../../src/chat/agent-defaults.ts";
+import { createApprovalBroker } from "../../src/chat/approval-broker.ts";
 import type { AgentDefaults } from "../../src/chat/chat-defaults.ts";
+import { createChatService } from "../../src/chat/chat-service.ts";
 import { createQueueDispatcher } from "../../src/chat/queue-dispatcher.ts";
+import { RunnerRegistry } from "../../src/chat/runner-registry.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
@@ -426,5 +429,306 @@ describe("Codex・Copilot に渡す monet mcp（#554）", () => {
         execPath: "C:\\monet.exe",
       }).args,
     ).toEqual(["mcp"]);
+  });
+});
+
+describe("Codex Fast モードの既定値と会話への保存", () => {
+  const CODEX_WITH_FAST: AgentStatuses = {
+    codex: {
+      state: "ready",
+      models: [
+        {
+          value: "gpt-6.2-astra",
+          displayName: "GPT-6.2 Astra",
+          description: "",
+          supportsEffort: true,
+          supportedEffortLevels: ["low", "medium", "high"],
+          supportsFastMode: true,
+        },
+        {
+          value: "gpt-6.2-sol",
+          displayName: "GPT-6.2 Sol",
+          description: "",
+          supportsFastMode: false,
+        },
+      ],
+    },
+    copilot: {
+      state: "unavailable",
+      reason: "GitHub Copilot CLI が見つかりません。",
+      setup: [],
+    },
+  };
+
+  test("parseAgentDefaults と resolveAgentDefaults は Codex の fastMode を正しく扱う", () => {
+    expect(
+      parseAgentDefaults({
+        agent: "codex",
+        model: "gpt-6.2-astra",
+        effort: "high",
+        fastMode: true,
+      }),
+    ).toEqual({
+      agent: "codex",
+      model: "gpt-6.2-astra",
+      effort: "high",
+      fastMode: true,
+    });
+    // fastMode: false や Claude Code の fastMode: true は省略される
+    expect(
+      parseAgentDefaults({
+        agent: "codex",
+        model: "gpt-6.2-astra",
+        effort: null,
+        fastMode: false,
+      }),
+    ).toEqual({
+      agent: "codex",
+      model: "gpt-6.2-astra",
+      effort: null,
+    });
+    expect(
+      parseAgentDefaults({
+        agent: "claude-code",
+        model: "opus",
+        effort: null,
+        fastMode: true,
+      }),
+    ).toEqual({
+      agent: "claude-code",
+      model: "opus",
+      effort: null,
+    });
+    // 型が壊れていれば null
+    expect(
+      parseAgentDefaults({
+        agent: "codex",
+        model: "gpt-6.2-astra",
+        effort: null,
+        fastMode: "yes",
+      }),
+    ).toBeNull();
+
+    // Fast 対応モデルは維持、非対応モデルは落とす
+    expect(
+      unwrap(
+        resolveAgentDefaults(
+          {
+            agent: "codex",
+            model: "gpt-6.2-astra",
+            effort: "high",
+            fastMode: true,
+          },
+          CODEX_WITH_FAST,
+        ),
+      ),
+    ).toEqual({
+      agent: "codex",
+      model: "gpt-6.2-astra",
+      effort: "high",
+      fastMode: true,
+    });
+    expect(
+      unwrap(
+        resolveAgentDefaults(
+          {
+            agent: "codex",
+            model: "gpt-6.2-sol",
+            effort: null,
+            fastMode: true,
+          },
+          CODEX_WITH_FAST,
+        ),
+      ),
+    ).toEqual({
+      agent: "codex",
+      model: "gpt-6.2-sol",
+      effort: null,
+    });
+  });
+
+  test("API で Codex の既定 fastMode と会話ごとの fastMode を保存・切り替えできる", async () => {
+    const { context } = createTestContext({ query: createScriptedQuery() });
+    const client = createRouterClient(router, { context });
+
+    await client.preferences.setAgentDefaults({
+      agent: "codex",
+      model: "gpt-test",
+      effort: "medium",
+      fastMode: true,
+    });
+    expect(await client.preferences.agentDefaults()).toEqual({
+      agent: "codex",
+      model: "gpt-test",
+      effort: "medium",
+      fastMode: true,
+    });
+
+    const codexChat = await client.chats.create({
+      agent: "codex",
+      model: "gpt-test",
+      fastMode: true,
+    });
+    expect(codexChat.fastMode).toBe(true);
+
+    // Claude Code に切り替えると fastMode は false に戻る
+    const switchedToClaude = await client.chats.setAgent({
+      id: codexChat.id,
+      agent: "claude-code",
+      model: "sonnet",
+      effort: null,
+      fastMode: true,
+    });
+    expect(switchedToClaude.fastMode).toBe(false);
+
+    // Codex に戻すときに fastMode: true を指定できる
+    const switchedToCodex = await client.chats.setAgent({
+      id: codexChat.id,
+      agent: "codex",
+      model: "gpt-test",
+      effort: null,
+      fastMode: true,
+    });
+    expect(switchedToCodex.fastMode).toBe(true);
+  });
+
+  test("タスク管理スレッドの既定同期で fastMode の変更を反映する", () => {
+    const { db } = unwrap(openDatabase(":memory:"));
+    const chats = createChatRepository(db);
+    const tasks = createTaskRepository(db);
+    const task = unwrap(tasks.createTask({ name: "T" }));
+    const manager = unwrap(
+      chats.createChat({
+        taskId: task.id,
+        cwd: "/tmp",
+        agent: "codex",
+        model: "gpt-6.2-astra",
+        managesTaskId: task.id,
+      }),
+    );
+    expect(manager.fastMode).toBe(false);
+
+    const apply = createManagerChatDefaults({
+      chats,
+      defaults: () =>
+        Result.succeed({
+          agent: "codex",
+          model: "gpt-6.2-astra",
+          effort: null,
+          fastMode: true,
+        }),
+      resolve: (d) => resolveAgentDefaults(d, CODEX_WITH_FAST),
+    });
+    apply(manager.id);
+    expect(unwrap(chats.getChatRow(manager.id)).fastMode).toBe(true);
+  });
+
+  test("Codex の会話で送信ごとに fastMode を切り替えると DB に保存され providerOptions に渡る", async () => {
+    const received: (boolean | undefined)[] = [];
+    const { db } = unwrap(openDatabase(":memory:"));
+    const chats = createChatRepository(db);
+    const service = createChatService({
+      chats,
+      registry: new RunnerRegistry(),
+      approvals: createApprovalBroker(),
+      languageModel: (modelId) =>
+        ({
+          specificationVersion: "v4",
+          provider: "codex",
+          modelId,
+          supportedUrls: {},
+          doGenerate: async () => {
+            throw new Error("unused");
+          },
+          doStream: async (options: {
+            providerOptions?: Record<string, Record<string, unknown>>;
+          }) => {
+            const raw = options.providerOptions?.["claude-code"] as
+              | { fastMode?: boolean }
+              | undefined;
+            received.push(raw?.fastMode);
+            return {
+              stream: new ReadableStream({
+                start(controller) {
+                  controller.enqueue({ type: "stream-start", warnings: [] });
+                  controller.enqueue({
+                    type: "raw",
+                    rawValue: {
+                      type: "system",
+                      subtype: "init",
+                      session_id: "codex-thread-1",
+                    },
+                  });
+                  controller.enqueue({ type: "text-start", id: "t1" });
+                  controller.enqueue({
+                    type: "text-delta",
+                    id: "t1",
+                    delta: "ok",
+                  });
+                  controller.enqueue({ type: "text-end", id: "t1" });
+                  controller.enqueue({
+                    type: "finish",
+                    finishReason: { unified: "stop", raw: "completed" },
+                    usage: {
+                      inputTokens: {
+                        total: 1,
+                        noCache: 1,
+                        cacheRead: 0,
+                        cacheWrite: 0,
+                      },
+                      outputTokens: { total: 1, text: 1, reasoning: 0 },
+                    },
+                  });
+                  controller.close();
+                },
+              }),
+            };
+          },
+        }) as never,
+    });
+    const created = unwrap(
+      chats.createChat({
+        cwd: "/tmp",
+        agent: "codex",
+        model: "gpt-test",
+        fastMode: false,
+      }),
+    );
+    expect(created.fastMode).toBe(false);
+
+    // 1 回目: fastMode: true で送信
+    const first = unwrap(
+      service.send({
+        chatId: created.id,
+        model: "gpt-test",
+        effort: null,
+        fastMode: true,
+        message: {
+          id: crypto.randomUUID(),
+          role: "user",
+          parts: [{ type: "text", text: "1回目" }],
+        },
+      }),
+    );
+    await first.done;
+    expect(unwrap(chats.getChatRow(created.id)).fastMode).toBe(true);
+
+    // 2 回目: fastMode: false で標準速度に切り替え
+    const second = unwrap(
+      service.send({
+        chatId: created.id,
+        model: "gpt-test",
+        effort: null,
+        fastMode: false,
+        message: {
+          id: crypto.randomUUID(),
+          role: "user",
+          parts: [{ type: "text", text: "2回目" }],
+        },
+      }),
+    );
+    await second.done;
+    expect(unwrap(chats.getChatRow(created.id)).fastMode).toBe(false);
+    expect(received).toEqual([true, false]);
   });
 });

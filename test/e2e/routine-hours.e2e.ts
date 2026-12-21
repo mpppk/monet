@@ -24,13 +24,14 @@ test("ルーティンで実行する時を選び、次回の予定を確認で�
   const frequency = form.getByRole("combobox", { name: /繰り返し/ });
   await expect(form.getByRole("checkbox")).toHaveCount(0);
   await frequency.selectOption("daily");
-  await expect(form.getByRole("checkbox")).toHaveCount(0);
+  await expect(form.getByRole("checkbox")).toHaveCount(7);
   await frequency.selectOption("weekly");
   await expect(form.getByRole("checkbox")).toHaveCount(0);
   await frequency.selectOption("half_hourly");
   await form.getByLabel("繰り返しの開始日時").fill("2030-01-01T10:15");
   await form.getByLabel("タイムゾーン", { exact: true }).fill("Asia/Tokyo");
-  await expect(form.getByRole("checkbox", { checked: true })).toHaveCount(24);
+  await expect(form.getByRole("checkbox", { checked: true })).toHaveCount(31);
+  await form.getByRole("button", { name: "月〜金" }).click();
   for (let hour = 0; hour < 24; hour++) {
     await form
       .getByRole("checkbox", { name: `${hour}時`, exact: true })
@@ -52,6 +53,9 @@ test("ルーティンで実行する時を選び、次回の予定を確認で�
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await open();
   await saved.click();
+  await expect(
+    form.getByRole("checkbox", { name: "土", exact: true }),
+  ).not.toBeChecked();
   await expect(
     form.getByRole("checkbox", { name: "10時", exact: true }),
   ).not.toBeChecked();

@@ -12,6 +12,14 @@ export const FALLBACK_CHAT_DEFAULTS: ChatDefaults = {
 };
 
 /**
+ * モデルが Fast モードを選べるか（Codex 向け）。
+ * 明示的に非対応（false）と分かっているモデルだけ無効にし、未提供（undefined）の CLI では選択可能にする。
+ */
+export const modelSupportsFastMode = (
+  model: Pick<ModelInfo, "supportsFastMode"> | undefined,
+): boolean => model?.supportsFastMode !== false;
+
+/**
  * 保存した初期値を、いま選べるモデルに合わせる。
  * - モデルが一覧に無くなっていれば既定のモデルにする
  * - effort がそのモデルで使えなければ既定の effort にする
@@ -44,6 +52,8 @@ export type AgentDefaults = {
   agent: AgentId;
   model: string;
   effort: Effort | null;
+  /** Codex の Fast モードを使うか（Codex かつオンのとき true）。 */
+  fastMode?: boolean;
 };
 
 /**

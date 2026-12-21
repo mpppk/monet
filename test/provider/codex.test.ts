@@ -917,9 +917,8 @@ test("評価ケースの再実行では、保存しない新しいスレッド�
         send(toolCall(901, "evaluation_read_file", { path: "AGENTS.md" }));
         send(toolCall(902, "evaluation_read_file", { path: "../outside" }));
         send(
-          toolCall(903, "evaluation_recorded_result", {
-            name: "external.lookup",
-            input: { organization: "会社A" },
+          toolCall(903, "external_lookup", {
+            organization: "会社A",
           }),
         );
         send(toolCall(904, "shell", { command: "ls" }));
@@ -1001,7 +1000,7 @@ test("評価ケースの再実行では、保存しない新しいスレッド�
     expect(
       start?.params.dynamicTools.map((tool: { name: string }) => tool.name),
     ).toEqual([
-      "evaluation_recorded_result",
+      "external_lookup",
       "evaluation_read_file",
       "evaluation_list_directory",
     ]);
@@ -1474,4 +1473,165 @@ test("MCP のアプリ承認は同じ要求へ選択した値だけを返し、�
     { id: 904, result: { action: "cancel", content: null } },
     { id: 905, result: { action: "decline", content: null } },
   ]);
+});
+
+describe("Codex Fast モード（serviceTier）", () => {
+  const completeTurn = (message: Message, send: (message: Message) => void) => {
+    if (
+      message.method === "thread/start" ||
+      message.method === "thread/resume" ||
+      message.method === "thread/fork"
+    ) {
+      return { thread: { id: "th-fast" } };
+    }
+    if (message.method === "turn/start") {
+      setTimeout(() => {
+        send({
+          method: "turn/completed",
+          params: {
+            threadId: "th-fast",
+            turn: { id: "turn-fast", status: "completed" },
+          },
+        });
+      }, 0);
+      return { turn: { id: "turn-fast" } };
+    }
+    return undefined;
+  };
+
+  test("fastMode: true で thread/start と turn/start に serviceTier: 'fast' を送る", async () => {
+    const server = fakeAppServer(completeTurn);
+    await collect(createCodex({ spawn: server.spawn })("gpt-6.2-astra"), {
+      fastMode: true,
+    });
+    const threadStart = server.requests.find(
+      (r) => r.method === "thread/start",
+    );
+    const turnStart = server.requests.find((r) => r.method === "turn/start");
+    expect(threadStart?.params?.serviceTier).toBe("fast");
+    expect(turnStart?.params?.serviceTier).toBe("fast");
+  });
+
+  test("fastMode: false で thread/start と turn/start に serviceTier: null を明示指定する", async () => {
+    const server = fakeAppServer(completeTurn);
+    await collect(createCodex({ spawn: server.spawn })("gpt-6.2-astra"), {
+      fastMode: false,
+    });
+    const threadStart = server.requests.find(
+      (r) => r.method === "thread/start",
+    );
+    const turnStart = server.requests.find((r) => r.method === "turn/start");
+    expect(threadStart?.params).toHaveProperty("serviceTier", null);
+    expect(turnStart?.params).toHaveProperty("serviceTier", null);
+  });
+
+  test("fastMode が未指定なら serviceTier キーを省略する", async () => {
+    const server = fakeAppServer(completeTurn);
+    await collect(createCodex({ spawn: server.spawn })("gpt-6.2-astra"));
+    const threadStart = server.requests.find(
+      (r) => r.method === "thread/start",
+    );
+    const turnStart = server.requests.find((r) => r.method === "turn/start");
+    expect(threadStart?.params).not.toHaveProperty("serviceTier");
+    expect(turnStart?.params).not.toHaveProperty("serviceTier");
+  });
+
+  test("thread/resume と thread/fork でも fastMode に応じた serviceTier を送る", async () => {
+    const resumeServer = fakeAppServer(completeTurn);
+    await collect(createCodex({ spawn: resumeServer.spawn })("gpt-6.2-astra"), {
+      sessionId: "th-existing",
+      fastMode: true,
+    });
+    expect(
+      resumeServer.requests.find((r) => r.method === "thread/resume")?.params
+        ?.serviceTier,
+    ).toBe("fast");
+    expect(
+      resumeServer.requests.find((r) => r.method === "turn/start")?.params
+        ?.serviceTier,
+    ).toBe("fast");
+
+    const forkServer = fakeAppServer(completeTurn);
+    await collect(createCodex({ spawn: forkServer.spawn })("gpt-6.2-astra"), {
+      sessionId: "th-existing",
+      resumeSessionAt: "turn-1",
+      forkSession: true,
+      fastMode: false,
+    });
+    expect(
+      forkServer.requests.find((r) => r.method === "thread/fork")?.params,
+    ).toHaveProperty("serviceTier", null);
+    expect(
+      forkServer.requests.find((r) => r.method === "turn/start")?.params,
+    ).toHaveProperty("serviceTier", null);
+  });
+
+  test("toModelInfos は serviceTiers と additionalSpeedTiers から supportsFastMode を判定する", () => {
+    const infos = toModelInfos([
+      codexModel("gpt-6.2-astra", {
+        isDefault: true,
+        serviceTiers: [{ id: "priority", name: "Fast", description: "" }],
+      }),
+      codexModel("gpt-6.2-sol", {
+        serviceTiers: [],
+      }),
+      codexModel("gpt-6.2-terra", {
+        additionalSpeedTiers: ["fast"],
+      }),
+      codexModel("gpt-6.2-luna"),
+    ]);
+    expect(
+      infos.find((m) => m.value === "gpt-6.2-astra")?.supportsFastMode,
+    ).toBe(true);
+    expect(infos.find((m) => m.value === "gpt-6.2-sol")?.supportsFastMode).toBe(
+      false,
+    );
+    expect(
+      infos.find((m) => m.value === "gpt-6.2-terra")?.supportsFastMode,
+    ).toBe(true);
+    expect(infos.find((m) => m.value === "gpt-6.2-luna")).not.toHaveProperty(
+      "supportsFastMode",
+    );
+  });
+});
+
+test("再試行するエラーは通知だけを流し、続く回答を受け取る（#888）", async () => {
+  const server = fakeAppServer((m, send) => {
+    if (m.method === "thread/start") return { thread: { id: "thread" } };
+    if (m.method === "turn/start") {
+      setTimeout(() => {
+        send({
+          method: "error",
+          params: {
+            threadId: "thread",
+            willRetry: true,
+            error: { message: "Reconnecting 1/5: server_overloaded" },
+          },
+        });
+        send({
+          method: "item/agentMessage/delta",
+          params: {
+            threadId: "thread",
+            itemId: "answer",
+            delta: "再開しました",
+          },
+        });
+        send({
+          method: "turn/completed",
+          params: {
+            threadId: "thread",
+            turn: { id: "turn", status: "completed" },
+          },
+        });
+      }, 0);
+      return { turn: { id: "turn" } };
+    }
+  });
+  const parts = await collect(createCodex({ spawn: server.spawn })("gpt-test"));
+  expect(parts.some((p) => p.type === "error")).toBe(false);
+  expect(parts.filter((p) => p.type === "raw").at(-1)?.rawValue).toMatchObject({
+    subtype: "api_retry",
+    error: "Reconnecting 1/5: server_overloaded",
+  });
+  expect(parts.find((p) => p.type === "text-delta")?.text).toBe("再開しました");
 });

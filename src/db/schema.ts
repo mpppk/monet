@@ -9,7 +9,15 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { EvaluationSnapshot } from "../chat/evaluation-cases.ts";
-import type { EvaluationAttempt } from "../chat/evaluation-replay.ts";
+import type {
+  EvaluationAttempt,
+  EvaluationCall,
+} from "../chat/evaluation-replay.ts";
+import type { EvaluationVersion } from "../chat/evaluation-version.ts";
+import type {
+  EvaluatorConfig,
+  EvaluatorGrade,
+} from "../chat/evaluator-config.ts";
 import {
   ROUTINE_FREQUENCIES,
   ROUTINE_MODES,
@@ -265,6 +273,10 @@ export const chats = sqliteTable(
     sessionId: text("session_id"),
     model: text("model").notNull().default("default"),
     effort: text("effort"),
+    /** Codex の Fast モードを使うか。Codex 以外の会話では false。 */
+    fastMode: integer("fast_mode", { mode: "boolean" })
+      .notNull()
+      .default(false),
     cwd: text("cwd").notNull(),
     autoCompact: integer("auto_compact", { mode: "boolean" })
       .notNull()
@@ -788,6 +800,7 @@ export const routines = sqliteTable(
     continueThread: integer("continue_thread", { mode: "boolean" })
       .notNull()
       .default(false),
+    weekdays: text("weekdays", { mode: "json" }).$type<number[]>(),
     activeHours: text("active_hours", { mode: "json" }).$type<number[]>(),
     environmentId: text("environment_id").references(() => environments.id, {
       onDelete: "set null",
@@ -1215,15 +1228,114 @@ export const evaluationCases = sqliteTable(
 
 export type EvaluationCaseRow = typeof evaluationCases.$inferSelect;
 
+export const JUDGE_AGENTS = ["claude-code", "codex", "copilot"] as const;
+const judgeColumns = () => ({
+  judgeAgent: text("judge_agent", { enum: JUDGE_AGENTS })
+    .notNull()
+    .default("claude-code"),
+  judgeModel: text("judge_model").notNull().default("haiku"),
+});
+export type EvaluationCandidate = {
+  agent: AgentId;
+  model: string;
+  effort: "default" | "low" | "medium" | "high" | "xhigh";
+};
+export type EvaluationPlan = {
+  collection?: { enabled: boolean; condition: string } | undefined;
+  evaluatorIds?: string[] | undefined;
+  candidates: EvaluationCandidate[];
+  minRate: number | null;
+  concurrency: number;
+};
+export const evaluationSets = sqliteTable(
+  "evaluation_sets",
+  {
+    id: text("id").primaryKey(),
+    environmentId: text("environment_id").references(() => environments.id, {
+      onDelete: "set null",
+    }),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    ...judgeColumns(),
+    defaultRepeat: integer("default_repeat").notNull().default(3),
+    plan: text("plan", { mode: "json" })
+      .$type<EvaluationPlan>()
+      .notNull()
+      .default({ candidates: [], minRate: null, concurrency: 1 }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [index("evaluation_sets_environment_idx").on(t.environmentId)],
+);
+export type EvaluationSetRow = typeof evaluationSets.$inferSelect;
+export type EvaluationJudge = Pick<
+  EvaluationSetRow,
+  "judgeAgent" | "judgeModel"
+>;
+export const evaluationSetCases = sqliteTable(
+  "evaluation_set_cases",
+  {
+    setId: text("set_id")
+      .notNull()
+      .references(() => evaluationSets.id, { onDelete: "cascade" }),
+    caseId: text("case_id")
+      .notNull()
+      .references(() => evaluationCases.id, { onDelete: "cascade" }),
+    addedAt: integer("added_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.setId, t.caseId] }),
+    index("evaluation_set_cases_case_idx").on(t.caseId),
+  ],
+);
+
+export type CaseRevision = {
+  id: string;
+  expectedHash: string | null;
+  agent: AgentId;
+  model: string;
+};
+export const evaluationBatches = sqliteTable("evaluation_batches", {
+  id: text("id").primaryKey(),
+  setId: text("set_id").references(() => evaluationSets.id, {
+    onDelete: "set null",
+  }),
+  environmentId: text("environment_id").references(() => environments.id, {
+    onDelete: "set null",
+  }),
+  settings: text("settings", { mode: "json" })
+    .$type<
+      EvaluationJudge & {
+        requested: number;
+        setName?: string;
+        plan?: EvaluationPlan;
+      }
+    >()
+    .notNull(),
+  version: text("version", { mode: "json" })
+    .$type<Record<string, EvaluationVersion | null>>()
+    .notNull(),
+  caseRevisions: text("case_revisions", { mode: "json" })
+    .$type<CaseRevision[]>()
+    .notNull(),
+  status: text("status", {
+    enum: ["running", "done", "interrupted"],
+  }).notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+});
+
 export const evaluationRuns = sqliteTable(
   "evaluation_runs",
   {
     id: text("id").primaryKey(),
+    batchId: text("batch_id").references(() => evaluationBatches.id),
     caseId: text("case_id")
       .notNull()
       .references(() => evaluationCases.id, { onDelete: "cascade" }),
     gitCommit: text("git_commit"),
     expected: text("expected").notNull(),
+    ...judgeColumns(),
     requested: integer("requested").notNull(),
     attempts: text("attempts", { mode: "json" })
       .$type<EvaluationAttempt[]>()
@@ -1257,3 +1369,97 @@ export const mobileDevices = sqliteTable("mobile_devices", {
   tokenHash: text("token_hash").notNull().unique(),
   lastSeen: integer("last_seen").notNull(),
 });
+export const evaluationAttempts = sqliteTable("evaluation_attempts", {
+  grades: text("grades", { mode: "json" })
+    .$type<EvaluatorGrade[]>()
+    .notNull()
+    .default([]),
+  id: text("id").primaryKey(),
+  runId: text("run_id")
+    .references(() => evaluationRuns.id, { onDelete: "cascade" })
+    .notNull(),
+  position: integer("position").notNull(),
+  agent: text("agent", { enum: AGENT_IDS }).notNull(),
+  model: text("model").notNull(),
+  answer: text("answer").notNull(),
+  toolCalls: text("tool_calls", { mode: "json" })
+    .$type<EvaluationCall[]>()
+    .notNull(),
+  durationMs: integer("duration_ms"),
+  turns: integer("turns"),
+  usage: text("usage", { mode: "json" }).$type<UsageAmount>(),
+  error: text("error"),
+  sessionId: text("session_id"),
+  followups: text("followups", { mode: "json" })
+    .$type<{ question: string; answer: string }[]>()
+    .notNull()
+    .default([]),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});
+export const evaluationScores = sqliteTable("evaluation_scores", {
+  id: text("id").primaryKey(),
+  attemptId: text("attempt_id")
+    .references(() => evaluationAttempts.id, { onDelete: "cascade" })
+    .notNull(),
+  scorer: text("scorer", { mode: "json" })
+    .$type<{ kind: "ai"; agent: AgentId; model: string } | { kind: "human" }>()
+    .notNull(),
+  passed: integer("passed", { mode: "boolean" }),
+  reason: text("reason").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// AI の採点・集計を変えず、試行ごとに本人のレビューを残す。
+export const evaluationReviews = sqliteTable("evaluation_reviews", {
+  attemptId: text("attempt_id")
+    .primaryKey()
+    .references(() => evaluationAttempts.id, { onDelete: "cascade" }),
+  flagged: integer("flagged", { mode: "boolean" }).notNull().default(false),
+  reviewed: integer("reviewed", { mode: "boolean" }).notNull().default(false),
+  passed: integer("passed", { mode: "boolean" }),
+  comment: text("comment").notNull().default(""),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+export const evaluators = sqliteTable("evaluators", {
+  id: text("id").primaryKey(),
+  environmentId: text("environment_id").references(() => environments.id, {
+    onDelete: "set null",
+  }),
+  version: integer("version").notNull(),
+  config: text("config", { mode: "json" }).$type<EvaluatorConfig>().notNull(),
+});
+
+export const caseProposals = sqliteTable(
+  "case_proposals",
+  {
+    answerId: text("answer_id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id").references(() => environments.id, {
+      onDelete: "cascade",
+    }),
+    questionId: text("question_id").notNull(),
+    correctionId: text("correction_id").notNull(),
+    suggestion: text("suggestion", { mode: "json" })
+      .$type<{
+        name: string;
+        reason: string;
+        expected: string;
+        setIds: string[];
+        updateId?: string | undefined;
+      }>()
+      .notNull(),
+    status: text("status", { enum: ["pending", "approved", "rejected"] })
+      .notNull()
+      .default("pending"),
+    caseId: text("case_id").references(() => evaluationCases.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("case_proposals_environment_idx").on(t.environmentId, t.createdAt),
+    index("case_proposals_chat_idx").on(t.chatId),
+  ],
+);

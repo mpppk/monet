@@ -24,6 +24,7 @@ const makeChat = (id: string, overrides: Partial<ChatDto> = {}): ChatDto => ({
   agent: "claude-code",
   model: "default",
   effort: null,
+  fastMode: false,
   cwd: "/tmp",
   status: "idle",
   createdAt: new Date("2026-01-01T00:00:00Z"),
@@ -479,4 +480,24 @@ test("閉じた分岐は会話ノードに統合し、親が閉じたノート�
   expect(graph.items.find((item) => item.key === "page")?.parentKey).toBe(
     conversationNode("a"),
   );
+});
+
+test("同じ分岐点の会話は選択や取得順が変わっても同じ順に並ぶ（#975）", () => {
+  const root = makeChat("root");
+  const branches = ["A", "B", "C"].map((id) =>
+    makeChat(id, { parentId: "root", branchTitle: id, forkMessageId: "m" }),
+  );
+  for (const currentChat of [...branches].reverse()) {
+    const graph = buildConversationGraph({
+      currentChat,
+      chats: [root, currentChat, ...branches.filter((c) => c !== currentChat)],
+      points: [],
+      columns: [],
+    });
+    expect(
+      graph.items
+        .filter((item) => item.kind === "branch")
+        .map((item) => item.label),
+    ).toEqual(["A", "B", "C"]);
+  }
 });

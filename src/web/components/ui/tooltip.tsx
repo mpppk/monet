@@ -88,7 +88,16 @@ export const Tooltip = ({
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.isComposing) return;
+      // 背後のツールチップは、手前のダイアログの Esc を奪わない（#926）。
+      const dialog =
+        event.target instanceof Element
+          ? event.target.closest('[role="dialog"]')
+          : null;
+      if (dialog && !dialog.contains(trigger.current)) {
+        setDismissed(true);
+        return;
+      }
       event.stopPropagation();
       event.preventDefault();
       setDismissed(true);

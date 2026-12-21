@@ -43,7 +43,7 @@ test("GitHub Copilot のケースを個別・一括で再実行する（#721）"
   await editor
     .getByLabel("名前", { exact: true })
     .fill("Copilot の請求書チェック");
-  await editor.getByLabel("本来どうしてほしかったか").fill("宛先を答える。");
+  await editor.getByLabel("合格基準").fill("宛先を答える。");
   await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
   await expect(editor.getByRole("table")).toBeVisible();
   await editor.getByRole("button", { name: "保存", exact: true }).click();
@@ -51,11 +51,11 @@ test("GitHub Copilot のケースを個別・一括で再実行する（#721）"
 
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
-  await palette.getByRole("combobox").fill("評価ケースを開く");
-  await palette.getByRole("option", { name: "評価ケースを開く" }).click();
-  const list = page.getByRole("dialog", { name: "評価ケース", exact: true });
+  await palette.getByRole("combobox").fill("評価セットを開く");
+  await palette.getByRole("option", { name: "評価セットを開く" }).click();
+  const list = page.getByRole("main", { name: "評価セット", exact: true });
   await list.getByRole("button", { name: "Copilot の請求書チェック" }).click();
-  const detail = page.getByRole("dialog", {
+  const detail = page.getByRole("region", {
     name: "Copilot の請求書チェック",
   });
   await detail.getByRole("spinbutton", { name: "再実行の回数" }).fill("1");
@@ -72,6 +72,11 @@ test("GitHub Copilot のケースを個別・一括で再実行する（#721）"
     .getByRole("listitem")
     .first();
   await first.getByText("再実行 1 ・ 合格", { exact: true }).click();
+  await expect(
+    first
+      .locator("details[open]")
+      .getByText("この AI の試行には、まだ質問できません。"),
+  ).toBeVisible();
   await expect(
     first
       .locator("details[open]")

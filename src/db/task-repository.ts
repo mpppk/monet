@@ -435,6 +435,13 @@ export const createTaskRepository = (
               .where(eq(tasks.id, taskId))
               .returning()
               .get();
+            // 実行中の回答には触れず、次の質問から移動先の作業ディレクトリを使う。
+            const cwd = environment.directories[0];
+            if (row && cwd)
+              tx.update(chats)
+                .set({ cwd })
+                .where(eq(chats.taskId, taskId))
+                .run();
             return { kind: "updated" as const, row };
           },
           { behavior: "immediate" },

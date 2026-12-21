@@ -4,7 +4,7 @@ import { Markdown } from "./markdown.tsx";
 import { Button } from "./ui/button.tsx";
 
 /**
- * 分岐から取り込んだ要約（#481）。取り込み先の会話の末尾に足したもので、次に送るときに Claude へ渡す。
+ * 分岐から取り込んだ要約（#481）。取り込み先の会話の末尾に足したもので、次に送るときに AI へ渡す。
  * 取り込み元の分岐を開ける。
  */
 export const BranchSummaryItem = ({
@@ -12,11 +12,13 @@ export const BranchSummaryItem = ({
   sourceLabel,
   delivered,
   onOpenSource,
+  onArchive,
 }: {
+  onArchive?: (() => void) | undefined;
   data: BranchSummaryData;
   /** 取り込み元の今の名前。取り込み元が無くなっていれば undefined（取り込んだときの名前を出す）。 */
   sourceLabel: string | undefined;
-  /** Claude に渡したか（このあとに質問を送ったか）。 */
+  /** AI に渡したか（このあとに質問を送ったか）。 */
   delivered: boolean;
   /** 取り込み元の分岐を開く。開けなければ undefined。 */
   onOpenSource: (() => void) | undefined;
@@ -50,10 +52,15 @@ export const BranchSummaryItem = ({
           </span>
         )
       )}
+      {onArchive && (
+        <Button variant="outline" size="sm" onClick={onArchive}>
+          取り込み元をアーカイブ
+        </Button>
+      )}
       <span className="text-muted-foreground text-xs" data-branch-summary-state>
         {delivered
-          ? "Claude に渡しました。"
-          : "次にこの会話で送るときに、Claude へ渡します。"}
+          ? "AI に渡しました。"
+          : "次にこの会話で送るときに、AI へ渡します。"}
       </span>
     </div>
   </section>

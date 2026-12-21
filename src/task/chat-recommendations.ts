@@ -692,6 +692,13 @@ export const createChatRecommendationService = (deps: {
     return { actions, generating: true };
   };
 
+  // 完了したタスクも手動で移動できるように、未所属の推奨候補だけを絞る（#892）。
+  const unassignedTargets = () =>
+    Result.pipe(
+      deps.repository.moveTargets(),
+      Result.map((targets) => targets.filter((task) => task.status !== "done")),
+    );
+
   const getUnassigned = (
     chat: {
       id: string;
@@ -707,7 +714,7 @@ export const createChatRecommendationService = (deps: {
     stored: { basis: string; actions: RecommendedAction[] } | undefined,
   ): Result.Result<ChatRecommendations, DatabaseError> =>
     Result.pipe(
-      deps.repository.moveTargets(),
+      unassignedTargets(),
       Result.andThen((targets) => {
         const chatId = chat.id;
         const storedBasis = decodeUnassignedBasis(stored?.basis);
@@ -885,7 +892,8 @@ export const createChatRecommendationService = (deps: {
         Result.andThen(({ chat }) => {
           if (
             chat.managesTaskId !== null ||
-            chat.wikiPageId !== null ||
+            chat.archivedAt !== null ||
+            chat.branchArchivedAt !== null ||
             chat.status === "running" ||
             chat.status === "awaiting_approval"
           ) {
@@ -905,9 +913,7 @@ export const createChatRecommendationService = (deps: {
                 return Result.succeed(noRecommendations);
               }
               if (taskId === null) {
-                return chat.archivedAt !== null
-                  ? Result.succeed(noRecommendations)
-                  : getUnassigned(chat, history, stored);
+                return getUnassigned(chat, history, stored);
               }
               return Result.pipe(
                 deps.tasks.getTask(taskId),
@@ -970,7 +976,7 @@ export const createChatRecommendationService = (deps: {
       Result.pipe(
         deps.chats.getChatRow(chatId),
         Result.andThen((chat) => {
-          if (chat.managesTaskId !== null || chat.wikiPageId !== null) {
+          if (chat.managesTaskId !== null || chat.archivedAt !== null) {
             return Result.succeed<ThreadMoveSuggestion[]>([]);
           }
           if (chat.taskId === null) {
@@ -979,7 +985,7 @@ export const createChatRecommendationService = (deps: {
             return Result.pipe(
               Result.do(),
               Result.bind("stored", () => deps.repository.get(chatId)),
-              Result.bind("targets", () => deps.repository.moveTargets()),
+              Result.bind("targets", () => unassignedTargets()),
               Result.map(({ stored, targets }) => {
                 const active = new Set(targets.map(({ id }) => id));
                 return (stored?.actions ?? []).flatMap((action) =>

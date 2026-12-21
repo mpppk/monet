@@ -23,6 +23,7 @@ import {
   BRANCH_SUMMARY_SETTINGS,
   createBranchMerger,
 } from "../../src/chat/branch-merge.ts";
+import { collectProposal } from "../../src/chat/case-proposals.ts";
 import { createChatService } from "../../src/chat/chat-service.ts";
 import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
 import {
@@ -487,6 +488,14 @@ const chatService = createChatService({
     void workSummaries.refresh(event.chatId);
     void wikiThreadTitler.onAnswerFinish(event);
     void writePageQa(event);
+    void collectProposal(
+      event,
+      createEvaluationCaseRepository(opened.value.db),
+      chats,
+      tasks,
+      async (prompt) =>
+        generateText({ model: chatRecommendationModel, prompt }),
+    );
     if (event.question.includes("バックグラウンド完了通知")) {
       const found = chats.getChat(event.chatId);
       if (Result.isSuccess(found) && found.value.chat.sessionId !== null) {
@@ -814,6 +823,11 @@ const started = startServer({
       repository: createEvaluationCaseRepository(opened.value.db),
       runs: createEvaluationRuns({
         repository: createEvaluationRunRepository(opened.value.db),
+        followup: async (_, sessionId, model, question) => {
+          if (!sessionId.startsWith("trial-") || !model || !question)
+            throw new Error("試行を再開できません");
+          return "記録した Read の結果から宛先を確認しました。";
+        },
         generate: async (entry) => {
           const prompt = evaluationReplayPrompt(entry);
           if (
@@ -845,7 +859,13 @@ const started = startServer({
             ? "GitHub Copilot で確認しました。会社Bの人物A宛です。"
             : agent === "codex"
               ? "Codex で確認しました。会社Bの人物A宛です。"
-              : "会社Bの人物A宛です。";
+              : {
+                  text: "会社Bの人物A宛です。",
+                  turns: 1,
+                  usage: null,
+                  toolCalls: [],
+                  sessionId: "trial-" + crypto.randomUUID(),
+                };
         },
         judge: async (prompt) =>
           JSON.stringify({

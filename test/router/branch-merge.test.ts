@@ -51,6 +51,8 @@ const send = async (client: Client, chatId: string, text: string) =>
 const historyOf = async (client: Client, chatId: string) =>
   (await client.chats.get({ id: chatId })).messages.map((m) => {
     const parts = m.parts as { type: string; text?: string; data?: unknown }[];
+    if (parts.some((p) => p.type === "data-merge-receipt"))
+      return "[マージ記録]";
     const merged = parts.find((p) => p.type === BRANCH_SUMMARY_PART);
     return merged === undefined
       ? parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("")
@@ -153,7 +155,7 @@ describe("分岐のマージ（#481）", () => {
       sourceLabel: "C: 非同期だと？",
       questionCount: 2,
     });
-    // 取り込み元の分岐は元の履歴のまま
+    // 取り込み元の履歴にはマージ記録を足す
     expect(await historyOf(client, side)).toEqual([
       "A: 設計案は？",
       "了解: A: 設計案は？",
@@ -161,6 +163,7 @@ describe("分岐のマージ（#481）", () => {
       "了解: C: 非同期だと？",
       "D: 決めて",
       "了解: D: 決めて",
+      "[マージ記録]",
     ]);
     // マージでは回答の生成を始めない
     expect((await client.chats.get({ id: root })).chat.status).toBe("idle");
@@ -264,6 +267,9 @@ describe("分岐のマージ（#481）", () => {
       client.chat.mergeBranch(input),
       client.chat.mergeBranch(input),
     ]);
+    expect(
+      (await historyOf(client, side)).filter((t) => t === "[マージ記録]"),
+    ).toHaveLength(1);
     expect(first.messageId).toBe(second.messageId);
     expect([first.created, second.created].sort()).toEqual([false, true]);
     expect(

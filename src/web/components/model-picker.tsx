@@ -1,5 +1,5 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Zap } from "lucide-react";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { modelSupportsFastMode } from "../../chat/chat-defaults.ts";
 import type { Effort } from "../../chat/chat-service.ts";
 import { cn } from "../lib/utils.ts";
 
@@ -71,22 +72,35 @@ const effortsOf = (model: ModelInfo | undefined): Effort[] =>
     ? (model.supportedEffortLevels ?? [])
     : []) as Effort[];
 
-/** 送信に使うモデルと effort を選ぶ。effort の選択肢はモデルが対応するものだけ出す。 */
+export type ModelSelection = {
+  model: string;
+  effort: Effort | null;
+  fastMode?: boolean;
+};
+
+/** 送信に使うモデル・effort・（Codex の）Fast モードを選ぶ。選択肢はモデルが対応するものだけ出す。 */
 export const ModelPicker = ({
   models,
   model,
   effort,
+  showFastMode = false,
+  fastMode = false,
   disabled,
   onChange,
 }: {
   models: ModelInfo[];
   model: string;
   effort: Effort | null;
+  /** Codex の Fast モード切り替えを表示するか。 */
+  showFastMode?: boolean;
+  fastMode?: boolean;
   disabled?: boolean;
-  onChange: (next: { model: string; effort: Effort | null }) => void;
+  onChange: (next: ModelSelection) => void;
 }) => {
   const selected = models.find((m) => m.value === model);
   const efforts = effortsOf(selected);
+  const canFastMode = showFastMode && modelSupportsFastMode(selected);
+  const effectiveFastMode = canFastMode && fastMode;
   return (
     <div className="flex min-w-0 items-center gap-1">
       <ModelMenu
@@ -94,12 +108,19 @@ export const ModelPicker = ({
         model={model}
         disabled={disabled}
         onSelect={(value) => {
-          const nextEfforts = effortsOf(models.find((m) => m.value === value));
+          const nextModel = models.find((m) => m.value === value);
+          const nextEfforts = effortsOf(nextModel);
           onChange({
             model: value,
             // 新しいモデルが今の effort に対応していなければ既定に戻す
             effort:
               effort !== null && nextEfforts.includes(effort) ? effort : null,
+            ...(showFastMode
+              ? {
+                  // 新しいモデルが Fast モード非対応ならオフに戻す
+                  fastMode: modelSupportsFastMode(nextModel) ? fastMode : false,
+                }
+              : {}),
           });
         }}
       />
@@ -116,6 +137,7 @@ export const ModelPicker = ({
                 event.target.value === ""
                   ? null
                   : (event.target.value as Effort),
+              ...(showFastMode ? { fastMode: effectiveFastMode } : {}),
             })
           }
         >
@@ -126,6 +148,37 @@ export const ModelPicker = ({
             </option>
           ))}
         </select>
+      )}
+      {canFastMode && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={effectiveFastMode}
+          aria-label="Fast モード"
+          title={
+            effectiveFastMode
+              ? "Fast モード: オン（より速く回答します。利用枠の消費が増えます）"
+              : "Fast モード: オフ（クリックでオンにします）"
+          }
+          disabled={disabled}
+          data-fast-mode={effectiveFastMode ? "on" : "off"}
+          className={cn(
+            "flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+            effectiveFastMode
+              ? "bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+              : "bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+          )}
+          onClick={() =>
+            onChange({
+              model,
+              effort,
+              fastMode: !effectiveFastMode,
+            })
+          }
+        >
+          <Zap className="size-3.5 shrink-0" aria-hidden />
+          <span>Fast</span>
+        </button>
       )}
     </div>
   );

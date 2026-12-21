@@ -141,6 +141,17 @@ const toCodexEffort = (
   }
 };
 
+/**
+ * Codex App Server に渡す serviceTier。
+ * - true: "fast"（Fast モードを明示指定）
+ * - false: null（config.toml やモデルの既定を上書きして標準速度を明示指定）
+ * - undefined: 省略（Codex の設定に任せる）
+ */
+const toCodexServiceTier = (
+  fastMode: boolean | undefined,
+): "fast" | null | undefined =>
+  fastMode === undefined ? undefined : fastMode ? "fast" : null;
+
 const emptyUsage = (): LanguageModelV4Usage => ({
   inputTokens: {
     total: undefined,
@@ -355,6 +366,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
             sessionId: undefined,
             resumeSessionAt: undefined,
             forkSession: false,
+            fastMode: undefined,
           };
     const warnings: SharedV4Warning[] = [...prompt.value.warnings];
     const imageProblem = unsupportedFileDetail(warnings, prompt.value.images);
@@ -364,6 +376,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
     const turnInput = toCodexTurnInput(text, prompt.value.images);
     const hasImages = prompt.value.images.length > 0;
     const effort = toCodexEffort(options.reasoning);
+    const serviceTier = toCodexServiceTier(call.fastMode);
     const model = this.modelId === "default" ? undefined : this.modelId;
     const settings = this.settings;
     const includeRaw = options.includeRawChunks === true;
@@ -593,8 +606,25 @@ export class CodexLanguageModel implements LanguageModelV4 {
               return;
             }
             case "error": {
-              if (params.willRetry === true) return;
-              const error = params.error as { message?: string } | undefined;
+              const error = params.error as
+                | { message?: string; additionalDetails?: string }
+                | undefined;
+              if (params.willRetry === true) {
+                if (includeRaw)
+                  enqueue({
+                    type: "raw",
+                    rawValue: {
+                      type: "system",
+                      subtype: "api_retry",
+                      error: error?.message,
+                      details: error?.additionalDetails,
+                      attempt: params.attempt,
+                      max_retries: params.maxRetries,
+                      retry_delay_ms: params.retryDelayMs,
+                    },
+                  });
+                return;
+              }
               failed = true;
               enqueue({
                 type: "error",
@@ -799,6 +829,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
           }
           const threadParams = {
             ...(model === undefined ? {} : { model }),
+            ...(serviceTier === undefined ? {} : { serviceTier }),
             ...(call.cwd === undefined ? {} : { cwd: call.cwd }),
             approvalPolicy: "on-request",
             sandbox: "workspace-write",
@@ -890,6 +921,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
               input: turnInput,
               ...(call.cwd === undefined ? {} : { cwd: call.cwd }),
               ...(model === undefined ? {} : { model }),
+              ...(serviceTier === undefined ? {} : { serviceTier }),
               ...(effort === undefined ? {} : { effort }),
             },
           );
@@ -951,6 +983,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
           model: this.modelId,
           threadId: call.sessionId,
           effort,
+          ...(serviceTier === undefined ? {} : { serviceTier }),
         },
       },
     };

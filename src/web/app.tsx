@@ -93,13 +93,16 @@ import {
   pruneChatDrafts,
   taskDraftKey,
 } from "./lib/composer-drafts.ts";
+import { evaluationPath, evaluationRoute } from "./lib/evaluation-path.ts";
 import {
   groupChats,
   isBlankChat,
   listedChats,
   threadSendTargets,
 } from "./lib/groups.ts";
+import { lastView, rememberView } from "./lib/last-view.ts";
 import { useNavigationHistory } from "./lib/navigation-history.ts";
+import { currentNoteMode, type NoteModeTarget } from "./lib/note-mode.ts";
 import {
   newlyAwaiting,
   notifyAwaitingApproval,
@@ -427,9 +430,6 @@ export const App = ({ api }: { api: ApiClient }) => {
   const openFeedbackList = useCallback((scope?: FeedbackListScope) => {
     setFeedbackList({ open: true, scope });
   }, []);
-  const [evaluationList, setEvaluationList] = useState<{
-    environmentId: string | null;
-  }>();
   /** コマンドパレットの「進捗の状態を変更…」のダイアログ（#372）。 */
   const [statusRequestOpen, setStatusRequestOpen] = useState(false);
   const tagList = useTagList(api);
@@ -484,6 +484,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   // 開いた時点で、回答の一括開閉の対象にする会話を決める（#285）
   const [palette, setPalette] = useState<{
     open: boolean;
+    note?: NoteModeTarget | undefined;
     answers?: AnswerToggleTarget | undefined;
     /** 左ペインのタスクのスレッド一覧の開閉（#382）。 */
     threads?: TaskThreadToggleTarget | undefined;
@@ -498,6 +499,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         open
           ? {
               open: true,
+              note: currentNoteMode(),
               answers: currentAnswerToggle(),
               threads: currentTaskThreadToggle(),
               filters: currentSavedFilterSwitch(),
@@ -512,6 +514,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     (submenu: string) =>
       setPalette({
         open: true,
+        note: currentNoteMode(),
         answers: currentAnswerToggle(),
         threads: currentTaskThreadToggle(),
         filters: currentSavedFilterSwitch(),
@@ -547,6 +550,7 @@ export const App = ({ api }: { api: ApiClient }) => {
             ? { ...prev, open: false }
             : {
                 open: true,
+                note: currentNoteMode(),
                 answers: currentAnswerToggle(),
                 threads: currentTaskThreadToggle(),
                 filters: currentSavedFilterSwitch(),
@@ -663,6 +667,16 @@ export const App = ({ api }: { api: ApiClient }) => {
     setPinnedTaskIds(await api.preferences.setTaskPinned({ id, pinned }));
   };
   const [path, setPath] = useState(() => window.location.pathname);
+  const evaluationList = evaluationRoute(path);
+  // oRPC の子プロキシを固定し、親の再描画で選択中の詳細を再マウントしない。
+  const evaluationApis = useMemo(
+    () => ({
+      api: api.evaluationCases,
+      setsApi: api.evaluationSets,
+      batchesApi: api.evaluationBatches,
+    }),
+    [api],
+  );
   const [search, setSearch] = useState(() => window.location.search);
   const { targets: historyTargets, traverse } = useNavigationHistory();
   const selectedId = chatIdFromPath(path);
@@ -743,6 +757,11 @@ export const App = ({ api }: { api: ApiClient }) => {
     setChats(next);
     setChatsLoaded(true);
   }, [api]);
+
+  const archiveThread = async (id: string, archived: boolean) => {
+    await api.chats.setArchived({ id, archived });
+    await refreshChats();
+  };
 
   const returnTaskId = isChromeReturnTab(search)
     ? taskIdFromPath(path)
@@ -1033,6 +1052,32 @@ export const App = ({ api }: { api: ApiClient }) => {
   const models = status?.claude.state === "ready" ? status.claude.models : [];
   // 右側のペインで開いている会話。メインの会話とともに、新しい回答の印を外す（#234）
   const [sideChatIds, setSideChatIds] = useState<string[]>([]);
+  // 初回の / だけで復元する。読み込み中の操作や明示的なリンクを上書きしない（#924）。
+  const restorePending = useRef(path === "/" && search === "");
+  useEffect(() => {
+    if (!restorePending.current || !chatsLoaded || !tasks) return;
+    restorePending.current = false;
+    if (navigationVersion.current !== 0 || path !== "/") return;
+    const next = lastView(chats, tasks);
+    if (!next) return;
+    window.history.replaceState(null, "", next);
+    setPath(next);
+    if (isMobileScreen()) setSidebarOpen(false);
+  }, [chatsLoaded, chats, tasks, path]);
+
+  const loadedChatId = current?.chat.id;
+  const loadedTaskId = task?.id;
+  useEffect(() => {
+    if (returnTaskId !== undefined) return;
+    if (selectedId && selectedId === loadedChatId) {
+      rememberView(pathForChat(sideChatIds.at(-1) ?? selectedId));
+    } else if (loadedTaskId && taskIdFromPath(path) === loadedTaskId) {
+      rememberView(pathForTask(loadedTaskId));
+    } else if (path === "/" && navigationVersion.current > 0) {
+      rememberView(null);
+    }
+  }, [selectedId, loadedChatId, sideChatIds, loadedTaskId, path, returnTaskId]);
+
   const openChatIds = [
     showWiki ? wikiChatId : chatViewId,
     ...sideChatIds,
@@ -1068,8 +1113,8 @@ export const App = ({ api }: { api: ApiClient }) => {
   const isThreadScreen = workspace !== undefined && !showWiki;
   // スレッド以外の画面（タスク一覧・タスク概要・Wiki など）へ移ったら、左ペインをスレッド一覧へ戻す（#863）
   useEffect(() => {
-    if (!isThreadScreen) setSidebarGraphOpen(false);
-  }, [isThreadScreen]);
+    if (!isThreadScreen && selectedId === undefined) setSidebarGraphOpen(false);
+  }, [isThreadScreen, selectedId]);
   /** タスクに所属している間はタスクの環境を使う。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {
     const environmentId =
@@ -1469,7 +1514,53 @@ export const App = ({ api }: { api: ApiClient }) => {
       });
     }
   };
+  const openEvaluation = (
+    environmentId: string | null,
+    setId = "",
+    results = false,
+    review = false,
+    initialBatch = "",
+  ) => {
+    if (!isMobileScreen()) setSidebarOpen(true);
+    navigate(
+      evaluationPath(environmentId, setId, results, review, initialBatch),
+      {
+        returnTo: evaluationList ? wikiState?.returnTo : path,
+      },
+    );
+  };
+  const openEvaluators = (environmentId: string | null, id = "") =>
+    navigate(
+      `${evaluationPath(environmentId)}/evaluators${id ? `/${id}` : ""}`,
+      { returnTo: wikiState?.returnTo },
+    );
+  const openEvaluationSets = () =>
+    openEvaluation(
+      evaluationList
+        ? evaluationList.environmentId
+        : selectedChat
+          ? (environmentOf(selectedChat)?.id ?? null)
+          : (task?.environmentId ?? null),
+    );
+  const leaveEvaluation = () => navigate(wikiState?.returnTo ?? "/");
   const commands: CommandItem[] = [
+    ...(palette.note
+      ? [
+          {
+            id: "toggle-note-mode",
+            label: palette.note.editing
+              ? "ノートを閲覧モードに切り替える"
+              : "ノートを編集モードに切り替える",
+            keywords: [
+              "ノート",
+              "note",
+              palette.note.editing ? "read" : "edit",
+            ],
+            icon: <FileText />,
+            run: () => palette.note?.toggle(),
+          },
+        ]
+      : []),
     {
       id: "new-thread",
       label: "新しいスレッド",
@@ -1773,16 +1864,10 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     {
       id: "evaluation-cases",
-      label: "評価ケースを開く",
-      keywords: ["評価", "評価ケース", "evals"],
+      label: "評価セットを開く",
+      keywords: ["評価", "評価セット", "評価ケースを開く", "evals"],
       icon: <MessageSquareText />,
-      run: () =>
-        setEvaluationList({
-          environmentId:
-            selectedChat === undefined
-              ? null
-              : (environmentOf(selectedChat)?.id ?? null),
-        }),
+      run: openEvaluationSets,
     },
     // 左ペインの保存済みの絞り込みの切り替え（#439）。フィルタパネルで選んだときと同じ処理で適用する
     ...savedFilterCommands(palette.filters, () => setSidebarOpen(true)),
@@ -2116,10 +2201,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onRenameTask={renameTask}
                   onDeleteTask={deleteTask}
                   onArchiveTask={(id) => setTaskArchived(id, true)}
-                  onArchiveThread={async (id, archived) => {
-                    await api.chats.setArchived({ id, archived });
-                    await refreshChats();
-                  }}
+                  onArchiveThread={archiveThread}
                   unreadChatIds={unreadChatIds}
                   onLoadThreadPreview={(chatId) =>
                     api.chats.preview({ id: chatId })
@@ -2127,7 +2209,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetTask={setTask}
                   onSetAutoTerms={setAutoTerms}
                   onSetWikiMode={setWikiMode}
-                  onOpenTaskList={() => navigate(TASK_LIST_PATH)}
+                  onOpenEvaluationSets={openEvaluationSets}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
                   onOpenMobile={() => setMobileOpen(true)}
                   routines={routines}
@@ -2142,8 +2224,37 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onOpenTagSettings={() => setTagsOpen(true)}
                   onOpenUsage={() => setUsageOpen(true)}
                   onOpenRecommendationFeedback={() => openFeedbackList()}
-                  onOpenEvaluationCases={(environmentId) =>
-                    setEvaluationList({ environmentId })
+                  onOpenEvaluationCases={openEvaluation}
+                  evaluation={
+                    evaluationList && {
+                      results: evaluationList.results,
+                      review: evaluationList.review,
+                      evaluators: evaluationList.evaluatorId !== undefined,
+                      showEvaluators: () =>
+                        openEvaluators(evaluationList.environmentId),
+                      showReview: () =>
+                        openEvaluation(
+                          evaluationList.environmentId,
+                          "",
+                          false,
+                          true,
+                        ),
+                      leave: leaveEvaluation,
+                      showResults: () =>
+                        openEvaluation(
+                          evaluationList.environmentId,
+                          evaluationList.setId,
+                          true,
+                        ),
+                      graph: chatIdFromPath(wikiState?.returnTo ?? "")
+                        ? () => {
+                            leaveEvaluation();
+                            setSidebarOpen(true);
+                            setSidebarGraphOpen(true);
+                            setGraphOpenRequest((count) => count + 1);
+                          }
+                        : undefined,
+                    }
                   }
                   onSearch={searchChats}
                   onOpenSearchHit={openSearchHit}
@@ -2179,350 +2290,384 @@ export const App = ({ api }: { api: ApiClient }) => {
                     onCommit={saveSidebarWidth}
                   />
                 )}
-                <main
-                  className="flex min-w-0 flex-1 flex-col"
-                  data-claude-state={status?.claude.state ?? "connecting"}
-                >
-                  <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-8 text-muted-foreground"
-                      aria-label={
-                        sidebarOpen ? "サイドバーを閉じる" : "サイドバーを開く"
-                      }
-                      title={`${sidebarOpen ? "サイドバーを閉じる" : "サイドバーを開く"}（${SIDEBAR_SHORTCUT}）`}
-                      aria-expanded={sidebarOpen}
-                      aria-controls="sidebar"
-                      onClick={toggleSidebar}
-                    >
-                      {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
-                    </Button>
-                    <div className="flex shrink-0 items-center">
+                {evaluationList ? (
+                  <EvaluationCaseList
+                    key={path}
+                    {...evaluationList}
+                    {...evaluationApis}
+                    environments={environments}
+                    onOpenSource={openSearchHit}
+                    onChange={openEvaluation}
+                    openEvaluators={openEvaluators}
+                    sidebarOpen={sidebarOpen}
+                    toggleSidebar={toggleSidebar}
+                    onClose={leaveEvaluation}
+                  />
+                ) : (
+                  <main
+                    className="flex min-w-0 flex-1 flex-col"
+                    data-claude-state={status?.claude.state ?? "connecting"}
+                  >
+                    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
                       <Button
-                        type="button"
                         variant="ghost"
                         size="icon"
                         className="size-8 text-muted-foreground"
-                        aria-label="戻る"
-                        title="戻る"
-                        disabled={historyTargets?.back === undefined}
-                        onClick={() => traverse(historyTargets?.back)}
+                        aria-label={
+                          sidebarOpen
+                            ? "サイドバーを閉じる"
+                            : "サイドバーを開く"
+                        }
+                        title={`${sidebarOpen ? "サイドバーを閉じる" : "サイドバーを開く"}（${SIDEBAR_SHORTCUT}）`}
+                        aria-expanded={sidebarOpen}
+                        aria-controls="sidebar"
+                        onClick={toggleSidebar}
                       >
-                        <ArrowLeft aria-hidden />
+                        {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
                       </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-8 text-muted-foreground"
-                        aria-label="進む"
-                        title="進む"
-                        disabled={historyTargets?.forward === undefined}
-                        onClick={() => traverse(historyTargets?.forward)}
-                      >
-                        <ArrowRight aria-hidden />
-                      </Button>
-                    </div>
-                    <div className="flex min-w-0 flex-1 items-center gap-1">
-                      <div className="group/header-title relative min-w-0">
-                        <span
-                          ref={headerTitleRef}
-                          className="block truncate font-medium text-sm"
-                        >
-                          {headerTitle}
-                        </span>
-                        {showThreadTitleTooltip && headerTitleTruncated && (
-                          <span
-                            role="tooltip"
-                            aria-hidden
-                            className="pointer-events-none invisible absolute top-full left-0 z-40 mt-1 w-max max-w-full rounded-md border bg-popover px-2 py-1 text-popover-foreground text-sm shadow-md [overflow-wrap:anywhere] group-hover/header-title:visible"
-                          >
-                            {headerTitle}
-                          </span>
-                        )}
-                      </div>
-                      {titleTarget !== undefined && (
-                        <TitleJobStatus
-                          job={headerTitleJob}
-                          onDismiss={() => dismissTitleJob(titleTarget.groupId)}
-                        />
-                      )}
-                      {taskTitleKey !== undefined && (
-                        <TitleJobStatus
-                          job={taskTitleJob}
-                          task
-                          onDismiss={() => dismissTitleJob(taskTitleKey)}
-                        />
-                      )}
-                      {selectedId !== undefined && task !== undefined && (
+                      <div className="flex shrink-0 items-center">
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon"
                           className="size-8 text-muted-foreground"
-                          title={`「${task.name}」のタスク概要を開く`}
-                          aria-label={`「${task.name}」のタスク概要を開く`}
-                          onClick={() => navigate(pathForTask(task.id))}
+                          aria-label="戻る"
+                          title="戻る"
+                          disabled={historyTargets?.back === undefined}
+                          onClick={() => traverse(historyTargets?.back)}
                         >
-                          <FileText aria-hidden />
+                          <ArrowLeft aria-hidden />
                         </Button>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {/* 開いている画面の操作（Wiki の概要と操作ボタンなど。#213） */}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-muted-foreground"
+                          aria-label="進む"
+                          title="進む"
+                          disabled={historyTargets?.forward === undefined}
+                          onClick={() => traverse(historyTargets?.forward)}
+                        >
+                          <ArrowRight aria-hidden />
+                        </Button>
+                      </div>
+                      <div className="flex min-w-0 flex-1 items-center gap-1">
+                        <div className="group/header-title relative min-w-0">
+                          <span
+                            ref={headerTitleRef}
+                            className="block truncate font-medium text-sm"
+                          >
+                            {headerTitle}
+                          </span>
+                          {showThreadTitleTooltip && headerTitleTruncated && (
+                            <span
+                              role="tooltip"
+                              aria-hidden
+                              className="pointer-events-none invisible absolute top-full left-0 z-40 mt-1 w-max max-w-full rounded-md border bg-popover px-2 py-1 text-popover-foreground text-sm shadow-md [overflow-wrap:anywhere] group-hover/header-title:visible"
+                            >
+                              {headerTitle}
+                            </span>
+                          )}
+                        </div>
+                        {titleTarget !== undefined && (
+                          <TitleJobStatus
+                            job={headerTitleJob}
+                            onDismiss={() =>
+                              dismissTitleJob(titleTarget.groupId)
+                            }
+                          />
+                        )}
+                        {taskTitleKey !== undefined && (
+                          <TitleJobStatus
+                            job={taskTitleJob}
+                            task
+                            onDismiss={() => dismissTitleJob(taskTitleKey)}
+                          />
+                        )}
+                        {selectedId !== undefined && task !== undefined && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-8 text-muted-foreground"
+                            title={`「${task.name}」のタスク概要を開く`}
+                            aria-label={`「${task.name}」のタスク概要を開く`}
+                            onClick={() => navigate(pathForTask(task.id))}
+                          >
+                            <FileText aria-hidden />
+                          </Button>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {/* 開いている画面の操作（Wiki の概要と操作ボタンなど。#213） */}
+                        <div
+                          ref={setHeaderActions}
+                          className="flex items-center gap-1 empty:hidden"
+                        />
+                        {!mobileScreen && <ClaudeStatusBadge status={status} />}
+                      </div>
+                    </header>
+                    {mobileScreen && (
+                      <div className="px-2 break-words empty:hidden">
+                        <ClaudeStatusBadge status={status} />
+                      </div>
+                    )}
+                    {workspace !== undefined && (
                       <div
-                        ref={setHeaderActions}
-                        className="flex items-center gap-1 empty:hidden"
-                      />
-                      {!mobileScreen && <ClaudeStatusBadge status={status} />}
-                    </div>
-                  </header>
-                  {mobileScreen && (
-                    <div className="px-2 break-words empty:hidden">
-                      <ClaudeStatusBadge status={status} />
-                    </div>
-                  )}
-                  {workspace !== undefined && (
-                    <div
-                      className={showWiki ? "hidden" : "flex min-h-0 flex-1"}
-                    >
-                      <ChatWorkspace
-                        key={workspaceGroup || workspace.chat.id}
-                        api={api}
-                        relatedLinkPatterns={relatedLinkPatterns ?? []}
-                        chat={workspace.chat}
-                        initialMessages={workspace.messages}
-                        loading={workspace.chat.id !== chatViewId}
-                        models={models}
-                        cwd={workspace.chat.cwd}
-                        environment={environmentOf(workspace.chat)}
-                        onEditEnvironment={editEnvironment}
-                        onEditTaskSettings={editTaskSettings}
-                        taskContextFor={(chat) => ({
-                          task: tasks?.find((item) => item.id === chat.taskId),
-                          environment: environmentOf(chat),
-                          onEditEnvironment: editEnvironment,
-                          onEditTaskSettings: editTaskSettings,
-                        })}
-                        onActivity={refreshAfterActivity}
-                        branches={chats.filter(
-                          (chat) => chat.groupId === workspace.chat.groupId,
-                        )}
-                        chatById={(id) => chats.find((chat) => chat.id === id)}
-                        onArchiveBranch={async (id, archived) => {
-                          const { rootId } = await api.chats.setBranchArchived({
-                            id,
-                            archived,
-                          });
-                          if (
-                            archived &&
-                            window.location.pathname === pathForChat(id)
-                          ) {
-                            select(rootId);
+                        className={showWiki ? "hidden" : "flex min-h-0 flex-1"}
+                      >
+                        <ChatWorkspace
+                          onAddTaskThread={(id) =>
+                            void newChat(id).then(setFocusComposerOf)
                           }
-                          await refreshChats();
-                        }}
-                        onSelectBranch={select}
-                        onOpenChat={select}
-                        onFocusMessage={openSearchHit}
-                        onWikiPageCreated={() => void wiki.refresh()}
-                        {...(focus?.chatId === workspace.chat.id
-                          ? { focusMessage: focus }
-                          : {})}
-                        onOpenWikiPage={(
-                          taskId,
-                          pageId,
-                          noteSource,
-                          envWiki,
-                        ) => {
-                          const targetTask = tasks?.find(
-                            (t) => t.id === taskId,
-                          );
-                          const openEnv =
-                            envWiki === true &&
-                            targetTask?.wikiMode !== "environment";
-                          navigate(pathForWiki(taskId, pageId, openEnv), {
-                            returnTo: path,
-                            ...(noteSource === undefined ? {} : { noteSource }),
+                          key={workspaceGroup || workspace.chat.id}
+                          api={api}
+                          relatedLinkPatterns={relatedLinkPatterns ?? []}
+                          chat={workspace.chat}
+                          initialMessages={workspace.messages}
+                          loading={workspace.chat.id !== chatViewId}
+                          models={models}
+                          cwd={workspace.chat.cwd}
+                          environment={environmentOf(workspace.chat)}
+                          onEditEnvironment={editEnvironment}
+                          onEditTaskSettings={editTaskSettings}
+                          taskContextFor={(chat) => ({
+                            task: tasks?.find(
+                              (item) => item.id === chat.taskId,
+                            ),
+                            environment: environmentOf(chat),
+                            onEditEnvironment: editEnvironment,
+                            onEditTaskSettings: editTaskSettings,
+                          })}
+                          onActivity={refreshAfterActivity}
+                          branches={chats.filter(
+                            (chat) => chat.groupId === workspace.chat.groupId,
+                          )}
+                          chatById={(id) =>
+                            chats.find((chat) => chat.id === id)
+                          }
+                          onArchiveThread={archiveThread}
+                          onArchiveBranch={async (id, archived) => {
+                            const { rootId } =
+                              await api.chats.setBranchArchived({
+                                id,
+                                archived,
+                              });
+                            if (
+                              archived &&
+                              window.location.pathname === pathForChat(id)
+                            ) {
+                              select(rootId);
+                            }
+                            await refreshChats();
+                          }}
+                          onSelectBranch={select}
+                          onOpenChat={select}
+                          onFocusMessage={openSearchHit}
+                          onWikiPageCreated={() => void wiki.refresh()}
+                          {...(focus?.chatId === workspace.chat.id
+                            ? { focusMessage: focus }
+                            : {})}
+                          onOpenWikiPage={(
+                            taskId,
+                            pageId,
+                            noteSource,
+                            envWiki,
+                          ) => {
+                            const targetTask = tasks?.find(
+                              (t) => t.id === taskId,
+                            );
+                            const openEnv =
+                              envWiki === true &&
+                              targetTask?.wikiMode !== "environment";
+                            navigate(pathForWiki(taskId, pageId, openEnv), {
+                              returnTo: path,
+                              ...(noteSource === undefined
+                                ? {}
+                                : { noteSource }),
+                            });
+                          }}
+                          headerSlot={showWiki ? null : headerActions}
+                          task={tasks?.find(
+                            (item) => item.id === workspace.chat.taskId,
+                          )}
+                          taskMatchBasis={taskMatchBasis}
+                          onOpenTask={(id) => navigate(pathForTask(id))}
+                          // 開いているスレッドの所属タスクを、ヘッダーの「…」から変える（#510）
+                          onChangeTask={
+                            movingChat?.groupId === workspace.chat.groupId
+                              ? () => openPaletteSubmenu("move-thread")
+                              : undefined
+                          }
+                          onChatChange={applyChatChange}
+                          unreadChatIds={unreadChatIds}
+                          composerFocusRequest={composerFocusRequest}
+                          taskGroups={taskGroups}
+                          graphOpenRequest={graphOpenRequest}
+                          graphOpen={sidebarGraphOpen && !showWiki}
+                          onOpenEvaluation={openEvaluationSets}
+                          onGraphOpenChange={(open) => {
+                            if (open) setSidebarOpen(true);
+                            setSidebarGraphOpen(open);
+                          }}
+                          graphSlot={showWiki ? null : sidebarGraphSlot}
+                          noteAskRequest={pendingNoteAsk}
+                          onSideChatsChange={setSideChatIds}
+                        />
+                      </div>
+                    )}
+                    {isTaskListPath(path) ? (
+                      <TaskList
+                        tasks={tasks ?? []}
+                        onOpen={(id) => navigate(pathForTask(id))}
+                        onMove={async (id, status) => {
+                          // monet がすぐ保存する。タスク管理スレッドへは保存後に更新イベントを送る（#391）
+                          await api.tasks.updateProgress({
+                            id,
+                            status,
+                            source: "kanban",
                           });
+                          await refreshTasks();
                         }}
-                        headerSlot={showWiki ? null : headerActions}
-                        task={tasks?.find(
-                          (item) => item.id === workspace.chat.taskId,
-                        )}
-                        taskMatchBasis={taskMatchBasis}
-                        onOpenTask={(id) => navigate(pathForTask(id))}
-                        // 開いているスレッドの所属タスクを、ヘッダーの「…」から変える（#510）
-                        onChangeTask={
-                          movingChat?.groupId === workspace.chat.groupId
-                            ? () => openPaletteSubmenu("move-thread")
+                        onOpenView={openTaskListView}
+                      />
+                    ) : isArchivedTaskListPath(path) ? (
+                      <ArchivedTaskList
+                        tasks={tasks ?? []}
+                        environments={environments}
+                        threadCounts={threadCounts}
+                        onOpen={(id) => navigate(pathForTask(id))}
+                        onRestore={(id) => setTaskArchived(id, false)}
+                        onOpenView={openTaskListView}
+                      />
+                    ) : showWiki ? (
+                      <WikiView
+                        key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
+                        api={api}
+                        pages={wiki.pages}
+                        loadError={wiki.loadError}
+                        refresh={wiki.refresh}
+                        taskId={task.id}
+                        wikiId={wikiId}
+                        taskName={task.name}
+                        wikiName={wikiName}
+                        environmentWiki={environmentWiki}
+                        dualWiki={
+                          task.wikiMode === "both"
+                            ? {
+                                active: environmentWiki
+                                  ? "environment"
+                                  : "task",
+                                hasEnvironmentWiki:
+                                  task.environmentWikiId !== null,
+                                onSwitch: (target) =>
+                                  navigate(
+                                    pathForWiki(
+                                      task.id,
+                                      undefined,
+                                      target === "environment",
+                                    ),
+                                  ),
+                              }
                             : undefined
                         }
-                        onChatChange={applyChatChange}
-                        unreadChatIds={unreadChatIds}
-                        composerFocusRequest={composerFocusRequest}
-                        taskGroups={taskGroups}
-                        graphOpenRequest={graphOpenRequest}
-                        graphOpen={sidebarGraphOpen && !showWiki}
-                        onGraphOpenChange={(open) => {
-                          if (open) setSidebarOpen(true);
-                          setSidebarGraphOpen(open);
+                        referencingTasks={(tasks ?? [])
+                          .filter(
+                            (p) =>
+                              p.wikiId === wikiId ||
+                              (p.wikiMode === "both" &&
+                                p.environmentWikiId === wikiId),
+                          )
+                          .map((p) => ({ id: p.id, name: p.name }))}
+                        autoTerms={task.autoTerms}
+                        headerActions={headerActions}
+                        onOpenTask={(id) => navigate(pathForTask(id))}
+                        pageId={wikiRoute.pageId}
+                        chatRequest={wikiChatRequest}
+                        onChatChange={setWikiChatId}
+                        models={models}
+                        hasPageChat={chats.some(
+                          (chat) =>
+                            chat.taskId === task.id &&
+                            chat.parentId === null &&
+                            chat.wikiPageId === wikiRoute.pageId,
+                        )}
+                        onChatActivity={refreshAfterActivity}
+                        onOpenChat={select}
+                        returnTo={wikiState?.returnTo}
+                        noteSource={wikiState?.noteSource}
+                        onReturn={(to) => navigate(to)}
+                        onAskInSourceChat={(request) => {
+                          setPendingNoteAsk(request);
+                          select(request.chatId);
                         }}
-                        graphSlot={showWiki ? null : sidebarGraphSlot}
-                        noteAskRequest={pendingNoteAsk}
-                        onSideChatsChange={setSideChatIds}
+                        onNavigate={navigateWiki}
+                        onOpenAnswer={openSearchHit}
                       />
-                    </div>
-                  )}
-                  {isTaskListPath(path) ? (
-                    <TaskList
-                      tasks={tasks ?? []}
-                      onOpen={(id) => navigate(pathForTask(id))}
-                      onMove={async (id, status) => {
-                        // monet がすぐ保存する。タスク管理スレッドへは保存後に更新イベントを送る（#391）
-                        await api.tasks.updateProgress({
-                          id,
-                          status,
-                          source: "kanban",
-                        });
-                        await refreshTasks();
-                      }}
-                      onOpenView={openTaskListView}
-                    />
-                  ) : isArchivedTaskListPath(path) ? (
-                    <ArchivedTaskList
-                      tasks={tasks ?? []}
-                      environments={environments}
-                      threadCounts={threadCounts}
-                      onOpen={(id) => navigate(pathForTask(id))}
-                      onRestore={(id) => setTaskArchived(id, false)}
-                      onOpenView={openTaskListView}
-                    />
-                  ) : showWiki ? (
-                    <WikiView
-                      key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
-                      api={api}
-                      pages={wiki.pages}
-                      loadError={wiki.loadError}
-                      refresh={wiki.refresh}
-                      taskId={task.id}
-                      wikiId={wikiId}
-                      taskName={task.name}
-                      wikiName={wikiName}
-                      environmentWiki={environmentWiki}
-                      dualWiki={
-                        task.wikiMode === "both"
-                          ? {
-                              active: environmentWiki ? "environment" : "task",
-                              hasEnvironmentWiki:
-                                task.environmentWikiId !== null,
-                              onSwitch: (target) =>
-                                navigate(
-                                  pathForWiki(
-                                    task.id,
-                                    undefined,
-                                    target === "environment",
-                                  ),
-                                ),
-                            }
-                          : undefined
-                      }
-                      referencingTasks={(tasks ?? [])
-                        .filter(
-                          (p) =>
-                            p.wikiId === wikiId ||
-                            (p.wikiMode === "both" &&
-                              p.environmentWikiId === wikiId),
-                        )
-                        .map((p) => ({ id: p.id, name: p.name }))}
-                      autoTerms={task.autoTerms}
-                      headerActions={headerActions}
-                      onOpenTask={(id) => navigate(pathForTask(id))}
-                      pageId={wikiRoute.pageId}
-                      chatRequest={wikiChatRequest}
-                      onChatChange={setWikiChatId}
-                      models={models}
-                      hasPageChat={chats.some(
-                        (chat) =>
-                          chat.taskId === task.id &&
-                          chat.parentId === null &&
-                          chat.wikiPageId === wikiRoute.pageId,
-                      )}
-                      onChatActivity={refreshAfterActivity}
-                      onOpenChat={select}
-                      returnTo={wikiState?.returnTo}
-                      noteSource={wikiState?.noteSource}
-                      onReturn={(to) => navigate(to)}
-                      onAskInSourceChat={(request) => {
-                        setPendingNoteAsk(request);
-                        select(request.chatId);
-                      }}
-                      onNavigate={navigateWiki}
-                      onOpenAnswer={openSearchHit}
-                    />
-                  ) : workspace !== undefined ? null : selectedId ===
-                      undefined &&
-                    wikiRoute === undefined &&
-                    task !== undefined ? (
-                    <TaskOverview
-                      key={task.id}
-                      api={api}
-                      task={task}
-                      environmentName={
-                        environments.find(
-                          (item) => item.id === task.environmentId,
-                        )?.name
-                      }
-                      relatedLinkPatterns={relatedLinkPatterns ?? []}
-                      threads={taskGroups}
-                      unreadChatIds={unreadChatIds}
-                      sendTargets={threadSendTargets(taskGroups)}
-                      managerChat={chats.find(
-                        (chat) => chat.id === task.managerChatId,
-                      )}
-                      notice={
-                        createNotice?.taskId === task.id
-                          ? createNotice.message
-                          : undefined
-                      }
-                      onDismissNotice={() => setCreateNotice(undefined)}
-                      onOpenChat={select}
-                      onOpenWiki={() => navigate(pathForWiki(task.id))}
-                      onOpenEnvironmentWiki={() =>
-                        navigate(pathForWiki(task.id, undefined, true))
-                      }
-                      onOpenWikiPage={(pageId, envWiki) =>
-                        navigate(
-                          pathForWiki(
-                            task.id,
-                            pageId,
-                            envWiki === true && task.wikiMode !== "environment",
-                          ),
-                        )
-                      }
-                      models={models}
-                      onStarted={(chatId) => {
-                        // 生成中の回答は、移った先の会話が chat.reconnect で受け取る（#371）
-                        void refreshChats();
-                        select(chatId);
-                      }}
-                      onChanged={refreshTasks}
-                      onRestore={() => setTaskArchived(task.id, false)}
-                      onManageTags={() => setTagsOpen(true)}
-                      onEditSettings={() => editTaskSettings(task.id)}
-                    />
-                  ) : (
-                    <section className="flex flex-1 items-center justify-center text-muted-foreground">
-                      {loadError ??
-                        (wikiUnavailable
-                          ? "このタスクの環境は Wiki を使っていません。"
-                          : selectedId === undefined
-                            ? "スレッドを選ぶか、新しいスレッドを始めてください。"
-                            : "読み込み中…")}
-                    </section>
-                  )}
-                </main>
+                    ) : workspace !== undefined ? null : selectedId ===
+                        undefined &&
+                      wikiRoute === undefined &&
+                      task !== undefined ? (
+                      <TaskOverview
+                        key={task.id}
+                        api={api}
+                        task={task}
+                        environmentName={
+                          environments.find(
+                            (item) => item.id === task.environmentId,
+                          )?.name
+                        }
+                        relatedLinkPatterns={relatedLinkPatterns ?? []}
+                        threads={taskGroups}
+                        unreadChatIds={unreadChatIds}
+                        sendTargets={threadSendTargets(taskGroups)}
+                        managerChat={chats.find(
+                          (chat) => chat.id === task.managerChatId,
+                        )}
+                        notice={
+                          createNotice?.taskId === task.id
+                            ? createNotice.message
+                            : undefined
+                        }
+                        onDismissNotice={() => setCreateNotice(undefined)}
+                        onOpenChat={select}
+                        onOpenWiki={() => navigate(pathForWiki(task.id))}
+                        onOpenEnvironmentWiki={() =>
+                          navigate(pathForWiki(task.id, undefined, true))
+                        }
+                        onOpenWikiPage={(pageId, envWiki) =>
+                          navigate(
+                            pathForWiki(
+                              task.id,
+                              pageId,
+                              envWiki === true &&
+                                task.wikiMode !== "environment",
+                            ),
+                          )
+                        }
+                        models={models}
+                        onStarted={(chatId) => {
+                          // 生成中の回答は、移った先の会話が chat.reconnect で受け取る（#371）
+                          void refreshChats();
+                          select(chatId);
+                        }}
+                        onChanged={refreshTasks}
+                        onRestore={() => setTaskArchived(task.id, false)}
+                        onManageTags={() => setTagsOpen(true)}
+                        onEditSettings={() => editTaskSettings(task.id)}
+                      />
+                    ) : (
+                      <section className="flex flex-1 items-center justify-center text-muted-foreground">
+                        {loadError ??
+                          (wikiUnavailable
+                            ? "このタスクの環境は Wiki を使っていません。"
+                            : selectedId === undefined
+                              ? "スレッドを選ぶか、新しいスレッドを始めてください。"
+                              : "読み込み中…")}
+                      </section>
+                    )}
+                  </main>
+                )}
               </div>
               <CommandPalette
                 open={paletteOpen}
@@ -2612,14 +2757,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                 onOpenTask={(taskId) => navigate(pathForTask(taskId))}
                 onOpenChat={(chatId) => select(chatId)}
               />
-              {evaluationList !== undefined && (
-                <EvaluationCaseList
-                  api={api.evaluationCases}
-                  environments={environments}
-                  initialEnvironmentId={evaluationList.environmentId}
-                  onClose={() => setEvaluationList(undefined)}
-                />
-              )}
             </RecommendationFeedbackContext.Provider>
           </TagsContext.Provider>
         </TaskLinksContext.Provider>

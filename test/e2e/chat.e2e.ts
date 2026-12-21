@@ -1708,15 +1708,31 @@ const dragCardTo = async (page: Page, name: string, status: string) => {
   });
 };
 
-/** 左ペインの「設定」から、タスク一覧（カンバン）を開く（#538）。 */
+/** コマンドパレットからタスク一覧を開く（#946）。 */
 const openTaskList = async (page: Page) => {
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("カンバン");
+  await palette.getByRole("option", { name: "タスク一覧" }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+};
+
+test("設定から評価セット、コマンドパレットからカンバンを開ける（#946）", async ({
+  page,
+}) => {
+  await page.goto("/#token=e2e-token");
   await page
     .getByRole("complementary", { name: "サイドバー" })
     .getByRole("button", { name: "設定", exact: true })
     .click();
-  await page.getByRole("menuitem", { name: "タスク一覧" }).click();
-  await expect(page).toHaveURL(/\/tasks$/);
-};
+  await expect(page.getByRole("menuitem", { name: "タスク一覧" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("menuitem", { name: "評価セット" }).click();
+  await expect(page).toHaveURL(/\/evaluations\/-\/all$/);
+  await expect(page.getByRole("main", { name: "評価セット" })).toBeVisible();
+  await openTaskList(page);
+});
 
 /** 設定の「一般」を開く。 */
 const openGeneralSettings = async (page: Page) => {
@@ -6603,8 +6619,13 @@ test("環境に説明を付けて、設定で確かめて変えられる（#160�
     page.getByRole("button", { name: "新しい環境", exact: true }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "設定", exact: true }).click();
-  await page.getByRole("menuitem", { name: "新しい環境", exact: true }).click();
+  await page.getByRole("menuitem", { name: "環境一覧", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "環境一覧" });
+  await list.getByRole("button", { name: "新しい環境" }).click();
   const create = page.getByRole("dialog", { name: "新しい環境" });
+  await create.getByRole("button", { name: "キャンセル" }).click();
+  await expect(list).toBeVisible();
+  await list.getByRole("button", { name: "新しい環境" }).click();
   await create.getByRole("textbox", { name: "環境の名前" }).fill("個人情報");
   await create
     .getByRole("textbox", { name: "環境の説明" })
@@ -6617,7 +6638,7 @@ test("環境に説明を付けて、設定で確かめて変えられる（#160�
   const description = page
     .getByRole("dialog", { name: "環境の設定" })
     .getByRole("textbox", { name: "環境の説明" });
-  await openEnvironmentMenu(page, "個人情報", "環境の設定");
+  await list.getByRole("button", { name: "環境「個人情報」の設定" }).click();
   await expect(description).toHaveValue("個人情報の取扱いを検討する");
   await description.fill("仮名加工情報の使い方を検討する");
   await page
@@ -6626,6 +6647,7 @@ test("環境に説明を付けて、設定で確かめて変えられる（#160�
     .click();
   await expect(description).toHaveCount(0);
 
+  await expect(list.getByText("仮名加工情報の使い方を検討する")).toBeVisible();
   // 開き直しても、保存した説明が出る
   await page.reload();
   await openEnvironmentMenu(page, "個人情報", "環境の設定");
@@ -6637,7 +6659,9 @@ test("Wiki を使わない環境を作り、あとから Wiki を使うように
 }) => {
   await open(page);
   await page.getByRole("button", { name: "設定", exact: true }).click();
-  await page.getByRole("menuitem", { name: "新しい環境", exact: true }).click();
+  await page.getByRole("menuitem", { name: "環境一覧", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "環境一覧" });
+  await list.getByRole("button", { name: "新しい環境" }).click();
   const create = page.getByRole("dialog", { name: "新しい環境" });
   await create.getByRole("textbox", { name: "環境の名前" }).fill("下調べ");
   await create.getByRole("button", { name: "/e2e を外す" }).click();
@@ -6645,6 +6669,7 @@ test("Wiki を使わない環境を作り、あとから Wiki を使うように
   await create.getByRole("radio", { name: "Wiki を使わない" }).check();
   await create.getByRole("button", { name: "作成" }).click();
   await expect(create).toHaveCount(0);
+  await list.getByRole("button", { name: "閉じる" }).click();
   const wikiAction = environmentRow(page, "下調べ").getByRole("button", {
     name: "環境「下調べ」の Wiki を開く",
   });
@@ -6962,6 +6987,19 @@ test("ノートの Q&A は質問だけを並べ、項目ごとに回答と元の
   await page.goto(noteUrl);
   await expect(qas).toHaveCount(2);
   await expect(answerOf(0)).toHaveCount(0);
+  for (const remaining of [1, 0]) {
+    await qas.first().getByRole("button", { name: "回答を開く" }).click();
+    await qas.first().getByRole("button", { name: "Q&A を削除" }).click();
+    await page
+      .getByRole("dialog", { name: "この Q&A を削除しますか？" })
+      .getByRole("button", { name: "削除", exact: true })
+      .click();
+    await expect(qas).toHaveCount(remaining);
+    await page.reload();
+    await expect(page.locator("[data-wiki-page-body]")).toBeVisible();
+    await expect(qas).toHaveCount(remaining);
+  }
+  await expect(page.getByRole("region", { name: "Q&A" })).toHaveCount(0);
 });
 
 test("ノートの変更履歴・差分・復元、元に戻す / やり直す、回答ごとの取り消し、チェックポイント（#166）", async ({
@@ -8921,7 +8959,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "すべての回答を折りたたむ",
     "使用量",
     "推奨アクションのフィードバック",
-    "評価ケースを開く",
+    "評価セットを開く",
     "タスクのグルーピング 環境ごと",
   ]);
   await search.press("Escape");
@@ -11530,8 +11568,21 @@ test("タスク名の先頭に優先度アイコンを表示し、変更・解�
     });
     await expect(sidebarIcon).toBeVisible();
     await expect(sidebarIcon).toHaveAttribute("title", item.label);
+    await expect(sidebarIcon.locator("svg")).toHaveClass(
+      /lucide-layout-dashboard/,
+    );
+    await expect(
+      taskRow(page, item.name).locator("[data-task-priority]"),
+    ).toHaveCount(1);
   }
 
+  await openTaskMenu(page, "優先度アイコン高", "ピン留め");
+  await expect(
+    taskRow(page, "優先度アイコン高")
+      .getByRole("img", { name: "ピン留め中・優先度 高" })
+      .locator("svg"),
+  ).toHaveClass(/lucide-pin/);
+  await openTaskMenu(page, "優先度アイコン高", "ピン留めを解除");
   // 未設定のタスクには優先度アイコンを出さない
   await createTask(page, "優先度アイコンなし");
   await expect(
@@ -13028,7 +13079,7 @@ test("Slack の下書きツールの結果に、宛先・本文と「Slackで開
   await expect(card).toHaveCount(0);
 });
 
-test("分岐のやり取りを要約して、分岐元の会話の末尾に取り込み、次の送信で Claude に渡す（#481）", async ({
+test("分岐のやり取りを要約して、分岐元の会話の末尾に取り込み、次の送信で AI に渡す（#481）", async ({
   page,
 }) => {
   await open(page);
@@ -13115,12 +13166,23 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await dialog.getByRole("button", { name: "マージ", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(side.getByRole("status")).toContainText(
-    "「元の会話」にマージしました",
+    "「元の会話」にマージしました。その会話で次に送るときに、要約を AI へ渡します。",
   );
+  const receipt = side.getByRole("region", { name: "マージ記録" });
+  await expect(receipt).toContainText("「元の会話」にマージしました。");
+  await expect(
+    receipt.getByRole("button", { name: "取り込み先を開く" }),
+  ).toBeVisible();
+  const archiveSource = merged.getByRole("button", {
+    name: "取り込み元をアーカイブ",
+  });
+  await expect(archiveSource).toBeVisible();
   await expect(merged).toHaveCount(1);
   await expect(merged).toContainText("非同期で進めると決めた（直した）");
   await expect(merged).toContainText("「C: 非同期だと？」の 2 件の質問");
-  await expect(merged).toContainText("次にこの会話で送るときに");
+  await expect(merged).toContainText(
+    "次にこの会話で送るときに、AI へ渡します。",
+  );
   // B の回答の後ろに足す
   await expect(main.locator("[data-message-id]").last()).toContainText(
     "分岐から取り込んだ要約",
@@ -13156,7 +13218,7 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await expect(answer).toContainText("利用者の新しい指示ではありません");
   await expect(answer).toContainText("非同期で進めると決めた（直した）");
   await idle(page);
-  await expect(merged).toContainText("Claude に渡しました");
+  await expect(merged).toContainText("AI に渡しました。");
   await send(page, "F: さらに");
   await expect(
     main.getByText("了解: F: さらに", { exact: true }),
@@ -13167,6 +13229,10 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await merged.getByRole("button", { name: "取り込み元を開く" }).click();
   await expect(side.getByText("了解: 要約失敗 のテスト")).toBeVisible();
   await expect(side.getByText("C: 非同期だと？").first()).toBeVisible();
+  await expect(receipt).toHaveCount(1);
+  await receipt.getByRole("button", { name: "この分岐をアーカイブ" }).click();
+  await expect(archiveSource).toHaveCount(0);
+  await expect(merged).toBeVisible();
 });
 
 test("絞り込みにスレッドの条件があっても、スレッドの無いタスクを式で評価して出す（#482）", async ({
@@ -14318,6 +14384,16 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
   await aiSearch.press("Enter");
   await expect(palette.getByRole("option")).toHaveText(["GPT Test"]);
   await modelSearch.press("Enter");
+  // Codex の Fast 対応モデルでは標準 / Fast モードを選ぶサブメニューが開く
+  const speedSearch = palette.getByRole("combobox", {
+    name: "GPT Test: 候補を検索",
+  });
+  await expect(speedSearch).toBeFocused();
+  await expect(palette.getByRole("option")).toHaveText([
+    /^標準/,
+    /^Fast モード/,
+  ]);
+  await speedSearch.press("Enter");
   await expect(palette).toHaveCount(0);
   await expect(notice).toHaveText(
     /デフォルトで使うAI・モデルを「Codex \/ GPT Test」にしました。/,
@@ -14522,4 +14598,120 @@ test("長い回答をスクロールしても最後の質問だけが上端に�
   // 長文は上端に固定せず、内部スクロールなしで全文を通常表示する（#853）
   await expect(last).toHaveCSS("position", "static");
   await expect(last).toHaveCSS("overflow-y", "visible");
+});
+
+test("起動時に最後のタスク、スレッド、操作したサイドチャットを復元する（#924）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "復元対象のタスク");
+  const task = page.url();
+  await page.goto("/");
+  await expect(page).toHaveURL(task);
+  await newChat(page);
+  await send(page, "秋の計画を確認");
+  await idle(page);
+  const root = page.url();
+  await page.goto("/");
+  await expect(page).toHaveURL(root);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await expect(main.getByText("了解: 秋の計画を確認")).toBeVisible();
+  await selectLastAnswerParagraph(page);
+  await askSelectionIn(main);
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("対象の日程");
+  await input.press("Enter");
+  await expect(
+    side
+      .locator("[data-assistant-message]")
+      .filter({ hasText: "対象の日程" })
+      .last(),
+  ).toBeVisible();
+  await main.getByText("了解: 秋の計画を確認").click();
+  const saved = () =>
+    page.evaluate(() => localStorage.getItem("monet.lastView"));
+  await expect.poll(saved).toBe(new URL(root).pathname);
+  await side
+    .locator("[data-assistant-message]")
+    .filter({ hasText: "対象の日程" })
+    .last()
+    .click();
+  await expect.poll(saved).not.toBe(new URL(root).pathname);
+  await page.goto("/");
+  await expect(
+    main
+      .locator("[data-assistant-message]")
+      .filter({ hasText: "対象の日程" })
+      .last(),
+  ).toBeVisible();
+  await page.goto(task);
+  await expect(
+    page.getByRole("heading", { name: "復元対象のタスク" }),
+  ).toBeVisible();
+  await page.evaluate(() =>
+    localStorage.setItem("monet.lastView", "/c/missing"),
+  );
+  await page.goto("/");
+  await expect.poll(saved).toBeNull();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("評価・分岐グラフ・スレッド一覧を切り替える（#947）", async ({ page }) => {
+  await open(page);
+  await newChat(page);
+  const url = page.url();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("評価に切り替え").click();
+  await button("分岐・経路グラフに切り替え").click();
+  await expect(page).toHaveURL(url);
+  await expect(page.locator("[data-sidebar-path-graph]")).toBeVisible();
+  await button("評価に切り替え").click();
+  await button("スレッド一覧に戻る").click();
+  await expect(page).toHaveURL(url);
+  await expect(
+    page.getByRole("navigation", { name: "スレッド一覧" }),
+  ).toBeVisible();
+});
+test("ノートの別名はアイコンから編集でき、閉じても自動保存される", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "用語集");
+  await openWiki(page, "用語集");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("新しいノート").click();
+  const aliases = page.getByRole("textbox", { name: "別名（カンマ区切り）" });
+  const title = page.getByRole("textbox", { name: "ノートのタイトル" });
+  await title.fill("サービスレベル目標");
+  await aliases.fill("SLO");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill("サービスが満たすべき信頼性の目標値。");
+  await button("保存").click();
+  await button("編集").click();
+  await expect(aliases).toBeHidden();
+  const before = await title.boundingBox();
+  await button("別名を編集").click();
+  await expect(aliases).toHaveValue("SLO");
+  expect(await title.boundingBox()).toEqual(before);
+  await aliases.fill("SLO, Service Level Objective");
+  await aliases.press("Escape");
+  await expect(aliases).toBeHidden();
+  await expect(page.getByRole("status", { name: "保存済み" })).toBeVisible();
+  await page.reload();
+  await button("編集").click();
+  await expect(aliases).toBeHidden();
+  await button("別名を編集").click();
+  await expect(aliases).toHaveValue("SLO, Service Level Objective");
+  await aliases.fill("");
+  await button("別名を編集").click();
+  await button("閲覧").click();
+  await button("編集").click();
+  await button("別名を編集").click();
+  await expect(aliases).toHaveValue("");
 });

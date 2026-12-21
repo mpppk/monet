@@ -152,14 +152,19 @@ test("評価では新規セッションに専用ツールだけを登録して�
       expect(config.hooks?.enableRepositoryHooks).toBe(false);
       expect(config.mcp?.servers).toBeUndefined();
       expect(config.tools?.availableTools).toEqual([
-        "custom:evaluation_recorded_result",
+        "custom:WebSearch",
         "custom:evaluation_read_file",
         "custom:evaluation_list_directory",
       ]);
       const tool = config.tools?.definitions?.find(
-        ({ name }) => name === "evaluation_recorded_result",
+        ({ name }) => name === "WebSearch",
       );
       expect(tool?.skipPermission).toBe(true);
+      expect(tool?.overridesBuiltInTool).toBe(true);
+      expect(tool?.parameters).toMatchObject({
+        type: "object",
+        properties: { query: { type: "string" } },
+      });
       return fakeSession({
         connectors,
         onSend: async (emit) => {
@@ -175,7 +180,6 @@ test("評価では新規セッションに専用ツールだけを登録して�
             invocation,
           );
           expect(rejected).toMatchObject({ permissionDecision: "deny" });
-          const recordedInput = { name: "検索", input: { company: "会社A" } };
           const runTool = (input: unknown) =>
             tool?.handler?.(input, {
               ...invocation,
@@ -183,10 +187,10 @@ test("評価では新規セッションに専用ツールだけを登録して�
               toolName: tool.name,
               arguments: input,
             });
-          expect(
-            await runTool({ ...recordedInput, input: { company: "会社B" } }),
-          ).toMatchObject({ resultType: "failure" });
-          expect(await runTool(recordedInput)).toMatchObject({
+          expect(await runTool({ query: "会社B" })).toMatchObject({
+            resultType: "failure",
+          });
+          expect(await runTool({ query: "会社A" })).toMatchObject({
             resultType: "success",
             textResultForLlm: '"人物A"',
           });
@@ -198,6 +202,8 @@ test("評価では新規セッションに専用ツールだけを登録して�
       });
     }),
   });
+  const calls: import("../../src/chat/evaluation-replay.ts").EvaluationCall[] =
+    [];
   const model = createCopilotEvaluationModel(
     process.cwd(),
     {
@@ -208,7 +214,11 @@ test("評価では新規セッションに専用ツールだけを登録して�
           role: "assistant",
           text: "",
           tools: [
-            { toolName: "検索", input: { company: "会社A" }, output: "人物A" },
+            {
+              toolName: "WebSearch",
+              input: { query: "会社A" },
+              output: "人物A",
+            },
           ],
         },
       ],
@@ -218,12 +228,13 @@ test("評価では新規セッションに専用ツールだけを登録して�
         model: "copilot-test",
         task: "",
         references: [],
-        tools: ["検索"],
+        tools: ["WebSearch"],
         cwd: process.cwd(),
         gitCommit: null,
       },
     },
     () => connection,
+    calls,
   );
   const result = await model.doGenerate({
     prompt: [

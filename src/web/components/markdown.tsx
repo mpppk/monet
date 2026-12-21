@@ -39,6 +39,23 @@ const plugins: PluginConfig = {
   renderers: [{ language: "cosense", component: CosenseBlock }],
 };
 
+// Streamdown の既定のサニタイズを維持しつつ、src のみ data: を候補に加える。
+// 実際に描画する画像形式は SafeImage で限定する。リンクの href は変更しない。
+const imagePlugins = Object.entries(defaultRehypePlugins).map(
+  ([name, plugin]) => {
+    if (name !== "sanitize" || !Array.isArray(plugin)) return plugin;
+    const [sanitize, schema] = plugin;
+    const { protocols } = schema as { protocols: Record<string, string[]> };
+    return [
+      sanitize,
+      {
+        ...schema,
+        protocols: { ...protocols, src: [...(protocols.src ?? []), "data"] },
+      },
+    ] satisfies typeof plugin;
+  },
+);
+
 /** チャットでは 1 行ずつの改行をそのまま改行として表示する（CommonMark では空白になる）。 */
 const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkBreaks];
 
@@ -102,7 +119,7 @@ const SafeImage = ({
 }: ComponentProps<"img"> & { node?: unknown }) => {
   const src = typeof props.src === "string" ? props.src : undefined;
   if (src !== undefined && isInlineImageSrc(src)) {
-    return <DefaultImage {...props} />;
+    return <DefaultImage {...props} srcSet={undefined} />;
   }
   const label = props.alt?.trim() || "画像";
   if (src === undefined || !/^https?:\/\//i.test(src)) {
@@ -288,16 +305,11 @@ export const Markdown = ({
     };
   }, [cosenseLinks, hasTerms]);
   const rehypePlugins = useMemo(
-    () =>
-      termMatcher === undefined && !cosenseLinks
-        ? undefined
-        : [
-            ...Object.values(defaultRehypePlugins),
-            ...(cosenseLinks ? [rehypeCosenseLinks] : []),
-            ...(termMatcher === undefined
-              ? []
-              : [rehypeWikiTerms(termMatcher)]),
-          ],
+    () => [
+      ...imagePlugins,
+      ...(cosenseLinks ? [rehypeCosenseLinks] : []),
+      ...(termMatcher === undefined ? [] : [rehypeWikiTerms(termMatcher)]),
+    ],
     [cosenseLinks, termMatcher],
   );
   return (
@@ -308,7 +320,7 @@ export const Markdown = ({
       remarkPlugins={remarkPlugins}
       isAnimating={streaming}
       components={components}
-      {...(rehypePlugins === undefined ? {} : { rehypePlugins })}
+      rehypePlugins={rehypePlugins}
     >
       {text}
     </Streamdown>

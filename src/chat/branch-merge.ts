@@ -11,6 +11,8 @@ import {
   BRANCH_SUMMARY_PART,
   type BranchSummaryData,
   branchSummaryOf,
+  MERGE_RECEIPT_PART,
+  mergeReceiptOf,
 } from "./branch-summary.ts";
 import { geminiTurns } from "./gemini-context.ts";
 import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
@@ -132,13 +134,16 @@ export const mergeRangeOf = (
   target: readonly MessageRow[],
 ): { start: number; end: number } | undefined => {
   let start = sharedPrefixLength(source, target);
-  const end = source.findLastIndex((message) => message.role === "assistant");
+  const end = source.findLastIndex(
+    (message) => message.role === "assistant" && !mergeReceiptOf(message.parts),
+  );
   for (const message of target) {
     const merged = branchSummaryOf(message.parts);
     if (merged?.sourceChatId !== sourceChatId) continue;
     const until = source.findIndex((m) => m.id === merged.untilMessageId);
     if (until >= start) start = until + 1;
   }
+  while (start <= end && mergeReceiptOf(source[start]?.parts ?? [])) start++;
   return start > end ? undefined : { start, end };
 };
 
@@ -253,7 +258,7 @@ type Pair = {
 };
 
 export const createBranchMerger = (deps: {
-  chats: Pick<ChatRepository, "getChat" | "saveMessage">;
+  chats: Pick<ChatRepository, "getChat" | "saveBranchMerge">;
   /** 要約のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
   summarize: (prompt: string, scope?: UsageScope) => Promise<string>;
   /** 会話が回答を生成中か。 */
@@ -389,11 +394,29 @@ export const createBranchMerger = (deps: {
         .filter((message) => message.role === "user").length,
     };
     return Result.pipe(
-      deps.chats.saveMessage(target.chat.id, {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        parts: [{ type: BRANCH_SUMMARY_PART, data }],
-      }),
+      deps.chats.saveBranchMerge(
+        target.chat.id,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          parts: [{ type: BRANCH_SUMMARY_PART, data }],
+        },
+        source.chat.id,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          parts: [
+            {
+              type: MERGE_RECEIPT_PART,
+              data: {
+                sourceChatId: source.chat.id,
+                targetChatId: target.chat.id,
+                targetLabel: chatLabelOf(target.chat),
+              },
+            },
+          ],
+        },
+      ),
       Result.map((saved) => ({ messageId: saved.id, created: true })),
     );
   };

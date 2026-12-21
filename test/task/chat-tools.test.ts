@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { AUTO_ALLOWED_TOOLS } from "../../src/chat/approval-broker.ts";
+import {
+  evaluationJudgePrompt,
+  recordedEvaluationTools,
+} from "../../src/chat/evaluation-replay.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
@@ -535,7 +539,7 @@ describe("会話のタスクのツールで、ほかのタスクの詳細を読�
       expect(instructions).toContain("読むだけ");
     }
     expect(TASK_TOOL_INSTRUCTIONS).toContain(
-      "ほかのタスクの名前・状態・進捗メモ・完了期限を更新できます",
+      "ほかのタスクの名前・状態・進捗メモ・完了期限・環境を更新できます",
     );
   });
   test("read_tasks は会話で保存内容を背景情報として渡す", async () => {
@@ -939,14 +943,18 @@ test("ルーティンを所属タスクの環境に作り、一部だけ変更�
     model: "sonnet",
     frequency: "hourly",
     activeHours: [13, 9, 9],
+    weekdays: [5, 1, 3],
   });
   const changed = unwrap(routines.list())[0];
   expect(changed).toMatchObject({
     enabled: true,
     model: "sonnet",
     activeHours: [9, 13],
+    weekdays: [1, 3, 5],
   });
   expect(changed?.nextRunAt).toBeGreaterThan(0);
+  await callTool(server, "update_routine", { routine_id, name: "曜日を維持" });
+  expect(unwrap(routines.list())[0]?.weekdays).toEqual([1, 3, 5]);
 });
 
 test("別のスレッドを同じタスクに作り、追加の質問を予約して回答を読む（#768）", async () => {
@@ -1057,7 +1065,7 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
     expect((await call(preview, input)).candidates).toHaveLength(2);
     expect(
       (await call(preview, { ...input, chat_id: other.id })).candidates,
-    ).toHaveLength(0);
+    ).toHaveLength(2);
     const selected = { ...input, question_prefix: "確認1" };
     const proposed = await call(preview, selected);
     expect(proposed.replacements[0].original).toBe("test@example.org");
@@ -1078,10 +1086,132 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
       ...(await call(preview, update)),
       confirmed: true,
     };
+    edit.replacements.push({ original: "連絡先", dummy: "窓口" });
+    expect((await callTool(server, save, edit)).isError).toBe(true);
+    Object.assign(edit, await call(preview, edit));
     await call(save, edit);
+    expect(
+      (await call("get_evaluation_case", { case_id: saved.id })).snapshot
+        .originalAnswer[0].text,
+    ).toContain("窓口");
     expect((await callTool(server, save, edit)).isError).toBe(true);
     expect((await call("list_evaluation_cases", {}))[0].name).toBe(update.name);
+    const deletion = { case_id: saved.id, name: update.name, confirmed: true };
+    const remove = "delete_evaluation_case";
+    expect(
+      (await callTool(server, remove, { ...deletion, confirmed: false }))
+        .isError,
+    ).toBe(true);
+    expect(
+      (await call(remove, { ...deletion, name: "別のケース" })).error,
+    ).toBeDefined();
+    expect(await call(remove, deletion)).toEqual({ id: saved.id });
+    expect(await call("list_evaluation_cases", {})).toEqual([]);
+    const custom = {
+      history: [{ role: "user", text: "依頼" }],
+      tools: [
+        {
+          toolName: "Read",
+          input: { path: "demo" },
+          output: "test@example.org",
+        },
+      ],
+      conditions: { agent: "codex", model: "demo-model" },
+    };
+    const manual = { ...input, question: "連絡先は？", custom };
+    const checked = await call(preview, manual);
+    expect(checked.replacements[0].original).toBe("test@example.org");
+    const created = await call(save, {
+      ...manual,
+      ...checked,
+      confirmed: true,
+    });
+    const stored = await call("get_evaluation_case", { case_id: created.id });
+    expect(stored.snapshot.manual).toBe(true);
+    expect(stored.snapshot.context.agent).toBe("codex");
+    expect(stored.snapshot.history[0].text).toBe("依頼");
+    expect(JSON.stringify(stored)).not.toContain("test@example.org");
+    const lookup = recordedEvaluationTools(stored.snapshot);
+    expect(lookup("Read", { path: "other" })).toBeUndefined();
+    expect(lookup("Read", { path: "demo" })?.text).toContain(
+      "person-a@example.com",
+    );
+    expect(
+      JSON.parse(evaluationJudgePrompt(stored, "回答")),
+    ).not.toHaveProperty("originalAnswer");
+    const env = unwrap(
+      context.environments.createEnvironment({
+        name: "別環境",
+        directories: ["/tmp"],
+      }),
+    );
+    const foreign = unwrap(
+      chats.createChat({ cwd: "/tmp", environmentId: env.id }),
+    );
+    expect(
+      (await call(preview, { ...input, chat_id: foreign.id })).conversations,
+    ).toEqual([]);
+    const otherAnswer = {
+      ...input,
+      chat_id: other.id,
+      answer_number: 2,
+      custom: { omitAnswer: true, tools: [] },
+    };
+    const checkOther = await call(preview, otherAnswer);
+    const savedOther = await call(save, {
+      ...otherAnswer,
+      ...checkOther,
+      confirmed: true,
+    });
+    const data = await call("get_evaluation_case", { case_id: savedOther.id });
+    expect(data.snapshot.source.chatId).toBe(other.id);
+    expect(data.snapshot.history).toEqual([]);
+    expect(data.snapshot.originalAnswer[0].text).toBe("");
   } finally {
     sqlite.close();
   }
+});
+
+test("会話から所属・別タスクの環境を移す。環境がなければ更新しない（#889）", async () => {
+  const { deps, task, other, chats, tasks } = setup();
+  const chat = unwrap(chats.createChat({ taskId: task.id, cwd: "/w" }));
+  const changes: unknown[] = [];
+  const server = createTaskToolServers({
+    ...deps,
+  })({
+    taskId: task.id,
+    chatId: chat.id,
+    recordChange: (c) => changes.push(c),
+  }).task;
+  const bad = await callTool(server, "update_task", {
+    name: "変えない",
+    environment_id: "missing",
+  });
+  expect(bad.isError).toBe(true);
+  expect(bad.content[0]?.text).toContain("list_environments");
+  expect(unwrap(tasks.getTask(task.id)).name).toBe(task.name);
+  const moved = await callTool(server, "update_task", {
+    environment_id: other.environmentId,
+  });
+  expect(moved.content[0]?.text).toContain("経費精算");
+  expect(moved.content[0]?.text).toContain("次の質問");
+  expect(unwrap(chats.getChatRow(chat.id)).cwd).toBe("/x");
+  expect(unwrap(tasks.getTask(task.id)).wikiId).toBe(other.wikiId);
+  expect(changes).toContainEqual(
+    expect.objectContaining({ fields: [{ field: "environment" }] }),
+  );
+  await callTool(server, "update_tasks", {
+    tasks: [{ task_id: other.id, environment_id: task.environmentId }],
+  });
+  expect(unwrap(tasks.getTask(other.id)).environmentId).toBe(
+    task.environmentId,
+  );
+  const free = createTaskToolServers(deps)({ taskId: null }).task;
+  await callTool(free, "update_task", {
+    task_id: other.id,
+    environment_id: other.environmentId,
+  });
+  expect(unwrap(tasks.getTask(other.id)).environmentId).toBe(
+    other.environmentId,
+  );
 });

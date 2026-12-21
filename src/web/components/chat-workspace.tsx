@@ -1,4 +1,11 @@
-import { ArrowLeft, Filter, X } from "lucide-react";
+import {
+  ArrowLeft,
+  FilePlus,
+  Filter,
+  FlaskConical,
+  Plus,
+  X,
+} from "lucide-react";
 import {
   type ComponentProps,
   useCallback,
@@ -10,10 +17,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  type ChatDefaults,
-  resolveChatDefaults,
-} from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type {
   AnswerQuote,
@@ -23,6 +26,7 @@ import type {
 import type { GroupForkPoint } from "../../db/chat-repository.ts";
 import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
+import { AgentsContext } from "../lib/agents.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
 import type { SendSettings } from "../lib/chat-transport.ts";
 import { useColumnData } from "../lib/column-memory.ts";
@@ -44,6 +48,15 @@ import {
   wikiChatIdentity,
 } from "../lib/wiki-conversations.ts";
 import {
+  AgentPicker,
+  type AgentRunSettings,
+  AgentUnavailableNotice,
+  agentStatusOf,
+  firstSettingsOfAgent,
+  hasAgentNotice,
+  modelsOfAgent,
+} from "./agent-picker.tsx";
+import {
   ChatView,
   type ChatViewProps,
   type NoteAskRequest,
@@ -58,9 +71,11 @@ import {
   type GraphPreviewTarget,
 } from "./graph-preview.tsx";
 import { ModelPicker } from "./model-picker.tsx";
+import { NewNoteForm } from "./new-note-form.tsx";
 import { PathGraph } from "./path-graph.tsx";
 import { SessionDetails } from "./session-details.tsx";
 import { Button } from "./ui/button.tsx";
+import { Dialog } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 import { WikiPane } from "./wiki-pane.tsx";
 
@@ -154,8 +169,13 @@ export const SideChat = ({
 }) => {
   const wiki = request.kind === "wiki" ? request : undefined;
   const taskId = wiki?.taskId;
+  const agents = useContext(AgentsContext);
+  const [agent, setAgent] = useState<AgentId>(
+    wiki ? "claude-code" : (defaultAgent ?? "claude-code"),
+  );
+  const [notice, setNotice] = useState<AgentId>();
   const draftSlashCommands = useSlashCommands(api, {
-    agent: wiki !== undefined ? "claude-code" : (defaultAgent ?? "claude-code"),
+    agent,
     cwd: defaultCwd,
     taskId: wiki?.environmentWiki ? null : (taskId ?? defaultTaskId),
   });
@@ -186,9 +206,29 @@ export const SideChat = ({
   const [error, setError] = useState<string>();
   // Wiki ページについての最初の質問は、最後に選んだモデルと effort で送る（#164）
   const chatDefaults = useContext(ChatDefaultsContext);
-  const [pickedSettings, setPickedSettings] = useState<ChatDefaults>();
-  const firstSettings =
-    pickedSettings ?? resolveChatDefaults(chatDefaults.defaults, models);
+  const [pickedSettings, setPickedSettings] = useState<AgentRunSettings>();
+  const initial = firstSettingsOfAgent(
+    agents,
+    agent,
+    chatDefaults.defaults,
+    models,
+    chatDefaults.agentDefaults,
+  );
+  const firstSettings: AgentRunSettings =
+    pickedSettings ??
+    (draft && agent === defaultAgent
+      ? {
+          model: draft.settings.model ?? initial.model,
+          effort:
+            draft.settings.effort === undefined
+              ? initial.effort
+              : draft.settings.effort,
+          fastMode:
+            agent === "codex"
+              ? (draft.settings.fastMode ?? initial.fastMode)
+              : false,
+        }
+      : initial);
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     panel.current?.focus();
@@ -276,6 +316,7 @@ export const SideChat = ({
               environmentWiki: wiki.environmentWiki,
               pageId: wiki.pageId,
               message,
+              agent,
               ...firstSettings,
             })
           : draft !== undefined && branchId !== undefined
@@ -290,7 +331,8 @@ export const SideChat = ({
                     ...message.parts,
                   ],
                 },
-                ...draft.settings,
+                agent,
+                ...firstSettings,
                 selectBranch: false,
               })
             : undefined;
@@ -460,6 +502,13 @@ export const SideChat = ({
                 {error}
               </p>
             )}
+            {notice && (
+              <AgentUnavailableNotice
+                agent={notice}
+                status={agentStatusOf(agents, notice)}
+                onDismiss={() => setNotice(undefined)}
+              />
+            )}
             <Composer
               busy={false}
               pending={creating}
@@ -473,21 +522,44 @@ export const SideChat = ({
                     ? quoteDraftKey(draft.messageId, draft.quote.text)
                     : undefined
               }
-              {...(wiki === undefined
-                ? {}
-                : {
-                    toolbar: (
-                      <ModelPicker
-                        models={models}
-                        model={firstSettings.model}
-                        effort={firstSettings.effort}
-                        onChange={(next) => {
-                          setPickedSettings(next);
-                          chatDefaults.choose(next);
-                        }}
-                      />
-                    ),
-                  })}
+              toolbar={
+                <>
+                  <AgentPicker
+                    agents={agents}
+                    agent={agent}
+                    disabled={creating}
+                    onChange={(next) => {
+                      const status = agentStatusOf(agents, next);
+                      setNotice(hasAgentNotice(status) ? next : undefined);
+                      if (status.state !== "ready") {
+                        setNotice(next);
+                        return;
+                      }
+                      setError(undefined);
+                      setAgent(next);
+                      setPickedSettings(undefined);
+                    }}
+                  />
+                  <ModelPicker
+                    models={modelsOfAgent(agents, agent, models)}
+                    model={firstSettings.model}
+                    effort={firstSettings.effort}
+                    showFastMode={agent === "codex"}
+                    fastMode={firstSettings.fastMode}
+                    disabled={creating}
+                    onChange={(next) =>
+                      setPickedSettings({
+                        model: next.model,
+                        effort: next.effort,
+                        fastMode:
+                          agent === "codex"
+                            ? (next.fastMode ?? firstSettings.fastMode)
+                            : false,
+                      })
+                    }
+                  />
+                </>
+              }
               onSubmit={submit}
             />
           </div>
@@ -525,6 +597,8 @@ type NoteSource = WikiPaneOpenSource & {
  */
 export const ChatWorkspace = ({
   loading,
+  onAddTaskThread,
+  onArchiveThread,
   onOpenChat,
   onFocusMessage,
   onOpenWikiPage,
@@ -536,6 +610,7 @@ export const ChatWorkspace = ({
   taskGroups,
   graphOpenRequest,
   graphOpen = false,
+  onOpenEvaluation,
   onGraphOpenChange,
   graphSlot = null,
   ...props
@@ -543,6 +618,8 @@ export const ChatWorkspace = ({
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
   onSideChatsChange?: ((chatIds: string[]) => void) | undefined;
   loading: boolean;
+  onArchiveThread: (id: string, archived: boolean) => Promise<void>;
+  onAddTaskThread: (taskId: string) => void;
   /** 別のスレッドの会話を開く（Wiki ページの「元の回答を開く」）。 */
   onOpenChat?: (chatId: string) => void;
   /** 指定した会話の該当発言へ移動して強調する（分岐・経路グラフの分岐点など。#644）。 */
@@ -569,6 +646,7 @@ export const ChatWorkspace = ({
   /** 左ペインに分岐・経路グラフを表示しているか（#863）。 */
   graphOpen?: boolean | undefined;
   /** 左ペインの分岐・経路グラフの開閉を親へ伝える（#863）。 */
+  onOpenEvaluation: () => void;
   onGraphOpenChange?: ((open: boolean) => void) | undefined;
   /** 左ペイン内の描画先コンテナ（#863）。 */
   graphSlot?: HTMLElement | null | undefined;
@@ -1182,6 +1260,23 @@ export const ChatWorkspace = ({
     conversationNode(mainChatId),
   );
   const [hoveredGraphKey, setHoveredGraphKey] = useState<string>();
+  const leaveTimer = useRef<number | undefined>(undefined);
+  const keepPreview = useCallback(() => {
+    window.clearTimeout(leaveTimer.current);
+  }, []);
+  useEffect(() => keepPreview, [keepPreview]);
+  const hoverGraphNode = (key?: string) => {
+    keepPreview();
+    if (key === undefined) {
+      // ペイン間の余白を横切る間はプレビューを残す（#969）。
+      leaveTimer.current = window.setTimeout(
+        () => setHoveredGraphKey(undefined),
+        300,
+      );
+    } else {
+      setHoveredGraphKey(key);
+    }
+  };
   const [previewCacheEpoch, setPreviewCacheEpoch] = useState(0);
   const pendingGraphCurrentRef = useRef<string | undefined>(undefined);
   const [showForkPoints, setShowForkPoints] = useState(() => {
@@ -1191,6 +1286,8 @@ export const ChatWorkspace = ({
       return true;
     }
   });
+  const [addingNote, setAddingNote] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
   const [showTaskThreads, setShowTaskThreads] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
   const [showGraphFilters, setShowGraphFilters] = useState(false);
@@ -1239,14 +1336,14 @@ export const ChatWorkspace = ({
     openGraph(activeInGraph ? active : conversationNode(mainChatId));
   }, [graphOpenRequest, mainChatId, openGraph, stack.fullGraph]);
 
-  const otherThreads = useMemo(
+  const graphThreads = useMemo(
     () =>
       graphOpen && showTaskThreads && liveChat.taskId !== null
         ? taskGroups.filter(
             (group) =>
               group.primary.taskId === liveChat.taskId &&
-              group.groupId !== liveChat.groupId &&
-              (showArchived ||
+              (group.groupId === liveChat.groupId ||
+                showArchived ||
                 group.branches.every((chat) => chat.archivedAt === null)),
           )
         : [],
@@ -1263,8 +1360,9 @@ export const ChatWorkspace = ({
   useEffect(() => {
     if (!graphOpen) return;
     const ids = branchCount > 1 ? [mainChatId] : [];
-    for (const group of otherThreads) {
-      if (group.branches.length > 1) ids.push(group.primary.id);
+    for (const group of graphThreads) {
+      if (group.groupId !== liveChat.groupId && group.branches.length > 1)
+        ids.push(group.primary.id);
     }
     let cancelled = false;
     void Promise.all(
@@ -1275,7 +1373,14 @@ export const ChatWorkspace = ({
     return () => {
       cancelled = true;
     };
-  }, [graphOpen, mainChatId, branchCount, props.api, otherThreads]);
+  }, [
+    graphOpen,
+    mainChatId,
+    branchCount,
+    props.api,
+    graphThreads,
+    liveChat.groupId,
+  ]);
 
   const graphColumns: ConversationGraphColumn[] = [
     ...stack.fullGraph.map((item) => ({ ...item, closed: false })),
@@ -1297,7 +1402,7 @@ export const ChatWorkspace = ({
       },
     ];
   });
-  const conversationGraph = buildConversationGraph({
+  const selectedGraph = buildConversationGraph({
     chats: props.branches ?? [liveChat],
     currentChat: liveChat,
     columns: graphColumns,
@@ -1305,20 +1410,30 @@ export const ChatWorkspace = ({
     showForkPoints,
     showArchived,
   });
-  // 他のスレッドは独立した木として並べ、サイドカラムは現在のスレッドだけに出す。
-  for (const group of otherThreads) {
-    const graph = buildConversationGraph({
-      chats: group.branches,
-      currentChat: group.primary,
-      columns: [],
-      points: forkPoints,
-      showForkPoints,
-      showArchived,
-    });
-    conversationGraph.items.push(graph.root, ...graph.items);
-    for (const [key, target] of graph.targets)
-      conversationGraph.targets.set(key, target);
-  }
+  // 選択したスレッドの木も一覧の元の位置に置く。読み込み中などで一覧に無ければ補う。
+  const trees = graphThreads.map((group) =>
+    group.groupId === liveChat.groupId
+      ? selectedGraph
+      : buildConversationGraph({
+          chats: group.branches,
+          currentChat: group.primary,
+          columns: [],
+          points: forkPoints,
+          showForkPoints,
+          showArchived,
+        }),
+  );
+  if (!trees.includes(selectedGraph)) trees.unshift(selectedGraph);
+  const [first = selectedGraph, ...rest] = trees;
+  const conversationGraph = {
+    root: first.root,
+    items: [
+      ...first.items,
+      ...rest.flatMap((tree) => [tree.root, ...tree.items]),
+    ],
+    targets: new Map(trees.flatMap((tree) => [...tree.targets])),
+    columnNodes: selectedGraph.columnNodes,
+  };
   const graphItemByKey = new Map([
     [conversationGraph.root.key, conversationGraph.root],
     ...conversationGraph.items.map((item) => [item.key, item] as const),
@@ -1337,8 +1452,9 @@ export const ChatWorkspace = ({
     }
     switch (destination.kind) {
       case "conversation":
-        // 現在メインに表示している会話自身へのホバーはオーバーレイを重ねない
-        if (destination.chatId === mainChatId) return undefined;
+        // 複数カラムではメインの会話も画面外にある場合がある（#895）。
+        if (destination.chatId === mainChatId && columns.length === 0)
+          return undefined;
         return {
           kind: item.kind === "root" ? "root" : "branch",
           key: hoveredGraphKey,
@@ -1434,115 +1550,124 @@ export const ChatWorkspace = ({
 
   return (
     <>
-      <ColumnStack
-        reveal={stack.reveal}
-        highlight={stack.highlight}
-        onColumnActivate={(key) => {
-          activeColumnRef.current = key;
-          if (graphOpen) {
-            setGraphCurrent(
-              key === MAIN_COLUMN ? conversationNode(mainChatId) : key,
-            );
-          }
-        }}
-        main={
-          <section
-            ref={main}
-            aria-label="メインのチャット"
-            className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-          >
-            {loading ? (
-              <p role="status" className="m-auto text-muted-foreground">
-                読み込み中…
-              </p>
-            ) : (
-              <ChatView
-                key={props.chat.id}
-                {...props}
-                onOpenChat={onOpenChat}
-                noteAskRequest={activeMainNoteAsk}
-                {...(onOpenWikiPage === undefined
-                  ? {}
-                  : {
-                      onOpenWikiPage: (taskId, pageId) =>
-                        onOpenWikiPage(taskId, pageId, {
-                          chatId: props.chat.id,
-                        }),
-                    })}
-                task={task}
-                taskWikiId={task?.wikiId}
-                onActivity={onActivity}
-                onOpenGraph={() => openGraph(conversationNode(liveChat.id))}
-                onAskSelection={(quote, settings) =>
-                  openBranch(
-                    {
-                      kind: "branch",
-                      id: crypto.randomUUID(),
-                      draft: {
-                        parentId: props.chat.id,
-                        messageId: quote.sourceMessageId,
-                        quote,
-                        settings,
+      <div className="relative isolate flex min-h-0 min-w-0 flex-1">
+        <ColumnStack
+          reveal={stack.reveal}
+          highlight={stack.highlight}
+          onColumnActivate={(key) => {
+            activeColumnRef.current = key;
+            if (graphOpen) {
+              setGraphCurrent(
+                key === MAIN_COLUMN ? conversationNode(mainChatId) : key,
+              );
+            }
+          }}
+          main={
+            <section
+              ref={main}
+              aria-label="メインのチャット"
+              className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+            >
+              {loading ? (
+                <p role="status" className="m-auto text-muted-foreground">
+                  読み込み中…
+                </p>
+              ) : (
+                <ChatView
+                  key={props.chat.id}
+                  {...props}
+                  onOpenChat={onOpenChat}
+                  noteAskRequest={activeMainNoteAsk}
+                  {...(onOpenWikiPage === undefined
+                    ? {}
+                    : {
+                        onOpenWikiPage: (taskId, pageId) =>
+                          onOpenWikiPage(taskId, pageId, {
+                            chatId: props.chat.id,
+                          }),
+                      })}
+                  task={task}
+                  taskWikiId={task?.wikiId}
+                  onActivity={onActivity}
+                  onOpenGraph={() => openGraph(conversationNode(liveChat.id))}
+                  onAskSelection={(quote, settings) =>
+                    openBranch(
+                      {
+                        kind: "branch",
+                        id: crypto.randomUUID(),
+                        draft: {
+                          parentId: props.chat.id,
+                          messageId: quote.sourceMessageId,
+                          quote,
+                          settings,
+                        },
                       },
-                    },
-                    MAIN_COLUMN,
-                  )
-                }
-                onOpenSideBranch={(id, origin) =>
-                  openBranch({ kind: "branch", id }, MAIN_COLUMN, origin)
-                }
-                sideQuoteOrigins={sideQuoteOrigins}
-                onOpenWikiPane={(taskId, pageId, origin) =>
-                  openWikiPane(taskId, pageId, MAIN_COLUMN, {
-                    transient: true,
-                    source:
-                      origin !== undefined
-                        ? { columnKey: MAIN_COLUMN, ...origin }
-                        : { columnKey: MAIN_COLUMN, chatId: props.chat.id },
-                  })
-                }
-                showRateLimit
-                detailsOpen={detailsOpen}
-                onToggleDetails={() =>
-                  detailsOpen ? closeDetails() : setDetailsWorkspace(workspace)
-                }
-                quoteFocus={quoteFocus}
-                onQuoteFocusResult={onQuoteFocusResult}
-              />
-            )}
-            {previewTarget !== undefined && (
-              <GraphPreviewOverlay
-                api={props.api}
-                target={previewTarget}
-                clearCacheSignal={previewCacheEpoch}
-              />
-            )}
-          </section>
-        }
-        columns={stack.all.map((column) => {
-          const position = columns.findIndex((item) => item.key === column.key);
-          const siblings = stack.siblingsOf(column.key);
-          return {
-            key: column.key,
-            node: renderColumn(column),
-            position: position < 0 ? undefined : position,
-            origin: column.origin,
-            paths:
-              siblings.length > 1
-                ? {
-                    options: siblings.map((sibling) => ({
-                      key: sibling.key,
-                      label: labelOf(sibling),
-                    })),
-                    onSwitch: stack.switchTo,
-                    graph: {
-                      onOpen: () => openGraph(column.key),
-                    },
+                      MAIN_COLUMN,
+                    )
                   }
-                : undefined,
-          };
-        })}
-      />
+                  onOpenSideBranch={(id, origin) =>
+                    openBranch({ kind: "branch", id }, MAIN_COLUMN, origin)
+                  }
+                  sideQuoteOrigins={sideQuoteOrigins}
+                  onOpenWikiPane={(taskId, pageId, origin) =>
+                    openWikiPane(taskId, pageId, MAIN_COLUMN, {
+                      transient: true,
+                      source:
+                        origin !== undefined
+                          ? { columnKey: MAIN_COLUMN, ...origin }
+                          : { columnKey: MAIN_COLUMN, chatId: props.chat.id },
+                    })
+                  }
+                  showRateLimit
+                  detailsOpen={detailsOpen}
+                  onToggleDetails={() =>
+                    detailsOpen
+                      ? closeDetails()
+                      : setDetailsWorkspace(workspace)
+                  }
+                  quoteFocus={quoteFocus}
+                  onQuoteFocusResult={onQuoteFocusResult}
+                />
+              )}
+            </section>
+          }
+          columns={stack.all.map((column) => {
+            const position = columns.findIndex(
+              (item) => item.key === column.key,
+            );
+            const siblings = stack.siblingsOf(column.key);
+            return {
+              key: column.key,
+              node: renderColumn(column),
+              position: position < 0 ? undefined : position,
+              origin: column.origin,
+              paths:
+                siblings.length > 1
+                  ? {
+                      options: siblings.map((sibling) => ({
+                        key: sibling.key,
+                        label: labelOf(sibling),
+                      })),
+                      onSwitch: stack.switchTo,
+                      graph: {
+                        onOpen: () => openGraph(column.key),
+                      },
+                    }
+                  : undefined,
+            };
+          })}
+        />
+        {previewTarget !== undefined && (
+          <GraphPreviewOverlay
+            api={props.api}
+            target={previewTarget}
+            onEnter={keepPreview}
+            onLeave={() => hoverGraphNode()}
+            onSelect={selectGraphNode}
+            clearCacheSignal={previewCacheEpoch}
+          />
+        )}
+      </div>
       {detailsOpen && (
         <SessionDetails
           api={props.api}
@@ -1587,6 +1712,16 @@ export const ChatWorkspace = ({
                 onClick={closeGraph}
               >
                 <ArrowLeft className="size-4" aria-hidden />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0"
+                aria-label="評価に切り替え"
+                title="評価に切り替え"
+                onClick={onOpenEvaluation}
+              >
+                <FlaskConical />
               </Button>
               <div className="flex min-w-0 flex-1 items-center gap-1">
                 <h2 className="truncate font-medium text-sm">
@@ -1674,9 +1809,79 @@ export const ChatWorkspace = ({
                 }
                 listLabel="経路のグラフ"
                 onSelect={selectGraphNode}
-                onHoverNode={setHoveredGraphKey}
-                onLeaveGraph={() => setHoveredGraphKey(undefined)}
+                onArchive={async (target, archived) => {
+                  setHoveredGraphKey(undefined);
+                  if (target.kind === "thread")
+                    await onArchiveThread(target.id, archived);
+                  else await props.onArchiveBranch?.(target.id, archived);
+                }}
+                onDismissNote={(key) => {
+                  setHoveredGraphKey(undefined);
+                  stack.dismissClosed(key);
+                }}
+                onHoverNode={hoverGraphNode}
+                onLeaveGraph={() => hoverGraphNode()}
               />
+              {showTaskThreads && liveChat.taskId !== null && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2 w-full"
+                  onClick={() => {
+                    if (liveChat.taskId === null) return;
+                    closeGraph();
+                    onAddTaskThread(liveChat.taskId);
+                  }}
+                >
+                  <Plus className="size-4" aria-hidden />
+                  スレッドを追加
+                </Button>
+              )}
+              <Dialog
+                open={addingNote}
+                onOpenChange={(open) => {
+                  if (!savingNote) setAddingNote(open);
+                }}
+                title={
+                  liveChat.taskId === null
+                    ? "スレッド限定ノートを追加"
+                    : "タスク限定ノートを追加"
+                }
+                className="sm:max-w-2xl"
+                trigger={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="mt-2 w-full"
+                  >
+                    <FilePlus className="size-4" aria-hidden />
+                    ノートを追加
+                  </Button>
+                }
+              >
+                <NewNoteForm
+                  saving={savingNote}
+                  onCancel={() => setAddingNote(false)}
+                  onSave={async (draft) => {
+                    setSavingNote(true);
+                    try {
+                      const page = await props.api.wiki.createScoped({
+                        chatId: mainChatId,
+                        ...draft,
+                      });
+                      setAddingNote(false);
+                      openWikiPane(liveChat.taskId, page.id, MAIN_COLUMN);
+                      setWikiRevision((v) => v + 1);
+                      if (liveChat.taskId !== null)
+                        props.onWikiPageCreated?.(liveChat.taskId);
+                    } finally {
+                      setSavingNote(false);
+                    }
+                  }}
+                />
+              </Dialog>
             </div>
           </section>,
           graphSlot,

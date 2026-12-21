@@ -163,6 +163,7 @@ export type ChatUpdate = Partial<
     | "lastCompactedMessageId"
     | "model"
     | "effort"
+    | "fastMode"
     | "status"
     | "agent"
     | "autoCompact"
@@ -209,6 +210,7 @@ export const createChatRepository = (db: Db) => {
       wikiPageId?: string;
       model?: string;
       effort?: string | null;
+      fastMode?: boolean;
       title?: string;
       id?: string;
       agent?: AgentId;
@@ -228,6 +230,7 @@ export const createChatRepository = (db: Db) => {
       cwd: input.cwd,
       model: input.model ?? "default",
       effort: input.effort ?? null,
+      fastMode: agent === "codex" && input.fastMode === true,
       title: input.title ?? "",
       agent,
       autoCompact: initialAutoCompaction(store, agent),
@@ -256,11 +259,13 @@ export const createChatRepository = (db: Db) => {
       ),
 
     createWikiChat: (input: {
+      agent?: AgentId;
       id: string;
       taskId: string;
       wikiPageId: string;
       title: string;
       cwd: string;
+      fastMode?: boolean;
     }): Result.Result<ChatRow, DatabaseError> =>
       run(() =>
         db.insert(chats).values(newChatValues(input)).returning().get(),
@@ -543,7 +548,9 @@ export const createChatRepository = (db: Db) => {
     /** 生成なしで AI を切り替え、元のセッションと切り替え位置を同じトランザクションで記録する。 */
     switchAgent: (
       chatId: string,
-      settings: Pick<ChatRow, "agent" | "model" | "effort">,
+      settings: Pick<ChatRow, "agent" | "model" | "effort"> & {
+        fastMode?: boolean;
+      },
     ): Result.Result<ChatRow | undefined, DatabaseError> =>
       run(() =>
         db.transaction(
@@ -573,6 +580,7 @@ export const createChatRepository = (db: Db) => {
                   agent: chat.agent,
                   model: chat.model,
                   effort: chat.effort,
+                  fastMode: chat.fastMode,
                   sessionId: chat.sessionId,
                   forkSessionId: chat.forkSessionId,
                 },
@@ -592,7 +600,11 @@ export const createChatRepository = (db: Db) => {
             return tx
               .update(chats)
               .set({
-                ...settings,
+                agent: settings.agent,
+                model: settings.model,
+                effort: settings.effort,
+                fastMode:
+                  settings.agent === "codex" && settings.fastMode === true,
                 sessionId: null,
                 forkSessionId: null,
                 forkFromUuid: null,
@@ -663,6 +675,7 @@ export const createChatRepository = (db: Db) => {
       forkFromUuid: string;
       model: string;
       effort: string | null;
+      fastMode?: boolean;
       selectBranch: boolean;
     }): Result.Result<ChatRow, DatabaseError> =>
       run(() =>
@@ -704,6 +717,9 @@ export const createChatRepository = (db: Db) => {
               autoCompact: initialAutoCompaction(tx, input.parent.agent),
               model: input.model,
               effort: input.effort,
+              fastMode:
+                input.parent.agent === "codex" &&
+                (input.fastMode ?? input.parent.fastMode),
               lastSelectedAt: input.selectBranch ? now : null,
               createdAt: now,
               updatedAt: now,
@@ -1088,6 +1104,35 @@ export const createChatRepository = (db: Db) => {
           )
           .returning()
           .get(),
+      ),
+
+    /** 取り込み先の要約と取り込み元の記録を必ず一緒に保存する（#887）。 */
+    saveBranchMerge: (
+      targetId: string,
+      summary: NewMessage,
+      sourceId: string,
+      receipt: NewMessage,
+    ) =>
+      run(() =>
+        db.transaction((tx) => {
+          for (const [chatId, message] of [
+            [targetId, summary],
+            [sourceId, receipt],
+          ] as const) {
+            tx.insert(messages)
+              .values({
+                ...message,
+                chatId,
+                seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${chatId})`,
+              })
+              .run();
+          }
+          tx.update(chats)
+            .set({ updatedAt: new Date() })
+            .where(inArray(chats.id, [sourceId, targetId]))
+            .run();
+          return summary;
+        }),
       ),
 
     /**

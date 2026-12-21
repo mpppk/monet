@@ -23,6 +23,7 @@ const chat = (overrides: Partial<ChatDto> & { id: string }): ChatDto => ({
   agent: "claude-code",
   model: "default",
   effort: null,
+  fastMode: false,
   cwd: "/w",
   status: "idle",
   createdAt: new Date(1000),

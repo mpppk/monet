@@ -41,6 +41,7 @@ const FREQUENCY_LABELS: Record<Form["frequency"], string> = {
   weekly: "毎週",
 };
 
+const DAYS = [1, 2, 3, 4, 5, 6, 7];
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 const dateLabel = (time: number, timeZone: string) =>
@@ -63,6 +64,7 @@ const newForm = (): Form => {
     frequency: "once",
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     localStart,
+    weekdays: null,
     activeHours: null,
     continueThread: false,
     environmentId: null,
@@ -114,6 +116,10 @@ export const RoutinesDialog = ({
   const timeZone = form?.timeZone;
   const activeHours = form?.activeHours ?? null;
   const showHours = frequency !== undefined && hasHourlyInterval(frequency);
+  const showDays =
+    form?.mode !== "watch" && (showHours || frequency === "daily");
+  const weekdays = form?.weekdays ?? null;
+  const emptyDays = showDays && weekdays?.length === 0;
   const emptyHours = showHours && activeHours?.length === 0;
   const invalidInterval =
     frequency === "interval" &&
@@ -161,6 +167,7 @@ export const RoutinesDialog = ({
       frequency === undefined ||
       !localStart ||
       !timeZone ||
+      emptyDays ||
       emptyHours ||
       invalidInterval ||
       active?.enabled === false
@@ -174,6 +181,7 @@ export const RoutinesDialog = ({
           localStart,
           timeZone,
           intervalMinutes: frequency === "interval" ? intervalMinutes : null,
+          weekdays: showDays ? weekdays : null,
           activeHours: showHours ? activeHours : null,
         })
         .then(
@@ -200,6 +208,9 @@ export const RoutinesDialog = ({
     active?.enabled,
     showHours,
     emptyHours,
+    emptyDays,
+    showDays,
+    weekdays,
     invalidInterval,
   ]);
 
@@ -221,7 +232,8 @@ export const RoutinesDialog = ({
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (form === undefined || emptyHours || invalidInterval) return;
+    if (form === undefined || emptyDays || emptyHours || invalidInterval)
+      return;
     void apply(async () => {
       const {
         name,
@@ -251,6 +263,7 @@ export const RoutinesDialog = ({
           frequency === "interval" ? (form.intervalMinutes ?? 5) : null,
         maxRuns,
         expiresAt,
+        weekdays: showDays ? weekdays : null,
         activeHours: showHours ? activeHours : null,
       };
       const updated =
@@ -289,6 +302,70 @@ export const RoutinesDialog = ({
       current === undefined ? current : { ...current, [key]: value },
     );
 
+  const renderRun = (entry: History[number]) => (
+    <article key={entry.id} className="grid gap-1 rounded-md border px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <time dateTime={new Date(entry.scheduledAt).toISOString()}>
+          {dateLabel(entry.scheduledAt, entry.timeZone)}
+        </time>
+        {entry.catchUp && (
+          <span className="text-xs">
+            の予定を{" "}
+            <time dateTime={new Date(entry.createdAt).toISOString()}>
+              {dateLabel(entry.createdAt, entry.timeZone)}
+            </time>{" "}
+            に実行
+          </span>
+        )}
+        <span className="text-muted-foreground text-xs">{entry.timeZone}</span>
+        <span className="rounded bg-muted px-2 text-xs">
+          {STATUS_LABELS[entry.status]}
+        </span>
+        {entry.manual && (
+          <span className="text-muted-foreground text-xs">手動実行</span>
+        )}
+      </div>
+      {entry.detail !== null && (
+        <p className="break-words text-muted-foreground text-xs">
+          {entry.detail}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {entry.chatId !== null && (
+          <a
+            className="text-primary underline"
+            href={pathForChat(entry.chatId)}
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              onClose();
+              onOpenChat(entry.chatId as string, entry.questionId ?? undefined);
+            }}
+          >
+            スレッドを開く
+          </a>
+        )}
+        {(entry.status === "skipped" ||
+          entry.status === "failed" ||
+          entry.status === "interrupted") && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={saving}
+            onClick={() => retry(entry.id)}
+          >
+            再実行
+          </Button>
+        )}
+      </div>
+    </article>
+  );
   return (
     <Dialog
       title="ルーティン"
@@ -568,6 +645,60 @@ export const RoutinesDialog = ({
                     ))}
                   </datalist>
                 </div>
+                {showDays && (
+                  <fieldset className="grid gap-2">
+                    <legend className="flex items-center gap-1.5">
+                      実行する曜日
+                      <HelpTooltip label="実行する曜日">
+                        設定したタイムゾーンの曜日で判定します。祝日も選択した曜日なら実行します。
+                      </HelpTooltip>
+                    </legend>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => set("weekdays", DAYS.slice(0, 5))}
+                      >
+                        月〜金
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => set("weekdays", null)}
+                      >
+                        すべての曜日
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {DAYS.map((day) => (
+                        <label
+                          key={day}
+                          className="flex items-center gap-1 rounded-md border p-1.5 text-xs"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={(weekdays ?? DAYS).includes(day)}
+                            onChange={(event) => {
+                              const selected = weekdays ?? DAYS;
+                              const next = event.target.checked
+                                ? [...selected, day].sort((a, b) => a - b)
+                                : selected.filter((d) => d !== day);
+                              set("weekdays", next.length === 7 ? null : next);
+                            }}
+                          />
+                          {"月火水木金土日"[day - 1]}
+                        </label>
+                      ))}
+                    </div>
+                    {emptyDays && (
+                      <p role="alert" className="text-destructive text-sm">
+                        実行する曜日を1つ以上選んでください。
+                      </p>
+                    )}
+                  </fieldset>
+                )}
                 {showHours && (
                   <fieldset className="grid gap-2">
                     <legend className="flex items-center gap-1.5">
@@ -714,7 +845,9 @@ export const RoutinesDialog = ({
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={saving || emptyHours || invalidInterval}
+                  disabled={
+                    saving || emptyDays || emptyHours || invalidInterval
+                  }
                 >
                   保存
                 </Button>
@@ -769,84 +902,22 @@ export const RoutinesDialog = ({
                     実行履歴はありません。
                   </p>
                 )}
-                {history?.map((entry) => (
-                  <article
-                    key={entry.id}
-                    className="grid gap-1 rounded-md border px-3 py-2"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <time
-                        dateTime={new Date(entry.scheduledAt).toISOString()}
-                      >
-                        {dateLabel(entry.scheduledAt, entry.timeZone)}
-                      </time>
-                      {entry.catchUp && (
-                        <span className="text-xs">
-                          の予定を{" "}
-                          <time
-                            dateTime={new Date(entry.createdAt).toISOString()}
-                          >
-                            {dateLabel(entry.createdAt, entry.timeZone)}
-                          </time>{" "}
-                          に実行
-                        </span>
-                      )}
-                      <span className="text-muted-foreground text-xs">
-                        {entry.timeZone}
+                {history?.slice(0, 3).map(renderRun)}
+                {history && history.length > 3 && (
+                  <details key={active.id} className="group">
+                    <summary className="cursor-pointer text-sm font-medium text-muted-foreground hover:text-foreground">
+                      <span className="group-open:hidden">
+                        以前の実行を表示（{history.length - 3}件）
                       </span>
-                      <span className="rounded bg-muted px-2 text-xs">
-                        {STATUS_LABELS[entry.status]}
+                      <span className="hidden group-open:inline">
+                        以前の実行を折りたたむ
                       </span>
-                      {entry.manual && (
-                        <span className="text-muted-foreground text-xs">
-                          手動実行
-                        </span>
-                      )}
+                    </summary>
+                    <div className="mt-2 grid gap-2">
+                      {history.slice(3).map(renderRun)}
                     </div>
-                    {entry.detail !== null && (
-                      <p className="break-words text-muted-foreground text-xs">
-                        {entry.detail}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2">
-                      {entry.chatId !== null && (
-                        <a
-                          className="text-primary underline"
-                          href={pathForChat(entry.chatId)}
-                          onClick={(event) => {
-                            if (
-                              event.metaKey ||
-                              event.ctrlKey ||
-                              event.shiftKey ||
-                              event.altKey
-                            )
-                              return;
-                            event.preventDefault();
-                            onClose();
-                            onOpenChat(
-                              entry.chatId as string,
-                              entry.questionId ?? undefined,
-                            );
-                          }}
-                        >
-                          スレッドを開く
-                        </a>
-                      )}
-                      {(entry.status === "skipped" ||
-                        entry.status === "failed" ||
-                        entry.status === "interrupted") && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={saving}
-                          onClick={() => retry(entry.id)}
-                        >
-                          再実行
-                        </Button>
-                      )}
-                    </div>
-                  </article>
-                ))}
+                  </details>
+                )}
               </section>
             )}
           </div>

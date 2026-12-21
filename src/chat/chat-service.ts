@@ -66,14 +66,22 @@ import {
 } from "./agent-switch.ts";
 import { citationsOfMessage } from "./answer-citations.ts";
 import type { AnswerFinished } from "./answer-summary.ts";
-import type { ApprovalBroker, ApprovalData } from "./approval-broker.ts";
+import {
+  type ApprovalBroker,
+  type ApprovalData,
+  createApprovalBroker,
+} from "./approval-broker.ts";
 import {
   type AutomaticCompaction,
   compactionBoundary,
   sessionBeforeCompaction,
 } from "./auto-compaction.ts";
 import { buildBranchTranscript } from "./branch-merge.ts";
-import { type BranchSummaryData, pendingContext } from "./branch-summary.ts";
+import {
+  type BranchSummaryData,
+  type MergeReceipt,
+  pendingContext,
+} from "./branch-summary.ts";
 import type { ChatRunner } from "./chat-runner.ts";
 import { CHROME_RETURN_TAB_INSTRUCTIONS } from "./chrome-return-tab.ts";
 import { type AnswerCitations, CITATION_INSTRUCTIONS } from "./citations.ts";
@@ -95,6 +103,7 @@ import {
   quotesOf,
   quoteText,
 } from "./quote.ts";
+import { type RetryNotice, retryNotice } from "./retry-notice.ts";
 import type {
   ChatAlreadyRunningError,
   RunnerRegistry,
@@ -109,6 +118,8 @@ import {
 import type { TaskContextBuilder } from "./task-context.ts";
 import type { ThreadNoteData } from "./thread-note.ts";
 import { makeTitle } from "./title.ts";
+import { VISUALIZATION_SERVER } from "./visualization.ts";
+import { createVisualizationServer } from "./visualization-tool.ts";
 
 export class MessageNotFoundError extends ErrorFactory({
   name: "MessageNotFoundError",
@@ -215,12 +226,14 @@ export type ChatDataParts = {
   approval: ApprovalData;
   /** サブエージェントの実行状況（id は実行キー。進捗・終了で同じ id を上書きする。#416）。 */
   subagent: SubagentData;
+  "retry-notice": RetryNotice | null;
   /** 質問の対象として選んだ回答の一部（ユーザー発話に付ける）。 */
   quote: QuoteData;
   /** 質問の対象として明示的に指定したノート（ユーザー発話に付ける。#557）。 */
   "note-ref": NoteRefData;
   /** 分岐から取り込んだ要約（#481。要約だけを持つ assistant のメッセージとして保存する）。 */
   "branch-summary": BranchSummaryData;
+  "merge-receipt": MergeReceipt;
   /** 定時更新など別スレッドからのタスク状態変更の記録（#851）。 */
   "thread-note": ThreadNoteData;
   "gemini-question": GeminiQuestion;
@@ -236,6 +249,7 @@ export type SendInput = {
   message: { id: string; role: "user"; parts: ChatUIMessage["parts"] };
   model?: string;
   effort?: Effort | null;
+  fastMode?: boolean;
 };
 
 export type SendError =
@@ -348,6 +362,7 @@ export const createChatService = (deps: {
   registry: RunnerRegistry;
   queue?: QueueRepository;
   approvals: ApprovalBroker;
+  noteApprovals?: ApprovalBroker;
   /**
    * 会話ごとの canUseTool（と MCP サーバ）を差し込んだモデルを返す。
    * agent は会話に使う AI（#265）。Claude Code 以外では MCP サーバ・コンテキストの使用量は使わない。
@@ -545,6 +560,84 @@ export const createChatService = (deps: {
     ].filter((dir) => dir !== chat.cwd),
   });
 
+  const toolServers = (
+    params: {
+      taskId: string | null;
+      chatId: string;
+      wikiPageId: string | null;
+      question: string;
+    },
+    wikiBatchId: string,
+    recordChange: RecordTaskChange,
+    onUse: (use: WikiToolUse) => void,
+  ) => {
+    // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
+    const servers = [
+      ...(params.taskId === null
+        ? []
+        : [
+            deps.wikiTools?.({
+              taskId: params.taskId,
+              pageId: params.wikiPageId,
+              chatId: params.chatId,
+              batchId: wikiBatchId,
+              question: params.question,
+              onUse,
+            }),
+          ]),
+      // タスクに属さない会話にも、タスクを一覧・作成するツールを渡す（#436）
+      deps.taskTools?.({
+        taskId: params.taskId,
+        chatId: params.chatId,
+        recordChange,
+      }),
+      deps.chatTools?.({ chatId: params.chatId, recordChange }),
+    ].filter((server) => server !== undefined);
+    return servers.length === 0 ? undefined : Object.assign({}, ...servers);
+  };
+  // ノートの承認は通常の生成と同時に起こり得る。元の回答の状態や承認待ちを変更しない。
+  const noteApprovals = deps.noteApprovals ?? createApprovalBroker();
+  const noteModel = (
+    chat: ChatRow,
+    question: string,
+    appendSystemPrompt: string,
+  ) => {
+    const { agent, id: chatId, taskId, wikiPageId } = chat;
+    const workspace = workspaceOf(chat);
+    const mcpServers =
+      agent === "claude-code"
+        ? toolServers(
+            { chatId, taskId, wikiPageId, question },
+            crypto.randomUUID(),
+            () => {},
+            () => {},
+          )
+        : undefined;
+    const stdioMcpServers =
+      agent === "claude-code"
+        ? undefined
+        : deps.stdioTools?.({ chatId, agent });
+    const hooks =
+      agent === "claude-code" ? deps.hooksFor?.({ chatId, taskId }) : undefined;
+    const model = deps.languageModel(chat.model, {
+      agent,
+      appendSystemPrompt,
+      canUseTool: noteApprovals.createCanUseTool(chatId, () => {}, workspace),
+      ...(mcpServers ? { mcpServers } : {}),
+      ...(stdioMcpServers ? { stdioMcpServers } : {}),
+      ...(hooks ? { hooks } : {}),
+    });
+    return {
+      model,
+      providerOptions: {
+        [PROVIDER_NAME]: {
+          ...workspace,
+          ...(agent === "codex" ? { fastMode: chat.fastMode } : {}),
+        },
+      },
+    };
+  };
+
   /** ページにひも付く会話は、ページを参照できない場合に生成を始めない。 */
   const contextFor = (chat: ChatRow, parts: ChatUIMessage["parts"]) => {
     const { taskId, wikiPageId } = chat;
@@ -596,6 +689,7 @@ export const createChatService = (deps: {
     agent?: AgentId;
     model: string;
     effort: Effort | null;
+    fastMode?: boolean;
     sessionId: string | null;
     content: UserContent;
     /** 会話の所属タスク（回答後の用語ページ作成に使う）。 */
@@ -698,32 +792,19 @@ export const createChatService = (deps: {
                   },
                   () => capabilities,
                 );
-          // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
-          const servers = [
-            ...(params.taskId === null
-              ? []
-              : [
-                  deps.wikiTools?.({
-                    taskId: params.taskId,
-                    pageId: params.wikiPageId,
-                    chatId: params.chatId,
-                    batchId: wikiBatchId,
-                    question: params.question,
-                    onUse: (use) => {
-                      wikiToolUses.set(`${use.kind}:${use.pageId}`, use);
-                    },
-                  }),
-                ]),
-            // タスクに属さない会話にも、タスクを一覧・作成するツールを渡す（#436）
-            deps.taskTools?.({
-              taskId: params.taskId,
-              chatId: params.chatId,
-              recordChange,
-            }),
-            deps.chatTools?.({ chatId: params.chatId, recordChange }),
-          ].filter((server) => server !== undefined);
+          const scopedMcpServers = toolServers(
+            params,
+            wikiBatchId,
+            recordChange,
+            (use) => wikiToolUses.set(`${use.kind}:${use.pageId}`, use),
+          );
           const mcpServers =
-            servers.length === 0 ? undefined : Object.assign({}, ...servers);
+            agent === "claude-code" && params.compactAfter === undefined
+              ? {
+                  ...scopedMcpServers,
+                  [VISUALIZATION_SERVER]: createVisualizationServer(),
+                }
+              : scopedMcpServers;
           // タスクの情報と Wiki の参照資料は、質問とは別のブロックで渡す。
           // スラッシュコマンド（`/goal …` など）は、Claude Code が解釈できるようにそのまま送る（#198）
           const slashCommand = params.question.trimStart().startsWith("/");
@@ -782,6 +863,8 @@ export const createChatService = (deps: {
             });
             steeringByChat.set(params.chatId, steering);
           }
+          let waitingForRetry = false;
+          const retryId = crypto.randomUUID();
           const result = streamText({
             model: deps.languageModel(params.model, {
               agent,
@@ -841,6 +924,9 @@ export const createChatService = (deps: {
                 ...(params.additionalDirectories.length === 0
                   ? {}
                   : { additionalDirectories: params.additionalDirectories }),
+                ...(agent === "codex"
+                  ? { fastMode: params.fastMode === true }
+                  : {}),
               },
             },
             abortSignal: signal,
@@ -858,7 +944,31 @@ export const createChatService = (deps: {
               }
             },
             onChunk: ({ chunk }) => {
+              if (
+                waitingForRetry &&
+                (chunk.type === "text-delta" ||
+                  chunk.type === "reasoning-delta" ||
+                  chunk.type === "tool-call" ||
+                  chunk.type === "tool-input-start")
+              ) {
+                writer.write({
+                  type: "data-retry-notice",
+                  id: retryId,
+                  data: null,
+                });
+                waitingForRetry = false;
+              }
               if (chunk.type !== "raw") return;
+              const retry = retryNotice(chunk.rawValue);
+              if (retry) {
+                writer.write({
+                  type: "data-retry-notice",
+                  id: retryId,
+                  data: retry,
+                });
+                waitingForRetry = true;
+                return;
+              }
               if (params.compactAfter !== undefined) {
                 boundary = compactionBoundary(chunk.rawValue) ?? boundary;
                 return;
@@ -1138,6 +1248,7 @@ export const createChatService = (deps: {
       agent: chat.agent,
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
+      fastMode: chat.fastMode,
       ...resumeOf(chat),
       handoff,
       // 分岐した会話の最初の送信で、分岐点から再開できなければ、引き継いだ履歴で始める（#724）
@@ -1165,6 +1276,9 @@ export const createChatService = (deps: {
       chats.updateChat(chat.id, {
         ...(input.model === undefined ? {} : { model: input.model }),
         ...(input.effort === undefined ? {} : { effort: input.effort }),
+        ...(input.fastMode === undefined
+          ? {}
+          : { fastMode: chat.agent === "codex" && input.fastMode }),
         // 最初の発話でタイトルを付ける（名前を変えていればそのまま）
         ...(titled ? { title: titleOf(input.message.parts) } : {}),
       }),
@@ -1205,6 +1319,7 @@ export const createChatService = (deps: {
 
   const sendToWikiPage = (
     input: Omit<SendInput, "chatId"> & {
+      agent?: AgentId | undefined;
       taskId: string;
       pageId: string;
       environmentWiki?: boolean | undefined;
@@ -1224,11 +1339,15 @@ export const createChatService = (deps: {
       Result.andThen((page) =>
         Result.pipe(
           chats.createWikiChat({
+            agent: input.agent ?? "claude-code",
             id,
             taskId: input.taskId,
             wikiPageId: page.id,
             title: page.title,
             cwd: input.cwd,
+            ...(input.fastMode === undefined
+              ? {}
+              : { fastMode: input.fastMode }),
           }),
           Result.andThen((chat) =>
             Result.pipe(
@@ -1281,6 +1400,7 @@ export const createChatService = (deps: {
           cwd: input.cwd,
           ...(input.model === undefined ? {} : { model: input.model }),
           ...(input.effort === undefined ? {} : { effort: input.effort }),
+          ...(input.fastMode === undefined ? {} : { fastMode: input.fastMode }),
           ...(input.agent === undefined ? {} : { agent: input.agent }),
         }),
       ),
@@ -1301,6 +1421,7 @@ export const createChatService = (deps: {
    * fork し、新しいセッションを新しい会話に保存する。分岐元の会話はそのまま残る。
    */
   const branch = (input: {
+    agent?: AgentId | undefined;
     parentId: string;
     /** 分岐点にする、分岐元の完了した assistant メッセージ。 */
     messageId: string;
@@ -1309,6 +1430,7 @@ export const createChatService = (deps: {
     message: SendInput["message"];
     model?: string;
     effort?: Effort | null;
+    fastMode?: boolean;
     /** サイドチャットはメインで最後に開いた会話を変更しない。 */
     selectBranch?: boolean;
   }): Result.Result<
@@ -1359,25 +1481,60 @@ export const createChatService = (deps: {
                 forkSessionId,
                 forkFromUuid,
                 model:
-                  parent.agent === chat.agent
+                  parent.agent === (input.agent ?? chat.agent)
                     ? (input.model ?? parent.model)
                     : parent.model,
                 effort:
-                  input.effort === undefined || parent.agent !== chat.agent
+                  input.effort === undefined ||
+                  parent.agent !== (input.agent ?? chat.agent)
                     ? parent.effort
                     : (input.effort ?? null),
+                fastMode:
+                  input.fastMode === undefined ||
+                  parent.agent !== (input.agent ?? chat.agent)
+                    ? parent.fastMode
+                    : input.fastMode,
                 selectBranch: input.selectBranch ?? true,
               }),
-              Result.map((created) => ({
-                created,
-                context,
-                history: messages.filter((m) => m.seq <= fork.seq),
-              })),
+              Result.andThen((created) => {
+                const history = messages.filter((m) => m.seq <= fork.seq);
+                if (!input.agent || input.agent === created.agent)
+                  return Result.succeed({
+                    created,
+                    context,
+                    history,
+                    switched: false,
+                  });
+                // 親のセッションは別の AI で再開できない。子だけに切り替えを記録する。
+                return Result.pipe(
+                  chats.switchAgent(created.id, {
+                    agent: input.agent,
+                    model: input.model ?? "default",
+                    effort: input.effort ?? null,
+                    fastMode:
+                      input.agent === "codex" && input.fastMode === true,
+                  }),
+                  Result.andThen((changed) =>
+                    changed
+                      ? Result.succeed({
+                          created: changed,
+                          context,
+                          history,
+                          switched: true,
+                        })
+                      : Result.fail(
+                          new NotBranchableError({
+                            messageId: input.messageId,
+                          }),
+                        ),
+                  ),
+                );
+              }),
             ),
           ),
         );
       }),
-      Result.andThen(({ created, context, history }) =>
+      Result.andThen(({ created, context, history, switched }) =>
         Result.pipe(
           chats.saveMessage(created.id, {
             id: input.message.id,
@@ -1390,9 +1547,12 @@ export const createChatService = (deps: {
               agent: created.agent,
               model: created.model,
               effort: (created.effort as Effort | null) ?? null,
+              fastMode: created.fastMode,
               ...resumeOf(created),
               // 分岐点から再開できなければ、分岐点までの履歴を渡して新しいセッションで始める（#724）
-              resumeFallback: { history },
+              ...(switched
+                ? { handoff: handoffHistory(history) }
+                : { resumeFallback: { history } }),
               content: toUserContent(input.message.parts),
               taskId: created.taskId,
               wikiPageId: created.wikiPageId,
@@ -1481,6 +1641,7 @@ export const createChatService = (deps: {
               agent: historical.agent,
               model: historical.model,
               effort: historical.effort,
+              fastMode: historical.fastMode,
               sessionId: null,
               forkSessionId: null,
               forkFromUuid: null,
@@ -1501,6 +1662,7 @@ export const createChatService = (deps: {
           agent: historical.agent,
           model: historical.model,
           effort: (historical.effort as Effort | null) ?? null,
+          fastMode: historical.fastMode,
           // 分岐点が無ければ（最初の発話からやり直すなら）新しいセッションにする。
           // 分岐した会話でまだ自分のセッションが無ければ、分岐元のセッションから fork する
           sessionId: forkSessionId,
@@ -1671,6 +1833,7 @@ export const createChatService = (deps: {
       agent: chat.agent,
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
+      fastMode: chat.fastMode,
       sessionId: target.sessionId,
       ...(target.assistantUuid === undefined
         ? {}
@@ -1730,6 +1893,8 @@ export const createChatService = (deps: {
 
   return {
     recoverCodexAnchors,
+    noteModel,
+    noteApprovals,
     canSteer: (chatId: string): boolean =>
       steeringByChat.get(chatId)?.isOpen() === true,
     steer: (id: string) => {

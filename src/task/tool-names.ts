@@ -13,6 +13,7 @@ export const TASK_TOOL_NAMES = {
   listEvaluationCases: toolName("list_evaluation_cases"),
   getEvaluationCase: toolName("get_evaluation_case"),
   previewEvaluationCase: toolName("preview_evaluation_case"),
+  deleteEvaluationCase: toolName("delete_evaluation_case"),
   saveEvaluationCase: toolName("save_evaluation_case"),
   startThread: toolName("start_thread"),
   sendToThread: toolName("send_to_thread"),
@@ -80,6 +81,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "評価ケースを読む";
     case TASK_TOOL_NAMES.previewEvaluationCase:
       return "評価ケースの置き換え候補を確認する";
+    case TASK_TOOL_NAMES.deleteEvaluationCase:
+      return "評価ケースと実行記録を削除する";
     case TASK_TOOL_NAMES.saveEvaluationCase:
       return "評価ケースを保存する";
     case TASK_TOOL_NAMES.startThread:

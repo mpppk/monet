@@ -1,7 +1,10 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
-import { Bot, Check, Cpu, RotateCcw } from "lucide-react";
+import { Bot, Check, Cpu, RotateCcw, Zap } from "lucide-react";
 import type { AgentStatuses } from "../../agents/status.ts";
-import type { AgentDefaults } from "../../chat/chat-defaults.ts";
+import {
+  type AgentDefaults,
+  modelSupportsFastMode,
+} from "../../chat/chat-defaults.ts";
 import type { AgentId } from "../../db/schema.ts";
 import { AGENT_NAMES, agentStatusOf, modelsOfAgent } from "./agent-picker.tsx";
 import type { CommandItem } from "./command-palette.tsx";
@@ -14,16 +17,25 @@ const modelName = (models: readonly ModelInfo[], model: string): string =>
   models.find((m) => m.value === model)?.displayName ??
   (model === "default" ? "既定のモデル" : model);
 
-/** 「Codex / GPT-6.2 Astra（effort: 高）」のような、AI とモデルの表示。 */
+/** 「Codex / GPT-6.2 Astra（effort: 高・Fast）」のような、AI とモデルの表示。 */
 export const agentDefaultsLabel = (
   defaults: AgentDefaults,
   agents: AgentStatuses | undefined,
   claudeModels: ModelInfo[],
-): string =>
-  `${AGENT_NAMES[defaults.agent]} / ${modelName(
+): string => {
+  const details = [
+    ...(defaults.effort === null
+      ? []
+      : [`effort: ${EFFORT_LABELS[defaults.effort]}`]),
+    ...(defaults.agent === "codex" && defaults.fastMode === true
+      ? ["Fast"]
+      : []),
+  ];
+  return `${AGENT_NAMES[defaults.agent]} / ${modelName(
     modelsOfAgent(agents, defaults.agent, claudeModels),
     defaults.model,
-  )}${defaults.effort === null ? "" : `（effort: ${EFFORT_LABELS[defaults.effort]}）`}`;
+  )}${details.length === 0 ? "" : `（${details.join("・")}）`}`;
+};
 
 /**
  * コマンドパレットの「デフォルトで使うAI・モデルを設定」（#554）。AI を選んでから、その AI のモデルを選ぶ。
@@ -65,6 +77,9 @@ export const agentDefaultsCommand = ({
       "model",
       "agent",
       "default",
+      "fast",
+      "Fast",
+      "高速",
     ],
     icon: <Bot />,
     submenu: {
@@ -81,7 +96,10 @@ export const agentDefaultsCommand = ({
                 ? "状態を確認中"
                 : undefined;
           // Claude Code のモデル一覧をまだ取れていなければ、既定のモデルだけ選べるようにする
-          const choices: readonly Pick<ModelInfo, "value" | "displayName">[] =
+          const choices: readonly Pick<
+            ModelInfo,
+            "value" | "displayName" | "supportsFastMode"
+          >[] =
             models.length > 0
               ? models
               : agent === "claude-code"
@@ -104,6 +122,72 @@ export const agentDefaultsCommand = ({
                     items: choices.map((model): CommandItem => {
                       const selected =
                         isCurrent && model.value === current.model;
+                      const currentFastMode =
+                        selected && current.fastMode === true;
+                      const effort = selected ? current.effort : null;
+                      if (agent === "codex" && modelSupportsFastMode(model)) {
+                        return {
+                          id: `agent-defaults:${agent}:${model.value}`,
+                          label: model.displayName,
+                          detail: selected
+                            ? currentFastMode
+                              ? "現在の設定（Fast）"
+                              : "現在の設定（標準）"
+                            : undefined,
+                          keywords: [model.value, "fast", "Fast"],
+                          icon: selected ? <Check /> : <Cpu />,
+                          submenu: {
+                            placeholder: "速度を選択（標準 / Fast）",
+                            items: [
+                              {
+                                id: `agent-defaults:${agent}:${model.value}:standard`,
+                                label: "標準",
+                                detail:
+                                  selected && !currentFastMode
+                                    ? "現在の設定"
+                                    : "Fast モードを使わない",
+                                keywords: ["標準", "standard", "off", "オフ"],
+                                icon:
+                                  selected && !currentFastMode ? (
+                                    <Check />
+                                  ) : (
+                                    <Cpu />
+                                  ),
+                                run: () =>
+                                  onChoose({
+                                    agent,
+                                    model: model.value,
+                                    effort,
+                                    fastMode: false,
+                                  }),
+                              },
+                              {
+                                id: `agent-defaults:${agent}:${model.value}:fast`,
+                                label: "Fast モード",
+                                detail: currentFastMode
+                                  ? "現在の設定"
+                                  : "より速く回答します（利用枠の消費が増えます）",
+                                keywords: [
+                                  "fast",
+                                  "Fast",
+                                  "高速",
+                                  "on",
+                                  "オン",
+                                ],
+                                icon: currentFastMode ? <Check /> : <Zap />,
+                                run: () =>
+                                  onChoose({
+                                    agent,
+                                    model: model.value,
+                                    effort,
+                                    fastMode: true,
+                                  }),
+                              },
+                            ],
+                          },
+                          run: () => {},
+                        };
+                      }
                       return {
                         id: `agent-defaults:${agent}:${model.value}`,
                         label: model.displayName,
@@ -115,7 +199,7 @@ export const agentDefaultsCommand = ({
                             agent,
                             model: model.value,
                             // 同じモデルを選び直したときは effort を残す。モデルを変えたら既定の effort
-                            effort: selected ? current.effort : null,
+                            effort,
                           }),
                       };
                     }),

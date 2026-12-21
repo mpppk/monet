@@ -149,7 +149,7 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   });
   const graphPane = page.getByRole("region", { name: "分岐・経路グラフ" });
   const graphList = graphPane.getByRole("list", { name: "経路のグラフ" });
-  const preview = main.locator("[data-graph-preview]");
+  const preview = page.locator("[data-graph-preview]");
   const backToListButton = graphPane.getByRole("button", {
     name: "スレッド一覧に戻る",
   });
@@ -290,7 +290,7 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(preview).toContainText("認可 で使う権限のまとまり。");
 
   // マウスをグラフ領域の外へ離すとプレビューが消え、元の会話と入力中の下書きがそのまま残る
-  await page.mouse.move(700, 200);
+  await page.mouse.move(5, 5);
   await expect(preview).toHaveCount(0);
   await expect(page).toHaveURL(branchAChildUrl);
   await expect(composer).toHaveValue("入力中の下書きを失わない");
@@ -319,7 +319,11 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
 
   // クリック後も左ペインはグラフを表示したまま、現在地表示が移動先へ追従する
-  await branchANode.click();
+  await branchANode.hover();
+  const jump = preview.getByRole("button", { name: /クリックで移動/ });
+  await jump.hover();
+  await page.waitForTimeout(400);
+  await jump.click();
   await expect(graphPane).toBeVisible();
   await expect(preview).toHaveCount(0);
   await expect(page).toHaveURL(branchAUrl);
@@ -346,6 +350,21 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
     notes.last().getByRole("heading", { name: "ロール", level: 2 }),
   ).toBeVisible();
   await expect(hiddenWikiRoll).toHaveAttribute("aria-current", "location");
+
+  // 右端にスクロールしていてもプレビューはパネル全体を覆い、離れると元の位置に戻る（#895）。
+  const stack = page.locator("[data-column-stack]").first();
+  const offset = await stack.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+    return el.scrollLeft;
+  });
+  expect(offset).toBeGreaterThan(0);
+  await rootNode.hover();
+  await expect(preview).toContainText("認可 の方式を比べて");
+  expect(await preview.boundingBox()).toEqual(await stack.boundingBox());
+  await page.mouse.move(5, 5);
+  await expect(preview).toHaveCount(0);
+  expect(await stack.evaluate((el) => el.scrollLeft)).toBe(offset);
+  await expect(notes).toHaveCount(2);
 
   // ヘッダーの「スレッド一覧に戻る」で通常の左ペインへ戻せる
   await backToListButton.click();
@@ -428,9 +447,42 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(rootNode).toHaveCount(1);
   await expect(branchAChildNode).toHaveCount(0);
   await allThreads.check();
+  const threadOrder = () =>
+    rootNode.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("data-graph-node")),
+    );
+  await expect(rootNode).toHaveCount(2);
+  const beforeSelection = await threadOrder();
   await branchAChildNode.click();
   await expect(page).toHaveURL(branchAChildUrl);
   await expect(graphPane).toBeVisible();
+  await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
+  await expect.poll(threadOrder).toEqual(beforeSelection);
+
+  // グラフから親だけをアーカイブしても、閲覧中の子はそのまま残る（#976）。
+  await graphPane
+    .getByRole("button", { name: /この分岐をアーカイブ（分岐Aの方針/ })
+    .click();
+  await expect(branchANode).toContainText("アーカイブ済み");
+  await expect(page).toHaveURL(branchAChildUrl);
+  await graphPane
+    .getByRole("button", { name: /この分岐を復元（分岐Aの方針/ })
+    .click();
+  await expect(branchANode).not.toContainText("アーカイブ済み");
+  await graphPane
+    .getByRole("button", {
+      name: /このスレッドをアーカイブ（別のスレッドの質問/,
+    })
+    .click();
+  await expect(rootNode).toHaveCount(1);
+  await expect(page).toHaveURL(branchAChildUrl);
+  if (!(await showArchived.isVisible())) await filterButton.click();
+  await showArchived.check();
+  await graphPane
+    .getByRole("button", { name: /このスレッドを復元（別のスレッドの質問/ })
+    .click();
+  await showArchived.uncheck();
+  await expect(rootNode).toHaveCount(2);
 
   // 分岐と別スレッドをアーカイブし、デフォルトでは非表示・チェックで表示されることを確認する
   await branchMenuTrigger.click();
@@ -467,4 +519,196 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   ).toContainText("アーカイブ済み");
   await expect(branchAChildNode).toBeVisible();
   await expect(branchAChildNode).toContainText("アーカイブ済み");
+});
+
+test("引用を保って初回から別の AI に分岐し、親は元の AI のまま（#872）", async ({
+  page,
+}) => {
+  await page.goto("/#token=e2e-token");
+  const row = page.locator("li[data-unassigned] > div.group");
+  await row.hover();
+  await row.getByRole("button", { name: "未所属に新しいスレッド" }).click();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill("合言葉は青い灯台です");
+  await box.press("Enter");
+  await expect(main.getByText("了解: 合言葉は青い灯台です")).toBeVisible();
+  await askSelectionIn(main);
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("引き継いだ合言葉を確認");
+  const picker = side.getByRole("combobox", { name: "AI", exact: true });
+  await picker.selectOption("codex");
+  await expect(picker).toHaveValue("codex");
+  await expect(input).toHaveValue("引き継いだ合言葉を確認");
+  await expect(side.locator("blockquote")).toContainText("青い灯台");
+  await input.press("Enter");
+  await expect(
+    side.getByText("新しいセッションに青い灯台を引き継ぎました。"),
+  ).toBeVisible();
+  await expect(picker).toHaveValue("codex");
+  await expect(
+    main.getByRole("combobox", { name: "AI", exact: true }),
+  ).toHaveValue("claude-code");
+});
+
+test("全スレッドを表示中のグラフからタスクのスレッドを追加・再利用する（#897）", async ({
+  page,
+}) => {
+  const post = async (path: string, json: Record<string, unknown>) => {
+    const response = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  const task = await post("tasks/create", { name: "設計" });
+  const chat = await post("chats/create", { taskId: task.id });
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("検討事項");
+  await composer.press("Enter");
+  await expect(page.locator("[data-assistant-message]").last()).toContainText(
+    "検討事項",
+  );
+  const open = page.getByRole("button", { name: "分岐・経路グラフに切り替え" });
+  const pane = page.getByRole("region", { name: "分岐・経路グラフ" });
+  const add = pane.getByRole("button", { name: "スレッドを追加" });
+  await open.click();
+  await pane.getByRole("button", { name: "表示フィルタ" }).click();
+  const all = pane.getByRole("checkbox", { name: "タスクの全スレッドを表示" });
+  await all.uncheck();
+  await expect(add).toHaveCount(0);
+  await all.check();
+  await add.click();
+  await expect(pane).toHaveCount(0);
+  await expect(page).not.toHaveURL(new RegExp(chat.id));
+  await expect(composer).toBeFocused();
+  const url = page.url();
+  const chats = await post("chats/list", {});
+  expect(chats).toContainEqual(
+    expect.objectContaining({ id: url.split("/c/")[1], taskId: task.id }),
+  );
+  await open.click();
+  await add.click();
+  await expect(pane).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(page).toHaveURL(url);
+  const unassigned = await post("chats/create", { taskId: null });
+  await page.goto(`/c/${unassigned.id}`);
+  await open.click();
+  await expect(pane).toBeVisible();
+  await expect(add).toHaveCount(0);
+});
+
+for (const scoped of [true, false]) {
+  const scope = scoped ? "タスク限定ノート" : "スレッド限定ノート";
+  test(`分岐・経路グラフで${scope}を作成する（#968）`, async ({ page }) => {
+    const post = async (path: string, json: Record<string, unknown>) =>
+      (
+        await (
+          await page.request.post("/orpc/" + path, {
+            headers: { Authorization: "Bearer e2e-token" },
+            data: { json },
+          })
+        ).json()
+      ).json;
+    const taskId = scoped
+      ? (await post("tasks/create", { name: "設計" })).id
+      : null;
+    const chat = await post("chats/create", { taskId });
+    await page.goto("/c/" + chat.id + "#token=e2e-token");
+    await page
+      .getByRole("button", { name: "分岐・経路グラフに切り替え" })
+      .click();
+    const graph = page.getByRole("region", { name: "分岐・経路グラフ" });
+    if (scoped) {
+      await graph.getByRole("button", { name: "表示フィルタ" }).click();
+      await graph
+        .getByRole("checkbox", { name: "タスクの全スレッドを表示" })
+        .uncheck();
+    }
+    const add = graph.getByRole("button", { name: "ノートを追加" });
+    await add.click();
+    const dialog = page.getByRole("dialog", { name: scope + "を追加" });
+    await dialog.getByRole("button", { name: "キャンセル" }).click();
+    const node = graph.locator('[data-graph-kind="wiki"]');
+    await expect(node).toHaveCount(0);
+    await add.click();
+    await dialog.getByLabel("ノートのタイトル").fill("作業記録");
+    await dialog.getByLabel("本文（Markdown）").fill("確認した内容");
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    const note = page.getByRole("complementary", { name: "ノート" });
+    await expect(note).toContainText(scope);
+    await expect(note).toContainText("確認した内容");
+    await expect(node).toContainText("作業記録");
+    await note.getByRole("button", { name: "ノートを閉じる" }).click();
+    await node.click();
+    await expect(note).toContainText("確認した内容");
+  });
+}
+
+test("最近閉じたノートを1件だけ非表示にしてもタスク概要から開き直せる（#965）", async ({
+  page,
+}) => {
+  const post = async (path: string, json: Record<string, unknown>) =>
+    (
+      await (
+        await page.request.post(`/orpc/${path}`, {
+          headers: { Authorization: "Bearer e2e-token" },
+          data: { json },
+        })
+      ).json()
+    ).json;
+  const { id: taskId } = await post("tasks/create", { name: "植物の観察" });
+  const chat = await post("chats/create", { taskId });
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const open = button("分岐・経路グラフに切り替え");
+  await open.click();
+  await button("表示フィルタ").click();
+  await page
+    .getByRole("checkbox", { name: "タスクの全スレッドを表示" })
+    .uncheck();
+  await button("表示フィルタ").click();
+
+  const note = page.getByRole("complementary", { name: "ノート" });
+  const nodes = page.locator('[data-graph-kind="wiki"]');
+  for (const [title, body] of [
+    ["観察記録", "新芽が出た。"],
+    ["作業メモ", "観察記録 を確認する。"],
+  ] as const) {
+    await button("ノートを追加").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("ノートのタイトル").fill(title);
+    await dialog.getByLabel("本文（Markdown）").fill(body);
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(note).toContainText(body);
+    await button("ノートを閉じる").click();
+  }
+  await expect(nodes).toHaveCount(2);
+  await page
+    .getByRole("button", { name: /観察記録.*を履歴から非表示/ })
+    .click();
+  await expect(note).toHaveCount(0);
+  await expect(nodes).toHaveCount(1);
+  await button("スレッド一覧に戻る").click();
+  await open.click();
+  await expect(nodes).toHaveCount(1);
+  await expect(nodes).toContainText("作業メモ");
+  await nodes.click();
+  await expect(note).toContainText("観察記録 を確認する。");
+  await page.goto(`/t/${taskId}`);
+  await page
+    .getByRole("button", { name: /観察記録/ })
+    .first()
+    .click();
+  await expect(note.last()).toContainText("新芽が出た。");
 });

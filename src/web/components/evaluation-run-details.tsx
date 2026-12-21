@@ -1,22 +1,36 @@
 import { useEffect, useState } from "react";
 import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
+import type { Evaluator } from "../../chat/evaluator-config.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { TrialGrades } from "./evaluators.tsx";
 import { Button } from "./ui/button.tsx";
-import { Dialog } from "./ui/dialog.tsx";
 
 type EvaluationApi = ApiClient["evaluationCases"];
 type History = Awaited<ReturnType<EvaluationApi["runs"]>>;
 type Case = Awaited<ReturnType<EvaluationApi["list"]>>[number];
 
 export const EvaluationRunDetails = ({
+  batchId,
+  trialId,
+  onOpenSource,
   api,
   item,
+  onEdit,
+  evaluators,
+  editEvaluator,
   onClose,
 }: {
+  batchId?: string | undefined;
+  trialId?: string | undefined;
+  onOpenSource: (chatId: string, answerId: string) => void;
   api: EvaluationApi;
   item: Case;
+  onEdit: () => void;
+  evaluators: Evaluator[];
+  editEvaluator: (id: string) => void;
   onClose: () => void;
 }) => {
+  const [flagged, setFlagged] = useState<Set<string>>(new Set());
   const [history, setHistory] = useState<History>();
   const [error, setError] = useState<string>();
   const [count, setCount] = useState("3");
@@ -78,23 +92,74 @@ export const EvaluationRunDetails = ({
     started !== undefined && !history?.runs.some(({ id }) => id === started);
   const busy = starting || running || waiting;
   return (
-    <Dialog
-      open
-      title={item.name}
-      className="max-w-2xl"
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <p className="text-muted-foreground text-sm">{item.expected}</p>
+    <section aria-label={item.name} className="grid gap-3 break-words">
+      <h2 className="font-semibold">{item.name}</h2>
+      <p className="text-xs text-muted-foreground">
+        {item.agent} / {history?.model}
+      </p>
+      <div>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-medium">合格基準</h3>
+          <Button size="sm" variant="ghost" onClick={onEdit}>
+            合格基準を編集
+          </Button>
+        </div>
+        <p className="whitespace-pre-wrap text-muted-foreground text-sm">
+          {item.expected}
+        </p>
+      </div>
+      {history?.source === null ? (
+        <p className="text-sm text-muted-foreground">
+          元のスレッドまたは回答は削除されています。
+        </p>
+      ) : (
+        history?.source && (
+          <Button
+            variant="outline"
+            className="justify-self-start"
+            onClick={() => {
+              const source = history.source;
+              if (source) onOpenSource(source.chatId, source.answerId);
+            }}
+          >
+            元の回答を開く
+          </Button>
+        )
+      )}
       {history !== undefined && (
-        <details className="rounded-md border p-3 text-sm">
+        <details open={!!trialId} className="rounded-md border p-3 text-sm">
           <summary className="cursor-pointer">保存した質問と回答</summary>
+          {history.prior.length > 0 && (
+            <>
+              <p className="mt-2 font-medium">前の会話</p>
+              <pre className="whitespace-pre-wrap break-all">
+                {history.prior
+                  .map(
+                    (m) =>
+                      m.role +
+                      " ・ " +
+                      m.text +
+                      (m.tools.length
+                        ? "\n" + JSON.stringify(m.tools, null, 2)
+                        : ""),
+                  )
+                  .join("\n")}
+              </pre>
+            </>
+          )}
+          {history.questionTools.length > 0 && (
+            <>
+              <p className="mt-2 font-medium">ツールの結果</p>
+              <pre className="whitespace-pre-wrap break-all">
+                {JSON.stringify(history.questionTools, null, 2)}
+              </pre>
+            </>
+          )}
           <p className="mt-2 font-medium">質問</p>
           <p className="break-words whitespace-pre-wrap">{history.question}</p>
           <p className="mt-2 font-medium">修正前の回答</p>
           <p className="break-words whitespace-pre-wrap">
-            {history.originalAnswer}
+            {history.originalAnswer || "なし（期待値で採点）"}
           </p>
         </details>
       )}
@@ -150,7 +215,12 @@ export const EvaluationRunDetails = ({
           </ul>
         </details>
       )}
-      {supportsEvaluationReplay(item.agent) ? (
+      {item.agent === "claude-code" && (
+        <p className="text-xs text-muted-foreground">
+          再実行すると Claude Code にも試行の履歴が残ります。
+        </p>
+      )}
+      {history === undefined ? null : supportsEvaluationReplay(item.agent) ? (
         <form
           className="flex items-end gap-2"
           onSubmit={(event) => {
@@ -170,13 +240,16 @@ export const EvaluationRunDetails = ({
               onChange={(event) => setCount(event.target.value)}
             />
           </label>
+          <p className="text-muted-foreground text-xs self-center">
+            回答 {Number(count)} 回・採点 {Number(count)} 回
+          </p>
           <Button type="submit" disabled={busy}>
             {busy ? "再実行中…" : "再実行"}
           </Button>
         </form>
       ) : (
         <p className="text-muted-foreground text-sm">
-          再実行は Claude Code と GitHub Copilot の会話に対応しています。
+          再実行は Claude Code、Codex、GitHub Copilot の会話に対応しています。
         </p>
       )}
       {error !== undefined && (
@@ -194,70 +267,170 @@ export const EvaluationRunDetails = ({
       )}
       {(history?.runs.length ?? 0) > 0 && (
         <ol aria-label="実行履歴" className="grid gap-2">
-          {history?.runs.map((run) => {
-            const passed = run.attempts.filter(
-              (attempt) => "passed" in attempt && attempt.passed,
-            ).length;
-            const errors = run.attempts.filter(
-              (attempt) => "error" in attempt,
-            ).length;
-            return (
-              <li key={run.id} className="rounded-md border p-3 text-sm">
-                <div className="flex flex-wrap justify-between gap-2">
-                  <time dateTime={run.createdAt.toISOString()}>
-                    {run.createdAt.toLocaleString()}
-                  </time>
-                  <span role="status" className="font-medium">
-                    {passed} / {run.requested} 件合格
-                    {run.status === "running"
-                      ? "（再実行中）"
-                      : run.status === "interrupted"
-                        ? "（中断）"
-                        : ""}
-                  </span>
-                </div>
-                <p className="text-muted-foreground">
-                  コミット{" "}
-                  {run.gitCommit === null ? (
-                    "不明"
-                  ) : (
-                    <code title={run.gitCommit}>
-                      {run.gitCommit.slice(0, 12)}
-                    </code>
-                  )}
-                  {errors > 0 && ` ・ エラー ${errors} 件`}
-                </p>
-                {run.expected !== item.expected && (
-                  <p className="mt-1 text-muted-foreground">
-                    実行時の評価基準 {run.expected}
-                  </p>
-                )}
-                {run.attempts.map((attempt, index) => (
-                  <details key={attempt.id} className="mt-2 border-t pt-2">
-                    <summary className="cursor-pointer">
-                      再実行 {index + 1} ・{" "}
-                      {"error" in attempt
-                        ? "エラー"
-                        : attempt.passed
-                          ? "合格"
-                          : "不合格"}
-                    </summary>
-                    <p className="mt-2 break-words whitespace-pre-wrap">
-                      {"error" in attempt ? attempt.error : attempt.reason}
-                    </p>
-                    {attempt.answer !== "" && (
-                      <>
-                        <p className="mt-2 font-medium">回答</p>
-                        <p className="break-words whitespace-pre-wrap">
-                          {attempt.answer}
-                        </p>
-                      </>
+          {history?.runs
+            .filter((run) => !batchId || started || run.batchId === batchId)
+            .map((run) => {
+              const passed = run.attempts.filter(
+                (attempt) => "passed" in attempt && attempt.passed,
+              ).length;
+              const errors = run.attempts.filter(
+                (attempt) => "error" in attempt,
+              ).length;
+              return (
+                <li key={run.id} className="rounded-md border p-3 text-sm">
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <time dateTime={run.createdAt.toISOString()}>
+                      {run.createdAt.toLocaleString()}
+                    </time>
+                    <span role="status" className="font-medium">
+                      {passed} / {run.requested} 件合格
+                      {run.status === "running"
+                        ? "（再実行中）"
+                        : run.status === "interrupted"
+                          ? "（中断）"
+                          : ""}
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground">
+                    コミット{" "}
+                    {run.gitCommit === null ? (
+                      "不明"
+                    ) : (
+                      <code title={run.gitCommit}>
+                        {run.gitCommit.slice(0, 12)}
+                      </code>
                     )}
-                  </details>
-                ))}
-              </li>
-            );
-          })}
+                    {errors > 0 && ` ・ エラー ${errors} 件`}
+                  </p>
+                  <p className="text-muted-foreground">
+                    採点 {run.judgeAgent} / {run.judgeModel}
+                  </p>
+                  {run.expected !== item.expected && (
+                    <p className="mt-1 text-muted-foreground">
+                      実行時の評価基準 {run.expected}
+                    </p>
+                  )}
+                  {run.attempts.map((attempt, index) => {
+                    if (trialId && attempt.id !== trialId && !started)
+                      return null;
+                    const trial = history.trialDetails.find(
+                      (t) => t.id === attempt.id,
+                    );
+                    return (
+                      <details
+                        open={!!batchId}
+                        key={attempt.id}
+                        className="mt-2 border-t pt-2"
+                      >
+                        <summary className="cursor-pointer">
+                          再実行 {index + 1} ・{" "}
+                          {"error" in attempt
+                            ? "エラー"
+                            : attempt.passed
+                              ? "合格"
+                              : "不合格"}
+                        </summary>
+                        <p className="mt-2 break-words whitespace-pre-wrap">
+                          {"error" in attempt ? (
+                            attempt.error
+                          ) : (
+                            <>
+                              {attempt.llmPassed !== undefined && (
+                                <strong>
+                                  LLM の採点{" "}
+                                  {attempt.llmPassed ? "合格" : "不合格"} ・{" "}
+                                </strong>
+                              )}
+                              {attempt.reason}
+                            </>
+                          )}
+                        </p>
+                        {"toolChecks" in attempt &&
+                          attempt.toolChecks?.map((check, i) => (
+                            <p
+                              // biome-ignore lint/suspicious/noArrayIndexKey: 保存済みの試行は条件の順序が変わらない
+                              key={`${check.name}-${i}`}
+                              className="mt-1 break-all"
+                            >
+                              必須条件 {i + 1} ・{" "}
+                              {check.passed ? "合格" : "不合格"} ・{" "}
+                              <code>
+                                {check.name}
+                                {check.match === "name"
+                                  ? "（名前だけ）"
+                                  : check.match === "fields"
+                                    ? ` ${JSON.stringify(check.input)}（項目: ${check.matchFields?.join(", ") ?? ""}）`
+                                    : ` ${JSON.stringify(check.input)}`}
+                              </code>{" "}
+                              ・ {check.reason}
+                            </p>
+                          ))}
+                        {attempt.answer !== "" && (
+                          <>
+                            <p className="mt-2 font-medium">回答</p>
+                            <p className="break-words whitespace-pre-wrap">
+                              {attempt.answer}
+                            </p>
+                          </>
+                        )}
+                        {trial && attempt.answer && (
+                          <TrialGrades
+                            api={api}
+                            caseId={item.id}
+                            attemptId={trial.id}
+                            grades={trial.grades}
+                            evaluators={evaluators}
+                            edit={editEvaluator}
+                          />
+                        )}
+                        {trial && !trialId && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={trial.flagged || flagged.has(trial.id)}
+                            onClick={async () => {
+                              try {
+                                await api.flag({ attemptId: trial.id });
+                                setFlagged((old) => new Set(old).add(trial.id));
+                              } catch {
+                                setError("レビューに登録できませんでした。");
+                              }
+                            }}
+                          >
+                            {trial.flagged || flagged.has(trial.id)
+                              ? "レビューに登録済み"
+                              : "レビューに登録"}
+                          </Button>
+                        )}
+                        {trial && (
+                          <>
+                            <p className="my-2 text-xs text-muted-foreground">
+                              {trial.agent} / {trial.model} ・ 所要時間{" "}
+                              {trial.durationMs == null
+                                ? "未取得"
+                                : trial.durationMs + " ms"}{" "}
+                              ・ 回答費用{" "}
+                              {trial.usage?.costUsd == null
+                                ? "未取得"
+                                : "$" + trial.usage.costUsd}
+                            </p>
+                            <p>ツール呼び出し {trial.toolCalls.length} 件</p>
+                            {trial.toolCalls.length > 0 && (
+                              <pre className="whitespace-pre-wrap break-all bg-muted text-xs rounded-md p-2">
+                                {JSON.stringify(trial.toolCalls, null, 2)}
+                              </pre>
+                            )}
+                          </>
+                        )}
+                        {trial && (
+                          <TrialChat trial={trial} api={api} caseId={item.id} />
+                        )}
+                      </details>
+                    );
+                  })}
+                </li>
+              );
+            })}
         </ol>
       )}
       <Button
@@ -268,6 +441,113 @@ export const EvaluationRunDetails = ({
       >
         一覧に戻る
       </Button>
-    </Dialog>
+    </section>
   );
 };
+
+function TrialChat({
+  trial,
+  caseId,
+  api,
+}: {
+  trial: History["trialDetails"][number];
+  caseId: string;
+  api: EvaluationApi;
+}) {
+  const [open, setOpen] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [turns, setTurns] = useState(trial.followups);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  if (trial.agent !== "claude-code")
+    return (
+      <p className="mt-2 text-muted-foreground">
+        この AI の試行には、まだ質問できません。
+      </p>
+    );
+  if (!trial.canResume)
+    return (
+      <p className="mt-2 text-muted-foreground">
+        この試行には再開できるセッションがありません。
+      </p>
+    );
+  const send = async () => {
+    if (pending || !question.trim()) return;
+    setError(undefined);
+    setPending(true);
+    try {
+      setTurns(await api.ask({ caseId, attemptId: trial.id, question }));
+      setQuestion("");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "質問を送れませんでした。",
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <section
+      aria-label="試行への質問"
+      className="mt-3 grid gap-3 rounded border p-3"
+    >
+      <Button
+        size="sm"
+        variant="outline"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? "質問を閉じる" : "この試行に質問"}
+      </Button>
+      {open && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            記録した結果と作業ディレクトリの読み取りだけを許可します。質問と回答はこの試行と
+            Claude Code の履歴に残ります。
+          </p>
+          {turns.map((turn, index) => (
+            <div
+              className="grid gap-2 whitespace-pre-wrap break-words"
+              // biome-ignore lint/suspicious/noArrayIndexKey: 保存順で追記する会話
+              key={index}
+            >
+              <p className="ml-4 rounded-md bg-muted p-2">{turn.question}</p>
+              <p>{turn.answer}</p>
+            </div>
+          ))}
+          <form
+            className="grid gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send();
+            }}
+          >
+            <textarea
+              autoComplete="off"
+              rows={3}
+              className="rounded-md border p-2"
+              aria-label="試行について質問"
+              placeholder="どの手順を参考にしましたか？"
+              value={question}
+              disabled={pending}
+              maxLength={10000}
+              onChange={(e) => setQuestion(e.target.value)}
+            />
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
+            <Button
+              size="sm"
+              type="submit"
+              disabled={!question.trim() || pending}
+            >
+              {pending ? "回答を待っています…" : "質問を送信"}
+            </Button>
+          </form>
+        </>
+      )}
+    </section>
+  );
+}

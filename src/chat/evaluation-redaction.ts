@@ -66,6 +66,7 @@ const letters = (index: number) => {
 export const suggestEvaluationReplacements = async (
   content: EvaluationJson,
   generate: (prompt: string) => Promise<string>,
+  onLimit?: () => void,
 ) => {
   const strings = stringsOf(content);
   const source = strings.join("\n");
@@ -75,8 +76,12 @@ export const suggestEvaluationReplacements = async (
     dummy: (index: number) => string,
   ) => {
     let index = 0;
-    for (const value of values) {
-      if (!replacements.has(value)) replacements.set(value, dummy(index++));
+    for (const value of new Set(values)) {
+      if (replacements.has(value)) continue;
+      let candidate = dummy(index++);
+      if (value === candidate) continue;
+      while (source.includes(candidate)) candidate = dummy(index++);
+      replacements.set(value, candidate);
     }
   };
   addMatches(
@@ -109,13 +114,23 @@ export const suggestEvaluationReplacements = async (
     dummy,
   }));
   const normalized = strings.map(normalizeInlineMarkdown);
-  const prompt = JSON.stringify(createEvaluationRedactor(known)(content));
-  const json = (await generate(prompt))
-    .trim()
-    .replace(/^```(?:json)?\s*|\s*```$/gi, "");
-  const parsed = entities.parse(JSON.parse(json));
+  const safe = Array.from(
+    stringsOf(createEvaluationRedactor(known)(content)).join("\n"),
+  );
+  const found: z.infer<typeof entities>["entities"] = [];
+  // 語句が境界にかかっても抽出できるように、隣り合う範囲を重ねる。
+  for (let i = 0; i < safe.length; i += 7800) {
+    const prompt = JSON.stringify({ text: safe.slice(i, i + 8000).join("") });
+    const json = (await generate(prompt))
+      .trim()
+      .replace(/^```(?:json)?\s*|\s*```$/gi, "");
+    const batch = entities.parse(JSON.parse(json)).entities;
+    if (batch.length === 200) onLimit?.();
+    found.push(...batch);
+    if (i + 8000 >= safe.length) break;
+  }
   for (const kind of Object.keys(categories) as (keyof typeof categories)[]) {
-    const matches = parsed.entities
+    const matches = found
       .filter((entity) => entity.kind === kind)
       .map(({ value }) => value)
       .map(normalizeInlineMarkdown)

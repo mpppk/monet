@@ -43,6 +43,7 @@ import {
 import {
   branchSummaryOf,
   isBranchSummaryMessage,
+  mergeReceiptOf,
 } from "../../chat/branch-summary.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
@@ -64,6 +65,7 @@ import {
 import { SLEEP_CONTINUE_PROMPT } from "../../chat/sleep-interruption.ts";
 import { isThreadNoteMessage, threadNoteOf } from "../../chat/thread-note.ts";
 import { startsWithUrl } from "../../chat/title.ts";
+import { visualizationOf } from "../../chat/visualization.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
@@ -100,8 +102,10 @@ import { chatDraftKey } from "../lib/composer-drafts.ts";
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
+import { rememberView } from "../lib/last-view.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
 import { linkify } from "../lib/linkify.ts";
+import { registerNoteModel } from "../lib/note-model.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { estimatePromptCache } from "../lib/prompt-cache.ts";
@@ -111,7 +115,7 @@ import {
 } from "../lib/quote-highlight.ts";
 import { findQuoteRange, wholeAnswerRange } from "../lib/quote-range.ts";
 import { pendingTermId } from "../lib/rehype-wiki-terms.ts";
-import { pathForWiki } from "../lib/route.ts";
+import { pathForChat, pathForWiki } from "../lib/route.ts";
 import {
   SLACK_SEND_REQUEST,
   type SlackDraft,
@@ -127,6 +131,7 @@ import { cn } from "../lib/utils.ts";
 import {
   AGENT_NAMES,
   AgentPicker,
+  type AgentRunSettings,
   AgentUnavailableNotice,
   agentStatusOf,
   firstSettingsOfAgent,
@@ -144,12 +149,13 @@ import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
-import { EvaluationCaseEditor } from "./evaluation-cases.tsx";
+import { EvaluationCaseEditor, ThreadProposals } from "./evaluation-cases.tsx";
 import { GeminiItem } from "./gemini-item.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
 import { MergeBranchDialog } from "./merge-branch-dialog.tsx";
 import { imagePartsOf, MessageImages } from "./message-images.tsx";
 import { ModelPicker } from "./model-picker.tsx";
+import { NoteApprovals } from "./note-approvals.tsx";
 import { PromptCacheTimer } from "./prompt-cache-timer.tsx";
 import { QuestionCard } from "./question-card.tsx";
 import { QueuePanel, type QueueState } from "./queue-panel.tsx";
@@ -182,6 +188,7 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
+import { VisualizationCard } from "./visualization-card.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436・#494）。 */
@@ -658,6 +665,8 @@ const MessageView = ({
   /** Slack の下書きツールの結果（#477）。下書きのカードにするものだけ。 */
   const slackDraftPart = (part: (typeof message.parts)[number]) =>
     part.type === "dynamic-tool" ? slackDraftOf(part) : undefined;
+  const visualizationPart = (part: (typeof message.parts)[number]) =>
+    part.type === "dynamic-tool" ? visualizationOf(part) : undefined;
   const slackDraftCard = (part: DynamicToolUIPart, draft: SlackDraft) => (
     <SlackDraftCard
       key={part.toolCallId}
@@ -711,6 +720,9 @@ const MessageView = ({
           />
         );
       case "dynamic-tool": {
+        const visual = visualizationPart(part);
+        if (visual !== undefined)
+          return <VisualizationCard key={part.toolCallId} data={visual} />;
         const draft = inWork ? undefined : slackDraftOf(part);
         return draft === undefined ? (
           <ToolCard key={part.toolCallId} part={part} />
@@ -783,7 +795,9 @@ const MessageView = ({
   // 思考・ツールの実行が続くところは、1 つの「手順」にまとめて開閉できるようにする
   // Slack の下書き（#477）は手順にまとめず、カードとして見えるところに出す
   const isStepPart = (part: (typeof message.parts)[number]) =>
-    (part.type === "dynamic-tool" && slackDraftPart(part) === undefined) ||
+    (part.type === "dynamic-tool" &&
+      slackDraftPart(part) === undefined &&
+      visualizationPart(part) === undefined) ||
     (part.type === "reasoning" &&
       (part.text.trim() !== "" || (streaming && part.state === "streaming")));
   const isRepresentedInPlan = (part: (typeof message.parts)[number]) =>
@@ -853,9 +867,14 @@ const MessageView = ({
   };
   // 正常に終わった回答は、途中のコメントとツールの実行を「作業の経過」に畳み、最終回答を出す（#300）
   const hasSteering = message.parts.some((part) => part.type === "data-steer");
+  // 図の直前の説明を「作業の経過」に入れると、完了後に図と本文の順序が失われる。
+  const hasVisualization = message.parts.some(
+    (part) => visualizationPart(part) !== undefined,
+  );
   const finalStart = finalAnswerStart(
     message.parts,
-    !hasSteering &&
+    !hasVisualization &&
+      !hasSteering &&
       !streaming &&
       !interrupted &&
       message.metadata?.aborted !== true,
@@ -1593,10 +1612,7 @@ export const ChatView = ({
     target === "claude-code" || chatDefaults.agentDefaults?.agent === target;
   /** 選ぼうとした AI が使えなかったとき、その理由を出す。 */
   const [unavailableAgent, setUnavailableAgent] = useState<AgentId>();
-  const [settings, setSettings] = useState<{
-    model: string;
-    effort: Effort | null;
-  }>(() =>
+  const [settings, setSettings] = useState<AgentRunSettings>(() =>
     fresh && usesDefaults(chat.agent)
       ? firstSettingsOfAgent(
           agents,
@@ -1605,13 +1621,21 @@ export const ChatView = ({
           models,
           chatDefaults.agentDefaults,
         )
-      : { model: chat.model, effort: (chat.effort as Effort | null) ?? null },
+      : {
+          model: chat.model,
+          effort: (chat.effort as Effort | null) ?? null,
+          fastMode: chat.agent === "codex" && chat.fastMode,
+        },
   );
   /** この会話で利用者がモデルか effort を選んだか。選んだら初期値で上書きしない。 */
   const pickedSettings = useRef(false);
   // transport は作り直さず、送信時に最新の設定を読む
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  useEffect(
+    () => registerNoteModel(chat.id, agent, settings.model),
+    [chat.id, agent, settings.model],
+  );
   /** 選択範囲から AI で作っている最中のページの語句。 */
   const [generatingTerms, setGeneratingTerms] = useState<string[]>([]);
   /** ページ作成の結果（すでにある・失敗）を、元の回答の下に少しのあいだ出す。 */
@@ -1833,8 +1857,9 @@ export const ChatView = ({
     setSettings({
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
+      fastMode: chat.agent === "codex" && chat.fastMode,
     });
-  }, [fresh, chat.agent, chat.model, chat.effort]);
+  }, [fresh, chat.agent, chat.model, chat.effort, chat.fastMode]);
   const [switchingAgent, setSwitchingAgent] = useState(false);
   const [agentWarning, setAgentWarning] = useState<{
     next: AgentId;
@@ -2119,6 +2144,7 @@ export const ChatView = ({
     setGeneratingTerms((current) => [...current, term]);
     try {
       const { page, created } = await api.wiki.generate({
+        selection: { agent, model: settings.model },
         chatId: chat.id,
         messageId,
         term,
@@ -2236,6 +2262,10 @@ export const ChatView = ({
     });
   // コマンドパレットの「すべての回答を展開／折りたたむ」の対象として登録する（#285）
   const answerToggleKey = useId();
+  const activateChat = () => {
+    activateAnswerToggle(answerToggleKey);
+    rememberView(pathForChat(liveChat.id));
+  };
   const answerToggle = useRef<AnswerToggleTarget>({
     total: 0,
     openCount: 0,
@@ -2287,7 +2317,7 @@ export const ChatView = ({
     setBranchError(undefined);
     const branchId = crypto.randomUUID();
     try {
-      const { model, effort } = settingsRef.current;
+      const { model, effort, fastMode } = settingsRef.current;
       await api.chat.branch({
         parentId: chat.id,
         messageId: parentMessageId,
@@ -2295,6 +2325,7 @@ export const ChatView = ({
         message: { id: crypto.randomUUID(), role: "user", parts },
         model,
         ...(effort === undefined ? {} : { effort }),
+        ...(agent === "codex" ? { fastMode } : {}),
         ...(side ? { selectBranch: false } : {}),
       });
       cancelBranch();
@@ -2394,7 +2425,7 @@ export const ChatView = ({
     setBranchError(undefined);
     const branchId = crypto.randomUUID();
     try {
-      const { model, effort } = settingsRef.current;
+      const { model, effort, fastMode } = settingsRef.current;
       await api.chat.branch({
         parentId: chat.id,
         messageId: branchBase.id,
@@ -2407,6 +2438,7 @@ export const ChatView = ({
         },
         model,
         ...(effort === undefined ? {} : { effort }),
+        ...(agent === "codex" ? { fastMode } : {}),
       });
       // メインの会話と現在地（HEAD）はそのまま。回答はサイドチャットに出す
       options.onSent?.();
@@ -2702,6 +2734,11 @@ export const ChatView = ({
     observer.observe(questionEl);
     return () => observer.disconnect();
   }, [lastQuestionId, lastQuestionText, lastQuestionPartsCount]);
+  const retry =
+    busy && branchFrom === undefined && messages.at(-1)?.role === "assistant"
+      ? messages.at(-1)?.parts.findLast((p) => p.type === "data-retry-notice")
+          ?.data
+      : null;
   const generatingIds = new Set(
     busy && lastQuestionIndex >= 0
       ? messages.slice(lastQuestionIndex).map((message) => message.id)
@@ -2778,6 +2815,22 @@ export const ChatView = ({
   };
 
   /** 分岐から取り込んだ要約（#481）。取り込み元を開け、Claude に渡したかを出す。 */
+  const archiveMergedBranch = async (id: string) => {
+    setBranchError(undefined);
+    try {
+      if (onArchiveBranch) await onArchiveBranch(id, true);
+      else {
+        await api.chats.setBranchArchived({ id, archived: true });
+        onActivity?.();
+      }
+    } catch (error) {
+      setBranchError(
+        error instanceof Error
+          ? error.message
+          : "分岐をアーカイブできませんでした。",
+      );
+    }
+  };
   const renderBranchSummary = (message: ChatUIMessage, index: number) => {
     const question = geminiQuestionOf(message);
     if (question)
@@ -2820,6 +2873,45 @@ export const ChatView = ({
         />
       );
     }
+    const receipt = mergeReceiptOf(message.parts);
+    if (receipt) {
+      const target = branches.find(
+        (branch) => branch.id === receipt.targetChatId,
+      );
+      const open = onOpenChat ?? onSelectBranch;
+      return (
+        <section
+          aria-label="マージ記録"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed bg-muted/30 p-3 text-sm"
+        >
+          <GitMerge className="size-4" aria-hidden />
+          <span>
+            「{target ? branchLabel(target) : receipt.targetLabel}
+            」にマージしました。
+          </span>
+          {open && (side || target) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => open(receipt.targetChatId)}
+            >
+              取り込み先を開く
+            </Button>
+          )}
+          {receipt.sourceChatId === liveChat.id &&
+            liveChat.branchArchivedAt === null &&
+            !branchFrom && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void archiveMergedBranch(liveChat.id)}
+              >
+                この分岐をアーカイブ
+              </Button>
+            )}
+        </section>
+      );
+    }
     const data = branchSummaryOf(message.parts);
     if (data === undefined) return undefined;
     const source = branches.find((branch) => branch.id === data.sourceChatId);
@@ -2830,6 +2922,14 @@ export const ChatView = ({
     return (
       <BranchSummaryItem
         data={data}
+        onArchive={
+          source &&
+          source.parentId !== null &&
+          source.branchArchivedAt === null &&
+          !branchFrom
+            ? () => void archiveMergedBranch(source.id)
+            : undefined
+        }
         sourceLabel={source === undefined ? undefined : branchLabel(source)}
         delivered={messages
           .slice(index + 1)
@@ -3421,6 +3521,7 @@ export const ChatView = ({
       open={merging}
       onOpenChange={setMerging}
       onMerged={(target) => {
+        notifyChatUpdated(liveChat.id);
         notifyChatUpdated(target.id);
         onActivity?.();
         if (!side && onSelectBranch !== undefined) {
@@ -3429,7 +3530,7 @@ export const ChatView = ({
           return;
         }
         setMergeNotice(
-          `「${branchLabel(target)}」にマージしました。その会話で次に送るときに、要約を Claude へ渡します。`,
+          `「${branchLabel(target)}」にマージしました。その会話で次に送るときに、要約を AI へ渡します。`,
         );
       }}
     />
@@ -3512,6 +3613,7 @@ export const ChatView = ({
       )}
       {evaluationSource !== undefined && (
         <EvaluationCaseEditor
+          key={evaluationSource.answerId}
           api={api.evaluationCases}
           source={{ kind: "answer", ...evaluationSource }}
           onClose={() => setEvaluationSource(undefined)}
@@ -3525,8 +3627,8 @@ export const ChatView = ({
       <div
         ref={root}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
-        onPointerDownCapture={() => activateAnswerToggle(answerToggleKey)}
-        onFocusCapture={() => activateAnswerToggle(answerToggleKey)}
+        onPointerDownCapture={activateChat}
+        onFocusCapture={activateChat}
       >
         {/* biome-ignore lint/a11y/noStaticElementInteractions: 下線を押すとサイドチャットを開く。キーボードでは「この回答から分岐」から開ける */}
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: 同上 */}
@@ -3751,21 +3853,53 @@ export const ChatView = ({
                   </div>
                 );
               })}
+            {retry && (
+              <div
+                role="status"
+                className="space-y-1 rounded-lg border bg-muted/40 p-3 text-sm"
+              >
+                <p className="font-medium">
+                  再試行を待っています
+                  {retry.attempt &&
+                    `（${retry.attempt}${retry.maximum ? `/${retry.maximum}` : ""} 回目）`}
+                  {retry.retryAt !== undefined &&
+                    ` · ${new Date(retry.retryAt).toLocaleTimeString("ja-JP")} ごろ`}
+                </p>
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {retry.message}
+                </p>
+                <p className="text-muted-foreground">
+                  今の回答を止めてすぐに送信すると、再試行の待ち時間が最初からになります。
+                </p>
+              </div>
+            )}
+            {!chatBusy && messages.at(-1)?.role === "assistant" && (
+              <ThreadProposals
+                key={chat.id}
+                api={api}
+                chatId={chat.id}
+                environmentId={
+                  liveChat.taskId === null
+                    ? liveChat.environmentId
+                    : (task?.environmentId ?? null)
+                }
+                last={messages.at(-1)?.id}
+              />
+            )}
             <ThreadRecommendedActions
               key={`thread-recommendations:${chat.id}`}
               api={api}
               chatId={chat.id}
-              taskId={
-                side || liveChat.managesTaskId !== null ? null : liveChat.taskId
-              }
+              taskId={liveChat.taskId}
+              side={side}
               enabled={
-                !side &&
                 liveChat.managesTaskId === null &&
-                (liveChat.taskId === null
-                  ? liveChat.wikiPageId === null && liveChat.archivedAt === null
-                  : task?.archivedAt === null) &&
+                liveChat.archivedAt === null &&
+                liveChat.branchArchivedAt === null &&
+                task?.archivedAt == null &&
                 !chatBusy &&
                 !queueing &&
+                queueState?.items.length === 0 &&
                 branchFrom === undefined &&
                 messages.some(
                   (message) =>
@@ -3976,6 +4110,9 @@ export const ChatView = ({
               )}
             </div>
           )}
+          {generatingTerms.length > 0 && (
+            <NoteApprovals api={api} chatId={chat.id} />
+          )}
           {!composerOpen && (
             <div className="mx-auto flex max-w-3xl items-center gap-2">
               <Button
@@ -4153,12 +4290,27 @@ export const ChatView = ({
                     models={agentModels}
                     model={settings.model}
                     effort={settings.effort}
+                    showFastMode={agent === "codex"}
+                    fastMode={settings.fastMode}
                     disabled={busy || switchingAgent}
                     onChange={(next) => {
+                      const updated: AgentRunSettings = {
+                        model: next.model,
+                        effort: next.effort,
+                        fastMode:
+                          agent === "codex"
+                            ? (next.fastMode ?? settings.fastMode)
+                            : false,
+                      };
                       pickedSettings.current = true;
-                      setSettings(next);
+                      setSettings(updated);
                       // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                      if (agent === "claude-code") chatDefaults.choose(next);
+                      if (agent === "claude-code") {
+                        chatDefaults.choose({
+                          model: updated.model,
+                          effort: updated.effort,
+                        });
+                      }
                     }}
                   />
                 )}

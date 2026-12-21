@@ -1026,3 +1026,54 @@ describe("最終更新の「直近 N 時間以内」（#856）", () => {
     );
   });
 });
+
+test("完了期限の当日末までの残り時間と優先度で絞る（#911）", () => {
+  const now = new Date(2026, 11, 18, 18);
+  const filter: FilterGroup = {
+    ...emptyFilter(),
+    rules: [
+      { ...rule("dueDate", "6"), operator: "withinHours" },
+      rule("priority", "high"),
+    ],
+  };
+  const task = subject({ dueDate: "2026-12-18", priority: "high" });
+  expect(showsTaskWithoutThreads(filter, task, now)).toBe(true);
+  expect(showsThread(filter, task, new Date(+now - 1))).toBe(false);
+  expect(showsThread(filter, task, new Date(2026, 11, 19))).toBe(false);
+  expect(showsThread(filter, { ...task, dueDate: null }, now)).toBe(false);
+  expect(showsThread(filter, { ...task, priority: "low" }, now)).toBe(false);
+  expect(
+    showsThread(
+      { ...filter, combinator: "or" },
+      { ...task, priority: "low" },
+      now,
+    ),
+  ).toBe(true);
+  expect(
+    nextWithinHoursExpiry(filter, [], +now - 1, [task.dueDate ?? null]),
+  ).toBe(+now);
+  expect(nextWithinHoursExpiry(filter, [], +now, [task.dueDate ?? null])).toBe(
+    +new Date(2026, 11, 19),
+  );
+  const unset = { ...emptyFilter(), rules: [rule("priority", "unset")] };
+  expect(showsThread(unset, subject({ priority: null }))).toBe(true);
+  expect(showsThread(unset, subject({ origin: "unassigned" }))).toBe(false);
+});
+
+test("ピン留め条件はタスクと配下のスレッドにだけ適用する（#890）", () => {
+  const pinned = { ...emptyFilter(), rules: [rule("pinned", "yes")] };
+  const unpinned = { ...emptyFilter(), rules: [rule("pinned", "no")] };
+  const task = subject({ pinned: true });
+  expect(showsTaskWithoutThreads(pinned, task)).toBe(true);
+  expect(showsThread(pinned, task)).toBe(true);
+  expect(showsThread(unpinned, task)).toBe(false);
+  expect(showsThread(unpinned, { ...task, pinned: false })).toBe(true);
+  expect(showsThread(unpinned, subject({ origin: "unassigned" }))).toBe(false);
+  expect(showsThread(unpinned, subject({ origin: "routine" }))).toBe(false);
+  const combined = {
+    ...pinned,
+    rules: [...pinned.rules, rule("priority", "high")],
+  };
+  expect(showsThread(combined, task)).toBe(false);
+  expect(showsThread({ ...combined, combinator: "or" }, task)).toBe(true);
+});

@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Archive,
   ArchiveRestore,
+  ArrowLeft,
   BookOpen,
   Boxes,
   CalendarClock,
@@ -630,7 +631,7 @@ export const Sidebar = ({
   onSetWikiMode,
   onSetTaskEnvironment,
   onSetTaskAdditionalDirectories,
-  onOpenTaskList,
+  onOpenEvaluationSets,
   onOpenGeneralSettings,
   onOpenMobile,
   routines,
@@ -643,6 +644,7 @@ export const Sidebar = ({
   onSearch,
   onOpenSearchHit,
   request,
+  evaluation,
   graphOpen = false,
   graphSlotRef,
   canShowGraph = false,
@@ -734,7 +736,7 @@ export const Sidebar = ({
     taskId: string,
     directories: string[],
   ) => Promise<void>;
-  onOpenTaskList: () => void;
+  onOpenEvaluationSets: () => void;
   /** 設定の「タグ」を開く（#361）。 */
   onOpenTagSettings: () => void;
   /** 使用量の画面を開く（#489）。 */
@@ -757,6 +759,18 @@ export const Sidebar = ({
    */
   request?: SidebarRequest | undefined;
   /** 左ペインに分岐・経路グラフを表示しているか（#863）。 */
+  evaluation?:
+    | {
+        results: boolean;
+        review: boolean;
+        showReview: () => void;
+        evaluators: boolean;
+        showEvaluators: () => void;
+        leave: () => void;
+        showResults: () => void;
+        graph: (() => void) | undefined;
+      }
+    | undefined;
   graphOpen?: boolean | undefined;
   /** 分岐・経路グラフを差し込むコンテナの ref（#863）。 */
   graphSlotRef?: ((node: HTMLElement | null) => void) | undefined;
@@ -844,7 +858,9 @@ export const Sidebar = ({
     filterFields.has("archived") ||
     filterFields.has("updatedAt");
   const hasTimeBasedFilter =
-    filterFields.has("updatedAt") || filterFields.has("startAt");
+    filterFields.has("updatedAt") ||
+    filterFields.has("startAt") ||
+    filterFields.has("dueDate");
   useEffect(() => {
     if (!hasPromptCache && !hasTimeBasedFilter) return;
     setNow(Date.now());
@@ -917,6 +933,7 @@ export const Sidebar = ({
       });
     }
   };
+  const [environmentListOpen, setEnvironmentListOpen] = useState(false);
   const [environmentDialog, setEnvironmentDialog] =
     useState<EnvironmentDialog>();
   /** 環境のダイアログを閉じたときにフォーカスを戻す要素（サイドバーの外から開いたとき）。 */
@@ -989,16 +1006,18 @@ export const Sidebar = ({
   /** 絞り込みに当てはまるスレッド（スレッドの行を単位にする）。 */
   const evaluationNowMs = Math.max(now, Date.now());
   const evaluationNow = new Date(evaluationNowMs);
-  const nextExpiryMs = filterFields.has("updatedAt")
-    ? nextWithinHoursExpiry(
-        filter,
-        [
-          ...groups.map((group) => threadUpdatedAt(group)),
-          ...activeTasks.map((item) => item.updatedAt),
-        ],
-        evaluationNowMs,
-      )
-    : undefined;
+  const nextExpiryMs =
+    filterFields.has("updatedAt") || filterFields.has("dueDate")
+      ? nextWithinHoursExpiry(
+          filter,
+          [
+            ...groups.map((group) => threadUpdatedAt(group)),
+            ...activeTasks.map((item) => item.updatedAt),
+          ],
+          evaluationNowMs,
+          activeTasks.map((item) => item.dueDate),
+        )
+      : undefined;
   useEffect(() => {
     if (nextExpiryMs === undefined) return;
     const delay = Math.max(
@@ -1009,6 +1028,7 @@ export const Sidebar = ({
     return () => clearTimeout(timer);
   }, [nextExpiryMs]);
 
+  const pinnedIds = new Set(pinnedTaskIds);
   const subjectOf = (group: ChatGroup): FilterSubject => {
     const owner = tasks.find((item) => item.id === group.primary.taskId);
     return {
@@ -1022,7 +1042,10 @@ export const Sidebar = ({
         group.primary.taskId === null
           ? group.primary.environmentId
           : (owner?.environmentId ?? null),
+      pinned: owner !== undefined && pinnedIds.has(owner.id),
       taskStatus: owner?.status ?? null,
+      priority: owner?.priority ?? null,
+      dueDate: owner?.dueDate ?? null,
       tagIds: owner?.tags.map((tag) => tag.id) ?? [],
       startAt: owner?.startAt ?? null,
       updatedAt: threadUpdatedAt(group),
@@ -1080,7 +1103,10 @@ export const Sidebar = ({
       snapshot,
       {
         environmentId: item.environmentId,
+        pinned: pinnedIds.has(item.id),
         taskStatus: status,
+        priority: item.priority,
+        dueDate: item.dueDate,
         tagIds: item.tags.map((tag) => tag.id),
         startAt: item.startAt,
         updatedAt: item.updatedAt,
@@ -1136,7 +1162,6 @@ export const Sidebar = ({
     filterState.sort,
   );
 
-  const pinnedIds = new Set(pinnedTaskIds);
   const visibleById = new Map(visibleTasks.map((task) => [task.id, task]));
   const pinnedTasks = sortTasks(
     [...pinnedIds].flatMap((id) => {
@@ -1385,27 +1410,20 @@ export const Sidebar = ({
           // 名前を押すとタスクの概要を開く（開閉の状態は変えない。#312）
           onOpen={() => onOpenTask(item.id)}
           icon={
-            pinned ? (
+            item.priority !== null ? (
+              <TaskPriorityIcon
+                priority={item.priority}
+                icon={pinned ? Pin : LayoutDashboard}
+                labelPrefix={pinned ? "ピン留め中・" : ""}
+                className="size-3.5"
+              />
+            ) : pinned ? (
               <Pin role="img" aria-label="ピン留め中" />
             ) : (
               <LayoutDashboard aria-hidden />
             )
           }
-          {...(item.priority !== null || startTime !== undefined
-            ? {
-                prefix: (
-                  <>
-                    {startTime}
-                    {item.priority !== null && (
-                      <TaskPriorityIcon
-                        priority={item.priority}
-                        className="size-3.5"
-                      />
-                    )}
-                  </>
-                ),
-              }
-            : {})}
+          {...(startTime !== undefined ? { prefix: startTime } : {})}
           label={item.name}
           selected={openTaskId === item.id}
           {...(badges.length > 0 ? { badge: badges } : {})}
@@ -1599,7 +1617,86 @@ export const Sidebar = ({
         ref={graphSlotRef}
         className={graphOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}
       />
-      <div className={graphOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+      {evaluation && (
+        <nav aria-label="評価" className="flex flex-col gap-1 p-2">
+          <div className="flex items-center gap-1 mb-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="スレッド一覧に戻る"
+              title="スレッド一覧に戻る"
+              onClick={evaluation.leave}
+            >
+              <ArrowLeft />
+            </Button>
+            <h2 className="flex-1 text-sm font-semibold">評価</h2>
+            {evaluation.graph && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="分岐・経路グラフに切り替え"
+                title="分岐・経路グラフに切り替え"
+                onClick={evaluation.graph}
+              >
+                <Network />
+              </Button>
+            )}
+          </div>
+          <Button
+            variant={
+              !evaluation.results &&
+              !evaluation.review &&
+              !evaluation.evaluators
+                ? "secondary"
+                : "ghost"
+            }
+            className="justify-start"
+            aria-current={
+              !evaluation.results &&
+              !evaluation.review &&
+              !evaluation.evaluators
+                ? "page"
+                : undefined
+            }
+            onClick={onOpenEvaluationSets}
+          >
+            <FlaskConical />
+            評価セット
+          </Button>
+          <Button
+            variant={evaluation.results ? "secondary" : "ghost"}
+            className="justify-start"
+            aria-current={evaluation.results ? "page" : undefined}
+            onClick={evaluation.showResults}
+          >
+            <ChartColumn />
+            実行結果
+          </Button>
+          <Button
+            variant={evaluation.review ? "secondary" : "ghost"}
+            className="justify-start"
+            aria-current={evaluation.review ? "page" : undefined}
+            onClick={evaluation.showReview}
+          >
+            <CheckCheck />
+            レビュー
+          </Button>
+          <Button
+            variant={evaluation.evaluators ? "secondary" : "ghost"}
+            className="justify-start"
+            aria-current={evaluation.evaluators ? "page" : undefined}
+            onClick={evaluation.showEvaluators}
+          >
+            <SlidersHorizontal />
+            評価器
+          </Button>
+        </nav>
+      )}
+      <div
+        className={
+          graphOpen || evaluation ? "hidden" : "flex min-h-0 flex-1 flex-col"
+        }
+      >
         <div className="relative flex items-center p-2">
           <div className="flex items-center">
             <Button
@@ -1634,6 +1731,15 @@ export const Sidebar = ({
               environments={environments}
               onChange={changeFilter}
             />
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="評価に切り替え"
+              title="評価に切り替え"
+              onClick={onOpenEvaluationSets}
+            >
+              <FlaskConical />
+            </Button>
             {canShowGraph && onOpenGraph !== undefined && (
               <Button
                 variant="ghost"
@@ -1652,16 +1758,16 @@ export const Sidebar = ({
               triggerClassName="size-9"
               items={[
                 {
-                  label: "タスク一覧",
+                  label: "評価セット",
                   icon: <LayoutList />,
-                  onSelect: onOpenTaskList,
+                  onSelect: onOpenEvaluationSets,
                 },
                 {
-                  label: "新しい環境",
-                  icon: <PackagePlus />,
+                  label: "環境一覧",
+                  icon: <Boxes />,
                   onSelect: () => {
                     environmentReturnFocus.current = null;
-                    setEnvironmentDialog({ kind: "create" });
+                    setEnvironmentListOpen(true);
                   },
                 },
                 {
@@ -1878,7 +1984,7 @@ export const Sidebar = ({
                               icon={<Settings className="size-3.5" />}
                               items={[
                                 {
-                                  label: "評価ケース",
+                                  label: "評価セット",
                                   icon: <FlaskConical />,
                                   onSelect: () =>
                                     onOpenEvaluationCases(environment.id),
@@ -1981,6 +2087,67 @@ export const Sidebar = ({
         onSetAdditionalDirectories={onSetTaskAdditionalDirectories}
         onPickDirectory={onPickDirectory}
       />
+      <Dialog
+        open={environmentListOpen && environmentDialog === undefined}
+        onOpenChange={setEnvironmentListOpen}
+        title="環境一覧"
+        headerAction={
+          <Button
+            size="sm"
+            onClick={() => setEnvironmentDialog({ kind: "create" })}
+          >
+            <PackagePlus />
+            新しい環境
+          </Button>
+        }
+      >
+        {environments.length === 0 ? (
+          <p className="text-muted-foreground text-sm">
+            環境はまだありません。
+          </p>
+        ) : (
+          <ul className="min-w-0 divide-y">
+            {environments.map((environment) => (
+              <li key={environment.id}>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-3 rounded-md px-2 py-3 text-left hover:bg-muted"
+                  aria-label={`環境「${environment.name}」の設定`}
+                  onClick={() =>
+                    setEnvironmentDialog({
+                      kind: "settings",
+                      environmentId: environment.id,
+                    })
+                  }
+                >
+                  <span className="grid min-w-0 flex-1 gap-1">
+                    <span
+                      className="truncate text-sm font-medium"
+                      title={environment.name}
+                    >
+                      {environment.name}
+                    </span>
+                    {environment.description && (
+                      <span className="truncate text-xs text-muted-foreground">
+                        {environment.description}
+                      </span>
+                    )}
+                  </span>
+                  <SlidersHorizontal className="size-4 shrink-0 text-muted-foreground" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => setEnvironmentListOpen(false)}
+          >
+            閉じる
+          </Button>
+        </DialogFooter>
+      </Dialog>
       <EnvironmentDialogs
         dialog={environmentDialog}
         onClose={closeEnvironmentDialog}

@@ -413,14 +413,8 @@ export const useColumns = <T>(
   const [reveal, setReveal] = useState<ColumnFocus>();
   const [highlight, setHighlight] = useState<ColumnFocus>();
 
-  const update = useCallback(
+  const persist = useCallback(
     (next: ColumnTree<T>) => {
-      if (next === current.current) return;
-      if (rememberClosed)
-        next = {
-          ...next,
-          closed: recentColumns(current.current, next, mainRef.current),
-        };
       current.current = next;
       writeColumnMemory(key, {
         ...next,
@@ -429,7 +423,35 @@ export const useColumns = <T>(
       });
       if (activeKey.current === key) setLive({ key, tree: next });
     },
-    [current, key, rememberClosed],
+    [current, key],
+  );
+
+  const update = useCallback(
+    (next: ColumnTree<T>) => {
+      if (next === current.current) return;
+      persist(
+        rememberClosed
+          ? {
+              ...next,
+              closed: recentColumns(current.current, next, mainRef.current),
+            }
+          : next,
+      );
+    },
+    [current, persist, rememberClosed],
+  );
+
+  // 履歴だけの変更なので、直前の履歴を再び取り込む recentColumns は通さない。
+  const dismissClosed = useCallback(
+    (columnKey: string) => {
+      const tree = current.current;
+      if (!tree.closed?.some((node) => node.key === columnKey)) return;
+      persist({
+        ...tree,
+        closed: tree.closed.filter((node) => node.key !== columnKey),
+      });
+    },
+    [current, persist],
   );
 
   const show = useCallback(
@@ -577,6 +599,7 @@ export const useColumns = <T>(
     /** すべてのカラム（隠した経路を含む。開いた順）。 */
     all: tree.nodes,
     closed: tree.closed ?? [],
+    dismissClosed,
     /** 隠している経路のカラム。消さずに描画しておく。 */
     hidden: tree.nodes.filter((node) => !shown.has(node.key)),
     /** 同じ元から開いたカラム（経路の切り替えの候補）。 */

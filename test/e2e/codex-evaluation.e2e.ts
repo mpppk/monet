@@ -41,7 +41,7 @@ test("Codex のケースを個別・一括で再実行し、回答と判定理�
   await editor
     .getByLabel("名前", { exact: true })
     .fill("Codex の請求書チェック");
-  await editor.getByLabel("本来どうしてほしかったか").fill("宛先を答える。");
+  await editor.getByLabel("合格基準").fill("宛先を答える。");
   await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
   await expect(editor.getByRole("table")).toBeVisible();
   await editor.getByRole("button", { name: "保存", exact: true }).click();
@@ -49,11 +49,11 @@ test("Codex のケースを個別・一括で再実行し、回答と判定理�
 
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
-  await palette.getByRole("combobox").fill("評価ケースを開く");
-  await palette.getByRole("option", { name: "評価ケースを開く" }).click();
-  const list = page.getByRole("dialog", { name: "評価ケース", exact: true });
+  await palette.getByRole("combobox").fill("評価セットを開く");
+  await palette.getByRole("option", { name: "評価セットを開く" }).click();
+  const list = page.getByRole("main", { name: "評価セット", exact: true });
   await list.getByRole("button", { name: "Codex の請求書チェック" }).click();
-  const detail = page.getByRole("dialog", {
+  const detail = page.getByRole("region", {
     name: "Codex の請求書チェック",
   });
   await detail.getByRole("spinbutton", { name: "再実行の回数" }).fill("1");
@@ -73,10 +73,45 @@ test("Codex のケースを個別・一括で再実行し、回答と判定理�
   await expect(
     first
       .locator("details[open]")
+      .getByText("この AI の試行には、まだ質問できません。"),
+  ).toBeVisible();
+  await expect(
+    first
+      .locator("details[open]")
       .getByText("Codex で確認しました。会社Bの人物A宛です。"),
   ).toBeVisible();
   await testInfo.attach("Codex の個別・一括再実行の履歴", {
     body: await detail.screenshot(),
     contentType: "image/png",
   });
+  await first
+    .locator("details[open]")
+    .getByRole("button", { name: "レビューに登録", exact: true })
+    .click();
+  await expect(first.getByText("レビューに登録済み")).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "評価", exact: true })
+    .getByRole("button", { name: "レビュー" })
+    .click();
+  const queue = page.getByRole("main", { name: "レビュー" });
+  const row = queue.getByRole("button", {
+    name: /Codex の請求書チェック.*手動登録/,
+  });
+  await row.click();
+  await queue.getByRole("radio", { name: "不合格" }).check();
+  await queue.getByLabel("レビューコメント").fill("根拠を明記してほしい");
+  await queue.getByRole("button", { name: "確認済みにする" }).click();
+  await expect(queue.getByText("確認済みにしました。")).toBeVisible();
+  await page.reload();
+  await queue.getByLabel("レビュー状態").selectOption({ label: "確認済み" });
+  await expect(row).toContainText("AI 合格");
+  await expect(row).toContainText("採点の不一致");
+  await row.click();
+  await expect(queue.getByLabel("レビューコメント")).toHaveValue(
+    "根拠を明記してほしい",
+  );
+  await queue.getByRole("button", { name: "元の実行結果" }).click();
+  await expect(
+    page.getByRole("heading", { name: /実行結果 ・/ }),
+  ).toBeVisible();
 });

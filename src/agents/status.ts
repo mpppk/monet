@@ -70,6 +70,28 @@ export type CodexModel = {
   hidden: boolean;
   supportedReasoningEfforts: { reasoningEffort: string }[];
   isDefault: boolean;
+  /** モデルが対応するサービスティア（新しい Codex CLI）。 */
+  serviceTiers?: { id: string; name?: string; description?: string }[];
+  /** モデルが対応する速度ティア（旧フィールド）。 */
+  additionalSpeedTiers?: string[];
+};
+
+/** Fast モードとして扱う Codex のサービスティア ID。 */
+const isCodexFastTier = (id: string): boolean =>
+  id === "fast" || id === "priority";
+
+/**
+ * Codex のモデル定義から Fast モード対応の有無を判定する。
+ * `serviceTiers` / `additionalSpeedTiers` を返さない古い CLI では undefined（不明）を返す。
+ */
+const codexModelSupportsFastMode = (model: CodexModel): boolean | undefined => {
+  if (Array.isArray(model.serviceTiers)) {
+    return model.serviceTiers.some((tier) => isCodexFastTier(tier.id));
+  }
+  if (Array.isArray(model.additionalSpeedTiers)) {
+    return model.additionalSpeedTiers.some(isCodexFastTier);
+  }
+  return undefined;
 };
 
 /** Codex で選べるモデルの系列（#533）。この順に並べる（既定のモデルは先頭）。 */
@@ -150,12 +172,14 @@ export const toModelInfos = (models: readonly CodexModel[]): ModelInfo[] =>
     const efforts = model.supportedReasoningEfforts
       .map((option) => option.reasoningEffort)
       .filter((effort) => EFFORTS.has(effort));
+    const supportsFastMode = codexModelSupportsFastMode(model);
     return {
       value: model.model,
       displayName: model.displayName,
       description: model.description,
       supportsEffort: efforts.length > 0,
       supportedEffortLevels: efforts as ModelInfo["supportedEffortLevels"],
+      ...(supportsFastMode === undefined ? {} : { supportsFastMode }),
     } as ModelInfo;
   });
 

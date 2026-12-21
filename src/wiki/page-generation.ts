@@ -5,14 +5,17 @@ import type {
   ChatRepository,
   DatabaseError,
 } from "../db/chat-repository.ts";
-import type { MessageRow, WikiPageRow } from "../db/schema.ts";
+import type { AgentId, MessageRow, WikiPageRow } from "../db/schema.ts";
 import {
   requireWikiId,
   type TaskNotFoundError,
   type TaskRepository,
   type TaskWithoutWikiError,
 } from "../db/task-repository.ts";
-import type { WikiRepository } from "../db/wiki-repository.ts";
+import {
+  WikiPageQaNotFoundError,
+  type WikiRepository,
+} from "../db/wiki-repository.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import { type WikiPageReader, WikiPageUnavailableError } from "./context.ts";
 import {
@@ -23,7 +26,7 @@ import {
 } from "./terms.ts";
 
 /**
- * 回答や Wiki ページの中で選んだ語句から、Wiki のページを Claude に書かせる。
+ * 回答や Wiki ページの中で選んだ語句から、Wiki のページを AI に書かせる。
  * 選択範囲の「ページを作成」を押したときに使う（自動作成の用語ページと同じく軽い呼び出し）。
  */
 
@@ -142,12 +145,6 @@ export class AnswerNotFoundError extends ErrorFactory({
   fields: ErrorFactory.fields<{ messageId: string }>(),
 }) {}
 
-export class WikiPageQaNotFoundError extends ErrorFactory({
-  name: "WikiPageQaNotFoundError",
-  message: (fields) => `Q&A not found: ${fields.qaId}`,
-  fields: ErrorFactory.fields<{ qaId: string }>(),
-}) {}
-
 export class InvalidPageTermError extends ErrorFactory({
   name: "InvalidPageTermError",
   message: `A page term must be a single line of ${MIN_PAGE_TERM_LENGTH} to ${MAX_PAGE_TERM_LENGTH} characters.`,
@@ -227,6 +224,7 @@ export type AnswerTermInput = {
  * ページの本文ではなく Q&A を資料にする。
  */
 export type PageTermInput = {
+  sourceChatId?: string | undefined;
   taskId: string;
   environmentWiki?: boolean | undefined;
   pageId: string;
@@ -274,7 +272,11 @@ export const createWikiPageGenerator = (deps: {
   /** Wiki ページから作るときに、ページがタスクの Wiki に属するか確かめて読む。 */
   readWikiPage?: WikiPageReader;
   /** ページ生成のモデル呼び出し（プロンプトを受け取り、出力の文字列を返す）。 */
-  generate: (prompt: string, scope?: UsageScope) => Promise<string>;
+  generate: (
+    prompt: string,
+    scope?: UsageScope,
+    selection?: { agent: AgentId; model: string },
+  ) => Promise<string>;
   onError?: (error: unknown) => void;
 }) => {
   const fromAnswer = (
@@ -429,7 +431,9 @@ export const createWikiPageGenerator = (deps: {
   };
 
   return async (
-    input: AnswerTermInput | PageTermInput | ThreadPageTermInput,
+    input: (AnswerTermInput | PageTermInput | ThreadPageTermInput) & {
+      selection?: { agent: AgentId; model: string } | undefined;
+    },
   ): Promise<Result.Result<GeneratedWikiPage, GenerateWikiPageError>> => {
     const term = input.term.trim();
     if (!isPageTerm(term)) {
@@ -456,10 +460,15 @@ export const createWikiPageGenerator = (deps: {
     const output = await Result.try({
       // 同期的に投げても Result にする
       try: async () =>
-        deps.generate(buildPageGenerationPrompt({ term, ...source }), {
-          taskId: "taskId" in input ? input.taskId : null,
-          chatId: "chatId" in input ? input.chatId : (origin?.chatId ?? null),
-        }),
+        deps.generate(
+          buildPageGenerationPrompt({ term, ...source }),
+          {
+            taskId: "taskId" in input ? input.taskId : null,
+            chatId:
+              "chatId" in input ? input.chatId : (input.sourceChatId ?? null),
+          },
+          input.selection,
+        ),
       catch: (cause) => new WikiPageGenerationError({ cause }),
     });
     if (Result.isFailure(output)) {
