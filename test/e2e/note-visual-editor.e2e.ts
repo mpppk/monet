@@ -160,3 +160,41 @@ test("ノートを表示と同じ見た目のまま編集でき、変えてい�
     (await apiPost<{ body: string }>(page, "wiki/get", { id: note.id })).body,
   ).toBe("# 書き直した本文\n\n- [x] やること");
 });
+
+test("長いノートの本文の左右端は閲覧・見たまま・Markdown で揃う（#979）", async ({
+  page,
+}) => {
+  const task = await apiPost<{ id: string }>(page, "tasks/create", {
+    name: "本文幅",
+  });
+  const note = await apiPost<{ id: string }>(page, "wiki/create", {
+    taskId: task.id,
+    title: "観察記録",
+    aliases: [],
+    body: "窓辺に置いた鉢から新しい葉が出てきました。朝の光に透かすと細い葉脈が見えます。".repeat(
+      100,
+    ),
+  });
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=${TOKEN}`);
+  const edges = (element: Element) => {
+    const style = getComputedStyle(element);
+    return [
+      element.getBoundingClientRect().left +
+        element.clientLeft +
+        parseFloat(style.paddingLeft),
+      element.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+    ];
+  };
+  const paragraph = page.locator("[data-wiki-page-body] p").first();
+  const expected = await paragraph.evaluate(edges);
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "本文", exact: true });
+  await editor.focus();
+  expect(await editor.locator("p").first().evaluate(edges)).toEqual(expected);
+  await page.getByRole("button", { name: "Markdown", exact: true }).click();
+  const markdown = page.getByRole("textbox", { name: "本文（Markdown）" });
+  await expect(markdown).toBeFocused();
+  expect(await markdown.evaluate(edges)).toEqual(expected);
+});

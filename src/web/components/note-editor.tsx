@@ -315,7 +315,7 @@ const createEditor = ({
           "aria-label": label,
           "data-placeholder": placeholder,
           class:
-            "note-editor-content min-h-72 space-y-4 px-3 py-2 outline-none [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+            "note-editor-content min-h-72 space-y-4 py-2 outline-none [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
         },
       }));
       ctx.set(headingAttr.key, (node) => ({
@@ -740,7 +740,7 @@ const VisualEditor = ({
       <div
         ref={rootRef}
         className={cn(
-          "min-h-0 flex-1 overflow-y-auto",
+          "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] focus-within:shadow-[inset_0_2px_var(--ring)]",
           disabled && "opacity-60",
         )}
       />
@@ -823,7 +823,7 @@ export const NoteEditor = ({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col rounded-md border bg-background">
+    <div className="flex min-h-0 flex-1 flex-col bg-background">
       {mode === "visual" ? (
         <VisualEditor
           key={visualKey}
@@ -840,7 +840,7 @@ export const NoteEditor = ({
           </div>
           <textarea
             ref={textareaRef}
-            className="min-h-48 flex-1 resize-y rounded-b-md bg-background px-3 py-2 font-mono text-sm outline-none"
+            className="min-h-48 flex-1 resize-y bg-background py-2 font-mono text-sm outline-none [scrollbar-gutter:stable] focus:shadow-[inset_0_2px_var(--ring)]"
             aria-label="本文（Markdown）"
             placeholder="本文（Markdown）"
             disabled={disabled}

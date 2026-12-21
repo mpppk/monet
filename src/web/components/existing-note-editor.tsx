@@ -220,7 +220,7 @@ export const ExistingNoteEditor = ({
         </>,
       )}
       {compact ? (
-        <h2 className="truncate font-bold text-xl">{page.title}</h2>
+        <h2 className="truncate px-4 font-bold text-xl">{page.title}</h2>
       ) : (
         <input
           className="rounded-md border px-3 py-2 font-semibold text-lg"
@@ -230,11 +230,15 @@ export const ExistingNoteEditor = ({
           onChange={(e) => change({ title: e.target.value })}
         />
       )}
-      <NoteEditor
-        value={draft.body}
-        onChange={(body) => change({ body })}
-        autoFocus={compact}
-      />
+      <div
+        className={compact ? "flex min-h-0 flex-1 flex-col px-4" : "contents"}
+      >
+        <NoteEditor
+          value={draft.body}
+          onChange={(body) => change({ body })}
+          autoFocus={compact}
+        />
+      </div>
     </div>
   );
 };
