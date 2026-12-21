@@ -28,7 +28,8 @@ export type ConversationGraphDestination =
 export const conversationNode = (chatId: string) => `conversation:${chatId}`;
 
 const byCreatedAt = (a: ChatDto, b: ChatDto) =>
-  new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+  new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+  a.id.localeCompare(b.id);
 
 /**
  * スレッド内の会話の分岐（元の会話・分岐点・分岐先の会話）と、

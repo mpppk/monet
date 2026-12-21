@@ -1334,14 +1334,14 @@ export const ChatWorkspace = ({
     openGraph(activeInGraph ? active : conversationNode(mainChatId));
   }, [graphOpenRequest, mainChatId, openGraph, stack.fullGraph]);
 
-  const otherThreads = useMemo(
+  const graphThreads = useMemo(
     () =>
       graphOpen && showTaskThreads && liveChat.taskId !== null
         ? taskGroups.filter(
             (group) =>
               group.primary.taskId === liveChat.taskId &&
-              group.groupId !== liveChat.groupId &&
-              (showArchived ||
+              (group.groupId === liveChat.groupId ||
+                showArchived ||
                 group.branches.every((chat) => chat.archivedAt === null)),
           )
         : [],
@@ -1358,8 +1358,9 @@ export const ChatWorkspace = ({
   useEffect(() => {
     if (!graphOpen) return;
     const ids = branchCount > 1 ? [mainChatId] : [];
-    for (const group of otherThreads) {
-      if (group.branches.length > 1) ids.push(group.primary.id);
+    for (const group of graphThreads) {
+      if (group.groupId !== liveChat.groupId && group.branches.length > 1)
+        ids.push(group.primary.id);
     }
     let cancelled = false;
     void Promise.all(
@@ -1370,7 +1371,14 @@ export const ChatWorkspace = ({
     return () => {
       cancelled = true;
     };
-  }, [graphOpen, mainChatId, branchCount, props.api, otherThreads]);
+  }, [
+    graphOpen,
+    mainChatId,
+    branchCount,
+    props.api,
+    graphThreads,
+    liveChat.groupId,
+  ]);
 
   const graphColumns: ConversationGraphColumn[] = [
     ...stack.fullGraph.map((item) => ({ ...item, closed: false })),
@@ -1392,7 +1400,7 @@ export const ChatWorkspace = ({
       },
     ];
   });
-  const conversationGraph = buildConversationGraph({
+  const selectedGraph = buildConversationGraph({
     chats: props.branches ?? [liveChat],
     currentChat: liveChat,
     columns: graphColumns,
@@ -1400,20 +1408,30 @@ export const ChatWorkspace = ({
     showForkPoints,
     showArchived,
   });
-  // 他のスレッドは独立した木として並べ、サイドカラムは現在のスレッドだけに出す。
-  for (const group of otherThreads) {
-    const graph = buildConversationGraph({
-      chats: group.branches,
-      currentChat: group.primary,
-      columns: [],
-      points: forkPoints,
-      showForkPoints,
-      showArchived,
-    });
-    conversationGraph.items.push(graph.root, ...graph.items);
-    for (const [key, target] of graph.targets)
-      conversationGraph.targets.set(key, target);
-  }
+  // 選択したスレッドの木も一覧の元の位置に置く。読み込み中などで一覧に無ければ補う。
+  const trees = graphThreads.map((group) =>
+    group.groupId === liveChat.groupId
+      ? selectedGraph
+      : buildConversationGraph({
+          chats: group.branches,
+          currentChat: group.primary,
+          columns: [],
+          points: forkPoints,
+          showForkPoints,
+          showArchived,
+        }),
+  );
+  if (!trees.includes(selectedGraph)) trees.unshift(selectedGraph);
+  const [first = selectedGraph, ...rest] = trees;
+  const conversationGraph = {
+    root: first.root,
+    items: [
+      ...first.items,
+      ...rest.flatMap((tree) => [tree.root, ...tree.items]),
+    ],
+    targets: new Map(trees.flatMap((tree) => [...tree.targets])),
+    columnNodes: selectedGraph.columnNodes,
+  };
   const graphItemByKey = new Map([
     [conversationGraph.root.key, conversationGraph.root],
     ...conversationGraph.items.map((item) => [item.key, item] as const),
