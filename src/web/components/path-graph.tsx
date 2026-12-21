@@ -33,6 +33,7 @@ export type PathGraphItem = {
   branchEdge?: boolean | undefined;
   /** 直近で閉じたサイドカラムか。 */
   closed?: boolean | undefined;
+  detached?: boolean | undefined;
   /** アーカイブ済みのスレッドまたは分岐か。 */
   archiveTarget?: ArchiveTarget;
   archived?: boolean | undefined;
@@ -308,6 +309,11 @@ export const PathGraph = ({
                 )}
                 {showLabelText && (
                   <span className="min-w-0 truncate">{item.label}</span>
+                )}
+                {item.detached && (
+                  <span className="shrink-0 rounded border px-1 text-[11px] text-muted-foreground">
+                    別ウィンドウ
+                  </span>
                 )}
                 {item.closed && (
                   <span className="shrink-0 rounded border border-dashed border-muted-foreground/50 px-1 text-[11px] text-muted-foreground">

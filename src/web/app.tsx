@@ -52,6 +52,7 @@ import type {
   WikiPaneOpenSource,
 } from "./components/chat-view.tsx";
 import { ChatWorkspace } from "./components/chat-workspace.tsx";
+import { RetainedColumnView } from "./components/column-window.tsx";
 import {
   type CommandItem,
   CommandPalette,
@@ -2412,110 +2413,139 @@ export const App = ({ api }: { api: ApiClient }) => {
                         <ClaudeStatusBadge status={status} />
                       </div>
                     )}
-                    {workspace !== undefined && (
-                      <div
-                        className={showWiki ? "hidden" : "flex min-h-0 flex-1"}
-                      >
-                        <ChatWorkspace
-                          onAddTaskThread={(id) =>
-                            void newChat(id).then(setFocusComposerOf)
-                          }
-                          key={workspaceGroup || workspace.chat.id}
-                          api={api}
-                          relatedLinkPatterns={relatedLinkPatterns ?? []}
-                          chat={workspace.chat}
-                          initialMessages={workspace.messages}
-                          loading={workspace.chat.id !== chatViewId}
-                          models={models}
-                          cwd={workspace.chat.cwd}
-                          environment={environmentOf(workspace.chat)}
-                          onEditEnvironment={editEnvironment}
-                          onEditTaskSettings={editTaskSettings}
-                          taskContextFor={(chat) => ({
-                            task: tasks?.find(
-                              (item) => item.id === chat.taskId,
-                            ),
-                            environment: environmentOf(chat),
-                            onEditEnvironment: editEnvironment,
-                            onEditTaskSettings: editTaskSettings,
-                          })}
-                          onActivity={refreshAfterActivity}
-                          branches={chats.filter(
-                            (chat) => chat.groupId === workspace.chat.groupId,
-                          )}
-                          chatById={(id) =>
-                            chats.find((chat) => chat.id === id)
-                          }
-                          onArchiveThread={archiveThread}
-                          onArchiveBranch={async (id, archived) => {
-                            const { rootId } =
-                              await api.chats.setBranchArchived({
-                                id,
-                                archived,
-                              });
-                            if (
-                              archived &&
-                              window.location.pathname === pathForChat(id)
-                            ) {
-                              select(rootId);
+                    <RetainedColumnView
+                      view={
+                        workspace !== undefined
+                          ? {
+                              identity: workspace.chat.id,
+                              loading: workspace.chat.id !== chatViewId,
+                              family: workspaceGroup || workspace.chat.id,
+                              node: (
+                                <div
+                                  className={
+                                    showWiki ? "hidden" : "flex min-h-0 flex-1"
+                                  }
+                                >
+                                  <ChatWorkspace
+                                    onAddTaskThread={(id) =>
+                                      void newChat(id).then(setFocusComposerOf)
+                                    }
+                                    key={workspaceGroup || workspace.chat.id}
+                                    api={api}
+                                    relatedLinkPatterns={
+                                      relatedLinkPatterns ?? []
+                                    }
+                                    chat={workspace.chat}
+                                    initialMessages={workspace.messages}
+                                    loading={workspace.chat.id !== chatViewId}
+                                    models={models}
+                                    cwd={workspace.chat.cwd}
+                                    environment={environmentOf(workspace.chat)}
+                                    onEditEnvironment={editEnvironment}
+                                    onEditTaskSettings={editTaskSettings}
+                                    taskContextFor={(chat) => ({
+                                      task: tasks?.find(
+                                        (item) => item.id === chat.taskId,
+                                      ),
+                                      environment: environmentOf(chat),
+                                      onEditEnvironment: editEnvironment,
+                                      onEditTaskSettings: editTaskSettings,
+                                    })}
+                                    onActivity={refreshAfterActivity}
+                                    branches={chats.filter(
+                                      (chat) =>
+                                        chat.groupId === workspace.chat.groupId,
+                                    )}
+                                    chatById={(id) =>
+                                      chats.find((chat) => chat.id === id)
+                                    }
+                                    onArchiveThread={archiveThread}
+                                    onArchiveBranch={async (id, archived) => {
+                                      const { rootId } =
+                                        await api.chats.setBranchArchived({
+                                          id,
+                                          archived,
+                                        });
+                                      if (
+                                        archived &&
+                                        window.location.pathname ===
+                                          pathForChat(id)
+                                      ) {
+                                        select(rootId);
+                                      }
+                                      await refreshChats();
+                                    }}
+                                    onSelectBranch={select}
+                                    onOpenChat={select}
+                                    onFocusMessage={openSearchHit}
+                                    onWikiPageCreated={() =>
+                                      void wiki.refresh()
+                                    }
+                                    {...(focus?.chatId === workspace.chat.id
+                                      ? { focusMessage: focus }
+                                      : {})}
+                                    onOpenWikiPage={(
+                                      taskId,
+                                      pageId,
+                                      noteSource,
+                                      envWiki,
+                                    ) => {
+                                      const targetTask = tasks?.find(
+                                        (t) => t.id === taskId,
+                                      );
+                                      const openEnv =
+                                        envWiki === true &&
+                                        targetTask?.wikiMode !== "environment";
+                                      navigate(
+                                        pathForWiki(taskId, pageId, openEnv),
+                                        {
+                                          returnTo: path,
+                                          ...(noteSource === undefined
+                                            ? {}
+                                            : { noteSource }),
+                                        },
+                                      );
+                                    }}
+                                    headerSlot={showWiki ? null : headerActions}
+                                    task={tasks?.find(
+                                      (item) =>
+                                        item.id === workspace.chat.taskId,
+                                    )}
+                                    taskMatchBasis={taskMatchBasis}
+                                    onOpenTask={(id) =>
+                                      navigate(pathForTask(id))
+                                    }
+                                    // 開いているスレッドの所属タスクを、ヘッダーの「…」から変える（#510）
+                                    onChangeTask={
+                                      movingChat?.groupId ===
+                                      workspace.chat.groupId
+                                        ? () =>
+                                            openPaletteSubmenu("move-thread")
+                                        : undefined
+                                    }
+                                    onChatChange={applyChatChange}
+                                    unreadChatIds={unreadChatIds}
+                                    composerFocusRequest={composerFocusRequest}
+                                    taskGroups={taskGroups}
+                                    graphOpenRequest={graphOpenRequest}
+                                    graphOpen={sidebarGraphOpen && !showWiki}
+                                    onOpenEvaluation={openEvaluationSets}
+                                    onGraphOpenChange={(open) => {
+                                      if (open) setSidebarOpen(true);
+                                      setSidebarGraphOpen(open);
+                                    }}
+                                    graphSlot={
+                                      showWiki ? null : sidebarGraphSlot
+                                    }
+                                    noteAskRequest={pendingNoteAsk}
+                                    onSideChatsChange={setSideChatIds}
+                                  />
+                                </div>
+                              ),
                             }
-                            await refreshChats();
-                          }}
-                          onSelectBranch={select}
-                          onOpenChat={select}
-                          onFocusMessage={openSearchHit}
-                          onWikiPageCreated={() => void wiki.refresh()}
-                          {...(focus?.chatId === workspace.chat.id
-                            ? { focusMessage: focus }
-                            : {})}
-                          onOpenWikiPage={(
-                            taskId,
-                            pageId,
-                            noteSource,
-                            envWiki,
-                          ) => {
-                            const targetTask = tasks?.find(
-                              (t) => t.id === taskId,
-                            );
-                            const openEnv =
-                              envWiki === true &&
-                              targetTask?.wikiMode !== "environment";
-                            navigate(pathForWiki(taskId, pageId, openEnv), {
-                              returnTo: path,
-                              ...(noteSource === undefined
-                                ? {}
-                                : { noteSource }),
-                            });
-                          }}
-                          headerSlot={showWiki ? null : headerActions}
-                          task={tasks?.find(
-                            (item) => item.id === workspace.chat.taskId,
-                          )}
-                          taskMatchBasis={taskMatchBasis}
-                          onOpenTask={(id) => navigate(pathForTask(id))}
-                          // 開いているスレッドの所属タスクを、ヘッダーの「…」から変える（#510）
-                          onChangeTask={
-                            movingChat?.groupId === workspace.chat.groupId
-                              ? () => openPaletteSubmenu("move-thread")
-                              : undefined
-                          }
-                          onChatChange={applyChatChange}
-                          unreadChatIds={unreadChatIds}
-                          composerFocusRequest={composerFocusRequest}
-                          taskGroups={taskGroups}
-                          graphOpenRequest={graphOpenRequest}
-                          graphOpen={sidebarGraphOpen && !showWiki}
-                          onOpenEvaluation={openEvaluationSets}
-                          onGraphOpenChange={(open) => {
-                            if (open) setSidebarOpen(true);
-                            setSidebarGraphOpen(open);
-                          }}
-                          graphSlot={showWiki ? null : sidebarGraphSlot}
-                          noteAskRequest={pendingNoteAsk}
-                          onSideChatsChange={setSideChatIds}
-                        />
-                      </div>
-                    )}
+                          : undefined
+                      }
+                    />
                     {isTaskListPath(path) ? (
                       <TaskList
                         tasks={tasks ?? []}
@@ -2540,123 +2570,11 @@ export const App = ({ api }: { api: ApiClient }) => {
                         onRestore={(id) => setTaskArchived(id, false)}
                         onOpenView={openTaskListView}
                       />
-                    ) : showWiki ? (
-                      <WikiView
-                        key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
-                        api={api}
-                        pages={wiki.pages}
-                        loadError={wiki.loadError}
-                        refresh={wiki.refresh}
-                        taskId={task.id}
-                        wikiId={wikiId}
-                        taskName={task.name}
-                        wikiName={wikiName}
-                        environmentWiki={environmentWiki}
-                        dualWiki={
-                          task.wikiMode === "both"
-                            ? {
-                                active: environmentWiki
-                                  ? "environment"
-                                  : "task",
-                                hasEnvironmentWiki:
-                                  task.environmentWikiId !== null,
-                                onSwitch: (target) =>
-                                  navigate(
-                                    pathForWiki(
-                                      task.id,
-                                      undefined,
-                                      target === "environment",
-                                    ),
-                                  ),
-                              }
-                            : undefined
-                        }
-                        referencingTasks={(tasks ?? [])
-                          .filter(
-                            (p) =>
-                              p.wikiId === wikiId ||
-                              (p.wikiMode === "both" &&
-                                p.environmentWikiId === wikiId),
-                          )
-                          .map((p) => ({ id: p.id, name: p.name }))}
-                        autoTerms={task.autoTerms}
-                        headerActions={headerActions}
-                        onOpenTask={(id) => navigate(pathForTask(id))}
-                        pageId={wikiRoute.pageId}
-                        chatRequest={wikiChatRequest}
-                        onChatChange={setWikiChatId}
-                        models={models}
-                        hasPageChat={chats.some(
-                          (chat) =>
-                            chat.taskId === task.id &&
-                            chat.parentId === null &&
-                            chat.wikiPageId === wikiRoute.pageId,
-                        )}
-                        onChatActivity={refreshAfterActivity}
-                        onOpenChat={select}
-                        returnTo={wikiState?.returnTo}
-                        noteSource={wikiState?.noteSource}
-                        onReturn={(to) => navigate(to)}
-                        onAskInSourceChat={(request) => {
-                          setPendingNoteAsk(request);
-                          select(request.chatId);
-                        }}
-                        onNavigate={navigateWiki}
-                        onOpenAnswer={openSearchHit}
-                      />
-                    ) : workspace !== undefined ? null : selectedId ===
-                        undefined &&
-                      wikiRoute === undefined &&
-                      task !== undefined ? (
-                      <TaskOverview
-                        key={task.id}
-                        api={api}
-                        task={task}
-                        environmentName={
-                          environments.find(
-                            (item) => item.id === task.environmentId,
-                          )?.name
-                        }
-                        relatedLinkPatterns={relatedLinkPatterns ?? []}
-                        threads={taskGroups}
-                        unreadChatIds={unreadChatIds}
-                        sendTargets={threadSendTargets(taskGroups)}
-                        managerChat={chats.find(
-                          (chat) => chat.id === task.managerChatId,
-                        )}
-                        notice={
-                          createNotice?.taskId === task.id
-                            ? createNotice.message
-                            : undefined
-                        }
-                        onDismissNotice={() => setCreateNotice(undefined)}
-                        onOpenChat={select}
-                        onOpenWiki={() => navigate(pathForWiki(task.id))}
-                        onOpenEnvironmentWiki={() =>
-                          navigate(pathForWiki(task.id, undefined, true))
-                        }
-                        onOpenWikiPage={(pageId, envWiki) =>
-                          navigate(
-                            pathForWiki(
-                              task.id,
-                              pageId,
-                              envWiki === true &&
-                                task.wikiMode !== "environment",
-                            ),
-                          )
-                        }
-                        models={models}
-                        onStarted={(chatId) => {
-                          // 生成中の回答は、移った先の会話が chat.reconnect で受け取る（#371）
-                          void refreshChats();
-                          select(chatId);
-                        }}
-                        onChanged={refreshTasks}
-                        onRestore={() => setTaskArchived(task.id, false)}
-                        onManageTags={() => setTagsOpen(true)}
-                        onEditSettings={() => editTaskSettings(task.id)}
-                      />
-                    ) : (
+                    ) : showWiki ||
+                      workspace !== undefined ||
+                      (selectedId === undefined &&
+                        wikiRoute === undefined &&
+                        task !== undefined) ? null : (
                       <section className="flex flex-1 items-center justify-center text-muted-foreground">
                         {loadError ??
                           (wikiUnavailable
@@ -2666,6 +2584,168 @@ export const App = ({ api }: { api: ApiClient }) => {
                               : "読み込み中…")}
                       </section>
                     )}
+                    <RetainedColumnView
+                      view={
+                        showWiki
+                          ? {
+                              identity: JSON.stringify([
+                                task.id,
+                                wikiId,
+                                environmentWiki,
+                                wikiRoute.pageId,
+                              ]),
+                              family: JSON.stringify([
+                                task.id,
+                                wikiId,
+                                environmentWiki,
+                              ]),
+                              node: (
+                                <WikiView
+                                  key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
+                                  api={api}
+                                  pages={wiki.pages}
+                                  loadError={wiki.loadError}
+                                  refresh={wiki.refresh}
+                                  taskId={task.id}
+                                  wikiId={wikiId}
+                                  taskName={task.name}
+                                  wikiName={wikiName}
+                                  environmentWiki={environmentWiki}
+                                  dualWiki={
+                                    task.wikiMode === "both"
+                                      ? {
+                                          active: environmentWiki
+                                            ? "environment"
+                                            : "task",
+                                          hasEnvironmentWiki:
+                                            task.environmentWikiId !== null,
+                                          onSwitch: (target) =>
+                                            navigate(
+                                              pathForWiki(
+                                                task.id,
+                                                undefined,
+                                                target === "environment",
+                                              ),
+                                            ),
+                                        }
+                                      : undefined
+                                  }
+                                  referencingTasks={(tasks ?? [])
+                                    .filter(
+                                      (p) =>
+                                        p.wikiId === wikiId ||
+                                        (p.wikiMode === "both" &&
+                                          p.environmentWikiId === wikiId),
+                                    )
+                                    .map((p) => ({ id: p.id, name: p.name }))}
+                                  autoTerms={task.autoTerms}
+                                  headerActions={headerActions}
+                                  onOpenTask={(id) => navigate(pathForTask(id))}
+                                  pageId={wikiRoute.pageId}
+                                  chatRequest={wikiChatRequest}
+                                  onChatChange={setWikiChatId}
+                                  models={models}
+                                  hasPageChat={chats.some(
+                                    (chat) =>
+                                      chat.taskId === task.id &&
+                                      chat.parentId === null &&
+                                      chat.wikiPageId === wikiRoute.pageId,
+                                  )}
+                                  onChatActivity={refreshAfterActivity}
+                                  onOpenChat={select}
+                                  returnTo={wikiState?.returnTo}
+                                  noteSource={wikiState?.noteSource}
+                                  onReturn={(to) => navigate(to)}
+                                  onAskInSourceChat={(request) => {
+                                    setPendingNoteAsk(request);
+                                    select(request.chatId);
+                                  }}
+                                  onNavigate={navigateWiki}
+                                  onOpenAnswer={openSearchHit}
+                                />
+                              ),
+                            }
+                          : undefined
+                      }
+                    />
+                    <RetainedColumnView
+                      view={
+                        !showWiki &&
+                        workspace === undefined &&
+                        selectedId === undefined &&
+                        wikiRoute === undefined &&
+                        task !== undefined &&
+                        !isTaskListPath(path) &&
+                        !isArchivedTaskListPath(path)
+                          ? {
+                              identity: task.id,
+                              family: task.id,
+                              node: (
+                                <TaskOverview
+                                  key={task.id}
+                                  api={api}
+                                  task={task}
+                                  environmentName={
+                                    environments.find(
+                                      (item) => item.id === task.environmentId,
+                                    )?.name
+                                  }
+                                  relatedLinkPatterns={
+                                    relatedLinkPatterns ?? []
+                                  }
+                                  threads={taskGroups}
+                                  unreadChatIds={unreadChatIds}
+                                  sendTargets={threadSendTargets(taskGroups)}
+                                  managerChat={chats.find(
+                                    (chat) => chat.id === task.managerChatId,
+                                  )}
+                                  notice={
+                                    createNotice?.taskId === task.id
+                                      ? createNotice.message
+                                      : undefined
+                                  }
+                                  onDismissNotice={() =>
+                                    setCreateNotice(undefined)
+                                  }
+                                  onOpenChat={select}
+                                  onOpenWiki={() =>
+                                    navigate(pathForWiki(task.id))
+                                  }
+                                  onOpenEnvironmentWiki={() =>
+                                    navigate(
+                                      pathForWiki(task.id, undefined, true),
+                                    )
+                                  }
+                                  onOpenWikiPage={(pageId, envWiki) =>
+                                    navigate(
+                                      pathForWiki(
+                                        task.id,
+                                        pageId,
+                                        envWiki === true &&
+                                          task.wikiMode !== "environment",
+                                      ),
+                                    )
+                                  }
+                                  models={models}
+                                  onStarted={(chatId) => {
+                                    // 生成中の回答は、移った先の会話が chat.reconnect で受け取る（#371）
+                                    void refreshChats();
+                                    select(chatId);
+                                  }}
+                                  onChanged={refreshTasks}
+                                  onRestore={() =>
+                                    setTaskArchived(task.id, false)
+                                  }
+                                  onManageTags={() => setTagsOpen(true)}
+                                  onEditSettings={() =>
+                                    editTaskSettings(task.id)
+                                  }
+                                />
+                              ),
+                            }
+                          : undefined
+                      }
+                    />
                   </main>
                 )}
               </div>

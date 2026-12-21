@@ -21,6 +21,7 @@ import {
   useSidePanelWidth,
 } from "../lib/side-panel-width.ts";
 import { cn } from "../lib/utils.ts";
+import { ColumnWindow, useDetachedColumns } from "./column-window.tsx";
 import { PaneResizer } from "./pane-resizer.tsx";
 import { PathGraphDialog, type PathGraphItem } from "./path-graph.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
@@ -173,9 +174,11 @@ export const ColumnStack = ({
   className,
   mainClassName,
   reserveMainWidth = MIN_SIDE_PANEL_WIDTH,
+  mainWindowTitle,
 }: {
   /** 1 列目（メインのチャット・Wiki のノート）。 */
   main: ReactNode;
+  mainWindowTitle?: string | undefined;
   /**
    * カラム（開いた順）。position は表示している経路での位置（0 がメインのすぐ右）で、
    * undefined なら別の経路として隠す。paths があれば、カラムの上に経路の切り替えを出す。
@@ -183,6 +186,7 @@ export const ColumnStack = ({
   columns: readonly {
     key: string;
     node: ReactNode;
+    windowTitle?: string | undefined;
     position: number | undefined;
     paths?: ColumnPaths | undefined;
     /** 開いた起点（#267）。表示している間、元のカラムの中で強調し、カラムにも同じ色を付ける。 */
@@ -199,12 +203,15 @@ export const ColumnStack = ({
   /** カラムを開いている間、左サイドバーを広げても残しておく幅。 */
   reserveMainWidth?: number;
 }) => {
+  const detached = useDetachedColumns();
   const container = useRef<HTMLDivElement>(null);
   const containerWidth = useElementWidth(container);
   const refs = useRef(new Map<string, HTMLElement>());
   const visible = new Set(
     columns
-      .filter((column) => column.position !== undefined)
+      .filter(
+        (column) => column.position !== undefined && !detached?.has(column.key),
+      )
       .map((column) => column.key),
   );
   // 2 つ以上開いていれば、カラムは領域の半分まで（開いた元と隣り合って収まる。#298）
@@ -267,9 +274,15 @@ export const ColumnStack = ({
   );
 
   // 開いた・選び直したカラムまでスクロールする
+  // biome-ignore lint/correctness/useExhaustiveDependencies: フォーカスは経路選択時だけ行う
   useEffect(() => {
     if (reveal === undefined) return;
     const frame = requestAnimationFrame(() => {
+      const popup = detached?.get(reveal.key);
+      if (popup !== undefined) {
+        popup.focus();
+        return;
+      }
       const element = refs.current.get(reveal.key);
       if (element === undefined) return;
       if (reveal.key === MAIN_COLUMN) {
@@ -318,10 +331,21 @@ export const ColumnStack = ({
           mainClassName,
         )}
       >
-        {main}
+        {mainWindowTitle === undefined ? (
+          main
+        ) : (
+          <ColumnWindow
+            columnKey={MAIN_COLUMN}
+            title={mainWindowTitle}
+            keepPlaceholder
+          >
+            {main}
+          </ColumnWindow>
+        )}
       </div>
       {columns.map((column) => {
-        const shown = column.position !== undefined;
+        const shown =
+          column.position !== undefined && !detached?.has(column.key);
         const order = (column.position ?? 0) * 2;
         return (
           <Fragment key={column.key}>
@@ -361,7 +385,12 @@ export const ColumnStack = ({
               {shown && column.paths !== undefined && (
                 <PathSwitcher paths={column.paths} current={column.key} />
               )}
-              {column.node}
+              <ColumnWindow
+                columnKey={column.key}
+                title={column.windowTitle ?? "Monet"}
+              >
+                {column.node}
+              </ColumnWindow>
             </div>
           </Fragment>
         );

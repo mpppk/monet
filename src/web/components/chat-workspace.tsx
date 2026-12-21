@@ -65,6 +65,7 @@ import {
   type WikiPaneOpenSource,
 } from "./chat-view.tsx";
 import { ColumnStack } from "./column-stack.tsx";
+import { useColumnWindowScope, useDetachedColumns } from "./column-window.tsx";
 import { Composer } from "./composer.tsx";
 import {
   GraphPreviewOverlay,
@@ -652,6 +653,10 @@ export const ChatWorkspace = ({
   graphSlot?: HTMLElement | null | undefined;
 }) => {
   const mainChatId = props.chat.id;
+  const { active: activeWorkspace } = useColumnWindowScope();
+  const detached = useDetachedColumns();
+  const [windowHeader, setWindowHeader] = useState<HTMLDivElement | null>(null);
+  const mainDetached = detached?.has(MAIN_COLUMN) === true;
   const workspace = `thread:${props.chat.groupId || mainChatId}`;
   const stack = useColumns<WorkspaceColumn>(
     workspace,
@@ -770,8 +775,9 @@ export const ChatWorkspace = ({
   const sideChatKey = sideChatIds.join(",");
   // 会話の並びが変わったときだけ知らせる
   useEffect(() => {
-    onSideChatsChange?.(sideChatKey === "" ? [] : sideChatKey.split(","));
-  }, [sideChatKey, onSideChatsChange]);
+    if (activeWorkspace)
+      onSideChatsChange?.(sideChatKey === "" ? [] : sideChatKey.split(","));
+  }, [sideChatKey, onSideChatsChange, activeWorkspace]);
 
   /**
    * サイドチャットの引用の引用元を、メインのチャットで示す（#239）。
@@ -1398,11 +1404,13 @@ export const ChatWorkspace = ({
         kind: node.kind === "page" ? "wiki" : "side-chat",
         closed,
         label: labelOf(node),
+        detached: detached?.has(node.key),
         onPath,
       },
     ];
   });
   const selectedGraph = buildConversationGraph({
+    detachedMain: mainDetached,
     chats: props.branches ?? [liveChat],
     currentChat: liveChat,
     columns: graphColumns,
@@ -1515,6 +1523,20 @@ export const ChatWorkspace = ({
     setHoveredGraphKey(undefined);
     const destination = conversationGraph.targets.get(key);
     if (destination === undefined) return;
+    if (destination.kind === "column" && detached?.has(destination.columnKey)) {
+      detached.get(destination.columnKey)?.focus();
+      setGraphCurrent(destination.columnKey);
+      return;
+    }
+    if (
+      destination.kind === "conversation" &&
+      destination.chatId === mainChatId &&
+      mainDetached
+    ) {
+      detached?.get(MAIN_COLUMN)?.focus();
+      setGraphCurrent(key);
+      return;
+    }
     switch (destination.kind) {
       case "conversation":
         if (isNarrow()) stack.backToMain();
@@ -1552,6 +1574,9 @@ export const ChatWorkspace = ({
     <>
       <div className="relative isolate flex min-h-0 min-w-0 flex-1">
         <ColumnStack
+          mainWindowTitle={
+            liveChat.branchTitle || liveChat.title || "メインのチャット"
+          }
           reveal={stack.reveal}
           highlight={stack.highlight}
           onColumnActivate={(key) => {
@@ -1568,6 +1593,10 @@ export const ChatWorkspace = ({
               aria-label="メインのチャット"
               className="relative flex min-h-0 min-w-0 flex-1 flex-col"
             >
+              <div
+                ref={setWindowHeader}
+                className="flex items-center justify-end gap-1 px-2 empty:hidden"
+              />
               {loading ? (
                 <p role="status" className="m-auto text-muted-foreground">
                   読み込み中…
@@ -1576,6 +1605,13 @@ export const ChatWorkspace = ({
                 <ChatView
                   key={props.chat.id}
                   {...props}
+                  headerSlot={
+                    mainDetached
+                      ? windowHeader
+                      : activeWorkspace
+                        ? props.headerSlot
+                        : null
+                  }
                   onOpenChat={onOpenChat}
                   noteAskRequest={activeMainNoteAsk}
                   {...(onOpenWikiPage === undefined
@@ -1639,6 +1675,7 @@ export const ChatWorkspace = ({
             return {
               key: column.key,
               node: renderColumn(column),
+              windowTitle: labelOf(column),
               position: position < 0 ? undefined : position,
               origin: column.origin,
               paths:
@@ -1693,7 +1730,8 @@ export const ChatWorkspace = ({
           }}
         />
       )}
-      {graphOpen &&
+      {activeWorkspace &&
+        graphOpen &&
         graphSlot !== null &&
         createPortal(
           <section

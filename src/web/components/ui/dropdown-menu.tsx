@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { cn } from "../../lib/utils.ts";
+import { useColumnDocument } from "../column-window.tsx";
 import { Button } from "./button.tsx";
 
 export type DropdownMenuItem = {
@@ -60,6 +61,7 @@ export const DropdownMenu = ({
   disabled?: boolean;
 }) => {
   const [open, setOpen] = useState(false);
+  const popupDocument = useColumnDocument();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -82,13 +84,14 @@ export const DropdownMenu = ({
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open]);
+    const owner = popupDocument ?? document;
+    owner.addEventListener("pointerdown", onPointerDown);
+    return () => owner.removeEventListener("pointerdown", onPointerDown);
+  }, [open, popupDocument]);
 
   const onMenuKeyDown = (event: KeyboardEvent) => {
     const current = itemRefs.current.indexOf(
-      document.activeElement as HTMLButtonElement,
+      (popupDocument ?? document).activeElement as HTMLButtonElement,
     );
     switch (event.key) {
       case "ArrowDown":
