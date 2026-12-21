@@ -470,12 +470,14 @@ const LinkForm = ({
  * Markdown の記法（`# `、`- `、`**…**` など）を打っても書式になる。
  */
 const VisualEditor = ({
+  renderToolbar,
   initialValue,
   onChange,
   disabled,
   autoFocus,
   modeSwitch,
 }: {
+  renderToolbar?: ((toolbar: ReactNode) => ReactNode) | undefined;
   initialValue: string;
   onChange: (markdown: string) => void;
   disabled: boolean;
@@ -574,7 +576,7 @@ const VisualEditor = ({
   };
 
   const off = disabled || !ready;
-  return (
+  const toolbar = (
     <>
       <div
         role="toolbar"
@@ -732,6 +734,11 @@ const VisualEditor = ({
           }}
         />
       )}
+    </>
+  );
+  return (
+    <>
+      {renderToolbar ? renderToolbar(toolbar) : toolbar}
       {failed && (
         <p role="alert" className="px-3 py-2 text-destructive text-sm">
           見たままの編集欄を開けませんでした。「Markdown」に切り替えて編集してください。
@@ -740,7 +747,10 @@ const VisualEditor = ({
       <div
         ref={rootRef}
         className={cn(
-          "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] focus-within:shadow-[inset_0_2px_var(--ring)]",
+          "focus-within:shadow-[inset_0_2px_var(--ring)]",
+          renderToolbar
+            ? "grow shrink-0"
+            : "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]",
           disabled && "opacity-60",
         )}
       />
@@ -753,6 +763,7 @@ const VisualEditor = ({
  * 「Markdown」に切り替えると Markdown のテキストを直接編集する。選んだ方式は次の編集でも使う。
  */
 export const NoteEditor = ({
+  renderToolbar,
   value,
   onChange,
   disabled = false,
@@ -762,6 +773,7 @@ export const NoteEditor = ({
   onChange: (markdown: string) => void;
   disabled?: boolean | undefined;
   autoFocus?: boolean | undefined;
+  renderToolbar?: ((toolbar: ReactNode) => ReactNode) | undefined;
 }) => {
   const [mode, setMode] = useState<NoteEditorMode>(loadMode);
   // 切り替えるたびに作り直し、切り替えた時点の本文から編集を続ける
@@ -822,11 +834,23 @@ export const NoteEditor = ({
     </>
   );
 
+  const markdownToolbar = (
+    <div className="flex items-center justify-end gap-1 border-b px-1.5 py-1">
+      {modeSwitch}
+    </div>
+  );
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
+    <div
+      className={
+        renderToolbar
+          ? "contents"
+          : "flex min-h-0 flex-1 flex-col bg-background"
+      }
+    >
       {mode === "visual" ? (
         <VisualEditor
           key={visualKey}
+          renderToolbar={renderToolbar}
           initialValue={value}
           onChange={onChange}
           disabled={disabled}
@@ -835,12 +859,15 @@ export const NoteEditor = ({
         />
       ) : (
         <>
-          <div className="flex items-center justify-end gap-1 border-b px-1.5 py-1">
-            {modeSwitch}
-          </div>
+          {renderToolbar ? renderToolbar(markdownToolbar) : markdownToolbar}
           <textarea
             ref={textareaRef}
-            className="min-h-48 flex-1 resize-y bg-background py-2 font-mono text-sm outline-none [scrollbar-gutter:stable] focus:shadow-[inset_0_2px_var(--ring)]"
+            className={cn(
+              "min-h-48 bg-background py-2 font-mono text-sm outline-none focus:shadow-[inset_0_2px_var(--ring)]",
+              renderToolbar
+                ? "grow shrink-0 resize-none field-sizing-content"
+                : "flex-1 resize-y [scrollbar-gutter:stable]",
+            )}
             aria-label="本文（Markdown）"
             placeholder="本文（Markdown）"
             disabled={disabled}

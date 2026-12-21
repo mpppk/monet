@@ -134,97 +134,104 @@ export const ExistingNoteEditor = ({
     setError(false);
     if (!composing.current) schedule();
   };
-  return (
+  // 本文と上部を一緒にスクロールし、上部を動かしても本文のレイアウトは変えない。
+  const bar = useRef<HTMLDivElement>(null);
+  const scroll = useRef({ last: 0, hidden: 0 });
+  const reveal = () => {
+    scroll.current.hidden = 0;
+    if (bar.current) bar.current.style.transform = "";
+  };
+  const renderToolbar = (toolbar: ReactNode) => (
     <div
-      className="flex h-full min-h-0 flex-col gap-2"
-      onCompositionStart={() => {
-        composing.current = true;
-        clearTimeout(timer.current);
-      }}
-      onCompositionEnd={() => {
-        composing.current = false;
-        schedule();
-      }}
+      ref={bar}
+      className="sticky top-0 z-10 flex shrink-0 flex-col gap-2 bg-background"
+      onFocusCapture={reveal}
     >
-      {header(
-        <>
-          {!compact && (
-            <>
-              <Button
-                ref={aliasButton}
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                title="別名を編集"
-                aria-label="別名を編集"
-                popoverTarget={aliasesId}
+      <div className={compact ? "-mx-4" : "contents"}>
+        {header(
+          <>
+            {!compact && (
+              <>
+                <Button
+                  ref={aliasButton}
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-7"
+                  title="別名を編集"
+                  aria-label="別名を編集"
+                  popoverTarget={aliasesId}
+                >
+                  <Tags aria-hidden />
+                </Button>
+                <div
+                  id={aliasesId}
+                  popover="auto"
+                  className="fixed inset-auto m-0 w-72 max-w-[95vw] rounded-md border bg-background p-2 text-foreground shadow-md"
+                  onBeforeToggle={(event) => {
+                    const rect = aliasButton.current?.getBoundingClientRect();
+                    if (!rect || event.newState !== "open") return;
+                    const style = event.currentTarget.style;
+                    style.top = `${rect.bottom + 4}px`;
+                    style.right = `${Math.min(window.innerWidth - rect.right, Math.max(0, window.innerWidth - 300))}px`;
+                  }}
+                  onToggle={(event) => {
+                    if (event.newState === "open")
+                      event.currentTarget.querySelector("input")?.focus();
+                  }}
+                >
+                  <label className="grid gap-1 text-sm">
+                    別名（カンマ区切り）
+                    <input
+                      className="min-w-0 rounded-md border px-3 py-2"
+                      value={draft.aliases}
+                      onChange={(e) => change({ aliases: e.target.value })}
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+            <NoteModes
+              editing
+              toggle={() => {
+                leaving.current = true;
+                void flush();
+              }}
+            />
+            {error ? (
+              <span role="alert" className="text-destructive text-xs">
+                {draft.title.trim()
+                  ? "保存できませんでした。"
+                  : "タイトルを入力してください。"}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void flush()}
+                >
+                  再試行
+                </Button>
+              </span>
+            ) : (
+              <span
+                role="status"
+                title={status}
+                aria-label={status}
+                className="inline-flex size-4 shrink-0 text-muted-foreground"
               >
-                <Tags aria-hidden />
-              </Button>
-              <div
-                id={aliasesId}
-                popover="auto"
-                className="fixed inset-auto m-0 w-72 max-w-[95vw] rounded-md border bg-background p-2 text-foreground shadow-md"
-                onBeforeToggle={(event) => {
-                  const rect = aliasButton.current?.getBoundingClientRect();
-                  if (!rect || event.newState !== "open") return;
-                  const style = event.currentTarget.style;
-                  style.top = `${rect.bottom + 4}px`;
-                  style.right = `${Math.min(window.innerWidth - rect.right, Math.max(0, window.innerWidth - 300))}px`;
-                }}
-                onToggle={(event) => {
-                  if (event.newState === "open")
-                    event.currentTarget.querySelector("input")?.focus();
-                }}
-              >
-                <label className="grid gap-1 text-sm">
-                  別名（カンマ区切り）
-                  <input
-                    className="min-w-0 rounded-md border px-3 py-2"
-                    value={draft.aliases}
-                    onChange={(e) => change({ aliases: e.target.value })}
-                  />
-                </label>
-              </div>
-            </>
-          )}
-          <NoteModes
-            editing
-            toggle={() => {
-              leaving.current = true;
-              void flush();
-            }}
-          />
-          {error ? (
-            <span role="alert" className="text-destructive text-xs">
-              {draft.title.trim()
-                ? "保存できませんでした。"
-                : "タイトルを入力してください。"}
-              <Button variant="outline" size="sm" onClick={() => void flush()}>
-                再試行
-              </Button>
-            </span>
-          ) : (
-            <span
-              role="status"
-              title={status}
-              aria-label={status}
-              className="inline-flex size-4 shrink-0 text-muted-foreground"
-            >
-              {status === "保存済み" ? (
-                <Check className="size-4" aria-hidden />
-              ) : status === "未保存" ? (
-                <Clock className="size-4" aria-hidden />
-              ) : (
-                <LoaderCircle className="size-4 animate-spin" aria-hidden />
-              )}
-            </span>
-          )}
-        </>,
-      )}
+                {status === "保存済み" ? (
+                  <Check className="size-4" aria-hidden />
+                ) : status === "未保存" ? (
+                  <Clock className="size-4" aria-hidden />
+                ) : (
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden />
+                )}
+              </span>
+            )}
+          </>,
+        )}
+      </div>
       {compact ? (
-        <h2 className="truncate px-4 font-bold text-xl">{page.title}</h2>
+        <h2 className="truncate font-bold text-xl">{page.title}</h2>
       ) : (
         <input
           className="rounded-md border px-3 py-2 font-semibold text-lg"
@@ -234,15 +241,55 @@ export const ExistingNoteEditor = ({
           onChange={(e) => change({ title: e.target.value })}
         />
       )}
-      <div
-        className={compact ? "flex min-h-0 flex-1 flex-col px-4" : "contents"}
-      >
-        <NoteEditor
-          value={draft.body}
-          onChange={(body) => change({ body })}
-          autoFocus={compact || focusBody}
-        />
-      </div>
+      {toolbar}
+    </div>
+  );
+  return (
+    <div
+      data-note-scroll=""
+      className={`flex h-full min-h-0 flex-col overflow-y-auto overscroll-y-contain [scrollbar-gutter:stable] ${compact ? "px-4" : ""}`}
+      onScroll={(event) => {
+        const node = bar.current;
+        if (!node) return;
+        const scroller = event.currentTarget;
+        const top = Math.max(
+          0,
+          Math.min(
+            scroller.scrollTop,
+            scroller.scrollHeight - scroller.clientHeight,
+          ),
+        );
+        const state = scroll.current;
+        if (top === 0) {
+          state.last = 0;
+          reveal();
+          return;
+        }
+        const delta = top - state.last;
+        // トラックパッドの小さな逆方向の揺れで上部全体が戻らないようにする。
+        if (delta < 0 && delta > -8) return;
+        state.last = top;
+        state.hidden =
+          delta < 0
+            ? 0
+            : Math.min(node.offsetHeight, top, state.hidden + delta);
+        node.style.transform = `translateY(-${state.hidden}px)`;
+      }}
+      onCompositionStart={() => {
+        composing.current = true;
+        clearTimeout(timer.current);
+      }}
+      onCompositionEnd={() => {
+        composing.current = false;
+        schedule();
+      }}
+    >
+      <NoteEditor
+        renderToolbar={renderToolbar}
+        value={draft.body}
+        onChange={(body) => change({ body })}
+        autoFocus={compact || focusBody}
+      />
     </div>
   );
 };
