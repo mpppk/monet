@@ -65,6 +65,7 @@ import {
 import { SLEEP_CONTINUE_PROMPT } from "../../chat/sleep-interruption.ts";
 import { isThreadNoteMessage, threadNoteOf } from "../../chat/thread-note.ts";
 import { startsWithUrl } from "../../chat/title.ts";
+import { visualizationOf } from "../../chat/visualization.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
@@ -146,6 +147,7 @@ import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
 import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
+import { useColumnDocument } from "./column-window.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { EvaluationCaseEditor, ThreadProposals } from "./evaluation-cases.tsx";
@@ -187,6 +189,7 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
+import { VisualizationCard } from "./visualization-card.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436・#494）。 */
@@ -663,6 +666,8 @@ const MessageView = ({
   /** Slack の下書きツールの結果（#477）。下書きのカードにするものだけ。 */
   const slackDraftPart = (part: (typeof message.parts)[number]) =>
     part.type === "dynamic-tool" ? slackDraftOf(part) : undefined;
+  const visualizationPart = (part: (typeof message.parts)[number]) =>
+    part.type === "dynamic-tool" ? visualizationOf(part) : undefined;
   const slackDraftCard = (part: DynamicToolUIPart, draft: SlackDraft) => (
     <SlackDraftCard
       key={part.toolCallId}
@@ -716,6 +721,9 @@ const MessageView = ({
           />
         );
       case "dynamic-tool": {
+        const visual = visualizationPart(part);
+        if (visual !== undefined)
+          return <VisualizationCard key={part.toolCallId} data={visual} />;
         const draft = inWork ? undefined : slackDraftOf(part);
         return draft === undefined ? (
           <ToolCard key={part.toolCallId} part={part} />
@@ -788,7 +796,9 @@ const MessageView = ({
   // 思考・ツールの実行が続くところは、1 つの「手順」にまとめて開閉できるようにする
   // Slack の下書き（#477）は手順にまとめず、カードとして見えるところに出す
   const isStepPart = (part: (typeof message.parts)[number]) =>
-    (part.type === "dynamic-tool" && slackDraftPart(part) === undefined) ||
+    (part.type === "dynamic-tool" &&
+      slackDraftPart(part) === undefined &&
+      visualizationPart(part) === undefined) ||
     (part.type === "reasoning" &&
       (part.text.trim() !== "" || (streaming && part.state === "streaming")));
   const isRepresentedInPlan = (part: (typeof message.parts)[number]) =>
@@ -858,9 +868,14 @@ const MessageView = ({
   };
   // 正常に終わった回答は、途中のコメントとツールの実行を「作業の経過」に畳み、最終回答を出す（#300）
   const hasSteering = message.parts.some((part) => part.type === "data-steer");
+  // 図の直前の説明を「作業の経過」に入れると、完了後に図と本文の順序が失われる。
+  const hasVisualization = message.parts.some(
+    (part) => visualizationPart(part) !== undefined,
+  );
   const finalStart = finalAnswerStart(
     message.parts,
-    !hasSteering &&
+    !hasVisualization &&
+      !hasSteering &&
       !streaming &&
       !interrupted &&
       message.metadata?.aborted !== true,
@@ -1988,6 +2003,7 @@ export const ChatView = ({
   const [pendingNoteRef, setPendingNoteRef] = useState<NoteRefData>();
   const transcript = useRef<HTMLDivElement>(null);
   // 回答の選択範囲は、どの会話でも引用して質問できる（#222）
+  const popupDocument = useColumnDocument();
   const selection = useTextSelection(
     transcript,
     "data-assistant-message",
@@ -2054,7 +2070,7 @@ export const ChatView = ({
           const quote = selectedQuote();
           if (quote === undefined) return;
           onAskSelection(quote, settingsRef.current);
-          window.getSelection()?.removeAllRanges();
+          (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
   /** 表示中の会話に、引用を添えて続ける（#222）。 */
@@ -2066,7 +2082,7 @@ export const ChatView = ({
           setBranchFrom(undefined);
           setBranchError(undefined);
           setOwnQuote({ quote, branch: false });
-          window.getSelection()?.removeAllRanges();
+          (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
   /** 選んだ回答を起点に、同じスレッドの別の会話へ分岐して質問する（サイドチャット。#222）。 */
@@ -2078,7 +2094,7 @@ export const ChatView = ({
           setBranchError(undefined);
           setBranchFrom(selectedAnswer.id);
           setOwnQuote({ quote, branch: true });
-          window.getSelection()?.removeAllRanges();
+          (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
   const askChoices: AskChoice[] = side
@@ -2170,7 +2186,7 @@ export const ChatView = ({
     createPageBlocker === undefined
       ? () => {
           void generatePage(selection.sourceId, selectedTerm, target);
-          window.getSelection()?.removeAllRanges();
+          (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
   const createPageChoices: AskChoice[] =
@@ -3645,7 +3661,11 @@ export const ChatView = ({
           }}
           onClick={(event) => {
             // 文字を選んでいる途中のクリックでは開かない
-            if (window.getSelection()?.isCollapsed === false) return;
+            if (
+              event.currentTarget.ownerDocument.getSelection()?.isCollapsed ===
+              false
+            )
+              return;
             const quote = sideQuoteAt(event.clientX, event.clientY);
             if (quote !== undefined) {
               setHoveredSideQuote(undefined);
@@ -3819,6 +3839,9 @@ export const ChatView = ({
                         <ApprovalCard
                           key={data.approvalId}
                           approval={data}
+                          onForm={(answers) =>
+                            respond(data.approvalId, { answers })
+                          }
                           onRespond={(behavior, reason, grantDirectories) =>
                             respond(data.approvalId, {
                               behavior,

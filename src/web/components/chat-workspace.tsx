@@ -65,6 +65,7 @@ import {
   type WikiPaneOpenSource,
 } from "./chat-view.tsx";
 import { ColumnStack } from "./column-stack.tsx";
+import { useColumnWindowScope, useDetachedColumns } from "./column-window.tsx";
 import { Composer } from "./composer.tsx";
 import {
   GraphPreviewOverlay,
@@ -598,6 +599,7 @@ type NoteSource = WikiPaneOpenSource & {
 export const ChatWorkspace = ({
   loading,
   onAddTaskThread,
+  onArchiveThread,
   onOpenChat,
   onFocusMessage,
   onOpenWikiPage,
@@ -617,6 +619,7 @@ export const ChatWorkspace = ({
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
   onSideChatsChange?: ((chatIds: string[]) => void) | undefined;
   loading: boolean;
+  onArchiveThread: (id: string, archived: boolean) => Promise<void>;
   onAddTaskThread: (taskId: string) => void;
   /** 別のスレッドの会話を開く（Wiki ページの「元の回答を開く」）。 */
   onOpenChat?: (chatId: string) => void;
@@ -650,6 +653,10 @@ export const ChatWorkspace = ({
   graphSlot?: HTMLElement | null | undefined;
 }) => {
   const mainChatId = props.chat.id;
+  const { active: activeWorkspace } = useColumnWindowScope();
+  const detached = useDetachedColumns();
+  const [windowHeader, setWindowHeader] = useState<HTMLDivElement | null>(null);
+  const mainDetached = detached?.has(MAIN_COLUMN) === true;
   const workspace = `thread:${props.chat.groupId || mainChatId}`;
   const stack = useColumns<WorkspaceColumn>(
     workspace,
@@ -768,8 +775,9 @@ export const ChatWorkspace = ({
   const sideChatKey = sideChatIds.join(",");
   // 会話の並びが変わったときだけ知らせる
   useEffect(() => {
-    onSideChatsChange?.(sideChatKey === "" ? [] : sideChatKey.split(","));
-  }, [sideChatKey, onSideChatsChange]);
+    if (activeWorkspace)
+      onSideChatsChange?.(sideChatKey === "" ? [] : sideChatKey.split(","));
+  }, [sideChatKey, onSideChatsChange, activeWorkspace]);
 
   /**
    * サイドチャットの引用の引用元を、メインのチャットで示す（#239）。
@@ -1334,14 +1342,14 @@ export const ChatWorkspace = ({
     openGraph(activeInGraph ? active : conversationNode(mainChatId));
   }, [graphOpenRequest, mainChatId, openGraph, stack.fullGraph]);
 
-  const otherThreads = useMemo(
+  const graphThreads = useMemo(
     () =>
       graphOpen && showTaskThreads && liveChat.taskId !== null
         ? taskGroups.filter(
             (group) =>
               group.primary.taskId === liveChat.taskId &&
-              group.groupId !== liveChat.groupId &&
-              (showArchived ||
+              (group.groupId === liveChat.groupId ||
+                showArchived ||
                 group.branches.every((chat) => chat.archivedAt === null)),
           )
         : [],
@@ -1358,8 +1366,9 @@ export const ChatWorkspace = ({
   useEffect(() => {
     if (!graphOpen) return;
     const ids = branchCount > 1 ? [mainChatId] : [];
-    for (const group of otherThreads) {
-      if (group.branches.length > 1) ids.push(group.primary.id);
+    for (const group of graphThreads) {
+      if (group.groupId !== liveChat.groupId && group.branches.length > 1)
+        ids.push(group.primary.id);
     }
     let cancelled = false;
     void Promise.all(
@@ -1370,7 +1379,14 @@ export const ChatWorkspace = ({
     return () => {
       cancelled = true;
     };
-  }, [graphOpen, mainChatId, branchCount, props.api, otherThreads]);
+  }, [
+    graphOpen,
+    mainChatId,
+    branchCount,
+    props.api,
+    graphThreads,
+    liveChat.groupId,
+  ]);
 
   const graphColumns: ConversationGraphColumn[] = [
     ...stack.fullGraph.map((item) => ({ ...item, closed: false })),
@@ -1388,11 +1404,13 @@ export const ChatWorkspace = ({
         kind: node.kind === "page" ? "wiki" : "side-chat",
         closed,
         label: labelOf(node),
+        detached: detached?.has(node.key),
         onPath,
       },
     ];
   });
-  const conversationGraph = buildConversationGraph({
+  const selectedGraph = buildConversationGraph({
+    detachedMain: mainDetached,
     chats: props.branches ?? [liveChat],
     currentChat: liveChat,
     columns: graphColumns,
@@ -1400,20 +1418,30 @@ export const ChatWorkspace = ({
     showForkPoints,
     showArchived,
   });
-  // 他のスレッドは独立した木として並べ、サイドカラムは現在のスレッドだけに出す。
-  for (const group of otherThreads) {
-    const graph = buildConversationGraph({
-      chats: group.branches,
-      currentChat: group.primary,
-      columns: [],
-      points: forkPoints,
-      showForkPoints,
-      showArchived,
-    });
-    conversationGraph.items.push(graph.root, ...graph.items);
-    for (const [key, target] of graph.targets)
-      conversationGraph.targets.set(key, target);
-  }
+  // 選択したスレッドの木も一覧の元の位置に置く。読み込み中などで一覧に無ければ補う。
+  const trees = graphThreads.map((group) =>
+    group.groupId === liveChat.groupId
+      ? selectedGraph
+      : buildConversationGraph({
+          chats: group.branches,
+          currentChat: group.primary,
+          columns: [],
+          points: forkPoints,
+          showForkPoints,
+          showArchived,
+        }),
+  );
+  if (!trees.includes(selectedGraph)) trees.unshift(selectedGraph);
+  const [first = selectedGraph, ...rest] = trees;
+  const conversationGraph = {
+    root: first.root,
+    items: [
+      ...first.items,
+      ...rest.flatMap((tree) => [tree.root, ...tree.items]),
+    ],
+    targets: new Map(trees.flatMap((tree) => [...tree.targets])),
+    columnNodes: selectedGraph.columnNodes,
+  };
   const graphItemByKey = new Map([
     [conversationGraph.root.key, conversationGraph.root],
     ...conversationGraph.items.map((item) => [item.key, item] as const),
@@ -1495,6 +1523,20 @@ export const ChatWorkspace = ({
     setHoveredGraphKey(undefined);
     const destination = conversationGraph.targets.get(key);
     if (destination === undefined) return;
+    if (destination.kind === "column" && detached?.has(destination.columnKey)) {
+      detached.get(destination.columnKey)?.focus();
+      setGraphCurrent(destination.columnKey);
+      return;
+    }
+    if (
+      destination.kind === "conversation" &&
+      destination.chatId === mainChatId &&
+      mainDetached
+    ) {
+      detached?.get(MAIN_COLUMN)?.focus();
+      setGraphCurrent(key);
+      return;
+    }
     switch (destination.kind) {
       case "conversation":
         if (isNarrow()) stack.backToMain();
@@ -1532,6 +1574,9 @@ export const ChatWorkspace = ({
     <>
       <div className="relative isolate flex min-h-0 min-w-0 flex-1">
         <ColumnStack
+          mainWindowTitle={
+            liveChat.branchTitle || liveChat.title || "メインのチャット"
+          }
           reveal={stack.reveal}
           highlight={stack.highlight}
           onColumnActivate={(key) => {
@@ -1548,6 +1593,10 @@ export const ChatWorkspace = ({
               aria-label="メインのチャット"
               className="relative flex min-h-0 min-w-0 flex-1 flex-col"
             >
+              <div
+                ref={setWindowHeader}
+                className="flex items-center justify-end gap-1 px-2 empty:hidden"
+              />
               {loading ? (
                 <p role="status" className="m-auto text-muted-foreground">
                   読み込み中…
@@ -1556,6 +1605,13 @@ export const ChatWorkspace = ({
                 <ChatView
                   key={props.chat.id}
                   {...props}
+                  headerSlot={
+                    mainDetached
+                      ? windowHeader
+                      : activeWorkspace
+                        ? props.headerSlot
+                        : null
+                  }
                   onOpenChat={onOpenChat}
                   noteAskRequest={activeMainNoteAsk}
                   {...(onOpenWikiPage === undefined
@@ -1619,6 +1675,7 @@ export const ChatWorkspace = ({
             return {
               key: column.key,
               node: renderColumn(column),
+              windowTitle: labelOf(column),
               position: position < 0 ? undefined : position,
               origin: column.origin,
               paths:
@@ -1673,7 +1730,8 @@ export const ChatWorkspace = ({
           }}
         />
       )}
-      {graphOpen &&
+      {activeWorkspace &&
+        graphOpen &&
         graphSlot !== null &&
         createPortal(
           <section
@@ -1789,6 +1847,12 @@ export const ChatWorkspace = ({
                 }
                 listLabel="経路のグラフ"
                 onSelect={selectGraphNode}
+                onArchive={async (target, archived) => {
+                  setHoveredGraphKey(undefined);
+                  if (target.kind === "thread")
+                    await onArchiveThread(target.id, archived);
+                  else await props.onArchiveBranch?.(target.id, archived);
+                }}
                 onDismissNote={(key) => {
                   setHoveredGraphKey(undefined);
                   stack.dismissClosed(key);

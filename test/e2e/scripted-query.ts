@@ -759,6 +759,31 @@ export const createScriptedQuery = (
             yield* textMessage(["補足: 管理者のロールは admin です。"], 0);
           }
         }
+      } else if (text.includes("可視化の確認:")) {
+        yield* textMessage(["可視化の前の説明です。"], 0);
+        const kind = text.includes("可視化の確認: 折れ線") ? "line" : "bar";
+        yield* toolCall("monet_visuals", "visualize", {
+          kind,
+          title: "月ごとの集計",
+          unit: "件",
+          categories: ["4月", "5月", "6月"],
+          series: [
+            { name: "東", values: [5, 8, 10] },
+            { name: "西", values: [3, 1, 4] },
+          ],
+        });
+        if (kind === "line") {
+          yield* toolCall("monet_visuals", "visualize", {
+            kind: "flow",
+            title: "集計の流れ",
+            nodes: [
+              { id: "a", label: "受付" },
+              { id: "b", label: "集計" },
+            ],
+            edges: [{ from: "a", to: "b" }],
+          });
+        }
+        yield* textMessage(["可視化の後の説明です。"], 0);
       } else if (text.includes("Slack の下書き")) {
         // claude.ai の Slack コネクタの下書きツール（#477）
         yield* textMessage(["返信の下書きを作ります。"], 0);

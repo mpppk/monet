@@ -412,3 +412,37 @@ describe("このフォルダへのアクセスを許可（#513）", () => {
     expect(broker.pendingFor("c1")[0]?.grantableDirectories).toBeUndefined();
   });
 });
+
+test("Codex の確認は自動許可せず、未選択の許可を防ぎ、中止で待機を解く（#868）", async () => {
+  const broker = createApprovalBroker({ autoAllow: () => true });
+  const canUseTool = broker.createCanUseTool("c1", () => {}, {
+    cwd: "/work",
+    additionalDirectories: [],
+  });
+  const controller = new AbortController();
+  const result = canUseTool(
+    "CodexMcpElicitation",
+    {
+      server: "computer-use",
+      message: "Google Chrome",
+      fields: [
+        {
+          key: "remember",
+          label: "保存",
+          options: [{ label: "いいえ", value: false }],
+        },
+      ],
+    },
+    context(controller.signal) as never,
+  );
+  const approvalId = broker.pendingFor("c1")[0]?.approvalId ?? "";
+  expect(approvalId).not.toBe("");
+  expect(
+    Result.isFailure(
+      broker.respond({ chatId: "c1", approvalId, behavior: "allow" }),
+    ),
+  ).toBe(true);
+  controller.abort();
+  expect(await result).toMatchObject({ behavior: "deny" });
+  expect(broker.pendingFor("c1")).toEqual([]);
+});

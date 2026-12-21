@@ -118,6 +118,8 @@ import {
 import type { TaskContextBuilder } from "./task-context.ts";
 import type { ThreadNoteData } from "./thread-note.ts";
 import { makeTitle } from "./title.ts";
+import { VISUALIZATION_SERVER } from "./visualization.ts";
+import { createVisualizationServer } from "./visualization-tool.ts";
 
 export class MessageNotFoundError extends ErrorFactory({
   name: "MessageNotFoundError",
@@ -790,12 +792,19 @@ export const createChatService = (deps: {
                   },
                   () => capabilities,
                 );
-          const mcpServers = toolServers(
+          const scopedMcpServers = toolServers(
             params,
             wikiBatchId,
             recordChange,
             (use) => wikiToolUses.set(`${use.kind}:${use.pageId}`, use),
           );
+          const mcpServers =
+            agent === "claude-code" && params.compactAfter === undefined
+              ? {
+                  ...scopedMcpServers,
+                  [VISUALIZATION_SERVER]: createVisualizationServer(),
+                }
+              : scopedMcpServers;
           // タスクの情報と Wiki の参照資料は、質問とは別のブロックで渡す。
           // スラッシュコマンド（`/goal …` など）は、Claude Code が解釈できるようにそのまま送る（#198）
           const slashCommand = params.question.trimStart().startsWith("/");

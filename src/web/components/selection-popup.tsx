@@ -2,6 +2,7 @@ import { ChevronDown, FilePlus, TextQuote } from "lucide-react";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { QuoteRange } from "../../chat/quote.ts";
 import { rangeToOffsets } from "../lib/quote-range.ts";
+import { useColumnDocument } from "./column-window.tsx";
 import { Button } from "./ui/button.tsx";
 
 /** 選択範囲と、その画面上の位置（ポップアップを出す場所）。 */
@@ -23,14 +24,17 @@ export const useTextSelection = (
   attribute: string,
   enabled: boolean,
 ) => {
+  const popupDocument = useColumnDocument();
   const [selection, setSelection] = useState<TextSelection>();
   useEffect(() => {
     if (!enabled) {
       setSelection(undefined);
       return;
     }
+    const owner = popupDocument ?? document;
+    const view = owner.defaultView ?? window;
     const update = () => {
-      const current = window.getSelection();
+      const current = owner.getSelection();
       const text = current?.toString() ?? "";
       if (
         current === null ||
@@ -42,9 +46,10 @@ export const useTextSelection = (
         return;
       }
       const sourceOf = (node: Node | null) =>
-        (node instanceof Element ? node : node?.parentElement)?.closest(
-          `[${attribute}]`,
-        );
+        (node?.nodeType === 1
+          ? (node as Element)
+          : node?.parentElement
+        )?.closest(`[${attribute}]`);
       const anchor = sourceOf(current.anchorNode);
       const focus = sourceOf(current.focusNode);
       const sourceId = anchor?.getAttribute(attribute);
@@ -68,15 +73,15 @@ export const useTextSelection = (
         rect: { top, bottom, left, right },
       });
     };
-    document.addEventListener("selectionchange", update);
-    window.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
+    owner.addEventListener("selectionchange", update);
+    view.addEventListener("scroll", update, true);
+    view.addEventListener("resize", update);
     return () => {
-      document.removeEventListener("selectionchange", update);
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
+      owner.removeEventListener("selectionchange", update);
+      view.removeEventListener("scroll", update, true);
+      view.removeEventListener("resize", update);
     };
-  }, [enabled, container, attribute]);
+  }, [enabled, container, attribute, popupDocument]);
   return selection;
 };
 
@@ -114,6 +119,7 @@ export const SelectionPopup = ({
   /** 「ノートを作成」から選ぶ作成先（#407）。 */
   createPageChoices?: readonly AskChoice[] | undefined;
 }) => {
+  const popupDocument = useColumnDocument();
   const [openMenu, setOpenMenu] = useState<"ask" | "createPage" | null>(null);
   const askMenuId = useId();
   const createPageMenuId = useId();
@@ -136,7 +142,7 @@ export const SelectionPopup = ({
   const center = (rect.left + rect.right) / 2;
   const left = Math.min(
     Math.max(8, center - POPUP_WIDTH / 2),
-    window.innerWidth - POPUP_WIDTH - 8,
+    (popupDocument?.defaultView ?? window).innerWidth - POPUP_WIDTH - 8,
   );
   // 押したときに選択が外れないようにする
   const keepSelection = {
@@ -240,7 +246,7 @@ export const SelectionPopup = ({
               ) ?? []),
             ];
             const at = items.indexOf(
-              document.activeElement as HTMLButtonElement,
+              (popupDocument ?? document).activeElement as HTMLButtonElement,
             );
             const next =
               event.key === "ArrowDown"

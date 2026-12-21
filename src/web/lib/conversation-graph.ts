@@ -16,6 +16,7 @@ export type ConversationGraphColumn = {
   /** 現在表示しているサイドカラムの経路にあるか。 */
   onPath: boolean;
   closed?: boolean;
+  detached?: boolean | undefined;
 };
 
 /** グラフのノードを選んだときの移動先（#644）。 */
@@ -28,7 +29,8 @@ export type ConversationGraphDestination =
 export const conversationNode = (chatId: string) => `conversation:${chatId}`;
 
 const byCreatedAt = (a: ChatDto, b: ChatDto) =>
-  new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+  new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+  a.id.localeCompare(b.id);
 
 /**
  * スレッド内の会話の分岐（元の会話・分岐点・分岐先の会話）と、
@@ -41,6 +43,7 @@ export const buildConversationGraph = ({
   points,
   showForkPoints = true,
   showArchived = false,
+  detachedMain = false,
 }: {
   chats: readonly ChatDto[];
   currentChat: ChatDto;
@@ -48,6 +51,7 @@ export const buildConversationGraph = ({
   points: readonly GroupForkPoint[];
   showForkPoints?: boolean;
   showArchived?: boolean;
+  detachedMain?: boolean;
 }): {
   root: PathGraphItem;
   items: PathGraphItem[];
@@ -162,6 +166,7 @@ export const buildConversationGraph = ({
         depth,
         kind: column.kind,
         label: column.label,
+        ...(column.detached ? { detached: true } : {}),
         onPath: column.onPath,
         closed: column.closed,
         branchEdge: false,
@@ -199,6 +204,10 @@ export const buildConversationGraph = ({
       label: side?.label ?? label,
       onPath: activeOriginChats.has(chat.id) || highlighted.has(chat.id),
       branchEdge: !isRoot && !highlighted.has(chat.id),
+      archiveTarget: {
+        id: chat.id,
+        kind: chat.parentId === null ? "thread" : "branch",
+      },
       archived: isRoot
         ? chat.archivedAt !== null || chat.branchArchivedAt !== null
         : chat.branchArchivedAt !== null,
@@ -318,5 +327,12 @@ export const buildConversationGraph = ({
   };
 
   const root = visitChat(rootChat, undefined, 0);
+  if (detachedMain) {
+    const item = items.find(
+      (item) => item.key === conversationNode(currentChat.id),
+    );
+    if (item !== undefined) item.detached = true;
+    if (root.key === conversationNode(currentChat.id)) root.detached = true;
+  }
   return { root, items, targets, columnNodes };
 };

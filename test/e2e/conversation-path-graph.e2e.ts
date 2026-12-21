@@ -447,9 +447,42 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(rootNode).toHaveCount(1);
   await expect(branchAChildNode).toHaveCount(0);
   await allThreads.check();
+  const threadOrder = () =>
+    rootNode.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("data-graph-node")),
+    );
+  await expect(rootNode).toHaveCount(2);
+  const beforeSelection = await threadOrder();
   await branchAChildNode.click();
   await expect(page).toHaveURL(branchAChildUrl);
   await expect(graphPane).toBeVisible();
+  await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
+  await expect.poll(threadOrder).toEqual(beforeSelection);
+
+  // グラフから親だけをアーカイブしても、閲覧中の子はそのまま残る（#976）。
+  await graphPane
+    .getByRole("button", { name: /この分岐をアーカイブ（分岐Aの方針/ })
+    .click();
+  await expect(branchANode).toContainText("アーカイブ済み");
+  await expect(page).toHaveURL(branchAChildUrl);
+  await graphPane
+    .getByRole("button", { name: /この分岐を復元（分岐Aの方針/ })
+    .click();
+  await expect(branchANode).not.toContainText("アーカイブ済み");
+  await graphPane
+    .getByRole("button", {
+      name: /このスレッドをアーカイブ（別のスレッドの質問/,
+    })
+    .click();
+  await expect(rootNode).toHaveCount(1);
+  await expect(page).toHaveURL(branchAChildUrl);
+  if (!(await showArchived.isVisible())) await filterButton.click();
+  await showArchived.check();
+  await graphPane
+    .getByRole("button", { name: /このスレッドを復元（別のスレッドの質問/ })
+    .click();
+  await showArchived.uncheck();
+  await expect(rootNode).toHaveCount(2);
 
   // 分岐と別スレッドをアーカイブし、デフォルトでは非表示・チェックで表示されることを確認する
   await branchMenuTrigger.click();

@@ -20,6 +20,11 @@ import type {
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import {
+  ELICITATION_TOOL,
+  elicitationContent,
+  readElicitation,
+} from "../../chat/elicitation.ts";
+import {
   normalizeCodexRateLimits,
   type RateLimitSnapshot,
 } from "../../chat/rate-limit.ts";
@@ -379,6 +384,10 @@ export class CodexLanguageModel implements LanguageModelV4 {
 
     let server: CodexAppServer | undefined;
     let cancelled = false;
+    const requests = new AbortController();
+    const requestSignal = signal
+      ? AbortSignal.any([signal, requests.signal])
+      : requests.signal;
     const stream = new ReadableStream<LanguageModelV4StreamPart>({
       start: async (controller) => {
         controller.enqueue({ type: "stream-start", warnings });
@@ -693,6 +702,37 @@ export class CodexLanguageModel implements LanguageModelV4 {
         app.onServerRequest(async (method, raw) => {
           const params = (raw ?? {}) as Record<string, unknown>;
           switch (method) {
+            case "mcpServer/elicitation/request": {
+              const decline = { action: "decline", content: null };
+              const cancel = { action: "cancel", content: null };
+              if (
+                requestSignal.aborted ||
+                !threadId ||
+                params.threadId !== threadId ||
+                (params.turnId != null && params.turnId !== turnId)
+              )
+                return cancel;
+              const form = readElicitation(params);
+              if (
+                !form ||
+                !settings.canUseTool ||
+                evaluationTools !== undefined
+              )
+                return decline;
+              const result = await settings.canUseTool(ELICITATION_TOOL, form, {
+                signal: requestSignal,
+                toolUseID: crypto.randomUUID(),
+                displayName: `Codex / ${form.server}`,
+                description: form.message,
+              } as Parameters<CanUseTool>[2]);
+              if (requestSignal.aborted) return cancel;
+              if (result?.behavior !== "allow") return decline;
+              const content = elicitationContent(
+                form,
+                result.updatedInput?.answers ?? {},
+              );
+              return content ? { action: "accept", content } : decline;
+            }
             case "item/commandExecution/requestApproval":
               return {
                 decision: await approve(
@@ -915,6 +955,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
             }
           }
         } finally {
+          requests.abort();
           signal?.removeEventListener("abort", onAbort);
           for (const id of [...open.keys()]) close(id);
           if (!signal?.aborted) app.close();
@@ -926,6 +967,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
         }
       },
       cancel: () => {
+        requests.abort();
         cancelled = true;
         server?.close();
       },

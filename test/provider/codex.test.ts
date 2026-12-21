@@ -1409,6 +1409,72 @@ describe("Codex への画像添付（#850）", () => {
   });
 });
 
+test("MCP のアプリ承認は同じ要求へ選択した値だけを返し、拒否・不正な選択・別ターンを区別する（#868）", async () => {
+  const asked: unknown[] = [];
+  const canUseTool: CanUseTool = async (name, input) => {
+    asked.push([name, input]);
+    if (asked.length === 2) return { behavior: "deny", message: "拒否" };
+    return {
+      behavior: "allow",
+      updatedInput: { answers: { scope: asked.length === 1 ? "0" : "2" } },
+    };
+  };
+  const server = fakeAppServer((message, send) => {
+    if (message.method === "thread/start") return { thread: { id: "th" } };
+    if (message.method === "turn/start") {
+      setTimeout(() => {
+        for (const id of [1, 2, 3, 4, 5])
+          send({
+            id: 900 + id,
+            method: "mcpServer/elicitation/request",
+            params: {
+              threadId: "th",
+              turnId: id === 4 ? "stale" : "t",
+              mode: id === 5 ? "url" : "form",
+              serverName: "computer-use",
+              message: "Google Chrome を操作しますか？",
+              requestedSchema: {
+                type: "object",
+                properties: {
+                  scope: {
+                    type: "string",
+                    enum: ["once", "always"],
+                    default: "always",
+                  },
+                },
+              },
+            },
+          });
+        setTimeout(
+          () =>
+            send({
+              method: "turn/completed",
+              params: {
+                threadId: "th",
+                turn: { id: "t", status: "completed", error: null },
+              },
+            }),
+          25,
+        );
+      }, 0);
+      return { turn: { id: "t" } };
+    }
+  });
+  await collect(createCodex({ spawn: server.spawn, canUseTool })("default"));
+  expect(asked).toHaveLength(3);
+  expect(asked[0]).toMatchObject([
+    "CodexMcpElicitation",
+    { server: "computer-use", message: "Google Chrome を操作しますか？" },
+  ]);
+  expect(server.responses.sort((a, b) => Number(a.id) - Number(b.id))).toEqual([
+    { id: 901, result: { action: "accept", content: { scope: "once" } } },
+    { id: 902, result: { action: "decline", content: null } },
+    { id: 903, result: { action: "decline", content: null } },
+    { id: 904, result: { action: "cancel", content: null } },
+    { id: 905, result: { action: "decline", content: null } },
+  ]);
+});
+
 describe("Codex Fast モード（serviceTier）", () => {
   const completeTurn = (message: Message, send: (message: Message) => void) => {
     if (

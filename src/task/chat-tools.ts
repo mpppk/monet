@@ -55,9 +55,11 @@ import { evaluationTools } from "./evaluation-tools.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
+  snoozeTaskFields,
   TASK_GLOBAL_TOOL_INSTRUCTIONS,
   TASK_TOOL_INSTRUCTIONS,
   taskScopedTools,
+  toTaskToolResult,
 } from "./tools.ts";
 
 export type ChatTaskToolDeps = Omit<DesktopToolDeps, "wikiToolHint"> & {
@@ -496,6 +498,7 @@ export const describeTaskToolApproval =
     const isMove = toolName === TASK_TOOL_NAMES.moveThreadToTask;
     const isGlobalUpdate =
       (toolName === TASK_TOOL_NAMES.updateTask ||
+        toolName === TASK_TOOL_NAMES.snoozeTask ||
         toolName === TASK_TOOL_NAMES.addLink ||
         toolName === TASK_TOOL_NAMES.updateLink ||
         toolName === TASK_TOOL_NAMES.removeLink ||
@@ -808,6 +811,29 @@ export const createChatTaskMcpServer = (
             (args) => toCallToolResult(global.updateTask(args)),
           )),
       ...globalTaskTools(global, scope.taskId !== null),
+      ...(scope.taskId === null
+        ? [
+            tool(
+              "snooze_task",
+              "利用者が明示的に求めたときだけ、指定したタスクを終了日時まで保留にし、終了時に指定の状態へ戻す。既存のスヌーズは変更し、cancel: true で解除する（保留のまま）。複数のタスクは1件ずつ指定する。",
+              {
+                task_id: z
+                  .string()
+                  .trim()
+                  .min(1)
+                  .describe("対象の task_id（list_tasks で確かめる）"),
+                ...snoozeTaskFields,
+              },
+              async ({ task_id, ...args }) =>
+                toTaskToolResult(
+                  createTaskToolHandlers(deps, task_id, {
+                    source: "chat",
+                    chatId: scope.chatId,
+                  }).snoozeTask(args),
+                ),
+            ),
+          ]
+        : []),
       ...(deps.evaluationContext && scope.chatId
         ? evaluationTools(deps.evaluationContext(), scope.chatId)
         : []),
