@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
+import { VISUALIZATION_SERVER } from "../../src/chat/visualization.ts";
 import { DatabaseError } from "../../src/db/chat-repository.ts";
 import type { TaskRow } from "../../src/db/schema.ts";
 import { router } from "../../src/router.ts";
@@ -398,7 +399,7 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
     ],
   });
 
-  test("タスクの会話には wiki と task の MCP サーバを渡し、タスクに属さない会話には task だけを渡す", async () => {
+  test("会話にタスクと可視化のツールを渡し、Wiki ツールはタスクに属する会話だけに渡す", async () => {
     const { client, calls } = await setup();
     const task = await client.tasks.create({ name: "運用" });
     const page = await client.wiki.create({
@@ -416,12 +417,14 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
     expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toEqual([
       "wiki",
       "task",
+      VISUALIZATION_SERVER,
     ]);
     // 追加の質問（resume）でも渡す
     await send(client, chatId, "もう少し短く");
     expect(Object.keys(calls[1]?.options?.mcpServers ?? {})).toEqual([
       "wiki",
       "task",
+      VISUALIZATION_SERVER,
     ]);
 
     // Wiki ページにひも付かない、ふつうのスレッドでも渡す
@@ -430,12 +433,16 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
     expect(Object.keys(calls[2]?.options?.mcpServers ?? {})).toEqual([
       "wiki",
       "task",
+      VISUALIZATION_SERVER,
     ]);
 
     // タスクに属さないスレッドには Wiki が無いので渡さない。タスクを一覧・作成するツールは渡す（#436）
     const loose = await client.chats.create({});
     await send(client, loose.id, "ふつうの質問");
-    expect(Object.keys(calls[3]?.options?.mcpServers ?? {})).toEqual(["task"]);
+    expect(Object.keys(calls[3]?.options?.mcpServers ?? {})).toEqual([
+      "task",
+      VISUALIZATION_SERVER,
+    ]);
   });
 
   test("Wiki を使わない環境のタスクでは Wiki を読み書きできない。wiki の MCP サーバはタスク限定ノートのために渡す（#232・#456）", async () => {
@@ -458,6 +465,7 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
     expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toEqual([
       "wiki",
       "task",
+      VISUALIZATION_SERVER,
     ]);
 
     expect(await client.wiki.list({ taskId: task.id })).toEqual([]);
@@ -493,6 +501,7 @@ describe("タスクのスレッドで、Claude が Wiki を読み書きする", 
     expect(Object.keys(calls[1]?.options?.mcpServers ?? {})).toEqual([
       "wiki",
       "task",
+      VISUALIZATION_SERVER,
     ]);
   });
 
@@ -678,6 +687,7 @@ describe("タスク限定ノートからの質問（#442）", () => {
     expect(Object.keys(calls[0]?.options?.mcpServers ?? {})).toEqual([
       "wiki",
       "task",
+      VISUALIZATION_SERVER,
     ]);
 
     // 新しい質問は別の会話にできる。既存の会話を続けるときは会話 ID を指定する。

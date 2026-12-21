@@ -20,6 +20,8 @@ import {
   type Workspace,
 } from "./read-scope.ts";
 
+import { VISUALIZATION_WIRE_NAME } from "./visualization.ts";
+
 /**
  * Claude Code が自動で許可しない読み取り系のうち、monet が承認なしで許可するツール。
  * WebFetch は URL 経由で情報を外に送れるので含めない（docs/spikes/permissions.md）。
@@ -31,6 +33,7 @@ export const AUTO_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   "Glob",
   "Grep",
   "WebSearch",
+  VISUALIZATION_WIRE_NAME,
   ...CLAUDE_WORK_PLAN_TOOLS,
   ...WIKI_READ_TOOL_NAMES,
   ...TASK_READ_TOOL_NAMES,
