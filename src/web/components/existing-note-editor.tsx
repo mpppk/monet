@@ -1,6 +1,7 @@
 import { Check, Clock, Eye, LoaderCircle, Pencil, Tags } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { WikiPageDto } from "../../router.ts";
+import { useNoteModeTarget } from "../lib/note-mode.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { NoteEditor } from "./note-editor.tsx";
 import { Button } from "./ui/button.tsx";
@@ -10,9 +11,10 @@ export const NoteModes = ({
   toggle,
 }: {
   editing: boolean;
-  toggle: () => void;
+  toggle: (fromPalette?: boolean) => void;
 }) => (
   <fieldset
+    ref={useNoteModeTarget({ editing, toggle })}
     aria-label="ノートの表示モード"
     className="inline-flex rounded-md border p-0.5"
   >
@@ -31,7 +33,7 @@ export const NoteModes = ({
         title={name}
         aria-label={name}
         aria-pressed={selected}
-        onClick={selected ? undefined : toggle}
+        onClick={selected ? undefined : () => toggle()}
       >
         <Icon aria-hidden />
       </Button>
@@ -47,12 +49,14 @@ export const ExistingNoteEditor = ({
   header,
   onDone,
   compact = false,
+  focusBody = false,
 }: {
   api: ApiClient;
   page: WikiPageDto;
   header: (controls: ReactNode) => ReactNode;
   onDone: (page: WikiPageDto) => void;
   compact?: boolean;
+  focusBody?: boolean;
 }) => {
   const aliasesId = useId();
   const aliasButton = useRef<HTMLButtonElement>(null);
@@ -236,7 +240,7 @@ export const ExistingNoteEditor = ({
         <NoteEditor
           value={draft.body}
           onChange={(body) => change({ body })}
-          autoFocus={compact}
+          autoFocus={compact || focusBody}
         />
       </div>
     </div>

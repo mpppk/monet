@@ -102,6 +102,7 @@ import {
 } from "./lib/groups.ts";
 import { lastView, rememberView } from "./lib/last-view.ts";
 import { useNavigationHistory } from "./lib/navigation-history.ts";
+import { currentNoteMode, type NoteModeTarget } from "./lib/note-mode.ts";
 import {
   newlyAwaiting,
   notifyAwaitingApproval,
@@ -483,6 +484,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   // 開いた時点で、回答の一括開閉の対象にする会話を決める（#285）
   const [palette, setPalette] = useState<{
     open: boolean;
+    note?: NoteModeTarget | undefined;
     answers?: AnswerToggleTarget | undefined;
     /** 左ペインのタスクのスレッド一覧の開閉（#382）。 */
     threads?: TaskThreadToggleTarget | undefined;
@@ -497,6 +499,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         open
           ? {
               open: true,
+              note: currentNoteMode(),
               answers: currentAnswerToggle(),
               threads: currentTaskThreadToggle(),
               filters: currentSavedFilterSwitch(),
@@ -511,6 +514,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     (submenu: string) =>
       setPalette({
         open: true,
+        note: currentNoteMode(),
         answers: currentAnswerToggle(),
         threads: currentTaskThreadToggle(),
         filters: currentSavedFilterSwitch(),
@@ -546,6 +550,7 @@ export const App = ({ api }: { api: ApiClient }) => {
             ? { ...prev, open: false }
             : {
                 open: true,
+                note: currentNoteMode(),
                 answers: currentAnswerToggle(),
                 threads: currentTaskThreadToggle(),
                 filters: currentSavedFilterSwitch(),
@@ -1534,6 +1539,23 @@ export const App = ({ api }: { api: ApiClient }) => {
     );
   const leaveEvaluation = () => navigate(wikiState?.returnTo ?? "/");
   const commands: CommandItem[] = [
+    ...(palette.note
+      ? [
+          {
+            id: "toggle-note-mode",
+            label: palette.note.editing
+              ? "ノートを閲覧モードに切り替える"
+              : "ノートを編集モードに切り替える",
+            keywords: [
+              "ノート",
+              "note",
+              palette.note.editing ? "read" : "edit",
+            ],
+            icon: <FileText />,
+            run: () => palette.note?.toggle(),
+          },
+        ]
+      : []),
     {
       id: "new-thread",
       label: "新しいスレッド",

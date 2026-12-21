@@ -732,6 +732,7 @@ export const WikiPane = ({
   return (
     <aside
       ref={panel}
+      data-note-pane=""
       tabIndex={-1}
       aria-label="ノート"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none lg:border-l"

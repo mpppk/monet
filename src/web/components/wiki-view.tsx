@@ -241,6 +241,7 @@ export const WikiView = ({
   /** 変更履歴の Claude の版から、元の会話・回答を開く（#166）。 */
   onOpenAnswer?: (chatId: string, messageId?: string) => void;
 }) => {
+  const focusBody = useRef(false);
   const [mode, setMode] = useState<"view" | "new" | "edit">("view");
   const [deleting, setDeleting] = useState(false);
   /** ノートを開いているとき、左側のノート一覧を展開しているか（既定は折りたたみ。#845）。 */
@@ -758,6 +759,7 @@ export const WikiView = ({
     if (mode === "edit") {
       return (
         <ExistingNoteEditor
+          focusBody={focusBody.current}
           key={page.id}
           api={api}
           page={page}
@@ -802,7 +804,13 @@ export const WikiView = ({
             <Trash2 className="size-3.5" />
           </Button>
           {askMenu}
-          <NoteModes editing={false} toggle={() => setMode("edit")} />
+          <NoteModes
+            editing={false}
+            toggle={(fromPalette) => {
+              focusBody.current = !!fromPalette;
+              setMode("edit");
+            }}
+          />
         </div>
         <WikiPageContent
           page={page}
@@ -967,7 +975,10 @@ export const WikiView = ({
             : MIN_SIDE_PANEL_WIDTH
         }
         main={
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <div
+            data-note-pane=""
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto"
+          >
             {/* 閲覧と編集で同じ最大幅の内側にスクロールバーの幅を確保する。 */}
             <div
               className={`mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 ${mode === "view" ? "h-full overflow-y-auto [scrollbar-gutter:stable]" : mode === "edit" ? "h-full" : ""}`}
