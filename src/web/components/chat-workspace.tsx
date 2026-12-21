@@ -1249,6 +1249,23 @@ export const ChatWorkspace = ({
     conversationNode(mainChatId),
   );
   const [hoveredGraphKey, setHoveredGraphKey] = useState<string>();
+  const leaveTimer = useRef<number | undefined>(undefined);
+  const keepPreview = useCallback(() => {
+    window.clearTimeout(leaveTimer.current);
+  }, []);
+  useEffect(() => keepPreview, [keepPreview]);
+  const hoverGraphNode = (key?: string) => {
+    keepPreview();
+    if (key === undefined) {
+      // ペイン間の余白を横切る間はプレビューを残す（#969）。
+      leaveTimer.current = window.setTimeout(
+        () => setHoveredGraphKey(undefined),
+        300,
+      );
+    } else {
+      setHoveredGraphKey(key);
+    }
+  };
   const [previewCacheEpoch, setPreviewCacheEpoch] = useState(0);
   const pendingGraphCurrentRef = useRef<string | undefined>(undefined);
   const [showForkPoints, setShowForkPoints] = useState(() => {
@@ -1613,6 +1630,9 @@ export const ChatWorkspace = ({
           <GraphPreviewOverlay
             api={props.api}
             target={previewTarget}
+            onEnter={keepPreview}
+            onLeave={() => hoverGraphNode()}
+            onSelect={selectGraphNode}
             clearCacheSignal={previewCacheEpoch}
           />
         )}
@@ -1758,8 +1778,8 @@ export const ChatWorkspace = ({
                 }
                 listLabel="経路のグラフ"
                 onSelect={selectGraphNode}
-                onHoverNode={setHoveredGraphKey}
-                onLeaveGraph={() => setHoveredGraphKey(undefined)}
+                onHoverNode={hoverGraphNode}
+                onLeaveGraph={() => hoverGraphNode()}
               />
               {showTaskThreads && liveChat.taskId !== null && (
                 <Button

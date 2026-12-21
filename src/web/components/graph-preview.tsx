@@ -104,10 +104,16 @@ const textPartsOf = (message: MessageDto): string =>
 export const GraphPreviewOverlay = ({
   api,
   target,
+  onEnter,
+  onLeave,
+  onSelect,
   clearCacheSignal,
 }: {
   api: Pick<ApiClient, "chats" | "wiki">;
   target: GraphPreviewTarget;
+  onEnter: () => void;
+  onLeave: () => void;
+  onSelect: (key: string) => void;
   /** グラフを閉じたときなどにキャッシュを捨てるためのトークン。 */
   clearCacheSignal?: number | undefined;
 }) => {
@@ -257,12 +263,18 @@ export const GraphPreviewOverlay = ({
   return (
     <section
       aria-label="グラフ項目のプレビュー"
+      onMouseEnter={onEnter}
+      onMouseLeave={onLeave}
       data-graph-preview
       data-graph-preview-kind={target.kind}
       data-graph-preview-key={target.key}
       className="absolute inset-0 z-20 flex min-h-0 flex-col bg-background"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b bg-muted/50 px-4 py-2 text-xs">
+      <button
+        type="button"
+        onClick={() => onSelect(target.key)}
+        className="flex cursor-pointer text-left hover:bg-muted shrink-0 items-center gap-2 border-b bg-muted/50 px-4 py-2 text-xs"
+      >
         <Eye className="size-3.5 shrink-0 text-primary" aria-hidden />
         <span className="shrink-0 rounded border bg-background px-1.5 py-0.5 font-medium text-[11px]">
           {KIND_LABELS[target.kind]}
@@ -273,8 +285,11 @@ export const GraphPreviewOverlay = ({
         <span className="shrink-0 text-muted-foreground">
           プレビュー（クリックで移動）
         </span>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+      </button>
+      <div
+        key={target.key}
+        className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
+      >
         {state.status === "loading" && (
           <p
             role="status"

@@ -290,7 +290,7 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(preview).toContainText("認可 で使う権限のまとまり。");
 
   // マウスをグラフ領域の外へ離すとプレビューが消え、元の会話と入力中の下書きがそのまま残る
-  await page.mouse.move(700, 200);
+  await page.mouse.move(5, 5);
   await expect(preview).toHaveCount(0);
   await expect(page).toHaveURL(branchAChildUrl);
   await expect(composer).toHaveValue("入力中の下書きを失わない");
@@ -319,7 +319,11 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
 
   // クリック後も左ペインはグラフを表示したまま、現在地表示が移動先へ追従する
-  await branchANode.click();
+  await branchANode.hover();
+  const jump = preview.getByRole("button", { name: /クリックで移動/ });
+  await jump.hover();
+  await page.waitForTimeout(400);
+  await jump.click();
   await expect(graphPane).toBeVisible();
   await expect(preview).toHaveCount(0);
   await expect(page).toHaveURL(branchAUrl);
@@ -357,7 +361,7 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await rootNode.hover();
   await expect(preview).toContainText("認可 の方式を比べて");
   expect(await preview.boundingBox()).toEqual(await stack.boundingBox());
-  await page.mouse.move(700, 200);
+  await page.mouse.move(5, 5);
   await expect(preview).toHaveCount(0);
   expect(await stack.evaluate((el) => el.scrollLeft)).toBe(offset);
   await expect(notes).toHaveCount(2);
