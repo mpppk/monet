@@ -732,6 +732,7 @@ export const WikiPane = ({
   return (
     <aside
       ref={panel}
+      data-note-pane=""
       tabIndex={-1}
       aria-label="ノート"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none lg:border-l"
@@ -759,7 +760,7 @@ export const WikiPane = ({
       ) : (
         <>
           {header()}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none [scrollbar-gutter:stable]">
             <div className="flex flex-col gap-3 p-4">
               {state.status === "loading" && (
                 <p role="status" className="text-muted-foreground text-sm">

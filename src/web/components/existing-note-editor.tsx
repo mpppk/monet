@@ -1,6 +1,7 @@
-import { Check, Clock, Eye, LoaderCircle, Pencil } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Check, Clock, Eye, LoaderCircle, Pencil, Tags } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { WikiPageDto } from "../../router.ts";
+import { useNoteModeTarget } from "../lib/note-mode.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { NoteEditor } from "./note-editor.tsx";
 import { Button } from "./ui/button.tsx";
@@ -10,9 +11,10 @@ export const NoteModes = ({
   toggle,
 }: {
   editing: boolean;
-  toggle: () => void;
+  toggle: (fromPalette?: boolean) => void;
 }) => (
   <fieldset
+    ref={useNoteModeTarget({ editing, toggle })}
     aria-label="ノートの表示モード"
     className="inline-flex rounded-md border p-0.5"
   >
@@ -31,7 +33,7 @@ export const NoteModes = ({
         title={name}
         aria-label={name}
         aria-pressed={selected}
-        onClick={selected ? undefined : toggle}
+        onClick={selected ? undefined : () => toggle()}
       >
         <Icon aria-hidden />
       </Button>
@@ -47,13 +49,17 @@ export const ExistingNoteEditor = ({
   header,
   onDone,
   compact = false,
+  focusBody = false,
 }: {
   api: ApiClient;
   page: WikiPageDto;
   header: (controls: ReactNode) => ReactNode;
   onDone: (page: WikiPageDto) => void;
   compact?: boolean;
+  focusBody?: boolean;
 }) => {
+  const aliasesId = useId();
+  const aliasButton = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<Draft>(() => ({
     title: page.title,
     aliases: page.aliases.join(", "),
@@ -142,6 +148,47 @@ export const ExistingNoteEditor = ({
     >
       {header(
         <>
+          {!compact && (
+            <>
+              <Button
+                ref={aliasButton}
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                title="別名を編集"
+                aria-label="別名を編集"
+                popoverTarget={aliasesId}
+              >
+                <Tags aria-hidden />
+              </Button>
+              <div
+                id={aliasesId}
+                popover="auto"
+                className="fixed inset-auto m-0 w-72 max-w-[95vw] rounded-md border bg-background p-2 text-foreground shadow-md"
+                onBeforeToggle={(event) => {
+                  const rect = aliasButton.current?.getBoundingClientRect();
+                  if (!rect || event.newState !== "open") return;
+                  const style = event.currentTarget.style;
+                  style.top = `${rect.bottom + 4}px`;
+                  style.right = `${Math.min(window.innerWidth - rect.right, Math.max(0, window.innerWidth - 300))}px`;
+                }}
+                onToggle={(event) => {
+                  if (event.newState === "open")
+                    event.currentTarget.querySelector("input")?.focus();
+                }}
+              >
+                <label className="grid gap-1 text-sm">
+                  別名（カンマ区切り）
+                  <input
+                    className="min-w-0 rounded-md border px-3 py-2"
+                    value={draft.aliases}
+                    onChange={(e) => change({ aliases: e.target.value })}
+                  />
+                </label>
+              </div>
+            </>
+          )}
           <NoteModes
             editing
             toggle={() => {
@@ -177,30 +224,25 @@ export const ExistingNoteEditor = ({
         </>,
       )}
       {compact ? (
-        <h2 className="truncate font-bold text-xl">{page.title}</h2>
+        <h2 className="truncate px-4 font-bold text-xl">{page.title}</h2>
       ) : (
-        <>
-          <input
-            className="rounded-md border px-3 py-2 font-semibold text-lg"
-            aria-label="ノートのタイトル"
-            maxLength={200}
-            value={draft.title}
-            onChange={(e) => change({ title: e.target.value })}
-          />
-          <input
-            className="rounded-md border px-3 py-2 text-sm"
-            aria-label="別名（カンマ区切り）"
-            placeholder="別名（カンマ区切り）"
-            value={draft.aliases}
-            onChange={(e) => change({ aliases: e.target.value })}
-          />
-        </>
+        <input
+          className="rounded-md border px-3 py-2 font-semibold text-lg"
+          aria-label="ノートのタイトル"
+          maxLength={200}
+          value={draft.title}
+          onChange={(e) => change({ title: e.target.value })}
+        />
       )}
-      <NoteEditor
-        value={draft.body}
-        onChange={(body) => change({ body })}
-        autoFocus={compact}
-      />
+      <div
+        className={compact ? "flex min-h-0 flex-1 flex-col px-4" : "contents"}
+      >
+        <NoteEditor
+          value={draft.body}
+          onChange={(body) => change({ body })}
+          autoFocus={compact || focusBody}
+        />
+      </div>
     </div>
   );
 };

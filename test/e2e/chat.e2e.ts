@@ -14676,3 +14676,42 @@ test("評価・分岐グラフ・スレッド一覧を切り替える（#947）"
     page.getByRole("navigation", { name: "スレッド一覧" }),
   ).toBeVisible();
 });
+test("ノートの別名はアイコンから編集でき、閉じても自動保存される", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "用語集");
+  await openWiki(page, "用語集");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("新しいノート").click();
+  const aliases = page.getByRole("textbox", { name: "別名（カンマ区切り）" });
+  const title = page.getByRole("textbox", { name: "ノートのタイトル" });
+  await title.fill("サービスレベル目標");
+  await aliases.fill("SLO");
+  await page
+    .getByRole("textbox", { name: "本文（Markdown）" })
+    .fill("サービスが満たすべき信頼性の目標値。");
+  await button("保存").click();
+  await button("編集").click();
+  await expect(aliases).toBeHidden();
+  const before = await title.boundingBox();
+  await button("別名を編集").click();
+  await expect(aliases).toHaveValue("SLO");
+  expect(await title.boundingBox()).toEqual(before);
+  await aliases.fill("SLO, Service Level Objective");
+  await aliases.press("Escape");
+  await expect(aliases).toBeHidden();
+  await expect(page.getByRole("status", { name: "保存済み" })).toBeVisible();
+  await page.reload();
+  await button("編集").click();
+  await expect(aliases).toBeHidden();
+  await button("別名を編集").click();
+  await expect(aliases).toHaveValue("SLO, Service Level Objective");
+  await aliases.fill("");
+  await button("別名を編集").click();
+  await button("閲覧").click();
+  await button("編集").click();
+  await button("別名を編集").click();
+  await expect(aliases).toHaveValue("");
+});
