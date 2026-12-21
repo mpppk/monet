@@ -1,5 +1,5 @@
-import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import { Archive, ArchiveRestore, X } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { cn } from "../lib/utils.ts";
 import { Dialog } from "./ui/dialog.tsx";
 
@@ -10,6 +10,8 @@ export type PathGraphNodeKind =
   | "branch"
   | "side-chat"
   | "wiki";
+
+type ArchiveTarget = { kind: "thread" | "branch"; id: string };
 
 /** グラフに出すノード（#351・#644）。上から順（根から深さ優先）に並べる。 */
 export type PathGraphItem = {
@@ -32,6 +34,7 @@ export type PathGraphItem = {
   /** 直近で閉じたサイドカラムか。 */
   closed?: boolean | undefined;
   /** アーカイブ済みのスレッドまたは分岐か。 */
+  archiveTarget?: ArchiveTarget;
   archived?: boolean | undefined;
   /** 移動先が失われているなどで選択できないノードか。 */
   disabled?: boolean | undefined;
@@ -81,6 +84,7 @@ export const PathGraph = ({
   items,
   current,
   onSelect,
+  onArchive,
   onDismissNote,
   onHoverNode,
   onLeaveGraph,
@@ -92,6 +96,7 @@ export const PathGraph = ({
   /** いまの現在地（強調する会話またはカラムの key）。 */
   current: string;
   onSelect: (key: string) => void;
+  onArchive?: (target: ArchiveTarget, archived: boolean) => Promise<void>;
   onDismissNote?: (key: string) => void;
   /** ノードへホバー・ホバー解除したときの通知（#863）。 */
   onHoverNode?: ((key: string | undefined) => void) | undefined;
@@ -99,6 +104,38 @@ export const PathGraph = ({
   onLeaveGraph?: (() => void) | undefined;
   listLabel?: string | undefined;
 }) => {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const archiveButton = (item: PathGraphItem) => {
+    const target = item.archiveTarget;
+    if (!target || !onArchive) return null;
+    const kind = target.kind === "thread" ? "スレッド" : "分岐";
+    const action = item.archived ? "復元" : "アーカイブ";
+    const label = `この${kind}を${action}（${item.label}）`;
+    const Icon = item.archived ? ArchiveRestore : Archive;
+    return (
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        disabled={saving}
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100"
+        onClick={async () => {
+          setSaving(true);
+          setError(undefined);
+          try {
+            await onArchive(target, !item.archived);
+          } catch {
+            setError(`${kind}「${item.label}」を${action}できませんでした。`);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <Icon className="size-4" aria-hidden />
+      </button>
+    );
+  };
   type RowItem =
     | (PathGraphItem & { clickable: true })
     | {
@@ -236,7 +273,7 @@ export const PathGraph = ({
             item.kind === "wiki" ||
             item.kind === undefined;
           return (
-            <li key={key} style={style} className="flex items-center">
+            <li key={key} style={style} className="group/row flex items-center">
               <button
                 type="button"
                 data-graph-node={key}
@@ -294,6 +331,7 @@ export const PathGraph = ({
                   <span className="sr-only">（表示している経路）</span>
                 )}
               </button>
+              {archiveButton(item)}
               {item.closed && item.kind === "wiki" && onDismissNote && (
                 <button
                   type="button"
@@ -309,6 +347,11 @@ export const PathGraph = ({
           );
         })}
       </ol>
+      {error && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
     </div>
   );
 };
