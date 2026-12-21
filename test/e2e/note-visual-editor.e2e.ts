@@ -293,3 +293,53 @@ test("長いノートの本文の左右端は閲覧・見たまま・Markdown �
   await expect(markdown).toBeFocused();
   expect(await markdown.evaluate(edges)).toEqual(expected);
 });
+
+test("ノート編集中の上部は下へスクロールすると隠れ、途中で上に戻すと再表示される（#981）", async ({
+  page,
+}) => {
+  const task = await apiPost<{ id: string }>(page, "tasks/create", {
+    name: "日誌",
+  });
+  const note = await apiPost<{ id: string }>(page, "wiki/create", {
+    taskId: task.id,
+    title: "長い日誌",
+    aliases: [],
+    body: "一日の記録です。".repeat(800),
+  });
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=${TOKEN}`);
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const scroller = page.locator("[data-note-scroll]");
+  const title = page.getByRole("textbox", { name: "ノートのタイトル" });
+  const scroll = (top: number) =>
+    scroller.evaluate((el, y) => {
+      el.scrollTop = y;
+    }, top);
+  for (const visual of [true, false]) {
+    if (!visual)
+      await page.getByRole("button", { name: "Markdown", exact: true }).click();
+    const editor = page.getByRole("textbox", {
+      name: visual ? "本文" : "本文（Markdown）",
+      exact: true,
+    });
+    await editor.focus();
+    await page.keyboard.press("Shift+ArrowRight");
+    const selection = () =>
+      editor.evaluate((el) =>
+        el instanceof HTMLTextAreaElement
+          ? el.value.slice(el.selectionStart, el.selectionEnd)
+          : window.getSelection()?.toString(),
+      );
+    const before = await selection();
+    expect(before).toBeTruthy();
+    await expect(title).toBeInViewport();
+    await scroll(450);
+    await expect(title).not.toBeInViewport();
+    await scroll(410);
+    await expect(title).toBeInViewport();
+    expect(await selection()).toBe(before);
+    await scroll(720);
+    await expect(title).not.toBeInViewport();
+    await scroll(0);
+    await expect(title).toBeInViewport();
+  }
+});
