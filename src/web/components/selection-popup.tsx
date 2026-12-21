@@ -108,6 +108,7 @@ export const SelectionPopup = ({
   askChoices,
   createPage,
   createPageChoices,
+  createGraph,
 }: {
   selection: TextSelection;
   /** 選んだ部分を引用して質問する。askChoices があるときは、押せるかどうかと説明だけを使う。 */
@@ -118,6 +119,7 @@ export const SelectionPopup = ({
   createPage: SelectionAction;
   /** 「ノートを作成」から選ぶ作成先（#407）。 */
   createPageChoices?: readonly AskChoice[] | undefined;
+  createGraph?: (() => void) | undefined;
 }) => {
   const popupDocument = useColumnDocument();
   const [openMenu, setOpenMenu] = useState<"ask" | "createPage" | null>(null);
@@ -140,10 +142,15 @@ export const SelectionPopup = ({
   const above = rect.top - POPUP_HEIGHT - POPUP_GAP;
   const top = above >= 56 ? above : rect.bottom + POPUP_GAP;
   const center = (rect.left + rect.right) / 2;
-  const left = Math.min(
-    Math.max(8, center - POPUP_WIDTH / 2),
-    (popupDocument?.defaultView ?? window).innerWidth - POPUP_WIDTH - 8,
+  const width = POPUP_WIDTH + (createGraph ? 90 : 0);
+  const left = Math.max(
+    8,
+    Math.min(
+      center - width / 2,
+      (popupDocument?.defaultView ?? window).innerWidth - width - 8,
+    ),
   );
+
   // 押したときに選択が外れないようにする
   const keepSelection = {
     onMouseDown: (event: { preventDefault: () => void }) =>
@@ -225,6 +232,16 @@ export const SelectionPopup = ({
         ノートを作成
         {hasCreatePageChoices && <ChevronDown className="size-3" aria-hidden />}
       </Button>
+      {createGraph && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          onClick={createGraph}
+        >
+          関係図を作成
+        </Button>
+      )}
       {activeMenu !== undefined && (
         <div
           ref={menu}

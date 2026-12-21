@@ -24,6 +24,11 @@ export class WikiPageNotFoundError extends ErrorFactory({
   fields: ErrorFactory.fields<{ pageId: string }>(),
 }) {}
 
+export class WikiPageConflictError extends ErrorFactory({
+  name: "WikiPageConflictError",
+  message: "ノートは別の場所で更新されました。下書きはまだ保存していません。",
+}) {}
+
 export class WikiPageQaNotFoundError extends ErrorFactory({
   name: "WikiPageQaNotFoundError",
   message: (fields) => `Q&A not found: ${fields.qaId}`,
@@ -387,17 +392,39 @@ export const createWikiRepository = (db: Db) => ({
     pageId: string,
     input: WikiPageInput,
     change: WikiChange = USER_CHANGE,
-  ): Result.Result<WikiPageRow, WikiPageNotFoundError | DatabaseError> =>
+    expectedUpdatedAt?: number,
+  ): Result.Result<
+    WikiPageRow,
+    WikiPageNotFoundError | WikiPageConflictError | DatabaseError
+  > =>
     Result.pipe(
       run(() =>
-        db.transaction((tx) => {
-          const row = tx
-            .update(wikiPages)
-            .set({ ...input, updatedAt: new Date() })
-            .where(eq(wikiPages.id, pageId))
-            .returning()
-            .get();
-          if (row !== undefined) {
+        db.transaction(
+          (tx) => {
+            const previous = tx
+              .select()
+              .from(wikiPages)
+              .where(eq(wikiPages.id, pageId))
+              .get();
+            if (previous === undefined) return { status: "missing" } as const;
+            if (
+              expectedUpdatedAt !== undefined &&
+              previous.updatedAt.getTime() !== expectedUpdatedAt
+            ) {
+              return { status: "conflict" } as const;
+            }
+            const row = tx
+              .update(wikiPages)
+              .set({
+                ...input,
+                updatedAt: new Date(
+                  Math.max(Date.now(), previous.updatedAt.getTime() + 1),
+                ),
+              })
+              .where(eq(wikiPages.id, pageId))
+              .returning()
+              .get();
+            if (row === undefined) return { status: "missing" } as const;
             recordVersion(tx, {
               wikiId: row.wikiId,
               pageId: row.id,
@@ -406,11 +433,24 @@ export const createWikiRepository = (db: Db) => ({
               change,
               batchId: change.batchId ?? crypto.randomUUID(),
             });
-          }
-          return row;
-        }),
+            return { status: "saved", row } as const;
+          },
+          { behavior: "immediate" },
+        ),
       ),
-      Result.andThen((row) => requirePage(row, pageId)),
+      Result.andThen(
+        (
+          value,
+        ): Result.Result<
+          WikiPageRow,
+          WikiPageNotFoundError | WikiPageConflictError
+        > =>
+          value.status === "conflict"
+            ? Result.fail(new WikiPageConflictError())
+            : value.status === "missing"
+              ? Result.fail(new WikiPageNotFoundError({ pageId }))
+              : Result.succeed(value.row),
+      ),
     ),
 
   /**

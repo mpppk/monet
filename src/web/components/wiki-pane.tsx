@@ -31,6 +31,7 @@ import { Markdown } from "./markdown.tsx";
 import { NoteApprovals } from "./note-approvals.tsx";
 import { NoteOutline } from "./note-outline.tsx";
 import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
+import { NoteRelationGraph } from "./note-relation-graph.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
@@ -55,6 +56,7 @@ export type WikiSelectionActions = {
   continueChoices?: readonly { label: string; chatId: string }[] | undefined;
   /** 選んだ語句のページを作ったあとに呼ぶ（一覧を読み直す）。 */
   onPageCreated?: (() => void) | undefined;
+  onCreateGraph?: ((excerpt: string) => void) | undefined;
   /** 作ったページ（すでにあったページ）を開く。 */
   onOpenPage?: ((pageId: string) => void) | undefined;
 };
@@ -216,6 +218,16 @@ export const WikiSelectionArea = ({
       {selection !== undefined && actions !== undefined && (
         <SelectionPopup
           selection={selection}
+          createGraph={
+            qa || !actions.onCreateGraph
+              ? undefined
+              : () => {
+                  actions.onCreateGraph?.(selection.text.trim());
+                  container.current?.ownerDocument
+                    .getSelection()
+                    ?.removeAllRanges();
+                }
+          }
           ask={{
             onClick:
               onAsk === undefined ? undefined : () => questionFromSelection(),
@@ -561,6 +573,10 @@ export const WikiPane = ({
   }, []);
 
   const [editing, setEditing] = useState(false);
+  const [graphSelection, setGraphSelection] = useState<{
+    pageId: string;
+    excerpt: string;
+  }>();
   const load = useCallback(async () => {
     setState({ status: "loading" });
     setEditing(false);
@@ -644,6 +660,7 @@ export const WikiPane = ({
             taskId: null,
             chatId,
             onAsk,
+            onCreateGraph: (excerpt) => setGraphSelection({ pageId, excerpt }),
             onPageCreated: () => void refreshPages(),
             onOpenPage,
           }
@@ -656,6 +673,7 @@ export const WikiPane = ({
             environmentWiki:
               pageWikiKind === "environment" ? true : environmentWiki,
             onAsk,
+            onCreateGraph: (excerpt) => setGraphSelection({ pageId, excerpt }),
             continueChoices,
             onPageCreated: () => {
               void refreshPages();
@@ -704,6 +722,30 @@ export const WikiPane = ({
         {askActions !== undefined && hasAskNoteActions(askActions) && (
           <AskNoteMenu actions={askActions} />
         )}
+        {!editing &&
+          state.status === "ready" &&
+          (taskId !== null || chatId !== undefined) && (
+            <NoteRelationGraph
+              key={pageId}
+              api={api}
+              noteId={pageId}
+              title={state.page.title}
+              taskId={taskId ?? undefined}
+              chatId={chatId}
+              environmentWiki={
+                environmentWiki || pageWikiKind === "environment"
+              }
+              selectionRequest={
+                graphSelection?.pageId === pageId ? graphSelection : undefined
+              }
+              onUpdated={() => {
+                void refreshPages();
+                void api.wiki
+                  .get({ id: pageId })
+                  .then((page) => setState({ status: "ready", page }));
+              }}
+            />
+          )}
         {editable &&
           (controls ?? (
             <NoteModes editing={false} toggle={() => setEditing(true)} />

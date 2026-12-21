@@ -29,6 +29,7 @@ import {
 } from "../db/task-repository.ts";
 import type { WikiHistoryRepository } from "../db/wiki-history-repository.ts";
 import {
+  type WikiPageConflictError,
   WikiPageNotFoundError,
   type WikiRepository,
 } from "../db/wiki-repository.ts";
@@ -53,6 +54,7 @@ export type WikiToolError =
   | WikiToolInputError
   | TaskWithoutWikiError
   | TaskNotFoundError
+  | WikiPageConflictError
   | WikiPageNotFoundError
   | DatabaseError;
 

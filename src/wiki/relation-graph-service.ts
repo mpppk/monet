@@ -1,0 +1,690 @@
+import { createHash } from "node:crypto";
+import { Result } from "@praha/byethrow";
+import { ErrorFactory } from "@praha/error-factory";
+import { eq } from "drizzle-orm";
+import type { Db } from "../db/index.ts";
+import { noteRelationGraphs, wikiPages } from "../db/schema.ts";
+import { recordVersion, USER_CHANGE } from "../db/wiki-versions.ts";
+import {
+  anchorEvidence,
+  applyGraphChanges,
+  type Baseline,
+  changeId,
+  type GraphChange,
+  type GraphItem,
+  type GraphNote,
+  type GraphSource,
+  graphChanges,
+  graphItems,
+  graphLayout,
+  isValidGraph,
+  type NoteChange,
+  noteChanges,
+  notePatchOffsets,
+  parseGraphJson,
+  patchNote,
+  resolveSourceExcerpt,
+  semantic,
+  sourceRange,
+  uniqueOffset,
+} from "./relation-graph.ts";
+
+export class RelationGraphError extends ErrorFactory({
+  name: "RelationGraphError",
+  message: ({ detail }) => detail,
+  fields: ErrorFactory.fields<{ detail: string }>(),
+}) {}
+
+type GraphRow = typeof noteRelationGraphs.$inferSelect;
+type DbReader = Pick<Db, "select">;
+type VersionMap = Record<string, string>;
+export type ReviewEntry =
+  | { change: GraphChange; current?: GraphItem | undefined; conflict: boolean }
+  | {
+      change: NoteChange;
+      current?: GraphItem | undefined;
+      baseline?: GraphItem | undefined;
+      conflict: boolean;
+    };
+type Review = { id: string; entries: ReviewEntry[] };
+type Pending = Review & {
+  graphId: string;
+  revision: number;
+  notes: VersionMap;
+  expires: number;
+  direction: Direction;
+};
+type Direction = "graph" | "notes";
+type Generate = (input: string) => Promise<string>;
+
+const fail = (detail: string): never => {
+  throw new RelationGraphError({ detail });
+};
+const guard = <T>(fn: () => T) =>
+  Result.try({
+    try: fn,
+    catch: (cause) =>
+      cause instanceof RelationGraphError
+        ? cause
+        : new RelationGraphError({ detail: "関係図を処理できませんでした。" }),
+  });
+const asyncGuard = <T>(fn: () => Promise<T>) =>
+  Result.try({
+    try: fn,
+    catch: (cause) =>
+      cause instanceof RelationGraphError
+        ? cause
+        : new RelationGraphError({
+            detail: "AIの出力を処理できませんでした。再試行してください。",
+          }),
+  });
+const read = (db: DbReader, id: string) =>
+  db
+    .select()
+    .from(noteRelationGraphs)
+    .where(eq(noteRelationGraphs.id, id))
+    .get() ?? fail("関係図が見つかりません。");
+const verify = (graph: GraphRow, allowed: Set<string>, revision?: number) => {
+  if (graph.state.sources.some(({ noteId }) => !allowed.has(noteId)))
+    fail("参照ノートの一部を開けません。");
+  if (revision !== undefined && revision !== graph.revision)
+    fail("図が更新されました。読み込み直してからお試しください。");
+};
+const readNotes = (
+  db: DbReader,
+  sources: GraphSource[],
+  allowed: Set<string>,
+  requireExcerpt = true,
+) =>
+  sources.map((source): GraphNote => {
+    const { noteId } = source;
+    if (!allowed.has(noteId))
+      fail("このノートは現在の範囲から参照できません。");
+    const note =
+      db.select().from(wikiPages).where(eq(wikiPages.id, noteId)).get() ??
+      fail("参照ノートが見つかりません。");
+    const excerpt = resolveSourceExcerpt(note.body, source);
+    if (
+      source.excerpt !== undefined &&
+      (excerpt === undefined || uniqueOffset(note.body, excerpt) < 0) &&
+      requireExcerpt
+    ) {
+      fail("選択した範囲が変わったか、同じ文が複数あります。");
+    }
+    return {
+      id: note.id,
+      title: note.title,
+      body: note.body,
+      updatedAt: note.updatedAt.getTime(),
+      wikiId: note.wikiId,
+      excerpt,
+    };
+  });
+const versions = (notes: GraphNote[]): VersionMap =>
+  Object.fromEntries(
+    notes.map((note) => [
+      note.id,
+      createHash("sha256")
+        .update(
+          JSON.stringify([note.updatedAt, note.wikiId, note.title, note.body]),
+        )
+        .digest("hex"),
+    ]),
+  );
+const sameVersions = (a: VersionMap, b: VersionMap) =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([key, value]) => b[key] === value);
+const withVersions = (item: GraphItem, v: VersionMap): Baseline => ({
+  item,
+  versions: Object.fromEntries(
+    item.evidence.flatMap(({ noteId }) =>
+      v[noteId] ? [[noteId, v[noteId]]] : [],
+    ),
+  ),
+});
+const presentNotes = (notes: GraphNote[]) => {
+  const input = notes.map(({ id, title, body, excerpt }) => ({
+    noteId: id,
+    title,
+    body: excerpt ?? body,
+  }));
+  if (input.reduce((sum, note) => sum + note.body.length, 0) > 60_000)
+    fail("ノートが長すぎます。範囲を絞ってください（合計6万文字まで）。");
+  return input;
+};
+
+export const createRelationGraphService = (db: Db, generate: Generate) => {
+  const pending = new Map<string, Pending>();
+  const saveReview = (review: Omit<Pending, "id" | "expires">): Review => {
+    for (const [id, item] of pending)
+      if (item.expires <= Date.now()) pending.delete(id);
+    while (pending.size >= 32) {
+      const id = pending.keys().next().value;
+      if (id === undefined) break;
+      pending.delete(id);
+    }
+    const id = crypto.randomUUID();
+    pending.set(id, { ...review, id, expires: Date.now() + 15 * 60_000 });
+    return { id, entries: review.entries };
+  };
+
+  return {
+    list: (noteId: string, allowed: Set<string>) =>
+      guard(() =>
+        db
+          .select()
+          .from(noteRelationGraphs)
+          .all()
+          .filter(
+            ({ state }) =>
+              state.sources.some((source) => source.noteId === noteId) &&
+              state.sources.every((source) => allowed.has(source.noteId)),
+          )
+          .map(({ id, title }) => ({ id, title })),
+      ),
+    get: (id: string, allowed: Set<string>) =>
+      guard(() => {
+        const row = read(db, id);
+        verify(row, allowed);
+        const current = versions(
+          readNotes(db, row.state.sources, allowed, false),
+        );
+        return {
+          ...row,
+          notesChanged: !sameVersions(row.state.reviewedVersions, current),
+          graphChanged:
+            row.state.items.some(
+              (item) =>
+                semantic(item) !==
+                semantic(
+                  row.state.baseline.find((base) => base.item.id === item.id)
+                    ?.item,
+                ),
+            ) ||
+            row.state.baseline.some(
+              ({ item }) =>
+                !row.state.items.some((candidate) => candidate.id === item.id),
+            ),
+        };
+      }),
+    create: (title: string, sources: GraphSource[], allowed: Set<string>) =>
+      asyncGuard(async () => {
+        if (
+          new Set(sources.map(({ noteId }) => noteId)).size !== sources.length
+        )
+          fail("同じノートは一度だけ選択できます。");
+        const notes = readNotes(db, sources, allowed);
+        const initial = versions(notes);
+        const output = await generate(
+          JSON.stringify({
+            task: "関係図を作成。JSON配列。nodeは {kind:'node',id,label,evidence,inferred}、edgeは {kind:'edge',id,label,from,to,evidence,inferred}。evidenceは {noteId,quote} の配列。同じ対象は一つのノード。なるべく30ノード以内。",
+            notes: presentNotes(notes),
+          }),
+        );
+        const items = graphLayout(
+          graphItems
+            .parse(parseGraphJson(output))
+            .map((item) => anchorEvidence(item, notes)),
+        );
+        if (!items.length || !isValidGraph(items))
+          fail("AIが有効な関係図を生成できませんでした。");
+        return db.transaction(
+          (tx) => {
+            if (
+              !sameVersions(initial, versions(readNotes(tx, sources, allowed)))
+            )
+              fail("生成中にノートが更新されました。");
+            return tx
+              .insert(noteRelationGraphs)
+              .values({
+                id: crypto.randomUUID(),
+                revision: 1,
+                title,
+                state: {
+                  sources: sources.map((source, index) =>
+                    sourceRange(notes[index]?.body ?? "", source),
+                  ),
+                  items,
+                  baseline: items.map((item) => withVersions(item, initial)),
+                  reviewedVersions: initial,
+                },
+              })
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        );
+      }),
+    edit: (
+      id: string,
+      revision: number,
+      title: string,
+      items: GraphItem[],
+      allowed: Set<string>,
+    ) =>
+      guard(() =>
+        db.transaction(
+          (tx) => {
+            const current = read(tx, id);
+            verify(current, allowed, revision);
+            if (!isValidGraph(items))
+              fail("ノード名、重複ID、線の接続先を確認してください。");
+            // 手編集では既存の根拠だけ保持する。新しい根拠は検証済みの同期提案から更新する。
+            const updated = items.map((item): GraphItem => {
+              const old = current.state.items.find(
+                (candidate) => candidate.id === item.id,
+              );
+              return {
+                ...item,
+                evidence: old?.evidence ?? [],
+                inferred: old?.inferred ?? true,
+              };
+            });
+            return tx
+              .update(noteRelationGraphs)
+              .set({
+                title,
+                revision: revision + 1,
+                state: { ...current.state, items: updated },
+              })
+              .where(eq(noteRelationGraphs.id, id))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
+      ),
+    preview: (
+      id: string,
+      revision: number,
+      direction: Direction,
+      allowed: Set<string>,
+    ) =>
+      asyncGuard(async () => {
+        const row = read(db, id);
+        verify(row, allowed, revision);
+        const { state } = row;
+        const notes = readNotes(db, state.sources, allowed);
+        const current = versions(notes);
+        const byId = new Map(state.items.map((item) => [item.id, item]));
+        const base = new Map(
+          state.baseline.map((item) => [item.item.id, item]),
+        );
+        const affected = new Set(
+          [...byId.keys(), ...base.keys()].filter(
+            (key) => semantic(byId.get(key)) !== semantic(base.get(key)?.item),
+          ),
+        );
+        const noteWasChanged = (baseline: Baseline | undefined) =>
+          Boolean(
+            baseline &&
+              Object.entries(baseline.versions).some(
+                ([key, version]) => current[key] !== version,
+              ),
+          );
+        const compact = (item: GraphItem) =>
+          JSON.parse(semantic(item) ?? "null") as GraphItem;
+        const payload = {
+          notes: presentNotes(notes),
+          changedNotes: notes
+            .filter(
+              (note) => state.reviewedVersions[note.id] !== current[note.id],
+            )
+            .map(({ id }) => id),
+          graph: state.items.map(compact),
+          changed: [...affected].map((id) => ({
+            id,
+            before: base.get(id)?.item,
+            after: byId.get(id),
+          })),
+        };
+        let entries: ReviewEntry[];
+        if (direction === "graph") {
+          if (sameVersions(state.reviewedVersions, current))
+            return { id: "", entries: [] };
+          const output = await generate(
+            JSON.stringify({
+              ...payload,
+              task: "ノートの更新だけを図に反映する最小限の差分。新規・更新は {op:'put',item:{kind,id,label,evidence,inferred,...}}、削除は {op:'remove',id}。既存要素のIDとkindを維持。ノートと図を両方変えた要素も差分あれば提案。変更不要なら []。余計な変更は禁止。",
+            }),
+          );
+          const changes = graphChanges
+            .parse(parseGraphJson(output))
+            .map((change) =>
+              change.op === "put"
+                ? { ...change, item: anchorEvidence(change.item, notes) }
+                : change,
+            );
+          const ids = changes.map(changeId);
+          if (
+            new Set(ids).size !== ids.length ||
+            changes.some(
+              (change) =>
+                change.op === "put" &&
+                byId.has(change.item.id) &&
+                byId.get(change.item.id)?.kind !== change.item.kind,
+            )
+          ) {
+            fail("AIが重複した変更や種類を変える提案を返しました。");
+          }
+          entries = changes
+            .filter((change) =>
+              change.op === "remove"
+                ? byId.has(change.id)
+                : semantic(byId.get(change.item.id)) !== semantic(change.item),
+            )
+            .map((change) => ({
+              change,
+              current: byId.get(changeId(change)),
+              conflict: affected.has(changeId(change)),
+            }));
+        } else {
+          const output = affected.size
+            ? await generate(
+                JSON.stringify({
+                  ...payload,
+                  task: "図のchanged要素をノートの最小限の差分にする。配列の形は {itemId,noteId,before,after}。beforeは置き換える一段落以内の正確な連続原文（引用や無関係な文章は変更しない）。追加はbeforeを空文字にする（ノート末尾に追記）。既存の根拠があれば該当ノートを優先。書き先が複数なら候補は複数提示できる。変更がない要素は含めない。",
+                }),
+              )
+            : "[]";
+          entries = noteChanges
+            .parse(parseGraphJson(output))
+            .flatMap((change) => {
+              const note = notes.find(({ id }) => id === change.noteId);
+              if (
+                !affected.has(change.itemId) ||
+                !note ||
+                !notePatchOffsets(note, change)
+              )
+                return [];
+              return [
+                {
+                  change,
+                  current: byId.get(change.itemId),
+                  baseline: base.get(change.itemId)?.item,
+                  conflict:
+                    noteWasChanged(base.get(change.itemId)) ||
+                    state.reviewedVersions[change.noteId] !==
+                      current[change.noteId],
+                },
+              ];
+            });
+        }
+        if (
+          !sameVersions(
+            current,
+            versions(readNotes(db, state.sources, allowed)),
+          )
+        )
+          fail("提案中にノートが変更されました。");
+        verify(read(db, id), allowed, revision);
+        return saveReview({
+          graphId: id,
+          direction,
+          revision,
+          notes: current,
+          entries,
+        });
+      }),
+    apply: (
+      id: string,
+      reviewId: string,
+      accepted: number[],
+      acknowledged: number[],
+      destinations: { index: number; noteId: string }[],
+      allowed: Set<string>,
+    ) =>
+      guard(() => {
+        const review = pending.get(reviewId);
+        if (!review || review.graphId !== id || review.expires <= Date.now())
+          return fail("提案の期限が切れました。新しい提案を作ってください。");
+        const row = db.transaction(
+          (tx) => {
+            const graph = read(tx, id);
+            verify(graph, allowed, review.revision);
+            const { state } = graph;
+            const notes = readNotes(tx, state.sources, allowed);
+            if (!sameVersions(review.notes, versions(notes)))
+              fail(
+                "提案後にノートが変わりました。新しい提案を作ってください。",
+              );
+            const selected = [...new Set(accepted)].map((index) => {
+              const entry =
+                review.entries[index] ?? fail("変更候補が見つかりません。");
+              if (entry.conflict && !acknowledged.includes(index))
+                fail("競合を確認してください。");
+              const destination = destinations.find(
+                (value) => value.index === index,
+              );
+              if (destination) {
+                if (!("noteId" in entry.change) || entry.change.before !== "")
+                  fail("追記先は新規の追記候補だけ変更できます。");
+                if (
+                  state.reviewedVersions[destination.noteId] !==
+                    review.notes[destination.noteId] &&
+                  !acknowledged.includes(index)
+                )
+                  fail(
+                    "追記先のノートが編集されています。競合を確認してください。",
+                  );
+                return { ...entry.change, noteId: destination.noteId };
+              }
+              return entry.change;
+            });
+            const base = new Map(
+              state.baseline.map((entry) => [entry.item.id, entry]),
+            );
+            let { items, reviewedVersions, sources } = state;
+            if (review.direction === "graph") {
+              const changes = selected as GraphChange[];
+              items = applyGraphChanges(items, changes);
+              if (!isValidGraph(items))
+                fail("接続先のノードと関連する線も一緒に選んでください。");
+              for (const change of changes) {
+                if (change.op === "remove") base.delete(change.id);
+                else
+                  base.set(
+                    change.item.id,
+                    withVersions(change.item, review.notes),
+                  );
+              }
+              // 一部だけ選んだ場合、未承認の候補を次回も提案できるよう版を進めない。
+              if (changes.length === review.entries.length)
+                reviewedVersions = review.notes;
+            } else {
+              const changes = selected as NoteChange[];
+              if (
+                changes.some(
+                  (change) =>
+                    !notes.some(
+                      (note) =>
+                        note.id === change.noteId &&
+                        notePatchOffsets(note, change),
+                    ),
+                )
+              )
+                fail("このノートには指定した変更を適用できません。");
+              const batchId = crypto.randomUUID();
+              const newNotes = notes.map((note) => {
+                const related = changes.filter(
+                  (change) => change.noteId === note.id,
+                );
+                if (!related.length) return note;
+                const body =
+                  patchNote(note, related) ??
+                  fail(
+                    "変更範囲が重複しています。適用する候補を選び直してください。",
+                  );
+                const updated =
+                  tx
+                    .update(wikiPages)
+                    .set({
+                      body,
+                      updatedAt: new Date(
+                        Math.max(Date.now(), (note.updatedAt ?? 0) + 1),
+                      ),
+                    })
+                    .where(eq(wikiPages.id, note.id))
+                    .returning()
+                    .get() ?? fail("反映先のノートが見つかりません。");
+                recordVersion(tx, {
+                  wikiId: updated.wikiId,
+                  pageId: updated.id,
+                  state: updated,
+                  deleted: false,
+                  change: USER_CHANGE,
+                  batchId,
+                });
+                const excerpt =
+                  note.excerpt === undefined
+                    ? undefined
+                    : patchNote({ ...note, body: note.excerpt }, related);
+                if (note.excerpt !== undefined && !excerpt?.trim())
+                  fail(
+                    "参照範囲を消す変更は適用できません。ノート側で編集してください。",
+                  );
+                return {
+                  ...note,
+                  body,
+                  updatedAt: updated.updatedAt.getTime(),
+                  excerpt,
+                };
+              });
+              sources = sources.map((source, index) => {
+                const updated = newNotes[index];
+                return updated
+                  ? sourceRange(updated.body, {
+                      ...source,
+                      excerpt: updated.excerpt,
+                    })
+                  : source;
+              });
+              const newVersions = versions(newNotes);
+              const selectedIds = new Set(changes.map(({ itemId }) => itemId));
+              items = items.map((item) => {
+                if (!selectedIds.has(item.id)) return item;
+                const replacements = changes
+                  .filter(
+                    (change) =>
+                      change.itemId === item.id && change.after.trim(),
+                  )
+                  .map((change) => ({
+                    noteId: change.noteId,
+                    quote: change.after.trim().slice(0, 2000),
+                  }));
+                return anchorEvidence(
+                  {
+                    ...item,
+                    evidence: [
+                      ...item.evidence.filter(
+                        ({ noteId }) =>
+                          !replacements.some(
+                            (candidate) => candidate.noteId === noteId,
+                          ),
+                      ),
+                      ...replacements,
+                    ].slice(0, 8),
+                  },
+                  newNotes,
+                );
+              });
+              for (const itemId of selectedIds) {
+                const candidates = review.entries.filter(
+                  ({ change }) =>
+                    "itemId" in change && change.itemId === itemId,
+                );
+                if (
+                  candidates.length >
+                  changes.filter((change) => change.itemId === itemId).length
+                )
+                  continue;
+                const item = items.find(({ id }) => id === itemId);
+                if (item) base.set(itemId, withVersions(item, newVersions));
+                else base.delete(itemId);
+              }
+              // 図からの書き込み自体では再同期を発生させない。他の未同期の手編集は残す。
+              reviewedVersions = { ...reviewedVersions };
+              for (const note of newNotes) {
+                if (
+                  reviewedVersions[note.id] === review.notes[note.id] &&
+                  newVersions[note.id]
+                ) {
+                  reviewedVersions[note.id] = newVersions[note.id] as string;
+                }
+              }
+              for (const [key, entry] of base) {
+                if (selectedIds.has(key)) continue;
+                const next = { ...entry.versions };
+                for (const note of newNotes) {
+                  if (
+                    next[note.id] === review.notes[note.id] &&
+                    newVersions[note.id] &&
+                    entry.item.evidence
+                      .filter(({ noteId }) => noteId === note.id)
+                      .every(({ quote }) => uniqueOffset(note.body, quote) >= 0)
+                  ) {
+                    next[note.id] = newVersions[note.id] as string;
+                  }
+                }
+                base.set(key, { ...entry, versions: next });
+              }
+            }
+            return tx
+              .update(noteRelationGraphs)
+              .set({
+                revision: graph.revision + 1,
+                state: {
+                  ...state,
+                  sources,
+                  items: items.some(
+                    (item) =>
+                      item.kind === "node" &&
+                      (item.x === undefined || item.y === undefined),
+                  )
+                    ? addMissingPositions(items)
+                    : items,
+                  baseline: [...base.values()],
+                  reviewedVersions,
+                },
+              })
+              .where(eq(noteRelationGraphs.id, id))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        );
+        pending.delete(reviewId);
+        return row;
+      }),
+  };
+};
+
+const addMissingPositions = (items: GraphItem[]) => {
+  const positioned = items.filter(
+    (item) =>
+      item.kind === "node" && item.x !== undefined && item.y !== undefined,
+  );
+  const initial = Math.min(
+    11_800,
+    Math.max(
+      16,
+      ...positioned.map(
+        (item) => (item.kind === "node" ? (item.y ?? 16) : 16) + 86,
+      ),
+    ),
+  );
+  let offset = 0;
+  return items.map(
+    (item): GraphItem =>
+      item.kind === "node" && (item.x === undefined || item.y === undefined)
+        ? {
+            ...item,
+            x: 16 + (offset++ % 8) * 188,
+            y: Math.min(12_000, initial + Math.floor((offset - 1) / 8) * 86),
+          }
+        : item,
+  );
+};
+export type RelationGraphService = ReturnType<
+  typeof createRelationGraphService
+>;

@@ -1463,3 +1463,13 @@ export const caseProposals = sqliteTable(
     index("case_proposals_chat_idx").on(t.chatId),
   ],
 );
+
+/** ノートにリンクする独立した関係図。選択と同期の状態も図と一緒に保存する。 */
+export const noteRelationGraphs = sqliteTable("note_relation_graphs", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  revision: integer("revision").notNull(),
+  state: text("state", { mode: "json" })
+    .$type<import("../wiki/relation-graph.ts").GraphState>()
+    .notNull(),
+});

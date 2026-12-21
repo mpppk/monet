@@ -171,6 +171,7 @@ import {
   PAGE_QA_MODEL,
   PAGE_QA_SETTINGS,
 } from "../../src/wiki/page-qa.ts";
+import { createRelationGraphService } from "../../src/wiki/relation-graph-service.ts";
 import {
   TERM_EXTRACTION_MODEL,
   TERM_EXTRACTION_SETTINGS,
@@ -245,6 +246,58 @@ const tasks = createTaskRepository(opened.value.db, {
 startSnoozeExpiry(tasks);
 const environments = createEnvironmentRepository(opened.value.db);
 const wiki = createWikiRepository(opened.value.db);
+const relationGraphs = createRelationGraphService(
+  opened.value.db,
+  async (prompt) => {
+    const input = JSON.parse(prompt) as {
+      task: string;
+      notes: { noteId: string; title: string; body: string }[];
+      changed?: { after?: { label: string } }[];
+    };
+    const note = input.notes.find(({ title }) => title === "目標メモ");
+    const plan = input.notes.find(({ title }) => title === "施策メモ");
+    if (!note || !plan) return "[]";
+    const label = note.body.split("\n")[0] ?? "";
+    const target = (next: string, quote: string) => ({
+      kind: "node",
+      id: "target",
+      label: next,
+      inferred: false,
+      evidence: [{ noteId: note.noteId, quote }],
+    });
+    if (input.task.startsWith("関係図を作成"))
+      return JSON.stringify([
+        target(label, label),
+        {
+          kind: "node",
+          id: "plan",
+          label: "登録フロー改善",
+          inferred: false,
+          evidence: [{ noteId: plan.noteId, quote: "登録フロー改善" }],
+        },
+        {
+          kind: "edge",
+          id: "effect",
+          from: "plan",
+          to: "target",
+          label: "改善する",
+          inferred: false,
+          evidence: [{ noteId: plan.noteId, quote: "登録フロー改善" }],
+        },
+      ]);
+    if (input.task.startsWith("ノートの更新"))
+      return JSON.stringify([{ op: "put", item: target(label, label) }]);
+    return JSON.stringify([
+      {
+        itemId: "target",
+        noteId: note.noteId,
+        before: label,
+        after: input.changed?.[0]?.after?.label ?? label,
+      },
+    ]);
+  },
+);
+
 const wikiHistory = createWikiHistoryRepository(opened.value.db);
 const queue = createQueueRepository(opened.value.db);
 const rateLimits = createRateLimitRepository(opened.value.db);
@@ -967,6 +1020,7 @@ const started = startServer({
       return [];
     },
     generateWikiPage,
+    relationGraphs,
     cwd: "/e2e",
     // フォルダを選ぶダイアログの代わりに、E2E_PICKED_DIR（無ければ一時ディレクトリ）を返す
     pickDirectory: async () =>

@@ -67,6 +67,7 @@ export const ExistingNoteEditor = ({
   }));
   const [status, setStatus] = useState("保存済み");
   const [error, setError] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const pending = useRef<Draft | undefined>(undefined);
   const saved = useRef(page);
   const running = useRef(false);
@@ -80,6 +81,7 @@ export const ExistingNoteEditor = ({
     if (running.current || composing.current) return;
     running.current = true;
     setError(false);
+    setConflict(false);
     try {
       while (pending.current && !composing.current) {
         const value = pending.current;
@@ -91,6 +93,7 @@ export const ExistingNoteEditor = ({
         setStatus("保存中…");
         saved.current = await api.wiki.update({
           id: page.id,
+          expectedUpdatedAt: new Date(saved.current.updatedAt).getTime(),
           title: value.title,
           aliases: value.aliases
             .split(",")
@@ -104,7 +107,10 @@ export const ExistingNoteEditor = ({
         setStatus("保存済み");
         if (leaving.current && mounted.current) onDone(saved.current);
       }
-    } catch {
+    } catch (cause) {
+      setConflict(
+        (cause as { code?: string } | undefined)?.code === "CONFLICT",
+      );
       clearTimeout(timer.current);
       leaving.current = false;
       setError(true);
@@ -200,16 +206,36 @@ export const ExistingNoteEditor = ({
             />
             {error ? (
               <span role="alert" className="text-destructive text-xs">
-                {draft.title.trim()
-                  ? "保存できませんでした。"
-                  : "タイトルを入力してください。"}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void flush()}
-                >
-                  再試行
-                </Button>
+                {conflict
+                  ? "ノートが別の場所で更新されました。下書きをコピーして、最新版に反映してください。"
+                  : draft.title.trim()
+                    ? "保存できませんでした。"
+                    : "タイトルを入力してください。"}
+                {conflict ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      void api.wiki
+                        .get({ id: page.id })
+                        .then((current) => {
+                          pending.current = undefined;
+                          onDone(current);
+                        })
+                        .catch(() => setError(true));
+                    }}
+                  >
+                    下書きを破棄して最新版を開く
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void flush()}
+                  >
+                    再試行
+                  </Button>
+                )}
               </span>
             ) : (
               <span
