@@ -65,6 +65,7 @@ import {
 import { SLEEP_CONTINUE_PROMPT } from "../../chat/sleep-interruption.ts";
 import { isThreadNoteMessage, threadNoteOf } from "../../chat/thread-note.ts";
 import { startsWithUrl } from "../../chat/title.ts";
+import { visualizationOf } from "../../chat/visualization.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
@@ -187,6 +188,7 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
+import { VisualizationCard } from "./visualization-card.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436・#494）。 */
@@ -663,6 +665,8 @@ const MessageView = ({
   /** Slack の下書きツールの結果（#477）。下書きのカードにするものだけ。 */
   const slackDraftPart = (part: (typeof message.parts)[number]) =>
     part.type === "dynamic-tool" ? slackDraftOf(part) : undefined;
+  const visualizationPart = (part: (typeof message.parts)[number]) =>
+    part.type === "dynamic-tool" ? visualizationOf(part) : undefined;
   const slackDraftCard = (part: DynamicToolUIPart, draft: SlackDraft) => (
     <SlackDraftCard
       key={part.toolCallId}
@@ -716,6 +720,9 @@ const MessageView = ({
           />
         );
       case "dynamic-tool": {
+        const visual = visualizationPart(part);
+        if (visual !== undefined)
+          return <VisualizationCard key={part.toolCallId} data={visual} />;
         const draft = inWork ? undefined : slackDraftOf(part);
         return draft === undefined ? (
           <ToolCard key={part.toolCallId} part={part} />
@@ -788,7 +795,9 @@ const MessageView = ({
   // 思考・ツールの実行が続くところは、1 つの「手順」にまとめて開閉できるようにする
   // Slack の下書き（#477）は手順にまとめず、カードとして見えるところに出す
   const isStepPart = (part: (typeof message.parts)[number]) =>
-    (part.type === "dynamic-tool" && slackDraftPart(part) === undefined) ||
+    (part.type === "dynamic-tool" &&
+      slackDraftPart(part) === undefined &&
+      visualizationPart(part) === undefined) ||
     (part.type === "reasoning" &&
       (part.text.trim() !== "" || (streaming && part.state === "streaming")));
   const isRepresentedInPlan = (part: (typeof message.parts)[number]) =>
@@ -858,9 +867,14 @@ const MessageView = ({
   };
   // 正常に終わった回答は、途中のコメントとツールの実行を「作業の経過」に畳み、最終回答を出す（#300）
   const hasSteering = message.parts.some((part) => part.type === "data-steer");
+  // 図の直前の説明を「作業の経過」に入れると、完了後に図と本文の順序が失われる。
+  const hasVisualization = message.parts.some(
+    (part) => visualizationPart(part) !== undefined,
+  );
   const finalStart = finalAnswerStart(
     message.parts,
-    !hasSteering &&
+    !hasVisualization &&
+      !hasSteering &&
       !streaming &&
       !interrupted &&
       message.metadata?.aborted !== true,
