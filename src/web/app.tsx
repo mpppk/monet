@@ -37,10 +37,17 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
 import type { TaskWikiMode } from "../db/schema.ts";
-import type { ChatDto, EnvironmentDto, TaskDto, WikiDto } from "../router.ts";
+import type {
+  ChatDto,
+  EnvironmentDto,
+  TaskDto,
+  WikiDto,
+  WikiPageDto,
+} from "../router.ts";
 import type { SearchFilters } from "../search/filters.ts";
 import {
   agentDefaultsCommand,
@@ -60,6 +67,7 @@ import {
 import type { EnvironmentInput } from "./components/environment-dialogs.tsx";
 import { EvaluationCaseList } from "./components/evaluation-cases.tsx";
 import { MobileDialog } from "./components/mobile-dialog.tsx";
+import { NoteGraph } from "./components/note-graph.tsx";
 import { PaneResizer } from "./components/pane-resizer.tsx";
 import {
   type FeedbackListScope,
@@ -1112,10 +1120,15 @@ export const App = ({ api }: { api: ApiClient }) => {
   }, [api, chats, visibleKey]);
   const workspace = chatViewId === undefined ? undefined : current;
   const isThreadScreen = workspace !== undefined && !showWiki;
-  // スレッド以外の画面（タスク一覧・タスク概要・Wiki など）へ移ったら、左ペインをスレッド一覧へ戻す（#863）
+  // 環境共通のノートも、Wiki を開いた経路のタスクを使う。スレッド限定ノートは
+  // ChatWorkspace 内のカラムなので、従来の経路グラフに現在地が表示される。
+  const [graphPage, setGraphPage] = useState<WikiPageDto>();
+  const isNoteScreen =
+    showWiki && graphPage !== undefined && graphPage.id === wikiRoute.pageId;
+  const canShowGraph = isThreadScreen || isNoteScreen;
   useEffect(() => {
-    if (!isThreadScreen && selectedId === undefined) setSidebarGraphOpen(false);
-  }, [isThreadScreen, selectedId]);
+    if (!canShowGraph && selectedId === undefined) setSidebarGraphOpen(false);
+  }, [canShowGraph, selectedId]);
   /** タスクに所属している間はタスクの環境を使う。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {
     const environmentId =
@@ -1671,8 +1684,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         "graph",
       ],
       icon: <Network />,
-      // スレッドを開いているときだけ（#644・#863）
-      disabled: workspace === undefined || showWiki,
+      disabled: !canShowGraph,
       run: () => {
         setSidebarOpen(true);
         setSidebarGraphOpen(true);
@@ -2260,17 +2272,28 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSearch={searchChats}
                   onOpenSearchHit={openSearchHit}
                   request={sidebarRequest}
-                  graphOpen={
-                    sidebarGraphOpen && workspace !== undefined && !showWiki
-                  }
+                  graphOpen={sidebarGraphOpen && canShowGraph}
                   graphSlotRef={setSidebarGraphSlot}
-                  canShowGraph={workspace !== undefined && !showWiki}
+                  canShowGraph={canShowGraph}
                   onOpenGraph={() => {
                     setSidebarOpen(true);
                     setSidebarGraphOpen(true);
                     setGraphOpenRequest((count) => count + 1);
                   }}
                 />
+                {sidebarGraphOpen &&
+                  sidebarGraphSlot &&
+                  isNoteScreen &&
+                  createPortal(
+                    <NoteGraph
+                      api={api}
+                      page={graphPage}
+                      groups={taskGroups}
+                      onClose={() => setSidebarGraphOpen(false)}
+                      onOpen={openSearchHit}
+                    />,
+                    sidebarGraphSlot,
+                  )}
                 {sidebarOpen && mobileScreen && (
                   <button
                     type="button"
@@ -2601,6 +2624,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                               ]),
                               node: (
                                 <WikiView
+                                  onGraphPageChange={setGraphPage}
                                   key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
                                   api={api}
                                   pages={wiki.pages}
