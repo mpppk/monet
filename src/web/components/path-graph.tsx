@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils.ts";
 import { Dialog } from "./ui/dialog.tsx";
@@ -80,6 +81,7 @@ export const PathGraph = ({
   items,
   current,
   onSelect,
+  onDismissNote,
   onHoverNode,
   onLeaveGraph,
   listLabel = "経路のグラフ",
@@ -90,6 +92,7 @@ export const PathGraph = ({
   /** いまの現在地（強調する会話またはカラムの key）。 */
   current: string;
   onSelect: (key: string) => void;
+  onDismissNote?: (key: string) => void;
   /** ノードへホバー・ホバー解除したときの通知（#863）。 */
   onHoverNode?: ((key: string | undefined) => void) | undefined;
   /** グラフ領域からポインターが離れたときの通知（#863）。 */
@@ -242,7 +245,7 @@ export const PathGraph = ({
                 disabled={item.disabled === true}
                 title={item.label}
                 className={cn(
-                  "flex max-w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
+                  "flex min-w-0 max-w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
                   isCurrent
                     ? "bg-accent font-semibold text-foreground ring-1 ring-primary/40"
                     : item.onPath
@@ -291,6 +294,17 @@ export const PathGraph = ({
                   <span className="sr-only">（表示している経路）</span>
                 )}
               </button>
+              {item.closed && item.kind === "wiki" && onDismissNote && (
+                <button
+                  type="button"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={`${item.label}を履歴から非表示`}
+                  title="最近閉じたノートから非表示"
+                  onClick={() => onDismissNote(key)}
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              )}
             </li>
           );
         })}

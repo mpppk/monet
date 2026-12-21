@@ -1789,6 +1789,10 @@ export const ChatWorkspace = ({
                 }
                 listLabel="経路のグラフ"
                 onSelect={selectGraphNode}
+                onDismissNote={(key) => {
+                  setHoveredGraphKey(undefined);
+                  stack.dismissClosed(key);
+                }}
                 onHoverNode={hoverGraphNode}
                 onLeaveGraph={() => hoverGraphNode()}
               />
