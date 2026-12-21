@@ -569,3 +569,50 @@ test("全スレッドを表示中のグラフからタスクのスレッドを�
   await expect(pane).toBeVisible();
   await expect(add).toHaveCount(0);
 });
+
+for (const scoped of [true, false]) {
+  const scope = scoped ? "タスク限定ノート" : "スレッド限定ノート";
+  test(`分岐・経路グラフで${scope}を作成する（#968）`, async ({ page }) => {
+    const post = async (path: string, json: Record<string, unknown>) =>
+      (
+        await (
+          await page.request.post("/orpc/" + path, {
+            headers: { Authorization: "Bearer e2e-token" },
+            data: { json },
+          })
+        ).json()
+      ).json;
+    const taskId = scoped
+      ? (await post("tasks/create", { name: "設計" })).id
+      : null;
+    const chat = await post("chats/create", { taskId });
+    await page.goto("/c/" + chat.id + "#token=e2e-token");
+    await page
+      .getByRole("button", { name: "分岐・経路グラフに切り替え" })
+      .click();
+    const graph = page.getByRole("region", { name: "分岐・経路グラフ" });
+    if (scoped) {
+      await graph.getByRole("button", { name: "表示フィルタ" }).click();
+      await graph
+        .getByRole("checkbox", { name: "タスクの全スレッドを表示" })
+        .uncheck();
+    }
+    const add = graph.getByRole("button", { name: "ノートを追加" });
+    await add.click();
+    const dialog = page.getByRole("dialog", { name: scope + "を追加" });
+    await dialog.getByRole("button", { name: "キャンセル" }).click();
+    const node = graph.locator('[data-graph-kind="wiki"]');
+    await expect(node).toHaveCount(0);
+    await add.click();
+    await dialog.getByLabel("ノートのタイトル").fill("作業記録");
+    await dialog.getByLabel("本文（Markdown）").fill("確認した内容");
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    const note = page.getByRole("complementary", { name: "ノート" });
+    await expect(note).toContainText(scope);
+    await expect(note).toContainText("確認した内容");
+    await expect(node).toContainText("作業記録");
+    await note.getByRole("button", { name: "ノートを閉じる" }).click();
+    await node.click();
+    await expect(note).toContainText("確認した内容");
+  });
+}

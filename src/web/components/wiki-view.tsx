@@ -10,14 +10,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import {
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { WikiPageDto, WikiVersionDto } from "../../router.ts";
@@ -44,7 +37,7 @@ import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
-import { NoteEditor } from "./note-editor.tsx";
+import { NewNoteForm } from "./new-note-form.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -61,8 +54,6 @@ import {
   type WikiSelectionActions,
 } from "./wiki-pane.tsx";
 
-type Draft = { title: string; aliases: string; body: string };
-
 /** ノートの右に開くカラム（#248）。 */
 type WikiColumn =
   | { kind: "chat"; pageId: string; chatId?: string | undefined }
@@ -72,76 +63,6 @@ type WikiColumn =
       /** 閉じたときにフォーカスを戻す要素（開いた用語）。 */
       returnFocus: HTMLElement | null;
     };
-
-const toDraft = (page?: WikiPageDto): Draft => ({
-  title: page?.title ?? "",
-  aliases: page?.aliases.join(", ") ?? "",
-  body: page?.body ?? "",
-});
-
-const parseAliases = (value: string): string[] =>
-  value
-    .split(/[,、]/)
-    .map((alias) => alias.trim())
-    .filter((alias) => alias !== "");
-
-/** ページの作成・編集フォーム。 */
-const PageEditor = ({
-  initial,
-  onSave,
-  onCancel,
-}: {
-  initial: Draft;
-  onSave: (draft: Draft) => Promise<void>;
-  onCancel: () => void;
-}) => {
-  const [draft, setDraft] = useState(initial);
-  const [error, setError] = useState<string>();
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (draft.title.trim() === "") return;
-    setError(undefined);
-    await onSave(draft).catch(() => setError("保存できませんでした。"));
-  };
-  return (
-    <form className="flex flex-col gap-3" onSubmit={submit}>
-      <input
-        className="rounded-md border bg-background px-3 py-2 font-semibold text-lg"
-        aria-label="ノートのタイトル"
-        placeholder="タイトル（例: 関係タプル）"
-        maxLength={200}
-        value={draft.title}
-        onChange={(event) => setDraft({ ...draft, title: event.target.value })}
-      />
-      <input
-        className="rounded-md border bg-background px-3 py-2 text-sm"
-        aria-label="別名（カンマ区切り）"
-        placeholder="別名（カンマ区切り。例: relation tuple, タプル）"
-        value={draft.aliases}
-        onChange={(event) =>
-          setDraft({ ...draft, aliases: event.target.value })
-        }
-      />
-      <NoteEditor
-        value={draft.body}
-        onChange={(body) => setDraft((prev) => ({ ...prev, body }))}
-      />
-      {error !== undefined && (
-        <p className="text-destructive text-sm" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onCancel}>
-          キャンセル
-        </Button>
-        <Button type="submit" disabled={draft.title.trim() === ""}>
-          保存
-        </Button>
-      </div>
-    </form>
-  );
-};
 
 /** Wiki のページ一覧（検索つき）。Wiki 画面の左に出す。 */
 const WikiPageList = ({
@@ -721,15 +642,14 @@ export const WikiView = ({
           {openNoteListButton !== null && (
             <div className="flex items-center gap-1">{openNoteListButton}</div>
           )}
-          <PageEditor
-            initial={toDraft()}
+          <NewNoteForm
             onCancel={() => setMode("view")}
             onSave={async (draft) => {
               const created = await api.wiki.create({
                 taskId,
                 environmentWiki,
                 title: draft.title,
-                aliases: parseAliases(draft.aliases),
+                aliases: draft.aliases,
                 body: draft.body,
               });
               await refresh();
