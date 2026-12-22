@@ -1,5 +1,7 @@
-import { ChevronRight, ListTree } from "lucide-react";
+import { ChevronRight, Link2, ListTree } from "lucide-react";
 import { type RefObject, useEffect, useId, useState } from "react";
+import type { WikiPageDto } from "../../router.ts";
+import { noteHeadings, wikiSectionHref } from "../../wiki/sections.ts";
 import { cn } from "../lib/utils.ts";
 
 /** アウトラインの 1 項目（本文の見出し）。 */
@@ -25,11 +27,13 @@ const itemOf = (heading: HTMLElement): OutlineItem => ({
 export const NoteOutline = ({
   body,
   text,
+  page,
 }: {
   /** 本文を描画している要素。 */
   body: RefObject<HTMLElement | null>;
   /** 本文の Markdown（変わったら見出しを取り直す）。 */
   text: string;
+  page?: WikiPageDto;
 }) => {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<OutlineItem[]>([]);
@@ -91,14 +95,43 @@ export const NoteOutline = ({
             key={index}
             style={{ paddingLeft: `${(item.level - minLevel) * 0.875}rem` }}
           >
-            <button
-              type="button"
-              className="w-full truncate rounded px-1 py-0.5 text-left hover:bg-accent/60"
-              title={item.text}
-              onClick={() => jump(index)}
-            >
-              {item.text || "（見出し）"}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left hover:bg-accent/60"
+                title={item.text}
+                onClick={() => jump(index)}
+              >
+                {item.text || "（見出し）"}
+              </button>
+              {page &&
+                (() => {
+                  const heading = noteHeadings(
+                    page.body,
+                    page.id,
+                    page.sections ?? [],
+                  )[index];
+                  return (
+                    heading && (
+                      <button
+                        type="button"
+                        aria-label={`${heading.title}へのリンクをコピー（アウトライン）`}
+                        title="セクションへのリンクをコピー"
+                        className="rounded p-1 text-muted-foreground hover:bg-accent"
+                        onClick={() => {
+                          void navigator.clipboard
+                            .writeText(
+                              `[${heading.title}](${wikiSectionHref(page.id, heading.anchor)})`,
+                            )
+                            .catch(() => {});
+                        }}
+                      >
+                        <Link2 className="size-3" aria-hidden />
+                      </button>
+                    )
+                  );
+                })()}
+            </div>
           </li>
         ))}
       </ol>

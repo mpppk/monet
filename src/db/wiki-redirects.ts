@@ -1,9 +1,17 @@
 import { and, eq, isNotNull } from "drizzle-orm";
+import { noteHeadings } from "../wiki/sections.ts";
 import type { Db } from "./index.ts";
 import { type WikiPageRow, wikiPages } from "./schema.ts";
 
 type Reader = Pick<Db, "select">;
-export type ResolvedWikiPage = WikiPageRow & { redirectedPageIds?: string[] };
+export type ResolvedWikiPage = WikiPageRow & {
+  redirectedPageIds?: string[];
+  redirectedSections?: {
+    pageId: string;
+    anchor: string;
+    targetAnchor: string;
+  }[];
+};
 
 export const rawPage = (db: Reader, id: string) =>
   db.select().from(wikiPages).where(eq(wikiPages.id, id)).get();
@@ -58,5 +66,24 @@ export const withRedirects = (
   row: WikiPageRow,
 ): ResolvedWikiPage => {
   const ids = activeNoteIds(db, row.id).filter((id) => id !== row.id);
-  return ids.length ? { ...row, redirectedPageIds: ids } : row;
+  if (!ids.length) return row;
+  const target = noteHeadings(row.body, row.id, row.sections);
+  const redirectedSections = ids.flatMap((pageId) => {
+    const source = rawPage(db, pageId);
+    if (!source) return [];
+    return noteHeadings(source.body, source.id, source.sections).flatMap(
+      (h) => {
+        const candidates = target.filter(
+          (t) =>
+            t.signature === h.signature &&
+            t.level === h.level &&
+            (t.title === h.title || t.aliases.includes(h.anchor)),
+        );
+        return candidates.length === 1 && candidates[0]
+          ? [{ pageId, anchor: h.anchor, targetAnchor: candidates[0].anchor }]
+          : [];
+      },
+    );
+  });
+  return { ...row, redirectedPageIds: ids, redirectedSections };
 };

@@ -2178,7 +2178,7 @@ test("Wiki 画面とサイドパネルのノートで、アウトラインを開
   const body = page.locator("[data-wiki-page-body]").first();
   const second = body.getByRole("heading", { name: "背景" }).nth(1);
   await expect(second).not.toBeInViewport();
-  await items.nth(3).getByRole("button").click();
+  await items.nth(3).getByRole("button", { name: "背景", exact: true }).click();
   await expect(second).toBeInViewport();
   await expect(body.getByText("二つ目の背景の本文。")).toBeInViewport();
 
@@ -2216,7 +2216,7 @@ test("Wiki 画面とサイドパネルのノートで、アウトラインを開
     .locator("[data-wiki-page-body]")
     .getByRole("heading", { name: "詳細" });
   await expect(detail).not.toBeInViewport();
-  await paneOutline.getByRole("button", { name: "詳細" }).click();
+  await paneOutline.getByRole("button", { name: "詳細", exact: true }).click();
   await expect(detail).toBeInViewport();
 });
 

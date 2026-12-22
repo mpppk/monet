@@ -4,6 +4,7 @@ import {
   CITATION_KIND_LABELS,
   type CitationSource,
 } from "../../chat/citations.ts";
+import { requestNoteSection } from "../lib/note-section-navigation.ts";
 
 /**
  * 本文の出典のバッジ（#258）。番号を出し、ホバー・フォーカスで種類・タイトル・抜粋を出す。
@@ -65,7 +66,11 @@ export const CitationBadge = ({
             ? {
                 onClick: (event: React.MouseEvent) => {
                   event.preventDefault();
-                  if (source.pageId !== undefined) onOpenWiki?.(source.pageId);
+                  if (source.pageId !== undefined) {
+                    if (source.sectionAnchor !== undefined)
+                      requestNoteSection(source.pageId, source.sectionAnchor);
+                    onOpenWiki?.(source.pageId);
+                  }
                 },
               }
             : { target: "_blank", rel: "noreferrer" })}
