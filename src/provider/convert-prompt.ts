@@ -196,12 +196,15 @@ export const buildQueryOptions = (params: {
     forkSession,
     cwd,
     additionalDirectories,
+    fastMode,
   } = readCallOptions(callOptions);
   const { effort, thinkingDisabled } = toEffort(callOptions.reasoning);
 
   return {
     abortController,
     includePartialMessages: true,
+    // ユーザー設定のFastを別の会話や裏の処理に引き継がない。
+    settings: { fastMode: fastMode === true },
     ...(modelId === "default" ? {} : { model: modelId }),
     cwd: cwd ?? settings.cwd ?? process.cwd(),
     ...(additionalDirectories === undefined ||

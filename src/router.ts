@@ -51,6 +51,7 @@ import {
 } from "./chat/evaluation-selection.ts";
 import type { EvaluationToolDefinition } from "./chat/evaluation-tool-definitions.ts";
 import { evaluatorConfig } from "./chat/evaluator-config.ts";
+import { claudeFastModelOf } from "./chat/fast-mode.ts";
 import {
   geminiMessage,
   geminiQuestionOf,
@@ -376,6 +377,23 @@ const requireAgent = (
               "\n",
             ),
     }),
+  );
+};
+
+/** 会話の生成前に保存するFast設定も、Claudeの明示的対応モデルだけを許可する。 */
+const initialFastMode = (
+  context: RouterContext,
+  agent: AgentId | undefined,
+  model: string | undefined,
+  requested: boolean,
+): boolean => {
+  if (!requested) return false;
+  if (agent === "codex") return true;
+  if (agent !== undefined && agent !== "claude-code") return false;
+  const status = context.claude.get();
+  return (
+    status.state === "ready" &&
+    claudeFastModelOf(status.models, model ?? "default") !== undefined
   );
 };
 
@@ -3654,7 +3672,14 @@ export const router = {
                   effort: input.effort,
                   ...(input.fastMode === undefined
                     ? {}
-                    : { fastMode: input.fastMode }),
+                    : {
+                        fastMode: initialFastMode(
+                          context,
+                          input.agent,
+                          input.model,
+                          input.fastMode,
+                        ),
+                      }),
                   ...(input.agent === undefined ? {} : { agent: input.agent }),
                 }),
               ),
@@ -3744,7 +3769,14 @@ export const router = {
             effort: input.effort,
             ...(input.fastMode === undefined
               ? {}
-              : { fastMode: input.fastMode }),
+              : {
+                  fastMode: initialFastMode(
+                    context,
+                    input.agent,
+                    input.model,
+                    input.fastMode,
+                  ),
+                }),
           }),
           ERROR_CODES,
         );

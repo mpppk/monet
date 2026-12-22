@@ -811,6 +811,10 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         relationGraphs,
       });
       const chatService = createChatService({
+        claudeModels: () => {
+          const status = claude.get();
+          return status.state === "ready" ? status.models : [];
+        },
         chats,
         registry,
         queue,

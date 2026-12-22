@@ -89,7 +89,7 @@ export type ClaudeCodeCallOptions = {
   cwd?: string;
   /** 作業ディレクトリのほかに Claude Code が扱えるディレクトリ（--add-dir）。 */
   additionalDirectories?: string[];
-  /** Codex の Fast モード。true で Fast、false で標準を明示指定する。未指定は Codex の設定に従う。 */
+  /** Fast モード。Claude は未指定でも標準、Codex は未指定ならCodexの設定に従う。 */
   fastMode?: boolean;
 };
 
