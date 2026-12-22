@@ -211,6 +211,8 @@ import relationGraphs from "./migrations/0077_note_relation_graphs.sql" with {
   type: "text",
 };
 
+import noteMerge from "./migrations/0078_note_merge.sql" with { type: "text" };
+
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
  * SQL はバイナリに埋め込む（実行時に drizzle-kit は使わない）。
@@ -306,6 +308,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0075_evaluators", sql: evaluators },
   { name: "0076_case_proposals", sql: proposals },
   { name: "0077_note_relation_graphs", sql: relationGraphs },
+  { name: "0078_note_merge", sql: noteMerge },
 ];
 
 /**

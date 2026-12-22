@@ -49,8 +49,8 @@ import { WIKI_MCP_SERVER_NAME } from "./tool-names.ts";
 import type { WikiToolUse } from "./usage.ts";
 
 const MAX_TITLE_LENGTH = 200;
-const MAX_ALIASES = 20;
-const MAX_ALIAS_LENGTH = 100;
+const MAX_ALIASES = 1000; // マージしたノートの別名も情報を失わずに編集する。
+const MAX_ALIAS_LENGTH = 200;
 const MAX_BODY_LENGTH = 100_000;
 
 /** ツールの入力が使えないとき。message はそのまま Claude に返す。 */
@@ -616,24 +616,28 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
       return Result.pipe(
         pageOf(input.id),
         Result.andThen(({ page, place }) =>
-          Result.pipe(
-            updateChecked(
-              page,
-              {
-                title: input.title?.trim() ?? page.title,
-                aliases:
-                  input.aliases === undefined
-                    ? page.aliases
-                    : cleanAliases(input.aliases),
-                body: input.body ?? page.body,
-              },
-              "update_page",
-            ),
-            Result.map(
-              (updated) =>
-                `${nounOf(place)}「${updated.title}」を更新しました（id: ${updated.id}）。`,
-            ),
-          ),
+          page.id !== input.id
+            ? fail(
+                "このノートはマージされました。list_pages または read_page でマージ先を確認してから編集してください。",
+              )
+            : Result.pipe(
+                updateChecked(
+                  page,
+                  {
+                    title: input.title?.trim() ?? page.title,
+                    aliases:
+                      input.aliases === undefined
+                        ? page.aliases
+                        : cleanAliases(input.aliases),
+                    body: input.body ?? page.body,
+                  },
+                  "update_page",
+                ),
+                Result.map(
+                  (updated) =>
+                    `${nounOf(place)}「${updated.title}」を更新しました（id: ${updated.id}）。`,
+                ),
+              ),
         ),
       );
     },
@@ -647,6 +651,10 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
       Result.pipe(
         pageOf(input.id),
         Result.andThen(({ page, place }) => {
+          if (page.id !== input.id)
+            return fail(
+              "このノートはマージされました。list_pages または read_page でマージ先を確認してから編集してください。",
+            );
           if (input.old_string === "") {
             return fail(
               "old_string が空です。本文全体を書き換えるときは update_page を使ってください。",

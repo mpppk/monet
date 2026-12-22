@@ -498,7 +498,9 @@ export const NoteRelationGraph = ({
             <Button
               type="button"
               size="sm"
-              disabled={!dirty || !name.trim() || externalUpdate}
+              disabled={
+                !dirty || !name.trim() || externalUpdate || graph.mergedSources
+              }
               onClick={() =>
                 void run(async () => {
                   await api.relationGraph.edit({
@@ -746,7 +748,17 @@ export const NoteRelationGraph = ({
                   className="justify-start overflow-hidden"
                   onClick={() =>
                     void run(async () => {
-                      const note = await api.wiki.get({ id: noteId });
+                      const resolved = await api.wiki.get({ id: noteId });
+                      const note =
+                        resolved.id === noteId
+                          ? resolved
+                          : (
+                              await api.wiki.mergedSources({
+                                pageId: resolved.id,
+                              })
+                            ).find((source) => source.id === noteId);
+                      if (note === undefined)
+                        throw new Error("根拠となる元ノートを開けません。");
                       const at = uniqueOffset(note.body, quote);
                       setEvidence({
                         title: note.title,
@@ -792,6 +804,11 @@ export const NoteRelationGraph = ({
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            {graph.mergedSources && (
+              <p className="text-muted-foreground text-sm">
+                マージ元のノートを参照する関係図です。元の根拠を保持するため同期できません。
+              </p>
+            )}
             {graph.notesChanged && (
               <span className="text-muted-foreground text-xs">
                 参照ノートに未同期の変更があります
@@ -808,7 +825,7 @@ export const NoteRelationGraph = ({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={dirty || !!review}
+                disabled={dirty || !!review || graph.mergedSources}
                 onClick={() =>
                   void run(async () => {
                     setPreviewMessage("");

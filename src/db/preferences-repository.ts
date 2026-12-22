@@ -15,6 +15,7 @@ import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import { appState, environments, tasks, wikiPages } from "./schema.ts";
+import { activeNoteIds } from "./wiki-redirects.ts";
 
 const DEFAULT_UNASSIGNED_ENVIRONMENT_KEY = "default_unassigned_environment";
 const CHAT_DEFAULTS_KEY = "chat_defaults";
@@ -158,7 +159,9 @@ export const createPreferencesRepository = (db: Db) => ({
         db.transaction(
           (tx) => {
             const current = readIds(tx, FAVORITE_NOTES_KEY);
-            if (favorite === current.includes(id)) return current;
+            const ids = activeNoteIds(tx, id);
+            if (favorite === current.some((item) => ids.includes(item)))
+              return current;
             // 削除済み・存在しないノートへの登録は行わない。
             if (
               favorite &&
@@ -171,7 +174,7 @@ export const createPreferencesRepository = (db: Db) => ({
               return current;
             const value = favorite
               ? [...current, id]
-              : current.filter((item) => item !== id);
+              : current.filter((item) => !ids.includes(item));
             const updatedAt = new Date();
             tx.insert(appState)
               .values({ key: FAVORITE_NOTES_KEY, value, updatedAt })
