@@ -15,6 +15,9 @@ export const Dialog = ({
   trigger,
   children,
   className,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
+  onEscapeKeyDown,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -28,6 +31,9 @@ export const Dialog = ({
   trigger?: ReactNode;
   children?: ReactNode;
   className?: string;
+  onOpenAutoFocus?: (event: Event) => void;
+  onCloseAutoFocus?: (event: Event) => void;
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }) => {
   const popupDocument = useColumnDocument();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -39,16 +45,19 @@ export const Dialog = ({
       <DialogPrimitive.Portal container={popupDocument?.body ?? null}>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <DialogPrimitive.Content
+          onCloseAutoFocus={onCloseAutoFocus}
+          onEscapeKeyDown={onEscapeKeyDown}
           {...(description === undefined
             ? { "aria-describedby": undefined }
             : {})}
           onOpenAutoFocus={
-            help === undefined
+            onOpenAutoFocus ??
+            (help === undefined
               ? undefined
               : (event) => {
                   event.preventDefault();
                   heading.current?.focus();
-                }
+                })
           }
           className={cn(
             // 画面より高くなったら（環境の設定など）、中身をスクロールして操作ボタンまで届くようにする

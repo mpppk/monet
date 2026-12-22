@@ -20,7 +20,7 @@ import { ThreadNoteItem } from "./thread-note-item.tsx";
 /** ホバー時にメインパネルへプレビュー表示する対象（#863）。 */
 export type GraphPreviewTarget =
   | {
-      kind: "root" | "branch";
+      kind: "root" | "question" | "branch";
       key: string;
       label: string;
       chatId: string;
@@ -50,6 +50,7 @@ export type GraphPreviewTarget =
 
 const KIND_LABELS: Record<PathGraphNodeKind, string> = {
   root: "元の会話",
+  question: "ノートからの質問",
   branch: "分岐",
   fork: "分岐点",
   "side-chat": "サイドチャット",

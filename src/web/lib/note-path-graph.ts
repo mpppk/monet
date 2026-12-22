@@ -7,6 +7,10 @@ import {
 } from "./conversation-graph.ts";
 import type { ChatGroup } from "./groups.ts";
 import {
+  attachNoteQuestionRoots,
+  type QuestionOrigin,
+} from "./note-question-roots.ts";
+import {
   rememberedThreadGraph,
   type ThreadColumnEntry,
 } from "./thread-path-columns.ts";
@@ -33,6 +37,7 @@ export const buildNotePathGraph = ({
   points,
   rememberedColumns,
   detachedMain,
+  questionOrigins = new Map(),
 }: {
   page: { id: string; title: string };
   groups: readonly ChatGroup[];
@@ -40,6 +45,7 @@ export const buildNotePathGraph = ({
   points: readonly GroupForkPoint[];
   rememberedColumns?: ReadonlyMap<string, readonly ThreadColumnEntry[]>;
   detachedMain?: boolean | undefined;
+  questionOrigins?: ReadonlyMap<string, QuestionOrigin>;
 }) => {
   const root: PathGraphItem = {
     key: `note:${page.id}`,
@@ -144,5 +150,11 @@ export const buildNotePathGraph = ({
   };
   walk(root.key, 0);
   walk(undefined, 0);
-  return { root, items, targets };
+  return attachNoteQuestionRoots({
+    root,
+    items,
+    targets,
+    origins: questionOrigins,
+    currentNote: page,
+  });
 };

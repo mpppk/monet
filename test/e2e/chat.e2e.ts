@@ -7865,9 +7865,15 @@ test("ノートの新しい会話と前の会話を選び、質問の履歴を�
     )
     .toBe(true);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "質問の履歴を開く" }).click();
+  await expect(
+    page.getByRole("button", { name: "質問の履歴を開く" }),
+  ).toHaveCount(0);
+  await toggle.click();
+  await menu.getByRole("menuitem", { name: "質問の履歴を開く" }).click();
   const history = page.getByRole("menu", { name: "質問の履歴を開く" });
-  await expect(history.getByRole("menuitem")).toHaveCount(2);
+  await expect(
+    history.getByRole("menuitem").filter({ hasNotText: "質問先に戻る" }),
+  ).toHaveCount(2);
   await history.getByRole("menuitem", { name: /提出先はどこですか/ }).click();
   await expect(questions).toContainText(["提出先はどこですか"]);
 });
