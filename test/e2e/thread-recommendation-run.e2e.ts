@@ -179,6 +179,22 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   await drain(await api.chat.reconnect({ chatId: side }));
   await page.goto(`${pathForChat(parent.id)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
+  const started = main.getByRole("region", {
+    name: "サイドチャットで実行を開始",
+  });
+  const startToggle = started.getByRole("button", {
+    name: "AIのコンテキストに含める",
+  });
+  await expect(startToggle).toHaveAttribute("aria-pressed", "true");
+  await startToggle.click();
+  await expect(startToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(
+    started.getByRole("button", { name: "サイドチャットを開く" }),
+  ).toBeVisible();
+  await startToggle.click();
+  await expect(startToggle).toHaveAttribute("aria-pressed", "true");
+  await startToggle.click();
+  await expect(startToggle).toHaveAttribute("aria-pressed", "false");
   const excluded = main
     .getByRole("region", { name: "サイドチャットの結果" })
     .filter({
@@ -205,11 +221,15 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   );
   await page.reload();
   await expect(included).toBeVisible();
+  await expect(startToggle).toHaveAttribute("aria-pressed", "false");
   await drain(
     await api.chat.send({ chatId: parent.id, message: question("親の続き") }),
   );
   await page.reload();
   await expect(excluded).toContainText(
+    "AIに渡していません。コンテキストから除外しています。",
+  );
+  await expect(started).toContainText(
     "AIに渡していません。コンテキストから除外しています。",
   );
   await expect(included).toContainText("AI に渡しました。");

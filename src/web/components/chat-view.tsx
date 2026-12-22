@@ -3019,7 +3019,7 @@ export const ChatView = ({
       <BranchSummaryItem
         data={data}
         onIncludeChange={
-          data.sideChat !== "completed" || branchFrom !== undefined || busy
+          data.sideChat === undefined || branchFrom !== undefined || busy
             ? undefined
             : async (includeInContext) => {
                 await api.chats.setSideChatReceiptIncluded({

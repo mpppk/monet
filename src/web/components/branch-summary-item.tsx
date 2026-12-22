@@ -81,7 +81,7 @@ export const BranchSummaryItem = ({
             取り込み元をアーカイブ
           </Button>
         )}
-        {data.sideChat === "completed" && (
+        {data.sideChat !== undefined && (
           <Button
             variant="outline"
             size="sm"
