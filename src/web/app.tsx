@@ -2479,6 +2479,13 @@ export const App = ({ api }: { api: ApiClient }) => {
                         workspace !== undefined
                           ? {
                               identity: workspace.chat.id,
+                              activate: () => {
+                                if (
+                                  window.location.pathname !==
+                                  pathForChat(workspace.chat.id)
+                                )
+                                  select(workspace.chat.id);
+                              },
                               loading: workspace.chat.id !== chatViewId,
                               family: workspaceGroup || workspace.chat.id,
                               node: (
@@ -2660,6 +2667,16 @@ export const App = ({ api }: { api: ApiClient }) => {
                                 wikiId,
                                 environmentWiki,
                               ]),
+                              activate: () => {
+                                const target = pathForWiki(
+                                  task.id,
+                                  wikiRoute.pageId,
+                                  environmentWiki,
+                                );
+                                if (window.location.pathname !== target) {
+                                  navigate(target, wikiState ?? undefined);
+                                }
+                              },
                               node: (
                                 <WikiView
                                   onGraphPageChange={setGraphPage}

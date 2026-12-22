@@ -42,7 +42,8 @@ export const USER_CHANGE: WikiChange = { actor: "user" };
 export type PageState = Pick<
   WikiPageRow,
   "title" | "aliases" | "body" | "origin" | "sourceChatId" | "sourceMessageId"
->;
+> &
+  Partial<Pick<WikiPageRow, "mergedIntoPageId">>;
 
 export const stateOf = (
   row: PageState & { deleted?: boolean },
@@ -53,6 +54,7 @@ export const stateOf = (
         title: row.title,
         aliases: row.aliases,
         body: row.body,
+        mergedIntoPageId: row.mergedIntoPageId ?? null,
         origin: row.origin,
         sourceChatId: row.sourceChatId,
         sourceMessageId: row.sourceMessageId,
@@ -67,7 +69,8 @@ export const sameContent = (
     ? a === b
     : a.title === b.title &&
       JSON.stringify(a.aliases) === JSON.stringify(b.aliases) &&
-      a.body === b.body;
+      a.body === b.body &&
+      (a.mergedIntoPageId ?? null) === (b.mergedIntoPageId ?? null);
 
 /** 版を 1 行追加する。 */
 export const recordVersion = (
@@ -89,6 +92,7 @@ export const recordVersion = (
       title: input.state.title,
       aliases: input.state.aliases,
       body: input.state.body,
+      mergedIntoPageId: input.state.mergedIntoPageId ?? null,
       deleted: input.deleted,
       origin: input.state.origin,
       sourceChatId: input.state.sourceChatId,
@@ -177,11 +181,14 @@ export const applyPageState = (
       .get() !== undefined
       ? target.sourceChatId
       : null;
-  const now = new Date();
+  const now = new Date(
+    Math.max(Date.now(), (current?.updatedAt.getTime() ?? 0) + 1),
+  );
   const values = {
     title: target.title,
     aliases: target.aliases,
     body: target.body,
+    mergedIntoPageId: target.mergedIntoPageId ?? null,
     origin: target.origin,
     sourceChatId,
     sourceMessageId: sourceChatId === null ? null : target.sourceMessageId,

@@ -267,6 +267,8 @@ export type RouterContext = {
   listAgentCommands?: AgentCommandsLoader | undefined;
   /** 回答や Wiki ページの中の語句から Wiki のページを Claude に書かせる。 */
   generateWikiPage: WikiPageGenerator;
+  /** マージ前の本文整理案。保存は行わない。 */
+  suggestNoteMerge?: ((prompt: string) => Promise<string>) | undefined;
   /**
    * 起動時のカレントディレクトリ。タスクに属さない会話の作業ディレクトリと、
    * 環境を選ばずに作ったタスクの環境のディレクトリに使う。
@@ -414,6 +416,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   QueueMergeError: "CONFLICT",
   WikiPageNotFoundError: "NOT_FOUND",
   WikiPageConflictError: "CONFLICT",
+  WikiMergeError: "BAD_REQUEST",
   WikiPageUnavailableError: "NOT_FOUND",
   WikiChatTaskError: "BAD_REQUEST",
   ChatWithoutTaskError: "BAD_REQUEST",
@@ -1324,12 +1327,18 @@ export type WikiPageDto = Pick<
 > & {
   /** 公開範囲（#407）。通常 Wiki は "wiki"、タスク限定は "task"、スレッド限定は "thread"。 */
   scope: WikiScope;
+  /** このノートへ転送される旧ノートID。 */
+  redirectedPageIds?: string[];
   /** 通常 Wiki のときの種別（環境の Wiki / タスク限定 Wiki。#550）。 */
   wikiKind?: WikiKind | undefined;
 };
 
 const toWikiPageDto = (
-  row: WikiPageRow & { scope?: WikiScope; wikiKind?: WikiKind | undefined },
+  row: WikiPageRow & {
+    scope?: WikiScope;
+    wikiKind?: WikiKind | undefined;
+    redirectedPageIds?: string[];
+  },
   scope: WikiScope = row.scope ?? "wiki",
   wikiKind: WikiKind | undefined = row.wikiKind,
 ): WikiPageDto => ({
@@ -1342,6 +1351,9 @@ const toWikiPageDto = (
   sourceChatId: row.sourceChatId,
   sourceMessageId: row.sourceMessageId,
   updatedAt: row.updatedAt,
+  ...(row.redirectedPageIds === undefined
+    ? {}
+    : { redirectedPageIds: row.redirectedPageIds }),
   scope,
   ...(wikiKind === undefined ? {} : { wikiKind }),
 });
@@ -1407,8 +1419,8 @@ const wikiPageInput = z.object({
   title: z.string().trim().min(1).max(200),
   /** 空・重複を除く。 */
   aliases: z
-    .array(z.string().trim().max(100))
-    .max(20)
+    .array(z.string().trim().max(200))
+    .max(1000)
     .transform((aliases) => [...new Set(aliases.filter((a) => a !== ""))]),
   body: z.string().max(100_000),
 });
@@ -1465,7 +1477,12 @@ const relationContext = async (
         )
       : Result.succeed([] as ScopedWikiPage[]);
   const notes = await unwrapForOrpc(base, ERROR_CODES);
-  const allowed = new Set(notes.map(({ id }) => id));
+  const allowed = new Set(
+    notes.flatMap(({ id, redirectedPageIds }) => [
+      id,
+      ...(redirectedPageIds ?? []),
+    ]),
+  );
   if (!allowed.has(input.noteId))
     throw new ORPCError("NOT_FOUND", {
       message: "この範囲からノートを開けません。",
@@ -2692,7 +2709,11 @@ export const router = {
       return {
         notes: notes.map(({ id, title }) => ({ id, title })),
         graphs: await unwrapForOrpc(
-          service.list(input.noteId, allowed),
+          service.list(
+            input.noteId,
+            allowed,
+            notes.find((note) => note.id === input.noteId)?.redirectedPageIds,
+          ),
           ERROR_CODES,
         ),
       };
@@ -3224,6 +3245,173 @@ export const router = {
               ? normal
               : selected;
         });
+      }),
+    mergeCandidates: base
+      .input(z.object({ sourceId: z.string().min(1) }))
+      .handler(async ({ context, input }) =>
+        (
+          await unwrapForOrpc(
+            context.wiki.mergeCandidates(input.sourceId),
+            ERROR_CODES,
+          )
+        ).map((row) => toWikiPageDto(row)),
+      ),
+    mergedSources: base
+      .input(z.object({ pageId: z.string().min(1) }))
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(context.wiki.mergedSources(input.pageId), ERROR_CODES),
+      ),
+    mergedSourceHistory: base
+      .input(
+        z.object({ pageId: z.string().min(1), sourceId: z.string().min(1) }),
+      )
+      .handler(async ({ context, input }) => {
+        const sources = await unwrapForOrpc(
+          context.wiki.mergedSources(input.pageId),
+          ERROR_CODES,
+        );
+        if (!sources.some((source) => source.id === input.sourceId))
+          throw new ORPCError("NOT_FOUND", {
+            message: "マージ元が見つかりません。",
+          });
+        return (
+          await unwrapForOrpc(
+            context.wikiHistory.listPageVersions(input.sourceId),
+            ERROR_CODES,
+          )
+        ).map((row) => ({
+          ...toWikiVersionDto(row),
+          body: row.body,
+          aliases: row.aliases,
+        }));
+      }),
+    mergePreview: base
+      .input(
+        z.object({ sourceId: z.string().min(1), targetId: z.string().min(1) }),
+      )
+      .handler(async ({ context, input }) => {
+        const plan = await unwrapForOrpc(
+          context.wiki.mergePreview(input.sourceId, input.targetId),
+          ERROR_CODES,
+        );
+        return {
+          source: toWikiPageDto(plan.source),
+          target: toWikiPageDto(plan.target),
+          aliases: plan.aliases,
+          conflicts: plan.conflicts,
+          body: plan.body,
+          graphCount: plan.graphCount,
+          canSuggest: context.suggestNoteMerge !== undefined,
+        };
+      }),
+    suggestMerge: base
+      .input(
+        z.object({
+          sourceId: z.string().min(1),
+          targetId: z.string().min(1),
+          sourceUpdatedAt: z.number().int(),
+          targetUpdatedAt: z.number().int(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        if (!context.suggestNoteMerge)
+          throw new ORPCError("SERVICE_UNAVAILABLE", {
+            message: "AIによる本文整理を利用できません。",
+          });
+        const plan = await unwrapForOrpc(
+          context.wiki.mergePreview(input.sourceId, input.targetId),
+          ERROR_CODES,
+        );
+        if (
+          plan.source.updatedAt.getTime() !== input.sourceUpdatedAt ||
+          plan.target.updatedAt.getTime() !== input.targetUpdatedAt
+        )
+          throw new ORPCError("CONFLICT", {
+            message: "ノートが更新されました。プレビューし直してください。",
+          });
+        const body = await context.suggestNoteMerge(
+          JSON.stringify({
+            source: { title: plan.source.title, body: plan.source.body },
+            target: { title: plan.target.title, body: plan.target.body },
+          }),
+        );
+        if (!body.trim() || body.length > 100_000)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "本文案を作成できませんでした。",
+          });
+        return { body };
+      }),
+    merge: base
+      .input(
+        z.object({
+          sourceId: z.string().min(1),
+          targetId: z.string().min(1),
+          sourceUpdatedAt: z.number().int(),
+          targetUpdatedAt: z.number().int(),
+          body: z.string().max(100_000),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const row = await unwrapForOrpc(
+          context.wiki.mergePages(input),
+          ERROR_CODES,
+        );
+        return toWikiPageDto(
+          await unwrapForOrpc(
+            context.wiki.getPageWithScope(row.id),
+            ERROR_CODES,
+          ),
+        );
+      }),
+    /** 同一Wikiに限定した履歴。スコープ限定ノートも対象。 */
+    pageUndoState: base
+      .input(z.object({ pageId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const row = await unwrapForOrpc(
+          context.wiki.getPage(input.pageId),
+          ERROR_CODES,
+        );
+        const state = await unwrapForOrpc(
+          context.wikiHistory.undoState(row.wikiId),
+          ERROR_CODES,
+        );
+        return {
+          undo: state.undo === undefined ? null : toWikiBatchDto(state.undo),
+          redo: state.redo === undefined ? null : toWikiBatchDto(state.redo),
+        };
+      }),
+    pageUndo: base
+      .input(
+        z.object({
+          pageId: z.string().min(1),
+          batchId: z.string().min(1),
+          redo: z.boolean(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const row = await unwrapForOrpc(
+          context.wiki.getPage(input.pageId),
+          ERROR_CODES,
+        );
+        const state = await unwrapForOrpc(
+          context.wikiHistory.undoState(row.wikiId),
+          ERROR_CODES,
+        );
+        const batch = input.redo ? state.redo : state.undo;
+        if (
+          batch?.batchId !== input.batchId ||
+          !batch.pages.some((page) => page.mergedIntoPageId === row.id)
+        )
+          throw new ORPCError("CONFLICT", {
+            message:
+              "ノートの変更履歴が更新されました。再読み込みしてください。",
+          });
+        return toWikiBatchDto(
+          await unwrapForOrpc(
+            context.wikiHistory.undo(row.wikiId, input.redo, input.batchId),
+            ERROR_CODES,
+          ),
+        );
       }),
     get: base
       .input(z.object({ id: z.string().min(1) }))

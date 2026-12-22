@@ -420,3 +420,31 @@ test("削除は確認を必須にし、確認中に図が変われば失敗す�
   expect(get(s.service.list(s.b.id, s.allowed))).toEqual([]);
   expect(get(s.wiki.getPage(s.a.id)).body).toBe(s.a.body);
 });
+
+test("マージ元を参照する関係図は元の根拠を保持し、転送先から読めるが同期は拒否する", async () => {
+  const s = setup();
+  const graph = await s.create();
+  const p = get(s.wiki.mergePreview(s.a.id, s.c.id));
+  expect(p.graphCount).toBe(1);
+  const merged = get(
+    s.wiki.mergePages({
+      sourceId: s.a.id,
+      targetId: s.c.id,
+      sourceUpdatedAt: p.source.updatedAt.getTime(),
+      targetUpdatedAt: p.target.updatedAt.getTime(),
+      body: "整理後の本文",
+    }),
+  );
+  expect(
+    get(s.service.list(s.c.id, s.allowed, merged.redirectedPageIds)),
+  ).toEqual([{ id: graph.id, title: graph.title }]);
+  const saved = get(s.service.get(graph.id, s.allowed));
+  expect(saved.mergedSources).toBe(true);
+  expect(saved.state.items).toEqual(graph.state.items);
+  expect(get(s.wiki.mergedSources(s.c.id))[0]?.body).toBe(s.a.body);
+  expect(
+    Result.isFailure(
+      await s.service.preview(graph.id, graph.revision, "notes", s.allowed),
+    ),
+  ).toBe(true);
+});

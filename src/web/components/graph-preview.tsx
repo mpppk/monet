@@ -1,4 +1,4 @@
-import { Eye } from "lucide-react";
+import { Eye, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CitationSource } from "../../chat/citations.ts";
 import {
@@ -10,6 +10,7 @@ import {
 import { threadNoteOf } from "../../chat/thread-note.ts";
 import type { ChatDto, MessageDto, WikiPageDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { hasOpenDialog, isTextInputTarget } from "../lib/shortcut.ts";
 import { cn } from "../lib/utils.ts";
 import { NoteRefBlock, QuoteBlock } from "./chat-view.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -107,6 +108,7 @@ export const GraphPreviewOverlay = ({
   onEnter,
   onLeave,
   onSelect,
+  onClose,
   clearCacheSignal,
 }: {
   api: Pick<ApiClient, "chats" | "wiki">;
@@ -114,6 +116,7 @@ export const GraphPreviewOverlay = ({
   onEnter: () => void;
   onLeave: () => void;
   onSelect: (key: string) => void;
+  onClose: () => void;
   /** グラフを閉じたときなどにキャッシュを捨てるためのトークン。 */
   clearCacheSignal?: number | undefined;
 }) => {
@@ -121,6 +124,45 @@ export const GraphPreviewOverlay = ({
   const pageCacheRef = useRef(new Map<string, WikiPageDto>());
   const requestSeqRef = useRef(0);
   const highlightedRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLElement>(null);
+
+  // プレビューはホバーで開くため、フォーカスを移さなくても操作できる。
+  useEffect(() => {
+    const doc = overlayRef.current?.ownerDocument;
+    const win = doc?.defaultView;
+    if (doc === undefined || win == null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.key !== "Escape" && event.key !== "Enter") ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.repeat ||
+        hasOpenDialog(doc)
+      )
+        return;
+      if (event.key === "Enter") {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+          return;
+        const focused = doc.activeElement;
+        // 入力・ボタン等にフォーカスがある場合は通常のキー操作を保つ。
+        if (
+          isTextInputTarget(focused) ||
+          focused?.closest(
+            'button, input, textarea, select, a[href], [role="button"], [role="link"], [role="menuitem"], [role="textbox"], [role="combobox"]',
+          )
+        )
+          return;
+      }
+      event.preventDefault();
+      // ノート等、下にあるペインの Esc ハンドラに同じイベントを渡さない。
+      event.stopImmediatePropagation();
+      if (event.key === "Escape") onClose();
+      else onSelect(target.key);
+    };
+    win.addEventListener("keydown", onKeyDown, true);
+    return () => win.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose, onSelect, target.key]);
 
   useEffect(() => {
     if (clearCacheSignal === undefined) return;
@@ -262,6 +304,7 @@ export const GraphPreviewOverlay = ({
 
   return (
     <section
+      ref={overlayRef}
       aria-label="グラフ項目のプレビュー"
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
@@ -270,22 +313,33 @@ export const GraphPreviewOverlay = ({
       data-graph-preview-key={target.key}
       className="absolute inset-0 z-20 flex min-h-0 flex-col bg-background"
     >
-      <button
-        type="button"
-        onClick={() => onSelect(target.key)}
-        className="flex cursor-pointer text-left hover:bg-muted shrink-0 items-center gap-2 border-b bg-muted/50 px-4 py-2 text-xs"
-      >
-        <Eye className="size-3.5 shrink-0 text-primary" aria-hidden />
-        <span className="shrink-0 rounded border bg-background px-1.5 py-0.5 font-medium text-[11px]">
-          {KIND_LABELS[target.kind]}
-        </span>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-          {target.label}
-        </span>
-        <span className="shrink-0 text-muted-foreground">
-          プレビュー（クリックで移動）
-        </span>
-      </button>
+      <div className="flex shrink-0 items-stretch border-b bg-muted/50">
+        <button
+          type="button"
+          onClick={() => onSelect(target.key)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-4 py-2 text-left text-xs hover:bg-muted"
+        >
+          <Eye className="size-3.5 shrink-0 text-primary" aria-hidden />
+          <span className="shrink-0 rounded border bg-background px-1.5 py-0.5 font-medium text-[11px]">
+            {KIND_LABELS[target.kind]}
+          </span>
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+            {target.label}
+          </span>
+          <span className="shrink-0 text-muted-foreground">
+            プレビュー（クリックまたはEnterで移動）
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-label="プレビューを閉じる"
+          title="プレビューを閉じる（Esc）"
+          onClick={onClose}
+          className="flex shrink-0 items-center justify-center px-3 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <X className="size-4" aria-hidden />
+        </button>
+      </div>
       <div
         key={target.key}
         className="min-h-0 flex-1 overflow-y-auto px-6 py-4"

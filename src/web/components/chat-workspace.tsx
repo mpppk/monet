@@ -65,7 +65,11 @@ import {
   type WikiPaneOpenSource,
 } from "./chat-view.tsx";
 import { ColumnStack } from "./column-stack.tsx";
-import { useColumnWindowScope, useDetachedColumns } from "./column-window.tsx";
+import {
+  useColumnWindowScope,
+  useDetachedColumns,
+  useRevealNoteQuestion,
+} from "./column-window.tsx";
 import { Composer } from "./composer.tsx";
 import {
   GraphPreviewOverlay,
@@ -665,6 +669,7 @@ export const ChatWorkspace = ({
   const mainChatId = props.chat.id;
   const { active: activeWorkspace } = useColumnWindowScope();
   const detached = useDetachedColumns();
+  const revealNoteQuestion = useRevealNoteQuestion();
   const [windowHeader, setWindowHeader] = useState<HTMLDivElement | null>(null);
   const mainDetached = detached?.has(MAIN_COLUMN) === true;
   const workspace = `thread:${props.chat.groupId || mainChatId}`;
@@ -961,6 +966,7 @@ export const ChatWorkspace = ({
     quote?: WikiPageQuote,
     chatId?: string,
   ) => {
+    if (from !== MAIN_COLUMN && detached?.has(from)) stack.switchToPath(from);
     const key = open(
       [wikiChatIdentity(taskId, pageId, chatId)],
       {
@@ -971,6 +977,7 @@ export const ChatWorkspace = ({
       from,
     );
     setWikiQuotes((current) => ({ ...current, [key]: quote }));
+    revealNoteQuestion(from, key);
     if (quote === undefined) {
       setComposerFocus((current) => ({
         key,
@@ -1277,19 +1284,36 @@ export const ChatWorkspace = ({
   );
   const [hoveredGraphKey, setHoveredGraphKey] = useState<string>();
   const leaveTimer = useRef<number | undefined>(undefined);
+  const pointerGraphKey = useRef<string | undefined>(undefined);
+  const dismissedGraphKey = useRef<string | undefined>(undefined);
   const keepPreview = useCallback(() => {
     window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = undefined;
   }, []);
   useEffect(() => keepPreview, [keepPreview]);
-  const hoverGraphNode = (key?: string) => {
+  const closePreview = useCallback(() => {
     keepPreview();
+    // Esc のとき同じノード上にマウスが残っても再表示しない。
+    dismissedGraphKey.current = pointerGraphKey.current;
+    setHoveredGraphKey(undefined);
+  }, [keepPreview]);
+  const leavePreview = () => {
+    keepPreview();
+    // ペイン間の余白を横切る間はプレビューを残す（#969）。
+    leaveTimer.current = window.setTimeout(() => {
+      leaveTimer.current = undefined;
+      setHoveredGraphKey(undefined);
+    }, 300);
+  };
+  const hoverGraphNode = (key?: string) => {
+    pointerGraphKey.current = key;
     if (key === undefined) {
-      // ペイン間の余白を横切る間はプレビューを残す（#969）。
-      leaveTimer.current = window.setTimeout(
-        () => setHoveredGraphKey(undefined),
-        300,
-      );
+      dismissedGraphKey.current = undefined;
+      leavePreview();
     } else {
+      keepPreview();
+      if (dismissedGraphKey.current === key) return;
+      dismissedGraphKey.current = undefined;
       setHoveredGraphKey(key);
     }
   };
@@ -1317,17 +1341,19 @@ export const ChatWorkspace = ({
     [onGraphOpenChange],
   );
   const closeGraph = useCallback(() => {
-    setHoveredGraphKey(undefined);
+    closePreview();
     setShowGraphFilters(false);
     onGraphOpenChange?.(false);
-  }, [onGraphOpenChange]);
+  }, [closePreview, onGraphOpenChange]);
   useEffect(() => {
     if (!graphOpen) {
-      setHoveredGraphKey(undefined);
+      closePreview();
+      pointerGraphKey.current = undefined;
+      dismissedGraphKey.current = undefined;
       setShowGraphFilters(false);
       setPreviewCacheEpoch((epoch) => epoch + 1);
     }
-  }, [graphOpen]);
+  }, [graphOpen, closePreview]);
   useEffect(() => {
     if (pendingGraphCurrentRef.current !== undefined) {
       setGraphCurrent(pendingGraphCurrentRef.current);
@@ -1530,7 +1556,7 @@ export const ChatWorkspace = ({
     !showForkPoints ||
     (liveChat.taskId !== null && !showTaskThreads);
   const selectGraphNode = (key: string) => {
-    setHoveredGraphKey(undefined);
+    closePreview();
     const destination = conversationGraph.targets.get(key);
     if (destination === undefined) return;
     if (destination.kind === "column" && detached?.has(destination.columnKey)) {
@@ -1711,8 +1737,9 @@ export const ChatWorkspace = ({
             api={props.api}
             target={previewTarget}
             onEnter={keepPreview}
-            onLeave={() => hoverGraphNode()}
+            onLeave={leavePreview}
             onSelect={selectGraphNode}
+            onClose={closePreview}
             clearCacheSignal={previewCacheEpoch}
           />
         )}
@@ -1860,13 +1887,13 @@ export const ChatWorkspace = ({
                 listLabel="経路のグラフ"
                 onSelect={selectGraphNode}
                 onArchive={async (target, archived) => {
-                  setHoveredGraphKey(undefined);
+                  closePreview();
                   if (target.kind === "thread")
                     await onArchiveThread(target.id, archived);
                   else await props.onArchiveBranch?.(target.id, archived);
                 }}
                 onDismissNote={(key) => {
-                  setHoveredGraphKey(undefined);
+                  closePreview();
                   stack.dismissClosed(key);
                 }}
                 onHoverNode={hoverGraphNode}

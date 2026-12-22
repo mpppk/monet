@@ -55,7 +55,7 @@ export const SearchBox = ({
       <Search className="pointer-events-none absolute top-2 left-5 size-4 text-muted-foreground" />
       <input
         type="search"
-        className="h-8 w-full min-w-0 rounded-md border bg-background pr-7 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
+        className={`h-8 w-full min-w-0 rounded-md border bg-background pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden ${value === "" ? "pr-9" : "pr-16"}`}
         placeholder="スレッド・タスク・ノートを検索"
         aria-label="検索"
         // biome-ignore lint/a11y/noAutofocus: 検索ボタンを押した直後に入力できるようにする
@@ -79,32 +79,40 @@ export const SearchBox = ({
           }
         }}
       />
-      {value !== "" && (
-        <button
+      <div className="absolute top-0 right-4 flex h-8 items-center">
+        {value !== "" && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground"
+            aria-label="検索を消す"
+            title="検索を消す"
+            onClick={() => close(true)}
+          >
+            <X aria-hidden />
+          </Button>
+        )}
+        <Button
           type="button"
-          className="absolute top-2 right-5 text-muted-foreground hover:text-foreground"
-          aria-label="検索を消す"
-          onClick={() => close(true)}
+          variant="ghost"
+          size="icon"
+          className="size-7 text-muted-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground"
+          aria-label="検索条件"
+          title="検索条件"
+          aria-expanded={showFilters}
+          aria-controls={filtersId}
+          // 入力欄が空のままでも、クリックによる blur で検索欄を閉じない。
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setShowFilters((open) => !open)}
         >
-          <X className="size-4" />
-        </button>
-      )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="mt-1 h-7 px-2 text-muted-foreground text-xs"
-        aria-expanded={showFilters}
-        aria-controls={filtersId}
-        onClick={() => setShowFilters(!showFilters)}
-      >
-        <Filter aria-hidden />
-        検索条件
-      </Button>
+          <Filter aria-hidden />
+        </Button>
+      </div>
       {showFilters && (
         <div
           id={filtersId}
-          className="grid gap-2 rounded-md border px-2 py-2 text-xs"
+          className="mt-1 grid gap-2 rounded-md border px-2 py-2 text-xs"
         >
           <fieldset>
             <legend className="font-medium">検索対象</legend>
