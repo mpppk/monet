@@ -9,7 +9,9 @@ import {
 } from "react";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { WikiPageDto } from "../../router.ts";
-import { linkWikiCitations } from "../../wiki/citations.ts";
+import type { NoteBacklink } from "../../wiki/backlinks.tsx";
+import { linkNoteCitations } from "../../wiki/citations.ts";
+import { noteCitationPageIds } from "../../wiki/note-links.ts";
 import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
 import { noteModelFor } from "../lib/note-model.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -30,6 +32,7 @@ import { NotePopoutButton } from "./column-window.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { Markdown } from "./markdown.tsx";
 import { NoteApprovals } from "./note-approvals.tsx";
+import { NoteBacklinks, type NoteReadScope } from "./note-backlinks.tsx";
 import { NoteOutline } from "./note-outline.tsx";
 import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
 import { NoteRelationGraph } from "./note-relation-graph.tsx";
@@ -72,6 +75,8 @@ export type WikiNoteTerms = {
   open: (pageId: string) => void;
   /** 要約の、ノートを開くボタンの文言。既定は「サイドパネルで開く」。 */
   openLabel?: string | undefined;
+  /** バックリンクの参照元を開く。 */
+  openBacklink?: ((page: NoteBacklink) => void) | undefined;
   /** スレッド限定の用語リンクはそのスレッドの文脈で開く。 */
   openScoped?:
     | ((pageId: string, scope: WikiPageDto["scope"]) => void)
@@ -93,11 +98,14 @@ const useNoteTerms = (
   pageId: string,
   actions: WikiSelectionActions | undefined,
   generating: readonly string[],
+  readScope?: NoteReadScope,
 ) => {
-  const api = actions?.api;
-  const taskId = actions?.taskId;
-  const sourceChatId = actions?.chatId ?? actions?.sourceChatId;
-  const environmentWiki = actions?.environmentWiki;
+  const api = actions?.api ?? readScope?.api;
+  const taskId = actions !== undefined ? actions.taskId : readScope?.taskId;
+  const sourceChatId =
+    actions?.chatId ?? actions?.sourceChatId ?? readScope?.sourceChatId;
+  const environmentWiki =
+    actions?.environmentWiki ?? readScope?.environmentWiki;
   const scope = JSON.stringify([taskId, sourceChatId, environmentWiki, pageId]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
@@ -153,7 +161,7 @@ const useNoteTerms = (
     };
     return { load, open, openPane: open, openPaneLabel: openLabel };
   }, [load, openTerm, openScoped, openLabel, pages]);
-  return { termMatcher: matcher, termsContext: context, refresh };
+  return { termMatcher: matcher, termsContext: context, refresh, pages };
 };
 
 /**
@@ -168,6 +176,7 @@ export const WikiSelectionArea = ({
   attribute,
   qa = false,
   terms,
+  readScope,
   children,
 }: {
   page: Pick<WikiPageDto, "id" | "title">;
@@ -175,7 +184,11 @@ export const WikiSelectionArea = ({
   attribute: string;
   qa?: boolean;
   terms?: WikiNoteTerms | undefined;
-  children: (termMatcher: ReturnType<typeof useNoteTermMatcher>) => ReactNode;
+  readScope?: NoteReadScope | undefined;
+  children: (
+    termMatcher: ReturnType<typeof useNoteTermMatcher>,
+    pages: readonly WikiPageDto[] | undefined,
+  ) => ReactNode;
 }) => {
   const sourceChatId = actions?.chatId ?? actions?.sourceChatId;
   const container = useRef<HTMLDivElement>(null);
@@ -191,7 +204,8 @@ export const WikiSelectionArea = ({
     termMatcher,
     termsContext,
     refresh: refreshTerms,
-  } = useNoteTerms(terms, page.id, actions, generating);
+    pages,
+  } = useNoteTerms(terms, page.id, actions, generating, readScope);
   useEffect(() => {
     if (notice === undefined) return;
     const timer = setTimeout(() => setNotice(undefined), 8000);
@@ -330,7 +344,7 @@ export const WikiSelectionArea = ({
         />
       )}
       <WikiTermsContext.Provider value={termsContext}>
-        <div ref={container}>{children(termMatcher)}</div>
+        <div ref={container}>{children(termMatcher, pages)}</div>
       </WikiTermsContext.Provider>
       {notice !== undefined && (
         <p
@@ -369,71 +383,53 @@ const WikiPageBody = ({
   page,
   actions,
   terms,
+  readScope,
 }: {
   page: WikiPageDto;
   actions: WikiSelectionActions | undefined;
   terms: WikiNoteTerms | undefined;
+  readScope?: NoteReadScope | undefined;
 }) => {
-  const api = actions?.api;
-  const taskId = actions?.taskId;
-  const pages = terms?.pages;
-  const [extra, setExtra] = useState<{
-    taskId: string;
-    pages: typeof pages;
-    ids: string[];
-  }>();
-  const hasLinks = page.body.includes("wiki:");
-  useEffect(() => {
-    if (!hasLinks || !api || !taskId) return;
-    let active = true;
-    api.wiki.taskPages({ taskId }).then(
-      (notes) => {
-        if (active)
-          setExtra({ taskId, pages, ids: notes.map((note) => note.id) });
-      },
-      () => {
-        if (active) setExtra(undefined);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [api, taskId, pages, hasLinks]);
-  const allowed = new Set<string>();
-  if (hasLinks && terms && taskId) {
-    for (const note of pages ?? []) {
-      if (page.scope === "task" || page.wikiId === note.wikiId)
-        allowed.add(note.id);
-    }
-    if (extra?.taskId === taskId && extra.pages === pages) {
-      for (const id of extra.ids) allowed.add(id);
-    }
-  }
+  const taskId = actions !== undefined ? actions.taskId : readScope?.taskId;
   return (
     <WikiSelectionArea
       key={page.id}
       page={page}
       actions={actions}
       terms={terms}
+      readScope={readScope}
       attribute="data-wiki-page-body"
     >
-      {(termMatcher) => (
-        <div data-wiki-page-body={page.id}>
-          <Markdown
-            text={linkWikiCitations(page.body, allowed)}
-            wikiLinks={{
-              href: (id) =>
-                taskId && allowed.has(id)
-                  ? pathForWiki(taskId, id, actions?.environmentWiki)
-                  : "#",
-              onOpen: (id) => {
-                if (allowed.has(id)) terms?.open(id);
-              },
-            }}
-            {...(termMatcher === undefined ? {} : { termMatcher })}
-          />
-        </div>
-      )}
+      {(termMatcher, pages) => {
+        const allowed = noteCitationPageIds(page, pages ?? []);
+        const open = (id: string) => {
+          if (!allowed.has(id)) return;
+          const note = pages?.find((candidate) => candidate.id === id);
+          if (note !== undefined && terms?.openScoped !== undefined)
+            terms.openScoped(id, note.scope);
+          else terms?.open(id);
+        };
+        return (
+          <div data-wiki-page-body={page.id}>
+            <Markdown
+              text={linkNoteCitations(page.body)}
+              wikiLinks={{
+                available: (id) => allowed.has(id),
+                href: (id) =>
+                  taskId && allowed.has(id)
+                    ? pathForWiki(
+                        taskId,
+                        id,
+                        actions?.environmentWiki ?? readScope?.environmentWiki,
+                      )
+                    : "#",
+                onOpen: open,
+              }}
+              {...(termMatcher === undefined ? {} : { termMatcher })}
+            />
+          </div>
+        );
+      }}
     </WikiSelectionArea>
   );
 };
@@ -448,6 +444,8 @@ export const WikiPageContent = ({
   compact = false,
   selectionActions,
   terms,
+  readScope,
+  backlinkRevision,
   quoteMarks,
 }: {
   page: WikiPageDto;
@@ -459,9 +457,22 @@ export const WikiPageContent = ({
   selectionActions?: WikiSelectionActions | undefined;
   /** 本文の用語から、説明とノートを開けるようにする（#210）。 */
   terms?: WikiNoteTerms | undefined;
+  readScope?: NoteReadScope | undefined;
+  backlinkRevision?: unknown;
   /** 本文の、引用して質問した範囲に下線を引く（#359）。 */
   quoteMarks?: NoteQuoteMarks | undefined;
 }) => {
+  const scope =
+    readScope ??
+    (selectionActions === undefined
+      ? undefined
+      : {
+          api: selectionActions.api,
+          taskId: selectionActions.taskId,
+          sourceChatId:
+            selectionActions.chatId ?? selectionActions.sourceChatId,
+          environmentWiki: selectionActions.environmentWiki,
+        });
   const body = useRef<HTMLDivElement>(null);
   const marks = useNoteQuoteMarks(quoteMarks, page.id, body, page.body);
   return (
@@ -503,8 +514,28 @@ export const WikiPageContent = ({
           {...marks.handlers}
         >
           {marks.preview}
-          <WikiPageBody page={page} actions={selectionActions} terms={terms} />
+          <WikiPageBody
+            page={page}
+            actions={selectionActions}
+            terms={terms}
+            readScope={scope}
+          />
         </div>
+      )}
+      {scope !== undefined && terms !== undefined && (
+        <NoteBacklinks
+          pageId={page.id}
+          pageRevision={page.updatedAt}
+          scope={scope}
+          revision={backlinkRevision}
+          pagesRevision={terms.pages}
+          onOpen={(row) => {
+            if (terms.openBacklink !== undefined) terms.openBacklink(row);
+            else if (terms.openScoped !== undefined)
+              terms.openScoped(row.pageId, row.scope);
+            else terms.open(row.pageId);
+          }}
+        />
       )}
       <p className="text-muted-foreground text-xs">
         最終更新: {new Date(page.updatedAt).toLocaleString("ja-JP")}
@@ -721,7 +752,11 @@ export const WikiPane = ({
             taskId,
             sourceChatId: chatId,
             environmentWiki:
-              pageWikiKind === "environment" ? true : environmentWiki,
+              pageWikiKind === "environment"
+                ? true
+                : pageWikiKind === "task"
+                  ? false
+                  : environmentWiki,
             onAsk,
             onCreateGraph: (excerpt) => setGraphSelection({ pageId, excerpt }),
             continueChoices,
@@ -886,6 +921,18 @@ export const WikiPane = ({
                   compact
                   selectionActions={selectionActions}
                   terms={terms}
+                  readScope={{
+                    api,
+                    taskId,
+                    sourceChatId: chatId,
+                    environmentWiki:
+                      pageWikiKind === "environment"
+                        ? true
+                        : pageWikiKind === "task"
+                          ? false
+                          : environmentWiki,
+                  }}
+                  backlinkRevision={revision ?? pages}
                   quoteMarks={
                     askable && taskId !== null
                       ? {

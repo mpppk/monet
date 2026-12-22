@@ -608,6 +608,23 @@ export const WikiView = ({
           openTermPane(id, MAIN_COLUMN, { columnKey: MAIN_COLUMN, chatId });
         else onNavigate(id);
       },
+      openBacklink: (source) => {
+        const chatId = noteSource?.chatId ?? currentConversationId;
+        if (
+          source.scope === "task" ||
+          pages?.some((p) => p.id === source.pageId)
+        ) {
+          onNavigate(source.pageId);
+        } else {
+          openTermPane(
+            source.pageId,
+            MAIN_COLUMN,
+            chatId === undefined
+              ? undefined
+              : { columnKey: MAIN_COLUMN, chatId },
+          );
+        }
+      },
       openLabel: "ノートを開く",
     }),
     [
@@ -984,6 +1001,7 @@ export const WikiView = ({
           onOpenChat={onOpenChat}
           selectionActions={selectionActions(page.id)}
           terms={noteTerms}
+          backlinkRevision={pages}
           quoteMarks={{
             api,
             taskId,
