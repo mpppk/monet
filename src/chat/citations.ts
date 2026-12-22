@@ -12,6 +12,7 @@
  */
 
 import { WIKI_HREF_PREFIX, WIKI_LINK } from "../wiki/citations.ts";
+import { sectionLinkOf } from "../wiki/sections.ts";
 
 export type CitationKind = "web" | "cosense" | "slack" | "wiki";
 
@@ -34,6 +35,7 @@ export type CitationSource = {
   excerpt?: string;
   /** Wiki のノート。 */
   pageId?: string;
+  sectionAnchor?: string;
   taskId?: string;
 };
 
@@ -48,7 +50,7 @@ export type AnswerCitations = {
 export const CITATION_INSTRUCTIONS = [
   "Web 検索・Web ページの取得・Cosense・Slack などのツールで取得した資料を根拠に書いた文や箇条書きの項目では、その末尾に `[出典](URL)` の形で根拠にした資料の URL を付けてください。",
   "URL はツールの結果に含まれていたもの（検索結果の URL、取得したページの URL、Slack のメッセージのパーマリンク、Cosense のページの URL）をそのまま使い、推測で作らないでください。",
-  "Wiki のノートを根拠にした文や項目の末尾には、`[出典](wiki:ページID)` を付けてください。ノートを名前で示すときは `[タイトル](wiki:ページID)` と書いてください。名前で示すリンクは出典になりません。",
+  "Wiki のノートを根拠にした文や項目の末尾には、`[出典](wiki:ページID)` を付けてください。ノートを名前で示すときは `[タイトル](wiki:ページID)` と書いてください。名前で示すリンクは出典になりません。ノートを読むツールで実在する見出しのアンカーを確認できた場合、その見出しを根拠にした出典やリンクは wiki:ページID#アンカー を使用できます。",
   "根拠が複数あれば `[出典](URL1)[出典](URL2)` のように並べます。根拠にしていない文には付けません。",
 ].join("\n");
 
@@ -294,15 +296,23 @@ export const buildCitations = (input: {
   for (const marker of markers) {
     if (marker.kind === "wiki") {
       const key = `wiki:${marker.value}`;
-      if (numbered.has(key) || !wikiPages.has(marker.value)) continue;
+      const pageId = marker.value.split("#")[0] ?? "";
+      const section = sectionLinkOf(`wiki:${marker.value}`);
+      if (
+        numbered.has(key) ||
+        !wikiPages.has(pageId) ||
+        (marker.value.includes("#") && !section)
+      )
+        continue;
       const n = sources.length + 1;
       numbered.set(key, n);
       sources.push({
         n,
         kind: "wiki",
         url: key,
-        title: wikiPages.get(marker.value) ?? "ノート",
-        pageId: marker.value,
+        title: wikiPages.get(pageId) ?? "ノート",
+        pageId,
+        ...(section === undefined ? {} : { sectionAnchor: section.anchor }),
         ...(input.wikiTaskId === undefined ? {} : { taskId: input.wikiTaskId }),
       });
       continue;
@@ -355,7 +365,8 @@ export const linkCitations = (
       ) {
         return `[${n}](${CITATION_HREF_PREFIX}${n})`;
       }
-      return label !== "出典" && knownWikiPages?.has(id) === true
+      return label !== "出典" &&
+        knownWikiPages?.has(id.split("#")[0] ?? "") === true
         ? `[${label}](${WIKI_HREF_PREFIX}${encodeURIComponent(id)})`
         : label;
     });

@@ -39,8 +39,8 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -75,11 +75,11 @@ import {
   isDefaultFilterState,
   isEmptyFilter,
   loadFilterState,
-  nextRetainedGroupIds,
   nextWithinHoursExpiry,
   sameFilter,
   sameFilterState,
   saveFilterState,
+  selectedGroupExceptions,
   showsTaskWithoutThreads,
   showsThread,
   threadStateOf,
@@ -577,7 +577,7 @@ const TreeRow = ({
 
 /** コマンドパレット（#243）からサイドバーに頼む操作。 */
 export type SidebarRequest = (
-  | { kind: "search" | "createTask" }
+  | { kind: "search" | "toggleSearch" | "createTask" }
   /** 環境の設定を開く（入力欄の左下の環境名から。#271）。 */
   | { kind: "editEnvironment"; environmentId: string }
   | { kind: "editTask"; taskId: string }
@@ -883,7 +883,21 @@ export const Sidebar = ({
     setSearchOpen(false);
     if (restoreFocus) searchButton.current?.focus();
   };
-  // コマンドパレットからの操作（#243）。開いた検索欄は自分でフォーカスする
+  // 検索欄の開閉状態ではなく、新しい操作の依頼が来たときだけ処理する。
+  const applySearchRequest = useEffectEvent((toggle: boolean) => {
+    if (toggle && searchOpen) {
+      closeSearch(true);
+      return;
+    }
+    setSearchOpen(true);
+    // 開いたばかりの検索欄は SearchBox が自分でフォーカスする。
+    const input = document
+      .getElementById(searchId)
+      ?.querySelector<HTMLInputElement>("input");
+    input?.focus();
+    input?.select();
+  });
+  // コマンドパレット・ショートカットからの操作（#243、#1051）。
   const requestNonce = request?.nonce;
   const requestKind = request?.kind;
   const requestEnvironment =
@@ -908,17 +922,12 @@ export const Sidebar = ({
           ? document.activeElement
           : null;
       setTaskDialog({ kind: "settings", taskId: requestTask });
-    } else if (requestKind === "search") {
-      setSearchOpen(true);
-      const input = document
-        .getElementById(searchId)
-        ?.querySelector<HTMLInputElement>("input");
-      input?.focus();
-      input?.select();
+    } else if (requestKind === "search" || requestKind === "toggleSearch") {
+      applySearchRequest(requestKind === "toggleSearch");
     } else if (requestKind === "createTask") {
       setTaskDialog({ kind: "create" });
     }
-  }, [requestNonce, requestKind, requestEnvironment, requestTask, searchId]);
+  }, [requestNonce, requestKind, requestEnvironment, requestTask]);
   /** 既存のスレッドを追加する先のタスク。 */
   const [addingTo, setAddingTo] = useState<TaskDto>();
   const [taskDialog, setTaskDialog] = useState<TaskDialog>();
@@ -957,12 +966,6 @@ export const Sidebar = ({
   const task = tasks.find((p) => p.id === taskId);
 
   const [expanded, setExpanded] = useState<Expanded>(loadExpanded);
-  const toggle = (key: string) =>
-    setExpanded((current) => {
-      const next = { ...current, [key]: !isExpanded(current, key) };
-      saveExpanded(next);
-      return next;
-    });
   // 絞り込みをやめたら、次の絞り込みでは当てはまるタスクをまた開いて出す（#382）。
   useEffect(() => {
     if (threadFiltering) return;
@@ -977,32 +980,6 @@ export const Sidebar = ({
       return next;
     });
   }, [threadFiltering]);
-  // 開いた会話・タスクが見えるように、その親を開く。
-  // タスクの概要・Wiki を開いただけなら、タスクのスレッド一覧の開閉は変えない（#312）
-  const environmentOfTask = task?.environmentId ?? undefined;
-  useEffect(() => {
-    const keys =
-      taskId === null
-        ? selectedId === undefined
-          ? []
-          : selectedRoutine
-            ? ["routines", `routine:${selectedRoutine}`]
-            : ["unassigned"]
-        : [
-            ...(selectedId === undefined ? [] : [`task:${taskId}`]),
-            ...(environmentOfTask === undefined
-              ? []
-              : [`env:${environmentOfTask}`]),
-          ];
-    setExpanded((current) => {
-      if (keys.every((key) => isExpanded(current, key))) return current;
-      const next = { ...current };
-      for (const key of keys) next[key] = true;
-      saveExpanded(next);
-      return next;
-    });
-  }, [taskId, environmentOfTask, selectedId, selectedRoutine]);
-
   /** 絞り込みに当てはまるスレッド（スレッドの行を単位にする）。 */
   const evaluationNowMs = Math.max(now, Date.now());
   const evaluationNow = new Date(evaluationNowMs);
@@ -1061,11 +1038,11 @@ export const Sidebar = ({
       .filter((group) => showsThread(filter, subjectOf(group), evaluationNow))
       .map((group) => group.groupId),
   );
-  // 開いた時点で条件に合っていたスレッドは、開いている間は条件に合わなくなっても一覧に残す（#466）。
-  // useLayoutEffect で保存するので、親の useEffectが既読にするより先に記録される。
-  const openChatSet = new Set(
-    openChatIds ?? (selectedId === undefined ? [] : [selectedId]),
-  );
+  // 開いている会話（メイン・サイド）だけをフィルタ結果とは別に一時表示する（#466、#1052）。
+  const openChatSet = new Set([
+    ...(openChatIds ?? []),
+    ...(selectedId === undefined ? [] : [selectedId]),
+  ]);
   const openGroupIds = new Set(
     groups
       .filter((group) =>
@@ -1073,23 +1050,26 @@ export const Sidebar = ({
       )
       .map((group) => group.groupId),
   );
-  const retainedGroupIdsRef = useRef<Set<string>>(new Set());
-  const previousFilterRef = useRef(filter);
-  const retainedGroupIds = filtering
-    ? nextRetainedGroupIds({
-        previous: retainedGroupIdsRef.current,
-        openGroupIds,
-        matchedGroupIds,
-        filterChanged: !sameFilter(previousFilterRef.current, filter),
-      })
-    : new Set<string>();
-  useLayoutEffect(() => {
-    retainedGroupIdsRef.current = retainedGroupIds;
-    previousFilterRef.current = filter;
-  });
+  const retainedGroupIds = selectedGroupExceptions(
+    openGroupIds,
+    matchedGroupIds,
+  );
+  const openTaskIds = new Set([
+    ...(openTaskId === undefined ? [] : [openTaskId]),
+    ...groups.flatMap((group) =>
+      openGroupIds.has(group.groupId) && group.primary.taskId !== null
+        ? [group.primary.taskId]
+        : [],
+    ),
+  ]);
+  const archivedTaskIds = new Set(
+    tasks.filter((item) => item.archivedAt !== null).map((item) => item.id),
+  );
   const shownGroups = groups.filter(
-    (group) =>
-      matchedGroupIds.has(group.groupId) || retainedGroupIds.has(group.groupId),
+    ({ groupId, primary }) =>
+      openGroupIds.has(groupId) ||
+      (matchedGroupIds.has(groupId) &&
+        (primary.taskId === null || !archivedTaskIds.has(primary.taskId))),
   );
   const threadsOf = (owner: string | null) =>
     shownGroups.filter((group) => group.primary.taskId === owner);
@@ -1127,10 +1107,7 @@ export const Sidebar = ({
     const taskGroups = groups.filter(
       (group) => group.primary.taskId === item.id,
     );
-    if (
-      sameFilter(filter, snapshot) &&
-      taskGroups.some((group) => retainedGroupIds.has(group.groupId))
-    ) {
+    if (sameFilter(filter, snapshot) && openTaskIds.has(item.id)) {
       return false;
     }
     const at = new Date(expiry.expiredAt);
@@ -1152,15 +1129,122 @@ export const Sidebar = ({
    * 出すタスク。当てはまるスレッドがあるタスクと、スレッドが無くても条件の式に合うタスク（#482）。
    * 絞り込んでいなければ、すべて。
    */
+  const matchedTaskIds = new Set(
+    activeTasks
+      .filter(
+        (item) =>
+          !filtering ||
+          groups.some(
+            (group) =>
+              group.primary.taskId === item.id &&
+              matchedGroupIds.has(group.groupId),
+          ) ||
+          matchesTask(item, filter),
+      )
+      .map((item) => item.id),
+  );
   const visibleTasks = sortTasks(
-    activeTasks.filter(
-      (item) =>
-        !filtering ||
-        threadsOf(item.id).length > 0 ||
-        matchesTask(item, filter),
+    tasks.filter(
+      (item) => matchedTaskIds.has(item.id) || openTaskIds.has(item.id),
     ),
     filterState.sort,
   );
+  // 例外で出てきた行の祖先は、保存済みの開閉状態を変更せずに表示する。
+  const temporaryExpanded = new Set<string>();
+  const revealTask = (id: string) => {
+    const item = tasks.find((candidate) => candidate.id === id);
+    if (!item || pinnedIds.has(id)) return;
+    if (groupByEnvironment) temporaryExpanded.add(`env:${item.environmentId}`);
+    if (groupByTag) {
+      if (item.tags.length === 0) temporaryExpanded.add("tag:none");
+      for (const tag of item.tags) temporaryExpanded.add(`tag:${tag.id}`);
+    }
+  };
+  for (const id of openTaskIds) {
+    if (!matchedTaskIds.has(id)) revealTask(id);
+  }
+  for (const group of groups) {
+    if (!openGroupIds.has(group.groupId)) continue;
+    const owner = group.primary.taskId;
+    if (
+      !retainedGroupIds.has(group.groupId) &&
+      (owner === null || !archivedTaskIds.has(owner))
+    )
+      continue;
+    if (owner !== null) {
+      temporaryExpanded.add(`task:${owner}`);
+      revealTask(owner);
+    } else if (group.primary.routineId) {
+      temporaryExpanded.add("routines");
+      temporaryExpanded.add(`routine:${group.primary.routineId}`);
+    } else {
+      temporaryExpanded.add("unassigned");
+    }
+  }
+  // 手動の開閉は従来通り保存し、一時表示に対する閉じる操作も選択が変わるまで尊重する。
+  const selectionKey = JSON.stringify([openTaskId, [...openGroupIds].sort()]);
+  const [selectionCollapsed, setSelectionCollapsed] = useState<{
+    key: string;
+    keys: Set<string>;
+  }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 一時的な手動折りたたみは選択遷移で解除する
+  useEffect(() => {
+    setSelectionCollapsed(undefined);
+  }, [selectionKey]);
+  const isTemporarilyExpanded = (key: string) =>
+    temporaryExpanded.has(key) &&
+    !(
+      selectionCollapsed?.key === selectionKey &&
+      selectionCollapsed.keys.has(key)
+    );
+  const setSelectionExpansion = (keys: readonly string[], open: boolean) => {
+    if (!keys.some((key) => temporaryExpanded.has(key))) return;
+    setSelectionCollapsed((current) => {
+      const next = new Set(current?.key === selectionKey ? current.keys : []);
+      for (const key of keys) {
+        if (open) next.delete(key);
+        else next.add(key);
+      }
+      return { key: selectionKey, keys: next };
+    });
+  };
+  const expandedInView = (key: string) =>
+    isTemporarilyExpanded(key) || isExpanded(expanded, key);
+  const toggleInView = (key: string) => {
+    const open = !expandedInView(key);
+    setSelectionExpansion([key], open);
+    setExpanded((current) => {
+      const next = { ...current, [key]: open };
+      saveExpanded(next);
+      return next;
+    });
+  };
+  // 通常の選択は既存の開閉動作を維持し、フィルタ例外の親だけは一時表示とする。
+  const environmentOfTask = task?.environmentId ?? undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 一時表示状態の変化だけでは保存済みの開閉状態を変更しない
+  useEffect(() => {
+    const keys =
+      taskId === null
+        ? selectedId === undefined
+          ? []
+          : selectedRoutine
+            ? ["routines", `routine:${selectedRoutine}`]
+            : ["unassigned"]
+        : [
+            ...(selectedId === undefined ? [] : [`task:${taskId}`]),
+            ...(environmentOfTask === undefined
+              ? []
+              : [`env:${environmentOfTask}`]),
+          ];
+    const normalKeys = keys.filter((key) => !temporaryExpanded.has(key));
+    setExpanded((current) => {
+      if (normalKeys.every((key) => isExpanded(current, key))) return current;
+      const next = { ...current };
+      for (const key of normalKeys) next[key] = true;
+      saveExpanded(next);
+      return next;
+    });
+  }, [taskId, environmentOfTask, selectedId, selectedRoutine]);
 
   const visibleById = new Map(visibleTasks.map((task) => [task.id, task]));
   const pinnedTasks = sortTasks(
@@ -1175,7 +1259,14 @@ export const Sidebar = ({
   // 表示するスレッドが無かったタスクに最初のスレッドが加わったら、その一覧を開く（#312）。
   // スレッドが 0 件のタスクは開閉しないので、守るべき開閉の状態が無い
   const threadCountKey = JSON.stringify(
-    activeTasks.map((item) => [item.id, threadsOf(item.id).length]),
+    activeTasks.map((item) => [
+      item.id,
+      groups.filter(
+        (group) =>
+          group.primary.taskId === item.id &&
+          matchedGroupIds.has(group.groupId),
+      ).length,
+    ]),
   );
   const previousThreadCounts = useRef<Map<string, number>>(undefined);
   useEffect(() => {
@@ -1212,7 +1303,18 @@ export const Sidebar = ({
     ) : (
       <ul className="flex flex-col gap-0.5">
         {items.map(({ groupId, primary, branches, status }) => (
-          <li key={groupId} style={{ paddingLeft: threadIndent(level) }}>
+          <li
+            key={groupId}
+            style={{ paddingLeft: threadIndent(level) }}
+            title={
+              retainedGroupIds.has(groupId)
+                ? "現在開いているため表示"
+                : undefined
+            }
+            data-filter-selection-exception={
+              retainedGroupIds.has(groupId) || undefined
+            }
+          >
             <ChatItem
               chat={{ ...primary, status }}
               branchCount={branches.length}
@@ -1234,10 +1336,12 @@ export const Sidebar = ({
 
   /** スレッド一覧を開いているか（絞り込み中に閉じたものは閉じたまま。#382）。 */
   const isThreadListOpen = (key: string) =>
+    isTemporarilyExpanded(key) ||
     isExpanded(expanded, key) ||
     (threadFiltering && !expanded[`${FILTER_COLLAPSED_PREFIX}${key}`]);
   /** スレッド一覧をまとめて開閉する（個別の開閉と同じく保存する。#382）。 */
   const setThreadListsOpen = (keys: readonly string[], open: boolean) => {
+    setSelectionExpansion(keys, open);
     setExpanded((current) => {
       const next = { ...current };
       for (const key of keys) {
@@ -1398,6 +1502,12 @@ export const Sidebar = ({
       <li
         key={item.id}
         data-task-id={item.id}
+        title={
+          !matchedTaskIds.has(item.id) ? "現在開いているため表示" : undefined
+        }
+        data-filter-selection-exception={
+          !matchedTaskIds.has(item.id) || undefined
+        }
         data-task-pinned={pinned || undefined}
         data-url-draft-status={item.urlDraft?.status}
         {...(runningWhileCollapsed ? { "data-running": "" } : {})}
@@ -1537,12 +1647,12 @@ export const Sidebar = ({
     items.push(group);
     byRoutine.set(id, items);
   }
-  const routinesOpen = isExpanded(expanded, "routines");
+  const routinesOpen = expandedInView("routines");
   const routineRows = routines.map(({ id, name }) => {
     const items = byRoutine.get(id);
     if (!items) return null;
     const key = `routine:${id}`;
-    const open = isExpanded(expanded, key);
+    const open = expandedInView(key);
     const visible = moreRoutines.has(id)
       ? items
       : items.filter(
@@ -1553,7 +1663,7 @@ export const Sidebar = ({
         <TreeRow
           level={1}
           expanded={open}
-          onToggle={() => toggle(key)}
+          onToggle={() => toggleInView(key)}
           icon={<CalendarClock aria-hidden />}
           label={name}
           actions={
@@ -1879,13 +1989,13 @@ export const Sidebar = ({
                 ]
                   .filter((group) => group.members.length > 0)
                   .map((group) => {
-                    const open = isExpanded(expanded, group.key);
+                    const open = expandedInView(group.key);
                     return (
                       <li key={group.key} data-tag-group={group.label}>
                         <TreeRow
                           level={0}
                           expanded={open}
-                          onToggle={() => toggle(group.key)}
+                          onToggle={() => toggleInView(group.key)}
                           icon={<Tag aria-hidden />}
                           label={group.label}
                           actions={
@@ -1919,7 +2029,7 @@ export const Sidebar = ({
               {groupByEnvironment &&
                 environments.map((environment) => {
                   const key = `env:${environment.id}`;
-                  const open = isExpanded(expanded, key);
+                  const open = expandedInView(key);
                   // 共有 Wiki を使うタスクを優先し、無ければ環境の Wiki を明示的に開く。
                   const allMembers = tasks.filter(
                     (p) => p.environmentId === environment.id,
@@ -1947,7 +2057,7 @@ export const Sidebar = ({
                       <TreeRow
                         level={0}
                         expanded={open}
-                        onToggle={() => toggle(key)}
+                        onToggle={() => toggleInView(key)}
                         icon={<Boxes aria-hidden />}
                         label={environment.name}
                         selected={openWikiEnvironmentId === environment.id}
@@ -2038,7 +2148,7 @@ export const Sidebar = ({
                   <TreeRow
                     level={0}
                     expanded={routinesOpen}
-                    onToggle={() => toggle("routines")}
+                    onToggle={() => toggleInView("routines")}
                     label="ルーティン"
                     icon={<CalendarClock aria-hidden />}
                   />

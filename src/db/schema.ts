@@ -26,6 +26,7 @@ import {
 import { TASK_PRIORITIES } from "../task/priority.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget } from "../task/snooze.ts";
 import type { TaskEventSource } from "../task/task-events.ts";
+import type { SectionState } from "../wiki/sections.ts";
 
 /** 会話のコンテキストの使用量（#245）。getContextUsage({ detail: "summary" }) の答えから、表示に使う部分。 */
 export type ContextUsage = {
@@ -415,6 +416,10 @@ export const wikiPages = sqliteTable(
     mergedIntoPageId: text("merged_into_page_id"),
     /** Markdown の本文。 */
     body: text("body").notNull().default(""),
+    sections: text("sections", { mode: "json" })
+      .$type<SectionState[]>()
+      .notNull()
+      .default(sql`'[]'`),
     /** 作られ方。auto は回答からの自動作成（#80）。 */
     origin: text("origin", { enum: ["manual", "auto"] })
       .notNull()
@@ -491,6 +496,10 @@ export const wikiPageVersions = sqliteTable(
       .$type<string[]>()
       .default(sql`'[]'`),
     body: text("body").notNull().default(""),
+    sections: text("sections", { mode: "json" })
+      .$type<SectionState[]>()
+      .notNull()
+      .default(sql`'[]'`),
     mergedIntoPageId: text("merged_into_page_id"),
     /** この版でページが削除されたか（title などは削除直前の内容）。 */
     deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),

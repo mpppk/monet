@@ -5,6 +5,7 @@ import {
   Check,
   ChevronsDownUp,
   ChevronsUpDown,
+  Columns3,
   ExternalLink,
   FileText,
   Filter,
@@ -38,7 +39,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
 import type { TaskWikiMode } from "../db/schema.ts";
@@ -71,7 +71,6 @@ import {
 import type { EnvironmentInput } from "./components/environment-dialogs.tsx";
 import { EvaluationCaseList } from "./components/evaluation-cases.tsx";
 import { MobileDialog } from "./components/mobile-dialog.tsx";
-import { NoteGraph } from "./components/note-graph.tsx";
 import { PaneResizer } from "./components/pane-resizer.tsx";
 import {
   type FeedbackListScope,
@@ -101,6 +100,7 @@ import {
   ChatDefaultsContext,
   useChatDefaultsState,
 } from "./lib/chat-defaults.ts";
+import { currentColumnWidthAdjustment } from "./lib/column-widths.ts";
 import {
   chatDraftIds,
   clearDraft,
@@ -509,6 +509,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [palette, setPalette] = useState<{
     open: boolean;
     chatPopouts?: ReturnType<typeof currentChatPopouts>;
+    columnWidthAdjustment?: ReturnType<typeof currentColumnWidthAdjustment>;
     note?: NoteModeTarget | undefined;
     answers?: AnswerToggleTarget | undefined;
     /** 左ペインのタスクのスレッド一覧の開閉（#382）。 */
@@ -525,6 +526,7 @@ export const App = ({ api }: { api: ApiClient }) => {
           ? {
               open: true,
               chatPopouts: currentChatPopouts(),
+              columnWidthAdjustment: currentColumnWidthAdjustment(),
               note: currentNoteMode(),
               answers: currentAnswerToggle(),
               threads: currentTaskThreadToggle(),
@@ -541,6 +543,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       setPalette({
         open: true,
         chatPopouts: currentChatPopouts(),
+        columnWidthAdjustment: currentColumnWidthAdjustment(),
         note: currentNoteMode(),
         answers: currentAnswerToggle(),
         threads: currentTaskThreadToggle(),
@@ -578,6 +581,7 @@ export const App = ({ api }: { api: ApiClient }) => {
             : {
                 open: true,
                 chatPopouts: currentChatPopouts(),
+                columnWidthAdjustment: currentColumnWidthAdjustment(),
                 note: currentNoteMode(),
                 answers: currentAnswerToggle(),
                 threads: currentTaskThreadToggle(),
@@ -592,7 +596,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   /** コマンドパレットからサイドバーに頼む操作（検索欄を開く・タスクを作る）。 */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest>();
   const requestSidebar = useCallback(
-    (kind: "search" | "createTask") =>
+    (kind: "search" | "toggleSearch" | "createTask") =>
       setSidebarRequest((prev) => ({ kind, nonce: (prev?.nonce ?? 0) + 1 })),
     [],
   );
@@ -617,11 +621,14 @@ export const App = ({ api }: { api: ApiClient }) => {
       )
         return;
       event.preventDefault();
-      openFullTextSearch();
+      if (event.repeat) return;
+      // サイドバーが閉じているときは、検索欄を開く操作を優先する。
+      setSidebarOpen(true);
+      requestSidebar(sidebarOpen ? "toggleSearch" : "search");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openFullTextSearch, paletteOpen]);
+  }, [paletteOpen, requestSidebar, sidebarOpen]);
   /** 環境の設定を開く（ダイアログはサイドバーが持つ。閉じていても開ける。#271）。 */
   const editEnvironment = (environmentId: string) =>
     setSidebarRequest((prev) => ({
@@ -1590,6 +1597,25 @@ export const App = ({ api }: { api: ApiClient }) => {
       icon: <ExternalLink />,
       run: target.open,
     })),
+    ...(palette.columnWidthAdjustment === undefined
+      ? []
+      : [
+          {
+            id: "adjust-column-widths",
+            label: "カラム幅を一括調整",
+            keywords: [
+              "カラム",
+              "幅",
+              "一括",
+              "調整",
+              "column",
+              "width",
+              "resize",
+            ],
+            icon: <Columns3 />,
+            run: palette.columnWidthAdjustment,
+          },
+        ]),
     ...(palette.note
       ? [
           {
@@ -2320,19 +2346,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                     setGraphOpenRequest((count) => count + 1);
                   }}
                 />
-                {sidebarGraphOpen &&
-                  sidebarGraphSlot &&
-                  isNoteScreen &&
-                  createPortal(
-                    <NoteGraph
-                      api={api}
-                      page={graphPage}
-                      groups={taskGroups}
-                      onClose={() => setSidebarGraphOpen(false)}
-                      onOpen={openSearchHit}
-                    />,
-                    sidebarGraphSlot,
-                  )}
                 {sidebarOpen && mobileScreen && (
                   <button
                     type="button"
@@ -2681,6 +2694,17 @@ export const App = ({ api }: { api: ApiClient }) => {
                               node: (
                                 <WikiView
                                   onGraphPageChange={setGraphPage}
+                                  graphOpen={sidebarGraphOpen && isNoteScreen}
+                                  graphSlot={sidebarGraphSlot}
+                                  graphGroups={taskGroups}
+                                  onOpenGraph={() => {
+                                    setSidebarOpen(true);
+                                    setSidebarGraphOpen(true);
+                                  }}
+                                  onCloseGraph={() =>
+                                    setSidebarGraphOpen(false)
+                                  }
+                                  onOpenGraphConversation={openSearchHit}
                                   key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
                                   api={api}
                                   pages={wiki.pages}

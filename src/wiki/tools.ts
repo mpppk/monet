@@ -44,6 +44,7 @@ import {
   graphReadInput,
   makeGraphToolHandlers,
 } from "./relation-graph-tools.ts";
+import { noteHeadings, wikiSectionHref } from "./sections.ts";
 import { normalizeTerm } from "./terms.ts";
 import { WIKI_MCP_SERVER_NAME } from "./tool-names.ts";
 import type { WikiToolUse } from "./usage.ts";
@@ -160,6 +161,9 @@ const pageText = ({ page, place }: ScopedPage): string =>
     `タイトル: ${page.title}`,
     `別名: ${page.aliases.length === 0 ? "（なし）" : page.aliases.join(", ")}`,
     `最終更新: ${page.updatedAt.toISOString()}`,
+    ...noteHeadings(page.body, page.id, page.sections).map(
+      (h) => `見出し: [${h.title}](${wikiSectionHref(page.id, h.anchor)})`,
+    ),
     "",
     "--- 本文（Markdown） ---",
     page.body,

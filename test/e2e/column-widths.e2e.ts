@@ -258,3 +258,200 @@ test("3・4 カラムが収まる幅を使い、境界をドラッグしても2 
   ).toBeHidden();
   await expect(side).toBeVisible();
 });
+
+test("パレットの一括調整をプレビュー・確定・取消し、自動フィットに戻す（#1059）", async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1456, height: 900 });
+  if (!baseURL) throw new Error("E2E URL がありません");
+  const { sideInput, term } = await setup(page, baseURL);
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  const command = palette.getByRole("option", { name: "カラム幅を一括調整" });
+  const dialog = page.getByRole("dialog", { name: "カラム幅を一括調整" });
+  const slider = dialog.getByRole("slider", { name: "カラム幅" });
+  const openPalette = async () => {
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(palette).toBeVisible();
+  };
+  const openAdjust = async () => {
+    await openPalette();
+    await command.click();
+    await expect(dialog).toBeVisible();
+    await expect(slider).toBeFocused();
+  };
+  await openPalette();
+  await expect(command).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await term.click();
+  const notes = page.getByRole("complementary", { name: "ノート" });
+  await expect(notes).toContainText("カラム資料乙");
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [400, 400, 400],
+      overflow: 0,
+    });
+  const handle = page
+    .getByRole("separator", { name: "右側のペインの幅" })
+    .last();
+  await handle.press("ArrowLeft");
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [400, 384, 416],
+      overflow: 0,
+    });
+
+  await openAdjust();
+  await expect(slider).toHaveValue("400");
+  await slider.fill("480");
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [480, 480, 480],
+      overflow: 240,
+    });
+  await page.screenshot({
+    path: testInfo.outputPath("column-width-preview.png"),
+  });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [400, 384, 416],
+      overflow: 0,
+    });
+
+  await openAdjust();
+  await slider.fill("500");
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveValue("501");
+  await slider.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [501, 501, 501],
+      overflow: 303,
+    });
+  await expect(sideInput).toHaveValue("残しておく下書き");
+  // 個別境界リサイズは全幅指定後も両隣の幅だけ変える。
+  await handle.press("ArrowRight");
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [501, 517, 485],
+      overflow: 303,
+    });
+
+  await openAdjust();
+  await dialog.getByRole("button", { name: "自動フィットに戻す" }).click();
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [400, 400, 400],
+      overflow: 0,
+    });
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [501, 517, 485],
+      overflow: 303,
+    });
+
+  await openAdjust();
+  await dialog.getByRole("button", { name: "自動フィットに戻す" }).click();
+  await dialog.getByRole("button", { name: "確定" }).click();
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [400, 400, 400],
+      overflow: 0,
+    });
+  await page.setViewportSize({ width: 1696, height: 900 });
+  await notes
+    .locator("button[data-wiki-term]")
+    .filter({ hasText: "カラム資料乙" })
+    .click();
+  await expect(notes).toHaveCount(2);
+  await openAdjust();
+  await slider.fill("420");
+  await dialog.getByRole("button", { name: "確定" }).click();
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1440,
+      widths: [420, 420, 420, 420],
+      overflow: 240,
+    });
+  await page.screenshot({
+    path: testInfo.outputPath("column-width-applied.png"),
+  });
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    notes
+      .last()
+      .getByRole("button", { name: "別ウィンドウで開く", exact: true })
+      .click(),
+  ]);
+  // 別の経路の設定を変えても、別窓のカラムを元に戻したときに4列の幅を保つ。
+  await page.bringToFront();
+  await openAdjust();
+  await slider.fill("450");
+  await dialog.getByRole("button", { name: "確定" }).click();
+  await expect
+    .poll(async () => (await geometry(page)).widths)
+    .toEqual([450, 450, 450]);
+  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await expect
+    .poll(async () => (await geometry(page)).widths)
+    .toEqual([420, 420, 420, 420]);
+  await expect(sideInput).toHaveValue("残しておく下書き");
+  expect(
+    await page.evaluate(() => localStorage.getItem("monet.sidePanelWidth")),
+  ).toBe("620");
+
+  // ノートを編集中のまま幅を変えて取り消しても、内容と横スクロール位置を戻す。
+  const note = notes.last();
+  await note.getByRole("button", { name: "編集", exact: true }).click();
+  const body = note.getByRole("textbox", { name: "本文（Markdown）" });
+  await body.fill("カラム調整中の編集中本文");
+  const stack = page.locator("[data-column-stack]");
+  await stack.evaluate((element) => {
+    element.scrollLeft = 180;
+  });
+  await expect
+    .poll(() => stack.evaluate((element) => element.scrollLeft))
+    .toBe(180);
+  await openAdjust();
+  await dialog.getByRole("button", { name: "自動フィットに戻す" }).click();
+  await expect.poll(async () => (await geometry(page)).overflow).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => stack.evaluate((element) => element.scrollLeft))
+    .toBe(180);
+  await expect(body).toHaveValue("カラム調整中の編集中本文");
+
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect
+    .poll(async () => {
+      const { width, widths } = await geometry(page);
+      return widths.every((w) => w === width);
+    })
+    .toBe(true);
+  await openPalette();
+  await expect(command).toHaveCount(0);
+});
