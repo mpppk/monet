@@ -175,6 +175,8 @@ const findCodexForkPoint = (
 
 /** UIMessage の metadata に入れる値。 */
 export type ChatMessageMetadata = {
+  /** この分岐で最初に実行した推奨アクション。 */
+  sideRecommendationActionId?: string;
   agent?: AgentId;
   /** 生成前に取得した作業ディレクトリのコミットと、実際に渡したタスク情報。 */
   evaluationContext?: { gitCommit: string | null; task: string };
@@ -1433,6 +1435,7 @@ export const createChatService = (deps: {
     fastMode?: boolean;
     /** サイドチャットはメインで最後に開いた会話を変更しない。 */
     selectBranch?: boolean;
+    sideRecommendationActionId?: string | undefined;
   }): Result.Result<
     ChatRunner,
     SendError | MessageNotFoundError | NotBranchableError
@@ -1540,6 +1543,14 @@ export const createChatService = (deps: {
             id: input.message.id,
             role: "user",
             parts: input.message.parts,
+            ...(input.sideRecommendationActionId === undefined
+              ? {}
+              : {
+                  metadata: {
+                    sideRecommendationActionId:
+                      input.sideRecommendationActionId,
+                  },
+                }),
           }),
           Result.andThen(() =>
             startGeneration({

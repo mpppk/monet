@@ -1,16 +1,90 @@
 import { Gauge } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { RateLimitSnapshot } from "../../chat/rate-limit.ts";
 import type { AgentId } from "../../db/schema.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { agentServiceName, describeAgentRateLimit } from "../lib/rate-limit.ts";
 import { cn } from "../lib/utils.ts";
+import { useColumnDocument } from "./column-window.tsx";
 
 /** 取り直す間隔。利用枠は回答のたびにサーバへ届く。 */
 const POLL_MS = 15_000;
 
+type LimitValue = { snapshot: RateLimitSnapshot | null; now: number };
+
+const createLimitStore = (api: ApiClient, agent: AgentId) => {
+  let value: LimitValue | undefined;
+  let polling: ReturnType<typeof setInterval> | undefined;
+  let again: ReturnType<typeof setTimeout> | undefined;
+  let inFlight = false;
+  let generation = 0;
+  const listeners = new Set<() => void>();
+
+  const refresh = () => {
+    if (inFlight || listeners.size === 0) return;
+    inFlight = true;
+    const requestGeneration = generation;
+    const finish = (snapshot: RateLimitSnapshot | null) => {
+      if (requestGeneration !== generation) return;
+      inFlight = false;
+      value = { snapshot, now: Date.now() };
+      for (const listener of listeners) listener();
+    };
+    api.limits.get({ agent }).then(finish, () => finish(null));
+  };
+  return {
+    snapshot: () => value,
+    subscribe: (callback: () => void) => {
+      listeners.add(callback);
+      if (listeners.size === 1) {
+        refresh();
+        polling = setInterval(refresh, POLL_MS);
+      }
+      return () => {
+        listeners.delete(callback);
+        if (listeners.size !== 0) return;
+        clearInterval(polling);
+        clearTimeout(again);
+        generation++;
+        inFlight = false;
+        value = undefined;
+      };
+    },
+    // 回答の直後はサーバへの保存が少し遅れることがある。
+    refreshAfterActivity: () => {
+      refresh();
+      clearTimeout(again);
+      again = setTimeout(refresh, 1500);
+    },
+  };
+};
+
+const stores = new WeakMap<
+  ApiClient,
+  Map<AgentId, ReturnType<typeof createLimitStore>>
+>();
+const storeFor = (api: ApiClient, agent: AgentId) => {
+  let byAgent = stores.get(api);
+  if (!byAgent) {
+    byAgent = new Map();
+    stores.set(api, byAgent);
+  }
+  let store = byAgent.get(agent);
+  if (!store) {
+    store = createLimitStore(api, agent);
+    byAgent.set(agent, store);
+  }
+  return store;
+};
+
 /**
- * サブスクリプションの利用枠とリセット時刻（#116、#549）。メインの入力欄の下に出し、
+ * サブスクリプションの利用枠とリセット時刻（#116、#549）。チャットの入力欄の下に出し、
  * 選択中のエージェントの利用枠（利用率とリセット時刻）を 1 行で出す（#278）。
  * 押すとサービス名と各枠を含む詳細を開く。取得できない・取得待ちの間は何も出さない。
  */
@@ -25,48 +99,21 @@ export const RateLimitBadge = ({
   /** 会話が更新されたら変わる値。変わったら取り直す（回答のあとすぐ反映する）。 */
   activity: string;
 }) => {
-  const [loaded, setLoaded] = useState<{
-    agent: AgentId;
-    snapshot: RateLimitSnapshot | null;
-  }>();
-  const [now, setNow] = useState(() => Date.now());
+  const store = storeFor(api, agent);
+  const loaded = useSyncExternalStore(
+    store.subscribe,
+    store.snapshot,
+    store.snapshot,
+  );
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   const detailsId = useId();
+  const popupDocument = useColumnDocument();
   // biome-ignore lint/correctness/useExhaustiveDependencies: activity が変わったら取り直す
   useEffect(() => {
-    let cancelled = false;
     setOpen(false);
-    // エージェントを切り替えたら、取得待ちの間に前の値を出さない
-    setLoaded((current) => (current?.agent === agent ? current : undefined));
-    const refresh = () => {
-      api.limits
-        .get({ agent })
-        .then((next) => {
-          if (cancelled) return;
-          setNow(Date.now());
-          setLoaded((current) =>
-            current?.agent === agent &&
-            JSON.stringify(current.snapshot) === JSON.stringify(next)
-              ? current
-              : { agent, snapshot: next },
-          );
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setLoaded({ agent, snapshot: null });
-        });
-    };
-    refresh();
-    // 回答の直後は、利用枠の保存が一覧の更新より少し遅れることがあるので取り直す
-    const again = setTimeout(refresh, 1500);
-    const timer = setInterval(refresh, POLL_MS);
-    return () => {
-      cancelled = true;
-      clearTimeout(again);
-      clearInterval(timer);
-    };
-  }, [api, agent, activity]);
+    store.refreshAfterActivity();
+  }, [store, activity]);
 
   // 開いているときは、外側を押すか Escape で閉じる
   useEffect(() => {
@@ -77,22 +124,19 @@ export const RateLimitBadge = ({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    const owner = popupDocument ?? document;
+    owner.addEventListener("pointerdown", onPointerDown);
+    owner.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      owner.removeEventListener("pointerdown", onPointerDown);
+      owner.removeEventListener("keydown", onKeyDown);
     };
-  }, [open]);
+  }, [open, popupDocument]);
 
-  if (
-    loaded === undefined ||
-    loaded.agent !== agent ||
-    loaded.snapshot === null
-  ) {
+  if (loaded === undefined || loaded.snapshot === null) {
     return null;
   }
-  const view = describeAgentRateLimit(loaded.snapshot, now, agent);
+  const view = describeAgentRateLimit(loaded.snapshot, loaded.now, agent);
   const serviceName = agentServiceName(agent);
   return (
     <span ref={root} className="relative flex min-w-0">

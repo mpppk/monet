@@ -73,6 +73,11 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
   await expect(page).toHaveURL(mainPath);
   await expect(main.locator("[data-user-message]")).toHaveCount(1);
   await expect(mainInput).toHaveValue(draft);
+  const completed = section.getByRole("button", {
+    name: `「${firstAction}」: 完了`,
+  });
+  await expect(completed).toBeVisible();
+  await expect(menu).toHaveCount(0);
   const sideActions = side.getByRole("region", { name: "推奨アクション" });
   await sideActions
     .getByRole("button", { name: /の実行方法/ })
@@ -106,6 +111,14 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
     }),
   ).toBeVisible();
   await expect(page).toHaveURL(mainPath);
+  await page.reload();
+  await expect(completed).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await completed.click();
+  await expect(side.locator("[data-user-message]")).toHaveCount(2);
+  await expect(side.locator("[data-user-message]").first()).toContainText(
+    insertPrompt,
+  );
   const branches = (await api.chats.list()).filter(
     (chat) => chat.parentId === chatId,
   );

@@ -14,7 +14,7 @@ import { relatedLinkPatterns } from "../task/related-link-patterns.ts";
 import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
-import { appState, environments, tasks } from "./schema.ts";
+import { appState, environments, tasks, wikiPages } from "./schema.ts";
 
 const DEFAULT_UNASSIGNED_ENVIRONMENT_KEY = "default_unassigned_environment";
 const CHAT_DEFAULTS_KEY = "chat_defaults";
@@ -22,6 +22,7 @@ const CHAT_DEFAULTS_KEY = "chat_defaults";
 const RECOMMENDATION_KEY = "recommendation_model";
 const AGENT_DEFAULTS_KEY = "agent_defaults";
 const PINNED_TASKS_KEY = "pinned_tasks";
+const FAVORITE_NOTES_KEY = "favorite_notes";
 const AUTO_TAGS_KEY = "auto_tags";
 const RELATED_LINK_PATTERNS_KEY = "related_link_patterns";
 const PREVENT_SLEEP_KEY = "prevent_idle_sleep";
@@ -56,12 +57,12 @@ const booleanPreference = (db: Db, key: string, defaultValue = false) => ({
 });
 const START_GOAL_ON_CREATE_KEY = "start_goal_on_create";
 
-/** サイドバーでの並び順。先頭が直近にピン留めしたタスク。 */
-const readPinnedTaskIds = (db: Pick<Db, "select">): string[] => {
+/** app_state の ID 配列を読む。 */
+const readIds = (db: Pick<Db, "select">, key: string): string[] => {
   const value = db
     .select({ value: appState.value })
     .from(appState)
-    .where(eq(appState.key, PINNED_TASKS_KEY))
+    .where(eq(appState.key, key))
     .get()?.value;
   return Array.isArray(value)
     ? value.filter((id): id is string => typeof id === "string")
@@ -98,7 +99,7 @@ export const createPreferencesRepository = (db: Db) => ({
     }),
   pinnedTaskIds: (): Result.Result<string[], DatabaseError> =>
     Result.try({
-      try: () => readPinnedTaskIds(db),
+      try: () => readIds(db, PINNED_TASKS_KEY),
       catch: (cause) => new DatabaseError({ cause }),
     }),
 
@@ -118,7 +119,7 @@ export const createPreferencesRepository = (db: Db) => ({
                 .all()
                 .map(({ id }) => id),
             );
-            const current = readPinnedTaskIds(tx).filter((id) =>
+            const current = readIds(tx, PINNED_TASKS_KEY).filter((id) =>
               existing.has(id),
             );
             if (!existing.has(taskId) || pinned === current.includes(taskId)) {
@@ -130,6 +131,50 @@ export const createPreferencesRepository = (db: Db) => ({
             const updatedAt = new Date();
             tx.insert(appState)
               .values({ key: PINNED_TASKS_KEY, value, updatedAt })
+              .onConflictDoUpdate({
+                target: appState.key,
+                set: { value, updatedAt },
+              })
+              .run();
+            return value;
+          },
+          { behavior: "immediate" },
+        ),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  favoriteNoteIds: (): Result.Result<string[], DatabaseError> =>
+    Result.try({
+      try: () => readIds(db, FAVORITE_NOTES_KEY),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  setNoteFavorite: (
+    id: string,
+    favorite: boolean,
+  ): Result.Result<string[], DatabaseError> =>
+    Result.try({
+      try: () =>
+        db.transaction(
+          (tx) => {
+            const current = readIds(tx, FAVORITE_NOTES_KEY);
+            if (favorite === current.includes(id)) return current;
+            // 削除済み・存在しないノートへの登録は行わない。
+            if (
+              favorite &&
+              !tx
+                .select({ id: wikiPages.id })
+                .from(wikiPages)
+                .where(eq(wikiPages.id, id))
+                .get()
+            )
+              return current;
+            const value = favorite
+              ? [...current, id]
+              : current.filter((item) => item !== id);
+            const updatedAt = new Date();
+            tx.insert(appState)
+              .values({ key: FAVORITE_NOTES_KEY, value, updatedAt })
               .onConflictDoUpdate({
                 target: appState.key,
                 set: { value, updatedAt },

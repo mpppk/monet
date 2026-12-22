@@ -14,7 +14,11 @@ import type { ApprovalBroker } from "./chat/approval-broker.ts";
 import { checkImagePart, MAX_IMAGES_PER_MESSAGE } from "./chat/attachments.ts";
 import type { AutoCompactionScheduler } from "./chat/auto-compaction.ts";
 import type { BranchMerger } from "./chat/branch-merge.ts";
-import type { ChatService, ChatUIMessage } from "./chat/chat-service.ts";
+import type {
+  ChatMessageMetadata,
+  ChatService,
+  ChatUIMessage,
+} from "./chat/chat-service.ts";
 import {
   type ClarificationQuestionExtractor,
   canAnswerClarification,
@@ -57,6 +61,7 @@ import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import { questionTextOf } from "./chat/quote.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
+import { sideRecommendationRunOf } from "./chat/side-recommendation-run.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
@@ -3336,6 +3341,43 @@ export const router = {
         context.chatRecommendations?.recordRun(input.actionId, input.id);
         return { ok: true as const };
       }),
+    /** この会話からサイドチャットに送った候補のターン単位の実行状態。 */
+    sideRecommendationRuns: base
+      .input(chatId.extend({ actionIds: z.array(z.string().min(1)).max(32) }))
+      .handler(async ({ context, input }) => {
+        if (
+          context.chatRecommendations === undefined ||
+          input.actionIds.length === 0
+        )
+          return [];
+        const entries = await unwrapForOrpc(
+          context.chatRecommendations.listHistory(input.id),
+          ERROR_CODES,
+        );
+        return [...new Set(input.actionIds)].flatMap((actionId) => {
+          for (const entry of entries.slice().reverse()) {
+            const runs = entry.runs[actionId] ?? [];
+            for (const run of runs.slice().reverse()) {
+              if (run.chatId === null || run.chatId === input.id) continue;
+              const lookup = context.chats.getChat(run.chatId);
+              if (Result.isFailure(lookup)) continue;
+              const { chat, messages } = lookup.value;
+              if (chat.parentId !== input.id) continue;
+              const status = sideRecommendationRunOf(
+                actionId,
+                chat.status,
+                messages.map((message) => ({
+                  ...message,
+                  metadata: message.metadata as ChatMessageMetadata | undefined,
+                })),
+              );
+              if (status !== undefined)
+                return [{ actionId, chatId: chat.id, status }];
+            }
+          }
+          return [];
+        });
+      }),
     /** スレッドの推奨アクション履歴（生成時のモデル ID・プロンプトバージョンを含む。#508・#612）。 */
     recommendationHistory: base
       .input(chatId)
@@ -4267,6 +4309,17 @@ export const router = {
           ERROR_CODES,
         ),
       ),
+    favoriteNoteIds: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.favoriteNoteIds(), ERROR_CODES),
+    ),
+    setNoteFavorite: base
+      .input(z.object({ id: z.string().min(1), favorite: z.boolean() }))
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.setNoteFavorite(input.id, input.favorite),
+          ERROR_CODES,
+        ),
+      ),
     /** 新規スレッドの初期値にする、最後に選んだモデルと effort（#164）。まだ無ければ null。 */
     chatDefaults: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.chatDefaults(), ERROR_CODES),
@@ -5165,6 +5218,7 @@ export const router = {
           branchId: z.string().uuid(),
           message: userMessage,
           selectBranch: z.boolean().default(true),
+          sideRecommendationActionId: z.string().min(1).max(200).optional(),
           agent: z.enum(AGENT_IDS).optional(),
           ...sendSettings,
         }),
@@ -5187,6 +5241,9 @@ export const router = {
             messageId: input.messageId,
             branchId: input.branchId,
             selectBranch: input.selectBranch,
+            sideRecommendationActionId: input.selectBranch
+              ? undefined
+              : input.sideRecommendationActionId,
             message: input.message as Parameters<
               ChatService["send"]
             >[0]["message"],
@@ -5196,6 +5253,15 @@ export const router = {
           }),
           ERROR_CODES,
         );
+        if (
+          !input.selectBranch &&
+          input.sideRecommendationActionId !== undefined
+        ) {
+          context.chatRecommendations?.recordRun(
+            input.sideRecommendationActionId,
+            input.branchId,
+          );
+        }
         return { chatId: input.branchId };
       }),
     openGeminiTab: base.handler(() => openGeminiTab()),

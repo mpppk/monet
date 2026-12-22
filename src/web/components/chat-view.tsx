@@ -2421,7 +2421,11 @@ export const ChatView = ({
           : undefined;
   const sendPartsToBranch = async (
     parts: ChatUIMessage["parts"],
-    options: { selectBranch: boolean; onSent?: () => void },
+    options: {
+      selectBranch: boolean;
+      onSent?: () => void;
+      sideRecommendationActionId?: string;
+    },
   ) => {
     if (branchSendBlocker !== undefined || branchBase === undefined) {
       return undefined;
@@ -2438,6 +2442,9 @@ export const ChatView = ({
         messageId: branchBase.id,
         branchId,
         selectBranch: options.selectBranch,
+        ...(options.sideRecommendationActionId === undefined
+          ? {}
+          : { sideRecommendationActionId: options.sideRecommendationActionId }),
         message: {
           id: crypto.randomUUID(),
           role: "user",
@@ -2545,7 +2552,6 @@ export const ChatView = ({
     action: RecommendedAction,
     target: "main" | "side",
   ) => {
-    let destination = chat.id;
     if (action.openInDesktop === true) {
       if (desktopBlocker !== undefined) throw new Error(desktopBlocker);
       // 開けなかったときは理由を Desktop の案内に出しているので、実行の記録だけを省く
@@ -2561,16 +2567,15 @@ export const ChatView = ({
     } else if (target === "side") {
       const branchId = await sendPartsToBranch(
         [{ type: "text", text: action.prompt }],
-        { selectBranch: false },
+        { selectBranch: false, sideRecommendationActionId: action.id },
       );
-      if (branchId === undefined) return;
-      destination = branchId;
+      return branchId;
     } else {
       await sendFollowUp(action.prompt);
     }
     // 実行した候補を履歴に記録する（#508）。記録できなくても送れているので、結果は待たない
     void api.chats
-      .recordRecommendationRun({ id: destination, actionId: action.id })
+      .recordRecommendationRun({ id: chat.id, actionId: action.id })
       .catch(() => {});
   };
 
@@ -3950,6 +3955,7 @@ export const ChatView = ({
               }
               onClarify={sendFollowUp}
               onRun={runRecommendation}
+              onOpenSideRun={onOpenSideBranch}
               sideRunBlocker={
                 onOpenSideBranch === undefined
                   ? "サイドチャットを開けません。"
