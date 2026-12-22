@@ -4,19 +4,15 @@ test("会話の本文中に可視化を表示し、再読み込みとサイド�
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  await page.goto("/#token=e2e-token");
+  // 同じワーカーに残った未送信の別エージェントの会話を再利用しない。
+  const response = await page.request.post("/orpc/chats/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { agent: "claude-code" } },
+  });
+  expect(response.ok()).toBe(true);
+  const { json: chat } = await response.json();
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
-  const unassigned = page
-    .getByRole("navigation", { name: "スレッド一覧" })
-    .locator("li[data-unassigned] > div.group");
-  const previousUrl = page.url();
-  await unassigned.hover();
-  await unassigned
-    .getByRole("button", { name: "未所属に新しいスレッド" })
-    .click();
-
-  await expect(page).not.toHaveURL(previousUrl);
-  await expect(page).toHaveURL(/\/c\/.+/);
   const composer = page.getByRole("textbox", {
     name: "メッセージ",
     exact: true,
