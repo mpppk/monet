@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: "1台（4ワーカー）のE2Eも同じコミットで実行して比較する"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,7 +31,49 @@ jobs:
       - run: bun run typecheck
       - run: bun test
 
+  e2e-shard:
+    name: e2e shard ${{ matrix.shard }}/2
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run test:e2e --shard=${{ matrix.shard }}/2 --reporter=github,json
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report.json
+      - name: Collect timings
+        if: ${{ !cancelled() }}
+        run: bun scripts/e2e-timings.ts "$RUNNER_TEMP/e2e-report.json" "$RUNNER_TEMP/e2e-timing.json"
+      - name: Upload timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-timings-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-timing.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # 既存のe2eチェック名は維持し、両シャードが成功した場合のみ成功とする。
   e2e:
+    needs: e2e-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all shards to pass
+        env:
+          SHARDS_RESULT: ${{ needs['e2e-shard'].result }}
+        run: test "$SHARDS_RESULT" = success
+
+  # このPR自体で同じコミットを測る。比較後はPR専用条件を削除する。
+  e2e-baseline:
+    if: ${{ inputs.benchmark || (github.event_name == 'pull_request' && github.head_ref == 'claude/issue-1004-e2e-shards') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,4 +82,17 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bunx playwright install --with-deps chromium
-      - run: bun run test:e2e
+      - run: bun run test:e2e --reporter=github,json
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report.json
+      - name: Collect timings
+        if: ${{ !cancelled() }}
+        run: bun scripts/e2e-timings.ts "$RUNNER_TEMP/e2e-report.json" "$RUNNER_TEMP/e2e-timing.json"
+      - name: Upload timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-timings-baseline
+          path: ${{ runner.temp }}/e2e-timing.json
+          if-no-files-found: error
+          retention-days: 7
