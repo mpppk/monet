@@ -13,6 +13,7 @@ import {
   branchSummaryOf,
   MERGE_RECEIPT_PART,
   mergeReceiptOf,
+  sideReceiptKey,
 } from "./branch-summary.ts";
 import { geminiTurns } from "./gemini-context.ts";
 import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
@@ -167,61 +168,82 @@ const textPartsOf = (parts: readonly unknown[]): string =>
     .trim();
 
 /** 要約するやり取りを、モデルに渡すテキストにする。ツールの呼び出しなどは省き、本文だけを渡す。 */
-export const buildBranchTranscript = (
+export const buildBranchTranscriptDetails = (
   messages: readonly MessageRow[],
   options?: { includeGemini: boolean },
-): string => {
-  const entries = messages.flatMap((message) => {
-    const parts = message.parts as { type: string; data?: unknown }[];
-    if (message.role === "user") {
-      const noteRefs = noteRefsOf(parts).map(
-        (ref) => `（参照ノート: ${ref.title}）`,
-      );
-      const quotes = quotesOf(parts).map(
-        (quote) => `（引用: ${truncate(quote.text, 500)}）`,
-      );
-      const text = [...noteRefs, ...quotes, questionTextOf(parts)]
-        .filter((line) => line !== "")
-        .join("\n");
-      return text === ""
-        ? []
-        : [
-            `<turn role="user">\n${truncate(text, MAX_MESSAGE_LENGTH)}\n</turn>`,
-          ];
-    }
-    if (options?.includeGemini) {
-      const gemini = geminiQuestionOf(message);
-      if (gemini) return [geminiQuestionText(gemini)];
-    }
-    const note = threadNoteOf(parts);
-    if (note !== undefined) {
+): { text: string; sideReceiptKeys: string[] } => {
+  const entries = messages.flatMap(
+    (message): { text: string; sideReceiptKey?: string | undefined }[] => {
+      const parts = message.parts as { type: string; data?: unknown }[];
+      if (message.role === "user") {
+        const noteRefs = noteRefsOf(parts).map(
+          (ref) => `（参照ノート: ${ref.title}）`,
+        );
+        const quotes = quotesOf(parts).map(
+          (quote) => `（引用: ${truncate(quote.text, 500)}）`,
+        );
+        const text = [...noteRefs, ...quotes, questionTextOf(parts)]
+          .filter((line) => line !== "")
+          .join("\n");
+        return text === ""
+          ? []
+          : [
+              {
+                text: `<turn role="user">\n${truncate(text, MAX_MESSAGE_LENGTH)}\n</turn>`,
+              },
+            ];
+      }
+      if (options?.includeGemini) {
+        const gemini = geminiQuestionOf(message);
+        if (gemini) return [{ text: geminiQuestionText(gemini) }];
+      }
+      const note = threadNoteOf(parts);
+      if (note !== undefined) {
+        return [
+          {
+            text: `<turn role="thread-note">\n${truncate(threadNoteSummary(note), MAX_MESSAGE_LENGTH)}\n</turn>`,
+          },
+        ];
+      }
+      const merged = branchSummaryOf(parts);
+      if (merged?.includeInContext === false) return [];
+      const text = merged === undefined ? textPartsOf(parts) : merged.summary;
+      if (text === "") return [];
       return [
-        `<turn role="thread-note">\n${truncate(threadNoteSummary(note), MAX_MESSAGE_LENGTH)}\n</turn>`,
+        {
+          text:
+            merged === undefined
+              ? `<turn role="assistant">\n${truncate(text, MAX_MESSAGE_LENGTH)}\n</turn>`
+              : `<turn role="merged-summary" source="${merged.sourceLabel.replace(/["\n]/g, " ")}">\n${truncate(text, MAX_MESSAGE_LENGTH)}\n</turn>`,
+          sideReceiptKey:
+            merged === undefined ? undefined : sideReceiptKey(merged),
+        },
       ];
-    }
-    const merged = branchSummaryOf(parts);
-    if (merged?.includeInContext === false) return [];
-    const text = merged === undefined ? textPartsOf(parts) : merged.summary;
-    if (text === "") return [];
-    return [
-      merged === undefined
-        ? `<turn role="assistant">\n${truncate(text, MAX_MESSAGE_LENGTH)}\n</turn>`
-        : `<turn role="merged-summary" source="${merged.sourceLabel.replace(/["\n]/g, " ")}">\n${truncate(text, MAX_MESSAGE_LENGTH)}\n</turn>`,
-    ];
-  });
+    },
+  );
   // 長すぎるときは古いものから省く
-  const kept: string[] = [];
+  const kept: typeof entries = [];
   let length = 0;
   for (const entry of entries.toReversed()) {
-    length += entry.length;
+    length += entry.text.length;
     if (length > MAX_TRANSCRIPT_LENGTH && kept.length > 0) {
-      kept.unshift("（これより前のやり取りは省略）");
+      kept.unshift({ text: "（これより前のやり取りは省略）" });
       break;
     }
     kept.unshift(entry);
   }
-  return kept.join("\n");
+  return {
+    text: kept.map((entry) => entry.text).join("\n"),
+    sideReceiptKeys: kept.flatMap((entry) =>
+      entry.sideReceiptKey === undefined ? [] : [entry.sideReceiptKey],
+    ),
+  };
 };
+
+export const buildBranchTranscript = (
+  messages: readonly MessageRow[],
+  options?: { includeGemini: boolean },
+): string => buildBranchTranscriptDetails(messages, options).text;
 
 /** 要約のユーザープロンプト。 */
 export const buildBranchSummaryPrompt = (input: {

@@ -4,7 +4,9 @@ import {
   BRANCH_SUMMARY_PART,
   type BranchSummaryData,
   branchSummaryOf,
+  sideReceiptKey,
 } from "../../src/chat/branch-summary.ts";
+import type { ChatMessageMetadata } from "../../src/chat/chat-service.ts";
 import { router } from "../../src/router.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext } from "../helpers/context.ts";
@@ -393,12 +395,44 @@ test("サイドチャットの開始と完了だけを親に記録して、次�
   const answer = (await historyOf(client, parent.id)).at(-1);
   expect(answer).toContain("開始記録");
   expect(answer).not.toContain("了解: サイドだけで確認");
+  const excludedResponse = (
+    await client.chats.get({ id: parent.id })
+  ).messages.at(-1);
+  expect(
+    (excludedResponse?.metadata as ChatMessageMetadata | undefined)
+      ?.sideContextReceiptKeys,
+  ).toEqual([sideReceiptKey(started.data) ?? "missing"]);
+  expect(
+    (excludedResponse?.metadata as ChatMessageMetadata | undefined)
+      ?.sideContextReceiptKeys,
+  ).not.toContain(sideReceiptKey(result.data) ?? "missing");
   await send(client, branchId, "サイドの次の調査");
   await waitFor(async () => (await receipts(parent.id)).length === 3);
   await send(client, parent.id, "結果を含めて続けて");
   expect((await historyOf(client, parent.id)).at(-1)).toContain(
     "<branch-summary>\n了解: サイドの次の調査\n</branch-summary>",
   );
+  const latestReceipt = (await receipts(parent.id)).at(-1);
+  if (latestReceipt === undefined) throw new Error("結果がありません");
+  const deliveredResponse = (
+    await client.chats.get({ id: parent.id })
+  ).messages.at(-1);
+  expect(
+    (deliveredResponse?.metadata as ChatMessageMetadata | undefined)
+      ?.sideContextReceiptKeys,
+  ).toEqual([sideReceiptKey(latestReceipt.data) ?? "missing"]);
+  await client.chats.setSideChatReceiptIncluded({
+    id: parent.id,
+    messageId: latestReceipt.id,
+    includeInContext: false,
+  });
   await send(client, parent.id, "もう一度");
   expect((await historyOf(client, parent.id)).at(-1)).toBe("了解: もう一度");
+  const nextResponse = (await client.chats.get({ id: parent.id })).messages.at(
+    -1,
+  );
+  expect(
+    (nextResponse?.metadata as ChatMessageMetadata | undefined)
+      ?.sideContextReceiptKeys,
+  ).toEqual([]);
 });

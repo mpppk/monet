@@ -12,6 +12,8 @@ export const BranchSummaryItem = ({
   data,
   sourceLabel,
   delivered,
+  hasContextHistory = false,
+  hasRecordedContextHistory = false,
   onOpenSource,
   onArchive,
   onIncludeChange,
@@ -21,8 +23,11 @@ export const BranchSummaryItem = ({
   data: BranchSummaryData;
   /** 取り込み元の今の名前。取り込み元が無くなっていれば undefined（取り込んだときの名前を出す）。 */
   sourceLabel: string | undefined;
-  /** AI に渡したか（このあとに質問を送ったか）。 */
+  /** AI に渡したか。サイドチャットの記録は実際の入力に添えた記録で判定する。 */
   delivered: boolean;
+  /** 過去の送信はあるが、旧バージョンでは送信内容の記録が残っていない場合もある。 */
+  hasContextHistory?: boolean;
+  hasRecordedContextHistory?: boolean;
   /** 取り込み元の分岐を開く。開けなければ undefined。 */
   onOpenSource: (() => void) | undefined;
 }) => {
@@ -102,10 +107,18 @@ export const BranchSummaryItem = ({
           {data.includeInContext === false
             ? delivered
               ? "今後の引き継ぎから除外します。AIに渡した内容を取り消すには、手前から分岐してください。"
-              : "AIに渡さない設定です。"
+              : hasContextHistory
+                ? hasRecordedContextHistory
+                  ? "AIに渡していません。コンテキストから除外しています。"
+                  : "AIへの引き継ぎ対象外です。過去の引き継ぎ状況は記録されていません。"
+                : "AIに渡さない設定です。"
             : delivered
               ? "AI に渡しました。"
-              : "次にこの会話で送るときに、AI へ渡します。"}
+              : hasContextHistory
+                ? hasRecordedContextHistory
+                  ? "この記録はAIに渡していません。"
+                  : "過去のAIへの引き継ぎ状況は記録されていません。"
+                : "次にこの会話で送るときに、AI へ渡します。"}
         </span>
       </div>
     </section>

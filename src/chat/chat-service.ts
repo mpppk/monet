@@ -79,11 +79,11 @@ import {
   compactionBoundary,
   sessionBeforeCompaction,
 } from "./auto-compaction.ts";
-import { buildBranchTranscript } from "./branch-merge.ts";
+import { buildBranchTranscriptDetails } from "./branch-merge.ts";
 import {
   type BranchSummaryData,
   type MergeReceipt,
-  pendingContext,
+  pendingContextEntries,
 } from "./branch-summary.ts";
 import type { ChatRunner } from "./chat-runner.ts";
 import { CHROME_RETURN_TAB_INSTRUCTIONS } from "./chrome-return-tab.ts";
@@ -182,6 +182,8 @@ export type ChatMessageMetadata = {
   sideRecommendationActionId?: string;
   /** サイドチャットとして明示的に送信した最初の質問。 */
   sideDelivery?: boolean;
+  /** 実際にこの回答の入力へ添えたサイドチャット記録。空配列は添えなかったことの記録。 */
+  sideContextReceiptKeys?: string[];
   agent?: AgentId;
   /** 生成前に取得した作業ディレクトリのコミットと、実際に渡したタスク情報。 */
   evaluationContext?: { gitCommit: string | null; task: string };
@@ -336,19 +338,26 @@ const HANDOFF_PREFACES = {
 export const RESUME_FALLBACK_MESSAGE =
   "Claude Code のセッションをこの時点から再開できなかったため、monet に保存した会話の履歴を渡して新しいセッションで回答しています。Claude Desktop などで会話をコンパクションすると、それより前の回答からは再開できません。";
 
+type HandoffHistory = { text: string; sideReceiptKeys: string[] };
+
 const handoffHistory = (
   messages: readonly MessageRow[],
   reason: keyof typeof HANDOFF_PREFACES = "agent-switch",
-): string | undefined => {
-  const transcript = buildBranchTranscript(messages, { includeGemini: true });
-  return transcript === ""
+): HandoffHistory | undefined => {
+  const transcript = buildBranchTranscriptDetails(messages, {
+    includeGemini: true,
+  });
+  return transcript.text === ""
     ? undefined
-    : [
-        HANDOFF_PREFACES[reason],
-        "<monet-agent-history>",
-        transcript.replace(/<\/?monet-agent-history\b[^>]*>/gi, ""),
-        "</monet-agent-history>",
-      ].join("\n");
+    : {
+        text: [
+          HANDOFF_PREFACES[reason],
+          "<monet-agent-history>",
+          transcript.text.replace(/<\/?monet-agent-history\b[^>]*>/gi, ""),
+          "</monet-agent-history>",
+        ].join("\n"),
+        sideReceiptKeys: transcript.sideReceiptKeys,
+      };
 };
 
 const isInitMessage = (
@@ -788,7 +797,7 @@ export const createChatService = (deps: {
     resumeSessionAt?: string;
     forkSession?: boolean;
     compactAfter?: string;
-    handoff?: string | undefined;
+    handoff?: HandoffHistory | undefined;
     /**
      * resumeSessionAt がセッションの今の鎖に無いとき（Claude Desktop などでコンパクションした。#724）に
      * 引き継ぐ、monet に保存した再開位置までの会話。渡すと、再開する前に鎖にあるかを確かめ、
@@ -801,13 +810,16 @@ export const createChatService = (deps: {
   > =>
     registry.start(params.chatId, (signal) => {
       let failed = false;
+      let sideContextReceiptKeys: string[] | undefined;
+      let receivedProviderOutput = false;
+      let providerFinishSucceeded = false;
       let steering: SteeringInput | undefined;
       /** 実際に再開したセッションと位置（再開位置から再開できなければ、新しいセッションにする。#724）。 */
       let resume: {
         sessionId: string | null;
         resumeSessionAt?: string | undefined;
         forkSession?: boolean | undefined;
-        handoff?: string | undefined;
+        handoff?: HandoffHistory | undefined;
       } = params;
       /** この回答で Claude が Wiki に加えた変更のまとまり。 */
       const wikiBatchId = crypto.randomUUID();
@@ -906,24 +918,40 @@ export const createChatService = (deps: {
           // スラッシュコマンド（`/goal …` など）は、Claude Code が解釈できるようにそのまま送る（#198）
           const slashCommand = params.question.trimStart().startsWith("/");
           // 再開の可否が確定してから添える。履歴を引き継ぐ場合は、その中に同じ記録がある。
-          const content =
+          const pending =
             slashCommand ||
             resume.handoff !== undefined ||
             typeof params.content === "string"
+              ? []
+              : pendingContextEntries(params.resumeFallback?.history ?? []);
+          const content =
+            pending.length === 0 || typeof params.content === "string"
               ? params.content
               : [
-                  ...pendingContext(params.resumeFallback?.history ?? []).map(
-                    (text) => ({ type: "text" as const, text }),
-                  ),
+                  ...pending.map(({ text }) => ({
+                    type: "text" as const,
+                    text,
+                  })),
                   ...params.content,
                 ];
+          // 引き継ぐテキストと同じ判定で、実際の送信内容に含めた記録を識別する。
+          sideContextReceiptKeys = [
+            ...new Set([
+              ...(resume.handoff?.sideReceiptKeys ?? []),
+              ...pending.flatMap((entry) =>
+                entry.sideReceiptKey === undefined
+                  ? []
+                  : [entry.sideReceiptKey],
+              ),
+            ]),
+          ];
           const taskContext =
             slashCommand || params.taskId === null
               ? undefined
               : deps.taskContext?.(params.taskId);
           const context = slashCommand
             ? ""
-            : [resume.handoff, taskContext, params.context?.text]
+            : [resume.handoff?.text, taskContext, params.context?.text]
                 .filter((text) => text !== undefined && text.trim() !== "")
                 .join("\n\n");
           const subagents = new SubagentTracker();
@@ -977,7 +1005,7 @@ export const createChatService = (deps: {
                 CITATION_INSTRUCTIONS,
                 TASK_LINK_INSTRUCTIONS,
                 ...(slashCommand && resume.handoff !== undefined
-                  ? [resume.handoff]
+                  ? [resume.handoff.text]
                   : []),
                 ...(hooks === undefined
                   ? []
@@ -1041,6 +1069,14 @@ export const createChatService = (deps: {
               }
             },
             onChunk: ({ chunk }) => {
+              // 入力後の出力が返ったことを記録する（起動失敗や送信前中断を送信済みにしない）。
+              if (
+                chunk.type === "text-delta" ||
+                chunk.type === "reasoning-delta" ||
+                chunk.type === "tool-call" ||
+                chunk.type === "tool-input-start"
+              )
+                receivedProviderOutput = true;
               if (
                 waitingForRetry &&
                 (chunk.type === "text-delta" ||
@@ -1156,7 +1192,13 @@ export const createChatService = (deps: {
                 }
                 if (part.type === "finish") {
                   finishUsage = part.totalUsage;
+                  providerFinishSucceeded =
+                    !failed && !signal.aborted && part.finishReason !== "error";
                   return {
+                    ...(sideContextReceiptKeys === undefined ||
+                    (!providerFinishSucceeded && !receivedProviderOutput)
+                      ? {}
+                      : { sideContextReceiptKeys }),
                     usage: {
                       inputTokens: part.totalUsage.inputTokens,
                       outputTokens: part.totalUsage.outputTokens,
@@ -1236,6 +1278,10 @@ export const createChatService = (deps: {
               : undefined;
           const metadata = {
             ...responseMessage.metadata,
+            ...(sideContextReceiptKeys !== undefined &&
+            (receivedProviderOutput || (providerFinishSucceeded && !isAborted))
+              ? { sideContextReceiptKeys }
+              : {}),
             ...(conditions === undefined
               ? {}
               : { evaluationContext: conditions }),

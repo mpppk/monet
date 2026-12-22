@@ -44,6 +44,7 @@ import {
   branchSummaryOf,
   isBranchSummaryMessage,
   mergeReceiptOf,
+  sideReceiptKey,
 } from "../../chat/branch-summary.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
@@ -2983,6 +2984,23 @@ export const ChatView = ({
     const openSource = side
       ? onSelectBranch
       : (onOpenSideBranch ?? onSelectBranch);
+    const laterMessages = messages.slice(index + 1);
+    const firstQuestionIndex = laterMessages.findIndex(
+      (later) =>
+        later.role === "user" && !textOf(later).trimStart().startsWith("/"),
+    );
+    // 古いバージョンの最初の送信に記録がなければ、後の送信に記録があっても
+    // このカードが過去に渡っていないとは断定できない。
+    const firstAnswerRange =
+      firstQuestionIndex < 0 ? [] : laterMessages.slice(firstQuestionIndex + 1);
+    const nextQuestionIndex = firstAnswerRange.findIndex(
+      (later) => later.role === "user",
+    );
+    const firstTurn =
+      nextQuestionIndex < 0
+        ? firstAnswerRange
+        : firstAnswerRange.slice(0, nextQuestionIndex);
+    const receiptKey = sideReceiptKey(data);
     return (
       <BranchSummaryItem
         data={data}
@@ -3021,13 +3039,23 @@ export const ChatView = ({
             : undefined
         }
         sourceLabel={source === undefined ? undefined : branchLabel(source)}
-        delivered={messages
-          .slice(index + 1)
-          .some(
-            (later) =>
-              later.role === "user" &&
-              !textOf(later).trimStart().startsWith("/"),
-          )}
+        delivered={
+          receiptKey === undefined
+            ? firstQuestionIndex >= 0
+            : laterMessages.some(
+                (later) =>
+                  later.metadata?.sideContextReceiptKeys?.includes(
+                    receiptKey,
+                  ) === true,
+              )
+        }
+        hasContextHistory={receiptKey !== undefined && firstQuestionIndex >= 0}
+        hasRecordedContextHistory={
+          receiptKey !== undefined &&
+          firstTurn.some(
+            (later) => later.metadata?.sideContextReceiptKeys !== undefined,
+          )
+        }
         onOpenSource={
           openSource === undefined ||
           branchFrom !== undefined ||
