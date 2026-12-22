@@ -586,7 +586,7 @@ export const WikiPageContent = ({
       />
       {scope && (
         <VisualizationLibrary
-          key={page.id}
+          key={`visualizations-${page.id}`}
           scope={{
             api: scope.api,
             noteId: page.id,
@@ -595,6 +595,7 @@ export const WikiPageContent = ({
             environmentWiki: scope.environmentWiki,
           }}
           canExport
+          onImported={onSectionUpdated}
         />
       )}
       {page.body.trim() === "" ? (

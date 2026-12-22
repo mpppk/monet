@@ -2,7 +2,6 @@ import {
   AlertCircle,
   Archive,
   ArchiveRestore,
-  ArrowLeft,
   BookOpen,
   Boxes,
   CalendarClock,
@@ -649,6 +648,7 @@ export const Sidebar = ({
   graphSlotRef,
   canShowGraph = false,
   onOpenGraph,
+  onCloseGraph,
 }: {
   id?: string;
   /** 畳んでいるか（⌘B）。畳んでも状態（検索・開閉）は保つ。 */
@@ -778,6 +778,7 @@ export const Sidebar = ({
   canShowGraph?: boolean | undefined;
   /** 左ペインのボタンから分岐・経路グラフへ切り替える（#863）。 */
   onOpenGraph?: (() => void) | undefined;
+  onCloseGraph: () => void;
 }) => {
   const [deleting, setDeleting] = useState<ChatDto>();
   // スレッドのキャッシュの印（#515）および時刻ベースの絞り込み（#443・#856）に使う現在時刻。
@@ -1723,35 +1724,188 @@ export const Sidebar = ({
       className="flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground [&[hidden]]:hidden"
       style={width === undefined ? undefined : { width }}
     >
+      <header
+        className="relative flex shrink-0 items-center gap-1 p-2"
+        data-sidebar-view-header
+      >
+        <div
+          className={cn(
+            "flex items-center",
+            (evaluation || graphOpen) && "hidden",
+          )}
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="新しいタスク"
+            title="新しいタスク"
+            onClick={() => setTaskDialog({ kind: "create" })}
+          >
+            <FolderPlus />
+          </Button>
+          <Button
+            ref={searchButton}
+            variant={searchOpen ? "secondary" : "ghost"}
+            size="icon"
+            className="size-7"
+            aria-label="検索"
+            title="スレッド・タスク・ノートを検索"
+            aria-expanded={searchOpen}
+            aria-controls={searchOpen ? searchId : undefined}
+            // 開いているときは、押しても検索欄からフォーカスを外さない（外れると先に閉じてしまう）
+            onMouseDown={(event) => {
+              if (searchOpen) event.preventDefault();
+            }}
+            onClick={() =>
+              searchOpen ? closeSearch(false) : setSearchOpen(true)
+            }
+          >
+            <Search />
+          </Button>
+          <ThreadFilterPanel
+            state={filterState}
+            environments={environments}
+            onChange={changeFilter}
+          />
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {/* biome-ignore lint/a11y/useSemanticElements: 左ペインの表示を切り替えるボタン群 */}
+          <div
+            role="group"
+            aria-label="左ペインの表示"
+            className="flex shrink-0 items-center rounded-md bg-muted p-0.5"
+          >
+            <Button
+              variant={!evaluation && !graphOpen ? "secondary" : "ghost"}
+              size="icon"
+              className="size-7 aria-pressed:bg-background aria-pressed:shadow-sm"
+              aria-label="タスク一覧に切り替え"
+              title="タスク一覧"
+              aria-pressed={!evaluation && !graphOpen}
+              onClick={() => {
+                if (graphOpen || evaluation) onCloseGraph();
+                evaluation?.leave();
+              }}
+            >
+              <LayoutList />
+            </Button>
+            <span
+              className="flex"
+              title={
+                evaluation
+                  ? !evaluation.graph
+                    ? "分岐・経路グラフを表示できる会話を開いてください"
+                    : undefined
+                  : !canShowGraph
+                    ? "分岐・経路グラフを表示できる会話・ノートを開いてください"
+                    : undefined
+              }
+            >
+              <Button
+                variant={!evaluation && graphOpen ? "secondary" : "ghost"}
+                size="icon"
+                className="size-7 aria-pressed:bg-background aria-pressed:shadow-sm"
+                aria-label="分岐・経路グラフに切り替え"
+                title="分岐・経路グラフ"
+                aria-pressed={!evaluation && graphOpen}
+                disabled={
+                  evaluation
+                    ? evaluation.graph === undefined
+                    : !canShowGraph || onOpenGraph === undefined
+                }
+                onClick={() => {
+                  if (evaluation) evaluation.graph?.();
+                  else if (!graphOpen) onOpenGraph?.();
+                }}
+              >
+                <Network />
+              </Button>
+            </span>
+            <Button
+              variant={evaluation ? "secondary" : "ghost"}
+              size="icon"
+              className="size-7 aria-pressed:bg-background aria-pressed:shadow-sm"
+              aria-label="評価に切り替え"
+              title="評価"
+              aria-pressed={evaluation !== undefined}
+              onClick={() => {
+                if (!evaluation) onOpenEvaluationSets();
+              }}
+            >
+              <FlaskConical />
+            </Button>
+          </div>
+          <DropdownMenu
+            label="設定"
+            icon={<Settings />}
+            align="end"
+            triggerClassName="size-7"
+            items={[
+              {
+                label: "評価セット",
+                icon: <LayoutList />,
+                onSelect: onOpenEvaluationSets,
+              },
+              {
+                label: "環境一覧",
+                icon: <Boxes />,
+                onSelect: () => {
+                  environmentReturnFocus.current = null;
+                  setEnvironmentListOpen(true);
+                },
+              },
+              {
+                label: "一般",
+                icon: <SlidersHorizontal />,
+                onSelect: onOpenGeneralSettings,
+                separatorBefore: true,
+              },
+              ...(typeof location !== "undefined" &&
+              location.protocol === "http:"
+                ? [
+                    {
+                      label: "モバイルアクセス",
+                      icon: <Smartphone />,
+                      onSelect: onOpenMobile,
+                    },
+                  ]
+                : []),
+              {
+                label: "ルーティン",
+                icon: <CalendarClock aria-hidden />,
+                onSelect: () => onOpenRoutines(),
+              },
+              {
+                label: "タグ",
+                icon: <Tag />,
+                onSelect: onOpenTagSettings,
+              },
+              {
+                label: "使用量",
+                icon: <ChartColumn />,
+                onSelect: onOpenUsage,
+              },
+              ...(onOpenRecommendationFeedback === undefined
+                ? []
+                : [
+                    {
+                      label: "推奨アクションのフィードバック",
+                      icon: <MessageSquareText />,
+                      onSelect: onOpenRecommendationFeedback,
+                    },
+                  ]),
+            ]}
+          />
+        </div>
+      </header>
       <div
         ref={graphSlotRef}
         className={graphOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}
       />
       {evaluation && (
         <nav aria-label="評価" className="flex flex-col gap-1 p-2">
-          <div className="flex items-center gap-1 mb-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="スレッド一覧に戻る"
-              title="スレッド一覧に戻る"
-              onClick={evaluation.leave}
-            >
-              <ArrowLeft />
-            </Button>
-            <h2 className="flex-1 text-sm font-semibold">評価</h2>
-            {evaluation.graph && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="分岐・経路グラフに切り替え"
-                title="分岐・経路グラフに切り替え"
-                onClick={evaluation.graph}
-              >
-                <Network />
-              </Button>
-            )}
-          </div>
+          <h2 className="mb-2 text-sm font-semibold">評価</h2>
           <Button
             variant={
               !evaluation.results &&
@@ -1807,123 +1961,6 @@ export const Sidebar = ({
           graphOpen || evaluation ? "hidden" : "flex min-h-0 flex-1 flex-col"
         }
       >
-        <div className="relative flex items-center p-2">
-          <div className="flex items-center">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="新しいタスク"
-              title="新しいタスク"
-              onClick={() => setTaskDialog({ kind: "create" })}
-            >
-              <FolderPlus />
-            </Button>
-            <Button
-              ref={searchButton}
-              variant={searchOpen ? "secondary" : "ghost"}
-              size="icon"
-              aria-label="検索"
-              title="スレッド・タスク・ノートを検索"
-              aria-expanded={searchOpen}
-              aria-controls={searchOpen ? searchId : undefined}
-              // 開いているときは、押しても検索欄からフォーカスを外さない（外れると先に閉じてしまう）
-              onMouseDown={(event) => {
-                if (searchOpen) event.preventDefault();
-              }}
-              onClick={() =>
-                searchOpen ? closeSearch(false) : setSearchOpen(true)
-              }
-            >
-              <Search />
-            </Button>
-            <ThreadFilterPanel
-              state={filterState}
-              environments={environments}
-              onChange={changeFilter}
-            />
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="評価に切り替え"
-              title="評価に切り替え"
-              onClick={onOpenEvaluationSets}
-            >
-              <FlaskConical />
-            </Button>
-            {canShowGraph && onOpenGraph !== undefined && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="分岐・経路グラフに切り替え"
-                title="分岐・経路グラフに切り替え"
-                onClick={onOpenGraph}
-              >
-                <Network />
-              </Button>
-            )}
-            <DropdownMenu
-              label="設定"
-              icon={<Settings />}
-              align="start"
-              triggerClassName="size-9"
-              items={[
-                {
-                  label: "評価セット",
-                  icon: <LayoutList />,
-                  onSelect: onOpenEvaluationSets,
-                },
-                {
-                  label: "環境一覧",
-                  icon: <Boxes />,
-                  onSelect: () => {
-                    environmentReturnFocus.current = null;
-                    setEnvironmentListOpen(true);
-                  },
-                },
-                {
-                  label: "一般",
-                  icon: <SlidersHorizontal />,
-                  onSelect: onOpenGeneralSettings,
-                  separatorBefore: true,
-                },
-                ...(typeof location !== "undefined" &&
-                location.protocol === "http:"
-                  ? [
-                      {
-                        label: "モバイルアクセス",
-                        icon: <Smartphone />,
-                        onSelect: onOpenMobile,
-                      },
-                    ]
-                  : []),
-                {
-                  label: "ルーティン",
-                  icon: <CalendarClock aria-hidden />,
-                  onSelect: () => onOpenRoutines(),
-                },
-                {
-                  label: "タグ",
-                  icon: <Tag />,
-                  onSelect: onOpenTagSettings,
-                },
-                {
-                  label: "使用量",
-                  icon: <ChartColumn />,
-                  onSelect: onOpenUsage,
-                },
-                ...(onOpenRecommendationFeedback === undefined
-                  ? []
-                  : [
-                      {
-                        label: "推奨アクションのフィードバック",
-                        icon: <MessageSquareText />,
-                        onSelect: onOpenRecommendationFeedback,
-                      },
-                    ]),
-              ]}
-            />
-          </div>
-        </div>
         {searchOpen && (
           <SearchBox
             id={searchId}

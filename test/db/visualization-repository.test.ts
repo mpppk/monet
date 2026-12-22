@@ -12,6 +12,10 @@ import {
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import {
+  parseVisualizationExportZip,
+  visualizationExportZip,
+} from "../../src/wiki/visualization-export.ts";
+import {
   parseVisualizationReference,
   visualizationImages,
   visualizationMarkdown,
@@ -140,4 +144,225 @@ test("図のリソースと版はデータベースを閉じて再び開いて�
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("ZIP復元は新規DBで元IDと疎な固定版を保持し、別Wiki衝突は remap、既存本文と同一図を守る", () => {
+  const first = unwrap(openDatabase(":memory:"));
+  const source = createWikiRepository(first.db);
+  const tasks = createTaskRepository(first.db);
+  const sourceWiki = unwrap(
+    requireWikiId(unwrap(tasks.createTask({ name: "source" }))),
+  );
+  const chart = unwrap(source.createVisualization(sourceWiki, data));
+  unwrap(
+    source.updateVisualization(sourceWiki, chart.id, 1, {
+      ...data,
+      title: "中間",
+    }),
+  );
+  unwrap(
+    source.updateVisualization(sourceWiki, chart.id, 2, {
+      ...data,
+      title: "新版",
+    }),
+  );
+  const body = [
+    visualizationMarkdown("初版", chart.id, 1),
+    visualizationMarkdown("最新版", chart.id),
+  ].join("\n\n");
+  const output = unwrap(source.exportVisualizations(sourceWiki, body));
+  expect(output.visualizations.map((row) => row.revision)).toEqual([1, 3]);
+  const bundle = parseVisualizationExportZip(visualizationExportZip(output));
+  const otherWiki = unwrap(
+    source.ensureTaskScopeWiki(unwrap(tasks.createTask({ name: "target" })).id),
+  );
+  const target = unwrap(
+    source.createPage({
+      wikiId: otherWiki,
+      title: "対象",
+      aliases: [],
+      body: "既存本文",
+    }),
+  );
+  const preview = unwrap(
+    source.previewVisualizationImport(otherWiki, target.id, bundle),
+  );
+  expect(preview).toMatchObject({ created: 1, reused: 0, revisions: 2 });
+  unwrap(
+    source.updatePage(target.id, {
+      title: target.title,
+      aliases: [],
+      body: "新しい既存本文",
+    }),
+  );
+  expect(
+    Result.isFailure(
+      source.importVisualizationBundle(
+        otherWiki,
+        target.id,
+        bundle,
+        preview.expectedUpdatedAt,
+      ),
+    ),
+  ).toBe(true);
+  expect(unwrap(source.listVisualizations(otherWiki))).toEqual([]);
+  const updatedPreview = unwrap(
+    source.previewVisualizationImport(otherWiki, target.id, bundle),
+  );
+  const imported = unwrap(
+    source.importVisualizationBundle(
+      otherWiki,
+      target.id,
+      bundle,
+      updatedPreview.expectedUpdatedAt,
+    ),
+  );
+  expect(imported.page.body.startsWith("新しい既存本文")).toBe(true);
+  const refs = visualizationImages(imported.page.body);
+  expect(refs.map((row) => row.revision)).toEqual([1, 3]);
+  const id = refs[0]?.id;
+  if (!id) throw Error("no chart");
+  expect(id).not.toBe(chart.id);
+  expect(refs[1]?.id).toBe(id);
+  expect(unwrap(source.getVisualization(otherWiki, id, 1)).data.title).toBe(
+    "売上",
+  );
+  expect(unwrap(source.getVisualization(otherWiki, id, 3)).data.title).toBe(
+    "新版",
+  );
+  expect(Result.isFailure(source.getVisualization(otherWiki, id, 2))).toBe(
+    true,
+  );
+  expect(Result.isFailure(source.getVisualization(otherWiki, chart.id))).toBe(
+    true,
+  );
+  expect(unwrap(source.getVisualization(sourceWiki, chart.id)).data.title).toBe(
+    "新版",
+  );
+  const sameNote = unwrap(
+    source.createPage({
+      wikiId: sourceWiki,
+      title: "同じWiki",
+      aliases: [],
+      body: "",
+    }),
+  );
+  const samePreview = unwrap(
+    source.previewVisualizationImport(sourceWiki, sameNote.id, bundle),
+  );
+  expect(samePreview).toMatchObject({ created: 0, reused: 1, revisions: 2 });
+  const same = unwrap(
+    source.importVisualizationBundle(
+      sourceWiki,
+      sameNote.id,
+      bundle,
+      samePreview.expectedUpdatedAt,
+    ),
+  );
+  expect(visualizationImages(same.page.body).map((r) => r.id)).toEqual([
+    chart.id,
+    chart.id,
+  ]);
+
+  const fresh = unwrap(openDatabase(":memory:"));
+  const freshRepo = createWikiRepository(fresh.db);
+  const freshWiki = unwrap(
+    requireWikiId(
+      unwrap(createTaskRepository(fresh.db).createTask({ name: "fresh" })),
+    ),
+  );
+  const freshNote = unwrap(
+    freshRepo.createPage({
+      wikiId: freshWiki,
+      title: "復元",
+      aliases: [],
+      body: "",
+    }),
+  );
+  const freshPreview = unwrap(
+    freshRepo.previewVisualizationImport(freshWiki, freshNote.id, bundle),
+  );
+  const restored = unwrap(
+    freshRepo.importVisualizationBundle(
+      freshWiki,
+      freshNote.id,
+      bundle,
+      freshPreview.expectedUpdatedAt,
+    ),
+  );
+  expect(restored.page.body).toBe(bundle.markdown);
+  expect(
+    unwrap(freshRepo.getVisualization(freshWiki, chart.id, 1)).data.title,
+  ).toBe("売上");
+  expect(unwrap(freshRepo.getVisualization(freshWiki, chart.id)).revision).toBe(
+    3,
+  );
+  unwrap(
+    freshRepo.updateVisualization(freshWiki, chart.id, 3, {
+      ...data,
+      title: "さらに新版",
+    }),
+  );
+  expect(
+    unwrap(freshRepo.getVisualization(freshWiki, chart.id, 3)).data.title,
+  ).toBe("新版");
+  expect(
+    visualizationImages(unwrap(freshRepo.getPage(freshNote.id)).body).map(
+      (r) => r.revision,
+    ),
+  ).toEqual([1, 3]);
+
+  const colliding = {
+    ...bundle,
+    visualizations: bundle.visualizations.map((row) => ({
+      ...row,
+      data: { ...row.data, title: "違うデータ" },
+    })),
+  };
+  const another = unwrap(
+    freshRepo.createPage({
+      wikiId: freshWiki,
+      title: "collision",
+      aliases: [],
+      body: "",
+    }),
+  );
+  const collisionPreview = unwrap(
+    freshRepo.previewVisualizationImport(freshWiki, another.id, colliding),
+  );
+  const remapped = unwrap(
+    freshRepo.importVisualizationBundle(
+      freshWiki,
+      another.id,
+      colliding,
+      collisionPreview.expectedUpdatedAt,
+    ),
+  );
+  expect(visualizationImages(remapped.page.body)[0]?.id).not.toBe(chart.id);
+  expect(
+    unwrap(freshRepo.getVisualization(freshWiki, chart.id, 3)).data.title,
+  ).toBe("新版");
+
+  const huge = unwrap(
+    freshRepo.createPage({
+      wikiId: freshWiki,
+      title: "large",
+      aliases: [],
+      body: "x".repeat(100_000),
+    }),
+  );
+  const before = unwrap(freshRepo.listVisualizations(freshWiki)).length;
+  expect(
+    Result.isFailure(
+      freshRepo.importVisualizationBundle(
+        freshWiki,
+        huge.id,
+        colliding,
+        huge.updatedAt.getTime(),
+      ),
+    ),
+  ).toBe(true);
+  expect(unwrap(freshRepo.listVisualizations(freshWiki))).toHaveLength(before);
+  first.sqlite.close();
+  fresh.sqlite.close();
 });

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { eventIterator, ORPCError, os } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
@@ -214,6 +214,10 @@ import type { RelationGraphService } from "./wiki/relation-graph-service.ts";
 import { noteHeadings } from "./wiki/sections.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
 import { type SessionWikiNote, wikiUsesOf } from "./wiki/usage.ts";
+import {
+  type VisualizationExport,
+  visualizationBundleSchema,
+} from "./wiki/visualization-export.ts";
 import {
   visualizationImages,
   visualizationMarkdown,
@@ -1551,6 +1555,8 @@ const visualizationTarget = relationScope.extend({ id: z.string().uuid() });
 const visualizationRevision = visualizationTarget.extend({
   revision: z.number().int().positive().optional(),
 });
+const visualizationImportDigest = (bundle: VisualizationExport) =>
+  createHash("sha256").update(JSON.stringify(bundle)).digest("hex");
 const visualizationWiki = async (
   context: RouterContext,
   input: z.infer<typeof relationScope>,
@@ -2844,6 +2850,48 @@ export const router = {
           ),
           ERROR_CODES,
         );
+      }),
+    previewImport: base
+      .input(relationScope.extend({ bundle: visualizationBundleSchema }))
+      .handler(async ({ context, input }) => {
+        const page = await visualizationWiki(context, input);
+        const preview = await unwrapForOrpc(
+          context.wiki.previewVisualizationImport(
+            page.wikiId,
+            page.id,
+            input.bundle,
+          ),
+          ERROR_CODES,
+        );
+        return { ...preview, digest: visualizationImportDigest(input.bundle) };
+      }),
+    importBundle: base
+      .input(
+        relationScope.extend({
+          bundle: visualizationBundleSchema,
+          expectedUpdatedAt: z.number().int().nonnegative(),
+          digest: z.string().regex(/^[a-f0-9]{64}$/u),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const page = await visualizationWiki(context, input);
+        if (input.digest !== visualizationImportDigest(input.bundle))
+          throw new ORPCError("BAD_REQUEST", {
+            message: "復元内容が変わりました。もう一度プレビューしてください。",
+          });
+        const result = await unwrapForOrpc(
+          context.wiki.importVisualizationBundle(
+            page.wikiId,
+            page.id,
+            input.bundle,
+            input.expectedUpdatedAt,
+          ),
+          ERROR_CODES,
+        );
+        return {
+          ...result,
+          page: toWikiPageDto(result.page, page.scope, page.wikiKind),
+        };
       }),
     export: base.input(relationScope).handler(async ({ context, input }) => {
       const page = await visualizationWiki(context, input);

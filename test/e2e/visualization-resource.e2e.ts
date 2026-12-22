@@ -134,3 +134,111 @@ test("図の保存・複数ノート・固定版・見たまま編集 (#1007)", 
     page.getByRole("figure", { name: "月ごとの集計" }),
   ).toBeVisible();
 });
+
+test("図を含むノートZIPを別Wikiに復元し、プレビューと固定版を保持する (#1007)", async ({
+  page,
+}, info) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  const source = await api<{ id: string }>(page, "tasks/create", {
+    name: "移行元",
+  });
+  const target = await api<{ id: string }>(page, "tasks/create", {
+    name: "移行先",
+  });
+  const from = await api<{ id: string }>(page, "wiki/create", {
+    taskId: source.id,
+    title: "元資料",
+    aliases: [],
+    body: "",
+  });
+  const to = await api<{ id: string }>(page, "wiki/create", {
+    taskId: target.id,
+    title: "復元先",
+    aliases: [],
+    body: "既存の本文を保持",
+  });
+  const scope = { taskId: source.id, noteId: from.id };
+  const data = {
+    kind: "line",
+    title: "初版の図",
+    categories: ["A", "B"],
+    series: [{ name: "A", values: [1, 2] }],
+  };
+  const chart = await api<{ id: string }>(page, "visualization/create", {
+    ...scope,
+    data,
+  });
+  await api(page, "visualization/update", {
+    ...scope,
+    id: chart.id,
+    expectedRevision: 1,
+    data: { ...data, title: "中間の図" },
+  });
+  await api(page, "visualization/update", {
+    ...scope,
+    id: chart.id,
+    expectedRevision: 2,
+    data: {
+      ...data,
+      title: "最新版の図",
+      series: [{ name: "A", values: [4, 5] }],
+    },
+  });
+  await api(page, "wiki/update", {
+    id: from.id,
+    title: "元資料",
+    aliases: [],
+    body: `移行内容\n\n![初版](monet:visualization/${chart.id}?revision=1)\n\n![最新版](monet:visualization/${chart.id})`,
+  });
+  await page.goto(`/t/${source.id}/wiki/${from.id}#token=e2e-token`);
+  await expect(page.getByRole("figure", { name: "最新版の図" })).toBeVisible();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "図を含めて書き出す" }).click();
+  const file = await (await downloading).path();
+  if (!file) throw Error("ZIPを取得できません");
+  await page.goto(`/t/${target.id}/wiki/${to.id}#token=e2e-token`);
+  await page.getByRole("button", { name: "ZIPから図とノートを復元" }).click();
+  const chooser = page.getByLabel("図のZIPを選択");
+  await chooser.setInputFiles(file);
+  const preview = page.getByRole("region", { name: "復元のプレビュー" });
+  await expect(preview).toContainText("新規の図 1 件");
+  await expect(preview).toContainText("参照版 2 件");
+  await preview.getByRole("button", { name: "キャンセル" }).click();
+  expect(
+    (await api<{ body: string }>(page, "wiki/get", { id: to.id })).body,
+  ).toBe("既存の本文を保持");
+  await chooser.setInputFiles(file);
+  await expect(preview).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("visualization-restore-preview.png"),
+  });
+  await preview
+    .getByRole("button", { name: "復元を確定（末尾に追記）" })
+    .click();
+  await expect(page.getByRole("figure", { name: "初版の図" })).toBeVisible();
+  await expect(page.getByRole("figure", { name: "最新版の図" })).toBeVisible();
+  await expect(page.getByText("既存の本文を保持")).toBeVisible();
+  const restored = await api<{ body: string }>(page, "wiki/get", { id: to.id });
+  expect(restored.body).not.toContain(chart.id);
+  expect(restored.body).toContain("?revision=1");
+  expect(restored.body).toContain("?revision=3");
+  const imported = /monet:visualization\/([\da-f-]+)/.exec(restored.body)?.[1];
+  if (!imported) throw Error("復元IDを取得できません");
+  const targetScope = { taskId: target.id, noteId: to.id };
+  await api(page, "visualization/update", {
+    ...targetScope,
+    id: imported,
+    expectedRevision: 3,
+    data: { ...data, title: "復元後の新版" },
+  });
+  await page.reload();
+  await expect(page.getByRole("figure", { name: "初版の図" })).toBeVisible();
+  await expect(page.getByRole("figure", { name: "最新版の図" })).toBeVisible();
+  await expect(page.getByRole("figure", { name: "復元後の新版" })).toHaveCount(
+    0,
+  );
+  await page.screenshot({
+    path: info.outputPath("visualization-restored.png"),
+  });
+});
