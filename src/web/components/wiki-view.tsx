@@ -1390,6 +1390,14 @@ export const WikiView = ({
                   onRememberConversation={(id) =>
                     stack.rememberConversation(column.key, id)
                   }
+                  onBranchCreated={(id) =>
+                    openColumn(
+                      [wikiChatIdentity(taskId, column.pageId, id)],
+                      { kind: "chat", pageId: column.pageId, chatId: id },
+                      column.key,
+                      { origin: null },
+                    )
+                  }
                   composerFocusRequest={
                     composerFocus?.key === column.key
                       ? composerFocus.request

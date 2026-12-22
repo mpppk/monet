@@ -5530,32 +5530,50 @@ test("回答を引用して質問するとき、メイン・サイドチャッ�
     side.getByText("サイドの続き", { exact: true }).first(),
   ).toBeVisible();
 
-  // 送ると、初めて新しい会話ができ、サイドチャットはその会話を開く
+  // 新しい会話ができ、元のサイドチャットを保持したまま子カラムを開く（#1074）
   await sideAnswer();
   await askSelectionIn(side, "別の会話に分岐して質問");
   await expect(branchNotice).toBeVisible();
   await page.keyboard.type("分岐した質問");
   await sideInput.press("Enter");
+  await expect(side).toHaveCount(2);
+  const parent = side.first();
+  const child = side.last();
   await expect(
-    side.getByText("分岐した質問", { exact: true }).first(),
+    child.getByText("分岐した質問", { exact: true }).first(),
   ).toBeVisible();
-  await sideIdle();
-  await expect(side.getByText("サイドの続き", { exact: true })).toHaveCount(0);
+  await expect(
+    child.getByRole("button", { name: "送信", exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    parent.getByText("サイドの続き", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(child.getByText("サイドの続き", { exact: true })).toHaveCount(0);
   await branches.expectCount(3);
 
-  // サイドの回答全体からも同じカラムで分岐できる（#826）。
-  const fork = side.getByRole("button", { name: "ここから分岐", exact: true });
+  // サイドの回答全体からも新しい子カラムへ分岐できる（#826）。
+  const fork = child.getByRole("button", { name: "ここから分岐", exact: true });
   await expect(fork).toBeEnabled();
-  await side
+  await child
     .getByRole("button", { name: "回答を閉じる", exact: true })
     .last()
     .click();
   await fork.click();
-  await expect(branchNotice).toBeVisible();
-  await sideInput.fill("回答全体からの質問");
-  await sideInput.press("Enter");
-  await expect(side.getByText("了解: 回答全体からの質問")).toBeVisible();
-  await expect(side).toHaveCount(1);
+  await expect(
+    child.getByText(
+      "この回答の続きとして分岐します。入力欄から送信すると、同じスレッドに新しい会話ができます。",
+    ),
+  ).toBeVisible();
+  const childInput = child.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await childInput.fill("回答全体からの質問");
+  await childInput.press("Enter");
+  await expect(side).toHaveCount(3);
+  await expect(side.last().getByText("了解: 回答全体からの質問")).toBeVisible();
+  await expect(
+    side.nth(1).getByText("分岐した質問", { exact: true }).first(),
+  ).toBeVisible();
   await branches.expectCount(4);
 
   // 分岐元の会話は、会話の切り替えから再び開ける
