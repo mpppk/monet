@@ -116,3 +116,34 @@ export const isNewUnassignedThreadShortcut = (
   }
   return true;
 };
+
+/** ノートの閲覧・編集切替（#1076）。Mod+E は見たまま編集のインラインコードに使われる。 */
+export const NOTE_MODE_SHORTCUT = USE_COMMAND_SHORTCUT ? "⌘⇧E" : "Ctrl+Shift+E";
+
+export const isNoteModeShortcut = (
+  event: {
+    key: string;
+    metaKey: boolean;
+    ctrlKey: boolean;
+    shiftKey: boolean;
+    altKey: boolean;
+    isComposing: boolean;
+    keyCode?: number | undefined;
+    repeat?: boolean | undefined;
+    defaultPrevented?: boolean | undefined;
+  },
+  options: {
+    dialogOpen: boolean;
+    editingOutsideNote: boolean;
+  },
+): boolean =>
+  !options.dialogOpen &&
+  !options.editingOutsideNote &&
+  !event.isComposing &&
+  event.keyCode !== 229 &&
+  !event.repeat &&
+  !event.defaultPrevented &&
+  hasShortcutModifier(event) &&
+  event.shiftKey &&
+  !event.altKey &&
+  event.key.toLowerCase() === "e";

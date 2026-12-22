@@ -27,6 +27,7 @@ import { unreadBranchOf } from "../lib/unread.ts";
 import {
   openedWikiChatId,
   wikiChatIdentity,
+  wikiConversationFromGroups,
 } from "../lib/wiki-conversations.ts";
 import { ChatStatusBadge, SidebarActivityDot } from "./chat-status-badge.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
@@ -576,6 +577,19 @@ export const TaskOverview = ({
                   onRememberConversation={(id) =>
                     stack.rememberConversation(column.key, id)
                   }
+                  onBranchCreated={(id) =>
+                    stack.open(
+                      [wikiChatIdentity(task.id, column.pageId, id)],
+                      {
+                        kind: "chat",
+                        pageId: column.pageId,
+                        title: column.title,
+                        chatId: id,
+                      },
+                      column.key,
+                      { origin: null },
+                    )
+                  }
                   request={{
                     kind: "wiki",
                     taskId: task.id,
@@ -623,6 +637,7 @@ export const TaskOverview = ({
                   return (
                     <WikiPane
                       api={api}
+                      chatById={(id) => wikiConversationFromGroups(threads, id)}
                       taskId={task.id}
                       taskWikiId={task.wikiId}
                       pageId={column.pageId}

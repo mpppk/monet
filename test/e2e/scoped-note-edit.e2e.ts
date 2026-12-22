@@ -1,4 +1,5 @@
 import { expect, type Locator, test } from "./fixtures.ts";
+import { returnPopupToOpener } from "./popup-return.ts";
 
 const selectTextIn = async (container: Locator, text: string) => {
   await container.evaluate((el, needle) => {
@@ -98,9 +99,7 @@ test("タスク限定ノートとスレッド限定ノートをサイドパネ�
   await expect(
     noteWindow.getByText("初期のタスク限定本文です。"),
   ).toBeVisible();
-  await noteWindow
-    .getByRole("button", { name: "元のウィンドウに戻す" })
-    .click();
+  await returnPopupToOpener(noteWindow);
   await expect.poll(() => noteWindow.isClosed()).toBe(true);
 
   // 閲覧に戻る前に自動保存される

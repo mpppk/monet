@@ -3,6 +3,8 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { WikiPageDto } from "../../router.ts";
 import { useNoteModeTarget } from "../lib/note-mode.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { NOTE_MODE_SHORTCUT } from "../lib/shortcut.ts";
+import { useColumnDocument } from "./column-window.tsx";
 import { NoteEditor } from "./note-editor.tsx";
 import { Button } from "./ui/button.tsx";
 import {
@@ -18,7 +20,7 @@ export const NoteModes = ({
   toggle: (fromPalette?: boolean) => void;
 }) => (
   <fieldset
-    ref={useNoteModeTarget({ editing, toggle })}
+    ref={useNoteModeTarget({ editing, toggle }, useColumnDocument())}
     aria-label="ノートの表示モード"
     className="inline-flex rounded-md border p-0.5"
   >
@@ -34,7 +36,7 @@ export const NoteModes = ({
         variant={selected ? "secondary" : "ghost"}
         size="icon"
         className="size-7"
-        title={name}
+        title={`${name}（${NOTE_MODE_SHORTCUT} で切替）`}
         aria-label={name}
         aria-pressed={selected}
         onClick={selected ? undefined : () => toggle()}

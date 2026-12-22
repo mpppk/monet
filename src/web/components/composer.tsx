@@ -865,7 +865,8 @@ export const Composer = ({
           }
           rows={1}
           value={input}
-          readOnly={runningCommand || openingGemini}
+          // 送信処理中の古い入力欄に追記して消えることを防ぐ。
+          readOnly={pending || runningCommand || openingGemini}
           onChange={(event) => {
             setInput(event.target.value);
             setCursor(event.target.selectionStart ?? event.target.value.length);

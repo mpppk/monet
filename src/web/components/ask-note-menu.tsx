@@ -1,5 +1,8 @@
 import {
+  ArrowLeft,
+  ChevronRight,
   GitBranch,
+  History,
   MessageCircle,
   MessageSquarePlus,
   Sparkles,
@@ -26,7 +29,11 @@ export type AskNoteActions = {
   /** ノートを参照する新しいチャット（サイドチャット）を開く。 */
   onAskNew?: (() => void) | undefined;
   continueActions?:
-    | readonly { label: string; onSelect: () => void }[]
+    | readonly { id?: string; label: string; onSelect: () => void }[]
+    | undefined;
+  /** 現在開いている会話に絞らない全質問履歴（#1083）。 */
+  historyActions?:
+    | readonly { id: string; label: string; onSelect: () => void }[]
     | undefined;
   /** ノートの参照を開いた元の会話の末尾に続ける入力欄を開く。 */
   onAskAppend?: (() => void) | undefined;
@@ -43,16 +50,19 @@ export const hasAskNoteActions = (
   actions !== undefined &&
   (actions.onAskNew !== undefined ||
     (actions.continueActions?.length ?? 0) > 0 ||
+    (actions.historyActions?.length ?? 0) > 0 ||
     actions.onAskAppend !== undefined ||
     actions.onAskBranch !== undefined ||
     actions.branchDisabledReason !== undefined);
 
 type MenuEntry = {
+  id: string;
   label: string;
   icon: ReactNode;
   onSelect: (() => void) | undefined;
   disabled?: boolean;
   title?: string;
+  submenu?: "history" | "back";
 };
 
 /**
@@ -63,15 +73,20 @@ export const AskNoteMenu = ({
   actions,
   label = "このノートについて質問",
   triggerRef,
+  onOpen,
   align = "end",
 }: {
   actions: AskNoteActions;
   label?: string;
   /** 閉じたときなど外からボタンにフォーカスを戻したいときに渡す。 */
   triggerRef?: RefObject<HTMLButtonElement | null> | undefined;
+  /** 履歴を開く前に、最新の会話タイトルなどを取り直す。 */
+  onOpen?: (() => void) | undefined;
   align?: "start" | "end";
 }) => {
   const [open, setOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const restoreHistoryFocus = useRef(false);
   const popupDocument = useColumnDocument();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -80,9 +95,10 @@ export const AskNoteMenu = ({
   const buttonRef = triggerRef ?? internalTriggerRef;
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  const items: MenuEntry[] = [];
+  const rootItems: MenuEntry[] = [];
   if (actions.onAskNew !== undefined) {
-    items.push({
+    rootItems.push({
+      id: "new",
       label: "新しいチャットで質問",
       icon: <Sparkles className="size-4 shrink-0" aria-hidden />,
       onSelect: actions.onAskNew,
@@ -90,13 +106,29 @@ export const AskNoteMenu = ({
     });
   }
   for (const action of actions.continueActions ?? []) {
-    items.push({
+    rootItems.push({
       ...action,
+      id: `continue:${action.id ?? action.label}`,
       icon: <MessageCircle className="size-4 shrink-0" aria-hidden />,
     });
   }
+  const history = actions.historyActions ?? [];
+  if (history.length > 0) {
+    rootItems.push({
+      id: "history",
+      label: "質問の履歴を開く",
+      icon: <History className="size-4 shrink-0" aria-hidden />,
+      onSelect: history.length === 1 ? history[0]?.onSelect : undefined,
+      title:
+        history.length === 1
+          ? history[0]?.label
+          : "すべての質問会話を表示します",
+      ...(history.length > 1 ? { submenu: "history" as const } : {}),
+    });
+  }
   if (actions.onAskAppend !== undefined) {
-    items.push({
+    rootItems.push({
+      id: "append",
       label: "元のチャットに追加",
       icon: <MessageSquarePlus className="size-4 shrink-0" aria-hidden />,
       onSelect: actions.onAskAppend,
@@ -107,7 +139,8 @@ export const AskNoteMenu = ({
     actions.onAskBranch !== undefined ||
     actions.branchDisabledReason !== undefined
   ) {
-    items.push({
+    rootItems.push({
+      id: "branch",
       label: "元のチャットから分岐",
       icon: <GitBranch className="size-4 shrink-0" aria-hidden />,
       onSelect: actions.onAskBranch,
@@ -118,6 +151,23 @@ export const AskNoteMenu = ({
     });
   }
 
+  const items: MenuEntry[] = historyOpen
+    ? [
+        {
+          id: "history-back",
+          label: "質問先に戻る",
+          icon: <ArrowLeft className="size-4 shrink-0" aria-hidden />,
+          onSelect: undefined,
+          submenu: "back",
+        },
+        ...history.map((action) => ({
+          ...action,
+          id: `history:${action.id}`,
+          icon: <MessageCircle className="size-4 shrink-0" aria-hidden />,
+        })),
+      ]
+    : rootItems;
+
   const focusItem = (index: number) => {
     const count = items.length;
     if (count === 0) return;
@@ -126,14 +176,53 @@ export const AskNoteMenu = ({
 
   const close = (restoreFocus: boolean) => {
     setOpen(false);
+    setHistoryOpen(false);
     if (restoreFocus) buttonRef.current?.focus();
   };
 
+  const selectItem = (item: MenuEntry | undefined) => {
+    if (item === undefined || item.disabled === true) return;
+    if (item.submenu === "history") {
+      setHistoryOpen(true);
+      return;
+    }
+    if (item.submenu === "back") {
+      restoreHistoryFocus.current = true;
+      setHistoryOpen(false);
+      return;
+    }
+    close(false);
+    item.onSelect?.();
+  };
+
+  // 戻るときだけ履歴を指していた場所にフォーカスを戻す。タイトル更新だけではフォーカスを動かさない。
+  const historyIndex = useRef(-1);
+  historyIndex.current = rootItems.findIndex((item) => item.id === "history");
   useEffect(() => {
     if (!open) return;
-    itemRefs.current[0]?.focus({ preventScroll: true });
+    const index = restoreHistoryFocus.current
+      ? historyIndex.current
+      : historyOpen
+        ? 1
+        : 0;
+    restoreHistoryFocus.current = false;
+    const menu = menuRef.current;
+    const item = itemRefs.current[Math.max(index, 0)];
+    if (menu !== null) {
+      menu.scrollTop =
+        item === null || item === undefined
+          ? 0
+          : Math.max(0, item.offsetTop + item.offsetHeight - menu.clientHeight);
+    }
+    item?.focus({ preventScroll: true });
+  }, [open, historyOpen]);
+  useEffect(() => {
+    if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+        setHistoryOpen(false);
+      }
     };
     const owner = rootRef.current?.ownerDocument ?? popupDocument ?? document;
     owner.addEventListener("pointerdown", onPointerDown);
@@ -159,6 +248,18 @@ export const AskNoteMenu = ({
           viewport?.right ?? owner.innerWidth,
         ) - 4;
       const available = Math.max(0, right - left);
+      const top = Math.max(0, bounds?.top ?? 0, viewport?.top ?? 0);
+      const bottom = Math.min(
+        owner.innerHeight,
+        bounds?.bottom ?? owner.innerHeight,
+        viewport?.bottom ?? owner.innerHeight,
+      );
+      const below = bottom - anchor.bottom - 8;
+      const above = anchor.top - top - 8;
+      const flip = below < 160 && above > below;
+      menu.style.maxHeight = `${Math.max(48, Math.min(360, flip ? above : below))}px`;
+      menu.style.top = flip ? "auto" : "100%";
+      menu.style.bottom = flip ? "100%" : "auto";
       menu.style.minWidth = `${Math.min(208, available)}px`;
       menu.style.maxWidth = `${Math.min(352, available)}px`;
       const width = menu.getBoundingClientRect().width;
@@ -201,6 +302,19 @@ export const AskNoteMenu = ({
         event.preventDefault();
         focusItem(items.length - 1);
         break;
+      case "ArrowRight":
+        if (items[current]?.submenu === "history") {
+          event.preventDefault();
+          selectItem(items[current]);
+        }
+        break;
+      case "ArrowLeft":
+        if (historyOpen) {
+          event.preventDefault();
+          restoreHistoryFocus.current = true;
+          setHistoryOpen(false);
+        }
+        break;
       case "Escape":
         event.preventDefault();
         close(true);
@@ -222,10 +336,17 @@ export const AskNoteMenu = ({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (open) close(false);
+          else {
+            onOpen?.();
+            setOpen(true);
+          }
+        }}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
             event.preventDefault();
+            if (!open) onOpen?.();
             setOpen(true);
           }
         }}
@@ -237,14 +358,14 @@ export const AskNoteMenu = ({
           ref={menuRef}
           id={menuId}
           role="menu"
-          aria-label="質問先を選択"
+          aria-label={historyOpen ? "質問の履歴を開く" : "質問先を選択"}
           tabIndex={-1}
-          className="absolute top-full z-50 mt-1 flex w-max flex-col rounded-md border bg-background p-1 shadow-md"
+          className="absolute top-full z-50 mt-1 flex w-max flex-col overflow-y-auto overscroll-contain rounded-md border bg-background p-1 shadow-md"
           onKeyDown={onMenuKeyDown}
         >
           {items.map((item, index) => (
             <button
-              key={item.label}
+              key={item.id}
               ref={(element) => {
                 itemRefs.current[index] = element;
               }}
@@ -252,20 +373,20 @@ export const AskNoteMenu = ({
               role="menuitem"
               tabIndex={-1}
               aria-disabled={item.disabled === true ? true : undefined}
+              aria-haspopup={item.submenu === "history" ? "menu" : undefined}
               title={item.title}
               className={cn(
-                "flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus:bg-accent",
+                "flex shrink-0 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus:bg-accent",
                 item.disabled === true &&
                   "cursor-not-allowed text-muted-foreground hover:bg-transparent",
               )}
-              onClick={() => {
-                if (item.disabled === true) return;
-                close(false);
-                item.onSelect?.();
-              }}
+              onClick={() => selectItem(item)}
             >
               {item.icon}
-              <span className="min-w-0 break-words">{item.label}</span>
+              <span className="min-w-0 flex-1 break-words">{item.label}</span>
+              {item.submenu === "history" && (
+                <ChevronRight aria-hidden className="size-3.5 shrink-0" />
+              )}
             </button>
           ))}
         </div>

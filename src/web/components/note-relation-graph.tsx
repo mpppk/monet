@@ -1,11 +1,13 @@
-import { Network, X } from "lucide-react";
+import { X } from "lucide-react";
 import { type PointerEvent, useEffect, useId, useRef, useState } from "react";
 import {
   type GraphItem,
   graphLayout,
   uniqueOffset,
 } from "../../wiki/relation-graph.ts";
+import { useNoteGraphTarget } from "../lib/note-graph-target.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { useColumnDocument } from "./column-window.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
 
@@ -248,6 +250,39 @@ export const NoteRelationGraph = ({
     setOpen(true);
     void run(loadList);
   };
+  const returnFocus = useRef<HTMLElement | undefined>(undefined);
+  const initialFocus = useRef<HTMLInputElement>(null);
+  const columnDocument = useColumnDocument();
+  const marker = useNoteGraphTarget(
+    {
+      title,
+      open: (focus) => {
+        // 既に開いた図・未保存の編集を再起動で破棄しない。
+        if (open) return;
+        returnFocus.current = focus;
+        begin();
+      },
+    },
+    columnDocument,
+  );
+  useEffect(() => {
+    // Radix の FocusScope は元ウィンドウの activeElement も監視しており、
+    // 別窓で候補一覧が読み込まれるとダイアログ本体へフォーカスを戻すことがある。
+    // ユーザーが別の項目へ移っていない場合だけ、初期入力に戻す。
+    const view = columnDocument?.defaultView;
+    if (!open || working || view === null || view === undefined) return;
+    const frame = view.requestAnimationFrame(() => {
+      const input = initialFocus.current;
+      const active = columnDocument?.activeElement;
+      if (
+        input !== null &&
+        (active === columnDocument?.body ||
+          active === input.closest('[role="dialog"]'))
+      )
+        input.focus();
+    });
+    return () => view.cancelAnimationFrame(frame);
+  }, [columnDocument, open, working]);
   const seenSelection = useRef<Props["selectionRequest"]>(undefined);
   useEffect(() => {
     if (
@@ -325,7 +360,7 @@ export const NoteRelationGraph = ({
       enabled ? [...value, id] : value.filter((n) => n !== id),
     );
 
-  return (
+  const dialog = (
     <Dialog
       open={open}
       onOpenChange={(next) => {
@@ -333,12 +368,21 @@ export const NoteRelationGraph = ({
       }}
       title="ノートの関係図"
       className="max-w-[min(56rem,calc(100vw-1rem))]"
-      trigger={
-        <Button variant="ghost" size="sm" type="button" onClick={() => begin()}>
-          <Network className="size-4" />
-          関係図
-        </Button>
-      }
+      onOpenAutoFocus={(event) => {
+        if (columnDocument !== undefined) {
+          event.preventDefault();
+          initialFocus.current?.focus();
+        }
+      }}
+      onCloseAutoFocus={(event) => {
+        const target = returnFocus.current;
+        returnFocus.current = undefined;
+        if (target?.isConnected && target.getClientRects().length) {
+          event.preventDefault();
+          target.focus();
+        }
+      }}
+      onEscapeKeyDown={(event) => event.stopPropagation()}
       headerAction={
         <Button
           type="button"
@@ -392,6 +436,7 @@ export const NoteRelationGraph = ({
           <label className="grid gap-1">
             新しい図の名前
             <input
+              ref={initialFocus}
               className={field}
               value={name}
               maxLength={200}
@@ -488,6 +533,7 @@ export const NoteRelationGraph = ({
               関係図一覧
             </Button>
             <input
+              ref={initialFocus}
               className={field}
               aria-label="図の名前"
               value={name}
@@ -981,5 +1027,11 @@ export const NoteRelationGraph = ({
         </fieldset>
       )}
     </Dialog>
+  );
+  return (
+    <>
+      <span ref={marker} hidden />
+      {dialog}
+    </>
   );
 };

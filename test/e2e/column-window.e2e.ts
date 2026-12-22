@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "./fixtures.ts";
+import { returnPopupToOpener } from "./popup-return.ts";
 
 const newThread = async (page: Page) => {
   const row = page
@@ -80,7 +81,7 @@ test("開いた会話を切り離しても下書きを保持し、別の会話�
   await expect(page).not.toHaveURL(original);
   await expect(remoteComposer).toHaveValue("送っていない下書き");
   await remoteComposer.fill("別ウィンドウ側で編集");
-  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await returnPopupToOpener(popup);
   await expect.poll(() => popup.isClosed()).toBe(true);
   await page
     .getByRole("navigation", { name: "スレッド一覧" })
@@ -88,6 +89,72 @@ test("開いた会話を切り離しても下書きを保持し、別の会話�
     .click();
   await expect(page).toHaveURL(original);
   await expect(composer).toHaveValue("別ウィンドウ側で編集");
+});
+
+test("実クリック後の自己閉鎖は成功、クリック前の閉鎖は失敗として扱う（#1087）", async ({
+  page,
+}) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await newThread(page);
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("復帰確認の下書き");
+  const open = async () => {
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      openChatWindowFromPalette(page, "メインのチャット"),
+    ]);
+    await expect(
+      popup.getByRole("textbox", { name: "メッセージ", exact: true }),
+    ).toHaveValue("復帰確認の下書き");
+    return popup;
+  };
+  const popup = await open();
+  let actionClosedWhileClicking = false;
+  // 1回目の実クリックが window を閉じたあとも Playwright のアクションが続くようにして
+  // 通常は競合するだけのタイミングを制御する。ほかのテストは単クリックのまま。
+  await returnPopupToOpener(popup, async (button) => {
+    try {
+      await button.click({ clickCount: 2, delay: 250 });
+    } catch (error) {
+      actionClosedWhileClicking = true;
+      throw error;
+    }
+  });
+  expect(actionClosedWhileClicking).toBe(true);
+  await expect(composer).toHaveValue("復帰確認の下書き");
+  await expect(
+    page.getByText("別ウィンドウで表示中", { exact: true }),
+  ).toHaveCount(0);
+
+  const unexpected = await open();
+  // close の待ち受けとマーカー登録後、実クリックを送る前に別の原因で閉じた場合。
+  // 親が復元されても、意図したボタンのクリックが発火していないので失敗扱いする。
+  await expect(
+    returnPopupToOpener(unexpected, async (button) => {
+      await unexpected.close();
+      await button.click();
+    }),
+  ).rejects.toThrow(
+    "元に戻すボタンの実クリックより前にポップアウトが閉じました",
+  );
+  await expect(composer).toHaveValue("復帰確認の下書き");
+  await expect(
+    page.getByText("別ウィンドウで表示中", { exact: true }),
+  ).toHaveCount(0);
+  expect(
+    await page
+      .locator("html")
+      .evaluate(
+        (element) =>
+          [...element.attributes].filter((attribute) =>
+            attribute.name.startsWith("data-e2e-popup-return-"),
+          ).length,
+      ),
+  ).toBe(0);
 });
 
 test("ポップアップが拒否されたら元のカラムを残す", async ({ page }) => {
@@ -213,7 +280,7 @@ test("ノートの編集画面を切り離しても編集を続けられる", as
     noteOpenButton(page).click(),
   ]);
   await expect(viewPopup.getByText("切り離す前の本文")).toBeVisible();
-  await viewPopup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await returnPopupToOpener(viewPopup);
   await expect.poll(() => viewPopup.isClosed()).toBe(true);
   await page.getByRole("button", { name: "編集", exact: true }).click();
   await expectInlineNoteButton(page);
@@ -226,7 +293,7 @@ test("ノートの編集画面を切り離しても編集を続けられる", as
   await expect(editor).toHaveValue("切り離す前の本文");
   await editor.fill("切り離した後の本文");
   await popup.screenshot({ path: testInfo.outputPath("note-popout.png") });
-  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await returnPopupToOpener(popup);
   await expect(
     page.getByRole("textbox", { name: "本文（Markdown）" }),
   ).toHaveValue("切り離した後の本文");
@@ -460,7 +527,7 @@ test("ポップアウトしたサイドノートから質問し、前の会話�
   await expect(
     popup.getByText("サイドノート本文", { exact: true }),
   ).toBeVisible();
-  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await returnPopupToOpener(popup);
   await expect.poll(() => popup.isClosed()).toBe(true);
   await expect(
     pane.getByText("サイドノート本文", { exact: true }),

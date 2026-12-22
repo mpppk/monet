@@ -225,3 +225,10 @@ test("実際に送る記録だけを識別する（除外、長い履歴の省�
       .sideReceiptKeys,
   ).toEqual([]);
 });
+
+test("結果の質問全文は表示専用で、AI引き継ぎ内容と記録キーを変えない（#1079）", () => {
+  const result = { ...data("確認結果"), sideChat: "completed" as const };
+  const withQuestion = { ...result, questionText: "送信した質問の全文" };
+  expect(branchSummaryText(withQuestion)).toBe(branchSummaryText(result));
+  expect(sideReceiptKey(withQuestion)).toBe(sideReceiptKey(result));
+});
