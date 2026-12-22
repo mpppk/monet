@@ -11,16 +11,18 @@ export class TeleportError extends ErrorFactory({
   fields: ErrorFactory.fields<{ reason: string }>(),
 }) {}
 
+const CLOUD_SESSION_ID_PATTERN = "[a-z][a-z0-9]{1,15}_[A-Za-z0-9_-]{1,200}";
+
 /** Claude Code が受け付ける ID / URL に限定し、余計な CLI 引数として解釈させない。 */
 export const cloudSessionId = (value: string): string | undefined => {
   const input = value.trim();
-  const valid = /^(?:cse|session)_[A-Za-z0-9_-]{1,200}$/;
+  const valid = new RegExp(`^${CLOUD_SESSION_ID_PATTERN}$`);
   if (valid.test(input)) return input;
   try {
     const url = new URL(input);
     if (url.origin !== "https://claude.ai" || url.username || url.password)
       return undefined;
-    const id = /^\/code\/(session_[A-Za-z0-9_-]{1,200})\/?$/.exec(
+    const id = new RegExp(`^/code/(${CLOUD_SESSION_ID_PATTERN})/?$`).exec(
       url.pathname,
     )?.[1];
     return id;

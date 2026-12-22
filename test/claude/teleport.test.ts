@@ -12,8 +12,15 @@ import {
 
 test("Claude Code の ID と URL だけを許可する", () => {
   expect(cloudSessionId(" cse_ABC-123 ")).toBe("cse_ABC-123");
+  expect(cloudSessionId("cshk_01DXdg7rHPEaYwUB")).toBe("cshk_01DXdg7rHPEaYwUB");
   expect(cloudSessionId("https://claude.ai/code/session_abc?foo=1")).toBe(
     "session_abc",
+  );
+  expect(cloudSessionId("https://claude.ai/code/cshk_01DXdg7rHPEaYwUB")).toBe(
+    "cshk_01DXdg7rHPEaYwUB",
+  );
+  expect(cloudSessionId("https://claude.ai/code/cse_ABC-123/")).toBe(
+    "cse_ABC-123",
   );
   for (const invalid of [
     "--teleport",
