@@ -1554,8 +1554,10 @@ export type ChatViewProps = {
   chat: ChatDto;
   /** 同じスレッドの会話（#76）。2 つ以上あれば切り替えメニューを出す。 */
   branches?: ChatDto[];
-  /** 会話を開く（分岐して作った会話を開くのにも使う）。 */
+  /** 既存の会話を開く。 */
   onSelectBranch?: (chatId: string) => void;
+  /** 新規分岐の生成開始後、分岐先を開く。未指定なら従来の会話切替を使う。 */
+  onBranchCreated?: (chatId: string) => void;
   /** 別のスレッドの会話を開く（タスク変更の記録の更新元など。#851）。 */
   onOpenChat?: (chatId: string) => void;
   onArchiveBranch?: (chatId: string, archived: boolean) => Promise<void>;
@@ -1678,6 +1680,7 @@ export const ChatView = ({
   onOpenWikiPane,
   branches = [],
   onSelectBranch,
+  onBranchCreated,
   onOpenChat,
   onArchiveBranch,
   onOpenSideBranch,
@@ -2580,7 +2583,7 @@ export const ChatView = ({
       onActivity?.();
       // 分岐して送った先の会話でも、続けて書けるよう入力欄を開いておく（#272）
       markComposing(branchId);
-      onSelectBranch?.(branchId);
+      (onBranchCreated ?? onSelectBranch)?.(branchId);
       return true;
     } catch (error) {
       setBranchError(
