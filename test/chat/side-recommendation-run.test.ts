@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { sideRecommendationRunOf } from "../../src/chat/side-recommendation-run.ts";
+import {
+  canRetrySideRecommendation,
+  sideRecommendationRunOf,
+} from "../../src/chat/side-recommendation-run.ts";
 
 const request = {
   role: "user",
@@ -54,4 +57,20 @@ test("失敗、取り消し、回答を残せなかった実行を区別する",
   expect(sideRecommendationRunOf("action", "idle", [request])).toBe(
     "interrupted",
   );
+});
+
+test("最新の失敗・中断した実行だけを再実行できる", () => {
+  expect(canRetrySideRecommendation(undefined, undefined)).toBe(true);
+  expect(canRetrySideRecommendation(undefined, "old")).toBe(false);
+  for (const status of ["failed", "interrupted"] as const) {
+    const latest = { chatId: "old", status };
+    expect(canRetrySideRecommendation(latest, "old")).toBe(true);
+    expect(canRetrySideRecommendation(latest, "other")).toBe(false);
+    expect(canRetrySideRecommendation(latest, undefined)).toBe(false);
+  }
+  for (const status of ["running", "awaiting_approval", "succeeded"] as const) {
+    expect(canRetrySideRecommendation({ chatId: "old", status }, "old")).toBe(
+      false,
+    );
+  }
 });

@@ -46,3 +46,13 @@ export const sideRecommendationRunOf = (
   if (chatStatus === "error") return "failed";
   return chatStatus === "idle" ? "interrupted" : chatStatus;
 };
+
+/** 再実行は表示した失敗・中断の実行先と最新の実行先が一致するときだけ許す。 */
+export const canRetrySideRecommendation = (
+  latest: { chatId: string; status: SideRecommendationStatus } | undefined,
+  retryFrom: string | undefined,
+): boolean =>
+  retryFrom === undefined
+    ? latest === undefined
+    : latest?.chatId === retryFrom &&
+      (latest.status === "failed" || latest.status === "interrupted");
