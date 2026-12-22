@@ -39,6 +39,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -577,7 +578,7 @@ const TreeRow = ({
 
 /** コマンドパレット（#243）からサイドバーに頼む操作。 */
 export type SidebarRequest = (
-  | { kind: "search" | "createTask" }
+  | { kind: "search" | "toggleSearch" | "createTask" }
   /** 環境の設定を開く（入力欄の左下の環境名から。#271）。 */
   | { kind: "editEnvironment"; environmentId: string }
   | { kind: "editTask"; taskId: string }
@@ -883,7 +884,21 @@ export const Sidebar = ({
     setSearchOpen(false);
     if (restoreFocus) searchButton.current?.focus();
   };
-  // コマンドパレットからの操作（#243）。開いた検索欄は自分でフォーカスする
+  // 検索欄の開閉状態ではなく、新しい操作の依頼が来たときだけ処理する。
+  const applySearchRequest = useEffectEvent((toggle: boolean) => {
+    if (toggle && searchOpen) {
+      closeSearch(true);
+      return;
+    }
+    setSearchOpen(true);
+    // 開いたばかりの検索欄は SearchBox が自分でフォーカスする。
+    const input = document
+      .getElementById(searchId)
+      ?.querySelector<HTMLInputElement>("input");
+    input?.focus();
+    input?.select();
+  });
+  // コマンドパレット・ショートカットからの操作（#243、#1051）。
   const requestNonce = request?.nonce;
   const requestKind = request?.kind;
   const requestEnvironment =
@@ -908,17 +923,12 @@ export const Sidebar = ({
           ? document.activeElement
           : null;
       setTaskDialog({ kind: "settings", taskId: requestTask });
-    } else if (requestKind === "search") {
-      setSearchOpen(true);
-      const input = document
-        .getElementById(searchId)
-        ?.querySelector<HTMLInputElement>("input");
-      input?.focus();
-      input?.select();
+    } else if (requestKind === "search" || requestKind === "toggleSearch") {
+      applySearchRequest(requestKind === "toggleSearch");
     } else if (requestKind === "createTask") {
       setTaskDialog({ kind: "create" });
     }
-  }, [requestNonce, requestKind, requestEnvironment, requestTask, searchId]);
+  }, [requestNonce, requestKind, requestEnvironment, requestTask]);
   /** 既存のスレッドを追加する先のタスク。 */
   const [addingTo, setAddingTo] = useState<TaskDto>();
   const [taskDialog, setTaskDialog] = useState<TaskDialog>();

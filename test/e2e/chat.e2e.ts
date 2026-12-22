@@ -8934,7 +8934,7 @@ test("macOS のコマンドパレットでは、Ctrl+P／Ctrl+N で検索欄か�
   await expect(page).toHaveURL(/\/tasks$/);
 });
 
-test("全文検索を開き、再度のショートカットで検索語を選択する（#874）", async ({
+test("全文検索のショートカットで検索欄を開閉する（#874、#1051）", async ({
   page,
 }) => {
   await open(page);
@@ -8943,30 +8943,84 @@ test("全文検索を開き、再度のショートカットで検索語を選�
     /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control",
   );
   const shortcut = mod + "+Shift+f";
-  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
-  const input = page.getByRole("textbox", { name: "メッセージ", exact: true });
-  await input.focus();
-  await input.dispatchEvent("keydown", {
+  const event = {
     key: "F",
     shiftKey: true,
     ctrlKey: mod === "Control",
     metaKey: mod === "Meta",
-    isComposing: true,
-  });
+  };
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  const input = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await input.focus();
+  await input.dispatchEvent("keydown", { ...event, isComposing: true });
   await expect(input).toBeFocused();
   await input.press(shortcut);
-  const search = page.getByRole("searchbox", { name: "検索" });
+  const sidebar = page.getByRole("complementary", { name: "サイドバー" });
+  const search = sidebar.getByRole("searchbox", { name: "検索" });
+  const searchButton = sidebar.getByRole("button", {
+    name: "検索",
+    exact: true,
+  });
   await expect(search).toBeFocused();
+  await search.dispatchEvent("keydown", { ...event, repeat: true });
+  await search.dispatchEvent("keydown", { ...event, isComposing: true });
+  await expect(search).toBeFocused();
+
+  // 空の検索欄でも閉じ、左ペイン自体は開いたまま。
+  await search.press(shortcut);
+  await expect(search).toHaveCount(0);
+  await expect(searchButton).toBeFocused();
+  await expect(sidebar).toBeVisible();
+  await searchButton.press(shortcut);
+  await expect(search).toBeFocused();
+
+  // 検索中、検索条件を操作している状態でも閉じられる。
   await search.fill("検索語");
-  await input.press(shortcut);
-  await expect(search).toHaveValue("検索語");
-  await page.keyboard.type("new");
-  await expect(search).toHaveValue("new");
+  const results = sidebar.getByRole("navigation", { name: "検索結果" });
+  await expect(results).toBeVisible();
+  const filters = sidebar.getByRole("button", { name: "検索条件" });
+  await filters.click();
+  const task = sidebar.getByRole("checkbox", { name: "タスク", exact: true });
+  await task.uncheck();
+  await task.press(shortcut);
+  await expect(search).toHaveCount(0);
+  await expect(results).toHaveCount(0);
+  await expect(
+    sidebar.getByRole("navigation", { name: "スレッド一覧" }),
+  ).toBeVisible();
+  await page.keyboard.press(shortcut);
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await filters.click();
+  await expect(task).not.toBeChecked();
+
+  // 検索中に左ペインを閉じていた場合は、ショートカットで再び開く。
+  await search.fill("開いたままの検索語");
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  await expect(sidebar).not.toBeVisible();
+  await page.keyboard.press(shortcut);
+  await expect(sidebar).toBeVisible();
+  await expect(search).toHaveValue("開いたままの検索語");
+  await expect(search).toBeFocused();
+
+  // パレットはショートカットで閉じず、検索コマンドは明示的に開いて選択する。
   await page.keyboard.press(mod + "+k");
   await page.keyboard.press(shortcut);
-  await expect(
-    page.getByRole("combobox", { name: "コマンドを検索" }),
-  ).toBeFocused();
+  const paletteSearch = page.getByRole("combobox", { name: "コマンドを検索" });
+  await expect(paletteSearch).toBeFocused();
+  await paletteSearch.fill("検索");
+  await page
+    .getByRole("option", { name: /スレッド・タスク・ノートを検索/ })
+    .click();
+  await expect(search).toBeFocused();
+  await page.keyboard.type("new");
+  await expect(search).toHaveValue("new");
+  await search.press("Escape");
+  await expect(search).toHaveCount(0);
+  await searchButton.click();
+  await expect(search).toBeFocused();
+  await searchButton.click();
+  await expect(search).toHaveCount(0);
 });
 
 test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操作をキーボードとクリックで実行できる（#243）", async ({

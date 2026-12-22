@@ -590,7 +590,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   /** コマンドパレットからサイドバーに頼む操作（検索欄を開く・タスクを作る）。 */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest>();
   const requestSidebar = useCallback(
-    (kind: "search" | "createTask") =>
+    (kind: "search" | "toggleSearch" | "createTask") =>
       setSidebarRequest((prev) => ({ kind, nonce: (prev?.nonce ?? 0) + 1 })),
     [],
   );
@@ -615,11 +615,14 @@ export const App = ({ api }: { api: ApiClient }) => {
       )
         return;
       event.preventDefault();
-      openFullTextSearch();
+      if (event.repeat) return;
+      // サイドバーが閉じているときは、検索欄を開く操作を優先する。
+      setSidebarOpen(true);
+      requestSidebar(sidebarOpen ? "toggleSearch" : "search");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openFullTextSearch, paletteOpen]);
+  }, [paletteOpen, requestSidebar, sidebarOpen]);
   /** 環境の設定を開く（ダイアログはサイドバーが持つ。閉じていても開ける。#271）。 */
   const editEnvironment = (environmentId: string) =>
     setSidebarRequest((prev) => ({
