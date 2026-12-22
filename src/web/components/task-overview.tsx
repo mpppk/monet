@@ -576,6 +576,19 @@ export const TaskOverview = ({
                   onRememberConversation={(id) =>
                     stack.rememberConversation(column.key, id)
                   }
+                  onBranchCreated={(id) =>
+                    stack.open(
+                      [wikiChatIdentity(task.id, column.pageId, id)],
+                      {
+                        kind: "chat",
+                        pageId: column.pageId,
+                        title: column.title,
+                        chatId: id,
+                      },
+                      column.key,
+                      { origin: null },
+                    )
+                  }
                   request={{
                     kind: "wiki",
                     taskId: task.id,
