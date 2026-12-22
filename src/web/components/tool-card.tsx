@@ -6,16 +6,19 @@ import {
   FileText,
   Globe,
   Loader2,
+  Network,
   Pencil,
   Search,
   ShieldX,
   Terminal,
+  Trash2,
   Wrench,
   X,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { WIKI_TOOL_NAMES } from "../../wiki/tool-names.ts";
 import {
+  extractRelationGraphLink,
   outputToText,
   simpleDiff,
   summarizeToolInput,
@@ -49,6 +52,13 @@ const iconFor = (toolName: string): ReactNode => {
     case WIKI_TOOL_NAMES.updatePage:
     case WIKI_TOOL_NAMES.editPage:
       return <Pencil className="size-3.5" />;
+    case WIKI_TOOL_NAMES.listGraphs:
+    case WIKI_TOOL_NAMES.readGraph:
+    case WIKI_TOOL_NAMES.createGraph:
+    case WIKI_TOOL_NAMES.editGraph:
+      return <Network className="size-3.5" />;
+    case WIKI_TOOL_NAMES.deleteGraph:
+      return <Trash2 className="size-3.5" />;
     default:
       return <Wrench className="size-3.5" />;
   }
@@ -205,6 +215,10 @@ export const ToolCard = ({ part }: { part: DynamicToolUIPart }) => {
   const summary = summarizeToolInput(part.toolName, part.input);
   const errorText = part.state === "output-error" ? part.errorText : undefined;
   const denied = isDenied(part);
+  const graphLink =
+    part.state === "output-available"
+      ? extractRelationGraphLink(part.toolName, part.output)
+      : undefined;
   return (
     <details className="group/tool text-sm">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-1 py-0.5 text-muted-foreground select-none hover:bg-accent/60 hover:text-foreground">
@@ -219,6 +233,21 @@ export const ToolCard = ({ part }: { part: DynamicToolUIPart }) => {
         <StateIcon state={part.state} denied={denied} />
       </summary>
       <div className="mt-1 mb-2 ml-[0.6875rem] flex flex-col gap-2 border-l pl-3">
+        {graphLink !== undefined && (
+          <div>
+            <a
+              href={graphLink.url}
+              className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs text-foreground hover:bg-accent"
+            >
+              <Network className="size-3.5 shrink-0" />
+              <span>
+                {graphLink.title
+                  ? `関係図「${graphLink.title}」を開く`
+                  : "関係図を開く"}
+              </span>
+            </a>
+          </div>
+        )}
         <div>
           <p className="mb-1 text-muted-foreground text-xs">入力</p>
           <InputView toolName={part.toolName} input={part.input} />

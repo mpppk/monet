@@ -17,6 +17,7 @@ type Props = {
   chatId?: string | undefined;
   selectionRequest?: { excerpt: string } | undefined;
   environmentWiki?: boolean | undefined;
+  launchGraphId?: string | undefined;
   onUpdated?: (() => void) | undefined;
 };
 type Node = Extract<GraphItem, { kind: "node" }>;
@@ -181,7 +182,11 @@ export const NoteRelationGraph = ({
   selectionRequest,
   environmentWiki,
   onUpdated,
+  launchGraphId,
 }: Props) => {
+  const [deleting, setDeleting] = useState(false);
+  const [externalUpdate, setExternalUpdate] = useState(false);
+  const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<List>();
   const [graph, setGraph] = useState<Graph>();
@@ -225,12 +230,16 @@ export const NoteRelationGraph = ({
     setPreviewMessage("");
     setEvidence(undefined);
     setGraph(result);
+    setExternalUpdate(false);
+    setDeleting(false);
     setName(result.title);
     setItems(result.state.items);
     setSelected(undefined);
   };
   const begin = (excerpt?: string) => {
     setGraph(undefined);
+    setNotice("");
+    setDeleting(false);
     setEvidence(undefined);
     setReview(undefined);
     setPreviewMessage("");
@@ -253,6 +262,58 @@ export const NoteRelationGraph = ({
     graph !== undefined &&
     (name !== graph.title ||
       JSON.stringify(items) !== JSON.stringify(graph.state.items));
+  const launchedGraph = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (launchGraphId === undefined || launchedGraph.current === launchGraphId)
+      return;
+    launchedGraph.current = launchGraphId;
+    begin();
+    void run(() => chooseGraph(launchGraphId));
+  });
+  const latestView = useRef({ graph, dirty, open, review, working, deleting });
+  latestView.current = { graph, dirty, open, review, working, deleting };
+  const refreshRef = useRef<(() => Promise<void>) | undefined>(undefined);
+  refreshRef.current = async () => {
+    if (!open || !graph || working || deleting) return;
+    try {
+      const latest = await api.relationGraph.list(scope);
+      const current = () =>
+        latestView.current.open &&
+        !latestView.current.working &&
+        !latestView.current.deleting &&
+        latestView.current.graph?.id === graph.id &&
+        latestView.current.graph?.revision === graph.revision;
+      if (!current()) return;
+      setList(latest);
+      if (!latest.graphs.some(({ id }) => id === graph.id)) {
+        setNotice("表示していた関係図は削除されたか、参照できなくなりました。");
+        setGraph(undefined);
+        setReview(undefined);
+        setExternalUpdate(false);
+        return;
+      }
+      const row = await api.relationGraph.get({ ...scope, graphId: graph.id });
+      if (!current() || row.revision === graph.revision) return;
+      if (latestView.current.dirty || latestView.current.review)
+        setExternalUpdate(true);
+      else {
+        setGraph(row);
+        setName(row.title);
+        setItems(row.state.items);
+        setSelected(undefined);
+        setEvidence(undefined);
+        setPreviewMessage("");
+        setExternalUpdate(false);
+      }
+    } catch {
+      // 一時的な接続エラーで編集中の図は破棄しない。
+    }
+  };
+  useEffect(() => {
+    if (!open || !graph?.id) return;
+    const timer = setInterval(() => void refreshRef.current?.(), 3000);
+    return () => clearInterval(timer);
+  }, [open, graph?.id]);
   const nodes = items.filter((item) => item.kind === "node");
   const item = items.find((value) => value.id === selected);
   const edit = (value: GraphItem) =>
@@ -291,6 +352,16 @@ export const NoteRelationGraph = ({
         </Button>
       }
     >
+      {notice && (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
+      )}
+      {externalUpdate && (
+        <p role="status" className="text-sm">
+          別の場所で関係図が更新されました。未保存編集を破棄してから読み込み直せます。
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-destructive text-sm">
           {error}
@@ -427,7 +498,7 @@ export const NoteRelationGraph = ({
             <Button
               type="button"
               size="sm"
-              disabled={!dirty || !name.trim()}
+              disabled={!dirty || !name.trim() || externalUpdate}
               onClick={() =>
                 void run(async () => {
                   await api.relationGraph.edit({
@@ -457,6 +528,16 @@ export const NoteRelationGraph = ({
                 図の未保存編集を破棄
               </Button>
             )}
+            {!dirty && !review && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setDeleting(true)}
+              >
+                関係図を削除…
+              </Button>
+            )}
             {!dirty && (
               <Button
                 type="button"
@@ -468,6 +549,47 @@ export const NoteRelationGraph = ({
               </Button>
             )}
           </div>
+          {deleting && (
+            <section
+              aria-label="関係図の削除を確認"
+              className="grid gap-2 rounded border p-3"
+            >
+              <p className="text-sm">
+                関係図「{graph.title}
+                」を削除します。元に戻せません。ノートの本文は変わりません。
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setDeleting(false)}
+                >
+                  取りやめる
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={dirty}
+                  onClick={() =>
+                    void run(async () => {
+                      await api.relationGraph.delete({
+                        ...scope,
+                        graphId: graph.id,
+                        revision: graph.revision,
+                        title: graph.title,
+                      });
+                      setGraph(undefined);
+                      setDeleting(false);
+                      setNotice(`関係図「${graph.title}」を削除しました。`);
+                      await loadList();
+                    })
+                  }
+                >
+                  関係図を削除
+                </Button>
+              </div>
+            </section>
+          )}
           <Canvas
             items={items}
             selected={selected}

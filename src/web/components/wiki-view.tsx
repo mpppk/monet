@@ -946,6 +946,10 @@ export const WikiView = ({
           {openChatButton}
           {historyButton}
           <NoteRelationGraph
+            launchGraphId={
+              new URLSearchParams(window.location.search).get("graph") ??
+              undefined
+            }
             key={page.id}
             api={api}
             noteId={page.id}

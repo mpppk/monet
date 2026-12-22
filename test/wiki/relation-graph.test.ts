@@ -14,6 +14,7 @@ import {
   sourceRange,
 } from "../../src/wiki/relation-graph.ts";
 import { createRelationGraphService } from "../../src/wiki/relation-graph-service.ts";
+import { makeGraphToolHandlers } from "../../src/wiki/relation-graph-tools.ts";
 
 const get = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) throw result.error;
@@ -296,4 +297,126 @@ test("図から同期したノートを、同期前に開いていたエディ�
   );
   expect(Result.isFailure(stale)).toBe(true);
   expect(get(s.wiki.getPage(s.a.id)).body).toBe("登録率40%\n\n変更しないメモ");
+});
+
+test("会話の構成を保存し、位置を保って差分編集する。古い版と範囲外の読み書きは拒否する", () => {
+  const s = setup();
+  const graph = get(
+    s.service.createFromItems(
+      "会話の関係図",
+      [{ noteId: s.a.id }, { noteId: s.b.id }],
+      [s.target],
+      s.allowed,
+    ),
+  );
+  expect(s.prompt()).toBe("");
+  const saved = get(
+    s.service.edit(
+      graph.id,
+      1,
+      graph.title,
+      [{ ...s.target, x: 100, y: 120 }],
+      s.allowed,
+    ),
+  );
+  const change = {
+    op: "put" as const,
+    item: {
+      ...s.target,
+      label: "会話で決めた名前",
+      evidence: [{ noteId: s.a.id, quote: "原文にない文字列" }],
+    },
+  };
+  expect(
+    Result.isFailure(
+      s.service.editChanges(graph.id, 1, undefined, [change], s.allowed),
+    ),
+  ).toBe(true);
+  const restricted = new Set([s.a.id]);
+  expect(get(s.service.list(s.a.id, restricted))).toEqual([]);
+  expect(
+    Result.isFailure(
+      s.service.editChanges(
+        graph.id,
+        saved.revision,
+        undefined,
+        [change],
+        restricted,
+      ),
+    ),
+  ).toBe(true);
+  const edited = get(
+    s.service.editChanges(
+      graph.id,
+      saved.revision,
+      undefined,
+      [change],
+      s.allowed,
+    ),
+  );
+  expect(edited.state.items[0]).toMatchObject({
+    label: "会話で決めた名前",
+    evidence: [],
+    inferred: true,
+    x: 100,
+    y: 120,
+  });
+  expect(get(s.wiki.getPage(s.a.id)).body).toBe(s.a.body);
+});
+
+test("削除は確認を必須にし、確認中に図が変われば失敗する", async () => {
+  const s = setup();
+  const graph = await s.create();
+  const input = { id: graph.id, title: graph.title, revision: graph.revision };
+  const signal = new AbortController().signal;
+  const deps = {
+    service: s.service,
+    getAllowed: () => Result.succeed(s.allowed),
+    taskId: "test",
+  };
+  const withoutConfirm = makeGraphToolHandlers(deps);
+  expect(await withoutConfirm.deleteGraph(input, signal)).toHaveProperty(
+    "isError",
+    true,
+  );
+  const declined = makeGraphToolHandlers({
+    ...deps,
+    confirm: async () => false,
+  });
+  expect(await declined.deleteGraph(input, signal)).toHaveProperty(
+    "isError",
+    true,
+  );
+  const racing = makeGraphToolHandlers({
+    ...deps,
+    confirm: async () => {
+      get(
+        s.service.edit(
+          graph.id,
+          graph.revision,
+          graph.title,
+          graph.state.items,
+          s.allowed,
+        ),
+      );
+      return true;
+    },
+  });
+  expect(await racing.deleteGraph(input, signal)).toHaveProperty(
+    "isError",
+    true,
+  );
+  const allowed = makeGraphToolHandlers({ ...deps, confirm: async () => true });
+  expect(
+    await allowed.deleteGraph(
+      { ...input, title: "違う名前", revision: 2 },
+      signal,
+    ),
+  ).toHaveProperty("isError", true);
+  expect(
+    await allowed.deleteGraph({ ...input, revision: 2 }, signal),
+  ).not.toHaveProperty("isError");
+  expect(get(s.service.list(s.a.id, s.allowed))).toEqual([]);
+  expect(get(s.service.list(s.b.id, s.allowed))).toEqual([]);
+  expect(get(s.wiki.getPage(s.a.id)).body).toBe(s.a.body);
 });

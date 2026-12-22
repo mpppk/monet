@@ -76,6 +76,14 @@ export const summarizeToolInput = (
     }
     case WIKI_TOOL_NAMES.updatePage:
       return pick("title", "id");
+    case WIKI_TOOL_NAMES.listGraphs:
+      return pick("noteId");
+    case WIKI_TOOL_NAMES.readGraph:
+      return pick("id");
+    case WIKI_TOOL_NAMES.createGraph:
+    case WIKI_TOOL_NAMES.editGraph:
+    case WIKI_TOOL_NAMES.deleteGraph:
+      return pick("title", "id");
     default:
       return pick("description", "file_path", "command", "url", "query");
   }
@@ -120,6 +128,89 @@ export const truncate = (
 /** ツールの出力（JSON 値）を表示用の文字列にする。 */
 export const outputToText = (output: unknown): string =>
   typeof output === "string" ? output : JSON.stringify(output, null, 2);
+
+const RELATION_GRAPH_URL_RE =
+  /^\/t\/[^/\s]+\/(?:wiki|environment-wiki)\/[^?\s]+\?graph=[^&\s#]+$/;
+
+const RELATION_GRAPH_LINK_TOOLS = new Set<string>([
+  WIKI_TOOL_NAMES.createGraph,
+  WIKI_TOOL_NAMES.editGraph,
+  WIKI_TOOL_NAMES.readGraph,
+]);
+
+/** 関係図ツールの出力 JSON から、対象の関係図を開く内部リンクを取り出す。 */
+export const extractRelationGraphLink = (
+  toolName: string,
+  output: unknown,
+): { url: string; title?: string } | undefined => {
+  if (!RELATION_GRAPH_LINK_TOOLS.has(toolName)) return undefined;
+  const parseObject = (value: unknown): Record<string, unknown> | undefined => {
+    if (typeof value === "string") {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        return typeof parsed === "object" && parsed !== null
+          ? (parsed as Record<string, unknown>)
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (
+          typeof entry === "object" &&
+          entry !== null &&
+          "text" in entry &&
+          typeof entry.text === "string"
+        ) {
+          const parsed = parseObject(entry.text);
+          if (parsed !== undefined) return parsed;
+        }
+      }
+      return undefined;
+    }
+    if (typeof value === "object" && value !== null) {
+      const record = value as Record<string, unknown>;
+      if ("url" in record) return record;
+      if ("content" in record) return parseObject(record.content);
+    }
+    return undefined;
+  };
+  const record = parseObject(output);
+  if (record === undefined) return undefined;
+  const url = typeof record.url === "string" ? record.url : undefined;
+  if (url === undefined || !RELATION_GRAPH_URL_RE.test(url)) return undefined;
+  const title =
+    typeof record.title === "string" && record.title.trim() !== ""
+      ? record.title.trim()
+      : undefined;
+  return title === undefined ? { url } : { url, title };
+};
+
+/** 回答内の作成・編集ツール結果から、重複を除いた関係図リンクを取り出す。 */
+export const collectEditedRelationGraphLinks = (
+  parts: readonly {
+    type: string;
+    toolName?: string;
+    state?: string;
+    output?: unknown;
+  }[],
+): { url: string; title?: string }[] => {
+  const byUrl = new Map<string, { url: string; title?: string }>();
+  for (const part of parts) {
+    if (
+      part.type !== "dynamic-tool" ||
+      part.state !== "output-available" ||
+      (part.toolName !== WIKI_TOOL_NAMES.createGraph &&
+        part.toolName !== WIKI_TOOL_NAMES.editGraph)
+    ) {
+      continue;
+    }
+    const link = extractRelationGraphLink(part.toolName, part.output);
+    if (link !== undefined) byUrl.set(link.url, link);
+  }
+  return [...byUrl.values()];
+};
 
 /** スヌーズのツール（#458）の見出し。例: 「12/11（金）12:00 までスヌーズ（終了後: 進行中）」。 */
 const snoozeSummary = (record: Record<string, unknown>): string => {

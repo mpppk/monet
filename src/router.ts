@@ -2659,6 +2659,15 @@ export const router = {
           ERROR_CODES,
         );
       }),
+    delete: base
+      .input(relationRevision.extend({ title: relationTitle }))
+      .handler(async ({ context, input }) => {
+        const { service, allowed } = await relationContext(context, input);
+        return unwrapForOrpc(
+          service.delete(input.graphId, input.title, input.revision, allowed),
+          ERROR_CODES,
+        );
+      }),
     preview: base
       .input(
         relationRevision.extend({
