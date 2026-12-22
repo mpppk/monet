@@ -498,7 +498,14 @@ const writePageQa = createPageQaWriter({
 // 同時に生成できる数の上限の表示を確かめるため、E2E では既定（10）より少なくする
 const registry = new RunnerRegistry({ maxConcurrent: E2E_MAX_CONCURRENT });
 const routineRepository = createRoutineRepository(opened.value.db);
+const FAST_MODEL = {
+  value: "claude-opus-5-5",
+  displayName: "Opus 5.5",
+  description: "",
+  supportsFastMode: true,
+};
 const chatService = createChatService({
+  claudeModels: () => [FAST_MODEL],
   onAnswerUsage: usageRecorder.recordAnswer,
   sessionReader: {
     ...sessions.reader,

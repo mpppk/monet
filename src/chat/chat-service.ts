@@ -3,6 +3,7 @@ import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type {
   CanUseTool,
   McpServerConfig,
+  ModelInfo,
   Options,
   SDKControlGetContextUsageResponse,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -97,6 +98,7 @@ import {
   isSleepInterruptionError,
   toUserErrorMessage,
 } from "./error-messages.ts";
+import { claudeFastModelOf, isFastModeAgent } from "./fast-mode.ts";
 import type { GeminiQuestion } from "./gemini-question.ts";
 import { gitCommitOf } from "./git-commit.ts";
 import {
@@ -191,6 +193,8 @@ export type ChatMessageMetadata = {
   evaluationContext?: { gitCommit: string | null; task: string };
   automaticCompaction?: AutomaticCompaction;
   model?: string;
+  /** 利用者がこのターンに指定した Claude Fast モード。実際の状態とは区別する。 */
+  claudeFastRequested?: boolean;
   claudeCode?: ClaudeCodeProviderMetadata;
   codex?: CodexTurnAnchor;
   promptCache?: ProviderPromptCacheObservation;
@@ -378,6 +382,8 @@ const isInitMessage = (
  * 終わったら（成功・中断・エラーとも）回答を DB に保存する。
  */
 export const createChatService = (deps: {
+  /** SDKの起動時モデル一覧。未確認のClaudeモデルではFastを使わない。 */
+  claudeModels?: () => readonly ModelInfo[];
   chats: ChatRepository;
   registry: RunnerRegistry;
   queue?: QueueRepository;
@@ -532,6 +538,12 @@ export const createChatService = (deps: {
   onStreamError?: (error: unknown) => void;
 }) => {
   const { chats, registry, approvals, queue } = deps;
+  const claudeModel = (model: string) =>
+    claudeFastModelOf(deps.claudeModels?.() ?? [], model);
+  const allowedFastMode = (agent: AgentId, model: string, requested: boolean) =>
+    requested &&
+    (agent === "codex" ||
+      (agent === "claude-code" && claudeModel(model) !== undefined));
   const steeringByChat = new Map<string, SteeringInput>();
   const automaticCompactions = new Set<string>();
 
@@ -893,6 +905,13 @@ export const createChatService = (deps: {
         generateId,
         execute: async ({ writer }) => {
           const agent = params.agent ?? "claude-code";
+          const claudeFastRequested =
+            agent === "claude-code" &&
+            params.compactAfter === undefined &&
+            params.fastMode === true;
+          const fastModel = claudeFastRequested
+            ? claudeModel(params.model)
+            : undefined;
           // 途中の回答から再開する前に、その回答がセッションの今の鎖にあるかを確かめる。
           // Claude Desktop などでコンパクションして鎖から外れていれば、monet に保存した履歴を渡して
           // 新しいセッションで答える（#724）
@@ -1050,7 +1069,7 @@ export const createChatService = (deps: {
           let waitingForRetry = false;
           const retryId = crypto.randomUUID();
           const result = streamText({
-            model: deps.languageModel(params.model, {
+            model: deps.languageModel(fastModel ?? params.model, {
               agent,
               canUseTool,
               ...(steering === undefined ? {} : { steering }),
@@ -1111,8 +1130,13 @@ export const createChatService = (deps: {
                 ...(params.additionalDirectories.length === 0
                   ? {}
                   : { additionalDirectories: params.additionalDirectories }),
-                ...(agent === "codex"
-                  ? { fastMode: params.fastMode === true }
+                ...(isFastModeAgent(agent)
+                  ? {
+                      fastMode:
+                        agent === "codex"
+                          ? params.fastMode === true
+                          : fastModel !== undefined,
+                    }
                   : {}),
               },
             },
@@ -1224,6 +1248,7 @@ export const createChatService = (deps: {
                       ? {}
                       : { teleport: true }),
                     model: params.model,
+                    ...(claudeFastRequested ? { claudeFastRequested } : {}),
                     ...(params.context === undefined
                       ? {}
                       : {
@@ -1546,9 +1571,20 @@ export const createChatService = (deps: {
       chats.updateChat(chat.id, {
         ...(input.model === undefined ? {} : { model: input.model }),
         ...(input.effort === undefined ? {} : { effort: input.effort }),
-        ...(input.fastMode === undefined
-          ? {}
-          : { fastMode: chat.agent === "codex" && input.fastMode }),
+        ...(chat.agent === "claude-code"
+          ? {
+              fastMode: allowedFastMode(
+                chat.agent,
+                input.model ?? chat.model,
+                input.fastMode ??
+                  (input.model === undefined || input.model === chat.model
+                    ? chat.fastMode
+                    : false),
+              ),
+            }
+          : input.fastMode === undefined
+            ? {}
+            : { fastMode: chat.agent === "codex" && input.fastMode }),
         // 最初の発話でタイトルを付ける（名前を変えていればそのまま）
         ...(titled ? { title: titleOf(input.message.parts) } : {}),
       }),
@@ -1767,11 +1803,20 @@ export const createChatService = (deps: {
                   parent.agent !== (input.agent ?? chat.agent)
                     ? parent.effort
                     : (input.effort ?? null),
-                fastMode:
-                  input.fastMode === undefined ||
+                fastMode: allowedFastMode(
+                  parent.agent,
+                  parent.agent === (input.agent ?? chat.agent)
+                    ? (input.model ?? parent.model)
+                    : parent.model,
                   parent.agent !== (input.agent ?? chat.agent)
                     ? parent.fastMode
-                    : input.fastMode,
+                    : (input.fastMode ??
+                        (parent.agent !== "claude-code" ||
+                        input.model === undefined ||
+                        input.model === parent.model
+                          ? parent.fastMode
+                          : false)),
+                ),
                 selectBranch: input.selectBranch ?? true,
               }),
               Result.andThen((created) => {
@@ -1789,8 +1834,11 @@ export const createChatService = (deps: {
                     agent: input.agent,
                     model: input.model ?? "default",
                     effort: input.effort ?? null,
-                    fastMode:
-                      input.agent === "codex" && input.fastMode === true,
+                    fastMode: allowedFastMode(
+                      input.agent,
+                      input.model ?? "default",
+                      input.fastMode === true,
+                    ),
                   }),
                   Result.andThen((changed) =>
                     changed

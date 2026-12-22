@@ -225,3 +225,45 @@ describe("Codex Fast モード UI", () => {
     ]);
   });
 });
+
+test("Claude FastはSDKの対応と解決モデルを明示した場合のみ、費用の警告とともに表示する", () => {
+  const aliases: ModelInfo[] = [
+    {
+      value: "opus",
+      resolvedModel: "claude-opus-5-5",
+      displayName: "Opus",
+      description: "",
+      supportsFastMode: true,
+    },
+    {
+      value: "default",
+      displayName: "Default",
+      description: "",
+      supportsFastMode: true,
+    },
+    {
+      value: "sonnet",
+      displayName: "Sonnet",
+      description: "",
+      supportsFastMode: false,
+    },
+    { value: "unknown", displayName: "Unknown", description: "" },
+  ];
+  const render = (model: string, fastMode: boolean) =>
+    renderToString(
+      <ModelPicker
+        models={aliases}
+        model={model}
+        effort={null}
+        claudeFastMode
+        fastMode={fastMode}
+        onChange={() => {}}
+      />,
+    );
+  expect(render("opus", false)).toContain('aria-checked="false"');
+  expect(render("opus", false)).toContain("通常枠外の追加クレジット");
+  expect(render("opus", true)).toContain('aria-checked="true"');
+  for (const model of ["default", "sonnet", "unknown", "missing"]) {
+    expect(render(model, true)).not.toContain('aria-label="Fast モード"');
+  }
+});

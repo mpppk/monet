@@ -335,3 +335,121 @@ describe("タイトル", () => {
     expect((await client.chats.get({ id: chat.id })).chat.title).toBe("所有権");
   });
 });
+
+test("Claude Fast はSDKの対応モデルだけで利用でき、再開・分岐・モデル変更の設定が独立する", async () => {
+  const lines = await loadFixture("text-partial");
+  const fake = createFakeQuery(
+    lines.map((line) =>
+      line.type === "result"
+        ? { ...line, fast_mode_state: "cooldown" as const }
+        : line,
+    ),
+  );
+  const { context, chats } = createTestContext({
+    query: fake.query,
+    claudeModels: [
+      {
+        value: "opus",
+        resolvedModel: "claude-opus-5-5",
+        displayName: "Opus",
+        description: "",
+        supportsFastMode: true,
+      },
+      {
+        value: "sonnet",
+        displayName: "Sonnet",
+        description: "",
+        supportsFastMode: false,
+      },
+      { value: "unknown", displayName: "Unknown", description: "" },
+      {
+        value: "default",
+        displayName: "Default",
+        description: "",
+        supportsFastMode: true,
+      },
+    ],
+  });
+  const client = createRouterClient(router, { context });
+  await context.claude.ready;
+  expect(
+    (await client.chats.create({ model: "opus", fastMode: true })).fastMode,
+  ).toBe(true);
+  expect(
+    (await client.chats.create({ model: "sonnet", fastMode: true })).fastMode,
+  ).toBe(false);
+  const chat = await client.chats.create({ model: "opus" });
+  const send = async (
+    text: string,
+    opts: { model?: string; fastMode?: boolean } = {},
+  ) => {
+    await collect(
+      await client.chat.send({
+        chatId: chat.id,
+        message: userMessage(text),
+        ...opts,
+      }),
+    );
+    await waitFor(() => {
+      const result = chats.getChat(chat.id);
+      return result.type === "Success" && result.value.chat.status === "idle";
+    });
+  };
+  await send("Fast", { fastMode: true });
+  expect(fake.calls.at(-1)?.options).toMatchObject({
+    model: "claude-opus-5-5",
+    settings: { fastMode: true },
+  });
+  expect((await client.chats.get({ id: chat.id })).chat.fastMode).toBe(true);
+  expect(
+    (await client.chats.get({ id: chat.id })).messages.at(-1)?.metadata,
+  ).toMatchObject({
+    claudeFastRequested: true,
+    claudeCode: { fastModeState: "cooldown" },
+  });
+  await send("継続");
+  expect(fake.calls.at(-1)?.options).toMatchObject({
+    model: "claude-opus-5-5",
+    resume: sessionIdOf(lines),
+    settings: { fastMode: true },
+  });
+  const source = (await client.chats.get({ id: chat.id })).messages.at(-1);
+  if (source === undefined) throw new Error("分岐元がありません");
+  const branchId = crypto.randomUUID();
+  await client.chat.branch({
+    parentId: chat.id,
+    messageId: source.id,
+    branchId,
+    message: userMessage("分岐"),
+  });
+  await collect(await client.chat.reconnect({ chatId: branchId }));
+  expect(fake.calls.at(-1)?.options).toMatchObject({
+    model: "claude-opus-5-5",
+    settings: { fastMode: true },
+  });
+  expect((await client.chats.get({ id: branchId })).chat.fastMode).toBe(true);
+  await send("OFF", { fastMode: false });
+  expect(fake.calls.at(-1)?.options?.settings).toEqual({ fastMode: false });
+  await send("ON", { model: "opus", fastMode: true });
+  await send("非対応モデルへ", { model: "sonnet" });
+  expect(fake.calls.at(-1)?.options).toMatchObject({
+    model: "sonnet",
+    settings: { fastMode: false },
+  });
+  for (const model of ["sonnet", "unknown", "default"]) {
+    await send("未対応モデルの明示Fast", { model, fastMode: true });
+    expect(fake.calls.at(-1)?.options?.settings).toEqual({ fastMode: false });
+    expect((await client.chats.get({ id: chat.id })).chat.fastMode).toBe(false);
+  }
+  const newChat = await client.chats.create({ model: "opus" });
+  await collect(
+    await client.chat.send({
+      chatId: newChat.id,
+      message: userMessage("新しい会話"),
+    }),
+  );
+  expect(fake.calls.at(-1)?.options).toMatchObject({
+    model: "opus",
+    settings: { fastMode: false },
+  });
+});

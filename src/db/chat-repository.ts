@@ -29,6 +29,7 @@ import {
   branchSummaryOf,
 } from "../chat/branch-summary.ts";
 import type { ChatMessageMetadata } from "../chat/chat-service.ts";
+import { isFastModeAgent } from "../chat/fast-mode.ts";
 import { geminiMessage, geminiQuestionOf } from "../chat/gemini-question.ts";
 import {
   type AnswerQuote,
@@ -236,7 +237,7 @@ export const createChatRepository = (db: Db) => {
       cwd: input.cwd,
       model: input.model ?? "default",
       effort: input.effort ?? null,
-      fastMode: agent === "codex" && input.fastMode === true,
+      fastMode: isFastModeAgent(agent) && input.fastMode === true,
       title: input.title ?? "",
       agent,
       autoCompact: initialAutoCompaction(store, agent),
@@ -610,7 +611,7 @@ export const createChatRepository = (db: Db) => {
                 model: settings.model,
                 effort: settings.effort,
                 fastMode:
-                  settings.agent === "codex" && settings.fastMode === true,
+                  isFastModeAgent(settings.agent) && settings.fastMode === true,
                 sessionId: null,
                 forkSessionId: null,
                 forkFromUuid: null,
@@ -724,7 +725,7 @@ export const createChatRepository = (db: Db) => {
               model: input.model,
               effort: input.effort,
               fastMode:
-                input.parent.agent === "codex" &&
+                isFastModeAgent(input.parent.agent) &&
                 (input.fastMode ?? input.parent.fastMode),
               lastSelectedAt: input.selectBranch ? now : null,
               createdAt: now,

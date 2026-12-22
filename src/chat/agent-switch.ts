@@ -1,5 +1,7 @@
 import type { AgentId, ChatRow, MessageRow } from "../db/schema.ts";
 
+import { isFastModeAgent } from "./fast-mode.ts";
+
 export const AGENT_SWITCH_PART = "data-agent-switch";
 
 export type AgentSwitchData = {
@@ -42,7 +44,7 @@ export const chatAtMessage = (
           ...chat,
           ...change.from,
           fastMode:
-            change.from.agent === "codex" && change.from.fastMode === true,
+            isFastModeAgent(change.from.agent) && change.from.fastMode === true,
         },
         history: messages.slice(0, index),
       };

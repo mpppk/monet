@@ -95,6 +95,7 @@ export const TEST_AGENTS: AgentStatuses = {
 export const createTestContext = (
   options: {
     query?: QueryFunction;
+    claudeModels?: import("@anthropic-ai/claude-agent-sdk").ModelInfo[];
     steering?: boolean;
     maxConcurrent?: number;
     /** タグの自動割り当てのモデル呼び出し。指定するとタスクの作成後に割り当てる（#361）。 */
@@ -218,6 +219,7 @@ export const createTestContext = (
   // ローカルの Claude Code セッションの代わり（#244・#724）
   const sessions = createFakeSessions(chats);
   const chatService = createChatService({
+    claudeModels: () => options.claudeModels ?? [],
     ...(options.summarizeBranch
       ? { summarizeSideAnswer: options.summarizeBranch }
       : {}),
@@ -352,7 +354,7 @@ export const createTestContext = (
       version: async () => "2.1.330",
       probe: async () =>
         Result.succeed({
-          models: [
+          models: options.claudeModels ?? [
             {
               value: "default",
               displayName: "Default",

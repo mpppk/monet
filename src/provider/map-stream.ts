@@ -6,6 +6,8 @@ import type {
   SharedV4ProviderMetadata,
 } from "@ai-sdk/provider";
 import type {
+  FastModeDisabledReason,
+  FastModeState,
   SDKMessage,
   SDKResultMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -49,6 +51,8 @@ export type ClaudeCodeProviderMetadata = {
   permissionDenials: { toolName: string; toolUseId: string }[];
   /** このターンの開始時に Claude Code が報告したツール。 */
   availableTools?: string[];
+  fastModeState?: FastModeState;
+  fastModeDisabledReason?: FastModeDisabledReason;
   /** 最後のモデルリクエストのキャッシュ（観測できなければ undefined）。 */
   promptCache?: PromptCacheObservation;
   /**
@@ -201,6 +205,8 @@ export class StreamMapper {
   private sessionId: string | undefined;
   private lastAssistantUuid: string | undefined;
   private availableTools: string[] | undefined;
+  private fastModeState: FastModeState | undefined;
+  private fastModeDisabledReason: FastModeDisabledReason | undefined;
   private promptCache: PromptCacheObservation | undefined;
   /** 直前にメッセージが届いた時刻（最初は query を始める前）。 */
   private lastEventAt: number;
@@ -238,6 +244,8 @@ export class StreamMapper {
       case "system":
         if (message.subtype === "init") {
           this.availableTools = message.tools;
+          this.fastModeState = message.fast_mode_state;
+          this.fastModeDisabledReason = message.fast_mode_disabled_reason;
           return [
             {
               type: "response-metadata",
@@ -274,6 +282,12 @@ export class StreamMapper {
     result?: SDKResultMessage,
   ): ClaudeCodeProviderMetadata & SharedV4ProviderMetadata[string] {
     const modelUsage = toModelUsageTotals(result?.modelUsage);
+    const fastModeState = result?.fast_mode_state ?? this.fastModeState;
+    const fastModeDisabledReason =
+      result?.fast_mode_disabled_reason ??
+      (result?.fast_mode_state === undefined
+        ? this.fastModeDisabledReason
+        : undefined);
     return {
       sessionId: this.sessionId,
       lastAssistantUuid: this.lastAssistantUuid,
@@ -287,6 +301,10 @@ export class StreamMapper {
       ...(this.availableTools === undefined
         ? {}
         : { availableTools: this.availableTools }),
+      ...(fastModeState === undefined ? {} : { fastModeState }),
+      ...(fastModeDisabledReason === undefined
+        ? {}
+        : { fastModeDisabledReason }),
       ...(this.promptCache === undefined
         ? {}
         : { promptCache: this.promptCache }),
