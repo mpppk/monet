@@ -9,6 +9,32 @@ const newThread = async (page: Page) => {
   await expect(page).toHaveURL(/\/c\/.+/);
 };
 
+const openChatWindowFromPalette = async (
+  page: Page,
+  label: "メインのチャット" | "サイドチャット",
+) => {
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("ポップアウト");
+  await palette
+    .getByRole("option", { name: new RegExp(`${label}を別ウィンドウで開く`) })
+    .click();
+};
+
+const noteOpenButton = (page: Page) =>
+  page.getByRole("button", { name: "別ウィンドウで開く", exact: true });
+
+const expectInlineNoteButton = async (page: Page) => {
+  await expect(noteOpenButton(page)).toHaveCount(1);
+  const row = noteOpenButton(page).locator("..");
+  await expect(
+    row.getByRole("group", { name: "ノートの表示モード" }),
+  ).toBeVisible();
+  await expect(
+    row.getByRole("button", { name: "このノートについて質問" }),
+  ).toBeVisible();
+};
+
 test("開いた会話を切り離しても下書きを保持し、別の会話へ移動しても元に戻せる", async ({
   page,
 }, testInfo) => {
@@ -25,9 +51,13 @@ test("開いた会話を切り離しても下書きを保持し、別の会話�
   await expect(page.getByText("了解: 切り離しの確認")).toBeVisible();
   await composer.fill("送っていない下書き");
 
+  await expect(noteOpenButton(page)).toHaveCount(0);
+  await page.screenshot({
+    path: testInfo.outputPath("chat-without-popout-row.png"),
+  });
   const [popup] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+    openChatWindowFromPalette(page, "メインのチャット"),
   ]);
   const remoteComposer = popup.getByRole("textbox", {
     name: "メッセージ",
@@ -64,7 +94,7 @@ test("ポップアップが拒否されたら元のカラムを残す", async ({
   await page.goto("/#token=e2e-token");
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await newThread(page);
-  await page.getByRole("button", { name: "別ウィンドウで開く" }).click();
+  await openChatWindowFromPalette(page, "メインのチャット");
   await expect(page.getByRole("alert")).toContainText(
     "別ウィンドウを開けませんでした",
   );
@@ -99,14 +129,15 @@ test("サイドチャットとメインを同時に開き、手動で閉じた�
   await toolbar.getByRole("button", { name: "質問", exact: true }).click();
   await toolbar.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
   const side = page.getByRole("complementary", { name: "サイドチャット" });
-  const sideColumn = page.locator("[data-column]").filter({ has: side });
+  await expect(side).toBeVisible();
+  await expect(noteOpenButton(page)).toHaveCount(0);
   const [sideWindow] = await Promise.all([
     page.waitForEvent("popup"),
-    sideColumn.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+    openChatWindowFromPalette(page, "サイドチャット"),
   ]);
   const [mainWindow] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+    openChatWindowFromPalette(page, "メインのチャット"),
   ]);
   const sideComposer = sideWindow.getByRole("textbox", {
     name: "サイドチャットのメッセージ",
@@ -170,12 +201,22 @@ test("ノートの編集画面を切り離しても編集を続けられる", as
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByRole("heading", { name: "別窓ノート" })).toBeVisible();
 
+  await expectInlineNoteButton(page);
+  await page.screenshot({ path: testInfo.outputPath("note-inline-view.png") });
+  const [viewPopup] = await Promise.all([
+    page.waitForEvent("popup"),
+    noteOpenButton(page).click(),
+  ]);
+  await expect(viewPopup.getByText("切り離す前の本文")).toBeVisible();
+  await viewPopup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await expect.poll(() => viewPopup.isClosed()).toBe(true);
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await expectInlineNoteButton(page);
+  await page.screenshot({ path: testInfo.outputPath("note-inline-edit.png") });
   const [popup] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+    noteOpenButton(page).click(),
   ]);
-  await expect(popup.getByText("切り離す前の本文")).toBeVisible();
-  await popup.getByRole("button", { name: "編集", exact: true }).click();
   const editor = popup.getByRole("textbox", { name: "本文（Markdown）" });
   await expect(editor).toHaveValue("切り離す前の本文");
   await editor.fill("切り離した後の本文");

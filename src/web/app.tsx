@@ -5,6 +5,7 @@ import {
   Check,
   ChevronsDownUp,
   ChevronsUpDown,
+  ExternalLink,
   FileText,
   Filter,
   FilterX,
@@ -59,7 +60,10 @@ import type {
   WikiPaneOpenSource,
 } from "./components/chat-view.tsx";
 import { ChatWorkspace } from "./components/chat-workspace.tsx";
-import { RetainedColumnView } from "./components/column-window.tsx";
+import {
+  currentChatPopouts,
+  RetainedColumnView,
+} from "./components/column-window.tsx";
 import {
   type CommandItem,
   CommandPalette,
@@ -502,6 +506,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   // 開いた時点で、回答の一括開閉の対象にする会話を決める（#285）
   const [palette, setPalette] = useState<{
     open: boolean;
+    chatPopouts?: ReturnType<typeof currentChatPopouts>;
     note?: NoteModeTarget | undefined;
     answers?: AnswerToggleTarget | undefined;
     /** 左ペインのタスクのスレッド一覧の開閉（#382）。 */
@@ -517,6 +522,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         open
           ? {
               open: true,
+              chatPopouts: currentChatPopouts(),
               note: currentNoteMode(),
               answers: currentAnswerToggle(),
               threads: currentTaskThreadToggle(),
@@ -532,6 +538,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     (submenu: string) =>
       setPalette({
         open: true,
+        chatPopouts: currentChatPopouts(),
         note: currentNoteMode(),
         answers: currentAnswerToggle(),
         threads: currentTaskThreadToggle(),
@@ -568,6 +575,7 @@ export const App = ({ api }: { api: ApiClient }) => {
             ? { ...prev, open: false }
             : {
                 open: true,
+                chatPopouts: currentChatPopouts(),
                 note: currentNoteMode(),
                 answers: currentAnswerToggle(),
                 threads: currentTaskThreadToggle(),
@@ -1571,6 +1579,14 @@ export const App = ({ api }: { api: ApiClient }) => {
     );
   const leaveEvaluation = () => navigate(wikiState?.returnTo ?? "/");
   const commands: CommandItem[] = [
+    ...(palette.chatPopouts ?? []).map((target) => ({
+      id: `popout:${target.id}`,
+      label: `${target.label}を別ウィンドウで開く`,
+      detail: target.title,
+      keywords: ["ポップアウト", "別窓", "popout", "window"],
+      icon: <ExternalLink />,
+      run: target.open,
+    })),
     ...(palette.note
       ? [
           {

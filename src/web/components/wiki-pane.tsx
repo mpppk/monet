@@ -26,6 +26,7 @@ import {
   AskNoteMenu,
   hasAskNoteActions,
 } from "./ask-note-menu.tsx";
+import { NotePopoutButton } from "./column-window.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { Markdown } from "./markdown.tsx";
 import { NoteApprovals } from "./note-approvals.tsx";
@@ -704,6 +705,7 @@ export const WikiPane = ({
         {askActions !== undefined && hasAskNoteActions(askActions) && (
           <AskNoteMenu actions={askActions} />
         )}
+        <NotePopoutButton />
         {editable &&
           (controls ?? (
             <NoteModes editing={false} toggle={() => setEditing(true)} />
