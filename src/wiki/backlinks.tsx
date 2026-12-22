@@ -15,6 +15,12 @@ import {
 } from "../web/lib/rehype-prose.ts";
 import { linkNoteCitations, pageIdFromHref } from "./citations.ts";
 import { canCiteNote, noteTermEntries } from "./note-links.ts";
+import {
+  noteHeadings,
+  resolveSection,
+  type SectionState,
+  sectionLinks,
+} from "./sections.ts";
 import { createTermMatcher } from "./term-matcher.ts";
 
 export type BacklinkPage = {
@@ -25,12 +31,19 @@ export type BacklinkPage = {
   aliases: string[];
   redirectedPageIds?: string[];
   body: string;
+  sections?: SectionState[];
+  redirectedSections?: {
+    pageId: string;
+    anchor: string;
+    targetAnchor: string;
+  }[];
 };
 
 export type BacklinkExcerpt = {
   before: string;
   text: string;
   after: string;
+  sourceLink?: { pageId: string; anchor: string; index: number };
 };
 
 export type NoteBacklink = {
@@ -39,6 +52,12 @@ export type NoteBacklink = {
   scope: WikiScope;
   count: number;
   excerpts: BacklinkExcerpt[];
+  sections?: { anchor: string; count: number; excerpts: BacklinkExcerpt[] }[];
+  unresolvedSections?: {
+    anchor: string;
+    count: number;
+    excerpts: BacklinkExcerpt[];
+  }[];
 };
 
 type Segment = {
@@ -221,13 +240,66 @@ export const noteBacklinks = (
         }
       }
     }
-    if (count > 0)
+    const bySection = new Map<
+      string,
+      { anchor: string; count: number; excerpts: BacklinkExcerpt[] }
+    >();
+    const unresolved = new Map<
+      string,
+      { anchor: string; count: number; excerpts: BacklinkExcerpt[] }
+    >();
+    if (allowed) {
+      const headings = noteHeadings(
+        matcher.target.body,
+        matcher.target.id,
+        matcher.target.sections ?? [],
+      );
+      const indexes = new Map<string, number>();
+      for (const link of sectionLinks(source.body)) {
+        if (link.pageId === undefined) continue;
+        const key = JSON.stringify([link.pageId, link.anchor]);
+        const index = indexes.get(key) ?? 0;
+        indexes.set(key, index + 1);
+        const anchor =
+          link.pageId === targetId
+            ? link.anchor
+            : matcher.target.redirectedSections?.find(
+                (r) => r.pageId === link.pageId && r.anchor === link.anchor,
+              )?.targetAnchor;
+        if (
+          link.pageId !== targetId &&
+          !matcher.target.redirectedPageIds?.includes(link.pageId)
+        )
+          continue;
+        const target =
+          anchor === undefined ? undefined : resolveSection(headings, anchor);
+        const map = target ? bySection : unresolved;
+        const keyAnchor = target?.anchor ?? link.anchor;
+        const entry = map.get(keyAnchor) ?? {
+          anchor: keyAnchor,
+          count: 0,
+          excerpts: [],
+        };
+        entry.count++;
+        if (entry.excerpts.length < MAX_EXCERPTS)
+          entry.excerpts.push({
+            ...excerptOf(source.body, link.start, link.end),
+            sourceLink: { pageId: link.pageId, anchor: link.anchor, index },
+          });
+        map.set(keyAnchor, entry);
+      }
+    }
+    if (count > 0 || bySection.size > 0 || unresolved.size > 0)
       results.push({
         pageId: source.id,
         title: source.title,
         scope: source.scope,
         count,
         excerpts,
+        ...(bySection.size ? { sections: [...bySection.values()] } : {}),
+        ...(unresolved.size
+          ? { unresolvedSections: [...unresolved.values()] }
+          : {}),
       });
   }
   return results;

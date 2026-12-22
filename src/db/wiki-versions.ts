@@ -43,7 +43,7 @@ export type PageState = Pick<
   WikiPageRow,
   "title" | "aliases" | "body" | "origin" | "sourceChatId" | "sourceMessageId"
 > &
-  Partial<Pick<WikiPageRow, "mergedIntoPageId">>;
+  Partial<Pick<WikiPageRow, "mergedIntoPageId" | "sections">>;
 
 export const stateOf = (
   row: PageState & { deleted?: boolean },
@@ -54,6 +54,7 @@ export const stateOf = (
         title: row.title,
         aliases: row.aliases,
         body: row.body,
+        sections: row.sections ?? [],
         mergedIntoPageId: row.mergedIntoPageId ?? null,
         origin: row.origin,
         sourceChatId: row.sourceChatId,
@@ -70,6 +71,7 @@ export const sameContent = (
     : a.title === b.title &&
       JSON.stringify(a.aliases) === JSON.stringify(b.aliases) &&
       a.body === b.body &&
+      JSON.stringify(a.sections ?? []) === JSON.stringify(b.sections ?? []) &&
       (a.mergedIntoPageId ?? null) === (b.mergedIntoPageId ?? null);
 
 /** 版を 1 行追加する。 */
@@ -92,6 +94,7 @@ export const recordVersion = (
       title: input.state.title,
       aliases: input.state.aliases,
       body: input.state.body,
+      sections: input.state.sections ?? [],
       mergedIntoPageId: input.state.mergedIntoPageId ?? null,
       deleted: input.deleted,
       origin: input.state.origin,
@@ -188,6 +191,7 @@ export const applyPageState = (
     title: target.title,
     aliases: target.aliases,
     body: target.body,
+    sections: target.sections ?? [],
     mergedIntoPageId: target.mergedIntoPageId ?? null,
     origin: target.origin,
     sourceChatId,

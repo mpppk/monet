@@ -152,3 +152,23 @@ describe("出典（#258）", () => {
     expect(citationNumberFromHref("#wiki-x")).toBeUndefined();
   });
 });
+
+test("許可済みノートの見出しを引用でき、他のノートはリンクにしない", () => {
+  const text =
+    "根拠[出典](wiki:p#認証方式) [詳しく](wiki:p#auth) [秘密](wiki:other#auth)";
+  const citations = buildCitations({
+    text,
+    calls: [],
+    wikiPages: new Map([["p", "設計"]]),
+  });
+  expect(citations.sources).toHaveLength(1);
+  expect(citations.sources[0]).toMatchObject({
+    pageId: "p",
+    sectionAnchor: "認証方式",
+    url: "wiki:p#認証方式",
+  });
+  const linked = linkCitations(text, citations, new Set(["p"]));
+  expect(linked).toContain("[1](#cite-1)");
+  expect(linked).toContain("[詳しく](#wiki-p%23auth)");
+  expect(linked).not.toContain("wiki:other");
+});

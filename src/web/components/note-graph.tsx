@@ -1,22 +1,47 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { WikiPageQuote } from "../../chat/quote.ts";
 import type { GroupForkPoint } from "../../db/chat-repository.ts";
 import type { WikiPageDto } from "../../router.ts";
-import { buildConversationGraph } from "../lib/conversation-graph.ts";
 import type { ChatGroup } from "../lib/groups.ts";
+import {
+  buildNotePathGraph,
+  type NoteGraphColumn,
+} from "../lib/note-path-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import {
+  GraphPreviewOverlay,
+  type GraphPreviewTarget,
+} from "./graph-preview.tsx";
 import { PathGraph } from "./path-graph.tsx";
 
-/** ノートを表示したまま、所属タスクの会話を左ペインでたどる。 */
+/** ノートを表示したまま、現在のカラム経路と所属タスクの会話を左ペインでたどる。 */
 export const NoteGraph = ({
   page,
   groups,
   api,
   onOpen,
+  columns,
+  current,
+  detachedMain,
+  quotes,
+  previewSlot,
+  onSelectColumn,
+  onSelectMain,
+  onDismissNote,
 }: {
   page: WikiPageDto;
   groups: readonly ChatGroup[];
   api: ApiClient;
   onOpen: (chatId: string, messageId?: string) => void;
+  columns: readonly NoteGraphColumn[];
+  current: string;
+  detachedMain?: boolean | undefined;
+  quotes: Readonly<Record<string, WikiPageQuote | undefined>>;
+  previewSlot: HTMLElement | null;
+  onSelectColumn: (key: string) => void;
+  onSelectMain: () => void;
+  onDismissNote: (key: string) => void;
 }) => {
   const [points, setPoints] = useState<GroupForkPoint[]>([]);
   useEffect(() => {
@@ -34,17 +59,109 @@ export const NoteGraph = ({
       active = false;
     };
   }, [groups, api]);
-  const current = `note:${page.id}`;
-  const trees = groups
-    .filter((group) => group.primary.archivedAt === null)
-    .map((group) =>
-      buildConversationGraph({
-        chats: group.branches,
-        currentChat: group.primary,
-        columns: [],
-        points,
-      }),
+  const graph = buildNotePathGraph({
+    page,
+    groups,
+    columns,
+    points,
+    detachedMain,
+  });
+  const columnByKey = new Map(columns.map((column) => [column.key, column]));
+  const [hovered, setHovered] = useState<string>();
+  const pointer = useRef<string | undefined>(undefined);
+  const dismissed = useRef<string | undefined>(undefined);
+  const leaveTimer = useRef<number | undefined>(undefined);
+  const keepPreview = useCallback(() => {
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = undefined;
+  }, []);
+  useEffect(() => keepPreview, [keepPreview]);
+  const closePreview = () => {
+    keepPreview();
+    dismissed.current = pointer.current;
+    setHovered(undefined);
+  };
+  const leavePreview = () => {
+    keepPreview();
+    leaveTimer.current = window.setTimeout(() => {
+      leaveTimer.current = undefined;
+      setHovered(undefined);
+    }, 300);
+  };
+  const hoverNode = (key?: string) => {
+    pointer.current = key;
+    if (key === undefined) {
+      dismissed.current = undefined;
+      leavePreview();
+    } else {
+      keepPreview();
+      if (dismissed.current === key) return;
+      dismissed.current = undefined;
+      setHovered(key);
+    }
+  };
+  const select = (key: string) => {
+    closePreview();
+    if (key === graph.root.key) {
+      onSelectMain();
+      return;
+    }
+    if (columnByKey.has(key)) {
+      onSelectColumn(key);
+      return;
+    }
+    const destination = graph.targets.get(key);
+    if (destination === undefined) return;
+    onOpen(
+      destination.chatId,
+      destination.kind === "fork" ? destination.messageId : undefined,
     );
+  };
+  const preview: GraphPreviewTarget | undefined = (() => {
+    if (hovered === undefined) return undefined;
+    const item =
+      hovered === graph.root.key
+        ? graph.root
+        : graph.items.find((node) => node.key === hovered);
+    if (item === undefined || item.disabled) return undefined;
+    const key = hovered;
+    const label = item.label;
+    if (key === graph.root.key) {
+      return columns.some((column) => column.onPath)
+        ? { kind: "wiki", key, label, pageId: page.id }
+        : undefined;
+    }
+    const column = columnByKey.get(key);
+    if (column !== undefined) {
+      return column.kind === "wiki"
+        ? { kind: "wiki", key, label, pageId: column.pageId }
+        : {
+            kind: "side-chat",
+            key,
+            label,
+            chatId: column.chatId,
+            draftQuote: quotes[key],
+            draftNoteTitle: label,
+          };
+    }
+    const target = graph.targets.get(key);
+    if (target?.kind === "fork")
+      return {
+        kind: "fork",
+        key,
+        label,
+        chatId: target.chatId,
+        messageId: target.messageId,
+      };
+    if (target?.kind === "conversation")
+      return {
+        kind: item.kind === "root" ? "root" : "branch",
+        key,
+        label,
+        chatId: target.chatId,
+      };
+    return undefined;
+  })();
   return (
     <section
       aria-label="分岐・経路グラフ"
@@ -55,33 +172,28 @@ export const NoteGraph = ({
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-2">
         <PathGraph
-          root={{
-            key: current,
-            kind: "wiki",
-            parentKey: undefined,
-            depth: 0,
-            onPath: true,
-            label: page.title,
-          }}
-          items={trees.flatMap((tree) => [tree.root, ...tree.items])}
+          root={graph.root}
+          items={graph.items}
           current={current}
-          onSelect={(key) => {
-            if (key === current) return;
-            for (const tree of trees) {
-              const destination = tree.targets.get(key);
-              if (destination) {
-                onOpen(
-                  destination.chatId,
-                  destination.kind === "fork"
-                    ? destination.messageId
-                    : undefined,
-                );
-                return;
-              }
-            }
-          }}
+          onSelect={select}
+          onDismissNote={onDismissNote}
+          onHoverNode={hoverNode}
+          onLeaveGraph={() => hoverNode()}
         />
       </div>
+      {preview !== undefined &&
+        previewSlot !== null &&
+        createPortal(
+          <GraphPreviewOverlay
+            api={api}
+            target={preview}
+            onEnter={keepPreview}
+            onLeave={leavePreview}
+            onSelect={select}
+            onClose={closePreview}
+          />,
+          previewSlot,
+        )}
     </section>
   );
 };

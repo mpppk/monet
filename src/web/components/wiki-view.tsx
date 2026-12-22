@@ -18,6 +18,8 @@ import type { WikiPageDto, WikiVersionDto } from "../../router.ts";
 import { searchPages } from "../../wiki/match.ts";
 import { useColumnData } from "../lib/column-memory.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
+import type { ChatGroup } from "../lib/groups.ts";
+import type { NoteGraphColumn } from "../lib/note-path-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { MIN_SIDE_PANEL_WIDTH } from "../lib/side-panel-width.ts";
 import { cn } from "../lib/utils.ts";
@@ -45,6 +47,7 @@ import {
 } from "./column-window.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { NewNoteForm } from "./new-note-form.tsx";
+import { NoteGraph } from "./note-graph.tsx";
 import { MergedNoteSources, NoteMergeButton } from "./note-merge.tsx";
 import { NoteRelationGraph } from "./note-relation-graph.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
@@ -278,6 +281,11 @@ export type DualWikiSwitcher = {
 
 export const WikiView = ({
   onGraphPageChange,
+  graphSlot,
+  graphOpen,
+  graphGroups,
+  onOpenGraph,
+  onOpenGraphConversation,
   api,
   pages,
   loadError,
@@ -348,6 +356,11 @@ export const WikiView = ({
   onNavigate: (pageId: string | undefined) => void;
   /** 変更履歴の Claude の版から、元の会話・回答を開く（#166）。 */
   onGraphPageChange?: (page: WikiPageDto | undefined) => void;
+  graphSlot?: HTMLElement | null | undefined;
+  graphOpen?: boolean | undefined;
+  graphGroups: readonly ChatGroup[];
+  onOpenGraph: () => void;
+  onOpenGraphConversation: (chatId: string, messageId?: string) => void;
   onOpenAnswer?: (chatId: string, messageId?: string) => void;
 }) => {
   const focusBody = useRef(false);
@@ -392,8 +405,27 @@ export const WikiView = ({
   const stack = useColumns<WikiColumn>(
     workspace,
     pageId === undefined ? [] : [`page:${pageId}`],
+    true,
   );
   const { open: openColumn, close: closeColumn } = stack;
+  const [graphPreviewSlot, setGraphPreviewSlot] =
+    useState<HTMLDivElement | null>(null);
+  const [graphColumn, setGraphColumn] = useState<{
+    workspace: string;
+    key: string;
+  }>();
+  const activateGraphColumn = (key: string) => {
+    setGraphColumn((current) =>
+      current?.workspace === workspace && current.key === key
+        ? current
+        : { workspace, key },
+    );
+  };
+  const reveal = stack.reveal;
+  // Graph follows revealed columns and direct focus without moving the note itself.
+  useEffect(() => {
+    if (reveal !== undefined) setGraphColumn({ workspace, key: reveal.key });
+  }, [reveal, workspace]);
   type SideNoteSource = WikiPaneOpenSource & { columnKey: string };
   const [paneSources, setPaneSources] = useColumnData<SideNoteSource>(
     workspace,
@@ -580,6 +612,72 @@ export const WikiView = ({
     onGraphPageChange?.(mode === "new" ? undefined : page);
     return () => onGraphPageChange?.(undefined);
   }, [activeWorkspace, page, mode, onGraphPageChange]);
+  const titleOf = (id: string) =>
+    pages?.find((item) => item.id === id)?.title ??
+    taskNote?.pages.find((item) => item.id === id)?.title ??
+    "…";
+  const [graphQuestions, setGraphQuestions] = useColumnData<string>(
+    workspace,
+    "wikiQuestions",
+  );
+  const onGraphConversation = useCallback(
+    (chatId: string | undefined, question?: string) => {
+      if (chatId === undefined || !question) return;
+      setGraphQuestions((current) =>
+        current[chatId] === question
+          ? current
+          : { ...current, [chatId]: question },
+      );
+    },
+    [setGraphQuestions],
+  );
+  const labelOf = (item: (typeof stack.all)[number]) => {
+    if (item.kind === "page") return `ノート「${titleOf(item.pageId)}」`;
+    const chatId = item.conversationId ?? item.chatId;
+    const question = chatId === undefined ? undefined : graphQuestions[chatId];
+    return question
+      ? `会話「${question}」`
+      : `ノート「${titleOf(item.pageId)}」についての質問`;
+  };
+  const graphColumns: NoteGraphColumn[] = [
+    ...stack.fullGraph.map(({ node, onPath }) => ({
+      node,
+      onPath,
+      closed: false,
+    })),
+    ...stack.closed.map((node) => ({ node, onPath: false, closed: true })),
+  ].map(({ node, onPath, closed }) => ({
+    key: node.key,
+    parent: node.parent,
+    kind: node.kind === "page" ? "wiki" : "side-chat",
+    label: labelOf(node),
+    pageId: node.pageId,
+    chatId:
+      node.kind === "chat" ? (node.conversationId ?? node.chatId) : undefined,
+    rootChatId: node.kind === "chat" ? openedWikiChatId(node) : undefined,
+    onPath,
+    closed,
+    detached: detached?.has(node.key),
+  }));
+  const activeGraphKey =
+    graphColumn?.workspace === workspace ? graphColumn.key : undefined;
+  const currentGraphKey =
+    activeGraphKey === MAIN_COLUMN
+      ? MAIN_COLUMN
+      : stack.columns.some((column) => column.key === activeGraphKey) ||
+          (activeGraphKey !== undefined && detached?.has(activeGraphKey))
+        ? activeGraphKey
+        : (stack.columns.at(-1)?.key ?? MAIN_COLUMN);
+  const selectGraphColumn = (key: string) => {
+    activateGraphColumn(key);
+    if (detached?.has(key)) detached.get(key)?.focus();
+    else stack.switchToPath(key);
+  };
+  const selectGraphMain = () => {
+    activateGraphColumn(MAIN_COLUMN);
+    if (mainDetached) detached?.get(MAIN_COLUMN)?.focus();
+    else stack.backToMain();
+  };
   const openedIdFor = (id: string | undefined) =>
     openedWikiChatId(
       stack.columns.findLast(
@@ -651,6 +749,16 @@ export const WikiView = ({
         }
       },
       openLabel: "ノートを開く",
+      openAlternatePane: (id, scope) => {
+        const chatId = noteSource?.chatId ?? currentConversationId;
+        openTermPane(
+          id,
+          MAIN_COLUMN,
+          scope === "thread" && chatId !== undefined
+            ? { columnKey: MAIN_COLUMN, chatId }
+            : undefined,
+        );
+      },
     }),
     [
       api,
@@ -679,6 +787,7 @@ export const WikiView = ({
         );
       },
       openLabel: undefined,
+      openAlternatePane: undefined,
     }),
     [noteTerms, openTermPane, noteSource, currentConversationId],
   );
@@ -1023,6 +1132,7 @@ export const WikiView = ({
         </div>
         <WikiPageContent
           page={page}
+          onSectionUpdated={() => void refresh()}
           titleAction={
             <NoteMergeButton
               api={api}
@@ -1098,7 +1208,10 @@ export const WikiView = ({
   })();
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
+    <div
+      className="relative flex min-h-0 min-w-0 flex-1"
+      ref={setGraphPreviewSlot}
+    >
       <aside
         id="wiki-note-list"
         hidden={!noteListVisible}
@@ -1210,6 +1323,7 @@ export const WikiView = ({
         }
         reveal={stack.reveal}
         highlight={stack.highlight}
+        onColumnActivate={activateGraphColumn}
         // 左サイドバーを広げても、表示中のノート一覧・本文・右側のカラムが並ぶ幅を残す
         reserveMainWidth={
           noteListVisible
@@ -1239,13 +1353,6 @@ export const WikiView = ({
             (item) => item.key === column.key,
           );
           const siblings = stack.siblingsOf(column.key);
-          const titleOf = (id: string) =>
-            pages?.find((p) => p.id === id)?.title ?? "…";
-          /** 経路の切り替えとグラフに出す、カラムの名前（#254・#351）。 */
-          const labelOf = (item: (typeof stack.all)[number]) =>
-            item.kind === "chat"
-              ? `ノート「${titleOf(item.pageId)}」についての質問`
-              : `ノート「${titleOf(item.pageId)}」`;
           return {
             key: column.key,
             windowTitle: labelOf(column),
@@ -1261,22 +1368,17 @@ export const WikiView = ({
                     })),
                     onSwitch: stack.switchTo,
                     graph: {
-                      items: stack.graph.map(({ node, depth, onPath }) => ({
-                        key: node.key,
-                        parentKey:
-                          node.parent === MAIN_COLUMN ? undefined : node.parent,
-                        depth,
-                        onPath,
-                        label: labelOf(node),
-                        detached: detached?.has(node.key),
-                      })),
-                      onSelect: stack.switchToPath,
+                      onOpen: () => {
+                        activateGraphColumn(column.key);
+                        onOpenGraph();
+                      },
                     },
                   }
                 : undefined,
             node:
               column.kind === "chat" ? (
                 <SideChat
+                  onConversation={onGraphConversation}
                   rememberedConversationId={column.conversationId}
                   onRememberConversation={(id) =>
                     stack.rememberConversation(column.key, id)
@@ -1372,6 +1474,33 @@ export const WikiView = ({
           };
         })}
       />
+      {activeWorkspace &&
+        graphOpen &&
+        graphSlot != null &&
+        page !== undefined &&
+        mode !== "new" &&
+        createPortal(
+          <NoteGraph
+            key={workspace}
+            page={page}
+            groups={graphGroups}
+            api={api}
+            onOpen={onOpenGraphConversation}
+            columns={graphColumns}
+            current={
+              currentGraphKey === MAIN_COLUMN
+                ? `note:${page.id}`
+                : (currentGraphKey ?? `note:${page.id}`)
+            }
+            detachedMain={mainDetached}
+            quotes={quotes}
+            previewSlot={graphPreviewSlot}
+            onSelectColumn={selectGraphColumn}
+            onSelectMain={selectGraphMain}
+            onDismissNote={stack.dismissClosed}
+          />,
+          graphSlot,
+        )}
     </div>
   );
 };
