@@ -1,0 +1,256 @@
+import { randomUUID } from "node:crypto";
+import { createORPCClient } from "@orpc/client";
+import { RPCLink } from "@orpc/client/fetch";
+import type { RouterClient } from "@orpc/server";
+import { branchSummaryOf } from "../../src/chat/branch-summary.ts";
+import type { Router } from "../../src/router.ts";
+import { pathForChat } from "../../src/web/lib/route.ts";
+import { expect, test } from "./fixtures.ts";
+
+test("サイドチャットの結果をコンパクトにし、対応する質問全文・開始記録と引き継ぎを独立操作する（#1079）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const question = (text: string) => ({
+    id: randomUUID(),
+    role: "user" as const,
+    parts: [{ type: "text" as const, text }],
+  });
+  const drain = async (stream: AsyncIterable<unknown>) => {
+    for await (const _ of stream) {
+    }
+  };
+  const parent = await api.chats.create({});
+  await drain(
+    await api.chat.send({ chatId: parent.id, message: question("親の質問") }),
+  );
+  const fork = (await api.chats.get({ id: parent.id })).messages.at(-1);
+  if (!fork) throw new Error("分岐点がありません");
+  const side = randomUUID();
+  // 500 文字の開始記録には入り切らない末尾まで質問全文を読める。
+  const long = question(
+    `最初の質問${"調査条件を確認する。".repeat(60)}完全な質問末尾`,
+  );
+  await api.chat.branch({
+    parentId: parent.id,
+    messageId: fork.id,
+    branchId: side,
+    message: long,
+    selectBranch: false,
+    sideDelivery: true,
+  });
+  await drain(await api.chat.reconnect({ chatId: side }));
+  const other = randomUUID();
+  const waiting = question("別のサイドチャットで承認を待つ");
+  await api.chat.branch({
+    parentId: parent.id,
+    messageId: fork.id,
+    branchId: other,
+    message: waiting,
+    selectBranch: false,
+    sideDelivery: true,
+  });
+  const short = question("二番目の質問");
+  await drain(await api.chat.send({ chatId: side, message: short }));
+
+  const data = async () =>
+    (await api.chats.get({ id: parent.id })).messages.flatMap((m) => {
+      const receipt = branchSummaryOf(m.parts);
+      return receipt ? [{ id: m.id, receipt }] : [];
+    });
+  await expect
+    .poll(
+      async () =>
+        (await data()).filter(({ receipt }) => receipt.sideChat === "completed")
+          .length,
+    )
+    .toBe(2);
+  await page.goto(`${pathForChat(parent.id)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const results = main.getByRole("region", { name: "サイドチャットの結果" });
+  await expect(results).toHaveCount(2);
+  const first = results.filter({
+    has: page
+      .getByRole("button", { name: "送信した質問の全文" })
+      .filter({ hasText: "最初の質問" }),
+  });
+  const second = results.filter({
+    has: page
+      .getByRole("button", { name: "送信した質問の全文" })
+      .filter({ hasText: "二番目の質問" }),
+  });
+  const firstText = first.locator(":scope > [data-branch-summary-text]");
+  const resultSwitch = first
+    .getByRole("switch", { name: "AIのコンテキストに含める" })
+    .first();
+  const firstHeader = first.getByRole("button", { name: "送信した質問の全文" });
+  await expect(firstText).toHaveAttribute("data-expanded", "false");
+  await expect(firstText).not.toContainText("完全な質問末尾");
+  if (process.env.MONET_CAPTURE_1079 === "1")
+    await first.screenshot({ path: "/tmp/monet-1079-collapsed.png" });
+  await expect(
+    first.getByRole("button", { name: "サイドチャットを開く" }),
+  ).toBeVisible();
+  const starts = main.getByRole("region", {
+    name: "サイドチャットで実行を開始",
+  });
+  await expect(starts).toHaveCount(1);
+  await expect(starts).toContainText(waiting.parts[0]?.text ?? "");
+  await expect(
+    second.locator(":scope > [data-branch-summary-text]"),
+  ).toHaveAttribute("data-expanded", "true");
+  await firstHeader.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(long.parts[0]?.text ?? "");
+  await firstHeader.focus();
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("tooltip")).toHaveText(long.parts[0]?.text ?? "");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+  await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
+  await first.getByRole("button", { name: "結果を展開" }).press("Enter");
+  await expect(firstText).toContainText("完全な質問末尾");
+  if (process.env.MONET_CAPTURE_1079 === "1")
+    await first.screenshot({ path: "/tmp/monet-1079-expanded.png" });
+  await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
+  await first.getByRole("button", { name: "結果を折りたたむ" }).click();
+  await expect(firstText).toHaveAttribute("data-expanded", "false");
+  const detail = first.getByText("開始記録の設定", { exact: true });
+  await detail.click();
+  const start = first.getByRole("region", {
+    name: "サイドチャットで実行を開始",
+  });
+  const startSwitch = start.getByRole("switch", {
+    name: "AIのコンテキストに含める",
+  });
+  await expect(startSwitch).toHaveAttribute("aria-checked", "true");
+  await startSwitch.click();
+  await expect(startSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
+  await detail.click();
+
+  // 更新に失敗しても前状態と折りたたみは維持される。
+  const route = "**/orpc/chats/setSideChatReceiptIncluded";
+  let finishFailure = () => {};
+  const gate = new Promise<void>((resolve) => {
+    finishFailure = resolve;
+  });
+  await page.route(route, async (request) => {
+    await gate;
+    await request.fulfill({ status: 500, body: "{}" });
+  });
+  try {
+    await resultSwitch.click();
+    await expect(resultSwitch).toBeDisabled();
+    await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
+  } finally {
+    finishFailure();
+  }
+  await expect(first.getByRole("alert")).toContainText(
+    "設定を更新できませんでした",
+  );
+  await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
+  await page.unroute(route);
+  await resultSwitch.click();
+  await expect(resultSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(firstText).toHaveAttribute("data-expanded", "false");
+  if (process.env.MONET_CAPTURE_1079 === "1")
+    await first.screenshot({ path: "/tmp/monet-1079-excluded.png" });
+  await expect(
+    second.locator(":scope > [data-branch-summary-text]"),
+  ).toHaveAttribute("data-expanded", "true");
+
+  // 旧カード相当のレスポンスでも質問IDから全文を取得する（元サイドチャット API は実データ）。
+  let sourceUnavailable = false;
+  await page.route("**/orpc/chats/get", async (request) => {
+    const response = await request.fetch();
+    const body = await response.json();
+    if (sourceUnavailable && body.json?.chat?.id === side) {
+      return request.fulfill({ status: 404, body: "{}" });
+    }
+    if (body.json?.chat?.id === parent.id) {
+      for (const message of body.json.messages) {
+        for (const part of message.parts) {
+          if (part.type === "data-branch-summary")
+            delete part.data.questionText;
+        }
+      }
+    }
+    await request.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(resultSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(firstText).toHaveAttribute("data-expanded", "false");
+  await firstHeader.click();
+  await expect(page.getByRole("tooltip")).toHaveText(long.parts[0]?.text ?? "");
+  await page.keyboard.press("Escape");
+  await detail.click();
+  await expect(startSwitch).toHaveAttribute("aria-checked", "false");
+  sourceUnavailable = true;
+  await page.reload();
+  await firstHeader.focus();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "開始記録の抜粋（全文を取得できませんでした）",
+  );
+  await expect(page.getByRole("tooltip")).not.toContainText("完全な質問末尾");
+  await page.keyboard.press("Escape");
+  await page.unroute("**/orpc/chats/get");
+
+  const saved = await data();
+  const firstResult = saved.find(
+    ({ receipt }) =>
+      receipt.sideChat === "completed" && receipt.fromMessageId === long.id,
+  );
+  const firstStart = saved.find(
+    ({ receipt }) =>
+      receipt.sideChat === "started" && receipt.fromMessageId === long.id,
+  );
+  expect(firstStart?.receipt.includeInContext).toBe(false);
+  expect(firstResult?.receipt.includeInContext).toBe(false);
+  expect(firstResult?.receipt.questionText).toBe(long.parts[0]?.text);
+  expect(
+    saved.filter(({ receipt }) => receipt.sideChat === "started"),
+  ).toHaveLength(2);
+  // 未完了・停止した別実行は開始記録を残す。
+  await api.chat.stop({ chatId: other });
+  await expect(
+    starts.filter({ hasText: waiting.parts[0]?.text ?? "" }),
+  ).toBeVisible();
+  // 台本はAI入力に「承認」が含まれると承認待ちになる。停止した実行は
+  // 親の追加質問に渡さず、継承したカードの読取専用表示を確認する。
+  const waitingReceipt = saved.find(
+    ({ receipt }) =>
+      receipt.sideChat === "started" && receipt.fromMessageId === waiting.id,
+  );
+  if (!waitingReceipt) throw new Error("別実行の開始記録なし");
+  await api.chats.setSideChatReceiptIncluded({
+    id: parent.id,
+    messageId: waitingReceipt.id,
+    includeInContext: false,
+  });
+  await drain(
+    await api.chat.send({ chatId: parent.id, message: question("親の続き") }),
+  );
+  const branchPoint = (await api.chats.get({ id: parent.id })).messages.at(-1);
+  if (!branchPoint) throw new Error("分岐点なし");
+  const inherited = randomUUID();
+  await api.chat.branch({
+    parentId: parent.id,
+    messageId: branchPoint.id,
+    branchId: inherited,
+    message: question("引き継いだ会話"),
+    selectBranch: false,
+  });
+  await drain(await api.chat.reconnect({ chatId: inherited }));
+  await page.goto(`${pathForChat(inherited)}#token=e2e-token`);
+  await expect(resultSwitch).toBeDisabled();
+  await expect(resultSwitch).toHaveAttribute("aria-checked", "false");
+  await detail.click();
+  await expect(startSwitch).toBeDisabled();
+});
