@@ -1182,6 +1182,52 @@ export const createChatRepository = (db: Db) => {
         }),
       ),
 
+    // 結果カード自身を永続キューにする。分岐先の履歴コピーは対象外。
+    pendingSideSummaries: () =>
+      run(() =>
+        db
+          .select({ id: messages.id, chatId: messages.chatId })
+          .from(messages)
+          .where(
+            and(
+              sql`${messages.id} glob 'side-receipt-*'`,
+              sql`json_extract(${messages.parts}, '$[0].data.summaryState') = 'pending'`,
+            ),
+          )
+          .orderBy(asc(messages.createdAt))
+          .all(),
+      ),
+
+    // 要約中の除外設定の変更を残し、削除済みのカードは復活させない。
+    transitionSideSummary: (
+      chatId: string,
+      id: string,
+      next: "pending" | "failed" | "done",
+      summary?: string,
+    ) =>
+      run(() =>
+        db.transaction((tx) => {
+          const where = and(eq(messages.chatId, chatId), eq(messages.id, id));
+          const row = tx.select().from(messages).where(where).get();
+          const data = row && branchSummaryOf(row.parts);
+          if (
+            data?.sideChat !== "completed" ||
+            data.summaryState !== (next === "pending" ? "failed" : "pending")
+          )
+            return false;
+          if (next === "done") {
+            if (!summary) return false;
+            delete data.summaryState;
+            data.summary = summary;
+          } else data.summaryState = next;
+          tx.update(messages)
+            .set({ parts: [{ type: BRANCH_SUMMARY_PART, data }] })
+            .where(where)
+            .run();
+          return true;
+        }),
+      ),
+
     setSideChatReceiptIncluded: (
       chatId: string,
       id: string,

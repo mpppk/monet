@@ -3702,6 +3702,19 @@ export const router = {
           ERROR_CODES,
         ),
       ),
+    retrySideSummary: base
+      .input(chatId.extend({ messageId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const accepted = await unwrapForOrpc(
+          context.chatService.retrySideSummary(input.id, input.messageId),
+          ERROR_CODES,
+        );
+        if (!accepted)
+          throw new ORPCError("CONFLICT", {
+            message: "元の回答がないか、すでに再作成されています。",
+          });
+        return { ok: true as const };
+      }),
     setSideChatReceiptIncluded: base
       .input(
         chatId.extend({
