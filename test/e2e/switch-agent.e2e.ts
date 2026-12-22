@@ -90,6 +90,10 @@ test("ノートからの初回質問は選んだAIの会話を作る（#872）",
   await input.fill("手順は？");
   const agent = side.getByRole("combobox", { name: "AI", exact: true });
   await agent.selectOption("codex");
+  await expect(side.getByTestId("rate-limit")).toHaveAttribute(
+    "data-rate-limit-agent",
+    "codex",
+  );
   await expect(input).toHaveValue("手順は？");
   await expect(side).toContainText("参照先");
   await input.press("Enter");

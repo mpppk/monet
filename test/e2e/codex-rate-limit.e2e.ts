@@ -140,3 +140,85 @@ test.describe("選択中のエージェントごとの利用枠表示（#549）"
     await expect(badge).toHaveCount(0);
   });
 });
+
+test("サイドチャットは初回送信前からAIに合った利用枠を表示する（#1009）", async ({
+  page,
+}, testInfo) => {
+  const response = await page.request.post("/orpc/chats/create", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: { json: { agent: "claude-code" } },
+  });
+  expect(response.ok()).toBe(true);
+  const { json: chat } = await response.json();
+  await page.goto(`/c/${chat.id}#token=${TOKEN}`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  await input.fill("利用枠の質問");
+  await input.press("Enter");
+  const answer = main.getByText("了解: 利用枠の質問", { exact: true });
+  await expect(answer).toBeVisible();
+  const mainBadge = main.getByTestId("rate-limit");
+  await expect(mainBadge).toHaveAttribute(
+    "data-rate-limit-agent",
+    "claude-code",
+  );
+  await answer.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+  });
+  const popup = main.getByRole("toolbar", { name: "選択範囲の操作" });
+  await popup.getByRole("button", { name: "質問", exact: true }).click();
+  await popup.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideBadge = side.getByTestId("rate-limit");
+  await expect(sideBadge).toHaveAttribute(
+    "data-rate-limit-agent",
+    "claude-code",
+  );
+  await expect(sideBadge).toHaveText((await mainBadge.textContent()) ?? "");
+  await side
+    .getByRole("combobox", { name: "AI", exact: true })
+    .selectOption("codex");
+  await expect(sideBadge).toHaveAttribute("data-rate-limit-agent", "codex");
+  await expect(mainBadge).toHaveAttribute(
+    "data-rate-limit-agent",
+    "claude-code",
+  );
+  await sideBadge.click();
+  await expect(
+    side.getByRole("dialog", { name: "利用枠の詳細" }),
+  ).toContainText("Codex");
+  await page.keyboard.press("Escape");
+  await expect(side.getByRole("dialog", { name: "利用枠の詳細" })).toHaveCount(
+    0,
+  );
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await sideInput.fill("利用枠の補足");
+  await sideInput.press("Enter");
+  await expect(side.locator("[data-assistant-message]").last()).toContainText(
+    "利用枠の補足",
+  );
+  await expect(sideBadge).toHaveAttribute("data-rate-limit-agent", "codex");
+  await page.screenshot({ path: testInfo.outputPath("side-rate-limit.png") });
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("ポップアウト");
+  const [window] = await Promise.all([
+    page.waitForEvent("popup"),
+    palette
+      .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
+      .click(),
+  ]);
+  const poppedBadge = window.getByTestId("rate-limit");
+  await expect(poppedBadge).toHaveAttribute("data-rate-limit-agent", "codex");
+  await poppedBadge.click();
+  const details = window.getByRole("dialog", { name: "利用枠の詳細" });
+  await expect(details).toContainText("Codex");
+  await poppedBadge.press("Escape");
+  await expect(details).toHaveCount(0);
+  await window.close();
+});
