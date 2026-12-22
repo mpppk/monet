@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createRouterClient } from "@orpc/server";
 import {
   BRANCH_SUMMARY_PART,
@@ -489,4 +492,81 @@ test("サイドチャット開始記録を個別に除外・再有効化でき�
       ?.sideContextReceiptKeys,
   ).toEqual([sideReceiptKey(result.data) ?? "missing"]);
   expect((await receipts())[0]?.data.includeInContext).toBe(false);
+});
+
+test("長文の抜粋を残し、再起動後に要約を再開する。失敗後の再作成は除外設定を保持する", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "monet-side-"));
+  try {
+    const databasePath = join(dir, "snapshot.db");
+    const { client, sqlite } = setup(async () => new Promise<string>(() => {}));
+    const { id } = await client.chats.create({});
+    await send(client, id, "リリース手順の確認");
+    const fork = (await client.chats.get({ id })).messages.at(-1);
+    if (!fork) throw new Error("分岐点なし");
+    const branchId = crypto.randomUUID();
+    await client.chat.branch({
+      parentId: id,
+      messageId: fork.id,
+      branchId,
+      message: userMessage(`${"確認項目を整理します。".repeat(110)}回答の末尾`),
+      selectBranch: false,
+      sideDelivery: true,
+    });
+    await drain(await client.chat.reconnect({ chatId: branchId }));
+    const card = async (c: Client) =>
+      (await c.chats.get({ id })).messages.flatMap((m) => {
+        const data = branchSummaryOf(m.parts);
+        return data?.sideChat === "completed"
+          ? [{ messageId: m.id, ...data }]
+          : [];
+      });
+    await waitFor(
+      async () => (await card(client))[0]?.summaryState === "pending",
+    );
+    const original = (await card(client))[0];
+    if (!original) throw new Error("結果なし");
+    expect(original.summary.endsWith("…")).toBe(true);
+    sqlite.run("VACUUM INTO ?", [databasePath]);
+    const prompts: string[] = [];
+    const retry = Promise.withResolvers<string>();
+    const restarted = createTestContext({
+      databasePath,
+      query: createScriptedQuery(),
+      summarizeBranch: async (prompt) => {
+        prompts.push(prompt);
+        if (prompts.length === 1) throw new Error("一時的な失敗");
+        return retry.promise;
+      },
+    });
+    const next = createRouterClient(router, { context: restarted.context });
+    await waitFor(async () => (await card(next))[0]?.summaryState === "failed");
+    expect(await card(next)).toEqual([{ ...original, summaryState: "failed" }]);
+    expect(prompts[0]).toContain("回答の末尾");
+    const input = { id, messageId: original.messageId };
+    await expect(
+      next.chats.retrySideSummary({ ...input, id: branchId }),
+    ).rejects.toThrow();
+    await next.chats.retrySideSummary(input);
+    await expect(next.chats.retrySideSummary(input)).rejects.toThrow();
+    await next.chats.setSideChatReceiptIncluded({
+      ...input,
+      includeInContext: false,
+    });
+    retry.resolve("手順を確認しました");
+    await waitFor(
+      async () => (await card(next))[0]?.summary === "手順を確認しました",
+    );
+    expect(await card(next)).toEqual([
+      expect.objectContaining({
+        messageId: original.messageId,
+        includeInContext: false,
+      }),
+    ]);
+    expect((await card(next))[0]?.summaryState).toBeUndefined();
+    await expect(next.chats.retrySideSummary(input)).rejects.toThrow();
+    expect(prompts).toHaveLength(2);
+    restarted.sqlite.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

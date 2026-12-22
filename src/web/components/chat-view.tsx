@@ -2026,17 +2026,25 @@ export const ChatView = ({
   const hasSideBranches = branches.some(
     (branch) => branch.parentId === chat.id,
   );
+  const summarizing = messages.some(
+    (message, index) =>
+      index >= inheritedCount &&
+      branchSummaryOf(message.parts)?.summaryState === "pending",
+  );
   const latestSideReceipt = messages.findLast(
     (message) => branchSummaryOf(message.parts)?.sideChat !== undefined,
   )?.id;
   useEffect(() => {
-    if (busy || !hasSideBranches) return;
+    if (busy || (!hasSideBranches && !summarizing)) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
       try {
         const latest = await api.chats.latestSideChatReceipt({ id: chat.id });
-        if (active && latest !== null && latest !== latestSideReceipt) {
+        if (
+          active &&
+          (summarizing || (latest !== null && latest !== latestSideReceipt))
+        ) {
           await syncFromServerRef.current?.();
         }
       } catch {
@@ -2050,7 +2058,7 @@ export const ChatView = ({
       active = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt]);
+  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt, summarizing]);
   const queueState = queue.state;
   const queueing =
     busy ||
@@ -3037,6 +3045,18 @@ export const ChatView = ({
     return (
       <BranchSummaryItem
         data={data}
+        inherited={index < inheritedCount}
+        onRetry={
+          source && !branchFrom && !busy && index >= inheritedCount
+            ? async () => {
+                await api.chats.retrySideSummary({
+                  id: chat.id,
+                  messageId: message.id,
+                });
+                await syncFromServerRef.current?.();
+              }
+            : undefined
+        }
         onIncludeChange={
           data.sideChat === undefined || branchFrom !== undefined || busy
             ? undefined
@@ -3046,19 +3066,21 @@ export const ChatView = ({
                   messageId: message.id,
                   includeInContext,
                 });
-                const changed = {
-                  ...message,
-                  parts: [
-                    {
-                      type: "data-branch-summary" as const,
-                      data: { ...data, includeInContext },
-                    },
-                  ],
-                };
                 setMessages((current) =>
-                  current.map((item) =>
-                    item.id === message.id ? changed : item,
-                  ),
+                  current.map((item) => {
+                    if (item.id !== message.id) return item;
+                    const latest = branchSummaryOf(item.parts);
+                    if (!latest) return item;
+                    return {
+                      ...item,
+                      parts: [
+                        {
+                          type: "data-branch-summary" as const,
+                          data: { ...latest, includeInContext },
+                        },
+                      ],
+                    };
+                  }),
                 );
               }
         }
