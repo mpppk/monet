@@ -1099,6 +1099,7 @@ export const ChatWorkspace = ({
         return (
           <WikiPane
             api={props.api}
+            chatById={chatById}
             taskId={columnTaskId}
             chatId={source?.chatId ?? props.chat.id}
             pageId={column.pageId}
