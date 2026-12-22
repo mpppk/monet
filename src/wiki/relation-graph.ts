@@ -210,8 +210,8 @@ export const graphLayout = (items: GraphItem[]): GraphItem[] => {
     const i = index.get(item.id) ?? 0;
     return {
       ...item,
-      x: 16 + (i % cols) * 188,
-      y: 18 + Math.floor(i / cols) * 86,
+      x: 16 + (i % cols) * 320,
+      y: 18 + Math.floor(i / cols) * 164,
     };
   });
 };

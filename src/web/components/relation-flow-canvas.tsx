@@ -4,6 +4,7 @@ import {
   type Connection,
   Controls,
   type Edge,
+  EdgeLabelRenderer,
   type EdgeProps,
   Handle,
   MarkerType,
@@ -25,7 +26,60 @@ type RelationNode = Node<
   "relation"
 >;
 
-type RelationEdge = Edge<{ lane: number; parallel: boolean }, "relation">;
+type Rect = { x: number; y: number; w: number; h: number };
+type LabelPlacement = { x: number; y: number; text: string };
+type RelationEdge = Edge<
+  { lane: number; parallel: boolean; placement?: LabelPlacement },
+  "relation"
+>;
+const overlaps = (a: Rect, b: Rect) =>
+  a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const CARD_WIDTH = 144;
+const CARD_HEIGHT = 58;
+const labelWidth = (text: string) => Array.from(text).length * 12 + 14;
+
+// Keep labels outside all node rectangles and already placed labels. For
+// crowded saved layouts, omit a label rather than obscure another item.
+// The full name remains in the edge's accessible name and inspector.
+const placeLabel = (
+  text: string,
+  source: Rect,
+  target: Rect,
+  lane: number,
+  blocked: Rect[],
+): LabelPlacement | undefined => {
+  const chars = Array.from(text);
+  const display = chars.length > 22 ? `${chars.slice(0, 21).join("")}…` : text;
+  if (!display.trim()) return;
+  const width = labelWidth(display),
+    height = 24;
+  const x = (source.x + target.x + CARD_WIDTH) / 2;
+  const y = (source.y + target.y + CARD_HEIGHT) / 2;
+  const side = lane > 0 ? 1 : -1;
+  const candidates = [
+    [x, y + (lane === 0 ? 0 : side * 38)],
+    [
+      x,
+      side < 0
+        ? Math.min(source.y, target.y) - 18
+        : Math.max(source.y, target.y) + CARD_HEIGHT + 18,
+    ],
+    [
+      x,
+      side < 0
+        ? Math.min(source.y, target.y) - 46
+        : Math.max(source.y, target.y) + CARD_HEIGHT + 46,
+    ],
+    [x - width / 2 - 24, y + side * 38],
+    [x + width / 2 + 24, y + side * 38],
+  ] as const;
+  for (const [cx, cy] of candidates) {
+    const rect = { x: cx - width / 2, y: cy - height / 2, w: width, h: height };
+    if (blocked.some((other) => overlaps(rect, other))) continue;
+    blocked.push(rect);
+    return { x: cx, y: cy, text: display };
+  }
+};
 
 const RelationEdgeLine = ({
   id,
@@ -41,7 +95,6 @@ const RelationEdgeLine = ({
 }: EdgeProps<RelationEdge>) => {
   const dx = targetX - sourceX;
   const dy = targetY - sourceY;
-  const middleX = (sourceX + targetX) / 2;
   const middleY = (sourceY + targetY) / 2;
   // Existing nodes can be close together, including two opposing edges.
   // Route parallel labels on separate lanes rather than over each other.
@@ -50,29 +103,46 @@ const RelationEdgeLine = ({
     : Math.abs(dx) < 80
       ? -52
       : 0;
-  const c1x = sourceX + dx * 0.34;
-  const c2x = targetX - dx * 0.34;
-  const c1y = middleY + bend - dy * 0.17;
-  const c2y = middleY + bend + dy * 0.17;
+  // The cubic midpoint lies on its label, even when the label was routed
+  // away from the geometric midpoint to avoid a nearby node.
+  const xShift = data?.placement
+    ? (data.placement.x - (sourceX + targetX) / 2) / 0.75
+    : 0;
+  const yShift = data?.placement ? (data.placement.y - middleY) / 0.75 : bend;
+  const c1x = sourceX + dx * 0.34 + xShift;
+  const c2x = targetX - dx * 0.34 + xShift;
+  const c1y = middleY + yShift - dy * 0.17;
+  const c2y = middleY + yShift + dy * 0.17;
   const path = `M ${sourceX} ${sourceY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${targetX} ${targetY}`;
   return (
-    <BaseEdge
-      id={id}
-      path={path}
-      markerEnd={markerEnd}
-      label={label}
-      labelX={middleX}
-      labelY={middleY + bend * 0.75}
-      labelStyle={{ fontSize: 11, fill: "var(--foreground)" }}
-      labelBgStyle={{ fill: "var(--background)" }}
-      labelBgPadding={[4, 3]}
-      labelBgBorderRadius={4}
-      style={{
-        ...style,
-        stroke: selected ? "var(--primary)" : "var(--muted-foreground)",
-        strokeWidth: selected ? 2.2 : 1.4,
-      }}
-    />
+    <>
+      <g>
+        <title>{typeof label === "string" ? label : undefined}</title>
+        <BaseEdge
+          id={id}
+          path={path}
+          markerEnd={markerEnd}
+          style={{
+            ...style,
+            stroke: selected ? "var(--primary)" : "var(--muted-foreground)",
+            strokeWidth: selected ? 2.2 : 1.4,
+          }}
+        />
+      </g>
+      {data?.placement && (
+        <EdgeLabelRenderer>
+          <span
+            className="relation-edge-label pointer-events-none absolute whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm"
+            style={{
+              transform: `translate(-50%, -50%) translate(${data.placement.x}px, ${data.placement.y}px)`,
+            }}
+            title={typeof label === "string" ? label : undefined}
+          >
+            {data.placement.text}
+          </span>
+        </EdgeLabelRenderer>
+      )}
+    </>
   );
 };
 const edgeTypes = { relation: RelationEdgeLine };
@@ -150,9 +220,22 @@ export const toFlowEdges = (
 ): RelationEdge[] => {
   const positions = new Map(
     items.flatMap((item) =>
-      item.kind === "node" ? [[item.id, item.x ?? 16] as const] : [],
+      item.kind === "node"
+        ? [
+            [
+              item.id,
+              {
+                x: item.x ?? 16,
+                y: item.y ?? 16,
+                w: CARD_WIDTH,
+                h: CARD_HEIGHT,
+              },
+            ] as const,
+          ]
+        : [],
     ),
   );
+  const blocked = [...positions.values()];
   const allEdges = items.filter((item) => item.kind === "edge");
   return items.flatMap((item) => {
     if (item.kind !== "edge") return [];
@@ -164,8 +247,13 @@ export const toFlowEdges = (
     const lane =
       parallel.findIndex((edge) => edge.id === item.id) -
       (parallel.length - 1) / 2;
-    const reverse =
-      (positions.get(item.from) ?? 0) > (positions.get(item.to) ?? 0);
+    const source = positions.get(item.from);
+    const target = positions.get(item.to);
+    const reverse = (source?.x ?? 0) > (target?.x ?? 0);
+    const placement =
+      source && target
+        ? placeLabel(item.label, source, target, lane, blocked)
+        : undefined;
     return [
       {
         id: item.id,
@@ -175,7 +263,11 @@ export const toFlowEdges = (
         targetHandle: reverse ? "to-right" : "to-left",
         label: item.label,
         type: "relation",
-        data: { lane, parallel: parallel.length > 1 },
+        data: {
+          lane,
+          parallel: parallel.length > 1,
+          ...(placement ? { placement } : {}),
+        },
         markerEnd: { type: MarkerType.ArrowClosed },
         selected: selected.has(item.id),
         style: {
@@ -226,7 +318,7 @@ export function RelationFlowCanvas({
   );
   return (
     <section
-      className="relative min-h-0 h-full w-full min-w-0 bg-background"
+      className="relative min-h-0 h-full w-full min-w-0 bg-background [&_.react-flow__edgelabel-renderer]:z-10"
       aria-label="関係図キャンバス"
     >
       <ReactFlow
@@ -235,7 +327,7 @@ export function RelationFlowCanvas({
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         fitView
-        fitViewOptions={{ padding: 0.18, maxZoom: 1.2 }}
+        fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
         minZoom={0.15}
         maxZoom={2.5}
         nodesDraggable={!readOnly}
@@ -293,7 +385,7 @@ export function RelationFlowCanvas({
         <Background gap={24} size={1} />
         <Controls
           showInteractive={false}
-          fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
+          fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
           aria-label="拡大縮小と全体表示"
         />
         {miniMap && (

@@ -396,7 +396,33 @@ test("React Flowのキャンバスで接続・ドラッグ・保存・再表示�
     ]),
   );
   await canvas.locator(".react-flow__controls-fitview").click();
-  await page.screenshot({ path: info.outputPath("flow-desktop.png") });
+  // Dense saved positions must not cause a label to obscure a card.
+  const assertNoLabelOverlap = async () => {
+    await expect(canvas.locator(".relation-edge-label").first()).toBeVisible();
+    await expect
+      .poll(() =>
+        canvas.evaluate((root) => {
+          const bounds = (selector: string) =>
+            Array.from(root.querySelectorAll(selector), (el) =>
+              el.getBoundingClientRect(),
+            );
+          const labels = bounds(".relation-edge-label");
+          const cards = bounds(".react-flow__node");
+          const intersects = (a: DOMRect, b: DOMRect) =>
+            a.left < b.right - 1 &&
+            a.right > b.left + 1 &&
+            a.top < b.bottom - 1 &&
+            a.bottom > b.top + 1;
+          return labels.some((label, i) =>
+            [...cards, ...labels.slice(i + 1)].some((other) =>
+              intersects(label, other),
+            ),
+          );
+        }),
+      )
+      .toBe(false);
+  };
+  await assertNoLabelOverlap();
   await page.reload();
   await expect(
     workspace
@@ -430,11 +456,34 @@ test("React Flowのキャンバスで接続・ドラッグ・保存・再表示�
   await expect(
     workspace.getByRole("button", { name: "図を保存" }),
   ).toBeDisabled();
-  // At a narrow width use the collapsible inspector and source list.
-  await page.setViewportSize({ width: 820, height: 720 });
+  // Build a representative five-node graph using normal editor controls.
+  for (const name of ["顧客体験", "課題の特定", "施策の検証"]) {
+    await workspace.getByRole("button", { name: "ノードを追加" }).click();
+    await workspace.getByRole("textbox", { name: "要素の名前" }).fill(name);
+    await workspace.getByRole("button", { name: "線を追加" }).click();
+    await workspace
+      .getByRole("textbox", { name: "要素の名前" })
+      .fill("関連する");
+  }
+  await workspace.getByRole("button", { name: "自動整列" }).click();
+  await workspace.getByRole("button", { name: "図を保存" }).click();
+  await expect(
+    workspace.getByRole("button", { name: "図を保存" }),
+  ).toBeDisabled();
+  await expect(canvas.locator(".react-flow__node")).toHaveCount(5);
+  await canvas.locator(".react-flow__controls-fitview").click();
+  await canvas.getByRole("button", { name: "登録率30%", exact: true }).click();
+  await expect(
+    workspace.getByRole("complementary", { name: "関係図のインスペクター" }),
+  ).toBeVisible();
   await workspace
     .getByRole("button", { name: "タスクサイドバーを切り替える" })
     .click();
+  await canvas.locator(".react-flow__controls-fitview").click();
+  await assertNoLabelOverlap();
+  await page.screenshot({ path: info.outputPath("flow-desktop.png") });
+  // At a narrow width use the collapsible inspector and source list.
+  await page.setViewportSize({ width: 820, height: 720 });
   await canvas.locator(".react-flow__controls-fitview").click();
   await workspace
     .getByRole("button", { name: "図と出典の一覧を切り替える" })
@@ -443,6 +492,17 @@ test("React Flowのキャンバスで接続・ドラッグ・保存・再表示�
   await expect(
     workspace.getByRole("textbox", { name: "要素の名前" }),
   ).toHaveValue("登録率30%");
+  await canvas.locator(".react-flow__controls-fitview").click();
+  await assertNoLabelOverlap();
+  const select = await workspace
+    .getByRole("combobox", { name: "編集する要素" })
+    .boundingBox();
+  const inspector = await workspace
+    .getByRole("complementary", { name: "関係図のインスペクター" })
+    .boundingBox();
+  expect(
+    select && inspector && select.x + select.width <= inspector.x + 1,
+  ).toBe(true);
   await page.screenshot({ path: info.outputPath("flow-narrow.png") });
   await workspace
     .getByRole("button", { name: "インスペクターを切り替える" })
@@ -450,6 +510,7 @@ test("React Flowのキャンバスで接続・ドラッグ・保存・再表示�
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await canvas.locator(".react-flow__controls-fitview").click();
   await expect(page.locator("html")).toHaveClass(/dark/);
+  await assertNoLabelOverlap();
   await page.screenshot({ path: info.outputPath("flow-dark.png") });
   await workspace.getByRole("button", { name: "関係図を閉じる" }).click();
   await expect(page.getByRole("heading", { name: "目標メモ" })).toBeVisible();

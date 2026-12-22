@@ -1,4 +1,12 @@
-import { ArrowLeft, Network, PanelLeft, PanelRight, Plus } from "lucide-react";
+import {
+  ArrowLeft,
+  Network,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   type GraphItem,
@@ -430,20 +438,6 @@ export const NoteRelationGraph = ({
         {graph !== undefined && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={dirty || working || !!review}
-                onClick={() => {
-                  clearGraphLink();
-                  setGraph(undefined);
-                  setReview(undefined);
-                  setName(`${title}の関係図`);
-                }}
-              >
-                関係図一覧
-              </Button>
               <input
                 className={field}
                 aria-label="図の名前"
@@ -495,9 +489,11 @@ export const NoteRelationGraph = ({
                   type="button"
                   size="sm"
                   variant="ghost"
+                  aria-label="関係図を削除…"
+                  title="関係図を削除"
                   onClick={() => setDeleting(true)}
                 >
-                  関係図を削除…
+                  <Trash2 />
                 </Button>
               )}
               {!dirty && (
@@ -505,13 +501,16 @@ export const NoteRelationGraph = ({
                   type="button"
                   size="sm"
                   variant="ghost"
+                  aria-label="読み込み直す"
+                  title="読み込み直す"
                   onClick={() => void run(() => chooseGraph(graph.id))}
                 >
-                  読み込み直す
+                  <RefreshCw />
                 </Button>
               )}
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1">
+              <span className="font-medium text-xs">AI同期</span>
               {graph.mergedSources && (
                 <p className="text-muted-foreground text-sm">
                   マージ元のノートを参照する関係図です。元の根拠を保持するため同期できません。
@@ -618,7 +617,7 @@ export const NoteRelationGraph = ({
           {sourcesOpen && (
             <aside
               aria-label="関係図と出典"
-              className="flex w-48 min-w-36 max-w-80 shrink-0 resize-x flex-col gap-3 overflow-auto border-r bg-card p-3 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:shadow-lg"
+              className="flex w-48 min-w-36 max-w-80 shrink-0 resize-x flex-col gap-3 overflow-auto border-r bg-card p-3 max-sm:w-36"
             >
               <div className="flex items-center justify-between gap-1">
                 <h3 className="font-semibold text-sm">関係図</h3>
@@ -777,7 +776,7 @@ export const NoteRelationGraph = ({
             <>
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 {!review && (
-                  <div className="flex shrink-0 flex-wrap gap-2 border-b px-3 py-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
                     <Button
                       size="sm"
                       type="button"
@@ -905,7 +904,7 @@ export const NoteRelationGraph = ({
               {inspectorOpen && (
                 <aside
                   aria-label="関係図のインスペクター"
-                  className="w-72 min-w-52 max-w-[min(100%,32rem)] shrink-0 resize-x overflow-y-auto border-l bg-card max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-lg"
+                  className="w-72 min-w-52 max-w-[min(100%,32rem)] shrink-0 resize-x overflow-y-auto border-l bg-card max-sm:w-52"
                 >
                   <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-card px-3 py-2">
                     <h3 className="font-semibold text-sm">
