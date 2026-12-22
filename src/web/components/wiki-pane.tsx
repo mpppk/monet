@@ -586,7 +586,7 @@ export const WikiPageContent = ({
       />
       {scope && (
         <VisualizationLibrary
-          key={page.id}
+          key={`viz:${page.id}`}
           scope={{
             api: scope.api,
             noteId: page.id,
