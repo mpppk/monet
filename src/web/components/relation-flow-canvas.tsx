@@ -134,6 +134,8 @@ const RelationEdgeLine = ({
           <span
             className="relation-edge-label pointer-events-none absolute whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm"
             style={{
+              backgroundColor: "var(--card)",
+              zIndex: 1100,
               transform: `translate(-50%, -50%) translate(${data.placement.x}px, ${data.placement.y}px)`,
             }}
             title={typeof label === "string" ? label : undefined}
@@ -318,7 +320,7 @@ export function RelationFlowCanvas({
   );
   return (
     <section
-      className="relative min-h-0 h-full w-full min-w-0 bg-background [&_.react-flow__edgelabel-renderer]:z-10"
+      className="relative min-h-0 h-full w-full min-w-0 bg-background relation-flow-canvas"
       aria-label="関係図キャンバス"
     >
       <ReactFlow
@@ -326,6 +328,7 @@ export function RelationFlowCanvas({
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        elevateEdgesOnSelect={false}
         fitView
         fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
         minZoom={0.15}

@@ -465,3 +465,8 @@
   outline-offset: 4px;
   border-radius: 4px;
 }
+
+/* Graph labels sit above SVG edge paths, never above UI controls. */
+.relation-flow-canvas .react-flow__edgelabel-renderer {
+  z-index: 1100;
+}
