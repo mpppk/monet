@@ -34,6 +34,10 @@ import {
 } from "../lib/conversation-graph.ts";
 import { branchLabel, type ChatGroup } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
+import {
+  attachNoteQuestionRoots,
+  useNoteQuestionOrigins,
+} from "../lib/note-question-roots.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import { useSlashCommands } from "../lib/slash-commands.ts";
 import {
@@ -1520,13 +1524,49 @@ export const ChatWorkspace = ({
   );
   if (!trees.includes(selectedGraph)) trees.unshift(selectedGraph);
   const [first = selectedGraph, ...rest] = trees;
+  const originGroups = graphThreads.some(
+    (group) => group.groupId === liveChat.groupId,
+  )
+    ? graphThreads
+    : [
+        {
+          groupId: liveChat.groupId,
+          primary: liveChat,
+          branches: props.branches ?? [liveChat],
+          status: liveChat.status,
+        },
+        ...graphThreads,
+      ];
+  const questionOrigins = useNoteQuestionOrigins(
+    props.api,
+    originGroups,
+    graphOpen,
+    wikiRevision,
+  );
   const conversationGraph = {
-    root: first.root,
-    items: [
-      ...first.items,
-      ...rest.flatMap((tree) => [tree.root, ...tree.items]),
-    ],
-    targets: new Map(trees.flatMap((tree) => [...tree.targets])),
+    ...attachNoteQuestionRoots({
+      root: first.root,
+      items: [
+        ...first.items,
+        ...rest.flatMap((tree) => [tree.root, ...tree.items]),
+      ],
+      targets: new Map(trees.flatMap((tree) => [...tree.targets])),
+      origins: questionOrigins,
+      activeChatRoot: selectedGraph.root.key,
+      representedChats: new Map(
+        activeEntries
+          .filter(
+            (entry) =>
+              entry.column.kind === "side-chat" &&
+              entry.column.onPath &&
+              entry.column.chatId !== undefined,
+          )
+          .map((entry) => [
+            conversationNode(entry.column.chatId as string),
+            selectedGraph.columnNodes.get(entry.column.key) ?? entry.column.key,
+          ]),
+      ),
+    }),
     columnNodes: selectedGraph.columnNodes,
   };
   const graphItemByKey = new Map([
@@ -1547,12 +1587,24 @@ export const ChatWorkspace = ({
       return undefined;
     }
     switch (destination.kind) {
+      case "note":
+        return {
+          kind: "wiki",
+          key: hoveredGraphKey,
+          label: item.label,
+          pageId: destination.pageId,
+        };
       case "conversation":
         // 複数カラムではメインの会話も画面外にある場合がある（#895）。
         if (destination.chatId === mainChatId && columns.length === 0)
           return undefined;
         return {
-          kind: item.kind === "root" ? "root" : "branch",
+          kind:
+            item.kind === "question"
+              ? "question"
+              : item.kind === "root"
+                ? "root"
+                : "branch",
           key: hoveredGraphKey,
           label: item.label,
           chatId: destination.chatId,
@@ -1597,6 +1649,25 @@ export const ChatWorkspace = ({
       return;
     }
     switch (destination.kind) {
+      case "note":
+        // Wiki を持たない環境のタスク限定ノートは、従来どおり右側のペインで開く。
+        if (
+          onOpenWikiPage === undefined ||
+          (task?.wikiId === null && !destination.environmentWiki)
+        ) {
+          openWikiPane(destination.taskId, destination.pageId, MAIN_COLUMN, {
+            source: { columnKey: MAIN_COLUMN, chatId: mainChatId },
+            fromDetails: true,
+          });
+        } else {
+          onOpenWikiPage(
+            destination.taskId,
+            destination.pageId,
+            undefined,
+            destination.environmentWiki,
+          );
+        }
+        return;
       case "conversation":
         if (
           isNarrow() &&

@@ -8,6 +8,7 @@ import {
   buildNotePathGraph,
   type NoteGraphColumn,
 } from "../lib/note-path-graph.ts";
+import { useNoteQuestionOrigins } from "../lib/note-question-roots.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
   dismissRememberedThreadColumn,
@@ -27,6 +28,8 @@ export const NoteGraph = ({
   groups,
   api,
   onOpen,
+  onOpenNote,
+  refreshSignal,
   columns,
   current,
   detachedMain,
@@ -40,6 +43,8 @@ export const NoteGraph = ({
   groups: readonly ChatGroup[];
   api: ApiClient;
   onOpen: (chatId: string, messageId?: string) => void;
+  onOpenNote: (id: string, environmentWiki: boolean) => void;
+  refreshSignal: unknown;
   columns: readonly NoteGraphColumn[];
   current: string;
   detachedMain?: boolean | undefined;
@@ -74,6 +79,12 @@ export const NoteGraph = ({
       .flat()
       .map((entry) => [entry.node.key, entry]),
   );
+  const questionOrigins = useNoteQuestionOrigins(
+    api,
+    groups,
+    true,
+    refreshSignal,
+  );
   const graph = buildNotePathGraph({
     page,
     groups,
@@ -81,6 +92,7 @@ export const NoteGraph = ({
     points,
     rememberedColumns,
     detachedMain,
+    questionOrigins,
   });
   const columnByKey = new Map(columns.map((column) => [column.key, column]));
   const [hovered, setHovered] = useState<string>();
@@ -128,6 +140,10 @@ export const NoteGraph = ({
     }
     const destination = graph.targets.get(key);
     if (destination === undefined) return;
+    if (destination.kind === "note") {
+      onOpenNote(destination.pageId, destination.environmentWiki);
+      return;
+    }
     if (destination.kind === "column") {
       const entry = rememberedByKey.get(destination.columnKey);
       if (entry === undefined) return;
@@ -170,6 +186,8 @@ export const NoteGraph = ({
           };
     }
     const target = graph.targets.get(key);
+    if (target?.kind === "note")
+      return { kind: "wiki", key, label, pageId: target.pageId };
     if (target?.kind === "column") {
       const entry = rememberedByKey.get(target.columnKey);
       return entry === undefined ? undefined : { ...entry.preview, key, label };
@@ -184,7 +202,12 @@ export const NoteGraph = ({
       };
     if (target?.kind === "conversation")
       return {
-        kind: item.kind === "root" ? "root" : "branch",
+        kind:
+          item.kind === "question"
+            ? "question"
+            : item.kind === "root"
+              ? "root"
+              : "branch",
         key,
         label,
         chatId: target.chatId,

@@ -6,6 +6,7 @@ import { Dialog } from "./ui/dialog.tsx";
 /** グラフのノード種別（#644）。会話の分岐とサイドカラムを同じ線の色でも見分けられるようにする。 */
 export type PathGraphNodeKind =
   | "root"
+  | "question"
   | "fork"
   | "branch"
   | "side-chat"
@@ -50,6 +51,10 @@ const KIND_BADGE: Record<
   root: {
     label: "元の会話",
     className: "border-border bg-muted text-foreground",
+  },
+  question: {
+    label: "ノートからの質問",
+    className: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
   },
   fork: {
     label: "分岐点",
@@ -195,7 +200,13 @@ export const PathGraph = ({
           ...items.filter((item) => item.branchEdge === true || !item.onPath),
           ...items.filter((item) => item.branchEdge !== true && item.onPath),
         ].map((item) => {
-          if (item.kind === "root") return null;
+          if (
+            item.kind === "root" ||
+            (root !== undefined &&
+              item.kind === "wiki" &&
+              item.parentKey === undefined)
+          )
+            return null;
           const row = rowOf.get(item.key) ?? 0;
           const parentRow =
             item.parentKey === undefined ? 0 : (rowOf.get(item.parentKey) ?? 0);
@@ -281,6 +292,7 @@ export const PathGraph = ({
                 type="button"
                 data-graph-node={key}
                 data-graph-kind={item.kind}
+                data-graph-parent={item.parentKey}
                 data-graph-remembered-path={item.rememberedPath || undefined}
                 aria-current={isCurrent ? "location" : undefined}
                 disabled={item.disabled === true}
@@ -291,7 +303,9 @@ export const PathGraph = ({
                     ? "bg-accent font-semibold text-foreground ring-1 ring-primary/40"
                     : item.onPath
                       ? "font-semibold text-foreground"
-                      : item.kind === "root" || item.kind === "branch"
+                      : item.kind === "root" ||
+                          item.kind === "question" ||
+                          item.kind === "branch"
                         ? "text-foreground/90"
                         : "text-muted-foreground",
                 )}

@@ -22,6 +22,7 @@ export type ConversationGraphColumn = {
 /** グラフのノードを選んだときの移動先（#644）。 */
 export type ConversationGraphDestination =
   | { kind: "conversation"; chatId: string }
+  | { kind: "note"; taskId: string; pageId: string; environmentWiki: boolean }
   | { kind: "fork"; chatId: string; messageId: string }
   | { kind: "column"; chatId: string; columnKey: string };
 

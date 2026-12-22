@@ -288,6 +288,7 @@ export const WikiView = ({
   graphGroups,
   onOpenGraph,
   onOpenGraphConversation,
+  onOpenGraphNote,
   api,
   pages,
   loadError,
@@ -363,6 +364,7 @@ export const WikiView = ({
   graphGroups: readonly ChatGroup[];
   onOpenGraph: () => void;
   onOpenGraphConversation: (chatId: string, messageId?: string) => void;
+  onOpenGraphNote: (id: string, environmentWiki: boolean) => void;
   onOpenAnswer?: (chatId: string, messageId?: string) => void;
 }) => {
   const focusBody = useRef(false);
@@ -1524,6 +1526,8 @@ export const WikiView = ({
             groups={graphGroups}
             api={api}
             onOpen={onOpenGraphConversation}
+            onOpenNote={onOpenGraphNote}
+            refreshSignal={pages}
             columns={graphColumns}
             current={
               currentGraphKey === MAIN_COLUMN

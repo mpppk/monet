@@ -1203,8 +1203,14 @@ export const App = ({ api }: { api: ApiClient }) => {
     showWiki && graphPage !== undefined && graphPage.id === wikiRoute.pageId;
   const canShowGraph = isThreadScreen || isNoteScreen;
   useEffect(() => {
-    if (!canShowGraph && selectedId === undefined) setSidebarGraphOpen(false);
-  }, [canShowGraph, selectedId]);
+    // ノートへの移動直後はページが未読込でもグラフ表示を維持する（#1091）。
+    if (
+      !canShowGraph &&
+      selectedId === undefined &&
+      wikiRoute?.pageId === undefined
+    )
+      setSidebarGraphOpen(false);
+  }, [canShowGraph, selectedId, wikiRoute?.pageId]);
   /** タスクに所属している間はタスクの環境を使う。 */
   const environmentOf = (chat: ChatDto): EnvironmentDto | undefined => {
     const environmentId =
@@ -2827,6 +2833,19 @@ export const App = ({ api }: { api: ApiClient }) => {
                                     setSidebarGraphOpen(true);
                                   }}
                                   onOpenGraphConversation={openSearchHit}
+                                  onOpenGraphNote={(id, openEnvironment) =>
+                                    navigate(
+                                      pathForWiki(
+                                        task.id,
+                                        id,
+                                        openEnvironment &&
+                                          task.wikiMode !== "environment",
+                                      ),
+                                      wikiState?.returnTo === undefined
+                                        ? undefined
+                                        : { returnTo: wikiState.returnTo },
+                                    )
+                                  }
                                   key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
                                   api={api}
                                   pages={wiki.pages}
