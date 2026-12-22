@@ -55,6 +55,7 @@ export type WikiContextBuilder = (
 ) => WikiContext | undefined;
 
 type CandidatePage = WikiPageRow & {
+  redirectedPageIds?: string[];
   scope?: ScopedWikiPage["scope"] | undefined;
   sourceLabel?: string | undefined;
 };
@@ -162,10 +163,16 @@ export const createWikiContextBuilder =
             return sourceLabel === undefined ? page : { ...page, sourceLabel };
           })
         : pagesResult.value;
-      const pinned = [...new Set(pinnedPageIds)].flatMap((id) => {
-        const page = labeled.find((row) => row.id === id);
-        return page === undefined ? [] : [page];
-      });
+      const pinned = [
+        ...new Map(
+          [...new Set(pinnedPageIds)].flatMap((id) => {
+            const page = labeled.find(
+              (row) => row.id === id || row.redirectedPageIds?.includes(id),
+            );
+            return page === undefined ? [] : [[page.id, page] as const];
+          }),
+        ).values(),
+      ];
       const pinnedIds = new Set(pinned.map((page) => page.id));
       const pinnedTitles = new Set(
         pinned.map((page) => normalizeTerm(page.title)),

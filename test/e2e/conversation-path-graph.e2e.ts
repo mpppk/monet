@@ -289,6 +289,41 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   ).toBeVisible();
   await expect(preview).toContainText("認可 で使う権限のまとまり。");
 
+  // Esc でカーソルをノード上に残したままプレビューだけを閉じる（#1034）。
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await page.waitForTimeout(400);
+  await expect(preview).toHaveCount(0);
+  await expect(graphPane).toBeVisible();
+  await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
+  await expect(page).toHaveURL(branchAChildUrl);
+  await expect(composer).toHaveValue("入力中の下書きを失わない");
+
+  // 同じノードに入り直せば再表示でき、×で閉じても選択は変わらない。
+  await page.mouse.move(5, 5);
+  await hiddenWikiRoll.hover();
+  const dismiss = preview.getByRole("button", { name: "プレビューを閉じる" });
+  await dismiss.click();
+  await expect(preview).toHaveCount(0);
+  await expect(page).toHaveURL(branchAChildUrl);
+  await expect(branchAChildNode).toHaveAttribute("aria-current", "location");
+
+  // 閉じるボタンにフォーカスした Enter は移動ではなく閉じる操作になる。
+  await draftSideChatNode.hover();
+  await dismiss.focus();
+  await page.keyboard.press("Enter");
+  await expect(preview).toHaveCount(0);
+  await expect(page).toHaveURL(branchAChildUrl);
+
+  // 入力欄と IME にフォーカスがある場合は既存のキー操作を優先する。
+  await composer.focus();
+  await branchANode.hover();
+  await expect(preview).toHaveAttribute("data-graph-preview-kind", "branch");
+  await composer.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(preview).toBeVisible();
+  await expect(composer).toHaveValue("入力中の下書きを失わない");
+  await expect(page).toHaveURL(branchAChildUrl);
+
   // マウスをグラフ領域の外へ離すとプレビューが消え、元の会話と入力中の下書きがそのまま残る
   await page.mouse.move(5, 5);
   await expect(preview).toHaveCount(0);
@@ -320,7 +355,9 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
 
   // クリック後も左ペインはグラフを表示したまま、現在地表示が移動先へ追従する
   await branchANode.hover();
-  const jump = preview.getByRole("button", { name: /クリックで移動/ });
+  const jump = preview.getByRole("button", {
+    name: /クリックまたはEnterで移動/,
+  });
   await jump.hover();
   await page.waitForTimeout(400);
   await jump.click();
@@ -329,6 +366,22 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   await expect(page).toHaveURL(branchAUrl);
   await expect(branchANode).toHaveAttribute("aria-current", "location");
   await expect(branchANode).toContainText("現在地");
+
+  // プレビューヘッダーへフォーカスを移す必要なく Enter でも移動できる。
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  });
+  await rootNode.hover();
+  await expect(preview).toHaveAttribute("data-graph-preview-kind", "root");
+  await page.keyboard.press("Enter");
+  await expect(preview).toHaveCount(0);
+  await expect(graphPane).toBeVisible();
+  await expect(page).toHaveURL(rootUrl);
+  await expect(rootNode).toHaveAttribute("aria-current", "location");
+  await branchANode.click();
+  await expect(page).toHaveURL(branchAUrl);
 
   // 分岐点を選ぶと分岐元の該当回答へ移動して強調され、左ペインはグラフのまま
   await showForkPoints.check();

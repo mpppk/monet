@@ -321,17 +321,33 @@ const AnswerDisclosureButton = ({
   onToggle: () => void;
 }) => {
   const summaryText = useRef<HTMLSpanElement>(null);
+  const columnDocument = useColumnDocument();
   const [truncated, setTruncated] = useState(false);
   useLayoutEffect(() => {
     if (summary === undefined) return;
     const span = summaryText.current;
     if (span === null) return;
-    const measure = () => setTruncated(span.scrollHeight > span.clientHeight);
+    const doc = columnDocument ?? span.ownerDocument;
+    const view = doc.defaultView;
+    if (view === null) return;
+    const measure = () =>
+      setTruncated(
+        span.scrollHeight > span.clientHeight ||
+          span.scrollWidth > span.clientWidth,
+      );
     measure();
-    const observer = new ResizeObserver(measure);
+    // ポップアウトで DOM ごと別 document に移る場合も、その画面で測り直す。
+    const observer = new view.ResizeObserver(measure);
     observer.observe(span);
-    return () => observer.disconnect();
-  }, [summary]);
+    // フォントの変更では、2行の表示領域の大きさが変わらない場合もある。
+    doc.fonts.addEventListener("loadingdone", measure);
+    view.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      doc.fonts.removeEventListener("loadingdone", measure);
+      view.removeEventListener("resize", measure);
+    };
+  }, [summary, columnDocument]);
 
   return (
     <Tooltip
@@ -358,7 +374,10 @@ const AnswerDisclosureButton = ({
           {summary !== undefined ? (
             <>
               <span className="sr-only">回答を開く: </span>
-              <span ref={summaryText} className="line-clamp-2 break-words">
+              <span
+                ref={summaryText}
+                className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]"
+              >
                 {summary}
               </span>
             </>
@@ -1287,7 +1306,10 @@ const useChatTerms = (
   ]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
-  const [terms, setTerms] = useState<{ scope: string; entries: TermEntry[] }>();
+  const [terms, setTerms] = useState<{
+    scope: string;
+    entries: (TermEntry & { redirectedPageIds?: string[] })[];
+  }>();
   const refreshTerms = useCallback(async () => {
     await api.wiki
       .chatPages({ chatId, environmentWiki })
@@ -1296,6 +1318,9 @@ const useChatTerms = (
         const entries = pages.map((page) => ({
           pageId: page.id,
           names: [page.title, ...page.aliases],
+          ...(page.redirectedPageIds === undefined
+            ? {}
+            : { redirectedPageIds: page.redirectedPageIds }),
         }));
         // 変わっていなければ照合を作り直さない（本文の再描画を避ける）
         setTerms((current) =>
@@ -1325,7 +1350,12 @@ const useChatTerms = (
   const knownWikiPages = useMemo(
     () =>
       new Set(
-        terms?.scope === scope ? terms.entries.map((term) => term.pageId) : [],
+        terms?.scope === scope
+          ? terms.entries.flatMap((term) => [
+              term.pageId,
+              ...(term.redirectedPageIds ?? []),
+            ])
+          : [],
       ),
     [terms, scope],
   );
@@ -3037,7 +3067,7 @@ export const ChatView = ({
       <BranchSummaryItem
         data={data}
         onIncludeChange={
-          data.sideChat !== "completed" || branchFrom !== undefined || busy
+          data.sideChat === undefined || branchFrom !== undefined || busy
             ? undefined
             : async (includeInContext) => {
                 await api.chats.setSideChatReceiptIncluded({

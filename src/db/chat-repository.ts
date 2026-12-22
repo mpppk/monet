@@ -56,6 +56,7 @@ import {
   threadWorkSummaries,
   wikis,
 } from "./schema.ts";
+import { activeNoteIds } from "./wiki-redirects.ts";
 
 export class ChatNotFoundError extends ErrorFactory({
   name: "ChatNotFoundError",
@@ -199,7 +200,7 @@ export const createChatRepository = (db: Db) => {
   const wikiChatWhere = (taskId: string, pageId: string) =>
     and(
       eq(chats.taskId, taskId),
-      eq(chats.wikiPageId, pageId),
+      inArray(chats.wikiPageId, activeNoteIds(db, pageId)),
       isNull(chats.parentId),
     );
 
@@ -1192,7 +1193,8 @@ export const createChatRepository = (db: Db) => {
           const row = tx.select().from(messages).where(where).get();
           if (row === undefined || row.role !== "assistant") return false;
           const data = branchSummaryOf(row.parts);
-          if (data?.sideChat !== "completed") return false;
+          if (data?.sideChat !== "started" && data?.sideChat !== "completed")
+            return false;
           tx.update(messages)
             .set({
               parts: [

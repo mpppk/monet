@@ -64,7 +64,12 @@ export type WikiBatch = {
   op: WikiPageVersionRow["op"];
   actor: WikiPageVersionRow["actor"];
   /** 変えたページ（タイトルは変更後。削除ならその直前）。 */
-  pages: { pageId: string; title: string; deleted: boolean }[];
+  pages: {
+    pageId: string;
+    title: string;
+    deleted: boolean;
+    mergedIntoPageId?: string;
+  }[];
   chatId: string | null;
   messageId: string | null;
   createdAt: Date;
@@ -95,13 +100,21 @@ const toBatch = (rows: WikiPageVersionRow[]): WikiBatch | undefined => {
   if (first === undefined || last === undefined) return undefined;
   const pages = new Map<
     string,
-    { pageId: string; title: string; deleted: boolean }
+    {
+      pageId: string;
+      title: string;
+      deleted: boolean;
+      mergedIntoPageId?: string;
+    }
   >();
   for (const row of rows) {
     pages.set(row.pageId, {
       pageId: row.pageId,
       title: row.title,
       deleted: row.deleted,
+      ...(row.mergedIntoPageId === null
+        ? {}
+        : { mergedIntoPageId: row.mergedIntoPageId }),
     });
   }
   return {
@@ -304,6 +317,7 @@ export const createWikiHistoryRepository = (db: Db) => {
     undo: (
       wikiId: string,
       redo = false,
+      expectedBatchId?: string,
     ): Result.Result<
       WikiBatch,
       NothingToUndoError | WikiHistoryConflictError | DatabaseError
@@ -312,7 +326,10 @@ export const createWikiHistoryRepository = (db: Db) => {
         (tx) => {
           const stacks = stacksOf(tx, wikiId);
           const target = (redo ? stacks.redo : stacks.undo).at(-1);
-          if (target === undefined) {
+          if (
+            target === undefined ||
+            (expectedBatchId !== undefined && target !== expectedBatchId)
+          ) {
             return { failure: new NothingToUndoError({ redo }) };
           }
           return revertBatch(tx, wikiId, target, redo);
@@ -401,9 +418,12 @@ export const createWikiHistoryRepository = (db: Db) => {
       seq: number,
     ): Result.Result<
       WikiPageVersionRow,
-      WikiVersionNotFoundError | DatabaseError
+      WikiVersionNotFoundError | WikiHistoryConflictError | DatabaseError
     > =>
-      transact<WikiPageVersionRow, WikiVersionNotFoundError>((tx) => {
+      transact<
+        WikiPageVersionRow,
+        WikiVersionNotFoundError | WikiHistoryConflictError
+      >((tx) => {
         const version = tx
           .select()
           .from(wikiPageVersions)
@@ -411,6 +431,18 @@ export const createWikiHistoryRepository = (db: Db) => {
           .get();
         if (version === undefined) {
           return { failure: new WikiVersionNotFoundError() };
+        }
+        const current = currentState(tx, version.pageId);
+        if (
+          (current?.mergedIntoPageId ?? null) !==
+          (version.mergedIntoPageId ?? null)
+        ) {
+          return {
+            failure: new WikiHistoryConflictError({
+              titles: [version.title],
+              redo: false,
+            }),
+          };
         }
         // 削除の版を選んだら、削除直前の内容に戻す
         applyPageState(tx, {
