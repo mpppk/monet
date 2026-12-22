@@ -255,6 +255,141 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
           { behavior: "immediate" },
         );
       }),
+    /** 会話の AI が構成を決めた図。二度目の生成ではなく検証と配置だけを行う。 */
+    createFromItems: (
+      title: string,
+      sources: GraphSource[],
+      candidates: GraphItem[],
+      allowed: Set<string>,
+    ) =>
+      guard(() =>
+        db.transaction(
+          (tx) => {
+            if (
+              sources.length === 0 ||
+              new Set(sources.map(({ noteId }) => noteId)).size !==
+                sources.length
+            )
+              fail("異なる参照ノートを1件以上指定してください。");
+            const notes = readNotes(tx, sources, allowed);
+            const initial = versions(notes);
+            const items = graphLayout(
+              graphItems
+                .parse(candidates)
+                .map((item) => anchorEvidence(item, notes)),
+            );
+            if (
+              !items.some(({ kind }) => kind === "node") ||
+              !isValidGraph(items)
+            )
+              fail("ノード名、重複ID、線の接続先を確認してください。");
+            return tx
+              .insert(noteRelationGraphs)
+              .values({
+                id: crypto.randomUUID(),
+                revision: 1,
+                title,
+                state: {
+                  sources: sources.map((source, index) =>
+                    sourceRange(notes[index]?.body ?? "", source),
+                  ),
+                  items,
+                  baseline: items.map((item) => withVersions(item, initial)),
+                  reviewedVersions: initial,
+                },
+              })
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
+      ),
+    editChanges: (
+      id: string,
+      revision: number,
+      title: string | undefined,
+      changes: GraphChange[],
+      allowed: Set<string>,
+    ) =>
+      guard(() =>
+        db.transaction(
+          (tx) => {
+            const row = read(tx, id);
+            verify(row, allowed, revision);
+            if (new Set(changes.map(changeId)).size !== changes.length)
+              fail("同じ要素の差分は1回だけ指定してください。");
+            const notes = readNotes(tx, row.state.sources, allowed);
+            const items = applyGraphChanges(
+              row.state.items,
+              changes.map((change) =>
+                change.op === "put"
+                  ? { ...change, item: anchorEvidence(change.item, notes) }
+                  : change,
+              ),
+            );
+            if (
+              !items.some(({ kind }) => kind === "node") ||
+              items.length > 150 ||
+              !isValidGraph(items)
+            )
+              fail("ノード名、要素数、重複ID、線の接続先を確認してください。");
+            const existing = new Set(row.state.items.map(({ id }) => id));
+            // 既存ノードを動かさず、新しく追加したノードだけ下に並べる。
+            const top = Math.max(
+              0,
+              ...row.state.items.map((item) =>
+                item.kind === "node" ? (item.y ?? 0) + 86 : 0,
+              ),
+            );
+            const layout = new Map(
+              graphLayout(items.filter((item) => !existing.has(item.id))).map(
+                (item) => [item.id, item],
+              ),
+            );
+            const updated = items.map((item) => {
+              const next = layout.get(item.id);
+              return next?.kind === "node"
+                ? { ...next, y: Math.min(12_000, top + (next.y ?? 0)) }
+                : item;
+            });
+            return tx
+              .update(noteRelationGraphs)
+              .set({
+                title: title ?? row.title,
+                revision: revision + 1,
+                state: { ...row.state, items: updated },
+              })
+              .where(eq(noteRelationGraphs.id, id))
+              .returning()
+              .get();
+          },
+          { behavior: "immediate" },
+        ),
+      ),
+    delete: (
+      id: string,
+      title: string,
+      revision: number,
+      allowed: Set<string>,
+    ) =>
+      guard(() => {
+        const deleted = db.transaction(
+          (tx) => {
+            const row = read(tx, id);
+            verify(row, allowed, revision);
+            if (title !== row.title) fail("関係図の名前が一致しません。");
+            tx.delete(noteRelationGraphs)
+              .where(eq(noteRelationGraphs.id, id))
+              .run();
+            return { id: row.id, title: row.title };
+          },
+          { behavior: "immediate" },
+        );
+        for (const [reviewId, review] of pending) {
+          if (review.graphId === id) pending.delete(reviewId);
+        }
+        return deleted;
+      }),
     edit: (
       id: string,
       revision: number,

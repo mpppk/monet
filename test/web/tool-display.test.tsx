@@ -5,11 +5,15 @@ import { TASK_TOOL_NAMES } from "../../src/task/tool-names.ts";
 import { ApprovalCard } from "../../src/web/components/approval-card.tsx";
 import { ToolCard } from "../../src/web/components/tool-card.tsx";
 import {
+  collectEditedRelationGraphLinks,
+  extractRelationGraphLink,
   outputToText,
   simpleDiff,
   summarizeToolInput,
+  toolLabel,
   truncate,
 } from "../../src/web/lib/tool-display.ts";
+import { WIKI_TOOL_NAMES } from "../../src/wiki/tool-names.ts";
 
 describe("summarizeToolInput", () => {
   test.each([
@@ -169,5 +173,77 @@ describe("ToolCard", () => {
     expect(html).toContain("タスク: 削除");
     expect(html).toContain("この操作は取り消せません");
     expect(html).toContain("削除を許可");
+  });
+
+  test("関係図ツールのラベルと結果リンクを表示し、不正な URL は無視する", () => {
+    expect(toolLabel(WIKI_TOOL_NAMES.createGraph)).toBe("Wiki: 関係図を作成");
+    expect(toolLabel(WIKI_TOOL_NAMES.editGraph)).toBe("Wiki: 関係図を編集");
+    expect(toolLabel(WIKI_TOOL_NAMES.deleteGraph)).toBe("Wiki: 関係図を削除");
+    expect(
+      summarizeToolInput(WIKI_TOOL_NAMES.createGraph, {
+        title: "オンボーディング方針",
+      }),
+    ).toBe("オンボーディング方針");
+
+    const url = "/t/task-1/wiki/note-1?graph=graph-1";
+    const output = JSON.stringify({
+      id: "graph-1",
+      title: "オンボーディング方針",
+      url,
+    });
+    expect(
+      extractRelationGraphLink(WIKI_TOOL_NAMES.createGraph, output),
+    ).toEqual({ url, title: "オンボーディング方針" });
+    expect(
+      extractRelationGraphLink(
+        WIKI_TOOL_NAMES.createGraph,
+        JSON.stringify({ url: "https://example.com/?graph=1" }),
+      ),
+    ).toBeUndefined();
+
+    const html = renderToString(
+      <ToolCard
+        part={
+          {
+            type: "dynamic-tool",
+            toolName: WIKI_TOOL_NAMES.createGraph,
+            toolCallId: "t-graph",
+            state: "output-available",
+            input: { title: "オンボーディング方針" },
+            output,
+          } as DynamicToolUIPart
+        }
+      />,
+    );
+    expect(html).toContain("Wiki: 関係図を作成");
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain("関係図「オンボーディング方針」を開く");
+
+    expect(
+      collectEditedRelationGraphLinks([
+        {
+          type: "dynamic-tool",
+          toolName: WIKI_TOOL_NAMES.readGraph,
+          state: "output-available",
+          output,
+        },
+        {
+          type: "dynamic-tool",
+          toolName: WIKI_TOOL_NAMES.createGraph,
+          state: "output-available",
+          output,
+        },
+        {
+          type: "dynamic-tool",
+          toolName: WIKI_TOOL_NAMES.editGraph,
+          state: "output-available",
+          output: JSON.stringify({
+            id: "graph-1",
+            title: "更新後の図",
+            url,
+          }),
+        },
+      ]),
+    ).toEqual([{ url, title: "更新後の図" }]);
   });
 });

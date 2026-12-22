@@ -126,6 +126,7 @@ import { useSlashCommands } from "../lib/slash-commands.ts";
 import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
 import { measureStickyLastQuestion } from "../lib/sticky-question.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
+import { collectEditedRelationGraphLinks } from "../lib/tool-display.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
 import { cn } from "../lib/utils.ts";
@@ -932,6 +933,28 @@ const MessageView = ({
             {renderSegments(message.parts.slice(finalStart), finalStart, false)}
           </>
         )}
+        {(() => {
+          const graphLinks = collectEditedRelationGraphLinks(message.parts);
+          return !streaming && graphLinks.length > 0 ? (
+            <nav
+              aria-label="関係図"
+              className="flex flex-wrap items-center gap-1.5 text-xs"
+            >
+              <span className="text-muted-foreground">関係図:</span>
+              {graphLinks.map((graph) => (
+                <a
+                  key={graph.url}
+                  href={graph.url}
+                  className="rounded-full border px-2 py-0.5 hover:bg-accent"
+                >
+                  {graph.title
+                    ? `関係図「${graph.title}」を開く`
+                    : "関係図を開く"}
+                </a>
+              ))}
+            </nav>
+          ) : null;
+        })()}
         {!streaming && cited.length > 0 && wikiLinks !== undefined && (
           <nav
             aria-label="参照した Wiki"
