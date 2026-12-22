@@ -25,6 +25,8 @@ export type BranchSummaryData = {
   questionCount: number;
   /** 通常の手動マージと区別するサイドチャットの実行記録。 */
   sideChat?: "started" | "completed";
+  /** 長文回答の抜粋を表示している間の要約状態。旧記録・短文・要約済みでは省略。 */
+  summaryState?: "pending" | "failed";
   /** 見た目は残し、次のAI入力からは外す。 */
   includeInContext?: boolean;
 };

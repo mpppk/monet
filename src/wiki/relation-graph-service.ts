@@ -103,6 +103,10 @@ const readNotes = (
     const note =
       db.select().from(wikiPages).where(eq(wikiPages.id, noteId)).get() ??
       fail("参照ノートが見つかりません。");
+    if (requireExcerpt && note.mergedIntoPageId !== null)
+      fail(
+        "マージ元のノートは参照履歴として保存されています。関係図の同期はできません。",
+      );
     const excerpt = resolveSourceExcerpt(note.body, source);
     if (
       source.excerpt !== undefined &&
@@ -169,7 +173,11 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
   };
 
   return {
-    list: (noteId: string, allowed: Set<string>) =>
+    list: (
+      noteId: string,
+      allowed: Set<string>,
+      redirectedIds: readonly string[] = [],
+    ) =>
       guard(() =>
         db
           .select()
@@ -177,8 +185,11 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
           .all()
           .filter(
             ({ state }) =>
-              state.sources.some((source) => source.noteId === noteId) &&
-              state.sources.every((source) => allowed.has(source.noteId)),
+              state.sources.some(
+                (source) =>
+                  source.noteId === noteId ||
+                  redirectedIds.includes(source.noteId),
+              ) && state.sources.every((source) => allowed.has(source.noteId)),
           )
           .map(({ id, title }) => ({ id, title })),
       ),
@@ -191,6 +202,14 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
         );
         return {
           ...row,
+          mergedSources: row.state.sources.some(({ noteId }) => {
+            const source = db
+              .select()
+              .from(wikiPages)
+              .where(eq(wikiPages.id, noteId))
+              .get();
+            return source?.mergedIntoPageId != null;
+          }),
           notesChanged: !sameVersions(row.state.reviewedVersions, current),
           graphChanged:
             row.state.items.some(

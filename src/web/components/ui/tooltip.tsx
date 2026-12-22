@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { useColumnDocument } from "../column-window.tsx";
 
 const VIEWPORT_MARGIN = 8;
 
@@ -34,6 +35,7 @@ export const Tooltip = ({
   children: ReactNode;
   descriptionId?: string | undefined;
 }) => {
+  const portalDocument = useColumnDocument();
   const id = useId();
   const tooltipId = descriptionId ?? id;
   const trigger = useRef<HTMLButtonElement>(null);
@@ -57,7 +59,9 @@ export const Tooltip = ({
   useEffect(() => () => clearTimeout(leave.current), []);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    const view = (portalDocument ?? trigger.current?.ownerDocument)
+      ?.defaultView;
+    if (!open || view == null) return;
     const place = () => {
       if (trigger.current === null || tooltip.current === null) return;
       const anchor = trigger.current.getBoundingClientRect();
@@ -72,26 +76,27 @@ export const Tooltip = ({
           : "visible";
       const left = Math.max(
         VIEWPORT_MARGIN,
-        Math.min(anchor.left, window.innerWidth - width - VIEWPORT_MARGIN),
+        Math.min(anchor.left, view.innerWidth - width - VIEWPORT_MARGIN),
       );
       const below = anchor.bottom + VIEWPORT_MARGIN;
       const top =
-        below + height <= window.innerHeight - VIEWPORT_MARGIN
+        below + height <= view.innerHeight - VIEWPORT_MARGIN
           ? below
           : Math.max(VIEWPORT_MARGIN, anchor.top - height - VIEWPORT_MARGIN);
       panel.style.left = `${left}px`;
       panel.style.top = `${top}px`;
     };
     place();
-    const observer = new ResizeObserver(place);
+    const observer = new view.ResizeObserver(place);
+    if (trigger.current !== null) observer.observe(trigger.current);
     if (tooltip.current !== null) observer.observe(tooltip.current);
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
+    view.addEventListener("resize", place);
+    view.addEventListener("scroll", place, true);
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       // 背後のツールチップは、手前のダイアログの Esc を奪わない（#926）。
       const dialog =
-        event.target instanceof Element
+        event.target instanceof view.Element
           ? event.target.closest('[role="dialog"]')
           : null;
       if (dialog && !dialog.contains(trigger.current)) {
@@ -102,14 +107,14 @@ export const Tooltip = ({
       event.preventDefault();
       setDismissed(true);
     };
-    window.addEventListener("keydown", dismiss, true);
+    view.addEventListener("keydown", dismiss, true);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
-      window.removeEventListener("keydown", dismiss, true);
+      view.removeEventListener("resize", place);
+      view.removeEventListener("scroll", place, true);
+      view.removeEventListener("keydown", dismiss, true);
     };
-  }, [open]);
+  }, [open, portalDocument]);
 
   return (
     <>
@@ -136,13 +141,13 @@ export const Tooltip = ({
             id={tooltipId}
             ref={tooltip}
             role="tooltip"
-            className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} fixed z-[60] w-max max-w-[min(22rem,calc(100vw-1rem))] whitespace-normal break-words rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg`}
+            className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} fixed z-[60] max-h-[calc(100dvh-1rem)] w-max max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto whitespace-normal [overflow-wrap:anywhere] rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg`}
             onMouseEnter={interactive ? enter : undefined}
             onMouseLeave={interactive ? exit : undefined}
           >
             {children}
           </span>,
-          document.body,
+          (portalDocument ?? document).body,
         )
       ) : enabled && describeTrigger ? (
         <span id={tooltipId} hidden>

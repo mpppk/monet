@@ -962,3 +962,74 @@ test("バックリンクには用語リンク・明示リンクだけを返し�
     }),
   ).rejects.toMatchObject({ code: "NOT_FOUND" });
 });
+
+test("ノートマージのプレビュー・AI案・版競合は保存と独立している", async () => {
+  const { client, context } = await setup();
+  context.suggestNoteMerge = async () => "AI整理案";
+  const t = await client.tasks.create({ name: "merge" });
+  const a = await client.wiki.create({
+    taskId: t.id,
+    title: "旧名称",
+    aliases: [],
+    body: "A",
+  });
+  const b = await client.wiki.create({
+    taskId: t.id,
+    title: "新名称",
+    aliases: ["別名"],
+    body: "B",
+  });
+  const plan = await client.wiki.mergePreview({
+    sourceId: a.id,
+    targetId: b.id,
+  });
+  expect(plan.body).toBe("B\n\n---\n\nA");
+  const args = {
+    sourceId: a.id,
+    targetId: b.id,
+    sourceUpdatedAt: new Date(plan.source.updatedAt).getTime(),
+    targetUpdatedAt: new Date(plan.target.updatedAt).getTime(),
+  };
+  expect(await client.wiki.suggestMerge(args)).toEqual({ body: "AI整理案" });
+  expect((await client.wiki.get({ id: a.id })).body).toBe("A");
+  expect((await client.wiki.get({ id: b.id })).body).toBe("B");
+  await client.wiki.update({
+    id: a.id,
+    title: a.title,
+    aliases: [],
+    body: "changed",
+  });
+  await expect(client.wiki.merge({ ...args, body: "stale" })).rejects.toThrow();
+  const next = await client.wiki.mergePreview({
+    sourceId: a.id,
+    targetId: b.id,
+  });
+  const merged = await client.wiki.merge({
+    ...args,
+    sourceUpdatedAt: new Date(next.source.updatedAt).getTime(),
+    body: next.body,
+  });
+  expect(merged.id).toBe(b.id);
+  expect(await client.wiki.get({ id: a.id })).toMatchObject({
+    id: b.id,
+    redirectedPageIds: [a.id],
+  });
+  expect((await client.wiki.list({ taskId: t.id })).map((p) => p.id)).toEqual([
+    b.id,
+  ]);
+  const state = await client.wiki.pageUndoState({ pageId: b.id });
+  if (!state.undo) throw new Error("Missing undo state");
+  await client.wiki.pageUndo({
+    pageId: b.id,
+    batchId: state.undo.batchId,
+    redo: false,
+  });
+  expect(await client.wiki.get({ id: a.id })).toMatchObject({
+    id: a.id,
+    body: "changed",
+  });
+  expect(await client.wiki.get({ id: b.id })).toMatchObject({
+    id: b.id,
+    body: "B",
+  });
+});

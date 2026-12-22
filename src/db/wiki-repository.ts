@@ -1,10 +1,11 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { normalizeTerm, type TermCandidate } from "../wiki/terms.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
+  noteRelationGraphs,
   type WikiPageQaRow,
   type WikiPageRow,
   type WikiScope,
@@ -12,6 +13,13 @@ import {
   wikiPages,
   wikis,
 } from "./schema.ts";
+import {
+  activeNoteIds,
+  type ResolvedWikiPage,
+  rawPage,
+  resolvePage,
+  withRedirects,
+} from "./wiki-redirects.ts";
 import {
   recordVersion,
   USER_CHANGE,
@@ -27,6 +35,12 @@ export class WikiPageNotFoundError extends ErrorFactory({
 export class WikiPageConflictError extends ErrorFactory({
   name: "WikiPageConflictError",
   message: "ノートは別の場所で更新されました。下書きはまだ保存していません。",
+}) {}
+
+export class WikiMergeError extends ErrorFactory({
+  name: "WikiMergeError",
+  message: ({ detail }) => detail,
+  fields: ErrorFactory.fields<{ detail: string }>(),
 }) {}
 
 export class WikiPageQaNotFoundError extends ErrorFactory({
@@ -56,9 +70,78 @@ export type WikiPageInput = {
 export type WikiKind = "environment" | "task";
 
 /** 公開範囲（wiki / task / thread）と Wiki の種別を含めたページ行（#407、#550）。 */
-export type ScopedWikiPage = WikiPageRow & {
+export type ScopedWikiPage = ResolvedWikiPage & {
   scope: WikiScope;
   wikiKind?: WikiKind | undefined;
+};
+
+/** 同じ範囲の現在のノートだけをマージする。 */
+const mergePlan = (
+  db: Pick<Db, "select">,
+  sourceId: string,
+  targetId: string,
+) => {
+  const source = rawPage(db, sourceId);
+  const target = rawPage(db, targetId);
+  if (
+    !source ||
+    !target ||
+    sourceId === targetId ||
+    source.wikiId !== target.wikiId ||
+    source.mergedIntoPageId !== null ||
+    target.mergedIntoPageId !== null
+  )
+    throw new WikiMergeError({
+      detail: "同じ所属範囲の、異なる未マージのノートを選んでください。",
+    });
+  const seen = new Set([normalizeTerm(target.title)]);
+  const aliases = [...target.aliases, source.title, ...source.aliases].flatMap(
+    (alias) => {
+      const key = normalizeTerm(alias);
+      if (!key || seen.has(key)) return [];
+      seen.add(key);
+      return [alias.trim()];
+    },
+  );
+  if (aliases.length > 1000)
+    throw new WikiMergeError({
+      detail:
+        "統合後の別名が1000個を超えます。別名を整理してからマージしてください。",
+    });
+  const conflicts = db
+    .select()
+    .from(wikiPages)
+    .where(
+      and(
+        eq(wikiPages.wikiId, source.wikiId),
+        isNull(wikiPages.mergedIntoPageId),
+      ),
+    )
+    .all()
+    .filter((page) => page.id !== sourceId && page.id !== targetId)
+    .flatMap((page) =>
+      [page.title, ...page.aliases]
+        .filter((name) => seen.has(normalizeTerm(name)))
+        .map((name) => ({ pageId: page.id, title: page.title, name })),
+    );
+  const sourceIds = new Set(activeNoteIds(db, source.id));
+  const graphCount = db
+    .select()
+    .from(noteRelationGraphs)
+    .all()
+    .filter(({ state }) =>
+      state.sources.some(({ noteId }) => sourceIds.has(noteId)),
+    ).length;
+  return {
+    source,
+    target,
+    aliases,
+    conflicts,
+    graphCount,
+    body: [target.body, source.body]
+      .filter((body) => body.trim())
+      .join("\n\n---\n\n"),
+  };
 };
 
 /** Wiki ページの永続化。ページは Wiki（複数のタスクで共有できる）に属する。 */
@@ -72,7 +155,7 @@ export const createWikiRepository = (db: Db) => ({
             and(
               eq(wikiPageQas.id, qaId),
               eq(wikiPageQas.taskId, taskId),
-              eq(wikiPageQas.wikiPageId, pageId),
+              inArray(wikiPageQas.wikiPageId, activeNoteIds(db, pageId)),
             ),
           )
           .returning({ id: wikiPageQas.id })
@@ -96,7 +179,7 @@ export const createWikiRepository = (db: Db) => ({
         .where(
           and(
             eq(wikiPageQas.taskId, taskId),
-            eq(wikiPageQas.wikiPageId, wikiPageId),
+            inArray(wikiPageQas.wikiPageId, activeNoteIds(db, wikiPageId)),
           ),
         )
         .orderBy(asc(wikiPageQas.createdAt))
@@ -125,14 +208,19 @@ export const createWikiRepository = (db: Db) => ({
     ),
 
   /** Wiki のページ（タイトル順）。 */
-  listPages: (wikiId: string): Result.Result<WikiPageRow[], DatabaseError> =>
+  listPages: (
+    wikiId: string,
+  ): Result.Result<ResolvedWikiPage[], DatabaseError> =>
     run(() =>
       db
         .select()
         .from(wikiPages)
-        .where(eq(wikiPages.wikiId, wikiId))
+        .where(
+          and(eq(wikiPages.wikiId, wikiId), isNull(wikiPages.mergedIntoPageId)),
+        )
         .orderBy(asc(wikiPages.title))
-        .all(),
+        .all()
+        .map((row) => withRedirects(db, row)),
     ),
 
   /** スレッド限定ノートの格納先 Wiki ID を返す（無ければ作る。#407）。 */
@@ -209,31 +297,43 @@ export const createWikiRepository = (db: Db) => ({
   /** スレッド限定ノート一覧（タイトル順。#407）。 */
   listThreadScopePages: (
     groupId: string,
-  ): Result.Result<WikiPageRow[], DatabaseError> =>
+  ): Result.Result<ResolvedWikiPage[], DatabaseError> =>
     run(() =>
       db
         .select({ page: wikiPages })
         .from(wikiPages)
         .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
-        .where(and(eq(wikis.scope, "thread"), eq(wikis.scopeGroupId, groupId)))
+        .where(
+          and(
+            eq(wikis.scope, "thread"),
+            eq(wikis.scopeGroupId, groupId),
+            isNull(wikiPages.mergedIntoPageId),
+          ),
+        )
         .orderBy(asc(wikiPages.title))
         .all()
-        .map((row) => row.page),
+        .map((row) => withRedirects(db, row.page)),
     ),
 
   /** タスク限定ノート一覧（タイトル順。#407）。 */
   listTaskScopePages: (
     taskId: string,
-  ): Result.Result<WikiPageRow[], DatabaseError> =>
+  ): Result.Result<ResolvedWikiPage[], DatabaseError> =>
     run(() =>
       db
         .select({ page: wikiPages })
         .from(wikiPages)
         .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
-        .where(and(eq(wikis.scope, "task"), eq(wikis.scopeTaskId, taskId)))
+        .where(
+          and(
+            eq(wikis.scope, "task"),
+            eq(wikis.scopeTaskId, taskId),
+            isNull(wikiPages.mergedIntoPageId),
+          ),
+        )
         .orderBy(asc(wikiPages.title))
         .all()
-        .map((row) => row.page),
+        .map((row) => withRedirects(db, row.page)),
     ),
 
   /**
@@ -252,7 +352,10 @@ export const createWikiRepository = (db: Db) => ({
       const pageFilter =
         input.pageIds === undefined
           ? undefined
-          : inArray(wikiPages.id, input.pageIds);
+          : inArray(
+              wikiPages.id,
+              input.pageIds.flatMap((id) => resolvePage(db, id)?.id ?? []),
+            );
       const threadPages = db
         .select({ page: wikiPages })
         .from(wikiPages)
@@ -262,11 +365,17 @@ export const createWikiRepository = (db: Db) => ({
             eq(wikis.scope, "thread"),
             eq(wikis.scopeGroupId, input.groupId),
             pageFilter,
+            isNull(wikiPages.mergedIntoPageId),
           ),
         )
         .orderBy(asc(wikiPages.title))
         .all()
-        .map((row): ScopedWikiPage => ({ ...row.page, scope: "thread" }));
+        .map(
+          (row): ScopedWikiPage => ({
+            ...withRedirects(db, row.page),
+            scope: "thread",
+          }),
+        );
       const taskPages =
         input.taskId === null
           ? []
@@ -279,11 +388,17 @@ export const createWikiRepository = (db: Db) => ({
                   eq(wikis.scope, "task"),
                   eq(wikis.scopeTaskId, input.taskId),
                   pageFilter,
+                  isNull(wikiPages.mergedIntoPageId),
                 ),
               )
               .orderBy(asc(wikiPages.title))
               .all()
-              .map((row): ScopedWikiPage => ({ ...row.page, scope: "task" }));
+              .map(
+                (row): ScopedWikiPage => ({
+                  ...withRedirects(db, row.page),
+                  scope: "task",
+                }),
+              );
       const wikiIds =
         input.activeWikiIds !== undefined
           ? [...new Set(input.activeWikiIds)]
@@ -296,12 +411,18 @@ export const createWikiRepository = (db: Db) => ({
           .select({ page: wikiPages, taskPrivate: wikis.taskPrivate })
           .from(wikiPages)
           .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
-          .where(and(eq(wikiPages.wikiId, wikiId), pageFilter))
+          .where(
+            and(
+              eq(wikiPages.wikiId, wikiId),
+              pageFilter,
+              isNull(wikiPages.mergedIntoPageId),
+            ),
+          )
           .orderBy(asc(wikiPages.title))
           .all()
           .map(
             (row): ScopedWikiPage => ({
-              ...row.page,
+              ...withRedirects(db, row.page),
               scope: "wiki",
               wikiKind: row.taskPrivate ? "task" : "environment",
             }),
@@ -315,9 +436,7 @@ export const createWikiRepository = (db: Db) => ({
     pageId: string,
   ): Result.Result<WikiPageRow, WikiPageNotFoundError | DatabaseError> =>
     Result.pipe(
-      run(() =>
-        db.select().from(wikiPages).where(eq(wikiPages.id, pageId)).get(),
-      ),
+      run(() => resolvePage(db, pageId)),
       Result.andThen((row) => requirePage(row, pageId)),
     ),
 
@@ -327,6 +446,8 @@ export const createWikiRepository = (db: Db) => ({
   ): Result.Result<ScopedWikiPage, WikiPageNotFoundError | DatabaseError> =>
     Result.pipe(
       run(() => {
+        const resolved = resolvePage(db, pageId);
+        if (resolved === undefined) return undefined;
         const row = db
           .select({
             page: wikiPages,
@@ -335,12 +456,12 @@ export const createWikiRepository = (db: Db) => ({
           })
           .from(wikiPages)
           .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
-          .where(eq(wikiPages.id, pageId))
+          .where(eq(wikiPages.id, resolved.id))
           .get();
         return row === undefined
           ? undefined
           : ({
-              ...row.page,
+              ...withRedirects(db, row.page),
               scope: row.scope,
               ...(row.scope === "wiki"
                 ? {
@@ -353,6 +474,129 @@ export const createWikiRepository = (db: Db) => ({
       }),
       Result.andThen((row) => requirePage(row, pageId)),
     ),
+
+  mergedSources: (pageId: string) =>
+    run(() => {
+      const target = resolvePage(db, pageId);
+      if (!target) return [];
+      return activeNoteIds(db, target.id)
+        .filter((id) => id !== target.id)
+        .flatMap((id) => {
+          const page = rawPage(db, id);
+          return page
+            ? [
+                {
+                  id,
+                  title: page.title,
+                  body: page.body,
+                  aliases: page.aliases,
+                  sourceChatId: page.sourceChatId,
+                  sourceMessageId: page.sourceMessageId,
+                },
+              ]
+            : [];
+        });
+    }),
+
+  mergeCandidates: (
+    sourceId: string,
+  ): Result.Result<ResolvedWikiPage[], DatabaseError> =>
+    run(() => {
+      const source = rawPage(db, sourceId);
+      if (!source || source.mergedIntoPageId !== null) return [];
+      return db
+        .select()
+        .from(wikiPages)
+        .where(
+          and(
+            eq(wikiPages.wikiId, source.wikiId),
+            isNull(wikiPages.mergedIntoPageId),
+          ),
+        )
+        .orderBy(asc(wikiPages.title))
+        .all()
+        .filter((page) => page.id !== sourceId)
+        .map((page) => withRedirects(db, page));
+    }),
+
+  mergePreview: (sourceId: string, targetId: string) =>
+    Result.try({
+      try: () => mergePlan(db, sourceId, targetId),
+      catch: (cause) =>
+        cause instanceof WikiMergeError ? cause : new DatabaseError({ cause }),
+    }),
+
+  mergePages: (input: {
+    sourceId: string;
+    targetId: string;
+    sourceUpdatedAt: number;
+    targetUpdatedAt: number;
+    body: string;
+  }) =>
+    Result.try({
+      try: () =>
+        db.transaction(
+          (tx) => {
+            const plan = mergePlan(tx, input.sourceId, input.targetId);
+            if (
+              plan.source.updatedAt.getTime() !== input.sourceUpdatedAt ||
+              plan.target.updatedAt.getTime() !== input.targetUpdatedAt
+            )
+              throw new WikiPageConflictError();
+            if (plan.conflicts.length > 0)
+              throw new WikiMergeError({
+                detail:
+                  "別名がほかのノートと競合しています。競合を解消してからマージしてください。",
+              });
+            if (input.body.length > 100_000)
+              throw new WikiMergeError({
+                detail: "統合後の本文は10万文字以内にしてください。",
+              });
+            const source = plan.source;
+            const target = plan.target;
+            const batchId = crypto.randomUUID();
+            const savedTarget = tx
+              .update(wikiPages)
+              .set({
+                aliases: plan.aliases,
+                body: input.body,
+                updatedAt: new Date(
+                  Math.max(Date.now(), target.updatedAt.getTime() + 1),
+                ),
+              })
+              .where(eq(wikiPages.id, target.id))
+              .returning()
+              .get();
+            const savedSource = tx
+              .update(wikiPages)
+              .set({
+                mergedIntoPageId: target.id,
+                updatedAt: new Date(
+                  Math.max(Date.now(), source.updatedAt.getTime() + 1),
+                ),
+              })
+              .where(eq(wikiPages.id, source.id))
+              .returning()
+              .get();
+            for (const row of [savedTarget, savedSource])
+              recordVersion(tx, {
+                pageId: row.id,
+                wikiId: row.wikiId,
+                state: row,
+                deleted: false,
+                change: USER_CHANGE,
+                batchId,
+              });
+            return withRedirects(tx, savedTarget);
+          },
+          { behavior: "immediate" },
+        ),
+      catch: (cause) =>
+        cause instanceof WikiMergeError ||
+        cause instanceof WikiPageConflictError
+          ? cause
+          : new DatabaseError({ cause }),
+    }),
 
   /** ページを作り、版を記録する（#166）。 */
   createPage: (
@@ -407,6 +651,8 @@ export const createWikiRepository = (db: Db) => ({
               .where(eq(wikiPages.id, pageId))
               .get();
             if (previous === undefined) return { status: "missing" } as const;
+            if (previous.mergedIntoPageId !== null)
+              return { status: "conflict" } as const;
             if (
               expectedUpdatedAt !== undefined &&
               previous.updatedAt.getTime() !== expectedUpdatedAt
@@ -473,7 +719,12 @@ export const createWikiRepository = (db: Db) => ({
           tx
             .select({ title: wikiPages.title, aliases: wikiPages.aliases })
             .from(wikiPages)
-            .where(eq(wikiPages.wikiId, wikiId))
+            .where(
+              and(
+                eq(wikiPages.wikiId, wikiId),
+                isNull(wikiPages.mergedIntoPageId),
+              ),
+            )
             .all()
             .flatMap((page) => [page.title, ...page.aliases])
             .map(normalizeTerm),
@@ -536,7 +787,9 @@ export const createWikiRepository = (db: Db) => ({
         db.transaction((tx) => {
           const row = tx
             .delete(wikiPages)
-            .where(eq(wikiPages.id, pageId))
+            .where(
+              and(eq(wikiPages.id, pageId), isNull(wikiPages.mergedIntoPageId)),
+            )
             .returning()
             .get();
           if (row !== undefined) {

@@ -16,8 +16,12 @@ export const BranchSummaryItem = ({
   hasRecordedContextHistory = false,
   onOpenSource,
   onArchive,
+  inherited,
+  onRetry,
   onIncludeChange,
 }: {
+  inherited: boolean;
+  onRetry?: (() => Promise<void>) | undefined;
   onArchive?: (() => void) | undefined;
   onIncludeChange?: ((include: boolean) => Promise<void>) | undefined;
   data: BranchSummaryData;
@@ -33,6 +37,7 @@ export const BranchSummaryItem = ({
 }) => {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
+  const [retryError, setRetryError] = useState(false);
   const label =
     data.sideChat === "started"
       ? "サイドチャットで実行を開始"
@@ -59,6 +64,42 @@ export const BranchSummaryItem = ({
             : ""}
         </span>
       </header>
+      {data.summaryState && (
+        <div
+          className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs"
+          role="status"
+        >
+          {inherited
+            ? "分岐時の回答の抜粋です。"
+            : data.summaryState === "pending"
+              ? "要約を作成中です。回答の冒頭を表示しています。"
+              : "要約を作成できなかったため、回答の冒頭を表示しています。"}
+          {!inherited &&
+            data.summaryState === "failed" &&
+            sourceLabel !== undefined && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!onRetry || pending}
+                onClick={() => {
+                  if (!onRetry) return;
+                  setPending(true);
+                  setRetryError(false);
+                  void onRetry()
+                    .catch(() => setRetryError(true))
+                    .finally(() => setPending(false));
+                }}
+              >
+                要約を再作成
+              </Button>
+            )}
+          {retryError && (
+            <span role="alert">
+              再作成できませんでした。元の回答を確認してください。
+            </span>
+          )}
+        </div>
+      )}
       <div data-branch-summary-text>
         <Markdown text={data.summary} />
       </div>
@@ -81,7 +122,7 @@ export const BranchSummaryItem = ({
             取り込み元をアーカイブ
           </Button>
         )}
-        {data.sideChat === "completed" && (
+        {data.sideChat !== undefined && (
           <Button
             variant="outline"
             size="sm"

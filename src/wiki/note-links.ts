@@ -7,6 +7,7 @@ type NoteLinkPage = {
   scope: WikiScope;
   title: string;
   aliases: string[];
+  redirectedPageIds?: string[];
 };
 
 /** 公開範囲を解決済みの一覧の順序をそのまま用語リンクの優先順にする。 */
@@ -36,5 +37,7 @@ export const noteCitationPageIds = (
   pages: readonly NoteLinkPage[],
 ): Set<string> =>
   new Set(
-    pages.filter((page) => canCiteNote(source, page)).map((page) => page.id),
+    pages
+      .filter((page) => canCiteNote(source, page))
+      .flatMap((page) => [page.id, ...(page.redirectedPageIds ?? [])]),
   );

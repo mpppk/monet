@@ -130,6 +130,7 @@ export const createTestContext = (
     agents?: AgentStatuses;
     /** 分岐のマージの要約のモデル呼び出し（#481）。省略すると、呼ばれたら失敗する。 */
     summarizeBranch?: (prompt: string) => Promise<string>;
+    databasePath?: string;
     /** スレッドのタイトルの付け直しのモデル呼び出し（#547）。省略すると、呼ばれたら失敗する。 */
     generateThreadTitle?: (prompt: string) => Promise<string>;
     /** タスクの推奨アクションのモデル呼び出し（#437・#483）。省略すると推奨アクションを使わない。 */
@@ -140,7 +141,7 @@ export const createTestContext = (
     onStreamError?: (error: unknown) => void;
   } = {},
 ) => {
-  const opened = openDatabase(":memory:");
+  const opened = openDatabase(options.databasePath ?? ":memory:");
   if (Result.isFailure(opened)) {
     throw opened.error;
   }
@@ -217,6 +218,9 @@ export const createTestContext = (
   const sessions = createFakeSessions(chats);
   const chatService = createChatService({
     claudeModels: () => options.claudeModels ?? [],
+    ...(options.summarizeBranch
+      ? { summarizeSideAnswer: options.summarizeBranch }
+      : {}),
     chats,
     registry,
     ...(options.steering === true ? { queue } : {}),

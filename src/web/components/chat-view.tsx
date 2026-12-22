@@ -46,6 +46,7 @@ import {
   mergeReceiptOf,
   sideReceiptKey,
 } from "../../chat/branch-summary.ts";
+import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
 import {
@@ -321,17 +322,33 @@ const AnswerDisclosureButton = ({
   onToggle: () => void;
 }) => {
   const summaryText = useRef<HTMLSpanElement>(null);
+  const columnDocument = useColumnDocument();
   const [truncated, setTruncated] = useState(false);
   useLayoutEffect(() => {
     if (summary === undefined) return;
     const span = summaryText.current;
     if (span === null) return;
-    const measure = () => setTruncated(span.scrollHeight > span.clientHeight);
+    const doc = columnDocument ?? span.ownerDocument;
+    const view = doc.defaultView;
+    if (view === null) return;
+    const measure = () =>
+      setTruncated(
+        span.scrollHeight > span.clientHeight ||
+          span.scrollWidth > span.clientWidth,
+      );
     measure();
-    const observer = new ResizeObserver(measure);
+    // ポップアウトで DOM ごと別 document に移る場合も、その画面で測り直す。
+    const observer = new view.ResizeObserver(measure);
     observer.observe(span);
-    return () => observer.disconnect();
-  }, [summary]);
+    // フォントの変更では、2行の表示領域の大きさが変わらない場合もある。
+    doc.fonts.addEventListener("loadingdone", measure);
+    view.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      doc.fonts.removeEventListener("loadingdone", measure);
+      view.removeEventListener("resize", measure);
+    };
+  }, [summary, columnDocument]);
 
   return (
     <Tooltip
@@ -358,7 +375,10 @@ const AnswerDisclosureButton = ({
           {summary !== undefined ? (
             <>
               <span className="sr-only">回答を開く: </span>
-              <span ref={summaryText} className="line-clamp-2 break-words">
+              <span
+                ref={summaryText}
+                className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]"
+              >
                 {summary}
               </span>
             </>
@@ -1306,7 +1326,10 @@ const useChatTerms = (
   ]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
-  const [terms, setTerms] = useState<{ scope: string; entries: TermEntry[] }>();
+  const [terms, setTerms] = useState<{
+    scope: string;
+    entries: (TermEntry & { redirectedPageIds?: string[] })[];
+  }>();
   const refreshTerms = useCallback(async () => {
     await api.wiki
       .chatPages({ chatId, environmentWiki })
@@ -1315,6 +1338,9 @@ const useChatTerms = (
         const entries = pages.map((page) => ({
           pageId: page.id,
           names: [page.title, ...page.aliases],
+          ...(page.redirectedPageIds === undefined
+            ? {}
+            : { redirectedPageIds: page.redirectedPageIds }),
         }));
         // 変わっていなければ照合を作り直さない（本文の再描画を避ける）
         setTerms((current) =>
@@ -1344,7 +1370,12 @@ const useChatTerms = (
   const knownWikiPages = useMemo(
     () =>
       new Set(
-        terms?.scope === scope ? terms.entries.map((term) => term.pageId) : [],
+        terms?.scope === scope
+          ? terms.entries.flatMap((term) => [
+              term.pageId,
+              ...(term.redirectedPageIds ?? []),
+            ])
+          : [],
       ),
     [terms, scope],
   );
@@ -1670,6 +1701,7 @@ export const ChatView = ({
           chatDefaults.defaults,
           models,
           chatDefaults.agentDefaults,
+          chatDefaults.modelEfforts,
         )
       : {
           model: chat.model,
@@ -1862,8 +1894,21 @@ export const ChatView = ({
   const unsent = messages.every((m) => geminiQuestionOf(m));
   useEffect(() => {
     if (!fresh || !unsent || pickedSettings.current) return;
-    if (agent !== "claude-code" && chatDefaults.agentDefaults?.agent !== agent)
+    if (
+      agent !== "claude-code" &&
+      chatDefaults.agentDefaults?.agent !== agent
+    ) {
+      setSettings((current) => {
+        const next = withRememberedEffort(
+          current,
+          agent,
+          modelsOfAgent(agents, agent, models),
+          chatDefaults.modelEfforts,
+        );
+        return current.effort === next.effort ? current : next;
+      });
       return;
+    }
     setSettings(
       firstSettingsOfAgent(
         agents,
@@ -1871,6 +1916,7 @@ export const ChatView = ({
         chatDefaults.defaults,
         models,
         chatDefaults.agentDefaults,
+        chatDefaults.modelEfforts,
       ),
     );
   }, [
@@ -1878,6 +1924,7 @@ export const ChatView = ({
     unsent,
     chatDefaults.defaults,
     chatDefaults.agentDefaults,
+    chatDefaults.modelEfforts,
     agents,
     models,
     agent,
@@ -1931,6 +1978,7 @@ export const ChatView = ({
       chatDefaults.defaults,
       models,
       chatDefaults.agentDefaults,
+      chatDefaults.modelEfforts,
     );
     setSwitchingAgent(true);
     setAgentError(undefined);
@@ -2027,17 +2075,25 @@ export const ChatView = ({
   const hasSideBranches = branches.some(
     (branch) => branch.parentId === chat.id,
   );
+  const summarizing = messages.some(
+    (message, index) =>
+      index >= chat.inheritedCount &&
+      branchSummaryOf(message.parts)?.summaryState === "pending",
+  );
   const latestSideReceipt = messages.findLast(
     (message) => branchSummaryOf(message.parts)?.sideChat !== undefined,
   )?.id;
   useEffect(() => {
-    if (busy || !hasSideBranches) return;
+    if (busy || (!hasSideBranches && !summarizing)) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
       try {
         const latest = await api.chats.latestSideChatReceipt({ id: chat.id });
-        if (active && latest !== null && latest !== latestSideReceipt) {
+        if (
+          active &&
+          (summarizing || (latest !== null && latest !== latestSideReceipt))
+        ) {
           await syncFromServerRef.current?.();
         }
       } catch {
@@ -2051,7 +2107,7 @@ export const ChatView = ({
       active = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt]);
+  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt, summarizing]);
   const queueState = queue.state;
   const queueing =
     busy ||
@@ -3038,8 +3094,20 @@ export const ChatView = ({
     return (
       <BranchSummaryItem
         data={data}
+        inherited={index < inheritedCount}
+        onRetry={
+          source && !branchFrom && !busy && index >= inheritedCount
+            ? async () => {
+                await api.chats.retrySideSummary({
+                  id: chat.id,
+                  messageId: message.id,
+                });
+                await syncFromServerRef.current?.();
+              }
+            : undefined
+        }
         onIncludeChange={
-          data.sideChat !== "completed" || branchFrom !== undefined || busy
+          data.sideChat === undefined || branchFrom !== undefined || busy
             ? undefined
             : async (includeInContext) => {
                 await api.chats.setSideChatReceiptIncluded({
@@ -3047,19 +3115,21 @@ export const ChatView = ({
                   messageId: message.id,
                   includeInContext,
                 });
-                const changed = {
-                  ...message,
-                  parts: [
-                    {
-                      type: "data-branch-summary" as const,
-                      data: { ...data, includeInContext },
-                    },
-                  ],
-                };
                 setMessages((current) =>
-                  current.map((item) =>
-                    item.id === message.id ? changed : item,
-                  ),
+                  current.map((item) => {
+                    if (item.id !== message.id) return item;
+                    const latest = branchSummaryOf(item.parts);
+                    if (!latest) return item;
+                    return {
+                      ...item,
+                      parts: [
+                        {
+                          type: "data-branch-summary" as const,
+                          data: { ...latest, includeInContext },
+                        },
+                      ],
+                    };
+                  }),
                 );
               }
         }
@@ -4451,7 +4521,7 @@ export const ChatView = ({
                     claudeFastMode={agent === "claude-code"}
                     fastMode={settings.fastMode}
                     disabled={busy || switchingAgent}
-                    onChange={(next) => {
+                    onChange={(next, changed) => {
                       const updated: AgentRunSettings = {
                         model: next.model,
                         effort: next.effort,
@@ -4460,12 +4530,26 @@ export const ChatView = ({
                           : false,
                       };
                       pickedSettings.current = true;
-                      setSettings(updated);
-                      // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                      if (agent === "claude-code") {
+                      const resolved =
+                        changed === "model"
+                          ? withRememberedEffort(
+                              updated,
+                              agent,
+                              agentModels,
+                              chatDefaults.modelEfforts,
+                            )
+                          : updated;
+                      setSettings(resolved);
+                      if (changed === "effort")
+                        chatDefaults.chooseEffort({
+                          agent,
+                          model: resolved.model,
+                          effort: resolved.effort,
+                        });
+                      if (agent === "claude-code" && changed !== "fastMode") {
                         chatDefaults.choose({
-                          model: updated.model,
-                          effort: updated.effort,
+                          model: resolved.model,
+                          effort: resolved.effort,
                         });
                       }
                     }}
