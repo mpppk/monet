@@ -15,7 +15,11 @@ import { Button } from "./ui/button.tsx";
 const ColumnDocumentContext = createContext<Document | undefined>(undefined);
 export const useColumnDocument = () => useContext(ColumnDocumentContext);
 
-const ScopeContext = createContext({ scope: "", active: true });
+const ScopeContext = createContext<{
+  scope: string;
+  active: boolean;
+  activate?: (() => void) | undefined;
+}>({ scope: "", active: true });
 export const useColumnWindowScope = () => useContext(ScopeContext);
 
 type Detached = { focus: () => void };
@@ -42,8 +46,27 @@ export const useDetachedColumns = () => {
   return useSyncExternalStore(subscribe, snapshot, snapshot).get(scope);
 };
 
+/** ポップアウトしたノートから質問する場合、移動先のウィンドウを前面に出す。 */
+export const useRevealNoteQuestion = () => {
+  const detached = useDetachedColumns();
+  const { activate } = useColumnWindowScope();
+  return (from: string, target: string) => {
+    if (!detached?.has(from)) return;
+    const popup = detached.get(target);
+    if (popup !== undefined) {
+      popup.focus();
+      return;
+    }
+    // 別画面へ移動した後も、保持していた元の画面を表示する。
+    activate?.();
+    // ユーザーのクリック中に呼ぶ。入力欄の focus() だけでは別窓を前面に出せない。
+    window.focus();
+  };
+};
+
 type View = {
   identity: string;
+  activate?: (() => void) | undefined;
   family: string;
   node: ReactNode;
   loading?: boolean;
@@ -102,7 +125,11 @@ export function RetainedColumnView({ view }: { view?: View | undefined }) {
   return entries.map((entry) => (
     <ScopeContext.Provider
       key={entry.scope}
-      value={{ scope: entry.scope, active: entry.scope === active?.scope }}
+      value={{
+        scope: entry.scope,
+        active: entry.scope === active?.scope,
+        activate: entry.activate,
+      }}
     >
       <div className={entry.scope === active?.scope ? "contents" : "hidden"}>
         {entry.node}

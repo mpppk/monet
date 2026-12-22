@@ -41,6 +41,7 @@ import {
   NotePopoutButton,
   useColumnWindowScope,
   useDetachedColumns,
+  useRevealNoteQuestion,
 } from "./column-window.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { NewNoteForm } from "./new-note-form.tsx";
@@ -347,6 +348,7 @@ export const WikiView = ({
   const focusBody = useRef(false);
   const { active: activeWorkspace } = useColumnWindowScope();
   const detached = useDetachedColumns();
+  const revealNoteQuestion = useRevealNoteQuestion();
   const [windowHeader, setWindowHeader] = useState<HTMLDivElement | null>(null);
   const mainDetached = detached?.has(MAIN_COLUMN) === true;
   const [mode, setMode] = useState<"view" | "new" | "edit">("view");
@@ -481,12 +483,14 @@ export const WikiView = ({
     chatId?: string,
     quote?: WikiPageQuote,
   ) => {
+    if (from !== MAIN_COLUMN && detached?.has(from)) stack.switchToPath(from);
     const key = openColumn(
       [wikiChatIdentity(taskId, id, chatId)],
       { kind: "chat", pageId: id, chatId },
       from,
     );
     setQuote(key, quote);
+    revealNoteQuestion(from, key);
     return key;
   };
   const [composerFocus, setComposerFocus] = useState<{

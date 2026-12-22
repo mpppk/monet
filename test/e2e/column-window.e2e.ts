@@ -311,3 +311,158 @@ test("ポップアウトしたノートの生成中表示と選択解除が機�
   ).toHaveCount(0);
   await popup.close();
 });
+
+test("ポップアウトしたメインノートから新しい質問を開く（#1036）", async ({
+  page,
+}, testInfo) => {
+  const post = async (path: string, json: Record<string, unknown>) => {
+    const response = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  const task = await post("tasks/create", { name: "別窓質問" });
+  const note = await post("wiki/create", {
+    taskId: task.id,
+    title: "質問の参照元",
+    aliases: [],
+    body: "ノートの参照内容",
+  });
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=e2e-token`);
+  await expect(
+    page.getByRole("heading", { name: "質問の参照元" }),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    const originalFocus = window.focus.bind(window);
+    window.focus = () => {
+      document.body.dataset.ownerFocusRequested = "true";
+      originalFocus();
+    };
+  });
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    noteOpenButton(page).click(),
+  ]);
+  // ノートのポップアウトを残して元ウィンドウを別の会話へ移動する。
+  await newThread(page);
+  await popup.getByRole("button", { name: "このノートについて質問" }).click();
+  await popup.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+  await expect(page).toHaveURL(new RegExp(`/t/${task.id}/wiki/${note.id}$`));
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await expect(input).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-owner-focus-requested",
+    "true",
+  );
+  await expect(
+    popup.getByText("ノートの参照内容", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("note-question-owner.png"),
+  });
+  await input.fill("参照元について質問");
+  await input.press("Enter");
+  await expect(side.locator("[data-assistant-message]").last()).toContainText(
+    "参照元について質問",
+  );
+  await expect(side).toHaveCount(1);
+  const conversations = await post("wiki/chats", {
+    taskId: task.id,
+    pageId: note.id,
+  });
+  expect(conversations).toHaveLength(1);
+  expect(conversations[0].wikiPageId).toBe(note.id);
+  await expect(
+    popup.getByText("ノートの参照内容", { exact: true }),
+  ).toBeVisible();
+  await popup.close();
+});
+
+test("ポップアウトしたサイドノートから質問し、前の会話に続けられる（#1036）", async ({
+  page,
+}, testInfo) => {
+  const post = async (path: string, json: Record<string, unknown>) => {
+    const response = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  const task = await post("tasks/create", { name: "サイドノート別窓質問" });
+  const note = await post("wiki/create", {
+    taskId: task.id,
+    title: "サイド質問用語",
+    aliases: [],
+    body: "サイドノート本文",
+  });
+  const chat = await post("chats/create", { taskId: task.id });
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const composer = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("サイド質問用語の説明");
+  await composer.press("Enter");
+  await main
+    .locator("[data-assistant-message] button[data-wiki-term]", {
+      hasText: "サイド質問用語",
+    })
+    .click();
+  const pane = page.getByRole("complementary", { name: "ノート" });
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    pane.getByRole("button", { name: "別ウィンドウで開く" }).click(),
+  ]);
+  await expect(
+    popup.getByText("サイドノート本文", { exact: true }),
+  ).toBeVisible();
+  await popup.getByRole("button", { name: "このノートについて質問" }).click();
+  const menu = popup.getByRole("menu", { name: "質問先を選択" });
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await popup.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await popup.getByRole("button", { name: "このノートについて質問" }).click();
+  await menu.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await expect(input).toBeVisible();
+  await expect(input).toBeFocused();
+  await page.screenshot({
+    path: testInfo.outputPath("side-note-question.png"),
+  });
+  await input.fill("サイドノートについて質問");
+  await input.press("Enter");
+  await expect(side.locator("[data-assistant-message]").last()).toContainText(
+    "サイドノートについて質問",
+  );
+  const conversations = await post("wiki/chats", {
+    taskId: task.id,
+    pageId: note.id,
+  });
+  expect(conversations).toHaveLength(1);
+  expect(conversations[0].wikiPageId).toBe(note.id);
+  await popup.getByRole("button", { name: "このノートについて質問" }).click();
+  await menu
+    .getByRole("menuitem", { name: "前の会話に続ける", exact: true })
+    .click();
+  await expect(input).toBeFocused();
+  await expect(side).toHaveCount(1);
+  await expect(
+    popup.getByText("サイドノート本文", { exact: true }),
+  ).toBeVisible();
+  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  await expect(
+    pane.getByText("サイドノート本文", { exact: true }),
+  ).toBeVisible();
+});

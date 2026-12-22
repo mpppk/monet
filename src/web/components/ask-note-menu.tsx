@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { cn } from "../lib/utils.ts";
+import { useColumnDocument } from "./column-window.tsx";
 import { Button } from "./ui/button.tsx";
 
 /**
@@ -71,6 +72,7 @@ export const AskNoteMenu = ({
   align?: "start" | "end";
 }) => {
   const [open, setOpen] = useState(false);
+  const popupDocument = useColumnDocument();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -133,14 +135,16 @@ export const AskNoteMenu = ({
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open]);
+    const owner = rootRef.current?.ownerDocument ?? popupDocument ?? document;
+    owner.addEventListener("pointerdown", onPointerDown);
+    return () => owner.removeEventListener("pointerdown", onPointerDown);
+  }, [open, popupDocument]);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
     const menu = menuRef.current;
     if (!open || root === null || menu === null) return;
+    const owner = (popupDocument ?? root.ownerDocument).defaultView ?? window;
     const column = root.closest("[data-column]");
     const stack = root.closest("[data-column-stack]");
     const place = () => {
@@ -150,9 +154,9 @@ export const AskNoteMenu = ({
       const left = Math.max(0, bounds?.left ?? 0, viewport?.left ?? 0) + 4;
       const right =
         Math.min(
-          window.innerWidth,
-          bounds?.right ?? window.innerWidth,
-          viewport?.right ?? window.innerWidth,
+          owner.innerWidth,
+          bounds?.right ?? owner.innerWidth,
+          viewport?.right ?? owner.innerWidth,
         ) - 4;
       const available = Math.max(0, right - left);
       menu.style.minWidth = `${Math.min(208, available)}px`;
@@ -164,20 +168,21 @@ export const AskNoteMenu = ({
     place();
     const observer = new ResizeObserver(place);
     observer.observe(menu);
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
+    owner.addEventListener("resize", place);
+    owner.addEventListener("scroll", place, true);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
+      owner.removeEventListener("resize", place);
+      owner.removeEventListener("scroll", place, true);
     };
-  }, [align, open]);
+  }, [align, open, popupDocument]);
 
   if (items.length === 0) return null;
 
   const onMenuKeyDown = (event: KeyboardEvent) => {
     const current = itemRefs.current.indexOf(
-      document.activeElement as HTMLButtonElement,
+      (rootRef.current?.ownerDocument ?? popupDocument ?? document)
+        .activeElement as HTMLButtonElement,
     );
     switch (event.key) {
       case "ArrowDown":
