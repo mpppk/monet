@@ -71,9 +71,9 @@ jobs:
           SHARDS_RESULT: ${{ needs['e2e-shard'].result }}
         run: test "$SHARDS_RESULT" = success
 
-  # このPR自体で同じコミットを測る。比較後はPR専用条件を削除する。
+  # 手動benchmarkで同じコミットの1台構成を比較する。
   e2e-baseline:
-    if: ${{ inputs.benchmark || (github.event_name == 'pull_request' && github.head_ref == 'claude/issue-1004-e2e-shards') }}
+    if: ${{ inputs.benchmark }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
