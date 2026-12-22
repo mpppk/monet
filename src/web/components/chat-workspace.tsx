@@ -65,7 +65,11 @@ import {
   type WikiPaneOpenSource,
 } from "./chat-view.tsx";
 import { ColumnStack } from "./column-stack.tsx";
-import { useColumnWindowScope, useDetachedColumns } from "./column-window.tsx";
+import {
+  useColumnWindowScope,
+  useDetachedColumns,
+  useRevealNoteQuestion,
+} from "./column-window.tsx";
 import { Composer } from "./composer.tsx";
 import {
   GraphPreviewOverlay,
@@ -665,6 +669,7 @@ export const ChatWorkspace = ({
   const mainChatId = props.chat.id;
   const { active: activeWorkspace } = useColumnWindowScope();
   const detached = useDetachedColumns();
+  const revealNoteQuestion = useRevealNoteQuestion();
   const [windowHeader, setWindowHeader] = useState<HTMLDivElement | null>(null);
   const mainDetached = detached?.has(MAIN_COLUMN) === true;
   const workspace = `thread:${props.chat.groupId || mainChatId}`;
@@ -961,6 +966,7 @@ export const ChatWorkspace = ({
     quote?: WikiPageQuote,
     chatId?: string,
   ) => {
+    if (from !== MAIN_COLUMN && detached?.has(from)) stack.switchToPath(from);
     const key = open(
       [wikiChatIdentity(taskId, pageId, chatId)],
       {
@@ -971,6 +977,7 @@ export const ChatWorkspace = ({
       from,
     );
     setWikiQuotes((current) => ({ ...current, [key]: quote }));
+    revealNoteQuestion(from, key);
     if (quote === undefined) {
       setComposerFocus((current) => ({
         key,
