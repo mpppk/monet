@@ -2476,6 +2476,7 @@ export const ChatView = ({
       selectBranch: boolean;
       onSent?: () => void;
       sideRecommendationActionId?: string;
+      retryRecommendationFromChatId?: string;
     },
   ) => {
     if (branchSendBlocker !== undefined || branchBase === undefined) {
@@ -2497,6 +2498,12 @@ export const ChatView = ({
         ...(options.sideRecommendationActionId === undefined
           ? {}
           : { sideRecommendationActionId: options.sideRecommendationActionId }),
+        ...(options.retryRecommendationFromChatId === undefined
+          ? {}
+          : {
+              retryRecommendationFromChatId:
+                options.retryRecommendationFromChatId,
+            }),
         message: {
           id: crypto.randomUUID(),
           role: "user",
@@ -2603,6 +2610,7 @@ export const ChatView = ({
   const runRecommendation = async (
     action: RecommendedAction,
     target: "main" | "side",
+    retryFrom?: string,
   ) => {
     if (action.openInDesktop === true) {
       if (desktopBlocker !== undefined) throw new Error(desktopBlocker);
@@ -2619,7 +2627,13 @@ export const ChatView = ({
     } else if (target === "side") {
       const branchId = await sendPartsToBranch(
         [{ type: "text", text: action.prompt }],
-        { selectBranch: false, sideRecommendationActionId: action.id },
+        {
+          selectBranch: false,
+          sideRecommendationActionId: action.id,
+          ...(retryFrom === undefined
+            ? {}
+            : { retryRecommendationFromChatId: retryFrom }),
+        },
       );
       return branchId;
     } else {
