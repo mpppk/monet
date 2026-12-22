@@ -2137,11 +2137,13 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const deleteEnvironment = async (id: string) => {
     await api.environments.delete({ id });
+    setCloudThreadsRevision((value) => value + 1);
     await refreshTasks();
   };
 
   const setTaskEnvironment = async (id: string, environmentId: string) => {
     await api.tasks.setEnvironment({ id, environmentId });
+    setCloudThreadsRevision((value) => value + 1);
     await refreshTasks();
   };
 
@@ -2154,6 +2156,7 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const deleteTask = async (id: string) => {
     await api.tasks.delete({ id });
+    setCloudThreadsRevision((value) => value + 1);
     clearDraft(taskDraftKey(id));
     await Promise.all([refreshTasks(), refreshChats()]);
     // 開いているタスク（またはその会話）を消したときだけ移動する

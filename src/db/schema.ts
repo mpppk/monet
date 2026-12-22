@@ -1540,7 +1540,9 @@ export const cloudThreads = sqliteTable(
     environmentId: text("environment_id")
       .notNull()
       .references(() => environments.id, { onDelete: "cascade" }),
-    taskId: text("task_id").references(() => tasks.id, { onDelete: "cascade" }),
+    taskId: text("task_id").references(() => tasks.id, {
+      onDelete: "set null",
+    }),
     sessionId: text("session_id").notNull(),
     canonicalId: text("canonical_id"),
     title: text("title").notNull(),
@@ -1549,9 +1551,9 @@ export const cloudThreads = sqliteTable(
   },
   (table) => [
     index("cloud_threads_scope_idx").on(table.environmentId, table.taskId),
-    uniqueIndex("cloud_threads_scope_session_idx").on(
+    index("cloud_threads_scope_session_idx").on(
       table.environmentId,
-      sql`COALESCE(${table.taskId}, '')`,
+      table.taskId,
       table.sessionId,
     ),
   ],

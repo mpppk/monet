@@ -99,3 +99,53 @@ test("所属範囲に限定し、送信結果・重複・再起動を保存し�
   ).toEqual({ n: 0 });
   sqlite.close();
 });
+
+test("タスク削除は同じ環境の未所属に戻し、同一セッションの別履歴も失わない", () => {
+  const { db, sqlite } = unwrap(openDatabase(":memory:"));
+  const env = unwrap(
+    createEnvironmentRepository(db).createEnvironment({
+      name: "Env",
+      directories: [],
+    }),
+  );
+  const tasks = createTaskRepository(db);
+  const repository = createCloudThreadRepository(db);
+  const taskA = unwrap(tasks.createTask({ name: "A", environmentId: env.id }));
+  const taskB = unwrap(tasks.createTask({ name: "B", environmentId: env.id }));
+  const loose = { environmentId: env.id, taskId: null };
+  const a = { environmentId: env.id, taskId: taskA.id };
+  const b = { environmentId: env.id, taskId: taskB.id };
+  const registrations = [loose, a, b].map((scope) =>
+    unwrap(repository.register(scope, "session_same", "同じ名前")),
+  );
+  for (const [i, thread] of registrations.entries()) {
+    const scope = [loose, a, b][i];
+    if (!scope) throw new Error("Missing scope");
+    const request = crypto.randomUUID();
+    unwrap(repository.beginSend(scope, thread.id, request, `Question ${i}`));
+    unwrap(
+      repository.finishSend(thread.id, request, {
+        status: "submitted",
+        canonicalId: "session_same",
+      }),
+    );
+  }
+  unwrap(tasks.deleteTask(taskA.id));
+  unwrap(tasks.deleteTask(taskB.id));
+  expect(unwrap(repository.list(loose))).toHaveLength(3);
+  for (const [i, thread] of registrations.entries()) {
+    const restored = unwrap(repository.get(loose, thread.id));
+    expect(restored.thread).toMatchObject({
+      taskId: null,
+      environmentId: env.id,
+    });
+    expect(restored.sends.map((send) => send.question)).toEqual([
+      `Question ${i}`,
+    ]);
+  }
+  const known = unwrap(repository.register(loose, "session_same", "retry"));
+  expect(registrations.map((row) => row.id)).toContain(known.id);
+  expect(unwrap(repository.list(loose))).toHaveLength(3);
+  expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  sqlite.close();
+});

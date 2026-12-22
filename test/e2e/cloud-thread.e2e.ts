@@ -169,3 +169,82 @@ test("タスクのクラウドスレッド一覧は別タスクとローカル�
     section.getByRole("button", { name: /タスク内クラウド/ }),
   ).toHaveCount(0);
 });
+
+test("タスク削除で同名の未所属クラウドスレッドがあっても履歴を引き継ぎ、個別に開ける", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const env = await api.environments.create({
+    name: "Cloud detach",
+    directories: ["/tmp"],
+  });
+  const task = await api.tasks.create({
+    name: "削除対象タスク",
+    environmentId: env.id,
+  });
+  const loose = { environmentId: env.id, taskId: null };
+  const scoped = { environmentId: env.id, taskId: task.id };
+  const existing = await api.cloudThreads.register({
+    ...loose,
+    session: "session_detach",
+    title: "同名クラウド",
+  });
+  const removing = await api.cloudThreads.register({
+    ...scoped,
+    session: "session_detach",
+    title: "同名クラウド",
+  });
+  await api.cloudThreads.send({
+    ...scoped,
+    id: removing.id,
+    requestId: crypto.randomUUID(),
+    question: "引き継ぐ質問",
+  });
+  await api.cloudThreads.send({
+    ...loose,
+    id: existing.id,
+    requestId: crypto.randomUUID(),
+    question: "先にあった質問",
+  });
+  await page.goto(`/t/${task.id}#token=e2e-token`);
+  const taskRow = page.locator(`[data-task-id="${task.id}"]`);
+  await taskRow.hover();
+  await taskRow
+    .getByRole("button", { name: `「${task.name}」のメニュー`, exact: true })
+    .click();
+  await page.getByText("タスクを削除", { exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "タスクを削除しますか？" });
+  await confirm.getByRole("button", { name: "削除", exact: true }).click();
+  await expect(confirm).toBeHidden();
+  const group = page.getByRole("button", {
+    name: "未所属のスレッド",
+    exact: true,
+  });
+  if ((await group.getAttribute("aria-expanded")) === "false")
+    await group.click();
+  const oldName = `クラウドスレッド: 同名クラウド（登録ID: ${existing.id.slice(0, 8)}）`;
+  const detachedName = `クラウドスレッド: 同名クラウド（登録ID: ${removing.id.slice(0, 8)}）`;
+  await expect(
+    page.getByRole("button", { name: oldName, exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: detachedName, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "クラウドスレッド" });
+  await expect(dialog.getByText("引き継ぐ質問", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("先にあった質問", { exact: true })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: oldName, exact: true }).click();
+  await expect(
+    dialog.getByText("先にあった質問", { exact: true }),
+  ).toBeVisible();
+  await expect(dialog.getByText("引き継ぐ質問", { exact: true })).toHaveCount(
+    0,
+  );
+});

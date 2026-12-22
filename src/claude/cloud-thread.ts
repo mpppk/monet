@@ -20,6 +20,15 @@ export const cloudThreadLinks = (id: string) =>
       }
     : undefined;
 
+/** タスク削除で同じ表示名の複数の登録が未所属に戻っても、記録を混同しない。 */
+export const cloudThreadDisplayName = (
+  row: { id: string; title: string },
+  rows: readonly { id: string; title: string }[],
+) =>
+  rows.some((other) => other.id !== row.id && other.title === row.title)
+    ? `${row.title}（登録ID: ${row.id.slice(0, 8)}）`
+    : row.title;
+
 export type CloudSendResult =
   | { status: "submitted"; canonicalId: string }
   | { status: "failed" | "unknown"; reason: string };

@@ -44,6 +44,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { cloudThreadDisplayName } from "../../claude/cloud-thread.ts";
 import type {
   SnoozeExpiry,
   TaskStatus,
@@ -1114,7 +1115,7 @@ export const Sidebar = ({
           >
             <button
               type="button"
-              aria-label={`クラウドスレッド: ${row.title}`}
+              aria-label={`クラウドスレッド: ${cloudThreadDisplayName(row, rows)}`}
               className={cn(
                 "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
                 row.id === selectedCloudThreadId && "bg-accent",
@@ -1125,7 +1126,12 @@ export const Sidebar = ({
                 className="size-3.5 shrink-0 text-muted-foreground"
                 aria-hidden
               />
-              <span className="min-w-0 flex-1 truncate">{row.title}</span>
+              <span
+                className="min-w-0 flex-1 truncate"
+                title={cloudThreadDisplayName(row, rows)}
+              >
+                {cloudThreadDisplayName(row, rows)}
+              </span>
             </button>
           </li>
         ))}

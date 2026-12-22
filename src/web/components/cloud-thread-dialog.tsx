@@ -1,5 +1,8 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { cloudThreadLinks } from "../../claude/cloud-thread.ts";
+import {
+  cloudThreadDisplayName,
+  cloudThreadLinks,
+} from "../../claude/cloud-thread.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
@@ -210,7 +213,9 @@ export const CloudThreadDialog = ({
                   disabled={busy}
                   onClick={() => choose(row.id)}
                 >
-                  <span className="truncate">{row.title}</span>
+                  <span className="truncate">
+                    {cloudThreadDisplayName(row, threads)}
+                  </span>
                 </Button>
               ))
             )}

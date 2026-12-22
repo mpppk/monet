@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { cloudThreadDisplayName } from "../../claude/cloud-thread.ts";
 import type { TaskDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
@@ -77,7 +78,9 @@ export const CloudThreadTaskList = ({
               className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
               onClick={() => onOpen(row.id)}
             >
-              <span className="truncate">{row.title}</span>
+              <span className="truncate">
+                {cloudThreadDisplayName(row, rows)}
+              </span>
               <span className="shrink-0 text-muted-foreground text-xs">
                 クラウド
               </span>

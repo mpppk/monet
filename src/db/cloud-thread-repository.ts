@@ -83,37 +83,41 @@ export const createCloudThreadRepository = (db: Db) => ({
     }),
   register: (scope: CloudThreadScope, sessionId: string, title: string) =>
     attempt(() =>
-      db.transaction((tx) => {
-        validateScope(tx, scope);
-        const existing = tx
-          .select()
-          .from(cloudThreads)
-          .where(
-            and(
-              scopeWhere(scope),
-              or(
-                eq(cloudThreads.sessionId, sessionId),
-                eq(cloudThreads.canonicalId, sessionId),
+      db.transaction(
+        (tx) => {
+          validateScope(tx, scope);
+          const existing = tx
+            .select()
+            .from(cloudThreads)
+            .where(
+              and(
+                scopeWhere(scope),
+                or(
+                  eq(cloudThreads.sessionId, sessionId),
+                  eq(cloudThreads.canonicalId, sessionId),
+                ),
               ),
-            ),
-          )
-          .get();
-        if (existing) return existing;
-        const now = new Date();
-        return tx
-          .insert(cloudThreads)
-          .values({
-            id: crypto.randomUUID(),
-            ...scope,
-            sessionId,
-            title,
-            canonicalId: sessionId.startsWith("session_") ? sessionId : null,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .returning()
-          .get();
-      }),
+            )
+            .orderBy(desc(cloudThreads.updatedAt), asc(cloudThreads.id))
+            .get();
+          if (existing) return existing;
+          const now = new Date();
+          return tx
+            .insert(cloudThreads)
+            .values({
+              id: crypto.randomUUID(),
+              ...scope,
+              sessionId,
+              title,
+              canonicalId: sessionId.startsWith("session_") ? sessionId : null,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning()
+            .get();
+        },
+        { behavior: "immediate" },
+      ),
     ),
   get: (scope: CloudThreadScope, id: string) =>
     attempt(() => {

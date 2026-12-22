@@ -11,6 +11,9 @@ test("モデル別の effort を再読み込み後の新しいチャット・ノ
     expect(response.ok()).toBe(true);
     return (await response.json()).json;
   };
+  const existingChatIds = new Set<string>(
+    (await post("chats/list", {})).map((chat: { id: string }) => chat.id),
+  );
   const main = page.getByRole("region", { name: "メインのチャット" });
   const agent = main.getByRole("combobox", { name: "AI", exact: true });
   const effort = (scope: Locator) =>
@@ -116,6 +119,7 @@ test("モデル別の effort を再読み込み後の新しいチャット・ノ
   await send("Codex の既定を明示", "null");
   await newChat();
   await expect(effort(main)).toHaveValue("");
+  const unusedCodexId = new URL(page.url()).pathname.replace(/^\/c\//, "");
   await page.goto(original);
   const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
   await main.getByTestId("open-composer").or(input).first().waitFor();
@@ -151,6 +155,22 @@ test("モデル別の effort を再読み込み後の新しいチャット・ノ
     body: await page.screenshot(),
     contentType: "image/png",
   });
+
+  // #1070: このテストで確認した未送信の Codex 会話は後の新規スレッドで再利用される。
+  // 空であることを確かめ、その一件だけを削除する。
+  if (!existingChatIds.has(unusedCodexId)) {
+    const unused = await post("chats/get", { id: unusedCodexId });
+    expect(unused.chat).toMatchObject({
+      id: unusedCodexId,
+      groupId: unusedCodexId,
+      parentId: null,
+      agent: "codex",
+      title: "",
+      status: "idle",
+    });
+    expect(unused.messages).toHaveLength(0);
+    await post("chats/delete", { id: unusedCodexId });
+  }
 
   // ほかのテストに状態を残さない。
   await post("preferences/clearAgentDefaults", {});

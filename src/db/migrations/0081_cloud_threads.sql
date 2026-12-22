@@ -1,7 +1,7 @@
 CREATE TABLE cloud_threads (
   id TEXT PRIMARY KEY NOT NULL,
   environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
-  task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
   session_id TEXT NOT NULL,
   canonical_id TEXT,
   title TEXT NOT NULL,
@@ -11,7 +11,7 @@ CREATE TABLE cloud_threads (
 --> statement-breakpoint
 CREATE INDEX cloud_threads_scope_idx ON cloud_threads(environment_id, task_id);
 --> statement-breakpoint
-CREATE UNIQUE INDEX cloud_threads_scope_session_idx ON cloud_threads(environment_id, COALESCE(task_id, ''), session_id);
+CREATE INDEX cloud_threads_scope_session_idx ON cloud_threads(environment_id, task_id, session_id);
 --> statement-breakpoint
 CREATE TABLE cloud_thread_sends (
   id TEXT PRIMARY KEY NOT NULL,
