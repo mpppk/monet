@@ -8,6 +8,7 @@ import {
   PanelLeftOpen,
   RotateCcw,
   Search,
+  Star,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -72,12 +73,14 @@ type WikiColumn =
 
 /** Wiki のページ一覧（検索つき）。Wiki 画面の左に出す。 */
 const WikiPageList = ({
+  api,
   pages,
   loadError,
   pageId,
   showWikiKind = false,
   onNavigate,
 }: {
+  api: ApiClient;
   /** undefined は読み込み中。 */
   pages: WikiPageDto[] | undefined;
   loadError: string | undefined;
@@ -88,7 +91,46 @@ const WikiPageList = ({
   onNavigate: (pageId: string) => void;
 }) => {
   const [query, setQuery] = useState("");
-  const found = pages === undefined ? [] : searchPages(pages, query);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>();
+  const [saving, setSaving] = useState(false);
+  const [favoriteError, setFavoriteError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api.preferences.favoriteNoteIds().then(
+      (ids) => {
+        if (active) setFavoriteIds(ids);
+      },
+      () => {
+        if (active) setFavoriteError(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api]);
+  const favorites = new Set(favoriteIds);
+  const results = pages === undefined ? [] : searchPages(pages, query);
+  const found = [
+    ...results.filter((page) => favorites.has(page.id)),
+    ...results.filter((page) => !favorites.has(page.id)),
+  ];
+  const toggleFavorite = async (id: string) => {
+    if (saving || favoriteIds === undefined) return;
+    setSaving(true);
+    setFavoriteError(false);
+    try {
+      setFavoriteIds(
+        await api.preferences.setNoteFavorite({
+          id,
+          favorite: !favorites.has(id),
+        }),
+      );
+    } catch {
+      setFavoriteError(true);
+    } finally {
+      setSaving(false);
+    }
+  };
   const message =
     loadError ??
     (pages === undefined
@@ -113,6 +155,26 @@ const WikiPageList = ({
           />
         </label>
       </div>
+      {favoriteError && (
+        <p role="alert" className="px-3 pb-1 text-destructive text-xs">
+          お気に入りを読み込み・保存できませんでした。
+          <button
+            type="button"
+            className="ml-1 underline"
+            onClick={() => {
+              api.preferences.favoriteNoteIds().then(
+                (ids) => {
+                  setFavoriteIds(ids);
+                  setFavoriteError(false);
+                },
+                () => setFavoriteError(true),
+              );
+            }}
+          >
+            再読み込み
+          </button>
+        </p>
+      )}
       <nav className="flex-1 overflow-y-auto px-2 pb-2" aria-label="ノート一覧">
         {message !== undefined ? (
           <p
@@ -129,11 +191,15 @@ const WikiPageList = ({
         ) : (
           <ul aria-label="ノート" className="flex flex-col gap-0.5">
             {found.map((p) => (
-              <li key={p.id}>
+              <li
+                key={p.id}
+                data-note-favorite={favorites.has(p.id)}
+                className="group flex items-start gap-0.5"
+              >
                 <button
                   type="button"
                   className={cn(
-                    "flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
+                    "flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
                     p.id === pageId && "bg-accent font-medium",
                   )}
                   aria-current={p.id === pageId ? "page" : undefined}
@@ -155,6 +221,35 @@ const WikiPageList = ({
                     </span>
                   )}
                 </button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className={cn(
+                    "size-7 shrink-0 self-center",
+                    favorites.has(p.id)
+                      ? "text-amber-500"
+                      : "text-muted-foreground [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+                  )}
+                  aria-label={
+                    favorites.has(p.id)
+                      ? "お気に入りを解除"
+                      : "お気に入りに登録"
+                  }
+                  title={
+                    favorites.has(p.id)
+                      ? "お気に入りを解除"
+                      : "お気に入りに登録"
+                  }
+                  aria-pressed={favorites.has(p.id)}
+                  disabled={favoriteIds === undefined || saving}
+                  onClick={() => void toggleFavorite(p.id)}
+                >
+                  <Star
+                    aria-hidden
+                    className={favorites.has(p.id) ? "fill-current" : undefined}
+                  />
+                </Button>
               </li>
             ))}
           </ul>
@@ -975,6 +1070,7 @@ export const WikiView = ({
           </fieldset>
         )}
         <WikiPageList
+          api={api}
           pages={pages}
           loadError={loadError}
           pageId={pageId}
