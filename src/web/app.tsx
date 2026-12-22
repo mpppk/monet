@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   ChartColumn,
   Check,
   ChevronsDownUp,
@@ -1589,6 +1590,67 @@ export const App = ({ api }: { api: ApiClient }) => {
           : (task?.environmentId ?? null),
     );
   const leaveEvaluation = () => navigate(wikiState?.returnTo ?? "/");
+  const taskWikiCommands: CommandItem[] = (() => {
+    const keywords = ["Wiki", "ノート", "一覧", "タスク", "wiki", "note"];
+    const openWikiList = (environment: boolean) => {
+      if (task === undefined) return;
+      // 同じ一覧ならナビゲーションも表示状態のリセットも行わない。
+      if (
+        wikiRoute?.taskId === task.id &&
+        wikiRoute.pageId === undefined &&
+        environmentWiki === environment
+      )
+        return;
+      // チャットから開いた Wiki と同様、元の会話の入力・HEAD・経路を保持する。
+      navigate(
+        pathForWiki(task.id, undefined, environment),
+        wikiRoute !== undefined
+          ? (wikiState ?? undefined)
+          : selectedId !== undefined
+            ? { returnTo: path }
+            : undefined,
+      );
+    };
+    const primary = task !== undefined && task.wikiId !== null;
+    // 環境 Wiki だけを使うタスクの代表 Wiki は /wiki にある。
+    // タスク限定モードでは環境に Wiki があっても候補に出さない。
+    const additional =
+      task?.wikiMode === "both" && task.environmentWikiId !== null;
+    if (!primary && !additional) {
+      return [
+        {
+          id: "open-task-wiki",
+          label: "タスクのWiki一覧を開く",
+          detail: task === undefined ? "所属タスクなし" : "利用できるWikiなし",
+          keywords,
+          icon: <BookOpen />,
+          disabled: true,
+          run: () => {},
+        },
+      ];
+    }
+    const both = primary && additional;
+    const item = (environment: boolean, label: string): CommandItem => ({
+      id: environment ? "open-environment-wiki" : "open-task-wiki",
+      label,
+      keywords,
+      icon: <BookOpen />,
+      run: () => openWikiList(environment),
+    });
+    return [
+      ...(primary
+        ? [
+            item(
+              false,
+              both ? "タスク限定Wikiの一覧を開く" : "タスクのWiki一覧を開く",
+            ),
+          ]
+        : []),
+      ...(additional
+        ? [item(true, both ? "環境のWiki一覧を開く" : "タスクのWiki一覧を開く")]
+        : []),
+    ];
+  })();
   const commands: CommandItem[] = [
     ...(palette.chatPopouts ?? []).map((target) => ({
       id: `popout:${target.id}`,
@@ -1710,6 +1772,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       icon: <LayoutList />,
       run: () => navigate(TASK_LIST_PATH),
     },
+    ...taskWikiCommands,
     {
       id: "new-task",
       label: "新しいタスク",
