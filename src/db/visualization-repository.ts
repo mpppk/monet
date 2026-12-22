@@ -6,7 +6,13 @@ import {
   visualizationSchema,
 } from "../chat/visualization.ts";
 import {
+  type VisualizationExport,
+  visualizationBundleSchema,
+} from "../wiki/visualization-export.ts";
+import {
   pinVisualizations,
+  remapVisualizationReferences,
+  scanVisualizationImages,
   visualizationImages,
 } from "../wiki/visualization-references.ts";
 import { DatabaseError } from "./chat-repository.ts";
@@ -194,6 +200,8 @@ export const createVisualizationRepository = (db: Db) => ({
             );
           const validated = visualizationSchema.safeParse(data);
           if (!validated.success) throw error("図のデータが不正です。");
+          if (current.revision >= 9_999_999_998)
+            throw error("図の版番号が上限です。");
           const revision = current.revision + 1;
           const now = new Date();
           tx.insert(revisions)
@@ -249,36 +257,146 @@ export const createVisualizationRepository = (db: Db) => ({
   pinVisualizationBody: (wikiId: string, body: string, seq: number) =>
     attempt(() => pinVisualizationsAt(db, wikiId, body, seq)),
   exportVisualizations: (wikiId: string, body: string) =>
-    attempt(() => {
-      const embedded = visualizationImages(body);
-      const files = new Map<
-        string,
-        {
-          id: string;
-          revision: number;
-          schemaVersion: number;
-          data: Visualization;
+    attempt(() =>
+      db.transaction((tx) => {
+        const scan = scanVisualizationImages(body);
+        if (scan.malformed)
+          throw error("本文に対応していない図の参照があります。");
+        const embedded = scan.images;
+        const files = new Map<
+          string,
+          {
+            id: string;
+            revision: number;
+            schemaVersion: number;
+            data: Visualization;
+          }
+        >();
+        for (const item of embedded) {
+          const row = resolve(tx, wikiId, item.id, item.revision);
+          files.set(`${row.id}:${row.revision}`, {
+            id: row.id,
+            revision: row.revision,
+            schemaVersion: row.schemaVersion,
+            data: row.data,
+          });
         }
-      >();
-      for (const item of embedded) {
-        const row = resolve(db, wikiId, item.id, item.revision);
-        files.set(`${row.id}:${row.revision}`, {
-          id: row.id,
-          revision: row.revision,
-          schemaVersion: row.schemaVersion,
-          data: row.data,
+        const bundle = visualizationBundleSchema.safeParse({
+          schemaVersion: 1,
+          markdown: pinVisualizations(
+            body,
+            (id) => resolve(tx, wikiId, id).revision,
+          ),
+          visualizations: [...files.values()],
         });
-      }
-      return {
-        schemaVersion: 1,
-        markdown: pinVisualizations(
-          body,
-          (id) => resolve(db, wikiId, id).revision,
-        ),
-        visualizations: [...files.values()],
-      };
-    }),
+        if (!bundle.success)
+          throw error("図の参照と書き出しの上限を確認してください。");
+        return bundle.data;
+      }),
+    ),
 });
 export type VisualizationRepository = ReturnType<
   typeof createVisualizationRepository
 >;
+
+type ImportGroup = {
+  id: string;
+  rows: VisualizationExport["visualizations"];
+  reuse: boolean;
+};
+/** 所属範囲内の完全一致だけを再利用する。別Wikiのデータは参照しない。 */
+export const planVisualizationImport = (
+  db: QueryDb,
+  wikiId: string,
+  input: VisualizationExport,
+) => {
+  const validated = visualizationBundleSchema.safeParse(input);
+  if (!validated.success) throw error("図の復元データが不正です。");
+  const groups = new Map<string, VisualizationExport["visualizations"]>();
+  for (const row of validated.data.visualizations) {
+    const group = groups.get(row.id) ?? [];
+    group.push(row);
+    groups.set(row.id, group);
+  }
+  const items: ImportGroup[] = [...groups].map(([id, rows]) => {
+    const resource = resourceOf(db, wikiId, id);
+    const reuse =
+      !!resource &&
+      !resource.deleted &&
+      rows.every((row) => {
+        const version = findRevision(db, id, row.revision);
+        if (version?.schemaVersion !== row.schemaVersion) return false;
+        const data = visualizationSchema.safeParse(version.data);
+        return (
+          data.success && JSON.stringify(data.data) === JSON.stringify(row.data)
+        );
+      });
+    return {
+      id,
+      rows: rows.toSorted((a, b) => a.revision - b.revision),
+      reuse,
+    };
+  });
+  const reused = items.filter((item) => item.reuse).length;
+  return {
+    bundle: validated.data,
+    items,
+    created: items.length - reused,
+    reused,
+    revisions: validated.data.visualizations.length,
+  };
+};
+
+/** 版データと本文のID写像を作る。呼び出し元がノート追記と同じトランザクションに含める。 */
+export const importVisualizationResources = (
+  tx: Pick<Db, "select" | "insert">,
+  wikiId: string,
+  input: VisualizationExport,
+) => {
+  const plan = planVisualizationImport(tx, wikiId, input);
+  const ids = new Map<string, string>();
+  const exists = (id: string) =>
+    !!tx
+      .select({ id: resources.id })
+      .from(resources)
+      .where(eq(resources.id, id))
+      .get();
+  for (const item of plan.items) {
+    if (item.reuse) {
+      ids.set(item.id, item.id);
+      continue;
+    }
+    // 衝突を他の所属の情報として利用しない。IDだけを見て、元の図を書き換えず新規にする。
+    let id = item.id;
+    while (exists(id)) id = crypto.randomUUID();
+    ids.set(item.id, id);
+    const latest = item.rows.at(-1);
+    if (!latest) throw error("復元する図の版がありません。");
+    const now = new Date();
+    tx.insert(resources)
+      .values({
+        id,
+        wikiId,
+        revision: latest.revision,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    for (const row of item.rows)
+      tx.insert(revisions)
+        .values({
+          resourceId: id,
+          revision: row.revision,
+          schemaVersion: row.schemaVersion,
+          data: row.data,
+          createdAt: now,
+        })
+        .run();
+  }
+  return {
+    markdown: remapVisualizationReferences(plan.bundle.markdown, ids),
+    created: plan.created,
+    reused: plan.reused,
+    revisions: plan.revisions,
+  };
+};

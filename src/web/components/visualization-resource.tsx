@@ -3,7 +3,10 @@ import {
   type Visualization,
   visualizationSchema,
 } from "../../chat/visualization.ts";
+import type { WikiPageDto } from "../../router.ts";
 import {
+  MAX_VISUALIZATION_BUNDLE_BYTES,
+  parseVisualizationExportZip,
   type VisualizationExport,
   visualizationExportZip,
 } from "../../wiki/visualization-export.ts";
@@ -309,10 +312,158 @@ function VisualizationBlock({
     </span>
   );
 }
+/** 保存先の既存本文は置き換えず、確認して末尾に追記する。 */
+function VisualizationRestore({
+  scope,
+  onImported,
+}: {
+  scope: VisualizationScope;
+  onImported: (page: WikiPageDto) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [pending, setPending] = useState<{
+    bundle: VisualizationExport;
+    preview: Awaited<ReturnType<ApiClient["visualization"]["previewImport"]>>;
+  }>();
+  const select = async (file: File) => {
+    setBusy(true);
+    setError("");
+    setStatus("");
+    setPending(undefined);
+    try {
+      if (file.size > MAX_VISUALIZATION_BUNDLE_BYTES)
+        throw new Error("8 MiB 以下のMonet ZIPを選んでください。");
+      const bundle = parseVisualizationExportZip(
+        new Uint8Array(await file.arrayBuffer()),
+      );
+      const preview = await scope.api.visualization.previewImport({
+        ...inputOf(scope),
+        bundle,
+      });
+      setPending({ bundle, preview });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-expanded={open}
+        disabled={busy}
+        onClick={() => {
+          setOpen(!open);
+          setError("");
+          setPending(undefined);
+          setStatus("");
+        }}
+      >
+        ZIPから図とノートを復元
+      </Button>
+      {status && (
+        <p className="basis-full" role="status">
+          {status}
+        </p>
+      )}
+      {open && (
+        <div className="basis-full border rounded p-2 space-y-2">
+          <label className="block">
+            Monetの書き出しZIP（8 MiB以下）
+            <input
+              className="block max-w-full"
+              type="file"
+              accept=".zip,application/zip"
+              aria-label="図のZIPを選択"
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void select(file);
+              }}
+            />
+          </label>
+          {busy && <p role="status">図の復元を処理中…</p>}
+          {error && <p role="alert">{error}</p>}
+          {pending && (
+            <section
+              aria-label="復元のプレビュー"
+              className="rounded border p-2 space-y-2"
+            >
+              <p>
+                「{pending.preview.title}」の末尾に{" "}
+                {pending.preview.importedCharacters} 文字を追記します。既存の{" "}
+                {pending.preview.existingCharacters} 文字は保持します。
+              </p>
+              <p>
+                新規の図 {pending.preview.created}{" "}
+                件、同じ所属内で一致する既存図の再利用 {pending.preview.reused}{" "}
+                件、復元する参照版 {pending.preview.revisions}{" "}
+                件。IDが競合する場合は新しいIDに置き換え、版番号は保持します。
+              </p>
+              <details>
+                <summary>追記するMarkdown</summary>
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs">
+                  {pending.bundle.markdown}
+                </pre>
+              </details>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError("");
+                    try {
+                      const result = await scope.api.visualization.importBundle(
+                        {
+                          ...inputOf(scope),
+                          bundle: pending.bundle,
+                          expectedUpdatedAt: pending.preview.expectedUpdatedAt,
+                          digest: pending.preview.digest,
+                        },
+                      );
+                      setPending(undefined);
+                      setOpen(false);
+                      setStatus("図とノート本文を復元しました。");
+                      onImported(result.page);
+                    } catch (err) {
+                      setError(errorMessage(err));
+                      setPending(undefined);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  復元を確定（末尾に追記）
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setPending(undefined)}
+                >
+                  キャンセル
+                </Button>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 type LibraryProps = {
   scope: VisualizationScope;
   onInsert?: ((text: string) => void) | undefined;
   canExport?: boolean;
+  onImported?: ((page: WikiPageDto) => void) | undefined;
 };
 export function VisualizationLibrary(props: LibraryProps) {
   return <ScopedVisualizationLibrary key={scopeKey(props.scope)} {...props} />;
@@ -321,11 +472,8 @@ function ScopedVisualizationLibrary({
   scope,
   onInsert,
   canExport = false,
-}: {
-  scope: VisualizationScope;
-  onInsert?: ((text: string) => void) | undefined;
-  canExport?: boolean;
-}) {
+  onImported,
+}: LibraryProps) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<Resource[]>([]);
   const [query, setQuery] = useState("");
@@ -356,7 +504,7 @@ function ScopedVisualizationLibrary({
   }, [key, open]);
   return (
     <section aria-label="図のリソース" className="space-y-2 text-sm">
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
           size="sm"
@@ -382,6 +530,16 @@ function ScopedVisualizationLibrary({
           >
             図を含めて書き出す
           </Button>
+        )}
+        {onImported && (
+          <VisualizationRestore
+            scope={scope}
+            onImported={(page) => {
+              onImported(page);
+              changed();
+              if (open) void refresh();
+            }}
+          />
         )}
       </div>
       {error && <p role="alert">{error}</p>}

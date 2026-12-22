@@ -2155,6 +2155,10 @@ test("Wiki 画面とサイドパネルのノートで、アウトラインを開
       page.getByRole("heading", { name: title, level: 2 }),
     ).toBeVisible();
   }
+  // 兄弟コンポーネントの重複キーでアウトラインが複製されないことも確認する。
+  await expect(
+    page.getByRole("navigation", { name: "アウトライン" }),
+  ).toHaveCount(1);
   // Wiki 画面: 開いた直後は閉じていて、見出しが 4 つある
   const outline = page
     .getByRole("navigation", { name: "アウトライン" })

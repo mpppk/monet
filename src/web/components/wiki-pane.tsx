@@ -595,6 +595,7 @@ export const WikiPageContent = ({
             environmentWiki: scope.environmentWiki,
           }}
           canExport
+          onImported={onSectionUpdated}
         />
       )}
       {page.body.trim() === "" ? (
