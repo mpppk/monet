@@ -69,6 +69,7 @@ import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
+import { cloudSessionId, type TeleportCheckout } from "./claude/teleport.ts";
 import type { AutoBackupService } from "./db/backup.ts";
 import {
   type ChatRepository,
@@ -256,6 +257,7 @@ export type RouterContext = {
   wiki: WikiRepository;
   relationGraphs?: RelationGraphService | undefined;
   chatService: ChatService;
+  prepareTeleportCheckout?: TeleportCheckout;
   autoCompaction?: AutoCompactionScheduler | undefined;
   approvals: ApprovalBroker;
   claude: ClaudeStatusHolder;
@@ -3900,6 +3902,52 @@ export const router = {
               }),
             ),
           ),
+          ERROR_CODES,
+        );
+        return { chatId: runner.chatId };
+      }),
+    teleport: base
+      .input(
+        z.object({
+          environmentId: z.string().min(1),
+          session: z.string().trim().min(1).max(512),
+          question: z.string().trim().min(1).max(100000),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const teleport = cloudSessionId(input.session);
+        if (!teleport)
+          throw new ORPCError("BAD_REQUEST", {
+            message:
+              "Claude Code のクラウドセッション URL または ID を入力してください。",
+          });
+        const environment = await unwrapForOrpc(
+          context.environments.getEnvironment(input.environmentId),
+          ERROR_CODES,
+        );
+        const cwd = environment.directories[0];
+        if (!cwd)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "環境に Git リポジトリのディレクトリを設定してください。",
+          });
+        if (!context.prepareTeleportCheckout)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "この環境ではクラウドセッションを取り込めません。",
+          });
+        const prepared = await context.prepareTeleportCheckout(cwd);
+        if (Result.isFailure(prepared))
+          throw new ORPCError("BAD_REQUEST", {
+            message: prepared.error.message,
+          });
+        const runner = await unwrapForOrpc(
+          context.chatService.startTeleport({
+            chatId: crypto.randomUUID(),
+            questionId: crypto.randomUUID(),
+            environmentId: input.environmentId,
+            cwd: prepared.value,
+            teleport,
+            question: input.question,
+          }),
           ERROR_CODES,
         );
         return { chatId: runner.chatId };

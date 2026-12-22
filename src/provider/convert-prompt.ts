@@ -192,6 +192,7 @@ export const buildQueryOptions = (params: {
   const { modelId, settings, callOptions, abortController } = params;
   const {
     sessionId,
+    teleport,
     resumeSessionAt,
     forkSession,
     cwd,
@@ -251,6 +252,9 @@ export const buildQueryOptions = (params: {
     ...(settings.onSubagentEvent === undefined
       ? {}
       : { agentProgressSummaries: true }),
+    ...(teleport !== undefined && sessionId === undefined
+      ? { extraArgs: { teleport } }
+      : {}),
     ...(sessionId === undefined
       ? {}
       : {
