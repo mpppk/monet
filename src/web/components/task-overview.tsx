@@ -27,6 +27,7 @@ import { unreadBranchOf } from "../lib/unread.ts";
 import {
   openedWikiChatId,
   wikiChatIdentity,
+  wikiConversationFromGroups,
 } from "../lib/wiki-conversations.ts";
 import { ChatStatusBadge, SidebarActivityDot } from "./chat-status-badge.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
@@ -623,6 +624,7 @@ export const TaskOverview = ({
                   return (
                     <WikiPane
                       api={api}
+                      chatById={(id) => wikiConversationFromGroups(threads, id)}
                       taskId={task.id}
                       taskWikiId={task.wikiId}
                       pageId={column.pageId}
