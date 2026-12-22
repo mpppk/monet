@@ -78,6 +78,10 @@ import {
   RecommendationFeedbackContext,
   RecommendationFeedbackListDialog,
 } from "./components/recommendation-feedback-dialog.tsx";
+import {
+  allowRelationGraphNavigation,
+  RELATION_GRAPH_TOGGLE_SIDEBAR,
+} from "./components/relation-graph-workspace.tsx";
 import { RoutinesDialog } from "./components/routines-dialog.tsx";
 import { GeneralSettingsDialog } from "./components/settings-dialog.tsx";
 import { Sidebar, type SidebarRequest } from "./components/sidebar.tsx";
@@ -121,6 +125,11 @@ import {
 } from "./lib/groups.ts";
 import { lastView, rememberView } from "./lib/last-view.ts";
 import { useNavigationHistory } from "./lib/navigation-history.ts";
+import {
+  currentNoteGraph,
+  NOTE_GRAPH_POPUP_PALETTE,
+  type NoteGraphTarget,
+} from "./lib/note-graph-target.ts";
 import { currentNoteMode, type NoteModeTarget } from "./lib/note-mode.ts";
 import {
   newlyAwaiting,
@@ -464,6 +473,12 @@ export const App = ({ api }: { api: ApiClient }) => {
   );
   const [sidebarOpen, setSidebarOpen] = useState(loadSidebarOpen);
   const toggleSidebar = useCallback(() => setSidebarOpen((open) => !open), []);
+  useEffect(() => {
+    window.addEventListener(RELATION_GRAPH_TOGGLE_SIDEBAR, toggleSidebar);
+    return () =>
+      window.removeEventListener(RELATION_GRAPH_TOGGLE_SIDEBAR, toggleSidebar);
+  }, [toggleSidebar]);
+
   // 左サイドバーの幅（#185）。保存していなければ既定の幅で開き、画面の幅に収めて表示する
   const [savedSidebarWidth, setSavedSidebarWidth] = useState(loadSidebarWidth);
   const viewportWidth = useViewportWidth();
@@ -512,6 +527,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     chatPopouts?: ReturnType<typeof currentChatPopouts>;
     columnWidthAdjustment?: ReturnType<typeof currentColumnWidthAdjustment>;
     note?: NoteModeTarget | undefined;
+    noteGraph?: NoteGraphTarget | undefined;
+    ownerDocument?: Document | undefined;
     answers?: AnswerToggleTarget | undefined;
     /** 左ペインのタスクのスレッド一覧の開閉（#382）。 */
     threads?: TaskThreadToggleTarget | undefined;
@@ -529,6 +546,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               chatPopouts: currentChatPopouts(),
               columnWidthAdjustment: currentColumnWidthAdjustment(),
               note: currentNoteMode(),
+              noteGraph: currentNoteGraph(),
               answers: currentAnswerToggle(),
               threads: currentTaskThreadToggle(),
               filters: currentSavedFilterSwitch(),
@@ -546,6 +564,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         chatPopouts: currentChatPopouts(),
         columnWidthAdjustment: currentColumnWidthAdjustment(),
         note: currentNoteMode(),
+        noteGraph: currentNoteGraph(),
         answers: currentAnswerToggle(),
         threads: currentTaskThreadToggle(),
         filters: currentSavedFilterSwitch(),
@@ -577,13 +596,14 @@ export const App = ({ api }: { api: ApiClient }) => {
       ) {
         event.preventDefault();
         setPalette((prev) =>
-          prev.open
+          prev.open && prev.ownerDocument === undefined
             ? { ...prev, open: false }
             : {
                 open: true,
                 chatPopouts: currentChatPopouts(),
                 columnWidthAdjustment: currentColumnWidthAdjustment(),
                 note: currentNoteMode(),
+                noteGraph: currentNoteGraph(),
                 answers: currentAnswerToggle(),
                 threads: currentTaskThreadToggle(),
                 filters: currentSavedFilterSwitch(),
@@ -594,6 +614,31 @@ export const App = ({ api }: { api: ApiClient }) => {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [openPaletteSubmenu]);
+  useEffect(() => {
+    const onPopupPalette = (event: Event) => {
+      const doc = (event as CustomEvent<Document>).detail;
+      const noteGraph = currentNoteGraph(doc);
+      if (noteGraph === undefined) return;
+      setPalette((previous) =>
+        previous.open && previous.ownerDocument === doc
+          ? { ...previous, open: false }
+          : { open: true, ownerDocument: doc, noteGraph },
+      );
+    };
+    window.addEventListener(NOTE_GRAPH_POPUP_PALETTE, onPopupPalette);
+    return () =>
+      window.removeEventListener(NOTE_GRAPH_POPUP_PALETTE, onPopupPalette);
+  }, []);
+  useEffect(() => {
+    const doc = palette.ownerDocument;
+    if (doc === undefined) return;
+    const close = () =>
+      setPalette((previous) =>
+        previous.ownerDocument === doc ? { open: false } : previous,
+      );
+    doc.defaultView?.addEventListener("pagehide", close);
+    return () => doc.defaultView?.removeEventListener("pagehide", close);
+  }, [palette.ownerDocument]);
   /** コマンドパレットからサイドバーに頼む操作（検索欄を開く・タスクを作る）。 */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest>();
   const requestSidebar = useCallback(
@@ -889,6 +934,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       next: string,
       state?: { returnTo?: string; noteSource?: WikiPaneOpenSource },
     ) => {
+      if (!allowRelationGraphNavigation()) return false;
       navigationVersion.current++;
       setWikiChatRequest(undefined);
       setFocus(undefined);
@@ -898,6 +944,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       }
       setPath(next);
       setSearch(window.location.search);
+      return true;
     },
     [],
   );
@@ -913,7 +960,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   );
   const select = useCallback(
     (id: string | undefined) => {
-      navigate(pathForChat(id));
+      if (!navigate(pathForChat(id))) return;
       // スレッドを開き直したときにこの会話を表示する（#76）
       if (id !== undefined) {
         void api.chats
@@ -1678,6 +1725,18 @@ export const App = ({ api }: { api: ApiClient }) => {
             run: palette.columnWidthAdjustment,
           },
         ]),
+    ...(palette.noteGraph
+      ? [
+          {
+            id: "open-note-relation-graph",
+            label: "ノートの関係図を開く",
+            detail: palette.noteGraph.title,
+            keywords: ["関係図", "ノート", "relation graph", "note"],
+            icon: <Network />,
+            run: palette.noteGraph.open,
+          },
+        ]
+      : []),
     ...(palette.note
       ? [
           {
@@ -2445,7 +2504,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   />
                 ) : (
                   <main
-                    className="flex min-w-0 flex-1 flex-col"
+                    className="relative flex min-w-0 flex-1 flex-col"
                     data-claude-state={status?.claude.state ?? "connecting"}
                   >
                     <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
@@ -2916,7 +2975,14 @@ export const App = ({ api }: { api: ApiClient }) => {
               <CommandPalette
                 open={paletteOpen}
                 onOpenChange={setPaletteOpen}
-                commands={commands}
+                commands={
+                  palette.ownerDocument === undefined
+                    ? commands
+                    : commands.filter(
+                        (command) => command.id === "open-note-relation-graph",
+                      )
+                }
+                ownerDocument={palette.ownerDocument}
                 initialSubmenu={palette.submenu}
               />
               {agentDefaultsNotice !== undefined && (

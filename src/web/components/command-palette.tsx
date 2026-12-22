@@ -57,6 +57,7 @@ export const CommandPalette = ({
   onOpenChange,
   commands,
   initialSubmenu,
+  ownerDocument = document,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -66,6 +67,7 @@ export const CommandPalette = ({
    * このときは 1 段目に戻らず、Esc でパレットを閉じる。
    */
   initialSubmenu?: string | undefined;
+  ownerDocument?: Document | undefined;
 }) => {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -218,10 +220,11 @@ export const CommandPalette = ({
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={ownerDocument.body}>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/30" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          data-command-palette=""
           className="fixed top-[15vh] left-1/2 z-50 flex w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-lg border bg-background shadow-xl"
           onEscapeKeyDown={(event) => {
             // 日本語入力の変換中の Esc は、変換の取り消しに使う（パレットは閉じない。#398）
@@ -233,12 +236,17 @@ export const CommandPalette = ({
             // 背後の画面（絞り込みのパネルなど）に同じ Esc を伝えない。1 回で閉じる
             event.stopPropagation();
           }}
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={(event) => {
             // 検索欄に移る前に、元の場所を覚えておく
             returnTo.current =
-              document.activeElement instanceof HTMLElement
-                ? document.activeElement
+              ownerDocument.activeElement?.nodeType === 1
+                ? (ownerDocument.activeElement as HTMLElement)
                 : null;
+            // Radix の既定フォーカスは元の document を参照する場合がある。
+            if (ownerDocument !== document) {
+              event.preventDefault();
+              input.current?.focus();
+            }
           }}
           onCloseAutoFocus={(event) => {
             // 開くボタンが無いので、Radix の既定（開くボタンに戻す）は使わない

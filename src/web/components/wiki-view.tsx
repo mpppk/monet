@@ -1103,22 +1103,6 @@ export const WikiView = ({
           <div className="flex-1" />
           {openChatButton}
           {historyButton}
-          <NoteRelationGraph
-            launchGraphId={
-              new URLSearchParams(window.location.search).get("graph") ??
-              undefined
-            }
-            key={page.id}
-            api={api}
-            noteId={page.id}
-            title={page.title}
-            taskId={taskId}
-            environmentWiki={environmentWiki}
-            selectionRequest={
-              graphSelection?.pageId === page.id ? graphSelection : undefined
-            }
-            onUpdated={() => void refresh()}
-          />
           <Button
             variant="ghost"
             size="sm"
@@ -1340,6 +1324,7 @@ export const WikiView = ({
         main={
           <div
             data-note-pane=""
+            tabIndex={-1}
             className="min-h-0 min-w-0 flex-1 overflow-y-auto"
           >
             {/* 閲覧と編集で同じ最大幅の内側にスクロールバーの幅を確保する。 */}
@@ -1350,6 +1335,29 @@ export const WikiView = ({
                 ref={setWindowHeader}
                 className="flex items-center justify-end gap-1 empty:hidden"
               />
+              {page !== undefined &&
+                mode !== "new" &&
+                loadError === undefined && (
+                  <NoteRelationGraph
+                    launchGraphId={
+                      new URLSearchParams(window.location.search).get(
+                        "graph",
+                      ) ?? undefined
+                    }
+                    key={page.id}
+                    api={api}
+                    noteId={page.id}
+                    title={page.title}
+                    taskId={taskId}
+                    environmentWiki={environmentWiki}
+                    selectionRequest={
+                      graphSelection?.pageId === page.id
+                        ? graphSelection
+                        : undefined
+                    }
+                    onUpdated={() => void refresh()}
+                  />
+                )}
               {body}
             </div>
             {header}
