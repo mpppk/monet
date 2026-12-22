@@ -49,7 +49,10 @@ import {
   toggleStrikethroughCommand,
   toggleTaskListCommand,
 } from "@milkdown/kit/preset/gfm";
-import type { Node as ProseNode } from "@milkdown/kit/prose/model";
+import {
+  DOMSerializer,
+  type Node as ProseNode,
+} from "@milkdown/kit/prose/model";
 import { type EditorState, Plugin } from "@milkdown/kit/prose/state";
 import { $prose, callCommand } from "@milkdown/kit/utils";
 import {
@@ -72,10 +75,16 @@ import {
   Table,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { parseVisualizationReference } from "../../wiki/visualization-references.ts";
 import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { cn } from "../lib/utils.ts";
 import { Button } from "./ui/button.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
+import {
+  EmbeddedVisualization,
+  type VisualizationScope,
+} from "./visualization-resource.tsx";
 
 /** 本文の編集のしかた。見たまま（表示と同じ見た目）か、Markdown のテキスト。 */
 export type NoteEditorMode = "visual" | "markdown";
@@ -217,9 +226,26 @@ const safeImageSchema = imageSchema.extendSchema((prev) => (ctx) => {
   const base = prev(ctx);
   return {
     ...base,
+    parseDOM: [
+      ...(base.parseDOM ?? []),
+      {
+        tag: "span[data-visualization-src]",
+        getAttrs: (dom) => ({
+          src: dom.getAttribute("data-visualization-src") ?? "",
+          alt: dom.getAttribute("data-visualization-alt") ?? "",
+          title: "",
+        }),
+      },
+    ],
     toDOM: (node) => {
       const src = String(node.attrs.src ?? "");
       const alt = String(node.attrs.alt ?? "");
+      if (parseVisualizationReference(src))
+        return [
+          "span",
+          { "data-visualization-src": src, "data-visualization-alt": alt },
+          alt || "図",
+        ];
       if (isInlineImageSrc(src)) {
         return ["img", { src, alt, title: String(node.attrs.title ?? "") }];
       }
@@ -266,6 +292,7 @@ const createEditor = ({
   editable,
   onChange,
   onFormats,
+  visualizationScope,
 }: {
   root: HTMLElement;
   initialValue: string;
@@ -274,6 +301,7 @@ const createEditor = ({
   editable: () => boolean;
   onChange: (markdown: string) => void;
   onFormats: (formats: ActiveFormats) => void;
+  visualizationScope?: VisualizationScope | undefined;
 }) => {
   // 選択範囲の書式（ツールバー）と、空のときのプレースホルダを、文書の変化に合わせて更新する
   const watcher = $prose(
@@ -309,6 +337,79 @@ const createEditor = ({
       ctx.update(editorViewOptionsCtx, (prev) => ({
         ...prev,
         editable,
+        nodeViews: {
+          ...prev.nodeViews,
+          image: (node, view, getPos) => {
+            let current = node;
+            const src = String(node.attrs.src ?? "");
+            if (!visualizationScope || !parseVisualizationReference(src))
+              return {
+                dom: DOMSerializer.fromSchema(view.state.schema).serializeNode(
+                  node,
+                ) as HTMLElement,
+              };
+            const dom = document.createElement("span");
+            dom.contentEditable = "false";
+            dom.className = "block";
+            dom.draggable = true;
+            const react = createRoot(dom);
+            const modify = (next?: string) => {
+              const pos = getPos();
+              if (
+                pos === undefined ||
+                !editable() ||
+                view.state.doc.nodeAt(pos)?.attrs.src !== current.attrs.src
+              )
+                return;
+              view.dispatch(
+                next === undefined
+                  ? view.state.tr.delete(pos, pos + current.nodeSize)
+                  : view.state.tr.setNodeMarkup(pos, undefined, {
+                      ...current.attrs,
+                      src: next,
+                    }),
+              );
+            };
+            const render = () => {
+              dom.dataset.visualizationSrc = String(current.attrs.src ?? "");
+              dom.dataset.visualizationAlt = String(current.attrs.alt ?? "");
+              react.render(
+                <EmbeddedVisualization
+                  src={dom.dataset.visualizationSrc}
+                  alt={dom.dataset.visualizationAlt}
+                  scope={visualizationScope}
+                  editor={{ setSrc: modify, remove: () => modify() }}
+                />,
+              );
+            };
+            render();
+            return {
+              dom,
+              update: (updated) => {
+                if (
+                  updated.type !== current.type ||
+                  !parseVisualizationReference(String(updated.attrs.src ?? ""))
+                )
+                  return false;
+                current = updated;
+                render();
+                return true;
+              },
+              stopEvent: (event) =>
+                ![
+                  "dragstart",
+                  "dragend",
+                  "drop",
+                  "dragover",
+                  "mousedown",
+                ].includes(event.type) ||
+                (event.target instanceof Element &&
+                  !!event.target.closest("button, input, textarea, select")),
+              ignoreMutation: () => true,
+              destroy: () => queueMicrotask(() => react.unmount()),
+            };
+          },
+        },
         attributes: {
           role: "textbox",
           "aria-multiline": "true",
@@ -476,6 +577,7 @@ const VisualEditor = ({
   disabled,
   autoFocus,
   modeSwitch,
+  visualizationScope,
 }: {
   renderToolbar?: ((toolbar: ReactNode) => ReactNode) | undefined;
   initialValue: string;
@@ -484,6 +586,7 @@ const VisualEditor = ({
   autoFocus: boolean;
   /** ツールバーの右端に置く、編集の方式の切り替え。 */
   modeSwitch: ReactNode;
+  visualizationScope?: VisualizationScope | undefined;
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | undefined>(undefined);
@@ -505,6 +608,7 @@ const VisualEditor = ({
     const editor = createEditor({
       root,
       initialValue,
+      visualizationScope,
       label: "本文",
       placeholder: "本文を入力…（# で見出し、- でリスト）",
       editable: () => !disabledRef.current,
@@ -768,11 +872,13 @@ export const NoteEditor = ({
   onChange,
   disabled = false,
   autoFocus = false,
+  visualizationScope,
 }: {
   value: string;
   onChange: (markdown: string) => void;
   disabled?: boolean | undefined;
   autoFocus?: boolean | undefined;
+  visualizationScope?: VisualizationScope | undefined;
   renderToolbar?: ((toolbar: ReactNode) => ReactNode) | undefined;
 }) => {
   const [mode, setMode] = useState<NoteEditorMode>(loadMode);
@@ -856,6 +962,7 @@ export const NoteEditor = ({
           disabled={disabled}
           autoFocus={focusOnSwitch}
           modeSwitch={modeSwitch}
+          visualizationScope={visualizationScope}
         />
       ) : (
         <>

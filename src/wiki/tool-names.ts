@@ -14,6 +14,10 @@ export const WIKI_TOOL_NAMES = {
   createPage: toolName("create_page"),
   updatePage: toolName("update_page"),
   editPage: toolName("edit_page"),
+  listVisualizations: toolName("list_visualizations"),
+  readVisualization: toolName("read_visualization"),
+  createVisualization: toolName("create_visualization"),
+  updateVisualization: toolName("update_visualization"),
   listGraphs: toolName("list_relation_graphs"),
   readGraph: toolName("read_relation_graph"),
   createGraph: toolName("create_relation_graph"),
@@ -25,6 +29,8 @@ export const WIKI_TOOL_NAMES = {
 export const WIKI_READ_TOOL_NAMES: readonly string[] = [
   WIKI_TOOL_NAMES.listPages,
   WIKI_TOOL_NAMES.readPage,
+  WIKI_TOOL_NAMES.listVisualizations,
+  WIKI_TOOL_NAMES.readVisualization,
   WIKI_TOOL_NAMES.listGraphs,
   WIKI_TOOL_NAMES.readGraph,
 ];
@@ -49,6 +55,14 @@ export const wikiToolLabel = (name: string): string | undefined => {
       return "Wiki: ノートを更新";
     case WIKI_TOOL_NAMES.editPage:
       return "Wiki: ノートを編集";
+    case WIKI_TOOL_NAMES.listVisualizations:
+      return "Wiki: 図の一覧";
+    case WIKI_TOOL_NAMES.readVisualization:
+      return "Wiki: 図を読む";
+    case WIKI_TOOL_NAMES.createVisualization:
+      return "Wiki: 図を新規保存";
+    case WIKI_TOOL_NAMES.updateVisualization:
+      return "Wiki: 図を更新";
     case WIKI_TOOL_NAMES.listGraphs:
       return "Wiki: 関係図の一覧";
     case WIKI_TOOL_NAMES.readGraph:

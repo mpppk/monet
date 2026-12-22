@@ -11,6 +11,10 @@ import {
   wikiPageVersions,
 } from "./schema.ts";
 import {
+  latestVisualizationSeq,
+  pinVisualizationsAt,
+} from "./visualization-repository.ts";
+import {
   applyPageState,
   latestSeq,
   type PageState,
@@ -448,7 +452,16 @@ export const createWikiHistoryRepository = (db: Db) => {
         applyPageState(tx, {
           wikiId: version.wikiId,
           pageId: version.pageId,
-          target: stateOf({ ...version, deleted: false }),
+          target: stateOf({
+            ...version,
+            deleted: false,
+            body: pinVisualizationsAt(
+              tx,
+              version.wikiId,
+              version.body,
+              version.visualizationSeq,
+            ),
+          }),
           change: {
             actor: "user",
             op: "restore",
@@ -489,6 +502,7 @@ export const createWikiHistoryRepository = (db: Db) => {
               name: input.name,
               auto: input.auto ?? false,
               seq: latestSeq(tx, input.wikiId),
+              visualizationSeq: latestVisualizationSeq(tx),
               chatId: input.chatId ?? null,
               batchId: input.batchId ?? null,
               createdAt: new Date(),
@@ -537,7 +551,18 @@ export const createWikiHistoryRepository = (db: Db) => {
           const applied = applyPageState(tx, {
             wikiId: checkpoint.wikiId,
             pageId,
-            target: version === undefined ? null : stateOf(version),
+            target:
+              version === undefined
+                ? null
+                : stateOf({
+                    ...version,
+                    body: pinVisualizationsAt(
+                      tx,
+                      version.wikiId,
+                      version.body,
+                      checkpoint.visualizationSeq,
+                    ),
+                  }),
             change: {
               actor: "user",
               op: "restore",

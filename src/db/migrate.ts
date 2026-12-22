@@ -214,6 +214,9 @@ import noteMerge from "./migrations/0078_note_merge.sql" with { type: "text" };
 import noteSections from "./migrations/0079_note_sections.sql" with {
   type: "text",
 };
+import visualizationResources from "./migrations/0080_visualization_resources.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -312,6 +315,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0077_note_relation_graphs", sql: relationGraphs },
   { name: "0078_note_merge", sql: noteMerge },
   { name: "0079_note_sections", sql: noteSections },
+  { name: "0080_visualization_resources", sql: visualizationResources },
 ];
 
 /**

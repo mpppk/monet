@@ -10,6 +10,7 @@ import {
   wikiPages,
   wikiPageVersions,
 } from "./schema.ts";
+import { latestVisualizationSeq } from "./visualization-repository.ts";
 
 /**
  * Wiki ページの版を記録する、トランザクションの中で使う関数（#166）。
@@ -94,6 +95,7 @@ export const recordVersion = (
       title: input.state.title,
       aliases: input.state.aliases,
       body: input.state.body,
+      visualizationSeq: latestVisualizationSeq(tx),
       sections: input.state.sections ?? [],
       mergedIntoPageId: input.state.mergedIntoPageId ?? null,
       deleted: input.deleted,

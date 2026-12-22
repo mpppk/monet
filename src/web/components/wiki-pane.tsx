@@ -41,6 +41,10 @@ import { NoteRelationGraph } from "./note-relation-graph.tsx";
 import { NoteSectionControls } from "./note-section-controls.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
 import { Button } from "./ui/button.tsx";
+import {
+  VisualizationLibrary,
+  VisualizationScopeContext,
+} from "./visualization-resource.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 本文の選択範囲から、質問やページの作成をするための設定。 */
@@ -441,25 +445,40 @@ const WikiPageBody = ({
         };
         return (
           <div data-wiki-page-body={page.id}>
-            <Markdown
-              text={linkNoteCitations(
-                displaySectionMarkdown(page.body, page.id),
-              )}
-              wikiLinks={{
-                notePageId: page.id,
-                available: (id) => allowed.has(id),
-                href: (id) =>
-                  taskId && allowed.has(id)
-                    ? pathForWiki(
-                        taskId,
-                        id,
-                        actions?.environmentWiki ?? readScope?.environmentWiki,
-                      )
-                    : "#",
-                onOpen: open,
-              }}
-              {...(termMatcher === undefined ? {} : { termMatcher })}
-            />
+            <VisualizationScopeContext
+              value={
+                readScope
+                  ? {
+                      api: readScope.api,
+                      noteId: page.id,
+                      taskId: readScope.taskId ?? undefined,
+                      chatId: readScope.sourceChatId,
+                      environmentWiki: readScope.environmentWiki,
+                    }
+                  : undefined
+              }
+            >
+              <Markdown
+                text={linkNoteCitations(
+                  displaySectionMarkdown(page.body, page.id),
+                )}
+                wikiLinks={{
+                  notePageId: page.id,
+                  available: (id) => allowed.has(id),
+                  href: (id) =>
+                    taskId && allowed.has(id)
+                      ? pathForWiki(
+                          taskId,
+                          id,
+                          actions?.environmentWiki ??
+                            readScope?.environmentWiki,
+                        )
+                      : "#",
+                  onOpen: open,
+                }}
+                {...(termMatcher === undefined ? {} : { termMatcher })}
+              />
+            </VisualizationScopeContext>
           </div>
         );
       }}
@@ -565,6 +584,20 @@ export const WikiPageContent = ({
               }
         }
       />
+      {scope && (
+        <VisualizationLibrary
+          key={`viz:${page.id}`}
+          scope={{
+            api: scope.api,
+            noteId: page.id,
+            taskId: scope.taskId ?? undefined,
+            chatId: scope.sourceChatId,
+            environmentWiki: scope.environmentWiki,
+          }}
+          canExport
+          onImported={onSectionUpdated}
+        />
+      )}
       {page.body.trim() === "" ? (
         <p className="text-muted-foreground text-sm">本文はまだありません。</p>
       ) : (
@@ -939,6 +972,18 @@ export const WikiPane = ({
           key={pageId}
           api={api}
           page={state.page}
+          visualizationScope={{
+            api,
+            noteId: state.page.id,
+            taskId: taskId ?? undefined,
+            chatId,
+            environmentWiki:
+              pageWikiKind === "environment"
+                ? true
+                : pageWikiKind === "task"
+                  ? false
+                  : environmentWiki,
+          }}
           header={header}
           onDone={(updated) => {
             setState({ status: "ready", page: updated });
