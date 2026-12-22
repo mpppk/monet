@@ -827,3 +827,109 @@ test("閲覧・編集しているノートを保ってパレットからタス�
     .click();
   await expect(page).toHaveURL(new RegExp("/c/" + parent.id));
 });
+
+test("別スレッドの表示・非表示・閉じたカラムの経路をグラフで移動しても両方の下書きを維持する（#1063）", async ({
+  page,
+}) => {
+  const post = async (path: string, json: Record<string, unknown>) =>
+    (
+      await (
+        await page.request.post("/orpc/" + path, {
+          headers: { Authorization: "Bearer e2e-token" },
+          data: { json },
+        })
+      ).json()
+    ).json;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const task = await post("tasks/create", { name: "経路の保存確認" });
+  const a = await post("chats/create", { taskId: task.id });
+  await page.goto(`/c/${a.id}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const graph = page.getByRole("region", { name: "分岐・経路グラフ" });
+  const notes = page.getByRole("complementary", { name: "ノート" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const openGraph = () =>
+    page.getByRole("button", { name: "分岐・経路グラフに切り替え" }).click();
+  const send = async (prompt: string) => {
+    await input.fill(prompt);
+    await input.press("Enter");
+    await expect(
+      main.getByText(`了解: ${prompt}`, { exact: true }),
+    ).toBeVisible();
+  };
+  const addNote = async (title: string) => {
+    await graph.getByRole("button", { name: "ノートを追加" }).click();
+    const dialog = page.getByRole("dialog", { name: "タスク限定ノートを追加" });
+    await dialog.getByLabel("ノートのタイトル").fill(title);
+    await dialog.getByLabel("本文（Markdown）").fill(`${title}の本文`);
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(
+      notes.getByRole("heading", { name: title, level: 2 }),
+    ).toBeVisible();
+  };
+  const byNode = (title: string) =>
+    graph.locator("[data-graph-node]", { hasText: title });
+  await send("経路Aの確認");
+  await openGraph();
+  await addNote("経路Aノート1");
+  await addNote("経路Aノート2");
+  await notes.getByRole("button", { name: "ノートを閉じる" }).click();
+  await expect(byNode("経路Aノート2")).toContainText("閉じた");
+  await askSelectionIn(main);
+  await sideInput.fill("Aの保存された質問");
+  const aDraft = graph.locator('[data-graph-kind="side-chat"]');
+  await expect(aDraft).toBeVisible();
+  const aDraftKey = await aDraft.getAttribute("data-graph-node");
+  await graph.getByRole("button", { name: "スレッドを追加" }).click();
+  await expect(graph).toHaveCount(0);
+  await expect(page).not.toHaveURL(new RegExp(a.id));
+  await send("経路Bの確認");
+  const bUrl = page.url();
+  await openGraph();
+  await addNote("経路Bノート");
+  await input.fill("Bの下書き");
+  await expect(byNode("経路Aノート1")).toBeVisible();
+  await expect(byNode("経路Aノート2")).toContainText("閉じた");
+  await expect(
+    graph.locator(`[data-graph-node="${aDraftKey}"]`),
+  ).toHaveAttribute("data-graph-remembered-path", "true");
+  await expect(
+    graph.locator(`[data-graph-node="${aDraftKey}"]`),
+  ).not.toHaveAttribute("aria-current", "location");
+  await byNode("経路Aノート2").focus();
+  await byNode("経路Aノート2").hover();
+  const preview = page.locator("[data-graph-preview]");
+  await expect(preview).toContainText("経路Aノート2の本文");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/c/${a.id}$`));
+  await expect(
+    notes.getByRole("heading", { name: "経路Aノート2", level: 2 }),
+  ).toBeVisible();
+  await expect(byNode("経路Aノート2")).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+  await expect(byNode("経路Aノート2")).not.toContainText("閉じた");
+  await graph.locator(`[data-graph-node="${aDraftKey}"]`).click();
+  await expect(sideInput).toHaveValue("Aの保存された質問");
+  await byNode("経路Bノート").click();
+  await expect(page).toHaveURL(bUrl);
+  await expect(input).toHaveValue("Bの下書き");
+  await expect(
+    notes.getByRole("heading", { name: "経路Bノート", level: 2 }),
+  ).toBeVisible();
+  await expect(byNode("経路Bノート")).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+  await graph.getByRole("button", { name: "表示フィルタ" }).click();
+  const all = graph.getByRole("checkbox", { name: "タスクの全スレッドを表示" });
+  await all.uncheck();
+  await expect(byNode("経路Aノート1")).toHaveCount(0);
+  await all.check();
+  await expect(byNode("経路Aノート1")).toBeVisible();
+});

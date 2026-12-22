@@ -22,6 +22,8 @@ export type PathGraphItem = {
   depth: number;
   /** 表示しているサイドカラムの経路にあるか。 */
   onPath: boolean;
+  /** 別のスレッドで最後に表示していた経路。現在表示中とは区別する。 */
+  rememberedPath?: boolean;
   /** ノードの名前（「会話「…」」「ノート「…」」など）。 */
   label: string;
   /** 種別バッジ（会話の分岐・サイドチャット・Wikiノートなど。#644）。 */
@@ -279,6 +281,7 @@ export const PathGraph = ({
                 type="button"
                 data-graph-node={key}
                 data-graph-kind={item.kind}
+                data-graph-remembered-path={item.rememberedPath || undefined}
                 aria-current={isCurrent ? "location" : undefined}
                 disabled={item.disabled === true}
                 title={item.label}
@@ -331,6 +334,11 @@ export const PathGraph = ({
                     className="shrink-0 rounded bg-primary px-1.5 py-0 text-[10px] font-medium text-primary-foreground leading-4"
                   >
                     現在地
+                  </span>
+                )}
+                {isSideColumn && item.rememberedPath && (
+                  <span className="sr-only">
+                    （別のスレッドで表示していた経路）
                   </span>
                 )}
                 {isSideColumn && item.onPath && (
