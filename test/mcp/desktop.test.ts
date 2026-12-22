@@ -29,6 +29,7 @@ import {
   createTaskEventService,
   createTaskEventSettingsRepository,
 } from "../../src/task/task-events.ts";
+import { createRelationGraphService } from "../../src/wiki/relation-graph-service.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) throw result.error;
@@ -1524,4 +1525,96 @@ test("read_tasks は順序と個別エラーを保ち、リンクだけの変更
     ).toBe(true);
   await client.close();
   repos.sqlite.close();
+});
+
+test("Desktop の関係図ツールの削除は利用者への確認を通る", async () => {
+  const { db, sqlite } = unwrap(openDatabase(":memory:"));
+  const tasks = createTaskRepository(db);
+  const wiki = createWikiRepository(db);
+  const task = unwrap(tasks.createTask({ name: "確認のテスト" }));
+  if (!task.wikiId) throw new Error("Wiki が作られていません");
+  const note = unwrap(
+    wiki.createPage({
+      wikiId: task.wikiId,
+      title: "対象ノート",
+      body: "根拠",
+      aliases: [],
+    }),
+  );
+  const server = createDesktopMcpServer({
+    tasks,
+    wiki,
+    environments: createEnvironmentRepository(db),
+    tags: createTagRepository(db),
+    relationGraphs: createRelationGraphService(db, async () => {
+      throw new Error("別途生成しない");
+    }),
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const client = new Client(
+    { name: "test", version: "1.0.0" },
+    {
+      capabilities: { elicitation: { form: {} } },
+    },
+  );
+  let accept = false;
+  let prompts = 0;
+  client.setRequestHandler("elicitation/create", ({ params }) => {
+    expect(params).toMatchObject({
+      message: "関係図「対象図」を削除します。元に戻せません。",
+    });
+    prompts++;
+    return accept
+      ? { action: "accept", content: { confirm: true } }
+      : { action: "decline" };
+  });
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const { tools } = await client.listTools();
+    expect(
+      tools.find(({ name }) => name === "delete_relation_graph")?.annotations
+        ?.destructiveHint,
+    ).toBe(true);
+    const created = (await client.callTool({
+      name: "create_relation_graph",
+      arguments: {
+        task_id: task.id,
+        title: "対象図",
+        sources: [{ noteId: note.id }],
+        items: [
+          {
+            kind: "node",
+            id: "n",
+            label: "手元で決めたノード",
+            evidence: [{ noteId: note.id, quote: "根拠" }],
+            inferred: false,
+          },
+        ],
+      },
+    })) as CallResult;
+    expect(created.isError).not.toBe(true);
+    const row = JSON.parse(created.content[0]?.text ?? "{}");
+    expect(row.items?.[0]?.label).toBe("手元で決めたノード");
+    const remove = () =>
+      client.callTool({
+        name: "delete_relation_graph",
+        arguments: {
+          task_id: task.id,
+          id: row.id,
+          title: row.title,
+          revision: row.revision,
+        },
+      });
+    expect(await remove()).toHaveProperty("isError", true);
+    expect(prompts).toBe(1);
+    accept = true;
+    expect(await remove()).not.toHaveProperty("isError", true);
+    expect(prompts).toBe(2);
+    expect(unwrap(wiki.getPage(note.id)).body).toBe("根拠");
+  } finally {
+    await client.close();
+    sqlite.close();
+  }
 });

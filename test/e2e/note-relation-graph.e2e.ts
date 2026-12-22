@@ -121,3 +121,53 @@ test("ノート本文の選択から参照範囲を指定できる", async ({ pa
     dialog.getByRole("textbox", { name: "選択メモの参照範囲" }),
   ).toHaveValue("選んだ部分");
 });
+
+test("関係図をリンクで開き、確認を取り消すか削除できる", async ({
+  page,
+}, info) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  const { id: taskId } = await api<{ id: string }>(page, "tasks/create", {
+    name: "削除の確認",
+  });
+  const { id: noteId } = await api<{ id: string }>(page, "wiki/create", {
+    taskId,
+    title: "目標メモ",
+    body: "登録率30%",
+    aliases: [],
+  });
+  const plan = await api<{ id: string }>(page, "wiki/create", {
+    taskId,
+    title: "施策メモ",
+    body: "登録フロー改善",
+    aliases: [],
+  });
+  const graph = await api<{ id: string }>(page, "relationGraph/create", {
+    noteId,
+    taskId,
+    title: "確認用の関係図",
+    sources: [{ noteId }, { noteId: plan.id }],
+  });
+  await page.goto(
+    `/t/${taskId}/wiki/${noteId}?graph=${graph.id}#token=e2e-token`,
+  );
+  const dialog = page.getByRole("dialog", { name: "ノートの関係図" });
+  const remove = dialog.getByRole("button", { name: "関係図を削除…" });
+  await remove.click();
+  await expect(
+    dialog.getByText(/「確認用の関係図」を削除します。元に戻せません/),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath("confirm-graph-delete.png") });
+  await dialog.getByRole("button", { name: "取りやめる" }).click();
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await dialog
+    .getByRole("button", { name: "関係図を削除", exact: true })
+    .click();
+  await expect(
+    dialog.getByText("関係図「確認用の関係図」を削除しました。"),
+  ).toBeVisible();
+  expect(
+    (await api<{ body: string }>(page, "wiki/get", { id: noteId })).body,
+  ).toBe("登録率30%");
+});

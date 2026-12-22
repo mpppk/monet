@@ -791,10 +791,24 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         tasks,
         isManagerChat: chatIsManager(db),
       });
+      const relationGraphs = createRelationGraphService(
+        db,
+        generateWith(
+          "note-relation-graph",
+          CHAT_RECOMMENDATION_MODEL,
+          createClaudeCode({
+            ...providerSettings,
+            ...PAGE_GENERATION_SETTINGS,
+            systemPrompt: GRAPH_SYSTEM,
+          })(CHAT_RECOMMENDATION_MODEL),
+          { reasoning: "none", timeoutMs: 120_000 },
+        ),
+      );
       const wikiTools = createWikiToolServers({
         wiki,
         tasks,
         history: wikiHistory,
+        relationGraphs,
       });
       const chatService = createChatService({
         chats,
@@ -1491,19 +1505,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ? undefined
             : path.join(path.dirname(dbPath), "cache"),
       });
-      const relationGraphs = createRelationGraphService(
-        db,
-        generateWith(
-          "note-relation-graph",
-          CHAT_RECOMMENDATION_MODEL,
-          createClaudeCode({
-            ...providerSettings,
-            ...PAGE_GENERATION_SETTINGS,
-            systemPrompt: GRAPH_SYSTEM,
-          })(CHAT_RECOMMENDATION_MODEL),
-          { reasoning: "none", timeoutMs: 120_000 },
-        ),
-      );
       const routerContext: RouterContext = {
         relationGraphs,
         chats,

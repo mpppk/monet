@@ -9,7 +9,7 @@ import {
   TASK_MANAGER_READ_TOOL_NAMES,
   TASK_READ_TOOL_NAMES,
 } from "../task/tool-names.ts";
-import { WIKI_READ_TOOL_NAMES } from "../wiki/tool-names.ts";
+import { WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from "../wiki/tool-names.ts";
 import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
 import { CLAUDE_WORK_PLAN_TOOLS } from "./claude-work-plan.ts";
 import {
@@ -291,6 +291,7 @@ export const createApprovalBroker = (
         // Claude in Chrome の添付は、外のファイルがあれば自動で許可しない（ツールの側で断られるため。#513）
         const autoAllowed =
           toolName !== ELICITATION_TOOL &&
+          toolName !== WIKI_TOOL_NAMES.deleteGraph &&
           options.autoAllow?.(chatId, toolName, input) === true &&
           !(toolName === CHROME_FILE_UPLOAD_TOOL && grantable.length > 0);
         if (autoAllowed) {

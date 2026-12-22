@@ -74,6 +74,7 @@ import {
 import { ModelPicker } from "./model-picker.tsx";
 import { NewNoteForm } from "./new-note-form.tsx";
 import { PathGraph } from "./path-graph.tsx";
+import { RateLimitBadge } from "./rate-limit-badge.tsx";
 import { SessionDetails } from "./session-details.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
@@ -439,6 +440,7 @@ export const SideChat = ({
           environmentWiki={wiki?.environmentWiki}
           headerSlot={actionsSlot}
           side
+          showRateLimit
           onChatChange={onChatChange}
           composerFocusRequest={composerFocusRequest}
           noteAskRequest={noteAskRequest}
@@ -563,6 +565,13 @@ export const SideChat = ({
               }
               onSubmit={submit}
             />
+            <div className="mt-1 flex justify-end empty:hidden">
+              <RateLimitBadge
+                api={api}
+                agent={agent}
+                activity={String(creating)}
+              />
+            </div>
           </div>
         </>
       )}

@@ -12,12 +12,10 @@ import { Markdown } from "./markdown.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
 import {
-  useNoteTerms,
   type WikiNoteTerms,
   type WikiSelectionActions,
   WikiSelectionArea,
 } from "./wiki-pane.tsx";
-import { WikiTermsContext } from "./wiki-term.tsx";
 
 type Qa = Awaited<ReturnType<ApiClient["wiki"]["qas"]>>[number];
 
@@ -81,7 +79,6 @@ export const PageQaList = ({
   };
   const count = useRef(0);
   count.current = qas.length;
-  const { termMatcher, termsContext } = useNoteTerms(terms, pageId);
 
   useEffect(() => {
     let active = true;
@@ -132,7 +129,11 @@ export const PageQaList = ({
       return next;
     });
 
-  const text = (qa: Qa, value: string) => (
+  const text = (
+    qa: Qa,
+    value: string,
+    termMatcher: Parameters<typeof Markdown>[0]["termMatcher"],
+  ) => (
     <div data-wiki-qa={qa.id} className="min-w-0 flex-1">
       <Markdown
         text={value}
@@ -148,13 +149,15 @@ export const PageQaList = ({
         <MessageCircleQuestion className="size-4" aria-hidden />
         Q&A
       </h3>
-      <WikiTermsContext.Provider value={termsContext}>
-        <WikiSelectionArea
-          page={page}
-          actions={selectionActions}
-          attribute={QA_ATTRIBUTE}
-          qa
-        >
+      <WikiSelectionArea
+        key={page.id}
+        page={page}
+        actions={selectionActions}
+        terms={terms}
+        attribute={QA_ATTRIBUTE}
+        qa
+      >
+        {(termMatcher) => (
           <ul className="flex flex-col gap-2">
             {qas.map((qa) => {
               const open = expanded.has(qa.id);
@@ -184,13 +187,13 @@ export const PageQaList = ({
                       />
                     </button>
                     <span className="text-muted-foreground">Q.</span>
-                    {text(qa, qa.question)}
+                    {text(qa, qa.question, termMatcher)}
                   </div>
                   {open && (
                     <div id={answerId} className="flex flex-col gap-2 pl-6">
                       <div className="flex gap-1">
                         <span className="text-muted-foreground">A.</span>
-                        {text(qa, qa.answer)}
+                        {text(qa, qa.answer, termMatcher)}
                       </div>
                       <div className="flex items-center gap-3">
                         {onOpenAnswer !== undefined && (
@@ -223,8 +226,8 @@ export const PageQaList = ({
               );
             })}
           </ul>
-        </WikiSelectionArea>
-      </WikiTermsContext.Provider>
+        )}
+      </WikiSelectionArea>
       <Dialog
         open={deleting !== null}
         onOpenChange={(open) => {

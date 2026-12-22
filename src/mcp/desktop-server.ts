@@ -7,6 +7,18 @@ import {
   threadStart,
   threadTarget,
 } from "../task/thread-requests.ts";
+import {
+  createRelationGraphService,
+  type RelationGraphService,
+} from "../wiki/relation-graph-service.ts";
+import {
+  graphCreateInput,
+  graphDeleteInput,
+  graphEditInput,
+  graphListInput,
+  graphReadInput,
+} from "../wiki/relation-graph-tools.ts";
+import { createWikiToolHandlers } from "../wiki/tools.ts";
 /**
  * Claude Desktop がローカル MCP サーバとして起動する、monet の stdio の入口（`monet mcp`、#212）。
  * monet の通常起動と同じ DB を開き、Wiki とタスクのツールを公開する。Web UI を開いていなくても、
@@ -1058,7 +1070,10 @@ export const registerDesktopTaskTools = (
  * （connect の前に attach する必要があるので、ここで付ける）。
  */
 export const createDesktopMcpServer = (
-  deps: DesktopToolDeps & { skills?: SkillsExtension | undefined },
+  deps: DesktopToolDeps & {
+    skills?: SkillsExtension | undefined;
+    relationGraphs?: RelationGraphService;
+  },
 ): McpServer => {
   const handlers = createDesktopToolHandlers(deps);
   const toResult = (result: Result.Result<string, DesktopToolError>) =>
@@ -1091,6 +1106,118 @@ export const createDesktopMcpServer = (
     },
     toResult,
   );
+  if (deps.relationGraphs !== undefined) {
+    const relationGraphs = deps.relationGraphs;
+    const graphs = (
+      id: string,
+      elicitInput = server.server.elicitInput.bind(server.server),
+    ) =>
+      createWikiToolHandlers(
+        { ...deps, relationGraphs },
+        {
+          taskId: id,
+          actor: "claude_desktop",
+          confirmGraphDelete: async (input, signal) => {
+            try {
+              const response = await elicitInput(
+                {
+                  mode: "form",
+                  message: `関係図「${input.title}」を削除します。元に戻せません。`,
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      confirm: {
+                        type: "boolean",
+                        title: "この関係図を削除する",
+                      },
+                    },
+                    required: ["confirm"],
+                  },
+                },
+                { signal },
+              );
+              return (
+                response.action === "accept" &&
+                response.content?.confirm === true
+              );
+            } catch {
+              // 確認画面に対応していないクライアントでは削除を実行しない。
+              return false;
+            }
+          },
+        },
+      );
+    server.registerTool(
+      "list_relation_graphs",
+      {
+        description: "タスクから参照できるノートの関係図を一覧する。",
+        inputSchema: z.object({
+          task_id: z.string().min(1),
+          ...graphListInput,
+        }),
+        annotations: READ_ONLY,
+      },
+      ({ task_id, ...input }) => graphs(task_id).listGraphs(input),
+    );
+    server.registerTool(
+      "read_relation_graph",
+      {
+        description: "関係図のノード、線、根拠、版を読む。",
+        inputSchema: z.object({
+          task_id: z.string().min(1),
+          ...graphReadInput,
+        }),
+        annotations: READ_ONLY,
+      },
+      ({ task_id, ...input }) => graphs(task_id).readGraph(input),
+    );
+    server.registerTool(
+      "create_relation_graph",
+      {
+        description:
+          "参照するノートとノード・線を指定して関係図を保存する。会話内だけなら visualize を使う。",
+        inputSchema: z.object({
+          task_id: z.string().min(1),
+          ...graphCreateInput,
+        }),
+        annotations: WRITE,
+      },
+      ({ task_id, ...input }) => graphs(task_id).createGraph(input),
+    );
+    server.registerTool(
+      "edit_relation_graph",
+      {
+        description: "最新版の関係図を読み、差分だけを更新する。",
+        inputSchema: z.object({
+          task_id: z.string().min(1),
+          ...graphEditInput,
+        }),
+        annotations: WRITE,
+      },
+      ({ task_id, ...input }) => graphs(task_id).editGraph(input),
+    );
+    server.registerTool(
+      "delete_relation_graph",
+      {
+        description:
+          "利用者が依頼したときのみ関係図の削除を確認する。元に戻せない。",
+        inputSchema: z.object({
+          task_id: z.string().min(1),
+          ...graphDeleteInput,
+        }),
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          openWorldHint: false,
+        },
+      },
+      ({ task_id, ...input }, context) =>
+        graphs(task_id, context.mcpReq.elicitInput).deleteGraph(
+          input,
+          context.mcpReq.signal,
+        ),
+    );
+  }
   server.registerTool(
     "list_pages",
     {
@@ -1224,6 +1351,12 @@ const desktopServerFactory = async (db: Db, sqlite: Database) => {
     tasks,
     environments: createEnvironmentRepository(db),
     wiki: createWikiRepository(db),
+    // Desktop の AI が構成を渡すため、ここで別の AI に生成させることはない。
+    relationGraphs: createRelationGraphService(db, async () => {
+      throw new Error(
+        "Desktop からの関係図生成にはノードと線を指定してください。",
+      );
+    }),
     tags: createTagRepository(db),
     // 「タスク作成時に作業を開始」がオンなら、作業の開始を待ちに入れる。monet のサーバが拾って始める（#503）
     requestAutoStart: createAutoStartRequester({
