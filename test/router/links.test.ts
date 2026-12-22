@@ -98,4 +98,24 @@ describe("関連リンク", () => {
       code: "NOT_FOUND",
     });
   });
+
+  test("githubStatuses は設定されたサービスへ URL 群を渡して結果を返す", async () => {
+    const ctx = createTestContext();
+    const client = createRouterClient(router, {
+      context: {
+        ...ctx.context,
+        githubStatuses: async (urls) => {
+          expect(urls).toEqual(["https://github.com/mpppk/monet/pull/1"]);
+          return { "mpppk/monet#1": { kind: "pull", state: "merged" } };
+        },
+      },
+    });
+    expect(
+      await client.links.githubStatuses({
+        urls: ["https://github.com/mpppk/monet/pull/1"],
+      }),
+    ).toEqual({
+      "mpppk/monet#1": { kind: "pull", state: "merged" },
+    });
+  });
 });

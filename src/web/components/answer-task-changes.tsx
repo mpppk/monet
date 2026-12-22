@@ -10,6 +10,7 @@ import {
 import { ChromeFocusContext, TaskLinksContext } from "../lib/task-links.ts";
 import { formatDateTime, TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
+import { GitHubStatusIcon } from "./github-status-icon.tsx";
 import { isHttpUrl } from "./task-links.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -129,6 +130,7 @@ const ChangeText = ({
             target="_blank"
             rel="noreferrer"
           >
+            <GitHubStatusIcon url={link.url} variant="inline" />
             {label}
           </a>
         ) : (

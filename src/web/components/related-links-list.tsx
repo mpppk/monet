@@ -2,12 +2,13 @@ import { ExternalLink, Pin } from "lucide-react";
 import type { ReactNode } from "react";
 import type { TaskLinkDto } from "../../router.ts";
 import { createRelatedLinkMatcher } from "../../task/related-link-patterns.ts";
-
+import { useGitHubItemStatus } from "../lib/github-status.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
   type FocusOpenTab,
   useOpenChromeTabs,
 } from "../lib/use-open-chrome-tabs.ts";
+import { GitHubStatusGlyph } from "./github-status-icon.tsx";
 
 export const RelatedLinkIcon = ({
   link,
@@ -15,12 +16,34 @@ export const RelatedLinkIcon = ({
 }: {
   link: TaskLinkDto;
   className: string;
-}) =>
-  link.pinOrder === null ? (
-    <ExternalLink aria-hidden className={className} />
-  ) : (
-    <Pin aria-hidden className={className} />
-  );
+}) => {
+  const githubStatus = useGitHubItemStatus(link.url);
+  if (link.pinOrder !== null) {
+    if (githubStatus === undefined) {
+      return <Pin aria-hidden className={className} />;
+    }
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1">
+        <Pin aria-hidden className={className} />
+        <GitHubStatusGlyph
+          status={githubStatus}
+          variant="list"
+          className={className}
+        />
+      </span>
+    );
+  }
+  if (githubStatus !== undefined) {
+    return (
+      <GitHubStatusGlyph
+        status={githubStatus}
+        variant="list"
+        className={className}
+      />
+    );
+  }
+  return <ExternalLink aria-hidden className={className} />;
+};
 
 export const INITIAL_RELATED_LINKS_LIMIT = 5;
 

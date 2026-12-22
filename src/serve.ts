@@ -100,6 +100,7 @@ import {
   isReadOnlyConnectorTool,
   LinkContentFetchError,
 } from "./links/content.ts";
+import { createGitHubStatusService } from "./links/github-status.ts";
 import {
   AUTHENTICATED_LINK_SYSTEM_PROMPT,
   createLinkPreviewService,
@@ -733,6 +734,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
                 { reasoning: "none" },
               ),
       });
+      const githubStatuses = createGitHubStatusService();
       // 回答が完了したら通知する（#264）。MONET_NO_NOTIFY=1 で止められる。
       // monet を開いていればブラウザの通知（クリックでスレッドを開く。#495）、開いていなければ Mac の通知
       const notifyAnswer =
@@ -1543,6 +1545,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           ),
         }),
         previewLink,
+        githubStatuses,
         branchMerger: createBranchMerger({
           chats,
           summarize: summarizeBranch,

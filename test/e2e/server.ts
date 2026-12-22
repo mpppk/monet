@@ -82,6 +82,11 @@ import { createUsageRepository } from "../../src/db/usage-repository.ts";
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import { LinkContentFetchError } from "../../src/links/content.ts";
+import {
+  type GitHubItemStatus,
+  gitHubItemKey,
+  parseGitHubItemUrl,
+} from "../../src/links/github.ts";
 import { createLinkPreviewService } from "../../src/links/preview.ts";
 import { createCodex } from "../../src/provider/codex/codex-language-model.ts";
 import { createClaudeCode } from "../../src/provider/index.ts";
@@ -1006,6 +1011,25 @@ const started = startServer({
         });
       },
     }),
+    githubStatuses: async (urls) => {
+      const fixtures: Record<string, GitHubItemStatus> = {
+        "e2e-gh/repo#1": { kind: "pull", state: "open" },
+        "e2e-gh/repo#2": { kind: "pull", state: "merged" },
+        "e2e-gh/repo#3": { kind: "pull", state: "closed" },
+        "e2e-gh/repo#4": { kind: "pull", state: "draft" },
+        "e2e-gh/repo#10": { kind: "issue", state: "open" },
+        "e2e-gh/repo#11": { kind: "issue", state: "closed" },
+        "e2e-gh/repo#12": { kind: "issue", state: "not_planned" },
+      };
+      const result: Record<string, GitHubItemStatus | null> = {};
+      for (const url of urls) {
+        const ref = parseGitHubItemUrl(url);
+        if (ref === undefined) continue;
+        const key = gitHubItemKey(ref);
+        result[key] = fixtures[key] ?? null;
+      }
+      return result;
+    },
     autoBackup,
   },
 });
