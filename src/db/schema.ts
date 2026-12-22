@@ -1531,3 +1531,50 @@ export const visualizationRevisions = sqliteTable(
     ),
   ],
 );
+
+/** 外部セッションのみ。ローカルの chats/messages やAIの作業要約には入れない。 */
+export const cloudThreads = sqliteTable(
+  "cloud_threads",
+  {
+    id: text("id").primaryKey(),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => environments.id, { onDelete: "cascade" }),
+    taskId: text("task_id").references(() => tasks.id, { onDelete: "cascade" }),
+    sessionId: text("session_id").notNull(),
+    canonicalId: text("canonical_id"),
+    title: text("title").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("cloud_threads_scope_idx").on(table.environmentId, table.taskId),
+    uniqueIndex("cloud_threads_scope_session_idx").on(
+      table.environmentId,
+      sql`COALESCE(${table.taskId}, '')`,
+      table.sessionId,
+    ),
+  ],
+);
+
+export const cloudThreadSends = sqliteTable(
+  "cloud_thread_sends",
+  {
+    id: text("id").primaryKey(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => cloudThreads.id, { onDelete: "cascade" }),
+    question: text("question").notNull(),
+    status: text("status", {
+      enum: ["pending", "submitted", "failed", "unknown"],
+    }).notNull(),
+    reason: text("reason"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("cloud_thread_sends_thread_idx").on(table.threadId, table.createdAt),
+    uniqueIndex("cloud_thread_sends_pending_idx")
+      .on(table.threadId)
+      .where(sql`${table.status} = 'pending'`),
+  ],
+);

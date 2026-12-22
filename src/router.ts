@@ -70,6 +70,7 @@ import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
+import { type CloudSender, parseCloudThreadId } from "./claude/cloud-thread.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
 import { cloudSessionId, type TeleportCheckout } from "./claude/teleport.ts";
 import type { AutoBackupService } from "./db/backup.ts";
@@ -78,6 +79,7 @@ import {
   type DatabaseError,
   WikiChatTaskError,
 } from "./db/chat-repository.ts";
+import type { CloudThreadRepository } from "./db/cloud-thread-repository.ts";
 import {
   EnvironmentNotFoundError,
   type EnvironmentRepository,
@@ -269,6 +271,7 @@ export type RouterContext = {
   relationGraphs?: RelationGraphService | undefined;
   chatService: ChatService;
   prepareTeleportCheckout?: TeleportCheckout;
+  cloudThreads?: { repository: CloudThreadRepository; send: CloudSender };
   autoCompaction?: AutoCompactionScheduler | undefined;
   approvals: ApprovalBroker;
   claude: ClaudeStatusHolder;
@@ -418,6 +421,7 @@ export class ChatCwdLockedError extends ErrorFactory({
 }) {}
 
 const ERROR_CODES: OrpcErrorCodeMap = {
+  CloudThreadError: "BAD_REQUEST",
   AgentUnavailableError: "BAD_REQUEST",
   RelationGraphError: "BAD_REQUEST",
   RoutineStateError: "BAD_REQUEST",
@@ -1829,7 +1833,132 @@ const evaluationSetsRouter = {
     }),
 };
 
+const cloudScope = z.object({
+  environmentId: z.string().min(1),
+  taskId: z.string().min(1).nullable(),
+});
+const cloudThreadInput = cloudScope.extend({ id: z.string().uuid() });
+const cloudService = (context: RouterContext) => {
+  if (!context.cloudThreads)
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "クラウドスレッドを利用できません。",
+    });
+  return context.cloudThreads;
+};
+const authorizeCloudScope = async (
+  context: RouterContext,
+  input: z.infer<typeof cloudScope>,
+) => {
+  await unwrapForOrpc(
+    context.environments.getEnvironment(input.environmentId),
+    ERROR_CODES,
+  );
+  if (input.taskId !== null) {
+    const task = await unwrapForOrpc(
+      context.tasks.getTask(input.taskId),
+      ERROR_CODES,
+    );
+    if (task.environmentId !== input.environmentId)
+      throw new ORPCError("BAD_REQUEST", {
+        message: "タスクの所属環境が一致しません。",
+      });
+  }
+};
 export const router = {
+  cloudThreads: {
+    // 所有者の認証済みUI用。通常の chats.list と同じ範囲で名前だけを返し、AIには公開しない。
+    index: base.handler(({ context }) =>
+      unwrapForOrpc(cloudService(context).repository.index(), ERROR_CODES),
+    ),
+    list: base.input(cloudScope).handler(async ({ context, input }) => {
+      await authorizeCloudScope(context, input);
+      return unwrapForOrpc(
+        cloudService(context).repository.list(input),
+        ERROR_CODES,
+      );
+    }),
+    register: base
+      .input(
+        cloudScope.extend({
+          session: z.string().trim().min(1).max(512),
+          title: z.string().trim().max(200),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        await authorizeCloudScope(context, input);
+        const session = parseCloudThreadId(input.session);
+        if (!session)
+          throw new ORPCError("BAD_REQUEST", {
+            message:
+              "Claude CodeのクラウドセッションURLまたはIDを入力してください。",
+          });
+        return unwrapForOrpc(
+          cloudService(context).repository.register(
+            { environmentId: input.environmentId, taskId: input.taskId },
+            session,
+            input.title || session,
+          ),
+          ERROR_CODES,
+        );
+      }),
+    get: base.input(cloudThreadInput).handler(async ({ context, input }) => {
+      await authorizeCloudScope(context, input);
+      return unwrapForOrpc(
+        cloudService(context).repository.get(input, input.id),
+        ERROR_CODES,
+      );
+    }),
+    send: base
+      .input(
+        cloudThreadInput.extend({
+          requestId: z.string().uuid(),
+          question: z
+            .string()
+            .trim()
+            .min(1)
+            .max(100000)
+            .refine((value) => !value.includes("\0")),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        await authorizeCloudScope(context, input);
+        const service = cloudService(context);
+        const started = await unwrapForOrpc(
+          service.repository.beginSend(
+            input,
+            input.id,
+            input.requestId,
+            input.question,
+          ),
+          ERROR_CODES,
+        );
+        if (!started.started) return started.send;
+        let result: Awaited<ReturnType<CloudSender>>;
+        try {
+          result = await service.send(
+            started.thread.canonicalId ?? started.thread.sessionId,
+            input.question,
+          );
+        } catch {
+          result = {
+            status: "unknown",
+            reason:
+              "送信確認に失敗しました。再送前にクラウド側を確認してください。",
+          };
+        }
+        return unwrapForOrpc(
+          service.repository.finishSend(input.id, input.requestId, result),
+          ERROR_CODES,
+        );
+      }),
+    remove: base.input(cloudThreadInput).handler(async ({ context, input }) => {
+      await authorizeCloudScope(context, input);
+      return unwrapForOrpc(
+        cloudService(context).repository.remove(input, input.id),
+        ERROR_CODES,
+      );
+    }),
+  },
   evaluationSets: evaluationSetsRouter,
   evaluationBatches: {
     list: base

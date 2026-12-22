@@ -306,6 +306,7 @@ test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持
     "0078_note_merge",
     "0079_note_sections",
     "0080_visualization_resources",
+    "0081_cloud_threads",
   ]);
   const db = drizzle(sqlite, { schema });
   const repoTasks = createTaskRepository(db);

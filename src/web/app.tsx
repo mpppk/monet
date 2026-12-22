@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   ChartColumn,
   Check,
   ChevronsDownUp,
@@ -60,6 +61,7 @@ import type {
   WikiPaneOpenSource,
 } from "./components/chat-view.tsx";
 import { ChatWorkspace } from "./components/chat-workspace.tsx";
+import { CloudThreadDialog } from "./components/cloud-thread-dialog.tsx";
 import {
   currentChatPopouts,
   RetainedColumnView,
@@ -439,6 +441,31 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [teleportOpen, setTeleportOpen] = useState(false);
+  const [cloudThreadsOpen, setCloudThreadsOpen] = useState<{
+    taskId: string | null;
+    id?: string;
+    environmentId?: string;
+  }>();
+  const [cloudThreadsRevision, setCloudThreadsRevision] = useState(0);
+  const [cloudThreadIndex, setCloudThreadIndex] = useState<
+    Awaited<ReturnType<ApiClient["cloudThreads"]["index"]>>
+  >([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opening/closing the cloud dialog requests a fresh sidebar index.
+  useEffect(() => {
+    let cancelled = false;
+    void api.cloudThreads
+      .index()
+      .then((rows) => {
+        if (!cancelled) setCloudThreadIndex(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setCloudThreadIndex([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, cloudThreadsRevision]);
+
   const [mobileOpen, setMobileOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [routineId, setRoutineId] = useState<string>();
@@ -1588,6 +1615,67 @@ export const App = ({ api }: { api: ApiClient }) => {
           : (task?.environmentId ?? null),
     );
   const leaveEvaluation = () => navigate(wikiState?.returnTo ?? "/");
+  const taskWikiCommands: CommandItem[] = (() => {
+    const keywords = ["Wiki", "ノート", "一覧", "タスク", "wiki", "note"];
+    const openWikiList = (environment: boolean) => {
+      if (task === undefined) return;
+      // 同じ一覧ならナビゲーションも表示状態のリセットも行わない。
+      if (
+        wikiRoute?.taskId === task.id &&
+        wikiRoute.pageId === undefined &&
+        environmentWiki === environment
+      )
+        return;
+      // チャットから開いた Wiki と同様、元の会話の入力・HEAD・経路を保持する。
+      navigate(
+        pathForWiki(task.id, undefined, environment),
+        wikiRoute !== undefined
+          ? (wikiState ?? undefined)
+          : selectedId !== undefined
+            ? { returnTo: path }
+            : undefined,
+      );
+    };
+    const primary = task !== undefined && task.wikiId !== null;
+    // 環境 Wiki だけを使うタスクの代表 Wiki は /wiki にある。
+    // タスク限定モードでは環境に Wiki があっても候補に出さない。
+    const additional =
+      task?.wikiMode === "both" && task.environmentWikiId !== null;
+    if (!primary && !additional) {
+      return [
+        {
+          id: "open-task-wiki",
+          label: "タスクのWiki一覧を開く",
+          detail: task === undefined ? "所属タスクなし" : "利用できるWikiなし",
+          keywords,
+          icon: <BookOpen />,
+          disabled: true,
+          run: () => {},
+        },
+      ];
+    }
+    const both = primary && additional;
+    const item = (environment: boolean, label: string): CommandItem => ({
+      id: environment ? "open-environment-wiki" : "open-task-wiki",
+      label,
+      keywords,
+      icon: <BookOpen />,
+      run: () => openWikiList(environment),
+    });
+    return [
+      ...(primary
+        ? [
+            item(
+              false,
+              both ? "タスク限定Wikiの一覧を開く" : "タスクのWiki一覧を開く",
+            ),
+          ]
+        : []),
+      ...(additional
+        ? [item(true, both ? "環境のWiki一覧を開く" : "タスクのWiki一覧を開く")]
+        : []),
+    ];
+  })();
   const commands: CommandItem[] = [
     ...(palette.chatPopouts ?? []).map((target) => ({
       id: `popout:${target.id}`,
@@ -1654,6 +1742,13 @@ export const App = ({ api }: { api: ApiClient }) => {
       },
     },
     {
+      id: "cloud-threads",
+      label: "Claudeのクラウドスレッドを開く・登録する",
+      keywords: ["claude", "cloud", "クラウド", "セッション", "登録"],
+      icon: <ExternalLink />,
+      run: () => setCloudThreadsOpen({ taskId }),
+    },
+    {
       id: "teleport-claude-cloud",
       label: "Claudeのクラウドセッションを取り込む",
       keywords: ["claude", "cloud", "teleport", "クラウド", "取り込み"],
@@ -1709,6 +1804,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       icon: <LayoutList />,
       run: () => navigate(TASK_LIST_PATH),
     },
+    ...taskWikiCommands,
     {
       id: "new-task",
       label: "新しいタスク",
@@ -2289,6 +2385,16 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetWikiMode={setWikiMode}
                   onOpenEvaluationSets={openEvaluationSets}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
+                  cloudThreads={cloudThreadIndex}
+                  selectedCloudThreadId={cloudThreadsOpen?.id}
+                  onOpenCloudThreads={(id, thread) =>
+                    setCloudThreadsOpen({
+                      taskId: id,
+                      ...(thread
+                        ? { id: thread.id, environmentId: thread.environmentId }
+                        : {}),
+                    })
+                  }
                   onOpenMobile={() => setMobileOpen(true)}
                   routines={routines}
                   onReadRoutine={async (id) => {
@@ -2795,6 +2901,13 @@ export const App = ({ api }: { api: ApiClient }) => {
                                     relatedLinkPatterns ?? []
                                   }
                                   threads={taskGroups}
+                                  cloudThreadsRevision={cloudThreadsRevision}
+                                  onOpenCloudThreads={(id) =>
+                                    setCloudThreadsOpen({
+                                      taskId: task.id,
+                                      ...(id === undefined ? {} : { id }),
+                                    })
+                                  }
                                   unreadChatIds={unreadChatIds}
                                   sendTargets={threadSendTargets(taskGroups)}
                                   managerChat={chats.find(
@@ -2882,6 +2995,25 @@ export const App = ({ api }: { api: ApiClient }) => {
                   </Button>
                 </div>
               )}
+              {cloudThreadsOpen &&
+                (cloudThreadsOpen.taskId === null ||
+                  tasks?.some(
+                    (item) => item.id === cloudThreadsOpen.taskId,
+                  )) && (
+                  <CloudThreadDialog
+                    api={api}
+                    environments={environments}
+                    task={tasks?.find(
+                      (item) => item.id === cloudThreadsOpen.taskId,
+                    )}
+                    initialId={cloudThreadsOpen.id}
+                    initialEnvironmentId={cloudThreadsOpen.environmentId}
+                    onClose={() => {
+                      setCloudThreadsOpen(undefined);
+                      setCloudThreadsRevision((value) => value + 1);
+                    }}
+                  />
+                )}
               {teleportOpen && (
                 <TeleportDialog
                   api={api}

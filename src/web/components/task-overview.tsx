@@ -31,6 +31,7 @@ import {
 import { ChatStatusBadge, SidebarActivityDot } from "./chat-status-badge.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
+import { CloudThreadTaskList } from "./cloud-thread-task-list.tsx";
 import { ColumnStack } from "./column-stack.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
 import { RecommendedActions } from "./recommended-actions.tsx";
@@ -68,6 +69,8 @@ export const TaskOverview = ({
   environmentName,
   relatedLinkPatterns,
   threads,
+  cloudThreadsRevision = 0,
+  onOpenCloudThreads,
   unreadChatIds,
   sendTargets,
   managerChat,
@@ -99,6 +102,8 @@ export const TaskOverview = ({
   onChanged: () => Promise<void>;
   /** このタスクのスレッド（更新日時の新しい順）。 */
   threads: ChatGroup[];
+  cloudThreadsRevision?: number;
+  onOpenCloudThreads?: ((id?: string) => void) | undefined;
   unreadChatIds: ReadonlySet<string>;
   /** 推奨アクションを既存のスレッドで実行するときの送り先（#446。更新の新しい順）。 */
   sendTargets: ThreadSendTarget[];
@@ -543,6 +548,14 @@ export const TaskOverview = ({
           )}
         </section>
 
+        {onOpenCloudThreads && (
+          <CloudThreadTaskList
+            api={api}
+            task={task}
+            refresh={cloudThreadsRevision}
+            onOpen={onOpenCloudThreads}
+          />
+        )}
         <TaskNotes
           pages={notes}
           openPageIds={stack.columns.flatMap((column) =>

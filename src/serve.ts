@@ -66,6 +66,7 @@ import {
   THREAD_WORK_SUMMARY_MODEL,
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "./chat/thread-work-summary.ts";
+import { createCloudSender } from "./claude/cloud-thread.ts";
 import { resolveClaudePath } from "./claude/detect.ts";
 import { createDesktopLauncher, sdkSessionReader } from "./claude/sessions.ts";
 import { createClaudeStatus } from "./claude/status.ts";
@@ -75,6 +76,7 @@ import {
   defaultBackupDirectory,
 } from "./db/backup.ts";
 import { createChatRepository } from "./db/chat-repository.ts";
+import { createCloudThreadRepository } from "./db/cloud-thread-repository.ts";
 import { createEnvironmentRepository } from "./db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "./db/evaluation-case-repository.ts";
 import { createEvaluationRunRepository } from "./db/evaluation-run-repository.ts";
@@ -1511,7 +1513,15 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ? undefined
             : path.join(path.dirname(dbPath), "cache"),
       });
+      const cloudThreads = createCloudThreadRepository(db);
+      cloudThreads.recover();
       const routerContext: RouterContext = {
+        cloudThreads: {
+          repository: cloudThreads,
+          send: createCloudSender(
+            Result.isSuccess(claudePath) ? claudePath.value : undefined,
+          ),
+        },
         ...(dbPath === ":memory:"
           ? {}
           : {
