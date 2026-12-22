@@ -362,7 +362,23 @@ const FilterTreeEditor = ({
 }) => {
   const [draggedId, setDraggedId] = useState<string>();
   const [target, setTarget] = useState<FilterRuleDestination>();
+  const startFrame = useRef<number | undefined>(undefined);
+  const clearStartFrame = () => {
+    if (startFrame.current !== undefined) {
+      cancelAnimationFrame(startFrame.current);
+      startFrame.current = undefined;
+    }
+  };
+  useEffect(
+    () => () => {
+      if (startFrame.current !== undefined) {
+        cancelAnimationFrame(startFrame.current);
+      }
+    },
+    [],
+  );
   const cancel = () => {
+    clearStartFrame();
     setDraggedId(undefined);
     setTarget(undefined);
   };
@@ -408,7 +424,12 @@ const FilterTreeEditor = ({
     start: (event, ruleId) => {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("application/x-monet-filter-rule", ruleId);
-      setDraggedId(ruleId);
+      clearStartFrame();
+      // dragstart 内で同期的にドロップ位置を挿入すると、Chromium でネイティブドラッグが中断される。
+      startFrame.current = requestAnimationFrame(() => {
+        startFrame.current = undefined;
+        setDraggedId(ruleId);
+      });
     },
     cancel,
     hover: (event, destination) => {
