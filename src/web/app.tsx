@@ -146,6 +146,7 @@ import {
 } from "./lib/saved-filter-switch.ts";
 import {
   type EditableTargetLike,
+  hasOpenDialog,
   hasShortcutModifier,
   isNewUnassignedThreadShortcut,
   USE_COMMAND_SHORTCUT,
@@ -1232,7 +1233,11 @@ export const App = ({ api }: { api: ApiClient }) => {
             defaultPrevented: event.defaultPrevented,
             target,
           },
-          { paletteOpen, activeElement },
+          {
+            paletteOpen,
+            dialogOpen: hasOpenDialog(document),
+            activeElement,
+          },
         )
       ) {
         return;

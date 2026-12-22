@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   type EditableTargetLike,
+  hasOpenDialog,
   isNewUnassignedThreadShortcut,
   isTextInputTarget,
+  OPEN_DIALOG_SELECTOR,
 } from "../../src/web/lib/shortcut.ts";
 
 const keyEvent = (
@@ -108,7 +110,7 @@ describe("isNewUnassignedThreadShortcut（#656）", () => {
     ).toBe(false);
   });
 
-  test("変換中・リピート・既に処理済み・コマンドパレット表示中は一致しない", () => {
+  test("変換中・リピート・既に処理済み・コマンドパレットやダイアログ表示中は一致しない", () => {
     expect(
       isNewUnassignedThreadShortcut(
         keyEvent("n", { ctrlKey: true, isComposing: true }),
@@ -132,6 +134,18 @@ describe("isNewUnassignedThreadShortcut（#656）", () => {
         paletteOpen: true,
       }),
     ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("n", { ctrlKey: true }), {
+        paletteOpen: false,
+        dialogOpen: true,
+      }),
+    ).toBe(false);
+    expect(
+      isNewUnassignedThreadShortcut(keyEvent("n", { ctrlKey: true }), {
+        paletteOpen: false,
+        dialogOpen: false,
+      }),
+    ).toBe(true);
   });
 
   test("テキスト入力欄にフォーカスがあるときは発火しない", () => {
@@ -156,5 +170,23 @@ describe("isNewUnassignedThreadShortcut（#656）", () => {
         { paletteOpen: false },
       ),
     ).toBe(true);
+  });
+});
+
+describe("hasOpenDialog", () => {
+  test("開いているダイアログがあるときだけ true を返す", () => {
+    let seenSelector: string | undefined;
+    expect(
+      hasOpenDialog({
+        querySelector: (selector) => {
+          seenSelector = selector;
+          return {};
+        },
+      }),
+    ).toBe(true);
+    expect(seenSelector).toBe(OPEN_DIALOG_SELECTOR);
+    expect(hasOpenDialog({ querySelector: () => null })).toBe(false);
+    expect(hasOpenDialog(null)).toBe(false);
+    expect(hasOpenDialog(undefined)).toBe(false);
   });
 });

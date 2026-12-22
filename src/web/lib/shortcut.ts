@@ -58,8 +58,23 @@ export const isTextInputTarget = (
 };
 
 /**
+ * 開いているダイアログ（モーダル・ポップアップ・確認ダイアログ）を探すセレクタ。
+ * ダイアログ表示中に Ctrl+N が誤爆しないように使う。
+ */
+export const OPEN_DIALOG_SELECTOR = [
+  '[role="dialog"]:not([hidden]):not([aria-hidden="true"]):not([data-state="closed"])',
+  '[role="alertdialog"]:not([hidden]):not([aria-hidden="true"]):not([data-state="closed"])',
+  'dialog[open]:not([hidden]):not([aria-hidden="true"])',
+].join(", ");
+
+/** 開いているダイアログが画面上にあるか。 */
+export const hasOpenDialog = (
+  root: { querySelector(selectors: string): unknown } | null | undefined,
+): boolean => root?.querySelector(OPEN_DIALOG_SELECTOR) != null;
+
+/**
  * 未所属に新しいスレッドを立ち上げる Ctrl+N ショートカットに一致するか（#656）。
- * 変換中・ほかの修飾キー併用・長押しリピート・コマンドパレット表示中・テキスト入力中は発火しない。
+ * 変換中・ほかの修飾キー併用・長押しリピート・コマンドパレットやダイアログ表示中・テキスト入力中は発火しない。
  */
 export const isNewUnassignedThreadShortcut = (
   event: {
@@ -75,11 +90,13 @@ export const isNewUnassignedThreadShortcut = (
   },
   options: {
     paletteOpen: boolean;
+    dialogOpen?: boolean | undefined;
     activeElement?: EditableTargetLike | null | undefined;
   },
 ): boolean => {
   if (
     options.paletteOpen ||
+    options.dialogOpen === true ||
     event.isComposing ||
     event.repeat === true ||
     event.defaultPrevented === true ||

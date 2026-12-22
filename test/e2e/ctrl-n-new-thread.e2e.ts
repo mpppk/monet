@@ -136,3 +136,53 @@ test("macOS のコマンドパレット表示中は Ctrl+N で候補が下に移
   expect(secondId).not.toBe(firstId);
   await expect(page).toHaveURL(initialUrl);
 });
+
+test("ダイアログを開いている間は Ctrl+N で新しいスレッドが作られない", async ({
+  page,
+}) => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+
+  const tree = page.getByRole("navigation", { name: "スレッド一覧" });
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const composer = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+
+  // スレッドを 1 件作成して送信する
+  await page.keyboard.press("Control+n");
+  await expect(page).toHaveURL(/\/c\/.+/);
+  const chatUrl = page.url();
+  await composer.fill("ダイアログ中の確認");
+  await composer.press("Enter");
+  await expect(
+    main.getByText("了解: ダイアログ中の確認", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    main.getByRole("button", { name: "停止", exact: true }),
+  ).toHaveCount(0);
+
+  const unassignedThreads = tree.locator("li[data-unassigned] ul li");
+  const threadCountBefore = await unassignedThreads.count();
+
+  // 「新しいタスク」ダイアログを開き、ボタンにフォーカスした状態でも Ctrl+N は発火しない
+  await page.getByRole("button", { name: "新しいタスク", exact: true }).click();
+  const taskDialog = page.getByRole("dialog", { name: "新しいタスク" });
+  await expect(taskDialog).toBeVisible();
+  await taskDialog.getByRole("button", { name: "キャンセル" }).focus();
+  await page.keyboard.press("Control+n");
+  await expect(taskDialog).toBeVisible();
+  await expect(page).toHaveURL(chatUrl);
+
+  // ダイアログを閉じても未所属スレッドは増えておらず、その後の Ctrl+N で新しい未所属スレッドが開く
+  await page.keyboard.press("Escape");
+  await expect(taskDialog).toBeHidden();
+  await expect(unassignedThreads).toHaveCount(threadCountBefore);
+  await composer.blur();
+  await page.keyboard.press("Control+n");
+  await expect(page).not.toHaveURL(chatUrl);
+  await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(unassignedThreads).toHaveCount(threadCountBefore + 1);
+  await expect(composer).toBeFocused();
+});
