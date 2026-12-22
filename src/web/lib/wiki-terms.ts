@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { WikiPageDto } from "../../router.ts";
 import { createTermMatcher, type TermMatch } from "../../wiki/term-matcher.ts";
+import { pendingTermId } from "./rehype-wiki-terms.ts";
 
 /**
  * ノートの本文から用語を照合する関数（#210）。同じ Wiki の別のノートのタイトル・別名と照合し、
@@ -10,12 +11,14 @@ import { createTermMatcher, type TermMatch } from "../../wiki/term-matcher.ts";
 export const useNoteTermMatcher = (
   pages: readonly WikiPageDto[] | undefined,
   excludePageId: string,
+  pending: readonly string[] = [],
 ): ((text: string) => TermMatch[]) | undefined => {
-  const key = JSON.stringify(
-    (pages ?? [])
+  const key = JSON.stringify([
+    ...pending.map((term) => [pendingTermId(term), term]),
+    ...(pages ?? [])
       .filter((page) => page.id !== excludePageId)
       .map((page) => [page.id, page.title, ...page.aliases]),
-  );
+  ]);
   return useMemo(() => {
     const entries = (JSON.parse(key) as string[][]).map(
       ([pageId = "", ...names]) => ({ pageId, names }),

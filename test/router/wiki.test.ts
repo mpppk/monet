@@ -773,3 +773,39 @@ describe("タスク限定ノートからの質問（#442）", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+test("ノートの用語照合は参照可能な範囲だけを優先順で返す（#1006）", async () => {
+  const { client } = await setup();
+  const a = await client.tasks.create({ name: "A" });
+  const b = await client.tasks.create({ name: "B" });
+  const taskA = await client.chats.create({ taskId: a.id });
+  const taskB = await client.chats.create({ taskId: b.id });
+  const threadA = await client.chats.create({});
+  const threadB = await client.chats.create({});
+  const input = { title: "同名用語", aliases: [], body: "説明" };
+  const wiki = await client.wiki.create({ ...input, taskId: a.id });
+  const onlyA = await client.wiki.createScoped({ ...input, chatId: taskA.id });
+  const onlyB = await client.wiki.createScoped({ ...input, chatId: taskB.id });
+  const scopedA = await client.wiki.createScoped({
+    ...input,
+    chatId: threadA.id,
+  });
+  const scopedB = await client.wiki.createScoped({
+    ...input,
+    chatId: threadB.id,
+  });
+  const direct = await client.wiki.noteTermPages({ taskId: a.id });
+  expect(direct.map((p) => p.id)).toEqual([onlyA.id, wiki.id]);
+  const mismatch = await client.wiki.noteTermPages({
+    taskId: a.id,
+    sourceChatId: taskB.id,
+  });
+  expect(mismatch.map((p) => p.id)).toEqual([onlyA.id, wiki.id]);
+  expect(mismatch.some((p) => p.id === onlyB.id)).toBe(false);
+  const thread = await client.wiki.noteTermPages({
+    taskId: null,
+    sourceChatId: threadA.id,
+  });
+  expect(thread.map((p) => p.id)).toContain(scopedA.id);
+  expect(thread.map((p) => p.id)).not.toContain(scopedB.id);
+});

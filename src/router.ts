@@ -3076,6 +3076,51 @@ export const router = {
           )
         ).map((row) => toWikiPageDto(row, row.scope, row.wikiKind)),
       ),
+    /** ノート本文の用語照合に使う。所属外の限定ノートは含めない。 */
+    noteTermPages: base
+      .input(
+        z.object({
+          taskId: z.string().min(1).nullable(),
+          sourceChatId: z.string().min(1).optional(),
+          environmentWiki: z.boolean().optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const chat =
+          input.sourceChatId === undefined
+            ? undefined
+            : context.chats.getChat(input.sourceChatId);
+        const source =
+          chat !== undefined && Result.isSuccess(chat)
+            ? chat.value.chat
+            : undefined;
+        if (
+          source !== undefined &&
+          (input.taskId === null || source.taskId === input.taskId)
+        ) {
+          const pages = await unwrapForOrpc(
+            accessibleWikiPages(context, source, input),
+            ERROR_CODES,
+          );
+          return pages.map((row) =>
+            toWikiPageDto(row, row.scope, row.wikiKind),
+          );
+        }
+        if (input.taskId === null) return [];
+        const task = await unwrapForOrpc(
+          context.tasks.getTask(input.taskId),
+          ERROR_CODES,
+        );
+        const pages = await unwrapForOrpc(
+          context.wiki.listAccessiblePages({
+            groupId: "",
+            taskId: input.taskId,
+            activeWikiIds: activeWikiIdsOf(task, input.environmentWiki),
+          }),
+          ERROR_CODES,
+        );
+        return pages.map((row) => toWikiPageDto(row, row.scope, row.wikiKind));
+      }),
     get: base
       .input(z.object({ id: z.string().min(1) }))
       .handler(async ({ context, input }) =>

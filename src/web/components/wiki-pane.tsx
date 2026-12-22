@@ -72,6 +72,10 @@ export type WikiNoteTerms = {
   open: (pageId: string) => void;
   /** 要約の、ノートを開くボタンの文言。既定は「サイドパネルで開く」。 */
   openLabel?: string | undefined;
+  /** スレッド限定の用語リンクはそのスレッドの文脈で開く。 */
+  openScoped?:
+    | ((pageId: string, scope: WikiPageDto["scope"]) => void)
+    | undefined;
 };
 
 type Notice = {
@@ -84,30 +88,72 @@ type Notice = {
  * 用語の照合と、用語の説明・ノートを開くための context（#210）。
  * pageId（閲覧中のノート）自身は照合しない。terms が無ければどちらも undefined。
  */
-export const useNoteTerms = (
+const useNoteTerms = (
   terms: WikiNoteTerms | undefined,
   pageId: string,
+  actions: WikiSelectionActions | undefined,
+  generating: readonly string[],
 ) => {
-  const matcher = useNoteTermMatcher(terms?.pages, pageId);
+  const api = actions?.api;
+  const taskId = actions?.taskId;
+  const sourceChatId = actions?.chatId ?? actions?.sourceChatId;
+  const environmentWiki = actions?.environmentWiki;
+  const scope = JSON.stringify([taskId, sourceChatId, environmentWiki, pageId]);
+  const currentScope = useRef(scope);
+  currentScope.current = scope;
+  const request = useRef(0);
+  const [loaded, setLoaded] = useState<{
+    scope: string;
+    pages: WikiPageDto[];
+  }>();
+  const refresh = useCallback(async () => {
+    if (api === undefined || taskId === undefined) return;
+    const sequence = ++request.current;
+    try {
+      const pages = await api.wiki.noteTermPages({
+        taskId,
+        sourceChatId,
+        environmentWiki,
+      });
+      if (currentScope.current === scope && request.current === sequence) {
+        setLoaded((previous) =>
+          previous?.scope === scope &&
+          JSON.stringify(previous.pages) === JSON.stringify(pages)
+            ? previous
+            : { scope, pages },
+        );
+      }
+    } catch {
+      // Wiki一覧の用語はそのまま表示する。
+    }
+  }, [api, taskId, sourceChatId, environmentWiki, scope]);
+  const basePages = terms?.pages;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Wiki の更新に合わせて所属限定の用語も読み直す
+  useEffect(() => {
+    void refresh();
+  }, [refresh, basePages]);
+  useEffect(() => {
+    const timer = setInterval(() => void refresh(), 10_000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  const pages = loaded?.scope === scope ? loaded.pages : basePages;
+  const matcher = useNoteTermMatcher(pages, pageId, generating);
   const load = terms?.load;
   const openTerm = terms?.open;
+  const openScoped = terms?.openScoped;
   const openLabel = terms?.openLabel;
-  const context = useMemo<WikiTermsContextValue | undefined>(
-    () =>
-      load === undefined || openTerm === undefined
-        ? undefined
-        : {
-            load,
-            open: openTerm,
-            openPane: openTerm,
-            openPaneLabel: openLabel,
-          },
-    [load, openTerm, openLabel],
-  );
-  return {
-    termMatcher: context === undefined ? undefined : matcher,
-    termsContext: context,
-  };
+  const context = useMemo<WikiTermsContextValue | undefined>(() => {
+    if (load === undefined || openTerm === undefined) return undefined;
+    const open = (id: string) => {
+      const note = pages?.find((candidate) => candidate.id === id);
+      if (openScoped !== undefined && note !== undefined)
+        openScoped(id, note.scope);
+      else openTerm(id);
+    };
+    return { load, open, openPane: open, openPaneLabel: openLabel };
+  }, [load, openTerm, openScoped, openLabel, pages]);
+  return { termMatcher: matcher, termsContext: context, refresh };
 };
 
 /**
@@ -121,13 +167,15 @@ export const WikiSelectionArea = ({
   actions,
   attribute,
   qa = false,
+  terms,
   children,
 }: {
   page: Pick<WikiPageDto, "id" | "title">;
   actions: WikiSelectionActions | undefined;
   attribute: string;
   qa?: boolean;
-  children: ReactNode;
+  terms?: WikiNoteTerms | undefined;
+  children: (termMatcher: ReturnType<typeof useNoteTermMatcher>) => ReactNode;
 }) => {
   const sourceChatId = actions?.chatId ?? actions?.sourceChatId;
   const container = useRef<HTMLDivElement>(null);
@@ -139,6 +187,11 @@ export const WikiSelectionArea = ({
   /** AI で作っている最中のページの語句。 */
   const [generating, setGenerating] = useState<string[]>([]);
   const [notice, setNotice] = useState<Notice>();
+  const {
+    termMatcher,
+    termsContext,
+    refresh: refreshTerms,
+  } = useNoteTerms(terms, page.id, actions, generating);
   useEffect(() => {
     if (notice === undefined) return;
     const timer = setTimeout(() => setNotice(undefined), 8000);
@@ -170,13 +223,13 @@ export const WikiSelectionArea = ({
         selection: noteModelFor(sourceChatId),
       });
       actions.onPageCreated?.();
-      setNotice({
-        tone: "info",
-        pageId: result.page.id,
-        text: result.created
-          ? `「${result.page.title}」のノートを作成しました。`
-          : `「${result.page.title}」のノートはすでにあります。`,
-      });
+      await refreshTerms();
+      if (!result.created)
+        setNotice({
+          tone: "info",
+          pageId: result.page.id,
+          text: `「${result.page.title}」のノートはすでにあります。`,
+        });
     } catch {
       setNotice({
         tone: "error",
@@ -208,7 +261,7 @@ export const WikiSelectionArea = ({
       },
       chatId,
     );
-    window.getSelection()?.removeAllRanges();
+    container.current?.ownerDocument.getSelection()?.removeAllRanges();
   };
 
   return (
@@ -264,7 +317,9 @@ export const WikiSelectionArea = ({
                       term,
                       qa ? selection.sourceId : undefined,
                     );
-                    window.getSelection()?.removeAllRanges();
+                    container.current?.ownerDocument
+                      .getSelection()
+                      ?.removeAllRanges();
                   },
             title:
               createBlocker ??
@@ -274,13 +329,9 @@ export const WikiSelectionArea = ({
           }}
         />
       )}
-      <div ref={container}>{children}</div>
-      {generating.length > 0 && (
-        <p role="status" className="text-muted-foreground text-xs">
-          {generating.map((t) => `「${t}」`).join("")}
-          のノートを作成しています…
-        </p>
-      )}
+      <WikiTermsContext.Provider value={termsContext}>
+        <div ref={container}>{children(termMatcher)}</div>
+      </WikiTermsContext.Provider>
       {notice !== undefined && (
         <p
           role={notice.tone === "error" ? "alert" : "status"}
@@ -323,10 +374,6 @@ const WikiPageBody = ({
   actions: WikiSelectionActions | undefined;
   terms: WikiNoteTerms | undefined;
 }) => {
-  const { termMatcher, termsContext } = useNoteTerms(
-    page.scope === "task" ? undefined : terms,
-    page.id,
-  );
   const api = actions?.api;
   const taskId = actions?.taskId;
   const pages = terms?.pages;
@@ -364,12 +411,14 @@ const WikiPageBody = ({
   }
   return (
     <WikiSelectionArea
+      key={page.id}
       page={page}
       actions={actions}
+      terms={terms}
       attribute="data-wiki-page-body"
     >
-      <div data-wiki-page-body={page.id}>
-        <WikiTermsContext.Provider value={termsContext}>
+      {(termMatcher) => (
+        <div data-wiki-page-body={page.id}>
           <Markdown
             text={linkWikiCitations(page.body, allowed)}
             wikiLinks={{
@@ -383,8 +432,8 @@ const WikiPageBody = ({
             }}
             {...(termMatcher === undefined ? {} : { termMatcher })}
           />
-        </WikiTermsContext.Provider>
-      </div>
+        </div>
+      )}
     </WikiSelectionArea>
   );
 };
@@ -836,7 +885,7 @@ export const WikiPane = ({
                   onOpenChat={onOpenChat}
                   compact
                   selectionActions={selectionActions}
-                  terms={pageScope === "thread" ? undefined : terms}
+                  terms={terms}
                   quoteMarks={
                     askable && taskId !== null
                       ? {

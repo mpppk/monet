@@ -507,18 +507,43 @@ export const WikiView = ({
       pages,
       load: (id) => api.wiki.get({ id }).catch(() => undefined),
       open: onNavigate,
+      openScoped: (id, scope) => {
+        const chatId = noteSource?.chatId ?? currentConversationId;
+        if (scope === "thread" && chatId !== undefined)
+          openTermPane(id, MAIN_COLUMN, { columnKey: MAIN_COLUMN, chatId });
+        else onNavigate(id);
+      },
       openLabel: "ノートを開く",
     }),
-    [api, pages, onNavigate],
+    [
+      api,
+      pages,
+      onNavigate,
+      noteSource?.chatId,
+      currentConversationId,
+      openTermPane,
+    ],
   );
   // Q&A の用語は、右側のペインで開く（#205）
   const qaTerms = useMemo<WikiNoteTerms>(
     () => ({
       ...noteTerms,
       open: (id: string) => openTermPane(id, MAIN_COLUMN),
+      openScoped: (id, scope) => {
+        const chatId = noteSource?.chatId ?? currentConversationId;
+        openTermPane(
+          id,
+          MAIN_COLUMN,
+          noteSource !== undefined
+            ? { columnKey: MAIN_COLUMN, ...noteSource }
+            : scope === "thread" && chatId !== undefined
+              ? { columnKey: MAIN_COLUMN, chatId }
+              : undefined,
+        );
+      },
       openLabel: undefined,
     }),
-    [noteTerms, openTermPane],
+    [noteTerms, openTermPane, noteSource, currentConversationId],
   );
   /** 本文・Q&A の選択範囲から、質問・ノートの作成をするための設定。 */
   const selectionActions = (id: string): WikiSelectionActions => ({
