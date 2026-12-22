@@ -23,21 +23,36 @@ import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
-import type { SendSettings } from "../lib/chat-transport.ts";
-import { useColumnData } from "../lib/column-memory.ts";
+import { useColumnData, writeColumnMemory } from "../lib/column-memory.ts";
 import { type ColumnOrigin, originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import { quoteDraftKey, wikiDraftKey } from "../lib/composer-drafts.ts";
 import { markComposing } from "../lib/composer-open.ts";
 import {
   buildConversationGraph,
-  type ConversationGraphColumn,
   conversationNode,
 } from "../lib/conversation-graph.ts";
 import { branchLabel, type ChatGroup } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import { useSlashCommands } from "../lib/slash-commands.ts";
+import {
+  type BranchRequest,
+  columnLabel,
+  dismissRememberedThreadColumn,
+  readThreadPathColumns,
+  rememberedThreadGraph,
+  requestThreadPath,
+  type ThreadPathRequest,
+  threadPathColumns,
+  threadWorkspace,
+  useThreadPathVersions,
+  type WikiRequest,
+  type WorkspaceColumn,
+} from "../lib/thread-path-columns.ts";
+
+export type { WikiRequest } from "../lib/thread-path-columns.ts";
+
 import {
   openedWikiChatId,
   wikiChatIdentity,
@@ -82,25 +97,6 @@ import { WikiPane } from "./wiki-pane.tsx";
 
 const SHOW_FORK_POINTS_KEY = "monet.conversationGraph.showForkPoints";
 
-type SideDraft = {
-  parentId: string;
-  /** 分岐点の回答。回答の引用なら引用元の回答、ノートの引用（#556）なら会話の最後の回答。 */
-  messageId: string;
-  /** 回答の一部か、スレッド限定ノートの本文の一部（#556）。 */
-  quote: AnswerQuote | WikiPageQuote;
-  settings: SendSettings;
-};
-type BranchRequest = { kind: "branch"; id: string; draft?: SideDraft };
-/** Wiki ページにひも付く会話。quote があれば、次の質問に添える。 */
-export type WikiRequest = {
-  kind: "wiki";
-  taskId: string;
-  environmentWiki?: boolean | undefined;
-  pageId: string;
-  chatId?: string | undefined;
-  title?: string | undefined;
-  quote?: WikiPageQuote | undefined;
-};
 type SideConversation = { chat: ChatDto; messages: ChatUIMessage[] };
 /** 分岐した会話、または Wiki ページにひも付く会話をサイドで開く。 */
 export const SideChat = ({
@@ -595,19 +591,6 @@ export const SideChat = ({
   );
 };
 
-/** メインの右に開くカラム（#248）。 */
-type WorkspaceColumn =
-  | { kind: "branch"; request: BranchRequest; openedFromChatId: string }
-  | { kind: "wiki"; request: WikiRequest; openedFromChatId: string }
-  | {
-      kind: "page";
-      taskId: string | null;
-      pageId: string;
-      /** 閉じたときにフォーカスを戻す要素（開いた用語やリンク）。 */
-      returnFocus: HTMLElement | null;
-      openedFromChatId: string;
-    };
-
 /** 狭い画面（メインとカラムを 1 列ずつ表示する）か。 */
 const isNarrow = () => window.matchMedia("(max-width: 1023.98px)").matches;
 
@@ -681,13 +664,38 @@ export const ChatWorkspace = ({
   const revealNoteQuestion = useRevealNoteQuestion();
   const [windowHeader, setWindowHeader] = useState<HTMLDivElement | null>(null);
   const mainDetached = detached?.has(MAIN_COLUMN) === true;
-  const workspace = `thread:${props.chat.groupId || mainChatId}`;
+  const groupId = props.chat.groupId || mainChatId;
+  const workspace = threadWorkspace(groupId);
   const stack = useColumns<WorkspaceColumn>(
     workspace,
     [`chat:${mainChatId}`],
     true,
   );
   const { columns, open, close, closeWhere, addIdentity } = stack;
+  const [graphRequests, setGraphRequests] = useColumnData<ThreadPathRequest>(
+    workspace,
+    "graphNavigation",
+  );
+  const [graphDismissed, setGraphDismissed] = useColumnData<boolean>(
+    workspace,
+    "graphDismissed",
+  );
+  useEffect(() => {
+    writeColumnMemory(`${workspace}:graphDetached`, [
+      ...(detached?.keys() ?? []),
+    ]);
+    return () => writeColumnMemory(`${workspace}:graphDetached`, []);
+  }, [workspace, detached]);
+  useEffect(() => {
+    const keys = Object.keys(graphDismissed);
+    if (!keys.length) return;
+    for (const key of keys) stack.dismissClosed(key);
+    setGraphDismissed((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([key]) => !keys.includes(key)),
+      ),
+    );
+  }, [graphDismissed, setGraphDismissed, stack.dismissClosed]);
   const mainChatIdRef = useRef(mainChatId);
   mainChatIdRef.current = mainChatId;
   const stackAllRef = useRef(stack.all);
@@ -1023,31 +1031,14 @@ export const ChatWorkspace = ({
     workspace,
     "pageTitles",
   );
-  const labelOf = (column: (typeof stack.all)[number]): string => {
-    switch (column.kind) {
-      case "page":
-        return `ノート「${pageTitles[column.pageId] ?? "…"}」`;
-      case "wiki": {
-        const id =
-          sideChats[column.key] ??
-          column.conversationId ??
-          column.request.chatId;
-        const question = id && questions[id];
-        return question
-          ? `会話「${question}」`
-          : `ノート「${column.request.title ?? "…"}」についての質問`;
-      }
-      case "branch": {
-        const chatId =
-          sideChats[column.key] ?? column.conversationId ?? column.request.id;
-        const chat = props.branches?.find((branch) => branch.id === chatId);
-        if (chat !== undefined) return `会話「${branchLabel(chat)}」`;
-        return column.request.draft === undefined
-          ? "サイドチャット"
-          : `「${column.request.draft.quote.text.slice(0, 20)}」についての質問`;
-      }
-    }
+  const pathLabels = {
+    chats: props.branches ?? [props.chat],
+    pageTitles,
+    questions,
+    sideChats,
   };
+  const labelOf = (column: (typeof stack.all)[number]) =>
+    columnLabel(column, pathLabels);
   const activeMainNoteAsk =
     mainNoteAsk !== undefined &&
     (props.noteAskRequest === undefined ||
@@ -1371,6 +1362,35 @@ export const ChatWorkspace = ({
     }
     setGraphCurrent(conversationNode(mainChatId));
   }, [mainChatId]);
+  const graphTarget = graphRequests.target;
+  useEffect(() => {
+    if (!activeWorkspace || loading || graphTarget?.chatId !== mainChatId)
+      return;
+    const key = graphTarget.columnKey;
+    if (
+      stack.all.some((node) => node.key === key) ||
+      stack.closed.some((node) => node.key === key)
+    ) {
+      const popup = detached?.get(key);
+      if (popup) popup.focus();
+      else stack.switchToPath(key);
+      activeColumnRef.current = key;
+      setGraphCurrent(key);
+    }
+    setGraphRequests((current) =>
+      current.target?.nonce === graphTarget.nonce ? {} : current,
+    );
+  }, [
+    activeWorkspace,
+    loading,
+    graphTarget,
+    mainChatId,
+    detached,
+    stack.all,
+    stack.closed,
+    stack.switchToPath,
+    setGraphRequests,
+  ]);
   const handledGraphRequest = useRef(graphOpenRequest ?? 0);
   useEffect(() => {
     if (
@@ -1433,27 +1453,21 @@ export const ChatWorkspace = ({
     liveChat.groupId,
   ]);
 
-  const graphColumns: ConversationGraphColumn[] = [
-    ...stack.fullGraph.map((item) => ({ ...item, closed: false })),
-    ...stack.closed.map((node) => ({ node, onPath: false, closed: true })),
-  ].flatMap(({ node, onPath, closed }) => {
-    return [
-      {
-        key: node.key,
-        parentKey: node.parent === MAIN_COLUMN ? undefined : node.parent,
-        openedFromChatId: node.openedFromChatId,
-        chatId:
-          node.kind === "branch"
-            ? (sideChats[node.key] ?? node.conversationId ?? node.request.id)
-            : undefined,
-        kind: node.kind === "page" ? "wiki" : "side-chat",
-        closed,
-        label: labelOf(node),
-        detached: detached?.has(node.key),
-        onPath,
-      },
-    ];
+  useThreadPathVersions(graphThreads);
+  const activeEntries = threadPathColumns({
+    groupId,
+    fullGraph: stack.fullGraph,
+    closed: stack.closed,
+    labels: pathLabels,
+    wikiQuotes,
+    detached: new Set(detached?.keys() ?? []),
   });
+  const inactiveEntries = new Map(
+    graphThreads
+      .filter((group) => group.groupId !== groupId)
+      .map((group) => [group.groupId, readThreadPathColumns(group)]),
+  );
+  const graphColumns = activeEntries.map((entry) => entry.column);
   const selectedGraph = buildConversationGraph({
     detachedMain: mainDetached,
     chats: props.branches ?? [liveChat],
@@ -1467,14 +1481,15 @@ export const ChatWorkspace = ({
   const trees = graphThreads.map((group) =>
     group.groupId === liveChat.groupId
       ? selectedGraph
-      : buildConversationGraph({
-          chats: group.branches,
-          currentChat: group.primary,
-          columns: [],
-          points: forkPoints,
-          showForkPoints,
-          showArchived,
-        }),
+      : rememberedThreadGraph(
+          group,
+          inactiveEntries.get(group.groupId) ?? [],
+          forkPoints,
+          {
+            showForkPoints,
+            showArchived,
+          },
+        ),
   );
   if (!trees.includes(selectedGraph)) trees.unshift(selectedGraph);
   const [first = selectedGraph, ...rest] = trees;
@@ -1491,10 +1506,11 @@ export const ChatWorkspace = ({
     [conversationGraph.root.key, conversationGraph.root],
     ...conversationGraph.items.map((item) => [item.key, item] as const),
   ]);
-  const columnNodeByKey = new Map(
-    [...stack.fullGraph.map(({ node }) => node), ...stack.closed].map(
-      (node) => [node.key, node] as const,
-    ),
+  const columnEntryByKey = new Map(
+    [...activeEntries, ...[...inactiveEntries.values()].flat()].map((entry) => [
+      entry.node.key,
+      entry,
+    ]),
   );
   const previewTarget: GraphPreviewTarget | undefined = (() => {
     if (!graphOpen || hoveredGraphKey === undefined) return undefined;
@@ -1523,39 +1539,10 @@ export const ChatWorkspace = ({
           messageId: destination.messageId,
         };
       case "column": {
-        const node = columnNodeByKey.get(destination.columnKey);
-        if (node === undefined) return undefined;
-        if (node.kind === "page") {
-          return {
-            kind: "wiki",
-            key: hoveredGraphKey,
-            label: item.label,
-            pageId: node.pageId,
-          };
-        }
-        if (node.kind === "branch") {
-          const persistedId =
-            sideChats[node.key] ??
-            node.conversationId ??
-            (node.request.draft === undefined ? node.request.id : undefined);
-          return {
-            kind: "side-chat",
-            key: hoveredGraphKey,
-            label: item.label,
-            chatId: persistedId,
-            draftQuote: node.request.draft?.quote,
-          };
-        }
-        const persistedId =
-          sideChats[node.key] ?? node.conversationId ?? node.request.chatId;
-        return {
-          kind: "side-chat",
-          key: hoveredGraphKey,
-          label: item.label,
-          chatId: persistedId,
-          draftQuote: node.request.quote,
-          draftNoteTitle: node.request.title,
-        };
+        const entry = columnEntryByKey.get(destination.columnKey);
+        return entry === undefined
+          ? undefined
+          : { ...entry.preview, key: hoveredGraphKey, label: item.label };
       }
     }
   })();
@@ -1584,7 +1571,13 @@ export const ChatWorkspace = ({
     }
     switch (destination.kind) {
       case "conversation":
-        if (isNarrow()) stack.backToMain();
+        if (
+          isNarrow() &&
+          (props.branches ?? [liveChat]).some(
+            (chat) => chat.id === destination.chatId,
+          )
+        )
+          stack.backToMain();
         activeColumnRef.current = MAIN_COLUMN;
         setGraphCurrent(key);
         if (destination.chatId !== mainChatId) {
@@ -1593,7 +1586,13 @@ export const ChatWorkspace = ({
         }
         return;
       case "fork":
-        if (isNarrow()) stack.backToMain();
+        if (
+          isNarrow() &&
+          (props.branches ?? [liveChat]).some(
+            (chat) => chat.id === destination.chatId,
+          )
+        )
+          stack.backToMain();
         activeColumnRef.current = MAIN_COLUMN;
         setGraphCurrent(key);
         if (destination.chatId !== mainChatId) {
@@ -1601,7 +1600,18 @@ export const ChatWorkspace = ({
         }
         onFocusMessage?.(destination.chatId, destination.messageId);
         return;
-      case "column":
+      case "column": {
+        const entry = columnEntryByKey.get(destination.columnKey);
+        if (entry !== undefined && entry.groupId !== groupId) {
+          if (props.onSelectBranch === undefined) return;
+          requestThreadPath(
+            entry.groupId,
+            destination.chatId,
+            destination.columnKey,
+          );
+          props.onSelectBranch(destination.chatId);
+          return;
+        }
         setGraphCurrent(destination.columnKey);
         if (destination.chatId !== mainChatId) {
           pendingGraphCurrentRef.current = destination.columnKey;
@@ -1612,6 +1622,7 @@ export const ChatWorkspace = ({
         }
         stack.switchToPath(destination.columnKey);
         return;
+      }
     }
   };
 
@@ -1882,7 +1893,10 @@ export const ChatWorkspace = ({
                 }}
                 onDismissNote={(key) => {
                   closePreview();
-                  stack.dismissClosed(key);
+                  const entry = columnEntryByKey.get(key);
+                  if (entry !== undefined && entry.groupId !== groupId)
+                    dismissRememberedThreadColumn(entry.groupId, key);
+                  else stack.dismissClosed(key);
                 }}
                 onHoverNode={hoverGraphNode}
                 onLeaveGraph={() => hoverGraphNode()}

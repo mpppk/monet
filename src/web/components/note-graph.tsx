@@ -10,6 +10,12 @@ import {
 } from "../lib/note-path-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import {
+  dismissRememberedThreadColumn,
+  readThreadPathColumns,
+  requestThreadPath,
+  useThreadPathVersions,
+} from "../lib/thread-path-columns.ts";
+import {
   GraphPreviewOverlay,
   type GraphPreviewTarget,
 } from "./graph-preview.tsx";
@@ -59,11 +65,21 @@ export const NoteGraph = ({
       active = false;
     };
   }, [groups, api]);
+  useThreadPathVersions(groups);
+  const rememberedColumns = new Map(
+    groups.map((group) => [group.groupId, readThreadPathColumns(group)]),
+  );
+  const rememberedByKey = new Map(
+    [...rememberedColumns.values()]
+      .flat()
+      .map((entry) => [entry.node.key, entry]),
+  );
   const graph = buildNotePathGraph({
     page,
     groups,
     columns,
     points,
+    rememberedColumns,
     detachedMain,
   });
   const columnByKey = new Map(columns.map((column) => [column.key, column]));
@@ -112,6 +128,15 @@ export const NoteGraph = ({
     }
     const destination = graph.targets.get(key);
     if (destination === undefined) return;
+    if (destination.kind === "column") {
+      const entry = rememberedByKey.get(destination.columnKey);
+      if (entry === undefined) return;
+      requestThreadPath(
+        entry.groupId,
+        destination.chatId,
+        destination.columnKey,
+      );
+    }
     onOpen(
       destination.chatId,
       destination.kind === "fork" ? destination.messageId : undefined,
@@ -145,6 +170,10 @@ export const NoteGraph = ({
           };
     }
     const target = graph.targets.get(key);
+    if (target?.kind === "column") {
+      const entry = rememberedByKey.get(target.columnKey);
+      return entry === undefined ? undefined : { ...entry.preview, key, label };
+    }
     if (target?.kind === "fork")
       return {
         kind: "fork",
@@ -176,7 +205,17 @@ export const NoteGraph = ({
           items={graph.items}
           current={current}
           onSelect={select}
-          onDismissNote={onDismissNote}
+          onDismissNote={(key) => {
+            closePreview();
+            if (columnByKey.has(key)) onDismissNote(key);
+            else {
+              const target = graph.targets.get(key);
+              if (target?.kind !== "column") return;
+              const entry = rememberedByKey.get(target.columnKey);
+              if (entry !== undefined)
+                dismissRememberedThreadColumn(entry.groupId, target.columnKey);
+            }
+          }}
           onHoverNode={hoverNode}
           onLeaveGraph={() => hoverNode()}
         />

@@ -2,11 +2,14 @@ import type { GroupForkPoint } from "../../db/chat-repository.ts";
 import type { PathGraphItem } from "../components/path-graph.tsx";
 import { MAIN_COLUMN } from "./columns.ts";
 import {
-  buildConversationGraph,
   type ConversationGraphDestination,
   conversationNode,
 } from "./conversation-graph.ts";
 import type { ChatGroup } from "./groups.ts";
+import {
+  rememberedThreadGraph,
+  type ThreadColumnEntry,
+} from "./thread-path-columns.ts";
 
 /** ノートのカラム経路と、そこに属する会話 ID（表示済みの会話ノードとの重複を防ぐ）。 */
 export type NoteGraphColumn = {
@@ -28,12 +31,14 @@ export const buildNotePathGraph = ({
   groups,
   columns,
   points,
+  rememberedColumns,
   detachedMain,
 }: {
   page: { id: string; title: string };
   groups: readonly ChatGroup[];
   columns: readonly NoteGraphColumn[];
   points: readonly GroupForkPoint[];
+  rememberedColumns?: ReadonlyMap<string, readonly ThreadColumnEntry[]>;
   detachedMain?: boolean | undefined;
 }) => {
   const root: PathGraphItem = {
@@ -90,12 +95,11 @@ export const buildNotePathGraph = ({
   }
   for (const group of groups) {
     if (group.primary.archivedAt !== null) continue;
-    const tree = buildConversationGraph({
-      chats: group.branches,
-      currentChat: group.primary,
-      columns: [],
+    const tree = rememberedThreadGraph(
+      group,
+      rememberedColumns?.get(group.groupId) ?? [],
       points,
-    });
+    );
     const rows = [tree.root, ...tree.items];
     const byKey = new Map(rows.map((item) => [item.key, item]));
     // すべての子がカラムに移った分岐点は不要。ほかの分岐は引き続き表示する。
