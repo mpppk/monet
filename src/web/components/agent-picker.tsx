@@ -6,8 +6,10 @@ import {
   type AgentDefaults,
   type ChatDefaults,
   FALLBACK_CHAT_DEFAULTS,
+  type ModelEffort,
   modelSupportsFastMode,
   resolveChatDefaults,
+  withRememberedEffort,
 } from "../../chat/chat-defaults.ts";
 import type { AgentId } from "../../db/schema.ts";
 
@@ -88,6 +90,7 @@ export const firstSettingsOfAgent = (
   defaults: ChatDefaults | null | undefined,
   claudeModels: ModelInfo[],
   agentDefaults?: AgentDefaults | null | undefined,
+  modelEfforts: readonly ModelEffort[] = [],
 ): AgentRunSettings => {
   const models = modelsOfAgent(agents, agent, claudeModels);
   const fallback: AgentRunSettings =
@@ -102,20 +105,30 @@ export const firstSettingsOfAgent = (
             agentDefaults.fastMode === true,
         };
   if (agentDefaults != null && agentDefaults.agent === agent) {
-    return resolveSettings(
-      {
-        model: agentDefaults.model,
-        effort: agentDefaults.effort,
-        fastMode: agent === "codex" && agentDefaults.fastMode === true,
-      },
-      models,
-      fallback,
+    return withRememberedEffort(
+      resolveSettings(
+        {
+          model: agentDefaults.model,
+          effort: agentDefaults.effort,
+          fastMode: agent === "codex" && agentDefaults.fastMode === true,
+        },
+        models,
+        fallback,
+        agent,
+      ),
       agent,
+      models,
+      modelEfforts,
     );
   }
-  return agent === "claude-code"
-    ? { ...resolveChatDefaults(defaults, claudeModels), fastMode: false }
-    : fallback;
+  return withRememberedEffort(
+    agent === "claude-code"
+      ? { ...resolveChatDefaults(defaults, claudeModels), fastMode: false }
+      : fallback,
+    agent,
+    models,
+    modelEfforts,
+  );
 };
 
 /**
@@ -136,6 +149,7 @@ export const defaultRunOf = (
   defaults: ChatDefaults | null | undefined,
   claudeModels: ModelInfo[],
   agentDefaults: AgentDefaults | null | undefined,
+  modelEfforts: readonly ModelEffort[] = [],
 ): AgentDefaults => {
   const agent = defaultAgentOf(agents, agentDefaults);
   const settings = firstSettingsOfAgent(
@@ -144,6 +158,7 @@ export const defaultRunOf = (
     defaults,
     claudeModels,
     agentDefaults,
+    modelEfforts,
   );
   return {
     agent,

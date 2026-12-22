@@ -5,7 +5,10 @@ import {
   type AgentDefaults,
   agentDefaultsOf,
   type ChatDefaults,
+  type ModelEffort,
+  rememberModelEffort,
 } from "../chat/chat-defaults.ts";
+import type { Effort } from "../chat/chat-service.ts";
 import {
   DEFAULT_RECOMMENDATION_MODEL,
   type RecommendationModel,
@@ -14,10 +17,43 @@ import { relatedLinkPatterns } from "../task/related-link-patterns.ts";
 import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
-import { appState, environments, tasks, wikiPages } from "./schema.ts";
+import {
+  AGENT_IDS,
+  appState,
+  environments,
+  tasks,
+  wikiPages,
+} from "./schema.ts";
 
 const DEFAULT_UNASSIGNED_ENVIRONMENT_KEY = "default_unassigned_environment";
 const CHAT_DEFAULTS_KEY = "chat_defaults";
+const MODEL_EFFORTS_KEY = "model_efforts";
+const effortValues: readonly (Effort | null)[] = [
+  null,
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+const readModelEfforts = (db: Pick<Db, "select">): ModelEffort[] => {
+  const value = db
+    .select({ value: appState.value })
+    .from(appState)
+    .where(eq(appState.key, MODEL_EFFORTS_KEY))
+    .get()?.value;
+  return Array.isArray(value)
+    ? value.filter(
+        (entry): entry is ModelEffort =>
+          typeof entry === "object" &&
+          entry !== null &&
+          (AGENT_IDS as readonly string[]).includes(entry.agent) &&
+          typeof entry.model === "string" &&
+          entry.model !== "" &&
+          effortValues.includes(entry.effort),
+      )
+    : [];
+};
 
 const RECOMMENDATION_KEY = "recommendation_model";
 const AGENT_DEFAULTS_KEY = "agent_defaults";
@@ -249,6 +285,32 @@ export const createPreferencesRepository = (db: Db) => ({
           })
           .run();
       },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+
+  modelEfforts: (): Result.Result<ModelEffort[], DatabaseError> =>
+    Result.try({
+      try: () => readModelEfforts(db),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+  /** 1 モデル分だけ更新し、別タブからの更新を失わない。 */
+  saveModelEffort: (next: ModelEffort): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () =>
+        db.transaction(
+          (tx) => {
+            const value = rememberModelEffort(readModelEfforts(tx), next);
+            const updatedAt = new Date();
+            tx.insert(appState)
+              .values({ key: MODEL_EFFORTS_KEY, value, updatedAt })
+              .onConflictDoUpdate({
+                target: appState.key,
+                set: { value, updatedAt },
+              })
+              .run();
+          },
+          { behavior: "immediate" },
+        ),
       catch: (cause) => new DatabaseError({ cause }),
     }),
 

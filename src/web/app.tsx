@@ -1193,6 +1193,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         chatDefaults.defaults,
         models,
         chatDefaults.agentDefaults,
+        chatDefaults.modelEfforts,
       ),
     });
     await refreshChats();

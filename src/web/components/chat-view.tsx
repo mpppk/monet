@@ -46,6 +46,7 @@ import {
   mergeReceiptOf,
   sideReceiptKey,
 } from "../../chat/branch-summary.ts";
+import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
 import {
@@ -1650,6 +1651,7 @@ export const ChatView = ({
           chatDefaults.defaults,
           models,
           chatDefaults.agentDefaults,
+          chatDefaults.modelEfforts,
         )
       : {
           model: chat.model,
@@ -1842,8 +1844,21 @@ export const ChatView = ({
   const unsent = messages.every((m) => geminiQuestionOf(m));
   useEffect(() => {
     if (!fresh || !unsent || pickedSettings.current) return;
-    if (agent !== "claude-code" && chatDefaults.agentDefaults?.agent !== agent)
+    if (
+      agent !== "claude-code" &&
+      chatDefaults.agentDefaults?.agent !== agent
+    ) {
+      setSettings((current) => {
+        const next = withRememberedEffort(
+          current,
+          agent,
+          modelsOfAgent(agents, agent, models),
+          chatDefaults.modelEfforts,
+        );
+        return current.effort === next.effort ? current : next;
+      });
       return;
+    }
     setSettings(
       firstSettingsOfAgent(
         agents,
@@ -1851,6 +1866,7 @@ export const ChatView = ({
         chatDefaults.defaults,
         models,
         chatDefaults.agentDefaults,
+        chatDefaults.modelEfforts,
       ),
     );
   }, [
@@ -1858,6 +1874,7 @@ export const ChatView = ({
     unsent,
     chatDefaults.defaults,
     chatDefaults.agentDefaults,
+    chatDefaults.modelEfforts,
     agents,
     models,
     agent,
@@ -1911,6 +1928,7 @@ export const ChatView = ({
       chatDefaults.defaults,
       models,
       chatDefaults.agentDefaults,
+      chatDefaults.modelEfforts,
     );
     setSwitchingAgent(true);
     setAgentError(undefined);
@@ -4430,7 +4448,7 @@ export const ChatView = ({
                     showFastMode={agent === "codex"}
                     fastMode={settings.fastMode}
                     disabled={busy || switchingAgent}
-                    onChange={(next) => {
+                    onChange={(next, changed) => {
                       const updated: AgentRunSettings = {
                         model: next.model,
                         effort: next.effort,
@@ -4440,12 +4458,26 @@ export const ChatView = ({
                             : false,
                       };
                       pickedSettings.current = true;
-                      setSettings(updated);
-                      // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                      if (agent === "claude-code") {
+                      const resolved =
+                        changed === "model"
+                          ? withRememberedEffort(
+                              updated,
+                              agent,
+                              agentModels,
+                              chatDefaults.modelEfforts,
+                            )
+                          : updated;
+                      setSettings(resolved);
+                      if (changed === "effort")
+                        chatDefaults.chooseEffort({
+                          agent,
+                          model: resolved.model,
+                          effort: resolved.effort,
+                        });
+                      if (agent === "claude-code" && changed !== "fastMode") {
                         chatDefaults.choose({
-                          model: updated.model,
-                          effort: updated.effort,
+                          model: resolved.model,
+                          effort: resolved.effort,
                         });
                       }
                     }}
