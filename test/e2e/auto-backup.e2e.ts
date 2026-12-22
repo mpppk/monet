@@ -186,9 +186,13 @@ test("自動バックアップで作成したファイルから別の起動で�
     const threads = restoredTree.getByRole("button", {
       name: "「バックアップ復元タスク」のスレッド一覧",
     });
-    if ((await threads.getAttribute("aria-expanded")) === "false") {
-      await threads.click();
-    }
+    // 判定からクリックまでに自動展開されると逆に閉じるので、操作後の状態を確認する。
+    await expect(async () => {
+      if ((await threads.getAttribute("aria-expanded")) === "false") {
+        await threads.click({ timeout: 2_000 });
+      }
+      expect(await threads.getAttribute("aria-expanded")).toBe("true");
+    }).toPass({ timeout: 5_000 });
     await restoredTree
       .getByRole("button", { name: /復元の確認メッセージ/ })
       .click();
