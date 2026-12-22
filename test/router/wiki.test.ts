@@ -773,3 +773,44 @@ describe("タスク限定ノートからの質問（#442）", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+test("お気に入りのノートはIDで保存され、編集やほかのノートの登録に影響されない（#1005）", async () => {
+  const { client } = await setup();
+  const task = await client.tasks.create({ name: "お気に入り" });
+  const a = await client.wiki.create({
+    taskId: task.id,
+    title: "a",
+    aliases: [],
+    body: "",
+  });
+  const b = await client.wiki.create({
+    taskId: task.id,
+    title: "b",
+    aliases: [],
+    body: "",
+  });
+  expect(await client.preferences.favoriteNoteIds()).toEqual([]);
+  expect(
+    await client.preferences.setNoteFavorite({ id: a.id, favorite: true }),
+  ).toEqual([a.id]);
+  expect(
+    await client.preferences.setNoteFavorite({ id: a.id, favorite: true }),
+  ).toEqual([a.id]);
+  expect(
+    await client.preferences.setNoteFavorite({ id: b.id, favorite: true }),
+  ).toEqual([a.id, b.id]);
+  await client.wiki.update({
+    id: a.id,
+    title: "new title",
+    aliases: [],
+    body: "new body",
+  });
+  expect(await client.preferences.favoriteNoteIds()).toEqual([a.id, b.id]);
+  expect(
+    await client.preferences.setNoteFavorite({ id: "missing", favorite: true }),
+  ).toEqual([a.id, b.id]);
+  expect(
+    await client.preferences.setNoteFavorite({ id: a.id, favorite: false }),
+  ).toEqual([b.id]);
+  expect(await client.preferences.favoriteNoteIds()).toEqual([b.id]);
+});
