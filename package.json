@@ -51,6 +51,7 @@
     "@streamdown/code": "^2.0.1",
     "@streamdown/math": "^1.0.4",
     "@streamdown/mermaid": "^1.0.4",
+    "@xyflow/react": "^13.1.0",
     "ai": "^7",
     "bun-plugin-tailwind": "^0.1.2",
     "class-variance-authority": "^0.7.1",

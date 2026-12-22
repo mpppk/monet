@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+@import "@xyflow/react/dist/style.css";
 /* ノートの見たまま編集（note-editor.tsx）で使う ProseMirror の基本のスタイル */
 @import "@milkdown/kit/prose/view/style/prosemirror.css";
 @import "@milkdown/kit/prose/tables/style/tables.css";
@@ -463,4 +464,9 @@
   outline: 2px solid var(--primary);
   outline-offset: 4px;
   border-radius: 4px;
+}
+
+/* Graph labels sit above SVG edge paths, never above UI controls. */
+.relation-flow-canvas .react-flow__edgelabel-renderer {
+  z-index: 1100;
 }

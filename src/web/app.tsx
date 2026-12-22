@@ -78,6 +78,10 @@ import {
   RecommendationFeedbackContext,
   RecommendationFeedbackListDialog,
 } from "./components/recommendation-feedback-dialog.tsx";
+import {
+  allowRelationGraphNavigation,
+  RELATION_GRAPH_TOGGLE_SIDEBAR,
+} from "./components/relation-graph-workspace.tsx";
 import { RoutinesDialog } from "./components/routines-dialog.tsx";
 import { GeneralSettingsDialog } from "./components/settings-dialog.tsx";
 import { Sidebar, type SidebarRequest } from "./components/sidebar.tsx";
@@ -470,6 +474,12 @@ export const App = ({ api }: { api: ApiClient }) => {
   );
   const [sidebarOpen, setSidebarOpen] = useState(loadSidebarOpen);
   const toggleSidebar = useCallback(() => setSidebarOpen((open) => !open), []);
+  useEffect(() => {
+    window.addEventListener(RELATION_GRAPH_TOGGLE_SIDEBAR, toggleSidebar);
+    return () =>
+      window.removeEventListener(RELATION_GRAPH_TOGGLE_SIDEBAR, toggleSidebar);
+  }, [toggleSidebar]);
+
   // 左サイドバーの幅（#185）。保存していなければ既定の幅で開き、画面の幅に収めて表示する
   const [savedSidebarWidth, setSavedSidebarWidth] = useState(loadSidebarWidth);
   const viewportWidth = useViewportWidth();
@@ -926,6 +936,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       next: string,
       state?: { returnTo?: string; noteSource?: WikiPaneOpenSource },
     ) => {
+      if (!allowRelationGraphNavigation()) return false;
       navigationVersion.current++;
       setWikiChatRequest(undefined);
       setFocus(undefined);
@@ -935,6 +946,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       }
       setPath(next);
       setSearch(window.location.search);
+      return true;
     },
     [],
   );
@@ -950,7 +962,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   );
   const select = useCallback(
     (id: string | undefined) => {
-      navigate(pathForChat(id));
+      if (!navigate(pathForChat(id))) return;
       // スレッドを開き直したときにこの会話を表示する（#76）
       if (id !== undefined) {
         void api.chats
@@ -2495,7 +2507,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   />
                 ) : (
                   <main
-                    className="flex min-w-0 flex-1 flex-col"
+                    className="relative flex min-w-0 flex-1 flex-col"
                     data-claude-state={status?.claude.state ?? "connecting"}
                   >
                     <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
