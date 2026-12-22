@@ -36,7 +36,11 @@ import { AskNoteMenu } from "./ask-note-menu.tsx";
 import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
-import { useColumnWindowScope, useDetachedColumns } from "./column-window.tsx";
+import {
+  NotePopoutButton,
+  useColumnWindowScope,
+  useDetachedColumns,
+} from "./column-window.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { NewNoteForm } from "./new-note-form.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
@@ -786,6 +790,7 @@ export const WikiView = ({
               {openNoteListButton}
               <div className="flex-1" />
               {askMenu}
+              <NotePopoutButton />
               {controls}
             </div>
           )}
@@ -822,6 +827,7 @@ export const WikiView = ({
             <Trash2 className="size-3.5" />
           </Button>
           {askMenu}
+          <NotePopoutButton />
           <NoteModes
             editing={false}
             toggle={(fromPalette) => {
@@ -1030,6 +1036,7 @@ export const WikiView = ({
           return {
             key: column.key,
             windowTitle: labelOf(column),
+            sideChatPopout: column.kind === "chat",
             position: position < 0 ? undefined : position,
             origin: column.origin,
             paths:

@@ -565,6 +565,8 @@ export const TaskOverview = ({
           );
           return {
             key: column.key,
+            windowTitle: column.kind === "chat" ? column.title : undefined,
+            sideChatPopout: column.kind === "chat",
             position: position < 0 ? undefined : position,
             origin: column.origin,
             node:

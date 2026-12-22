@@ -82,8 +82,32 @@ test("タスク限定ノートとスレッド限定ノートをサイドパネ�
   await expect(pane).toContainText("タスク限定ノート");
   await expect(pane).toContainText("初期のタスク限定本文です。");
 
+  // ノートのポップアウトは、質問と表示モードと同じ操作列から起動する（#1000）。
+  const popout = pane.getByRole("button", { name: "別ウィンドウで開く" });
+  const actions = popout.locator("..");
+  await expect(
+    actions.getByRole("group", { name: "ノートの表示モード" }),
+  ).toBeVisible();
+  await expect(
+    actions.getByRole("button", { name: "このノートについて質問" }),
+  ).toBeVisible();
+  const [noteWindow] = await Promise.all([
+    page.waitForEvent("popup"),
+    popout.click(),
+  ]);
+  await expect(
+    noteWindow.getByText("初期のタスク限定本文です。"),
+  ).toBeVisible();
+  await noteWindow
+    .getByRole("button", { name: "元のウィンドウに戻す" })
+    .click();
+  await expect.poll(() => noteWindow.isClosed()).toBe(true);
+
   // 閲覧に戻る前に自動保存される
   await pane.getByRole("button", { name: "編集", exact: true }).click();
+  await expect(
+    actions.getByRole("group", { name: "ノートの表示モード" }),
+  ).toBeVisible();
   const bodyEditor = pane.getByRole("textbox", { name: "本文（Markdown）" });
   await expect(bodyEditor).toHaveValue("初期のタスク限定本文です。");
   // 更新を保留して応答速度に依存せず保存中の表示を確認する（#973）。
