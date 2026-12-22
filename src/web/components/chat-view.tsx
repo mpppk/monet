@@ -4719,7 +4719,8 @@ export const ChatView = ({
                 : undefined
             }
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
-            slashCommands={slashCommands}
+            slashCommands={slashCommands.items}
+            slashCommandsLoading={slashCommands.loading}
             gemini={gemini}
             geminiApi={api}
             onGemini={async (input) => {

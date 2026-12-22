@@ -99,6 +99,7 @@ export const Composer = ({
   onDraftChange,
   draftKey,
   slashCommands = EMPTY_SLASH_COMMANDS,
+  slashCommandsLoading = false,
   slashMenuPlacement = "above",
   localCommand,
   quoteBatch,
@@ -169,6 +170,7 @@ export const Composer = ({
     | undefined;
   /** 先頭 `/` で補完するスラッシュコマンド候補（#404）。 */
   slashCommands?: readonly AgentSlashCommand[] | undefined;
+  slashCommandsLoading?: boolean | undefined;
   /** スラッシュコマンド候補ポップアップを開く向き。 */
   slashMenuPlacement?: "above" | "below" | undefined;
   /** 入力欄で設定を変えるコマンド。会話には送らず、結果を入力欄で伝える。 */
@@ -273,11 +275,13 @@ export const Composer = ({
           ),
           localCommand,
         ];
+  const slashLoading = slashQuery !== null && slashCommandsLoading;
   const slashCandidates =
-    slashQuery === null
+    slashQuery === null || slashLoading
       ? EMPTY_SLASH_COMMANDS
       : filterSlashCommands(commands, slashQuery.query);
-  const slashOpen = slashQuery !== null && slashCandidates.length > 0;
+  const slashOpen =
+    slashQuery !== null && (slashLoading || slashCandidates.length > 0);
   const safeActiveIndex =
     slashCandidates.length === 0
       ? 0
@@ -522,6 +526,29 @@ export const Composer = ({
     // IME 変換中は補完の確定も送信もしない（#404）
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (slashOpen) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSlashDismissed(true);
+        return;
+      }
+      // 取得中の / 入力を Enter で誤送信せず、候補が届くまで入力を保持する。
+      // Esc やコマンドの後の空白で通常入力に戻れる。
+      if (slashLoading) {
+        if (
+          event.key === "ArrowDown" ||
+          event.key === "ArrowUp" ||
+          event.key === "Tab" ||
+          (event.key === "Enter" &&
+            !event.shiftKey &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey)
+        ) {
+          event.preventDefault();
+          return;
+        }
+      }
       if (event.key === "ArrowDown") {
         event.preventDefault();
         setSlashActiveIndex((i) => (i + 1) % slashCandidates.length);
@@ -532,12 +559,6 @@ export const Composer = ({
         setSlashActiveIndex(
           (i) => (i - 1 + slashCandidates.length) % slashCandidates.length,
         );
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setSlashDismissed(true);
         return;
       }
       if (
@@ -618,6 +639,7 @@ export const Composer = ({
           id={slashListboxId}
           role="listbox"
           aria-label="スラッシュコマンドの候補"
+          aria-busy={slashLoading}
           className={cn(
             "absolute right-0 left-0 z-30 max-h-60 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-md",
             slashMenuPlacement === "below"
@@ -625,6 +647,11 @@ export const Composer = ({
               : "bottom-full mb-1.5",
           )}
         >
+          {slashLoading && (
+            <p className="px-2.5 py-1.5 text-muted-foreground text-sm">
+              コマンド候補を読み込み中…
+            </p>
+          )}
           {slashCandidates.map((command, index) => {
             const active = index === safeActiveIndex;
             return (
@@ -824,10 +851,17 @@ export const Composer = ({
           placeholder={queue ? "メッセージを予約" : "メッセージを入力"}
           aria-label={messageLabel}
           aria-describedby={hintId}
-          aria-autocomplete={commands.length > 0 ? "list" : undefined}
+          aria-autocomplete={
+            !gemini && (slashCommandsLoading || commands.length > 0)
+              ? "list"
+              : undefined
+          }
+          aria-busy={!gemini && slashCommandsLoading}
           aria-controls={slashOpen ? slashListboxId : undefined}
           aria-activedescendant={
-            slashOpen ? `${slashListboxId}-${safeActiveIndex}` : undefined
+            slashOpen && slashCandidates.length > 0
+              ? `${slashListboxId}-${safeActiveIndex}`
+              : undefined
           }
           rows={1}
           value={input}

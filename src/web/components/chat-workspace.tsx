@@ -517,7 +517,8 @@ export const SideChat = ({
               busy={false}
               pending={creating}
               messageLabel="サイドチャットのメッセージ"
-              slashCommands={draftSlashCommands}
+              slashCommands={draftSlashCommands.items}
+              slashCommandsLoading={draftSlashCommands.loading}
               // 会話を作る前の書きかけも、同じ引用・ノートに戻ったら出す（#490）
               draftKey={
                 wiki !== undefined
