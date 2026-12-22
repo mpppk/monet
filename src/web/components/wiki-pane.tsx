@@ -902,30 +902,6 @@ export const WikiPane = ({
         {askActions !== undefined && hasAskNoteActions(askActions) && (
           <AskNoteMenu actions={askActions} />
         )}
-        {!editing &&
-          state.status === "ready" &&
-          (taskId !== null || chatId !== undefined) && (
-            <NoteRelationGraph
-              key={pageId}
-              api={api}
-              noteId={state.page.id}
-              title={state.page.title}
-              taskId={taskId ?? undefined}
-              chatId={chatId}
-              environmentWiki={
-                environmentWiki || pageWikiKind === "environment"
-              }
-              selectionRequest={
-                graphSelection?.pageId === pageId ? graphSelection : undefined
-              }
-              onUpdated={() => {
-                void refreshPages();
-                void api.wiki
-                  .get({ id: pageId })
-                  .then((page) => setState({ status: "ready", page }));
-              }}
-            />
-          )}
         <NotePopoutButton />
         {editable &&
           (controls ?? (
@@ -966,6 +942,27 @@ export const WikiPane = ({
         }
       }}
     >
+      {state.status === "ready" &&
+        (taskId !== null || chatId !== undefined) && (
+          <NoteRelationGraph
+            key={pageId}
+            api={api}
+            noteId={state.page.id}
+            title={state.page.title}
+            taskId={taskId ?? undefined}
+            chatId={chatId}
+            environmentWiki={environmentWiki || pageWikiKind === "environment"}
+            selectionRequest={
+              graphSelection?.pageId === pageId ? graphSelection : undefined
+            }
+            onUpdated={() => {
+              void refreshPages();
+              void api.wiki
+                .get({ id: pageId })
+                .then((page) => setState({ status: "ready", page }));
+            }}
+          />
+        )}
       {editing && state.status === "ready" ? (
         <ExistingNoteEditor
           compact
