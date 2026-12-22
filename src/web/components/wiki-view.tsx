@@ -285,7 +285,6 @@ export const WikiView = ({
   graphOpen,
   graphGroups,
   onOpenGraph,
-  onCloseGraph,
   onOpenGraphConversation,
   api,
   pages,
@@ -361,7 +360,6 @@ export const WikiView = ({
   graphOpen?: boolean | undefined;
   graphGroups: readonly ChatGroup[];
   onOpenGraph: () => void;
-  onCloseGraph: () => void;
   onOpenGraphConversation: (chatId: string, messageId?: string) => void;
   onOpenAnswer?: (chatId: string, messageId?: string) => void;
 }) => {
@@ -1487,7 +1485,6 @@ export const WikiView = ({
             page={page}
             groups={graphGroups}
             api={api}
-            onClose={onCloseGraph}
             onOpen={onOpenGraphConversation}
             columns={graphColumns}
             current={

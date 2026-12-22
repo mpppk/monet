@@ -892,12 +892,12 @@ export const ThreadFilterPanel = ({
 
   return (
     // パネルは左ペイン上部のアイコン列（relative）の下に出す
-    <div ref={rootRef}>
+    <div ref={rootRef} className="flex items-center">
       <Button
         ref={triggerRef}
         variant={open ? "secondary" : "ghost"}
         size="icon"
-        className="relative"
+        className="relative size-7"
         aria-label={label}
         title={label}
         aria-haspopup="dialog"
@@ -918,7 +918,7 @@ export const ThreadFilterPanel = ({
           <span
             aria-hidden
             data-testid="filter-dot"
-            className="absolute top-1.5 right-1.5 size-2 rounded-full bg-sky-500 ring-2 ring-sidebar"
+            className="absolute top-1 right-1 size-2 rounded-full bg-sky-500 ring-2 ring-sidebar"
           />
         )}
       </Button>
