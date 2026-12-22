@@ -10,6 +10,7 @@ import {
 } from "react";
 import { modelSupportsFastMode } from "../../chat/chat-defaults.ts";
 import type { Effort } from "../../chat/chat-service.ts";
+import { claudeFastModel } from "../../chat/fast-mode.ts";
 import { cn } from "../lib/utils.ts";
 
 export const EFFORT_LABELS: Record<Effort, string> = {
@@ -78,12 +79,13 @@ export type ModelSelection = {
   fastMode?: boolean;
 };
 
-/** 送信に使うモデル・effort・（Codex の）Fast モードを選ぶ。選択肢はモデルが対応するものだけ出す。 */
+/** 送信に使うモデル・effort・Fast モードを選ぶ。選択肢はモデルが対応するものだけ出す。 */
 export const ModelPicker = ({
   models,
   model,
   effort,
   showFastMode = false,
+  claudeFastMode = false,
   fastMode = false,
   disabled,
   onChange,
@@ -93,13 +95,20 @@ export const ModelPicker = ({
   effort: Effort | null;
   /** Codex の Fast モード切り替えを表示するか。 */
   showFastMode?: boolean;
+  /** Claudeの明示対応モデルでのみFastを提供する。 */
+  claudeFastMode?: boolean;
   fastMode?: boolean;
   disabled?: boolean;
-  onChange: (next: ModelSelection) => void;
+  onChange: (
+    next: ModelSelection,
+    changed: "model" | "effort" | "fastMode",
+  ) => void;
 }) => {
   const selected = models.find((m) => m.value === model);
   const efforts = effortsOf(selected);
-  const canFastMode = showFastMode && modelSupportsFastMode(selected);
+  const canFastMode = claudeFastMode
+    ? claudeFastModel(selected) !== undefined
+    : showFastMode && modelSupportsFastMode(selected);
   const effectiveFastMode = canFastMode && fastMode;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -110,18 +119,24 @@ export const ModelPicker = ({
         onSelect={(value) => {
           const nextModel = models.find((m) => m.value === value);
           const nextEfforts = effortsOf(nextModel);
-          onChange({
-            model: value,
-            // 新しいモデルが今の effort に対応していなければ既定に戻す
-            effort:
-              effort !== null && nextEfforts.includes(effort) ? effort : null,
-            ...(showFastMode
-              ? {
-                  // 新しいモデルが Fast モード非対応ならオフに戻す
-                  fastMode: modelSupportsFastMode(nextModel) ? fastMode : false,
-                }
-              : {}),
-          });
+          onChange(
+            {
+              model: value,
+              // 新しいモデルが今の effort に対応していなければ既定に戻す
+              effort:
+                effort !== null && nextEfforts.includes(effort) ? effort : null,
+              ...(showFastMode || claudeFastMode
+                ? {
+                    // 新しいモデルが Fast モード非対応ならオフに戻す
+                    fastMode:
+                      !claudeFastMode && modelSupportsFastMode(nextModel)
+                        ? fastMode
+                        : false,
+                  }
+                : {}),
+            },
+            "model",
+          );
         }}
       />
       {efforts.length > 0 && (
@@ -131,14 +146,19 @@ export const ModelPicker = ({
           value={effort ?? ""}
           disabled={disabled}
           onChange={(event) =>
-            onChange({
-              model,
-              effort:
-                event.target.value === ""
-                  ? null
-                  : (event.target.value as Effort),
-              ...(showFastMode ? { fastMode: effectiveFastMode } : {}),
-            })
+            onChange(
+              {
+                model,
+                effort:
+                  event.target.value === ""
+                    ? null
+                    : (event.target.value as Effort),
+                ...(showFastMode || claudeFastMode
+                  ? { fastMode: effectiveFastMode }
+                  : {}),
+              },
+              "effort",
+            )
           }
         >
           <option value="">effort: 既定</option>
@@ -149,6 +169,11 @@ export const ModelPicker = ({
           ))}
         </select>
       )}
+      {canFastMode && claudeFastMode && (
+        <span className="text-amber-700 text-xs dark:text-amber-300">
+          Fast は通常枠外の追加クレジットを消費します
+        </span>
+      )}
       {canFastMode && (
         <button
           type="button"
@@ -156,9 +181,11 @@ export const ModelPicker = ({
           aria-checked={effectiveFastMode}
           aria-label="Fast モード"
           title={
-            effectiveFastMode
-              ? "Fast モード: オン（より速く回答します。利用枠の消費が増えます）"
-              : "Fast モード: オフ（クリックでオンにします）"
+            claudeFastMode
+              ? "Claude Fast: 通常利用枠とは別の追加クレジットを消費します"
+              : effectiveFastMode
+                ? "Fast モード: オン（より速く回答します。利用枠の消費が増えます）"
+                : "Fast モード: オフ（クリックでオンにします）"
           }
           disabled={disabled}
           data-fast-mode={effectiveFastMode ? "on" : "off"}
@@ -169,11 +196,14 @@ export const ModelPicker = ({
               : "bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
           )}
           onClick={() =>
-            onChange({
-              model,
-              effort,
-              fastMode: !effectiveFastMode,
-            })
+            onChange(
+              {
+                model,
+                effort,
+                fastMode: !effectiveFastMode,
+              },
+              "fastMode",
+            )
           }
         >
           <Zap className="size-3.5 shrink-0" aria-hidden />

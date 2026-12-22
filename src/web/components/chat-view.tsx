@@ -46,12 +46,14 @@ import {
   mergeReceiptOf,
   sideReceiptKey,
 } from "../../chat/branch-summary.ts";
+import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
 import { linkCitations } from "../../chat/citations.ts";
 import {
   CLAUDE_WORK_PLAN_TOOLS,
   claudeWorkPlanOf,
 } from "../../chat/claude-work-plan.ts";
+import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import { geminiHistory } from "../../chat/gemini-context.ts";
 import { geminiQuestionOf } from "../../chat/gemini-question.ts";
 import {
@@ -1014,6 +1016,25 @@ const MessageView = ({
                   {message.metadata?.aborted === true && "・中断"}
                 </p>
               )}
+              {message.metadata?.claudeFastRequested === true && (
+                <p
+                  data-claude-fast-status
+                  className="text-muted-foreground text-xs"
+                >
+                  {message.metadata.claudeCode?.fastModeState === "on"
+                    ? "Fast モード: SDKでオン"
+                    : message.metadata.claudeCode?.fastModeState === "cooldown"
+                      ? "Fast モード: レート制限により一時停止"
+                      : message.metadata.claudeCode?.fastModeState === "off" ||
+                          message.metadata.claudeCode
+                            ?.fastModeDisabledReason !== undefined
+                        ? "Fast モード: 利用不可、標準速度"
+                        : "Fast モードを指定しました（実際の状態は未確認）"}
+                  {message.metadata.claudeCode?.fastModeDisabledReason !==
+                    undefined &&
+                    `（${message.metadata.claudeCode.fastModeDisabledReason}）`}
+                </p>
+              )}
               {isLast &&
                 canAct &&
                 !hasSteering &&
@@ -1680,11 +1701,12 @@ export const ChatView = ({
           chatDefaults.defaults,
           models,
           chatDefaults.agentDefaults,
+          chatDefaults.modelEfforts,
         )
       : {
           model: chat.model,
           effort: (chat.effort as Effort | null) ?? null,
-          fastMode: chat.agent === "codex" && chat.fastMode,
+          fastMode: isFastModeAgent(chat.agent) && chat.fastMode,
         },
   );
   /** この会話で利用者がモデルか effort を選んだか。選んだら初期値で上書きしない。 */
@@ -1810,6 +1832,8 @@ export const ChatView = ({
     resume: true,
     onFinish: ({ message, isAbort, isError }) => {
       onActivity?.();
+      if (message.metadata?.teleport)
+        setTimeout(() => void syncFromServerRef.current(), 200);
       // 中断・エラーで終わった回答は、作業の経過を畳まない（#300。保存後は metadata で分かる）
       if ((isAbort || isError) && message.role === "assistant") {
         setInterrupted((current) => new Set(current).add(message.id));
@@ -1872,8 +1896,21 @@ export const ChatView = ({
   const unsent = messages.every((m) => geminiQuestionOf(m));
   useEffect(() => {
     if (!fresh || !unsent || pickedSettings.current) return;
-    if (agent !== "claude-code" && chatDefaults.agentDefaults?.agent !== agent)
+    if (
+      agent !== "claude-code" &&
+      chatDefaults.agentDefaults?.agent !== agent
+    ) {
+      setSettings((current) => {
+        const next = withRememberedEffort(
+          current,
+          agent,
+          modelsOfAgent(agents, agent, models),
+          chatDefaults.modelEfforts,
+        );
+        return current.effort === next.effort ? current : next;
+      });
       return;
+    }
     setSettings(
       firstSettingsOfAgent(
         agents,
@@ -1881,6 +1918,7 @@ export const ChatView = ({
         chatDefaults.defaults,
         models,
         chatDefaults.agentDefaults,
+        chatDefaults.modelEfforts,
       ),
     );
   }, [
@@ -1888,6 +1926,7 @@ export const ChatView = ({
     unsent,
     chatDefaults.defaults,
     chatDefaults.agentDefaults,
+    chatDefaults.modelEfforts,
     agents,
     models,
     agent,
@@ -1917,7 +1956,7 @@ export const ChatView = ({
     setSettings({
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
-      fastMode: chat.agent === "codex" && chat.fastMode,
+      fastMode: isFastModeAgent(chat.agent) && chat.fastMode,
     });
   }, [fresh, chat.agent, chat.model, chat.effort, chat.fastMode]);
   const [switchingAgent, setSwitchingAgent] = useState(false);
@@ -1941,6 +1980,7 @@ export const ChatView = ({
       chatDefaults.defaults,
       models,
       chatDefaults.agentDefaults,
+      chatDefaults.modelEfforts,
     );
     setSwitchingAgent(true);
     setAgentError(undefined);
@@ -2037,17 +2077,25 @@ export const ChatView = ({
   const hasSideBranches = branches.some(
     (branch) => branch.parentId === chat.id,
   );
+  const summarizing = messages.some(
+    (message, index) =>
+      index >= chat.inheritedCount &&
+      branchSummaryOf(message.parts)?.summaryState === "pending",
+  );
   const latestSideReceipt = messages.findLast(
     (message) => branchSummaryOf(message.parts)?.sideChat !== undefined,
   )?.id;
   useEffect(() => {
-    if (busy || !hasSideBranches) return;
+    if (busy || (!hasSideBranches && !summarizing)) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
       try {
         const latest = await api.chats.latestSideChatReceipt({ id: chat.id });
-        if (active && latest !== null && latest !== latestSideReceipt) {
+        if (
+          active &&
+          (summarizing || (latest !== null && latest !== latestSideReceipt))
+        ) {
           await syncFromServerRef.current?.();
         }
       } catch {
@@ -2061,7 +2109,7 @@ export const ChatView = ({
       active = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt]);
+  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt, summarizing]);
   const queueState = queue.state;
   const queueing =
     busy ||
@@ -2414,7 +2462,7 @@ export const ChatView = ({
         message: { id: crypto.randomUUID(), role: "user", parts },
         model,
         ...(effort === undefined ? {} : { effort }),
-        ...(agent === "codex" ? { fastMode } : {}),
+        ...(isFastModeAgent(agent) ? { fastMode } : {}),
         ...(side ? { selectBranch: false, sideDelivery: true } : {}),
       });
       cancelBranch();
@@ -2542,7 +2590,7 @@ export const ChatView = ({
         },
         model,
         ...(effort === undefined ? {} : { effort }),
-        ...(agent === "codex" ? { fastMode } : {}),
+        ...(isFastModeAgent(agent) ? { fastMode } : {}),
       });
       // メインの会話と現在地（HEAD）はそのまま。回答はサイドチャットに出す
       options.onSent?.();
@@ -3048,6 +3096,18 @@ export const ChatView = ({
     return (
       <BranchSummaryItem
         data={data}
+        inherited={index < inheritedCount}
+        onRetry={
+          source && !branchFrom && !busy && index >= inheritedCount
+            ? async () => {
+                await api.chats.retrySideSummary({
+                  id: chat.id,
+                  messageId: message.id,
+                });
+                await syncFromServerRef.current?.();
+              }
+            : undefined
+        }
         onIncludeChange={
           data.sideChat === undefined || branchFrom !== undefined || busy
             ? undefined
@@ -3057,19 +3117,21 @@ export const ChatView = ({
                   messageId: message.id,
                   includeInContext,
                 });
-                const changed = {
-                  ...message,
-                  parts: [
-                    {
-                      type: "data-branch-summary" as const,
-                      data: { ...data, includeInContext },
-                    },
-                  ],
-                };
                 setMessages((current) =>
-                  current.map((item) =>
-                    item.id === message.id ? changed : item,
-                  ),
+                  current.map((item) => {
+                    if (item.id !== message.id) return item;
+                    const latest = branchSummaryOf(item.parts);
+                    if (!latest) return item;
+                    return {
+                      ...item,
+                      parts: [
+                        {
+                          type: "data-branch-summary" as const,
+                          data: { ...latest, includeInContext },
+                        },
+                      ],
+                    };
+                  }),
                 );
               }
         }
@@ -4458,24 +4520,38 @@ export const ChatView = ({
                     model={settings.model}
                     effort={settings.effort}
                     showFastMode={agent === "codex"}
+                    claudeFastMode={agent === "claude-code"}
                     fastMode={settings.fastMode}
                     disabled={busy || switchingAgent}
-                    onChange={(next) => {
+                    onChange={(next, changed) => {
                       const updated: AgentRunSettings = {
                         model: next.model,
                         effort: next.effort,
-                        fastMode:
-                          agent === "codex"
-                            ? (next.fastMode ?? settings.fastMode)
-                            : false,
+                        fastMode: isFastModeAgent(agent)
+                          ? (next.fastMode ?? settings.fastMode)
+                          : false,
                       };
                       pickedSettings.current = true;
-                      setSettings(updated);
-                      // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                      if (agent === "claude-code") {
+                      const resolved =
+                        changed === "model"
+                          ? withRememberedEffort(
+                              updated,
+                              agent,
+                              agentModels,
+                              chatDefaults.modelEfforts,
+                            )
+                          : updated;
+                      setSettings(resolved);
+                      if (changed === "effort")
+                        chatDefaults.chooseEffort({
+                          agent,
+                          model: resolved.model,
+                          effort: resolved.effort,
+                        });
+                      if (agent === "claude-code" && changed !== "fastMode") {
                         chatDefaults.choose({
-                          model: updated.model,
-                          effort: updated.effort,
+                          model: resolved.model,
+                          effort: resolved.effort,
                         });
                       }
                     }}

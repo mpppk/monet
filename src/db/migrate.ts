@@ -210,8 +210,10 @@ import proposals from "./migrations/0076_case_proposals.sql" with {
 import relationGraphs from "./migrations/0077_note_relation_graphs.sql" with {
   type: "text",
 };
-
 import noteMerge from "./migrations/0078_note_merge.sql" with { type: "text" };
+import noteSections from "./migrations/0079_note_sections.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -309,6 +311,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0076_case_proposals", sql: proposals },
   { name: "0077_note_relation_graphs", sql: relationGraphs },
   { name: "0078_note_merge", sql: noteMerge },
+  { name: "0079_note_sections", sql: noteSections },
 ];
 
 /**

@@ -76,6 +76,8 @@ export type ClaudeCodeProviderSettings = {
 export type ClaudeCodeCallOptions = {
   /** resume するセッション ID。無ければ新規セッション。 */
   sessionId?: string;
+  /** クラウドから最初の質問とともに取り込む ID。 */
+  teleport?: string;
   /** 再生成・編集で巻き戻す地点（直前のターンの最後の assistant uuid）。 */
   resumeSessionAt?: string;
   /** true なら resume 時に新しいセッションへ分岐する。 */
@@ -89,7 +91,7 @@ export type ClaudeCodeCallOptions = {
   cwd?: string;
   /** 作業ディレクトリのほかに Claude Code が扱えるディレクトリ（--add-dir）。 */
   additionalDirectories?: string[];
-  /** Codex の Fast モード。true で Fast、false で標準を明示指定する。未指定は Codex の設定に従う。 */
+  /** Fast モード。Claude は未指定でも標準、Codex は未指定ならCodexの設定に従う。 */
   fastMode?: boolean;
 };
 

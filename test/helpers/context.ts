@@ -95,6 +95,7 @@ export const TEST_AGENTS: AgentStatuses = {
 export const createTestContext = (
   options: {
     query?: QueryFunction;
+    claudeModels?: import("@anthropic-ai/claude-agent-sdk").ModelInfo[];
     steering?: boolean;
     maxConcurrent?: number;
     /** タグの自動割り当てのモデル呼び出し。指定するとタスクの作成後に割り当てる（#361）。 */
@@ -123,12 +124,15 @@ export const createTestContext = (
     taskContext?: boolean;
     /** 回答のあとにコンテキストの使用量を取る（#245）。既定では取らない。 */
     contextUsage?: boolean;
+    sessionReader?: import("../../src/claude/sessions.ts").SessionReader;
+    prepareTeleportCheckout?: RouterContext["prepareTeleportCheckout"];
     /** 回答が正常に終わって保存されたとき（#264）。 */
     onAnswerSaved?: (event: { chatId: string; messageId: string }) => void;
     /** Claude Code 以外の AI の状態（#265）。既定では Codex を使え、Copilot は未導入。 */
     agents?: AgentStatuses;
     /** 分岐のマージの要約のモデル呼び出し（#481）。省略すると、呼ばれたら失敗する。 */
     summarizeBranch?: (prompt: string) => Promise<string>;
+    databasePath?: string;
     /** スレッドのタイトルの付け直しのモデル呼び出し（#547）。省略すると、呼ばれたら失敗する。 */
     generateThreadTitle?: (prompt: string) => Promise<string>;
     /** タスクの推奨アクションのモデル呼び出し（#437・#483）。省略すると推奨アクションを使わない。 */
@@ -139,7 +143,7 @@ export const createTestContext = (
     onStreamError?: (error: unknown) => void;
   } = {},
 ) => {
-  const opened = openDatabase(":memory:");
+  const opened = openDatabase(options.databasePath ?? ":memory:");
   if (Result.isFailure(opened)) {
     throw opened.error;
   }
@@ -215,12 +219,16 @@ export const createTestContext = (
   // ローカルの Claude Code セッションの代わり（#244・#724）
   const sessions = createFakeSessions(chats);
   const chatService = createChatService({
+    claudeModels: () => options.claudeModels ?? [],
+    ...(options.summarizeBranch
+      ? { summarizeSideAnswer: options.summarizeBranch }
+      : {}),
     chats,
     registry,
     ...(options.steering === true ? { queue } : {}),
     approvals,
     onAnswerUsage: usageRecorder.recordAnswer,
-    sessionReader: sessions.reader,
+    sessionReader: options.sessionReader ?? sessions.reader,
     // Codex の会話も、差し替えた query() で答える（AI ごとの違いは provider のテストで確かめる）
     languageModel: (
       modelId,
@@ -346,7 +354,7 @@ export const createTestContext = (
       version: async () => "2.1.330",
       probe: async () =>
         Result.succeed({
-          models: [
+          models: options.claudeModels ?? [
             {
               value: "default",
               displayName: "Default",
@@ -360,6 +368,9 @@ export const createTestContext = (
     },
   );
   const context: RouterContext = {
+    ...(options.prepareTeleportCheckout === undefined
+      ? {}
+      : { prepareTeleportCheckout: options.prepareTeleportCheckout }),
     chats,
     tasks,
     environments,

@@ -86,6 +86,7 @@ import type { NewTaskInput } from "./components/task-dialogs.tsx";
 import { ArchivedTaskList, TaskList } from "./components/task-list.tsx";
 import { TaskOverview } from "./components/task-overview.tsx";
 import { TaskStatusDialog } from "./components/task-status-dialog.tsx";
+import { TeleportDialog } from "./components/teleport-dialog.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { UsageDialog } from "./components/usage-dialog.tsx";
 import { WikiView } from "./components/wiki-view.tsx";
@@ -437,6 +438,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const chatDefaults = useChatDefaultsState(api);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [teleportOpen, setTeleportOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [routineId, setRoutineId] = useState<string>();
@@ -1193,6 +1195,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         chatDefaults.defaults,
         models,
         chatDefaults.agentDefaults,
+        chatDefaults.modelEfforts,
       ),
     });
     await refreshChats();
@@ -1623,6 +1626,13 @@ export const App = ({ api }: { api: ApiClient }) => {
       run: () => {
         void newChat(taskId).then(setFocusComposerOf);
       },
+    },
+    {
+      id: "teleport-claude-cloud",
+      label: "Claudeのクラウドセッションを取り込む",
+      keywords: ["claude", "cloud", "teleport", "クラウド", "取り込み"],
+      icon: <ExternalLink />,
+      run: () => setTeleportOpen(true),
     },
     {
       id: "recent-threads",
@@ -2850,6 +2860,17 @@ export const App = ({ api }: { api: ApiClient }) => {
                     <X />
                   </Button>
                 </div>
+              )}
+              {teleportOpen && (
+                <TeleportDialog
+                  api={api}
+                  open={teleportOpen}
+                  environments={environments}
+                  onClose={() => setTeleportOpen(false)}
+                  onImported={(chatId) => {
+                    void refreshChats().then(() => select(chatId));
+                  }}
+                />
               )}
               <RoutinesDialog
                 api={api}

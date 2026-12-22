@@ -51,6 +51,7 @@ import {
 } from "./chat/evaluation-selection.ts";
 import type { EvaluationToolDefinition } from "./chat/evaluation-tool-definitions.ts";
 import { evaluatorConfig } from "./chat/evaluator-config.ts";
+import { claudeFastModelOf } from "./chat/fast-mode.ts";
 import {
   geminiMessage,
   geminiQuestionOf,
@@ -69,6 +70,7 @@ import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
+import { cloudSessionId, type TeleportCheckout } from "./claude/teleport.ts";
 import type { AutoBackupService } from "./db/backup.ts";
 import {
   type ChatRepository,
@@ -208,6 +210,7 @@ import {
 } from "./wiki/page-generation.ts";
 import { graphItems, graphSourceSchema } from "./wiki/relation-graph.ts";
 import type { RelationGraphService } from "./wiki/relation-graph-service.ts";
+import { noteHeadings } from "./wiki/sections.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
 import { type SessionWikiNote, wikiUsesOf } from "./wiki/usage.ts";
 
@@ -256,6 +259,7 @@ export type RouterContext = {
   wiki: WikiRepository;
   relationGraphs?: RelationGraphService | undefined;
   chatService: ChatService;
+  prepareTeleportCheckout?: TeleportCheckout;
   autoCompaction?: AutoCompactionScheduler | undefined;
   approvals: ApprovalBroker;
   claude: ClaudeStatusHolder;
@@ -378,6 +382,23 @@ const requireAgent = (
               "\n",
             ),
     }),
+  );
+};
+
+/** 会話の生成前に保存するFast設定も、Claudeの明示的対応モデルだけを許可する。 */
+const initialFastMode = (
+  context: RouterContext,
+  agent: AgentId | undefined,
+  model: string | undefined,
+  requested: boolean,
+): boolean => {
+  if (!requested) return false;
+  if (agent === "codex") return true;
+  if (agent !== undefined && agent !== "claude-code") return false;
+  const status = context.claude.get();
+  return (
+    status.state === "ready" &&
+    claudeFastModelOf(status.models, model ?? "default") !== undefined
   );
 };
 
@@ -1327,6 +1348,12 @@ export type WikiPageDto = Pick<
   scope: WikiScope;
   /** このノートへ転送される旧ノートID。 */
   redirectedPageIds?: string[];
+  sections?: import("./wiki/sections.ts").SectionState[];
+  redirectedSections?: {
+    pageId: string;
+    anchor: string;
+    targetAnchor: string;
+  }[];
   /** 通常 Wiki のときの種別（環境の Wiki / タスク限定 Wiki。#550）。 */
   wikiKind?: WikiKind | undefined;
 };
@@ -1336,6 +1363,11 @@ const toWikiPageDto = (
     scope?: WikiScope;
     wikiKind?: WikiKind | undefined;
     redirectedPageIds?: string[];
+    redirectedSections?: {
+      pageId: string;
+      anchor: string;
+      targetAnchor: string;
+    }[];
   },
   scope: WikiScope = row.scope ?? "wiki",
   wikiKind: WikiKind | undefined = row.wikiKind,
@@ -1349,6 +1381,22 @@ const toWikiPageDto = (
   sourceChatId: row.sourceChatId,
   sourceMessageId: row.sourceMessageId,
   updatedAt: row.updatedAt,
+  ...(row.sections.length || /^#{1,6}\s|\n#{1,6}\s|\n[=-]+/m.test(row.body)
+    ? {
+        sections: noteHeadings(row.body, row.id, row.sections).map(
+          ({
+            start: _start,
+            end: _end,
+            signature: _signature,
+            rawTitle: _rawTitle,
+            ...h
+          }) => h,
+        ),
+      }
+    : {}),
+  ...(row.redirectedSections?.length
+    ? { redirectedSections: row.redirectedSections }
+    : {}),
   ...(row.redirectedPageIds === undefined
     ? {}
     : { redirectedPageIds: row.redirectedPageIds }),
@@ -3702,6 +3750,19 @@ export const router = {
           ERROR_CODES,
         ),
       ),
+    retrySideSummary: base
+      .input(chatId.extend({ messageId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const accepted = await unwrapForOrpc(
+          context.chatService.retrySideSummary(input.id, input.messageId),
+          ERROR_CODES,
+        );
+        if (!accepted)
+          throw new ORPCError("CONFLICT", {
+            message: "元の回答がないか、すでに再作成されています。",
+          });
+        return { ok: true as const };
+      }),
     setSideChatReceiptIncluded: base
       .input(
         chatId.extend({
@@ -3842,7 +3903,14 @@ export const router = {
                   effort: input.effort,
                   ...(input.fastMode === undefined
                     ? {}
-                    : { fastMode: input.fastMode }),
+                    : {
+                        fastMode: initialFastMode(
+                          context,
+                          input.agent,
+                          input.model,
+                          input.fastMode,
+                        ),
+                      }),
                   ...(input.agent === undefined ? {} : { agent: input.agent }),
                 }),
               ),
@@ -3891,6 +3959,52 @@ export const router = {
         );
         return { chatId: runner.chatId };
       }),
+    teleport: base
+      .input(
+        z.object({
+          environmentId: z.string().min(1),
+          session: z.string().trim().min(1).max(512),
+          question: z.string().trim().min(1).max(100000),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const teleport = cloudSessionId(input.session);
+        if (!teleport)
+          throw new ORPCError("BAD_REQUEST", {
+            message:
+              "Claude Code のクラウドセッション URL または ID を入力してください。",
+          });
+        const environment = await unwrapForOrpc(
+          context.environments.getEnvironment(input.environmentId),
+          ERROR_CODES,
+        );
+        const cwd = environment.directories[0];
+        if (!cwd)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "環境に Git リポジトリのディレクトリを設定してください。",
+          });
+        if (!context.prepareTeleportCheckout)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "この環境ではクラウドセッションを取り込めません。",
+          });
+        const prepared = await context.prepareTeleportCheckout(cwd);
+        if (Result.isFailure(prepared))
+          throw new ORPCError("BAD_REQUEST", {
+            message: prepared.error.message,
+          });
+        const runner = await unwrapForOrpc(
+          context.chatService.startTeleport({
+            chatId: crypto.randomUUID(),
+            questionId: crypto.randomUUID(),
+            environmentId: input.environmentId,
+            cwd: prepared.value,
+            teleport,
+            question: input.question,
+          }),
+          ERROR_CODES,
+        );
+        return { chatId: runner.chatId };
+      }),
     /** 送信の合間に会話に使う AI を変える（#679）。 */
     setAgent: base
       .input(
@@ -3932,7 +4046,14 @@ export const router = {
             effort: input.effort,
             ...(input.fastMode === undefined
               ? {}
-              : { fastMode: input.fastMode }),
+              : {
+                  fastMode: initialFastMode(
+                    context,
+                    input.agent,
+                    input.model,
+                    input.fastMode,
+                  ),
+                }),
           }),
           ERROR_CODES,
         );
@@ -4713,6 +4834,20 @@ export const router = {
         ERROR_CODES,
       );
     }),
+    modelEfforts: base.handler(({ context }) =>
+      unwrapForOrpc(context.preferences.modelEfforts(), ERROR_CODES),
+    ),
+    setModelEffort: base
+      .input(
+        z.object({
+          agent: z.enum(AGENT_IDS),
+          model: sendSettings.model.unwrap(),
+          effort: sendSettings.effort.unwrap(),
+        }),
+      )
+      .handler(({ context, input }) =>
+        unwrapForOrpc(context.preferences.saveModelEffort(input), ERROR_CODES),
+      ),
     /** モデルか effort を利用者が選び直したときに呼ぶ。 */
     setChatDefaults: base
       .input(

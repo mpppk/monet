@@ -1033,3 +1033,157 @@ test("ノートマージのプレビュー・AI案・版競合は保存と独立
     body: "B",
   });
 });
+
+test("セクションの参照索引と rename の一括更新、固定ID、競合拒否（#1039）", async () => {
+  const { client } = await setup();
+  const task = await client.tasks.create({ name: "section-test" });
+  const target = await client.wiki.create({
+    taskId: task.id,
+    title: "対象",
+    aliases: [],
+    body: "# 認証方式\n本文\n# 詳細 {#auth}\n説明",
+  });
+  const source = await client.wiki.create({
+    taskId: task.id,
+    title: "参照元",
+    aliases: [],
+    body: `[認証方式](wiki:${target.id}#認証方式)\n[別の表記](wiki:${target.id}#認証方式)\n[詳細](wiki:${target.id}#auth)`,
+  });
+  const refs = await client.wiki.backlinks({
+    pageId: target.id,
+    taskId: task.id,
+  });
+  expect(
+    refs
+      .find((r) => r.pageId === source.id)
+      ?.sections?.map((s) => [s.anchor, s.count]),
+  ).toEqual([
+    ["認証方式", 2],
+    ["auth", 1],
+  ]);
+  const updated = await client.wiki.update({
+    id: target.id,
+    title: target.title,
+    aliases: [],
+    body: "# 認証の仕組み\n本文\n# 詳細 {#auth}\n説明",
+    expectedUpdatedAt: new Date(target.updatedAt).getTime(),
+  });
+  expect(updated.sections?.[0]?.id).toBe(target.sections?.[0]?.id);
+  expect(updated.sections?.[0]?.aliases).toContain("認証方式");
+  const changed = await client.wiki.get({ id: source.id });
+  expect(changed.body).toContain(encodeURIComponent("認証の仕組み"));
+  expect(changed.body).toContain("[別の表記]");
+  expect(changed.body).toContain("#auth");
+  expect(
+    client.wiki.update({
+      id: source.id,
+      title: source.title,
+      aliases: [],
+      body: "stale",
+      expectedUpdatedAt: new Date(source.updatedAt).getTime(),
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(
+    (await client.wiki.backlinks({ pageId: target.id, taskId: task.id })).find(
+      (r) => r.pageId === source.id,
+    )?.sections?.[0]?.anchor,
+  ).toBe("認証の仕組み");
+  await client.wiki.undo({ taskId: task.id });
+  expect((await client.wiki.get({ id: target.id })).body).toBe(target.body);
+  expect((await client.wiki.get({ id: source.id })).body).toBe(source.body);
+  await client.wiki.undo({ taskId: task.id, redo: true });
+  expect((await client.wiki.get({ id: source.id })).body).toBe(changed.body);
+});
+
+test("限定範囲外のセクションバックリンクや本文を自動更新しない", async () => {
+  const { client } = await setup();
+  const threadA = await client.chats.create({});
+  const threadB = await client.chats.create({});
+  const target = await client.wiki.createScoped({
+    chatId: threadA.id,
+    title: "共有しない",
+    aliases: [],
+    body: "# 見出し\n本文",
+  });
+  const source = await client.wiki.createScoped({
+    chatId: threadB.id,
+    title: "範囲外",
+    aliases: [],
+    body: `[見出し](wiki:${target.id}#見出し)`,
+  });
+  expect(
+    await client.wiki.backlinks({
+      pageId: target.id,
+      taskId: null,
+      sourceChatId: threadA.id,
+    }),
+  ).toEqual([]);
+  const updated = await client.wiki.update({
+    id: target.id,
+    title: target.title,
+    aliases: [],
+    body: "# 新しい見出し\n本文",
+  });
+  expect(updated.sections?.[0]?.aliases).toContain("見出し");
+  expect((await client.wiki.get({ id: source.id })).body).toBe(source.body);
+  await expect(
+    client.wiki.backlinks({
+      pageId: target.id,
+      taskId: null,
+      sourceChatId: threadB.id,
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+});
+
+test("同じタスクの別Wiki参照は旧アンカーで追従し、マージ旧IDも同名セクションを誤解決しない", async () => {
+  const { client } = await setup();
+  const task = await client.tasks.create({ name: "section-linked-scope" });
+  const trigger = await client.chats.create({ taskId: task.id });
+  const target = await client.wiki.create({
+    taskId: task.id,
+    title: "設計",
+    aliases: [],
+    body: "# 元の見出し\n同じ範囲の本文",
+  });
+  const scoped = await client.wiki.createScoped({
+    chatId: trigger.id,
+    title: "限定参照元",
+    aliases: [],
+    body: `[参照](wiki:${target.id}#元の見出し)`,
+  });
+  const updated = await client.wiki.update({
+    id: target.id,
+    title: target.title,
+    aliases: [],
+    body: "# 新しい見出し\n同じ範囲の本文",
+  });
+  expect(updated.sections?.[0]?.aliases).toContain("元の見出し");
+  expect((await client.wiki.get({ id: scoped.id })).body).toBe(scoped.body);
+  expect(
+    (await client.wiki.backlinks({ pageId: target.id, taskId: task.id })).find(
+      (r) => r.pageId === scoped.id,
+    )?.sections?.[0]?.anchor,
+  ).toBe("新しい見出し");
+  const source = await client.wiki.create({
+    taskId: task.id,
+    title: "別設計",
+    aliases: [],
+    body: "# 新しい見出し\n移動元だけの本文",
+  });
+  const plan = await client.wiki.mergePreview({
+    sourceId: source.id,
+    targetId: target.id,
+  });
+  const merged = await client.wiki.merge({
+    sourceId: source.id,
+    targetId: target.id,
+    sourceUpdatedAt: new Date(plan.source.updatedAt).getTime(),
+    targetUpdatedAt: new Date(plan.target.updatedAt).getTime(),
+    body: plan.body,
+  });
+  const link = merged.redirectedSections?.find(
+    (x) => x.pageId === source.id && x.anchor === "新しい見出し",
+  );
+  expect(link?.targetAnchor).toBeDefined();
+  expect(link?.targetAnchor).not.toBe(updated.sections?.[0]?.anchor);
+});

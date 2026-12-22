@@ -458,3 +458,9 @@
 .note-editor-content .ProseMirror-selectednode {
   outline: 2px solid var(--ring);
 }
+
+[data-section-highlighted] {
+  outline: 2px solid var(--primary);
+  outline-offset: 4px;
+  border-radius: 4px;
+}

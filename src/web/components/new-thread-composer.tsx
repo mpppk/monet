@@ -6,6 +6,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { withRememberedEffort } from "../../chat/chat-defaults.ts";
+import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import type { AgentId } from "../../db/schema.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
@@ -71,6 +73,7 @@ export const NewThreadComposer = ({
       chatDefaults.defaults,
       models,
       chatDefaults.agentDefaults,
+      chatDefaults.modelEfforts,
     );
   const [unavailableAgent, setUnavailableAgent] = useState<AgentId>();
   const [sending, setSending] = useState(false);
@@ -130,7 +133,7 @@ export const NewThreadComposer = ({
         },
         model: settings.model,
         effort: settings.effort,
-        ...(agent === "codex" ? { fastMode: settings.fastMode } : {}),
+        ...(isFastModeAgent(agent) ? { fastMode: settings.fastMode } : {}),
       });
     } catch (failure) {
       setError(
@@ -209,23 +212,38 @@ export const NewThreadComposer = ({
                 model={settings.model}
                 effort={settings.effort}
                 showFastMode={agent === "codex"}
+                claudeFastMode={agent === "claude-code"}
                 fastMode={settings.fastMode}
                 disabled={sending}
-                onChange={(next) => {
+                onChange={(next, changed) => {
                   const updated: AgentRunSettings = {
                     model: next.model,
                     effort: next.effort,
-                    fastMode:
-                      agent === "codex"
-                        ? (next.fastMode ?? settings.fastMode)
-                        : false,
+                    fastMode: isFastModeAgent(agent)
+                      ? (next.fastMode ?? settings.fastMode)
+                      : false,
                   };
-                  setPicked(updated);
-                  // 新規スレッドの初期値は Claude Code のモデルだけ覚える
-                  if (agent === "claude-code") {
+                  const resolved =
+                    changed === "model"
+                      ? withRememberedEffort(
+                          updated,
+                          agent,
+                          modelsOfAgent(agents, agent, models),
+                          chatDefaults.modelEfforts,
+                        )
+                      : updated;
+                  setPicked(resolved);
+                  if (changed === "effort")
+                    chatDefaults.chooseEffort({
+                      agent,
+                      model: resolved.model,
+                      effort: resolved.effort,
+                    });
+                  // #164 の Claude Code モデル選択を維持する。
+                  if (agent === "claude-code" && changed !== "fastMode") {
                     chatDefaults.choose({
-                      model: updated.model,
-                      effort: updated.effort,
+                      model: resolved.model,
+                      effort: resolved.effort,
                     });
                   }
                 }}

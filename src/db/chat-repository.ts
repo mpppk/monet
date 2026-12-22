@@ -29,6 +29,7 @@ import {
   branchSummaryOf,
 } from "../chat/branch-summary.ts";
 import type { ChatMessageMetadata } from "../chat/chat-service.ts";
+import { isFastModeAgent } from "../chat/fast-mode.ts";
 import { geminiMessage, geminiQuestionOf } from "../chat/gemini-question.ts";
 import {
   type AnswerQuote,
@@ -236,7 +237,7 @@ export const createChatRepository = (db: Db) => {
       cwd: input.cwd,
       model: input.model ?? "default",
       effort: input.effort ?? null,
-      fastMode: agent === "codex" && input.fastMode === true,
+      fastMode: isFastModeAgent(agent) && input.fastMode === true,
       title: input.title ?? "",
       agent,
       autoCompact: initialAutoCompaction(store, agent),
@@ -610,7 +611,7 @@ export const createChatRepository = (db: Db) => {
                 model: settings.model,
                 effort: settings.effort,
                 fastMode:
-                  settings.agent === "codex" && settings.fastMode === true,
+                  isFastModeAgent(settings.agent) && settings.fastMode === true,
                 sessionId: null,
                 forkSessionId: null,
                 forkFromUuid: null,
@@ -724,7 +725,7 @@ export const createChatRepository = (db: Db) => {
               model: input.model,
               effort: input.effort,
               fastMode:
-                input.parent.agent === "codex" &&
+                isFastModeAgent(input.parent.agent) &&
                 (input.fastMode ?? input.parent.fastMode),
               lastSelectedAt: input.selectBranch ? now : null,
               createdAt: now,
@@ -1182,6 +1183,52 @@ export const createChatRepository = (db: Db) => {
         }),
       ),
 
+    // 結果カード自身を永続キューにする。分岐先の履歴コピーは対象外。
+    pendingSideSummaries: () =>
+      run(() =>
+        db
+          .select({ id: messages.id, chatId: messages.chatId })
+          .from(messages)
+          .where(
+            and(
+              sql`${messages.id} glob 'side-receipt-*'`,
+              sql`json_extract(${messages.parts}, '$[0].data.summaryState') = 'pending'`,
+            ),
+          )
+          .orderBy(asc(messages.createdAt))
+          .all(),
+      ),
+
+    // 要約中の除外設定の変更を残し、削除済みのカードは復活させない。
+    transitionSideSummary: (
+      chatId: string,
+      id: string,
+      next: "pending" | "failed" | "done",
+      summary?: string,
+    ) =>
+      run(() =>
+        db.transaction((tx) => {
+          const where = and(eq(messages.chatId, chatId), eq(messages.id, id));
+          const row = tx.select().from(messages).where(where).get();
+          const data = row && branchSummaryOf(row.parts);
+          if (
+            data?.sideChat !== "completed" ||
+            data.summaryState !== (next === "pending" ? "failed" : "pending")
+          )
+            return false;
+          if (next === "done") {
+            if (!summary) return false;
+            delete data.summaryState;
+            data.summary = summary;
+          } else data.summaryState = next;
+          tx.update(messages)
+            .set({ parts: [{ type: BRANCH_SUMMARY_PART, data }] })
+            .where(where)
+            .run();
+          return true;
+        }),
+      ),
+
     setSideChatReceiptIncluded: (
       chatId: string,
       id: string,
@@ -1316,6 +1363,45 @@ export const createChatRepository = (db: Db) => {
               .run();
           }
           return saved;
+        }),
+      ),
+
+    /** teleport で取得した以前の会話を最初の質問より前へ、重複なくまとめて保存する。 */
+    prependTeleportHistory: (
+      chatId: string,
+      questionId: string,
+      history: NewMessage[],
+    ) =>
+      run(() =>
+        db.transaction((tx) => {
+          const first = tx
+            .select()
+            .from(messages)
+            .where(eq(messages.chatId, chatId))
+            .orderBy(asc(messages.seq))
+            .limit(1)
+            .get();
+          if (first?.id !== questionId) return false;
+          if (history.length === 0) return true;
+          // UNIQUE(chat_id, seq) とぶつからないよう、一旦負の範囲に移して戻す。
+          tx.update(messages)
+            .set({ seq: sql`-1 - ${messages.seq}` })
+            .where(eq(messages.chatId, chatId))
+            .run();
+          tx.update(messages)
+            .set({ seq: sql`-1 - ${messages.seq} + ${history.length}` })
+            .where(eq(messages.chatId, chatId))
+            .run();
+          tx.insert(messages)
+            .values(
+              history.map((message, seq) => ({
+                ...message,
+                chatId,
+                seq,
+              })),
+            )
+            .run();
+          return true;
         }),
       ),
 
