@@ -1554,8 +1554,10 @@ export type ChatViewProps = {
   chat: ChatDto;
   /** 同じスレッドの会話（#76）。2 つ以上あれば切り替えメニューを出す。 */
   branches?: ChatDto[];
-  /** 会話を開く（分岐して作った会話を開くのにも使う）。 */
+  /** 既存の会話を開く。 */
   onSelectBranch?: (chatId: string) => void;
+  /** 新規分岐の生成開始後、分岐先を開く。未指定なら従来の会話切替を使う。 */
+  onBranchCreated?: (chatId: string) => void;
   /** 別のスレッドの会話を開く（タスク変更の記録の更新元など。#851）。 */
   onOpenChat?: (chatId: string) => void;
   onArchiveBranch?: (chatId: string, archived: boolean) => Promise<void>;
@@ -1678,6 +1680,7 @@ export const ChatView = ({
   onOpenWikiPane,
   branches = [],
   onSelectBranch,
+  onBranchCreated,
   onOpenChat,
   onArchiveBranch,
   onOpenSideBranch,
@@ -2580,7 +2583,7 @@ export const ChatView = ({
       onActivity?.();
       // 分岐して送った先の会話でも、続けて書けるよう入力欄を開いておく（#272）
       markComposing(branchId);
-      onSelectBranch?.(branchId);
+      (onBranchCreated ?? onSelectBranch)?.(branchId);
       return true;
     } catch (error) {
       setBranchError(
@@ -3200,7 +3203,42 @@ export const ChatView = ({
       );
     }
   };
-  const renderBranchSummary = (message: ChatUIMessage, index: number) => {
+  // 表示中の完全一致する開始・結果だけをまとめる。履歴やAIへ渡す messages は変更しない。
+  const { matchedStarts, startForResult } = useMemo(() => {
+    const starts = new Map<string, { message: ChatUIMessage; index: number }>();
+    const matchedStarts = new Set<string>();
+    const startForResult = new Map<
+      string,
+      { message: ChatUIMessage; index: number }
+    >();
+    for (let index = firstVisible; index < visibleCount; index++) {
+      const message = messages[index];
+      if (!message) continue;
+      const data = branchSummaryOf(message.parts);
+      if (!data?.sideChat) continue;
+      const key = JSON.stringify([data.sourceChatId, data.fromMessageId]);
+      if (
+        data.sideChat === "started" &&
+        data.fromMessageId === data.untilMessageId
+      ) {
+        starts.set(key, { message, index });
+      } else if (data.sideChat === "completed") {
+        const start = starts.get(key);
+        // 分岐の継承境界をまたいでまとめない。開始記録の設定は元の位置の権限を保つ。
+        if (!start || start.index < inheritedCount !== index < inheritedCount)
+          continue;
+        matchedStarts.add(start.message.id);
+        startForResult.set(message.id, start);
+        starts.delete(key);
+      }
+    }
+    return { matchedStarts, startForResult };
+  }, [messages, firstVisible, visibleCount, inheritedCount]);
+
+  const renderBranchSummary = (
+    message: ChatUIMessage,
+    index: number,
+  ): ReactNode => {
     const question = geminiQuestionOf(message);
     if (question)
       return (
@@ -3305,10 +3343,32 @@ export const ChatView = ({
         ? firstAnswerRange
         : firstAnswerRange.slice(0, nextQuestionIndex);
     const receiptKey = sideReceiptKey(data);
+    const paired = startForResult.get(message.id);
     return (
       <BranchSummaryItem
         data={data}
         inherited={index < inheritedCount}
+        startExcerpt={
+          paired ? branchSummaryOf(paired.message.parts)?.summary : undefined
+        }
+        startDetails={
+          paired ? renderBranchSummary(paired.message, paired.index) : undefined
+        }
+        loadQuestion={
+          data.sideChat === "completed" && source !== undefined
+            ? async () => {
+                const sourceChat = await api.chats.get({
+                  id: data.sourceChatId,
+                });
+                const question = sourceChat.messages.find(
+                  (item) =>
+                    item.id === data.fromMessageId && item.role === "user",
+                );
+                if (!question) return undefined;
+                return textOf(question as ChatUIMessage) || "添付を含む質問";
+              }
+            : undefined
+        }
         onRetry={
           source && !branchFrom && !busy && index >= inheritedCount
             ? async () => {
@@ -4152,10 +4212,11 @@ export const ChatView = ({
                     agentSwitchIn(message) === undefined,
                 );
                 const merged = visibleAnswers.flatMap((message, index) =>
-                  geminiQuestionOf(message) ||
-                  isBranchSummaryMessage(message) ||
-                  isThreadNoteMessage(message) ||
-                  agentSwitchIn(message) !== undefined
+                  !matchedStarts.has(message.id) &&
+                  (geminiQuestionOf(message) ||
+                    isBranchSummaryMessage(message) ||
+                    isThreadNoteMessage(message) ||
+                    agentSwitchIn(message) !== undefined)
                     ? [{ message, index: answerStart + index }]
                     : [],
                 );

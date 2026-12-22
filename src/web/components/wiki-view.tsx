@@ -28,7 +28,9 @@ import {
   useWikiConversations,
   wikiChatIdentity,
   wikiContinueChoices,
+  wikiConversationFromGroups,
   wikiConversationTitle,
+  wikiHistoryChoices,
 } from "../lib/wiki-conversations.ts";
 import {
   isWikiNoteListVisible,
@@ -708,12 +710,14 @@ export const WikiView = ({
   }, [onChatChange, selectedChatId, activeWorkspace]);
 
   const currentConversationId = openedIdFor(pageId);
-  const conversations = useWikiConversations(
+  const chatById = (id: string) => wikiConversationFromGroups(graphGroups, id);
+  const { conversations, refresh: refreshConversations } = useWikiConversations(
     api,
     taskId,
     pageId,
     qaRevision,
     currentConversationId,
+    chatById,
   );
   const continueChoices = wikiContinueChoices(
     conversations,
@@ -808,7 +812,8 @@ export const WikiView = ({
     stack.columns.some(
       (column) => column.kind === "chat" && column.pageId === pageId,
     );
-  const openChatButton =
+  // 削除済み/見つからないノートでも以前の質問にたどり着けるフォールバック。
+  const unavailableHistoryButton =
     pageId === undefined ||
     conversations.length === 0 ? null : conversations.length === 1 ? (
       <Button
@@ -1003,7 +1008,7 @@ export const WikiView = ({
           )}
           {deleted !== undefined && historyButton}
           {deleted !== undefined && historyPanel(deleted.pageId)}
-          {openChatButton}
+          {unavailableHistoryButton}
           <Button
             variant="outline"
             size="sm"
@@ -1018,9 +1023,19 @@ export const WikiView = ({
     const askMenu = (
       <AskNoteMenu
         triggerRef={askButton}
+        onOpen={refreshConversations}
         actions={{
           onAskNew: () => askNote(page.id),
           continueActions: continueChoices.map(({ label, chatId }) => ({
+            id: chatId,
+            label,
+            onSelect: () => askNote(page.id, MAIN_COLUMN, chatId),
+          })),
+          historyActions: wikiHistoryChoices(
+            conversations,
+            currentConversationId,
+          ).map(({ label, chatId }) => ({
+            id: chatId,
             label,
             onSelect: () => askNote(page.id, MAIN_COLUMN, chatId),
           })),
@@ -1101,7 +1116,6 @@ export const WikiView = ({
             </Button>
           )}
           <div className="flex-1" />
-          {openChatButton}
           {historyButton}
           <Button
             variant="ghost"
@@ -1398,6 +1412,14 @@ export const WikiView = ({
                   onRememberConversation={(id) =>
                     stack.rememberConversation(column.key, id)
                   }
+                  onBranchCreated={(id) =>
+                    openColumn(
+                      [wikiChatIdentity(taskId, column.pageId, id)],
+                      { kind: "chat", pageId: column.pageId, chatId: id },
+                      column.key,
+                      { origin: null },
+                    )
+                  }
                   composerFocusRequest={
                     composerFocus?.key === column.key
                       ? composerFocus.request
@@ -1444,6 +1466,7 @@ export const WikiView = ({
                   const paneSource = paneSources[column.key];
                   return (
                     <WikiPane
+                      chatById={chatById}
                       chatId={paneSource?.chatId ?? noteSource?.chatId}
                       api={api}
                       taskId={taskId}

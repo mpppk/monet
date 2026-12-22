@@ -80,17 +80,20 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
   await expect(menu).toHaveCount(0);
   await expect(
     main.getByRole("region", { name: "サイドチャットで実行を開始" }),
-  ).toHaveCount(1);
+  ).toHaveCount(0);
   const result = main
     .getByRole("region", { name: "サイドチャットの結果" })
     .first();
   await expect(result).toContainText(`了解: ${insertPrompt}`);
-  const toggle = result.getByRole("button", {
+  await expect(
+    result.getByText("開始記録の設定", { exact: true }),
+  ).toBeVisible();
+  const toggle = result.getByRole("switch", {
     name: "AIのコンテキストに含める",
   });
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
   const sideActions = side.getByRole("region", { name: "推奨アクション" });
   await sideActions
     .getByRole("button", { name: /の実行方法/ })
@@ -126,7 +129,7 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
   await expect(page).toHaveURL(mainPath);
   await page.reload();
   await expect(completed).toBeVisible();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(menu).toHaveCount(0);
   await completed.click();
   await expect(side.locator("[data-user-message]")).toHaveCount(2);
@@ -179,22 +182,24 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   await drain(await api.chat.reconnect({ chatId: side }));
   await page.goto(`${pathForChat(parent.id)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
+  const startDetails = main.getByText("開始記録の設定", { exact: true });
+  await startDetails.click();
   const started = main.getByRole("region", {
     name: "サイドチャットで実行を開始",
   });
-  const startToggle = started.getByRole("button", {
+  const startToggle = started.getByRole("switch", {
     name: "AIのコンテキストに含める",
   });
-  await expect(startToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(startToggle).toHaveAttribute("aria-checked", "true");
   await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(startToggle).toHaveAttribute("aria-checked", "false");
   await expect(
     started.getByRole("button", { name: "サイドチャットを開く" }),
   ).toBeVisible();
   await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(startToggle).toHaveAttribute("aria-checked", "true");
   await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(startToggle).toHaveAttribute("aria-checked", "false");
   const excluded = main
     .getByRole("region", { name: "サイドチャットの結果" })
     .filter({
@@ -211,21 +216,24 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
     });
   await expect(excluded).toBeVisible();
   await excluded
-    .getByRole("button", { name: "AIのコンテキストに含める" })
+    .getByRole("switch", { name: "AIのコンテキストに含める" })
+    .first()
     .click();
   await expect(
-    excluded.getByRole("button", { name: "AIのコンテキストに含める" }),
-  ).toHaveAttribute("aria-pressed", "false");
+    excluded.getByRole("switch", { name: "AIのコンテキストに含める" }).first(),
+  ).toHaveAttribute("aria-checked", "false");
   await drain(
     await api.chat.send({ chatId: side, message: question("含める調査") }),
   );
   await page.reload();
   await expect(included).toBeVisible();
-  await expect(startToggle).toHaveAttribute("aria-pressed", "false");
+  await startDetails.click();
+  await expect(startToggle).toHaveAttribute("aria-checked", "false");
   await drain(
     await api.chat.send({ chatId: parent.id, message: question("親の続き") }),
   );
   await page.reload();
+  await startDetails.click();
   await expect(excluded).toContainText(
     "AIに渡していません。コンテキストから除外しています。",
   );
@@ -234,7 +242,8 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   );
   await expect(included).toContainText("AI に渡しました。");
   await included
-    .getByRole("button", { name: "AIのコンテキストに含める" })
+    .getByRole("switch", { name: "AIのコンテキストに含める" })
+    .first()
     .click();
   await expect(included).toContainText(
     "AIに渡した内容を取り消すには、手前から分岐してください。",
@@ -288,6 +297,13 @@ test("失敗したサイドチャットの推奨アクションを呼び出し�
   await menu.click();
   await section.getByRole("menuitem", { name: "サイドチャットで実行" }).click();
   await expect(failed).toBeVisible();
+  const failedStart = main.getByRole("region", {
+    name: "サイドチャットで実行を開始",
+  });
+  await expect(failedStart).toHaveCount(1);
+  await expect(
+    main.getByRole("region", { name: "サイドチャットの結果" }),
+  ).toHaveCount(0);
   await expect(retry).toBeEnabled();
   await expect(menu).toHaveCount(0);
   const action = (await api.chats.recommendations({ id: chatId })).actions.find(
@@ -308,6 +324,12 @@ test("失敗したサイドチャットの推奨アクションを呼び出し�
   await expect(retry).toBeEnabled();
   await retry.click();
   await expect(complete).toBeVisible();
+  await expect(failedStart).toHaveCount(1);
+  await expect(
+    main
+      .getByRole("region", { name: "サイドチャットの結果" })
+      .getByText("開始記録の設定", { exact: true }),
+  ).toBeVisible();
   await expect(retry).toHaveCount(0);
   const latest = (
     await api.chats.sideRecommendationRuns({

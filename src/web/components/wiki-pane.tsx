@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
-import type { WikiPageDto } from "../../router.ts";
+import type { ChatDto, WikiPageDto } from "../../router.ts";
 import type { NoteBacklink } from "../../wiki/backlinks.tsx";
 import { linkNoteCitations } from "../../wiki/citations.ts";
 import { noteCitationPageIds } from "../../wiki/note-links.ts";
@@ -22,6 +22,7 @@ import { cn } from "../lib/utils.ts";
 import {
   useWikiConversations,
   wikiContinueChoices,
+  wikiHistoryChoices,
 } from "../lib/wiki-conversations.ts";
 import { useNoteTermMatcher } from "../lib/wiki-terms.ts";
 import {
@@ -662,6 +663,7 @@ export const WikiPane = ({
   onOpenPage,
   onAskNote,
   openNoteConversationId,
+  chatById,
   onAskAppend,
   onAskBranch,
   branchDisabledReason,
@@ -691,6 +693,7 @@ export const WikiPane = ({
   /** ノート全体について新しいチャット（サイドチャット）で質問する。 */
   onAskNote?: ((title: string, chatId?: string) => void) | undefined;
   openNoteConversationId?: string | undefined;
+  chatById?: ((id: string) => ChatDto | undefined) | undefined;
   /** ノートの参照を開いた元の会話の末尾に追加して質問する（#557）。 */
   onAskAppend?: ((note: NoteRefData) => void) | undefined;
   /** ノートの参照を開いた回答から分岐して質問する（#557）。 */
@@ -811,12 +814,13 @@ export const WikiPane = ({
    * 本文の選択範囲から質問・ノートの作成をするための設定（#556）。Wiki のノートとタスク限定ノートは
    * タスクの範囲で、スレッド限定ノートは開いたスレッドの範囲で扱う。
    */
-  const conversations = useWikiConversations(
+  const { conversations, refresh: refreshConversations } = useWikiConversations(
     api,
     taskId,
     askable && state.status === "ready" ? state.page.id : undefined,
     revision,
     openNoteConversationId,
+    chatById,
   );
   const continueChoices = wikiContinueChoices(
     conversations,
@@ -878,9 +882,20 @@ export const WikiPane = ({
             onAskNote === undefined
               ? undefined
               : continueChoices.map(({ label, chatId }) => ({
+                  id: chatId,
                   label,
                   onSelect: () => onAskNote(noteRef.title, chatId),
                 })),
+          historyActions:
+            onAskNote === undefined
+              ? undefined
+              : wikiHistoryChoices(conversations, openNoteConversationId).map(
+                  ({ label, chatId }) => ({
+                    id: chatId,
+                    label,
+                    onSelect: () => onAskNote(noteRef.title, chatId),
+                  }),
+                ),
           onAskAppend:
             onAskAppend === undefined ? undefined : () => onAskAppend(noteRef),
           onAskBranch:
@@ -900,7 +915,7 @@ export const WikiPane = ({
       </div>
       <div className="flex max-w-full flex-wrap items-center gap-1">
         {askActions !== undefined && hasAskNoteActions(askActions) && (
-          <AskNoteMenu actions={askActions} />
+          <AskNoteMenu actions={askActions} onOpen={refreshConversations} />
         )}
         <NotePopoutButton />
         {editable &&
