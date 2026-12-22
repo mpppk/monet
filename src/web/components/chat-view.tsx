@@ -320,17 +320,33 @@ const AnswerDisclosureButton = ({
   onToggle: () => void;
 }) => {
   const summaryText = useRef<HTMLSpanElement>(null);
+  const columnDocument = useColumnDocument();
   const [truncated, setTruncated] = useState(false);
   useLayoutEffect(() => {
     if (summary === undefined) return;
     const span = summaryText.current;
     if (span === null) return;
-    const measure = () => setTruncated(span.scrollHeight > span.clientHeight);
+    const doc = columnDocument ?? span.ownerDocument;
+    const view = doc.defaultView;
+    if (view === null) return;
+    const measure = () =>
+      setTruncated(
+        span.scrollHeight > span.clientHeight ||
+          span.scrollWidth > span.clientWidth,
+      );
     measure();
-    const observer = new ResizeObserver(measure);
+    // ポップアウトで DOM ごと別 document に移る場合も、その画面で測り直す。
+    const observer = new view.ResizeObserver(measure);
     observer.observe(span);
-    return () => observer.disconnect();
-  }, [summary]);
+    // フォントの変更では、2行の表示領域の大きさが変わらない場合もある。
+    doc.fonts.addEventListener("loadingdone", measure);
+    view.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      doc.fonts.removeEventListener("loadingdone", measure);
+      view.removeEventListener("resize", measure);
+    };
+  }, [summary, columnDocument]);
 
   return (
     <Tooltip
@@ -357,7 +373,10 @@ const AnswerDisclosureButton = ({
           {summary !== undefined ? (
             <>
               <span className="sr-only">回答を開く: </span>
-              <span ref={summaryText} className="line-clamp-2 break-words">
+              <span
+                ref={summaryText}
+                className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]"
+              >
                 {summary}
               </span>
             </>
