@@ -74,3 +74,78 @@ export const resizeAdjacentColumns = (
   result[right - 1] = left + current - next;
   return result;
 };
+
+/** 一括調整では、2 カラム時の個別調整と同じ上限を使う。 */
+export const commonColumnWidthRange = (areaWidth: number, current = 0) => ({
+  min: MIN_SIDE_PANEL_WIDTH,
+  // 画面を狭めても、現在の指定幅は失わず再調整できるようにする。
+  max: Math.max(
+    MIN_SIDE_PANEL_WIDTH,
+    Math.floor(areaWidth - MIN_MAIN_WIDTH),
+    Math.round(current),
+  ),
+});
+
+export const clampCommonColumnWidth = (
+  areaWidth: number,
+  width: number,
+  current = 0,
+) => {
+  const { min, max } = commonColumnWidthRange(areaWidth, current);
+  return Number.isFinite(width)
+    ? Math.round(Math.min(max, Math.max(min, width)))
+    : min;
+};
+
+/** 指定幅を各カラムの最小幅まで広げる。合計幅を領域に収める必要はない。 */
+export const commonColumnWidths = (
+  areaWidth: number,
+  count: number,
+  width: number,
+  current = 0,
+): number[] => {
+  const common = clampCommonColumnWidth(areaWidth, width, current);
+  return Array.from({ length: count }, (_, i) =>
+    Math.max(minColumnWidth(i), common),
+  );
+};
+
+/** 個別幅が異なるときは平均値を初期表示する。実際の幅は操作開始まで変えない。 */
+export const initialCommonColumnWidth = (
+  areaWidth: number,
+  widths: readonly number[],
+): number =>
+  clampCommonColumnWidth(
+    areaWidth,
+    widths.reduce((sum, width) => sum + width, 0) / widths.length,
+    Math.max(0, ...widths),
+  );
+
+type WidthAdjustmentTarget = () => void;
+const widthAdjustmentTargets = new Map<HTMLElement, WidthAdjustmentTarget>();
+const isVisible = (element: HTMLElement) =>
+  element.isConnected &&
+  element.getClientRects().length > 0 &&
+  !element.closest("[inert]");
+
+/** 表示中のカラムスタックだけをコマンドパレットの対象にする。 */
+export const registerColumnWidthAdjustment = (
+  element: HTMLElement,
+  open: WidthAdjustmentTarget,
+) => {
+  widthAdjustmentTargets.set(element, open);
+  return () => {
+    widthAdjustmentTargets.delete(element);
+  };
+};
+
+export const currentColumnWidthAdjustment = ():
+  | WidthAdjustmentTarget
+  | undefined => {
+  const element = [...widthAdjustmentTargets.keys()].find(isVisible);
+  return element === undefined
+    ? undefined
+    : () => {
+        if (isVisible(element)) widthAdjustmentTargets.get(element)?.();
+      };
+};

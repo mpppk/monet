@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { GroupForkPoint } from "../../src/db/chat-repository.ts";
 import type { ChatDto } from "../../src/router.ts";
+import { MAIN_COLUMN } from "../../src/web/lib/columns.ts";
 import {
   buildConversationGraph,
   type ConversationGraphColumn,
   conversationNode,
 } from "../../src/web/lib/conversation-graph.ts";
+import { groupChats } from "../../src/web/lib/groups.ts";
+import { buildNotePathGraph } from "../../src/web/lib/note-path-graph.ts";
 
 const makeChat = (id: string, overrides: Partial<ChatDto> = {}): ChatDto => ({
   id,
@@ -500,4 +503,99 @@ test("同じ分岐点の会話は選択や取得順が変わっても同じ順�
         .map((item) => item.label),
     ).toEqual(["A", "B", "C"]);
   }
+});
+
+test("ノート起点の開いた経路・閉じたノート・会話分岐を重複なく構成する（#1061）", () => {
+  const side = makeChat("side", { groupId: "side" });
+  const branch = makeChat("branch", {
+    groupId: "side",
+    parentId: "side",
+    forkMessageId: "m1",
+  });
+  const other = makeChat("other", { groupId: "other" });
+  const graph = buildNotePathGraph({
+    page: { id: "a", title: "A" },
+    groups: groupChats([side, branch, other]),
+    points: [],
+    columns: [
+      {
+        key: "b",
+        parent: MAIN_COLUMN,
+        kind: "wiki",
+        label: "B",
+        pageId: "b",
+        onPath: true,
+      },
+      {
+        key: "c",
+        parent: "b",
+        kind: "wiki",
+        label: "C",
+        pageId: "c",
+        onPath: false,
+        closed: true,
+      },
+      {
+        key: "s",
+        parent: "b",
+        kind: "side-chat",
+        label: "Side",
+        pageId: "b",
+        chatId: "side",
+        rootChatId: "side",
+        onPath: true,
+      },
+      {
+        key: "d",
+        parent: "s",
+        kind: "wiki",
+        label: "D",
+        pageId: "d",
+        onPath: true,
+        detached: true,
+      },
+      {
+        key: "e",
+        parent: "missing",
+        kind: "wiki",
+        label: "E",
+        pageId: "e",
+        onPath: false,
+        closed: true,
+      },
+    ],
+  });
+  const item = (key: string) => graph.items.find((row) => row.key === key);
+  expect(graph.root.key).toBe("note:a");
+  expect(item("b")).toMatchObject({
+    parentKey: graph.root.key,
+    depth: 1,
+    onPath: true,
+  });
+  expect(item("c")).toMatchObject({
+    parentKey: "b",
+    depth: 2,
+    closed: true,
+    onPath: false,
+  });
+  expect(item("s")).toMatchObject({
+    parentKey: "b",
+    depth: 2,
+    kind: "side-chat",
+  });
+  expect(item("d")).toMatchObject({ parentKey: "s", depth: 3, detached: true });
+  expect(item("e")).toMatchObject({
+    parentKey: graph.root.key,
+    depth: 1,
+    closed: true,
+  });
+  expect(item(conversationNode("side"))).toBeUndefined();
+  expect(item(conversationNode("branch"))).toBeDefined();
+  expect(graph.targets.get(conversationNode("branch"))).toMatchObject({
+    chatId: "branch",
+  });
+  expect(item(conversationNode("other"))).toMatchObject({
+    parentKey: undefined,
+    depth: 0,
+  });
 });

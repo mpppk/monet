@@ -13,6 +13,7 @@ import {
   recentColumns,
 } from "../../src/web/lib/columns.ts";
 import type { ChatGroup } from "../../src/web/lib/groups.ts";
+import { buildNotePathGraph } from "../../src/web/lib/note-path-graph.ts";
 import {
   dismissRememberedThreadColumn,
   readThreadPathColumns,
@@ -125,6 +126,28 @@ test("同じスレッドに保存された親子・下書き・閉じたノー�
     chatId: a.groupId,
     columnKey: "draft",
   });
+  const noteGraph = buildNotePathGraph({
+    page: { id: "root-note", title: "起点" },
+    groups: [a, b],
+    points: [],
+    columns: [],
+    rememberedColumns: new Map([[a.groupId, entries]]),
+  });
+  expect(noteGraph.items.find((item) => item.key === "draft")).toMatchObject({
+    parentKey: "note1",
+    onPath: false,
+    rememberedPath: true,
+  });
+  expect(noteGraph.items.find((item) => item.key === "note2")).toMatchObject({
+    closed: true,
+    onPath: false,
+  });
+  expect(noteGraph.targets.get("draft")).toEqual({
+    kind: "column",
+    chatId: a.groupId,
+    columnKey: "draft",
+  });
+  expect(noteGraph.root.onPath).toBe(true);
   expect(readThreadPathColumns(b)).toEqual([]);
   expect(readThreadPathColumns(other)).toEqual([]);
   requestThreadPath(a.groupId, a.groupId, "note2");

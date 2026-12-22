@@ -78,6 +78,10 @@ export type WikiNoteTerms = {
   open: (pageId: string) => void;
   /** 要約の、ノートを開くボタンの文言。既定は「サイドパネルで開く」。 */
   openLabel?: string | undefined;
+  /** ノート本体の移動とは別に、用語を右カラムで開く。 */
+  openAlternatePane?:
+    | ((pageId: string, scope?: WikiPageDto["scope"]) => void)
+    | undefined;
   /** バックリンクの参照元を開く。 */
   openBacklink?: ((page: NoteBacklink) => void) | undefined;
   /** スレッド限定の用語リンクはそのスレッドの文脈で開く。 */
@@ -154,6 +158,7 @@ const useNoteTerms = (
   const openTerm = terms?.open;
   const openScoped = terms?.openScoped;
   const openLabel = terms?.openLabel;
+  const openAlternatePane = terms?.openAlternatePane;
   const context = useMemo<WikiTermsContextValue | undefined>(() => {
     if (load === undefined || openTerm === undefined) return undefined;
     const open = (id: string) => {
@@ -165,8 +170,24 @@ const useNoteTerms = (
         openScoped(note.id, note.scope);
       else openTerm(note?.id ?? id);
     };
-    return { load, open, openPane: open, openPaneLabel: openLabel };
-  }, [load, openTerm, openScoped, openLabel, pages]);
+    return {
+      load,
+      open,
+      openPane: open,
+      openPaneLabel: openLabel,
+      openAlternatePane:
+        openAlternatePane === undefined
+          ? undefined
+          : (id: string) => {
+              const note = pages?.find(
+                (candidate) =>
+                  candidate.id === id ||
+                  candidate.redirectedPageIds?.includes(id),
+              );
+              openAlternatePane(note?.id ?? id, note?.scope);
+            },
+    };
+  }, [load, openTerm, openScoped, openLabel, openAlternatePane, pages]);
   return { termMatcher: matcher, termsContext: context, refresh, pages };
 };
 

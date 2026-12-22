@@ -23,6 +23,8 @@ export type WikiTermsContextValue = {
   openPane?: ((pageId: string) => void) | undefined;
   /** 要約の、openPane で開くボタンの文言。既定は「サイドパネルで開く」。 */
   openPaneLabel?: string | undefined;
+  /** メインのノートへの移動を保ったまま、別のカラムに開く選択肢。 */
+  openAlternatePane?: ((pageId: string) => void) | undefined;
 };
 
 export const WikiTermsContext = createContext<
@@ -236,6 +238,20 @@ export const WikiTerm = ({
                       {context.openPaneLabel}
                     </>
                   )}
+                </button>
+              )}
+              {context.openAlternatePane !== undefined && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 self-start text-primary text-xs underline"
+                  onClick={() => {
+                    clearTimeout(timer.current);
+                    setOpen(undefined);
+                    context.openAlternatePane?.(pageId);
+                  }}
+                >
+                  <PanelRight className="size-3.5" />
+                  サイドパネルで開く
                 </button>
               )}
             </>

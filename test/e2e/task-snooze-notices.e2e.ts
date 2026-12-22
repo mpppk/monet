@@ -90,7 +90,10 @@ test("満了で一覧に戻ったタスクにドットを出し、確認済み�
   await row.getByText(task.name, { exact: true }).click();
   await expect(page.getByRole("heading", { name: task.name })).toBeVisible();
   await expect(dot).toBeVisible();
+  // 選択中のタスクはフィルタ外でも一時表示されるため（#1052）、一覧へ離れてから絞り込み除外を確かめる
+  await page.goto(`/tasks#token=${TOKEN}`);
   await filterBy(page, ["not_started"]);
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await expect(row).toHaveCount(0);
   await filterBy(page, ["needs_review"]);
   await expect(dot).toBeVisible();

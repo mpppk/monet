@@ -828,6 +828,93 @@ test("閲覧・編集しているノートを保ってパレットからタス�
   await expect(page).toHaveURL(new RegExp("/c/" + parent.id));
 });
 
+test("ノート起点の経路を左グラフでたどり、閉じたノートと質問の下書きを復元できる（#1061）", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const post = async (path: string, json: Record<string, unknown>) =>
+    (
+      await (
+        await page.request.post(`/orpc/${path}`, {
+          headers: { Authorization: "Bearer e2e-token" },
+          data: { json },
+        })
+      ).json()
+    ).json;
+  const { id: taskId } = await post("tasks/create", { name: "経路タスク" });
+  const create = (title: string, body: string) =>
+    post("wiki/create", { taskId, title, aliases: [], body });
+  await create("次段資料", "第三段の本文");
+  await create("別資料", "質問から開く本文");
+  await create("参照資料", "次段資料 を参照する。");
+  const root = await create("起点資料", "参照資料 を参照する。");
+  await page.goto(`/t/${taskId}/wiki/${root.id}#token=e2e-token`);
+  await page.getByRole("heading", { name: "起点資料", exact: true }).waitFor();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("分岐・経路グラフ");
+  await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
+  const graph = page.getByRole("region", { name: "分岐・経路グラフ" });
+  const current = graph.locator('[aria-current="location"]');
+  const node = (label: string) =>
+    graph.locator("[data-graph-node]").filter({ hasText: label });
+  await expect(current).toContainText("起点資料");
+  await page
+    .locator("[data-wiki-page-body] button[data-wiki-term]", {
+      hasText: "参照資料",
+    })
+    .hover();
+  await page
+    .getByRole("dialog", { name: "用語の説明" })
+    .getByRole("button", { name: "サイドパネルで開く" })
+    .click();
+  const notes = page.getByRole("complementary", { name: "ノート" });
+  const b = notes.filter({
+    has: page.getByRole("heading", { name: "参照資料", exact: true }),
+  });
+  await expect(b).toBeVisible();
+  await b.locator("button[data-wiki-term]", { hasText: "次段資料" }).click();
+  const c = notes.filter({
+    has: page.getByRole("heading", { name: "次段資料", exact: true }),
+  });
+  await expect(c).toBeVisible();
+  await expect(current).toContainText("次段資料");
+  await c.getByRole("button", { name: "ノートを閉じる" }).click();
+  await expect(node("次段資料")).toBeVisible();
+  await node("次段資料").hover();
+  await expect(page.locator("[data-graph-preview]")).toContainText(
+    "第三段の本文",
+  );
+  await page.keyboard.press("Enter");
+  await expect(c).toBeVisible();
+  await b.getByRole("button", { name: "このノートについて質問" }).click();
+  await page.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("入力途中の質問");
+  await expect(current).toContainText("参照資料");
+  await expect(node("次段資料")).toBeVisible();
+  await node("次段資料").click();
+  await expect(c).toBeVisible();
+  await graph.locator('[data-graph-kind="side-chat"]').click();
+  await expect(input).toHaveValue("入力途中の質問");
+  await input.fill("別資料 について");
+  await input.press("Enter");
+  const term = side.locator("[data-assistant-message] button[data-wiki-term]", {
+    hasText: "別資料",
+  });
+  await expect(term.last()).toBeVisible({ timeout: 15000 });
+  await term.last().click();
+  await expect(current).toContainText("別資料");
+  await expect(graph.locator('[data-graph-kind="side-chat"]')).toHaveCount(1);
+  await expect(page).toHaveURL(new RegExp(`/wiki/${root.id}`));
+  await expect(graph.locator('[data-graph-kind="side-chat"]')).toContainText(
+    "別資料 について",
+  );
+});
+
 test("別スレッドの表示・非表示・閉じたカラムの経路をグラフで移動しても両方の下書きを維持する（#1063）", async ({
   page,
 }) => {
@@ -843,6 +930,12 @@ test("別スレッドの表示・非表示・閉じたカラムの経路をグ�
   await page.setViewportSize({ width: 1280, height: 800 });
   const task = await post("tasks/create", { name: "経路の保存確認" });
   const a = await post("chats/create", { taskId: task.id });
+  const noteRoot = await post("wiki/create", {
+    taskId: task.id,
+    title: "経路ノート起点",
+    aliases: [],
+    body: "起点の本文",
+  });
   await page.goto(`/c/${a.id}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
   const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
@@ -914,6 +1007,8 @@ test("別スレッドの表示・非表示・閉じたカラムの経路をグ�
     "location",
   );
   await expect(byNode("経路Aノート2")).not.toContainText("閉じた");
+  await notes.getByRole("button", { name: "ノートを閉じる" }).click();
+  await expect(byNode("経路Aノート2")).toContainText("閉じた");
   await graph.locator(`[data-graph-node="${aDraftKey}"]`).click();
   await expect(sideInput).toHaveValue("Aの保存された質問");
   await byNode("経路Bノート").click();
@@ -932,4 +1027,41 @@ test("別スレッドの表示・非表示・閉じたカラムの経路をグ�
   await expect(byNode("経路Aノート1")).toHaveCount(0);
   await all.check();
   await expect(byNode("経路Aノート1")).toBeVisible();
+
+  // ページの再読み込みをせず、Wiki のノート起点グラフからも同じ経路をたどる。
+  await graph.getByRole("button", { name: "表示フィルタ" }).click();
+  await page
+    .getByRole("button", { name: "「経路の保存確認」のタスク概要を開く" })
+    .click();
+  await page.getByRole("button", { name: "Wiki を開く", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "ノート一覧" })
+    .getByRole("button", { name: /経路ノート起点/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/wiki/${noteRoot.id}$`));
+  const noteUrl = page.url();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("分岐・経路グラフ");
+  await palette.getByRole("option", { name: /分岐・経路グラフを表示/ }).click();
+  await expect(graph.locator('[aria-current="location"]')).toContainText(
+    "経路ノート起点",
+  );
+  await expect(byNode("経路Aノート1")).toBeVisible();
+  await expect(byNode("経路Bノート")).toBeVisible();
+  await expect(byNode("経路Aノート2")).toContainText("閉じた");
+  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await page.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+  await sideInput.fill("ノート起点の未送信下書き");
+  await byNode("経路Aノート2").focus();
+  await byNode("経路Aノート2").hover();
+  await expect(preview).toContainText("経路Aノート2の本文");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/c/${a.id}$`));
+  await expect(
+    notes.getByRole("heading", { name: "経路Aノート2", level: 2 }),
+  ).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(noteUrl);
+  await expect(sideInput).toHaveValue("ノート起点の未送信下書き");
 });
