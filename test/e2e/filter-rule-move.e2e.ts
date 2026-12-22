@@ -15,28 +15,112 @@ const post = async <T>(
   return (await res.json()).json as T;
 };
 
+/**
+ * Chromium の実際のポインター操作で native drag を開始する。
+ * Playwright の mouse.move は内部で dragIntercepted を待つが、イベントの
+ * リスナーを解除する直前に dragstart を検出すると無期限待機になる場合がある。
+ * CDP のリスナーを先に登録し、ブラウザが生成した DragData で drop/cancel する。
+ */
 const startDrag = async (page: Page, handle: Locator) => {
   await handle.scrollIntoViewIfNeeded();
   const pos = await handle.boundingBox();
   if (!pos) throw new Error("ハンドルなし");
-  await page.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(
-    pos.x + pos.width / 2 + 12,
-    pos.y + pos.height / 2 + 2,
-    { steps: 6 },
-  );
-};
-const finishDrag = async (page: Page, target: Locator) => {
-  await expect(target).toBeVisible();
-  await target.scrollIntoViewIfNeeded();
-  const pos = await target.boundingBox();
-  if (!pos) throw new Error("ドロップ位置なし");
-  await page.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2, {
-    steps: 5,
-  });
-  await page.mouse.move(pos.x + pos.width / 2 + 1, pos.y + pos.height / 2);
-  await page.mouse.up();
+  const x = pos.x + pos.width / 2;
+  const y = pos.y + pos.height / 2;
+  const client = await page.context().newCDPSession(page);
+  await client.send("Input.setInterceptDrags", { enabled: true });
+  try {
+    await client.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x,
+      y,
+    });
+    await client.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    // 待機を先に登録してから実際の移動を行う。失敗時もテスト全体を待たせない。
+    const [event] = await Promise.all([
+      new Promise<{
+        data: {
+          items: { mimeType: string; data: string }[];
+          dragOperationsMask: number;
+        };
+      }>((resolve, reject) => {
+        const timer = setTimeout(
+          () =>
+            reject(new Error("native dragIntercepted が発生しませんでした")),
+          5000,
+        );
+        client.once("Input.dragIntercepted", (event) => {
+          clearTimeout(timer);
+          resolve(event);
+        });
+      }),
+      client.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: x + 12,
+        y: y + 2,
+        button: "left",
+        buttons: 1,
+      }),
+    ]);
+    const { data } = event;
+    await client.send("Input.dispatchDragEvent", {
+      type: "dragEnter",
+      x: x + 12,
+      y: y + 2,
+      data,
+    });
+    const cleanup = async () => {
+      await client.send("Input.setInterceptDrags", { enabled: false });
+      await client.detach();
+    };
+    return {
+      drop: async (target: Locator) => {
+        try {
+          await expect(target).toBeVisible();
+          await target.scrollIntoViewIfNeeded();
+          const box = await target.boundingBox();
+          if (!box) throw new Error("ドロップ位置なし");
+          const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          await client.send("Input.dispatchDragEvent", {
+            type: "dragOver",
+            ...point,
+            data,
+          });
+          await client.send("Input.dispatchDragEvent", {
+            type: "drop",
+            ...point,
+            data,
+          });
+        } finally {
+          await cleanup();
+        }
+      },
+      cancel: async () => {
+        try {
+          await page.keyboard.press("Escape");
+          await client.send("Input.dispatchDragEvent", {
+            type: "dragCancel",
+            x: x + 12,
+            y: y + 2,
+            data,
+          });
+        } finally {
+          await cleanup();
+        }
+      },
+    };
+  } catch (error) {
+    await client.send("Input.setInterceptDrags", { enabled: false });
+    await client.detach();
+    throw error;
+  }
 };
 
 const prepare = async (page: Page, createTasks: boolean) => {
@@ -125,7 +209,10 @@ test("条件を別グループ・同一グループへD&Dし、絞り込み結�
   if (!rowOne || !rowTwo) throw new Error("タスクがありません");
   const initial = await readSaved();
   await test.step("別グループへのドラッグ中は保存せず、ドロップ時に移動", async () => {
-    await startDrag(page, moving.getByRole("button", { name: "条件を移動" }));
+    const drag = await startDrag(
+      page,
+      moving.getByRole("button", { name: "条件を移動" }),
+    );
     await expect(
       child.locator('[data-filter-drop-target="end"]'),
     ).toBeVisible();
@@ -136,7 +223,7 @@ test("条件を別グループ・同一グループへD&Dし、絞り込み結�
         timeout: 3000,
       });
     }
-    await finishDrag(page, child.locator('[data-filter-drop-target="end"]'));
+    await drag.drop(child.locator('[data-filter-drop-target="end"]'));
     await expect(child.locator("[data-filter-rule]")).toHaveCount(2);
     await expect(child.locator("[data-filter-rule]").last()).toHaveAttribute(
       "data-filter-rule",
@@ -147,8 +234,11 @@ test("条件を別グループ・同一グループへD&Dし、絞り込み結�
     expect((await readSaved()).saved).toEqual(initial.saved);
   });
   await test.step("同じグループ内の並べ替え", async () => {
-    await startDrag(page, moving.getByRole("button", { name: "条件を移動" }));
-    await finishDrag(page, child.locator('[data-filter-drop-target="done"]'));
+    const drag = await startDrag(
+      page,
+      moving.getByRole("button", { name: "条件を移動" }),
+    );
+    await drag.drop(child.locator('[data-filter-drop-target="done"]'));
     await expect(child.locator("[data-filter-rule]").first()).toHaveAttribute(
       "data-filter-rule",
       "moving",
@@ -164,12 +254,14 @@ test("条件のドラッグをEscで取り消し、空グループへキーボ�
     await test.step("条件の準備", () => prepare(page, false));
   const initial = await readSaved();
   await test.step("ドラッグをキャンセルし条件を維持する", async () => {
-    await startDrag(page, moving.getByRole("button", { name: "条件を移動" }));
+    const drag = await startDrag(
+      page,
+      moving.getByRole("button", { name: "条件を移動" }),
+    );
     await expect(
       child.locator('[data-filter-drop-target="end"]'),
     ).toBeVisible();
-    await page.keyboard.press("Escape");
-    await page.mouse.up();
+    await drag.cancel();
     await expect(dialog.locator("[data-filter-drop-target]")).toHaveCount(0);
     expect(await readSaved()).toEqual(initial);
   });
