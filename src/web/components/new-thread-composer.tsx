@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { withRememberedEffort } from "../../chat/chat-defaults.ts";
+import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import type { AgentId } from "../../db/schema.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
@@ -132,7 +133,7 @@ export const NewThreadComposer = ({
         },
         model: settings.model,
         effort: settings.effort,
-        ...(agent === "codex" ? { fastMode: settings.fastMode } : {}),
+        ...(isFastModeAgent(agent) ? { fastMode: settings.fastMode } : {}),
       });
     } catch (failure) {
       setError(
@@ -211,16 +212,16 @@ export const NewThreadComposer = ({
                 model={settings.model}
                 effort={settings.effort}
                 showFastMode={agent === "codex"}
+                claudeFastMode={agent === "claude-code"}
                 fastMode={settings.fastMode}
                 disabled={sending}
                 onChange={(next, changed) => {
                   const updated: AgentRunSettings = {
                     model: next.model,
                     effort: next.effort,
-                    fastMode:
-                      agent === "codex"
-                        ? (next.fastMode ?? settings.fastMode)
-                        : false,
+                    fastMode: isFastModeAgent(agent)
+                      ? (next.fastMode ?? settings.fastMode)
+                      : false,
                   };
                   const resolved =
                     changed === "model"

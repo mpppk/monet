@@ -117,7 +117,7 @@ test("Codex の入力欄とコマンドパレットで Fast モードをオン�
   const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
   const fastSwitch = main.getByRole("switch", { name: "Fast モード" });
 
-  // Claude Code では Fast モードの切り替えを出さない
+  // Claude Code の既定モデルは未対応なので Fast モードの切り替えを出さない
   await expect(agent).toHaveValue("claude-code");
   await expect(fastSwitch).toHaveCount(0);
 
@@ -194,4 +194,72 @@ test("Codex の入力欄とコマンドパレットで Fast モードをオン�
       data: { json: {} },
     });
   }
+});
+
+test("Claude Fastは対応モデルで選択し、送信して再開でき、モデル変更でオフになる（#1037）", async ({
+  page,
+}) => {
+  // 他シナリオのモデル一覧に影響しないよう、対応モデルをこのテストだけに追加する。
+  await page.route("**/system/status", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.json.claude.state === "ready") {
+      body.json.claude.models.push({
+        value: "claude-opus-5-5",
+        displayName: "Opus 5.5",
+        description: "",
+        supportsFastMode: true,
+      });
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/#token=e2e-token");
+  const row = page
+    .getByRole("navigation", { name: "スレッド一覧" })
+    .locator("li[data-unassigned] > div.group");
+  await row.hover();
+  await row.getByRole("button", { name: "未所属に新しいスレッド" }).click();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const model = main.getByRole("button", { name: /^モデル:/ });
+  const fastSwitch = main.getByRole("switch", { name: "Fast モード" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const agent = main.getByRole("combobox", { name: "AI", exact: true });
+  await expect(agent).toBeEnabled();
+  await agent.selectOption("claude-code");
+  await expect(agent).toHaveValue("claude-code");
+  await expect(fastSwitch).toHaveCount(0);
+  await model.click();
+  await page.getByRole("menuitem", { name: "その他のモデル" }).click();
+  await page.getByRole("menuitemradio", { name: "Opus 5.5" }).click();
+  await expect(fastSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(
+    main.getByText("Fast は通常枠外の追加クレジットを消費します"),
+  ).toBeVisible();
+  await fastSwitch.click();
+  const send = async (text: string, fast: boolean) => {
+    const request = page.waitForRequest((r) => r.url().includes("/chat/send"));
+    await input.fill(text);
+    await input.press("Enter");
+    expect((await request).postData()).toContain(`"fastMode":${fast}`);
+    await expect(
+      main.getByText(`了解: ${text}`, { exact: true }),
+    ).toBeVisible();
+    await expect(input).toBeEnabled();
+  };
+  await send("Claude Fast で送信", true);
+  await expect(main.locator("[data-claude-fast-status]")).toContainText(
+    "実際の状態は未確認",
+  );
+  await page.reload();
+  await main.getByTestId("open-composer").or(input).first().waitFor();
+  if (!(await input.isVisible()))
+    await main.getByTestId("open-composer").click();
+  await expect(fastSwitch).toHaveAttribute("aria-checked", "true");
+  await fastSwitch.click();
+  await send("標準に戻す", false);
+  await fastSwitch.click();
+  await model.click();
+  await page.getByRole("menuitemradio", { name: "Sonnet" }).click();
+  await expect(fastSwitch).toHaveCount(0);
+  await send("非対応モデル", false);
 });

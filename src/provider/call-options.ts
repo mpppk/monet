@@ -78,6 +78,7 @@ export const readCallOptions = (
   };
   return {
     sessionId: pick("sessionId"),
+    teleport: pick("teleport"),
     resumeSessionAt: pick("resumeSessionAt"),
     forkSession: raw.forkSession === true,
     context: pick("context"),
