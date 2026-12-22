@@ -71,6 +71,8 @@ const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkBreaks];
 export type WikiLinks = {
   href: (pageId: string) => string;
   onOpen: (pageId: string) => void;
+  /** ノート本文で解決できない明示リンクをラベルとして表示する。 */
+  available?: ((pageId: string) => boolean) | undefined;
 };
 
 const matcherKeys = new WeakMap<object, string>();
@@ -313,6 +315,8 @@ export const Markdown = ({
           }
           return <DefaultLink {...props} />;
         }
+        if (links.available?.(pageId) === false)
+          return <span>{props.children}</span>;
         return (
           <a
             href={links.href(pageId)}

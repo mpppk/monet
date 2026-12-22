@@ -850,3 +850,115 @@ test("ノートの用語照合は参照可能な範囲だけを優先順で返�
   expect(thread.map((p) => p.id)).toContain(scopedA.id);
   expect(thread.map((p) => p.id)).not.toContain(scopedB.id);
 });
+
+test("バックリンクには用語リンク・明示リンクだけを返し、編集と限定ノートの範囲を守る（#1021）", async () => {
+  const { client } = await setup();
+  const a = await client.tasks.create({ name: "バックリンクA" });
+  const b = await client.tasks.create({ name: "バックリンクB" });
+  const chatA = await client.chats.create({ taskId: a.id });
+  const chatB = await client.chats.create({ taskId: b.id });
+  const target = await client.wiki.create({
+    taskId: a.id,
+    title: "正式名称",
+    aliases: ["略称"],
+    body: "元の説明",
+  });
+  const source = await client.wiki.create({
+    taskId: a.id,
+    title: "参照元",
+    aliases: [],
+    body: "正式名称と略称。 `正式名称`",
+  });
+  const explicit = await client.wiki.create({
+    taskId: a.id,
+    title: "明示リンク元",
+    aliases: [],
+    body: `[リンク](wiki:${target.id})`,
+  });
+  const own = await client.wiki.createScoped({
+    chatId: chatA.id,
+    title: "このタスク",
+    aliases: [],
+    body: "正式名称",
+  });
+  const other = await client.wiki.createScoped({
+    chatId: chatB.id,
+    title: "別タスクの限定",
+    aliases: [],
+    body: "正式名称",
+  });
+  const params = { pageId: target.id, taskId: a.id, sourceChatId: chatA.id };
+  const initial = await client.wiki.backlinks(params);
+  expect(initial).toHaveLength(3);
+  expect(
+    Object.fromEntries(initial.map(({ pageId, count }) => [pageId, count])),
+  ).toEqual({
+    [own.id]: 1,
+    [explicit.id]: 1,
+    [source.id]: 2,
+  });
+  expect(initial.some((row) => row.pageId === other.id)).toBe(false);
+  expect(initial.every((row) => !("body" in row))).toBe(true);
+  expect(
+    await client.wiki.backlinks({ ...params, sourceChatId: chatB.id }),
+  ).toEqual(initial);
+  await expect(
+    client.wiki.backlinks({ pageId: other.id, taskId: a.id }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(
+    client.wiki.backlinks({
+      pageId: other.id,
+      taskId: null,
+      sourceChatId: chatB.id,
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await client.wiki.update({
+    id: source.id,
+    title: source.title,
+    aliases: [],
+    body: "リンク削除",
+  });
+  expect(
+    (await client.wiki.backlinks(params)).map((row) => row.pageId),
+  ).not.toContain(source.id);
+  await client.wiki.delete({ id: explicit.id });
+  expect(
+    (await client.wiki.backlinks(params)).map((row) => row.pageId),
+  ).toEqual([own.id]);
+  const threadA = await client.chats.create({});
+  const threadB = await client.chats.create({});
+  const scoped = await client.wiki.createScoped({
+    chatId: threadA.id,
+    title: "スレッド用語",
+    aliases: [],
+    body: "",
+  });
+  const scopedSource = await client.wiki.createScoped({
+    chatId: threadA.id,
+    title: "参照の元",
+    aliases: [],
+    body: `スレッド用語 [明示](wiki:${scoped.id})`,
+  });
+  await client.wiki.createScoped({
+    chatId: threadB.id,
+    title: "別スレッド",
+    aliases: [],
+    body: "スレッド用語",
+  });
+  expect(
+    (
+      await client.wiki.backlinks({
+        pageId: scoped.id,
+        taskId: null,
+        sourceChatId: threadA.id,
+      })
+    ).map(({ pageId, count }) => ({ pageId, count })),
+  ).toEqual([{ pageId: scopedSource.id, count: 2 }]);
+  await expect(
+    client.wiki.backlinks({
+      pageId: scoped.id,
+      taskId: null,
+      sourceChatId: threadB.id,
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+});

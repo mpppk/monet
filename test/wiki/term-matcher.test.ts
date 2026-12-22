@@ -36,3 +36,13 @@ test("用語が無ければ何も返さない", () => {
   expect(createTermMatcher([])("関係タプル")).toEqual([]);
   expect(match("関係ない文")).toEqual([]);
 });
+
+test("参照元自身を除外すると次に一致する別のノートを選べる（#1021）", () => {
+  const multi = createTermMatcher([
+    { pageId: "source", names: ["用語", "長い用語"] },
+    { pageId: "target", names: ["用語"] },
+  ]);
+  expect(multi("長い用語", "source")).toEqual([
+    { pageId: "target", start: 2, end: 4 },
+  ]);
+});

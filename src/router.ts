@@ -197,6 +197,7 @@ import type { TaskRetitler } from "./task/title.ts";
 import { USAGE_KINDS } from "./usage/kinds.ts";
 import { breakdownUsage, summarizeUsage } from "./usage/usage.ts";
 import { version } from "./version.ts";
+import { noteBacklinks } from "./wiki/backlinks.tsx";
 import {
   NOTE_TARGETS,
   type WikiPageGenerator,
@@ -858,6 +859,45 @@ const accessibleWikiPages = (
       }
       return context.wiki.listAccessiblePages({ ...scope, activeWikiIds });
     }),
+  );
+};
+
+/** ノート本文を開く文脈から用語照合の対象を解決する（#1006、#1021）。 */
+const noteTermRows = async (
+  context: RouterContext,
+  input: {
+    taskId: string | null;
+    sourceChatId?: string | undefined;
+    environmentWiki?: boolean | undefined;
+  },
+): Promise<ScopedWikiPage[]> => {
+  const chat =
+    input.sourceChatId === undefined
+      ? undefined
+      : context.chats.getChat(input.sourceChatId);
+  const source =
+    chat !== undefined && Result.isSuccess(chat) ? chat.value.chat : undefined;
+  if (
+    source !== undefined &&
+    (input.taskId === null || source.taskId === input.taskId)
+  ) {
+    return unwrapForOrpc(
+      accessibleWikiPages(context, source, input),
+      ERROR_CODES,
+    );
+  }
+  if (input.taskId === null) return [];
+  const task = await unwrapForOrpc(
+    context.tasks.getTask(input.taskId),
+    ERROR_CODES,
+  );
+  return unwrapForOrpc(
+    context.wiki.listAccessiblePages({
+      groupId: "",
+      taskId: input.taskId,
+      activeWikiIds: activeWikiIdsOf(task, input.environmentWiki),
+    }),
+    ERROR_CODES,
   );
 };
 
@@ -3099,41 +3139,56 @@ export const router = {
           environmentWiki: z.boolean().optional(),
         }),
       )
+      .handler(async ({ context, input }) =>
+        (await noteTermRows(context, input)).map((row) =>
+          toWikiPageDto(row, row.scope, row.wikiKind),
+        ),
+      ),
+    /** 実際のノートリンクを表示するため、参照元の範囲ごとに照合する（#1021）。 */
+    backlinks: base
+      .input(
+        z.object({
+          pageId: z.string().min(1),
+          taskId: z.string().min(1).nullable(),
+          sourceChatId: z.string().min(1).optional(),
+          environmentWiki: z.boolean().optional(),
+        }),
+      )
       .handler(async ({ context, input }) => {
-        const chat =
-          input.sourceChatId === undefined
-            ? undefined
-            : context.chats.getChat(input.sourceChatId);
-        const source =
-          chat !== undefined && Result.isSuccess(chat)
-            ? chat.value.chat
-            : undefined;
-        if (
-          source !== undefined &&
-          (input.taskId === null || source.taskId === input.taskId)
-        ) {
-          const pages = await unwrapForOrpc(
-            accessibleWikiPages(context, source, input),
-            ERROR_CODES,
-          );
-          return pages.map((row) =>
-            toWikiPageDto(row, row.scope, row.wikiKind),
-          );
+        if (input.taskId === null && input.sourceChatId !== undefined) {
+          const source = context.chats.getChat(input.sourceChatId);
+          if (Result.isFailure(source) || source.value.chat.taskId !== null) {
+            throw new ORPCError("NOT_FOUND", {
+              message: "この範囲からノートを開けません。",
+            });
+          }
         }
-        if (input.taskId === null) return [];
-        const task = await unwrapForOrpc(
-          context.tasks.getTask(input.taskId),
-          ERROR_CODES,
+        const selected = await noteTermRows(context, input);
+        if (!selected.some((page) => page.id === input.pageId)) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "この範囲からノートを開けません。",
+          });
+        }
+        // 環境 Wiki を単独で開いていても、元のタスクが両方の Wiki を参照する
+        // 場合は、その Wiki の参照元も調べる。所属限定ノートは同じ文脈だけ。
+        const normal = input.environmentWiki
+          ? await noteTermRows(context, { ...input, environmentWiki: false })
+          : selected;
+        const sourcesById = new Map(
+          [...selected, ...normal].map((page) => [page.id, page]),
         );
-        const pages = await unwrapForOrpc(
-          context.wiki.listAccessiblePages({
-            groupId: "",
-            taskId: input.taskId,
-            activeWikiIds: activeWikiIdsOf(task, input.environmentWiki),
-          }),
-          ERROR_CODES,
-        );
-        return pages.map((row) => toWikiPageDto(row, row.scope, row.wikiKind));
+        const sources = [...sourcesById.values()];
+        const env = sources.some((page) => page.wikiKind === "environment")
+          ? await noteTermRows(context, { ...input, environmentWiki: true })
+          : selected;
+        return noteBacklinks(input.pageId, sources, (source) => {
+          const page = sourcesById.get(source.id);
+          return page?.wikiKind === "environment"
+            ? env
+            : source.scope === "wiki"
+              ? normal
+              : selected;
+        });
       }),
     get: base
       .input(z.object({ id: z.string().min(1) }))

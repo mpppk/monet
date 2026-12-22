@@ -24,7 +24,7 @@ const MIN_LENGTH = 2;
  */
 export const createTermMatcher = (
   entries: readonly TermEntry[],
-): ((text: string) => TermMatch[]) => {
+): ((text: string, excludePageId?: string) => TermMatch[]) => {
   const byFirstChar = new Map<
     string,
     { key: string; pageId: string; ascii: boolean }[]
@@ -46,7 +46,7 @@ export const createTermMatcher = (
     return () => [];
   }
 
-  return (text) => {
+  return (text, excludePageId) => {
     // 小文字にして長さが変わる文字があるときは、元の文字列のまま照合する
     const lower = text.toLowerCase();
     const haystack = lower.length === text.length ? lower : text;
@@ -55,7 +55,8 @@ export const createTermMatcher = (
     while (i < haystack.length) {
       const candidates = byFirstChar.get(haystack[i] ?? "");
       const found = candidates?.find(
-        ({ key, ascii }) =>
+        ({ key, ascii, pageId }) =>
+          pageId !== excludePageId &&
           haystack.startsWith(key, i) &&
           (!ascii ||
             (!isAsciiWordChar(haystack[i - 1]) &&
