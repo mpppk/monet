@@ -4312,6 +4312,17 @@ export const router = {
           ERROR_CODES,
         ),
       ),
+    favoriteNoteIds: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.favoriteNoteIds(), ERROR_CODES),
+    ),
+    setNoteFavorite: base
+      .input(z.object({ id: z.string().min(1), favorite: z.boolean() }))
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.setNoteFavorite(input.id, input.favorite),
+          ERROR_CODES,
+        ),
+      ),
     /** 新規スレッドの初期値にする、最後に選んだモデルと effort（#164）。まだ無ければ null。 */
     chatDefaults: base.handler(async ({ context }) =>
       unwrapForOrpc(context.preferences.chatDefaults(), ERROR_CODES),

@@ -114,3 +114,58 @@ test.describe("Wiki ノート一覧の折りたたみ（#845）", () => {
     await expect(noteListAside).toBeHidden();
   });
 });
+
+test("ノートをお気に入りにすると一覧の上部に表示され、再読み込みしても保持する（#1005）", async ({
+  page,
+}, testInfo) => {
+  await open(page);
+  const task = await apiPost<{ id: string }>(page, "tasks/create", {
+    name: `お気に入り検証-${Date.now()}`,
+  });
+  for (const title of ["設計メモ", "運用メモ", "商品メモ"]) {
+    await apiPost(page, "wiki/create", {
+      taskId: task.id,
+      title,
+      aliases: [],
+      body: "共有用の本文",
+    });
+  }
+  await page.goto(`/t/${task.id}/wiki#token=${TOKEN}`);
+  const nav = page.getByRole("navigation", { name: "ノート一覧" });
+  const rows = nav.getByRole("listitem");
+  const names = () =>
+    rows
+      .locator("button[aria-current], button:not([aria-pressed])")
+      .allTextContents();
+  await expect(rows).toHaveCount(3);
+  const original = await names();
+  const last = rows.last();
+  const title =
+    (await last.locator("button:not([aria-pressed])").textContent()) ?? "";
+  await last.hover();
+  await last.getByRole("button", { name: "お気に入りに登録" }).click();
+  await expect(rows.first().locator("button:not([aria-pressed])")).toHaveText(
+    title,
+  );
+  await expect(
+    rows.first().getByRole("button", { name: "お気に入りを解除" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: testInfo.outputPath("favorite-notes.png") });
+  await page.reload();
+  await expect(rows.first().locator("button:not([aria-pressed])")).toHaveText(
+    title,
+  );
+  await expect(
+    rows.first().getByRole("button", { name: "お気に入りを解除" }),
+  ).toBeVisible();
+  // 検索で一致しなければ、お気に入りも表示しない。
+  const filter = page.getByRole("textbox", { name: "Wiki を検索" });
+  await filter.fill(original[0] ?? "");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().locator("button:not([aria-pressed])")).toHaveText(
+    original[0] ?? "",
+  );
+  await filter.clear();
+  await rows.first().getByRole("button", { name: "お気に入りを解除" }).click();
+  await expect.poll(names).toEqual(original);
+});
