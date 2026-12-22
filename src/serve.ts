@@ -248,6 +248,8 @@ import {
   PAGE_QA_MODEL,
   PAGE_QA_SETTINGS,
 } from "./wiki/page-qa.ts";
+import { GRAPH_SYSTEM } from "./wiki/relation-graph.ts";
+import { createRelationGraphService } from "./wiki/relation-graph-service.ts";
 import {
   TERM_EXTRACTION_MODEL,
   TERM_EXTRACTION_SETTINGS,
@@ -1489,7 +1491,21 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ? undefined
             : path.join(path.dirname(dbPath), "cache"),
       });
+      const relationGraphs = createRelationGraphService(
+        db,
+        generateWith(
+          "note-relation-graph",
+          CHAT_RECOMMENDATION_MODEL,
+          createClaudeCode({
+            ...providerSettings,
+            ...PAGE_GENERATION_SETTINGS,
+            systemPrompt: GRAPH_SYSTEM,
+          })(CHAT_RECOMMENDATION_MODEL),
+          { reasoning: "none", timeoutMs: 120_000 },
+        ),
+      );
       const routerContext: RouterContext = {
+        relationGraphs,
         chats,
         tasks,
         environments,

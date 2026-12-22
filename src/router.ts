@@ -196,6 +196,8 @@ import {
   NOTE_TARGETS,
   type WikiPageGenerator,
 } from "./wiki/page-generation.ts";
+import { graphItems, graphSourceSchema } from "./wiki/relation-graph.ts";
+import type { RelationGraphService } from "./wiki/relation-graph-service.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
 import { type SessionWikiNote, wikiUsesOf } from "./wiki/usage.ts";
 
@@ -242,6 +244,7 @@ export type RouterContext = {
   /** Wiki の変更履歴・元に戻す・チェックポイント（#166）。 */
   wikiHistory: WikiHistoryRepository;
   wiki: WikiRepository;
+  relationGraphs?: RelationGraphService | undefined;
   chatService: ChatService;
   autoCompaction?: AutoCompactionScheduler | undefined;
   approvals: ApprovalBroker;
@@ -345,6 +348,7 @@ export class ChatCwdLockedError extends ErrorFactory({
 
 const ERROR_CODES: OrpcErrorCodeMap = {
   AgentUnavailableError: "BAD_REQUEST",
+  RelationGraphError: "BAD_REQUEST",
   RoutineStateError: "BAD_REQUEST",
   ChatCwdLockedError: "BAD_REQUEST",
   TaskUrlDraftRetryUnavailableError: "BAD_REQUEST",
@@ -368,6 +372,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   QueuedMessageNotFoundError: "NOT_FOUND",
   QueueMergeError: "CONFLICT",
   WikiPageNotFoundError: "NOT_FOUND",
+  WikiPageConflictError: "CONFLICT",
   WikiPageUnavailableError: "NOT_FOUND",
   WikiChatTaskError: "BAD_REQUEST",
   ChatWithoutTaskError: "BAD_REQUEST",
@@ -1334,6 +1339,59 @@ const wikiTarget = z.object({
   taskId: z.string().min(1),
   environmentWiki: z.boolean().optional(),
 });
+const relationScope = z.object({
+  noteId: z.string().min(1),
+  taskId: z.string().min(1).optional(),
+  chatId: z.string().min(1).optional(),
+  environmentWiki: z.boolean().optional(),
+});
+const relationTarget = relationScope.extend({ graphId: z.string().min(1) });
+const relationRevision = relationTarget.extend({
+  revision: z.number().int().positive(),
+});
+const relationTitle = z.string().trim().min(1).max(200);
+const relationContext = async (
+  context: RouterContext,
+  input: z.infer<typeof relationScope>,
+) => {
+  const service = context.relationGraphs;
+  if (!service)
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "関係図を利用できません。",
+    });
+  const base = input.chatId
+    ? Result.pipe(
+        context.chats.getChat(input.chatId),
+        Result.andThen(({ chat }) =>
+          accessibleWikiPages(context, chat, {
+            includeBoundEnvironmentWiki: true,
+            environmentWiki: input.environmentWiki,
+          }),
+        ),
+      )
+    : input.taskId
+      ? Result.pipe(
+          context.tasks.getTask(input.taskId),
+          Result.andThen((task) =>
+            context.wiki.listAccessiblePages({
+              groupId: "",
+              taskId: task.id,
+              activeWikiIds: [
+                ...activeWikiIdsOf(task),
+                ...activeWikiIdsOf(task, input.environmentWiki),
+              ],
+            }),
+          ),
+        )
+      : Result.succeed([] as ScopedWikiPage[]);
+  const notes = await unwrapForOrpc(base, ERROR_CODES);
+  const allowed = new Set(notes.map(({ id }) => id));
+  if (!allowed.has(input.noteId))
+    throw new ORPCError("NOT_FOUND", {
+      message: "この範囲からノートを開けません。",
+    });
+  return { service, notes, allowed };
+};
 const wikiChatTarget = wikiTarget.extend({ pageId: z.string().min(1) });
 const noteSelection = z
   .object({ agent: z.enum(AGENT_IDS), model: z.string().min(1) })
@@ -2548,6 +2606,109 @@ export const router = {
         return { id: wiki.id, name: wiki.name };
       }),
   },
+  relationGraph: {
+    list: base.input(relationScope).handler(async ({ context, input }) => {
+      const { service, notes, allowed } = await relationContext(context, input);
+      return {
+        notes: notes.map(({ id, title }) => ({ id, title })),
+        graphs: await unwrapForOrpc(
+          service.list(input.noteId, allowed),
+          ERROR_CODES,
+        ),
+      };
+    }),
+    get: base.input(relationTarget).handler(async ({ context, input }) => {
+      const { service, allowed } = await relationContext(context, input);
+      return unwrapForOrpc(service.get(input.graphId, allowed), ERROR_CODES);
+    }),
+    create: base
+      .input(
+        relationScope.extend({
+          title: relationTitle,
+          sources: z.array(graphSourceSchema).min(1).max(12),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const { service, allowed } = await relationContext(context, input);
+        if (!input.sources.some(({ noteId }) => noteId === input.noteId))
+          throw new ORPCError("BAD_REQUEST", {
+            message: "開いているノートを参照元に含めてください。",
+          });
+        return unwrapForOrpc(
+          await service.create(input.title, input.sources, allowed),
+          ERROR_CODES,
+        );
+      }),
+    edit: base
+      .input(
+        relationRevision.extend({
+          title: relationTitle,
+          items: graphItems,
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const { service, allowed } = await relationContext(context, input);
+        return unwrapForOrpc(
+          service.edit(
+            input.graphId,
+            input.revision,
+            input.title,
+            input.items,
+            allowed,
+          ),
+          ERROR_CODES,
+        );
+      }),
+    preview: base
+      .input(
+        relationRevision.extend({
+          direction: z.enum(["graph", "notes"]),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const { service, allowed } = await relationContext(context, input);
+        return unwrapForOrpc(
+          await service.preview(
+            input.graphId,
+            input.revision,
+            input.direction,
+            allowed,
+          ),
+          ERROR_CODES,
+        );
+      }),
+    apply: base
+      .input(
+        relationTarget.extend({
+          reviewId: z.string().uuid(),
+          accepted: z.array(z.number().int().nonnegative()).min(1).max(150),
+          acknowledged: z.array(z.number().int().nonnegative()).max(150),
+          destinations: z
+            .array(
+              z.object({
+                index: z.number().int().nonnegative(),
+                noteId: z.string().min(1),
+              }),
+            )
+            .max(100)
+            .optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const { service, allowed } = await relationContext(context, input);
+        return unwrapForOrpc(
+          service.apply(
+            input.graphId,
+            input.reviewId,
+            input.accepted,
+            input.acknowledged,
+            input.destinations ?? [],
+            allowed,
+          ),
+          ERROR_CODES,
+        );
+      }),
+  },
   wiki: {
     chats: base
       .input(wikiChatTarget)
@@ -3026,14 +3187,24 @@ export const router = {
         return { page: toWikiPageDto(page, scope), created };
       }),
     update: base
-      .input(wikiPageInput.extend({ id: z.string().min(1) }))
+      .input(
+        wikiPageInput.extend({
+          id: z.string().min(1),
+          expectedUpdatedAt: z.number().int().optional(),
+        }),
+      )
       .handler(async ({ context, input }) => {
         await unwrapForOrpc(
-          context.wiki.updatePage(input.id, {
-            title: input.title,
-            aliases: input.aliases,
-            body: input.body,
-          }),
+          context.wiki.updatePage(
+            input.id,
+            {
+              title: input.title,
+              aliases: input.aliases,
+              body: input.body,
+            },
+            undefined,
+            input.expectedUpdatedAt,
+          ),
           ERROR_CODES,
         );
         return toWikiPageDto(

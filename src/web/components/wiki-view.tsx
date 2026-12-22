@@ -43,6 +43,7 @@ import {
 } from "./column-window.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { NewNoteForm } from "./new-note-form.tsx";
+import { NoteRelationGraph } from "./note-relation-graph.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -255,6 +256,11 @@ export const WikiView = ({
   const mainDetached = detached?.has(MAIN_COLUMN) === true;
   const [mode, setMode] = useState<"view" | "new" | "edit">("view");
   const [deleting, setDeleting] = useState(false);
+  const [graphSelection, setGraphSelection] = useState<{
+    pageId: string;
+    excerpt: string;
+  }>();
+
   /** ノートを開いているとき、左側のノート一覧を展開しているか（既定は折りたたみ。#845）。 */
   const [noteListOpen, setNoteListOpen] = useState(() =>
     loadWikiNoteListOpen(),
@@ -521,6 +527,7 @@ export const WikiView = ({
     taskId,
     environmentWiki,
     onAsk: (selected, chatId) => ask(id, MAIN_COLUMN, chatId, selected),
+    onCreateGraph: (excerpt) => setGraphSelection({ pageId: id, excerpt }),
     continueChoices,
     onPageCreated: () => void refresh(),
     onOpenPage: onNavigate,
@@ -818,6 +825,18 @@ export const WikiView = ({
           <div className="flex-1" />
           {openChatButton}
           {historyButton}
+          <NoteRelationGraph
+            key={page.id}
+            api={api}
+            noteId={page.id}
+            title={page.title}
+            taskId={taskId}
+            environmentWiki={environmentWiki}
+            selectionRequest={
+              graphSelection?.pageId === page.id ? graphSelection : undefined
+            }
+            onUpdated={() => void refresh()}
+          />
           <Button
             variant="ghost"
             size="sm"
