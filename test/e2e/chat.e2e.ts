@@ -4364,12 +4364,13 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await idle(page);
   const chatUrl = page.url();
 
-  // 左ペインのメニューからアーカイブすると、左ペインとカンバンから消える
+  // アーカイブ後も開いていた会話と所属タスクは選択中だけ左ペインに残る（#1052）
   await openTaskMenu(page, "整理A", "アーカイブ");
-  await expect(taskRow(page, "整理A")).toHaveCount(0);
+  await expect(taskRow(page, "整理A")).toBeVisible();
   // 開いていた会話はそのまま読める
   await expect(page.getByText("了解: アーカイブ前の質問")).toBeVisible();
   await openTaskList(page);
+  await expect(taskRow(page, "整理A")).toHaveCount(0);
   await expect(card(page, "整理A")).toHaveCount(0);
 
   // 「アーカイブ済み」から概要と所属スレッドを見返せる。再読み込みしても残る
@@ -4406,7 +4407,7 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   // スレッドへの直接のリンクからも開ける
   await page.goto(chatUrl);
   await expect(page.getByText("了解: アーカイブ前の質問")).toBeVisible();
-  await expect(taskRow(page, "整理A")).toHaveCount(0);
+  await expect(taskRow(page, "整理A")).toBeVisible();
 
   // 復元すると、元の状態・環境で通常の一覧に戻る
   await page.goto(taskUrl);
@@ -11997,7 +11998,8 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
   await createTask(page, "ツール片付けタスク");
   await newChat(page);
 
-  // 1) アーカイブ: 承認カードが出て、許可すると左ペインから消え、カンバンのアーカイブ済みへ移る（再読み込みなし）
+  // 1) アーカイブ: 承認カードが出て、許可するとカンバンのアーカイブ済みへ移る（再読み込みなし）。
+  // 会話が開いている間は左ペインに残る（#1052）
   await send(page, "ツールでタスクをアーカイブして");
   const approval = main.getByRole("region", { name: "ツール実行の承認" });
   await expect(approval).toBeVisible();
@@ -12005,11 +12007,12 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
   await approval.getByRole("button", { name: "許可", exact: true }).click();
   await idle(page);
   await expect(main).toContainText("タスクをアーカイブしました。");
-  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
+  await expect(taskRow(page, "ツール片付けタスク")).toBeVisible();
 
   // カンバン（通常一覧）には出ず、アーカイブ済みにある
   const chatUrl = page.url();
   await openTaskList(page);
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
   await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
   await page.getByRole("button", { name: /^アーカイブ済み/ }).click();
   await expect(main).toContainText("ツール片付けタスク");
@@ -12050,6 +12053,7 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
 
   // カンバンにもアーカイブ済みにも残っていない
   await openTaskList(page);
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
   await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
 });
 
