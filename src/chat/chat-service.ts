@@ -751,6 +751,8 @@ export const createChatService = (deps: {
     const result = chats.saveSideChatReceipt(chat.parentId, id, {
       sideChat: "completed",
       summary: content,
+      questionText:
+        textOf(question.parts as ChatUIMessage["parts"]) || "添付を含む質問",
       ...(long ? { summaryState: "pending" as const } : {}),
       sourceChatId: chat.id,
       sourceLabel: chat.branchTitle || chat.title,

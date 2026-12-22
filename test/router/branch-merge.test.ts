@@ -375,6 +375,7 @@ test("サイドチャットの開始と完了だけを親に記録して、次�
     sideChat: "completed",
     sourceChatId: branchId,
     summary: "了解: サイドだけで確認",
+    questionText: "サイドだけで確認",
   });
   expect((await client.chats.get({ id: parent.id })).chat.status).toBe("idle");
   expect(await receipts(branchId)).toEqual([]);

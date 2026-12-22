@@ -14,6 +14,8 @@ export const BRANCH_SUMMARY_PART = "data-branch-summary";
 export type BranchSummaryData = {
   /** 要約（利用者がプレビューで直したもの）。Markdown。 */
   summary: string;
+  /** サイドチャットの結果に対応する送信質問の表示用全文。AI 入力には従来通り summary だけを渡す。 */
+  questionText?: string;
   /** 取り込み元の会話。 */
   sourceChatId: string;
   /** 取り込んだときの取り込み元の名前（取り込み元を消したあとも出せるように）。 */
