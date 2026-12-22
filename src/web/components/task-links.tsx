@@ -241,20 +241,26 @@ export const TaskLinks = ({
   // 閲覧モードでは、リンクが無ければ省く（#375）
   if (!editMode && (links === undefined || links.length === 0)) return null;
 
+  const heading = (
+    <>
+      <h2
+        id="task-links"
+        className="flex items-center gap-2 font-semibold text-base"
+      >
+        <Link2 className="size-4" />
+        関連リンク
+      </h2>
+      <HelpTooltip label="関連リンク">
+        リポジトリや設計資料など、よく開く URL を登録できます。
+      </HelpTooltip>
+    </>
+  );
+
   return (
     <section aria-labelledby="task-links" className="flex flex-col gap-3">
-      <div className="flex items-center gap-1.5">
-        <h2
-          id="task-links"
-          className="flex items-center gap-2 font-semibold text-base"
-        >
-          <Link2 className="size-4" />
-          関連リンク
-        </h2>
-        <HelpTooltip label="関連リンク">
-          リポジトリや設計資料など、よく開く URL を登録できます。
-        </HelpTooltip>
-      </div>
+      {(!links || links.length === 0) && (
+        <div className="flex items-center gap-1.5">{heading}</div>
+      )}
       {links === undefined ? (
         <p className="text-muted-foreground text-sm">読み込み中…</p>
       ) : links.length === 0 ? (
@@ -266,6 +272,8 @@ export const TaskLinks = ({
           api={api}
           links={links}
           patterns={patterns}
+          heading={heading}
+          editingLinkId={editMode ? editing : undefined}
           renderLink={(link, focus) =>
             editMode && editing === link.id ? (
               <li key={link.id} className="rounded-md border p-2">

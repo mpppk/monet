@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskLinkDto } from "../../src/router.ts";
 import {
+  filterRelatedLinks,
   partitionRelatedLinks,
   RelatedLinksList,
 } from "../../src/web/components/related-links-list.tsx";
@@ -118,6 +119,59 @@ describe("partitionRelatedLinks (#784)", () => {
       "link-6",
     ]);
     expect(folded.map((l) => l.id)).toEqual(["link-7", "link-2", "link-8"]);
+  });
+});
+
+describe("filterRelatedLinks (#1019)", () => {
+  const links = [
+    makeLink(1, {
+      label: "API 仕様書",
+      description: "認証について",
+      url: "https://example.com/docs/auth",
+    }),
+    makeLink(2, { label: null, description: null }),
+    makeLink(3, {
+      label: "API 設計",
+      url: "https://another.example.com/issues/1019",
+      pinOrder: 1,
+      description: "認証の変更",
+    }),
+  ];
+
+  test("表示名・URL・説明から大文字小文字を区別せず全検索語を照合する", () => {
+    expect(
+      filterRelatedLinks(links, "api　認証").map((link) => link.id),
+    ).toEqual(["link-1", "link-3"]);
+    expect(
+      filterRelatedLinks(links, "API 1019 変更").map((link) => link.id),
+    ).toEqual(["link-3"]);
+    expect(
+      filterRelatedLinks(links, "docs Auth 仕様").map((link) => link.id),
+    ).toEqual(["link-1"]);
+    expect(filterRelatedLinks(links, "API 存在しない")).toEqual([]);
+    expect(filterRelatedLinks(links, "ITEM-2").map((link) => link.id)).toEqual([
+      "link-2",
+    ]);
+    expect(filterRelatedLinks(links, "  ")).toEqual(links);
+  });
+
+  test("120件を超える場合も折りたたみ・ピン留めを含む順序を維持する", () => {
+    const many = Array.from({ length: 123 }, (_, i) =>
+      makeLink(i, {
+        label: i === 122 ? "資料 対象" : "資料",
+        ...(i === 10 ? { pinOrder: 3 } : {}),
+        ...(i === 122 ? { url: "https://fold.example.com/doc" } : {}),
+      }),
+    );
+    const { visible, folded } = partitionRelatedLinks(many, [
+      "https://fold.example.com/*",
+    ]);
+    const ordered = [...visible, ...folded];
+    expect(filterRelatedLinks(ordered, "資料").length).toBe(123);
+    expect(filterRelatedLinks(ordered, "資料")[0]?.id).toBe("link-10");
+    expect(filterRelatedLinks(ordered, "対象").map((link) => link.id)).toEqual([
+      "link-122",
+    ]);
   });
 });
 
