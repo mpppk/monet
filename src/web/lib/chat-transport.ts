@@ -23,6 +23,7 @@ export class OrpcChatTransport implements ChatTransport<ChatUIMessage> {
     private readonly settings: () => SendSettings = () => ({}),
     /** 再接続したときに、生成中のストリームが無かった（生成していない・もう終わった）。 */
     private readonly onNoStream: () => void = () => {},
+    private readonly onAccepted: (messageId: string) => void = () => {},
   ) {}
 
   async sendMessages({
@@ -54,18 +55,18 @@ export class OrpcChatTransport implements ChatTransport<ChatUIMessage> {
       );
     }
     const { model, effort, fastMode } = this.settings();
-    return toReadableStream(
-      await this.api.chat.send(
-        {
-          chatId,
-          message: { id: last.id, role: "user", parts: last.parts },
-          ...(model === undefined ? {} : { model }),
-          ...(effort === undefined ? {} : { effort }),
-          ...(fastMode === undefined ? {} : { fastMode }),
-        },
-        options,
-      ),
+    const iterable = await this.api.chat.send(
+      {
+        chatId,
+        message: { id: last.id, role: "user", parts: last.parts },
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+        ...(fastMode === undefined ? {} : { fastMode }),
+      },
+      options,
     );
+    this.onAccepted(last.id);
+    return toReadableStream(iterable);
   }
 
   async reconnectToStream({

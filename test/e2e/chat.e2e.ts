@@ -15009,3 +15009,195 @@ test("選択中のタスク・スレッドだけをフィルタ外でも一時�
   await page.goto(matchingUrl);
   await expect(taskRow(page, excluded)).toHaveCount(0);
 });
+
+test("サイドチャットで複数の引用と質問を編集・保持して一度に送る（#1066）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const sendButton = side.getByRole("button", { name: "送信", exact: true });
+  const answers = side.locator("[data-assistant-message]");
+  const batch = side.getByRole("group", { name: "引用と質問" });
+  const select = async (answer: Locator, text: string) => {
+    await answer.scrollIntoViewIfNeeded();
+    await answer.evaluate((element, needle) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      for (
+        let node = walker.nextNode();
+        node !== null;
+        node = walker.nextNode()
+      ) {
+        const index = node.textContent?.indexOf(needle) ?? -1;
+        if (index < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + needle.length);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        return;
+      }
+      throw new Error(`not found: ${needle}`);
+    }, text);
+    await askSelectionIn(side, "このサイドチャットで続ける");
+  };
+
+  await send(page, "引用一括の起点");
+  await idle(page);
+  await selectLastAnswerParagraph(page);
+  await askSelectionIn(main);
+  await sideInput.fill("先の回答Cについて");
+  await sideInput.press("Enter");
+  await expect(sendButton).toBeVisible();
+  await sideInput.fill("後の回答Aと回答Bについて");
+  await sideInput.press("Enter");
+  await expect(answers.last()).toContainText("後の回答Aと回答Bについて");
+  await expect(sendButton).toBeVisible();
+  const userCount = await side.locator("[data-user-message]").count();
+
+  await select(answers.last(), "回答A");
+  await expect(sideInput).toBeFocused();
+  await sideInput.fill("質問A");
+  await select(answers.last(), "回答B");
+  const second = batch.getByRole("textbox", { name: "質問 2" });
+  await expect(second).toBeFocused();
+  await expect(sendButton).toBeDisabled();
+  await expect(batch.getByRole("status")).toContainText("すべての引用に質問");
+  await second.fill("質問B");
+  await side
+    .getByRole("button", { name: /^回答を開く/ })
+    .last()
+    .click();
+  await select(
+    answers.filter({ hasText: "先の回答Cについて" }).first(),
+    "回答C",
+  );
+  await batch.getByRole("textbox", { name: "質問 3" }).fill("質問C");
+  await expect(batch.getByRole("textbox", { name: "質問 1" })).toHaveValue(
+    "質問A",
+  );
+  await batch.getByRole("textbox", { name: "質問 1" }).fill("質問A（編集）");
+  await batch.getByRole("button", { name: "引用 2 を外す" }).click();
+  await expect(batch.getByRole("textbox", { name: "質問 2" })).toHaveValue(
+    "質問C",
+  );
+  await expect(side.locator("[data-user-message]")).toHaveCount(userCount);
+
+  // 別の会話に分岐する入力欄へ切り替えてもペアは送信されない。取消で戻る。
+  await selectAnswerParagraph(answers.last());
+  await askSelectionIn(side, "別の会話に分岐して質問");
+  await expect(batch).toHaveCount(0);
+  await expect(sideInput).toBeFocused();
+  await side.getByRole("button", { name: "引用を外す" }).click();
+  await expect(batch.getByRole("textbox", { name: "質問 1" })).toHaveValue(
+    "質問A（編集）",
+  );
+  await expect(side.locator("[data-user-message]")).toHaveCount(userCount);
+
+  // 画面を閉じて開き直しても引用と個別質問が戻る
+  await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
+  await expect(side).toHaveCount(0);
+  await branchMenu(page).openSide("先の回答Cについて");
+  await expect(batch.getByRole("textbox", { name: "質問 1" })).toHaveValue(
+    "質問A（編集）",
+  );
+  await expect(batch.getByRole("textbox", { name: "質問 2" })).toHaveValue(
+    "質問C",
+  );
+  await expect(batch.locator("summary").first()).toContainText("回答A");
+  await expect(batch.locator("summary").last()).toContainText("回答C");
+  await batch.locator("summary").first().click();
+  await expect(batch.locator("blockquote").first()).toBeVisible();
+  if (process.env.MONET_1066_CAPTURE === "1")
+    await page.screenshot({ path: "/tmp/monet-1066-batch.png" });
+
+  // 最初の送信で通信が失敗したら下書きを維持し、再送で一件だけ送る
+  let sent = 0;
+  await page.route("**/orpc/chat/send", async (route) => {
+    sent += 1;
+    if (sent === 1) await route.abort("failed");
+    else await route.continue();
+  });
+  await sendButton.click();
+  await expect(batch.getByRole("alert")).toBeVisible();
+  await expect(batch.getByRole("textbox", { name: "質問 1" })).toHaveValue(
+    "質問A（編集）",
+  );
+  await expect(side.locator("[data-user-message]")).toHaveCount(userCount);
+  await sendButton.click();
+  await expect(batch).toHaveCount(0);
+  await expect(sendButton).toBeVisible();
+  await expect(side.locator("[data-user-message]")).toHaveCount(userCount + 1);
+  const message = side.locator("[data-user-message]").last();
+  await expect(message.locator("blockquote")).toHaveText(["回答A", "回答C"]);
+  await expect(message.getByText("引用 1", { exact: true })).toBeVisible();
+  await expect(message.getByText("引用 2", { exact: true })).toBeVisible();
+  await expect(message.locator("[data-user-message-body]")).toContainText(
+    "【引用 1 への質問】",
+  );
+  await expect(message.locator("[data-user-message-body]")).toContainText(
+    "質問C",
+  );
+  expect(sent).toBe(2);
+});
+
+test("生成中のサイドチャットでは引用ペアを一件だけ予約し、取消できる（#1066）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const sendButton = side.getByRole("button", { name: "送信", exact: true });
+  const batch = side.getByRole("group", { name: "引用と質問" });
+  await send(page, "予約一括の起点");
+  await idle(page);
+  await selectLastAnswerParagraph(page);
+  await askSelectionIn(main);
+  await sideInput.fill("予約の引用元");
+  await sideInput.press("Enter");
+  await expect(sendButton).toBeVisible();
+  const previous = side.locator("[data-assistant-message]").last();
+  await expect(previous).toContainText("予約の引用元");
+
+  // 承認が必要な操作で生成を止めておく（通常の回答中の送信と同じ予約経路）。
+  await sideInput.fill("承認が必要な操作をして");
+  await sideInput.press("Enter");
+  const approval = side.getByRole("region", { name: "ツール実行の承認" });
+  await expect(approval).toBeVisible();
+  const old = side.getByRole("button", { name: /^回答を開く/ }).first();
+  if (await old.isVisible()) await old.click();
+  const source = side
+    .locator("[data-assistant-message]")
+    .filter({ hasText: "予約の引用元" })
+    .first();
+  await selectAnswerParagraph(source);
+  await askSelectionIn(side, "このサイドチャットで続ける");
+  await sideInput.fill("予約質問A");
+  await selectAnswerParagraph(source);
+  await askSelectionIn(side, "このサイドチャットで続ける");
+  const second = batch.getByRole("textbox", { name: "質問 2" });
+  await second.fill("予約質問B");
+  await second.press("Enter");
+  const panel = side.getByRole("region", { name: "予約したメッセージ" });
+  await expect(panel).toContainText("予約 1 件");
+  await expect(panel).toContainText("予約質問A");
+  await expect(panel).toContainText("予約質問B");
+  await expect(batch).toHaveCount(0);
+  await panel.getByRole("button", { name: "予約を取り消す" }).click();
+  await expect(panel).toHaveCount(0);
+  await approval.getByRole("button", { name: "許可", exact: true }).click();
+  await expect(sendButton).toBeVisible();
+  await expect(
+    side.locator("[data-user-message]").filter({ hasText: "予約質問" }),
+  ).toHaveCount(0);
+});
