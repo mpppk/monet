@@ -23,6 +23,7 @@ export type BacklinkPage = {
   scope: WikiScope;
   title: string;
   aliases: string[];
+  redirectedPageIds?: string[];
   body: string;
 };
 
@@ -202,7 +203,11 @@ export const noteBacklinks = (
     for (const block of blocksFor(source.body)) {
       for (const segment of block.segments) {
         if (segment.pageId !== undefined) {
-          if (segment.pageId === targetId && allowed) {
+          if (
+            (segment.pageId === targetId ||
+              matcher.target.redirectedPageIds?.includes(segment.pageId)) &&
+            allowed
+          ) {
             add(block, segment.start, segment.end);
           }
           continue;

@@ -44,6 +44,7 @@ import {
 } from "./column-window.tsx";
 import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { NewNoteForm } from "./new-note-form.tsx";
+import { MergedNoteSources, NoteMergeButton } from "./note-merge.tsx";
 import { NoteRelationGraph } from "./note-relation-graph.tsx";
 import { PageQaList } from "./page-qa-list.tsx";
 import { Button } from "./ui/button.tsx";
@@ -109,6 +110,10 @@ const WikiPageList = ({
     };
   }, [api]);
   const favorites = new Set(favoriteIds);
+  for (const page of pages ?? []) {
+    if (page.redirectedPageIds?.some((id) => favorites.has(id)))
+      favorites.add(page.id);
+  }
   const results = pages === undefined ? [] : searchPages(pages, query);
   const found = [
     ...results.filter((page) => favorites.has(page.id)),
@@ -513,7 +518,11 @@ export const WikiView = ({
   }, [pageId]);
 
   // タスク限定ノートは Wiki の一覧に混ぜず、表示対象だけを同じタスクから補う。
-  const wikiPage = pages?.find((p) => p.id === pageId);
+  const wikiPage = pages?.find(
+    (p) =>
+      p.id === pageId ||
+      (pageId !== undefined && p.redirectedPageIds?.includes(pageId)),
+  );
   const [fallback, setFallback] = useState<{
     taskId: string;
     pageId: string;
@@ -532,7 +541,10 @@ export const WikiView = ({
             taskId,
             pageId,
             pages,
-            page: notes.find((note) => note.id === pageId),
+            page: notes.find(
+              (note) =>
+                note.id === pageId || note.redirectedPageIds?.includes(pageId),
+            ),
           });
       },
       () => {
@@ -550,6 +562,15 @@ export const WikiView = ({
       ? fallback
       : undefined;
   const page = wikiPage ?? taskNote?.page;
+  useEffect(() => {
+    if (
+      chatRequest === undefined &&
+      page !== undefined &&
+      pageId !== undefined &&
+      page.id !== pageId
+    )
+      onNavigate(page.id);
+  }, [page, pageId, onNavigate, chatRequest]);
   useEffect(() => {
     if (!activeWorkspace) return;
     onGraphPageChange?.(mode === "new" ? undefined : page);
@@ -962,6 +983,14 @@ export const WikiView = ({
           <div className="flex-1" />
           {openChatButton}
           {historyButton}
+          <NoteMergeButton
+            api={api}
+            page={page}
+            onMerged={async (target) => {
+              await refresh();
+              onNavigate(target.id);
+            }}
+          />
           <NoteRelationGraph
             launchGraphId={
               new URLSearchParams(window.location.search).get("graph") ??
@@ -1010,6 +1039,22 @@ export const WikiView = ({
           }}
         />
         {historyPanel(page.id)}
+        <MergedNoteSources
+          api={api}
+          page={page}
+          onChanged={() => void refresh()}
+          renderHistory={(id) => (
+            <WikiHistoryPanel
+              api={api}
+              taskId={taskId}
+              environmentWiki={environmentWiki}
+              pageId={id}
+              revision={historyRevision}
+              onRestored={() => void refresh()}
+              onOpenAnswer={onOpenAnswer}
+            />
+          )}
+        />
         <PageQaList
           api={api}
           taskId={taskId}

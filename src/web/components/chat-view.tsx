@@ -1286,7 +1286,10 @@ const useChatTerms = (
   ]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
-  const [terms, setTerms] = useState<{ scope: string; entries: TermEntry[] }>();
+  const [terms, setTerms] = useState<{
+    scope: string;
+    entries: (TermEntry & { redirectedPageIds?: string[] })[];
+  }>();
   const refreshTerms = useCallback(async () => {
     await api.wiki
       .chatPages({ chatId, environmentWiki })
@@ -1295,6 +1298,9 @@ const useChatTerms = (
         const entries = pages.map((page) => ({
           pageId: page.id,
           names: [page.title, ...page.aliases],
+          ...(page.redirectedPageIds === undefined
+            ? {}
+            : { redirectedPageIds: page.redirectedPageIds }),
         }));
         // 変わっていなければ照合を作り直さない（本文の再描画を避ける）
         setTerms((current) =>
@@ -1324,7 +1330,12 @@ const useChatTerms = (
   const knownWikiPages = useMemo(
     () =>
       new Set(
-        terms?.scope === scope ? terms.entries.map((term) => term.pageId) : [],
+        terms?.scope === scope
+          ? terms.entries.flatMap((term) => [
+              term.pageId,
+              ...(term.redirectedPageIds ?? []),
+            ])
+          : [],
       ),
     [terms, scope],
   );

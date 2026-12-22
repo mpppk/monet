@@ -33,6 +33,7 @@ import { ExistingNoteEditor, NoteModes } from "./existing-note-editor.tsx";
 import { Markdown } from "./markdown.tsx";
 import { NoteApprovals } from "./note-approvals.tsx";
 import { NoteBacklinks, type NoteReadScope } from "./note-backlinks.tsx";
+import { MergedNoteSources, NoteMergeButton } from "./note-merge.tsx";
 import { NoteOutline } from "./note-outline.tsx";
 import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
 import { NoteRelationGraph } from "./note-relation-graph.tsx";
@@ -154,10 +155,13 @@ const useNoteTerms = (
   const context = useMemo<WikiTermsContextValue | undefined>(() => {
     if (load === undefined || openTerm === undefined) return undefined;
     const open = (id: string) => {
-      const note = pages?.find((candidate) => candidate.id === id);
+      const note = pages?.find(
+        (candidate) =>
+          candidate.id === id || candidate.redirectedPageIds?.includes(id),
+      );
       if (openScoped !== undefined && note !== undefined)
-        openScoped(id, note.scope);
-      else openTerm(id);
+        openScoped(note.id, note.scope);
+      else openTerm(note?.id ?? id);
     };
     return { load, open, openPane: open, openPaneLabel: openLabel };
   }, [load, openTerm, openScoped, openLabel, pages]);
@@ -404,10 +408,13 @@ const WikiPageBody = ({
         const allowed = noteCitationPageIds(page, pages ?? []);
         const open = (id: string) => {
           if (!allowed.has(id)) return;
-          const note = pages?.find((candidate) => candidate.id === id);
+          const note = pages?.find(
+            (candidate) =>
+              candidate.id === id || candidate.redirectedPageIds?.includes(id),
+          );
           if (note !== undefined && terms?.openScoped !== undefined)
-            terms.openScoped(id, note.scope);
-          else terms?.open(id);
+            terms.openScoped(note.id, note.scope);
+          else terms?.open(note?.id ?? id);
         };
         return (
           <div data-wiki-page-body={page.id}>
@@ -719,7 +726,7 @@ export const WikiPane = ({
   const conversations = useWikiConversations(
     api,
     taskId,
-    askable ? pageId : undefined,
+    askable && state.status === "ready" ? state.page.id : undefined,
     revision,
     openNoteConversationId,
   );
@@ -813,7 +820,7 @@ export const WikiPane = ({
             <NoteRelationGraph
               key={pageId}
               api={api}
-              noteId={pageId}
+              noteId={state.page.id}
               title={state.page.title}
               taskId={taskId ?? undefined}
               chatId={chatId}
@@ -831,6 +838,17 @@ export const WikiPane = ({
               }}
             />
           )}
+        {!editing && state.status === "ready" && (
+          <NoteMergeButton
+            api={api}
+            page={state.page}
+            onMerged={(target) => {
+              setState({ status: "ready", page: target });
+              void refreshPages();
+              if (taskId !== null) onWikiPageCreated?.(taskId);
+            }}
+          />
+        )}
         <NotePopoutButton />
         {editable &&
           (controls ?? (
@@ -913,6 +931,17 @@ export const WikiPane = ({
                     再読み込み
                   </Button>
                 </div>
+              )}
+              {state.status === "ready" && (
+                <MergedNoteSources
+                  api={api}
+                  page={state.page}
+                  onChanged={() => {
+                    void load();
+                    void refreshPages();
+                    if (taskId !== null) onWikiPageCreated?.(taskId);
+                  }}
+                />
               )}
               {state.status === "ready" && (
                 <WikiPageContent

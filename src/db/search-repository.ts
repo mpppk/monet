@@ -250,7 +250,7 @@ export const createSearchRepository = (db: Db) => ({
               p.updated_at AS updatedAt
             FROM wiki_pages p
             JOIN wikis w ON w.id = p.wiki_id
-            WHERE w.scope = 'wiki' AND (w.task_private = 0 OR EXISTS (
+            WHERE p.merged_into_page_id IS NULL AND w.scope = 'wiki' AND (w.task_private = 0 OR EXISTS (
               SELECT 1 FROM tasks t
               WHERE t.task_wiki_id = p.wiki_id AND t.wiki_mode IN ('task', 'both')
             ))

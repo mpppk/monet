@@ -411,6 +411,8 @@ export const wikiPages = sqliteTable(
       .notNull()
       .$type<string[]>()
       .default(sql`'[]'`),
+    /** マージしたノートは元の行を保持する。転送先は版にも記録する。 */
+    mergedIntoPageId: text("merged_into_page_id"),
     /** Markdown の本文。 */
     body: text("body").notNull().default(""),
     /** 作られ方。auto は回答からの自動作成（#80）。 */
@@ -429,7 +431,10 @@ export const wikiPages = sqliteTable(
       .notNull()
       .default(sql`(unixepoch('subsec') * 1000)`),
   },
-  (table) => [index("wiki_pages_wiki_id_idx").on(table.wikiId)],
+  (table) => [
+    index("wiki_pages_wiki_id_idx").on(table.wikiId),
+    index("wiki_pages_merged_into_idx").on(table.mergedIntoPageId),
+  ],
 );
 
 /** 版を作った操作（#166）。 */
@@ -486,6 +491,7 @@ export const wikiPageVersions = sqliteTable(
       .$type<string[]>()
       .default(sql`'[]'`),
     body: text("body").notNull().default(""),
+    mergedIntoPageId: text("merged_into_page_id"),
     /** この版でページが削除されたか（title などは削除直前の内容）。 */
     deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
     /** ページの属性（復元するときに戻す）。 */
