@@ -983,14 +983,6 @@ export const WikiView = ({
           <div className="flex-1" />
           {openChatButton}
           {historyButton}
-          <NoteMergeButton
-            api={api}
-            page={page}
-            onMerged={async (target) => {
-              await refresh();
-              onNavigate(target.id);
-            }}
-          />
           <NoteRelationGraph
             launchGraphId={
               new URLSearchParams(window.location.search).get("graph") ??
@@ -1027,6 +1019,16 @@ export const WikiView = ({
         </div>
         <WikiPageContent
           page={page}
+          titleAction={
+            <NoteMergeButton
+              api={api}
+              page={page}
+              onMerged={async (target) => {
+                await refresh();
+                onNavigate(target.id);
+              }}
+            />
+          }
           onOpenChat={onOpenChat}
           selectionActions={selectionActions(page.id)}
           terms={noteTerms}

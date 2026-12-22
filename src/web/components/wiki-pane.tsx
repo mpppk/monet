@@ -449,6 +449,7 @@ export const WikiPageContent = ({
   page,
   onOpenChat,
   compact = false,
+  titleAction,
   selectionActions,
   terms,
   readScope,
@@ -460,6 +461,8 @@ export const WikiPageContent = ({
   onOpenChat?: ((chatId: string) => void) | undefined;
   /** ペイン向けに見出しを小さくする。 */
   compact?: boolean;
+  /** ページ固有の補助操作。ヘッダーの質問メニューを押し出さない。 */
+  titleAction?: ReactNode;
   /** 本文の選択範囲から、質問・ページの作成をできるようにする。 */
   selectionActions?: WikiSelectionActions | undefined;
   /** 本文の用語から、説明とノートを開けるようにする（#210）。 */
@@ -484,9 +487,17 @@ export const WikiPageContent = ({
   const marks = useNoteQuoteMarks(quoteMarks, page.id, body, page.body);
   return (
     <>
-      <h2 className={cn("font-bold", compact ? "text-xl" : "text-2xl")}>
-        {page.title}
-      </h2>
+      <div className="flex min-w-0 items-center gap-2">
+        <h2
+          className={cn(
+            "min-w-0 flex-1 break-words font-bold",
+            compact ? "text-xl" : "text-2xl",
+          )}
+        >
+          {page.title}
+        </h2>
+        {titleAction}
+      </div>
       {page.origin === "auto" && (
         <p className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
           回答から自動で作成したノートです（編集しても自動で上書きされることはありません）。
@@ -838,17 +849,6 @@ export const WikiPane = ({
               }}
             />
           )}
-        {!editing && state.status === "ready" && (
-          <NoteMergeButton
-            api={api}
-            page={state.page}
-            onMerged={(target) => {
-              setState({ status: "ready", page: target });
-              void refreshPages();
-              if (taskId !== null) onWikiPageCreated?.(taskId);
-            }}
-          />
-        )}
         <NotePopoutButton />
         {editable &&
           (controls ?? (
@@ -948,6 +948,17 @@ export const WikiPane = ({
                   page={state.page}
                   onOpenChat={onOpenChat}
                   compact
+                  titleAction={
+                    <NoteMergeButton
+                      api={api}
+                      page={state.page}
+                      onMerged={(target) => {
+                        setState({ status: "ready", page: target });
+                        void refreshPages();
+                        if (taskId !== null) onWikiPageCreated?.(taskId);
+                      }}
+                    />
+                  }
                   selectionActions={selectionActions}
                   terms={terms}
                   readScope={{
