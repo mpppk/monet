@@ -1,169 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Request, Response } from "@playwright/test";
 import { expect, type Locator, type Page, test } from "./fixtures.ts";
 
 const TOKEN = "e2e-token";
-
-// #1070: CI の失敗に限り、合成データのサイドチャットの通信順序・保存状態・描画状態を区別して出す。
-type SideTrace = {
-  started: number;
-  expectedTerm: string;
-  question: string;
-  sideId?: string;
-  events: { at: number; endpoint: string; detail: unknown }[];
-};
-const sideTraces = new WeakMap<Page, SideTrace>();
-
-const getRpc = (request: Request) => {
-  const endpoint = new URL(request.url()).pathname.replace(/^\/orpc\//, "");
-  if (
-    !["chat/branch", "chats/get", "chat/reconnect", "wiki/chatPages"].includes(
-      endpoint,
-    )
-  )
-    return undefined;
-  try {
-    const input = request.postDataJSON()?.json;
-    return { endpoint, id: input?.branchId ?? input?.chatId ?? input?.id };
-  } catch {
-    return undefined;
-  }
-};
-
-const messageFacts = (
-  result: {
-    chat?: { status?: string };
-    messages?: {
-      role?: string;
-      parts?: { type?: string; text?: string }[];
-      metadata?: {
-        wiki?: { pages?: unknown[] };
-        citations?: { sources?: unknown[] };
-      };
-    }[];
-  },
-  trace: SideTrace,
-) => {
-  const messages = result.messages ?? [];
-  const last = messages.at(-1);
-  return {
-    status: result.chat?.status,
-    messageCount: messages.length,
-    lastRole: last?.role,
-    lastHasQuestion: last?.parts?.some((p) => p.text?.includes(trace.question)),
-    lastHasTerm: last?.parts?.some((p) => p.text?.includes(trace.expectedTerm)),
-    wikiPages: last?.metadata?.wiki?.pages?.length ?? 0,
-    citations: last?.metadata?.citations?.sources?.length ?? 0,
-  };
-};
-
-const traceSideChat = (page: Page, question: string, expectedTerm: string) => {
-  const trace: SideTrace = {
-    started: Date.now(),
-    expectedTerm,
-    question,
-    events: [],
-  };
-  sideTraces.set(page, trace);
-  const add = (endpoint: string, detail: unknown) => {
-    if (trace.events.length < 100) {
-      trace.events.push({ at: Date.now() - trace.started, endpoint, detail });
-    }
-  };
-  const tracked = (request: Request) => {
-    const rpc = getRpc(request);
-    return trace.sideId !== undefined && rpc?.id === trace.sideId
-      ? rpc
-      : undefined;
-  };
-  page.on("request", (request) => {
-    const rpc = getRpc(request);
-    if (rpc?.endpoint === "chat/branch" && typeof rpc.id === "string") {
-      trace.sideId ??= rpc.id;
-    }
-    if (tracked(request) !== undefined && rpc !== undefined)
-      add(rpc.endpoint, "request");
-  });
-  page.on("requestfinished", (request) => {
-    const rpc = tracked(request);
-    if (rpc !== undefined) add(rpc.endpoint, "finished");
-  });
-  page.on("requestfailed", (request) => {
-    const rpc = tracked(request);
-    if (rpc !== undefined) add(rpc.endpoint, "failed");
-  });
-  page.on("response", async (response: Response) => {
-    const rpc = tracked(response.request());
-    if (rpc === undefined) return;
-    add(rpc.endpoint, { response: response.status() });
-    if (!response.ok()) return;
-    try {
-      if (rpc.endpoint === "chats/get") {
-        add(rpc.endpoint, messageFacts((await response.json()).json, trace));
-      } else if (rpc.endpoint === "wiki/chatPages") {
-        const pages = (await response.json()).json as { title: string }[];
-        add(rpc.endpoint, {
-          pages: pages.length,
-          hasTerm: pages.some((p) => p.title === trace.expectedTerm),
-        });
-      }
-    } catch {
-      add(rpc.endpoint, "response unavailable");
-    }
-  });
-};
-
-test.afterEach(async ({ page }, info) => {
-  const trace = sideTraces.get(page);
-  if (trace === undefined || info.status === info.expectedStatus) return;
-  const pane = await page
-    .locator('aside[aria-label="サイドチャット"]')
-    .evaluateAll(
-      (panes, { question, expectedTerm }) =>
-        panes.map((pane) => {
-          const answers = pane.querySelectorAll("[data-assistant-message]");
-          const latest = answers[answers.length - 1]?.textContent ?? "";
-          return {
-            answers: answers.length,
-            lastHasQuestion: latest.includes(question),
-            lastHasTerm: latest.includes(expectedTerm),
-            termButtons: [
-              ...pane.querySelectorAll("button[data-wiki-term]"),
-            ].filter((el) => el.textContent?.includes(expectedTerm)).length,
-            citationNavs: pane.querySelectorAll(
-              'nav[aria-label="参照した Wiki"]',
-            ).length,
-            loading: pane.textContent?.includes("サイドチャットを読み込み中"),
-            alerts: pane.querySelectorAll('[role="alert"]').length,
-          };
-        }),
-      { question: trace.question, expectedTerm: trace.expectedTerm },
-    )
-    .catch(() => []);
-  let saved: unknown;
-  if (trace.sideId !== undefined) {
-    const res = await page.request
-      .post("/orpc/chats/get", {
-        headers: { Authorization: `Bearer ${TOKEN}` },
-        data: { json: { id: trace.sideId } },
-        timeout: 1500,
-      })
-      .catch(() => undefined);
-    if (res?.ok()) saved = messageFacts((await res.json()).json, trace);
-  }
-  // 質問・本文・ID・トークンそのものは記録しない。
-  console.warn(
-    "scoped-notes side-chat diagnostics",
-    JSON.stringify({
-      events: trace.events,
-      pane,
-      saved,
-      elapsed: Date.now() - trace.started,
-    }),
-  );
-});
 
 const open = async (page: Page) => {
   await page.goto(`/#token=${TOKEN}`);
@@ -211,6 +51,18 @@ const selectTextIn = async (container: Locator, text: string) => {
   }, text);
 };
 
+/** 空スレッドの再利用では既定 AI ではなく、そのスレッドに設定済みの AI が維持される。 */
+const seedBlankCodex = async (page: Page): Promise<string> => {
+  const response = await page.request.post("/orpc/chats/create", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: {
+      json: { taskId: null, agent: "codex", model: "gpt-test", effort: null },
+    },
+  });
+  expect(response.ok()).toBe(true);
+  return (await response.json()).json.id as string;
+};
+
 const createNewThreadFor = async (
   page: Page,
   ownerSelector: string,
@@ -223,15 +75,40 @@ const createNewThreadFor = async (
   await row.getByRole("button", { name: /に新しいスレッド$/ }).click();
   await expect(page).not.toHaveURL(before);
   await expect(page).toHaveURL(/\/c\/.+/);
-  return new URL(page.url()).pathname.replace(/^\/c\//, "");
+  const id = new URL(page.url()).pathname.replace(/^\/c\//, "");
+  // このファイルの分岐は Claude の scripted-query が作る UUID を使う。
+  // 以前のテストの未送信 Codex スレッドを再利用しても AI を明示してから送る。
+  await openComposer(page);
+  const agent = page
+    .getByRole("region", { name: "メインのチャット" })
+    .getByRole("combobox", { name: "AI", exact: true });
+  await expect(agent).toBeVisible();
+  if ((await agent.inputValue()) !== "claude-code") {
+    const switched = page.waitForResponse((response) =>
+      response.url().endsWith("/orpc/chats/setAgent"),
+    );
+    await agent.selectOption("claude-code");
+    expect((await switched).ok()).toBe(true);
+  }
+  await expect(agent).toHaveValue("claude-code");
+  await expect(agent).toBeEnabled();
+  const response = await page.request.post("/orpc/chats/get", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: { json: { id } },
+  });
+  expect(response.ok()).toBe(true);
+  expect((await response.json()).json.chat.agent).toBe("claude-code");
+  return id;
 };
 
 test.describe("回答からスレッド限定・タスク限定ノートを作成する（#407）", () => {
   test("未所属スレッドでスレッド限定ノートを作成でき、同じスレッドの分岐やタスク移動後も開ける", async ({
     page,
   }) => {
+    const unusedCodex = await seedBlankCodex(page);
     await open(page);
     const chatId = await createNewThreadFor(page, "li[data-unassigned]");
+    expect(chatId).toBe(unusedCodex); // #1070: 他テストが残した未送信の Codex 会話を再利用する場合
 
     await send(page, "スレッド限定の分散ロックについて");
     const main = page.getByRole("main");
@@ -274,7 +151,6 @@ test.describe("回答からスレッド限定・タスク限定ノートを作�
     const sideBox = side.getByRole("textbox", {
       name: "サイドチャットのメッセージ",
     });
-    traceSideChat(page, "分散ロックの補足を教えて", "分散ロック");
     await sideBox.fill("分散ロックの補足を教えて");
     await sideBox.press("Enter");
     const sideTerm = side.locator("button[data-wiki-term]", {
@@ -767,8 +643,11 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
   test("スレッド限定ノートの選択範囲から、同じスレッドにノートを作り、引用してサイドチャットで質問できる", async ({
     page,
   }) => {
+    const unusedCodex = await seedBlankCodex(page);
     await open(page);
-    await createNewThreadFor(page, "li[data-unassigned]");
+    expect(await createNewThreadFor(page, "li[data-unassigned]")).toBe(
+      unusedCodex,
+    );
     await send(page, "スレッド限定の整合性モデルについて");
     const main = page.getByRole("main");
     const answer = main.locator("[data-assistant-message]").last();
@@ -817,7 +696,6 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
     await expect(note).toBeVisible();
 
     // 質問に出てこなくても、引用元のノートを参照資料にして回答する
-    traceSideChat(page, "これはどういう意味？", "整合性モデル");
     await composer.fill("これはどういう意味？");
     await composer.press("Enter");
     await expect(
