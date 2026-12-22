@@ -67,6 +67,7 @@ import { isThreadNoteMessage, threadNoteOf } from "../../chat/thread-note.ts";
 import { startsWithUrl } from "../../chat/title.ts";
 import { visualizationOf } from "../../chat/visualization.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
+import { parseGitHubItemUrl } from "../../links/github.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
 import { TASK_TOOL_NAMES } from "../../task/tool-names.ts";
@@ -152,6 +153,7 @@ import { Composer, type ComposerHandle } from "./composer.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { EvaluationCaseEditor, ThreadProposals } from "./evaluation-cases.tsx";
 import { GeminiItem } from "./gemini-item.tsx";
+import { GitHubStatusIcon } from "./github-status-icon.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
 import { MergeBranchDialog } from "./merge-branch-dialog.tsx";
 import { imagePartsOf, MessageImages } from "./message-images.tsx";
@@ -528,6 +530,8 @@ const LinkifiedText = ({ text }: { text: string }) => (
     {linkify(text).map((part, i) => {
       if (typeof part === "string") return part;
       const service = linkServiceOf(part.url);
+      const isGitHubItem =
+        service === undefined && parseGitHubItemUrl(part.url) !== undefined;
       return (
         <a
           // biome-ignore lint/suspicious/noArrayIndexKey: 本文の中の位置は変わらない
@@ -538,6 +542,7 @@ const LinkifiedText = ({ text }: { text: string }) => (
           className="font-medium text-primary underline underline-offset-2"
         >
           {service !== undefined && <ServiceIcon service={service} />}
+          {isGitHubItem && <GitHubStatusIcon url={part.url} variant="inline" />}
           {part.url}
         </a>
       );

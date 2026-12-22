@@ -143,6 +143,8 @@ import {
   toOrpcError,
   unwrapForOrpc,
 } from "./errors/index.ts";
+import type { GitHubItemStatus } from "./links/github.ts";
+import type { GitHubStatusService } from "./links/github-status.ts";
 import type { LinkPreview, LinkPreviewService } from "./links/preview.ts";
 import { routineInput, routineScheduleInput } from "./routine/input.ts";
 import { nextRoutineOccurrence } from "./routine/schedule.ts";
@@ -265,6 +267,8 @@ export type RouterContext = {
   sessionSync: SessionSync;
   /** 関連リンクの内容を取得して短い概要を返す（#405）。 */
   previewLink?: LinkPreviewService | undefined;
+  /** GitHub の PR / Issue の状態（Open / Draft / Merged / Closed）を取得する。 */
+  githubStatuses?: GitHubStatusService | undefined;
   /** タスク概要の推奨アクション（#437）。無ければ候補は出さない。 */
   recommendations?: RecommendationService | undefined;
   /** スレッド（会話）の推奨アクション（#457）。無ければ候補は出さない。 */
@@ -2505,6 +2509,20 @@ export const router = {
           return Result.isSuccess(result)
             ? { ok: true, preview: result.value }
             : { ok: false };
+        },
+      ),
+    /** GitHub の PR / Issue の状態をまとめて取得する（キーは `owner/repo#number`）。 */
+    githubStatuses: base
+      .input(z.object({ urls: z.array(z.string().max(2000)).max(50) }))
+      .handler(
+        async ({
+          context,
+          input,
+        }): Promise<Record<string, GitHubItemStatus | null>> => {
+          if (context.githubStatuses === undefined || input.urls.length === 0) {
+            return {};
+          }
+          return context.githubStatuses(input.urls);
         },
       ),
   },

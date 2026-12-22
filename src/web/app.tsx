@@ -104,6 +104,10 @@ import {
 } from "./lib/composer-drafts.ts";
 import { evaluationPath, evaluationRoute } from "./lib/evaluation-path.ts";
 import {
+  GitHubStatusContext,
+  type GitHubStatusFetcher,
+} from "./lib/github-status.ts";
+import {
   groupChats,
   isBlankChat,
   listedChats,
@@ -420,6 +424,10 @@ const groupingCommands = (
 };
 
 export const App = ({ api }: { api: ApiClient }) => {
+  const fetchGitHubStatuses = useCallback<GitHubStatusFetcher>(
+    (urls) => api.links.githubStatuses({ urls }),
+    [api],
+  );
   const [status, setStatus] = useState<Status>();
   const chatDefaults = useChatDefaultsState(api);
   const [theme, setTheme] = useState<Theme>(loadTheme);
@@ -2868,10 +2876,12 @@ export const App = ({ api }: { api: ApiClient }) => {
     </ChatDefaultsContext.Provider>
   );
   return (
-    <ChromeFocusContext
-      value={status?.canFocusChromeTab ? api.chrome : undefined}
-    >
-      {content}
-    </ChromeFocusContext>
+    <GitHubStatusContext value={fetchGitHubStatuses}>
+      <ChromeFocusContext
+        value={status?.canFocusChromeTab ? api.chrome : undefined}
+      >
+        {content}
+      </ChromeFocusContext>
+    </GitHubStatusContext>
   );
 };
