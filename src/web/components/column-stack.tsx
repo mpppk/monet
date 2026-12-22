@@ -14,8 +14,13 @@ import {
   paintOrigins,
 } from "../lib/column-origin.ts";
 import {
+  clampCommonColumnWidth,
   columnResizeRange,
+  commonColumnWidthRange,
+  commonColumnWidths,
   fitColumnWidths,
+  initialCommonColumnWidth,
+  registerColumnWidthAdjustment,
   resizeAdjacentColumns,
 } from "../lib/column-widths.ts";
 import { MAIN_COLUMN } from "../lib/columns.ts";
@@ -29,6 +34,8 @@ import { cn } from "../lib/utils.ts";
 import { ColumnWindow, useDetachedColumns } from "./column-window.tsx";
 import { PaneResizer } from "./pane-resizer.tsx";
 import { PathGraphDialog, type PathGraphItem } from "./path-graph.tsx";
+import { Button } from "./ui/button.tsx";
+import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
 /** 狭い画面（メインとカラムを 1 列ずつ表示する、Tailwind の lg 未満）か。 */
@@ -159,6 +166,14 @@ const OriginMarker = ({ position }: { position: number }) => (
 const HIGHLIGHT_CLASS =
   "data-[highlighted]:[&>*>header]:bg-amber-500/20 data-[highlighted]:ring-2 data-[highlighted]:ring-amber-400 data-[highlighted]:ring-inset";
 
+type MultiLayout = { mode: "fit" | "fixed"; widths: number[] };
+type WidthPreview = {
+  key: string;
+  scrollLeft: number;
+  kind: "original" | "fixed" | "auto";
+  value: number;
+};
+
 /**
  * メインと、その右に開くカラム（#248）。
  *
@@ -225,18 +240,51 @@ export const ColumnStack = ({
   // 1～2 カラム時の幅の設定は、複数カラムでの一時的な調整とは独立させる。
   const sidePanel = useSidePanelWidth(containerWidth);
   const layoutKey = JSON.stringify(visibleKeys);
-  const [multiResize, setMultiResize] = useState<{
-    key: string;
-    widths: number[];
-  }>();
+  const [multiResize, setMultiResize] = useState(
+    new Map<string, MultiLayout>(),
+  );
+  const [widthPreview, setWidthPreview] = useState<WidthPreview>();
+  const restoreScroll = useRef<{ key: string; left: number } | undefined>(
+    undefined,
+  );
   const multi = visible.size >= 2;
-  const multiWidths = multi
-    ? fitColumnWidths(
-        containerWidth,
-        visible.size + 1,
-        multiResize?.key === layoutKey ? multiResize.widths : undefined,
-      )
+  const adjustment = multiResize.get(layoutKey);
+  const count = visible.size + 1;
+  const currentWidths = multi
+    ? adjustment?.mode === "fixed"
+      ? adjustment.widths
+      : fitColumnWidths(containerWidth, count, adjustment?.widths)
     : undefined;
+  const preview = widthPreview?.key === layoutKey ? widthPreview : undefined;
+  const largestCurrentWidth = Math.max(0, ...(currentWidths ?? []));
+  const sliderRange = commonColumnWidthRange(
+    containerWidth,
+    largestCurrentWidth,
+  );
+  const sliderValue = clampCommonColumnWidth(
+    containerWidth,
+    preview?.value ?? sliderRange.min,
+    largestCurrentWidth,
+  );
+  const multiWidths =
+    preview?.kind === "auto"
+      ? fitColumnWidths(containerWidth, count)
+      : preview?.kind === "fixed"
+        ? commonColumnWidths(
+            containerWidth,
+            count,
+            sliderValue,
+            largestCurrentWidth,
+          )
+        : currentWidths;
+  const saveMultiLayout = (next: MultiLayout | undefined) => {
+    setMultiResize((previous) => {
+      const updated = new Map(previous);
+      if (next === undefined) updated.delete(layoutKey);
+      else updated.set(layoutKey, next);
+      return updated;
+    });
+  };
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const open = visible.size > 0;
@@ -251,6 +299,57 @@ export const ColumnStack = ({
     viewing.current = reveal.key;
   }
   const narrow = useNarrow();
+  const canAdjustWidths =
+    !narrow && currentWidths !== undefined && !detached?.has(MAIN_COLUMN);
+  const cancelPreview = () => {
+    if (widthPreview === undefined) return;
+    restoreScroll.current = {
+      key: widthPreview.key,
+      left: widthPreview.scrollLeft,
+    };
+    setWidthPreview(undefined);
+  };
+  const commitPreview = () => {
+    if (preview?.kind === "fixed" && multiWidths !== undefined)
+      saveMultiLayout({ mode: "fixed", widths: multiWidths });
+    else if (preview?.kind === "auto") saveMultiLayout(undefined);
+    setWidthPreview(undefined);
+  };
+  useLayoutEffect(() => {
+    const box = container.current;
+    if (box === null || !canAdjustWidths || currentWidths === undefined) return;
+    return registerColumnWidthAdjustment(box, () => {
+      setWidthPreview({
+        key: layoutKey,
+        scrollLeft: box.scrollLeft,
+        kind: "original",
+        value: initialCommonColumnWidth(containerWidth, currentWidths),
+      });
+    });
+  });
+  // 表示する経路や画面の種類が途中で変わった場合は、別のカラムに適用しない。
+  useEffect(() => {
+    if (
+      widthPreview !== undefined &&
+      (!canAdjustWidths ||
+        widthPreview.key !== layoutKey ||
+        containerWidth === 0)
+    ) {
+      restoreScroll.current = {
+        key: widthPreview.key,
+        left: widthPreview.scrollLeft,
+      };
+      setWidthPreview(undefined);
+    }
+  }, [widthPreview, canAdjustWidths, layoutKey, containerWidth]);
+  useLayoutEffect(() => {
+    if (widthPreview !== undefined || restoreScroll.current === undefined)
+      return;
+    const restore = restoreScroll.current;
+    restoreScroll.current = undefined;
+    if (restore.key === layoutKey && container.current !== null)
+      container.current.scrollLeft = restore.left;
+  }, [widthPreview, layoutKey]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 幅が変わったときに合わせ直す
   useEffect(() => {
     if (!narrow) return;
@@ -380,8 +479,8 @@ export const ColumnStack = ({
             : undefined;
         const resizeMulti = (width: number) => {
           if (multiWidths === undefined) return;
-          setMultiResize({
-            key: layoutKey,
+          saveMultiLayout({
+            mode: adjustment?.mode === "fixed" ? "fixed" : "fit",
             widths: resizeAdjacentColumns(multiWidths, index, width),
           });
         };
@@ -449,6 +548,73 @@ export const ColumnStack = ({
           </Fragment>
         );
       })}
+      {preview !== undefined && canAdjustWidths && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) cancelPreview();
+          }}
+          title="カラム幅を一括調整"
+          description="スライダーで表示中のカラム幅を調整します。最小幅と横スクロールは維持されます。"
+          className="top-auto bottom-6 -translate-y-0"
+        >
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between text-sm">
+              <span>カラム幅</span>
+              <span>
+                {preview.kind === "auto" ? "自動フィット" : `${sliderValue} px`}
+              </span>
+            </div>
+            <input
+              aria-label="カラム幅"
+              aria-valuetext={`${sliderValue} px`}
+              type="range"
+              min={sliderRange.min}
+              max={sliderRange.max}
+              value={sliderValue}
+              step={1}
+              className="w-full accent-primary"
+              onChange={(event) =>
+                setWidthPreview({
+                  ...preview,
+                  kind: "fixed",
+                  value: Number(event.target.value),
+                })
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  commitPreview();
+                }
+              }}
+            />
+            <p className="text-muted-foreground text-xs">
+              メインの最小幅は維持し、領域を超えると横スクロールします。
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() =>
+                setWidthPreview({
+                  ...preview,
+                  kind: "auto",
+                  value: initialCommonColumnWidth(
+                    containerWidth,
+                    fitColumnWidths(containerWidth, count),
+                  ),
+                })
+              }
+            >
+              自動フィットに戻す
+            </Button>
+            <Button variant="outline" onClick={cancelPreview}>
+              キャンセル
+            </Button>
+            <Button onClick={commitPreview}>確定</Button>
+          </DialogFooter>
+        </Dialog>
+      )}
     </div>
   );
 };

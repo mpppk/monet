@@ -5,6 +5,7 @@ import {
   Check,
   ChevronsDownUp,
   ChevronsUpDown,
+  Columns3,
   ExternalLink,
   FileText,
   Filter,
@@ -101,6 +102,7 @@ import {
   ChatDefaultsContext,
   useChatDefaultsState,
 } from "./lib/chat-defaults.ts";
+import { currentColumnWidthAdjustment } from "./lib/column-widths.ts";
 import {
   chatDraftIds,
   clearDraft,
@@ -509,6 +511,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [palette, setPalette] = useState<{
     open: boolean;
     chatPopouts?: ReturnType<typeof currentChatPopouts>;
+    columnWidthAdjustment?: ReturnType<typeof currentColumnWidthAdjustment>;
     note?: NoteModeTarget | undefined;
     answers?: AnswerToggleTarget | undefined;
     /** 左ペインのタスクのスレッド一覧の開閉（#382）。 */
@@ -525,6 +528,7 @@ export const App = ({ api }: { api: ApiClient }) => {
           ? {
               open: true,
               chatPopouts: currentChatPopouts(),
+              columnWidthAdjustment: currentColumnWidthAdjustment(),
               note: currentNoteMode(),
               answers: currentAnswerToggle(),
               threads: currentTaskThreadToggle(),
@@ -541,6 +545,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       setPalette({
         open: true,
         chatPopouts: currentChatPopouts(),
+        columnWidthAdjustment: currentColumnWidthAdjustment(),
         note: currentNoteMode(),
         answers: currentAnswerToggle(),
         threads: currentTaskThreadToggle(),
@@ -578,6 +583,7 @@ export const App = ({ api }: { api: ApiClient }) => {
             : {
                 open: true,
                 chatPopouts: currentChatPopouts(),
+                columnWidthAdjustment: currentColumnWidthAdjustment(),
                 note: currentNoteMode(),
                 answers: currentAnswerToggle(),
                 threads: currentTaskThreadToggle(),
@@ -1593,6 +1599,25 @@ export const App = ({ api }: { api: ApiClient }) => {
       icon: <ExternalLink />,
       run: target.open,
     })),
+    ...(palette.columnWidthAdjustment === undefined
+      ? []
+      : [
+          {
+            id: "adjust-column-widths",
+            label: "カラム幅を一括調整",
+            keywords: [
+              "カラム",
+              "幅",
+              "一括",
+              "調整",
+              "column",
+              "width",
+              "resize",
+            ],
+            icon: <Columns3 />,
+            run: palette.columnWidthAdjustment,
+          },
+        ]),
     ...(palette.note
       ? [
           {
