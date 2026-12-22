@@ -3,8 +3,11 @@ import {
   type EditableTargetLike,
   hasOpenDialog,
   isNewUnassignedThreadShortcut,
+  isNoteModeShortcut,
   isTextInputTarget,
+  NOTE_MODE_SHORTCUT,
   OPEN_DIALOG_SELECTOR,
+  USE_COMMAND_SHORTCUT,
 } from "../../src/web/lib/shortcut.ts";
 
 const keyEvent = (
@@ -188,5 +191,41 @@ describe("hasOpenDialog", () => {
     expect(hasOpenDialog({ querySelector: () => null })).toBe(false);
     expect(hasOpenDialog(null)).toBe(false);
     expect(hasOpenDialog(undefined)).toBe(false);
+  });
+});
+
+describe("isNoteModeShortcut（#1076）", () => {
+  const mod = USE_COMMAND_SHORTCUT ? { metaKey: true } : { ctrlKey: true };
+  const options = { dialogOpen: false, editingOutsideNote: false };
+  const event = keyEvent("E", { ...mod, shiftKey: true });
+  test("Mod+Shift+E だけに一致し、Mod+E のコード書式を妨げない", () => {
+    expect(isNoteModeShortcut(event, options)).toBe(true);
+    expect(isNoteModeShortcut(keyEvent("e", mod), options)).toBe(false);
+    expect(isNoteModeShortcut({ ...event, altKey: true }, options)).toBe(false);
+    expect(isNoteModeShortcut({ ...event, key: "f" }, options)).toBe(false);
+    expect(
+      isNoteModeShortcut({ ...event, metaKey: true, ctrlKey: true }, options),
+    ).toBe(false);
+    expect(NOTE_MODE_SHORTCUT).toBe(
+      USE_COMMAND_SHORTCUT ? "⌘⇧E" : "Ctrl+Shift+E",
+    );
+  });
+  test("IME・長押し・消費済み・モーダル・ノート外の入力を抑止する", () => {
+    for (const override of [
+      { isComposing: true },
+      { keyCode: 229 },
+      { repeat: true },
+      { defaultPrevented: true },
+    ]) {
+      expect(isNoteModeShortcut({ ...event, ...override }, options)).toBe(
+        false,
+      );
+    }
+    expect(isNoteModeShortcut(event, { ...options, dialogOpen: true })).toBe(
+      false,
+    );
+    expect(
+      isNoteModeShortcut(event, { ...options, editingOutsideNote: true }),
+    ).toBe(false);
   });
 });
