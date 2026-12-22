@@ -23,6 +23,11 @@ import {
   type AgentSwitchData,
 } from "../chat/agent-switch.ts";
 import type { AutomaticCompaction } from "../chat/auto-compaction.ts";
+import {
+  BRANCH_SUMMARY_PART,
+  type BranchSummaryData,
+  branchSummaryOf,
+} from "../chat/branch-summary.ts";
 import type { ChatMessageMetadata } from "../chat/chat-service.ts";
 import { geminiMessage, geminiQuestionOf } from "../chat/gemini-question.ts";
 import {
@@ -1104,6 +1109,123 @@ export const createChatRepository = (db: Db) => {
           )
           .returning()
           .get(),
+      ),
+
+    /** 親への記録を追加する。再送・手動マージと重複しても追加/更新しない。 */
+    saveSideChatReceipt: (
+      parentId: string,
+      id: string,
+      data: BranchSummaryData,
+    ) =>
+      run(() =>
+        db.transaction((tx) => {
+          const source = tx
+            .select()
+            .from(chats)
+            .where(eq(chats.id, data.sourceChatId))
+            .get();
+          const parent = tx
+            .select()
+            .from(chats)
+            .where(eq(chats.id, parentId))
+            .get();
+          if (
+            source === undefined ||
+            parent === undefined ||
+            source.parentId !== parentId ||
+            source.groupId !== parent.groupId ||
+            source.taskId !== parent.taskId ||
+            source.environmentId !== parent.environmentId
+          )
+            return false;
+
+          const duplicate = tx
+            .select({ id: messages.id })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.chatId, parentId),
+                sql`exists (
+            select 1 from json_each(${messages.parts}) as part
+            where json_extract(part.value, '$.type') = ${BRANCH_SUMMARY_PART}
+              and json_extract(part.value, '$.data.sourceChatId') = ${data.sourceChatId}
+              and json_extract(part.value, '$.data.untilMessageId') = ${data.untilMessageId}
+              and ${
+                data.sideChat === "started"
+                  ? sql`json_extract(part.value, '$.data.sideChat') = 'started'`
+                  : sql`coalesce(json_extract(part.value, '$.data.sideChat'), '') != 'started'`
+              }
+          )`,
+              ),
+            )
+            .get();
+          if (duplicate !== undefined) return false;
+          const added = tx
+            .insert(messages)
+            .values({
+              id,
+              chatId: parentId,
+              role: "assistant",
+              seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${parentId})`,
+              parts: [{ type: BRANCH_SUMMARY_PART, data }],
+            })
+            .onConflictDoNothing({ target: messages.id })
+            .returning({ id: messages.id })
+            .get();
+          if (added === undefined) return false;
+          tx.update(chats)
+            .set({ updatedAt: new Date() })
+            .where(eq(chats.id, parentId))
+            .run();
+          return true;
+        }),
+      ),
+
+    setSideChatReceiptIncluded: (
+      chatId: string,
+      id: string,
+      includeInContext: boolean,
+    ) =>
+      run(() =>
+        db.transaction((tx) => {
+          const where = and(eq(messages.chatId, chatId), eq(messages.id, id));
+          const row = tx.select().from(messages).where(where).get();
+          if (row === undefined || row.role !== "assistant") return false;
+          const data = branchSummaryOf(row.parts);
+          if (data?.sideChat !== "completed") return false;
+          tx.update(messages)
+            .set({
+              parts: [
+                {
+                  type: BRANCH_SUMMARY_PART,
+                  data: { ...data, includeInContext },
+                },
+              ],
+            })
+            .where(where)
+            .run();
+          return true;
+        }),
+      ),
+
+    latestSideChatReceipt: (chatId: string) =>
+      run(
+        () =>
+          db
+            .select({ id: messages.id })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.chatId, chatId),
+                eq(messages.role, "assistant"),
+                sql`exists (select 1 from json_each(${messages.parts}) as part
+            where json_extract(part.value, '$.type') = ${BRANCH_SUMMARY_PART}
+            and json_extract(part.value, '$.data.sideChat') in ('started', 'completed'))`,
+              ),
+            )
+            .orderBy(desc(messages.seq))
+            .limit(1)
+            .get()?.id ?? null,
       ),
 
     /** 取り込み先の要約と取り込み元の記録を必ず一緒に保存する（#887）。 */

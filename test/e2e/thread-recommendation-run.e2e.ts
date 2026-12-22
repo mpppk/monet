@@ -78,6 +78,19 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
   });
   await expect(completed).toBeVisible();
   await expect(menu).toHaveCount(0);
+  await expect(
+    main.getByRole("region", { name: "サイドチャットで実行を開始" }),
+  ).toHaveCount(1);
+  const result = main
+    .getByRole("region", { name: "サイドチャットの結果" })
+    .first();
+  await expect(result).toContainText(`了解: ${insertPrompt}`);
+  const toggle = result.getByRole("button", {
+    name: "AIのコンテキストに含める",
+  });
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   const sideActions = side.getByRole("region", { name: "推奨アクション" });
   await sideActions
     .getByRole("button", { name: /の実行方法/ })
@@ -113,6 +126,7 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
   await expect(page).toHaveURL(mainPath);
   await page.reload();
   await expect(completed).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(menu).toHaveCount(0);
   await completed.click();
   await expect(side.locator("[data-user-message]")).toHaveCount(2);

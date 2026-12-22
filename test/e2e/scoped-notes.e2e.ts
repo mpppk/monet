@@ -632,11 +632,11 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
     // 選んだ語句のノートを、同じスレッドのスレッド限定ノートとして作る
     await selectTextIn(body, "生成したページ");
     await popup.getByRole("button", { name: "ノートを作成" }).click();
-    const created = note
-      .getByRole("status")
-      .filter({ hasText: "「生成したページ」のノートを作成しました。" });
+    const created = body.locator("button[data-wiki-term]", {
+      hasText: "生成したページ",
+    });
     await expect(created).toBeVisible();
-    await created.getByRole("button", { name: "開く" }).click();
+    await created.click();
     await expect(notes).toHaveCount(2);
     await expect(notes.last()).toContainText("スレッド限定ノート");
     await expect(notes.last()).toContainText(
@@ -724,9 +724,7 @@ test.describe("すべてのノートで、選択範囲から質問・ノート�
     await selectTextIn(body, "生成したページ");
     await popup.getByRole("button", { name: "ノートを作成" }).click();
     await expect(
-      note
-        .getByRole("status")
-        .filter({ hasText: "「生成したページ」のノートを作成しました。" }),
+      body.locator("button[data-wiki-term]", { hasText: "生成したページ" }),
     ).toBeVisible();
     await expect(list.getByRole("button")).toHaveCount(2, { timeout: 10_000 });
     await expect(

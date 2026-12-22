@@ -3081,6 +3081,51 @@ export const router = {
           )
         ).map((row) => toWikiPageDto(row, row.scope, row.wikiKind)),
       ),
+    /** ノート本文の用語照合に使う。所属外の限定ノートは含めない。 */
+    noteTermPages: base
+      .input(
+        z.object({
+          taskId: z.string().min(1).nullable(),
+          sourceChatId: z.string().min(1).optional(),
+          environmentWiki: z.boolean().optional(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const chat =
+          input.sourceChatId === undefined
+            ? undefined
+            : context.chats.getChat(input.sourceChatId);
+        const source =
+          chat !== undefined && Result.isSuccess(chat)
+            ? chat.value.chat
+            : undefined;
+        if (
+          source !== undefined &&
+          (input.taskId === null || source.taskId === input.taskId)
+        ) {
+          const pages = await unwrapForOrpc(
+            accessibleWikiPages(context, source, input),
+            ERROR_CODES,
+          );
+          return pages.map((row) =>
+            toWikiPageDto(row, row.scope, row.wikiKind),
+          );
+        }
+        if (input.taskId === null) return [];
+        const task = await unwrapForOrpc(
+          context.tasks.getTask(input.taskId),
+          ERROR_CODES,
+        );
+        const pages = await unwrapForOrpc(
+          context.wiki.listAccessiblePages({
+            groupId: "",
+            taskId: input.taskId,
+            activeWikiIds: activeWikiIdsOf(task, input.environmentWiki),
+          }),
+          ERROR_CODES,
+        );
+        return pages.map((row) => toWikiPageDto(row, row.scope, row.wikiKind));
+      }),
     get: base
       .input(z.object({ id: z.string().min(1) }))
       .handler(async ({ context, input }) =>
@@ -3377,6 +3422,33 @@ export const router = {
           }
           return [];
         });
+      }),
+    latestSideChatReceipt: base
+      .input(chatId)
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          context.chats.latestSideChatReceipt(input.id),
+          ERROR_CODES,
+        ),
+      ),
+    setSideChatReceiptIncluded: base
+      .input(
+        chatId.extend({
+          messageId: z.string().min(1),
+          includeInContext: z.boolean(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const saved = await unwrapForOrpc(
+          context.chats.setSideChatReceiptIncluded(
+            input.id,
+            input.messageId,
+            input.includeInContext,
+          ),
+          ERROR_CODES,
+        );
+        if (!saved) throw new ORPCError("NOT_FOUND");
+        return { ok: true as const };
       }),
     /** スレッドの推奨アクション履歴（生成時のモデル ID・プロンプトバージョンを含む。#508・#612）。 */
     recommendationHistory: base
@@ -5219,6 +5291,7 @@ export const router = {
           message: userMessage,
           selectBranch: z.boolean().default(true),
           sideRecommendationActionId: z.string().min(1).max(200).optional(),
+          sideDelivery: z.boolean().optional(),
           agent: z.enum(AGENT_IDS).optional(),
           ...sendSettings,
         }),
@@ -5241,6 +5314,7 @@ export const router = {
             messageId: input.messageId,
             branchId: input.branchId,
             selectBranch: input.selectBranch,
+            sideDelivery: input.sideDelivery,
             sideRecommendationActionId: input.selectBranch
               ? undefined
               : input.sideRecommendationActionId,

@@ -336,6 +336,7 @@ export const SideChat = ({
                 agent,
                 ...firstSettings,
                 selectBranch: false,
+                sideDelivery: true,
               })
             : undefined;
       if (result === undefined) return false;

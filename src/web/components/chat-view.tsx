@@ -1980,6 +1980,34 @@ export const ChatView = ({
   const queue = useQueue(api, chat.id, busy, () => void syncFromServer());
   // サイドチャットから分岐の要約を取り込んだら（#481）、保存された会話を読み直す
   useChatUpdated(chat.id, () => void syncFromServer());
+  const hasSideBranches = branches.some(
+    (branch) => branch.parentId === chat.id,
+  );
+  const latestSideReceipt = messages.findLast(
+    (message) => branchSummaryOf(message.parts)?.sideChat !== undefined,
+  )?.id;
+  useEffect(() => {
+    if (busy || !hasSideBranches) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const latest = await api.chats.latestSideChatReceipt({ id: chat.id });
+        if (active && latest !== null && latest !== latestSideReceipt) {
+          await syncFromServerRef.current?.();
+        }
+      } catch {
+        // 次の確認で追いつく。
+      } finally {
+        if (active) timer = setTimeout(() => void check(), 1500);
+      }
+    };
+    void check();
+    return () => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt]);
   const queueState = queue.state;
   const queueing =
     busy ||
@@ -2333,7 +2361,7 @@ export const ChatView = ({
         model,
         ...(effort === undefined ? {} : { effort }),
         ...(agent === "codex" ? { fastMode } : {}),
-        ...(side ? { selectBranch: false } : {}),
+        ...(side ? { selectBranch: false, sideDelivery: true } : {}),
       });
       cancelBranch();
       onActivity?.();
@@ -2442,6 +2470,7 @@ export const ChatView = ({
         messageId: branchBase.id,
         branchId,
         selectBranch: options.selectBranch,
+        sideDelivery: true,
         ...(options.sideRecommendationActionId === undefined
           ? {}
           : { sideRecommendationActionId: options.sideRecommendationActionId }),
@@ -2934,7 +2963,33 @@ export const ChatView = ({
     return (
       <BranchSummaryItem
         data={data}
+        onIncludeChange={
+          data.sideChat !== "completed" || branchFrom !== undefined || busy
+            ? undefined
+            : async (includeInContext) => {
+                await api.chats.setSideChatReceiptIncluded({
+                  id: chat.id,
+                  messageId: message.id,
+                  includeInContext,
+                });
+                const changed = {
+                  ...message,
+                  parts: [
+                    {
+                      type: "data-branch-summary" as const,
+                      data: { ...data, includeInContext },
+                    },
+                  ],
+                };
+                setMessages((current) =>
+                  current.map((item) =>
+                    item.id === message.id ? changed : item,
+                  ),
+                );
+              }
+        }
         onArchive={
+          data.sideChat === undefined &&
           source &&
           source.parentId !== null &&
           source.branchArchivedAt === null &&
