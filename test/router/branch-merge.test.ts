@@ -436,3 +436,57 @@ test("サイドチャットの開始と完了だけを親に記録して、次�
       ?.sideContextReceiptKeys,
   ).toEqual([]);
 });
+
+test("サイドチャット開始記録を個別に除外・再有効化できる（#1027）", async () => {
+  const { client } = setup();
+  const parent = await client.chats.create({});
+  await send(client, parent.id, "親の設計案");
+  const fork = (await client.chats.get({ id: parent.id })).messages.at(-1);
+  if (fork === undefined) throw new Error("分岐点がありません");
+  const branchId = crypto.randomUUID();
+  await client.chat.branch({
+    parentId: parent.id,
+    messageId: fork.id,
+    branchId,
+    message: userMessage("開始記録の依頼"),
+    selectBranch: false,
+    sideDelivery: true,
+  });
+  await drain(await client.chat.reconnect({ chatId: branchId }));
+  const receipts = async () =>
+    (await client.chats.get({ id: parent.id })).messages.flatMap((message) => {
+      const data = branchSummaryOf(message.parts);
+      return data?.sideChat ? [{ id: message.id, data }] : [];
+    });
+  await waitFor(async () => (await receipts()).length === 2);
+  const [started, result] = await receipts();
+  if (started === undefined || result === undefined)
+    throw new Error("実行記録がありません");
+  const setStart = (includeInContext: boolean) =>
+    client.chats.setSideChatReceiptIncluded({
+      id: parent.id,
+      messageId: started.id,
+      includeInContext,
+    });
+  await setStart(false);
+  expect((await receipts())[0]?.data).toMatchObject({
+    includeInContext: false,
+    sideChat: "started",
+    sourceChatId: branchId,
+    summary: started.data.summary,
+  });
+  await setStart(true);
+  expect((await receipts())[0]?.data.includeInContext).toBe(true);
+  await setStart(false);
+  expect((await receipts())[1]?.data.includeInContext).not.toBe(false);
+  await send(client, parent.id, "結果だけを含める");
+  const answer = (await historyOf(client, parent.id)).at(-1);
+  expect(answer).not.toContain("開始記録です");
+  expect(answer).toContain("了解: 開始記録の依頼");
+  const response = (await client.chats.get({ id: parent.id })).messages.at(-1);
+  expect(
+    (response?.metadata as ChatMessageMetadata | undefined)
+      ?.sideContextReceiptKeys,
+  ).toEqual([sideReceiptKey(result.data) ?? "missing"]);
+  expect((await receipts())[0]?.data.includeInContext).toBe(false);
+});
