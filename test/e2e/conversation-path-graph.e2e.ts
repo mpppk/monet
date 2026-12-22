@@ -150,8 +150,8 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   const graphPane = page.getByRole("region", { name: "分岐・経路グラフ" });
   const graphList = graphPane.getByRole("list", { name: "経路のグラフ" });
   const preview = page.locator("[data-graph-preview]");
-  const backToListButton = graphPane.getByRole("button", {
-    name: "スレッド一覧に戻る",
+  const backToListButton = page.getByRole("button", {
+    name: "タスク一覧に切り替え",
   });
 
   // サイドバーを閉じた状態から入口 1（右上の分岐選択メニュー）で開くと、サイドバーが自動で開いて左ペインにグラフが出る
@@ -419,7 +419,7 @@ test("分岐・経路グラフを左ペインに表示し、ホバーでメイ�
   expect(await stack.evaluate((el) => el.scrollLeft)).toBe(offset);
   await expect(notes).toHaveCount(2);
 
-  // ヘッダーの「スレッド一覧に戻る」で通常の左ペインへ戻せる
+  // ヘッダーの「タスク一覧に切り替え」で通常の左ペインへ戻せる
   await backToListButton.click();
   await expect(graphPane).toHaveCount(0);
   await expect(tree).toBeVisible();
@@ -752,7 +752,7 @@ test("最近閉じたノートを1件だけ非表示にしてもタスク概要�
     .click();
   await expect(note).toHaveCount(0);
   await expect(nodes).toHaveCount(1);
-  await button("スレッド一覧に戻る").click();
+  await button("タスク一覧に切り替え").click();
   await open.click();
   await expect(nodes).toHaveCount(1);
   await expect(nodes).toContainText("作業メモ");
@@ -812,7 +812,7 @@ test("閲覧・編集しているノートを保ってパレットからタス�
   };
   await expect(page.getByRole("heading", { name: "検討メモ" })).toBeVisible();
   await openGraph();
-  await graph.getByRole("button", { name: "スレッド一覧に戻る" }).click();
+  await page.getByRole("button", { name: "タスク一覧に切り替え" }).click();
   await page.getByRole("button", { name: "編集", exact: true }).click();
   const md = page.getByRole("textbox", { name: "本文（Markdown）" });
   await md.fill("調査中の内容。");

@@ -2314,6 +2314,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   graphOpen={sidebarGraphOpen && canShowGraph}
                   graphSlotRef={setSidebarGraphSlot}
                   canShowGraph={canShowGraph}
+                  onCloseGraph={() => setSidebarGraphOpen(false)}
                   onOpenGraph={() => {
                     setSidebarOpen(true);
                     setSidebarGraphOpen(true);
@@ -2328,7 +2329,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                       api={api}
                       page={graphPage}
                       groups={taskGroups}
-                      onClose={() => setSidebarGraphOpen(false)}
                       onOpen={openSearchHit}
                     />,
                     sidebarGraphSlot,
@@ -2598,7 +2598,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                                     taskGroups={taskGroups}
                                     graphOpenRequest={graphOpenRequest}
                                     graphOpen={sidebarGraphOpen && !showWiki}
-                                    onOpenEvaluation={openEvaluationSets}
                                     onGraphOpenChange={(open) => {
                                       if (open) setSidebarOpen(true);
                                       setSidebarGraphOpen(open);

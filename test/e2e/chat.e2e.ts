@@ -14722,21 +14722,88 @@ test("起動時に最後のタスク、スレッド、操作したサイドチ�
   await expect(page).toHaveURL(/\/$/);
 });
 
-test("評価・分岐グラフ・スレッド一覧を切り替える（#947）", async ({ page }) => {
+test("評価・分岐グラフ・タスク一覧を共通の左ペインヘッダーで切り替える（#947・#1057）", async ({
+  page,
+}) => {
   await open(page);
+  const sidebar = page.getByRole("complementary", { name: "サイドバー" });
+  const header = sidebar.locator("[data-sidebar-view-header]");
+  const group = header.getByRole("group", { name: "左ペインの表示" });
+  const tasks = group.getByRole("button", { name: "タスク一覧に切り替え" });
+  const graph = group.getByRole("button", {
+    name: "分岐・経路グラフに切り替え",
+  });
+  const evaluation = group.getByRole("button", { name: "評価に切り替え" });
+  const settings = header.getByRole("button", { name: "設定", exact: true });
+  await expect(tasks).toHaveAttribute("aria-pressed", "true");
+  await expect(graph).toBeDisabled();
+  await expect(group.getByRole("button")).toHaveCount(3);
   await newChat(page);
   const url = page.url();
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true });
-  await button("評価に切り替え").click();
-  await button("分岐・経路グラフに切り替え").click();
+  await expect(graph).toBeEnabled();
+  const handle = page.getByRole("separator", { name: "サイドバーの幅" });
+  await handle.focus();
+  await page.keyboard.press("Home");
+  await expect(handle).toHaveAttribute("aria-valuenow", "232");
+
+  const assertHeader = async (active: Locator) => {
+    await expect(active).toHaveAttribute("aria-pressed", "true");
+    await expect(group.getByRole("button", { pressed: true })).toHaveCount(1);
+    const boxes = await Promise.all(
+      [tasks, graph, evaluation, settings, header].map((item) =>
+        item.boundingBox(),
+      ),
+    );
+    const [a, b, c, d, h] = boxes;
+    if (!a || !b || !c || !d || !h)
+      throw new Error("左ペインのボタンが見えない");
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(c.x);
+    expect(c.x + c.width).toBeLessThanOrEqual(d.x);
+    expect(d.x + d.width).toBeLessThanOrEqual(h.x + h.width);
+    expect(h.x + h.width - d.x - d.width).toBeLessThanOrEqual(10);
+    expect(a.y).toBe(b.y);
+    expect(b.y).toBe(c.y);
+    const visibleButtons = header.getByRole("button");
+    const visibleBoxes = await Promise.all(
+      (await visibleButtons.all()).map((item) => item.boundingBox()),
+    );
+    expect(
+      visibleBoxes.every(
+        (box) =>
+          box !== null && box.x >= h.x && box.x + box.width <= h.x + h.width,
+      ),
+    ).toBe(true);
+    await settings.click();
+    await expect(header.getByRole("menu", { name: "設定" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeFocused();
+  };
+  await assertHeader(tasks);
+  const searchButton = header.getByRole("button", { name: "検索" });
+  await searchButton.click();
+  const search = sidebar.getByRole("searchbox", { name: "検索" });
+  await search.fill("検索状態を維持");
+  await graph.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-sidebar-path-graph]")).toBeVisible();
+  await expect(page).toHaveURL(url);
+  await assertHeader(graph);
+  await evaluation.click();
+  await expect(sidebar.getByRole("navigation", { name: "評価" })).toBeVisible();
+  await assertHeader(evaluation);
+  await graph.click();
   await expect(page).toHaveURL(url);
   await expect(page.locator("[data-sidebar-path-graph]")).toBeVisible();
-  await button("評価に切り替え").click();
-  await button("スレッド一覧に戻る").click();
+  await assertHeader(graph);
+  await evaluation.click();
+  await tasks.click();
   await expect(page).toHaveURL(url);
+  await assertHeader(tasks);
+  await expect(search).toHaveValue("検索状態を維持");
+  await search.press("Escape");
   await expect(
-    page.getByRole("navigation", { name: "スレッド一覧" }),
+    sidebar.getByRole("navigation", { name: "スレッド一覧" }),
   ).toBeVisible();
 });
 test("ノートの別名はアイコンから編集でき、閉じても自動保存される", async ({
