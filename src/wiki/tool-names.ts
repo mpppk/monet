@@ -16,6 +16,8 @@ export const WIKI_TOOL_NAMES = {
   editPage: toolName("edit_page"),
   listGraphs: toolName("list_relation_graphs"),
   readGraph: toolName("read_relation_graph"),
+  createGraph: toolName("create_relation_graph"),
+  editGraph: toolName("edit_relation_graph"),
   deleteGraph: toolName("delete_relation_graph"),
 } as const;
 
@@ -47,6 +49,16 @@ export const wikiToolLabel = (name: string): string | undefined => {
       return "Wiki: ノートを更新";
     case WIKI_TOOL_NAMES.editPage:
       return "Wiki: ノートを編集";
+    case WIKI_TOOL_NAMES.listGraphs:
+      return "Wiki: 関係図の一覧";
+    case WIKI_TOOL_NAMES.readGraph:
+      return "Wiki: 関係図を読む";
+    case WIKI_TOOL_NAMES.createGraph:
+      return "Wiki: 関係図を作成";
+    case WIKI_TOOL_NAMES.editGraph:
+      return "Wiki: 関係図を編集";
+    case WIKI_TOOL_NAMES.deleteGraph:
+      return "Wiki: 関係図を削除";
     default:
       return undefined;
   }
