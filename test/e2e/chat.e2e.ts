@@ -6969,11 +6969,25 @@ test("ノートの Q&A は質問だけを並べ、項目ごとに回答と元の
     qas.nth(0).locator("[data-wiki-qa]").last(),
     "回答の要約",
   );
+  const qaGate = Promise.withResolvers<void>();
+  await page.route(
+    "**/orpc/wiki/generateFromPage",
+    async (route) => {
+      await qaGate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await popup.getByRole("button", { name: "ノートを作成" }).click();
+  try {
+    await expect(
+      qas.nth(0).locator("[data-wiki-term-pending]", { hasText: "回答の要約" }),
+    ).toBeVisible();
+  } finally {
+    qaGate.resolve();
+  }
   await expect(
-    page
-      .getByRole("status")
-      .filter({ hasText: "「回答の要約」のノートを作成しました。" }),
+    qas.nth(0).locator("button[data-wiki-term]", { hasText: "回答の要約" }),
   ).toBeVisible();
   await expect(answerOf(0)).toBeVisible();
 
@@ -7979,14 +7993,31 @@ test("Wiki ページの本文の選択範囲から、ページを作ったり引
 
   // 語句を選んでページを作ると、画面を移らずに知らせ、作ったページを開ける
   await selectAnswerText(body, "冪等性キー");
+  const gate = Promise.withResolvers<void>();
+  await page.route(
+    "**/orpc/wiki/generateFromPage",
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await popup.getByRole("button", { name: "ノートを作成" }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "のノートを作成しています" }),
-  ).toBeVisible();
-  const created = page
-    .getByRole("status")
-    .filter({ hasText: "「冪等性キー」のノートを作成しました。" });
+  try {
+    await expect(
+      body.locator("[data-wiki-term-pending]", { hasText: "冪等性キー" }),
+    ).toBeVisible();
+  } finally {
+    gate.resolve();
+  }
+  const created = body.locator("button[data-wiki-term]", {
+    hasText: "冪等性キー",
+  });
   await expect(created).toBeVisible();
+  await expect(body.locator("[data-wiki-term-pending]")).toHaveCount(0);
+  await expect(
+    page.getByText("「冪等性キー」のノートを作成しました。"),
+  ).toHaveCount(0);
   await expect(page).toHaveURL(url);
   await page.getByRole("button", { name: "ノート一覧を開く" }).click();
   await expect(
@@ -7994,7 +8025,7 @@ test("Wiki ページの本文の選択範囲から、ページを作ったり引
       .getByRole("navigation", { name: "ノート一覧" })
       .getByRole("button", { name: "冪等性キー" }),
   ).toBeVisible();
-  await created.getByRole("button", { name: "開く" }).click();
+  await created.click();
   await expect(page.getByRole("heading", { name: "冪等性キー" })).toBeVisible();
   await expect(page.getByText("冪等性キー は回答に出てきた語。")).toBeVisible();
 

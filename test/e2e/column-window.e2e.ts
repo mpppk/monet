@@ -229,3 +229,83 @@ test("ノートの編集画面を切り離しても編集を続けられる", as
     page.getByRole("textbox", { name: "本文（Markdown）" }),
   ).toHaveValue("切り離した後の本文");
 });
+
+test("ポップアウトしたノートの生成中表示と選択解除が機能する（#1006）", async ({
+  page,
+}, testInfo) => {
+  const post = async (path: string, json: Record<string, unknown>) => {
+    const response = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).json;
+  };
+  const task = await post("tasks/create", { name: "別窓でノート作成" });
+  const note = await post("wiki/create", {
+    taskId: task.id,
+    title: "参照元",
+    aliases: [],
+    body: "二重課金",
+  });
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=e2e-token`);
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    noteOpenButton(page).click(),
+  ]);
+  const body = popup.locator("[data-wiki-page-body]");
+  await expect(body).toHaveText("二重課金");
+  const select = () =>
+    body.evaluate((element) => {
+      const range = element.ownerDocument.createRange();
+      range.selectNodeContents(element);
+      const selection = element.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+  await select();
+  const toolbar = popup.getByRole("toolbar", { name: "選択範囲の操作" });
+  await page
+    .context()
+    .route("**/orpc/wiki/generateFromPage", (route) => route.abort(), {
+      times: 1,
+    });
+  await toolbar.getByRole("button", { name: "ノートを作成" }).click();
+  await expect
+    .poll(() => popup.evaluate(() => window.getSelection()?.isCollapsed))
+    .toBe(true);
+  await expect(popup.getByRole("alert")).toContainText(
+    "ノートを作成できませんでした",
+  );
+  await expect(body.locator("[data-wiki-term-pending]")).toHaveCount(0);
+  await select();
+  const gate = Promise.withResolvers<void>();
+  await page.context().route(
+    "**/orpc/wiki/generateFromPage",
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await toolbar.getByRole("button", { name: "ノートを作成" }).click();
+  try {
+    await expect(body.locator("[data-wiki-term-pending]")).toHaveText(
+      "二重課金",
+    );
+    await expect
+      .poll(() => popup.evaluate(() => window.getSelection()?.isCollapsed))
+      .toBe(true);
+    await popup.screenshot({
+      path: testInfo.outputPath("note-generating.png"),
+    });
+  } finally {
+    gate.resolve();
+  }
+  await expect(body.locator("button[data-wiki-term]")).toHaveText("二重課金");
+  await expect(body.locator("[data-wiki-term-pending]")).toHaveCount(0);
+  await expect(
+    popup.getByText("「二重課金」のノートを作成しました。"),
+  ).toHaveCount(0);
+  await popup.close();
+});
