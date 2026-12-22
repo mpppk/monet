@@ -726,12 +726,12 @@ export const WikiView = ({
     () => ({
       pages,
       load: (id) => api.wiki.get({ id }).catch(() => undefined),
-      open: (id) => openTermPane(id, MAIN_COLUMN),
+      open: onNavigate,
       openScoped: (id, scope) => {
         const chatId = noteSource?.chatId ?? currentConversationId;
         if (scope === "thread" && chatId !== undefined)
           openTermPane(id, MAIN_COLUMN, { columnKey: MAIN_COLUMN, chatId });
-        else openTermPane(id, MAIN_COLUMN);
+        else onNavigate(id);
       },
       openBacklink: (source) => {
         const chatId = noteSource?.chatId ?? currentConversationId;
@@ -750,7 +750,17 @@ export const WikiView = ({
           );
         }
       },
-      openLabel: undefined,
+      openLabel: "ノートを開く",
+      openAlternatePane: (id, scope) => {
+        const chatId = noteSource?.chatId ?? currentConversationId;
+        openTermPane(
+          id,
+          MAIN_COLUMN,
+          scope === "thread" && chatId !== undefined
+            ? { columnKey: MAIN_COLUMN, chatId }
+            : undefined,
+        );
+      },
     }),
     [
       api,
@@ -779,6 +789,7 @@ export const WikiView = ({
         );
       },
       openLabel: undefined,
+      openAlternatePane: undefined,
     }),
     [noteTerms, openTermPane, noteSource, currentConversationId],
   );

@@ -863,6 +863,10 @@ test("ノート起点の経路を左グラフでたどり、閉じたノート�
     .locator("[data-wiki-page-body] button[data-wiki-term]", {
       hasText: "参照資料",
     })
+    .hover();
+  await page
+    .getByRole("dialog", { name: "用語の説明" })
+    .getByRole("button", { name: "サイドパネルで開く" })
     .click();
   const notes = page.getByRole("complementary", { name: "ノート" });
   const b = notes.filter({

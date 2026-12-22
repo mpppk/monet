@@ -3113,40 +3113,25 @@ test("ノートの本文の用語から、説明と同じ Wiki の別のノー�
     body.getByRole("button", { name: "権限", exact: true }),
   ).toBeVisible();
 
-  // ホバーで要約を出し、クリックで右側にノートを開く（#1061）
+  // ホバーで要約を出し、クリックでノートを開く
   await terms.first().hover();
   const card = page.getByRole("dialog", { name: "用語の説明" });
   await expect(card).toContainText("権限 をまとめたもの。");
   await terms.first().click();
-  const linkedNotes = page.getByRole("complementary", { name: "ノート" });
-  await expect(
-    linkedNotes.first().getByRole("heading", { name: "ロール" }),
-  ).toBeVisible();
-  const linkedTerms = linkedNotes.first().locator("button[data-wiki-term]");
-  await expect(linkedTerms).toHaveText(["権限"]);
-  await linkedTerms.first().focus();
+  await expect(page.getByRole("heading", { name: "ロール" })).toBeVisible();
+  // 閲覧中のノート自身と、コードの中は対象外
+  await expect(terms).toHaveText(["権限"]);
+
+  // キーボードでフォーカスすると要約を出し、Enter で開く
+  await terms.first().focus();
   await expect(card).toContainText("利用者ができる操作。");
   await page.keyboard.press("Enter");
-  await expect(
-    linkedNotes.last().getByRole("heading", { name: "権限" }),
-  ).toBeVisible();
-  await expect(
-    linkedNotes.last().locator("button[data-wiki-term]"),
-  ).toHaveCount(0);
-  // 起点のノートは変わらず保持される。
-  await expect(page.getByRole("heading", { name: "認可" })).toBeVisible();
-  await linkedNotes
-    .last()
-    .getByRole("button", { name: "ノートを閉じる" })
-    .click();
-  await linkedNotes
-    .last()
-    .getByRole("button", { name: "ノートを閉じる" })
-    .click();
+  await expect(page.getByRole("heading", { name: "権限" })).toBeVisible();
+  await expect(terms).toHaveCount(0);
 
   // 本文の選択メニューはそのまま使える
   await page.getByRole("button", { name: "ノート一覧を開く" }).click();
-  await page.getByRole("button", { name: "ロール 別名: role" }).click();
+  await page.getByRole("button", { name: "ロール" }).click();
   await expect(page.getByRole("heading", { name: "ロール" })).toBeVisible();
   await body.getByText("をまとめたもの").selectText();
   await expect(
