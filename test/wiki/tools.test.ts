@@ -218,3 +218,67 @@ describe("Wiki のツール（Claude が Wiki を読み書きする）", () => {
     expect(wikiToolLabel("Bash")).toBeUndefined();
   });
 });
+
+test("AI はノートの所属内で図リソースを新規作成し、版を明示して更新できる", () => {
+  const { handlers, page, wiki, other } = setup();
+  const data = {
+    kind: "line" as const,
+    title: "AIの図",
+    categories: ["A"],
+    series: [{ name: "A", values: [1] }],
+  };
+  const created = JSON.parse(
+    Result.unwrap(handlers.createVisualization({ noteId: page.id, data })),
+  );
+  expect(created.markdown).toContain("monet:visualization/");
+  expect(
+    Result.unwrap(handlers.listVisualizations({ noteId: page.id })),
+  ).toContain(created.id);
+  const foreign = Result.unwrap(
+    wiki.createPage({
+      wikiId: other.wikiId ?? other.id,
+      title: "外部",
+      aliases: [],
+      body: "",
+    }),
+  );
+  expect(
+    Result.isFailure(
+      handlers.readVisualization({ noteId: foreign.id, id: created.id }),
+    ),
+  ).toBe(true);
+  expect(
+    Result.isFailure(
+      handlers.updateVisualization({
+        noteId: page.id,
+        id: created.id,
+        expectedRevision: 99,
+        data,
+      }),
+    ),
+  ).toBe(true);
+  const edited = JSON.parse(
+    Result.unwrap(
+      handlers.updateVisualization({
+        noteId: page.id,
+        id: created.id,
+        expectedRevision: 1,
+        data: { ...data, title: "新版" },
+      }),
+    ),
+  );
+  expect(edited.revision).toBe(2);
+  expect(
+    JSON.parse(
+      Result.unwrap(
+        handlers.readVisualization({
+          noteId: page.id,
+          id: created.id,
+          revision: 1,
+        }),
+      ),
+    ).data.title,
+  ).toBe("AIの図");
+  Result.unwrap(handlers.updatePage({ id: page.id, body: created.markdown }));
+  expect(Result.unwrap(wiki.getPage(page.id)).body).toBe(created.markdown);
+});

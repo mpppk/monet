@@ -1187,3 +1187,73 @@ test("同じタスクの別Wiki参照は旧アンカーで追従し、マージ�
   expect(link?.targetAnchor).toBeDefined();
   expect(link?.targetAnchor).not.toBe(updated.sections?.[0]?.anchor);
 });
+
+test("図リソースを所属Wikiに限定して取得・更新・書き出しする", async () => {
+  const { client } = await setup();
+  const task = await client.tasks.create({ name: "chart" });
+  const note = await client.wiki.create({
+    taskId: task.id,
+    title: "chart",
+    aliases: [],
+    body: "",
+  });
+  const scope = { taskId: task.id, noteId: note.id };
+  const chart = {
+    kind: "bar" as const,
+    title: "chart",
+    categories: ["A"],
+    series: [{ name: "A", values: [1] }],
+  };
+  const resource = await client.visualization.create({ ...scope, data: chart });
+  const other = await client.tasks.create({ name: "other" });
+  const otherNote = await client.wiki.create({
+    taskId: other.id,
+    title: "other",
+    aliases: [],
+    body: "",
+  });
+  await expect(
+    client.visualization.get({
+      taskId: other.id,
+      noteId: note.id,
+      id: resource.id,
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(
+    client.visualization.get({ ...scope, id: resource.id, revision: 999 }),
+  ).rejects.toThrow();
+  await expect(
+    client.visualization.get({
+      taskId: other.id,
+      noteId: otherNote.id,
+      id: resource.id,
+    }),
+  ).rejects.toThrow();
+  await client.wiki.update({
+    id: note.id,
+    title: "chart",
+    aliases: [],
+    body: `![chart](monet:visualization/${resource.id})`,
+  });
+  const updated = await client.visualization.update({
+    ...scope,
+    id: resource.id,
+    expectedRevision: 1,
+    data: { ...chart, title: "changed" },
+  });
+  expect(updated.revision).toBe(2);
+  expect(
+    (await client.visualization.get({ ...scope, id: resource.id, revision: 1 }))
+      .data.title,
+  ).toBe("chart");
+  expect(
+    (await client.visualization.export(scope)).visualizations[0]?.data.title,
+  ).toBe("changed");
+  await expect(
+    client.visualization.delete({
+      ...scope,
+      id: resource.id,
+      expectedRevision: 2,
+    }),
+  ).rejects.toThrow();
+});

@@ -69,6 +69,7 @@ import {
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
+import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
 import { cloudSessionId, type TeleportCheckout } from "./claude/teleport.ts";
 import type { AutoBackupService } from "./db/backup.ts";
@@ -213,6 +214,10 @@ import type { RelationGraphService } from "./wiki/relation-graph-service.ts";
 import { noteHeadings } from "./wiki/sections.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
 import { type SessionWikiNote, wikiUsesOf } from "./wiki/usage.ts";
+import {
+  visualizationImages,
+  visualizationMarkdown,
+} from "./wiki/visualization-references.ts";
 
 /** oRPC ハンドラに渡すコンテキスト。 */
 export type RouterContext = {
@@ -435,6 +440,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   QueueMergeError: "CONFLICT",
   WikiPageNotFoundError: "NOT_FOUND",
   WikiPageConflictError: "CONFLICT",
+  VisualizationResourceError: "BAD_REQUEST",
   WikiMergeError: "BAD_REQUEST",
   WikiPageUnavailableError: "NOT_FOUND",
   WikiChatTaskError: "BAD_REQUEST",
@@ -1488,15 +1494,10 @@ const relationRevision = relationTarget.extend({
   revision: z.number().int().positive(),
 });
 const relationTitle = z.string().trim().min(1).max(200);
-const relationContext = async (
+const noteScopeContext = async (
   context: RouterContext,
   input: z.infer<typeof relationScope>,
 ) => {
-  const service = context.relationGraphs;
-  if (!service)
-    throw new ORPCError("SERVICE_UNAVAILABLE", {
-      message: "関係図を利用できません。",
-    });
   const base = input.chatId
     ? Result.pipe(
         context.chats.getChat(input.chatId),
@@ -1533,7 +1534,31 @@ const relationContext = async (
     throw new ORPCError("NOT_FOUND", {
       message: "この範囲からノートを開けません。",
     });
-  return { service, notes, allowed };
+  return { notes, allowed };
+};
+const relationContext = async (
+  context: RouterContext,
+  input: z.infer<typeof relationScope>,
+) => {
+  const service = context.relationGraphs;
+  if (!service)
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "関係図を利用できません。",
+    });
+  return { service, ...(await noteScopeContext(context, input)) };
+};
+const visualizationTarget = relationScope.extend({ id: z.string().uuid() });
+const visualizationRevision = visualizationTarget.extend({
+  revision: z.number().int().positive().optional(),
+});
+const visualizationWiki = async (
+  context: RouterContext,
+  input: z.infer<typeof relationScope>,
+) => {
+  const { notes } = await noteScopeContext(context, input);
+  const page = notes.find((note) => note.id === input.noteId);
+  if (!page) throw new ORPCError("NOT_FOUND");
+  return page;
 };
 const wikiChatTarget = wikiTarget.extend({ pageId: z.string().min(1) });
 const noteSelection = z
@@ -2749,6 +2774,174 @@ export const router = {
         return { id: wiki.id, name: wiki.name };
       }),
   },
+  visualization: {
+    list: base.input(relationScope).handler(async ({ context, input }) => {
+      const page = await visualizationWiki(context, input);
+      return unwrapForOrpc(
+        context.wiki.listVisualizations(page.wikiId),
+        ERROR_CODES,
+      );
+    }),
+    get: base
+      .input(visualizationRevision)
+      .handler(async ({ context, input }) => {
+        const page = await visualizationWiki(context, input);
+        return unwrapForOrpc(
+          context.wiki.getVisualization(page.wikiId, input.id, input.revision),
+          ERROR_CODES,
+        );
+      }),
+    history: base
+      .input(visualizationTarget)
+      .handler(async ({ context, input }) => {
+        const page = await visualizationWiki(context, input);
+        return unwrapForOrpc(
+          context.wiki.listVisualizationRevisions(page.wikiId, input.id),
+          ERROR_CODES,
+        );
+      }),
+    create: base
+      .input(relationScope.extend({ data: visualizationSchema }))
+      .handler(async ({ context, input }) => {
+        const page = await visualizationWiki(context, input);
+        return unwrapForOrpc(
+          context.wiki.createVisualization(page.wikiId, input.data),
+          ERROR_CODES,
+        );
+      }),
+    update: base
+      .input(
+        visualizationTarget.extend({
+          expectedRevision: z.number().int().positive(),
+          data: visualizationSchema,
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const page = await visualizationWiki(context, input);
+        return unwrapForOrpc(
+          context.wiki.updateVisualization(
+            page.wikiId,
+            input.id,
+            input.expectedRevision,
+            input.data,
+          ),
+          ERROR_CODES,
+        );
+      }),
+    delete: base
+      .input(
+        visualizationTarget.extend({
+          expectedRevision: z.number().int().positive(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const page = await visualizationWiki(context, input);
+        return unwrapForOrpc(
+          context.wiki.deleteVisualization(
+            page.wikiId,
+            input.id,
+            input.expectedRevision,
+          ),
+          ERROR_CODES,
+        );
+      }),
+    export: base.input(relationScope).handler(async ({ context, input }) => {
+      const page = await visualizationWiki(context, input);
+      return unwrapForOrpc(
+        context.wiki.exportVisualizations(page.wikiId, page.body),
+        ERROR_CODES,
+      );
+    }),
+    chatNotes: base
+      .input(z.object({ chatId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const { chat } = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
+        const notes = await unwrapForOrpc(
+          accessibleWikiPages(context, chat, {
+            includeBoundEnvironmentWiki: true,
+          }),
+          ERROR_CODES,
+        );
+        return notes.map(({ id, title, scope }) => ({ id, title, scope }));
+      }),
+    saveFromChat: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          messageId: z.string().min(1),
+          toolCallId: z.string().min(1),
+          noteId: z.string().min(1),
+          append: z.boolean(),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const page = await visualizationWiki(context, input);
+        const { messages } = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
+        const message = messages.find(
+          (row) => row.id === input.messageId && row.role === "assistant",
+        );
+        const toolPart = z.object({
+          type: z.literal("dynamic-tool"),
+          toolCallId: z.string(),
+          toolName: z.string(),
+          state: z.string(),
+          input: z.unknown(),
+          output: z.unknown(),
+        });
+        const part = message?.parts
+          .flatMap((part) => {
+            const parsed = toolPart.safeParse(part);
+            return parsed.success ? [parsed.data] : [];
+          })
+          .find((part) => part.toolCallId === input.toolCallId);
+        const data = part === undefined ? undefined : visualizationOf(part);
+        if (!data)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "保存済みの正しい図が見つかりません。",
+          });
+        const resource = await unwrapForOrpc(
+          context.wiki.createVisualization(
+            page.wikiId,
+            data,
+            input.messageId + ":" + input.toolCallId,
+          ),
+          ERROR_CODES,
+        );
+        if (
+          input.append &&
+          !visualizationImages(page.body).some(
+            (ref) => ref.id === resource.id && ref.revision === undefined,
+          )
+        ) {
+          const body = [
+            page.body,
+            visualizationMarkdown(resource.data.title, resource.id),
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+          if (body.length > 100_000)
+            throw new ORPCError("BAD_REQUEST", {
+              message: "ノート本文が長すぎます。図は保存済みです。",
+            });
+          await unwrapForOrpc(
+            context.wiki.updatePage(
+              page.id,
+              { title: page.title, aliases: page.aliases, body },
+              undefined,
+              page.updatedAt.getTime(),
+            ),
+            ERROR_CODES,
+          );
+        }
+        return resource;
+      }),
+  },
   relationGraph: {
     list: base.input(relationScope).handler(async ({ context, input }) => {
       const { service, notes, allowed } = await relationContext(context, input);
@@ -3007,7 +3200,14 @@ export const router = {
         return {
           ...toWikiVersionDto(row),
           aliases: row.aliases,
-          body: row.body,
+          body: await unwrapForOrpc(
+            context.wiki.pinVisualizationBody(
+              row.wikiId,
+              row.body,
+              row.visualizationSeq,
+            ),
+            ERROR_CODES,
+          ),
         };
       }),
     /** 版の内容でページを復元する（削除したページも戻す）。 */

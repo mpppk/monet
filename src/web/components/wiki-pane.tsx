@@ -41,6 +41,10 @@ import { NoteRelationGraph } from "./note-relation-graph.tsx";
 import { NoteSectionControls } from "./note-section-controls.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
 import { Button } from "./ui/button.tsx";
+import {
+  VisualizationLibrary,
+  VisualizationScopeContext,
+} from "./visualization-resource.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 本文の選択範囲から、質問やページの作成をするための設定。 */
@@ -78,6 +82,10 @@ export type WikiNoteTerms = {
   open: (pageId: string) => void;
   /** 要約の、ノートを開くボタンの文言。既定は「サイドパネルで開く」。 */
   openLabel?: string | undefined;
+  /** ノート本体の移動とは別に、用語を右カラムで開く。 */
+  openAlternatePane?:
+    | ((pageId: string, scope?: WikiPageDto["scope"]) => void)
+    | undefined;
   /** バックリンクの参照元を開く。 */
   openBacklink?: ((page: NoteBacklink) => void) | undefined;
   /** スレッド限定の用語リンクはそのスレッドの文脈で開く。 */
@@ -154,6 +162,7 @@ const useNoteTerms = (
   const openTerm = terms?.open;
   const openScoped = terms?.openScoped;
   const openLabel = terms?.openLabel;
+  const openAlternatePane = terms?.openAlternatePane;
   const context = useMemo<WikiTermsContextValue | undefined>(() => {
     if (load === undefined || openTerm === undefined) return undefined;
     const open = (id: string) => {
@@ -165,8 +174,24 @@ const useNoteTerms = (
         openScoped(note.id, note.scope);
       else openTerm(note?.id ?? id);
     };
-    return { load, open, openPane: open, openPaneLabel: openLabel };
-  }, [load, openTerm, openScoped, openLabel, pages]);
+    return {
+      load,
+      open,
+      openPane: open,
+      openPaneLabel: openLabel,
+      openAlternatePane:
+        openAlternatePane === undefined
+          ? undefined
+          : (id: string) => {
+              const note = pages?.find(
+                (candidate) =>
+                  candidate.id === id ||
+                  candidate.redirectedPageIds?.includes(id),
+              );
+              openAlternatePane(note?.id ?? id, note?.scope);
+            },
+    };
+  }, [load, openTerm, openScoped, openLabel, openAlternatePane, pages]);
   return { termMatcher: matcher, termsContext: context, refresh, pages };
 };
 
@@ -420,25 +445,40 @@ const WikiPageBody = ({
         };
         return (
           <div data-wiki-page-body={page.id}>
-            <Markdown
-              text={linkNoteCitations(
-                displaySectionMarkdown(page.body, page.id),
-              )}
-              wikiLinks={{
-                notePageId: page.id,
-                available: (id) => allowed.has(id),
-                href: (id) =>
-                  taskId && allowed.has(id)
-                    ? pathForWiki(
-                        taskId,
-                        id,
-                        actions?.environmentWiki ?? readScope?.environmentWiki,
-                      )
-                    : "#",
-                onOpen: open,
-              }}
-              {...(termMatcher === undefined ? {} : { termMatcher })}
-            />
+            <VisualizationScopeContext
+              value={
+                readScope
+                  ? {
+                      api: readScope.api,
+                      noteId: page.id,
+                      taskId: readScope.taskId ?? undefined,
+                      chatId: readScope.sourceChatId,
+                      environmentWiki: readScope.environmentWiki,
+                    }
+                  : undefined
+              }
+            >
+              <Markdown
+                text={linkNoteCitations(
+                  displaySectionMarkdown(page.body, page.id),
+                )}
+                wikiLinks={{
+                  notePageId: page.id,
+                  available: (id) => allowed.has(id),
+                  href: (id) =>
+                    taskId && allowed.has(id)
+                      ? pathForWiki(
+                          taskId,
+                          id,
+                          actions?.environmentWiki ??
+                            readScope?.environmentWiki,
+                        )
+                      : "#",
+                  onOpen: open,
+                }}
+                {...(termMatcher === undefined ? {} : { termMatcher })}
+              />
+            </VisualizationScopeContext>
           </div>
         );
       }}
@@ -544,6 +584,19 @@ export const WikiPageContent = ({
               }
         }
       />
+      {scope && (
+        <VisualizationLibrary
+          key={page.id}
+          scope={{
+            api: scope.api,
+            noteId: page.id,
+            taskId: scope.taskId ?? undefined,
+            chatId: scope.sourceChatId,
+            environmentWiki: scope.environmentWiki,
+          }}
+          canExport
+        />
+      )}
       {page.body.trim() === "" ? (
         <p className="text-muted-foreground text-sm">本文はまだありません。</p>
       ) : (
@@ -918,6 +971,18 @@ export const WikiPane = ({
           key={pageId}
           api={api}
           page={state.page}
+          visualizationScope={{
+            api,
+            noteId: state.page.id,
+            taskId: taskId ?? undefined,
+            chatId,
+            environmentWiki:
+              pageWikiKind === "environment"
+                ? true
+                : pageWikiKind === "task"
+                  ? false
+                  : environmentWiki,
+          }}
           header={header}
           onDone={(updated) => {
             setState({ status: "ready", page: updated });

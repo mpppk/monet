@@ -18,6 +18,7 @@ import {
   wikiPages,
   wikis,
 } from "./schema.ts";
+import { createVisualizationRepository } from "./visualization-repository.ts";
 import {
   activeNoteIds,
   type ResolvedWikiPage,
@@ -151,6 +152,7 @@ const mergePlan = (
 
 /** Wiki ページの永続化。ページは Wiki（複数のタスクで共有できる）に属する。 */
 export const createWikiRepository = (db: Db) => ({
+  ...createVisualizationRepository(db),
   deleteQa: (taskId: string, pageId: string, qaId: string) =>
     Result.pipe(
       run(() =>

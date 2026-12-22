@@ -16,6 +16,7 @@ import {
   defaultComponents,
   defaultRehypePlugins,
   defaultRemarkPlugins,
+  defaultUrlTransform,
   type PluginConfig,
   Streamdown,
 } from "streamdown";
@@ -39,6 +40,7 @@ import { CitationBadge } from "./citation-badge.tsx";
 import { CosenseBlock } from "./cosense-block.tsx";
 import { GitHubStatusIcon } from "./github-status-icon.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
+import { EmbeddedVisualization } from "./visualization-resource.tsx";
 import { WikiTerm } from "./wiki-term.tsx";
 
 const plugins: PluginConfig = {
@@ -60,7 +62,10 @@ const imagePlugins = Object.entries(defaultRehypePlugins).map(
       sanitize,
       {
         ...schema,
-        protocols: { ...protocols, src: [...(protocols.src ?? []), "data"] },
+        protocols: {
+          ...protocols,
+          src: [...(protocols.src ?? []), "data", "monet"],
+        },
       },
     ] satisfies typeof plugin;
   },
@@ -131,6 +136,8 @@ const SafeImage = ({
   ...props
 }: ComponentProps<"img"> & { node?: unknown }) => {
   const src = typeof props.src === "string" ? props.src : undefined;
+  if (src?.startsWith("monet:visualization/"))
+    return <EmbeddedVisualization src={src} alt={props.alt ?? ""} />;
   if (src !== undefined && isInlineImageSrc(src)) {
     return <DefaultImage {...props} srcSet={undefined} />;
   }
@@ -387,6 +394,11 @@ export const Markdown = ({
         isAnimating={streaming}
         components={components}
         rehypePlugins={rehypePlugins}
+        urlTransform={(url, key, node) =>
+          key === "src" && url.startsWith("monet:visualization/")
+            ? url
+            : defaultUrlTransform(url, key, node)
+        }
       >
         {text}
       </Streamdown>

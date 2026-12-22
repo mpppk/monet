@@ -195,7 +195,7 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
-import { VisualizationCard } from "./visualization-card.tsx";
+import { ChatVisualization } from "./visualization-resource.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436・#494）。 */
@@ -574,6 +574,7 @@ const LinkifiedText = ({ text }: { text: string }) => (
 );
 
 const MessageView = ({
+  api,
   chatId,
   chatTaskId,
   agent,
@@ -595,6 +596,7 @@ const MessageView = ({
   onSendFollowUp,
   onSaveEvaluation,
 }: {
+  api: ApiClient;
   chatId: string;
   chatTaskId: string | null;
   agent: AgentId;
@@ -751,7 +753,17 @@ const MessageView = ({
       case "dynamic-tool": {
         const visual = visualizationPart(part);
         if (visual !== undefined)
-          return <VisualizationCard key={part.toolCallId} data={visual} />;
+          return (
+            <ChatVisualization
+              key={part.toolCallId}
+              api={api}
+              data={visual}
+              chatId={chatId}
+              messageId={message.id}
+              toolCallId={part.toolCallId}
+              disabled={streaming}
+            />
+          );
         const draft = inWork ? undefined : slackDraftOf(part);
         return draft === undefined ? (
           <ToolCard key={part.toolCallId} part={part} />
@@ -3222,6 +3234,7 @@ export const ChatView = ({
             );
           })() ?? (
             <MessageView
+              api={api}
               agent={answerAgents.get(message.id) ?? agent}
               sendAgent={agent}
               chatId={chat.id}
