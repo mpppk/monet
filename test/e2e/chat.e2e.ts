@@ -8943,6 +8943,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
   await expect(palette).toBeVisible();
   await expect(search).toBeFocused();
   await expect(options).toHaveText([
+    "メインのチャットを別ウィンドウで開く メインのチャット",
     "新しいスレッド 作成先: 未所属",
     mac ? "スレッドへ移動⌘P" : "スレッドへ移動Ctrl+P",
     `スレッド・タスク・ノートを検索${mac ? "⌘⇧F" : "Ctrl+Shift+F"}`,

@@ -3,7 +3,13 @@ import { code } from "@streamdown/code";
 import { math } from "@streamdown/math";
 import { mermaid } from "@streamdown/mermaid";
 import { ImageIcon } from "lucide-react";
-import { type ComponentProps, useMemo, useRef } from "react";
+import {
+  type ComponentProps,
+  createContext,
+  useContext,
+  useMemo,
+  useRef,
+} from "react";
 import remarkBreaks from "remark-breaks";
 import {
   type Components,
@@ -17,6 +23,7 @@ import {
   type CitationSource,
   citationNumberFromHref,
 } from "../../chat/citations.ts";
+import { parseGitHubItemUrl } from "../../links/github.ts";
 import { taskIdFromHref } from "../../task/task-links.ts";
 import { pageIdFromHref } from "../../wiki/citations.ts";
 import type { TermMatch } from "../../wiki/term-matcher.ts";
@@ -28,6 +35,7 @@ import { chatIdFromPath } from "../lib/route.ts";
 import type { TaskLinks } from "../lib/task-links.ts";
 import { CitationBadge } from "./citation-badge.tsx";
 import { CosenseBlock } from "./cosense-block.tsx";
+import { GitHubStatusIcon } from "./github-status-icon.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
 import { WikiTerm } from "./wiki-term.tsx";
 
@@ -138,6 +146,14 @@ const SafeImage = ({
       {label}
     </a>
   );
+};
+
+/** ストリーミング中は書きかけの URL への状態問い合わせを待つ。 */
+const MarkdownStreamingContext = createContext(false);
+
+const MarkdownGitHubStatusIcon = ({ url }: { url: string }) => {
+  const streaming = useContext(MarkdownStreamingContext);
+  return <GitHubStatusIcon url={url} variant="inline" enabled={!streaming} />;
 };
 
 /** `<picture>` の `<source srcset>` も外部の画像を読み込むので描画しない（中の `<img>` が代わりに出る）。 */
@@ -276,14 +292,26 @@ export const Markdown = ({
             );
           }
           const service = linkServiceOf(props.href);
-          return service === undefined ? (
-            <DefaultLink {...props} />
-          ) : (
-            <DefaultLink {...props}>
-              <ServiceIcon service={service} />
-              {props.children}
-            </DefaultLink>
-          );
+          if (service !== undefined) {
+            return (
+              <DefaultLink {...props}>
+                <ServiceIcon service={service} />
+                {props.children}
+              </DefaultLink>
+            );
+          }
+          if (
+            props.href !== undefined &&
+            parseGitHubItemUrl(props.href) !== undefined
+          ) {
+            return (
+              <DefaultLink {...props}>
+                <MarkdownGitHubStatusIcon url={props.href} />
+                {props.children}
+              </DefaultLink>
+            );
+          }
+          return <DefaultLink {...props} />;
         }
         return (
           <a
@@ -313,16 +341,18 @@ export const Markdown = ({
     [cosenseLinks, termMatcher],
   );
   return (
-    <Streamdown
-      // Streamdown は rehypePlugins の変化では描き直さないので、用語の一覧が変わったら作り直す
-      key={`${cosenseLinks}-${termMatcher === undefined ? "plain" : matcherKey(termMatcher)}`}
-      plugins={plugins}
-      remarkPlugins={remarkPlugins}
-      isAnimating={streaming}
-      components={components}
-      rehypePlugins={rehypePlugins}
-    >
-      {text}
-    </Streamdown>
+    <MarkdownStreamingContext value={streaming}>
+      <Streamdown
+        // Streamdown は rehypePlugins の変化では描き直さないので、用語の一覧が変わったら作り直す
+        key={`${cosenseLinks}-${termMatcher === undefined ? "plain" : matcherKey(termMatcher)}`}
+        plugins={plugins}
+        remarkPlugins={remarkPlugins}
+        isAnimating={streaming}
+        components={components}
+        rehypePlugins={rehypePlugins}
+      >
+        {text}
+      </Streamdown>
+    </MarkdownStreamingContext>
   );
 };

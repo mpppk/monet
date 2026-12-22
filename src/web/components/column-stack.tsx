@@ -175,10 +175,12 @@ export const ColumnStack = ({
   mainClassName,
   reserveMainWidth = MIN_SIDE_PANEL_WIDTH,
   mainWindowTitle,
+  mainChatPopout,
 }: {
   /** 1 列目（メインのチャット・Wiki のノート）。 */
   main: ReactNode;
   mainWindowTitle?: string | undefined;
+  mainChatPopout?: boolean | undefined;
   /**
    * カラム（開いた順）。position は表示している経路での位置（0 がメインのすぐ右）で、
    * undefined なら別の経路として隠す。paths があれば、カラムの上に経路の切り替えを出す。
@@ -187,6 +189,7 @@ export const ColumnStack = ({
     key: string;
     node: ReactNode;
     windowTitle?: string | undefined;
+    sideChatPopout?: boolean | undefined;
     position: number | undefined;
     paths?: ColumnPaths | undefined;
     /** 開いた起点（#267）。表示している間、元のカラムの中で強調し、カラムにも同じ色を付ける。 */
@@ -337,6 +340,7 @@ export const ColumnStack = ({
           <ColumnWindow
             columnKey={MAIN_COLUMN}
             title={mainWindowTitle}
+            chatLabel={mainChatPopout ? "メインのチャット" : undefined}
             keepPlaceholder
           >
             {main}
@@ -388,6 +392,7 @@ export const ColumnStack = ({
               <ColumnWindow
                 columnKey={column.key}
                 title={column.windowTitle ?? "Monet"}
+                chatLabel={column.sideChatPopout ? "サイドチャット" : undefined}
               >
                 {column.node}
               </ColumnWindow>

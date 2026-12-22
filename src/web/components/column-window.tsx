@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "./ui/button.tsx";
 
 const ColumnDocumentContext = createContext<Document | undefined>(undefined);
 export const useColumnDocument = () => useContext(ColumnDocumentContext);
@@ -164,6 +165,53 @@ function prepareDocument(popup: Window, title: string) {
   return () => observer.disconnect();
 }
 
+type ChatPopoutTarget = {
+  id: string;
+  label: string;
+  title: string;
+  open: () => void;
+};
+const chatPopouts = new Map<HTMLElement, ChatPopoutTarget>();
+const isVisible = (pane: HTMLElement) =>
+  pane.isConnected &&
+  pane.getClientRects().length > 0 &&
+  !pane.closest("[inert]");
+
+// Capture visible targets before focus moves to the command palette.
+export const currentChatPopouts = (): ChatPopoutTarget[] =>
+  [...chatPopouts].flatMap(([pane, target]) =>
+    isVisible(pane)
+      ? [
+          {
+            ...target,
+            open: () => {
+              if (isVisible(pane)) chatPopouts.get(pane)?.open();
+            },
+          },
+        ]
+      : [],
+  );
+
+const ColumnOpenContext = createContext<(() => void) | undefined>(undefined);
+
+export function NotePopoutButton() {
+  const open = useContext(ColumnOpenContext);
+  if (open === undefined) return null;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-7"
+      aria-label="別ウィンドウで開く"
+      title="別ウィンドウで開く"
+      onClick={open}
+    >
+      <ExternalLink aria-hidden />
+    </Button>
+  );
+}
+
 const iconClass =
   "inline-flex size-7 items-center justify-center rounded hover:bg-accent focus-visible:ring-2";
 
@@ -173,11 +221,13 @@ export function ColumnWindow({
   title,
   children,
   keepPlaceholder = false,
+  chatLabel,
 }: {
   columnKey: string;
   title: string;
   children: ReactNode;
   keepPlaceholder?: boolean;
+  chatLabel?: string | undefined;
 }) {
   const { scope } = useColumnWindowScope();
   const home = useRef<HTMLDivElement>(null);
@@ -254,6 +304,20 @@ export function ColumnWindow({
     }
   };
 
+  useLayoutEffect(() => {
+    const pane = home.current;
+    if (pane === null || chatLabel === undefined) return;
+    chatPopouts.set(pane, {
+      id: `${scope}:${columnKey}`,
+      label: chatLabel,
+      title,
+      open,
+    });
+    return () => {
+      chatPopouts.delete(pane);
+    };
+  });
+
   return (
     <>
       <div
@@ -286,38 +350,32 @@ export function ColumnWindow({
       </div>
       {createPortal(
         <>
-          <div className="flex shrink-0 items-center justify-end gap-2 border-b px-2">
-            {error && (
-              <p role="alert" className="mr-auto text-xs text-destructive">
-                別ウィンドウを開けませんでした。ブラウザのポップアップ設定を確認してください。
-              </p>
-            )}
-            {popped ? (
-              <button
-                type="button"
-                className={iconClass}
-                aria-label="元のウィンドウに戻す"
-                title="元のウィンドウに戻す"
-                onClick={() => current.current?.finish(true, true)}
-              >
-                <ArrowDownLeft aria-hidden className="size-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={iconClass}
-                aria-label="別ウィンドウで開く"
-                title="別ウィンドウで開く"
-                onClick={open}
-              >
-                <ExternalLink aria-hidden className="size-4" />
-              </button>
-            )}
-          </div>
+          {(error || popped) && (
+            <div className="flex shrink-0 items-center justify-end gap-2 border-b px-2">
+              {error && (
+                <p role="alert" className="mr-auto text-xs text-destructive">
+                  別ウィンドウを開けませんでした。ブラウザのポップアップ設定を確認してください。
+                </p>
+              )}
+              {popped && (
+                <button
+                  type="button"
+                  className={iconClass}
+                  aria-label="元のウィンドウに戻す"
+                  title="元のウィンドウに戻す"
+                  onClick={() => current.current?.finish(true, true)}
+                >
+                  <ArrowDownLeft aria-hidden className="size-4" />
+                </button>
+              )}
+            </div>
+          )}
           <ColumnDocumentContext.Provider
             value={popped ? host.ownerDocument : undefined}
           >
-            {children}
+            <ColumnOpenContext.Provider value={popped ? undefined : open}>
+              {children}
+            </ColumnOpenContext.Provider>
           </ColumnDocumentContext.Provider>
         </>,
         host,

@@ -1574,6 +1574,7 @@ export const ChatWorkspace = ({
     <>
       <div className="relative isolate flex min-h-0 min-w-0 flex-1">
         <ColumnStack
+          mainChatPopout
           mainWindowTitle={
             liveChat.branchTitle || liveChat.title || "メインのチャット"
           }
@@ -1676,6 +1677,7 @@ export const ChatWorkspace = ({
               key: column.key,
               node: renderColumn(column),
               windowTitle: labelOf(column),
+              sideChatPopout: column.kind !== "page",
               position: position < 0 ? undefined : position,
               origin: column.origin,
               paths:
