@@ -7,6 +7,9 @@ const newThread = async (page: Page) => {
   await row.hover();
   await row.getByRole("button", { name: "未所属に新しいスレッド" }).click();
   await expect(page).toHaveURL(/\/c\/.+/);
+  await expect(
+    page.getByRole("textbox", { name: "メッセージ", exact: true }),
+  ).toBeVisible();
 };
 
 const openChatWindowFromPalette = async (
