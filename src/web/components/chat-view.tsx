@@ -1780,6 +1780,8 @@ export const ChatView = ({
     resume: true,
     onFinish: ({ message, isAbort, isError }) => {
       onActivity?.();
+      if (message.metadata?.teleport)
+        setTimeout(() => void syncFromServerRef.current(), 200);
       // 中断・エラーで終わった回答は、作業の経過を畳まない（#300。保存後は metadata で分かる）
       if ((isAbort || isError) && message.role === "assistant") {
         setInterrupted((current) => new Set(current).add(message.id));

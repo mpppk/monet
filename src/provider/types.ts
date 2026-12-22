@@ -76,6 +76,8 @@ export type ClaudeCodeProviderSettings = {
 export type ClaudeCodeCallOptions = {
   /** resume するセッション ID。無ければ新規セッション。 */
   sessionId?: string;
+  /** クラウドから最初の質問とともに取り込む ID。 */
+  teleport?: string;
   /** 再生成・編集で巻き戻す地点（直前のターンの最後の assistant uuid）。 */
   resumeSessionAt?: string;
   /** true なら resume 時に新しいセッションへ分岐する。 */

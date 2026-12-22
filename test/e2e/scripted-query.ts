@@ -64,6 +64,12 @@ export const createScriptedQuery = (
      * resumeSessionAt で再開できずに失敗する（Claude Desktop などでコンパクションしたセッション）。
      */
     isOnChain?: (sessionId: string, uuid: string) => boolean;
+    onTeleportAnswer?: (record: {
+      sessionId: string;
+      question: string;
+      assistantUuid: string;
+      teleport: string;
+    }) => void;
   } = {},
 ): QueryFunction => {
   let counter = 0;
@@ -80,6 +86,7 @@ export const createScriptedQuery = (
     const signal = options?.abortController?.signal;
     const base = { session_id: sessionId, parent_tool_use_id: null };
     let block = 0;
+    let teleportQuestion: string | undefined;
 
     const sleep = (ms: number) =>
       new Promise<void>((resolve) => {
@@ -139,10 +146,22 @@ export const createScriptedQuery = (
         } as unknown as SDKMessage;
         if (delayMs > 0) await sleep(delayMs);
       }
+      const assistantUuid = crypto.randomUUID();
+      if (
+        teleportQuestion !== undefined &&
+        typeof options?.extraArgs?.teleport === "string"
+      ) {
+        scripted.onTeleportAnswer?.({
+          sessionId,
+          question: teleportQuestion,
+          assistantUuid,
+          teleport: options.extraArgs.teleport,
+        });
+      }
       yield {
         ...base,
         type: "assistant",
-        uuid: crypto.randomUUID(),
+        uuid: assistantUuid,
         message: {
           role: "assistant",
           content: [{ type: "text", text: chunks.join("") }],
@@ -295,6 +314,8 @@ export const createScriptedQuery = (
           }
         }
       }
+      if (typeof options?.extraArgs?.teleport === "string")
+        teleportQuestion = text;
       if (
         options?.resumeSessionAt !== undefined &&
         (text === "再開位置を失った会話を検証" ||

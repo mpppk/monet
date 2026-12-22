@@ -18,6 +18,7 @@ import {
   type UserContent,
 } from "ai";
 import { isOnSessionChain, type SessionReader } from "../claude/sessions.ts";
+import { teleportHistory } from "../claude/teleport.ts";
 import type {
   ChatNotFoundError,
   ChatRepository,
@@ -199,6 +200,8 @@ export type ChatMessageMetadata = {
     cachedInputTokens: number | undefined;
     totalTokens: number | undefined;
   };
+  /** クラウド取り込みの最初の回答。完了時に履歴を読み直す。 */
+  teleport?: boolean;
   aborted?: boolean;
   /** エラーで終わった（作業の経過を畳まない。#300）。 */
   failed?: boolean;
@@ -779,6 +782,7 @@ export const createChatService = (deps: {
     effort: Effort | null;
     fastMode?: boolean;
     sessionId: string | null;
+    teleport?: string;
     content: UserContent;
     /** 会話の所属タスク（回答後の用語ページ作成に使う）。 */
     taskId: string | null;
@@ -813,6 +817,7 @@ export const createChatService = (deps: {
       let sideContextReceiptKeys: string[] | undefined;
       let receivedProviderOutput = false;
       let providerFinishSucceeded = false;
+      let importedSessionId: string | undefined;
       let steering: SteeringInput | undefined;
       /** 実際に再開したセッションと位置（再開位置から再開できなければ、新しいセッションにする。#724）。 */
       let resume: {
@@ -975,6 +980,7 @@ export const createChatService = (deps: {
           }
           if (
             queue !== undefined &&
+            params.teleport === undefined &&
             agent === "claude-code" &&
             !slashCommand &&
             !signal.aborted
@@ -1037,6 +1043,9 @@ export const createChatService = (deps: {
                 ...(resume.sessionId === null
                   ? {}
                   : { sessionId: resume.sessionId }),
+                ...(params.teleport === undefined
+                  ? {}
+                  : { teleport: params.teleport }),
                 ...(resume.resumeSessionAt === undefined
                   ? {}
                   : { resumeSessionAt: resume.resumeSessionAt }),
@@ -1108,9 +1117,13 @@ export const createChatService = (deps: {
               }
               // 新しいセッション（fork を含む）の ID は、最初の system/init で分かる
               if (isInitMessage(chunk.rawValue)) {
-                chats.updateChat(params.chatId, {
-                  sessionId: chunk.rawValue.session_id,
-                });
+                if (params.teleport !== undefined) {
+                  importedSessionId = chunk.rawValue.session_id;
+                } else {
+                  chats.updateChat(params.chatId, {
+                    sessionId: chunk.rawValue.session_id,
+                  });
+                }
                 const reported = (chunk.rawValue as { capabilities?: unknown })
                   .capabilities;
                 if (Array.isArray(reported)) {
@@ -1154,6 +1167,9 @@ export const createChatService = (deps: {
                 if (part.type === "start") {
                   return {
                     agent,
+                    ...(params.teleport === undefined
+                      ? {}
+                      : { teleport: true }),
                     model: params.model,
                     ...(params.context === undefined
                       ? {}
@@ -1269,6 +1285,47 @@ export const createChatService = (deps: {
               if (Result.isFailure(result)) console.warn(result.error);
             }
             return;
+          }
+          if (
+            params.teleport !== undefined &&
+            !isAborted &&
+            !failed &&
+            providerFinishSucceeded
+          ) {
+            const localSession = importedSessionId ?? finishMetadata?.sessionId;
+            const anchor = finishMetadata?.lastAssistantUuid;
+            let imported = false;
+            if (localSession !== undefined) {
+              chats.updateChat(params.chatId, { sessionId: localSession });
+              if (
+                anchor !== undefined &&
+                params.questionId !== undefined &&
+                deps.sessionReader !== undefined
+              ) {
+                const transcript = await deps.sessionReader
+                  .messages(localSession, params.cwd)
+                  .catch(() => undefined);
+                const history =
+                  transcript === undefined
+                    ? undefined
+                    : teleportHistory(transcript, anchor, params.question);
+                if (history !== undefined) {
+                  const savedHistory = chats.prependTeleportHistory(
+                    params.chatId,
+                    params.questionId,
+                    history,
+                  );
+                  imported =
+                    Result.isSuccess(savedHistory) && savedHistory.value;
+                }
+              }
+            }
+            if (!imported) {
+              responseMessage.parts.push({
+                type: "text",
+                text: "クラウド側の以前の履歴を取り込めませんでした。元のクラウドセッションで履歴を確認してください。",
+              });
+            }
           }
           // 本文の印に結び付いた出典を、回答と一緒に残す（再読み込み・分岐しても同じ記述に付く。#258）
           const citations = citationsOfMessage(responseMessage, params.taskId);
@@ -2015,6 +2072,59 @@ export const createChatService = (deps: {
     });
   };
 
+  /** 新しい独立した作業ディレクトリで teleport と最初の質問を行う。 */
+  const startTeleport = (input: {
+    chatId: string;
+    environmentId: string;
+    cwd: string;
+    teleport: string;
+    question: string;
+    questionId: string;
+  }): Result.Result<ChatRunner, SendError> =>
+    Result.pipe(
+      registry.canStart(input.chatId),
+      Result.andThen(() =>
+        chats.createChat({
+          id: input.chatId,
+          environmentId: input.environmentId,
+          cwd: input.cwd,
+          agent: "claude-code",
+          title: titleOf([{ type: "text", text: input.question }]),
+        }),
+      ),
+      Result.andThen((chat) =>
+        Result.pipe(
+          chats.saveMessage(chat.id, {
+            id: input.questionId,
+            role: "user",
+            parts: [{ type: "text", text: input.question }],
+          }),
+          Result.andThen(() =>
+            startGeneration({
+              chatId: chat.id,
+              agent: "claude-code",
+              model: chat.model,
+              effort: null,
+              sessionId: null,
+              teleport: input.teleport,
+              content: toUserContent([{ type: "text", text: input.question }]),
+              taskId: null,
+              wikiPageId: null,
+              cwd: input.cwd,
+              additionalDirectories: [],
+              question: input.question,
+              questionId: input.questionId,
+            }),
+          ),
+          Result.orElse((error) => {
+            chats.deleteChat(chat.id);
+            return Result.fail(error);
+          }),
+        ),
+      ),
+      Result.inspect(trackStatus),
+    );
+
   const compactAutomatically = (
     candidate: ChatRow,
     target: {
@@ -2133,6 +2243,7 @@ export const createChatService = (deps: {
     send,
     sendToWikiPage,
     startInTask,
+    startTeleport,
     branch,
     regenerate,
     edit,

@@ -123,6 +123,8 @@ export const createTestContext = (
     taskContext?: boolean;
     /** 回答のあとにコンテキストの使用量を取る（#245）。既定では取らない。 */
     contextUsage?: boolean;
+    sessionReader?: import("../../src/claude/sessions.ts").SessionReader;
+    prepareTeleportCheckout?: RouterContext["prepareTeleportCheckout"];
     /** 回答が正常に終わって保存されたとき（#264）。 */
     onAnswerSaved?: (event: { chatId: string; messageId: string }) => void;
     /** Claude Code 以外の AI の状態（#265）。既定では Codex を使え、Copilot は未導入。 */
@@ -220,7 +222,7 @@ export const createTestContext = (
     ...(options.steering === true ? { queue } : {}),
     approvals,
     onAnswerUsage: usageRecorder.recordAnswer,
-    sessionReader: sessions.reader,
+    sessionReader: options.sessionReader ?? sessions.reader,
     // Codex の会話も、差し替えた query() で答える（AI ごとの違いは provider のテストで確かめる）
     languageModel: (
       modelId,
@@ -360,6 +362,9 @@ export const createTestContext = (
     },
   );
   const context: RouterContext = {
+    ...(options.prepareTeleportCheckout === undefined
+      ? {}
+      : { prepareTeleportCheckout: options.prepareTeleportCheckout }),
     chats,
     tasks,
     environments,

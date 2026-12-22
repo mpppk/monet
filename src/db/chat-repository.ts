@@ -1317,6 +1317,45 @@ export const createChatRepository = (db: Db) => {
         }),
       ),
 
+    /** teleport で取得した以前の会話を最初の質問より前へ、重複なくまとめて保存する。 */
+    prependTeleportHistory: (
+      chatId: string,
+      questionId: string,
+      history: NewMessage[],
+    ) =>
+      run(() =>
+        db.transaction((tx) => {
+          const first = tx
+            .select()
+            .from(messages)
+            .where(eq(messages.chatId, chatId))
+            .orderBy(asc(messages.seq))
+            .limit(1)
+            .get();
+          if (first?.id !== questionId) return false;
+          if (history.length === 0) return true;
+          // UNIQUE(chat_id, seq) とぶつからないよう、一旦負の範囲に移して戻す。
+          tx.update(messages)
+            .set({ seq: sql`-1 - ${messages.seq}` })
+            .where(eq(messages.chatId, chatId))
+            .run();
+          tx.update(messages)
+            .set({ seq: sql`-1 - ${messages.seq} + ${history.length}` })
+            .where(eq(messages.chatId, chatId))
+            .run();
+          tx.insert(messages)
+            .values(
+              history.map((message, seq) => ({
+                ...message,
+                chatId,
+                seq,
+              })),
+            )
+            .run();
+          return true;
+        }),
+      ),
+
     /** 回答の要約または失敗理由を metadata に書く。メッセージが無ければ何もしない。 */
     setMessageSummary: (
       messageId: string,

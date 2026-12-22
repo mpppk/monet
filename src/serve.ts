@@ -69,6 +69,7 @@ import {
 import { resolveClaudePath } from "./claude/detect.ts";
 import { createDesktopLauncher, sdkSessionReader } from "./claude/sessions.ts";
 import { createClaudeStatus } from "./claude/status.ts";
+import { createTeleportCheckout } from "./claude/teleport.ts";
 import {
   createAutoBackupService,
   defaultBackupDirectory,
@@ -1507,6 +1508,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             : path.join(path.dirname(dbPath), "cache"),
       });
       const routerContext: RouterContext = {
+        ...(dbPath === ":memory:"
+          ? {}
+          : {
+              prepareTeleportCheckout: createTeleportCheckout(
+                path.join(path.dirname(path.resolve(dbPath)), "teleport"),
+              ),
+            }),
         relationGraphs,
         chats,
         tasks,
