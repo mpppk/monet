@@ -38,7 +38,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
 import type { TaskWikiMode } from "../db/schema.ts";
@@ -71,7 +70,6 @@ import {
 import type { EnvironmentInput } from "./components/environment-dialogs.tsx";
 import { EvaluationCaseList } from "./components/evaluation-cases.tsx";
 import { MobileDialog } from "./components/mobile-dialog.tsx";
-import { NoteGraph } from "./components/note-graph.tsx";
 import { PaneResizer } from "./components/pane-resizer.tsx";
 import {
   type FeedbackListScope,
@@ -2323,19 +2321,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                     setGraphOpenRequest((count) => count + 1);
                   }}
                 />
-                {sidebarGraphOpen &&
-                  sidebarGraphSlot &&
-                  isNoteScreen &&
-                  createPortal(
-                    <NoteGraph
-                      api={api}
-                      page={graphPage}
-                      groups={taskGroups}
-                      onClose={() => setSidebarGraphOpen(false)}
-                      onOpen={openSearchHit}
-                    />,
-                    sidebarGraphSlot,
-                  )}
                 {sidebarOpen && mobileScreen && (
                   <button
                     type="button"
@@ -2684,6 +2669,17 @@ export const App = ({ api }: { api: ApiClient }) => {
                               node: (
                                 <WikiView
                                   onGraphPageChange={setGraphPage}
+                                  graphOpen={sidebarGraphOpen && isNoteScreen}
+                                  graphSlot={sidebarGraphSlot}
+                                  graphGroups={taskGroups}
+                                  onOpenGraph={() => {
+                                    setSidebarOpen(true);
+                                    setSidebarGraphOpen(true);
+                                  }}
+                                  onCloseGraph={() =>
+                                    setSidebarGraphOpen(false)
+                                  }
+                                  onOpenGraphConversation={openSearchHit}
                                   key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
                                   api={api}
                                   pages={wiki.pages}
