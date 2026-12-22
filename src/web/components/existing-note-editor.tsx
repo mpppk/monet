@@ -5,6 +5,10 @@ import { useNoteModeTarget } from "../lib/note-mode.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { NoteEditor } from "./note-editor.tsx";
 import { Button } from "./ui/button.tsx";
+import {
+  VisualizationLibrary,
+  type VisualizationScope,
+} from "./visualization-resource.tsx";
 
 export const NoteModes = ({
   editing,
@@ -50,6 +54,7 @@ export const ExistingNoteEditor = ({
   onDone,
   compact = false,
   focusBody = false,
+  visualizationScope,
 }: {
   api: ApiClient;
   page: WikiPageDto;
@@ -57,6 +62,7 @@ export const ExistingNoteEditor = ({
   onDone: (page: WikiPageDto) => void;
   compact?: boolean;
   focusBody?: boolean;
+  visualizationScope?: VisualizationScope | undefined;
 }) => {
   const aliasesId = useId();
   const aliasButton = useRef<HTMLButtonElement>(null);
@@ -65,6 +71,7 @@ export const ExistingNoteEditor = ({
     aliases: page.aliases.join(", "),
     body: page.body,
   }));
+  const [editorKey, setEditorKey] = useState(0);
   const [status, setStatus] = useState("保存済み");
   const [error, setError] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -310,7 +317,18 @@ export const ExistingNoteEditor = ({
         schedule();
       }}
     >
+      {visualizationScope && (
+        <VisualizationLibrary
+          scope={visualizationScope}
+          onInsert={(text) => {
+            change({ body: [draft.body, text].filter(Boolean).join("\n\n") });
+            setEditorKey((n) => n + 1);
+          }}
+        />
+      )}
       <NoteEditor
+        key={editorKey}
+        visualizationScope={visualizationScope}
         renderToolbar={renderToolbar}
         value={draft.body}
         onChange={(body) => change({ body })}

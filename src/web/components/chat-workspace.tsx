@@ -116,6 +116,7 @@ export const SideChat = ({
   liveConversation,
   rememberedConversationId,
   onRememberConversation,
+  onBranchCreated,
   onChatChange,
   ...callbacks
 }: Pick<
@@ -144,6 +145,8 @@ export const SideChat = ({
   liveConversation?: ChatDto | undefined;
   rememberedConversationId?: string | undefined;
   onRememberConversation?: ((chatId: string) => void) | undefined;
+  /** 既存のカラムを保持し、新規分岐をその右に開く。 */
+  onBranchCreated?: ((chatId: string) => void) | undefined;
   taskContextFor?:
     | ((
         chat: ChatDto,
@@ -280,6 +283,7 @@ export const SideChat = ({
     wiki === undefined
       ? undefined
       : conversation?.messages
+          .slice(conversation.chat.inheritedCount)
           .find((message) => message.role === "user")
           ?.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
           .join(" ")
@@ -426,11 +430,12 @@ export const SideChat = ({
           {...(liveConversation?.id === conversation.chat.id
             ? { branches: [liveConversation] }
             : {})}
-          // 回答から分岐して質問したら（#222）、このサイドチャットで新しい会話を開く
+          // 既存の会話を選ぶだけなら、今のカラムで切り替える。
           onSelectBranch={(id) => {
             setSubmittedId(id);
             onRememberConversation?.(id);
           }}
+          onBranchCreated={onBranchCreated}
           initialMessages={conversation.messages}
           models={models}
           environmentWiki={wiki?.environmentWiki}
@@ -1226,6 +1231,26 @@ export const ChatWorkspace = ({
             onRememberConversation={(id) =>
               stack.rememberConversation(column.key, id)
             }
+            onBranchCreated={(id) => {
+              if (column.kind === "wiki") {
+                open(
+                  [`chat:${id}`],
+                  {
+                    kind: "wiki",
+                    request: {
+                      ...column.request,
+                      chatId: id,
+                      quote: undefined,
+                    },
+                    openedFromChatId: originChatIdOf(column.key),
+                  },
+                  column.key,
+                  { origin: null },
+                );
+              } else {
+                openBranch({ kind: "branch", id }, column.key, null);
+              }
+            }}
             onConversation={conversationCallback(column.key)}
             onChatChange={props.onChatChange}
             onLocateQuoteElsewhere={(quote, chat) =>

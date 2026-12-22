@@ -1,7 +1,12 @@
+import {
+  parseQuotePairs,
+  type QuoteQuestionPair,
+} from "../../chat/quote-batch.ts";
+
 /**
  * 入力欄の下書き（#490）。会話・タスク概要の「新しいスレッド」ごとに、書きかけの本文とカーソルの位置を
  * ブラウザ（localStorage）に残し、画面を移って戻ったときや再読み込みのあとに元どおりに出す。
- * 画像・引用・HEAD は残さない（画像は保存領域を圧迫するため）。
+ * 画像・HEAD と通常の引用は残さない。サイドチャットの引用ペアは独立した下書きとして残す（#1066）。
  */
 
 export type ComposerDraft = { text: string; cursor: number };
@@ -11,6 +16,9 @@ export const DRAFT_STORAGE_PREFIX = "monet.draft.";
 
 /** 会話の入力欄（メインのチャット・サイドチャット）の下書きのキー。 */
 export const chatDraftKey = (chatId: string) => `chat:${chatId}`;
+/** サイドチャットの引用と質問のペアだけを保持する下書きのキー。 */
+export const quoteBatchDraftKey = (chatId: string) => `quote-batch:${chatId}`;
+
 /** タスク概要の「新しいスレッド」の入力欄の下書きのキー。 */
 export const taskDraftKey = (taskId: string) => `task:${taskId}`;
 /** Wiki のノートについての会話を、まだ作っていないときの下書きのキー。 */
@@ -101,6 +109,32 @@ export const clearDraft = (
   }
 };
 
+/** サイドチャットの引用ペアは通常の本文と独立して保持する（#1066）。 */
+const inMemoryQuotePairs = new Map<string, QuoteQuestionPair[]>();
+export const QUOTE_PAIRS_CHANGED = "monet:quote-pairs-changed";
+export const loadQuotePairs = (chatId: string) =>
+  inMemoryQuotePairs.get(chatId) ??
+  parseQuotePairs(loadDraft(quoteBatchDraftKey(chatId))?.text ?? "");
+
+export const saveQuotePairs = (
+  chatId: string,
+  pairs: readonly QuoteQuestionPair[],
+) => {
+  const key = quoteBatchDraftKey(chatId);
+  const stored = JSON.stringify(pairs);
+  if (pairs.length === 0) clearDraft(key);
+  else saveDraft(key, { text: stored, cursor: 0 });
+  // 保存領域を利用できない場合も、同じ画面内の移動では内容を失わない。
+  const persisted = loadDraft(key)?.text;
+  if (pairs.length === 0 ? persisted === undefined : persisted === stored)
+    inMemoryQuotePairs.delete(chatId);
+  else inMemoryQuotePairs.set(chatId, [...pairs]);
+  if (typeof window !== "undefined")
+    window.dispatchEvent(
+      new CustomEvent(QUOTE_PAIRS_CHANGED, { detail: chatId }),
+    );
+};
+
 /** 下書きがあるか。 */
 export const hasDraft = (
   key: string,
@@ -112,17 +146,21 @@ export const chatDraftIds = (
   storage: DraftStorage | undefined = browserStorage(),
 ): string[] => {
   if (storage === undefined) return [];
-  const prefix = DRAFT_STORAGE_PREFIX + chatDraftKey("");
-  const ids: string[] = [];
+  const prefixes = [chatDraftKey(""), quoteBatchDraftKey("")].map(
+    (key) => DRAFT_STORAGE_PREFIX + key,
+  );
+  const ids = new Set<string>();
   try {
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
-      if (key?.startsWith(prefix)) ids.push(key.slice(prefix.length));
+      const prefix = prefixes.find((prefix) => key?.startsWith(prefix));
+      if (prefix !== undefined && key !== null)
+        ids.add(key.slice(prefix.length));
     }
   } catch {
     return [];
   }
-  return ids;
+  return [...ids];
 };
 
 /**
@@ -137,6 +175,10 @@ export const pruneChatDrafts = (
 ) => {
   const existing = new Set(existingChatIds);
   for (const id of candidates ?? chatDraftIds(storage)) {
-    if (!existing.has(id)) clearDraft(chatDraftKey(id), storage);
+    if (!existing.has(id)) {
+      clearDraft(chatDraftKey(id), storage);
+      clearDraft(quoteBatchDraftKey(id), storage);
+      inMemoryQuotePairs.delete(id);
+    }
   }
 };

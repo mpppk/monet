@@ -21,6 +21,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -30,6 +31,10 @@ import {
   MAX_IMAGES_PER_MESSAGE,
 } from "../../chat/attachments.ts";
 import { GEMINI_HOME } from "../../chat/gemini-question.ts";
+import {
+  type QuoteQuestionPair,
+  quoteBatchReady,
+} from "../../chat/quote-batch.ts";
 import { clearDraft, loadDraft, saveDraft } from "../lib/composer-drafts.ts";
 import { type ImageAttachment, toImageAttachment } from "../lib/image.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -96,6 +101,7 @@ export const Composer = ({
   slashCommands = EMPTY_SLASH_COMMANDS,
   slashMenuPlacement = "above",
   localCommand,
+  quoteBatch,
 }: {
   ref?: Ref<ComposerHandle>;
   busy: boolean;
@@ -123,12 +129,20 @@ export const Composer = ({
     text: string,
     images: ImageAttachment[],
   ) => undefined | Promise<boolean>;
-  onQueue?: (text: string, images: ImageAttachment[]) => void;
+  onQueue?: (
+    text: string,
+    images: ImageAttachment[],
+  ) => undefined | Promise<boolean>;
   /**
    * 予約にせず、すぐに送る（#444）。予約になるとき（生成中など）だけ、送信のメニューに出す。
    * 生成中なら今の回答を止めて送る。
    */
-  onSendNow?: ((text: string, images: ImageAttachment[]) => void) | undefined;
+  onSendNow?:
+    | ((
+        text: string,
+        images: ImageAttachment[],
+      ) => undefined | Promise<boolean>)
+    | undefined;
   onStop?: () => void;
   branchSend?: BranchSend | undefined;
   /** 入力欄を閉じる（#272）。あれば「入力欄を閉じる」を出す。 */
@@ -142,6 +156,17 @@ export const Composer = ({
    * 下書きを出し、送信したら消す。会話なら chatDraftKey など。
    */
   draftKey?: string | undefined;
+  /** サイドチャットの引用＋質問の一括入力（#1066）。通常本文の下書きとは独立。 */
+  quoteBatch?:
+    | {
+        pairs: readonly QuoteQuestionPair[];
+        focusedId?: string | undefined;
+        error?: string | undefined;
+        onEdit: (id: string, question: string) => void;
+        onRemove: (id: string) => void;
+        onClear: () => void;
+      }
+    | undefined;
   /** 先頭 `/` で補完するスラッシュコマンド候補（#404）。 */
   slashCommands?: readonly AgentSlashCommand[] | undefined;
   /** スラッシュコマンド候補ポップアップを開く向き。 */
@@ -185,7 +210,17 @@ export const Composer = ({
   const slashOptionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const hintId = useId();
   const slashListboxId = useId();
-  const hasDraft = input.trim() !== "" || images.length > 0 || loading > 0;
+  const pairInputs = useRef(new Map<string, HTMLTextAreaElement>());
+  const focusedPair = quoteBatch?.focusedId;
+  useLayoutEffect(() => {
+    if (!hidden && focusedPair !== undefined)
+      pairInputs.current.get(focusedPair)?.focus();
+  }, [focusedPair, hidden]);
+  const hasDraft =
+    input.trim() !== "" ||
+    images.length > 0 ||
+    loading > 0 ||
+    quoteBatch !== undefined;
 
   useImperativeHandle(
     ref,
@@ -226,7 +261,9 @@ export const Composer = ({
   }, [draftKey, input, cursor]);
 
   const slashQuery =
-    gemini || slashDismissed ? null : extractSlashQuery(input, cursor);
+    gemini || quoteBatch !== undefined || slashDismissed
+      ? null
+      : extractSlashQuery(input, cursor);
   const commands =
     localCommand === undefined
       ? slashCommands
@@ -305,7 +342,9 @@ export const Composer = ({
 
   const commandToken = input.trim().split(/\s/, 1)[0] ?? "";
   const command =
-    !gemini && commandToken === `/${localCommand?.name}`
+    !gemini &&
+    quoteBatch === undefined &&
+    commandToken === `/${localCommand?.name}`
       ? localCommand
       : undefined;
   const queue =
@@ -325,16 +364,20 @@ export const Composer = ({
     !pending &&
     !runningCommand &&
     loading === 0 &&
-    (input.trim() !== "" || images.length > 0);
+    (quoteBatch === undefined
+      ? input.trim() !== "" || images.length > 0
+      : quoteBatchReady(quoteBatch.pairs));
   const canSend = gemini
     ? !busy && !pending && !openingGemini && input.trim() !== ""
     : hasContent && (command !== undefined || !busy || queue || sendWhileBusy);
 
   const clear = () => {
     // 送ったあとすぐに画面を移ると state の変更が保存に届かないので、ここで消す
-    if (draftKey !== undefined) clearDraft(draftKey);
-    setInput("");
-    setCursor(0);
+    if (quoteBatch === undefined) {
+      if (draftKey !== undefined) clearDraft(draftKey);
+      setInput("");
+      setCursor(0);
+    }
     setSlashDismissed(false);
     setSlashActiveIndex(0);
     setImages([]);
@@ -441,7 +484,8 @@ export const Composer = ({
     }
     setCommandNotice(undefined);
     if (queue && onQueue !== undefined) {
-      onQueue(input.trim(), images);
+      const sent = onQueue(input.trim(), images);
+      if (sent !== undefined && !(await sent)) return;
     } else {
       const sent = onSubmit(input.trim(), images);
       if (sent !== undefined && !(await sent)) return;
@@ -450,9 +494,10 @@ export const Composer = ({
   };
 
   /** 予約にせず、すぐに送る（#444）。 */
-  const submitNow = () => {
+  const submitNow = async () => {
     if (!queue || onSendNow === undefined || !hasContent) return;
-    onSendNow(input.trim(), images);
+    const sent = onSendNow(input.trim(), images);
+    if (sent !== undefined && !(await sent)) return;
     clear();
   };
 
@@ -676,46 +721,139 @@ export const Composer = ({
           : `${BRANCH_SEND_SHORTCUT} で現在地を維持して送信。`}
         画像は貼り付け・ドロップ・添付ボタンで追加できます。
       </span>
-      <textarea
-        ref={textarea}
-        className={cn(
-          "min-h-10 w-full resize-none bg-transparent px-2 py-1.5 outline-none",
-          // ふだんは書いた分だけ広がり、画面の 4 割で止める。広げたときは画面の 6 割に固定する（#518）
-          expanded
-            ? "h-[60dvh] max-h-none"
-            : "field-sizing-content max-h-[40dvh]",
-        )}
-        placeholder={queue ? "メッセージを予約" : "メッセージを入力"}
-        aria-label={messageLabel}
-        aria-describedby={hintId}
-        aria-autocomplete={commands.length > 0 ? "list" : undefined}
-        aria-controls={slashOpen ? slashListboxId : undefined}
-        aria-activedescendant={
-          slashOpen ? `${slashListboxId}-${safeActiveIndex}` : undefined
-        }
-        rows={1}
-        value={input}
-        readOnly={runningCommand || openingGemini}
-        onChange={(event) => {
-          setInput(event.target.value);
-          setCursor(event.target.selectionStart ?? event.target.value.length);
-          setSlashDismissed(false);
-          setBranchNotice(undefined);
-          setCommandNotice(undefined);
-          setGeminiNotice(undefined);
-        }}
-        onSelect={(event) => {
-          setCursor(event.currentTarget.selectionStart ?? input.length);
-        }}
-        onClick={(event) => {
-          setCursor(event.currentTarget.selectionStart ?? input.length);
-        }}
-        onKeyUp={(event) => {
-          setCursor(event.currentTarget.selectionStart ?? input.length);
-        }}
-        onKeyDown={onKeyDown}
-        onPaste={onPaste}
-      />
+      {quoteBatch !== undefined ? (
+        <fieldset
+          className="flex min-h-0 flex-col gap-1.5"
+          aria-label="引用と質問"
+        >
+          <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+            <span>引用と質問 {quoteBatch.pairs.length} 件</span>
+            {quoteBatch.pairs.length > 1 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 text-xs"
+                disabled={pending}
+                onClick={quoteBatch.onClear}
+              >
+                すべて外す
+              </Button>
+            )}
+          </div>
+          <ol className="max-h-[35dvh] space-y-2 overflow-y-auto pr-1">
+            {quoteBatch.pairs.map((pair, index) => (
+              <li
+                key={pair.id}
+                className="rounded-md border bg-muted/30 px-2 py-1.5"
+              >
+                <div className="flex min-w-0 items-start gap-1">
+                  <details className="min-w-0 flex-1">
+                    <summary
+                      className="cursor-pointer truncate text-xs text-muted-foreground"
+                      title={pair.quote.text}
+                    >
+                      {index + 1}. {pair.quote.text.replace(/\s+/g, " ")}
+                    </summary>
+                    <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-2 text-xs">
+                      {pair.quote.text}
+                    </blockquote>
+                  </details>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="size-6 shrink-0"
+                    disabled={pending}
+                    aria-label={
+                      quoteBatch.pairs.length === 1
+                        ? "引用を外す"
+                        : `引用 ${index + 1} を外す`
+                    }
+                    onClick={() => quoteBatch.onRemove(pair.id)}
+                  >
+                    <X aria-hidden className="size-3.5" />
+                  </Button>
+                </div>
+                <textarea
+                  ref={(el) => {
+                    if (el === null) pairInputs.current.delete(pair.id);
+                    else pairInputs.current.set(pair.id, el);
+                  }}
+                  aria-label={
+                    quoteBatch.pairs.length === 1
+                      ? messageLabel
+                      : `質問 ${index + 1}`
+                  }
+                  aria-describedby={hintId}
+                  placeholder={`質問 ${index + 1} を入力`}
+                  rows={1}
+                  className="min-h-9 w-full field-sizing-content max-h-32 resize-none rounded-md bg-transparent px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  value={pair.question}
+                  readOnly={pending}
+                  onChange={(event) =>
+                    quoteBatch.onEdit(pair.id, event.target.value)
+                  }
+                  onKeyDown={onKeyDown}
+                  onPaste={onPaste}
+                />
+              </li>
+            ))}
+          </ol>
+          {!quoteBatchReady(quoteBatch.pairs) && (
+            <p role="status" className="px-1 text-xs text-muted-foreground">
+              すべての引用に質問を入力してから送信してください。
+            </p>
+          )}
+          {quoteBatch.error !== undefined && (
+            <p role="alert" className="px-1 text-xs text-destructive">
+              {quoteBatch.error}
+            </p>
+          )}
+        </fieldset>
+      ) : (
+        <textarea
+          ref={textarea}
+          className={cn(
+            "min-h-10 w-full resize-none bg-transparent px-2 py-1.5 outline-none",
+            // ふだんは書いた分だけ広がり、画面の 4 割で止める。広げたときは画面の 6 割に固定する（#518）
+            expanded
+              ? "h-[60dvh] max-h-none"
+              : "field-sizing-content max-h-[40dvh]",
+          )}
+          placeholder={queue ? "メッセージを予約" : "メッセージを入力"}
+          aria-label={messageLabel}
+          aria-describedby={hintId}
+          aria-autocomplete={commands.length > 0 ? "list" : undefined}
+          aria-controls={slashOpen ? slashListboxId : undefined}
+          aria-activedescendant={
+            slashOpen ? `${slashListboxId}-${safeActiveIndex}` : undefined
+          }
+          rows={1}
+          value={input}
+          // 送信処理中の古い入力欄に追記して消えることを防ぐ。
+          readOnly={pending || runningCommand || openingGemini}
+          onChange={(event) => {
+            setInput(event.target.value);
+            setCursor(event.target.selectionStart ?? event.target.value.length);
+            setSlashDismissed(false);
+            setBranchNotice(undefined);
+            setCommandNotice(undefined);
+            setGeminiNotice(undefined);
+          }}
+          onSelect={(event) => {
+            setCursor(event.currentTarget.selectionStart ?? input.length);
+          }}
+          onClick={(event) => {
+            setCursor(event.currentTarget.selectionStart ?? input.length);
+          }}
+          onKeyUp={(event) => {
+            setCursor(event.currentTarget.selectionStart ?? input.length);
+          }}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+        />
+      )}
       {commandNotice !== undefined && (
         <p
           role={commandNotice.error ? "alert" : "status"}
@@ -769,24 +907,26 @@ export const Composer = ({
         </div>
         {/* 幅の狭いカラムでは、送信操作を独立した行に折り返す（#1022）。 */}
         <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 text-muted-foreground"
-            aria-label={expanded ? "入力欄を戻す" : "入力欄を広げる"}
-            aria-pressed={expanded}
-            title={
-              expanded
-                ? "入力欄を元の大きさに戻す"
-                : "長文を書くために入力欄を広げる（送ると元に戻ります）"
-            }
-            onClick={() => {
-              setExpanded((prev) => !prev);
-              textarea.current?.focus();
-            }}
-          >
-            {expanded ? <Minimize2 /> : <Maximize2 />}
-          </Button>
+          {quoteBatch === undefined && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-muted-foreground"
+              aria-label={expanded ? "入力欄を戻す" : "入力欄を広げる"}
+              aria-pressed={expanded}
+              title={
+                expanded
+                  ? "入力欄を元の大きさに戻す"
+                  : "長文を書くために入力欄を広げる（送ると元に戻ります）"
+              }
+              onClick={() => {
+                setExpanded((prev) => !prev);
+                textarea.current?.focus();
+              }}
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          )}
           {onCollapse !== undefined && (
             <Button
               variant="ghost"

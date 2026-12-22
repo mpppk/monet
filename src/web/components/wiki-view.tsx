@@ -1063,6 +1063,13 @@ export const WikiView = ({
           key={page.id}
           api={api}
           page={page}
+          visualizationScope={{
+            api,
+            noteId: page.id,
+            taskId,
+            chatId: noteSource?.chatId ?? currentConversationId,
+            environmentWiki,
+          }}
           header={(controls) => (
             <div className="flex flex-wrap items-center gap-1">
               {openNoteListButton}
@@ -1382,6 +1389,14 @@ export const WikiView = ({
                   rememberedConversationId={column.conversationId}
                   onRememberConversation={(id) =>
                     stack.rememberConversation(column.key, id)
+                  }
+                  onBranchCreated={(id) =>
+                    openColumn(
+                      [wikiChatIdentity(taskId, column.pageId, id)],
+                      { kind: "chat", pageId: column.pageId, chatId: id },
+                      column.key,
+                      { origin: null },
+                    )
                   }
                   composerFocusRequest={
                     composerFocus?.key === column.key
