@@ -158,6 +158,7 @@ import {
   hasOpenDialog,
   hasShortcutModifier,
   isNewUnassignedThreadShortcut,
+  NOTE_MODE_SHORTCUT,
   USE_COMMAND_SHORTCUT,
 } from "./lib/shortcut.ts";
 import {
@@ -1629,6 +1630,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               palette.note.editing ? "read" : "edit",
             ],
             icon: <FileText />,
+            shortcut: NOTE_MODE_SHORTCUT,
             run: () => palette.note?.toggle(),
           },
         ]
