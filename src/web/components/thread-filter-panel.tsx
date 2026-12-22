@@ -632,7 +632,7 @@ export const ThreadFilterPanel = ({
 
   return (
     // パネルは左ペイン上部のアイコン列（relative）の下に出す
-    <div ref={rootRef}>
+    <div ref={rootRef} className="flex items-center">
       <Button
         ref={triggerRef}
         variant={open ? "secondary" : "ghost"}
