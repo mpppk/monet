@@ -2028,7 +2028,7 @@ export const ChatView = ({
   );
   const summarizing = messages.some(
     (message, index) =>
-      index >= inheritedCount &&
+      index >= chat.inheritedCount &&
       branchSummaryOf(message.parts)?.summaryState === "pending",
   );
   const latestSideReceipt = messages.findLast(
