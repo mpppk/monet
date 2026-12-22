@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "./fixtures.ts";
+import { returnPopupToOpener } from "./popup-return.ts";
 
 const api = async <T>(
   page: Page,
@@ -272,7 +273,7 @@ test("閲覧・編集・サイドノート・別ウィンドウの関係図を�
   ).toHaveCount(0);
   await popup.screenshot({ path: info.outputPath("graph-popout.png") });
   await popupGraph.getByRole("button", { name: "関係図を閉じる" }).click();
-  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await returnPopupToOpener(popup);
   await expect.poll(() => popup.isClosed()).toBe(true);
   await side.getByRole("button", { name: "ノートを閉じる" }).click();
   await openGraph(page, "メインノート");

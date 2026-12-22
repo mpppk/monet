@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "./fixtures.ts";
+import { returnPopupToOpener } from "./popup-return.ts";
 
 const TOKEN = "e2e-token";
 const shortcut = "ControlOrMeta+Shift+E";
@@ -210,7 +211,7 @@ test("クリックしたサイドノートだけを切り替え、別ウィン�
   await expectMode(first, "編集");
   await expect(input).toHaveValue("チャットの下書き");
 
-  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await returnPopupToOpener(popup);
   await expect.poll(() => popup.isClosed()).toBe(true);
   await expect(second).toBeVisible();
   await second.getByRole("heading", { name: "直接B" }).click();
