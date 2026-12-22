@@ -25,10 +25,12 @@ import {
 } from "../../chat/citations.ts";
 import { parseGitHubItemUrl } from "../../links/github.ts";
 import { taskIdFromHref } from "../../task/task-links.ts";
-import { pageIdFromHref } from "../../wiki/citations.ts";
+import { pageIdFromHref, sectionFromHref } from "../../wiki/citations.ts";
+import { decodeSection, sectionLinkOf } from "../../wiki/sections.ts";
 import type { TermMatch } from "../../wiki/term-matcher.ts";
 import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
+import { requestNoteSection } from "../lib/note-section-navigation.ts";
 import { rehypeCosenseLinks } from "../lib/rehype-cosense-links.ts";
 import { isPendingTermId, rehypeWikiTerms } from "../lib/rehype-wiki-terms.ts";
 import { chatIdFromPath } from "../lib/route.ts";
@@ -70,6 +72,7 @@ const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkBreaks];
 /** 本文中の Wiki 引用（`#wiki-<id>`）を、画面内のリンクにする。 */
 export type WikiLinks = {
   href: (pageId: string) => string;
+  notePageId?: string;
   onOpen: (pageId: string) => void;
   /** ノート本文で解決できない明示リンクをラベルとして表示する。 */
   available?: ((pageId: string) => boolean) | undefined;
@@ -269,6 +272,29 @@ export const Markdown = ({
         }
         const pageId = pageIdFromHref(props.href);
         const links = linksRef.current;
+        if (
+          pageId === undefined &&
+          links?.notePageId &&
+          props.href?.startsWith("#")
+        ) {
+          const section = sectionLinkOf(
+            props.href.replace(/^#user-content-/, "#"),
+          );
+          if (section)
+            return (
+              <a
+                href={props.href}
+                className="font-medium text-primary underline decoration-dotted"
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (links.notePageId)
+                    requestNoteSection(links.notePageId, section.anchor);
+                }}
+              >
+                {props.children}
+              </a>
+            );
+        }
         if (pageId === undefined || links === undefined) {
           const origin =
             typeof window === "undefined" ? undefined : window.location.origin;
@@ -321,9 +347,16 @@ export const Markdown = ({
           <a
             href={links.href(pageId)}
             data-wiki-page={pageId}
+            data-wiki-section={
+              sectionFromHref(props.href) === undefined
+                ? undefined
+                : decodeSection(sectionFromHref(props.href) ?? "")
+            }
             className="font-medium text-primary underline decoration-dotted"
             onClick={(event) => {
               event.preventDefault();
+              const anchor = sectionFromHref(props.href);
+              if (anchor !== undefined) requestNoteSection(pageId, anchor);
               linksRef.current?.onOpen(pageId);
             }}
           >

@@ -2178,7 +2178,7 @@ test("Wiki 画面とサイドパネルのノートで、アウトラインを開
   const body = page.locator("[data-wiki-page-body]").first();
   const second = body.getByRole("heading", { name: "背景" }).nth(1);
   await expect(second).not.toBeInViewport();
-  await items.nth(3).getByRole("button").click();
+  await items.nth(3).getByRole("button", { name: "背景", exact: true }).click();
   await expect(second).toBeInViewport();
   await expect(body.getByText("二つ目の背景の本文。")).toBeInViewport();
 
@@ -2216,7 +2216,7 @@ test("Wiki 画面とサイドパネルのノートで、アウトラインを開
     .locator("[data-wiki-page-body]")
     .getByRole("heading", { name: "詳細" });
   await expect(detail).not.toBeInViewport();
-  await paneOutline.getByRole("button", { name: "詳細" }).click();
+  await paneOutline.getByRole("button", { name: "詳細", exact: true }).click();
   await expect(detail).toBeInViewport();
 });
 
@@ -2413,6 +2413,7 @@ test("ピン留めしたタスクはフィルタとアーカイブの条件を�
   await page.reload();
   await expect(pins).toContainText([second, first]);
 
+  await openTaskList(page);
   await openFilterForm(page);
   const filter = page.getByRole("dialog", { name: "絞り込み" });
   await addFilterRule(filter, "タスクの進捗", "進行中");
@@ -4363,12 +4364,13 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   await idle(page);
   const chatUrl = page.url();
 
-  // 左ペインのメニューからアーカイブすると、左ペインとカンバンから消える
+  // アーカイブ後も開いていた会話と所属タスクは選択中だけ左ペインに残る（#1052）
   await openTaskMenu(page, "整理A", "アーカイブ");
-  await expect(taskRow(page, "整理A")).toHaveCount(0);
+  await expect(taskRow(page, "整理A")).toBeVisible();
   // 開いていた会話はそのまま読める
   await expect(page.getByText("了解: アーカイブ前の質問")).toBeVisible();
   await openTaskList(page);
+  await expect(taskRow(page, "整理A")).toHaveCount(0);
   await expect(card(page, "整理A")).toHaveCount(0);
 
   // 「アーカイブ済み」から概要と所属スレッドを見返せる。再読み込みしても残る
@@ -4405,7 +4407,7 @@ test("タスクをアーカイブして通常の一覧から隠し、アーカ�
   // スレッドへの直接のリンクからも開ける
   await page.goto(chatUrl);
   await expect(page.getByText("了解: アーカイブ前の質問")).toBeVisible();
-  await expect(taskRow(page, "整理A")).toHaveCount(0);
+  await expect(taskRow(page, "整理A")).toBeVisible();
 
   // 復元すると、元の状態・環境で通常の一覧に戻る
   await page.goto(taskUrl);
@@ -4762,6 +4764,7 @@ test("タスクの開始日時を設定・解除でき、開始日時の順に�
   await setStartAt(later, await localValue(2, 10, 0));
 
   // 開始日時・早い順、開始日時 = 今日 で、今日のタスクだけを時刻順に出す
+  await openTaskList(page);
   const filter = page.getByRole("dialog", { name: "絞り込み" });
   await openFilterForm(page);
   // タスクは環境ごとに作っているので、まとめずに並べる
@@ -9767,14 +9770,17 @@ test("ルーティンのスレッドだけを左ペインから隠し、保存�
   await capture("一覧（表示）");
   await openFilterForm(page);
   await addFilterRule(filter, "所属元", "ルーティン", "≠");
-  await expect(tree).not.toContainText("毎朝のレポート");
-  await expect(tree).toContainText("手動で始めた質問");
+  // 表示中のルーティンは例外となり、別の画面へ移ると隠れる（#1052）。
+  await expect(tree).toContainText("毎朝のレポート");
   await expect(page).toHaveURL(url);
+  await expect(tree).toContainText("手動で始めた質問");
   await expect(filter).toContainText("所属元 ≠ ルーティン");
   await expect(page.getByTestId("filter-dot")).toBeVisible();
   await capture("表示設定");
   await page.keyboard.press("Escape");
   await expect(filter).toBeHidden();
+  await openTaskList(page);
+  await expect(tree).not.toContainText("毎朝のレポート");
   await capture("一覧（非表示）");
   await openFilterForm(page);
   await filter.getByRole("button", { name: "名前を付けて保存" }).click();
@@ -9825,6 +9831,7 @@ test("所属元で未所属を除外し、再読み込みとリセット後の�
   await newUnassignedChat(page);
   const row = page.locator("li[data-unassigned]");
   await expect(row).toHaveCount(1);
+  await openTaskList(page);
   await openFilterForm(page);
   const filter = page.getByRole("dialog", { name: "絞り込み" });
   await addFilterRule(filter, "所属元", "未所属", "≠");
@@ -9857,6 +9864,7 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   await send(page, "未所属の質問");
   await idle(page);
   await expect(unassigned).toHaveCount(1);
+  await openTaskList(page);
 
   // 保存した絞り込みが無く、絞り込んでもいなければ、切り替えの項目は出さない
   await page.keyboard.press("ControlOrMeta+K");
@@ -10257,6 +10265,7 @@ test("フィルタの「いずれかを含む」で値を複数選んで 1 行�
   };
 
   // タスクの進捗 → いずれかを含む → 未着手・進行中・要確認
+  await openTaskList(page);
   await openFilterForm(page);
   await addFilterRule(filter, "タスクの進捗", "未着手");
   const rule = filter.locator("[data-filter-rule]").first();
@@ -10411,6 +10420,7 @@ test("未所属にもタスクの進捗条件を適用し、所属元との OR �
   await newUnassignedChat(page);
   await send(page, "未所属の確認");
   await idle(page);
+  await openTaskList(page);
   const row = page.locator("li[data-unassigned]");
   await openFilterForm(page);
   const filter = page.getByRole("dialog", { name: "絞り込み" });
@@ -10510,9 +10520,9 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   await summary.expect(
     "環境 = 開発 かつ （スレッドの状態 = 回答生成中 または スレッドの状態 = 回答完了・未読）",
   );
-  // 生成中のスレッドだけが、親のタスクと環境とともに出る
+  // 生成中のスレッドと、現在開いている既読スレッドだけが表示される（#1052）
   await expect(thread("ゆっくり未読にする")).toBeVisible();
-  await expect(thread("読んだ質問")).toHaveCount(0);
+  await expect(thread("読んだ質問")).toBeVisible();
   await expect(thread("別件の質問")).toHaveCount(0);
   await expect(taskRow(page, "開発")).toBeVisible();
   await expect(taskRow(page, "別件")).toHaveCount(0);
@@ -12042,7 +12052,8 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
   await createTask(page, "ツール片付けタスク");
   await newChat(page);
 
-  // 1) アーカイブ: 承認カードが出て、許可すると左ペインから消え、カンバンのアーカイブ済みへ移る（再読み込みなし）
+  // 1) アーカイブ: 承認カードが出て、許可するとカンバンのアーカイブ済みへ移る（再読み込みなし）。
+  // 会話が開いている間は左ペインに残る（#1052）
   await send(page, "ツールでタスクをアーカイブして");
   const approval = main.getByRole("region", { name: "ツール実行の承認" });
   await expect(approval).toBeVisible();
@@ -12050,11 +12061,12 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
   await approval.getByRole("button", { name: "許可", exact: true }).click();
   await idle(page);
   await expect(main).toContainText("タスクをアーカイブしました。");
-  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
+  await expect(taskRow(page, "ツール片付けタスク")).toBeVisible();
 
   // カンバン（通常一覧）には出ず、アーカイブ済みにある
   const chatUrl = page.url();
   await openTaskList(page);
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
   await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
   await page.getByRole("button", { name: /^アーカイブ済み/ }).click();
   await expect(main).toContainText("ツール片付けタスク");
@@ -12095,6 +12107,7 @@ test("会話のタスクツールで属するタスクを承認のうえでア�
 
   // カンバンにもアーカイブ済みにも残っていない
   await openTaskList(page);
+  await expect(taskRow(page, "ツール片付けタスク")).toHaveCount(0);
   await expect(card(page, "ツール片付けタスク")).toHaveCount(0);
 });
 
@@ -13361,6 +13374,7 @@ test("絞り込みにスレッドの条件があっても、スレッドの無�
   const name = "スレッドの無い未着手のタスク（#482）";
   await createTask(page, name);
   const row = taskRow(page, name);
+  await openTaskList(page);
 
   // タスクの進捗 = 未着手 または スレッドの状態 = 回答完了・未読 または 回答生成中: スレッドが無くても出る
   await openFilterForm(page);
@@ -14831,4 +14845,100 @@ test("ノートの別名はアイコンから編集でき、閉じても自動�
   await button("編集").click();
   await button("別名を編集").click();
   await expect(aliases).toHaveValue("");
+});
+
+test("選択中のタスク・スレッドだけをフィルタ外でも一時表示する（#1052）", async ({
+  page,
+}, testInfo) => {
+  await open(page);
+  const matching = "1052対象タスク";
+  const excluded = "1052フィルタ外タスク";
+  await createTask(page, matching);
+  const matchingUrl = page.url();
+  await page
+    .getByRole("combobox", { name: "状態", exact: true })
+    .selectOption({ label: "進行中" });
+  await expectProgressSaved(page);
+  await finishEditing(page);
+  await createTask(page, excluded);
+  const excludedUrl = page.url();
+  await finishEditing(page);
+  await newChat(page);
+  await send(page, "1052開くスレッド");
+  await idle(page);
+  const chatUrl = page.url();
+  await openTask(page, excluded);
+  await newChat(page);
+  await send(page, "1052兄弟スレッド");
+  await idle(page);
+
+  await openTaskList(page);
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await openFilterForm(page);
+  await addFilterRule(filter, "タスクの進捗", "進行中");
+  await page.keyboard.press("Escape");
+  await expect(taskRow(page, matching)).toBeVisible();
+  await expect(taskRow(page, excluded)).toHaveCount(0);
+  const before = await page.evaluate(() =>
+    localStorage.getItem("monet.threadFilter"),
+  );
+  const tree = sidebarTree(page);
+  const selectedThread = tree.getByRole("button", { name: "1052開くスレッド" });
+
+  // フィルタ外のタスクへのリンクを開いても、兄弟スレッドは表示しない。
+  await page.goto(excludedUrl);
+  await expect(taskRow(page, excluded)).toBeVisible();
+  await expect(taskItem(page, excluded)).toHaveAttribute(
+    "data-filter-selection-exception",
+    "true",
+  );
+  await expect(tree.getByText("1052兄弟スレッド", { exact: true })).toHaveCount(
+    0,
+  );
+  // フィルタ適用後に初めてスレッドを開く場合も表示。
+  await page.goto(chatUrl);
+  await expect(selectedThread).toBeVisible();
+  await expect(taskRow(page, excluded)).toBeVisible();
+  await expect(tree.getByText("1052兄弟スレッド", { exact: true })).toHaveCount(
+    0,
+  );
+  await testInfo.attach("フィルタ外の選択中スレッド", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("monet.threadFilter")))
+    .toBe(before);
+
+  // フィルタ変更・まとめ方変更でも表示し、選択を移すと元の結果に戻る。
+  await setGrouping(page, "タグごと");
+  await expect(selectedThread).toBeVisible();
+  await page.goto(matchingUrl);
+  await expect(taskRow(page, matching)).toBeVisible();
+  await expect(taskRow(page, excluded)).toHaveCount(0);
+  await expect(tree.getByText("1052開くスレッド", { exact: true })).toHaveCount(
+    0,
+  );
+
+  // アーカイブ済みのタスクとスレッドも明示的にリンクから開いた間だけ表示。
+  const excludedId = new URL(excludedUrl).pathname.split("/").at(-1);
+  const archivedChatId = new URL(chatUrl).pathname.split("/").at(-1);
+  for (const [route, id] of [
+    ["tasks/setArchived", excludedId],
+    ["chats/setArchived", archivedChatId],
+  ]) {
+    const response = await page.request.post(`/orpc/${route}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { json: { id, archived: true } },
+    });
+    expect(response.ok()).toBe(true);
+  }
+  await page.goto(chatUrl);
+  await expect(taskRow(page, excluded)).toBeVisible();
+  await expect(selectedThread).toBeVisible();
+  await expect(tree.getByText("1052兄弟スレッド", { exact: true })).toHaveCount(
+    0,
+  );
+  await page.goto(matchingUrl);
+  await expect(taskRow(page, excluded)).toHaveCount(0);
 });

@@ -1,6 +1,11 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import {
+  reconcileSections,
+  rewriteSectionLinks,
+  sectionStates,
+} from "../wiki/sections.ts";
 import { normalizeTerm, type TermCandidate } from "../wiki/terms.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
@@ -560,6 +565,12 @@ export const createWikiRepository = (db: Db) => ({
               .set({
                 aliases: plan.aliases,
                 body: input.body,
+                sections: reconcileSections(
+                  target.id,
+                  target.body,
+                  target.sections,
+                  input.body,
+                ).sections,
                 updatedAt: new Date(
                   Math.max(Date.now(), target.updatedAt.getTime() + 1),
                 ),
@@ -606,14 +617,16 @@ export const createWikiRepository = (db: Db) => ({
     run(() =>
       db.transaction((tx) => {
         const now = new Date();
+        const id = input.id ?? crypto.randomUUID();
         const row = tx
           .insert(wikiPages)
           .values({
-            id: input.id ?? crypto.randomUUID(),
+            id,
             wikiId: input.wikiId,
             title: input.title,
             aliases: input.aliases,
             body: input.body,
+            sections: sectionStates(input.body, id),
             createdAt: now,
             updatedAt: now,
           })
@@ -659,10 +672,25 @@ export const createWikiRepository = (db: Db) => ({
             ) {
               return { status: "conflict" } as const;
             }
+            const batchId = change.batchId ?? crypto.randomUUID();
+            const reconciliation = reconcileSections(
+              pageId,
+              previous.body,
+              previous.sections,
+              input.body,
+            );
+            const rewrittenBody = rewriteSectionLinks(
+              input.body,
+              pageId,
+              pageId,
+              reconciliation.renames,
+            );
             const row = tx
               .update(wikiPages)
               .set({
                 ...input,
+                body: rewrittenBody,
+                sections: reconciliation.sections,
                 updatedAt: new Date(
                   Math.max(Date.now(), previous.updatedAt.getTime() + 1),
                 ),
@@ -677,8 +705,56 @@ export const createWikiRepository = (db: Db) => ({
               state: row,
               deleted: false,
               change,
-              batchId: change.batchId ?? crypto.randomUUID(),
+              batchId,
             });
+            if (reconciliation.renames.length > 0) {
+              // 同じ Wiki の他ノートのみ更新。別 Wiki の参照は旧アンカーの別名で解決する。
+              const sources = tx
+                .select()
+                .from(wikiPages)
+                .where(
+                  and(
+                    eq(wikiPages.wikiId, row.wikiId),
+                    isNull(wikiPages.mergedIntoPageId),
+                  ),
+                )
+                .all();
+              for (const source of sources) {
+                if (source.id === pageId) continue;
+                const body = rewriteSectionLinks(
+                  source.body,
+                  source.id,
+                  pageId,
+                  reconciliation.renames,
+                );
+                if (body === source.body) continue;
+                const updated = tx
+                  .update(wikiPages)
+                  .set({
+                    body,
+                    sections: reconcileSections(
+                      source.id,
+                      source.body,
+                      source.sections,
+                      body,
+                    ).sections,
+                    updatedAt: new Date(
+                      Math.max(Date.now(), source.updatedAt.getTime() + 1),
+                    ),
+                  })
+                  .where(eq(wikiPages.id, source.id))
+                  .returning()
+                  .get();
+                recordVersion(tx, {
+                  wikiId: updated.wikiId,
+                  pageId: updated.id,
+                  state: updated,
+                  deleted: false,
+                  change,
+                  batchId,
+                });
+              }
+            }
             return { status: "saved", row } as const;
           },
           { behavior: "immediate" },

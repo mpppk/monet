@@ -1023,6 +1023,7 @@ export const WikiView = ({
         </div>
         <WikiPageContent
           page={page}
+          onSectionUpdated={() => void refresh()}
           titleAction={
             <NoteMergeButton
               api={api}

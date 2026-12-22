@@ -12,6 +12,7 @@ import type { WikiPageDto } from "../../router.ts";
 import type { NoteBacklink } from "../../wiki/backlinks.tsx";
 import { linkNoteCitations } from "../../wiki/citations.ts";
 import { noteCitationPageIds } from "../../wiki/note-links.ts";
+import { displaySectionMarkdown } from "../../wiki/sections.ts";
 import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
 import { noteModelFor } from "../lib/note-model.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -37,6 +38,7 @@ import { MergedNoteSources, NoteMergeButton } from "./note-merge.tsx";
 import { NoteOutline } from "./note-outline.tsx";
 import { type NoteQuoteMarks, useNoteQuoteMarks } from "./note-quote-marks.tsx";
 import { NoteRelationGraph } from "./note-relation-graph.tsx";
+import { NoteSectionControls } from "./note-section-controls.tsx";
 import { SelectionPopup, useTextSelection } from "./selection-popup.tsx";
 import { Button } from "./ui/button.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
@@ -419,8 +421,11 @@ const WikiPageBody = ({
         return (
           <div data-wiki-page-body={page.id}>
             <Markdown
-              text={linkNoteCitations(page.body)}
+              text={linkNoteCitations(
+                displaySectionMarkdown(page.body, page.id),
+              )}
               wikiLinks={{
+                notePageId: page.id,
                 available: (id) => allowed.has(id),
                 href: (id) =>
                   taskId && allowed.has(id)
@@ -454,6 +459,7 @@ export const WikiPageContent = ({
   terms,
   readScope,
   backlinkRevision,
+  onSectionUpdated,
   quoteMarks,
 }: {
   page: WikiPageDto;
@@ -469,6 +475,7 @@ export const WikiPageContent = ({
   terms?: WikiNoteTerms | undefined;
   readScope?: NoteReadScope | undefined;
   backlinkRevision?: unknown;
+  onSectionUpdated?: ((page: WikiPageDto) => void) | undefined;
   /** 本文の、引用して質問した範囲に下線を引く（#359）。 */
   quoteMarks?: NoteQuoteMarks | undefined;
 }) => {
@@ -520,7 +527,23 @@ export const WikiPageContent = ({
         </p>
       )}
       {/* 見出しのあるノートだけ、アウトラインの開閉を出す（#353）。ノートを切り替えたら閉じる */}
-      <NoteOutline key={page.id} body={body} text={page.body} />
+      <NoteOutline key={page.id} body={body} text={page.body} page={page} />
+      <NoteSectionControls
+        page={page}
+        body={body}
+        scope={scope}
+        onUpdated={onSectionUpdated}
+        onOpen={
+          terms === undefined
+            ? undefined
+            : (row) => {
+                if (terms.openBacklink !== undefined) terms.openBacklink(row);
+                else if (terms.openScoped !== undefined)
+                  terms.openScoped(row.pageId, row.scope);
+                else terms.open(row.pageId);
+              }
+        }
+      />
       {page.body.trim() === "" ? (
         <p className="text-muted-foreground text-sm">本文はまだありません。</p>
       ) : (
@@ -946,6 +969,11 @@ export const WikiPane = ({
               {state.status === "ready" && (
                 <WikiPageContent
                   page={state.page}
+                  onSectionUpdated={(updated) => {
+                    setState({ status: "ready", page: updated });
+                    void refreshPages();
+                    if (taskId !== null) onWikiPageCreated?.(taskId);
+                  }}
                   onOpenChat={onOpenChat}
                   compact
                   titleAction={

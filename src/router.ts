@@ -210,6 +210,7 @@ import {
 } from "./wiki/page-generation.ts";
 import { graphItems, graphSourceSchema } from "./wiki/relation-graph.ts";
 import type { RelationGraphService } from "./wiki/relation-graph-service.ts";
+import { noteHeadings } from "./wiki/sections.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
 import { type SessionWikiNote, wikiUsesOf } from "./wiki/usage.ts";
 
@@ -1347,6 +1348,12 @@ export type WikiPageDto = Pick<
   scope: WikiScope;
   /** このノートへ転送される旧ノートID。 */
   redirectedPageIds?: string[];
+  sections?: import("./wiki/sections.ts").SectionState[];
+  redirectedSections?: {
+    pageId: string;
+    anchor: string;
+    targetAnchor: string;
+  }[];
   /** 通常 Wiki のときの種別（環境の Wiki / タスク限定 Wiki。#550）。 */
   wikiKind?: WikiKind | undefined;
 };
@@ -1356,6 +1363,11 @@ const toWikiPageDto = (
     scope?: WikiScope;
     wikiKind?: WikiKind | undefined;
     redirectedPageIds?: string[];
+    redirectedSections?: {
+      pageId: string;
+      anchor: string;
+      targetAnchor: string;
+    }[];
   },
   scope: WikiScope = row.scope ?? "wiki",
   wikiKind: WikiKind | undefined = row.wikiKind,
@@ -1369,6 +1381,22 @@ const toWikiPageDto = (
   sourceChatId: row.sourceChatId,
   sourceMessageId: row.sourceMessageId,
   updatedAt: row.updatedAt,
+  ...(row.sections.length || /^#{1,6}\s|\n#{1,6}\s|\n[=-]+/m.test(row.body)
+    ? {
+        sections: noteHeadings(row.body, row.id, row.sections).map(
+          ({
+            start: _start,
+            end: _end,
+            signature: _signature,
+            rawTitle: _rawTitle,
+            ...h
+          }) => h,
+        ),
+      }
+    : {}),
+  ...(row.redirectedSections?.length
+    ? { redirectedSections: row.redirectedSections }
+    : {}),
   ...(row.redirectedPageIds === undefined
     ? {}
     : { redirectedPageIds: row.redirectedPageIds }),
