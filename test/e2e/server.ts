@@ -46,6 +46,7 @@ import {
   THREAD_WORK_SUMMARY_MODEL,
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "../../src/chat/thread-work-summary.ts";
+import type { TranscriptEntry } from "../../src/claude/sessions.ts";
 
 /** E2E のサーバで同時に生成できる会話の数。 */
 const E2E_MAX_CONCURRENT = 3;
@@ -388,7 +389,28 @@ sessions.setOnLaunch((sessionId) => {
   sessions.appendExternal(sessionId, "Desktop で足した質問");
 });
 // 実物の CLI と同じく、今の会話の鎖に無い位置からは再開できない（#724）
+const teleportTranscripts = new Map<string, TranscriptEntry[]>();
 const query = createScriptedQuery({
+  onTeleportAnswer: ({ sessionId, question, assistantUuid }) => {
+    teleportTranscripts.set(sessionId, [
+      {
+        type: "user",
+        uuid: "cloud-q",
+        message: { content: "クラウド側の質問" },
+      },
+      {
+        type: "assistant",
+        uuid: "cloud-a",
+        message: { content: "クラウド側の回答" },
+      },
+      { type: "user", uuid: "local-q", message: { content: question } },
+      {
+        type: "assistant",
+        uuid: assistantUuid,
+        message: { content: "ローカル側の回答" },
+      },
+    ]);
+  },
   isOnChain: (sessionId, uuid) =>
     !sessions.has(sessionId) || sessions.isOnChain(sessionId, uuid),
 });
@@ -476,9 +498,21 @@ const writePageQa = createPageQaWriter({
 // 同時に生成できる数の上限の表示を確かめるため、E2E では既定（10）より少なくする
 const registry = new RunnerRegistry({ maxConcurrent: E2E_MAX_CONCURRENT });
 const routineRepository = createRoutineRepository(opened.value.db);
+const FAST_MODEL = {
+  value: "claude-opus-5-5",
+  displayName: "Opus 5.5",
+  description: "",
+  supportsFastMode: true,
+};
 const chatService = createChatService({
+  claudeModels: () => [FAST_MODEL],
   onAnswerUsage: usageRecorder.recordAnswer,
-  sessionReader: sessions.reader,
+  sessionReader: {
+    ...sessions.reader,
+    messages: async (sessionId, dir) =>
+      teleportTranscripts.get(sessionId) ??
+      (await sessions.reader.messages(sessionId, dir)),
+  },
   chats,
   registry,
   queue,
@@ -865,6 +899,8 @@ const started = startServer({
   router,
   index,
   context: {
+    prepareTeleportCheckout: async () =>
+      Result.succeed("/e2e-teleport-checkout"),
     chats,
     tasks,
     environments,

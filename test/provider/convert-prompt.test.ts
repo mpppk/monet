@@ -215,6 +215,7 @@ describe("buildQueryOptions", () => {
     expect(options).toEqual({
       abortController,
       includePartialMessages: true,
+      settings: { fastMode: false },
       model: "sonnet",
       cwd: "/work",
       settingSources: ["user", "project", "local"],
@@ -324,4 +325,27 @@ describe("buildQueryOptions", () => {
     expect(options.resumeSessionAt).toBeUndefined();
     expect(options.forkSession).toBeUndefined();
   });
+});
+
+test("Claude Fast は各 query の設定として明示し、既定・resumeのOFFで引き継がない", () => {
+  const abortController = new AbortController();
+  for (const fastMode of [true, false, undefined]) {
+    const options = buildQueryOptions({
+      modelId: "claude-opus-5-5",
+      settings: {},
+      callOptions: {
+        prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        providerOptions: {
+          [PROVIDER_NAME]: {
+            sessionId: "resume-id",
+            ...(fastMode === undefined ? {} : { fastMode }),
+          },
+        },
+      },
+      abortController,
+    });
+    expect(options.settings).toEqual({ fastMode: fastMode === true });
+    expect(options.resume).toBe("resume-id");
+    expect(options.model).toBe("claude-opus-5-5");
+  }
 });

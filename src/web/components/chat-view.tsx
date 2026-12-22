@@ -53,6 +53,7 @@ import {
   CLAUDE_WORK_PLAN_TOOLS,
   claudeWorkPlanOf,
 } from "../../chat/claude-work-plan.ts";
+import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import { geminiHistory } from "../../chat/gemini-context.ts";
 import { geminiQuestionOf } from "../../chat/gemini-question.ts";
 import {
@@ -1015,6 +1016,25 @@ const MessageView = ({
                   {message.metadata?.aborted === true && "・中断"}
                 </p>
               )}
+              {message.metadata?.claudeFastRequested === true && (
+                <p
+                  data-claude-fast-status
+                  className="text-muted-foreground text-xs"
+                >
+                  {message.metadata.claudeCode?.fastModeState === "on"
+                    ? "Fast モード: SDKでオン"
+                    : message.metadata.claudeCode?.fastModeState === "cooldown"
+                      ? "Fast モード: レート制限により一時停止"
+                      : message.metadata.claudeCode?.fastModeState === "off" ||
+                          message.metadata.claudeCode
+                            ?.fastModeDisabledReason !== undefined
+                        ? "Fast モード: 利用不可、標準速度"
+                        : "Fast モードを指定しました（実際の状態は未確認）"}
+                  {message.metadata.claudeCode?.fastModeDisabledReason !==
+                    undefined &&
+                    `（${message.metadata.claudeCode.fastModeDisabledReason}）`}
+                </p>
+              )}
               {isLast &&
                 canAct &&
                 !hasSteering &&
@@ -1686,7 +1706,7 @@ export const ChatView = ({
       : {
           model: chat.model,
           effort: (chat.effort as Effort | null) ?? null,
-          fastMode: chat.agent === "codex" && chat.fastMode,
+          fastMode: isFastModeAgent(chat.agent) && chat.fastMode,
         },
   );
   /** この会話で利用者がモデルか effort を選んだか。選んだら初期値で上書きしない。 */
@@ -1812,6 +1832,8 @@ export const ChatView = ({
     resume: true,
     onFinish: ({ message, isAbort, isError }) => {
       onActivity?.();
+      if (message.metadata?.teleport)
+        setTimeout(() => void syncFromServerRef.current(), 200);
       // 中断・エラーで終わった回答は、作業の経過を畳まない（#300。保存後は metadata で分かる）
       if ((isAbort || isError) && message.role === "assistant") {
         setInterrupted((current) => new Set(current).add(message.id));
@@ -1934,7 +1956,7 @@ export const ChatView = ({
     setSettings({
       model: chat.model,
       effort: (chat.effort as Effort | null) ?? null,
-      fastMode: chat.agent === "codex" && chat.fastMode,
+      fastMode: isFastModeAgent(chat.agent) && chat.fastMode,
     });
   }, [fresh, chat.agent, chat.model, chat.effort, chat.fastMode]);
   const [switchingAgent, setSwitchingAgent] = useState(false);
@@ -2440,7 +2462,7 @@ export const ChatView = ({
         message: { id: crypto.randomUUID(), role: "user", parts },
         model,
         ...(effort === undefined ? {} : { effort }),
-        ...(agent === "codex" ? { fastMode } : {}),
+        ...(isFastModeAgent(agent) ? { fastMode } : {}),
         ...(side ? { selectBranch: false, sideDelivery: true } : {}),
       });
       cancelBranch();
@@ -2568,7 +2590,7 @@ export const ChatView = ({
         },
         model,
         ...(effort === undefined ? {} : { effort }),
-        ...(agent === "codex" ? { fastMode } : {}),
+        ...(isFastModeAgent(agent) ? { fastMode } : {}),
       });
       // メインの会話と現在地（HEAD）はそのまま。回答はサイドチャットに出す
       options.onSent?.();
@@ -4498,16 +4520,16 @@ export const ChatView = ({
                     model={settings.model}
                     effort={settings.effort}
                     showFastMode={agent === "codex"}
+                    claudeFastMode={agent === "claude-code"}
                     fastMode={settings.fastMode}
                     disabled={busy || switchingAgent}
                     onChange={(next, changed) => {
                       const updated: AgentRunSettings = {
                         model: next.model,
                         effort: next.effort,
-                        fastMode:
-                          agent === "codex"
-                            ? (next.fastMode ?? settings.fastMode)
-                            : false,
+                        fastMode: isFastModeAgent(agent)
+                          ? (next.fastMode ?? settings.fastMode)
+                          : false,
                       };
                       pickedSettings.current = true;
                       const resolved =

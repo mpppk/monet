@@ -19,6 +19,7 @@ import {
 import { createPortal } from "react-dom";
 import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
+import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import type {
   AnswerQuote,
   NoteRefData,
@@ -231,10 +232,9 @@ export const SideChat = ({
             draft.settings.effort === undefined
               ? initial.effort
               : draft.settings.effort,
-          fastMode:
-            agent === "codex"
-              ? (draft.settings.fastMode ?? initial.fastMode)
-              : false,
+          fastMode: isFastModeAgent(agent)
+            ? (draft.settings.fastMode ?? initial.fastMode)
+            : false,
         }
       : initial);
   const panel = useRef<HTMLElement>(null);
@@ -555,16 +555,16 @@ export const SideChat = ({
                     model={firstSettings.model}
                     effort={firstSettings.effort}
                     showFastMode={agent === "codex"}
+                    claudeFastMode={agent === "claude-code"}
                     fastMode={firstSettings.fastMode}
                     disabled={creating}
                     onChange={(next, changed) => {
                       const updated: AgentRunSettings = {
                         model: next.model,
                         effort: next.effort,
-                        fastMode:
-                          agent === "codex"
-                            ? (next.fastMode ?? firstSettings.fastMode)
-                            : false,
+                        fastMode: isFastModeAgent(agent)
+                          ? (next.fastMode ?? firstSettings.fastMode)
+                          : false,
                       };
                       const resolved =
                         changed === "model"

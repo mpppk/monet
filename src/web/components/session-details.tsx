@@ -367,7 +367,9 @@ export const SessionDetails = ({
               {(() => {
                 const details = [
                   ...(chat.effort === null ? [] : [`effort: ${chat.effort}`]),
-                  ...(chat.agent === "codex" && chat.fastMode ? ["Fast"] : []),
+                  ...(chat.fastMode
+                    ? [chat.agent === "claude-code" ? "Fast（指定）" : "Fast"]
+                    : []),
                 ];
                 return details.length === 0 ? "" : `（${details.join("・")}）`;
               })()}

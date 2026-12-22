@@ -1,5 +1,6 @@
-import { Filter, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Filter, GripVertical, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
+  type DragEvent,
   type ReactNode,
   useContext,
   useEffect,
@@ -7,6 +8,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  type FilterRuleDestination,
+  filterRuleDestinations,
+  moveFilterRule,
+} from "../lib/filter-rule-move.ts";
 import { TagsContext } from "../lib/tags.ts";
 import { TASK_SORT_LABELS, taskSortOf } from "../lib/task-sort.ts";
 import {
@@ -54,12 +60,20 @@ const RuleEditor = ({
   environments,
   onChange,
   onRemove,
+  move,
 }: {
   rule: FilterRule;
   environments: Environments;
   onChange: (rule: FilterRule) => void;
   onRemove: () => void;
+  move: MoveControls;
 }) => {
+  const [choosing, setChoosing] = useState(false);
+  const moveButton = useRef<HTMLButtonElement>(null);
+  const destinationSelect = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (choosing) destinationSelect.current?.focus();
+  }, [choosing]);
   const { tags } = useContext(TagsContext);
   const options = valueOptions(rule.field, environments, tags);
   const operators = operatorsForField(rule.field);
@@ -69,9 +83,33 @@ const RuleEditor = ({
     parseWithinHours(rule.value) === undefined;
   return (
     <li
-      data-filter-rule
-      className="flex flex-wrap items-center gap-1 rounded-md border bg-background p-1"
+      data-filter-rule={rule.id}
+      className={cn(
+        "flex flex-wrap items-center gap-1 rounded-md border bg-background p-1",
+        move.draggedId === rule.id && "opacity-50",
+      )}
     >
+      <Button
+        ref={moveButton}
+        type="button"
+        variant="ghost"
+        size="icon"
+        draggable
+        data-filter-drag-handle
+        className="size-6 shrink-0 cursor-grab active:cursor-grabbing"
+        aria-label="条件を移動"
+        title="条件をドラッグ、または押して移動先を選択"
+        aria-expanded={choosing}
+        onDragStart={(event) => {
+          setChoosing(false);
+          move.start(event, rule.id);
+        }}
+        onDragEnd={move.cancel}
+        onClick={() => setChoosing((current) => !current)}
+      >
+        <GripVertical className="size-3.5" />
+      </Button>
+
       <select
         aria-label="項目"
         className={cn(SELECT_CLASS, "flex-1")}
@@ -177,6 +215,42 @@ const RuleEditor = ({
       >
         <X className="size-3.5" />
       </Button>
+      {choosing && (
+        <select
+          ref={destinationSelect}
+          aria-label="条件の移動先"
+          className={cn(SELECT_CLASS, "basis-full")}
+          value=""
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setChoosing(false);
+              moveButton.current?.focus();
+            }
+          }}
+          onChange={(event) => {
+            const chosen = move.destinations[Number(event.target.value)];
+            if (chosen !== undefined) {
+              setChoosing(false);
+              move.move(rule.id, chosen.destination, true);
+            }
+          }}
+        >
+          <option value="" disabled>
+            移動先を選択
+          </option>
+          {move.destinations.map((target, index) => (
+            <option
+              key={JSON.stringify(target.destination)}
+              value={index}
+              disabled={!move.canMove(rule.id, target.destination)}
+            >
+              {target.label}
+            </option>
+          ))}
+        </select>
+      )}
       {invalidHours && (
         <span
           role="alert"
@@ -228,6 +302,157 @@ const RuleEditor = ({
   );
 };
 
+type MoveControls = {
+  draggedId: string | undefined;
+  target: FilterRuleDestination | undefined;
+  destinations: ReturnType<typeof filterRuleDestinations>;
+  canMove: (ruleId: string, destination: FilterRuleDestination) => boolean;
+  start: (event: DragEvent, ruleId: string) => void;
+  cancel: () => void;
+  hover: (event: DragEvent, destination: FilterRuleDestination) => void;
+  leave: (destination: FilterRuleDestination) => void;
+  drop: (event: DragEvent, destination: FilterRuleDestination) => void;
+  move: (
+    ruleId: string,
+    destination: FilterRuleDestination,
+    focus?: boolean,
+  ) => void;
+};
+
+const DropPosition = ({
+  destination,
+  move,
+}: {
+  destination: FilterRuleDestination;
+  move: MoveControls;
+}) => {
+  if (move.draggedId === undefined) return null;
+  const allowed = move.canMove(move.draggedId, destination);
+  const active =
+    move.target?.groupId === destination.groupId &&
+    move.target.beforeId === destination.beforeId;
+  return (
+    <li
+      aria-hidden
+      data-filter-drop-target={destination.beforeId ?? "end"}
+      className={cn(
+        "h-3 rounded-sm border border-dashed",
+        allowed
+          ? active
+            ? "border-primary bg-primary/30"
+            : "border-muted-foreground/40 bg-muted/40"
+          : "border-transparent",
+      )}
+      onDragOver={(event) => move.hover(event, destination)}
+      onDragLeave={() => move.leave(destination)}
+      onDrop={(event) => move.drop(event, destination)}
+    />
+  );
+};
+
+/** ドラッグの状態はツリー全体で共有し、確定したときだけ変更する。 */
+const FilterTreeEditor = ({
+  group,
+  environments,
+  onChange,
+}: {
+  group: FilterGroup;
+  environments: Environments;
+  onChange: (group: FilterGroup) => void;
+}) => {
+  const [draggedId, setDraggedId] = useState<string>();
+  const [target, setTarget] = useState<FilterRuleDestination>();
+  const cancel = () => {
+    setDraggedId(undefined);
+    setTarget(undefined);
+  };
+  useEffect(() => {
+    if (draggedId === undefined) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDraggedId(undefined);
+      setTarget(undefined);
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [draggedId]);
+  const canMove = (ruleId: string, destination: FilterRuleDestination) =>
+    moveFilterRule(group, ruleId, destination) !== group;
+  const moveRule = (
+    ruleId: string,
+    destination: FilterRuleDestination,
+    focus = false,
+  ) => {
+    const next = moveFilterRule(group, ruleId, destination);
+    if (next !== group) {
+      onChange(next);
+      if (focus) {
+        requestAnimationFrame(() => {
+          document
+            .querySelector<HTMLButtonElement>(
+              `[data-filter-rule="${CSS.escape(ruleId)}"] [data-filter-drag-handle]`,
+            )
+            ?.focus();
+        });
+      }
+    }
+    cancel();
+  };
+  const move: MoveControls = {
+    draggedId,
+    target,
+    destinations: filterRuleDestinations(group),
+    canMove,
+    start: (event, ruleId) => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("application/x-monet-filter-rule", ruleId);
+      setDraggedId(ruleId);
+    },
+    cancel,
+    hover: (event, destination) => {
+      if (draggedId === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const allowed = canMove(draggedId, destination);
+      event.dataTransfer.dropEffect = allowed ? "move" : "none";
+      setTarget(allowed ? destination : undefined);
+    },
+    leave: (destination) => {
+      setTarget((current) =>
+        current?.groupId === destination.groupId &&
+        current.beforeId === destination.beforeId
+          ? undefined
+          : current,
+      );
+    },
+    drop: (event, destination) => {
+      if (draggedId === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (
+        event.dataTransfer.getData("application/x-monet-filter-rule") ===
+        draggedId
+      ) {
+        moveRule(draggedId, destination);
+      } else {
+        cancel();
+      }
+    },
+    move: moveRule,
+  };
+  return (
+    <GroupEditor
+      group={group}
+      environments={environments}
+      nested={false}
+      onChange={onChange}
+      move={move}
+    />
+  );
+};
+
 /**
  * 条件のグループ。AND（すべてに一致）・OR（いずれかに一致）を選び、条件と、
  * 1 段のグループ（例: 環境 = 開発 AND（生成中 OR 未読））を入れられる。
@@ -238,12 +463,14 @@ const GroupEditor = ({
   nested,
   onChange,
   onRemove,
+  move,
 }: {
   group: FilterGroup;
   environments: Environments;
   nested: boolean;
   onChange: (group: FilterGroup) => void;
   onRemove?: () => void;
+  move: MoveControls;
 }) => {
   const { tags } = useContext(TagsContext);
   const replace = (id: string, next: FilterRule | FilterGroup | undefined) =>
@@ -251,6 +478,7 @@ const GroupEditor = ({
   return (
     <div
       data-filter-group={nested ? "nested" : "root"}
+      data-filter-group-id={group.id}
       className={cn(
         "flex flex-col gap-1.5",
         nested && "rounded-md border border-dashed bg-muted/40 p-1.5",
@@ -284,9 +512,14 @@ const GroupEditor = ({
           </Button>
         )}
       </div>
-      {group.rules.length > 0 && (
+      {(group.rules.length > 0 || move.draggedId !== undefined) && (
         <ul className="flex flex-col gap-1">
-          {group.rules.map((item) =>
+          {group.rules.flatMap((item) => [
+            <DropPosition
+              key={`drop:${item.id}`}
+              destination={{ groupId: group.id, beforeId: item.id }}
+              move={move}
+            />,
             isFilterGroupItem(item) ? (
               <li key={item.id}>
                 <GroupEditor
@@ -295,6 +528,7 @@ const GroupEditor = ({
                   nested
                   onChange={(next) => replace(item.id, next)}
                   onRemove={() => replace(item.id, undefined)}
+                  move={move}
                 />
               </li>
             ) : (
@@ -304,9 +538,14 @@ const GroupEditor = ({
                 environments={environments}
                 onChange={(next) => replace(item.id, next)}
                 onRemove={() => replace(item.id, undefined)}
+                move={move}
               />
             ),
-          )}
+          ])}
+          <DropPosition
+            destination={{ groupId: group.id, beforeId: null }}
+            move={move}
+          />
         </ul>
       )}
       <div className="flex flex-wrap gap-1">
@@ -760,10 +999,10 @@ export const ThreadFilterPanel = ({
                     : "条件と表示の設定をリセット"}
                 </Button>
               )}
-              <GroupEditor
+              <FilterTreeEditor
+                key={state.appliedId ?? "current"}
                 group={state.current}
                 environments={environments}
-                nested={false}
                 onChange={setCurrent}
               />
               <p className="text-muted-foreground text-xs">

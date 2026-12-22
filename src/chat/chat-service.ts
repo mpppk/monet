@@ -3,6 +3,7 @@ import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type {
   CanUseTool,
   McpServerConfig,
+  ModelInfo,
   Options,
   SDKControlGetContextUsageResponse,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -18,6 +19,7 @@ import {
   type UserContent,
 } from "ai";
 import { isOnSessionChain, type SessionReader } from "../claude/sessions.ts";
+import { teleportHistory } from "../claude/teleport.ts";
 import type {
   ChatNotFoundError,
   ChatRepository,
@@ -96,6 +98,7 @@ import {
   isSleepInterruptionError,
   toUserErrorMessage,
 } from "./error-messages.ts";
+import { claudeFastModelOf, isFastModeAgent } from "./fast-mode.ts";
 import type { GeminiQuestion } from "./gemini-question.ts";
 import { gitCommitOf } from "./git-commit.ts";
 import {
@@ -190,6 +193,8 @@ export type ChatMessageMetadata = {
   evaluationContext?: { gitCommit: string | null; task: string };
   automaticCompaction?: AutomaticCompaction;
   model?: string;
+  /** 利用者がこのターンに指定した Claude Fast モード。実際の状態とは区別する。 */
+  claudeFastRequested?: boolean;
   claudeCode?: ClaudeCodeProviderMetadata;
   codex?: CodexTurnAnchor;
   promptCache?: ProviderPromptCacheObservation;
@@ -200,6 +205,8 @@ export type ChatMessageMetadata = {
     cachedInputTokens: number | undefined;
     totalTokens: number | undefined;
   };
+  /** クラウド取り込みの最初の回答。完了時に履歴を読み直す。 */
+  teleport?: boolean;
   aborted?: boolean;
   /** エラーで終わった（作業の経過を畳まない。#300）。 */
   failed?: boolean;
@@ -375,6 +382,8 @@ const isInitMessage = (
  * 終わったら（成功・中断・エラーとも）回答を DB に保存する。
  */
 export const createChatService = (deps: {
+  /** SDKの起動時モデル一覧。未確認のClaudeモデルではFastを使わない。 */
+  claudeModels?: () => readonly ModelInfo[];
   chats: ChatRepository;
   registry: RunnerRegistry;
   queue?: QueueRepository;
@@ -529,6 +538,12 @@ export const createChatService = (deps: {
   onStreamError?: (error: unknown) => void;
 }) => {
   const { chats, registry, approvals, queue } = deps;
+  const claudeModel = (model: string) =>
+    claudeFastModelOf(deps.claudeModels?.() ?? [], model);
+  const allowedFastMode = (agent: AgentId, model: string, requested: boolean) =>
+    requested &&
+    (agent === "codex" ||
+      (agent === "claude-code" && claudeModel(model) !== undefined));
   const steeringByChat = new Map<string, SteeringInput>();
   const automaticCompactions = new Set<string>();
 
@@ -832,6 +847,7 @@ export const createChatService = (deps: {
     effort: Effort | null;
     fastMode?: boolean;
     sessionId: string | null;
+    teleport?: string;
     content: UserContent;
     /** 会話の所属タスク（回答後の用語ページ作成に使う）。 */
     taskId: string | null;
@@ -866,6 +882,7 @@ export const createChatService = (deps: {
       let sideContextReceiptKeys: string[] | undefined;
       let receivedProviderOutput = false;
       let providerFinishSucceeded = false;
+      let importedSessionId: string | undefined;
       let steering: SteeringInput | undefined;
       /** 実際に再開したセッションと位置（再開位置から再開できなければ、新しいセッションにする。#724）。 */
       let resume: {
@@ -888,6 +905,13 @@ export const createChatService = (deps: {
         generateId,
         execute: async ({ writer }) => {
           const agent = params.agent ?? "claude-code";
+          const claudeFastRequested =
+            agent === "claude-code" &&
+            params.compactAfter === undefined &&
+            params.fastMode === true;
+          const fastModel = claudeFastRequested
+            ? claudeModel(params.model)
+            : undefined;
           // 途中の回答から再開する前に、その回答がセッションの今の鎖にあるかを確かめる。
           // Claude Desktop などでコンパクションして鎖から外れていれば、monet に保存した履歴を渡して
           // 新しいセッションで答える（#724）
@@ -1028,6 +1052,7 @@ export const createChatService = (deps: {
           }
           if (
             queue !== undefined &&
+            params.teleport === undefined &&
             agent === "claude-code" &&
             !slashCommand &&
             !signal.aborted
@@ -1044,7 +1069,7 @@ export const createChatService = (deps: {
           let waitingForRetry = false;
           const retryId = crypto.randomUUID();
           const result = streamText({
-            model: deps.languageModel(params.model, {
+            model: deps.languageModel(fastModel ?? params.model, {
               agent,
               canUseTool,
               ...(steering === undefined ? {} : { steering }),
@@ -1090,6 +1115,9 @@ export const createChatService = (deps: {
                 ...(resume.sessionId === null
                   ? {}
                   : { sessionId: resume.sessionId }),
+                ...(params.teleport === undefined
+                  ? {}
+                  : { teleport: params.teleport }),
                 ...(resume.resumeSessionAt === undefined
                   ? {}
                   : { resumeSessionAt: resume.resumeSessionAt }),
@@ -1102,8 +1130,13 @@ export const createChatService = (deps: {
                 ...(params.additionalDirectories.length === 0
                   ? {}
                   : { additionalDirectories: params.additionalDirectories }),
-                ...(agent === "codex"
-                  ? { fastMode: params.fastMode === true }
+                ...(isFastModeAgent(agent)
+                  ? {
+                      fastMode:
+                        agent === "codex"
+                          ? params.fastMode === true
+                          : fastModel !== undefined,
+                    }
                   : {}),
               },
             },
@@ -1161,9 +1194,13 @@ export const createChatService = (deps: {
               }
               // 新しいセッション（fork を含む）の ID は、最初の system/init で分かる
               if (isInitMessage(chunk.rawValue)) {
-                chats.updateChat(params.chatId, {
-                  sessionId: chunk.rawValue.session_id,
-                });
+                if (params.teleport !== undefined) {
+                  importedSessionId = chunk.rawValue.session_id;
+                } else {
+                  chats.updateChat(params.chatId, {
+                    sessionId: chunk.rawValue.session_id,
+                  });
+                }
                 const reported = (chunk.rawValue as { capabilities?: unknown })
                   .capabilities;
                 if (Array.isArray(reported)) {
@@ -1207,7 +1244,11 @@ export const createChatService = (deps: {
                 if (part.type === "start") {
                   return {
                     agent,
+                    ...(params.teleport === undefined
+                      ? {}
+                      : { teleport: true }),
                     model: params.model,
+                    ...(claudeFastRequested ? { claudeFastRequested } : {}),
                     ...(params.context === undefined
                       ? {}
                       : {
@@ -1322,6 +1363,47 @@ export const createChatService = (deps: {
               if (Result.isFailure(result)) console.warn(result.error);
             }
             return;
+          }
+          if (
+            params.teleport !== undefined &&
+            !isAborted &&
+            !failed &&
+            providerFinishSucceeded
+          ) {
+            const localSession = importedSessionId ?? finishMetadata?.sessionId;
+            const anchor = finishMetadata?.lastAssistantUuid;
+            let imported = false;
+            if (localSession !== undefined) {
+              chats.updateChat(params.chatId, { sessionId: localSession });
+              if (
+                anchor !== undefined &&
+                params.questionId !== undefined &&
+                deps.sessionReader !== undefined
+              ) {
+                const transcript = await deps.sessionReader
+                  .messages(localSession, params.cwd)
+                  .catch(() => undefined);
+                const history =
+                  transcript === undefined
+                    ? undefined
+                    : teleportHistory(transcript, anchor, params.question);
+                if (history !== undefined) {
+                  const savedHistory = chats.prependTeleportHistory(
+                    params.chatId,
+                    params.questionId,
+                    history,
+                  );
+                  imported =
+                    Result.isSuccess(savedHistory) && savedHistory.value;
+                }
+              }
+            }
+            if (!imported) {
+              responseMessage.parts.push({
+                type: "text",
+                text: "クラウド側の以前の履歴を取り込めませんでした。元のクラウドセッションで履歴を確認してください。",
+              });
+            }
           }
           // 本文の印に結び付いた出典を、回答と一緒に残す（再読み込み・分岐しても同じ記述に付く。#258）
           const citations = citationsOfMessage(responseMessage, params.taskId);
@@ -1489,9 +1571,20 @@ export const createChatService = (deps: {
       chats.updateChat(chat.id, {
         ...(input.model === undefined ? {} : { model: input.model }),
         ...(input.effort === undefined ? {} : { effort: input.effort }),
-        ...(input.fastMode === undefined
-          ? {}
-          : { fastMode: chat.agent === "codex" && input.fastMode }),
+        ...(chat.agent === "claude-code"
+          ? {
+              fastMode: allowedFastMode(
+                chat.agent,
+                input.model ?? chat.model,
+                input.fastMode ??
+                  (input.model === undefined || input.model === chat.model
+                    ? chat.fastMode
+                    : false),
+              ),
+            }
+          : input.fastMode === undefined
+            ? {}
+            : { fastMode: chat.agent === "codex" && input.fastMode }),
         // 最初の発話でタイトルを付ける（名前を変えていればそのまま）
         ...(titled ? { title: titleOf(input.message.parts) } : {}),
       }),
@@ -1710,11 +1803,20 @@ export const createChatService = (deps: {
                   parent.agent !== (input.agent ?? chat.agent)
                     ? parent.effort
                     : (input.effort ?? null),
-                fastMode:
-                  input.fastMode === undefined ||
+                fastMode: allowedFastMode(
+                  parent.agent,
+                  parent.agent === (input.agent ?? chat.agent)
+                    ? (input.model ?? parent.model)
+                    : parent.model,
                   parent.agent !== (input.agent ?? chat.agent)
                     ? parent.fastMode
-                    : input.fastMode,
+                    : (input.fastMode ??
+                        (parent.agent !== "claude-code" ||
+                        input.model === undefined ||
+                        input.model === parent.model
+                          ? parent.fastMode
+                          : false)),
+                ),
                 selectBranch: input.selectBranch ?? true,
               }),
               Result.andThen((created) => {
@@ -1732,8 +1834,11 @@ export const createChatService = (deps: {
                     agent: input.agent,
                     model: input.model ?? "default",
                     effort: input.effort ?? null,
-                    fastMode:
-                      input.agent === "codex" && input.fastMode === true,
+                    fastMode: allowedFastMode(
+                      input.agent,
+                      input.model ?? "default",
+                      input.fastMode === true,
+                    ),
                   }),
                   Result.andThen((changed) =>
                     changed
@@ -2068,6 +2173,59 @@ export const createChatService = (deps: {
     });
   };
 
+  /** 新しい独立した作業ディレクトリで teleport と最初の質問を行う。 */
+  const startTeleport = (input: {
+    chatId: string;
+    environmentId: string;
+    cwd: string;
+    teleport: string;
+    question: string;
+    questionId: string;
+  }): Result.Result<ChatRunner, SendError> =>
+    Result.pipe(
+      registry.canStart(input.chatId),
+      Result.andThen(() =>
+        chats.createChat({
+          id: input.chatId,
+          environmentId: input.environmentId,
+          cwd: input.cwd,
+          agent: "claude-code",
+          title: titleOf([{ type: "text", text: input.question }]),
+        }),
+      ),
+      Result.andThen((chat) =>
+        Result.pipe(
+          chats.saveMessage(chat.id, {
+            id: input.questionId,
+            role: "user",
+            parts: [{ type: "text", text: input.question }],
+          }),
+          Result.andThen(() =>
+            startGeneration({
+              chatId: chat.id,
+              agent: "claude-code",
+              model: chat.model,
+              effort: null,
+              sessionId: null,
+              teleport: input.teleport,
+              content: toUserContent([{ type: "text", text: input.question }]),
+              taskId: null,
+              wikiPageId: null,
+              cwd: input.cwd,
+              additionalDirectories: [],
+              question: input.question,
+              questionId: input.questionId,
+            }),
+          ),
+          Result.orElse((error) => {
+            chats.deleteChat(chat.id);
+            return Result.fail(error);
+          }),
+        ),
+      ),
+      Result.inspect(trackStatus),
+    );
+
   const compactAutomatically = (
     candidate: ChatRow,
     target: {
@@ -2187,6 +2345,7 @@ export const createChatService = (deps: {
     send,
     sendToWikiPage,
     startInTask,
+    startTeleport,
     branch,
     regenerate,
     edit,
