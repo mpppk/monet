@@ -142,6 +142,92 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
     .toEqual(branches.map((branch) => branch.id).sort());
 });
 
+test("サイドチャット結果を送信前に除外した記録と送信後に除外した記録を区別する（#1026）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const question = (text: string) => ({
+    id: randomUUID(),
+    role: "user" as const,
+    parts: [{ type: "text" as const, text }],
+  });
+  const drain = async (stream: AsyncIterable<unknown>) => {
+    for await (const _ of stream) {
+    }
+  };
+  const parent = await api.chats.create({});
+  await drain(
+    await api.chat.send({ chatId: parent.id, message: question("最初の質問") }),
+  );
+  const fork = (await api.chats.get({ id: parent.id })).messages.at(-1);
+  if (!fork) throw new Error("分岐点がありません");
+  const side = randomUUID();
+  await api.chat.branch({
+    parentId: parent.id,
+    messageId: fork.id,
+    branchId: side,
+    message: question("除外する調査"),
+    selectBranch: false,
+    sideDelivery: true,
+  });
+  await drain(await api.chat.reconnect({ chatId: side }));
+  await page.goto(`${pathForChat(parent.id)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const excluded = main
+    .getByRole("region", { name: "サイドチャットの結果" })
+    .filter({
+      has: page
+        .locator("[data-branch-summary-text]")
+        .getByText("了解: 除外する調査", { exact: true }),
+    });
+  const included = main
+    .getByRole("region", { name: "サイドチャットの結果" })
+    .filter({
+      has: page
+        .locator("[data-branch-summary-text]")
+        .getByText("了解: 含める調査", { exact: true }),
+    });
+  await expect(excluded).toBeVisible();
+  await excluded
+    .getByRole("button", { name: "AIのコンテキストに含める" })
+    .click();
+  await expect(
+    excluded.getByRole("button", { name: "AIのコンテキストに含める" }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await drain(
+    await api.chat.send({ chatId: side, message: question("含める調査") }),
+  );
+  await page.reload();
+  await expect(included).toBeVisible();
+  await drain(
+    await api.chat.send({ chatId: parent.id, message: question("親の続き") }),
+  );
+  await page.reload();
+  await expect(excluded).toContainText(
+    "AIに渡していません。コンテキストから除外しています。",
+  );
+  await expect(included).toContainText("AI に渡しました。");
+  await included
+    .getByRole("button", { name: "AIのコンテキストに含める" })
+    .click();
+  await expect(included).toContainText(
+    "AIに渡した内容を取り消すには、手前から分岐してください。",
+  );
+  await page.reload();
+  await expect(excluded).toContainText(
+    "AIに渡していません。コンテキストから除外しています。",
+  );
+  await expect(included).toContainText(
+    "AIに渡した内容を取り消すには、手前から分岐してください。",
+  );
+});
+
 test("失敗したサイドチャットの推奨アクションを呼び出し元から再実行する（#1024）", async ({
   page,
   baseURL,

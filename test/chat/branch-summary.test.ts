@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildBranchTranscript,
+  buildBranchTranscriptDetails,
   parseBranchSummary,
   sharedPrefixLength,
 } from "../../src/chat/branch-merge.ts";
@@ -9,6 +10,8 @@ import {
   type BranchSummaryData,
   branchSummaryText,
   pendingContext,
+  pendingContextEntries,
+  sideReceiptKey,
 } from "../../src/chat/branch-summary.ts";
 import { geminiMessage } from "../../src/chat/gemini-question.ts";
 import type { MessageRow } from "../../src/db/schema.ts";
@@ -195,4 +198,30 @@ test("Gemini の質問と要約を時系列で一度だけ添え、編集時は�
   expect(buildBranchTranscript(rows, { includeGemini: true })).toBe(
     pending[0] ?? "",
   );
+});
+
+test("実際に送る記録だけを識別する（除外、長い履歴の省略）", () => {
+  const result = { ...data("確認結果"), sideChat: "completed" as const };
+  const excluded = { ...result, includeInContext: false };
+  const receipt = (value: BranchSummaryData) => ({
+    ...row("assistant", "", 1),
+    parts: [{ type: BRANCH_SUMMARY_PART, data: value }],
+  });
+  expect(pendingContextEntries([receipt(excluded)])).toEqual([]);
+  expect(pendingContextEntries([receipt(result)])).toEqual([
+    { text: branchSummaryText(result), sideReceiptKey: sideReceiptKey(result) },
+  ]);
+  expect(
+    buildBranchTranscriptDetails([receipt(excluded)]).sideReceiptKeys,
+  ).toEqual([]);
+  expect(
+    buildBranchTranscriptDetails([receipt(result)]).sideReceiptKeys,
+  ).toEqual([sideReceiptKey(result) ?? "missing"]);
+  const longHistory = Array.from({ length: 100 }, (_, i) =>
+    row("user", "長".repeat(4000), i + 2),
+  );
+  expect(
+    buildBranchTranscriptDetails([receipt(result), ...longHistory])
+      .sideReceiptKeys,
+  ).toEqual([]);
 });

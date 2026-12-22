@@ -97,12 +97,25 @@ const isSlashCommand = (parts: readonly unknown[]): boolean =>
     .trimStart()
     .startsWith("/");
 
+/** 分岐でメッセージIDが付け直されても変わらないサイドチャット記録の識別子。 */
+export const sideReceiptKey = (data: BranchSummaryData): string | undefined =>
+  data.sideChat === undefined
+    ? undefined
+    : JSON.stringify([
+        data.sideChat,
+        data.sourceChatId,
+        data.fromMessageId,
+        data.untilMessageId,
+      ]);
+
+type ContextEntry = { text: string; sideReceiptKey?: string | undefined };
+
 /** 直前の通常の質問以降に追加された記録を古い順に渡す。スラッシュコマンドは記録を消費しない。 */
-export const pendingContext = (
+export const pendingContextEntries = (
   messages: readonly { role: string; parts: readonly unknown[] }[],
   index: number = messages.length,
-): string[] => {
-  const pending: string[] = [];
+): ContextEntry[] => {
+  const pending: ContextEntry[] = [];
   for (let i = Math.min(index, messages.length) - 1; i >= 0; i--) {
     const message = messages[i];
     if (message === undefined) continue;
@@ -112,14 +125,22 @@ export const pendingContext = (
     }
     const summary = branchSummaryOf(message.parts);
     if (summary && summary.includeInContext !== false)
-      pending.push(branchSummaryText(summary));
+      pending.push({
+        text: branchSummaryText(summary),
+        sideReceiptKey: sideReceiptKey(summary),
+      });
     const note = threadNoteOf(message.parts);
-    if (note) pending.push(threadNoteText(note));
+    if (note) pending.push({ text: threadNoteText(note) });
     const gemini = geminiQuestionOf(message);
-    if (gemini) pending.push(geminiQuestionText(gemini));
+    if (gemini) pending.push({ text: geminiQuestionText(gemini) });
   }
   return pending.reverse();
 };
+
+export const pendingContext = (
+  messages: readonly { role: string; parts: readonly unknown[] }[],
+  index: number = messages.length,
+): string[] => pendingContextEntries(messages, index).map(({ text }) => text);
 
 const stripTags = (text: string): string =>
   text.replace(/<\/?branch-summary[^>]*>/gi, "");
