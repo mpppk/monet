@@ -3,6 +3,7 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
 import type { Router } from "../../src/router.ts";
 import { expect, type Page, test } from "./fixtures.ts";
+import { returnPopupToOpener } from "./popup-return.ts";
 
 const setup = async (page: Page, baseURL: string) => {
   const api: RouterClient<Router> = createORPCClient(
@@ -205,7 +206,7 @@ test("3・4 カラムが収まる幅を使い、境界をドラッグしても2 
       widths: [448, 386, 606],
       overflow: 0,
     });
-  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await returnPopupToOpener(popup);
   await expect
     .poll(() => geometry(page))
     .toEqual({
@@ -415,7 +416,7 @@ test("パレットの一括調整をプレビュー・確定・取消し、自�
   await expect
     .poll(async () => (await geometry(page)).widths)
     .toEqual([450, 450, 450]);
-  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await returnPopupToOpener(popup);
   await expect
     .poll(async () => (await geometry(page)).widths)
     .toEqual([420, 420, 420, 420]);
