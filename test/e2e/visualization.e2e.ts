@@ -9,11 +9,14 @@ test("会話の本文中に可視化を表示し、再読み込みとサイド�
   const unassigned = page
     .getByRole("navigation", { name: "スレッド一覧" })
     .locator("li[data-unassigned] > div.group");
+  const previousUrl = page.url();
   await unassigned.hover();
   await unassigned
     .getByRole("button", { name: "未所属に新しいスレッド" })
     .click();
 
+  await expect(page).not.toHaveURL(previousUrl);
+  await expect(page).toHaveURL(/\/c\/.+/);
   const composer = page.getByRole("textbox", {
     name: "メッセージ",
     exact: true,
