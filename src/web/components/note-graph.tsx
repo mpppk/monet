@@ -1,4 +1,3 @@
-import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { WikiPageQuote } from "../../chat/quote.ts";
@@ -15,14 +14,12 @@ import {
   type GraphPreviewTarget,
 } from "./graph-preview.tsx";
 import { PathGraph } from "./path-graph.tsx";
-import { Button } from "./ui/button.tsx";
 
 /** ノートを表示したまま、現在のカラム経路と所属タスクの会話を左ペインでたどる。 */
 export const NoteGraph = ({
   page,
   groups,
   api,
-  onClose,
   onOpen,
   columns,
   current,
@@ -36,7 +33,6 @@ export const NoteGraph = ({
   page: WikiPageDto;
   groups: readonly ChatGroup[];
   api: ApiClient;
-  onClose: () => void;
   onOpen: (chatId: string, messageId?: string) => void;
   columns: readonly NoteGraphColumn[];
   current: string;
@@ -172,16 +168,6 @@ export const NoteGraph = ({
       className="flex min-h-0 flex-1 flex-col"
     >
       <div className="flex items-center gap-2 border-b p-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="スレッド一覧に戻る"
-          title="スレッド一覧に戻る"
-          onClick={onClose}
-        >
-          <ArrowLeft aria-hidden />
-        </Button>
         <h2 className="truncate font-medium text-sm">分岐・経路グラフ</h2>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-2">

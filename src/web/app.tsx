@@ -2340,6 +2340,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   graphOpen={sidebarGraphOpen && canShowGraph}
                   graphSlotRef={setSidebarGraphSlot}
                   canShowGraph={canShowGraph}
+                  onCloseGraph={() => setSidebarGraphOpen(false)}
                   onOpenGraph={() => {
                     setSidebarOpen(true);
                     setSidebarGraphOpen(true);
@@ -2611,7 +2612,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                                     taskGroups={taskGroups}
                                     graphOpenRequest={graphOpenRequest}
                                     graphOpen={sidebarGraphOpen && !showWiki}
-                                    onOpenEvaluation={openEvaluationSets}
                                     onGraphOpenChange={(open) => {
                                       if (open) setSidebarOpen(true);
                                       setSidebarGraphOpen(open);
@@ -2701,9 +2701,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                                     setSidebarOpen(true);
                                     setSidebarGraphOpen(true);
                                   }}
-                                  onCloseGraph={() =>
-                                    setSidebarGraphOpen(false)
-                                  }
                                   onOpenGraphConversation={openSearchHit}
                                   key={`${task.id}:${wikiId ?? ""}:${environmentWiki}`}
                                   api={api}
