@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type {
   AnswerQuote,
@@ -219,6 +220,7 @@ export const SideChat = ({
     chatDefaults.defaults,
     models,
     chatDefaults.agentDefaults,
+    chatDefaults.modelEfforts,
   );
   const firstSettings: AgentRunSettings =
     pickedSettings ??
@@ -555,16 +557,32 @@ export const SideChat = ({
                     showFastMode={agent === "codex"}
                     fastMode={firstSettings.fastMode}
                     disabled={creating}
-                    onChange={(next) =>
-                      setPickedSettings({
+                    onChange={(next, changed) => {
+                      const updated: AgentRunSettings = {
                         model: next.model,
                         effort: next.effort,
                         fastMode:
                           agent === "codex"
                             ? (next.fastMode ?? firstSettings.fastMode)
                             : false,
-                      })
-                    }
+                      };
+                      const resolved =
+                        changed === "model"
+                          ? withRememberedEffort(
+                              updated,
+                              agent,
+                              modelsOfAgent(agents, agent, models),
+                              chatDefaults.modelEfforts,
+                            )
+                          : updated;
+                      setPickedSettings(resolved);
+                      if (changed === "effort")
+                        chatDefaults.chooseEffort({
+                          agent,
+                          model: resolved.model,
+                          effort: resolved.effort,
+                        });
+                    }}
                   />
                 </>
               }

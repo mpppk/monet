@@ -1,5 +1,10 @@
-import { createContext, useCallback, useEffect, useState } from "react";
-import type { AgentDefaults, ChatDefaults } from "../../chat/chat-defaults.ts";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type AgentDefaults,
+  type ChatDefaults,
+  type ModelEffort,
+  rememberModelEffort,
+} from "../../chat/chat-defaults.ts";
 import type { ApiClient } from "./orpc.ts";
 
 export type ChatDefaultsState = {
@@ -12,6 +17,8 @@ export type ChatDefaultsState = {
    * （未設定なら Claude Code と、最後に選んだモデルと effort を使う）。
    */
   agentDefaults: AgentDefaults | null | undefined;
+  modelEfforts: readonly ModelEffort[];
+  chooseEffort: (next: ModelEffort) => void;
   /** 既定の AI とモデルを変える（null で未設定に戻す）。保存できなければ例外にする（画面に理由を出す）。 */
   setAgentDefaults: (next: AgentDefaults | null) => Promise<void>;
 };
@@ -21,6 +28,8 @@ export const ChatDefaultsContext = createContext<ChatDefaultsState>({
   defaults: null,
   choose: () => {},
   agentDefaults: null,
+  modelEfforts: [],
+  chooseEffort: () => {},
   setAgentDefaults: async () => {},
 });
 
@@ -29,6 +38,18 @@ export const useChatDefaultsState = (api: ApiClient): ChatDefaultsState => {
   const [defaults, setDefaults] = useState<ChatDefaults | null>();
   const [agentDefaults, setAgentDefaultsState] =
     useState<AgentDefaults | null>();
+  const [modelEfforts, setModelEfforts] = useState<ModelEffort[]>([]);
+  const effortWrites = useRef(Promise.resolve());
+  const chooseEffort = useCallback(
+    (next: ModelEffort) => {
+      setModelEfforts((current) => rememberModelEffort(current, next));
+      // 同一タブで素早く選び直したとき、最後の選択が最後に保存される。
+      effortWrites.current = effortWrites.current
+        .then(() => api.preferences.setModelEffort(next))
+        .catch(() => {});
+    },
+    [api],
+  );
   useEffect(() => {
     let active = true;
     api.preferences.chatDefaults().then(
@@ -47,6 +68,15 @@ export const useChatDefaultsState = (api: ApiClient): ChatDefaultsState => {
       () => {
         if (active) setAgentDefaultsState((current) => current ?? null);
       },
+    );
+    api.preferences.modelEfforts().then(
+      (loaded) => {
+        if (active)
+          setModelEfforts((current) =>
+            current.reduce(rememberModelEffort, loaded),
+          );
+      },
+      () => {},
     );
     return () => {
       active = false;
@@ -68,5 +98,12 @@ export const useChatDefaultsState = (api: ApiClient): ChatDefaultsState => {
     },
     [api],
   );
-  return { defaults, choose, agentDefaults, setAgentDefaults };
+  return {
+    defaults,
+    choose,
+    agentDefaults,
+    setAgentDefaults,
+    modelEfforts,
+    chooseEffort,
+  };
 };

@@ -5,6 +5,42 @@ import type { Effort } from "./chat-service.ts";
 /** 新規スレッドの初期値にする、最後に選んだモデルと effort（#164）。 */
 export type ChatDefaults = { model: string; effort: Effort | null };
 
+/** AI・モデル別に利用者が明示的に選んだ effort（#1038）。null も記録する。 */
+export type ModelEffort = { agent: AgentId } & ChatDefaults;
+
+export const rememberModelEffort = (
+  current: readonly ModelEffort[],
+  next: ModelEffort,
+): ModelEffort[] => [
+  ...current.filter(
+    (entry) => entry.agent !== next.agent || entry.model !== next.model,
+  ),
+  next,
+];
+
+/** 記録がある場合だけ初期値を置き換え、非対応の値は既定に戻す。Fast の設定には触らない。 */
+export const withRememberedEffort = <T extends ChatDefaults>(
+  settings: T,
+  agent: AgentId,
+  models: readonly ModelInfo[],
+  remembered: readonly ModelEffort[],
+): Omit<T, "effort"> & Pick<ChatDefaults, "effort"> => {
+  const entry = remembered.find(
+    (entry) => entry.agent === agent && entry.model === settings.model,
+  );
+  if (entry === undefined) return settings;
+  const model = models.find((model) => model.value === settings.model);
+  const supported =
+    model?.supportsEffort === true &&
+    (model.supportedEffortLevels ?? []).some(
+      (effort) => effort === entry.effort,
+    );
+  return {
+    ...settings,
+    effort: models.length === 0 || supported ? entry.effort : null,
+  };
+};
+
 /** 保存値がないときに使う、従来の既定値。 */
 export const FALLBACK_CHAT_DEFAULTS: ChatDefaults = {
   model: "default",

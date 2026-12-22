@@ -4713,6 +4713,20 @@ export const router = {
         ERROR_CODES,
       );
     }),
+    modelEfforts: base.handler(({ context }) =>
+      unwrapForOrpc(context.preferences.modelEfforts(), ERROR_CODES),
+    ),
+    setModelEffort: base
+      .input(
+        z.object({
+          agent: z.enum(AGENT_IDS),
+          model: sendSettings.model.unwrap(),
+          effort: sendSettings.effort.unwrap(),
+        }),
+      )
+      .handler(({ context, input }) =>
+        unwrapForOrpc(context.preferences.saveModelEffort(input), ERROR_CODES),
+      ),
     /** モデルか effort を利用者が選び直したときに呼ぶ。 */
     setChatDefaults: base
       .input(

@@ -95,7 +95,10 @@ export const ModelPicker = ({
   showFastMode?: boolean;
   fastMode?: boolean;
   disabled?: boolean;
-  onChange: (next: ModelSelection) => void;
+  onChange: (
+    next: ModelSelection,
+    changed: "model" | "effort" | "fastMode",
+  ) => void;
 }) => {
   const selected = models.find((m) => m.value === model);
   const efforts = effortsOf(selected);
@@ -110,18 +113,23 @@ export const ModelPicker = ({
         onSelect={(value) => {
           const nextModel = models.find((m) => m.value === value);
           const nextEfforts = effortsOf(nextModel);
-          onChange({
-            model: value,
-            // 新しいモデルが今の effort に対応していなければ既定に戻す
-            effort:
-              effort !== null && nextEfforts.includes(effort) ? effort : null,
-            ...(showFastMode
-              ? {
-                  // 新しいモデルが Fast モード非対応ならオフに戻す
-                  fastMode: modelSupportsFastMode(nextModel) ? fastMode : false,
-                }
-              : {}),
-          });
+          onChange(
+            {
+              model: value,
+              // 新しいモデルが今の effort に対応していなければ既定に戻す
+              effort:
+                effort !== null && nextEfforts.includes(effort) ? effort : null,
+              ...(showFastMode
+                ? {
+                    // 新しいモデルが Fast モード非対応ならオフに戻す
+                    fastMode: modelSupportsFastMode(nextModel)
+                      ? fastMode
+                      : false,
+                  }
+                : {}),
+            },
+            "model",
+          );
         }}
       />
       {efforts.length > 0 && (
@@ -131,14 +139,17 @@ export const ModelPicker = ({
           value={effort ?? ""}
           disabled={disabled}
           onChange={(event) =>
-            onChange({
-              model,
-              effort:
-                event.target.value === ""
-                  ? null
-                  : (event.target.value as Effort),
-              ...(showFastMode ? { fastMode: effectiveFastMode } : {}),
-            })
+            onChange(
+              {
+                model,
+                effort:
+                  event.target.value === ""
+                    ? null
+                    : (event.target.value as Effort),
+                ...(showFastMode ? { fastMode: effectiveFastMode } : {}),
+              },
+              "effort",
+            )
           }
         >
           <option value="">effort: 既定</option>
@@ -169,11 +180,14 @@ export const ModelPicker = ({
               : "bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
           )}
           onClick={() =>
-            onChange({
-              model,
-              effort,
-              fastMode: !effectiveFastMode,
-            })
+            onChange(
+              {
+                model,
+                effort,
+                fastMode: !effectiveFastMode,
+              },
+              "fastMode",
+            )
           }
         >
           <Zap className="size-3.5 shrink-0" aria-hidden />
