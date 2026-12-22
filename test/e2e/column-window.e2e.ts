@@ -151,7 +151,9 @@ test("サイドチャットとメインを同時に開き、手動で閉じた�
     sideWindow.locator("[data-assistant-message]").last(),
   ).toContainText("別ウィンドウでの補足");
   await expect(
-    mainWindow.getByText("了解: サイドチャットの起点"),
+    mainWindow
+      .locator("[data-assistant-message]")
+      .getByText("了解: サイドチャットの起点", { exact: true }),
   ).toBeVisible();
   await sideWindow.screenshot({ path: testInfo.outputPath("side-popout.png") });
   await sideWindow.close();

@@ -2003,6 +2003,34 @@ export const ChatView = ({
   const queue = useQueue(api, chat.id, busy, () => void syncFromServer());
   // サイドチャットから分岐の要約を取り込んだら（#481）、保存された会話を読み直す
   useChatUpdated(chat.id, () => void syncFromServer());
+  const hasSideBranches = branches.some(
+    (branch) => branch.parentId === chat.id,
+  );
+  const latestSideReceipt = messages.findLast(
+    (message) => branchSummaryOf(message.parts)?.sideChat !== undefined,
+  )?.id;
+  useEffect(() => {
+    if (busy || !hasSideBranches) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const latest = await api.chats.latestSideChatReceipt({ id: chat.id });
+        if (active && latest !== null && latest !== latestSideReceipt) {
+          await syncFromServerRef.current?.();
+        }
+      } catch {
+        // 次の確認で追いつく。
+      } finally {
+        if (active) timer = setTimeout(() => void check(), 1500);
+      }
+    };
+    void check();
+    return () => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt]);
   const queueState = queue.state;
   const queueing =
     busy ||
@@ -2356,7 +2384,7 @@ export const ChatView = ({
         model,
         ...(effort === undefined ? {} : { effort }),
         ...(agent === "codex" ? { fastMode } : {}),
-        ...(side ? { selectBranch: false } : {}),
+        ...(side ? { selectBranch: false, sideDelivery: true } : {}),
       });
       cancelBranch();
       onActivity?.();
@@ -2444,7 +2472,11 @@ export const ChatView = ({
           : undefined;
   const sendPartsToBranch = async (
     parts: ChatUIMessage["parts"],
-    options: { selectBranch: boolean; onSent?: () => void },
+    options: {
+      selectBranch: boolean;
+      onSent?: () => void;
+      sideRecommendationActionId?: string;
+    },
   ) => {
     if (branchSendBlocker !== undefined || branchBase === undefined) {
       return undefined;
@@ -2461,6 +2493,10 @@ export const ChatView = ({
         messageId: branchBase.id,
         branchId,
         selectBranch: options.selectBranch,
+        sideDelivery: true,
+        ...(options.sideRecommendationActionId === undefined
+          ? {}
+          : { sideRecommendationActionId: options.sideRecommendationActionId }),
         message: {
           id: crypto.randomUUID(),
           role: "user",
@@ -2568,7 +2604,6 @@ export const ChatView = ({
     action: RecommendedAction,
     target: "main" | "side",
   ) => {
-    let destination = chat.id;
     if (action.openInDesktop === true) {
       if (desktopBlocker !== undefined) throw new Error(desktopBlocker);
       // 開けなかったときは理由を Desktop の案内に出しているので、実行の記録だけを省く
@@ -2584,16 +2619,15 @@ export const ChatView = ({
     } else if (target === "side") {
       const branchId = await sendPartsToBranch(
         [{ type: "text", text: action.prompt }],
-        { selectBranch: false },
+        { selectBranch: false, sideRecommendationActionId: action.id },
       );
-      if (branchId === undefined) return;
-      destination = branchId;
+      return branchId;
     } else {
       await sendFollowUp(action.prompt);
     }
     // 実行した候補を履歴に記録する（#508）。記録できなくても送れているので、結果は待たない
     void api.chats
-      .recordRecommendationRun({ id: destination, actionId: action.id })
+      .recordRecommendationRun({ id: chat.id, actionId: action.id })
       .catch(() => {});
   };
 
@@ -2952,7 +2986,33 @@ export const ChatView = ({
     return (
       <BranchSummaryItem
         data={data}
+        onIncludeChange={
+          data.sideChat !== "completed" || branchFrom !== undefined || busy
+            ? undefined
+            : async (includeInContext) => {
+                await api.chats.setSideChatReceiptIncluded({
+                  id: chat.id,
+                  messageId: message.id,
+                  includeInContext,
+                });
+                const changed = {
+                  ...message,
+                  parts: [
+                    {
+                      type: "data-branch-summary" as const,
+                      data: { ...data, includeInContext },
+                    },
+                  ],
+                };
+                setMessages((current) =>
+                  current.map((item) =>
+                    item.id === message.id ? changed : item,
+                  ),
+                );
+              }
+        }
         onArchive={
+          data.sideChat === undefined &&
           source &&
           source.parentId !== null &&
           source.branchArchivedAt === null &&
@@ -3973,6 +4033,7 @@ export const ChatView = ({
               }
               onClarify={sendFollowUp}
               onRun={runRecommendation}
+              onOpenSideRun={onOpenSideBranch}
               sideRunBlocker={
                 onOpenSideBranch === undefined
                   ? "サイドチャットを開けません。"

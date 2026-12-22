@@ -105,9 +105,10 @@ test("回答生成中の「送信を予約」を送信メニューに統合し�
 
   // 予約を消化してもう一度生成中にして、即時送信と Enter / Shift+Enter を確認
   await panel.getByRole("button", { name: "再開" }).click();
-  await expect(
-    main.getByText("了解: メニューから予約", { exact: true }),
-  ).toBeVisible({ timeout: 15_000 });
+  await expect(main.locator("[data-assistant-message]").last()).toContainText(
+    /了解:[\s\S]*メニューから予約/,
+    { timeout: 15_000 },
+  );
   await expect(stopButton).toHaveCount(0);
 
   if (await addBtn.isVisible().catch(() => false)) {

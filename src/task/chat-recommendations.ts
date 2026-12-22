@@ -13,7 +13,7 @@
  */
 import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
-import { desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type {
   ChatNotFoundError,
   ChatRepository,
@@ -420,7 +420,17 @@ export const createChatRecommendationRepository = (db: Db) => ({
           parts: messages.parts,
         })
         .from(messages)
-        .where(eq(messages.chatId, chatId))
+        .where(
+          and(
+            eq(messages.chatId, chatId),
+            // 自動の開始・結果通知は、親の新しい発話ではない。候補IDと実行記録を保つ。
+            sql`not exists (
+            select 1 from json_each(${messages.parts}) as part
+            where json_extract(part.value, '$.type') = 'data-branch-summary'
+              and json_extract(part.value, '$.data.sideChat') in ('started', 'completed')
+          )`,
+          ),
+        )
         .orderBy(desc(messages.seq))
         .limit(MAX_EXCHANGE_MESSAGES * 2)
         .all();

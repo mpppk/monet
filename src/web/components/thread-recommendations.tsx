@@ -1,5 +1,8 @@
 import {
+  Check,
   ChevronDown,
+  CircleAlert,
+  CirclePause,
   GitBranch,
   Loader2,
   MessageCircleQuestion,
@@ -12,6 +15,7 @@ import {
 } from "lucide-react";
 import { useContext, useEffect, useId, useState } from "react";
 import { normalizeInlineMarkdown } from "../../chat/clarification-questions.ts";
+import type { SideRecommendationStatus } from "../../chat/side-recommendation-run.ts";
 import type { RecommendedAction } from "../../db/schema.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { hasShortcutModifier, MODIFIER_LABEL } from "../lib/shortcut.ts";
@@ -27,6 +31,23 @@ import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
 /** 作り直している間に取り直す間隔。 */
 const POLL_MS = 2_000;
+
+const sideRunDisplay = {
+  running: ["実行中", Loader2],
+  awaiting_approval: ["承認待ち", CirclePause],
+  succeeded: ["完了", Check],
+  failed: ["失敗", CircleAlert],
+  interrupted: ["中断", CirclePause],
+} as const satisfies Record<
+  SideRecommendationStatus,
+  readonly [string, typeof Check]
+>;
+
+type SideRun = {
+  actionId: string;
+  chatId: string;
+  status: SideRecommendationStatus;
+};
 
 /**
  * スレッドの画面に出す「推奨アクション」（#457）。開いている会話のやりとりとタスク情報から
@@ -44,6 +65,7 @@ export const ThreadRecommendedActions = ({
   onRetitle,
   onClarify,
   onRun,
+  onOpenSideRun,
   onInsert,
   side = false,
   sideRunBlocker,
@@ -62,7 +84,11 @@ export const ThreadRecommendedActions = ({
    * サイドチャットで開いて送る。移動の候補は target によらずスレッドを移す。Claude Desktop で開く候補（#742）は
    * target によらず表示中の会話を Claude Desktop で開く。
    */
-  onRun: (action: RecommendedAction, target: "main" | "side") => Promise<void>;
+  onRun: (
+    action: RecommendedAction,
+    target: "main" | "side",
+  ) => Promise<string | undefined>;
+  onOpenSideRun?: ((id: string) => void) | undefined;
   onInsert: (prompt: string) => void;
   /** サイドチャットで実行できない理由。 */
   side?: boolean | undefined;
@@ -86,6 +112,40 @@ export const ThreadRecommendedActions = ({
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
+  const [runningToSide, setRunningToSide] = useState(false);
+  const [sideRuns, setSideRuns] = useState<SideRun[]>([]);
+  const sideActionIds = JSON.stringify(
+    fetchedActions
+      .filter(
+        (action) => action.moveToTaskId === undefined && !action.openInDesktop,
+      )
+      .slice(0, 32)
+      .map((action) => action.id),
+  );
+  useEffect(() => {
+    const actionIds = JSON.parse(sideActionIds) as string[];
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (!enabled || side || actionIds.length === 0) return;
+    const load = async () => {
+      try {
+        const runs = await api.chats.sideRecommendationRuns({
+          id: chatId,
+          actionIds,
+        });
+        if (active) setSideRuns(runs);
+      } catch {
+        // 一時的な取得失敗で実行状態を消さない。
+      } finally {
+        if (active) timer = setTimeout(() => void load(), POLL_MS);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [api, chatId, enabled, side, sideActionIds]);
   const [retitling, setRetitling] = useState(false);
   const [error, setError] = useState<string>();
   /** フィードバックを入力している候補（#611）。 */
@@ -223,9 +283,20 @@ export const ThreadRecommendedActions = ({
       return;
     }
     setRunning(action.id);
+    setRunningToSide(target === "side");
     setError(undefined);
     try {
-      await onRun(action, target);
+      const destination = await onRun(action, target);
+      if (target === "side" && destination !== undefined) {
+        setSideRuns((current) =>
+          current.some((run) => run.actionId === action.id)
+            ? current
+            : [
+                ...current,
+                { actionId: action.id, chatId: destination, status: "running" },
+              ],
+        );
+      }
     } catch (failure) {
       setError(
         `実行できませんでした: ${
@@ -234,6 +305,7 @@ export const ThreadRecommendedActions = ({
       );
     } finally {
       setRunning(undefined);
+      setRunningToSide(false);
     }
   };
 
@@ -366,6 +438,15 @@ export const ThreadRecommendedActions = ({
                 : action.openInDesktop === true
                   ? "desktop"
                   : "prompt";
+            const sideRun =
+              !side && kind === "prompt"
+                ? sideRuns.find((run) => run.actionId === action.id)
+                : undefined;
+            const startingSide = runningToSide && running === action.id;
+            const [runLabel, RunIcon] =
+              sideRun === undefined
+                ? (["起動中", Loader2] as const)
+                : sideRunDisplay[sideRun.status];
             return (
               <li
                 key={action.id}
@@ -393,51 +474,83 @@ export const ThreadRecommendedActions = ({
                 >
                   <MessageSquareText className="size-4" aria-hidden />
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  aria-label={
-                    kind === "move"
-                      ? `${action.title}（スレッド全体）`
-                      : `「${action.title}」を実行`
-                  }
-                  title={
-                    !side && kind === "prompt"
-                      ? `${MODIFIER_LABEL}クリックでサイドチャットで実行`
+                {sideRun !== undefined || startingSide ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    aria-label={`「${action.title}」: ${runLabel}`}
+                    title={
+                      sideRun === undefined
+                        ? runLabel
+                        : `${runLabel}：サイドチャットを開く`
+                    }
+                    disabled={
+                      sideRun === undefined || onOpenSideRun === undefined
+                    }
+                    onClick={() => {
+                      if (sideRun !== undefined)
+                        onOpenSideRun?.(sideRun.chatId);
+                    }}
+                  >
+                    <RunIcon
+                      className={
+                        startingSide || sideRun?.status === "running"
+                          ? "size-4 motion-safe:animate-spin"
+                          : "size-4"
+                      }
+                      aria-hidden
+                    />
+                    {runLabel}
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    aria-label={
+                      kind === "move"
+                        ? `${action.title}（スレッド全体）`
+                        : `「${action.title}」を実行`
+                    }
+                    title={
+                      !side && kind === "prompt"
+                        ? `${MODIFIER_LABEL}クリックでサイドチャットで実行`
+                        : kind === "desktop"
+                          ? "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます"
+                          : undefined
+                    }
+                    disabled={running !== undefined}
+                    onClick={(event) =>
+                      void run(
+                        action,
+                        !side && kind === "prompt" && hasShortcutModifier(event)
+                          ? "side"
+                          : "main",
+                      )
+                    }
+                  >
+                    {running !== undefined &&
+                    (running === action.id ||
+                      (kind === "move" &&
+                        runningAction?.moveToTaskId !== undefined)) ? (
+                      <Loader2 className="size-4 animate-spin" aria-hidden />
+                    ) : kind === "move" ? (
+                      <MoveRight className="size-4" aria-hidden />
+                    ) : kind === "desktop" ? (
+                      <MonitorUp className="size-4" aria-hidden />
+                    ) : (
+                      <Play className="size-4" aria-hidden />
+                    )}
+                    {kind === "move"
+                      ? "移動"
                       : kind === "desktop"
-                        ? "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます"
-                        : undefined
-                  }
-                  disabled={running !== undefined}
-                  onClick={(event) =>
-                    void run(
-                      action,
-                      !side && kind === "prompt" && hasShortcutModifier(event)
-                        ? "side"
-                        : "main",
-                    )
-                  }
-                >
-                  {running !== undefined &&
-                  (running === action.id ||
-                    (kind === "move" &&
-                      runningAction?.moveToTaskId !== undefined)) ? (
-                    <Loader2 className="size-4 animate-spin" aria-hidden />
-                  ) : kind === "move" ? (
-                    <MoveRight className="size-4" aria-hidden />
-                  ) : kind === "desktop" ? (
-                    <MonitorUp className="size-4" aria-hidden />
-                  ) : (
-                    <Play className="size-4" aria-hidden />
-                  )}
-                  {kind === "move"
-                    ? "移動"
-                    : kind === "desktop"
-                      ? "開く"
-                      : "実行"}
-                </Button>
+                        ? "開く"
+                        : "実行"}
+                  </Button>
+                )}
                 {kind === "move" && moveCandidates.length > 1 && (
                   <DropdownMenu
                     label="移動先を選ぶ"
@@ -452,38 +565,40 @@ export const ThreadRecommendedActions = ({
                     }))}
                   />
                 )}
-                {kind === "prompt" && (
-                  <DropdownMenu
-                    label={`「${action.title}」の実行方法`}
-                    icon={<ChevronDown className="size-4" />}
-                    triggerClassName="-ml-1 size-8 shrink-0"
-                    placement="above"
-                    disabled={running !== undefined}
-                    items={[
-                      {
-                        label: "実行",
-                        icon: <Play />,
-                        onSelect: () => void run(action, "main"),
-                      },
-                      ...(side
-                        ? []
-                        : [
-                            {
-                              label: "サイドチャットで実行",
-                              icon: <GitBranch />,
-                              disabled: sideRunBlocker !== undefined,
-                              title: sideRunBlocker,
-                              onSelect: () => void run(action, "side"),
-                            },
-                          ]),
-                      {
-                        label: "入力欄に入れる",
-                        icon: <TextCursorInput />,
-                        onSelect: () => onInsert(action.prompt),
-                      },
-                    ]}
-                  />
-                )}
+                {kind === "prompt" &&
+                  sideRun === undefined &&
+                  !startingSide && (
+                    <DropdownMenu
+                      label={`「${action.title}」の実行方法`}
+                      icon={<ChevronDown className="size-4" />}
+                      triggerClassName="-ml-1 size-8 shrink-0"
+                      placement="above"
+                      disabled={running !== undefined}
+                      items={[
+                        {
+                          label: "実行",
+                          icon: <Play />,
+                          onSelect: () => void run(action, "main"),
+                        },
+                        ...(side
+                          ? []
+                          : [
+                              {
+                                label: "サイドチャットで実行",
+                                icon: <GitBranch />,
+                                disabled: sideRunBlocker !== undefined,
+                                title: sideRunBlocker,
+                                onSelect: () => void run(action, "side"),
+                              },
+                            ]),
+                        {
+                          label: "入力欄に入れる",
+                          icon: <TextCursorInput />,
+                          onSelect: () => onInsert(action.prompt),
+                        },
+                      ]}
+                    />
+                  )}
               </li>
             );
           })}

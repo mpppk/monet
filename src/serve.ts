@@ -919,6 +919,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           }, 0);
         },
         onAnswerSaved: (event) => void notifyAnswer?.(event),
+        summarizeSideAnswer: summarizeBranch,
         onAnswerUsage: usageRecorder.recordAnswer,
         onWikiChatCreated: (chat) => wikiThreadTitler.track(chat),
         taskDirectoriesOf: (taskId) => {

@@ -5369,7 +5369,9 @@ test("回答の選択範囲を引用して質問すると、引用付きの会�
   await expect(page).toHaveURL(chatUrl);
   await expect(mainInput).toHaveValue("メインの続き");
   await mainInput.press("Enter");
-  await expect(main.getByText("了解: メインの続き")).toBeVisible();
+  await expect(main.locator("[data-assistant-message]").last()).toContainText(
+    /了解:[\s\S]*メインの続き/,
+  );
   await expect(page).toHaveURL(chatUrl);
 
   // 2 ターン目と承認操作もサイドの会話へ届く。
@@ -5381,9 +5383,11 @@ test("回答の選択範囲を引用して質問すると、引用付きの会�
     .getByRole("button", { name: "許可" })
     .click();
   await expect(side.getByText("許可されました", { exact: true })).toBeVisible();
-  await expect(main.getByText("許可されました", { exact: true })).toHaveCount(
-    0,
-  );
+  await expect(
+    main
+      .locator("[data-assistant-message]")
+      .getByText("許可されました", { exact: true }),
+  ).toHaveCount(0);
   await expect(branchMenu(page).trigger).toBeVisible();
   await branchMenu(page).expectCount(2);
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
@@ -5616,7 +5620,9 @@ test("メインの現在地を維持したまま、入力欄から分岐に送�
   await expect(side.getByText("了解: 分岐の質問")).toBeVisible();
   await sideIdle();
   await expect(mainInput).toHaveValue("");
-  await expect(main.getByText("了解: 分岐の質問")).toHaveCount(0);
+  await expect(
+    main.locator("[data-assistant-message]").getByText("了解: 分岐の質問"),
+  ).toHaveCount(0);
   await expect(page).toHaveURL(chatUrl);
   await branches.expectCount(2);
   await branches.expectCurrent("元の会話");
@@ -5625,7 +5631,9 @@ test("メインの現在地を維持したまま、入力欄から分岐に送�
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
   await mainInput.fill("メインの続き");
   await mainInput.press("Enter");
-  await expect(main.getByText("了解: メインの続き")).toBeVisible();
+  await expect(main.locator("[data-assistant-message]").last()).toContainText(
+    /了解:[\s\S]*メインの続き/,
+  );
   await idle(page);
   await expect(page).toHaveURL(chatUrl);
   await branches.expectCount(2);
@@ -5701,7 +5709,9 @@ test("メインの現在地を維持したまま、入力欄から分岐に送�
   await expect(main.getByText("この回答の続きとして分岐します。")).toHaveCount(
     0,
   );
-  await expect(main.getByText("了解: 生成中の分岐1")).toHaveCount(0);
+  await expect(
+    main.locator("[data-assistant-message]").getByText("了解: 生成中の分岐1"),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "予約したメッセージ" }),
   ).toHaveCount(0);
@@ -6031,7 +6041,9 @@ test("保存済みの会話をサイドで開き直し、メインの HEAD を�
   ).toBeVisible();
   await closeSide.click();
   await send(page, "元の会話で進めた話題");
-  await expect(main.getByText("了解: 元の会話で進めた話題")).toBeVisible();
+  await expect(main.locator("[data-assistant-message]").last()).toContainText(
+    /了解:[\s\S]*元の会話で進めた話題/,
+  );
   await idle(page);
 
   await page.reload();
@@ -6084,7 +6096,9 @@ test("保存済みの会話をサイドで開き直し、メインの HEAD を�
     .getByText(firstQuestion, { exact: true })
     .click();
   await expect(page).toHaveURL(rootUrl);
-  await expect(main.getByText("了解: 元の会話で進めた話題")).toBeVisible();
+  await expect(main.locator("[data-assistant-message]").last()).toContainText(
+    /了解:[\s\S]*元の会話で進めた話題/,
+  );
 });
 
 test("過去の回答をサイドで質問し、狭い画面でもメインの HEAD と下書きを保つ", async ({
@@ -6130,9 +6144,13 @@ test("過去の回答をサイドで質問し、狭い画面でもメインの H
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
   await expect(mainInput).toHaveValue("B からの続き C");
   await mainInput.press("Enter");
-  await expect(main.getByText("了解: B からの続き C")).toBeVisible();
+  await expect(main.locator("[data-assistant-message]").last()).toContainText(
+    /了解:[\s\S]*B からの続き C/,
+  );
   await expect(main.getByText("メインの続き B", { exact: true })).toBeVisible();
-  await expect(main.getByText("A からの脇道", { exact: true })).toHaveCount(0);
+  await expect(
+    main.getByRole("button", { name: "サイドチャットを開く" }).first(),
+  ).toBeVisible();
 
   // メインとサイドが同じ過去の HEAD から分岐しても、パネルは切り替わらない。
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -13141,11 +13159,20 @@ test("分岐のやり取りを要約して、分岐元の会話の末尾に取�
   await send(page, "A: 設計案は？");
   await expect(main.getByText("了解: A: 設計案は？")).toBeVisible();
   await idle(page);
+  const rootUrl = page.url();
+  await main
+    .getByRole("button", { name: "ここから分岐", exact: true })
+    .last()
+    .click();
   await mainInput.fill("C: 非同期だと？");
-  await mainInput.press("ControlOrMeta+Enter");
+  await mainInput.press("Enter");
+  await expect(main.getByText("了解: C: 非同期だと？")).toBeVisible();
+  await idle(page);
+  await page.goto(rootUrl);
+  await branchMenu(page).openSide("C: 非同期だと？");
   await expect(side.getByText("了解: C: 非同期だと？")).toBeVisible();
-  await sideIdle();
   await openSideComposer(side);
+  await sideIdle();
   await sideInput.fill("D: 決めて");
   await sideInput.press("Enter");
   await expect(side.getByText("了解: D: 決めて")).toBeVisible();
@@ -14662,7 +14689,10 @@ test("起動時に最後のタスク、スレッド、操作したサイドチ�
       .filter({ hasText: "対象の日程" })
       .last(),
   ).toBeVisible();
-  await main.getByText("了解: 秋の計画を確認").click();
+  await main
+    .locator("[data-assistant-message]")
+    .getByText("了解: 秋の計画を確認", { exact: true })
+    .click();
   const saved = () =>
     page.evaluate(() => localStorage.getItem("monet.lastView"));
   await expect.poll(saved).toBe(new URL(root).pathname);

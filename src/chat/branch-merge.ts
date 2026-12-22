@@ -139,7 +139,8 @@ export const mergeRangeOf = (
   );
   for (const message of target) {
     const merged = branchSummaryOf(message.parts);
-    if (merged?.sourceChatId !== sourceChatId) continue;
+    if (merged?.sourceChatId !== sourceChatId || merged.sideChat === "started")
+      continue;
     const until = source.findIndex((m) => m.id === merged.untilMessageId);
     if (until >= start) start = until + 1;
   }
@@ -199,6 +200,7 @@ export const buildBranchTranscript = (
       ];
     }
     const merged = branchSummaryOf(parts);
+    if (merged?.includeInContext === false) return [];
     const text = merged === undefined ? textPartsOf(parts) : merged.summary;
     if (text === "") return [];
     return [
@@ -363,6 +365,7 @@ export const createBranchMerger = (deps: {
       const merged = branchSummaryOf(message.parts);
       return (
         merged?.sourceChatId === source.chat.id &&
+        merged.sideChat !== "started" &&
         merged.untilMessageId === input.untilMessageId
       );
     });

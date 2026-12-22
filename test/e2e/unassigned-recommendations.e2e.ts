@@ -95,7 +95,10 @@ test("未所属スレッドで移動候補（単数・複数・0件）と通常�
   await section
     .getByRole("button", { name: "「会話 の続きを進める」を実行" })
     .click();
-  await expect(main).toContainText("了解: 続きの依頼:", { timeout: 10_000 });
+  await expect(main.locator("[data-assistant-message]").last()).toContainText(
+    /了解:[\s\S]*続きの依頼:/,
+    { timeout: 10_000 },
+  );
 
   // タスクへ移動したあとは移動候補が消え、所属タスクの情報を含む通常アクションに切り替わる
   await expect(
