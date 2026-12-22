@@ -207,18 +207,18 @@ test("サイドチャットは初回送信前からAIに合った利用枠を表
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   await palette.getByRole("combobox").fill("ポップアウト");
-  const [window] = await Promise.all([
+  const [sideWindow] = await Promise.all([
     page.waitForEvent("popup"),
     palette
       .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
       .click(),
   ]);
-  const poppedBadge = window.getByTestId("rate-limit");
+  const poppedBadge = sideWindow.getByTestId("rate-limit");
   await expect(poppedBadge).toHaveAttribute("data-rate-limit-agent", "codex");
   await poppedBadge.click();
-  const details = window.getByRole("dialog", { name: "利用枠の詳細" });
+  const details = sideWindow.getByRole("dialog", { name: "利用枠の詳細" });
   await expect(details).toContainText("Codex");
   await poppedBadge.press("Escape");
   await expect(details).toHaveCount(0);
-  await window.close();
+  await sideWindow.close();
 });
