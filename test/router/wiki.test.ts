@@ -1187,3 +1187,157 @@ test("同じタスクの別Wiki参照は旧アンカーで追従し、マージ�
   expect(link?.targetAnchor).toBeDefined();
   expect(link?.targetAnchor).not.toBe(updated.sections?.[0]?.anchor);
 });
+
+test("図リソースを所属Wikiに限定して取得・更新・書き出しする", async () => {
+  const { client } = await setup();
+  const task = await client.tasks.create({ name: "chart" });
+  const note = await client.wiki.create({
+    taskId: task.id,
+    title: "chart",
+    aliases: [],
+    body: "",
+  });
+  const scope = { taskId: task.id, noteId: note.id };
+  const chart = {
+    kind: "bar" as const,
+    title: "chart",
+    categories: ["A"],
+    series: [{ name: "A", values: [1] }],
+  };
+  const resource = await client.visualization.create({ ...scope, data: chart });
+  const other = await client.tasks.create({ name: "other" });
+  const otherNote = await client.wiki.create({
+    taskId: other.id,
+    title: "other",
+    aliases: [],
+    body: "",
+  });
+  await expect(
+    client.visualization.get({
+      taskId: other.id,
+      noteId: note.id,
+      id: resource.id,
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(
+    client.visualization.get({ ...scope, id: resource.id, revision: 999 }),
+  ).rejects.toThrow();
+  await expect(
+    client.visualization.get({
+      taskId: other.id,
+      noteId: otherNote.id,
+      id: resource.id,
+    }),
+  ).rejects.toThrow();
+  await client.wiki.update({
+    id: note.id,
+    title: "chart",
+    aliases: [],
+    body: `![chart](monet:visualization/${resource.id})`,
+  });
+  const updated = await client.visualization.update({
+    ...scope,
+    id: resource.id,
+    expectedRevision: 1,
+    data: { ...chart, title: "changed" },
+  });
+  expect(updated.revision).toBe(2);
+  expect(
+    (await client.visualization.get({ ...scope, id: resource.id, revision: 1 }))
+      .data.title,
+  ).toBe("chart");
+  expect(
+    (await client.visualization.export(scope)).visualizations[0]?.data.title,
+  ).toBe("changed");
+  await expect(
+    client.visualization.delete({
+      ...scope,
+      id: resource.id,
+      expectedRevision: 2,
+    }),
+  ).rejects.toThrow();
+});
+
+test("ZIP復元プレビューと確定は認可されたノートのみ、本文競合と改変した内容を拒否する", async () => {
+  const { client } = await setup();
+  const a = await client.tasks.create({ name: "export" });
+  const b = await client.tasks.create({ name: "import" });
+  const source = await client.wiki.create({
+    taskId: a.id,
+    title: "source",
+    aliases: [],
+    body: "",
+  });
+  const target = await client.wiki.create({
+    taskId: b.id,
+    title: "target",
+    aliases: [],
+    body: "既存",
+  });
+  const resource = await client.visualization.create({
+    taskId: a.id,
+    noteId: source.id,
+    data: {
+      kind: "bar",
+      title: "図",
+      categories: ["A"],
+      series: [{ name: "A", values: [1] }],
+    },
+  });
+  await client.wiki.update({
+    id: source.id,
+    title: "source",
+    aliases: [],
+    body: `![図](monet:visualization/${resource.id})`,
+  });
+  const bundle = await client.visualization.export({
+    taskId: a.id,
+    noteId: source.id,
+  });
+  const scope = { taskId: b.id, noteId: target.id };
+  await expect(
+    client.visualization.previewImport({
+      taskId: a.id,
+      noteId: target.id,
+      bundle,
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  const preview = await client.visualization.previewImport({
+    ...scope,
+    bundle,
+  });
+  await expect(
+    client.visualization.importBundle({
+      ...scope,
+      bundle: { ...bundle, markdown: "changed\\n" + bundle.markdown },
+      expectedUpdatedAt: preview.expectedUpdatedAt,
+      digest: preview.digest,
+    }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  await client.wiki.update({
+    id: target.id,
+    title: "target",
+    aliases: [],
+    body: "別の編集",
+  });
+  await expect(
+    client.visualization.importBundle({
+      ...scope,
+      bundle,
+      expectedUpdatedAt: preview.expectedUpdatedAt,
+      digest: preview.digest,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await client.visualization.list(scope)).toEqual([]);
+  const fresh = await client.visualization.previewImport({ ...scope, bundle });
+  const imported = await client.visualization.importBundle({
+    ...scope,
+    bundle,
+    expectedUpdatedAt: fresh.expectedUpdatedAt,
+    digest: fresh.digest,
+  });
+  expect(imported.page.body).toContain("別の編集");
+  expect(imported.page.body).not.toContain(resource.id);
+  expect(imported.page.body).toContain("?revision=1");
+  expect(await client.visualization.list(scope)).toHaveLength(1);
+});

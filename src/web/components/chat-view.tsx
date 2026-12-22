@@ -63,8 +63,17 @@ import {
   noteRefsOf,
   type QuoteData,
   type QuoteRange,
+  quoteQuestionNumber,
   quotesOf,
 } from "../../chat/quote.ts";
+import {
+  addQuotePair,
+  editQuotePair,
+  type QuoteQuestionPair,
+  quoteBatchParts,
+  quoteBatchReady,
+  removeQuotePair,
+} from "../../chat/quote-batch.ts";
 import { SLEEP_CONTINUE_PROMPT } from "../../chat/sleep-interruption.ts";
 import { isThreadNoteMessage, threadNoteOf } from "../../chat/thread-note.ts";
 import { startsWithUrl } from "../../chat/title.ts";
@@ -102,7 +111,14 @@ import {
   ORIGIN_COLORS,
   quoteHighlightName,
 } from "../lib/column-origin.ts";
-import { chatDraftKey } from "../lib/composer-drafts.ts";
+import {
+  chatDraftKey,
+  DRAFT_STORAGE_PREFIX,
+  loadQuotePairs,
+  QUOTE_PAIRS_CHANGED,
+  quoteBatchDraftKey,
+  saveQuotePairs,
+} from "../lib/composer-drafts.ts";
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
@@ -195,7 +211,7 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
-import { VisualizationCard } from "./visualization-card.tsx";
+import { ChatVisualization } from "./visualization-resource.tsx";
 import { WikiTermsContext, type WikiTermsContextValue } from "./wiki-term.tsx";
 
 /** 完了したら左ペインとカンバンを取り直す、タスクを変えるツール（#415・#436・#494）。 */
@@ -521,14 +537,30 @@ const UserMessage = ({
             <span className="truncate">参照するノート: {ref.title}</span>
           </div>
         ))}
-        {quotesOf(message.parts).map((quote, i) => (
-          <QuoteBlock
-            // biome-ignore lint/suspicious/noArrayIndexKey: パーツの順番は変わらない
-            key={i}
-            text={quote.text}
-            onLocate={isWikiPageQuote(quote) ? undefined : locateQuote?.(quote)}
-          />
-        ))}
+        {quotesOf(message.parts).map((quote, i) =>
+          !isWikiPageQuote(quote) &&
+          quoteQuestionNumber(quote) !== undefined ? (
+            <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: パーツの順番は変わらない
+              key={i}
+              className="w-full min-w-0"
+            >
+              <div className="text-xs text-muted-foreground">
+                引用 {quote.questionNumber}
+              </div>
+              <QuoteBlock text={quote.text} onLocate={locateQuote?.(quote)} />
+            </div>
+          ) : (
+            <QuoteBlock
+              // biome-ignore lint/suspicious/noArrayIndexKey: パーツの順番は変わらない
+              key={i}
+              text={quote.text}
+              onLocate={
+                isWikiPageQuote(quote) ? undefined : locateQuote?.(quote)
+              }
+            />
+          ),
+        )}
         <MessageImages images={images} />
         {text !== "" && (
           // 長い URL も吹き出しの幅で折り返す（#399）
@@ -574,6 +606,7 @@ const LinkifiedText = ({ text }: { text: string }) => (
 );
 
 const MessageView = ({
+  api,
   chatId,
   chatTaskId,
   agent,
@@ -595,6 +628,7 @@ const MessageView = ({
   onSendFollowUp,
   onSaveEvaluation,
 }: {
+  api: ApiClient;
   chatId: string;
   chatTaskId: string | null;
   agent: AgentId;
@@ -751,7 +785,17 @@ const MessageView = ({
       case "dynamic-tool": {
         const visual = visualizationPart(part);
         if (visual !== undefined)
-          return <VisualizationCard key={part.toolCallId} data={visual} />;
+          return (
+            <ChatVisualization
+              key={part.toolCallId}
+              api={api}
+              data={visual}
+              chatId={chatId}
+              messageId={message.id}
+              toolCallId={part.toolCallId}
+              disabled={streaming}
+            />
+          );
         const draft = inWork ? undefined : slackDraftOf(part);
         return draft === undefined ? (
           <ToolCard key={part.toolCallId} part={part} />
@@ -1611,6 +1655,9 @@ const NO_TASKS: ReadonlySet<string> = new Set();
 /** 再接続するまでに生成が終わっていたときに、保存された会話を読み直す回数の上限（#693）。 */
 const MISSED_STREAM_RESYNC_LIMIT = 3;
 
+/** 送信の受理を待っている間に同じ会話を開き直しても重複送信しない。 */
+const pendingQuoteBatchChats = new Set<string>();
+
 /** 入力欄にフォーカスする。フォーカスできたか（閉じていて隠れているとできない）を返す。 */
 const focusComposerIn = (area: { current: HTMLElement | null }): boolean => {
   const textarea = area.current?.querySelector<HTMLTextAreaElement>(
@@ -1794,6 +1841,9 @@ export const ChatView = ({
   /** 上の読み直しの残り回数。生成中のまま残った会話（サーバの再起動など）で読み直し続けないよう限る。 */
   const missedStreamResyncs = useRef(MISSED_STREAM_RESYNC_LIMIT);
   const syncFromServerRef = useRef<() => Promise<void>>(async () => {});
+  const batchAcceptance = useRef<
+    { id: string; accept: () => void } | undefined
+  >(undefined);
   const transport = useMemo(
     () =>
       new OrpcChatTransport(
@@ -1807,6 +1857,10 @@ export const ChatView = ({
           missedStreamResyncs.current -= 1;
           // 読み直しの途中（その中の再接続）から呼ばれることがあるので、終わってから読み直す
           setTimeout(() => void syncFromServerRef.current(), 0);
+        },
+        (id) => {
+          if (batchAcceptance.current?.id === id)
+            batchAcceptance.current.accept();
         },
       ),
     [api],
@@ -2134,6 +2188,49 @@ export const ChatView = ({
     quote: AnswerQuote;
     branch: boolean;
   }>();
+  const [quotePairs, setQuotePairs] = useState<QuoteQuestionPair[]>(() =>
+    side ? loadQuotePairs(chat.id) : [],
+  );
+  const pairsRef = useRef(quotePairs);
+  const [focusedPair, setFocusedPair] = useState<string>();
+  const batchInFlight = useRef(false);
+  const [batchSending, setBatchSending] = useState(() =>
+    pendingQuoteBatchChats.has(chat.id),
+  );
+  const [batchError, setBatchError] = useState<string>();
+  const updatePairs = (next: QuoteQuestionPair[]) => {
+    pairsRef.current = next;
+    saveQuotePairs(chat.id, next);
+    setQuotePairs(next);
+    setBatchError(undefined);
+  };
+  useEffect(() => {
+    if (!side) return;
+    const refresh = () => {
+      const next = loadQuotePairs(chat.id);
+      pairsRef.current = next;
+      setQuotePairs(next);
+      setBatchSending(pendingQuoteBatchChats.has(chat.id));
+    };
+    const updated = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === chat.id) refresh();
+    };
+    const storageUpdated = (event: StorageEvent) => {
+      if (event.key === DRAFT_STORAGE_PREFIX + quoteBatchDraftKey(chat.id))
+        refresh();
+    };
+    window.addEventListener(QUOTE_PAIRS_CHANGED, updated);
+    window.addEventListener("storage", storageUpdated);
+    return () => {
+      window.removeEventListener(QUOTE_PAIRS_CHANGED, updated);
+      window.removeEventListener("storage", storageUpdated);
+    };
+  }, [chat.id, side]);
+  const batchActive =
+    side &&
+    branchFrom === undefined &&
+    pendingQuote === undefined &&
+    quotePairs.length > 0;
   /** ノートから「元のチャットに追加」「元のチャットから分岐」で添えた参照ノート（#557）。 */
   const [pendingNoteRef, setPendingNoteRef] = useState<NoteRefData>();
   const transcript = useRef<HTMLDivElement>(null);
@@ -2216,7 +2313,19 @@ export const ChatView = ({
           if (quote === undefined) return;
           setBranchFrom(undefined);
           setBranchError(undefined);
-          setOwnQuote({ quote, branch: false });
+          if (side) {
+            if (batchInFlight.current || pendingQuoteBatchChats.has(chat.id))
+              return;
+            // 分岐の引用は取り消すが、書きかけのペアは消さない。
+            setOwnQuote(undefined);
+            setBranchToSide(false);
+            const id = crypto.randomUUID();
+            updatePairs(addQuotePair(pairsRef.current, id, quote));
+            setFocusedPair(id);
+            setComposerOpen(true);
+          } else {
+            setOwnQuote({ quote, branch: false });
+          }
           (popupDocument ?? document).getSelection()?.removeAllRanges();
         }
       : undefined;
@@ -2227,6 +2336,8 @@ export const ChatView = ({
           const quote = selectedQuote();
           if (quote === undefined) return;
           setBranchError(undefined);
+          if (batchInFlight.current || pendingQuoteBatchChats.has(chat.id))
+            return;
           setBranchFrom(selectedAnswer.id);
           setOwnQuote({ quote, branch: true });
           (popupDocument ?? document).getSelection()?.removeAllRanges();
@@ -2642,7 +2753,106 @@ export const ChatView = ({
     return branchId !== undefined;
   };
 
+  /** 受理されたときだけ下書きを移す。予約はサーバ側に保存できた時点で受理扱い。 */
+  const submitQuoteBatch = async (
+    mode: "send" | "queue" | "now",
+    images: ImageAttachment[],
+  ): Promise<boolean> => {
+    if (
+      batchInFlight.current ||
+      pendingQuoteBatchChats.has(chat.id) ||
+      !batchActive ||
+      !quoteBatchReady(pairsRef.current)
+    )
+      return false;
+    const snapshot = pairsRef.current;
+    const parts: ChatUIMessage["parts"] = [
+      ...(pendingNoteRef === undefined
+        ? []
+        : [{ type: "data-note-ref" as const, data: pendingNoteRef }]),
+      ...quoteBatchParts(snapshot),
+      ...imageFileParts(images),
+    ];
+    const id = crypto.randomUUID();
+    batchInFlight.current = true;
+    pendingQuoteBatchChats.add(chat.id);
+    setBatchSending(true);
+    setBatchError(undefined);
+    requestNotificationPermission();
+    try {
+      if (mode === "send") {
+        markComposing(chat.id);
+        // useChat の完了 Promise はエラーでも resolve する。API が受理したことを別に確認する。
+        const accepted = await new Promise<boolean>((resolve) => {
+          batchAcceptance.current = { id, accept: () => resolve(true) };
+          void sendMessage({ id, parts }).then(
+            () => resolve(false),
+            () => resolve(false),
+          );
+        });
+        if (!accepted) {
+          const latest = await api.chats
+            .get({ id: chat.id })
+            .catch(() => undefined);
+          if (
+            latest === undefined ||
+            !latest.messages.some((message) => message.id === id)
+          ) {
+            // 失敗時の楽観的な質問を画面から除き、ペアの下書きは残す。
+            if (latest !== undefined)
+              setMessages(latest.messages as ChatUIMessage[]);
+            throw new Error(
+              "質問を送信できませんでした。下書きは残っています。",
+            );
+          }
+        }
+      } else {
+        if (mode === "now") markInterruptedAnswer();
+        const input = {
+          chatId: chat.id,
+          message: { id, role: "user" as const, parts },
+        };
+        const queued =
+          mode === "now"
+            ? await api.queue.sendNow(input)
+            : await api.queue.add(input);
+        queue.track(queued.id);
+        void queue.refresh();
+      }
+      // 送信中に別画面へ移った場合も、受理された内容だけを保存から消す。
+      pendingQuoteBatchChats.delete(chat.id);
+      if (
+        JSON.stringify(loadQuotePairs(chat.id)) === JSON.stringify(snapshot)
+      ) {
+        saveQuotePairs(chat.id, []);
+      }
+      pairsRef.current = [];
+      setQuotePairs([]);
+      setFocusedPair(undefined);
+      setPendingNoteRef(undefined);
+      onActivity?.();
+      return true;
+    } catch (failure) {
+      setBatchError(
+        failure instanceof Error
+          ? failure.message
+          : "質問を送信できませんでした。",
+      );
+      return false;
+    } finally {
+      batchAcceptance.current = undefined;
+      batchInFlight.current = false;
+      pendingQuoteBatchChats.delete(chat.id);
+      setBatchSending(false);
+      // 受理を待つ間に開き直した画面にもロック解除を伝える。
+      window.dispatchEvent(
+        new CustomEvent(QUOTE_PAIRS_CHANGED, { detail: chat.id }),
+      );
+    }
+  };
+
   const enqueue = (text: string, images: ImageAttachment[]) => {
+    if (batchActive) return submitQuoteBatch("queue", images);
     requestNotificationPermission();
     const parts = partsOf(text, images);
     quoteSent();
@@ -2664,6 +2874,7 @@ export const ChatView = ({
 
   /** 予約にせず、すぐに送る（#444）。生成中ならサーバが今の回答を止めて、先に送る。 */
   const sendNow = (text: string, images: ImageAttachment[]) => {
+    if (batchActive) return submitQuoteBatch("now", images);
     requestNotificationPermission();
     const parts = partsOf(text, images);
     quoteSent();
@@ -2744,6 +2955,7 @@ export const ChatView = ({
   };
 
   const submit = (text: string, images: ImageAttachment[]) => {
+    if (batchActive) return submitQuoteBatch("send", images);
     if (creatingBranch) return;
     // 生成中に選んだ起点（#423）からは、生成中でも送れる（サイドチャットで生成する）
     if (branchFrom !== undefined && branchToSide) {
@@ -3222,6 +3434,7 @@ export const ChatView = ({
             );
           })() ?? (
             <MessageView
+              api={api}
               agent={answerAgents.get(message.id) ?? agent}
               sendAgent={agent}
               chatId={chat.id}
@@ -4427,9 +4640,26 @@ export const ChatView = ({
             draftKey={chatDraftKey(chat.id)}
             busy={busy}
             sendWhileBusy={branchFrom !== undefined && branchToSide}
-            pending={creatingBranch || switchingAgent}
+            pending={creatingBranch || switchingAgent || batchSending}
+            quoteBatch={
+              batchActive
+                ? {
+                    pairs: quotePairs,
+                    focusedId: focusedPair,
+                    error: batchError,
+                    onEdit: (id, question) =>
+                      updatePairs(
+                        editQuotePair(pairsRef.current, id, question),
+                      ),
+                    onRemove: (id) =>
+                      updatePairs(removeQuotePair(pairsRef.current, id)),
+                    onClear: () => updatePairs([]),
+                  }
+                : undefined
+            }
             messageLabel={side ? "サイドチャットのメッセージ" : "メッセージ"}
-            slashCommands={slashCommands}
+            slashCommands={slashCommands.items}
+            slashCommandsLoading={slashCommands.loading}
             gemini={gemini}
             geminiApi={api}
             onGemini={async (input) => {

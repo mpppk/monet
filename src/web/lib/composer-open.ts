@@ -1,4 +1,8 @@
-import { chatDraftKey, hasDraft } from "./composer-drafts.ts";
+import {
+  chatDraftKey,
+  hasDraft,
+  quoteBatchDraftKey,
+} from "./composer-drafts.ts";
 
 /**
  * 入力欄を開いたまま表示する会話（#272）。会話は読むために開くことが多いので、入力欄はふだん閉じておく。
@@ -20,4 +24,7 @@ export const composerInitiallyOpen = (
   chatId: string,
   messageCount: number,
 ): boolean =>
-  messageCount === 0 || composing.has(chatId) || hasDraft(chatDraftKey(chatId));
+  messageCount === 0 ||
+  composing.has(chatId) ||
+  hasDraft(chatDraftKey(chatId)) ||
+  hasDraft(quoteBatchDraftKey(chatId));

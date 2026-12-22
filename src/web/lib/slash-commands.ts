@@ -3,6 +3,8 @@ import type { AgentSlashCommand } from "../../agents/commands.ts";
 import type { AgentId } from "../../db/schema.ts";
 import type { ApiClient } from "./orpc.ts";
 
+const EMPTY_COMMANDS: AgentSlashCommand[] = [];
+
 export type SlashQuery = {
   /** 先頭の `/` の後ろに入力された絞り込み文字列。 */
   query: string;
@@ -67,7 +69,7 @@ export const applySlashCommand = (
 
 /**
  * 選択中の AI エージェントと作業環境に応じたスラッシュコマンド一覧を取得する（#404）。
- * 取得に失敗しても空配列を返し、通常の入力・送信を妨げない。
+ * 取得中は候補の準備状態を伝え、失敗しても空配列で通常の入力・送信を妨げない。
  */
 export const useSlashCommands = (
   api: ApiClient,
@@ -76,13 +78,17 @@ export const useSlashCommands = (
     cwd?: string | undefined;
     taskId?: string | null | undefined;
   },
-): AgentSlashCommand[] => {
-  const [commands, setCommands] = useState<AgentSlashCommand[]>([]);
+): { items: AgentSlashCommand[]; loading: boolean } => {
   const { agent, cwd, taskId } = params;
+  const key = JSON.stringify([agent, cwd, taskId]);
+  const [result, setResult] = useState<{
+    key: string;
+    items: AgentSlashCommand[];
+  }>();
 
   useEffect(() => {
     let cancelled = false;
-    setCommands([]);
+    setResult(undefined);
     void api.system
       .commands({
         agent,
@@ -90,15 +96,18 @@ export const useSlashCommands = (
         ...(taskId === undefined ? {} : { taskId }),
       })
       .then((next) => {
-        if (!cancelled) setCommands(next);
+        if (!cancelled) setResult({ key, items: next });
       })
       .catch(() => {
-        if (!cancelled) setCommands([]);
+        if (!cancelled) setResult({ key, items: EMPTY_COMMANDS });
       });
     return () => {
       cancelled = true;
     };
-  }, [api, agent, cwd, taskId]);
+  }, [api, agent, cwd, taskId, key]);
 
-  return commands;
+  // エージェント・環境が変わった描画で、前の候補を一瞬表示しない。
+  return result?.key === key
+    ? { items: result.items, loading: false }
+    : { items: EMPTY_COMMANDS, loading: true };
 };

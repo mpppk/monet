@@ -18,6 +18,7 @@ import type {
   EvaluatorConfig,
   EvaluatorGrade,
 } from "../chat/evaluator-config.ts";
+import type { Visualization } from "../chat/visualization.ts";
 import {
   ROUTINE_FREQUENCIES,
   ROUTINE_MODES,
@@ -521,6 +522,7 @@ export const wikiPageVersions = sqliteTable(
     tool: text("tool"),
     /** 復元の元（版の seq、またはチェックポイントの id）。 */
     restoredFrom: text("restored_from"),
+    visualizationSeq: integer("visualization_seq").notNull().default(0),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .default(sql`(unixepoch('subsec') * 1000)`),
@@ -554,6 +556,7 @@ export const wikiCheckpoints = sqliteTable(
     /** 自動で作ったときの会話と、その回答の変更のまとまり。 */
     chatId: text("chat_id"),
     batchId: text("batch_id"),
+    visualizationSeq: integer("visualization_seq").notNull().default(0),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .default(sql`(unixepoch('subsec') * 1000)`),
@@ -1488,3 +1491,43 @@ export const noteRelationGraphs = sqliteTable("note_relation_graphs", {
     .$type<import("../wiki/relation-graph.ts").GraphState>()
     .notNull(),
 });
+
+/** 会話やノートではなく所属Wikiに属する、独立した図。 */
+export const visualizationResources = sqliteTable(
+  "visualization_resources",
+  {
+    id: text("id").primaryKey(),
+    wikiId: text("wiki_id")
+      .notNull()
+      .references(() => wikis.id, { onDelete: "cascade" }),
+    sourceKey: text("source_key"),
+    revision: integer("revision").notNull(),
+    deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("visualization_source_idx").on(table.wikiId, table.sourceKey),
+    index("visualization_wiki_idx").on(table.wikiId),
+  ],
+);
+
+export const visualizationRevisions = sqliteTable(
+  "visualization_revisions",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    resourceId: text("resource_id")
+      .notNull()
+      .references(() => visualizationResources.id, { onDelete: "cascade" }),
+    revision: integer("revision").notNull(),
+    schemaVersion: integer("schema_version").notNull().default(1),
+    data: text("data", { mode: "json" }).$type<Visualization>().notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("visualization_revision_idx").on(
+      table.resourceId,
+      table.revision,
+    ),
+  ],
+);

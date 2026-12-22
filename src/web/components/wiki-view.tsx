@@ -1063,6 +1063,13 @@ export const WikiView = ({
           key={page.id}
           api={api}
           page={page}
+          visualizationScope={{
+            api,
+            noteId: page.id,
+            taskId,
+            chatId: noteSource?.chatId ?? currentConversationId,
+            environmentWiki,
+          }}
           header={(controls) => (
             <div className="flex flex-wrap items-center gap-1">
               {openNoteListButton}

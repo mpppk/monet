@@ -7,6 +7,7 @@ import {
   sectionStates,
 } from "../wiki/sections.ts";
 import { normalizeTerm, type TermCandidate } from "../wiki/terms.ts";
+import type { VisualizationExport } from "../wiki/visualization-export.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
@@ -18,6 +19,12 @@ import {
   wikiPages,
   wikis,
 } from "./schema.ts";
+import {
+  createVisualizationRepository,
+  importVisualizationResources,
+  planVisualizationImport,
+  VisualizationResourceError,
+} from "./visualization-repository.ts";
 import {
   activeNoteIds,
   type ResolvedWikiPage,
@@ -151,6 +158,111 @@ const mergePlan = (
 
 /** Wiki ページの永続化。ページは Wiki（複数のタスクで共有できる）に属する。 */
 export const createWikiRepository = (db: Db) => ({
+  ...createVisualizationRepository(db),
+  previewVisualizationImport: (
+    wikiId: string,
+    pageId: string,
+    bundle: VisualizationExport,
+  ) =>
+    Result.try({
+      try: () =>
+        db.transaction((tx) => {
+          const page = rawPage(tx, pageId);
+          if (!page || page.wikiId !== wikiId || page.mergedIntoPageId !== null)
+            throw new WikiPageNotFoundError({ pageId });
+          const plan = planVisualizationImport(tx, wikiId, bundle);
+          const body = [page.body, plan.bundle.markdown]
+            .filter(Boolean)
+            .join("\n\n");
+          if (body.length > 100_000 || !plan.bundle.markdown.trim())
+            throw new VisualizationResourceError({
+              detail: "追記する本文が空か、ノート本文が10万文字を超えます。",
+            });
+          return {
+            pageId,
+            title: page.title,
+            expectedUpdatedAt: page.updatedAt.getTime(),
+            existingCharacters: page.body.length,
+            importedCharacters: plan.bundle.markdown.length,
+            created: plan.created,
+            reused: plan.reused,
+            revisions: plan.revisions,
+          };
+        }),
+      catch: (cause) =>
+        cause instanceof VisualizationResourceError ||
+        cause instanceof WikiPageNotFoundError
+          ? cause
+          : new DatabaseError({ cause }),
+    }),
+  importVisualizationBundle: (
+    wikiId: string,
+    pageId: string,
+    bundle: VisualizationExport,
+    expectedUpdatedAt: number,
+  ) =>
+    Result.try({
+      try: () =>
+        db.transaction(
+          (tx) => {
+            const page = rawPage(tx, pageId);
+            if (
+              !page ||
+              page.wikiId !== wikiId ||
+              page.mergedIntoPageId !== null
+            )
+              throw new WikiPageNotFoundError({ pageId });
+            if (page.updatedAt.getTime() !== expectedUpdatedAt)
+              throw new WikiPageConflictError();
+            const imported = importVisualizationResources(tx, wikiId, bundle);
+            const body = [page.body, imported.markdown]
+              .filter(Boolean)
+              .join("\n\n");
+            if (body.length > 100_000 || !imported.markdown.trim())
+              throw new VisualizationResourceError({
+                detail: "追記する本文が空か、ノート本文が10万文字を超えます。",
+              });
+            const row = tx
+              .update(wikiPages)
+              .set({
+                body,
+                sections: reconcileSections(
+                  page.id,
+                  page.body,
+                  page.sections,
+                  body,
+                ).sections,
+                updatedAt: new Date(
+                  Math.max(Date.now(), page.updatedAt.getTime() + 1),
+                ),
+              })
+              .where(eq(wikiPages.id, page.id))
+              .returning()
+              .get();
+            recordVersion(tx, {
+              pageId: row.id,
+              wikiId: row.wikiId,
+              state: row,
+              deleted: false,
+              change: USER_CHANGE,
+              batchId: crypto.randomUUID(),
+            });
+            return {
+              page: withRedirects(tx, row),
+              created: imported.created,
+              reused: imported.reused,
+              revisions: imported.revisions,
+            };
+          },
+          { behavior: "immediate" },
+        ),
+      catch: (cause) =>
+        cause instanceof VisualizationResourceError ||
+        cause instanceof WikiPageConflictError ||
+        cause instanceof WikiPageNotFoundError
+          ? cause
+          : new DatabaseError({ cause }),
+    }),
   deleteQa: (taskId: string, pageId: string, qaId: string) =>
     Result.pipe(
       run(() =>

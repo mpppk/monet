@@ -110,6 +110,9 @@ test.describe("スラッシュコマンド補完（#404）", () => {
     const agentSelect = page.getByRole("combobox", { name: "AI" });
     await input.fill("");
     await agentSelect.selectOption("codex");
+    await expect(agentSelect).toHaveValue("codex");
+    await expect(agentSelect).toBeEnabled();
+    await expect(input).toHaveAttribute("aria-busy", "false");
     await input.fill("/");
     await expect(listbox).toBeHidden();
 
@@ -129,8 +132,13 @@ test.describe("スラッシュコマンド補完（#404）", () => {
     // Claude Code に戻すと再び Claude Code の候補が表示され、補完後に Enter で送信できる
     await input.fill("");
     await agentSelect.selectOption("claude-code");
+    await expect(agentSelect).toHaveValue("claude-code");
+    await expect(agentSelect).toBeEnabled();
     await input.fill("/rev");
     await expect(listbox).toBeVisible();
+    await expect(
+      listbox.getByRole("option", { name: /\/review/ }),
+    ).toBeVisible();
     await input.press("Enter");
     await expect(input).toHaveValue("/review ");
     await input.pressSequentially("対象ファイル");
@@ -217,4 +225,65 @@ test.describe("スラッシュコマンド補完（#404）", () => {
       rmSync(customDir, { recursive: true, force: true });
     }
   });
+});
+
+test("コマンド一覧の応答が遅い間も / 入力と Esc を失わず、応答後に補完できる（#1072）", async ({
+  page,
+}, testInfo) => {
+  await open(page);
+  const task = await page.request.post("/orpc/tasks/create", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: { json: { name: "コマンド取得待ち" } },
+  });
+  expect(task.ok()).toBe(true);
+  const { json } = await task.json();
+  // 応答時刻を sleep ではなく、実際の入力と検証まで保留する。
+  const requested = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  await page.route("**/orpc/system/commands", async (route) => {
+    requested.resolve();
+    await gate.promise;
+    await route.continue();
+  });
+  await page.goto(`/t/${json.id}`);
+  await page
+    .getByRole("button", { name: "新しいスレッド", exact: true })
+    .click();
+  const composer = page.getByRole("region", {
+    name: "新しいスレッドの最初の質問",
+  });
+  const input = composer.getByRole("textbox", { name: "最初の質問" });
+  const listbox = composer.getByRole("listbox", {
+    name: "スラッシュコマンドの候補",
+  });
+  try {
+    await requested.promise;
+    await input.fill("/rev");
+    await expect(listbox).toBeVisible();
+    await expect(listbox).toHaveAttribute("aria-busy", "true");
+    await expect(listbox).toContainText("コマンド候補を読み込み中");
+    await expect(listbox.getByRole("option")).toHaveCount(0);
+    await page.screenshot({
+      path: testInfo.outputPath("slash-commands-loading.png"),
+    });
+    await input.press("Enter");
+    await expect(input).toHaveValue("/rev");
+    await expect(composer).toBeVisible();
+    await input.press("Escape");
+    await expect(listbox).toBeHidden();
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue("/rev");
+    // 同じ取得待ち中に別の入力をしても、その最新の入力を使って候補を絞り込む。
+    await input.fill("/go");
+    await expect(listbox).toHaveAttribute("aria-busy", "true");
+  } finally {
+    gate.resolve();
+  }
+  await expect(listbox).toHaveAttribute("aria-busy", "false");
+  await expect(listbox.getByRole("option")).toHaveCount(1);
+  await expect(listbox.getByRole("option", { name: /\/goal/ })).toBeVisible();
+  await input.press("Enter");
+  await expect(input).toHaveValue("/goal ");
+  await expect(composer).toBeVisible();
+  await expect(listbox).toBeHidden();
 });

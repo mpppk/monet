@@ -13,6 +13,8 @@ export type AnswerQuote = {
   sourceMessageId: string;
   /** 選んだ範囲の、回答の本文の中の位置（#239）。以前の引用には無い。 */
   range?: QuoteRange;
+  /** 複数の引用と質問を送った際の、質問との対応番号（#1066）。 */
+  questionNumber?: number;
 };
 
 /** 質問の対象として選んだ Wiki ページの本文の一部。 */
@@ -29,6 +31,17 @@ export type QuoteData = AnswerQuote | WikiPageQuote;
 
 export const isWikiPageQuote = (quote: QuoteData): quote is WikiPageQuote =>
   "sourcePage" in quote;
+
+/** 既存の引用・外部入力の形式と互換性を保って対応番号を読む。 */
+export const quoteQuestionNumber = (quote: QuoteData): number | undefined => {
+  if (isWikiPageQuote(quote)) return undefined;
+  const number = quote.questionNumber;
+  return typeof number === "number" &&
+    Number.isSafeInteger(number) &&
+    number > 0
+    ? number
+    : undefined;
+};
 
 /** ユーザー発話に付いた引用。 */
 export const quotesOf = (
@@ -59,15 +72,24 @@ const stripQuoteTags = (text: string): string =>
   text.replace(/<\/?quote>/gi, "");
 
 /** 引用を、質問とは区別してモデルに渡すテキスト。 */
-export const quoteText = (quote: QuoteData): string =>
-  [
+export const quoteText = (quote: QuoteData): string => {
+  const number = quoteQuestionNumber(quote);
+  return [
     isWikiPageQuote(quote)
       ? `以下は、Wiki ページ「${stripQuoteTags(quote.sourcePage.title).replace(/\n/g, " ")}」（id: ${quote.sourcePage.id}）の本文から利用者が選んだ引用です。続く質問は、この引用部分についてのものです。`
       : "以下は、直前までの回答から利用者が選んだ引用です。続く質問は、この引用部分についてのものです。",
+    ...(number !== undefined
+      ? [`引用 ${number}（同じ番号の質問に対応）:`]
+      : []),
     "<quote>",
-    stripQuoteTags(quote.text),
+    number !== undefined
+      ? quote.text.replace(/<\/?quote>/gi, (tag) =>
+          tag.replace("<", "&lt;").replace(">", "&gt;"),
+        )
+      : stripQuoteTags(quote.text),
     "</quote>",
   ].join("\n");
+};
 
 /** 質問の対象として明示的に指定したノート（#557）。同名のノートを区別するため id を持つ。 */
 export type NoteRefData = {

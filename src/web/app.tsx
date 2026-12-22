@@ -552,7 +552,8 @@ export const App = ({ api }: { api: ApiClient }) => {
       }),
     [],
   );
-  useEffect(() => {
+  // 画面が表示された時点でパレットのショートカットを受け付ける。
+  useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         hasShortcutModifier(event) &&
