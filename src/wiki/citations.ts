@@ -36,6 +36,18 @@ export const linkWikiCitations = (
       )
     : text;
 
+/** ノート本文では明示リンクのラベルを用語リンクとして再解釈しない。
+ * 閲覧範囲外・削除済みの ID は、描画時に通常のラベルとして扱う。
+ */
+export const linkNoteCitations = (text: string): string =>
+  text.includes(WIKI_LINK_PREFIX)
+    ? text.replace(
+        WIKI_LINK,
+        (_, label: string, id: string) =>
+          `[${label}](${WIKI_HREF_PREFIX}${encodeURIComponent(id)})`,
+      )
+    : text;
+
 /**
  * 画面内リンクの href からページ ID を取り出す。
  * Markdown の安全化でフラグメントに `user-content-` が付く（`#user-content-wiki-<id>`）ので、それも受け付ける。
@@ -44,5 +56,9 @@ export const pageIdFromHref = (
   href: string | undefined,
 ): string | undefined => {
   const match = /^#(?:user-content-)?wiki-(.+)$/.exec(href ?? "");
-  return match?.[1] === undefined ? undefined : decodeURIComponent(match[1]);
+  try {
+    return match?.[1] === undefined ? undefined : decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
 };

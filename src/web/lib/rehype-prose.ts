@@ -14,7 +14,7 @@ const SKIP_TAGS = new Set([
   "math",
 ]);
 
-const shouldSkip = (element: Element): boolean => {
+export const isSkippedProseElement = (element: Element): boolean => {
   const value = element.properties.className;
   const names = Array.isArray(value)
     ? value.map(String)
@@ -35,7 +35,7 @@ export const transformProse = (
       children.push(...(transform(child) ?? [child]));
       continue;
     }
-    if (child.type === "element" && !shouldSkip(child)) {
+    if (child.type === "element" && !isSkippedProseElement(child)) {
       transformProse(child, transform);
     }
     children.push(child);

@@ -1,0 +1,260 @@
+import { createORPCClient } from "@orpc/client";
+import { RPCLink } from "@orpc/client/fetch";
+import type { RouterClient } from "@orpc/server";
+import type { Router } from "../../src/router.ts";
+import { expect, type Page, test } from "./fixtures.ts";
+
+const setup = async (page: Page, baseURL: string) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const task = await api.tasks.create({ name: "複数カラムの確認" });
+  await api.wiki.create({
+    taskId: task.id,
+    title: "カラム資料甲",
+    aliases: [],
+    body: "カラム資料乙 に続く資料です。",
+  });
+  await api.wiki.create({
+    taskId: task.id,
+    title: "カラム資料乙",
+    aliases: [],
+    body: "四つ目のカラム。",
+  });
+  const chat = await api.chats.create({
+    taskId: task.id,
+    agent: "claude-code",
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("monet.sidePanelWidth", "620");
+  });
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const composer = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("カラム資料甲 を確認");
+  await composer.press("Enter");
+  const paragraph = main.locator("[data-assistant-message] p").first();
+  await expect(paragraph).toContainText("カラム資料甲");
+  await paragraph.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+  });
+  const toolbar = page.getByRole("toolbar", { name: "選択範囲の操作" });
+  await toolbar.getByRole("button", { name: "質問", exact: true }).click();
+  await toolbar.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const sideInput = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await sideInput.fill("カラム資料甲 とは");
+  await sideInput.press("Enter");
+  const term = side
+    .locator("[data-assistant-message] button[data-wiki-term]")
+    .filter({ hasText: "カラム資料甲" })
+    .last();
+  await expect(term).toBeVisible();
+  await sideInput.fill("残しておく下書き");
+  return { side, sideInput, term };
+};
+
+const geometry = async (page: Page) =>
+  page.locator("[data-column-stack]").evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const columns = [...element.querySelectorAll(":scope > [data-column]")]
+      .map((item) => {
+        const bounds = item.getBoundingClientRect();
+        return { x: bounds.x, width: Math.round(bounds.width) };
+      })
+      .sort((a, b) => a.x - b.x);
+    return {
+      width: Math.round(box.width),
+      widths: columns.map((column) => column.width),
+      overflow: element.scrollWidth - element.clientWidth,
+    };
+  });
+
+test("3・4 カラムが収まる幅を使い、境界をドラッグしても2 カラム時の幅と下書きを保つ（#1022）", async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1456, height: 900 });
+  if (!baseURL) throw new Error("E2E URL がありません");
+  const { side, sideInput, term } = await setup(page, baseURL);
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [580, 620],
+      overflow: 0,
+    });
+
+  await term.click();
+  const notes = page.getByRole("complementary", { name: "ノート" });
+  await expect(notes).toContainText("カラム資料乙");
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [400, 400, 400],
+      overflow: 0,
+    });
+  await expect(sideInput).toHaveValue("残しておく下書き");
+  // サイドバー開閉に応じ、実際の表示領域へ等分し直す。
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1456,
+      widths: [485, 485, 486],
+      overflow: 0,
+    });
+  await page.getByRole("button", { name: "サイドバーを開く" }).click();
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [400, 400, 400],
+      overflow: 0,
+    });
+  const handle = page
+    .getByRole("separator", { name: "右側のペインの幅" })
+    .last();
+  const box = await handle.boundingBox();
+  if (!box) throw new Error("境界が見つかりません");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 50, y, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1200,
+      widths: [400, 350, 450],
+      overflow: 0,
+    });
+  await page.screenshot({
+    path: testInfo.outputPath("three-columns-dragged.png"),
+  });
+
+  await page.setViewportSize({ width: 1696, height: 900 });
+  await notes
+    .locator("button[data-wiki-term]")
+    .filter({ hasText: "カラム資料乙" })
+    .click();
+  await expect(notes).toHaveCount(2);
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1440,
+      widths: [360, 360, 360, 360],
+      overflow: 0,
+    });
+  // 360px の会話でもモデル選択・入力欄・送信操作が互いに隠れない。
+  for (const toolbar of await page
+    .locator("[data-composer-toolbar]:visible")
+    .all()) {
+    expect(
+      await toolbar.evaluate((element) => {
+        const area = element.getBoundingClientRect();
+        const buttons = [...element.querySelectorAll("button, select")]
+          .map((item) => item.getBoundingClientRect())
+          .filter((rect) => rect.width > 0 && rect.height > 0);
+        return buttons.every(
+          (rect, i) =>
+            rect.left >= area.left - 1 &&
+            rect.right <= area.right + 1 &&
+            buttons
+              .slice(i + 1)
+              .every(
+                (other) =>
+                  Math.min(rect.right, other.right) -
+                    Math.max(rect.left, other.left) <=
+                    1 ||
+                  Math.min(rect.bottom, other.bottom) -
+                    Math.max(rect.top, other.top) <=
+                    1,
+              ),
+        );
+      }),
+    ).toBe(true);
+  }
+  await page.screenshot({ path: testInfo.outputPath("four-columns.png") });
+
+  // ポップアウトしたカラムは別ウィンドウにあるので幅の計算から除外する。
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    notes
+      .last()
+      .getByRole("button", { name: "別ウィンドウで開く", exact: true })
+      .click(),
+  ]);
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1440,
+      widths: [448, 386, 606],
+      overflow: 0,
+    });
+  await popup.getByRole("button", { name: "元のウィンドウに戻す" }).click();
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1440,
+      widths: [360, 360, 360, 360],
+      overflow: 0,
+    });
+
+  // 4 カラムを開いたまま狭くなれば最小幅で横スクロールする。
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1024,
+      widths: [360, 320, 320, 320],
+      overflow: 296,
+    });
+  await notes.last().getByRole("button", { name: "ノートを閉じる" }).click();
+  await expect(notes).toHaveCount(1);
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1024,
+      widths: [365, 323, 336],
+      overflow: 0,
+    });
+  await notes.last().getByRole("button", { name: "ノートを閉じる" }).click();
+  await expect(notes).toHaveCount(0);
+  await expect
+    .poll(() => geometry(page))
+    .toEqual({
+      width: 1024,
+      widths: [404, 620],
+      overflow: 0,
+    });
+  await expect(sideInput).toHaveValue("残しておく下書き");
+  expect(
+    await page.evaluate(() => localStorage.getItem("monet.sidePanelWidth")),
+  ).toBe("620");
+
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect
+    .poll(async () => {
+      const { width, widths, overflow } = await geometry(page);
+      return widths.every((column) => column === width) && overflow === width;
+    })
+    .toBe(true);
+  await expect(
+    page.getByRole("separator", { name: "右側のペインの幅" }),
+  ).toBeHidden();
+  await expect(side).toBeVisible();
+});

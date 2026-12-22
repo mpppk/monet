@@ -7,6 +7,7 @@ import {
   WikiTermsContext,
 } from "../../src/web/components/wiki-term.tsx";
 import { linkServiceOf } from "../../src/web/lib/link-service.ts";
+import { linkNoteCitations } from "../../src/wiki/citations.ts";
 import { createTermMatcher } from "../../src/wiki/term-matcher.ts";
 
 describe("Markdown", () => {
@@ -122,6 +123,30 @@ describe("Markdown の用語（#81）", () => {
     expect(html).toContain('data-streamdown="code-block"');
     expect(html).toContain("katex");
     expect(html).toContain('data-streamdown="link"');
+  });
+
+  test("ノート本文の解決できない明示的な内部リンクを、別の用語リンクにしない（#1021）", () => {
+    const html = renderToString(
+      <WikiTermsContext.Provider
+        value={{ load: async () => undefined, open: () => {} }}
+      >
+        <Markdown
+          text={linkNoteCitations(
+            "[関係タプル](wiki:missing) と [関係タプル](wiki:tuple)",
+          )}
+          wikiLinks={{
+            href: (id) => `/wiki/${id}`,
+            onOpen: () => {},
+            available: (id) => id === "tuple",
+          }}
+          termMatcher={termMatcher}
+        />
+      </WikiTermsContext.Provider>,
+    );
+    expect(terms(html)).toBe(0);
+    expect((html.match(/data-wiki-page=/g) ?? []).length).toBe(1);
+    expect(html).toContain('data-wiki-page="tuple"');
+    expect(html).not.toContain('data-wiki-page="missing"');
   });
 
   test("用語が無い本文はそのまま", () => {

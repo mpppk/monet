@@ -738,179 +738,187 @@ export const Composer = ({
           {geminiNotice.message}
         </p>
       )}
-      <div className="flex items-center gap-1">
-        <input
-          ref={fileInput}
-          type="file"
-          accept={IMAGE_MEDIA_TYPES.join(",")}
-          multiple
-          hidden
-          data-testid="image-input"
-          onChange={(event) => {
-            void addFiles([...(event.target.files ?? [])]);
-            event.target.value = "";
-          }}
-        />
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8 text-muted-foreground"
-          aria-label="画像を添付"
-          title="画像を添付（貼り付け・ドロップもできます）"
-          disabled={gemini || (busy && !queue && !sendWhileBusy)}
-          onClick={() => fileInput.current?.click()}
-        >
-          <ImagePlus />
-        </Button>
-        <div className="flex min-w-0 flex-1 items-center gap-1">{toolbar}</div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8 text-muted-foreground"
-          aria-label={expanded ? "入力欄を戻す" : "入力欄を広げる"}
-          aria-pressed={expanded}
-          title={
-            expanded
-              ? "入力欄を元の大きさに戻す"
-              : "長文を書くために入力欄を広げる（送ると元に戻ります）"
-          }
-          onClick={() => {
-            setExpanded((prev) => !prev);
-            textarea.current?.focus();
-          }}
-        >
-          {expanded ? <Minimize2 /> : <Maximize2 />}
-        </Button>
-        {onCollapse !== undefined && (
+      <div data-composer-toolbar className="flex flex-wrap items-center gap-1">
+        <div className="flex min-w-0 flex-1 basis-56 items-start gap-1">
+          <input
+            ref={fileInput}
+            type="file"
+            accept={IMAGE_MEDIA_TYPES.join(",")}
+            multiple
+            hidden
+            data-testid="image-input"
+            onChange={(event) => {
+              void addFiles([...(event.target.files ?? [])]);
+              event.target.value = "";
+            }}
+          />
           <Button
             variant="ghost"
             size="icon"
             className="size-8 text-muted-foreground"
-            aria-label="入力欄を閉じる"
-            title="入力欄を閉じる（下書きは残ります）"
-            onClick={onCollapse}
+            aria-label="画像を添付"
+            title="画像を添付（貼り付け・ドロップもできます）"
+            disabled={gemini || (busy && !queue && !sendWhileBusy)}
+            onClick={() => fileInput.current?.click()}
           >
-            <ChevronDown />
+            <ImagePlus />
           </Button>
-        )}
-        {queue && !busy && (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {toolbar}
+          </div>
+        </div>
+        {/* 幅の狭いカラムでは、送信操作を独立した行に折り返す（#1022）。 */}
+        <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
           <Button
+            variant="ghost"
             size="icon"
-            variant="default"
-            className="size-8 rounded-full"
-            aria-label="送信を予約"
-            title="送信を予約（Enter。Shift+Enter で改行）。今の回答が終わったあとに順に送ります"
-            onClick={submit}
-            disabled={!canSend}
-          >
-            <ListPlus />
-          </Button>
-        )}
-        {busy && (
-          <Button
-            size="icon"
-            variant={sendWhileBusy ? "outline" : "default"}
-            className="size-8 rounded-full"
-            aria-label="停止"
-            onClick={onStop}
-          >
-            <Square className="fill-current" />
-          </Button>
-        )}
-        {gemini ? (
-          <Button
-            size="sm"
-            className="shrink-0 rounded-full"
-            onClick={submit}
-            disabled={!canSend}
-          >
-            Gemini で開く
-          </Button>
-        ) : (busy && !sendWhileBusy && command === undefined) ||
-          queue ? null : (
-          <Button
-            size="icon"
-            className="size-8 rounded-full"
-            aria-label={command === undefined ? "送信" : "コマンドを実行"}
+            className="size-8 text-muted-foreground"
+            aria-label={expanded ? "入力欄を戻す" : "入力欄を広げる"}
+            aria-pressed={expanded}
             title={
-              command === undefined
-                ? "送信（Enter。Shift+Enter で改行）"
-                : "コマンドを実行"
+              expanded
+                ? "入力欄を元の大きさに戻す"
+                : "長文を書くために入力欄を広げる（送ると元に戻ります）"
             }
-            onClick={submit}
-            disabled={!canSend}
+            onClick={() => {
+              setExpanded((prev) => !prev);
+              textarea.current?.focus();
+            }}
           >
-            <ArrowUp />
+            {expanded ? <Minimize2 /> : <Maximize2 />}
           </Button>
-        )}
-        {showSendMenu && (
-          <DropdownMenu
-            label="送信のメニュー"
-            icon={<ChevronUp />}
-            triggerClassName="size-8 text-muted-foreground"
-            placement="above"
-            items={[
-              ...(queueInMenu
-                ? [
-                    {
-                      label: "送信を予約",
-                      badge: "既定",
-                      emphasis: true,
-                      icon: <ListPlus />,
-                      shortcut: "Enter",
-                      disabled: !canSend,
-                      title: canSend
-                        ? "既定の操作（Enter。Shift+Enter で改行）。今の回答が終わったあとに順に送ります"
-                        : "送るメッセージを入力してください",
-                      onSelect: () => {
-                        void submit();
-                        textarea.current?.focus();
+          {onCollapse !== undefined && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-muted-foreground"
+              aria-label="入力欄を閉じる"
+              title="入力欄を閉じる（下書きは残ります）"
+              onClick={onCollapse}
+            >
+              <ChevronDown />
+            </Button>
+          )}
+          {queue && !busy && (
+            <Button
+              size="icon"
+              variant="default"
+              className="size-8 rounded-full"
+              aria-label="送信を予約"
+              title="送信を予約（Enter。Shift+Enter で改行）。今の回答が終わったあとに順に送ります"
+              onClick={submit}
+              disabled={!canSend}
+            >
+              <ListPlus />
+            </Button>
+          )}
+          {busy && (
+            <Button
+              size="icon"
+              variant={sendWhileBusy ? "outline" : "default"}
+              className="size-8 rounded-full"
+              aria-label="停止"
+              onClick={onStop}
+            >
+              <Square className="fill-current" />
+            </Button>
+          )}
+          {gemini ? (
+            <Button
+              size="sm"
+              className="shrink-0 rounded-full"
+              onClick={submit}
+              disabled={!canSend}
+            >
+              Gemini で開く
+            </Button>
+          ) : (busy && !sendWhileBusy && command === undefined) ||
+            queue ? null : (
+            <Button
+              size="icon"
+              className="size-8 rounded-full"
+              aria-label={command === undefined ? "送信" : "コマンドを実行"}
+              title={
+                command === undefined
+                  ? "送信（Enter。Shift+Enter で改行）"
+                  : "コマンドを実行"
+              }
+              onClick={submit}
+              disabled={!canSend}
+            >
+              <ArrowUp />
+            </Button>
+          )}
+          {showSendMenu && (
+            <DropdownMenu
+              label="送信のメニュー"
+              icon={<ChevronUp />}
+              triggerClassName="size-8 text-muted-foreground"
+              placement="above"
+              items={[
+                ...(queueInMenu
+                  ? [
+                      {
+                        label: "送信を予約",
+                        badge: "既定",
+                        emphasis: true,
+                        icon: <ListPlus />,
+                        shortcut: "Enter",
+                        disabled: !canSend,
+                        title: canSend
+                          ? "既定の操作（Enter。Shift+Enter で改行）。今の回答が終わったあとに順に送ります"
+                          : "送るメッセージを入力してください",
+                        onSelect: () => {
+                          void submit();
+                          textarea.current?.focus();
+                        },
                       },
-                    },
-                  ]
-                : []),
-              ...(queue && onSendNow !== undefined
-                ? [
-                    {
-                      label: busy
-                        ? "今の回答を止めてすぐに送る"
-                        : "予約より先にすぐに送る",
-                      icon: <Zap />,
-                      disabled: !hasContent,
-                      title: hasContent
-                        ? busy
-                          ? "今の回答を止めて、このメッセージを先に送ります。ほかの予約は、その回答のあとに順に送ります"
-                          : "予約より先に、このメッセージをすぐに送ります"
-                        : "送るメッセージを入力してください",
-                      onSelect: () => {
-                        submitNow();
-                        textarea.current?.focus();
+                    ]
+                  : []),
+                ...(queue && onSendNow !== undefined
+                  ? [
+                      {
+                        label: busy
+                          ? "今の回答を止めてすぐに送る"
+                          : "予約より先にすぐに送る",
+                        icon: <Zap />,
+                        disabled: !hasContent,
+                        title: hasContent
+                          ? busy
+                            ? "今の回答を止めて、このメッセージを先に送ります。ほかの予約は、その回答のあとに順に送ります"
+                            : "予約より先に、このメッセージをすぐに送ります"
+                          : "送るメッセージを入力してください",
+                        onSelect: () => {
+                          submitNow();
+                          textarea.current?.focus();
+                        },
                       },
-                    },
-                  ]
-                : []),
-              ...(branchSend === undefined
-                ? []
-                : [
-                    {
-                      label: "現在地を維持して送信",
-                      icon: <GitBranch />,
-                      shortcut: BRANCH_SEND_SHORTCUT,
-                      disabled: branchSend.blocker !== undefined || !hasContent,
-                      title:
-                        branchSend.blocker ??
-                        (hasContent
-                          ? "今の現在地から分岐した新しい会話に送り、回答をサイドチャットに出します。メインの会話と現在地はそのまま"
-                          : "送るメッセージを入力してください"),
-                      onSelect: () => {
-                        void submitToBranch();
-                        textarea.current?.focus();
+                    ]
+                  : []),
+                ...(branchSend === undefined
+                  ? []
+                  : [
+                      {
+                        label: "現在地を維持して送信",
+                        icon: <GitBranch />,
+                        shortcut: BRANCH_SEND_SHORTCUT,
+                        disabled:
+                          branchSend.blocker !== undefined || !hasContent,
+                        title:
+                          branchSend.blocker ??
+                          (hasContent
+                            ? "今の現在地から分岐した新しい会話に送り、回答をサイドチャットに出します。メインの会話と現在地はそのまま"
+                            : "送るメッセージを入力してください"),
+                        onSelect: () => {
+                          void submitToBranch();
+                          textarea.current?.focus();
+                        },
                       },
-                    },
-                  ]),
-            ]}
-          />
-        )}
+                    ]),
+              ]}
+            />
+          )}
+        </div>
       </div>
     </section>
   );

@@ -2477,6 +2477,7 @@ export const ChatView = ({
       selectBranch: boolean;
       onSent?: () => void;
       sideRecommendationActionId?: string;
+      retryRecommendationFromChatId?: string;
     },
   ) => {
     if (branchSendBlocker !== undefined || branchBase === undefined) {
@@ -2498,6 +2499,12 @@ export const ChatView = ({
         ...(options.sideRecommendationActionId === undefined
           ? {}
           : { sideRecommendationActionId: options.sideRecommendationActionId }),
+        ...(options.retryRecommendationFromChatId === undefined
+          ? {}
+          : {
+              retryRecommendationFromChatId:
+                options.retryRecommendationFromChatId,
+            }),
         message: {
           id: crypto.randomUUID(),
           role: "user",
@@ -2604,6 +2611,7 @@ export const ChatView = ({
   const runRecommendation = async (
     action: RecommendedAction,
     target: "main" | "side",
+    retryFrom?: string,
   ) => {
     if (action.openInDesktop === true) {
       if (desktopBlocker !== undefined) throw new Error(desktopBlocker);
@@ -2620,7 +2628,13 @@ export const ChatView = ({
     } else if (target === "side") {
       const branchId = await sendPartsToBranch(
         [{ type: "text", text: action.prompt }],
-        { selectBranch: false, sideRecommendationActionId: action.id },
+        {
+          selectBranch: false,
+          sideRecommendationActionId: action.id,
+          ...(retryFrom === undefined
+            ? {}
+            : { retryRecommendationFromChatId: retryFrom }),
+        },
       );
       return branchId;
     } else {
@@ -4444,7 +4458,7 @@ export const ChatView = ({
             onSendNow={sendNow}
             onStop={onStop}
           />
-          <div className="mx-auto mt-1.5 flex max-w-3xl items-center justify-between gap-3 px-2">
+          <div className="mx-auto mt-1.5 flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
             {!side && liveChat.taskId === null ? (
               <ThreadDirectoriesPopover
                 api={api}
@@ -4485,7 +4499,7 @@ export const ChatView = ({
                 <span className="truncate">{folderName(cwd)}</span>
               </span>
             )}
-            <span className="flex min-w-0 items-center gap-3">
+            <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
               {showRateLimit && (
                 <RateLimitBadge
                   api={api}

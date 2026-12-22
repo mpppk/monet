@@ -71,6 +71,7 @@ export const createScriptedQuery = (
   const usageTurns = new Map<string, number>();
   const compactedSessions = new Set<string>();
   const slowCompactionSessions = new Set<string>();
+  const failedRecommendationRetries = new Set<string>();
   return ({ prompt, options }) => {
     const sessionId =
       options?.resume !== undefined && options.forkSession !== true
@@ -1815,6 +1816,22 @@ export const createScriptedQuery = (
       }
 
       if (signal?.aborted) return;
+      // #1024: 最初のサイド実行だけエラーにし、同じ依頼の再実行は成功する。
+      if (
+        text.startsWith("続きの依頼: 再実行の失敗を検証") &&
+        !failedRecommendationRetries.has(text)
+      ) {
+        failedRecommendationRetries.add(text);
+        yield {
+          ...base,
+          type: "result",
+          subtype: "error_during_execution",
+          errors: ["mock recommendation failure"],
+          is_error: true,
+          uuid: crypto.randomUUID(),
+        } as unknown as SDKMessage;
+        return;
+      }
       if (
         text.includes("<answer-summary>") &&
         text.includes("<question>\n要約が上限に達する質問\n</question>")

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { WikiPageDto } from "../../router.ts";
+import { noteTermEntries } from "../../wiki/note-links.ts";
 import { createTermMatcher, type TermMatch } from "../../wiki/term-matcher.ts";
 import { pendingTermId } from "./rehype-wiki-terms.ts";
 
@@ -15,9 +16,10 @@ export const useNoteTermMatcher = (
 ): ((text: string) => TermMatch[]) | undefined => {
   const key = JSON.stringify([
     ...pending.map((term) => [pendingTermId(term), term]),
-    ...(pages ?? [])
-      .filter((page) => page.id !== excludePageId)
-      .map((page) => [page.id, page.title, ...page.aliases]),
+    ...noteTermEntries(pages ?? [], excludePageId).map(({ pageId, names }) => [
+      pageId,
+      ...names,
+    ]),
   ]);
   return useMemo(() => {
     const entries = (JSON.parse(key) as string[][]).map(

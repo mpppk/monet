@@ -253,7 +253,10 @@ export const SessionDetails = ({
     loaded?.chatId === chat.id && loaded.wikiScope === wikiScope
       ? loaded.pages
       : [];
-  const [links, setLinks] = useState<TaskLinkDto[]>([]);
+  const [loadedLinks, setLoadedLinks] = useState<{
+    taskId: string;
+    links: TaskLinkDto[];
+  }>();
   const updatedAt = new Date(chat.updatedAt).getTime();
   const idle = chat.status === "idle" || chat.status === "error";
 
@@ -295,22 +298,28 @@ export const SessionDetails = ({
   }, [api, chatId, updatedAt, idle, wikiRevision, wikiScope]);
 
   const taskId = task?.id;
+  const taskUpdatedAt =
+    task === undefined ? undefined : new Date(task.updatedAt).getTime();
+  const links =
+    loadedLinks?.taskId === taskId ? (loadedLinks?.links ?? []) : [];
+  // リンク追加・更新・削除・表示名の生成完了でも task.updatedAt が変わる。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: taskUpdatedAt はリンクの更新を検知する
   useEffect(() => {
     if (taskId === undefined) {
-      setLinks([]);
+      setLoadedLinks(undefined);
       return;
     }
     let cancelled = false;
     api.links
       .list({ taskId })
       .then((next) => {
-        if (!cancelled) setLinks(next);
+        if (!cancelled) setLoadedLinks({ taskId, links: next });
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [api, taskId]);
+  }, [api, taskId, taskUpdatedAt]);
 
   const panel = (
     <aside
@@ -407,7 +416,7 @@ export const SessionDetails = ({
               {links.length > 0 && (
                 <RelatedLinksList
                   api={api}
-                  key={chat.id}
+                  key={`${chat.id}:${task.id}`}
                   links={links}
                   patterns={relatedLinkPatterns}
                   renderLink={(link, focus) => (
@@ -488,6 +497,14 @@ export const SessionDetails = ({
         <Dialog.Content
           aria-describedby={undefined}
           className="fixed bottom-0 top-12 right-0 z-40 flex w-[min(28rem,calc(100vw-1.5rem))] border-l bg-background shadow-xl outline-none"
+          onEscapeKeyDown={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.matches("[data-related-link-search-input]")
+            ) {
+              event.preventDefault();
+            }
+          }}
           onInteractOutside={(event) => {
             // ヘッダーのトグルではボタン自身が閉じる。二重に反転させない。
             if (

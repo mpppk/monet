@@ -227,3 +227,178 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
     "AIに渡した内容を取り消すには、手前から分岐してください。",
   );
 });
+
+test("失敗したサイドチャットの推奨アクションを呼び出し元から再実行する（#1024）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const name = "推奨アクション再実行の確認";
+  const task = await api.tasks.create({ name });
+  const { chatId } = await api.chats.start({
+    taskId: task.id,
+    chatId: randomUUID(),
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "再実行の失敗を検証" }],
+    },
+  });
+  await page.goto(`${baseURL}${pathForChat(chatId)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const section = main.getByRole("region", { name: "推奨アクション" });
+  const actionTitle = `${name} の続きを進める`;
+  const failed = section.getByRole("button", {
+    name: `「${actionTitle}」: 失敗`,
+  });
+  const retry = section.getByRole("button", {
+    name: `「${actionTitle}」を再実行`,
+  });
+  const complete = section.getByRole("button", {
+    name: `「${actionTitle}」: 完了`,
+  });
+  const menu = section.getByRole("button", {
+    name: `「${actionTitle}」の実行方法`,
+  });
+  await menu.click();
+  await section.getByRole("menuitem", { name: "サイドチャットで実行" }).click();
+  await expect(failed).toBeVisible();
+  await expect(retry).toBeEnabled();
+  await expect(menu).toHaveCount(0);
+  const action = (await api.chats.recommendations({ id: chatId })).actions.find(
+    (candidate) => candidate.title === actionTitle,
+  );
+  if (action === undefined) throw new Error("推奨アクションがありません");
+  const previous = (
+    await api.chats.sideRecommendationRuns({
+      id: chatId,
+      actionIds: [action.id],
+    })
+  )[0];
+  if (previous === undefined) throw new Error("実行履歴がありません");
+
+  // 失敗した会話に以前の回答も残る。再実行は新しい会話を作る。
+  await page.reload();
+  await expect(failed).toBeVisible();
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(complete).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  const latest = (
+    await api.chats.sideRecommendationRuns({
+      id: chatId,
+      actionIds: [action.id],
+    })
+  )[0];
+  expect(latest?.status).toBe("succeeded");
+  expect(latest?.chatId).not.toBe(previous.chatId);
+  const history = (
+    await api.chats.recommendationHistory({ id: chatId })
+  ).flatMap((entry) => entry.runs[action.id] ?? []);
+  expect(history.map((run) => run.chatId)).toEqual([
+    previous.chatId,
+    latest?.chatId,
+  ]);
+  await complete.click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  await expect(
+    side.getByText(`了解: ${action.prompt}`, { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(complete).toBeVisible();
+  await expect(retry).toHaveCount(0);
+});
+
+test("中断した推奨アクションの同じ実行を複数ウィンドウから再実行しても重複しない（#1024）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const name = "ゆっくり再実行";
+  const task = await api.tasks.create({ name });
+  const { chatId } = await api.chats.start({
+    taskId: task.id,
+    chatId: randomUUID(),
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "再実行の準備" }],
+    },
+  });
+  await page.goto(`${baseURL}${pathForChat(chatId)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const section = main.getByRole("region", { name: "推奨アクション" });
+  const title = `${name} の結果を検証する`;
+  await section.getByRole("button", { name: `「${title}」の実行方法` }).click();
+  await section.getByRole("menuitem", { name: "サイドチャットで実行" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const stop = side.getByRole("button", { name: "停止" });
+  await expect(stop).toBeVisible();
+  await stop.click();
+  await expect(
+    section.getByRole("button", { name: `「${title}」: 中断` }),
+  ).toBeVisible();
+  await expect(
+    section.getByRole("button", { name: `「${title}」を再実行` }),
+  ).toBeEnabled();
+
+  const action = (await api.chats.recommendations({ id: chatId })).actions.find(
+    (candidate) => candidate.title === title,
+  );
+  if (action === undefined) throw new Error("推奨アクションがありません");
+  const prior = (
+    await api.chats.sideRecommendationRuns({
+      id: chatId,
+      actionIds: [action.id],
+    })
+  )[0];
+  if (prior === undefined) throw new Error("実行履歴がありません");
+  const { messages } = await api.chats.get({ id: chatId });
+  const anchor = messages.find((row) => row.role === "assistant");
+  if (anchor === undefined) throw new Error("分岐元の回答がありません");
+  const retry = () =>
+    api.chat.branch({
+      parentId: chatId,
+      messageId: anchor.id,
+      branchId: randomUUID(),
+      selectBranch: false,
+      sideDelivery: true,
+      sideRecommendationActionId: action.id,
+      retryRecommendationFromChatId: prior.chatId,
+      message: {
+        id: randomUUID(),
+        role: "user",
+        parts: [{ type: "text", text: action.prompt }],
+      },
+    });
+  const results = await Promise.allSettled([retry(), retry()]);
+  expect(results.map((result) => result.status).sort()).toEqual([
+    "fulfilled",
+    "rejected",
+  ]);
+  const rejected = results.find((result) => result.status === "rejected");
+  expect(rejected?.reason?.code).toBe("CONFLICT");
+  const history = (
+    await api.chats.recommendationHistory({ id: chatId })
+  ).flatMap((entry) => entry.runs[action.id] ?? []);
+  expect(history).toHaveLength(2);
+  await expect(
+    section.getByRole("button", { name: `「${title}」: 実行中` }),
+  ).toBeVisible();
+  await expect(
+    section.getByRole("button", { name: `「${title}」を再実行` }),
+  ).toHaveCount(0);
+  await expect(
+    section.getByRole("button", { name: `「${title}」: 完了` }),
+  ).toBeVisible({ timeout: 12_000 });
+});

@@ -13,6 +13,11 @@ import {
   originColorOf,
   paintOrigins,
 } from "../lib/column-origin.ts";
+import {
+  columnResizeRange,
+  fitColumnWidths,
+  resizeAdjacentColumns,
+} from "../lib/column-widths.ts";
 import { MAIN_COLUMN } from "../lib/columns.ts";
 import {
   MIN_SIDE_PANEL_WIDTH,
@@ -157,8 +162,8 @@ const HIGHLIGHT_CLASS =
 /**
  * メインと、その右に開くカラム（#248）。
  *
- * - 広い画面: メインと右端のカラムが画面に収まる幅にし、3 列目以降は横スクロールでたどる。
- *   右側のカラムの幅は、ハンドルで変えられる（#209。すべてのカラムで共有する）
+ * - 広い画面: 3 列以上では表示領域を等分し、最小幅を保てないときだけ横スクロールでたどる。
+ *   境界のハンドルで隣接カラムの幅を変えられる（#209・#1022）。
  * - 狭い画面: 1 列ずつ画面の幅で並べ、横スワイプで移る（スクロールスナップ）
  *
  * カラムは消さずに並べるので、スクロールしても読んでいた位置・下書き・回答の生成はそのまま。
@@ -210,15 +215,28 @@ export const ColumnStack = ({
   const container = useRef<HTMLDivElement>(null);
   const containerWidth = useElementWidth(container);
   const refs = useRef(new Map<string, HTMLElement>());
-  const visible = new Set(
-    columns
-      .filter(
-        (column) => column.position !== undefined && !detached?.has(column.key),
+  const visibleKeys = columns
+    .filter(
+      (column) => column.position !== undefined && !detached?.has(column.key),
+    )
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    .map((column) => column.key);
+  const visible = new Set(visibleKeys);
+  // 1～2 カラム時の幅の設定は、複数カラムでの一時的な調整とは独立させる。
+  const sidePanel = useSidePanelWidth(containerWidth);
+  const layoutKey = JSON.stringify(visibleKeys);
+  const [multiResize, setMultiResize] = useState<{
+    key: string;
+    widths: number[];
+  }>();
+  const multi = visible.size >= 2;
+  const multiWidths = multi
+    ? fitColumnWidths(
+        containerWidth,
+        visible.size + 1,
+        multiResize?.key === layoutKey ? multiResize.widths : undefined,
       )
-      .map((column) => column.key),
-  );
-  // 2 つ以上開いていれば、カラムは領域の半分まで（開いた元と隣り合って収まる。#298）
-  const sidePanel = useSidePanelWidth(containerWidth, visible.size);
+    : undefined;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const open = visible.size > 0;
@@ -288,6 +306,9 @@ export const ColumnStack = ({
       }
       const element = refs.current.get(reveal.key);
       if (element === undefined) return;
+      const box = container.current;
+      // 全カラムが見えているなら、ページ全体をスクロールさせない。
+      if (!narrow && box !== null && box.scrollWidth <= box.clientWidth) return;
       if (reveal.key === MAIN_COLUMN) {
         container.current?.scrollTo({ left: 0, behavior: "smooth" });
       } else {
@@ -306,7 +327,7 @@ export const ColumnStack = ({
     else refs.current.set(key, element);
   };
   const style = {
-    "--main-column-width": `${Math.max(0, containerWidth - sidePanel.width)}px`,
+    "--main-column-width": `${multiWidths?.[0] ?? Math.max(0, containerWidth - sidePanel.width)}px`,
     "--side-column-width": `${sidePanel.width}px`,
   } as CSSProperties;
 
@@ -351,16 +372,33 @@ export const ColumnStack = ({
         const shown =
           column.position !== undefined && !detached?.has(column.key);
         const order = (column.position ?? 0) * 2;
+        const index = visibleKeys.indexOf(column.key) + 1;
+        const columnWidth = shown ? multiWidths?.[index] : undefined;
+        const range =
+          multiWidths !== undefined && columnWidth !== undefined
+            ? columnResizeRange(multiWidths, index)
+            : undefined;
+        const resizeMulti = (width: number) => {
+          if (multiWidths === undefined) return;
+          setMultiResize({
+            key: layoutKey,
+            widths: resizeAdjacentColumns(multiWidths, index, width),
+          });
+        };
         return (
           <Fragment key={column.key}>
             {shown && (
               <div className="flex w-0 shrink-0" style={{ order: order + 1 }}>
                 <SidePanelResizer
-                  width={sidePanel.width}
-                  min={sidePanel.min}
-                  max={sidePanel.max}
-                  onResize={sidePanel.resize}
-                  onCommit={sidePanel.commit}
+                  width={columnWidth ?? sidePanel.width}
+                  min={range?.min ?? sidePanel.min}
+                  max={range?.max ?? sidePanel.max}
+                  onResize={
+                    range === undefined ? sidePanel.resize : resizeMulti
+                  }
+                  onCommit={
+                    range === undefined ? sidePanel.commit : resizeMulti
+                  }
                 />
               </div>
             )}
@@ -381,7 +419,18 @@ export const ColumnStack = ({
                     "pointer-events-none invisible absolute inset-y-0 left-0",
                 HIGHLIGHT_CLASS,
               )}
-              style={shown ? { order: order + 2 } : undefined}
+              style={
+                shown
+                  ? ({
+                      order: order + 2,
+                      ...(columnWidth === undefined
+                        ? {}
+                        : {
+                            "--side-column-width": `${columnWidth}px`,
+                          }),
+                    } as CSSProperties)
+                  : undefined
+              }
             >
               {shown && column.origin !== undefined && (
                 <OriginMarker position={column.position ?? 0} />

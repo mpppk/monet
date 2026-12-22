@@ -61,7 +61,10 @@ import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import { questionTextOf } from "./chat/quote.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
 import type { SessionSync } from "./chat/session-sync.ts";
-import { sideRecommendationRunOf } from "./chat/side-recommendation-run.ts";
+import {
+  canRetrySideRecommendation,
+  sideRecommendationRunOf,
+} from "./chat/side-recommendation-run.ts";
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
@@ -85,6 +88,7 @@ import type {
   RecommendationFeedbackEntry,
   RecommendationFeedbackRepository,
 } from "./db/recommendation-feedback-repository.ts";
+import type { RecommendationHistoryEntry } from "./db/recommendation-history-repository.ts";
 import type { RoutineRepository } from "./db/routine-repository.ts";
 import {
   AGENT_IDS,
@@ -197,6 +201,7 @@ import type { TaskRetitler } from "./task/title.ts";
 import { USAGE_KINDS } from "./usage/kinds.ts";
 import { breakdownUsage, summarizeUsage } from "./usage/usage.ts";
 import { version } from "./version.ts";
+import { noteBacklinks } from "./wiki/backlinks.tsx";
 import {
   NOTE_TARGETS,
   type WikiPageGenerator,
@@ -302,6 +307,35 @@ export type RouterContext = {
   taskRetitler?: TaskRetitler | undefined;
   /** SQLite データの定期自動バックアップ（#649）。 */
   autoBackup?: AutoBackupService | undefined;
+};
+
+/** 呼び出し元の候補について、最新のサイド実行を履歴と実行時の質問から対応付ける。 */
+const latestSideRecommendationRun = (
+  chats: ChatRepository,
+  entries: readonly RecommendationHistoryEntry[],
+  parentId: string,
+  actionId: string,
+) => {
+  for (const entry of entries.slice().reverse()) {
+    const runs = entry.runs[actionId] ?? [];
+    for (const run of runs.slice().reverse()) {
+      if (run.chatId === null || run.chatId === parentId) continue;
+      const lookup = chats.getChat(run.chatId);
+      if (Result.isFailure(lookup)) continue;
+      const { chat, messages } = lookup.value;
+      if (chat.parentId !== parentId) continue;
+      const status = sideRecommendationRunOf(
+        actionId,
+        chat.status,
+        messages.map((message) => ({
+          ...message,
+          metadata: message.metadata as ChatMessageMetadata | undefined,
+        })),
+      );
+      if (status !== undefined) return { actionId, chatId: chat.id, status };
+    }
+  }
+  return undefined;
 };
 
 export const base = os.$context<RouterContext>();
@@ -858,6 +892,45 @@ const accessibleWikiPages = (
       }
       return context.wiki.listAccessiblePages({ ...scope, activeWikiIds });
     }),
+  );
+};
+
+/** ノート本文を開く文脈から用語照合の対象を解決する（#1006、#1021）。 */
+const noteTermRows = async (
+  context: RouterContext,
+  input: {
+    taskId: string | null;
+    sourceChatId?: string | undefined;
+    environmentWiki?: boolean | undefined;
+  },
+): Promise<ScopedWikiPage[]> => {
+  const chat =
+    input.sourceChatId === undefined
+      ? undefined
+      : context.chats.getChat(input.sourceChatId);
+  const source =
+    chat !== undefined && Result.isSuccess(chat) ? chat.value.chat : undefined;
+  if (
+    source !== undefined &&
+    (input.taskId === null || source.taskId === input.taskId)
+  ) {
+    return unwrapForOrpc(
+      accessibleWikiPages(context, source, input),
+      ERROR_CODES,
+    );
+  }
+  if (input.taskId === null) return [];
+  const task = await unwrapForOrpc(
+    context.tasks.getTask(input.taskId),
+    ERROR_CODES,
+  );
+  return unwrapForOrpc(
+    context.wiki.listAccessiblePages({
+      groupId: "",
+      taskId: input.taskId,
+      activeWikiIds: activeWikiIdsOf(task, input.environmentWiki),
+    }),
+    ERROR_CODES,
   );
 };
 
@@ -3099,41 +3172,56 @@ export const router = {
           environmentWiki: z.boolean().optional(),
         }),
       )
+      .handler(async ({ context, input }) =>
+        (await noteTermRows(context, input)).map((row) =>
+          toWikiPageDto(row, row.scope, row.wikiKind),
+        ),
+      ),
+    /** 実際のノートリンクを表示するため、参照元の範囲ごとに照合する（#1021）。 */
+    backlinks: base
+      .input(
+        z.object({
+          pageId: z.string().min(1),
+          taskId: z.string().min(1).nullable(),
+          sourceChatId: z.string().min(1).optional(),
+          environmentWiki: z.boolean().optional(),
+        }),
+      )
       .handler(async ({ context, input }) => {
-        const chat =
-          input.sourceChatId === undefined
-            ? undefined
-            : context.chats.getChat(input.sourceChatId);
-        const source =
-          chat !== undefined && Result.isSuccess(chat)
-            ? chat.value.chat
-            : undefined;
-        if (
-          source !== undefined &&
-          (input.taskId === null || source.taskId === input.taskId)
-        ) {
-          const pages = await unwrapForOrpc(
-            accessibleWikiPages(context, source, input),
-            ERROR_CODES,
-          );
-          return pages.map((row) =>
-            toWikiPageDto(row, row.scope, row.wikiKind),
-          );
+        if (input.taskId === null && input.sourceChatId !== undefined) {
+          const source = context.chats.getChat(input.sourceChatId);
+          if (Result.isFailure(source) || source.value.chat.taskId !== null) {
+            throw new ORPCError("NOT_FOUND", {
+              message: "この範囲からノートを開けません。",
+            });
+          }
         }
-        if (input.taskId === null) return [];
-        const task = await unwrapForOrpc(
-          context.tasks.getTask(input.taskId),
-          ERROR_CODES,
+        const selected = await noteTermRows(context, input);
+        if (!selected.some((page) => page.id === input.pageId)) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "この範囲からノートを開けません。",
+          });
+        }
+        // 環境 Wiki を単独で開いていても、元のタスクが両方の Wiki を参照する
+        // 場合は、その Wiki の参照元も調べる。所属限定ノートは同じ文脈だけ。
+        const normal = input.environmentWiki
+          ? await noteTermRows(context, { ...input, environmentWiki: false })
+          : selected;
+        const sourcesById = new Map(
+          [...selected, ...normal].map((page) => [page.id, page]),
         );
-        const pages = await unwrapForOrpc(
-          context.wiki.listAccessiblePages({
-            groupId: "",
-            taskId: input.taskId,
-            activeWikiIds: activeWikiIdsOf(task, input.environmentWiki),
-          }),
-          ERROR_CODES,
-        );
-        return pages.map((row) => toWikiPageDto(row, row.scope, row.wikiKind));
+        const sources = [...sourcesById.values()];
+        const env = sources.some((page) => page.wikiKind === "environment")
+          ? await noteTermRows(context, { ...input, environmentWiki: true })
+          : selected;
+        return noteBacklinks(input.pageId, sources, (source) => {
+          const page = sourcesById.get(source.id);
+          return page?.wikiKind === "environment"
+            ? env
+            : source.scope === "wiki"
+              ? normal
+              : selected;
+        });
       }),
     get: base
       .input(z.object({ id: z.string().min(1) }))
@@ -3409,27 +3497,13 @@ export const router = {
           ERROR_CODES,
         );
         return [...new Set(input.actionIds)].flatMap((actionId) => {
-          for (const entry of entries.slice().reverse()) {
-            const runs = entry.runs[actionId] ?? [];
-            for (const run of runs.slice().reverse()) {
-              if (run.chatId === null || run.chatId === input.id) continue;
-              const lookup = context.chats.getChat(run.chatId);
-              if (Result.isFailure(lookup)) continue;
-              const { chat, messages } = lookup.value;
-              if (chat.parentId !== input.id) continue;
-              const status = sideRecommendationRunOf(
-                actionId,
-                chat.status,
-                messages.map((message) => ({
-                  ...message,
-                  metadata: message.metadata as ChatMessageMetadata | undefined,
-                })),
-              );
-              if (status !== undefined)
-                return [{ actionId, chatId: chat.id, status }];
-            }
-          }
-          return [];
+          const run = latestSideRecommendationRun(
+            context.chats,
+            entries,
+            input.id,
+            actionId,
+          );
+          return run === undefined ? [] : [run];
         });
       }),
     latestSideChatReceipt: base
@@ -5300,6 +5374,7 @@ export const router = {
           message: userMessage,
           selectBranch: z.boolean().default(true),
           sideRecommendationActionId: z.string().min(1).max(200).optional(),
+          retryRecommendationFromChatId: z.string().min(1).optional(),
           sideDelivery: z.boolean().optional(),
           agent: z.enum(AGENT_IDS).optional(),
           ...sendSettings,
@@ -5316,35 +5391,65 @@ export const router = {
         ) {
           await context.chatService.recoverCodexAnchors(chat, messages);
         }
-        await unwrapForOrpc(
-          context.chatService.branch({
-            agent: input.agent,
-            parentId: input.parentId,
-            messageId: input.messageId,
-            branchId: input.branchId,
-            selectBranch: input.selectBranch,
-            sideDelivery: input.sideDelivery,
-            sideRecommendationActionId: input.selectBranch
-              ? undefined
-              : input.sideRecommendationActionId,
-            message: input.message as Parameters<
-              ChatService["send"]
-            >[0]["message"],
-            model: input.model,
-            effort: input.effort,
-            fastMode: input.fastMode,
-          }),
-          ERROR_CODES,
-        );
+        const actionId = input.selectBranch
+          ? undefined
+          : input.sideRecommendationActionId;
         if (
-          !input.selectBranch &&
-          input.sideRecommendationActionId !== undefined
+          input.retryRecommendationFromChatId !== undefined &&
+          actionId === undefined
         ) {
-          context.chatRecommendations?.recordRun(
-            input.sideRecommendationActionId,
-            input.branchId,
-          );
+          throw new ORPCError("BAD_REQUEST", {
+            message: "再実行するサイドチャットの候補を指定してください。",
+          });
         }
+        // この検査から分岐・実行履歴の記録まで同期的に行う。
+        // 別ウィンドウから同時に押しても、先に受理した実行を重複して起動しない。
+        if (actionId !== undefined) {
+          const history = context.chatRecommendations?.listHistory(
+            input.parentId,
+          );
+          if (history !== undefined && Result.isFailure(history))
+            throw toOrpcError(history.error, ERROR_CODES);
+          const previous =
+            history === undefined
+              ? undefined
+              : latestSideRecommendationRun(
+                  context.chats,
+                  history.value,
+                  input.parentId,
+                  actionId,
+                );
+          if (
+            !canRetrySideRecommendation(
+              previous,
+              input.retryRecommendationFromChatId,
+            )
+          ) {
+            throw new ORPCError("CONFLICT", {
+              message:
+                "推奨アクションの実行状態が変わりました。状態を確認してから操作してください。",
+            });
+          }
+        }
+        const branched = context.chatService.branch({
+          agent: input.agent,
+          parentId: input.parentId,
+          messageId: input.messageId,
+          branchId: input.branchId,
+          selectBranch: input.selectBranch,
+          sideDelivery: input.sideDelivery,
+          sideRecommendationActionId: actionId,
+          message: input.message as Parameters<
+            ChatService["send"]
+          >[0]["message"],
+          model: input.model,
+          effort: input.effort,
+          fastMode: input.fastMode,
+        });
+        if (Result.isSuccess(branched) && actionId !== undefined) {
+          context.chatRecommendations?.recordRun(actionId, input.branchId);
+        }
+        await unwrapForOrpc(branched, ERROR_CODES);
         return { chatId: input.branchId };
       }),
     openGeminiTab: base.handler(() => openGeminiTab()),

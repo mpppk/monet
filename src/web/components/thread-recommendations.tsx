@@ -10,10 +10,11 @@ import {
   MonitorUp,
   MoveRight,
   Play,
+  RotateCcw,
   Sparkles,
   TextCursorInput,
 } from "lucide-react";
-import { useContext, useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { normalizeInlineMarkdown } from "../../chat/clarification-questions.ts";
 import type { SideRecommendationStatus } from "../../chat/side-recommendation-run.ts";
 import type { RecommendedAction } from "../../db/schema.ts";
@@ -87,6 +88,7 @@ export const ThreadRecommendedActions = ({
   onRun: (
     action: RecommendedAction,
     target: "main" | "side",
+    retryFrom?: string,
   ) => Promise<string | undefined>;
   onOpenSideRun?: ((id: string) => void) | undefined;
   onInsert: (prompt: string) => void;
@@ -112,6 +114,8 @@ export const ThreadRecommendedActions = ({
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
   const [running, setRunning] = useState<string>();
+  const runningRef = useRef<string | undefined>(undefined);
+  const sideRunEpoch = useRef(0);
   const [runningToSide, setRunningToSide] = useState(false);
   const [sideRuns, setSideRuns] = useState<SideRun[]>([]);
   const sideActionIds = JSON.stringify(
@@ -128,12 +132,18 @@ export const ThreadRecommendedActions = ({
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (!enabled || side || actionIds.length === 0) return;
     const load = async () => {
+      const epoch = sideRunEpoch.current;
       try {
         const runs = await api.chats.sideRecommendationRuns({
           id: chatId,
           actionIds,
         });
-        if (active) setSideRuns(runs);
+        if (
+          active &&
+          epoch === sideRunEpoch.current &&
+          runningRef.current === undefined
+        )
+          setSideRuns(runs);
       } catch {
         // 一時的な取得失敗で実行状態を消さない。
       } finally {
@@ -276,26 +286,28 @@ export const ThreadRecommendedActions = ({
     return null;
   }
 
-  const run = async (action: RecommendedAction, target: "main" | "side") => {
-    if (running !== undefined) return;
+  const run = async (
+    action: RecommendedAction,
+    target: "main" | "side",
+    retryFrom?: string,
+  ) => {
+    if (runningRef.current !== undefined) return;
     if (target === "side" && sideRunBlocker !== undefined) {
       setError(sideRunBlocker);
       return;
     }
+    runningRef.current = action.id;
+    sideRunEpoch.current++;
     setRunning(action.id);
     setRunningToSide(target === "side");
     setError(undefined);
     try {
-      const destination = await onRun(action, target);
+      const destination = await onRun(action, target, retryFrom);
       if (target === "side" && destination !== undefined) {
-        setSideRuns((current) =>
-          current.some((run) => run.actionId === action.id)
-            ? current
-            : [
-                ...current,
-                { actionId: action.id, chatId: destination, status: "running" },
-              ],
-        );
+        setSideRuns((current) => [
+          ...current.filter((run) => run.actionId !== action.id),
+          { actionId: action.id, chatId: destination, status: "running" },
+        ]);
       }
     } catch (failure) {
       setError(
@@ -304,6 +316,8 @@ export const ThreadRecommendedActions = ({
         }`,
       );
     } finally {
+      sideRunEpoch.current++;
+      runningRef.current = undefined;
       setRunning(undefined);
       setRunningToSide(false);
     }
@@ -444,9 +458,14 @@ export const ThreadRecommendedActions = ({
                 : undefined;
             const startingSide = runningToSide && running === action.id;
             const [runLabel, RunIcon] =
-              sideRun === undefined
+              startingSide || sideRun === undefined
                 ? (["起動中", Loader2] as const)
                 : sideRunDisplay[sideRun.status];
+            const canRetry =
+              sideRun !== undefined &&
+              (sideRun.status === "failed" ||
+                sideRun.status === "interrupted") &&
+              !startingSide;
             return (
               <li
                 key={action.id}
@@ -487,7 +506,9 @@ export const ThreadRecommendedActions = ({
                         : `${runLabel}：サイドチャットを開く`
                     }
                     disabled={
-                      sideRun === undefined || onOpenSideRun === undefined
+                      startingSide ||
+                      sideRun === undefined ||
+                      onOpenSideRun === undefined
                     }
                     onClick={() => {
                       if (sideRun !== undefined)
@@ -549,6 +570,23 @@ export const ThreadRecommendedActions = ({
                       : kind === "desktop"
                         ? "開く"
                         : "実行"}
+                  </Button>
+                )}
+                {canRetry && sideRun !== undefined && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    aria-label={`「${action.title}」を再実行`}
+                    title={sideRunBlocker ?? "サイドチャットで再実行"}
+                    disabled={
+                      running !== undefined || sideRunBlocker !== undefined
+                    }
+                    onClick={() => void run(action, "side", sideRun.chatId)}
+                  >
+                    <RotateCcw className="size-4" aria-hidden />
+                    再実行
                   </Button>
                 )}
                 {kind === "move" && moveCandidates.length > 1 && (
