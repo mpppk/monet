@@ -15,6 +15,10 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
 import { AGENT_NAMES } from "./agent-picker.tsx";
 import {
+  EvaluationBundleExport,
+  EvaluationBundleImport,
+} from "./evaluation-bundle-transfer.tsx";
+import {
   type Batch,
   EvaluationHistory,
   failedBatch,
@@ -1441,9 +1445,25 @@ export const EvaluationCaseList = ({
             ) : (
               <>
                 {!setId && (
-                  <Button onClick={() => setAction("create")}>
-                    セットを作成
-                  </Button>
+                  <>
+                    <Button onClick={() => setAction("create")}>
+                      セットを作成
+                    </Button>
+                    <EvaluationBundleImport
+                      key={environmentId ?? ""}
+                      api={setsApi}
+                      environmentId={environmentId}
+                      environmentName={
+                        environments.find((env) => env.id === environmentId)
+                          ?.name ?? "環境未設定"
+                      }
+                      disabled={batchStarting}
+                      onImported={(id) => {
+                        refresh((value) => value + 1);
+                        setSetId(id);
+                      }}
+                    />
+                  </>
                 )}
                 <Button
                   variant="outline"
@@ -1649,6 +1669,13 @@ export const EvaluationCaseList = ({
                           </p>
                         )}
                         <div className="flex flex-wrap gap-2">
+                          <EvaluationBundleExport
+                            key={current.id}
+                            api={setsApi}
+                            id={current.id}
+                            environmentId={environmentId}
+                            disabled={batchStarting}
+                          />
                           <Button
                             variant="outline"
                             size="sm"
