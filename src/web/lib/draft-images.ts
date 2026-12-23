@@ -14,6 +14,7 @@ export type DraftImages = {
   persisted: boolean;
 };
 const EMPTY: DraftImages = { images: [], loading: 0, persisted: true };
+export const emptyDraftImages = () => EMPTY;
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const storage = (): StorageLike | undefined => {
   try {

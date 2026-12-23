@@ -46,6 +46,7 @@ import {
 import {
   changeDraftImageLoading,
   clearDraftImages,
+  emptyDraftImages,
   readDraftImages,
   subscribeDraftImages,
   updateDraftImages,
@@ -218,6 +219,7 @@ export const Composer = ({
   const { images, loading, persisted } = useSyncExternalStore(
     (notify) => subscribeDraftImages(imageKey, notify),
     () => readDraftImages(imageKey),
+    emptyDraftImages,
   );
   const setImages = (edit: (current: ImageAttachment[]) => ImageAttachment[]) =>
     updateDraftImages(imageKey, edit);
