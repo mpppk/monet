@@ -234,7 +234,11 @@ test("Claude Fastは対応モデルで選択し、送信して再開でき、モ
   await expect(fastSwitch).toHaveAttribute("aria-checked", "false");
   await expect(
     main.getByText("Fast は通常枠外の追加クレジットを消費します"),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(fastSwitch).toHaveAttribute(
+    "title",
+    "Claude Fast: 通常利用枠とは別の追加クレジットを消費します",
+  );
   await fastSwitch.click();
   const send = async (text: string, fast: boolean) => {
     const request = page.waitForRequest((r) => r.url().includes("/chat/send"));
