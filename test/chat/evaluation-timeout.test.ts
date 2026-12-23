@@ -118,7 +118,6 @@ test("時間切れを採点せずエラー・部分回答を記録し、不合�
     context.evaluationCases = {
       repository,
       runs,
-      generateEntities: async () => "",
     };
     const api = createRouterClient(router, { context });
     const [complete, timedOut, aborted] = ["正常", "途中", "例外"].map((name) =>
