@@ -2088,28 +2088,44 @@ export const router = {
           agent: z.enum(AGENT_IDS),
           cwd: z.string().min(1).optional(),
           taskId: z.string().min(1).nullable().optional(),
+          chatId: z.string().min(1).optional(),
         }),
       )
       .handler(async ({ context, input }): Promise<AgentSlashCommand[]> => {
         if (context.listAgentCommands === undefined) return [];
-        let cwd = input.cwd ?? context.cwd;
-        let additionalDirectories: string[] | undefined;
-        if (input.taskId !== null && input.taskId !== undefined) {
-          const dirs = context.environments.directoriesOfTask(input.taskId);
-          if (
-            Result.isSuccess(dirs) &&
-            dirs.value !== undefined &&
-            dirs.value.length > 0
-          ) {
-            cwd = dirs.value[0] ?? cwd;
-            additionalDirectories = dirs.value.slice(1);
-          }
-        }
         try {
+          const existing =
+            input.chatId === undefined
+              ? undefined
+              : await unwrapForOrpc(
+                  context.chats.getChatRow(input.chatId),
+                  ERROR_CODES,
+                );
+          const newTaskCwd =
+            existing === undefined
+              ? await unwrapForOrpc(
+                  cwdForTask(context, input.taskId),
+                  ERROR_CODES,
+                )
+              : undefined;
+          const workspace = context.chatService.commandWorkspace(
+            existing === undefined
+              ? {
+                  id: "",
+                  agent: input.agent,
+                  taskId: input.taskId ?? null,
+                  environmentId: null,
+                  additionalDirectories: [],
+                  cwd:
+                    input.taskId != null
+                      ? (newTaskCwd ?? context.cwd)
+                      : (input.cwd ?? context.cwd),
+                }
+              : { ...existing, agent: input.agent },
+          );
           return await context.listAgentCommands({
             agent: input.agent,
-            cwd,
-            additionalDirectories,
+            ...workspace,
           });
         } catch {
           return [];

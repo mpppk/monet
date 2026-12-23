@@ -103,7 +103,10 @@ import {
   forkOriginOf,
   snippetOf,
 } from "../lib/branch-points.ts";
-import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
+import {
+  ChatDefaultsContext,
+  selectRunSettings,
+} from "../lib/chat-defaults.ts";
 import { OrpcChatTransport, type SendSettings } from "../lib/chat-transport.ts";
 import { notifyChatUpdated, useChatUpdated } from "../lib/chat-updates.ts";
 import {
@@ -1737,7 +1740,8 @@ export const ChatView = ({
   const [agent, setAgent] = useState<AgentId>(chat.agent);
   const slashCommands = useSlashCommands(api, {
     agent,
-    cwd: cwd ?? chat.cwd,
+    chatId: chat.id,
+    cwd: chat.cwd,
     taskId: chat.taskId,
   });
   const agentModels = modelsOfAgent(agents, agent, models);
@@ -2085,7 +2089,6 @@ export const ChatView = ({
   };
   const [agentError, setAgentError] = useState<string>();
   const [geminiPicked, setGemini] = useState(false);
-  const gemini = !side && geminiPicked;
   const busy = status === "submitted" || status === "streaming";
   const turns = useMemo(() => groupTurns(messages), [messages]);
   const answerAgents = useMemo(() => {
@@ -2249,11 +2252,10 @@ export const ChatView = ({
   const branchBatchActive =
     branchPairTarget !== undefined && branchPairs.length > 0;
   const batchActive =
-    !gemini &&
-    (branchBatchActive ||
-      (branchFrom === undefined &&
-        pendingQuote === undefined &&
-        quotePairs.length > 0));
+    branchBatchActive ||
+    (branchFrom === undefined &&
+      pendingQuote === undefined &&
+      quotePairs.length > 0);
   /** ノートから「元のチャットに追加」「元のチャットから分岐」で添えた参照ノート（#557）。 */
   const [pendingNoteRef, setPendingNoteRef] = useState<NoteRefData>();
   const transcript = useRef<HTMLDivElement>(null);
@@ -2667,6 +2669,16 @@ export const ChatView = ({
   const quote: QuoteData | undefined = branchBatchActive
     ? undefined
     : (pendingQuote ?? ownQuote?.quote);
+  // 表示場所ではなく、ブラウザ送信で記録・転送可能かを判定する。
+  // 引用とノート参照はGeminiの記録経路には含まれない。
+  const geminiUnavailableReason =
+    quote !== undefined || batchActive || pendingNoteRef !== undefined
+      ? "引用・参照付き質問は非対応"
+      : undefined;
+  const gemini = geminiPicked && geminiUnavailableReason === undefined;
+  useEffect(() => {
+    if (geminiUnavailableReason !== undefined) setGemini(false);
+  }, [geminiUnavailableReason]);
   const clearQuote = () => {
     if (pendingQuote !== undefined) {
       onClearQuote?.();
@@ -4868,8 +4880,7 @@ export const ChatView = ({
             queueing={queueing && branchFrom === undefined}
             toolbar={
               <>
-                {chat.managesTaskId === null &&
-                (!side || branchFrom === undefined) ? (
+                {chat.managesTaskId === null ? (
                   <AgentPicker
                     agent={agent}
                     agents={agents}
@@ -4878,10 +4889,18 @@ export const ChatView = ({
                       switchingAgent ||
                       (queueState?.items.length ?? 0) > 0
                     }
-                    gemini={gemini}
-                    {...(!side && !batchActive
-                      ? { onGeminiChange: setGemini }
+                    {...(busy ||
+                    switchingAgent ||
+                    (queueState?.items.length ?? 0) > 0
+                      ? {
+                          disabledReason:
+                            "生成・切り替え・予約の完了後にAIを変更できます",
+                        }
                       : {})}
+                    gemini={gemini}
+                    {...(geminiUnavailableReason === undefined
+                      ? { onGeminiChange: setGemini }
+                      : { geminiUnavailableReason })}
                     currentOnly={branchFrom !== undefined}
                     onChange={chooseAgent}
                   />
@@ -4903,36 +4922,17 @@ export const ChatView = ({
                     fastMode={settings.fastMode}
                     disabled={busy || switchingAgent}
                     onChange={(next, changed) => {
-                      const updated: AgentRunSettings = {
-                        model: next.model,
-                        effort: next.effort,
-                        fastMode: isFastModeAgent(agent)
-                          ? (next.fastMode ?? settings.fastMode)
-                          : false,
-                      };
                       pickedSettings.current = true;
-                      const resolved =
-                        changed === "model"
-                          ? withRememberedEffort(
-                              updated,
-                              agent,
-                              agentModels,
-                              chatDefaults.modelEfforts,
-                            )
-                          : updated;
-                      setSettings(resolved);
-                      if (changed === "effort")
-                        chatDefaults.chooseEffort({
+                      setSettings(
+                        selectRunSettings({
                           agent,
-                          model: resolved.model,
-                          effort: resolved.effort,
-                        });
-                      if (agent === "claude-code" && changed !== "fastMode") {
-                        chatDefaults.choose({
-                          model: resolved.model,
-                          effort: resolved.effort,
-                        });
-                      }
+                          current: settings,
+                          next,
+                          changed,
+                          models: agentModels,
+                          defaults: chatDefaults,
+                        }),
+                      );
                     }}
                   />
                 )}
@@ -4985,7 +4985,7 @@ export const ChatView = ({
               </span>
             )}
             <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
-              {showRateLimit && (
+              {showRateLimit && !gemini && (
                 <RateLimitBadge
                   api={api}
                   agent={agent}

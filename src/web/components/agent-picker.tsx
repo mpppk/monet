@@ -176,17 +176,22 @@ export const AgentPicker = ({
   agent,
   agents,
   disabled,
+  disabledReason,
   currentOnly = false,
   gemini = false,
   onGeminiChange,
+  geminiUnavailableReason,
   onChange,
 }: {
   agent: AgentId;
   agents: AgentStatuses | undefined;
   disabled?: boolean;
+  disabledReason?: string;
   currentOnly?: boolean;
   gemini?: boolean;
   onGeminiChange?: (selected: boolean) => void;
+  /** ブラウザ送信が引用・分岐の関連付けなどを保存できない場合の理由。 */
+  geminiUnavailableReason?: string;
   onChange: (agent: AgentId) => void;
 }) => {
   const id = useId();
@@ -194,7 +199,7 @@ export const AgentPicker = ({
     <label
       htmlFor={id}
       className="flex shrink-0 items-center gap-1 rounded-md text-muted-foreground text-xs"
-      title="この会話に使う AI"
+      title={disabledReason ?? "この会話に使う AI"}
     >
       <Bot aria-hidden className="size-3.5" />
       <select
@@ -226,8 +231,18 @@ export const AgentPicker = ({
             </option>
           );
         })}
-        {onGeminiChange !== undefined && (
-          <option value="gemini-browser">Gemini（ブラウザ）</option>
+        {(onGeminiChange !== undefined ||
+          geminiUnavailableReason !== undefined) && (
+          <option
+            value="gemini-browser"
+            disabled={onGeminiChange === undefined}
+            title={geminiUnavailableReason}
+          >
+            Gemini（ブラウザ）
+            {geminiUnavailableReason === undefined
+              ? ""
+              : `（${geminiUnavailableReason}）`}
+          </option>
         )}
       </select>
     </label>

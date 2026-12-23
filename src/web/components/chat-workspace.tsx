@@ -10,7 +10,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import type {
@@ -30,7 +29,10 @@ import type { GroupForkPoint } from "../../db/chat-repository.ts";
 import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { AgentsContext } from "../lib/agents.ts";
-import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
+import {
+  ChatDefaultsContext,
+  selectRunSettings,
+} from "../lib/chat-defaults.ts";
 import { useColumnData, writeColumnMemory } from "../lib/column-memory.ts";
 import { type ColumnOrigin, originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
@@ -86,6 +88,7 @@ import {
   type AgentRunSettings,
   AgentUnavailableNotice,
   agentStatusOf,
+  defaultAgentOf,
   firstSettingsOfAgent,
   hasAgentNotice,
   modelsOfAgent,
@@ -133,9 +136,6 @@ export const SideChat = ({
   composerFocusRequest,
   noteAskRequest,
   quoteNotice,
-  defaultAgent,
-  defaultCwd,
-  defaultTaskId,
   taskContextFor,
   liveConversation,
   rememberedConversationId,
@@ -162,10 +162,6 @@ export const SideChat = ({
   composerFocusRequest?: number | undefined;
   /** ノートから「元のチャットに追加」「元のチャットから分岐」を選んだときの指示（#557）。 */
   noteAskRequest?: NoteAskRequest | undefined;
-  /** 最初の質問を送る前のスラッシュコマンド補完に使う（#404）。 */
-  defaultAgent?: AgentId | undefined;
-  defaultCwd?: string | undefined;
-  defaultTaskId?: string | null | undefined;
   liveConversation?: ChatDto | undefined;
   rememberedConversationId?: string | undefined;
   onRememberConversation?: ((chatId: string) => void) | undefined;
@@ -192,22 +188,50 @@ export const SideChat = ({
     | undefined;
 }) => {
   const wiki = request.kind === "wiki" ? request : undefined;
-  const taskId = wiki?.taskId;
+  const draft = request.kind === "branch" ? request.draft : undefined;
+  const parentId = draft?.parentId;
   const agents = useContext(AgentsContext);
-  const [agent, setAgent] = useState<AgentId>(
-    wiki ? "claude-code" : (defaultAgent ?? "claude-code"),
-  );
+  const chatDefaults = useContext(ChatDefaultsContext);
+  const [pickedAgent, setAgent] = useState<AgentId>();
+  const [parent, setParent] = useState<ChatDto>();
+  const [parentFailed, setParentFailed] = useState(false);
+  const [parentRetry, setParentRetry] = useState(0);
+  // メイン表示中の会話ではなく、分岐の直接の親から設定と作業環境を取得する。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: エラー時の再試行で取得する。
+  useEffect(() => {
+    if (parentId === undefined) return;
+    let active = true;
+    setParentFailed(false);
+    void api.chats.get({ id: parentId }).then(
+      ({ chat }) => {
+        if (active) setParent(chat);
+      },
+      () => {
+        if (active) setParentFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, parentId, parentRetry]);
+  const directParent = parent?.id === parentId ? parent : undefined;
+  const parentPending = parentId !== undefined && directParent === undefined;
+  const agent =
+    pickedAgent ??
+    directParent?.agent ??
+    defaultAgentOf(agents, chatDefaults.agentDefaults);
   const [notice, setNotice] = useState<AgentId>();
   const draftSlashCommands = useSlashCommands(api, {
     agent,
-    cwd: defaultCwd,
-    taskId: wiki?.environmentWiki ? null : (taskId ?? defaultTaskId),
+    enabled: !parentPending,
+    chatId: directParent?.id,
+    cwd: directParent?.cwd,
+    taskId: wiki?.taskId ?? directParent?.taskId,
   });
   const clearWikiQuote = useCallback(
     () => onClearWikiQuote?.(),
     [onClearWikiQuote],
   );
-  const draft = request.kind === "branch" ? request.draft : undefined;
   const branchId = request.kind === "branch" ? request.id : undefined;
   const existingId =
     wiki?.chatId ?? (draft === undefined ? branchId : undefined);
@@ -263,8 +287,6 @@ export const SideChat = ({
       : undefined,
   );
   const [error, setError] = useState<string>();
-  // Wiki ページについての最初の質問は、最後に選んだモデルと effort で送る（#164）
-  const chatDefaults = useContext(ChatDefaultsContext);
   const [pickedSettings, setPickedSettings] = useState<AgentRunSettings>();
   const initial = firstSettingsOfAgent(
     agents,
@@ -276,15 +298,15 @@ export const SideChat = ({
   );
   const firstSettings: AgentRunSettings =
     pickedSettings ??
-    (draft && agent === defaultAgent
+    (draft && directParent && agent === directParent.agent
       ? {
-          model: draft.settings.model ?? initial.model,
+          model: draft.settings.model ?? directParent.model,
           effort:
             draft.settings.effort === undefined
-              ? initial.effort
+              ? (directParent.effort as AgentRunSettings["effort"])
               : draft.settings.effort,
           fastMode: isFastModeAgent(agent)
-            ? (draft.settings.fastMode ?? initial.fastMode)
+            ? (draft.settings.fastMode ?? directParent.fastMode)
             : false,
         }
       : initial);
@@ -368,7 +390,7 @@ export const SideChat = ({
   useEffect(() => () => onConversation?.(undefined), [onConversation]);
 
   const submit = async (text: string, images: ImageAttachment[]) => {
-    if (creating || sendingRef.current) return false;
+    if (creating || parentPending || sendingRef.current) return false;
     const pairs = draftTarget === undefined ? [] : loadQuotePairs(draftTarget);
     if (pairs.length > 0 && !quoteBatchReady(pairs)) return false;
     sendingRef.current = true;
@@ -594,9 +616,29 @@ export const SideChat = ({
                 onDismiss={() => setNotice(undefined)}
               />
             )}
+            {parentPending && (
+              <p
+                role={parentFailed ? "alert" : "status"}
+                className="mb-2 text-xs text-muted-foreground"
+              >
+                {parentFailed
+                  ? "分岐元の設定を取得できませんでした。"
+                  : "分岐元の設定を読み込み中…"}
+                {parentFailed && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setParentRetry((n) => n + 1)}
+                  >
+                    再試行
+                  </Button>
+                )}
+              </p>
+            )}
             <Composer
               busy={false}
               pending={creating}
+              sendBlocked={parentPending}
               quoteBatch={
                 draftPairs.length === 0
                   ? undefined
@@ -637,7 +679,8 @@ export const SideChat = ({
                   <AgentPicker
                     agents={agents}
                     agent={agent}
-                    disabled={creating}
+                    disabled={creating || parentPending}
+                    geminiUnavailableReason="最初のノート質問・分岐は非対応"
                     onChange={(next) => {
                       const status = agentStatusOf(agents, next);
                       setNotice(hasAgentNotice(status) ? next : undefined);
@@ -657,31 +700,18 @@ export const SideChat = ({
                     showFastMode={agent === "codex"}
                     claudeFastMode={agent === "claude-code"}
                     fastMode={firstSettings.fastMode}
-                    disabled={creating}
+                    disabled={creating || parentPending}
                     onChange={(next, changed) => {
-                      const updated: AgentRunSettings = {
-                        model: next.model,
-                        effort: next.effort,
-                        fastMode: isFastModeAgent(agent)
-                          ? (next.fastMode ?? firstSettings.fastMode)
-                          : false,
-                      };
-                      const resolved =
-                        changed === "model"
-                          ? withRememberedEffort(
-                              updated,
-                              agent,
-                              modelsOfAgent(agents, agent, models),
-                              chatDefaults.modelEfforts,
-                            )
-                          : updated;
-                      setPickedSettings(resolved);
-                      if (changed === "effort")
-                        chatDefaults.chooseEffort({
+                      setPickedSettings(
+                        selectRunSettings({
                           agent,
-                          model: resolved.model,
-                          effort: resolved.effort,
-                        });
+                          current: firstSettings,
+                          next,
+                          changed,
+                          models: modelsOfAgent(agents, agent, models),
+                          defaults: chatDefaults,
+                        }),
+                      );
                     }}
                   />
                 </>
@@ -1381,9 +1411,6 @@ export const ChatWorkspace = ({
             noteAskRequest={sideNoteAsks[column.key]}
             api={props.api}
             models={props.models}
-            defaultAgent={props.chat.agent}
-            defaultCwd={props.cwd ?? props.chat.cwd}
-            defaultTaskId={props.chat.taskId}
             taskContextFor={props.taskContextFor}
             liveConversation={chatById?.(sideChats[column.key])}
             rememberedConversationId={column.conversationId}
