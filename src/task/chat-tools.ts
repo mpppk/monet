@@ -52,8 +52,15 @@ import {
 } from "../routine/schedule.ts";
 import type { RecordTaskChange } from "./changes.ts";
 import { evaluationSetTools } from "./evaluation-set-tools.ts";
-import { evaluationTools } from "./evaluation-tools.ts";
-import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
+import {
+  type ConfirmEvaluationFiles,
+  evaluationTools,
+} from "./evaluation-tools.ts";
+import {
+  EVALUATION_FILE_APPROVAL,
+  TASK_MCP_SERVER_NAME,
+  TASK_TOOL_NAMES,
+} from "./tool-names.ts";
 import {
   createTaskToolHandlers,
   snoozeTaskFields,
@@ -399,6 +406,7 @@ export const describeTaskToolApproval =
       return `${target}\n質問: ${input.prompt}`;
     }
     if (
+      toolName === EVALUATION_FILE_APPROVAL ||
       toolName === TASK_TOOL_NAMES.previewEvaluationCase ||
       toolName === TASK_TOOL_NAMES.saveEvaluationCase
     ) {
@@ -411,7 +419,7 @@ export const describeTaskToolApproval =
           : undefined,
       ].filter(Boolean);
       if (files.length)
-        return `評価ケースを保存するためサーバーが次のファイルを読みます。\n${files.join("\n")}\n環境: ${input.environment_id === null ? "未所属" : (input.environment_id ?? "現在の所属先")}`;
+        return `評価ケースの${input.operation === "save" ? "保存直前の確認" : "保存前の確認"}のためサーバーが次のファイルを読みます。\n${files.join("\n")}\n環境: ${input.environment_id === null ? "未所属" : (input.environment_id ?? "現在の所属先")}`;
     }
     if (toolName === TASK_TOOL_NAMES.runEvaluationSet) {
       return `評価セット: ${input.set_id}（環境: ${input.environment_id === null ? "未所属" : (input.environment_id ?? "現在の所属先")}）\n回答: ${input.answer_calls} 回・採点: ${input.judge_calls} 回（最大）\nAI の利用枠を使います。`;
@@ -747,7 +755,11 @@ const routineTaskTools = (deps: ChatTaskToolDeps, chatId: string) => {
 /** タスクのツールを持つ in-process の MCP サーバ。query() の mcpServers に渡す。 */
 export const createChatTaskMcpServer = (
   deps: ChatTaskToolDeps,
-  scope: { taskId: string | null; chatId?: string | undefined },
+  scope: {
+    taskId: string | null;
+    chatId?: string | undefined;
+    confirmEvaluationFiles?: ConfirmEvaluationFiles | undefined;
+  },
 ): McpServerConfig => {
   const global = createGlobalTaskToolHandlers(deps, scope.taskId, scope.chatId);
   const routineTools: NonNullable<
@@ -855,7 +867,11 @@ export const createChatTaskMcpServer = (
         : []),
       ...(deps.evaluationContext && scope.chatId
         ? [
-            ...evaluationTools(deps.evaluationContext(), scope.chatId),
+            ...evaluationTools(
+              deps.evaluationContext(),
+              scope.chatId,
+              scope.confirmEvaluationFiles,
+            ),
             ...evaluationSetTools(deps.evaluationContext(), scope.chatId),
           ]
         : []),
@@ -887,6 +903,7 @@ export const createTaskToolServers =
     /** 会話の id（その会話のツールからの更新として、タスクの更新イベントに載せる。#313）。 */
     chatId?: string;
     recordChange?: RecordTaskChange;
+    confirmEvaluationFiles?: ConfirmEvaluationFiles | undefined;
   }): Record<string, McpServerConfig> => ({
     [TASK_MCP_SERVER_NAME]: createChatTaskMcpServer(
       { ...deps, recordChange: scope.recordChange },

@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Result } from "@praha/byethrow";
-import { AUTO_ALLOWED_TOOLS } from "../../src/chat/approval-broker.ts";
+import {
+  AUTO_ALLOWED_TOOLS,
+  createApprovalBroker,
+} from "../../src/chat/approval-broker.ts";
 import { createEvaluationRuns } from "../../src/chat/evaluation-runs.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
@@ -13,7 +16,10 @@ import {
   createTaskToolServers,
   describeTaskToolApproval,
 } from "../../src/task/chat-tools.ts";
-import { TASK_TOOL_NAMES } from "../../src/task/tool-names.ts";
+import {
+  EVALUATION_FILE_APPROVAL,
+  TASK_TOOL_NAMES,
+} from "../../src/task/tool-names.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 
@@ -48,9 +54,50 @@ test("MCP: 環境を明示したファイル保存、実際の文字数、内容
       chats: context.chats,
       evaluationContext: () => context,
     };
+    let approvalGranted = true;
+    const approvals: Record<string, unknown>[] = [];
+    const broker = createApprovalBroker({
+      autoAllow: () => true,
+      describe: describeTaskToolApproval(deps),
+    });
+    const request = broker.createCanUseTool(
+      chat.id,
+      (chunk) => {
+        if (chunk.data.status !== "pending") return;
+        expect(chunk.data.toolName).toBe(EVALUATION_FILE_APPROVAL);
+        expect(chunk.data.detail).toContain("ファイルを読みます");
+        approvals.push(chunk.data.input);
+        broker.respond({
+          chatId: chat.id,
+          approvalId: chunk.data.approvalId,
+          behavior: approvalGranted ? "allow" : "deny",
+        });
+      },
+      { cwd: dir, additionalDirectories: [] },
+    );
+    const approvalContext = {
+      signal: new AbortController().signal,
+      toolUseID: "fixture",
+      requestId: "fixture",
+      suppressAlwaysAllowRule: true,
+    };
+    expect(
+      await request(
+        TASK_TOOL_NAMES.previewEvaluationCase,
+        { question_file: join(dir, "question.txt") },
+        approvalContext,
+      ),
+    ).toMatchObject({ behavior: "allow" });
+    expect(approvals).toEqual([]);
     const server = createTaskToolServers(deps)({
       taskId: null,
       chatId: chat.id,
+      confirmEvaluationFiles: async (input) => {
+        return (
+          (await request(EVALUATION_FILE_APPROVAL, input, approvalContext))
+            ?.behavior === "allow"
+        );
+      },
     }).task;
     if (server?.type !== "sdk") throw new Error("SDK server unavailable");
     await server.instance.connect(st);
@@ -107,8 +154,32 @@ test("MCP: 環境を明示したファイル保存、実際の文字数、内容
     await fail("preview_evaluation_case", { ...input, expected: "inline" });
     for (const path of [dir, binary, huge, link, "relative.txt"])
       await fail("preview_evaluation_case", { ...input, expected_file: path });
+    approvalGranted = false;
+    await fail("preview_evaluation_case", input);
+    approvalGranted = true;
     let preview = await call("preview_evaluation_case", input);
+    expect(approvals.at(-1)).toMatchObject({
+      operation: "preview",
+      environment_id: env.id,
+      question_file: question,
+      expected_file: expected,
+    });
+    approvalGranted = false;
+    await fail("save_evaluation_case", {
+      ...input,
+      ...preview,
+      confirmed: true,
+    });
+    approvalGranted = true;
     expect(JSON.stringify(preview)).not.toContain(originalQuestion);
+    const sameContent = join(dir, "same-content.txt");
+    await writeFile(sameContent, originalExpected);
+    await fail("save_evaluation_case", {
+      ...input,
+      ...preview,
+      expected_file: sameContent,
+      confirmed: true,
+    });
     await writeFile(expected, "changed after preview");
     await fail("save_evaluation_case", {
       ...input,

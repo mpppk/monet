@@ -1,3 +1,7 @@
+export const EVALUATION_FILE_APPROVAL = "mcp__task__read_evaluation_input_file";
+export const hasEvaluationFiles = (input: Record<string, unknown>) =>
+  typeof input.question_file === "string" ||
+  typeof input.expected_file === "string";
 /**
  * Claude がタスクの進捗と関連リンクを読み書きするツールの名前（#187）。
  * サーバと Web UI の両方で使うので、ほかに依存しない。
@@ -90,6 +94,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
 
 /** 評価の制御ツールは評価の再実行時に記録スタブとしても公開しない。 */
 const evaluationControlNames = [
+  EVALUATION_FILE_APPROVAL,
   TASK_TOOL_NAMES.listEvaluationCases,
   TASK_TOOL_NAMES.getEvaluationCase,
   TASK_TOOL_NAMES.previewEvaluationCase,
@@ -119,6 +124,8 @@ export const isEvaluationControlTool = (name: string) =>
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
 export const taskToolLabel = (name: string): string | undefined => {
   switch (name) {
+    case EVALUATION_FILE_APPROVAL:
+      return "評価ケースの入力ファイルを読む";
     case TASK_TOOL_NAMES.listEvaluationCases:
       return "評価ケースを一覧する";
     case TASK_TOOL_NAMES.getEvaluationCase:
