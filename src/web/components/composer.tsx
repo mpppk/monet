@@ -82,6 +82,7 @@ export const Composer = ({
   busy,
   sendWhileBusy = false,
   pending = false,
+  sendBlocked = false,
   messageLabel = "メッセージ",
   geminiContext,
   geminiApi,
@@ -112,6 +113,8 @@ export const Composer = ({
    */
   sendWhileBusy?: boolean;
   pending?: boolean;
+  /** 送信の前提を読み込み中も入力は続けられる。 */
+  sendBlocked?: boolean;
   messageLabel?: string;
   /** 入力欄の本文をコピーして、ブラウザで Gemini を開く（#677）。 */
   geminiApi?: ApiClient;
@@ -366,13 +369,14 @@ export const Composer = ({
       (queue && onSendNow !== undefined));
   const hasContent =
     !pending &&
+    !sendBlocked &&
     !runningCommand &&
     loading === 0 &&
     (quoteBatch === undefined
       ? input.trim() !== "" || images.length > 0
       : quoteBatchReady(quoteBatch.pairs));
   const canSend = gemini
-    ? !busy && !pending && !openingGemini && input.trim() !== ""
+    ? !busy && !pending && !sendBlocked && !openingGemini && input.trim() !== ""
     : hasContent && (command !== undefined || !busy || queue || sendWhileBusy);
 
   const clear = () => {

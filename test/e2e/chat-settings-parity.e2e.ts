@@ -151,6 +151,13 @@ test("既存サイドチャットでGeminiを選択でき、同じ会話への�
   await expect(
     main.getByRole("button", { name: "停止", exact: true }),
   ).toHaveCount(0);
+  // 分岐元の設定取得が遅くても、入力・貼り付けはでき、送信はできない。
+  const parentGate = Promise.withResolvers<void>();
+  const parentRoute = "**/orpc/chats/get";
+  await page.route(parentRoute, async (route) => {
+    await parentGate.promise;
+    await route.continue();
+  });
   await answer.evaluate((element) => {
     const range = document.createRange();
     range.selectNodeContents(element);
@@ -169,7 +176,31 @@ test("既存サイドチャットでGeminiを選択でき、同じ会話への�
   const sideInput = side.getByRole("textbox", {
     name: "サイドチャットのメッセージ",
   });
-  await sideInput.fill("サイドの補足");
+  try {
+    await expect(side.getByText("分岐元の設定を読み込み中…")).toBeVisible();
+    await expect(sideInput).toBeFocused();
+    await expect(sideInput).toBeEditable();
+    await page.keyboard.type("サイドの");
+    await page.evaluate(() => navigator.clipboard.writeText("補足"));
+    await page.keyboard.press("Control+v");
+    await expect(sideInput).toHaveValue("サイドの補足");
+    await sideInput.press("End");
+    await sideInput.press("Backspace");
+    await page.keyboard.type("足");
+    await expect(sideInput).toHaveValue("サイドの補足");
+    await expect(
+      side.getByRole("button", { name: "送信", exact: true }),
+    ).toBeDisabled();
+    await sideInput.press("Enter");
+    await expect(sideInput).toHaveValue("サイドの補足");
+    await expect(side.locator("[data-assistant-message]")).toHaveCount(0);
+  } finally {
+    parentGate.resolve();
+    await page.unroute(parentRoute);
+  }
+  await expect(
+    side.getByRole("button", { name: "送信", exact: true }),
+  ).toBeEnabled();
   await sideInput.press("Enter");
   await expect(side.locator("[data-assistant-message]").last()).toContainText(
     "サイドの補足",

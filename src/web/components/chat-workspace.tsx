@@ -560,7 +560,8 @@ export const SideChat = ({
             )}
             <Composer
               busy={false}
-              pending={creating || parentPending}
+              pending={creating}
+              sendBlocked={parentPending}
               messageLabel="サイドチャットのメッセージ"
               slashCommands={draftSlashCommands.items}
               slashCommandsLoading={draftSlashCommands.loading}
