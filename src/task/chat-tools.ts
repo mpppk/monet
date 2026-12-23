@@ -398,6 +398,21 @@ export const describeTaskToolApproval =
           : `スレッド: ${input.thread_id}（会話: ${input.chat_id ?? "元の会話"}）`;
       return `${target}\n質問: ${input.prompt}`;
     }
+    if (
+      toolName === TASK_TOOL_NAMES.previewEvaluationCase ||
+      toolName === TASK_TOOL_NAMES.saveEvaluationCase
+    ) {
+      const files = [
+        typeof input.question_file === "string"
+          ? `質問: ${input.question_file}`
+          : undefined,
+        typeof input.expected_file === "string"
+          ? `合格基準: ${input.expected_file}`
+          : undefined,
+      ].filter(Boolean);
+      if (files.length)
+        return `評価ケースを保存するためサーバーが次のファイルを読みます。\n${files.join("\n")}\n環境: ${input.environment_id === null ? "未所属" : (input.environment_id ?? "現在の所属先")}`;
+    }
     if (toolName === TASK_TOOL_NAMES.runEvaluationSet) {
       return `評価セット: ${input.set_id}（環境: ${input.environment_id === null ? "未所属" : (input.environment_id ?? "現在の所属先")}）\n回答: ${input.answer_calls} 回・採点: ${input.judge_calls} 回（最大）\nAI の利用枠を使います。`;
     }

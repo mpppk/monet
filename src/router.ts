@@ -1054,12 +1054,20 @@ const evaluationInput = z.object({
     z.object({
       kind: z.literal("text"),
       environmentId: z.string().nullable(),
-      question: z.string().trim().min(1).max(100000),
+      question: z
+        .string()
+        .min(1)
+        .max(100000)
+        .refine((text) => text.trim().length > 0),
     }),
     z.object({ kind: z.literal("case"), id: z.string() }),
   ]),
   name: z.string().trim().min(1).max(200),
-  expected: z.string().trim().min(1).max(20_000),
+  expected: z
+    .string()
+    .min(1)
+    .max(20_000)
+    .refine((text) => text.trim().length > 0),
 });
 
 const evaluationServices = (context: RouterContext) => {
