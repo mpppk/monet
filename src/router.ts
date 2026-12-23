@@ -25,6 +25,7 @@ import {
   clarificationAnswerId,
 } from "./chat/clarification-questions.ts";
 import { supportsEvaluationReplay } from "./chat/evaluation-agents.ts";
+import { evaluationBundleSchema } from "./chat/evaluation-bundle.ts";
 import {
   type EvaluationContent,
   evaluationFingerprint,
@@ -1745,6 +1746,63 @@ const setCasesProcedure = (add: boolean) =>
       return { id: input.id };
     });
 const evaluationSetsRouter = {
+  exportBundle: base
+    .input(setIdInput.extend({ environmentId: z.string().nullable() }))
+    .handler(async ({ context, input }) => {
+      const bundle = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.exportBundle(
+          input.id,
+          input.environmentId,
+        ),
+        ERROR_CODES,
+      );
+      if (!bundle)
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価セットがありません。",
+        });
+      if (bundle.kind === "invalid")
+        throw new ORPCError("BAD_REQUEST", {
+          message:
+            "評価セットを書き出せません。認証情報、サイズ上限、参照する評価器を確認してください。",
+        });
+      return bundle.bundle;
+    }),
+  importBundle: base
+    .input(
+      z.object({
+        environmentId: z.string().nullable(),
+        name: z.string().trim().min(1).max(200),
+        bundle: evaluationBundleSchema,
+      }),
+    )
+    .handler(async ({ context, input }) => {
+      const environment =
+        input.environmentId === null
+          ? undefined
+          : await unwrapForOrpc(
+              context.environments.getEnvironment(input.environmentId),
+              ERROR_CODES,
+            );
+      if (input.environmentId !== null && !environment)
+        throw new ORPCError("NOT_FOUND", {
+          message: "取り込み先の環境がありません。",
+        });
+      const result = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.importBundle(input.bundle, {
+          environmentId: input.environmentId,
+          name: input.name,
+          environment: environment?.name ?? "",
+          cwd: environment?.directories[0] ?? context.cwd,
+        }),
+        ERROR_CODES,
+      );
+      if (result.kind === "name-conflict")
+        throw new ORPCError("CONFLICT", {
+          message:
+            "同じ名前の評価セットがあります。別の名前を指定してください。",
+        });
+      return { id: result.id };
+    }),
   list: base
     .input(z.object({ environmentId: z.string().nullable() }))
     .handler(({ context, input }) =>
