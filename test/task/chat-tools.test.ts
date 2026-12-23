@@ -1074,7 +1074,6 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
     const repository = createEvaluationCaseRepository(db);
     context.evaluationCases = {
       repository,
-      generateEntities: async () => JSON.stringify({ entities: [] }),
     };
     const chat = unwrap(chats.createChat({ cwd: "/tmp" }));
     const other = unwrap(chats.createChat({ cwd: "/tmp" }));
@@ -1118,7 +1117,7 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
     ).toHaveLength(2);
     const selected = { ...input, question_prefix: "確認1" };
     const proposed = await call(preview, selected);
-    expect(proposed.replacements[0].original).toBe("test@example.org");
+    expect(proposed).not.toHaveProperty("replacements");
     const approved = { ...selected, ...proposed, confirmed: true };
     expect(
       (await callTool(server, save, { ...approved, confirmed: false })).isError,
@@ -1129,21 +1128,22 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
     expect(await call("list_evaluation_cases", {})).toHaveLength(0);
     const saved = await call(save, approved);
     const entry = await call("get_evaluation_case", { case_id: saved.id });
-    expect(JSON.stringify(entry)).not.toContain("test@example.org");
+    expect(JSON.stringify(entry)).toContain("test@example.org");
+    expect(saved.redactedCount).toBe(0);
     const update = { ...input, name: "宛先の確認", case_id: saved.id };
     const edit = {
       ...update,
       ...(await call(preview, update)),
       confirmed: true,
     };
-    edit.replacements.push({ original: "連絡先", dummy: "窓口" });
-    expect((await callTool(server, save, edit)).isError).toBe(true);
-    Object.assign(edit, await call(preview, edit));
+    expect(
+      (await callTool(server, save, { ...edit, name: "変更" })).isError,
+    ).toBe(true);
     await call(save, edit);
     expect(
       (await call("get_evaluation_case", { case_id: saved.id })).snapshot
         .originalAnswer[0].text,
-    ).toContain("窓口");
+    ).toContain("連絡先");
     expect((await callTool(server, save, edit)).isError).toBe(true);
     expect((await call("list_evaluation_cases", {}))[0].name).toBe(update.name);
     const deletion = { case_id: saved.id, name: update.name, confirmed: true };
@@ -1157,20 +1157,21 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
     ).toBeDefined();
     expect(await call(remove, deletion)).toEqual({ id: saved.id });
     expect(await call("list_evaluation_cases", {})).toEqual([]);
+    const secret = "sk-" + "a".repeat(32);
     const custom = {
       history: [{ role: "user", text: "依頼" }],
       tools: [
         {
           toolName: "Read",
           input: { path: "demo" },
-          output: "test@example.org",
+          output: `test@example.org ${secret}`,
         },
       ],
       conditions: { agent: "codex", model: "demo-model" },
     };
     const manual = { ...input, question: "連絡先は？", custom };
     const checked = await call(preview, manual);
-    expect(checked.replacements[0].original).toBe("test@example.org");
+    expect(checked).not.toHaveProperty("replacements");
     const created = await call(save, {
       ...manual,
       ...checked,
@@ -1180,11 +1181,13 @@ test("評価ケースは現在の会話から選び、確認した内容だけ�
     expect(stored.snapshot.manual).toBe(true);
     expect(stored.snapshot.context.agent).toBe("codex");
     expect(stored.snapshot.history[0].text).toBe("依頼");
-    expect(JSON.stringify(stored)).not.toContain("test@example.org");
+    expect(JSON.stringify(stored)).toContain("test@example.org");
+    expect(JSON.stringify(stored)).not.toContain(secret);
+    expect(created.redactedCount).toBe(1);
     const lookup = recordedEvaluationTools(stored.snapshot);
     expect(lookup("Read", { path: "other" })).toBeUndefined();
     expect(lookup("Read", { path: "demo" })?.text).toContain(
-      "person-a@example.com",
+      "test@example.org [認証情報-1]",
     );
     expect(
       JSON.parse(evaluationJudgePrompt(stored, "回答")),

@@ -31,18 +31,13 @@ import {
   evaluationFingerprint,
   evaluationReferencesOf,
   evaluationSnapshotOf,
-  redactEvaluationCase,
 } from "./chat/evaluation-cases.ts";
 import {
   customEvaluationInput,
   customizeEvaluation,
   toolRequirements,
 } from "./chat/evaluation-input.ts";
-import {
-  type EvaluationReplacement,
-  evaluationReplacement,
-  suggestEvaluationReplacements,
-} from "./chat/evaluation-redaction.ts";
+import { redactEvaluationCredentials } from "./chat/evaluation-redaction.ts";
 import { originalAnswerOf } from "./chat/evaluation-replay.ts";
 import type { EvaluationRuns } from "./chat/evaluation-runs.ts";
 import {
@@ -310,7 +305,6 @@ export type RouterContext = {
   evaluationCases?:
     | {
         repository: EvaluationCaseRepository;
-        generateEntities: (prompt: string) => Promise<string>;
         runs?: EvaluationRuns;
         toolDefinitionsOf?: (
           chat: ChatRow,
@@ -1276,11 +1270,9 @@ const reviewKey = randomBytes(32);
 const reviewFingerprint = (
   content: EvaluationContent,
   revision: Date | undefined,
-  replacements: EvaluationReplacement[],
 ) =>
   createHmac("sha256", reviewKey)
     .update(evaluationFingerprint(content, revision))
-    .update(JSON.stringify(replacements))
     .digest("hex");
 
 const originOf = (context: RouterContext, entry: EvaluationCaseRow) => {
@@ -5725,64 +5717,21 @@ export const router = {
         );
         return { historyOptions, answerOptions };
       }),
-    preview: base
-      .input(
-        evaluationInput.extend({
-          replacements: z.array(evaluationReplacement).max(1000).optional(),
-        }),
-      )
-      .handler(async ({ context, input }) => {
-        const services = evaluationServices(context);
-        const { content, revision } = await evaluationSource(context, input);
-        const characters = checkSize(content);
-        try {
-          let truncated = false;
-          const extract = async (value: EvaluationContent) =>
-            suggestEvaluationReplacements(
-              JSON.parse(
-                JSON.stringify({
-                  ...value,
-                  snapshot: { ...value.snapshot, source: undefined },
-                }),
-              ),
-              services.generateEntities,
-              () => {
-                truncated = true;
-              },
-            );
-          const replacements = input.replacements ?? (await extract(content));
-          if (replacements.length > 1000)
-            throw new ORPCError("BAD_REQUEST", {
-              message:
-                "置き換え候補が1,000件を超えました。会話やツールを減らしてください。",
-            });
-          const sanitized = redactEvaluationCase(content, replacements);
-          const savedCharacters = checkSize(sanitized);
-          const remaining = (await extract(sanitized)).filter(
-            (row) => !replacements.some((r) => r.dummy === row.original),
-          );
-          return {
-            fingerprint: reviewFingerprint(content, revision, replacements),
-            replacements,
-            characters,
-            savedCharacters,
-            remaining,
-            truncated,
-          };
-        } catch (error) {
-          if (error instanceof ORPCError) throw error;
-          throw new ORPCError("SERVICE_UNAVAILABLE", {
-            message:
-              "置き換え候補を確認できませんでした。置き換え一覧を見直すか、再試行してください。",
-          });
-        }
-      }),
+    preview: base.input(evaluationInput).handler(async ({ context, input }) => {
+      const { content, revision } = await evaluationSource(context, input);
+      const characters = checkSize(content);
+      const sanitized = redactEvaluationCredentials(content);
+      return {
+        fingerprint: reviewFingerprint(content, revision),
+        characters,
+        savedCharacters: checkSize(sanitized.content),
+      };
+    }),
     save: base
       .input(
         evaluationInput.extend({
           proposalSets: z.array(z.string().min(1)).min(1).max(100).optional(),
           fingerprint: z.string().length(64),
-          replacements: z.array(evaluationReplacement).max(1_000),
         }),
       )
       .handler(async ({ context, input }) => {
@@ -5792,25 +5741,13 @@ export const router = {
           input,
         );
         checkSize(content);
-        if (
-          reviewFingerprint(content, revision, input.replacements) !==
-          input.fingerprint
-        )
+        if (reviewFingerprint(content, revision) !== input.fingerprint)
           throw new ORPCError("CONFLICT", {
             message:
-              "評価ケースの内容が変わりました。置き換え候補を作り直してください。",
+              "評価ケースの内容が変わりました。保存する内容を確認し直してください。",
           });
-        let sanitized: ReturnType<typeof redactEvaluationCase>;
-        try {
-          sanitized = redactEvaluationCase(content, input.replacements);
-        } catch (error) {
-          throw new ORPCError("BAD_REQUEST", {
-            message:
-              error instanceof Error
-                ? error.message
-                : "置き換えを適用できません。",
-          });
-        }
+        const { content: sanitized, redactedCount } =
+          redactEvaluationCredentials(content);
         checkSize(sanitized);
         const saved = await unwrapForOrpc(
           input.source.kind === "case" && revision !== undefined
@@ -5829,9 +5766,9 @@ export const router = {
         if (saved === undefined)
           throw new ORPCError("CONFLICT", {
             message:
-              "評価ケースが更新されています。置き換え候補を作り直してください。",
+              "評価ケースが更新されています。保存する内容を確認し直してください。",
           });
-        return { id: saved.id, name: saved.name };
+        return { id: saved.id, name: saved.name, redactedCount };
       }),
   },
   recommendationFeedback: {

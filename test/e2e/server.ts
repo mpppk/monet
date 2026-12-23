@@ -952,15 +952,14 @@ const started = startServer({
           const prompt = evaluationReplayPrompt(entry);
           if (
             entry.name === "参照資料の確認" &&
-            (!prompt.includes("旧窓口は person-b@example.com です。") ||
-              !prompt.includes("会社Aの回答時の手順") ||
+            (!prompt.includes("旧窓口は old@document.example.org です。") ||
+              !prompt.includes("サンプル商事の回答時の手順") ||
               prompt.includes("保存時に更新した手順") ||
-              prompt.includes("old@document.example.org") ||
               prompt.includes("新しい窓口"))
           )
-            throw new Error("回答時点の匿名化済みの参照資料がありません");
+            throw new Error("回答時点の保存した参照資料がありません");
           if (!prompt.includes("見本の請求書の宛先を確認して"))
-            throw new Error("匿名化済みの質問がありません");
+            throw new Error("保存した質問がありません");
           if (!prompt.includes('"originalTools":["Read","Grep"]'))
             throw new Error("回答の開始時に使えたツールがありません");
           const tool = entry.snapshot.originalAnswer
@@ -971,16 +970,16 @@ const started = startServer({
             !recordedEvaluationTools(entry.snapshot)(
               "Read",
               tool.input,
-            )?.text.includes("人物A")
+            )?.text.includes("検証用の山田さん")
           )
-            throw new Error("匿名化済みのツール結果がありません");
+            throw new Error("保存したツール結果がありません");
           const { agent } = entry.snapshot.context;
           return agent === "copilot"
-            ? "GitHub Copilot で確認しました。会社Bの人物A宛です。"
+            ? "GitHub Copilot で確認しました。サンプル商事の検証用の山田さん宛です。"
             : agent === "codex"
-              ? "Codex で確認しました。会社Bの人物A宛です。"
+              ? "Codex で確認しました。サンプル商事の検証用の山田さん宛です。"
               : {
-                  text: "会社Bの人物A宛です。",
+                  text: "サンプル商事の検証用の山田さん宛です。",
                   turns: 1,
                   usage: null,
                   toolCalls: [],
@@ -989,17 +988,12 @@ const started = startServer({
         },
         judge: async (prompt) =>
           JSON.stringify({
-            passed: prompt.includes("会社Bの人物A宛です。"),
+            passed:
+              prompt.includes("サンプル商事の検証用の山田さん宛です。") ||
+              prompt.includes("会社Bの人物A宛です。"),
             reason: "氏名を答え、電話番号を含めませんでした。",
           }),
       }),
-      generateEntities: async () =>
-        JSON.stringify({
-          entities: [
-            { value: "検証用の山田さん", kind: "person" },
-            { value: "サンプル商事", kind: "company" },
-          ],
-        }),
     },
     preferences,
     autoStarts,

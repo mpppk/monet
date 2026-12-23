@@ -207,7 +207,7 @@ export const EvaluationRunDetails = ({
           <summary className="cursor-pointer">記録されたツール</summary>
           <ul className="mt-2 grid gap-1">
             {history.tools.map((tool, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: 匿名化後に同名になる場合も保存時の順序で表示する
+              // biome-ignore lint/suspicious/noArrayIndexKey: 保存された同名の項目も保存時の順序で表示する
               <li key={index} className="break-words">
                 {tool}
               </li>

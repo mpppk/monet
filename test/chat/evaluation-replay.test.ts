@@ -10,10 +10,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { z } from "zod";
-import {
-  type EvaluationContent,
-  type EvaluationSnapshot,
-  redactEvaluationCase,
+import type {
+  EvaluationContent,
+  EvaluationSnapshot,
 } from "../../src/chat/evaluation-cases.ts";
 import {
   customEvaluationInput,
@@ -164,7 +163,6 @@ test("評価セットの所属、環境の境界、採点設定と実行履歴�
     context.evaluationCases = {
       repository,
       runs,
-      generateEntities: async () => "",
     };
     const api = createRouterClient(router, { context });
     const sets = api.evaluationSets;
@@ -351,7 +349,6 @@ test("評価の実行で版・試行・採点を保存し、前回の不合格�
     context.evaluationCases = {
       repository,
       runs,
-      generateEntities: async () => "",
     };
     const api = createRouterClient(router, { context });
     const cases = ["pass", "fail", "error"].map((name, i) =>
@@ -756,11 +753,9 @@ test("元のツールを元の名前・説明・入力形式で渡し、recorded
       },
     },
   };
-  const redacted = redactEvaluationCase(rawContent, [
-    { original: "会社A", dummy: "ダミー社" },
-  ]);
+  const redacted = rawContent;
   expect(redacted.snapshot.context.toolDefinitions?.[0]?.description).toBe(
-    "ダミー社のタスクを一覧する",
+    "会社Aのタスクを一覧する",
   );
 
   const calls: EvaluationCall[] = [];
@@ -799,7 +794,7 @@ test("元のツールを元の名前・説明・入力形式で渡し、recorded
   try {
     const taskTools = await taskConn.client.listTools();
     expect(taskTools.tools.map((t) => t.name)).toEqual(["list_tasks"]);
-    expect(taskTools.tools[0]?.description).toBe("ダミー社のタスクを一覧する");
+    expect(taskTools.tools[0]?.description).toBe("会社Aのタスクを一覧する");
     expect(taskTools.tools[0]?.inputSchema).toMatchObject({
       type: "object",
       properties: { status: { type: "string" } },
@@ -838,14 +833,14 @@ test("元のツールを元の名前・説明・入力形式で渡し、recorded
 
     const okWeb = await evalConn.client.callTool({
       name: "WebSearch",
-      arguments: { query: "ダミー社" },
+      arguments: { query: "会社A" },
     });
     expect(okWeb.isError).toBe(false);
     expect(okWeb.content).toEqual([{ type: "text", text: '"検索結果"' }]);
 
     const okLegacy = await evalConn.client.callTool({
       name: "external_lookup",
-      arguments: { active: true, organization: "ダミー社" },
+      arguments: { active: true, organization: "会社A" },
     });
     expect(okLegacy.isError).toBe(false);
     expect(okLegacy.content).toEqual([
@@ -968,7 +963,7 @@ test("ツールの記録を名前だけ・一部の項目だけで照合でき�
   }
 });
 
-test("選択・手入力・匿名化・必須条件で照合方式を保持して判定できる (#961)", () => {
+test("選択・手入力・必須条件で照合方式を保持して判定できる (#961)", () => {
   // selection の toolMatches で既存記録に照合方式を設定し、scope で読み出せる
   const first = selectEvaluationContent(snapshot, {
     answerTools: [1, 2],
@@ -1038,42 +1033,39 @@ test("選択・手入力・匿名化・必須条件で照合方式を保持し�
       ],
     }),
   );
-  const redacted = redactEvaluationCase(
-    {
-      name: "確認",
-      expected: "結果",
-      snapshot: {
-        ...customized,
-        requiredTools: toolRequirements.parse([
-          { name: "WebSearch", match: "name" },
-          {
-            name: "Read",
-            input: { 会社A_key: "値" },
-            match: "fields",
-            matchFields: ["会社A_key"],
-          },
-        ]),
-      },
+  const redacted = {
+    name: "確認",
+    expected: "結果",
+    snapshot: {
+      ...customized,
+      requiredTools: toolRequirements.parse([
+        { name: "WebSearch", match: "name" },
+        {
+          name: "Read",
+          input: { 会社A_key: "値" },
+          match: "fields",
+          matchFields: ["会社A_key"],
+        },
+      ]),
     },
-    [{ original: "会社A", dummy: "ダミー社" }],
-  );
+  };
   const savedTools = redacted.snapshot.originalAnswer.flatMap((m) => m.tools);
   expect(savedTools[0]?.match).toBe("name");
-  expect(savedTools[1]?.matchFields).toEqual(["ダミー社_key"]);
+  expect(savedTools[1]?.matchFields).toEqual(["会社A_key"]);
   expect(redacted.snapshot.requiredTools).toEqual([
     { name: "WebSearch", match: "name" },
     {
       name: "Read",
-      input: { ダミー社_key: "値" },
+      input: { 会社A_key: "値" },
       match: "fields",
-      matchFields: ["ダミー社_key"],
+      matchFields: ["会社A_key"],
     },
   ]);
 
   // 必須条件でも名前だけ・一部の項目だけを判定できる
   const checks = checkRequiredTools(redacted.snapshot.requiredTools ?? [], [
     { name: "WebSearch", input: { query: "何でもよい" } },
-    { name: "Read", input: { ダミー社_key: "値", limit: 99 } },
+    { name: "Read", input: { 会社A_key: "値", limit: 99 } },
   ]);
   expect(checks.map((c) => c.passed)).toEqual([true, true]);
 
@@ -1081,7 +1073,7 @@ test("選択・手入力・匿名化・必須条件で照合方式を保持し�
     redacted.snapshot.requiredTools ?? [],
     [
       { name: "WebSearch", input: { query: "何でもよい" }, error: true },
-      { name: "Read", input: { ダミー社_key: "別の値", limit: 99 } },
+      { name: "Read", input: { 会社A_key: "別の値", limit: 99 } },
     ],
   );
   expect(failedChecks).toMatchObject([

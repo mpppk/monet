@@ -72,7 +72,8 @@ export const EvaluationBundleExport = ({
       }
     >
       <p className="text-sm text-muted-foreground">
-        保存時に伏せた内容を使いますが、個人情報や機密情報の完全な除去は保証できません。共有・Gitへの登録前に必ず内容を確認してください。
+        会話の内容をそのまま含みます。実名や社内の情報が入っていることがあるので、共有や
+        Git への登録前に必ず内容を確認してください。
       </p>
       {error && (
         <p role="alert" className="text-sm text-destructive">
