@@ -22,6 +22,11 @@ import {
   appendQuotePairDraft,
   wikiQuoteDraftTarget,
 } from "../lib/composer-drafts.ts";
+import {
+  type ConversationContextFor,
+  type NoteColumnSource,
+  scopedNoteQuestion,
+} from "../lib/conversation-context.ts";
 import type { ChatGroup } from "../lib/groups.ts";
 import type { NoteGraphColumn } from "../lib/note-path-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -83,6 +88,7 @@ type WikiColumn =
       pageId: string;
       chatId?: string | undefined;
       environmentWiki?: boolean | undefined;
+      originChatId?: string | undefined;
     }
   | {
       kind: "page";
@@ -323,6 +329,7 @@ export const WikiView = ({
   hasPageChat,
   onChatActivity,
   taskContextFor,
+  onChangeTask,
   liveChatById,
   onConversationChange,
   relatedLinkPatterns,
@@ -373,18 +380,16 @@ export const WikiView = ({
   onChatChange: (id: string | undefined) => void;
   hasPageChat: boolean;
   onChatActivity: () => void;
-  taskContextFor?:
-    | ((
-        chat: ChatDto,
-      ) => Pick<
-        ChatViewProps,
-        "task" | "environment" | "onEditEnvironment" | "onEditTaskSettings"
-      >)
-    | undefined;
+  taskContextFor?: ConversationContextFor | undefined;
+  onChangeTask?: ChatViewProps["onChangeTask"];
   liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
   onConversationChange?: ((chat: ChatDto) => void) | undefined;
   relatedLinkPatterns?: readonly string[] | undefined;
-  onNavigate: (pageId: string | undefined) => void;
+  onNavigate: (
+    pageId: string | undefined,
+    environmentWiki?: boolean,
+    source?: WikiPaneOpenSource,
+  ) => void;
   /** 変更履歴の Claude の版から、元の会話・回答を開く（#166）。 */
   onGraphPageChange?: (page: WikiPageDto | undefined) => void;
   graphSlot?: HTMLElement | null | undefined;
@@ -458,7 +463,7 @@ export const WikiView = ({
   useEffect(() => {
     if (reveal !== undefined) setGraphColumn({ workspace, key: reveal.key });
   }, [reveal, workspace]);
-  type SideNoteSource = WikiPaneOpenSource & { columnKey: string };
+  type SideNoteSource = NoteColumnSource;
   const [paneSources, setPaneSources] = useColumnData<SideNoteSource>(
     workspace,
     "sources",
@@ -482,11 +487,16 @@ export const WikiView = ({
         },
         from,
       );
-      if (source !== undefined) {
-        setPaneSources((current) => ({ ...current, [key]: source }));
+      const actualSource =
+        source ??
+        (from === MAIN_COLUMN && noteSource !== undefined
+          ? { columnKey: MAIN_COLUMN, ...noteSource }
+          : undefined);
+      if (actualSource !== undefined) {
+        setPaneSources((current) => ({ ...current, [key]: actualSource }));
       }
     },
-    [openColumn, setPaneSources],
+    [openColumn, setPaneSources, noteSource],
   );
   const askInSideChat = (
     source: SideNoteSource,
@@ -506,6 +516,10 @@ export const WikiView = ({
     } else {
       const hidden = stack.all.find((item) => item.key === source.columnKey);
       if (hidden !== undefined) stack.switchToPath(hidden.key);
+      else {
+        onAskInSourceChat?.(request);
+        return;
+      }
     }
     setSideNoteAsks((current) => ({ ...current, [source.columnKey]: request }));
   };
@@ -555,12 +569,21 @@ export const WikiView = ({
   ) => {
     if (from !== MAIN_COLUMN && detached?.has(from)) stack.switchToPath(from);
     const key = openColumn(
-      [wikiChatIdentity(taskId, id, chatId)],
+      [
+        wikiChatIdentity(
+          taskId,
+          id,
+          chatId,
+          from === MAIN_COLUMN ? noteSource?.chatId : paneSources[from]?.chatId,
+        ),
+      ],
       {
         kind: "chat",
         pageId: id,
         chatId,
         environmentWiki: targetEnvironmentWiki,
+        originChatId:
+          from === MAIN_COLUMN ? noteSource?.chatId : paneSources[from]?.chatId,
       },
       from,
     );
@@ -1493,6 +1516,7 @@ export const WikiView = ({
                     environmentWiki: column.environmentWiki ?? environmentWiki,
                     pageId: column.pageId,
                     chatId: column.chatId,
+                    originChatId: column.originChatId,
                     title: pages?.find((p) => p.id === column.pageId)?.title,
                     quote: quotes[column.key],
                   }}
@@ -1506,6 +1530,8 @@ export const WikiView = ({
                   relatedLinkPatterns={relatedLinkPatterns}
                   wikiRevision={paneRevision}
                   onOpenTask={onOpenTask}
+                  onOpenChat={onOpenChat}
+                  onChangeTask={onChangeTask}
                   onActivity={() => {
                     onChatActivity();
                     setQaRevision((revision) => revision + 1);
@@ -1515,7 +1541,18 @@ export const WikiView = ({
                   }}
                   onClose={() => closeChat(column.key)}
                   onClearWikiQuote={() => setQuote(column.key, undefined)}
-                  onOpenWikiPage={(_, id) => onNavigate(id)}
+                  onOpenWikiPage={(_, id) => {
+                    const chatId = column.conversationId ?? column.chatId;
+                    void api.wiki
+                      .get({ id })
+                      .then((page) =>
+                        onNavigate(
+                          id,
+                          page.wikiKind === "environment",
+                          chatId === undefined ? undefined : { chatId },
+                        ),
+                      );
+                  }}
                   onOpenWikiPane={(_, id, origin) =>
                     openTermPane(
                       id,
@@ -1545,7 +1582,10 @@ export const WikiView = ({
                       onClose={() =>
                         closeTermPane(column.key, column.returnFocus)
                       }
-                      onOpenFull={() => onNavigate(column.pageId)}
+                      onOpenFull={(env) =>
+                        onNavigate(column.pageId, env, paneSource)
+                      }
+                      onOpenChat={onOpenChat}
                       onOpenPage={(id) =>
                         openTermPane(id, column.key, paneSource)
                       }
@@ -1577,18 +1617,41 @@ export const WikiView = ({
                       }
                       onAskSelection={(
                         selected,
-                        _,
+                        scope,
                         chatId,
                         targetEnvironmentWiki,
-                      ) =>
-                        ask(
-                          column.pageId,
-                          column.key,
-                          chatId,
-                          selected,
-                          targetEnvironmentWiki,
-                        )
-                      }
+                      ) => {
+                        if (scope === "thread") {
+                          if (chatId !== undefined)
+                            void api.chats
+                              .get({ id: chatId })
+                              .then(({ messages }) =>
+                                onAskInSourceChat?.(
+                                  scopedNoteQuestion(
+                                    chatId,
+                                    selected,
+                                    messages.findLast(
+                                      (message) =>
+                                        message.role === "assistant" &&
+                                        message.parts.some(
+                                          (part) =>
+                                            (part as { type?: string }).type ===
+                                            "text",
+                                        ),
+                                    )?.id,
+                                  ),
+                                ),
+                              )
+                              .catch(() => undefined);
+                        } else
+                          ask(
+                            column.pageId,
+                            column.key,
+                            chatId,
+                            selected,
+                            targetEnvironmentWiki,
+                          );
+                      }}
                       onWikiPageCreated={() => void refresh()}
                     />
                   );

@@ -33,6 +33,7 @@ export type WikiRequest = {
   kind: "wiki";
   taskId: string;
   environmentWiki?: boolean | undefined;
+  originChatId?: string | undefined;
   pageId: string;
   chatId?: string | undefined;
   title?: string | undefined;

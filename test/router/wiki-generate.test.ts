@@ -438,3 +438,46 @@ test("ノートのツール承認は同じ会話で生成中の回答と混ざ�
   expect(await result).toMatchObject({ behavior: "deny" });
   expect(await client.approvals.pendingForNote({ id: chat.id })).toEqual([]);
 });
+
+test("共有ノートからはタスク限定ノートを明示し、タスク限定ノートから共有Wikiに広げない (#1100)", async () => {
+  const { client } = setup();
+  const task = await client.tasks.create({ name: "作成先" });
+  const page = await client.wiki.create({
+    taskId: task.id,
+    title: "共有資料",
+    aliases: [],
+    body: "語句の説明",
+  });
+  const generated = await client.wiki.generateFromPage({
+    taskId: task.id,
+    pageId: page.id,
+    term: "限定語句",
+    target: "task",
+  });
+  expect(generated.page.scope).toBe("task");
+  expect((await client.wiki.get({ id: generated.page.id })).scopeTaskId).toBe(
+    task.id,
+  );
+  expect(await client.wiki.list({ taskId: task.id })).toHaveLength(1);
+  expect(
+    (await client.wiki.taskPages({ taskId: task.id })).map((p) => p.id),
+  ).toContain(generated.page.id);
+  await expect(
+    client.wiki.generateFromPage({
+      taskId: task.id,
+      pageId: generated.page.id,
+      term: "公開しない",
+      target: "wiki",
+    }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  const owner = await client.chats.create({});
+  const scoped = await client.wiki.createScoped({
+    chatId: owner.id,
+    title: "スレッド限定",
+    body: "内容",
+    aliases: [],
+  });
+  expect((await client.wiki.get({ id: scoped.id })).scopeGroupId).toBe(
+    owner.groupId,
+  );
+});

@@ -1154,14 +1154,21 @@ export const App = ({ api }: { api: ApiClient }) => {
     environmentWiki,
     wikiId,
   );
-  const navigateWiki = (pageId: string | undefined) => {
+  const navigateWiki = (
+    pageId: string | undefined,
+    envWiki = environmentWiki,
+    source = wikiState?.noteSource,
+  ) => {
     if (task === undefined) return;
-    // 回答から開いたときは、ページを移っても回答に戻れるようにする
+    // ページを移っても、実際に開いた会話と Wiki を維持する。
     navigate(
-      pathForWiki(task.id, pageId, environmentWiki),
-      wikiState?.returnTo === undefined
-        ? undefined
-        : { returnTo: wikiState.returnTo },
+      pathForWiki(task.id, pageId, envWiki && task.wikiMode !== "environment"),
+      {
+        ...(wikiState?.returnTo === undefined
+          ? {}
+          : { returnTo: wikiState.returnTo }),
+        ...(source === undefined ? {} : { noteSource: source }),
+      },
     );
   };
   const models = status?.claude.state === "ready" ? status.claude.models : [];
@@ -1252,6 +1259,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const taskContextFor = (chat: ChatDto) => ({
     task: tasks?.find((item) => item.id === chat.taskId),
     environment: environmentOf(chat),
+    taskWikiId: tasks?.find((item) => item.id === chat.taskId)?.wikiId,
     onEditEnvironment: editEnvironment,
     onEditTaskSettings: editTaskSettings,
   });
@@ -2944,6 +2952,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                                   chatRequest={wikiChatRequest}
                                   onChatChange={setWikiChatId}
                                   taskContextFor={taskContextFor}
+                                  onChangeTask={openMoveThread}
                                   liveChatById={liveChatById}
                                   onConversationChange={applyChatChange}
                                   relatedLinkPatterns={
@@ -3022,9 +3031,14 @@ export const App = ({ api }: { api: ApiClient }) => {
                                   onOpenChat={select}
                                   onOpenTask={(id) => navigate(pathForTask(id))}
                                   taskContextFor={taskContextFor}
+                                  onChangeTask={openMoveThread}
                                   liveChatById={liveChatById}
                                   onConversationChange={applyChatChange}
                                   onChatActivity={refreshAfterActivity}
+                                  onAskInSourceChat={(request) => {
+                                    setPendingNoteAsk(request);
+                                    select(request.chatId);
+                                  }}
                                   onOpenWiki={() =>
                                     navigate(pathForWiki(task.id))
                                   }

@@ -85,6 +85,8 @@ export type WikiKind = "environment" | "task";
 export type ScopedWikiPage = ResolvedWikiPage & {
   scope: WikiScope;
   wikiKind?: WikiKind | undefined;
+  scopeGroupId?: string | undefined;
+  scopeTaskId?: string | undefined;
 };
 
 /** 同じ範囲の現在のノートだけをマージする。 */
@@ -570,6 +572,8 @@ export const createWikiRepository = (db: Db) => ({
             page: wikiPages,
             scope: wikis.scope,
             taskPrivate: wikis.taskPrivate,
+            scopeGroupId: wikis.scopeGroupId,
+            scopeTaskId: wikis.scopeTaskId,
           })
           .from(wikiPages)
           .innerJoin(wikis, eq(wikis.id, wikiPages.wikiId))
@@ -580,6 +584,8 @@ export const createWikiRepository = (db: Db) => ({
           : ({
               ...withRedirects(db, row.page),
               scope: row.scope,
+              scopeGroupId: row.scopeGroupId ?? undefined,
+              scopeTaskId: row.scopeTaskId ?? undefined,
               ...(row.scope === "wiki"
                 ? {
                     wikiKind: (row.taskPrivate
