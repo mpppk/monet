@@ -116,6 +116,10 @@ import type {
   RunnerRegistry,
   TooManyRunnersError,
 } from "./runner-registry.ts";
+import {
+  canDeliverSideResult,
+  sideDeliveryParentIdOf,
+} from "./side-delivery.ts";
 import { steeringTextOf } from "./steering-text.ts";
 import {
   type SubagentData,
@@ -186,6 +190,8 @@ export type ChatMessageMetadata = {
   sideRecommendationActionId?: string;
   /** サイドチャットとして明示的に送信した最初の質問。 */
   sideDelivery?: boolean;
+  /** 別スレッドのノートの会話を明示的に起動した会話。 */
+  sideDeliveryParentId?: string;
   /** 実際にこの回答の入力へ添えたサイドチャット記録。空配列は添えなかったことの記録。 */
   sideContextReceiptKeys?: string[];
   agent?: AgentId;
@@ -735,11 +741,14 @@ export const createChatService = (deps: {
     const source = chats.getChat(input.chatId);
     if (Result.isFailure(source)) return;
     const { chat, messages } = source.value;
-    if (chat.parentId === null) return;
-    const first = messages
-      .slice(chat.inheritedCount)
-      .find((row) => row.role === "user");
-    if (!(first?.metadata as ChatMessageMetadata | null)?.sideDelivery) return;
+    const parentId = sideDeliveryParentIdOf(chat, messages);
+    if (parentId === undefined) return;
+    const parent = chats.getChat(parentId);
+    if (
+      Result.isFailure(parent) ||
+      !canDeliverSideResult(chat, parent.value.chat, messages)
+    )
+      return;
     const question = messages.find(
       (row) => row.id === input.questionId && row.role === "user",
     );
@@ -748,7 +757,7 @@ export const createChatService = (deps: {
     if (content === "") return;
     const long = content !== input.answer.trim();
     const id = sideReceiptId("completed", chat.id, input.answerId);
-    const result = chats.saveSideChatReceipt(chat.parentId, id, {
+    const result = chats.saveSideChatReceipt(parentId, id, {
       sideChat: "completed",
       summary: content,
       questionText:
@@ -761,13 +770,34 @@ export const createChatService = (deps: {
       questionCount: 1,
     });
     if (Result.isFailure(result)) console.warn(result.error);
-    else if (long && result.value) enqueueSummary(chat.parentId, id);
+    else if (long && result.value) enqueueSummary(parentId, id);
   };
 
   const sideReceiptId = (kind: string, chatId: string, messageId: string) =>
     `side-receipt-${createHash("sha256")
       .update(JSON.stringify([kind, chatId, messageId]))
       .digest("hex")}`;
+
+  const recordSideStart = (
+    chat: ChatRow,
+    parentId: string,
+    message: SendInput["message"],
+  ) => {
+    const result = chats.saveSideChatReceipt(
+      parentId,
+      sideReceiptId("started", chat.id, message.id),
+      {
+        sideChat: "started",
+        summary: receiptText(textOf(message.parts), 500) || "添付を含む質問",
+        sourceChatId: chat.id,
+        sourceLabel: chat.branchTitle || chat.title,
+        fromMessageId: message.id,
+        untilMessageId: message.id,
+        questionCount: 1,
+      },
+    );
+    if (Result.isFailure(result)) console.warn(result.error);
+  };
 
   // 再起動時も元の回答を読み直す。削除や分岐先の履歴コピーから別の回答を要約しない。
   const sideAnswer = (
@@ -788,13 +818,7 @@ export const createChatService = (deps: {
     const source = chats.getChat(data.sourceChatId);
     if (Result.isFailure(source)) return;
     const { chat, messages } = source.value;
-    if (
-      chat.parentId !== parentId ||
-      chat.groupId !== parent.value.chat.groupId ||
-      chat.environmentId !== parent.value.chat.environmentId ||
-      chat.taskId !== parent.value.chat.taskId
-    )
-      return;
+    if (!canDeliverSideResult(chat, parent.value.chat, messages)) return;
     const answer = messages.find(
       (m) => m.id === data.untilMessageId && m.role === "assistant",
     );
@@ -1563,6 +1587,7 @@ export const createChatService = (deps: {
     chat: ChatRow,
     input: Omit<SendInput, "chatId">,
     context: WikiContext | undefined,
+    sideDeliveryParentId?: string,
   ): Result.Result<ChatRunner, SendError> => {
     const titled = chat.title === "";
     // 前の質問のあとに取り込んだ分岐の要約（#481）。この質問と一緒に渡す
@@ -1596,6 +1621,9 @@ export const createChatService = (deps: {
             id: input.message.id,
             role: "user",
             parts: input.message.parts,
+            ...(sideDeliveryParentId === undefined
+              ? {}
+              : { metadata: { sideDeliveryParentId } }),
           }),
           Result.map(() => chat),
         ),
@@ -1637,10 +1665,17 @@ export const createChatService = (deps: {
       taskId: string;
       pageId: string;
       environmentWiki?: boolean | undefined;
+      originChatId?: string | undefined;
       cwd: string;
     },
   ): Result.Result<ChatRunner, SendError> => {
     const id = crypto.randomUUID();
+    if (input.originChatId !== undefined) {
+      const parent = chats.getChat(input.originChatId);
+      if (Result.isFailure(parent)) return parent;
+      if (parent.value.chat.taskId !== input.taskId)
+        return Result.fail(new WikiPageUnavailableError());
+    }
     return Result.pipe(
       registry.canStart(id),
       Result.andThen(() =>
@@ -1673,8 +1708,11 @@ export const createChatService = (deps: {
                   page,
                   textOf(input.message.parts),
                 ),
+                input.originChatId,
               ),
               Result.inspect(() => {
+                if (input.originChatId !== undefined)
+                  recordSideStart(chat, input.originChatId, input.message);
                 try {
                   deps.onWikiChatCreated?.(chat);
                 } catch {
@@ -1885,22 +1923,7 @@ export const createChatService = (deps: {
           }),
           Result.inspect(() => {
             if (!input.sideDelivery || created.parentId === null) return;
-            const result = chats.saveSideChatReceipt(
-              created.parentId,
-              sideReceiptId("started", created.id, input.message.id),
-              {
-                sideChat: "started",
-                summary:
-                  receiptText(textOf(input.message.parts), 500) ||
-                  "添付を含む質問",
-                sourceChatId: created.id,
-                sourceLabel: created.branchTitle || created.title,
-                fromMessageId: input.message.id,
-                untilMessageId: input.message.id,
-                questionCount: 1,
-              },
-            );
-            if (Result.isFailure(result)) console.warn(result.error);
+            recordSideStart(created, created.parentId, input.message);
           }),
           Result.andThen(() =>
             startGeneration({

@@ -7,8 +7,11 @@ export const wikiChatIdentity = (
   taskId: string,
   pageId: string,
   chatId?: string,
+  originChatId?: string,
 ) =>
-  chatId === undefined ? `wiki-draft:${taskId}:${pageId}` : `chat:${chatId}`;
+  chatId === undefined
+    ? `wiki-draft:${taskId}:${pageId}${originChatId === undefined ? "" : `:${originChatId}`}`
+    : `chat:${chatId}`;
 
 /** 画面に開いているノートについての会話。分岐を開いていても元の会話 ID を使う。 */
 export const openedWikiChatId = (

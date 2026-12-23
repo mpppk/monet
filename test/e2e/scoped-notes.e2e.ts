@@ -990,7 +990,8 @@ test.describe("「このノートについて質問」の質問先メニュー�
       main
         .locator("[data-assistant-message]")
         .last()
-        .getByLabel("出典 1: Wiki「認証トークン」"),
+        .getByLabel("出典 1: Wiki「認証トークン」")
+        .first(),
     ).toBeVisible();
     await expect(page).toHaveURL(originalUrl);
 

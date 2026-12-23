@@ -7022,6 +7022,7 @@ test("ノートの Q&A は質問だけを並べ、項目ごとに回答と元の
     { times: 1 },
   );
   await popup.getByRole("button", { name: "ノートを作成" }).click();
+  await popup.getByRole("menuitem", { name: "Wikiに作成" }).click();
   try {
     await expect(
       qas.nth(0).locator("[data-wiki-term-pending]", { hasText: "回答の要約" }),
@@ -8052,6 +8053,7 @@ test("Wiki ページの本文の選択範囲から、ページを作ったり引
     { times: 1 },
   );
   await popup.getByRole("button", { name: "ノートを作成" }).click();
+  await popup.getByRole("menuitem", { name: "Wikiに作成" }).click();
   try {
     await expect(
       body.locator("[data-wiki-term-pending]", { hasText: "冪等性キー" }),

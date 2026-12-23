@@ -38,6 +38,7 @@ import {
   questionTextOf,
   quotesOf,
 } from "../chat/quote.ts";
+import { canDeliverSideResult } from "../chat/side-delivery.ts";
 import type { CodexTurnAnchor } from "../provider/codex/turn-anchor.ts";
 import type { PromptCacheObservation } from "../provider/map-stream.ts";
 import type { ProviderPromptCacheObservation } from "../provider/prompt-cache.ts";
@@ -1134,10 +1135,16 @@ export const createChatRepository = (db: Db) => {
           if (
             source === undefined ||
             parent === undefined ||
-            source.parentId !== parentId ||
-            source.groupId !== parent.groupId ||
-            source.taskId !== parent.taskId ||
-            source.environmentId !== parent.environmentId
+            !canDeliverSideResult(
+              source,
+              parent,
+              tx
+                .select()
+                .from(messages)
+                .where(eq(messages.chatId, source.id))
+                .orderBy(asc(messages.seq))
+                .all(),
+            )
           )
             return false;
 

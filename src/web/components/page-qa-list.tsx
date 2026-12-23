@@ -45,7 +45,7 @@ export const PageQaList = ({
 }: {
   api: ApiClient;
   taskId: string;
-  page: Pick<WikiPageDto, "id" | "title">;
+  page: Pick<WikiPageDto, "id" | "title" | "scope">;
   /** サイドチャットで質問・回答があるたびに変わる値。 */
   revision: number;
   /** 質問・回答の選択範囲から、質問・ノートの作成をできるようにする。 */

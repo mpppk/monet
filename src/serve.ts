@@ -41,6 +41,7 @@ import {
   REPLAY_INSTRUCTIONS,
 } from "./chat/evaluation-replay.ts";
 import { createEvaluationRuns } from "./chat/evaluation-runs.ts";
+import { withEvaluationTimeout } from "./chat/evaluation-timeout.ts";
 import { extractSdkMcpToolDefinitions } from "./chat/evaluation-tool-definitions.ts";
 import {
   createQueueDispatcher,
@@ -335,6 +336,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           options: {
             reasoning?: "none" | "low" | "medium" | "high" | "xhigh";
             timeoutMs?: number;
+            abortSignal?: AbortSignal;
             agent?: AgentId;
             providerOptions?: Parameters<
               typeof generateText
@@ -354,9 +356,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ...(options.providerOptions === undefined
               ? {}
               : { providerOptions: options.providerOptions }),
-            ...(options.timeoutMs === undefined
-              ? {}
-              : { abortSignal: AbortSignal.timeout(options.timeoutMs) }),
+            ...(options.abortSignal !== undefined
+              ? { abortSignal: options.abortSignal }
+              : options.timeoutMs === undefined
+                ? {}
+                : { abortSignal: AbortSignal.timeout(options.timeoutMs) }),
           });
           const metadata = result.providerMetadata?.[PROVIDER_NAME] as
             | ClaudeCodeProviderMetadata
@@ -1306,38 +1310,41 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         runs: createEvaluationRuns({
           repository: createEvaluationRunRepository(db),
           followup: async ({ entry, cwd }, sessionId, modelId, question) => {
-            const reply = await generateWithModel(
-              "evaluation-followup",
-              modelId,
-              trialModel(cwd, entry.snapshot, modelId),
-              {
-                agent: "claude-code",
-                timeoutMs: 120000,
-                providerOptions: { [PROVIDER_NAME]: { sessionId } },
-              },
-            )(question);
+            const reply = await withEvaluationTimeout((abortSignal) =>
+              generateWithModel(
+                "evaluation-followup",
+                modelId,
+                trialModel(cwd, entry.snapshot, modelId),
+                {
+                  agent: "claude-code",
+                  abortSignal,
+                  providerOptions: { [PROVIDER_NAME]: { sessionId } },
+                },
+              )(question),
+            );
             return reply.text;
           },
           generate: (entry, cwd, effort) => {
             const calls: EvaluationCall[] = [];
-            const replay = async (model: LanguageModel) => {
-              const output = await generateWithModel(
-                "evaluation-replay",
-                modelId,
-                model,
-                {
-                  agent,
-                  timeoutMs: 120000,
-                  ...(effort && effort !== "default"
-                    ? { reasoning: effort }
-                    : {}),
-                },
-              )(evaluationReplayPrompt(entry));
-              return {
-                ...output,
-                toolCalls: calls.length ? calls : output.toolCalls,
-              };
-            };
+            const replay = (model: LanguageModel) =>
+              withEvaluationTimeout(async (abortSignal) => {
+                const output = await generateWithModel(
+                  "evaluation-replay",
+                  modelId,
+                  model,
+                  {
+                    agent,
+                    abortSignal,
+                    ...(effort && effort !== "default"
+                      ? { reasoning: effort }
+                      : {}),
+                  },
+                )(evaluationReplayPrompt(entry));
+                return {
+                  ...output,
+                  toolCalls: calls.length ? calls : output.toolCalls,
+                };
+              });
             const { agent, model: modelId } = entry.snapshot.context;
             if (agent === "codex") {
               const model = createCodexEvaluationModel(

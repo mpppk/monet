@@ -571,3 +571,76 @@ test("長文の抜粋を残し、再起動後に要約を再開する。失敗�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ノート起点のサイドチャットは別スレッドのまま明示した会話にだけ開始・完了を記録する (#1100)", async () => {
+  const { client, context } = setup();
+  const task = await client.tasks.create({ name: "ノートと会話" });
+  const unrelatedTask = await client.tasks.create({ name: "別タスク" });
+  const parent = await client.chats.create({ taskId: task.id });
+  const other = await client.chats.create({ taskId: task.id });
+  const foreign = await client.chats.create({ taskId: unrelatedTask.id });
+  const page = await client.wiki.create({
+    taskId: task.id,
+    title: "共有資料",
+    body: "資料の内容",
+    aliases: [],
+  });
+  await expect(
+    client.wiki.ask({
+      taskId: task.id,
+      pageId: page.id,
+      originChatId: foreign.id,
+      message: userMessage("別タスクの親は指定できない"),
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  const first = userMessage("ノートについて確認");
+  const { chatId } = await client.wiki.ask({
+    taskId: task.id,
+    pageId: page.id,
+    originChatId: parent.id,
+    message: first,
+  });
+  await drain(await client.chat.reconnect({ chatId }));
+  const receipts = async (id: string) =>
+    (await client.chats.get({ id })).messages.flatMap((message) => {
+      const data = branchSummaryOf(message.parts);
+      return data?.sideChat ? [{ id: message.id, data }] : [];
+    });
+  const source = await client.chats.get({ id: chatId });
+  expect(source.chat.parentId).toBeNull();
+  expect(source.chat.groupId).not.toBe(parent.groupId);
+  await waitFor(async () => (await receipts(parent.id)).length === 2);
+  const [start, result] = await receipts(parent.id);
+  expect(start?.data).toMatchObject({
+    sideChat: "started",
+    sourceChatId: chatId,
+    fromMessageId: first.id,
+  });
+  expect(result?.data).toMatchObject({
+    sideChat: "completed",
+    sourceChatId: chatId,
+    questionText: "ノートについて確認",
+  });
+  expect(await receipts(other.id)).toEqual([]);
+  expect(await receipts(chatId)).toEqual([]);
+  if (!result) throw Error("結果記録がありません");
+  context.chats.saveSideChatReceipt(parent.id, "duplicate", result.data);
+  context.chats.saveSideChatReceipt(other.id, "wrong-parent", result.data);
+  expect(await receipts(parent.id)).toHaveLength(2);
+  expect(await receipts(other.id)).toHaveLength(0);
+  await client.chats.setSideChatReceiptIncluded({
+    id: parent.id,
+    messageId: result.id,
+    includeInContext: false,
+  });
+  expect((await receipts(parent.id))[1]?.data.includeInContext).toBe(false);
+  const independent = await client.wiki.ask({
+    taskId: task.id,
+    pageId: page.id,
+    message: userMessage("独立ノートから質問"),
+  });
+  await drain(await client.chat.reconnect(independent));
+  expect(await receipts(parent.id)).toHaveLength(2);
+  expect(await receipts(other.id)).toHaveLength(0);
+  expect(await receipts(independent.chatId)).toHaveLength(0);
+});
