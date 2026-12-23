@@ -23,6 +23,38 @@ type Settings = { plan?: EvaluationSetRow["plan"] } & Pick<
 >;
 const run = <T>(fn: () => T) =>
   Result.try({ try: fn, catch: (cause) => new DatabaseError({ cause }) });
+const insertSet = (
+  tx: Pick<Db, "insert">,
+  input: Settings & { environmentId: string | null },
+) =>
+  tx
+    .insert(sets)
+    .values({
+      ...input,
+      id: crypto.randomUUID(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .returning()
+    .get();
+
+const sameEnvironmentCases = (
+  tx: Pick<Db, "select">,
+  ids: string[],
+  environmentId: string | null,
+) => {
+  if (!ids.length) return true;
+  const rows = tx
+    .select({ environmentId: cases.environmentId })
+    .from(cases)
+    .where(inArray(cases.id, ids))
+    .all();
+  return (
+    rows.length === ids.length &&
+    rows.every((row) => row.environmentId === environmentId)
+  );
+};
+
 export const createEvaluationSetRepository = (db: Db) => ({
   list: (environmentId: string | null) =>
     run(() => {
@@ -190,17 +222,30 @@ export const createEvaluationSetRepository = (db: Db) => ({
       }),
     ),
   create: (input: Settings & { environmentId: string | null }) =>
+    run(() => insertSet(db, input)),
+  // 同じトランザクションでケースを検証してセットを作成する。失敗時に空セットを残さない。
+  createWithCases: (
+    input: Settings & { environmentId: string | null },
+    caseIds: string[],
+  ) =>
     run(() =>
-      db
-        .insert(sets)
-        .values({
-          ...input,
-          id: crypto.randomUUID(),
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .returning()
-        .get(),
+      db.transaction((tx) => {
+        const ids = [...new Set(caseIds)];
+        if (!sameEnvironmentCases(tx, ids, input.environmentId))
+          return { kind: "invalid" } as const;
+        const row = insertSet(tx, input);
+        if (ids.length)
+          tx.insert(members)
+            .values(
+              ids.map((caseId, index) => ({
+                setId: row.id,
+                caseId,
+                addedAt: new Date(row.createdAt.getTime() + index),
+              })),
+            )
+            .run();
+        return { kind: "created", row } as const;
+      }),
     ),
   update: (id: string, settings: Settings) =>
     run(() =>
@@ -222,15 +267,7 @@ export const createEvaluationSetRepository = (db: Db) => ({
         if (!set) return "missing" as const;
         const ids = [...new Set(caseIds)];
         if (add) {
-          const rows = tx
-            .select({ environmentId: cases.environmentId })
-            .from(cases)
-            .where(inArray(cases.id, ids))
-            .all();
-          if (
-            rows.length !== ids.length ||
-            rows.some((row) => row.environmentId !== set.environmentId)
-          )
+          if (!sameEnvironmentCases(tx, ids, set.environmentId))
             return "invalid" as const;
           tx.insert(members)
             .values(

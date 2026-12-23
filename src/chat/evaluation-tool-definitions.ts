@@ -1,6 +1,7 @@
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { isEvaluationControlTool } from "../task/tool-names.ts";
 import type { EvaluationJson } from "./evaluation-redaction.ts";
 
 export type EvaluationToolDefinition = {
@@ -347,7 +348,7 @@ export const resolveEvaluationToolDefinitions = (snapshot: {
   const names: string[] = [];
   const seen = new Set<string>();
   const addName = (name: string) => {
-    if (!name || seen.has(name)) return;
+    if (!name || seen.has(name) || isEvaluationControlTool(name)) return;
     seen.add(name);
     names.push(name);
   };

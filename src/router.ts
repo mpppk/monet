@@ -39,7 +39,10 @@ import {
 } from "./chat/evaluation-input.ts";
 import { redactEvaluationCredentials } from "./chat/evaluation-redaction.ts";
 import { originalAnswerOf } from "./chat/evaluation-replay.ts";
-import type { EvaluationRuns } from "./chat/evaluation-runs.ts";
+import {
+  EvaluationRunPlanChangedError,
+  type EvaluationRuns,
+} from "./chat/evaluation-runs.ts";
 import {
   MAX_CASE_CHARACTERS,
   selectEvaluationContent,
@@ -417,6 +420,7 @@ export class ChatCwdLockedError extends ErrorFactory({
 }) {}
 
 const ERROR_CODES: OrpcErrorCodeMap = {
+  EvaluationRunPlanChangedError: "CONFLICT",
   CloudThreadError: "BAD_REQUEST",
   AgentUnavailableError: "BAD_REQUEST",
   RelationGraphError: "BAD_REQUEST",
@@ -1106,27 +1110,55 @@ const evaluationJob = async (
     : (environment?.directories[0] ?? cwd);
   return { entry, cwd: directory };
 };
+const groupJobs = async (
+  context: RouterContext,
+  entries: EvaluationCaseRow[],
+) => {
+  const supported = entries.filter((entry) =>
+    supportsEvaluationReplay(entry.snapshot.context.agent),
+  );
+  return Promise.all(supported.map((entry) => evaluationJob(context, entry)));
+};
+const evaluationConfirmation = z.object({
+  fingerprint: z.string().length(64),
+  answerCalls: z.number().int().nonnegative(),
+  judgeCalls: z.number().int().nonnegative(),
+});
 const startGroup = async (
   context: RouterContext,
   entries: EvaluationCaseRow[],
   count: number,
   judge?: EvaluationJudge,
   set?: { id: string; name: string; plan: EvaluationPlan },
+  confirmation?: z.infer<typeof evaluationConfirmation>,
 ) => {
-  const supported = entries.filter((entry) =>
-    supportsEvaluationReplay(entry.snapshot.context.agent),
-  );
-  const jobs = await Promise.all(
-    supported.map((entry) => evaluationJob(context, entry)),
-  );
-  const rows = await unwrapForOrpc(
-    requireEvaluationRuns(context).startMany(jobs, count, judge, set),
+  const jobs = await groupJobs(context, entries);
+  const runs = requireEvaluationRuns(context);
+  const planned = await unwrapForOrpc(
+    runs.previewMany(jobs, count, judge, set),
     ERROR_CODES,
   );
+  if (
+    confirmation &&
+    (confirmation.fingerprint !== planned.fingerprint ||
+      confirmation.answerCalls !== planned.answerCalls ||
+      confirmation.judgeCalls !== planned.judgeCalls)
+  )
+    throw new ORPCError("CONFLICT", {
+      message: new EvaluationRunPlanChangedError().message,
+    });
+  const rows = await unwrapForOrpc(
+    runs.startMany(jobs, count, judge, set, planned.fingerprint),
+    ERROR_CODES,
+  );
+  const answerCalls = rows.length * planned.attemptsPerCase;
   return {
     started: rows.length,
     busy: jobs.length - rows.length,
     unsupported: entries.length - jobs.length,
+    batchId: rows[0]?.batchId ?? null,
+    answerCalls,
+    judgeCalls: answerCalls * planned.judgeCallsPerAttempt,
   };
 };
 
@@ -1745,6 +1777,33 @@ const setCasesProcedure = (add: boolean) =>
         });
       return { id: input.id };
     });
+const setRunInput = setIdInput.extend({ failedOnly: z.boolean().optional() });
+const evaluationSetRunInput = async (
+  context: RouterContext,
+  input: z.infer<typeof setRunInput>,
+) => {
+  const set = await unwrapForOrpc(
+    evaluationServices(context).repository.sets.get(input.id),
+    ERROR_CODES,
+  );
+  if (!set)
+    throw new ORPCError("NOT_FOUND", { message: "評価セットがありません。" });
+  const failed = input.failedOnly
+    ? new Set(
+        await unwrapForOrpc(
+          requireEvaluationRuns(context).failed(input.id),
+          ERROR_CODES,
+        ),
+      )
+    : undefined;
+  return {
+    entries: set.entries.filter((entry) => !failed || failed.has(entry.id)),
+    count: set.defaultRepeat,
+    judge: { judgeAgent: set.judgeAgent, judgeModel: set.judgeModel },
+    set: { id: set.id, name: set.name, plan: set.plan },
+  };
+};
+
 const evaluationSetsRouter = {
   exportBundle: base
     .input(setIdInput.extend({ environmentId: z.string().nullable() }))
@@ -1816,17 +1875,31 @@ const evaluationSetsRouter = {
       z.object({
         environmentId: z.string().nullable(),
         settings: evaluationSetSettings,
+        caseIds: z.array(z.string().min(1)).max(1000).default([]),
       }),
     )
-    .handler(({ context, input }) =>
-      unwrapForOrpc(
-        evaluationServices(context).repository.sets.create({
-          ...input.settings,
-          environmentId: input.environmentId,
-        }),
+    .handler(async ({ context, input }) => {
+      if (input.environmentId !== null)
+        await unwrapForOrpc(
+          context.environments.getEnvironment(input.environmentId),
+          ERROR_CODES,
+        );
+      const result = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.createWithCases(
+          {
+            ...input.settings,
+            environmentId: input.environmentId,
+          },
+          input.caseIds,
+        ),
         ERROR_CODES,
-      ),
-    ),
+      );
+      if (result.kind === "invalid")
+        throw new ORPCError("BAD_REQUEST", {
+          message: "同じ環境の評価ケースだけを選択してください。",
+        });
+      return result.row;
+    }),
   update: base
     .input(setIdInput.extend({ settings: evaluationSetSettings }))
     .handler(async ({ context, input }) => {
@@ -1862,31 +1935,39 @@ const evaluationSetsRouter = {
         ERROR_CODES,
       ),
     ),
+  previewRun: base.input(setRunInput).handler(async ({ context, input }) => {
+    const { entries, count, judge, set } = await evaluationSetRunInput(
+      context,
+      input,
+    );
+    const jobs = await groupJobs(context, entries);
+    const planned = await unwrapForOrpc(
+      requireEvaluationRuns(context).previewMany(jobs, count, judge, set),
+      ERROR_CODES,
+    );
+    return {
+      ...planned,
+      setId: set.id,
+      setName: set.name,
+      unsupported: entries.length - jobs.length,
+    };
+  }),
   run: base
-    .input(setIdInput.extend({ failedOnly: z.boolean().optional() }))
+    .input(
+      setRunInput.extend({ confirmation: evaluationConfirmation.optional() }),
+    )
     .handler(async ({ context, input }) => {
-      const set = await unwrapForOrpc(
-        evaluationServices(context).repository.sets.get(input.id),
-        ERROR_CODES,
+      const { entries, count, judge, set } = await evaluationSetRunInput(
+        context,
+        input,
       );
-      if (!set)
-        throw new ORPCError("NOT_FOUND", {
-          message: "評価セットがありません。",
-        });
-      const failed = input.failedOnly
-        ? new Set(
-            await unwrapForOrpc(
-              requireEvaluationRuns(context).failed(input.id),
-              ERROR_CODES,
-            ),
-          )
-        : undefined;
       return startGroup(
         context,
-        set.entries.filter((e) => !failed || failed.has(e.id)),
-        set.defaultRepeat,
-        { judgeAgent: set.judgeAgent, judgeModel: set.judgeModel },
-        { id: set.id, name: set.name, plan: set.plan },
+        entries,
+        count,
+        judge,
+        set,
+        input.confirmation,
       );
     }),
 };

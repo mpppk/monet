@@ -1,10 +1,14 @@
+import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
+import { ErrorFactory } from "@praha/error-factory";
+import type { DatabaseError } from "../db/chat-repository.ts";
 import type { EvaluationRunRepository } from "../db/evaluation-run-repository.ts";
 import type {
   EvaluationCandidate,
   EvaluationCaseRow,
   EvaluationJudge,
   EvaluationPlan,
+  evaluationRuns,
 } from "../db/schema.ts";
 import {
   checkRequiredTools,
@@ -38,6 +42,17 @@ function isUsageLimit(error: unknown) {
   return false;
 }
 type Job = { entry: EvaluationCaseRow; cwd: string };
+type RunSet = { id: string; name: string; plan?: EvaluationPlan };
+const defaultJudge: EvaluationJudge = {
+  judgeAgent: "claude-code",
+  judgeModel: EVALUATION_JUDGE_MODEL,
+};
+
+export class EvaluationRunPlanChangedError extends ErrorFactory({
+  name: "EvaluationRunPlanChangedError",
+  message: "評価の実行内容が変わりました。呼び出し回数を確認し直してください。",
+}) {}
+
 export const createEvaluationRuns = ({
   repository,
   generate,
@@ -61,14 +76,11 @@ export const createEvaluationRuns = ({
   const recovered = repository.recover();
   if (Result.isFailure(recovered)) throw recovered.error;
   let pending = Promise.resolve();
-  const startMany = (
+  const prepare = (
     jobs: Job[],
     requested: number,
-    settings: EvaluationJudge = {
-      judgeAgent: "claude-code",
-      judgeModel: EVALUATION_JUDGE_MODEL,
-    },
-    set?: { id: string; name: string; plan?: EvaluationPlan },
+    settings: EvaluationJudge,
+    set?: RunSet,
   ) => {
     const candidates = set?.plan?.candidates ?? [];
     const ids = set?.plan?.evaluatorIds ?? [];
@@ -81,6 +93,69 @@ export const createEvaluationRuns = ({
           active.push({ id, version, config });
     }
     const count = requested * Math.max(1, candidates.length);
+    const judgeCallsPerAttempt =
+      1 + active.filter((item) => item.config.rule.kind === "judge").length;
+    const answerCalls = jobs.length * count;
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          jobs: jobs.map(({ entry, cwd }) => ({
+            id: entry.id,
+            revision: entry.updatedAt,
+            cwd,
+            agent: entry.snapshot.context.agent,
+            model: entry.snapshot.context.model,
+          })),
+          requested,
+          settings,
+          set,
+          active,
+        }),
+      )
+      .digest("hex");
+    return Result.succeed({
+      active,
+      candidates,
+      count,
+      summary: {
+        fingerprint,
+        caseCount: jobs.length,
+        attemptsPerCase: count,
+        answerCalls,
+        judgeCalls: answerCalls * judgeCallsPerAttempt,
+        judgeCallsPerAttempt,
+      },
+    });
+  };
+  const previewMany = (
+    jobs: Job[],
+    requested: number,
+    settings: EvaluationJudge = defaultJudge,
+    set?: RunSet,
+  ) => {
+    const prepared = prepare(jobs, requested, settings, set);
+    return Result.isFailure(prepared)
+      ? Result.fail(prepared.error)
+      : Result.succeed(prepared.value.summary);
+  };
+  const startMany = (
+    jobs: Job[],
+    requested: number,
+    settings: EvaluationJudge = defaultJudge,
+    set?: RunSet,
+    fingerprint?: string,
+  ): Result.Result<
+    (typeof evaluationRuns.$inferSelect)[],
+    DatabaseError | EvaluationRunPlanChangedError
+  > => {
+    const prepared = prepare(jobs, requested, settings, set);
+    if (Result.isFailure(prepared)) return Result.fail(prepared.error);
+    if (
+      fingerprint !== undefined &&
+      fingerprint !== prepared.value.summary.fingerprint
+    )
+      return Result.fail(new EvaluationRunPlanChangedError());
+    const { active, candidates, count } = prepared.value;
     const result = repository.reserve(
       jobs.map((job) => job.entry),
       {
@@ -299,13 +374,17 @@ export const createEvaluationRuns = ({
     trialDetails: repository.trialDetails,
     batch: repository.batch,
     failed: repository.failed,
+    previewMany,
     startMany,
     start: (
       entry: EvaluationCaseRow,
       cwd: string,
       requested: number,
       settings?: EvaluationJudge,
-    ) => {
+    ): Result.Result<
+      typeof evaluationRuns.$inferSelect | undefined,
+      DatabaseError | EvaluationRunPlanChangedError
+    > => {
       const result = startMany([{ entry, cwd }], requested, settings);
       return Result.isFailure(result)
         ? result
