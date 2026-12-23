@@ -219,10 +219,13 @@ test("評価セットの所属、環境の境界、採点設定と実行履歴�
         defaultRepeat: 2,
       },
     });
-    expect(await sets.run({ id })).toEqual({
+    expect(await sets.run({ id })).toMatchObject({
       started: 1,
       busy: 0,
       unsupported: 0,
+      batchId: expect.any(String),
+      answerCalls: 2,
+      judgeCalls: 2,
     });
     await waitFor(() => Result.unwrap(runs.list(a.id))[0]?.status === "done");
     expect(judges).toEqual(["codex/test-model", "codex/test-model"]);
