@@ -159,6 +159,10 @@ export const SideChat = ({
   | "onOpenWikiPane"
   | "onWikiPageCreated"
   | "onLocateQuoteElsewhere"
+  | "onOpenSideBranch"
+  | "quoteFocus"
+  | "onQuoteFocusResult"
+  | "sideQuoteOrigins"
   | "taskWikiId"
   | "relatedLinkPatterns"
   | "wikiRevision"
@@ -353,6 +357,8 @@ export const SideChat = ({
     composerFocusRequest,
   ]);
 
+  const [branchRevision, setBranchRevision] = useState(0);
+  const [groupBranches, setGroupBranches] = useState<ChatDto[]>([]);
   const receiptParentId =
     conversation?.messages
       .slice(conversation.chat.inheritedCount)
@@ -360,6 +366,7 @@ export const SideChat = ({
       ?.sideDeliveryParentId ??
     (conversation == null ? wiki?.originChatId : undefined);
   const sideActivity = () => {
+    setBranchRevision((revision) => revision + 1);
     if (receiptParentId !== undefined) notifyChatUpdated(receiptParentId);
     return callbacks.onActivity?.();
   };
@@ -389,6 +396,42 @@ export const SideChat = ({
 
   // 開いている会話を伝える（新しい回答の印を外す。#234）
   const conversationId = conversation?.chat.id;
+  // A side conversation has its own group, which can differ from the main conversation.
+  // Refresh on activity and external group updates to show child branch state and fork points.
+  const groupUpdatedAt = liveConversation?.updatedAt;
+  const groupRevision = callbacks.wikiRevision;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh on activity or a changed live conversation.
+  useEffect(() => {
+    if (conversationId === undefined) return;
+    let active = true;
+    const load = async () => {
+      try {
+        const items = await api.chats.group({ id: conversationId });
+        if (active) setGroupBranches(items);
+      } catch {
+        // Keep the previous group on transient errors.
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [api, conversationId, groupUpdatedAt, groupRevision, branchRevision]);
+  const visibleBranches = groupBranches.filter(
+    (branch) => branch.groupId === conversation?.chat.groupId,
+  );
+  const currentBranch =
+    liveConversation?.id === conversationId
+      ? liveConversation
+      : (visibleBranches.find((branch) => branch.id === conversationId) ??
+        conversation?.chat);
+  const branches =
+    currentBranch === undefined
+      ? visibleBranches
+      : [
+          ...visibleBranches.filter((branch) => branch.id !== currentBranch.id),
+          currentBranch,
+        ];
   // 引用や参照資料のパートは含めず、入力された質問だけを経路の名前にする。
   const question =
     wiki === undefined
@@ -559,9 +602,7 @@ export const SideChat = ({
           key={conversation.chat.id}
           api={api}
           chat={conversation.chat}
-          {...(liveConversation?.id === conversation.chat.id
-            ? { branches: [liveConversation] }
-            : {})}
+          branches={branches}
           // 既存の会話を選ぶだけなら、今のカラムで切り替える。
           onSelectBranch={(id) => {
             setSubmittedId(id);
@@ -599,6 +640,7 @@ export const SideChat = ({
                 onClearQuote: clearWikiQuote,
               })}
           {...callbacks}
+          onOpenSideBranch={callbacks.onOpenSideBranch ?? onBranchCreated}
           onActivity={sideActivity}
         />
       ) : conversation === undefined ? (
@@ -997,14 +1039,26 @@ export const ChatWorkspace = ({
     missed: boolean;
     /** 引用元を示そうとしたサイドチャットのカラム。 */
     columnKey: string;
+    targetKey: string;
   }>();
   const locateInMain = (
     quote: AnswerQuote,
     chat: ChatDto,
     columnKey: string,
   ) => {
-    // 狭い画面では 1 列ずつ表示するので、メインまで戻ってから示す
-    if (isNarrow()) stack.backToMain();
+    // 引用した会話の直接の親を優先する。すでに開いている親カラムを置き換えない。
+    const parentColumn =
+      chat.parentId === null || chat.parentId === mainChatId
+        ? undefined
+        : [...stack.all, ...stack.closed].find(
+            (column) =>
+              column.conversationId === chat.parentId ||
+              sideChats[column.key] === chat.parentId ||
+              column.identities.includes(`chat:${chat.parentId}`),
+          );
+    const targetKey = parentColumn?.key ?? MAIN_COLUMN;
+    if (parentColumn !== undefined) stack.switchToPath(parentColumn.key);
+    else if (isNarrow()) stack.backToMain();
     setQuoteFocus({
       quote,
       chatId: chat.id,
@@ -1012,6 +1066,7 @@ export const ChatWorkspace = ({
       nonce: Math.random(),
       missed: false,
       columnKey,
+      targetKey,
     });
   };
   const quoteFocusRef = useRef(quoteFocus);
@@ -1025,6 +1080,7 @@ export const ChatWorkspace = ({
     }
     // 狭い画面（メインに戻った）で見つからなければ、引用元の会話をメインで開く
     if (
+      current.targetKey === MAIN_COLUMN &&
       isNarrow() &&
       current.parentId !== null &&
       props.onSelectBranch !== undefined
@@ -1284,23 +1340,30 @@ export const ChatWorkspace = ({
    * メインから引用して開いたサイドチャットの、紫の破線の起点（#267）。メインのチャットが、
    * 破線をカラムと同じ色で強調する（選択範囲から開いて質問を送った後も、その破線を強調する）。
    */
-  const sideQuoteOrigins = columns.flatMap((column, position) => {
-    if (column.kind !== "branch" || column.parent !== MAIN_COLUMN) return [];
-    const { origin } = column;
-    if (origin?.kind === "sideQuote") {
-      return [{ chatId: origin.chatId, color: originColorOf(position) }];
-    }
-    if (origin?.kind === "range" && column.request.draft !== undefined) {
-      return [
-        {
-          chatId:
-            sideChats[column.key] ?? column.conversationId ?? column.request.id,
-          color: originColorOf(position),
-        },
-      ];
-    }
-    return [];
-  });
+  const quoteOriginsFor = (parentKey: string) =>
+    columns.flatMap((column, position) => {
+      if (column.kind === "page" || column.parent !== parentKey) return [];
+      const { origin } = column;
+      if (origin?.kind === "sideQuote") {
+        return [{ chatId: origin.chatId, color: originColorOf(position) }];
+      }
+      if (
+        column.kind === "branch" &&
+        origin?.kind === "range" &&
+        column.request.draft !== undefined
+      ) {
+        return [
+          {
+            chatId:
+              sideChats[column.key] ??
+              column.conversationId ??
+              column.request.id,
+            color: originColorOf(position),
+          },
+        ];
+      }
+      return [];
+    });
   const liveChat =
     props.branches?.find((branch) => branch.id === props.chat.id) ?? props.chat;
 
@@ -1475,6 +1538,48 @@ export const ChatWorkspace = ({
             onLocateQuoteElsewhere={(quote, chat) =>
               locateInMain(quote, chat, column.key)
             }
+            sideQuoteOrigins={quoteOriginsFor(column.key)}
+            quoteFocus={
+              quoteFocus?.targetKey === column.key && !quoteFocus.missed
+                ? quoteFocus
+                : undefined
+            }
+            onQuoteFocusResult={onQuoteFocusResult}
+            onOpenSideBranch={(id, origin) => {
+              if (id === mainChatId) {
+                stack.backToMain(true);
+                return;
+              }
+              const existing = [...stack.all, ...stack.closed].find(
+                (item) =>
+                  item.conversationId === id ||
+                  (item.conversationId === undefined &&
+                    item.identities.includes(`chat:${id}`)),
+              );
+              if (
+                existing &&
+                !columns.some((item) => item.key === existing.key)
+              ) {
+                stack.switchToPath(existing.key);
+                return;
+              }
+              if (column.kind === "wiki") {
+                open(
+                  [`chat:${id}`],
+                  {
+                    kind: "wiki",
+                    request: {
+                      ...column.request,
+                      chatId: id,
+                      quote: undefined,
+                    },
+                    openedFromChatId: originChatIdOf(column.key),
+                  },
+                  column.key,
+                  { origin },
+                );
+              } else openBranch({ kind: "branch", id }, column.key, origin);
+            }}
             quoteNotice={
               quoteFocus?.missed === true && quoteFocus.columnKey === column.key
                 ? {
@@ -2018,7 +2123,7 @@ export const ChatWorkspace = ({
                   onOpenSideBranch={(id, origin) =>
                     openBranch({ kind: "branch", id }, MAIN_COLUMN, origin)
                   }
-                  sideQuoteOrigins={sideQuoteOrigins}
+                  sideQuoteOrigins={quoteOriginsFor(MAIN_COLUMN)}
                   onOpenWikiPane={(taskId, pageId, origin) =>
                     openWikiPane(taskId, pageId, MAIN_COLUMN, {
                       transient: true,
@@ -2038,7 +2143,11 @@ export const ChatWorkspace = ({
                       fromDetails: true,
                     })
                   }
-                  quoteFocus={quoteFocus}
+                  quoteFocus={
+                    quoteFocus?.targetKey === MAIN_COLUMN && !quoteFocus.missed
+                      ? quoteFocus
+                      : undefined
+                  }
                   onQuoteFocusResult={onQuoteFocusResult}
                 />
               )}

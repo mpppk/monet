@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { useColumnData } from "../lib/column-memory.ts";
+import { originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import {
   appendQuotePairDraft,
@@ -32,6 +33,7 @@ import {
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
 import type { ChatGroup, ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { useSideQuoteNavigation } from "../lib/side-quote-navigation.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { unreadBranchOf } from "../lib/unread.ts";
 import {
@@ -157,6 +159,7 @@ export const TaskOverview = ({
   /** アーカイブしたタスクを復元する（#241）。失敗したら reject する。 */
   onRestore: () => Promise<void>;
 }) => {
+  const sideQuoteNavigation = useSideQuoteNavigation();
   /** 「新しいスレッド」の入力欄を開いているか（#371。送るまで会話は作らない）。 */
   // 書きかけの下書きがあれば、入力欄を開いたまま出す（#490）
   const [composing, setComposing] = useState(() =>
@@ -635,6 +638,72 @@ export const TaskOverview = ({
                   onRememberConversation={(id) =>
                     stack.rememberConversation(column.key, id)
                   }
+                  sideQuoteOrigins={stack.columns.flatMap((item, index) =>
+                    item.parent === column.key &&
+                    item.origin?.kind === "sideQuote"
+                      ? [
+                          {
+                            chatId: item.origin.chatId,
+                            color: originColorOf(index),
+                          },
+                        ]
+                      : [],
+                  )}
+                  quoteFocus={sideQuoteNavigation.focusFor(column.key)}
+                  onQuoteFocusResult={sideQuoteNavigation.onResult}
+                  onLocateQuoteElsewhere={(quote, source) => {
+                    const parentId = source.parentId;
+                    if (parentId === null) return;
+                    const existing = [...stack.all, ...stack.closed].find(
+                      (item) =>
+                        item.conversationId === parentId ||
+                        item.identities.includes(`chat:${parentId}`) ||
+                        (item.kind === "chat" && item.chatId === parentId),
+                    );
+                    const key =
+                      existing?.key ??
+                      stack.open(
+                        [wikiChatIdentity(task.id, column.pageId, parentId)],
+                        {
+                          kind: "chat",
+                          pageId: column.pageId,
+                          chatId: parentId,
+                          environmentWiki: column.environmentWiki,
+                          title: column.title,
+                        },
+                        MAIN_COLUMN,
+                        { origin: null },
+                      );
+                    if (existing) stack.switchToPath(existing.key);
+                    sideQuoteNavigation.focus(key, quote, source.id);
+                  }}
+                  onOpenSideBranch={(id, origin) => {
+                    const existing = [...stack.all, ...stack.closed].find(
+                      (item) =>
+                        item.conversationId === id ||
+                        (item.conversationId === undefined &&
+                          item.identities.includes(`chat:${id}`)),
+                    );
+                    if (
+                      existing &&
+                      !stack.columns.some((item) => item.key === existing.key)
+                    ) {
+                      stack.switchToPath(existing.key);
+                      return;
+                    }
+                    stack.open(
+                      [wikiChatIdentity(task.id, column.pageId, id)],
+                      {
+                        kind: "chat",
+                        pageId: column.pageId,
+                        chatId: id,
+                        environmentWiki: column.environmentWiki,
+                        title: column.title,
+                      },
+                      column.key,
+                      { origin },
+                    );
+                  }}
                   onBranchCreated={(id) =>
                     stack.open(
                       [wikiChatIdentity(task.id, column.pageId, id)],

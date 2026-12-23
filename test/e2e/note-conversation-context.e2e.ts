@@ -210,3 +210,140 @@ test("スレッド限定ノートをサイドから開いた引用質問は、�
     side(page).last().locator("[data-assistant-message]").last(),
   ).toContainText("実際の起点で質問");
 });
+
+test("独立ノートのサイドから子サイドへ分岐し、引用元を実際の親カラムで表示できる (#1101)", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const task = await rpc(page, "tasks/create", { name: "子サイド引用確認" });
+  const note = await rpc(page, "wiki/create", {
+    taskId: task.id,
+    title: "親ノート",
+    aliases: [],
+    body: "資料",
+  });
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=e2e-token`);
+  await page.getByRole("heading", { name: "親ノート", exact: true }).waitFor();
+  await askNew(page.locator("body"));
+  const first = side(page).first();
+  const input = first.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("親側の回答を確認");
+  await input.press("Enter");
+  const answer = first.locator("[data-assistant-message]").last();
+  await expect(answer).toContainText("親側の回答を確認");
+  await expect(
+    first.getByRole("button", { name: "送信", exact: true }),
+  ).toBeVisible();
+  await answer
+    .locator("p")
+    .first()
+    .evaluate((el) => {
+      const range = el.ownerDocument.createRange();
+      range.selectNodeContents(el);
+      el.ownerDocument.getSelection()?.removeAllRanges();
+      el.ownerDocument.getSelection()?.addRange(range);
+    });
+  await first
+    .getByRole("toolbar", { name: "選択範囲の操作" })
+    .getByRole("button", { name: "質問", exact: true })
+    .click();
+  await first.getByRole("menuitem", { name: "別の会話に分岐して質問" }).click();
+  await input.fill("子の引用質問");
+  await input.press("Enter");
+  await expect(side(page)).toHaveCount(2);
+  const child = side(page).last();
+  await expect(child.locator("[data-assistant-message]").last()).toContainText(
+    "子の引用質問",
+  );
+  await expect(
+    first.getByRole("region", { name: "サイドチャットの結果" }),
+  ).toContainText("子の引用質問");
+  await child.getByRole("button", { name: "引用元を表示" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const ranges = [...(CSS.highlights.get("monet-quote-focus") ?? [])];
+        return ranges.map((range) => ({
+          text: range.toString(),
+          inParent:
+            range.startContainer.parentElement?.closest(
+              'aside[aria-label="サイドチャット"]',
+            ) === document.querySelector('aside[aria-label="サイドチャット"]'),
+        }));
+      }),
+    )
+    .toEqual([
+      { text: expect.stringContaining("親側の回答を確認"), inParent: true },
+    ]);
+  await expect(side(page)).toHaveCount(2);
+  await expect(first.locator("[data-assistant-message]").last()).toContainText(
+    "親側の回答を確認",
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...(CSS.highlights.get("monet-side-quote") ?? [])].map((range) =>
+          range.toString(),
+        ),
+      ),
+    )
+    .toEqual(
+      expect.arrayContaining([expect.stringContaining("親側の回答を確認")]),
+    );
+  await page.screenshot({ path: info.outputPath("note-child-quote.png") });
+});
+
+test("生成中のサイドから完了済み回答を起点に子へ送信でき、現在地を保つ (#1101)", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const root = await rpc(page, "chats/create", {});
+  await page.goto(`/c/${root.id}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const initial = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await initial.fill("親の質問");
+  await initial.press("Enter");
+  await expect(main.getByText("了解: 親の質問", { exact: true })).toBeVisible();
+  await expect(
+    main.getByRole("button", { name: "送信", exact: true }),
+  ).toBeVisible();
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  await input.fill("サイドの初回質問");
+  await input.press("ControlOrMeta+Enter");
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const parent = side.first();
+  const parentInput = parent.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await expect(
+    parent.getByText("了解: サイドの初回質問", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    parent.getByRole("button", { name: "送信", exact: true }),
+  ).toBeVisible();
+  await parentInput.fill("じっくり数えて");
+  await parentInput.press("Enter");
+  const stop = parent.getByRole("button", { name: "停止" });
+  await expect(stop).toBeVisible();
+  await parentInput.fill("子サイドへの質問");
+  await parentInput.press("ControlOrMeta+Enter");
+  await expect(side).toHaveCount(2);
+  await expect(
+    side.last().getByText("了解: 子サイドへの質問", { exact: true }),
+  ).toBeVisible();
+  await expect(stop).toBeVisible();
+  await parentInput.fill("別の子サイドの下書き");
+  await expect(parentInput).toHaveValue("別の子サイドの下書き");
+  await expect(
+    parent.getByText("了解: 子サイドへの質問", { exact: true }),
+  ).toHaveCount(0);
+  await page.screenshot({
+    path: info.outputPath("side-during-generation.png"),
+  });
+  await stop.click();
+});
