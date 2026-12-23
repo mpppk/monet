@@ -226,7 +226,7 @@ describe("Codex Fast モード UI", () => {
   });
 });
 
-test("Claude FastはSDKの対応と解決モデルを明示した場合のみ、費用の警告とともに表示する", () => {
+test("Claude FastはSDKの対応と解決モデルを明示した場合のみ、費用の説明をtitleに表示する", () => {
   const aliases: ModelInfo[] = [
     {
       value: "opus",
@@ -261,7 +261,10 @@ test("Claude FastはSDKの対応と解決モデルを明示した場合のみ、
       />,
     );
   expect(render("opus", false)).toContain('aria-checked="false"');
-  expect(render("opus", false)).toContain("通常枠外の追加クレジット");
+  expect(render("opus", false)).not.toContain("通常枠外の追加クレジット");
+  expect(render("opus", false)).toContain(
+    'title="Claude Fast: 通常利用枠とは別の追加クレジットを消費します"',
+  );
   expect(render("opus", true)).toContain('aria-checked="true"');
   for (const model of ["default", "sonnet", "unknown", "missing"]) {
     expect(render(model, true)).not.toContain('aria-label="Fast モード"');
