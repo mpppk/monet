@@ -115,13 +115,16 @@ import {
   quoteHighlightName,
 } from "../lib/column-origin.ts";
 import {
+  branchComposerDraftKey,
   branchQuoteDraftTarget,
   chatDraftKey,
   DRAFT_STORAGE_PREFIX,
+  loadDraftNoteRef,
   loadQuotePairs,
   QUOTE_PAIR_ADDED,
   QUOTE_PAIRS_CHANGED,
   quoteBatchDraftKey,
+  saveDraftNoteRef,
   saveQuotePairs,
 } from "../lib/composer-drafts.ts";
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
@@ -2190,7 +2193,16 @@ export const ChatView = ({
       queueState.items.some((item) => item.status !== "held"));
 
   /** 「ここから分岐」で選んだ回答（HEAD）。送信すると新しい会話を作る。取り消すと元に戻る。 */
-  const [branchFrom, setBranchFrom] = useState<string>();
+  const [restoredNoteRef] = useState(() => loadDraftNoteRef(chat.id));
+  const [branchFrom, setBranchFrom] = useState<string | undefined>(() =>
+    initialMessages.some(
+      (message) =>
+        message.id === restoredNoteRef?.branchFrom &&
+        message.role === "assistant",
+    )
+      ? restoredNoteRef?.branchFrom
+      : undefined,
+  );
   /**
    * 生成中に「ここから分岐」で選んだか（#423）。HEAD と生成中の回答はそのまま見せ、
    * 送ると選んだ回答から分岐した会話をサイドチャットで生成する。入力中に生成が終わっても変えない。
@@ -2263,7 +2275,21 @@ export const ChatView = ({
       pendingQuote === undefined &&
       quotePairs.length > 0);
   /** ノートから「元のチャットに追加」「元のチャットから分岐」で添えた参照ノート（#557）。 */
-  const [pendingNoteRef, setPendingNoteRef] = useState<NoteRefData>();
+  const [pendingNoteRef, updatePendingNoteRef] = useState<
+    NoteRefData | undefined
+  >(restoredNoteRef?.note);
+  const setPendingNoteRef = (note: NoteRefData | undefined) => {
+    if (note === undefined) saveDraftNoteRef(chat.id, undefined);
+    updatePendingNoteRef(note);
+  };
+  useEffect(() => {
+    saveDraftNoteRef(
+      chat.id,
+      pendingNoteRef === undefined
+        ? undefined
+        : { note: pendingNoteRef, branchFrom },
+    );
+  }, [chat.id, pendingNoteRef, branchFrom]);
   const transcript = useRef<HTMLDivElement>(null);
   // 回答の選択範囲は、どの会話でも引用して質問できる（#222）
   const popupDocument = useColumnDocument();
@@ -2833,6 +2859,26 @@ export const ChatView = ({
     return branchId !== undefined;
   };
 
+  const sendAccepted = async (
+    id: string,
+    parts: ChatUIMessage["parts"],
+  ): Promise<boolean> => {
+    markComposing(chat.id);
+    const accepted = await new Promise<boolean>((resolve) => {
+      batchAcceptance.current = { id, accept: () => resolve(true) };
+      void sendMessage({ id, parts }).then(
+        () => resolve(false),
+        () => resolve(false),
+      );
+    });
+    if (accepted) return true;
+    // 受理前に通信が途切れた場合も、既に保存された発話なら重複送信しない。
+    const latest = await api.chats.get({ id: chat.id }).catch(() => undefined);
+    if (latest?.messages.some((message) => message.id === id)) return true;
+    if (latest !== undefined) setMessages(latest.messages as ChatUIMessage[]);
+    return false;
+  };
+
   /** 受理されたときだけ下書きを移す。予約はサーバ側に保存できた時点で受理扱い。 */
   const submitQuoteBatch = async (
     mode: "send" | "queue" | "now" | "branch" | "inlineBranch",
@@ -2872,31 +2918,8 @@ export const ChatView = ({
         const branchId = await sendPartsToBranch(parts, { selectBranch: true });
         if (branchId === undefined) return false;
       } else if (mode === "send") {
-        markComposing(chat.id);
-        // useChat の完了 Promise はエラーでも resolve する。API が受理したことを別に確認する。
-        const accepted = await new Promise<boolean>((resolve) => {
-          batchAcceptance.current = { id, accept: () => resolve(true) };
-          void sendMessage({ id, parts }).then(
-            () => resolve(false),
-            () => resolve(false),
-          );
-        });
-        if (!accepted) {
-          const latest = await api.chats
-            .get({ id: chat.id })
-            .catch(() => undefined);
-          if (
-            latest === undefined ||
-            !latest.messages.some((message) => message.id === id)
-          ) {
-            // 失敗時の楽観的な質問を画面から除き、ペアの下書きは残す。
-            if (latest !== undefined)
-              setMessages(latest.messages as ChatUIMessage[]);
-            throw new Error(
-              "質問を送信できませんでした。下書きは残っています。",
-            );
-          }
-        }
+        if (!(await sendAccepted(id, parts)))
+          throw new Error("質問を送信できませんでした。下書きは残っています。");
       } else {
         if (mode === "now") markInterruptedAnswer();
         const input = {
@@ -2946,18 +2969,21 @@ export const ChatView = ({
     }
   };
 
-  const enqueue = (text: string, images: ImageAttachment[]) => {
+  const enqueue = async (text: string, images: ImageAttachment[]) => {
     if (batchActive) return submitQuoteBatch("queue", images);
     requestNotificationPermission();
     const parts = partsOf(text, images);
-    quoteSent();
-    void queueAction(async () => {
+    let accepted = false;
+    await queueAction(async () => {
       const { id } = await api.queue.add({
         chatId: chat.id,
         message: { id: crypto.randomUUID(), role: "user", parts },
       });
       queue.track(id);
+      accepted = true;
     });
+    if (accepted) quoteSent();
+    return accepted;
   };
 
   const markInterruptedAnswer = () => {
@@ -2968,20 +2994,22 @@ export const ChatView = ({
   };
 
   /** 予約にせず、すぐに送る（#444）。生成中ならサーバが今の回答を止めて、先に送る。 */
-  const sendNow = (text: string, images: ImageAttachment[]) => {
+  const sendNow = async (text: string, images: ImageAttachment[]) => {
     if (batchActive) return submitQuoteBatch("now", images);
     requestNotificationPermission();
     const parts = partsOf(text, images);
-    quoteSent();
-    // 止める回答は、停止したときと同じく作業の経過を畳まない（#300）
-    markInterruptedAnswer();
-    void queueAction(async () => {
+    let accepted = false;
+    await queueAction(async () => {
       const { id } = await api.queue.sendNow({
         chatId: chat.id,
         message: { id: crypto.randomUUID(), role: "user", parts },
       });
+      markInterruptedAnswer();
       queue.track(id);
+      accepted = true;
     });
+    if (accepted) quoteSent();
+    return accepted;
   };
 
   /** 現在のタイトルが URL で始まるときだけ、推奨アクションにタイトル更新を出す（#818）。 */
@@ -3049,28 +3077,46 @@ export const ChatView = ({
     await queue.refresh();
   };
 
-  const submit = (text: string, images: ImageAttachment[]) => {
+  const submit = async (
+    text: string,
+    images: ImageAttachment[],
+  ): Promise<boolean> => {
     if (batchActive)
       return submitQuoteBatch(
         branchBatchActive ? "inlineBranch" : "send",
         images,
       );
-    if (creatingBranch) return;
-    // 生成中に選んだ起点（#423）からは、生成中でも送れる（サイドチャットで生成する）
-    if (branchFrom !== undefined && branchToSide) {
+    if (creatingBranch || pendingQuoteBatchChats.has(chat.id)) return false;
+    if (branchFrom !== undefined && branchToSide)
       return sendToBranch(text, images);
-    }
-    if (busy) return;
+    if (busy) return false;
     requestNotificationPermission();
     const parts = partsOf(text, images);
-    quoteSent();
     if (branchFrom !== undefined) {
-      return createBranch(branchFrom, parts);
+      const created = await createBranch(branchFrom, parts);
+      if (created) quoteSent();
+      return created;
     }
-    markComposing(chat.id);
-    void sendMessage({ parts }).then(() => onActivity?.());
-    // タイトルと状態（生成中）をすぐ一覧に反映する
-    setTimeout(() => onActivity?.(), 300);
+    const id = crypto.randomUUID();
+    pendingQuoteBatchChats.add(chat.id);
+    setBatchSending(true);
+    setQueueError(undefined);
+    try {
+      const accepted = await sendAccepted(id, parts);
+      if (accepted) {
+        quoteSent();
+        onActivity?.();
+      } else
+        setQueueError("質問を送信できませんでした。下書きは残っています。");
+      return accepted;
+    } finally {
+      batchAcceptance.current = undefined;
+      pendingQuoteBatchChats.delete(chat.id);
+      setBatchSending(false);
+      window.dispatchEvent(
+        new CustomEvent(QUOTE_PAIRS_CHANGED, { detail: chat.id }),
+      );
+    }
   };
 
   // 引用を添えたら、続けて質問を書けるよう入力欄に移る
@@ -4829,7 +4875,18 @@ export const ChatView = ({
             hidden={!composerOpen}
             onCollapse={() => setComposerOpen(false)}
             // 画面を移っても・再読み込みしても、会話ごとに書きかけを残す（#490）
-            draftKey={chatDraftKey(chat.id)}
+            draftKey={
+              branchFrom === undefined
+                ? chatDraftKey(chat.id)
+                : branchComposerDraftKey(chat.id, branchFrom)
+            }
+            hasDraftReference={
+              quote !== undefined || pendingNoteRef !== undefined
+            }
+            onDiscardDraft={() => {
+              quoteSent();
+              if (branchFrom !== undefined) cancelBranch();
+            }}
             busy={busy}
             sendWhileBusy={branchFrom !== undefined && branchToSide}
             pending={creatingBranch || switchingAgent || batchSending}

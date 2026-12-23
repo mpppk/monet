@@ -1,6 +1,7 @@
 import {
   chatDraftKey,
   hasDraft,
+  noteRefDraftKey,
   quoteBatchDraftKey,
 } from "./composer-drafts.ts";
 
@@ -27,4 +28,5 @@ export const composerInitiallyOpen = (
   messageCount === 0 ||
   composing.has(chatId) ||
   hasDraft(chatDraftKey(chatId)) ||
+  hasDraft(noteRefDraftKey(chatId)) ||
   hasDraft(quoteBatchDraftKey(chatId));

@@ -13,7 +13,7 @@ import {
   ChatDefaultsContext,
   selectRunSettings,
 } from "../lib/chat-defaults.ts";
-import { clearDraft, taskDraftKey } from "../lib/composer-drafts.ts";
+import { taskDraftKey } from "../lib/composer-drafts.ts";
 import { markComposing } from "../lib/composer-open.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
@@ -82,9 +82,6 @@ export const NewThreadComposer = ({
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const [error, setError] = useState<string>();
-  const [hasDraft, setHasDraft] = useState(false);
-  /** 書きかけのまま閉じようとしたときの確認。 */
-  const [confirmingClose, setConfirmingClose] = useState(false);
   const root = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -106,10 +103,6 @@ export const NewThreadComposer = ({
 
   const requestClose = () => {
     if (sendingRef.current) return;
-    if (hasDraft) {
-      setConfirmingClose(true);
-      return;
-    }
     onClose();
   };
 
@@ -119,7 +112,6 @@ export const NewThreadComposer = ({
     requestNotificationPermission();
     setSending(true);
     setError(undefined);
-    setConfirmingClose(false);
     const chatId = crypto.randomUUID();
     try {
       await api.chats.start({
@@ -159,10 +151,6 @@ export const NewThreadComposer = ({
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    if (confirmingClose) {
-      setConfirmingClose(false);
-      return;
-    }
     requestClose();
   };
 
@@ -186,7 +174,6 @@ export const NewThreadComposer = ({
         busy={false}
         pending={sending}
         messageLabel="最初の質問"
-        onDraftChange={setHasDraft}
         // 画面を移っても、タスクごとに書きかけを残す（#490）
         draftKey={taskDraftKey(taskId)}
         slashCommands={slashCommands.items}
@@ -247,55 +234,21 @@ export const NewThreadComposer = ({
           {error}
         </p>
       )}
-      {confirmingClose ? (
-        <div
-          role="alertdialog"
-          aria-label="書きかけの質問を破棄しますか"
-          className="flex flex-wrap items-center justify-end gap-2 text-sm"
-        >
-          <span className="text-muted-foreground">
-            書きかけの質問を破棄して閉じますか？
+      <div className="flex items-center justify-end gap-2">
+        {sending && (
+          <span role="status" className="text-muted-foreground text-sm">
+            送信中…
           </span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setConfirmingClose(false);
-              root.current
-                ?.querySelector<HTMLTextAreaElement>("textarea")
-                ?.focus();
-            }}
-          >
-            書き続ける
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() => {
-              clearDraft(taskDraftKey(taskId));
-              onClose();
-            }}
-          >
-            破棄して閉じる
-          </Button>
-        </div>
-      ) : (
-        <div className="flex items-center justify-end gap-2">
-          {sending && (
-            <span role="status" className="text-muted-foreground text-sm">
-              送信中…
-            </span>
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={sending}
-            onClick={requestClose}
-          >
-            キャンセル
-          </Button>
-        </div>
-      )}
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={sending}
+          onClick={requestClose}
+        >
+          閉じる
+        </Button>
+      </div>
     </section>
   );
 };

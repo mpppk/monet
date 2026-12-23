@@ -9,6 +9,7 @@ import {
   Maximize2,
   Minimize2,
   Square,
+  Trash2,
   X,
   Zap,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { AgentSlashCommand } from "../../agents/commands.ts";
 import {
@@ -35,7 +37,19 @@ import {
   type QuoteQuestionPair,
   quoteBatchReady,
 } from "../../chat/quote-batch.ts";
-import { clearDraft, loadDraft, saveDraft } from "../lib/composer-drafts.ts";
+import {
+  clearDraft,
+  draftTextNeedsWarning,
+  loadDraft,
+  saveDraft,
+} from "../lib/composer-drafts.ts";
+import {
+  changeDraftImageLoading,
+  clearDraftImages,
+  readDraftImages,
+  subscribeDraftImages,
+  updateDraftImages,
+} from "../lib/draft-images.ts";
 import { type ImageAttachment, toImageAttachment } from "../lib/image.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { hasShortcutModifier, MODIFIER_LABEL } from "../lib/shortcut.ts";
@@ -98,6 +112,8 @@ export const Composer = ({
   onCollapse,
   hidden = false,
   onDraftChange,
+  onDiscardDraft,
+  hasDraftReference = false,
   draftKey,
   slashCommands = EMPTY_SLASH_COMMANDS,
   slashCommandsLoading = false,
@@ -155,6 +171,8 @@ export const Composer = ({
   hidden?: boolean;
   /** 書きかけの内容（文字か添付）があるかが変わったとき（#371。閉じる前の確認に使う）。 */
   onDraftChange?: ((hasDraft: boolean) => void) | undefined;
+  onDiscardDraft?: (() => void) | undefined;
+  hasDraftReference?: boolean;
   /**
    * 下書き（本文とカーソルの位置）をブラウザに保存するキー（#490）。あれば、表示したときに保存した
    * 下書きを出し、送信したら消す。会話なら chatDraftKey など。
@@ -193,8 +211,22 @@ export const Composer = ({
     quoteBatch?.pairs.length === 1 ? quoteBatch.pairs[0] : undefined;
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
-  const [images, setImages] = useState<ImageAttachment[]>([]);
-  const [loading, setLoading] = useState(0);
+  const transientKey = useId();
+  const imageKey = draftKey ?? `transient:${transientKey}`;
+  const imageScope = useRef(imageKey);
+  imageScope.current = imageKey;
+  const { images, loading, persisted } = useSyncExternalStore(
+    (notify) => subscribeDraftImages(imageKey, notify),
+    () => readDraftImages(imageKey),
+  );
+  const setImages = (edit: (current: ImageAttachment[]) => ImageAttachment[]) =>
+    updateDraftImages(imageKey, edit);
+  const [textWarning, setTextWarning] = useState(
+    draftKey !== undefined && draftTextNeedsWarning(draftKey),
+  );
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const sendingRef = useRef(false);
   const [attachError, setAttachError] = useState<string>();
   const [dragging, setDragging] = useState(false);
   /** 長文を書くために入力欄を広げているか（#518）。送ったら戻す。 */
@@ -249,7 +281,8 @@ export const Composer = ({
     input.trim() !== "" ||
     images.length > 0 ||
     loading > 0 ||
-    quoteBatch !== undefined;
+    quoteBatch !== undefined ||
+    hasDraftReference;
 
   useImperativeHandle(
     ref,
@@ -284,9 +317,14 @@ export const Composer = ({
       const next = draftKey === undefined ? undefined : loadDraft(draftKey);
       setInput(next?.text ?? "");
       setCursor(next?.cursor ?? 0);
+      setTextWarning(draftKey !== undefined && draftTextNeedsWarning(draftKey));
+      setConfirmDiscard(false);
       return;
     }
-    if (draftKey !== undefined) saveDraft(draftKey, { text: input, cursor });
+    if (draftKey !== undefined) {
+      saveDraft(draftKey, { text: input, cursor });
+      setTextWarning(draftTextNeedsWarning(draftKey));
+    }
   }, [draftKey, input, cursor]);
 
   const slashQuery =
@@ -363,23 +401,35 @@ export const Composer = ({
   };
 
   const addFiles = async (files: File[]) => {
-    if (files.length === 0) return;
+    if (
+      files.length === 0 ||
+      pending ||
+      sendingRef.current ||
+      runningCommand ||
+      openingGemini
+    )
+      return;
     setAttachError(undefined);
-    const room = MAX_IMAGES_PER_MESSAGE - images.length - loading;
+    const current = readDraftImages(imageKey);
+    const room =
+      MAX_IMAGES_PER_MESSAGE - current.images.length - current.loading;
     if (files.length > room) {
       setAttachError(
         `画像は 1 つの発話に ${MAX_IMAGES_PER_MESSAGE} 枚まで添付できます。`,
       );
     }
     const accepted = files.slice(0, Math.max(0, room));
-    setLoading((n) => n + accepted.length);
+    // 読み込み中にカラムを閉じたり質問先を変えても、元の下書きへ保存する。
+    changeDraftImageLoading(imageKey, accepted.length);
     for (const file of accepted) {
-      const result = await toImageAttachment(file);
-      setLoading((n) => n - 1);
-      if (Result.isSuccess(result)) {
-        setImages((current) => [...current, result.value]);
-      } else {
-        setAttachError(result.error.message);
+      try {
+        const result = await toImageAttachment(file);
+        if (Result.isSuccess(result))
+          updateDraftImages(imageKey, (current) => [...current, result.value]);
+        else if (imageScope.current === imageKey)
+          setAttachError(result.error.message);
+      } finally {
+        changeDraftImageLoading(imageKey, -1);
       }
     }
   };
@@ -407,28 +457,74 @@ export const Composer = ({
   const hasContent =
     !pending &&
     !sendBlocked &&
+    !submitting &&
     !runningCommand &&
     loading === 0 &&
     (quoteBatch === undefined
       ? input.trim() !== "" || images.length > 0
       : quoteBatchReady(quoteBatch.pairs));
   const canSend = gemini
-    ? !busy && !pending && !sendBlocked && !openingGemini && input.trim() !== ""
+    ? !busy &&
+      !pending &&
+      !sendBlocked &&
+      !openingGemini &&
+      images.length === 0 &&
+      loading === 0 &&
+      input.trim() !== ""
     : hasContent && (command !== undefined || !busy || queue || sendWhileBusy);
 
   const clear = () => {
     // 送ったあとすぐに画面を移ると state の変更が保存に届かないので、ここで消す
     if (quoteBatch === undefined) {
       if (draftKey !== undefined) clearDraft(draftKey);
+    }
+    clearDraftImages(imageKey);
+    // 非同期送信中に表示している質問先が変わっても、送った先だけを消す。
+    if (imageScope.current !== imageKey) return;
+    if (quoteBatch === undefined) {
       setInput("");
       setCursor(0);
     }
     setSlashDismissed(false);
     setSlashActiveIndex(0);
-    setImages([]);
     setAttachError(undefined);
     setBranchNotice(undefined);
     setExpanded(false);
+  };
+
+  const discard = () => {
+    if (pending || submitting || loading > 0) return;
+    if (draftKey !== undefined) clearDraft(draftKey);
+    clearDraftImages(imageKey);
+    quoteBatch?.onClear();
+    onDiscardDraft?.();
+    setInput("");
+    setCursor(0);
+    setConfirmDiscard(false);
+    setTextWarning(false);
+    clear();
+  };
+
+  const sendAndClear = async (action: () => undefined | Promise<boolean>) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSubmitting(true);
+    try {
+      const sent = action();
+      if (sent !== undefined && !(await sent)) return;
+      clear();
+    } catch (error) {
+      setCommandNotice({
+        message:
+          error instanceof Error
+            ? error.message
+            : "送信できませんでした。下書きは残っています。",
+        error: true,
+      });
+    } finally {
+      sendingRef.current = false;
+      setSubmitting(false);
+    }
   };
 
   const [preview, setPreview] = useState(false);
@@ -528,22 +624,17 @@ export const Composer = ({
       return;
     }
     setCommandNotice(undefined);
-    if (queue && onQueue !== undefined) {
-      const sent = onQueue(input.trim(), images);
-      if (sent !== undefined && !(await sent)) return;
-    } else {
-      const sent = onSubmit(input.trim(), images);
-      if (sent !== undefined && !(await sent)) return;
-    }
-    clear();
+    await sendAndClear(() =>
+      queue && onQueue !== undefined
+        ? onQueue(input.trim(), images)
+        : onSubmit(input.trim(), images),
+    );
   };
 
   /** 予約にせず、すぐに送る（#444）。 */
   const submitNow = async () => {
     if (!queue || onSendNow === undefined || !hasContent) return;
-    const sent = onSendNow(input.trim(), images);
-    if (sent !== undefined && !(await sent)) return;
-    clear();
+    await sendAndClear(() => onSendNow(input.trim(), images));
   };
 
   /** 現在地を維持して、分岐に送る。送れなければ、通常の送信や予約にはせずに理由を出す。 */
@@ -558,9 +649,7 @@ export const Composer = ({
       setBranchNotice("送るメッセージを入力してください。");
       return;
     }
-    const sent = branchSend.onSubmit(input.trim(), images);
-    if (sent !== undefined && !(await sent)) return;
-    clear();
+    await sendAndClear(() => branchSend.onSubmit(input.trim(), images));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -751,6 +840,7 @@ export const Composer = ({
               <button
                 type="button"
                 aria-label={`画像を削除（${image.filename}）`}
+                disabled={pending || submitting || openingGemini}
                 className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-foreground text-background shadow"
                 onClick={() =>
                   setImages((current) =>
@@ -768,6 +858,36 @@ export const Composer = ({
             </li>
           )}
         </ul>
+      )}
+      {gemini && images.length > 0 && (
+        <p role="status" className="px-1 text-xs text-muted-foreground">
+          Gemini では添付画像を送れません。画像を削除するか、別の AI
+          を選んでください。
+        </p>
+      )}
+      {(!persisted || textWarning) && (
+        <p role="status" className="px-1 text-xs text-muted-foreground">
+          保存領域の制限により、この下書きはメモリに保持しています。画面を移っても残りますが、再読み込みやブラウザ終了で失われます。
+        </p>
+      )}
+      {confirmDiscard && (
+        <div
+          role="alertdialog"
+          aria-label="書きかけの質問を破棄しますか"
+          className="flex flex-wrap items-center justify-end gap-2 text-sm"
+        >
+          <span>この下書きと添付・引用を破棄しますか？</span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setConfirmDiscard(false)}
+          >
+            書き続ける
+          </Button>
+          <Button variant="destructive" size="sm" onClick={discard}>
+            破棄する
+          </Button>
+        </div>
       )}
       {attachError !== undefined && (
         <p className="px-1 text-destructive text-sm" role="alert">
@@ -802,7 +922,7 @@ export const Composer = ({
                 variant="ghost"
                 size="sm"
                 className="h-6 text-xs"
-                disabled={pending}
+                disabled={pending || submitting}
                 onClick={quoteBatch.onClear}
               >
                 すべて外す
@@ -838,7 +958,7 @@ export const Composer = ({
                     size="icon"
                     variant="ghost"
                     className="size-6 shrink-0"
-                    disabled={pending}
+                    disabled={pending || submitting}
                     aria-label={
                       quoteBatch.pairs.length === 1
                         ? "引用を外す"
@@ -890,7 +1010,7 @@ export const Composer = ({
                   rows={1}
                   className="min-h-9 w-full field-sizing-content max-h-32 resize-none rounded-md bg-transparent px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   value={pair.question}
-                  readOnly={pending}
+                  readOnly={pending || submitting}
                   onChange={(event) => {
                     quoteBatch.onEdit(pair.id, event.target.value);
                     setPairCursor(
@@ -963,7 +1083,7 @@ export const Composer = ({
           rows={1}
           value={input}
           // 送信処理中の古い入力欄に追記して消えることを防ぐ。
-          readOnly={pending || runningCommand || openingGemini}
+          readOnly={pending || submitting || runningCommand || openingGemini}
           onChange={(event) => {
             setInput(event.target.value);
             setCursor(event.target.selectionStart ?? event.target.value.length);
@@ -1027,7 +1147,12 @@ export const Composer = ({
             className="size-8 text-muted-foreground"
             aria-label="画像を添付"
             title="画像を添付（貼り付け・ドロップもできます）"
-            disabled={gemini || (busy && !queue && !sendWhileBusy)}
+            disabled={
+              gemini ||
+              pending ||
+              submitting ||
+              (busy && !queue && !sendWhileBusy)
+            }
             onClick={() => fileInput.current?.click()}
           >
             <ImagePlus />
@@ -1056,6 +1181,19 @@ export const Composer = ({
               }}
             >
               {expanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          )}
+          {hasDraft && !confirmDiscard && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-muted-foreground"
+              aria-label="下書きを破棄"
+              title="この下書きを破棄する"
+              disabled={pending || submitting || loading > 0}
+              onClick={() => setConfirmDiscard(true)}
+            >
+              <Trash2 />
             </Button>
           )}
           {onCollapse !== undefined && (
