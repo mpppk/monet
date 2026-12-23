@@ -32,6 +32,10 @@ import {
 } from "../../src/chat/evaluation-replay.ts";
 import { createEvaluationRuns } from "../../src/chat/evaluation-runs.ts";
 import {
+  EVALUATION_RESPONSE_TIMEOUT_MS,
+  EvaluationTimeoutError,
+} from "../../src/chat/evaluation-timeout.ts";
+import {
   createQueueDispatcher,
   type QueueDispatcher,
 } from "../../src/chat/queue-dispatcher.ts";
@@ -885,6 +889,7 @@ const routineScheduler = createRoutineScheduler({
     });
   },
 });
+const timedOutEvaluationCases = new Set<string>();
 const started = startServer({
   // Slack のアイコン（#297）。E2E では Slack に取りに行かず、テスト用の画像を返す
   slackIcon: createSlackIconCache({
@@ -929,6 +934,21 @@ const started = startServer({
           return "記録した Read の結果から宛先を確認しました。";
         },
         generate: async (entry) => {
+          if (entry.name === "時間切れの評価ケース") {
+            if (!timedOutEvaluationCases.has(entry.id)) {
+              timedOutEvaluationCases.add(entry.id);
+              throw new EvaluationTimeoutError({
+                timeoutMs: EVALUATION_RESPONSE_TIMEOUT_MS,
+                generation: {
+                  text: "途中までの回答：比較表",
+                  toolCalls: [],
+                  turns: 1,
+                  usage: null,
+                },
+              });
+            }
+            return "会社Bの人物A宛です。";
+          }
           const prompt = evaluationReplayPrompt(entry);
           if (
             entry.name === "参照資料の確認" &&
