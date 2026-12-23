@@ -1,14 +1,20 @@
-import type { QuoteData } from "../../chat/quote.ts";
+import type { NoteRefData, QuoteData } from "../../chat/quote.ts";
 import {
   addQuotePair,
   parseQuotePairs,
   type QuoteQuestionPair,
 } from "../../chat/quote-batch.ts";
+import {
+  clearDraftImages,
+  hasDraftImages,
+  IMAGE_DRAFT_PREFIX,
+} from "./draft-images.ts";
+import { markVolatileDraft } from "./draft-safety.ts";
 
 /**
  * 入力欄の下書き（#490）。会話・タスク概要の「新しいスレッド」ごとに、書きかけの本文とカーソルの位置を
  * ブラウザ（localStorage）に残し、画面を移って戻ったときや再読み込みのあとに元どおりに出す。
- * 画像・HEAD と通常の引用は残さない。サイドチャットの引用ペアは独立した下書きとして残す（#1066）。
+ * 画像は専用の下書きに保存する。サイドチャットの引用ペアは独立した下書きとして残す（#1066）。
  */
 
 export type ComposerDraft = { text: string; cursor: number };
@@ -39,8 +45,17 @@ export const wikiQuoteDraftTarget = (
 export const branchQuoteDraftTarget = (parentId: string, messageId: string) =>
   `draft:branch:${parentId}:${messageId}`;
 /** 引用して分岐する会話を、まだ作っていないときの下書きのキー。 */
-export const quoteDraftKey = (messageId: string, quoteText: string) =>
-  `quote:${messageId}:${hashOf(quoteText)}`;
+export const quoteDraftKey = (
+  messageId: string,
+  quoteText: string,
+  parentId?: string,
+) =>
+  parentId === undefined
+    ? `quote:${messageId}:${hashOf(quoteText)}`
+    : `quote:${parentId}:${messageId}:${hashOf(quoteText)}`;
+/** 同じ回答に対する引用ペアは一括して送信する。画像・通常本文も同じ送信先に分離する。 */
+export const branchComposerDraftKey = (parentId: string, messageId: string) =>
+  `branch:${parentId}:${messageId}`;
 
 const hashOf = (text: string): string => {
   let hash = 0;
@@ -64,11 +79,17 @@ const browserStorage = (): DraftStorage | undefined => {
   }
 };
 
+const volatileTextDrafts = new Map<string, ComposerDraft>();
+const isBrowserStorage = (source: DraftStorage | undefined) =>
+  typeof window !== "undefined" && source === browserStorage();
+
 /** 保存した下書きを読む。無い・壊れているなら undefined。カーソルは本文の範囲に収める。 */
 export const loadDraft = (
   key: string,
   storage: DraftStorage | undefined = browserStorage(),
 ): ComposerDraft | undefined => {
+  if (isBrowserStorage(storage) && volatileTextDrafts.has(key))
+    return volatileTextDrafts.get(key);
   let raw: string | null | undefined;
   try {
     raw = storage?.getItem(DRAFT_STORAGE_PREFIX + key);
@@ -99,24 +120,43 @@ export const saveDraft = (
   storage: DraftStorage | undefined = browserStorage(),
 ) => {
   if (draft.text.trim() === "") {
-    clearDraft(key, storage);
+    clearTextDraft(key, storage);
     return;
   }
   try {
-    storage?.setItem(
+    if (storage === undefined) throw new Error("Storage unavailable");
+    storage.setItem(
       DRAFT_STORAGE_PREFIX + key,
       JSON.stringify({ text: draft.text, cursor: draft.cursor }),
     );
+    if (isBrowserStorage(storage)) {
+      volatileTextDrafts.delete(key);
+      markVolatileDraft(DRAFT_STORAGE_PREFIX + key, false);
+    }
   } catch {
-    // 保存領域が一杯などで残せなくても、入力は続けられる
+    if (isBrowserStorage(storage)) {
+      volatileTextDrafts.set(key, draft);
+      try {
+        storage?.removeItem(DRAFT_STORAGE_PREFIX + key);
+      } catch {
+        // 古い保存内容を消せない場合も現在のメモリ版を優先する。
+      }
+      markVolatileDraft(DRAFT_STORAGE_PREFIX + key, true);
+    }
   }
 };
 
-/** 下書きを消す（送信したとき・会話を削除したとき）。 */
-export const clearDraft = (
+export const draftTextNeedsWarning = (key: string) =>
+  volatileTextDrafts.has(key);
+
+const clearTextDraft = (
   key: string,
   storage: DraftStorage | undefined = browserStorage(),
 ) => {
+  if (isBrowserStorage(storage)) {
+    volatileTextDrafts.delete(key);
+    markVolatileDraft(DRAFT_STORAGE_PREFIX + key, false);
+  }
   try {
     storage?.removeItem(DRAFT_STORAGE_PREFIX + key);
   } catch {
@@ -124,6 +164,51 @@ export const clearDraft = (
   }
 };
 
+/** ノート参照とその質問先。参照が残る場合だけ最後の分岐起点も保存する。 */
+export const noteRefDraftKey = (chatId: string) => `note-ref:${chatId}`;
+export type DraftNoteRef = {
+  note: NoteRefData;
+  branchFrom?: string | undefined;
+};
+export const loadDraftNoteRef = (chatId: string): DraftNoteRef | undefined => {
+  try {
+    const raw = loadDraft(noteRefDraftKey(chatId))?.text;
+    if (raw === undefined) return undefined;
+    const value = JSON.parse(raw) as DraftNoteRef;
+    if (
+      typeof value.note?.pageId !== "string" ||
+      typeof value.note?.title !== "string"
+    )
+      return undefined;
+    return {
+      note: value.note,
+      ...(typeof value.branchFrom === "string"
+        ? { branchFrom: value.branchFrom }
+        : {}),
+    };
+  } catch {
+    return undefined;
+  }
+};
+export const saveDraftNoteRef = (
+  chatId: string,
+  value: DraftNoteRef | undefined,
+) => {
+  if (value === undefined) clearTextDraft(noteRefDraftKey(chatId));
+  else
+    saveDraft(noteRefDraftKey(chatId), {
+      text: JSON.stringify(value),
+      cursor: 0,
+    });
+};
+/** 明示的な破棄・送信成功・会話削除でのみ本文と添付の両方を消す。 */
+export const clearDraft = (
+  key: string,
+  source: DraftStorage | undefined = browserStorage(),
+) => {
+  clearTextDraft(key, source);
+  clearDraftImages(key, source);
+};
 /** サイドチャットの引用ペアは通常の本文と独立して保持する（#1066）。 */
 const inMemoryQuotePairs = new Map<string, QuoteQuestionPair[]>();
 export const QUOTE_PAIR_ADDED = "monet:quote-pair-added";
@@ -176,16 +261,19 @@ export const appendQuotePairDraft = (
 export const hasDraft = (
   key: string,
   storage: DraftStorage | undefined = browserStorage(),
-) => loadDraft(key, storage) !== undefined;
+) => loadDraft(key, storage) !== undefined || hasDraftImages(key, storage);
 
 /** 下書きのある会話の id。 */
 export const chatDraftIds = (
   storage: DraftStorage | undefined = browserStorage(),
 ): string[] => {
   if (storage === undefined) return [];
-  const prefixes = [chatDraftKey(""), quoteBatchDraftKey("")].map(
-    (key) => DRAFT_STORAGE_PREFIX + key,
-  );
+  const prefixes = [
+    DRAFT_STORAGE_PREFIX + chatDraftKey(""),
+    DRAFT_STORAGE_PREFIX + quoteBatchDraftKey(""),
+    DRAFT_STORAGE_PREFIX + noteRefDraftKey(""),
+    IMAGE_DRAFT_PREFIX + chatDraftKey(""),
+  ];
   const ids = new Set<string>();
   try {
     for (let i = 0; i < storage.length; i++) {
@@ -217,6 +305,7 @@ export const pruneChatDrafts = (
     if (!existing.has(id)) {
       clearDraft(chatDraftKey(id), storage);
       clearDraft(quoteBatchDraftKey(id), storage);
+      clearDraft(noteRefDraftKey(id), storage);
       inMemoryQuotePairs.delete(id);
     }
   }

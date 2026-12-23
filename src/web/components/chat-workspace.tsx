@@ -39,6 +39,7 @@ import { type ColumnOrigin, originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
 import {
   appendQuotePairDraft,
+  branchComposerDraftKey,
   branchQuoteDraftTarget,
   DRAFT_STORAGE_PREFIX,
   loadQuotePairs,
@@ -699,7 +700,13 @@ export const SideChat = ({
                 wiki !== undefined
                   ? wikiDraftKey(wiki.taskId, wiki.pageId, wiki.environmentWiki)
                   : draft !== undefined
-                    ? quoteDraftKey(draft.messageId, draft.quote.text)
+                    ? draft.quoteBatch === true
+                      ? branchComposerDraftKey(draft.parentId, draft.messageId)
+                      : quoteDraftKey(
+                          draft.messageId,
+                          draft.quote.text,
+                          draft.parentId,
+                        )
                     : undefined
               }
               toolbar={

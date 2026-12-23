@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  branchComposerDraftKey,
   chatDraftIds,
   chatDraftKey,
   clearDraft,
@@ -10,7 +11,13 @@ import {
   quoteDraftKey,
   saveDraft,
   taskDraftKey,
+  wikiDraftKey,
 } from "../../src/web/lib/composer-drafts.ts";
+import {
+  IMAGE_DRAFT_PREFIX,
+  parseDraftImages,
+  persistDraftImages,
+} from "../../src/web/lib/draft-images.ts";
 
 /** localStorage の代わり。 */
 const memoryStorage = () => {
@@ -111,4 +118,59 @@ describe("入力欄の下書き（#490）", () => {
     expect(quoteDraftKey("m", "あ")).toBe(quoteDraftKey("m", "あ"));
     expect(quoteDraftKey("m", "あ")).not.toBe(quoteDraftKey("m", "い"));
   });
+});
+
+test("Wiki のタスク・スコープと分岐元の会話を分離して、画像と本文を明示的に破棄する", () => {
+  const storage = memoryStorage();
+  const wiki = wikiDraftKey("t1", "page", true);
+  const branch = branchComposerDraftKey("parent1", "answer");
+  const image = {
+    id: "image-1",
+    filename: "sample.png",
+    mediaType: "image/png",
+    url: "data:image/png;base64,YQ==",
+  };
+  expect(persistDraftImages(wiki, [image], storage)).toBe(true);
+  saveDraft(wiki, { text: "question", cursor: 8 }, storage);
+  expect(hasDraft(wiki, storage)).toBe(true);
+  expect(hasDraft(wikiDraftKey("t2", "page", true), storage)).toBe(false);
+  expect(hasDraft(wikiDraftKey("t1", "page", false), storage)).toBe(false);
+  expect(parseDraftImages(storage.getItem(IMAGE_DRAFT_PREFIX + wiki))).toEqual([
+    image,
+  ]);
+  expect(persistDraftImages(branch, [image], storage)).toBe(true);
+  expect(hasDraft(branch, storage)).toBe(true);
+  expect(hasDraft(branchComposerDraftKey("parent2", "answer"), storage)).toBe(
+    false,
+  );
+  saveDraft(wiki, { text: " ", cursor: 1 }, storage);
+  expect(hasDraft(wiki, storage)).toBe(true);
+  clearDraft(wiki, storage);
+  expect(hasDraft(wiki, storage)).toBe(false);
+  expect(hasDraft(branch, storage)).toBe(true);
+});
+
+test("容量の上限を超えた画像は以前の版を残さず保存を拒否する", () => {
+  const storage = memoryStorage();
+  const key = chatDraftKey("large");
+  const image = {
+    id: "image",
+    filename: "sample.png",
+    mediaType: "image/png",
+    url: "data:image/png;base64,YQ==",
+  };
+  expect(persistDraftImages(key, [image], storage)).toBe(true);
+  expect(
+    persistDraftImages(
+      key,
+      [
+        {
+          ...image,
+          url: "data:image/png;base64," + "A".repeat(2 * 1024 * 1024),
+        },
+      ],
+      storage,
+    ),
+  ).toBe(false);
+  expect(storage.getItem(IMAGE_DRAFT_PREFIX + key)).toBeNull();
 });

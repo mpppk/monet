@@ -2297,21 +2297,25 @@ test("タスクの概要の「新しいスレッド」は、その場に入力�
     .catch(() => {});
   await expect(noThreads).toBeVisible();
 
-  // キーボードで押しても開く。書きかけなら、閉じる前に確かめる
+  // 閉じる操作は下書きを残す。明示的に破棄したときだけ消す。
   await start.focus();
   await page.keyboard.press("Enter");
   await expect(first).toBeFocused();
   await page.keyboard.type("書きかけの質問");
   await first.press("Escape");
+  await expect(composer).toHaveCount(0);
+  await start.click();
+  await expect(first).toHaveValue("書きかけの質問");
+  await composer.getByRole("button", { name: "下書きを破棄" }).click();
   const confirm = composer.getByRole("alertdialog", {
     name: "書きかけの質問を破棄しますか",
   });
-  await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "書き続ける" }).click();
-  await expect(confirm).toHaveCount(0);
   await expect(first).toHaveValue("書きかけの質問");
-  await composer.getByRole("button", { name: "キャンセル" }).click();
-  await confirm.getByRole("button", { name: "破棄して閉じる" }).click();
+  await composer.getByRole("button", { name: "下書きを破棄" }).click();
+  await confirm.getByRole("button", { name: "破棄する" }).click();
+  await expect(first).toHaveValue("");
+  await composer.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(composer).toHaveCount(0);
   await expect(noThreads).toBeVisible();
 
@@ -6549,7 +6553,13 @@ test("Wiki ページから始めたスレッドに、最初の回答のあとで
   const ask = async (text: string) => {
     await composer.fill(text);
     await composer.press("Enter");
-    await expect(side.getByText(text, { exact: true })).toBeVisible();
+    // 送信の受理までは入力欄にも本文が残るため、実際の発話だけを検証する。
+    const sent = side
+      .locator("[data-user-message]")
+      .getByText(text, { exact: true });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toBeVisible();
+    await expect(composer).toHaveValue("");
     await expect(
       side.getByRole("button", { name: "送信", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
@@ -6874,7 +6884,13 @@ test("Wiki ページへの質問と回答から Q&A を作り、ページの下�
   const ask = async (text: string) => {
     await composer.fill(text);
     await composer.press("Enter");
-    await expect(side.getByText(text, { exact: true })).toBeVisible();
+    // 送信の受理までは入力欄にも本文が残るため、実際の発話だけを検証する。
+    const sent = side
+      .locator("[data-user-message]")
+      .getByText(text, { exact: true });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toBeVisible();
+    await expect(composer).toHaveValue("");
     await expect(
       side.getByRole("button", { name: "送信", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
@@ -6940,7 +6956,13 @@ test("ノートの Q&A は質問だけを並べ、項目ごとに回答と元の
   const ask = async (text: string) => {
     await composer.fill(text);
     await composer.press("Enter");
-    await expect(side.getByText(text, { exact: true })).toBeVisible();
+    // 送信の受理までは入力欄にも本文が残るため、実際の発話だけを検証する。
+    const sent = side
+      .locator("[data-user-message]")
+      .getByText(text, { exact: true });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toBeVisible();
+    await expect(composer).toHaveValue("");
     await expect(
       side.getByRole("button", { name: "送信", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
@@ -7927,7 +7949,12 @@ test("Wiki の個別ページで質問し、リロードやページ削除のあ
     `出典 1: Wiki「${title}」`,
   );
   await send("具体的には？");
-  await expect(side.getByText("具体的には？", { exact: true })).toBeVisible();
+  const sent = side
+    .locator("[data-user-message]")
+    .getByText("具体的には？", { exact: true });
+  await expect(sent).toHaveCount(1);
+  await expect(sent).toBeVisible();
+  await expect(composer).toHaveValue("");
   await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
     `出典 1: Wiki「${title}」`,
   );
@@ -15308,4 +15335,87 @@ test("生成中のサイドチャットでは引用ペアを一件だけ予約�
   await expect(
     side.locator("[data-user-message]").filter({ hasText: "予約質問" }),
   ).toHaveCount(0);
+});
+
+test("ノート質問の画像と本文を閉じても再読込しても保持し、他ノートの下書きと分ける（#1102）", async ({
+  page,
+}) => {
+  await open(page);
+  await createTask(page, "下書きのスコープ");
+  await openWiki(page, "下書きのスコープ");
+  const makeNote = async (title: string) => {
+    await page.getByRole("button", { name: "新しいノート" }).click();
+    await page.getByRole("textbox", { name: "ノートのタイトル" }).fill(title);
+    await page
+      .getByRole("textbox", { name: "本文（Markdown）" })
+      .fill("資料の本文。");
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+    return page.url();
+  };
+  const a = await makeNote("ノートA");
+  const b = await makeNote("ノートB");
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  const images = side.getByRole("list", { name: "添付する画像" });
+  const close = side.getByRole("button", { name: "サイドチャットを閉じる" });
+  await page.goto(a);
+  await askNoteNew(page);
+  await input.fill("Aだけの質問");
+  await side
+    .getByTestId("image-input")
+    .setInputFiles(
+      path.join(import.meta.dirname, "..", "fixtures", "images", "red-7.png"),
+    );
+  await expect(images.getByRole("img")).toHaveCount(1);
+  await close.click();
+  await askNoteNew(page);
+  await expect(input).toHaveValue("Aだけの質問");
+  await expect(images.getByRole("img")).toHaveCount(1);
+  await page.goto(b);
+  await askNoteNew(page);
+  await expect(input).toHaveValue("");
+  await expect(images).toHaveCount(0);
+  await input.fill("Bだけの質問");
+  await page.goto(a);
+  await askNoteNew(page);
+  await expect(input).toHaveValue("Aだけの質問");
+  await expect(images.getByRole("img")).toHaveCount(1);
+  await side.getByRole("button", { name: "下書きを破棄", exact: true }).click();
+  await side.getByRole("button", { name: "破棄する", exact: true }).click();
+  await expect(input).toHaveValue("");
+  await expect(images).toHaveCount(0);
+  await page.goto(b);
+  await askNoteNew(page);
+  await expect(input).toHaveValue("Bだけの質問");
+});
+
+test("メインチャットは画像付き下書きを再読込してから送信できる（#1102）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const images = main.getByRole("list", { name: "添付する画像" });
+  await input.fill("画像について質問");
+  await main
+    .getByTestId("image-input")
+    .setInputFiles(
+      path.join(import.meta.dirname, "..", "fixtures", "images", "red-7.png"),
+    );
+  await expect(images.getByRole("img")).toHaveCount(1);
+  await page.reload();
+  await openComposer(page);
+  await expect(input).toHaveValue("画像について質問");
+  await expect(images.getByRole("img")).toHaveCount(1);
+  await input.press("Enter");
+  await expect(main.locator("[data-user-message]")).toContainText(
+    "画像について質問",
+  );
+  await expect(images).toHaveCount(0);
 });
