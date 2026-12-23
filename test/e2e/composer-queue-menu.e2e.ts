@@ -66,7 +66,7 @@ test("回答生成中の「送信を予約」を送信メニューに統合し�
     side.getByText("了解: サイドへの質問", { exact: true }),
   ).toBeVisible();
 
-  // 4. サイドチャット（予約のみ利用可能な場面）でも独立ボタンは出ず、メニューから予約できる
+  // 4. サイドチャットでも独立ボタンは出ず、メインと同じ3種類の操作を選べる（#1101）
   const sideBox = side.getByRole("textbox", {
     name: "サイドチャットのメッセージ",
     exact: true,
@@ -86,11 +86,37 @@ test("回答生成中の「送信を予約」を送信メニューに統合し�
   await sideBox.fill("サイド予約");
   await side.getByRole("button", { name: "送信のメニュー" }).click();
   const sideMenu = side.getByRole("menu", { name: "送信のメニュー" });
-  await expect(sideMenu.getByRole("menuitem")).toHaveCount(2);
+  const sideItems = sideMenu.getByRole("menuitem");
+  await expect(sideItems).toHaveCount(3);
+  await expect(sideItems.nth(0)).toContainText("送信を予約");
+  await expect(sideItems.nth(1)).toContainText("今の回答を止めてすぐに送る");
+  await expect(sideItems.nth(2)).toContainText("現在地を維持して送信");
+  await expect(sideItems.nth(2)).not.toHaveAttribute("aria-disabled", "true");
   await sideMenu.getByRole("menuitem", { name: /送信を予約/ }).click();
   await expect(
     side.getByRole("region", { name: "予約したメッセージ" }),
   ).toContainText("サイド予約");
+  // メニューの第3項目も実際に子サイドへ送り、親の予約と生成を維持する。
+  await sideBox.fill("メニューから子サイドへ");
+  await side.getByRole("button", { name: "送信のメニュー" }).click();
+  await sideMenu
+    .getByRole("menuitem", { name: /現在地を維持して送信/ })
+    .click();
+  await expect(side).toHaveCount(2);
+  await expect(
+    side.last().getByText("了解: メニューから子サイドへ", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    side.first().getByRole("region", { name: "予約したメッセージ" }),
+  ).toContainText("サイド予約");
+  await expect(
+    side.first().getByRole("button", { name: "停止", exact: true }),
+  ).toBeVisible();
+  await side
+    .last()
+    .getByRole("button", { name: "サイドチャットを閉じる" })
+    .click();
+  await expect(side).toHaveCount(1);
   await side.getByRole("button", { name: "停止", exact: true }).click();
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
 

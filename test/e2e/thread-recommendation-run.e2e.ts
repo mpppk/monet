@@ -101,6 +101,7 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
     .click();
   await expect(sideActions.getByRole("menuitem")).toHaveText([
     "実行",
+    /サイドチャットで実行/,
     "入力欄に入れる",
   ]);
   await sideActions.getByRole("menuitem", { name: "入力欄に入れる" }).click();
@@ -443,4 +444,74 @@ test("中断した推奨アクションの同じ実行を複数ウィンドウ�
   await expect(
     section.getByRole("button", { name: `「${title}」: 完了` }),
   ).toBeVisible({ timeout: 12_000 });
+});
+
+test("子サイドの推奨アクションは親に実行結果を返し、元の会話を置き換えない (#1101)", async ({
+  page,
+  baseURL,
+}, info) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const name = "子サイドの推薦確認";
+  const task = await api.tasks.create({ name });
+  const { chatId } = await api.chats.start({
+    taskId: task.id,
+    chatId: randomUUID(),
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "親で確認" }],
+    },
+  });
+  const mainPath = `${baseURL}${pathForChat(chatId)}`;
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await page.goto(`${mainPath}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const sides = page.getByRole("complementary", { name: "サイドチャット" });
+  const runInSide = async (scope: ReturnType<typeof page.locator>) => {
+    const recommendations = scope.getByRole("region", {
+      name: "推奨アクション",
+    });
+    await recommendations
+      .getByRole("button", { name: /の実行方法/ })
+      .first()
+      .click();
+    await recommendations
+      .getByRole("menuitem", { name: /サイドチャットで実行/ })
+      .click();
+  };
+  await runInSide(main);
+  const first = sides.first();
+  await expect(first.locator("[data-assistant-message]").last()).toBeVisible();
+  await runInSide(first);
+  await expect(sides).toHaveCount(2);
+  await expect(
+    sides.last().locator("[data-assistant-message]").last(),
+  ).toBeVisible();
+  await expect(
+    first.getByRole("region", { name: "サイドチャットの結果" }),
+  ).toHaveCount(1);
+  await expect(
+    main.getByRole("region", { name: "サイドチャットの結果" }),
+  ).toHaveCount(1);
+  const childBranches = (await api.chats.list()).filter(
+    (chat) => chat.taskId === task.id,
+  );
+  const firstChild = childBranches.find((chat) => chat.parentId === chatId);
+  expect(firstChild).toBeDefined();
+  expect(
+    childBranches.filter((chat) => chat.parentId === firstChild?.id),
+  ).toHaveLength(1);
+  await expect(
+    first
+      .getByRole("region", { name: "推奨アクション" })
+      .getByRole("button", { name: /: 完了$/ })
+      .first(),
+  ).toBeVisible();
+  await expect(page).toHaveURL(mainPath);
+  await page.screenshot({ path: info.outputPath("child-recommendation.png") });
 });

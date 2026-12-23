@@ -1,3 +1,5 @@
+import { ORIGIN_COLORS, quoteHighlightName } from "./column-origin.ts";
+
 /**
  * 引用して質問した範囲の下線（#239, #359）。CSS Custom Highlight API で、本文の DOM は変えずに引く。
  *
@@ -20,27 +22,45 @@ export const QUOTE_GENERATING_ATTRIBUTE = "data-quote-generating";
 export const isGeneratingStatus = (status: string): boolean =>
   status === "running" || status === "awaiting_approval";
 
-export type QuoteHighlightEntry = { range: Range; generating: boolean };
+export type QuoteHighlightEntry = {
+  range: Range;
+  generating: boolean;
+  color?: number | undefined;
+};
 
-const owners = new Map<symbol, readonly QuoteHighlightEntry[]>();
+// Highlight registries are document-local, including a popped-out pane.
+const ownersByDocument = new WeakMap<
+  Document,
+  Map<symbol, readonly QuoteHighlightEntry[]>
+>();
 
-const supported = () => typeof CSS !== "undefined" && "highlights" in CSS;
-
-const apply = () => {
-  if (!supported()) return;
+const apply = (
+  ownerDocument: Document,
+  owners: Map<symbol, readonly QuoteHighlightEntry[]>,
+) => {
+  const view = ownerDocument.defaultView;
+  if (!view || !("highlights" in view.CSS)) return;
   const all = [...owners.values()].flat();
+  const set = (name: string, ranges: Range[]) => {
+    if (ranges.length === 0) view.CSS.highlights.delete(name);
+    else view.CSS.highlights.set(name, new view.Highlight(...ranges));
+  };
   for (const [name, generating] of [
     [SIDE_QUOTE_HIGHLIGHT, false],
     [SIDE_QUOTE_GENERATING_HIGHLIGHT, true],
   ] as const) {
-    const ranges = all
-      .filter((entry) => entry.generating === generating)
-      .map((entry) => entry.range);
-    if (ranges.length === 0) {
-      CSS.highlights.delete(name);
-    } else {
-      CSS.highlights.set(name, new Highlight(...ranges));
-    }
+    set(
+      name,
+      all
+        .filter((entry) => entry.generating === generating)
+        .map((entry) => entry.range),
+    );
+  }
+  for (let color = 1; color <= ORIGIN_COLORS; color++) {
+    set(
+      quoteHighlightName(color),
+      all.filter((entry) => entry.color === color).map((entry) => entry.range),
+    );
   }
 };
 
@@ -50,6 +70,11 @@ const apply = () => {
  */
 export const createQuoteHighlighter = (container?: Element) => {
   const id = Symbol("quote-highlighter");
+  const ownerDocument = container?.ownerDocument ?? document;
+  const owners =
+    ownersByDocument.get(ownerDocument) ??
+    new Map<symbol, readonly QuoteHighlightEntry[]>();
+  ownersByDocument.set(ownerDocument, owners);
   const mark = (generating: boolean) =>
     container?.toggleAttribute(QUOTE_GENERATING_ATTRIBUTE, generating);
   return {
@@ -57,12 +82,12 @@ export const createQuoteHighlighter = (container?: Element) => {
       if (entries.length === 0) owners.delete(id);
       else owners.set(id, entries);
       mark(entries.some((entry) => entry.generating));
-      apply();
+      apply(ownerDocument, owners);
     },
     clear: () => {
       owners.delete(id);
       mark(false);
-      apply();
+      apply(ownerDocument, owners);
     },
   };
 };

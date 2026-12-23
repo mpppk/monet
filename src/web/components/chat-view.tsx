@@ -110,11 +110,7 @@ import {
 } from "../lib/chat-defaults.ts";
 import { OrpcChatTransport, type SendSettings } from "../lib/chat-transport.ts";
 import { notifyChatUpdated, useChatUpdated } from "../lib/chat-updates.ts";
-import {
-  type ColumnOrigin,
-  ORIGIN_COLORS,
-  quoteHighlightName,
-} from "../lib/column-origin.ts";
+import type { ColumnOrigin } from "../lib/column-origin.ts";
 import {
   branchComposerDraftKey,
   branchQuoteDraftTarget,
@@ -2372,7 +2368,7 @@ export const ChatView = ({
           turn.answers.some((m) => m.id === selectedMessageId),
         );
   const selectedAnswer =
-    (!busy || selectedMessageId !== messages.at(-1)?.id) &&
+    (!busy || selectedTurn !== turns.at(-1)) &&
     (selectedTurn?.question === undefined || isOpen(selectedTurn.question.id))
       ? selectedTurn?.answers.find((m) => m.id === selectedMessageId)
       : undefined;
@@ -2426,6 +2422,7 @@ export const ChatView = ({
           if (batchInFlight.current || pendingQuoteBatchChats.has(chat.id))
             return;
           setBranchFrom(selectedAnswer.id);
+          setBranchToSide(busy);
           setOwnQuote({ quote, branch: true });
           const target = branchQuoteDraftTarget(chat.id, selectedAnswer.id);
           const id = crypto.randomUUID();
@@ -2860,7 +2857,7 @@ export const ChatView = ({
   const sendToBranch = async (text: string, images: ImageAttachment[]) => {
     if (batchActive) return submitQuoteBatch("branch", images);
     const branchId = await sendPartsToBranch(partsOf(text, images), {
-      selectBranch: true,
+      selectBranch: !side,
       onSent: quoteSent,
     });
     return branchId !== undefined;
@@ -2891,7 +2888,10 @@ export const ChatView = ({
     mode: "send" | "queue" | "now" | "branch" | "inlineBranch",
     images: ImageAttachment[],
   ): Promise<boolean> => {
-    const target = mode === "inlineBranch" ? branchPairTarget : chat.id;
+    // 現在地維持の送信でも、引用が選択済み分岐の下書きならその送信先だけを読む。
+    const usesBranchDraft =
+      mode === "inlineBranch" || (mode === "branch" && branchBatchActive);
+    const target = usesBranchDraft ? branchPairTarget : chat.id;
     if (target === undefined) return false;
     const snapshot = loadQuotePairs(target);
     if (
@@ -2922,7 +2922,9 @@ export const ChatView = ({
         )
           return false;
       } else if (mode === "branch") {
-        const branchId = await sendPartsToBranch(parts, { selectBranch: true });
+        const branchId = await sendPartsToBranch(parts, {
+          selectBranch: !side,
+        });
         if (branchId === undefined) return false;
       } else if (mode === "send") {
         if (!(await sendAccepted(id, parts)))
@@ -2947,8 +2949,10 @@ export const ChatView = ({
         (pair) => !sentIds.has(pair.id),
       );
       saveQuotePairs(target, remaining);
-      if (mode === "inlineBranch") setBranchPairs(remaining);
-      else {
+      if (usesBranchDraft) {
+        setBranchPairs(remaining);
+        if (remaining.length === 0) setOwnQuote(undefined);
+      } else {
         pairsRef.current = remaining;
         setQuotePairs(remaining);
       }
@@ -3335,7 +3339,9 @@ export const ChatView = ({
           branches={branches}
           unread={unreadChatIds}
           disabled={branchFrom !== undefined}
-          onSelect={(id) => onSelectBranch?.(id)}
+          onSelect={(id) =>
+            (side ? (onOpenSideBranch ?? onSelectBranch) : onSelectBranch)?.(id)
+          }
           onOpenSide={onOpenSideBranch}
         />
         {append}
@@ -3503,9 +3509,7 @@ export const ChatView = ({
     const openSource =
       source === undefined && data.sideChat !== undefined
         ? onOpenChat
-        : side
-          ? onSelectBranch
-          : (onOpenSideBranch ?? onSelectBranch);
+        : (onOpenSideBranch ?? onSelectBranch);
     const laterMessages = messages.slice(index + 1);
     const firstQuestionIndex = laterMessages.findIndex(
       (later) =>
@@ -3591,10 +3595,11 @@ export const ChatView = ({
               }
         }
         onArchive={
-          data.sideChat === undefined &&
+          (data.sideChat === undefined || data.sideChat === "completed") &&
           source &&
           source.parentId !== null &&
           source.branchArchivedAt === null &&
+          !isGeneratingStatus(source.status) &&
           !branchFrom
             ? () => void archiveMergedBranch(source.id)
             : undefined
@@ -3783,7 +3788,7 @@ export const ChatView = ({
     [forkPointList],
   );
   /** 分岐点を読み終えたか（引用元を探すのに使う）。 */
-  const forkPointsReady = side || forkState?.chatId === chat.id;
+  const forkPointsReady = forkState?.chatId === chat.id;
   // 会話が 1 つだけのスレッドには分岐点が無いので取らない。分岐した会話の状態が変わったら
   // （サイドチャットで送った・生成が終わった）取り直し、送った直後から引用の下線を引く（#359）
   const branchKey =
@@ -3792,7 +3797,7 @@ export const ChatView = ({
       : branches.map((branch) => `${branch.id}:${branch.status}`).join(",");
   const historyKey = `${messages.length}:${busy}`;
   useEffect(() => {
-    if (side || historyKey === "") return;
+    if (historyKey === "") return;
     if (branchKey === "") {
       setForkState({ chatId: chat.id, points: [] });
       return;
@@ -3810,7 +3815,7 @@ export const ChatView = ({
     return () => {
       cancelled = true;
     };
-  }, [api, chat.id, side, branchKey, historyKey]);
+  }, [api, chat.id, branchKey, historyKey]);
 
   /** この会話の中の、引用元の回答（#239）。fromChatId は、引用して分岐した会話。 */
   const quoteSourceIn = (
@@ -3850,7 +3855,9 @@ export const ChatView = ({
   };
   useEffect(() => {
     if (quoteFlash === undefined) return;
-    const frame = requestAnimationFrame(() => {
+    const view = transcript.current?.ownerDocument.defaultView;
+    if (!view) return;
+    const frame = view.requestAnimationFrame(() => {
       const element = transcript.current?.querySelector(
         `[data-assistant-message="${CSS.escape(quoteFlash.messageId)}"]`,
       );
@@ -3861,15 +3868,19 @@ export const ChatView = ({
         block: "center",
         behavior: "smooth",
       });
-      if (range !== undefined && "highlights" in CSS) {
-        CSS.highlights.set(QUOTE_FOCUS_HIGHLIGHT, new Highlight(range));
+      if (range !== undefined && "highlights" in view.CSS) {
+        view.CSS.highlights.set(
+          QUOTE_FOCUS_HIGHLIGHT,
+          new view.Highlight(range),
+        );
       }
     });
     const timer = setTimeout(() => setQuoteFlash(undefined), 2500);
     return () => {
-      cancelAnimationFrame(frame);
+      view.cancelAnimationFrame(frame);
       clearTimeout(timer);
-      if ("highlights" in CSS) CSS.highlights.delete(QUOTE_FOCUS_HIGHLIGHT);
+      if ("highlights" in view.CSS)
+        view.CSS.highlights.delete(QUOTE_FOCUS_HIGHLIGHT);
     };
   }, [quoteFlash]);
 
@@ -3942,16 +3953,11 @@ export const ChatView = ({
     .join(",");
   useEffect(() => {
     const container = transcript.current;
-    if (side || container === null || !("highlights" in CSS)) return;
+    if (container === null || !("highlights" in CSS)) return;
     const origins = JSON.parse(originKey) as {
       chatId: string;
       color: number;
     }[];
-    const clearOrigins = () => {
-      for (let color = 1; color <= ORIGIN_COLORS; color++) {
-        CSS.highlights.delete(quoteHighlightName(color));
-      }
-    };
     const quotes = JSON.parse(quoteKey) as {
       messageId: string;
       chatId: string;
@@ -3978,20 +3984,9 @@ export const ChatView = ({
         sideQuotes.current.map(({ range, chatId }) => ({
           range,
           generating: generating.has(chatId),
+          color: origins.find((origin) => origin.chatId === chatId)?.color,
         })),
       );
-      clearOrigins();
-      for (const { chatId, color } of origins) {
-        const ranges = sideQuotes.current
-          .filter((quote) => quote.chatId === chatId)
-          .map(({ range }) => range);
-        if (ranges.length > 0) {
-          CSS.highlights.set(
-            quoteHighlightName(color),
-            new Highlight(...ranges),
-          );
-        }
-      }
     };
     update();
     if (quotes.length === 0) return;
@@ -4009,10 +4004,9 @@ export const ChatView = ({
       cancelAnimationFrame(frame);
       sideQuotes.current = [];
       highlighter.clear();
-      clearOrigins();
       setHoveredSideQuote(undefined);
     };
-  }, [side, quoteKey, originKey, generatingKey]);
+  }, [quoteKey, originKey, generatingKey]);
   /** 画面上の位置にある、サイドで質問した箇所。 */
   const sideQuoteAt = (x: number, y: number) =>
     quoteAtPoint(sideQuotes.current, x, y);
@@ -4618,7 +4612,6 @@ export const ChatView = ({
               api={api}
               chatId={chat.id}
               taskId={liveChat.taskId}
-              side={side}
               enabled={
                 liveChat.managesTaskId === null &&
                 liveChat.archivedAt === null &&
@@ -4686,11 +4679,13 @@ export const ChatView = ({
                   <GitBranch className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span>
-                      {side
-                        ? "この回答の続きとして分岐します。入力欄から送信すると、同じスレッドに新しい会話ができます。"
-                        : branchToSide
-                          ? "この回答の続きとして分岐します。メインの入力欄から送信すると、新しい会話をサイドチャットで生成します（メインの回答はそのまま続きます）。"
-                          : "この回答の続きとして分岐します。メインの入力欄から送信すると、新しい会話ができます。"}
+                      {side && branchToSide
+                        ? "この回答の続きとして分岐します。入力欄から送信すると、新しい子サイドチャットで生成します（今の回答はそのまま続きます）。"
+                        : side
+                          ? "この回答の続きとして分岐します。入力欄から送信すると、同じスレッドに新しい会話ができます。"
+                          : branchToSide
+                            ? "この回答の続きとして分岐します。メインの入力欄から送信すると、新しい会話をサイドチャットで生成します（メインの回答はそのまま続きます）。"
+                            : "この回答の続きとして分岐します。メインの入力欄から送信すると、新しい会話ができます。"}
                     </span>
                     {branchOrigin !== undefined && (
                       <span
@@ -5020,7 +5015,7 @@ export const ChatView = ({
                 : undefined
             }
             branchSend={
-              !side && onOpenSideBranch !== undefined
+              onOpenSideBranch !== undefined
                 ? { blocker: branchSendBlocker, onSubmit: sendToBranch }
                 : undefined
             }

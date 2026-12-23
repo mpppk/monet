@@ -68,7 +68,6 @@ export const ThreadRecommendedActions = ({
   onRun,
   onOpenSideRun,
   onInsert,
-  side = false,
   sideRunBlocker,
   onOpenFeedbackList,
 }: {
@@ -93,7 +92,6 @@ export const ThreadRecommendedActions = ({
   onOpenSideRun?: ((id: string) => void) | undefined;
   onInsert: (prompt: string) => void;
   /** サイドチャットで実行できない理由。 */
-  side?: boolean | undefined;
   sideRunBlocker?: string | undefined;
   clarificationAnswerId: string | undefined;
   onRetitle?: (() => Promise<void>) | undefined;
@@ -103,7 +101,7 @@ export const ThreadRecommendedActions = ({
 }) => {
   const [fetchedActions, setActions] = useState<RecommendedAction[]>([]);
   const moveCandidates =
-    !side && taskId === null
+    taskId === null
       ? fetchedActions.filter((action) => action.moveToTaskId !== undefined)
       : [];
   const regularActions = fetchedActions.filter(
@@ -130,7 +128,7 @@ export const ThreadRecommendedActions = ({
     const actionIds = JSON.parse(sideActionIds) as string[];
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (!enabled || side || actionIds.length === 0) return;
+    if (!enabled || actionIds.length === 0) return;
     const load = async () => {
       const epoch = sideRunEpoch.current;
       try {
@@ -155,7 +153,7 @@ export const ThreadRecommendedActions = ({
       active = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [api, chatId, enabled, side, sideActionIds]);
+  }, [api, chatId, enabled, sideActionIds]);
   const [retitling, setRetitling] = useState(false);
   const [error, setError] = useState<string>();
   /** フィードバックを入力している候補（#611）。 */
@@ -453,7 +451,7 @@ export const ThreadRecommendedActions = ({
                   ? "desktop"
                   : "prompt";
             const sideRun =
-              !side && kind === "prompt"
+              kind === "prompt" && onOpenSideRun !== undefined
                 ? sideRuns.find((run) => run.actionId === action.id)
                 : undefined;
             const startingSide = runningToSide && running === action.id;
@@ -537,7 +535,7 @@ export const ThreadRecommendedActions = ({
                         : `「${action.title}」を実行`
                     }
                     title={
-                      !side && kind === "prompt"
+                      kind === "prompt" && onOpenSideRun !== undefined
                         ? `${MODIFIER_LABEL}クリックでサイドチャットで実行`
                         : kind === "desktop"
                           ? "表示中の会話を、同じ PC の Claude Desktop（Code タブ）で開きます"
@@ -547,7 +545,9 @@ export const ThreadRecommendedActions = ({
                     onClick={(event) =>
                       void run(
                         action,
-                        !side && kind === "prompt" && hasShortcutModifier(event)
+                        kind === "prompt" &&
+                          onOpenSideRun !== undefined &&
+                          hasShortcutModifier(event)
                           ? "side"
                           : "main",
                       )
@@ -618,7 +618,7 @@ export const ThreadRecommendedActions = ({
                           icon: <Play />,
                           onSelect: () => void run(action, "main"),
                         },
-                        ...(side
+                        ...(onOpenSideRun === undefined
                           ? []
                           : [
                               {
