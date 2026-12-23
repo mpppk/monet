@@ -6,11 +6,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import type { AgentId } from "../../db/schema.ts";
 import { AgentsContext } from "../lib/agents.ts";
-import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
+import {
+  ChatDefaultsContext,
+  selectRunSettings,
+} from "../lib/chat-defaults.ts";
 import { clearDraft, taskDraftKey } from "../lib/composer-drafts.ts";
 import { markComposing } from "../lib/composer-open.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
@@ -29,6 +31,7 @@ import {
 } from "./agent-picker.tsx";
 import { Composer } from "./composer.tsx";
 import { ModelPicker } from "./model-picker.tsx";
+import { RateLimitBadge } from "./rate-limit-badge.tsx";
 import { Button } from "./ui/button.tsx";
 
 /**
@@ -217,36 +220,16 @@ export const NewThreadComposer = ({
                 fastMode={settings.fastMode}
                 disabled={sending}
                 onChange={(next, changed) => {
-                  const updated: AgentRunSettings = {
-                    model: next.model,
-                    effort: next.effort,
-                    fastMode: isFastModeAgent(agent)
-                      ? (next.fastMode ?? settings.fastMode)
-                      : false,
-                  };
-                  const resolved =
-                    changed === "model"
-                      ? withRememberedEffort(
-                          updated,
-                          agent,
-                          modelsOfAgent(agents, agent, models),
-                          chatDefaults.modelEfforts,
-                        )
-                      : updated;
-                  setPicked(resolved);
-                  if (changed === "effort")
-                    chatDefaults.chooseEffort({
+                  setPicked(
+                    selectRunSettings({
                       agent,
-                      model: resolved.model,
-                      effort: resolved.effort,
-                    });
-                  // #164 の Claude Code モデル選択を維持する。
-                  if (agent === "claude-code" && changed !== "fastMode") {
-                    chatDefaults.choose({
-                      model: resolved.model,
-                      effort: resolved.effort,
-                    });
-                  }
+                      current: settings,
+                      next,
+                      changed,
+                      models: modelsOfAgent(agents, agent, models),
+                      defaults: chatDefaults,
+                    }),
+                  );
                 }}
               />
             )}
@@ -254,6 +237,11 @@ export const NewThreadComposer = ({
         }
         onSubmit={submit}
       />
+      {!gemini && (
+        <div className="mt-1 flex justify-end empty:hidden">
+          <RateLimitBadge api={api} agent={agent} activity={String(sending)} />
+        </div>
+      )}
       {error !== undefined && (
         <p role="alert" className="text-destructive text-sm">
           {error}
