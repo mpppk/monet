@@ -554,7 +554,7 @@ export const EnvironmentDialogs = ({
             ? ""
             : current.taskCount > 0
               ? `「${current.name}」には ${current.taskCount} 件のタスクがあります。タスクを別の環境に移すか、削除してから削除してください。`
-              : `「${current.name}」を削除します。ディレクトリの中身は消えません。${
+              : `「${current.name}」を削除します。ディレクトリの中身は消えません。monet内のクラウドスレッドの登録と送信記録は削除されます（クラウド側のセッションや実行は変更されません）。${
                   current.wikiName === null
                     ? ""
                     : wikiShared

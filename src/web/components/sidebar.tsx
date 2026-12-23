@@ -9,6 +9,7 @@ import {
   Check,
   CheckCheck,
   ChevronRight,
+  Cloud,
   FileText,
   FlaskConical,
   FolderPlus,
@@ -43,6 +44,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { cloudThreadDisplayName } from "../../claude/cloud-thread.ts";
 import type {
   SnoozeExpiry,
   TaskStatus,
@@ -585,6 +587,13 @@ export type SidebarRequest = (
   nonce: number;
 };
 
+type CloudThreadIndexEntry = {
+  id: string;
+  environmentId: string;
+  taskId: string | null;
+  title: string;
+  updatedAt: Date;
+};
 export const Sidebar = ({
   id,
   hidden = false,
@@ -632,6 +641,9 @@ export const Sidebar = ({
   onSetTaskAdditionalDirectories,
   onOpenEvaluationSets,
   onOpenGeneralSettings,
+  onOpenCloudThreads,
+  cloudThreads = [],
+  selectedCloudThreadId,
   onOpenMobile,
   routines,
   onOpenRoutines,
@@ -746,6 +758,12 @@ export const Sidebar = ({
   onOpenEvaluationCases: (environmentId: string | null) => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
+  cloudThreads?: readonly CloudThreadIndexEntry[];
+  selectedCloudThreadId?: string | undefined;
+  onOpenCloudThreads?: (
+    taskId: string | null,
+    thread?: CloudThreadIndexEntry,
+  ) => void;
   onOpenMobile: () => void;
   routines: readonly { id: string; name: string }[];
   onReadRoutine: (id: string) => Promise<void>;
@@ -1074,6 +1092,52 @@ export const Sidebar = ({
   );
   const threadsOf = (owner: string | null) =>
     shownGroups.filter((group) => group.primary.taskId === owner);
+  // クラウド側の完了・未読は分からないので通常スレッドの状態フィルタには含めない。
+  const cloudThreadsOf = (owner: string | null) =>
+    threadFiltering
+      ? []
+      : cloudThreads.filter(
+          (row) =>
+            row.taskId === owner &&
+            environments.some((env) => env.id === row.environmentId),
+        );
+  const renderCloudThreads = (
+    rows: readonly CloudThreadIndexEntry[],
+    level: number,
+  ) =>
+    rows.length > 0 && onOpenCloudThreads ? (
+      <ul className="flex flex-col gap-0.5">
+        {rows.map((row) => (
+          <li
+            key={row.id}
+            data-cloud-thread-id={row.id}
+            style={{ paddingLeft: threadIndent(level) }}
+          >
+            <button
+              type="button"
+              aria-label={`クラウドスレッド: ${cloudThreadDisplayName(row, rows)}`}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
+                row.id === selectedCloudThreadId && "bg-accent",
+              )}
+              onClick={() => onOpenCloudThreads(row.taskId, row)}
+            >
+              <Cloud
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden
+              />
+              <span
+                className="min-w-0 flex-1 truncate"
+                title={cloudThreadDisplayName(row, rows)}
+              >
+                {cloudThreadDisplayName(row, rows)}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    ) : null;
+
   const matchesTask = (
     item: TaskDto,
     snapshot: FilterGroup,
@@ -1364,7 +1428,11 @@ export const Sidebar = ({
     const keys = [
       ...new Set(
         visibleTasks
-          .filter((item) => threadsOf(item.id).length > 0)
+          .filter(
+            (item) =>
+              threadsOf(item.id).length > 0 ||
+              cloudThreadsOf(item.id).length > 0,
+          )
           .map((item) => `task:${item.id}`),
       ),
     ];
@@ -1390,8 +1458,9 @@ export const Sidebar = ({
   const renderTask = (item: TaskDto, level: number) => {
     const key = `task:${item.id}`;
     const threads = threadsOf(item.id);
+    const externalThreads = cloudThreadsOf(item.id);
     // 表示するスレッドが無いタスクは開閉しない（矢印も出さない。#312）
-    const expandable = threads.length > 0;
+    const expandable = threads.length > 0 || externalThreads.length > 0;
     const open = expandable && isThreadListOpen(key);
     // 畳んでいる間は、隠れたスレッド（分岐を含む）の生成中をタスクの行に 1 つだけ出す（#323）
     const runningWhileCollapsed =
@@ -1562,6 +1631,15 @@ export const Sidebar = ({
                 triggerClassName="size-6"
                 icon={<Settings className="size-3.5" />}
                 items={[
+                  ...(onOpenCloudThreads
+                    ? [
+                        {
+                          label: "クラウドスレッド",
+                          icon: <MessageSquareText />,
+                          onSelect: () => onOpenCloudThreads(item.id),
+                        },
+                      ]
+                    : []),
                   ...(snoozeExpiry === undefined
                     ? []
                     : [
@@ -1623,7 +1701,10 @@ export const Sidebar = ({
             </>
           }
         />
-        {open && renderThreads(threads, level + 1, item)}
+        {open &&
+          (threads.length > 0 || externalThreads.length === 0) &&
+          renderThreads(threads, level + 1, item)}
+        {open && renderCloudThreads(externalThreads, level + 1)}
       </li>
     );
   };
@@ -1637,6 +1718,7 @@ export const Sidebar = ({
       !environments.some((environment) => environment.id === p.environmentId),
   );
   const outsideTasks = threadsOf(null);
+  const unassignedCloudThreads = cloudThreadsOf(null);
   const unassignedThreads = outsideTasks.filter(
     (group) => !group.primary.routineId,
   );
@@ -1842,6 +1924,15 @@ export const Sidebar = ({
             align="end"
             triggerClassName="size-7"
             items={[
+              ...(onOpenCloudThreads
+                ? [
+                    {
+                      label: "クラウドスレッド",
+                      icon: <MessageSquareText />,
+                      onSelect: () => onOpenCloudThreads(null),
+                    },
+                  ]
+                : []),
               {
                 label: "評価セット",
                 icon: <LayoutList />,
@@ -2192,7 +2283,9 @@ export const Sidebar = ({
                   {routinesOpen && <ul>{routineRows}</ul>}
                 </li>
               )}
-              {(!filtering || unassignedThreads.length > 0) && (
+              {(!filtering ||
+                unassignedThreads.length > 0 ||
+                unassignedCloudThreads.length > 0) && (
                 <li data-unassigned>
                   <TreeRow
                     level={0}
@@ -2211,7 +2304,11 @@ export const Sidebar = ({
                     }
                   />
                   {unassignedOpen &&
+                    (unassignedThreads.length > 0 ||
+                      unassignedCloudThreads.length === 0) &&
                     renderThreads(unassignedThreads, 1, undefined)}
+                  {unassignedOpen &&
+                    renderCloudThreads(unassignedCloudThreads, 1)}
                 </li>
               )}
             </ul>
