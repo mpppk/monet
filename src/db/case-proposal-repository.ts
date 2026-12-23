@@ -21,7 +21,12 @@ export const createCaseProposalRepository = (db: Db) => ({
         !!db
           .select({ id: sets.id })
           .from(sets)
-          .where(sql`json_extract(${sets.plan}, '$.collection.enabled') = 1`)
+          .where(
+            and(
+              eq(sets.folderArchived, false),
+              sql`json_extract(${sets.plan}, '$.collection.enabled') = 1`,
+            ),
+          )
           .get(),
     ),
   seen: (id: string) =>
@@ -90,7 +95,9 @@ export const createCaseProposalRepository = (db: Db) => ({
           .all();
         if (
           targets.length !== setIds.length ||
-          targets.some((t) => t.environmentId !== environmentId)
+          targets.some(
+            (t) => t.environmentId !== environmentId || t.folderArchived,
+          )
         )
           return;
         const now = new Date();

@@ -701,3 +701,135 @@ test("評価の時間切れは部分回答付きエラーと表示して再実�
     detail.getByText("再実行 1 ・ 合格", { exact: true }),
   ).toBeVisible();
 });
+
+test("評価フォルダで共有ケースを明示書き出し・外部編集・再読み込みする（#1124）", async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const fs = await import("node:fs");
+  const directory = fs.realpathSync(
+    fs.mkdtempSync(
+      (await import("node:path")).join(
+        (await import("node:os")).tmpdir(),
+        "monet-e2e-evals-",
+      ),
+    ),
+  );
+  try {
+    execFileSync("git", ["-C", directory, "init", "-q"]);
+    const env = await api.environments.create({
+      name: "評価フォルダ環境",
+      directories: [directory],
+    });
+    const scope = { environmentId: env.id };
+    const settings = {
+      name: "フォルダ評価セット",
+      description: "",
+      judgeAgent: "claude-code" as const,
+      judgeModel: "haiku",
+      defaultRepeat: 1,
+      plan: { candidates: [], minRate: null, concurrency: 1 },
+    };
+    const original = await api.evaluationSets.importBundle({
+      ...scope,
+      name: settings.name,
+      bundle: {
+        schemaVersion: 1,
+        set: settings,
+        cases: [
+          {
+            key: "case",
+            name: "元の評価ケース",
+            expected: "回答",
+            snapshot: {
+              history: [],
+              question: { role: "user", text: "質問", tools: [] },
+              originalAnswer: [],
+              context: {
+                agent: "claude-code",
+                model: "haiku",
+                task: "",
+                references: [],
+                tools: [],
+              },
+            },
+          },
+        ],
+        evaluators: [],
+      },
+    });
+    const caseId = (await api.evaluationSets.list(scope)).find(
+      (s) => s.id === original.id,
+    )?.caseIds[0];
+    if (!caseId) throw new Error("fixture");
+    await api.evaluationSets.create({
+      ...scope,
+      settings: { ...settings, name: "共有セット" },
+      caseIds: [caseId],
+    });
+    await page.goto("/#token=e2e-token");
+    await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+    await palette.getByRole("combobox").fill("評価セットを開く");
+    await palette.getByRole("option", { name: "評価セットを開く" }).click();
+    await page
+      .getByRole("combobox", { name: "環境", exact: true })
+      .selectOption(env.id);
+    await page
+      .getByRole("button", { name: "評価フォルダ", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "評価データフォルダ" });
+    await dialog
+      .getByLabel("評価データディレクトリ（絶対パス）")
+      .fill(directory);
+    await dialog.getByRole("button", { name: "フォルダを設定" }).click();
+    await dialog.getByRole("button", { name: "書き出し", exact: true }).click();
+    await expect(dialog.getByText("3件の変更")).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("evaluation-folder-export.png"),
+    });
+    await dialog.getByRole("button", { name: "確認して書き出し" }).click();
+    await expect(
+      dialog.getByText("書き出ししました（3件の変更）。"),
+    ).toBeVisible();
+    expect(fs.readdirSync(`${directory}/cases`)).toHaveLength(1);
+    const casePath = `${directory}/cases/${caseId}.json`;
+    const item = JSON.parse(fs.readFileSync(casePath, "utf8"));
+    item.case.name = "外部編集した評価ケース";
+    fs.writeFileSync(casePath, JSON.stringify(item));
+    await dialog.getByRole("button", { name: "書き出し", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText("競合");
+    await page.screenshot({
+      path: testInfo.outputPath("evaluation-folder-conflict.png"),
+    });
+    await dialog
+      .getByRole("button", { name: "読み込み（更新）", exact: true })
+      .click();
+    await expect(dialog.getByText("1件の変更")).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "確認して読み込み（更新）" })
+      .click();
+    await expect(
+      dialog.getByText("読み込み（更新）しました（1件の変更）。"),
+    ).toBeVisible();
+    expect(
+      (await api.evaluationSets.list(scope)).flatMap((s) => s.caseIds),
+    ).toEqual([caseId, caseId]);
+    await dialog
+      .getByRole("button", { name: "読み込み（更新）", exact: true })
+      .click();
+    await expect(dialog.getByText("0件の変更（変更なし）")).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("evaluation-folder-read.png"),
+    });
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -10,6 +10,13 @@ export type EvaluationVersion = {
   commit: string | null;
   changes: { path: string; hash: string | null }[];
   incomplete?: boolean;
+  /** Actual saved case/settings hash, independently of the local definition worktree. */
+  definition?: {
+    hash: string;
+    commit: string | null;
+    changes: { path: string; hash: string | null }[];
+    incomplete?: boolean;
+  };
 };
 export async function evaluationVersion(
   cwd: string,

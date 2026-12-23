@@ -17,7 +17,7 @@ export const MAX_EVALUATION_BUNDLE_BYTES = 16 * 1024 * 1024;
 const maxCases = 200;
 const maxEvaluators = 30;
 const maxCaseCharacters = 100_000;
-const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/u);
+export const evaluationFileId = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/u);
 const agent = z.enum(["claude-code", "codex", "copilot"]);
 const model = z.string().min(1).max(200);
 const text = z.string().max(maxCaseCharacters);
@@ -70,19 +70,26 @@ const portableSnapshot = z.strictObject({
       .optional(),
   }),
 });
-const caseSchema = z
+export const caseSchema = z
   .strictObject({
-    key: id,
+    key: evaluationFileId,
     name: z.string().trim().min(1).max(200),
-    expected: z.string().trim().min(1).max(20_000),
+    expected: z
+      .string()
+      .min(1)
+      .max(20_000)
+      .refine((v) => v.trim().length > 0),
     snapshot: portableSnapshot,
   })
   .refine(
     (value) => [...JSON.stringify(value)].length <= maxCaseCharacters,
     "評価ケースは10万文字以内にしてください。",
   );
-const evaluatorSchema = z.strictObject({ key: id, config: evaluatorConfig });
-const setSchema = z.strictObject({
+export const evaluatorSchema = z.strictObject({
+  key: evaluationFileId,
+  config: evaluatorConfig,
+});
+export const setSchema = z.strictObject({
   name: z.string().trim().min(1).max(200),
   description: z.string().max(5000),
   judgeAgent: agent,
@@ -157,7 +164,7 @@ const replaceTree = <T>(value: T, from: string, to: string): T => {
   };
   return visit(value as EvaluationJson) as T;
 };
-const redactPaths = <T>(value: T, directories: readonly string[]) =>
+export const redactPaths = <T>(value: T, directories: readonly string[]) =>
   [...new Set(directories)]
     .filter((path) => path.length > 1 && /^(?:\/|[A-Za-z]:[\\/])/u.test(path))
     .sort((a, b) => b.length - a.length)
@@ -167,6 +174,27 @@ const redactPaths = <T>(value: T, directories: readonly string[]) =>
     );
 export const restoreEvaluationBundlePaths = <T>(value: T, cwd: string) =>
   replaceTree(value, workspacePlaceholder, cwd);
+
+export const portableEvaluationCase = (
+  { id: key, name, expected, snapshot }: EvaluationCaseRow,
+  paths: readonly string[],
+) => {
+  const { source: _source, context, ...messages } = snapshot;
+  const {
+    cwd: _cwd,
+    environment: _environment,
+    gitCommit: _commit,
+    capturedAtGeneration: _captured,
+    ...portable
+  } = context;
+  return caseSchema.parse({
+    ...redactPaths(
+      { key, name, expected, snapshot: { ...messages, context: portable } },
+      paths,
+    ),
+    key,
+  });
+};
 
 export const portableEvaluationBundle = (
   set: EvaluationSetRow,
@@ -201,23 +229,7 @@ export const portableEvaluationBundle = (
       },
       paths,
     ),
-    cases: cases.map(({ id: key, name, expected, snapshot }) => {
-      const { source: _source, context, ...messages } = snapshot;
-      const {
-        cwd: _cwd,
-        environment: _environment,
-        gitCommit: _commit,
-        capturedAtGeneration: _captured,
-        ...portable
-      } = context;
-      const item = {
-        key,
-        name,
-        expected,
-        snapshot: { ...messages, context: portable },
-      };
-      return { ...redactPaths(item, paths), key };
-    }),
+    cases: cases.map((entry) => portableEvaluationCase(entry, paths)),
     evaluators: picked.map(({ key, config }) => ({
       key,
       config: redactPaths(config, paths),
@@ -256,8 +268,8 @@ const limits = {
 const manifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
   set: setSchema,
-  cases: z.array(id).max(maxCases),
-  evaluators: z.array(id).max(maxEvaluators),
+  cases: z.array(evaluationFileId).max(maxCases),
+  evaluators: z.array(evaluationFileId).max(maxEvaluators),
 });
 const canonical = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(canonical);
@@ -268,7 +280,7 @@ const canonical = (value: unknown): unknown => {
       .map(([key, item]) => [key, canonical(item)]),
   );
 };
-const pretty = (value: unknown) =>
+export const prettyEvaluationFile = (value: unknown) =>
   `${JSON.stringify(canonical(value), null, 2)}\n`;
 export const evaluationBundleZip = (bundle: EvaluationBundle) => {
   const value = evaluationBundleSchema.parse(bundle);
@@ -276,7 +288,7 @@ export const evaluationBundleZip = (bundle: EvaluationBundle) => {
     [
       {
         name: "evaluation-set.json",
-        body: pretty({
+        body: prettyEvaluationFile({
           schemaVersion: 1,
           set: value.set,
           cases: value.cases.map((c) => c.key),
@@ -285,11 +297,11 @@ export const evaluationBundleZip = (bundle: EvaluationBundle) => {
       },
       ...value.cases.map((entry) => ({
         name: `cases/${entry.key}.json`,
-        body: pretty(entry),
+        body: prettyEvaluationFile(entry),
       })),
       ...value.evaluators.map((entry) => ({
         name: `evaluators/${entry.key}.json`,
-        body: pretty(entry),
+        body: prettyEvaluationFile(entry),
       })),
     ],
     limits,

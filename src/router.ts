@@ -86,6 +86,7 @@ import {
   type EnvironmentSummary,
 } from "./db/environment-repository.ts";
 import type { EvaluationCaseRepository } from "./db/evaluation-case-repository.ts";
+import type { EvaluationFolderError } from "./db/evaluation-folder-repository.ts";
 import type { PreferencesRepository } from "./db/preferences-repository.ts";
 import type { QueueRepository } from "./db/queue-repository.ts";
 import type { RateLimitRepository } from "./db/rate-limit-repository.ts";
@@ -1116,7 +1117,23 @@ const evaluationJob = async (
   const directory = isDirectoryOnDisk(cwd)
     ? cwd
     : (environment?.directories[0] ?? cwd);
-  return { entry, cwd: directory };
+  if (entry.folderArchived)
+    throw new ORPCError("BAD_REQUEST", {
+      message: "削除済みの評価ケースは実行できません。",
+    });
+  const definitionDirectory =
+    entry.environmentId === null
+      ? null
+      : folderResult(
+          evaluationServices(context).repository.folders.get(
+            entry.environmentId,
+          ),
+        );
+  return {
+    entry,
+    cwd: directory,
+    ...(definitionDirectory ? { definitionDirectory } : {}),
+  };
 };
 const groupJobs = async (
   context: RouterContext,
@@ -1812,7 +1829,60 @@ const evaluationSetRunInput = async (
   };
 };
 
+const folderResult = <T>(result: Result.Result<T, EvaluationFolderError>) => {
+  if (Result.isFailure(result))
+    throw new ORPCError("BAD_REQUEST", { message: result.error.message });
+  return result.value;
+};
+const folderScope = z.object({ environmentId: z.string().min(1) });
+const folderSyncInput = folderScope.extend({
+  mode: z.enum(["import", "export"]),
+});
+
 const evaluationSetsRouter = {
+  folder: base
+    .input(folderScope)
+    .handler(({ context, input }) =>
+      folderResult(
+        evaluationServices(context).repository.folders.get(input.environmentId),
+      ),
+    ),
+  configureFolder: base
+    .input(folderScope.extend({ directory: z.string().min(1).max(4096) }))
+    .handler(({ context, input }) =>
+      folderResult(
+        evaluationServices(context).repository.folders.configure(
+          input.environmentId,
+          input.directory,
+        ),
+      ),
+    ),
+  previewFolder: base
+    .input(folderSyncInput)
+    .handler(({ context, input }) =>
+      folderResult(
+        evaluationServices(context).repository.folders.preview(
+          input.environmentId,
+          input.mode,
+        ),
+      ),
+    ),
+  applyFolder: base
+    .input(
+      folderSyncInput.extend({
+        fingerprint: z.string().regex(/^[a-f0-9]{64}$/u),
+      }),
+    )
+    .handler(({ context, input }) =>
+      folderResult(
+        evaluationServices(context).repository.folders.apply(
+          input.environmentId,
+          input.mode,
+          input.fingerprint,
+        ),
+      ),
+    ),
+
   exportBundle: base
     .input(setIdInput.extend({ environmentId: z.string().nullable() }))
     .handler(async ({ context, input }) => {

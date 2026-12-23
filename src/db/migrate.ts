@@ -221,6 +221,10 @@ import cloudThreads from "./migrations/0081_cloud_threads.sql" with {
   type: "text",
 };
 
+import evaluationFolders from "./migrations/0082_evaluation_folders.sql" with {
+  type: "text",
+};
+
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
  * SQL はバイナリに埋め込む（実行時に drizzle-kit は使わない）。
@@ -320,6 +324,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0079_note_sections", sql: noteSections },
   { name: "0080_visualization_resources", sql: visualizationResources },
   { name: "0081_cloud_threads", sql: cloudThreads },
+  { name: "0082_evaluation_folders", sql: evaluationFolders },
 ];
 
 /**

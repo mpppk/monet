@@ -47,7 +47,7 @@ const sameEnvironmentCases = (
   const rows = tx
     .select({ environmentId: cases.environmentId })
     .from(cases)
-    .where(inArray(cases.id, ids))
+    .where(and(inArray(cases.id, ids), eq(cases.folderArchived, false)))
     .all();
   return (
     rows.length === ids.length &&
@@ -62,9 +62,12 @@ export const createEvaluationSetRepository = (db: Db) => ({
         .select()
         .from(sets)
         .where(
-          environmentId === null
-            ? isNull(sets.environmentId)
-            : eq(sets.environmentId, environmentId),
+          and(
+            eq(sets.folderArchived, false),
+            environmentId === null
+              ? isNull(sets.environmentId)
+              : eq(sets.environmentId, environmentId),
+          ),
         )
         .orderBy(sets.name, sets.id)
         .all();
@@ -82,7 +85,7 @@ export const createEvaluationSetRepository = (db: Db) => ({
   get: (id: string) =>
     run(() => {
       const row = db.select().from(sets).where(eq(sets.id, id)).get();
-      if (!row) return undefined;
+      if (!row || row.folderArchived) return undefined;
       const entries = db
         .select({ entry: cases })
         .from(members)
@@ -94,14 +97,19 @@ export const createEvaluationSetRepository = (db: Db) => ({
         ...row,
         entries: entries
           .map(({ entry }) => entry)
-          .filter((entry) => entry.environmentId === row.environmentId),
+          .filter(
+            (entry) =>
+              entry.environmentId === row.environmentId &&
+              !entry.folderArchived,
+          ),
       };
     }),
   exportBundle: (id: string, environmentId: string | null) =>
     run(() =>
       db.transaction((tx) => {
         const row = tx.select().from(sets).where(eq(sets.id, id)).get();
-        if (!row || row.environmentId !== environmentId) return undefined;
+        if (!row || row.folderArchived || row.environmentId !== environmentId)
+          return undefined;
         const entries = tx
           .select({ entry: cases })
           .from(members)
@@ -110,7 +118,10 @@ export const createEvaluationSetRepository = (db: Db) => ({
           .orderBy(members.addedAt, members.caseId)
           .all()
           .map(({ entry }) => entry)
-          .filter((entry) => entry.environmentId === environmentId);
+          .filter(
+            (entry) =>
+              entry.environmentId === environmentId && !entry.folderArchived,
+          );
         const ids = row.plan.evaluatorIds ?? [];
         const rules = ids.length
           ? tx
@@ -264,7 +275,7 @@ export const createEvaluationSetRepository = (db: Db) => ({
     run(() =>
       db.transaction((tx) => {
         const set = tx.select().from(sets).where(eq(sets.id, id)).get();
-        if (!set) return "missing" as const;
+        if (!set || set.folderArchived) return "missing" as const;
         const ids = [...new Set(caseIds)];
         if (add) {
           if (!sameEnvironmentCases(tx, ids, set.environmentId))
