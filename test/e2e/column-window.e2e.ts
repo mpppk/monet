@@ -340,6 +340,7 @@ test("ポップアウトしたノートの生成中表示と選択解除が機�
       times: 1,
     });
   await toolbar.getByRole("button", { name: "ノートを作成" }).click();
+  await toolbar.getByRole("menuitem", { name: "Wikiに作成" }).click();
   await expect
     .poll(() => popup.evaluate(() => window.getSelection()?.isCollapsed))
     .toBe(true);
@@ -358,6 +359,7 @@ test("ポップアウトしたノートの生成中表示と選択解除が機�
     { times: 1 },
   );
   await toolbar.getByRole("button", { name: "ノートを作成" }).click();
+  await toolbar.getByRole("menuitem", { name: "Wikiに作成" }).click();
   try {
     await expect(body.locator("[data-wiki-term-pending]")).toHaveText(
       "二重課金",
