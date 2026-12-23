@@ -1,17 +1,17 @@
 import type { ChatUIMessage } from "./chat-service.ts";
-import type { AnswerQuote } from "./quote.ts";
+import type { QuoteData } from "./quote.ts";
 
-/** サイドチャットで続けて質問する引用と質問の下書き（#1066）。 */
+/** 会話・ノートから続けて質問する引用と質問の下書き（#1066）。 */
 export type QuoteQuestionPair = {
   id: string;
-  quote: AnswerQuote;
+  quote: QuoteData;
   question: string;
 };
 
 export const addQuotePair = (
   pairs: readonly QuoteQuestionPair[],
   id: string,
-  quote: AnswerQuote,
+  quote: QuoteData,
 ): QuoteQuestionPair[] => [...pairs, { id, quote, question: "" }];
 
 export const editQuotePair = (
@@ -73,9 +73,13 @@ export const parseQuotePairs = (raw: string): QuoteQuestionPair[] => {
         typeof question !== "string" ||
         typeof quote?.text !== "string" ||
         quote.text.trim() === "" ||
-        typeof quote.sourceMessageId !== "string" ||
+        ("sourcePage" in quote
+          ? typeof quote.sourcePage?.id !== "string" ||
+            typeof quote.sourcePage?.title !== "string"
+          : typeof quote.sourceMessageId !== "string") ||
         (quote.range !== undefined &&
-          (!Number.isInteger(quote.range.start) ||
+          (quote.range === null ||
+            !Number.isInteger(quote.range.start) ||
             !Number.isInteger(quote.range.end) ||
             quote.range.start < 0 ||
             quote.range.end <= quote.range.start))

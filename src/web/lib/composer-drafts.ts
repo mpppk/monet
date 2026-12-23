@@ -1,4 +1,6 @@
+import type { QuoteData } from "../../chat/quote.ts";
 import {
+  addQuotePair,
   parseQuotePairs,
   type QuoteQuestionPair,
 } from "../../chat/quote-batch.ts";
@@ -22,7 +24,20 @@ export const quoteBatchDraftKey = (chatId: string) => `quote-batch:${chatId}`;
 /** タスク概要の「新しいスレッド」の入力欄の下書きのキー。 */
 export const taskDraftKey = (taskId: string) => `task:${taskId}`;
 /** Wiki のノートについての会話を、まだ作っていないときの下書きのキー。 */
-export const wikiDraftKey = (pageId: string) => `wiki:${pageId}`;
+export const wikiDraftKey = (
+  taskId: string,
+  pageId: string,
+  environmentWiki?: boolean,
+) =>
+  `wiki:${taskId}:${environmentWiki === true ? "environment" : "task"}:${pageId}`;
+/** 未作成の会話は実在する会話の下書きの掃除から除外する。 */
+export const wikiQuoteDraftTarget = (
+  taskId: string,
+  pageId: string,
+  environmentWiki?: boolean,
+) => `draft:${wikiDraftKey(taskId, pageId, environmentWiki)}`;
+export const branchQuoteDraftTarget = (parentId: string, messageId: string) =>
+  `draft:branch:${parentId}:${messageId}`;
 /** 引用して分岐する会話を、まだ作っていないときの下書きのキー。 */
 export const quoteDraftKey = (messageId: string, quoteText: string) =>
   `quote:${messageId}:${hashOf(quoteText)}`;
@@ -111,6 +126,7 @@ export const clearDraft = (
 
 /** サイドチャットの引用ペアは通常の本文と独立して保持する（#1066）。 */
 const inMemoryQuotePairs = new Map<string, QuoteQuestionPair[]>();
+export const QUOTE_PAIR_ADDED = "monet:quote-pair-added";
 export const QUOTE_PAIRS_CHANGED = "monet:quote-pairs-changed";
 export const loadQuotePairs = (chatId: string) =>
   inMemoryQuotePairs.get(chatId) ??
@@ -135,6 +151,27 @@ export const saveQuotePairs = (
     );
 };
 
+/** 別のカラムから同じ送信先へ引用を追加する。読み込み前も保存しておく。 */
+export const appendQuotePairDraft = (
+  target: string,
+  quote: QuoteData,
+  reopen = false,
+) => {
+  const pairs = loadQuotePairs(target);
+  // 同じ範囲を選んで閉じた下書きを開き直す場合は、前の質問を重複登録しない。
+  const existing = reopen
+    ? pairs.find((pair) => JSON.stringify(pair.quote) === JSON.stringify(quote))
+    : undefined;
+  const id = existing?.id ?? crypto.randomUUID();
+  if (existing === undefined)
+    saveQuotePairs(target, addQuotePair(pairs, id, quote));
+  if (typeof window !== "undefined")
+    window.dispatchEvent(
+      new CustomEvent(QUOTE_PAIR_ADDED, { detail: { target, id } }),
+    );
+  return id;
+};
+
 /** 下書きがあるか。 */
 export const hasDraft = (
   key: string,
@@ -154,8 +191,10 @@ export const chatDraftIds = (
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
       const prefix = prefixes.find((prefix) => key?.startsWith(prefix));
-      if (prefix !== undefined && key !== null)
-        ids.add(key.slice(prefix.length));
+      if (prefix !== undefined && key !== null) {
+        const id = key.slice(prefix.length);
+        if (!id.startsWith("draft:")) ids.add(id);
+      }
     }
   } catch {
     return [];
