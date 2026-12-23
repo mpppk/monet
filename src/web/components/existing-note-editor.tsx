@@ -11,6 +11,7 @@ import {
   VisualizationLibrary,
   type VisualizationScope,
 } from "./visualization-resource.tsx";
+import type { WikiSelectionActions } from "./wiki-pane.tsx";
 
 export const NoteModes = ({
   editing,
@@ -57,6 +58,7 @@ export const ExistingNoteEditor = ({
   compact = false,
   focusBody = false,
   visualizationScope,
+  selectionActions,
 }: {
   api: ApiClient;
   page: WikiPageDto;
@@ -65,6 +67,7 @@ export const ExistingNoteEditor = ({
   compact?: boolean;
   focusBody?: boolean;
   visualizationScope?: VisualizationScope | undefined;
+  selectionActions?: WikiSelectionActions | undefined;
 }) => {
   const aliasesId = useId();
   const aliasButton = useRef<HTMLButtonElement>(null);
@@ -335,6 +338,23 @@ export const ExistingNoteEditor = ({
         value={draft.body}
         onChange={(body) => change({ body })}
         autoFocus={compact || focusBody}
+        quoteActions={
+          selectionActions?.onAsk === undefined
+            ? undefined
+            : {
+                pageId: page.id,
+                choices: selectionActions.continueChoices,
+                // エディタの位置は閲覧時のレンダリング済み本文の位置とは一致しない。
+                onAsk: (text, chatId) =>
+                  selectionActions.onAsk?.(
+                    {
+                      text,
+                      sourcePage: { id: page.id, title: draft.title },
+                    },
+                    chatId,
+                  ),
+              }
+        }
       />
     </div>
   );

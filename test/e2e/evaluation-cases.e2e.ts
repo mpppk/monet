@@ -521,3 +521,97 @@ test("訂正をケース追加候補として提案し、確認後だけ保存�
     )?.caseIds,
   ).toHaveLength(1);
 });
+
+test("評価セットをZIPで書き出し、確認して別名で読み込む（#1095）", async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const original = await api.evaluationSets.importBundle({
+    environmentId: null,
+    name: "移行元の評価セット",
+    bundle: {
+      schemaVersion: 1,
+      set: {
+        name: "移行元の評価セット",
+        description: "確認用",
+        judgeAgent: "claude-code",
+        judgeModel: "haiku",
+        defaultRepeat: 2,
+        plan: { candidates: [], minRate: 80, concurrency: 1 },
+      },
+      cases: [
+        {
+          key: "case-1",
+          name: "予想した答え",
+          expected: "答え",
+          snapshot: {
+            history: [],
+            question: { role: "user", text: "質問", tools: [] },
+            originalAnswer: [],
+            context: {
+              agent: "claude-code",
+              model: "haiku",
+              task: "",
+              references: [],
+              tools: [],
+            },
+          },
+        },
+      ],
+      evaluators: [],
+    },
+  });
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("評価セットを開く");
+  await palette.getByRole("option", { name: "評価セットを開く" }).click();
+  await page.getByRole("button", { name: /移行元の評価セット/ }).click();
+  await page
+    .getByRole("button", { name: "ZIPで書き出す", exact: true })
+    .click();
+  const exportDialog = page.getByRole("dialog", {
+    name: "評価セットを書き出す",
+  });
+  const downloaded = page.waitForEvent("download");
+  await exportDialog
+    .getByRole("button", { name: "書き出す", exact: true })
+    .click();
+  const file = await downloaded;
+  const zipPath = testInfo.outputPath("evaluation.zip");
+  await file.saveAs(zipPath);
+  await page.getByRole("button", { name: "セット一覧に戻る" }).click();
+  await page.getByRole("button", { name: "読み込む", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "評価セットを読み込む" });
+  await dialog.getByLabel("ZIPファイル（16 MB以内）").setInputFiles(zipPath);
+  await expect(
+    dialog.getByText(/1 件の評価ケース・0 件の評価器/),
+  ).toBeVisible();
+  await expect(dialog.getByLabel("セット名")).toHaveValue("移行元の評価セット");
+  await dialog.getByRole("button", { name: "確認して読み込む" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("同じ名前");
+  await dialog.getByLabel("セット名").fill("移行後の評価セット");
+  await dialog.getByText("評価ケースの確認").click();
+  await expect(dialog.getByText("予想した答え")).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("evaluation-bundle-preview.png"),
+  });
+  await dialog.getByRole("button", { name: "確認して読み込む" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "予想した答え", exact: true }),
+  ).toBeVisible();
+  const sets = await api.evaluationSets.list({ environmentId: null });
+  const copied = sets.find((set) => set.name === "移行後の評価セット");
+  expect(copied?.caseIds).toHaveLength(1);
+  expect(copied?.caseIds[0]).not.toBe(
+    sets.find((set) => set.id === original.id)?.caseIds[0],
+  );
+});
