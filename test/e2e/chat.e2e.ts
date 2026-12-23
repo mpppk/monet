@@ -6553,7 +6553,13 @@ test("Wiki ページから始めたスレッドに、最初の回答のあとで
   const ask = async (text: string) => {
     await composer.fill(text);
     await composer.press("Enter");
-    await expect(side.getByText(text, { exact: true })).toBeVisible();
+    // 送信の受理までは入力欄にも本文が残るため、実際の発話だけを検証する。
+    const sent = side
+      .locator("[data-user-message]")
+      .getByText(text, { exact: true });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toBeVisible();
+    await expect(composer).toHaveValue("");
     await expect(
       side.getByRole("button", { name: "送信", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
@@ -6878,7 +6884,13 @@ test("Wiki ページへの質問と回答から Q&A を作り、ページの下�
   const ask = async (text: string) => {
     await composer.fill(text);
     await composer.press("Enter");
-    await expect(side.getByText(text, { exact: true })).toBeVisible();
+    // 送信の受理までは入力欄にも本文が残るため、実際の発話だけを検証する。
+    const sent = side
+      .locator("[data-user-message]")
+      .getByText(text, { exact: true });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toBeVisible();
+    await expect(composer).toHaveValue("");
     await expect(
       side.getByRole("button", { name: "送信", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
@@ -6944,7 +6956,13 @@ test("ノートの Q&A は質問だけを並べ、項目ごとに回答と元の
   const ask = async (text: string) => {
     await composer.fill(text);
     await composer.press("Enter");
-    await expect(side.getByText(text, { exact: true })).toBeVisible();
+    // 送信の受理までは入力欄にも本文が残るため、実際の発話だけを検証する。
+    const sent = side
+      .locator("[data-user-message]")
+      .getByText(text, { exact: true });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toBeVisible();
+    await expect(composer).toHaveValue("");
     await expect(
       side.getByRole("button", { name: "送信", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
@@ -7930,7 +7948,12 @@ test("Wiki の個別ページで質問し、リロードやページ削除のあ
     `出典 1: Wiki「${title}」`,
   );
   await send("具体的には？");
-  await expect(side.getByText("具体的には？", { exact: true })).toBeVisible();
+  const sent = side
+    .locator("[data-user-message]")
+    .getByText("具体的には？", { exact: true });
+  await expect(sent).toHaveCount(1);
+  await expect(sent).toBeVisible();
+  await expect(composer).toHaveValue("");
   await expect(side.locator("a[data-wiki-page]:visible")).toHaveAccessibleName(
     `出典 1: Wiki「${title}」`,
   );

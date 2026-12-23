@@ -40,11 +40,24 @@ test("既存スレッドに紐づけた監視ルーティンを RoutinesDialog �
   await input.fill("田中さんからの返信待ちです。");
   await main.getByRole("button", { name: "送信", exact: true }).click();
   await expect(
-    main.getByText("田中さんからの返信待ちです。", { exact: true }),
+    main
+      .locator("[data-user-message]")
+      .getByText("田中さんからの返信待ちです。", { exact: true }),
   ).toBeVisible();
+  // 受理が確定するまでは下書きにも同じ本文が残る。発話と入力欄を別に確認する。
+  await expect(input).toHaveValue("");
   await expect(main.getByText(/応答|モック|了解|確認|返答/)).toBeVisible({
     timeout: 15_000,
   });
+  await expect(main.locator("[data-user-message]")).toHaveCount(1);
+  const persisted = await post<{ messages: { id: string; role: string }[] }>(
+    page,
+    "chats/get",
+    { id: chatId },
+  );
+  expect(
+    persisted.messages.filter((message) => message.role === "user"),
+  ).toHaveLength(1);
   await post(page, "chats/rename", { id: chatId, title: threadTitle });
 
   // 2. このスレッドに紐づく監視ルーティンを作成（2回目で達成）
