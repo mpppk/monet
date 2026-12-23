@@ -6,8 +6,11 @@ import type {
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import {
+  EVALUATION_FILE_APPROVAL,
+  hasEvaluationFiles,
   TASK_MANAGER_READ_TOOL_NAMES,
   TASK_READ_TOOL_NAMES,
+  TASK_TOOL_NAMES,
 } from "../task/tool-names.ts";
 import { WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from "../wiki/tool-names.ts";
 import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
@@ -269,6 +272,13 @@ export const createApprovalBroker = (
             ...grantedFor(chatId),
           ],
         };
+        // この2ツールのファイル読取は、SDKの許可ルールを通過してもtoolハンドラー内部で必ず個別承認する。
+        if (
+          (toolName === TASK_TOOL_NAMES.previewEvaluationCase ||
+            toolName === TASK_TOOL_NAMES.saveEvaluationCase) &&
+          hasEvaluationFiles(input)
+        )
+          return Promise.resolve({ behavior: "allow", updatedInput: input });
         if (
           AUTO_ALLOWED_TOOLS.has(toolName) &&
           (!PATH_READ_TOOLS.has(toolName) ||
@@ -292,6 +302,7 @@ export const createApprovalBroker = (
         const autoAllowed =
           toolName !== ELICITATION_TOOL &&
           toolName !== WIKI_TOOL_NAMES.deleteGraph &&
+          toolName !== EVALUATION_FILE_APPROVAL &&
           options.autoAllow?.(chatId, toolName, input) === true &&
           !(toolName === CHROME_FILE_UPLOAD_TOOL && grantable.length > 0);
         if (autoAllowed) {

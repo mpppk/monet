@@ -52,7 +52,9 @@ import {
   type SteeringInput,
 } from "../provider/steering.ts";
 import type { RecordTaskChange, TaskChange } from "../task/changes.ts";
+import type { ConfirmEvaluationFiles } from "../task/evaluation-tools.ts";
 import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
+import { EVALUATION_FILE_APPROVAL } from "../task/tool-names.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
 import {
   type WikiContext,
@@ -462,6 +464,7 @@ export const createChatService = (deps: {
     taskId: string | null;
     chatId: string;
     recordChange: RecordTaskChange;
+    confirmEvaluationFiles?: ConfirmEvaluationFiles | undefined;
   }) => Record<string, McpServerConfig> | undefined;
   /**
    * タスクに属するかによらず、会話ごとに渡す MCP サーバ（#372。タスク管理スレッドに、
@@ -611,6 +614,7 @@ export const createChatService = (deps: {
     recordChange: RecordTaskChange,
     onUse: (use: WikiToolUse) => void,
     confirmGraphDelete?: ConfirmGraphDelete,
+    confirmEvaluationFiles?: ConfirmEvaluationFiles,
   ) => {
     // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
     const servers = [
@@ -632,6 +636,7 @@ export const createChatService = (deps: {
         taskId: params.taskId,
         chatId: params.chatId,
         recordChange,
+        confirmEvaluationFiles,
       }),
       deps.chatTools?.({ chatId: params.chatId, recordChange }),
     ].filter((server) => server !== undefined);
@@ -1005,6 +1010,22 @@ export const createChatService = (deps: {
                   suppressAlwaysAllowRule: true,
                   displayName: "関係図を削除",
                   description: `「${input.title}」を削除します。元に戻せません。`,
+                },
+              );
+              return permission?.behavior === "allow";
+            },
+            async (input, signal) => {
+              const permission = await canUseTool(
+                EVALUATION_FILE_APPROVAL,
+                input,
+                {
+                  signal,
+                  toolUseID: crypto.randomUUID(),
+                  requestId: crypto.randomUUID(),
+                  defaultToNo: true,
+                  suppressAlwaysAllowRule: true,
+                  displayName: "評価ケースの入力ファイルを読む",
+                  description: "指定された絶対パスのファイルを読みます。",
                 },
               );
               return permission?.behavior === "allow";
