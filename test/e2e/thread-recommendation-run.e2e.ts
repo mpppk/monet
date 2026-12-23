@@ -506,6 +506,12 @@ test("子サイドの推奨アクションは親に実行結果を返し、元�
   expect(
     childBranches.filter((chat) => chat.parentId === firstChild?.id),
   ).toHaveLength(1);
+  await expect(
+    first
+      .getByRole("region", { name: "推奨アクション" })
+      .getByRole("button", { name: /: 完了$/ })
+      .first(),
+  ).toBeVisible();
   await expect(page).toHaveURL(mainPath);
   await page.screenshot({ path: info.outputPath("child-recommendation.png") });
 });

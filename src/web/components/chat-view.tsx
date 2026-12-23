@@ -2888,7 +2888,10 @@ export const ChatView = ({
     mode: "send" | "queue" | "now" | "branch" | "inlineBranch",
     images: ImageAttachment[],
   ): Promise<boolean> => {
-    const target = mode === "inlineBranch" ? branchPairTarget : chat.id;
+    // 現在地維持の送信でも、引用が選択済み分岐の下書きならその送信先だけを読む。
+    const usesBranchDraft =
+      mode === "inlineBranch" || (mode === "branch" && branchBatchActive);
+    const target = usesBranchDraft ? branchPairTarget : chat.id;
     if (target === undefined) return false;
     const snapshot = loadQuotePairs(target);
     if (
@@ -2946,8 +2949,10 @@ export const ChatView = ({
         (pair) => !sentIds.has(pair.id),
       );
       saveQuotePairs(target, remaining);
-      if (mode === "inlineBranch") setBranchPairs(remaining);
-      else {
+      if (usesBranchDraft) {
+        setBranchPairs(remaining);
+        if (remaining.length === 0) setOwnQuote(undefined);
+      } else {
         pairsRef.current = remaining;
         setQuotePairs(remaining);
       }

@@ -236,6 +236,7 @@ test("独立ノートのサイドから子サイドへ分岐し、引用元を�
   await expect(
     first.getByRole("button", { name: "送信", exact: true }),
   ).toBeVisible();
+  await input.fill("親の未送信下書き");
   await answer
     .locator("p")
     .first()
@@ -251,12 +252,16 @@ test("独立ノートのサイドから子サイドへ分岐し、引用元を�
     .click();
   await first.getByRole("menuitem", { name: "別の会話に分岐して質問" }).click();
   await input.fill("子の引用質問");
-  await input.press("Enter");
+  await input.press("ControlOrMeta+Enter");
   await expect(side(page)).toHaveCount(2);
   const child = side(page).last();
   await expect(child.locator("[data-assistant-message]").last()).toContainText(
     "子の引用質問",
   );
+  // 現在地維持の送信は選択中の起点を維持する。元に戻すと、結果と
+  // 通常メッセージ用の別の下書きが表示される。
+  await first.getByRole("button", { name: "取り消す", exact: true }).click();
+  await expect(input).toHaveValue("親の未送信下書き");
   await expect(
     first.getByRole("region", { name: "サイドチャットの結果" }),
   ).toContainText("子の引用質問");
