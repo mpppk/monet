@@ -88,8 +88,7 @@ test("MCP: 評価セットの環境境界、確認、試行数、開始・結果
       chats: context.chats,
       evaluationContext: () => context,
     })({ taskId: null, chatId: chat.id }).task;
-    if (server?.type !== "sdk")
-      throw new Error("SDK server unavailable");
+    if (server?.type !== "sdk") throw new Error("SDK server unavailable");
     await server.instance.connect(st);
     await client.connect(ct);
     const invoke = (name: string, args: Record<string, unknown> = {}) =>
