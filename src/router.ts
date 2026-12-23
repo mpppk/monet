@@ -50,6 +50,7 @@ import {
   selectEvaluationContent,
   selectionSchema,
 } from "./chat/evaluation-selection.ts";
+import { EvaluationTimeoutError } from "./chat/evaluation-timeout.ts";
 import type { EvaluationToolDefinition } from "./chat/evaluation-tool-definitions.ts";
 import { evaluatorConfig } from "./chat/evaluator-config.ts";
 import { claudeFastModelOf } from "./chat/fast-mode.ts";
@@ -5505,10 +5506,12 @@ export const router = {
         const runs = requireEvaluationRuns(context);
         const turns = await runs
           .ask(job, input.attemptId, input.question)
-          .catch(() => {
+          .catch((cause: unknown) => {
             throw new ORPCError("INTERNAL_SERVER_ERROR", {
               message:
-                "試行の会話を再開できませんでした。Claude Code のセッションを確認してください。",
+                cause instanceof EvaluationTimeoutError
+                  ? cause.message
+                  : "試行の会話を再開できませんでした。Claude Code のセッションを確認してください。",
             });
           });
         if (!turns)

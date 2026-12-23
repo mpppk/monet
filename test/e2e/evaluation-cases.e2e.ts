@@ -615,3 +615,91 @@ test("評価セットをZIPで書き出し、確認して別名で読み込む�
     sets.find((set) => set.id === original.id)?.caseIds[0],
   );
 });
+
+test("評価の時間切れは部分回答付きエラーと表示して再実行できる（#1112）", async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  await api.evaluationSets.importBundle({
+    environmentId: null,
+    name: "時間切れの確認",
+    bundle: {
+      schemaVersion: 1,
+      set: {
+        name: "時間切れの確認",
+        description: "",
+        judgeAgent: "claude-code",
+        judgeModel: "haiku",
+        defaultRepeat: 1,
+        plan: { candidates: [], minRate: null, concurrency: 1 },
+      },
+      cases: [
+        {
+          key: "timeout-1",
+          name: "時間切れの評価ケース",
+          expected: "完成した回答",
+          snapshot: {
+            history: [],
+            question: { role: "user", text: "質問", tools: [] },
+            originalAnswer: [],
+            context: {
+              agent: "claude-code",
+              model: "haiku",
+              task: "",
+              references: [],
+              tools: [],
+            },
+          },
+        },
+      ],
+      evaluators: [],
+    },
+  });
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("評価セットを開く");
+  await palette.getByRole("option", { name: "評価セットを開く" }).click();
+  const nav = page.getByRole("navigation", { name: "評価", exact: true });
+  await nav.getByRole("button", { name: "評価セット", exact: true }).click();
+  await page.getByRole("button", { name: /時間切れの確認/ }).click();
+  await page.getByRole("button", { name: "まとめて再実行" }).click();
+  await page
+    .getByRole("button", { name: "時間切れの評価ケース", exact: true })
+    .click();
+  const detail = page.getByRole("region", { name: "時間切れの評価ケース" });
+  const errorTrial = detail.getByText("再実行 1 ・ エラー", { exact: true });
+  await expect(errorTrial).toBeVisible();
+  await errorTrial.click();
+  await expect(
+    detail.getByText("時間内に回答が終わりませんでした（上限 300 秒）。"),
+  ).toBeVisible();
+  await expect(detail.getByText("途中までの回答：比較表")).toBeVisible();
+  await expect(
+    detail.getByText("再実行 1 ・ 不合格", { exact: true }),
+  ).toHaveCount(0);
+  await page.screenshot({
+    path: testInfo.outputPath("evaluation-timeout.png"),
+  });
+  await detail.getByRole("button", { name: "一覧に戻る" }).click();
+  const failedOnly = page.getByRole("checkbox", {
+    name: /前回の不合格・エラーのみ/,
+  });
+  await expect(failedOnly).toBeEnabled();
+  await failedOnly.check();
+  await page.getByRole("button", { name: "まとめて再実行" }).click();
+  await page
+    .getByRole("button", { name: "時間切れの評価ケース", exact: true })
+    .click();
+  await expect(detail.getByText("1 / 1 件合格", { exact: true })).toBeVisible();
+  await expect(
+    detail.getByText("再実行 1 ・ 合格", { exact: true }),
+  ).toBeVisible();
+});

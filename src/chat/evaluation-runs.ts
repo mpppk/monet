@@ -14,6 +14,7 @@ import {
   evaluationJudgePrompt,
   parseEvaluationScore,
 } from "./evaluation-replay.ts";
+import { EvaluationTimeoutError } from "./evaluation-timeout.ts";
 import { evaluationVersion } from "./evaluation-version.ts";
 import { gradeEvaluator } from "./evaluator.ts";
 import type { Evaluator, EvaluatorGrade } from "./evaluator-config.ts";
@@ -183,16 +184,23 @@ export const createEvaluationRuns = ({
                 : {}),
             };
           } catch (cause) {
-            const limit = isUsageLimit(cause);
+            const timedOut = cause instanceof EvaluationTimeoutError;
+            const limit = !timedOut && isUsageLimit(cause);
             if (limit) stopped = true;
+            if (timedOut && cause.generation) {
+              generation = cause.generation;
+              answer = generation.text.trim();
+            }
             attempt = {
               id,
               answer,
-              error: limit
-                ? "利用枠の上限に達しました。"
-                : answer
-                  ? "回答を採点できませんでした。"
-                  : "回答を生成できませんでした。",
+              error: timedOut
+                ? cause.message
+                : limit
+                  ? "利用枠の上限に達しました。"
+                  : answer
+                    ? "回答を採点できませんでした。"
+                    : "回答を生成できませんでした。",
             };
           }
           attempts.set(position, attempt);
