@@ -24,6 +24,11 @@ import {
   taskDraftKey,
   wikiQuoteDraftTarget,
 } from "../lib/composer-drafts.ts";
+import {
+  type ConversationContextFor,
+  type NoteColumnSource,
+  scopedNoteQuestion,
+} from "../lib/conversation-context.ts";
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
 import type { ChatGroup, ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -35,11 +40,7 @@ import {
   wikiConversationFromGroups,
 } from "../lib/wiki-conversations.ts";
 import { ChatStatusBadge, SidebarActivityDot } from "./chat-status-badge.tsx";
-import type {
-  ChatViewProps,
-  NoteAskRequest,
-  WikiPaneOpenSource,
-} from "./chat-view.tsx";
+import type { ChatViewProps, NoteAskRequest } from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { CloudThreadTaskList } from "./cloud-thread-task-list.tsx";
 import { ColumnStack } from "./column-stack.tsx";
@@ -71,6 +72,7 @@ type NoteColumn =
       title: string;
       chatId?: string | undefined;
       environmentWiki?: boolean | undefined;
+      originChatId?: string | undefined;
     };
 
 /** タスク画面（`/t/<id>`）。スレッド・Wiki への入口と関連リンク。 */
@@ -88,8 +90,10 @@ export const TaskOverview = ({
   notice,
   onDismissNotice,
   onOpenChat,
+  onAskInSourceChat,
   onOpenTask,
   taskContextFor,
+  onChangeTask,
   liveChatById,
   onConversationChange,
   onChatActivity,
@@ -132,15 +136,10 @@ export const TaskOverview = ({
   notice?: string | undefined;
   onDismissNotice?: (() => void) | undefined;
   onOpenChat: (chatId: string) => void;
+  onAskInSourceChat?: ((request: NoteAskRequest) => void) | undefined;
   onOpenTask?: ((taskId: string) => void) | undefined;
-  taskContextFor?:
-    | ((
-        chat: ChatDto,
-      ) => Pick<
-        ChatViewProps,
-        "task" | "environment" | "onEditEnvironment" | "onEditTaskSettings"
-      >)
-    | undefined;
+  taskContextFor?: ConversationContextFor | undefined;
+  onChangeTask?: ChatViewProps["onChangeTask"];
   liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
   onConversationChange?: ((chat: ChatDto) => void) | undefined;
   onChatActivity?: (() => void) | undefined;
@@ -205,7 +204,7 @@ export const TaskOverview = ({
   const notes = useTaskNotes(api, task.id);
   const workspace = `task:${task.id}`;
   const stack = useColumns<NoteColumn>(workspace);
-  type SideNoteSource = WikiPaneOpenSource & { columnKey: string };
+  type SideNoteSource = NoteColumnSource;
   const [paneSources, setPaneSources] = useColumnData<SideNoteSource>(
     workspace,
     "sources",
@@ -252,6 +251,10 @@ export const TaskOverview = ({
     } else {
       const hidden = stack.all.find((item) => item.key === source.columnKey);
       if (hidden !== undefined) stack.switchToPath(hidden.key);
+      else {
+        onAskInSourceChat?.(request);
+        return;
+      }
     }
     setSideNoteAsks((current) => ({ ...current, [source.columnKey]: request }));
   };
@@ -279,8 +282,15 @@ export const TaskOverview = ({
     environmentWiki?: boolean,
   ) => {
     const key = stack.open(
-      [wikiChatIdentity(task.id, pageId, chatId)],
-      { kind: "chat", pageId, title, chatId, environmentWiki },
+      [wikiChatIdentity(task.id, pageId, chatId, paneSources[from]?.chatId)],
+      {
+        kind: "chat",
+        pageId,
+        title,
+        chatId,
+        environmentWiki,
+        originChatId: paneSources[from]?.chatId,
+      },
       from,
     );
     const existing = stack.all.find((column) => column.key === key);
@@ -645,6 +655,7 @@ export const TaskOverview = ({
                     environmentWiki: column.environmentWiki,
                     pageId: column.pageId,
                     chatId: column.chatId,
+                    originChatId: column.originChatId,
                     title: column.title,
                     quote: quotes[column.key],
                   }}
@@ -665,6 +676,8 @@ export const TaskOverview = ({
                   relatedLinkPatterns={relatedLinkPatterns}
                   wikiRevision={noteRevision}
                   onOpenTask={onOpenTask}
+                  onOpenChat={onOpenChat}
+                  onChangeTask={onChangeTask}
                   onActivity={() => {
                     setNoteRevision((revision) => revision + 1);
                     onChatActivity?.();
@@ -749,16 +762,44 @@ export const TaskOverview = ({
                           ? "この回答からは分岐できません。回答が終わってから選んでください。"
                           : undefined
                       }
-                      onAskSelection={(quote, _, chatId, environmentWiki) =>
-                        askNote(
-                          column.pageId,
-                          quote.sourcePage.title,
-                          column.key,
-                          quote,
-                          chatId,
-                          environmentWiki,
-                        )
-                      }
+                      onAskSelection={(
+                        quote,
+                        scope,
+                        chatId,
+                        environmentWiki,
+                      ) => {
+                        if (scope === "thread") {
+                          if (chatId !== undefined)
+                            void api.chats
+                              .get({ id: chatId })
+                              .then(({ messages }) =>
+                                onAskInSourceChat?.(
+                                  scopedNoteQuestion(
+                                    chatId,
+                                    quote,
+                                    messages.findLast(
+                                      (message) =>
+                                        message.role === "assistant" &&
+                                        message.parts.some(
+                                          (part) =>
+                                            (part as { type?: string }).type ===
+                                            "text",
+                                        ),
+                                    )?.id,
+                                  ),
+                                ),
+                              )
+                              .catch(() => undefined);
+                        } else
+                          askNote(
+                            column.pageId,
+                            quote.sourcePage.title,
+                            column.key,
+                            quote,
+                            chatId,
+                            environmentWiki,
+                          );
+                      }}
                     />
                   );
                 })()

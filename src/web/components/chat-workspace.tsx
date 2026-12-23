@@ -33,6 +33,7 @@ import {
   ChatDefaultsContext,
   selectRunSettings,
 } from "../lib/chat-defaults.ts";
+import { notifyChatUpdated } from "../lib/chat-updates.ts";
 import { useColumnData, writeColumnMemory } from "../lib/column-memory.ts";
 import { type ColumnOrigin, originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
@@ -50,6 +51,10 @@ import {
   wikiQuoteDraftTarget,
 } from "../lib/composer-drafts.ts";
 import { markComposing } from "../lib/composer-open.ts";
+import type {
+  ConversationContextFor,
+  NoteColumnSource,
+} from "../lib/conversation-context.ts";
 import {
   buildConversationGraph,
   conversationNode,
@@ -141,6 +146,7 @@ export const SideChat = ({
   onRememberConversation,
   onBranchCreated,
   onChatChange,
+  taskWikiId,
   ...callbacks
 }: Pick<
   ChatViewProps,
@@ -156,6 +162,7 @@ export const SideChat = ({
   | "relatedLinkPatterns"
   | "wikiRevision"
   | "onOpenTask"
+  | "onOpenChat"
   | "onOpenDetailsWikiPage"
   | "onChangeTask"
 > & {
@@ -171,14 +178,7 @@ export const SideChat = ({
   onRememberConversation?: ((chatId: string) => void) | undefined;
   /** 既存のカラムを保持し、新規分岐をその右に開く。 */
   onBranchCreated?: ((chatId: string) => void) | undefined;
-  taskContextFor?:
-    | ((
-        chat: ChatDto,
-      ) => Pick<
-        ChatViewProps,
-        "task" | "environment" | "onEditEnvironment" | "onEditTaskSettings"
-      >)
-    | undefined;
+  taskContextFor?: ConversationContextFor | undefined;
   /** 開いている会話が変わったとき（閉じたときは undefined。#234）。 */
   onConversation?:
     | ((chatId: string | undefined, question?: string) => void)
@@ -352,8 +352,18 @@ export const SideChat = ({
     composerFocusRequest,
   ]);
 
-  const onActivityRef = useRef(callbacks.onActivity);
-  onActivityRef.current = callbacks.onActivity;
+  const receiptParentId =
+    conversation?.messages
+      .slice(conversation.chat.inheritedCount)
+      .find((message) => message.role === "user")?.metadata
+      ?.sideDeliveryParentId ??
+    (conversation == null ? wiki?.originChatId : undefined);
+  const sideActivity = () => {
+    if (receiptParentId !== undefined) notifyChatUpdated(receiptParentId);
+    return callbacks.onActivity?.();
+  };
+  const onActivityRef = useRef(sideActivity);
+  onActivityRef.current = sideActivity;
   const chatId = submittedId ?? existingId;
   const loadConversation = useCallback(async () => {
     if (chatId === undefined) return;
@@ -420,6 +430,7 @@ export const SideChat = ({
               taskId: wiki.taskId,
               environmentWiki: wiki.environmentWiki,
               pageId: wiki.pageId,
+              originChatId: wiki.originChatId,
               message,
               agent,
               ...firstSettings,
@@ -475,7 +486,7 @@ export const SideChat = ({
       sendingRef.current = false;
       setCreating(false);
     }
-    callbacks.onActivity?.();
+    sideActivity();
     return true;
   };
 
@@ -559,6 +570,7 @@ export const SideChat = ({
           initialMessages={conversation.messages}
           models={models}
           environmentWiki={wiki?.environmentWiki}
+          taskWikiId={taskWikiId}
           headerSlot={actionsSlot}
           side
           showRateLimit
@@ -586,6 +598,7 @@ export const SideChat = ({
                 onClearQuote: clearWikiQuote,
               })}
           {...callbacks}
+          onActivity={sideActivity}
         />
       ) : conversation === undefined ? (
         <div className="flex flex-1 flex-col items-start gap-2 p-4 text-sm">
@@ -751,9 +764,7 @@ export const SideChat = ({
 const isNarrow = () => window.matchMedia("(max-width: 1023.98px)").matches;
 
 /** ノートを開いた元の会話と回答（カラムの情報付き。#557）。 */
-type NoteSource = WikiPaneOpenSource & {
-  columnKey: string;
-};
+type NoteSource = NoteColumnSource;
 
 /**
  * メインの会話と、その右に開くカラム（サイドチャット・Wiki ノート・セッション詳細。#248）。
@@ -1142,7 +1153,7 @@ export const ChatWorkspace = ({
   ) => {
     if (from !== MAIN_COLUMN && detached?.has(from)) stack.switchToPath(from);
     const key = open(
-      [wikiChatIdentity(taskId, pageId, chatId)],
+      [wikiChatIdentity(taskId, pageId, chatId, pageSources[from]?.chatId)],
       {
         kind: "wiki",
         request: {
@@ -1152,6 +1163,7 @@ export const ChatWorkspace = ({
           title,
           chatId,
           environmentWiki,
+          originChatId: pageSources[from]?.chatId,
         },
         openedFromChatId: originChatIdOf(from),
       },
@@ -1220,8 +1232,11 @@ export const ChatWorkspace = ({
    * スレッド限定ノートの選択範囲から質問する（#556）。ノートはこのスレッドだけのものなので、
    * メインの会話の最後の回答から分岐して、引用を添えたサイドチャットを開く（質問の履歴もスレッドに残る）。
    */
-  const askThreadNote = async (quote: WikiPageQuote, from: string) => {
-    const parentId = props.chat.id;
+  const askThreadNote = async (
+    quote: WikiPageQuote,
+    from: string,
+    parentId: string,
+  ) => {
     const loaded = await props.api.chats
       .get({ id: parentId })
       .catch(() => undefined);
@@ -1347,7 +1362,8 @@ export const ChatWorkspace = ({
             }
             onAskSelection={(quote, scope, chatId, environmentWiki) => {
               if (scope === "thread") {
-                void askThreadNote(quote, column.key);
+                if (chatId !== undefined)
+                  void askThreadNote(quote, column.key, chatId);
               } else if (columnTaskId !== null) {
                 askWikiNote(
                   columnTaskId,
@@ -1447,6 +1463,7 @@ export const ChatWorkspace = ({
             relatedLinkPatterns={relatedLinkPatterns}
             wikiRevision={wikiRevision}
             onOpenTask={onOpenTask}
+            onOpenChat={onOpenChat}
             onChangeTask={props.onChangeTask}
             onLocateQuoteElsewhere={(quote, chat) =>
               locateInMain(quote, chat, column.key)
@@ -1488,8 +1505,20 @@ export const ChatWorkspace = ({
             {...(onOpenWikiPage === undefined
               ? {}
               : {
-                  onOpenWikiPage: (taskId, pageId) =>
-                    onOpenWikiPage(taskId, pageId),
+                  onOpenWikiPage: (taskId, pageId) => {
+                    const chatId =
+                      sideChats[column.key] ?? column.conversationId;
+                    void props.api.wiki
+                      .get({ id: pageId })
+                      .then((page) =>
+                        onOpenWikiPage(
+                          taskId,
+                          pageId,
+                          chatId === undefined ? undefined : { chatId },
+                          page.wikiKind === "environment",
+                        ),
+                      );
+                  },
                 })}
             {...(props.onWikiPageCreated === undefined
               ? {}

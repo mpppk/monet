@@ -1341,3 +1341,36 @@ test("ZIP復元プレビューと確定は認可されたノートのみ、本�
   expect(imported.page.body).toContain("?revision=1");
   expect(await client.visualization.list(scope)).toHaveLength(1);
 });
+
+test("環境Wikiのノート会話は開き直しても環境Wikiの用語を照合する (#1100)", async () => {
+  const { client } = await setup();
+  const task = await client.tasks.create({ name: "両方のWiki" });
+  await client.tasks.setWikiMode({ id: task.id, wikiMode: "both" });
+  const environmentPage = await client.wiki.create({
+    taskId: task.id,
+    environmentWiki: true,
+    title: "環境ノート",
+    body: "環境の説明",
+    aliases: [],
+  });
+  const taskPage = await client.wiki.create({
+    taskId: task.id,
+    title: "タスクWikiノート",
+    body: "タスクの説明",
+    aliases: [],
+  });
+  const { chatId } = await client.wiki.ask({
+    taskId: task.id,
+    pageId: environmentPage.id,
+    environmentWiki: true,
+    message: {
+      id: crypto.randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "質問" }],
+    },
+  });
+  await drain(await client.chat.reconnect({ chatId }));
+  const terms = await client.wiki.chatPages({ chatId, environmentWiki: false });
+  expect(terms.map((p) => p.id)).toContain(environmentPage.id);
+  expect(terms.map((p) => p.id)).not.toContain(taskPage.id);
+});

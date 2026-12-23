@@ -1371,12 +1371,17 @@ export type WikiPageDto = Pick<
   }[];
   /** 通常 Wiki のときの種別（環境の Wiki / タスク限定 Wiki。#550）。 */
   wikiKind?: WikiKind | undefined;
+  /** スコープ所有元。起点の画面や生成元ではなく実際の所有者。 */
+  scopeGroupId?: string | undefined;
+  scopeTaskId?: string | undefined;
 };
 
 const toWikiPageDto = (
   row: WikiPageRow & {
     scope?: WikiScope;
     wikiKind?: WikiKind | undefined;
+    scopeGroupId?: string | undefined;
+    scopeTaskId?: string | undefined;
     redirectedPageIds?: string[];
     redirectedSections?: {
       pageId: string;
@@ -1417,6 +1422,8 @@ const toWikiPageDto = (
     : { redirectedPageIds: row.redirectedPageIds }),
   scope,
   ...(wikiKind === undefined ? {} : { wikiKind }),
+  ...(row.scopeGroupId === undefined ? {} : { scopeGroupId: row.scopeGroupId }),
+  ...(row.scopeTaskId === undefined ? {} : { scopeTaskId: row.scopeTaskId }),
 });
 
 /** 版（#166）。本文は含めない（一覧に使う）。 */
@@ -3397,6 +3404,7 @@ export const router = {
       .input(
         wikiChatTarget.extend({
           message: userMessage,
+          originChatId: z.string().min(1).optional(),
           agent: z.enum(AGENT_IDS).optional(),
           ...sendSettings,
         }),
@@ -3675,9 +3683,27 @@ export const router = {
           await unwrapForOrpc(
             Result.pipe(
               context.chats.getChat(input.chatId),
-              Result.andThen(({ chat }) =>
-                accessibleWikiPages(context, chat, input),
-              ),
+              Result.andThen(({ chat }) => {
+                // ノートにひも付く会話は、別の画面で開き直してもそのノートの Wiki を使う。
+                // ノート本文の用語照合（noteTermPages）の明示的な範囲とは別。
+                if (chat.taskId === null || chat.wikiPageId === null)
+                  return accessibleWikiPages(context, chat, input);
+                return Result.pipe(
+                  context.tasks.getTask(chat.taskId),
+                  Result.andThen((task) => {
+                    const bound = context.wiki.getPage(
+                      chat.wikiPageId as string,
+                    );
+                    return accessibleWikiPages(context, chat, {
+                      ...input,
+                      environmentWiki: Result.isSuccess(bound)
+                        ? bound.value.wikiId === task.wikiId
+                        : input.environmentWiki,
+                      includeBoundEnvironmentWiki: true,
+                    });
+                  }),
+                );
+              }),
             ),
             ERROR_CODES,
           )
@@ -3996,6 +4022,7 @@ export const router = {
         z.union([
           wikiChatTarget.extend({
             sourceChatId: z.string().min(1).optional(),
+            target: z.enum(["task", "wiki"]).optional(),
             selection: noteSelection,
             term: z.string().trim().min(1).max(MAX_PAGE_TERM_LENGTH),
             /** ページの Q&A の中で選んだときの Q&A（#205）。その Q&A を資料にする。 */

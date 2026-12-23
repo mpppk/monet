@@ -230,6 +230,7 @@ export type PageTermInput = {
   pageId: string;
   term: string;
   qaId?: string | undefined;
+  target?: "task" | "wiki" | undefined;
 };
 
 /**
@@ -369,16 +370,32 @@ export const createWikiPageGenerator = (deps: {
       input.environmentWiki ? "environment" : "task",
     );
     if (Result.isFailure(page)) return page;
-    const { wikiId, title, body } = page.value;
+    const { wikiId: sourceWikiId, title, body } = page.value;
     // タスク限定ノートから作ったノートは、同じタスクのタスク限定ノートにする（#556）
     const taskScopeWikiId = deps.wiki.findTaskScopeWiki?.(input.taskId);
     if (taskScopeWikiId !== undefined && Result.isFailure(taskScopeWikiId)) {
       return taskScopeWikiId;
     }
-    const scope: NoteTarget =
-      taskScopeWikiId !== undefined && taskScopeWikiId.value === wikiId
+    const sourceScope =
+      taskScopeWikiId !== undefined && taskScopeWikiId.value === sourceWikiId
         ? "task"
         : "wiki";
+    const scope = input.target ?? sourceScope;
+    if (sourceScope === "task" && scope === "wiki")
+      return Result.fail(
+        new InvalidNoteTargetError({
+          detail: "タスク限定ノートを資料として共有 Wiki に作成できません。",
+        }),
+      );
+    let wikiId = sourceWikiId;
+    if (sourceScope === "wiki" && scope === "task") {
+      const ensure = deps.wiki.ensureTaskScopeWiki;
+      if (ensure === undefined)
+        return Result.fail(new WikiPageGenerationError());
+      const target = ensure(input.taskId);
+      if (Result.isFailure(target)) return target;
+      wikiId = target.value;
+    }
     const { qaId } = input;
     if (qaId === undefined) {
       return Result.succeed({

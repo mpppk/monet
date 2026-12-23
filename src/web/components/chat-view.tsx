@@ -65,6 +65,7 @@ import {
   type QuoteRange,
   quoteQuestionNumber,
   quotesOf,
+  type WikiPageQuote,
 } from "../../chat/quote.ts";
 import {
   addQuotePair,
@@ -1549,6 +1550,7 @@ export type NoteAskRequest = {
   mode: "append" | "branch";
   messageId?: string | undefined;
   note: NoteRefData;
+  quote?: WikiPageQuote | undefined;
   nonce: number;
 };
 
@@ -2203,7 +2205,7 @@ export const ChatView = ({
    * 外から渡す pendingQuote（Wiki ページの引用）があれば、そちらを使う。
    */
   const [ownQuote, setOwnQuote] = useState<{
-    quote: AnswerQuote;
+    quote: QuoteData;
     branch: boolean;
   }>();
   const [quotePairs, setQuotePairs] = useState<QuoteQuestionPair[]>(() =>
@@ -2445,8 +2447,13 @@ export const ChatView = ({
             ]),
       ];
   const taskId = chat.taskId;
-  const activeWikiId =
-    taskWikiId !== undefined ? taskWikiId : (environment?.wikiId ?? null);
+  const activeWikiId = environmentWiki
+    ? (task?.environmentWikiId ?? environment?.wikiId ?? null)
+    : taskWikiId !== undefined
+      ? taskWikiId
+      : task !== undefined
+        ? task.wikiId
+        : (environment?.wikiId ?? null);
   const hasActiveWiki = taskId !== null && activeWikiId !== null;
   /** 選んだ語句のノートを AI で作る。画面は移らず、できたら用語として表示する（#407）。 */
   const generatePage = async (
@@ -3129,8 +3136,22 @@ export const ChatView = ({
     setPendingNoteRef(request.note);
     if (request.mode === "branch" && request.messageId !== undefined) {
       startBranch(request.messageId);
+      if (request.quote !== undefined) {
+        setOwnQuote({ quote: request.quote, branch: true });
+        const target = branchQuoteDraftTarget(chat.id, request.messageId);
+        const id = crypto.randomUUID();
+        const next = addQuotePair(loadQuotePairs(target), id, request.quote);
+        saveQuotePairs(target, next);
+        setBranchPairs(next);
+        setFocusedPair(id);
+      }
     } else {
       cancelBranch();
+      if (request.quote !== undefined) {
+        const id = crypto.randomUUID();
+        updatePairs(addQuotePair(pairsRef.current, id, request.quote));
+        setFocusedPair(id);
+      }
       openComposer();
     }
     requestAnimationFrame(() => focusComposerIn(composerArea));
@@ -3139,8 +3160,22 @@ export const ChatView = ({
     setPendingNoteRef(request.note);
     if (request.mode === "branch" && request.messageId !== undefined) {
       startBranch(request.messageId);
+      if (request.quote !== undefined) {
+        setOwnQuote({ quote: request.quote, branch: true });
+        const target = branchQuoteDraftTarget(chat.id, request.messageId);
+        const id = crypto.randomUUID();
+        const next = addQuotePair(loadQuotePairs(target), id, request.quote);
+        saveQuotePairs(target, next);
+        setBranchPairs(next);
+        setFocusedPair(id);
+      }
     } else {
       cancelBranch();
+      if (request.quote !== undefined) {
+        const id = crypto.randomUUID();
+        updatePairs(addQuotePair(pairsRef.current, id, request.quote));
+        setFocusedPair(id);
+      }
       openComposer();
     }
     requestAnimationFrame(() => focusComposerIn(composerArea));
@@ -3419,9 +3454,12 @@ export const ChatView = ({
     if (data === undefined) return undefined;
     const source = branches.find((branch) => branch.id === data.sourceChatId);
     // メインではサイドで開き、取り込み先を開いたまま見比べられるようにする
-    const openSource = side
-      ? onSelectBranch
-      : (onOpenSideBranch ?? onSelectBranch);
+    const openSource =
+      source === undefined && data.sideChat !== undefined
+        ? onOpenChat
+        : side
+          ? onSelectBranch
+          : (onOpenSideBranch ?? onSelectBranch);
     const laterMessages = messages.slice(index + 1);
     const firstQuestionIndex = laterMessages.findIndex(
       (later) =>
@@ -3451,7 +3489,7 @@ export const ChatView = ({
           paired ? renderBranchSummary(paired.message, paired.index) : undefined
         }
         loadQuestion={
-          data.sideChat === "completed" && source !== undefined
+          data.sideChat === "completed"
             ? async () => {
                 const sourceChat = await api.chats.get({
                   id: data.sourceChatId,
@@ -3466,7 +3504,10 @@ export const ChatView = ({
             : undefined
         }
         onRetry={
-          source && !branchFrom && !busy && index >= inheritedCount
+          (source || data.sideChat !== undefined) &&
+          !branchFrom &&
+          !busy &&
+          index >= inheritedCount
             ? async () => {
                 await api.chats.retrySideSummary({
                   id: chat.id,
@@ -3533,7 +3574,7 @@ export const ChatView = ({
         onOpenSource={
           openSource === undefined ||
           branchFrom !== undefined ||
-          (!side && source === undefined)
+          (!side && source === undefined && data.sideChat === undefined)
             ? undefined
             : () => openSource(data.sourceChatId)
         }

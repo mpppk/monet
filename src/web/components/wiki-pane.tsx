@@ -14,6 +14,10 @@ import { linkNoteCitations } from "../../wiki/citations.ts";
 import { noteCitationPageIds } from "../../wiki/note-links.ts";
 import { displaySectionMarkdown } from "../../wiki/sections.ts";
 import { isPageTerm, normalizeTerm } from "../../wiki/terms.ts";
+import {
+  noteEnvironmentWiki,
+  noteOwnerChatId,
+} from "../lib/conversation-context.ts";
 import { noteModelFor } from "../lib/note-model.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForWiki } from "../lib/route.ts";
@@ -211,7 +215,7 @@ export const WikiSelectionArea = ({
   readScope,
   children,
 }: {
-  page: Pick<WikiPageDto, "id" | "title">;
+  page: Pick<WikiPageDto, "id" | "title" | "scope">;
   actions: WikiSelectionActions | undefined;
   attribute: string;
   qa?: boolean;
@@ -244,7 +248,11 @@ export const WikiSelectionArea = ({
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const generatePage = async (term: string, qaId: string | undefined) => {
+  const generatePage = async (
+    term: string,
+    qaId: string | undefined,
+    target?: "wiki" | "task",
+  ) => {
     if (actions === undefined) return;
     const { chatId, taskId } = actions;
     const input =
@@ -257,6 +265,7 @@ export const WikiSelectionArea = ({
               sourceChatId: actions.sourceChatId,
               pageId: page.id,
               term,
+              ...(target === undefined ? {} : { target }),
               ...(qaId === undefined ? {} : { qaId }),
             }
           : undefined;
@@ -352,6 +361,32 @@ export const WikiSelectionArea = ({
                     }),
                   ),
                 ]
+              : undefined
+          }
+          createPageChoices={
+            page.scope === "wiki" && actions.taskId !== null
+              ? (
+                  [
+                    { target: "task", label: "このタスクだけに作成" },
+                    { target: "wiki", label: "Wikiに作成" },
+                  ] as const
+                ).map(({ target, label }) => ({
+                  label,
+                  title: createBlocker ?? label,
+                  onClick:
+                    term === undefined || createBlocker !== undefined
+                      ? undefined
+                      : () => {
+                          void generatePage(
+                            term,
+                            qa ? selection.sourceId : undefined,
+                            target,
+                          );
+                          container.current?.ownerDocument
+                            .getSelection()
+                            ?.removeAllRanges();
+                        },
+                }))
               : undefined
           }
           createPage={{
@@ -726,12 +761,15 @@ export const WikiPane = ({
 }) => {
   const [state, setState] = useState<State>({ status: "loading" });
   const panel = useRef<HTMLElement>(null);
+  const loadedPage = state.status === "ready" ? state.page : undefined;
+  const pageEnvironmentWiki = noteEnvironmentWiki(loadedPage, environmentWiki);
+  const ownerChatId = noteOwnerChatId(loadedPage, chatId, chatById);
   // 本文の用語を照合する、同じ Wiki のノート（#210）。会話で Wiki が変わったら読み直す
   const { pages, refresh: refreshPages } = useWikiPages(
     api,
     taskId ?? undefined,
-    environmentWiki,
-    taskWikiId,
+    pageEnvironmentWiki,
+    loadedPage?.scope === "wiki" ? loadedPage.wikiId : taskWikiId,
   );
   const seenRevision = useRef(revision);
   useEffect(() => {
@@ -796,16 +834,11 @@ export const WikiPane = ({
   const pageScope = state.status === "ready" ? state.page.scope : "wiki";
   const pageWikiKind =
     state.status === "ready" ? state.page.wikiKind : undefined;
-  const pageEnvironmentWiki =
-    pageWikiKind === "environment"
-      ? true
-      : pageWikiKind === "task"
-        ? false
-        : environmentWiki;
   const isWikiScope = pageScope === "wiki";
   const editable = state.status === "ready";
   // Wiki のノートとタスク限定ノート（#442）は、タスクの会話で質問できる
   const askable = pageScope === "wiki" || pageScope === "task";
+  const originCanAccess = pageScope !== "thread" || ownerChatId === chatId;
   const headerLabel =
     pageScope === "thread"
       ? "スレッド限定ノート"
@@ -839,15 +872,20 @@ export const WikiPane = ({
     onAskSelection === undefined
       ? undefined
       : (quote: WikiPageQuote, chatId?: string) =>
-          onAskSelection(quote, pageScope, chatId, pageEnvironmentWiki);
+          onAskSelection(
+            quote,
+            pageScope,
+            pageScope === "thread" ? ownerChatId : chatId,
+            pageEnvironmentWiki,
+          );
   const selectionActions: WikiSelectionActions | undefined =
     pageScope === "thread"
-      ? chatId === undefined
+      ? ownerChatId === undefined
         ? undefined
         : {
             api,
             taskId: null,
-            chatId,
+            chatId: ownerChatId,
             onAsk,
             onCreateGraph: (excerpt) => setGraphSelection({ pageId, excerpt }),
             onPageCreated: () => void refreshPages(),
@@ -908,9 +946,13 @@ export const WikiPane = ({
                   }),
                 ),
           onAskAppend:
-            onAskAppend === undefined ? undefined : () => onAskAppend(noteRef),
+            onAskAppend === undefined || !originCanAccess
+              ? undefined
+              : () => onAskAppend(noteRef),
           onAskBranch:
-            onAskBranch === undefined ? undefined : () => onAskBranch(noteRef),
+            onAskBranch === undefined || !originCanAccess
+              ? undefined
+              : () => onAskBranch(noteRef),
           branchDisabledReason,
         };
 
@@ -976,8 +1018,8 @@ export const WikiPane = ({
             noteId={state.page.id}
             title={state.page.title}
             taskId={taskId ?? undefined}
-            chatId={chatId}
-            environmentWiki={environmentWiki || pageWikiKind === "environment"}
+            chatId={ownerChatId}
+            environmentWiki={pageEnvironmentWiki}
             selectionRequest={
               graphSelection?.pageId === pageId ? graphSelection : undefined
             }
@@ -1000,13 +1042,8 @@ export const WikiPane = ({
             api,
             noteId: state.page.id,
             taskId: taskId ?? undefined,
-            chatId,
-            environmentWiki:
-              pageWikiKind === "environment"
-                ? true
-                : pageWikiKind === "task"
-                  ? false
-                  : environmentWiki,
+            chatId: ownerChatId,
+            environmentWiki: pageEnvironmentWiki,
           }}
           header={header}
           onDone={(updated) => {
@@ -1082,13 +1119,8 @@ export const WikiPane = ({
                   readScope={{
                     api,
                     taskId,
-                    sourceChatId: chatId,
-                    environmentWiki:
-                      pageWikiKind === "environment"
-                        ? true
-                        : pageWikiKind === "task"
-                          ? false
-                          : environmentWiki,
+                    sourceChatId: ownerChatId,
+                    environmentWiki: pageEnvironmentWiki,
                   }}
                   backlinkRevision={revision ?? pages}
                   quoteMarks={
