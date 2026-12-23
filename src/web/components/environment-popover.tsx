@@ -1,6 +1,7 @@
 import { Boxes, Folder, Settings } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { EnvironmentDto } from "../../router.ts";
+import { useColumnDocument } from "./column-window.tsx";
 
 /**
  * 入力欄の下に出す、スレッドが属するタスクの環境名（#192）。
@@ -26,6 +27,7 @@ export const EnvironmentPopover = ({
   onEdit?: (() => void) | undefined;
 }) => {
   const [open, setOpen] = useState(false);
+  const popupDocument = useColumnDocument();
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -43,9 +45,10 @@ export const EnvironmentPopover = ({
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open]);
+    const doc = popupDocument ?? document;
+    doc.addEventListener("pointerdown", onPointerDown);
+    return () => doc.removeEventListener("pointerdown", onPointerDown);
+  }, [open, popupDocument]);
 
   const close = () => {
     setOpen(false);

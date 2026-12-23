@@ -6,6 +6,8 @@
 
 /** 会話の回答の開閉の状態と操作。 */
 export type AnswerToggleTarget = {
+  /** 実際に操作する会話。表示場所の違いで別の会話を操作しないために使う。 */
+  chatId?: string;
   /** 開閉できる回答（ターン）の数。 */
   total: number;
   /** そのうち開いている数。 */

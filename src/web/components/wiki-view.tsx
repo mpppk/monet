@@ -14,7 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
-import type { WikiPageDto, WikiVersionDto } from "../../router.ts";
+import type { ChatDto, WikiPageDto, WikiVersionDto } from "../../router.ts";
 import { searchPages } from "../../wiki/match.ts";
 import { useColumnData } from "../lib/column-memory.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
@@ -38,7 +38,11 @@ import {
   saveWikiNoteListOpen,
 } from "../lib/wiki-note-list.ts";
 import { AskNoteMenu } from "./ask-note-menu.tsx";
-import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
+import type {
+  ChatViewProps,
+  NoteAskRequest,
+  WikiPaneOpenSource,
+} from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
 import {
@@ -309,6 +313,10 @@ export const WikiView = ({
   onChatChange,
   hasPageChat,
   onChatActivity,
+  taskContextFor,
+  liveChatById,
+  onConversationChange,
+  relatedLinkPatterns,
   onNavigate,
   onOpenChat,
   returnTo,
@@ -356,6 +364,17 @@ export const WikiView = ({
   onChatChange: (id: string | undefined) => void;
   hasPageChat: boolean;
   onChatActivity: () => void;
+  taskContextFor?:
+    | ((
+        chat: ChatDto,
+      ) => Pick<
+        ChatViewProps,
+        "task" | "environment" | "onEditEnvironment" | "onEditTaskSettings"
+      >)
+    | undefined;
+  liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
+  onConversationChange?: ((chat: ChatDto) => void) | undefined;
+  relatedLinkPatterns?: readonly string[] | undefined;
   onNavigate: (pageId: string | undefined) => void;
   /** 変更履歴の Claude の版から、元の会話・回答を開く（#166）。 */
   onGraphPageChange?: (page: WikiPageDto | undefined) => void;
@@ -1439,6 +1458,14 @@ export const WikiView = ({
                   }}
                   api={api}
                   models={models}
+                  liveConversation={liveChatById?.(
+                    column.conversationId ?? column.chatId,
+                  )}
+                  taskContextFor={taskContextFor}
+                  onChatChange={onConversationChange}
+                  relatedLinkPatterns={relatedLinkPatterns}
+                  wikiRevision={paneRevision}
+                  onOpenTask={onOpenTask}
                   onActivity={() => {
                     onChatActivity();
                     setQaRevision((revision) => revision + 1);

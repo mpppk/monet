@@ -35,6 +35,8 @@ export type CommandItem = PaletteCommand & {
 export type CommandSubmenu = {
   /** 検索欄の案内（例: 移動先のタスク名・環境名を入力）。 */
   placeholder: string;
+  /** 選択によって変わる対象・範囲などを一覧の上に表示する。 */
+  description?: string;
   items: readonly CommandItem[];
   searchItems?: readonly CommandItem[];
   initialIndex?: number;
@@ -317,6 +319,11 @@ export const CommandPalette = ({
               Esc
             </kbd>
           </div>
+          {parent?.submenu?.description !== undefined && (
+            <p className="border-b px-3 py-2 text-muted-foreground text-xs">
+              {parent.submenu.description}
+            </p>
+          )}
           <div
             ref={list}
             id={listId}

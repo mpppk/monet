@@ -30,7 +30,11 @@ import {
   wikiConversationFromGroups,
 } from "../lib/wiki-conversations.ts";
 import { ChatStatusBadge, SidebarActivityDot } from "./chat-status-badge.tsx";
-import type { NoteAskRequest, WikiPaneOpenSource } from "./chat-view.tsx";
+import type {
+  ChatViewProps,
+  NoteAskRequest,
+  WikiPaneOpenSource,
+} from "./chat-view.tsx";
 import { SideChat } from "./chat-workspace.tsx";
 import { ColumnStack } from "./column-stack.tsx";
 import { NewThreadComposer } from "./new-thread-composer.tsx";
@@ -75,6 +79,11 @@ export const TaskOverview = ({
   notice,
   onDismissNotice,
   onOpenChat,
+  onOpenTask,
+  taskContextFor,
+  liveChatById,
+  onConversationChange,
+  onChatActivity,
   onOpenWiki,
   onOpenEnvironmentWiki,
   onOpenWikiPage,
@@ -112,6 +121,18 @@ export const TaskOverview = ({
   notice?: string | undefined;
   onDismissNotice?: (() => void) | undefined;
   onOpenChat: (chatId: string) => void;
+  onOpenTask?: ((taskId: string) => void) | undefined;
+  taskContextFor?:
+    | ((
+        chat: ChatDto,
+      ) => Pick<
+        ChatViewProps,
+        "task" | "environment" | "onEditEnvironment" | "onEditTaskSettings"
+      >)
+    | undefined;
+  liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
+  onConversationChange?: ((chat: ChatDto) => void) | undefined;
+  onChatActivity?: (() => void) | undefined;
   onOpenWiki: () => void;
   /** 両方の Wiki を併用しているときに、環境の Wiki を開く（#550）。 */
   onOpenEnvironmentWiki?: (() => void) | undefined;
@@ -607,7 +628,18 @@ export const TaskOverview = ({
                   api={api}
                   models={models}
                   taskWikiId={task.wikiId}
-                  onActivity={() => setNoteRevision((revision) => revision + 1)}
+                  taskContextFor={taskContextFor}
+                  liveConversation={liveChatById?.(
+                    column.conversationId ?? column.chatId,
+                  )}
+                  onChatChange={onConversationChange}
+                  relatedLinkPatterns={relatedLinkPatterns}
+                  wikiRevision={noteRevision}
+                  onOpenTask={onOpenTask}
+                  onActivity={() => {
+                    setNoteRevision((revision) => revision + 1);
+                    onChatActivity?.();
+                  }}
                   onClose={() => {
                     stack.close(column.key);
                     setQuotes((current) => ({

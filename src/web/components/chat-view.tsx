@@ -190,6 +190,7 @@ import {
   useTextSelection,
 } from "./selection-popup.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
+import { SessionDetails } from "./session-details.tsx";
 import {
   DesktopNotice,
   OpenInDesktopButton,
@@ -1616,14 +1617,17 @@ export type ChatViewProps = {
   showRateLimit?: boolean;
   /** 会話の切り替えを出す、画面上部のヘッダーの領域（メインのチャットだけ。#234）。 */
   headerSlot?: HTMLElement | null | undefined;
-  /** セッション詳細（#245）を開いているか。onToggleDetails があればヘッダーに開閉のボタンを出す。 */
-  detailsOpen?: boolean | undefined;
-  onToggleDetails?: (() => void) | undefined;
-  /**
-   * スレッドの所属タスクを変える（#510）。あれば、ヘッダーの「…」に「所属タスクを変更」を出す
-   * （メインのチャットで、所属を変えられるスレッドだけ）。
-   */
-  onChangeTask?: (() => void) | undefined;
+  /** セッション詳細（#245）の関連リンク・ノートと、実際の会話から開く操作。 */
+  relatedLinkPatterns?: readonly string[] | undefined;
+  wikiRevision?: number | undefined;
+  onOpenTask?: ((taskId: string) => void) | undefined;
+  onOpenDetailsWikiPage?:
+    | ((taskId: string | null, pageId: string) => void)
+    | undefined;
+  /** 所属タスク変更はスレッド全体の操作。操作元の会話 ID と表示先を渡す。 */
+  onChangeTask?:
+    | ((chatId: string, ownerDocument?: Document) => void)
+    | undefined;
   /** 会話の設定（未所属のスレッドのディレクトリ。#509）を変えたあとの会話。 */
   onChatChange?: ((chat: ChatDto) => void) | undefined;
   /** 新しい回答の印が付いた会話（#234）。 */
@@ -1704,8 +1708,10 @@ export const ChatView = ({
   onEditTaskSettings,
   showRateLimit = false,
   headerSlot,
-  detailsOpen = false,
-  onToggleDetails,
+  relatedLinkPatterns = [],
+  wikiRevision = 0,
+  onOpenTask,
+  onOpenDetailsWikiPage,
   onChangeTask,
   onChatChange,
   unreadChatIds = NO_UNREAD,
@@ -2523,6 +2529,7 @@ export const ChatView = ({
     setAll: () => {},
   });
   answerToggle.current = {
+    chatId: liveChat.id,
     total: toggleableIds.length,
     openCount: toggleableIds.filter(isOpen).length,
     setAll: (open) => setMany(toggleableIds, open),
@@ -3875,9 +3882,16 @@ export const ChatView = ({
   const usesClaudeCode = agent === "claude-code";
   const sessionSync = useSessionSync(
     api,
-    side || !usesClaudeCode ? undefined : chat.id,
+    usesClaudeCode ? chat.id : undefined,
     chatBusy,
+    popupDocument,
   );
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsButton = useRef<HTMLButtonElement>(null);
+  const closeDetails = () => {
+    setDetailsOpen(false);
+    detailsButton.current?.focus({ preventScroll: true });
+  };
   /** Claude Desktop で開いた結果。開いた会話のときだけ出す。 */
   const [desktopResult, setDesktopResult] = useState<{
     chatId: string;
@@ -3960,12 +3974,15 @@ export const ChatView = ({
   };
 
   const conversationActions: DropdownMenuItem[] = [
-    ...(!side && onChangeTask !== undefined
+    ...(onChangeTask !== undefined &&
+    liveChat.managesTaskId === null &&
+    liveChat.wikiPageId === null
       ? [
           {
             label: "所属タスクを変更",
             icon: <FolderInput aria-hidden />,
-            onSelect: onChangeTask,
+            title: "この会話を含むスレッド全体の所属タスクを変更します",
+            onSelect: () => onChangeTask(liveChat.id, popupDocument),
           },
         ]
       : []),
@@ -4035,7 +4052,6 @@ export const ChatView = ({
 
   // 会話の切り替えは、画面上部のヘッダーに出す（#234）
   const branchMenu =
-    !side &&
     headerSlot != null &&
     createPortal(
       <>
@@ -4049,23 +4065,22 @@ export const ChatView = ({
             }
           />
         )}
-        {onToggleDetails !== undefined && (
-          <Button
-            type="button"
-            variant={detailsOpen ? "secondary" : "outline"}
-            size="icon"
-            className={cn("size-8", detailsOpen && "relative z-40")}
-            aria-haspopup="dialog"
-            data-session-details-toggle
-            aria-label="セッション詳細"
-            aria-pressed={detailsOpen}
-            title="セッション詳細"
-            onClick={onToggleDetails}
-          >
-            <Info className="text-muted-foreground" aria-hidden />
-          </Button>
-        )}
-        {branches.length > 1 && (
+        <Button
+          ref={detailsButton}
+          type="button"
+          variant={detailsOpen ? "secondary" : "outline"}
+          size="icon"
+          className={cn("size-8", detailsOpen && "relative z-40")}
+          aria-haspopup="dialog"
+          data-session-details-toggle
+          aria-label="セッション詳細"
+          aria-pressed={detailsOpen}
+          title="セッション詳細"
+          onClick={() => (detailsOpen ? closeDetails() : setDetailsOpen(true))}
+        >
+          <Info className="text-muted-foreground" aria-hidden />
+        </Button>
+        {!side && branches.length > 1 && (
           <BranchMenu
             current={liveChat}
             branches={branches}
@@ -4084,6 +4099,37 @@ export const ChatView = ({
   return (
     <WikiTermsContext.Provider value={wikiTerms}>
       {branchMenu}
+      {detailsOpen && (
+        <SessionDetails
+          api={api}
+          chat={liveChat}
+          task={task}
+          environment={environment}
+          relatedLinkPatterns={relatedLinkPatterns}
+          wikiRevision={wikiRevision}
+          onClose={closeDetails}
+          trigger={detailsButton.current}
+          onOpenTask={
+            onOpenTask === undefined
+              ? undefined
+              : (id) => {
+                  closeDetails();
+                  onOpenTask(id);
+                }
+          }
+          onOpenWikiPage={
+            (onOpenDetailsWikiPage ?? onOpenWikiPane) === undefined
+              ? undefined
+              : (taskId, pageId) => {
+                  closeDetails();
+                  if (onOpenDetailsWikiPage !== undefined)
+                    onOpenDetailsWikiPage(taskId, pageId);
+                  else
+                    onOpenWikiPane?.(taskId, pageId, { chatId: liveChat.id });
+                }
+          }
+        />
+      )}
       {conversationMenu}
       {mergeDialog}
       {autoCompactError !== undefined && (
@@ -4298,20 +4344,16 @@ export const ChatView = ({
                           className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-muted-foreground text-xs"
                         >
                           <span>自動コンパクション</span>
-                          {!side && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              disabled={
-                                createBlockerOf([message]) !== undefined
-                              }
-                              onClick={() => startBranch(message.id)}
-                            >
-                              <GitBranch aria-hidden className="size-3.5" />
-                              要約前から分岐
-                            </Button>
-                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={createBlockerOf([message]) !== undefined}
+                            onClick={() => startBranch(message.id)}
+                          >
+                            <GitBranch aria-hidden className="size-3.5" />
+                            要約前から分岐
+                          </Button>
                         </div>
                       ))}
                     {merged.map(({ message, index }) =>
@@ -4494,7 +4536,7 @@ export const ChatView = ({
                 {branchError}
               </p>
             )}
-            {!side && sessionSync.unimported > 0 && (
+            {sessionSync.unimported > 0 && (
               <UnimportedNotice
                 prompts={sessionSync.unimported}
                 checking={sessionSync.checking}
@@ -4522,7 +4564,7 @@ export const ChatView = ({
                 </Button>
               </div>
             )}
-            {!side && desktopNotice !== undefined && (
+            {desktopNotice !== undefined && (
               <DesktopNotice
                 notice={desktopNotice}
                 onClose={() => setDesktopNotice(undefined)}
@@ -4856,7 +4898,7 @@ export const ChatView = ({
             onStop={onStop}
           />
           <div className="mx-auto mt-1.5 flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
-            {!side && liveChat.taskId === null ? (
+            {liveChat.taskId === null ? (
               <ThreadDirectoriesPopover
                 api={api}
                 chat={liveChat}
