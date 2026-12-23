@@ -16,6 +16,9 @@ test("許可された既存セッションURLとIDだけが登録可能", () => 
   expect(parseCloudThreadId("https://claude.ai/code/session_x/")).toBe(
     "session_x",
   );
+  expect(
+    parseCloudThreadId("https://claude.ai/code/session_x?from=cli&m=0"),
+  ).toBe("session_x");
   for (const value of [
     "https://evil.invalid/code/session_x",
     "https://claude.ai.evil.invalid/code/session_x",
@@ -24,7 +27,7 @@ test("許可された既存セッションURLとIDだけが登録可能", () => 
     "http://claude.ai/code/session_x",
     "https://claude.ai:443/code/session_x",
     "https://claude.ai/code/session_x#secret",
-    "https://claude.ai/code/session_x?foo=bar",
+    "https://claude.ai/code/session_x?from=cli#secret",
     "https://claude.ai/code/%73ession_x",
     "https://claude.ai/code/a/../session_x",
     "--environment",
@@ -62,6 +65,16 @@ test("CLIの受付は存在するIDと安全な正規URLの両方を照合する
       }),
     ),
   ).toEqual({ status: "submitted", canonicalId: "session_x" });
+  expect(
+    parseCloudAcknowledgement(
+      "session_x",
+      JSON.stringify({
+        ok: true,
+        session_id: "session_x",
+        url: "https://claude.ai/code/session_x?from=cli&m=0",
+      }),
+    ),
+  ).toEqual({ status: "submitted", canonicalId: "session_x" });
   for (const data of [
     { ok: false, session_id: "cse_x", url: "https://claude.ai/code/session_x" },
     {
@@ -73,7 +86,12 @@ test("CLIの受付は存在するIDと安全な正規URLの両方を照合する
     {
       ok: true,
       session_id: "cse_x",
-      url: "https://claude.ai/code/session_x?secret=example",
+      url: "https://claude.ai/code/session_x#secret",
+    },
+    {
+      ok: true,
+      session_id: "cse_x",
+      url: "session_x",
     },
   ])
     expect(

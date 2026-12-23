@@ -1,15 +1,13 @@
 import { z } from "zod";
 
-/** URL / ID は既存セッションの二種類に限定する。URLのクエリやフラグメントも受け入れない。 */
+/** URL / ID は既存セッションの二種類に限定する。URLのクエリは破棄し、フラグメントは受け入れない。 */
 const idPattern = /^(?:cse_|session_)[A-Za-z0-9_-]{1,200}$/;
+const urlPattern =
+  /^https:\/\/claude\.ai\/code\/((?:cse_|session_)[A-Za-z0-9_-]{1,200})\/?(?:\?[^#\s]*)?$/;
 export const parseCloudThreadId = (value: string): string | undefined => {
   const id = value.trim();
   if (idPattern.test(id)) return id;
-  const match =
-    /^https:\/\/claude\.ai\/code\/((?:cse_|session_)[A-Za-z0-9_-]{1,200})\/?$/.exec(
-      id,
-    );
-  return match?.[1];
+  return urlPattern.exec(id)?.[1];
 };
 
 export const cloudThreadLinks = (id: string) =>
@@ -49,11 +47,10 @@ export const parseCloudAcknowledgement = (
 ): CloudSendResult => {
   try {
     const parsed = acknowledgement.parse(JSON.parse(output));
-    const canonical = parseCloudThreadId(parsed.url);
+    const canonical = urlPattern.exec(parsed.url)?.[1];
     if (
       !canonical?.startsWith("session_") ||
       !idPattern.test(parsed.session_id) ||
-      parsed.url !== cloudThreadLinks(canonical)?.browser ||
       (id !== parsed.session_id && id !== canonical)
     )
       throw new Error("Session mismatch");
