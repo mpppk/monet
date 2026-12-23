@@ -7973,10 +7973,30 @@ test("Wiki の個別ページで質問し、リロードやページ削除のあ
   await page.reload();
   await page.getByRole("button", { name: "質問の履歴を開く" }).click();
   await expect(side.getByText("具体的には？", { exact: true })).toBeVisible();
-  await send("削除後の質問");
-  await expect(side.getByRole("alert")).toContainText(
-    "このノートを参照できません",
-  );
+  const rejectedQuestion = "削除後の質問";
+  await send(rejectedQuestion);
+  // 送信の拒否通知まで待つ。参照不可と下書き保持の2つの警告は同時に表示される。
+  await expect(
+    side.getByRole("alert").filter({
+      hasText: "質問を送信できませんでした。下書きは残っています。",
+    }),
+  ).toBeVisible();
+  await expect(
+    side.getByRole("alert").filter({
+      hasText:
+        "このノートを参照できません。削除されたか、このタスクの Wiki に属していません。",
+    }),
+  ).toBeVisible();
+  await expect(composer).toHaveValue(rejectedQuestion);
+  const rejectedMessage = side
+    .locator("[data-user-message]")
+    .getByText(rejectedQuestion, { exact: true });
+  await expect(rejectedMessage).toHaveCount(0);
+  await close.click();
+  await page.reload();
+  await page.getByRole("button", { name: "質問の履歴を開く" }).click();
+  await expect(side.getByText("具体的には？", { exact: true })).toBeVisible();
+  await expect(rejectedMessage).toHaveCount(0);
 });
 
 test("サイドパネルの Wiki ノートから質問し、Wiki 本画面で履歴を開ける（#346）", async ({
