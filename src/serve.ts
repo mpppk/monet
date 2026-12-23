@@ -29,7 +29,6 @@ import {
   CLARIFICATION_QUESTION_SETTINGS,
   createClarificationQuestionExtractor,
 } from "./chat/clarification-questions.ts";
-import { EVALUATION_ENTITY_SETTINGS } from "./chat/evaluation-redaction.ts";
 import {
   createCodexEvaluationModel,
   createCopilotEvaluationModel,
@@ -1396,15 +1395,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             })(prompt);
           },
         }),
-        generateEntities: generateWith(
-          "evaluation-redaction",
-          CHAT_RECOMMENDATION_MODEL,
-          createClaudeCode({
-            ...providerSettings,
-            ...EVALUATION_ENTITY_SETTINGS,
-          })(CHAT_RECOMMENDATION_MODEL),
-          { reasoning: "none", timeoutMs: 60_000 },
-        ),
       };
       // スヌーズの終了日時の候補（#445）。推奨アクションと同じく軽い呼び出し
       const snoozeSuggestionModel = createClaudeCode({

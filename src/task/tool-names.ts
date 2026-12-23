@@ -80,7 +80,7 @@ export const taskToolLabel = (name: string): string | undefined => {
     case TASK_TOOL_NAMES.getEvaluationCase:
       return "評価ケースを読む";
     case TASK_TOOL_NAMES.previewEvaluationCase:
-      return "評価ケースの置き換え候補を確認する";
+      return "評価ケースの保存内容を確認する";
     case TASK_TOOL_NAMES.deleteEvaluationCase:
       return "評価ケースと実行記録を削除する";
     case TASK_TOOL_NAMES.saveEvaluationCase:

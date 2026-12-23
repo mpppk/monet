@@ -7,7 +7,10 @@ import {
   toolMatchMode,
   toolRequirements,
 } from "./evaluation-input.ts";
-import type { EvaluationJson } from "./evaluation-redaction.ts";
+import {
+  type EvaluationJson,
+  hasEvaluationCredentials,
+} from "./evaluation-redaction.ts";
 import { type Evaluator, evaluatorConfig } from "./evaluator-config.ts";
 
 export const MAX_EVALUATION_BUNDLE_BYTES = 16 * 1024 * 1024;
@@ -132,11 +135,7 @@ export const evaluationBundleSchema = z
         message: "評価セットのサイズ上限を超えています。",
       });
     // 伏せ漏れの全検出は不可能だが、既知の認証情報形式は書き出し/取り込みとも拒否する。
-    if (
-      /\b(?:sk-[\w-]{16,}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|xox[baprs]-[\w-]{16,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+)|Bearer [A-Za-z0-9._~-]{16,}|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/u.test(
-        serialized,
-      )
-    )
+    if (hasEvaluationCredentials(bundle))
       ctx.addIssue({
         code: "custom",
         message: "認証情報らしい文字列が残っています。伏せ直してください。",

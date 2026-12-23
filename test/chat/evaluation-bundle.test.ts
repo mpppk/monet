@@ -7,6 +7,7 @@ import {
   evaluationBundleZip,
   parseEvaluationBundleZip,
 } from "../../src/chat/evaluation-bundle.ts";
+import { redactEvaluationCredentials } from "../../src/chat/evaluation-redaction.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
 import { evaluators } from "../../src/db/schema.ts";
@@ -108,6 +109,16 @@ test("安定したZIP、フォルダの編集、破損・余分なパス・重�
       set: { ...bundle.set, description: secret },
     }),
   ).toThrow();
+  const privateKey = [
+    "-----BEGIN PRIVATE KEY-----",
+    "synthetic-key",
+    "-----END PRIVATE KEY-----",
+  ].join("\n");
+  const unsafe = { ...bundle, set: { ...bundle.set, description: privateKey } };
+  expect(() => evaluationBundleZip(unsafe)).toThrow();
+  expect(() =>
+    evaluationBundleZip(redactEvaluationCredentials(unsafe).content),
+  ).not.toThrow();
 });
 
 test("評価セットを別環境に読み込む際に元リンクとパスを除去し、別IDと新しい評価器を割り当てる", async () => {
@@ -118,7 +129,6 @@ test("評価セットを別環境に読み込む際に元リンクとパスを�
     context.evaluationCases = {
       repository,
       runs: undefined,
-      generateEntities: async () => "",
     };
     const api = createRouterClient(router, { context });
     const source = Result.unwrap(

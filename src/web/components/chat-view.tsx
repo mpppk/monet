@@ -3545,7 +3545,10 @@ export const ChatView = ({
     chatId: string;
     answerId: string;
   }>();
-  const [evaluationSaved, setEvaluationSaved] = useState<string>();
+  const [evaluationSaved, setEvaluationSaved] = useState<{
+    id: string;
+    redactedCount: number;
+  }>();
   const renderMessage = (message: ChatUIMessage, index: number) => (
     <Fragment key={message.id}>
       {!side && inheritedCount > 0 && index === inheritedCount && (
@@ -3653,9 +3656,10 @@ export const ChatView = ({
               }
             />
           )}
-        {evaluationSaved === message.id && (
+        {evaluationSaved?.id === message.id && (
           <p role="status" className="text-muted-foreground text-xs">
-            評価ケースを保存しました。
+            評価ケースを保存しました。認証情報を {evaluationSaved.redactedCount}{" "}
+            件伏せました。
           </p>
         )}
         {message.role === "assistant" &&
@@ -4249,8 +4253,11 @@ export const ChatView = ({
           api={api.evaluationCases}
           source={{ kind: "answer", ...evaluationSource }}
           onClose={() => setEvaluationSource(undefined)}
-          onSaved={() => {
-            setEvaluationSaved(evaluationSource.answerId);
+          onSaved={(redactedCount) => {
+            setEvaluationSaved({
+              id: evaluationSource.answerId,
+              redactedCount,
+            });
             setEvaluationSource(undefined);
           }}
         />

@@ -1,4 +1,4 @@
-import { FlaskConical, PanelLeft, Plus, Trash2 } from "lucide-react";
+import { FlaskConical, PanelLeft, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { supportsEvaluationReplay } from "../../chat/evaluation-agents.ts";
 import {
@@ -8,7 +8,6 @@ import {
   type ToolRequirement,
   toolRequirements,
 } from "../../chat/evaluation-input.ts";
-import type { EvaluationReplacement } from "../../chat/evaluation-redaction.ts";
 import type { Evaluator } from "../../chat/evaluator-config.ts";
 import type { EnvironmentDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -76,7 +75,7 @@ export const EvaluationCaseEditor = ({
   initialExpected?: string;
   initialTools?: ToolRequirement[];
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (redactedCount: number) => void;
 }) => {
   const fieldId = useId();
   const field = "min-w-0 w-full rounded-md border bg-background px-3 py-2";
@@ -102,8 +101,12 @@ export const EvaluationCaseEditor = ({
       fieldsText: matchFields?.join(", ") ?? "",
     })),
   );
-  const [preview, setPreview] =
-    useState<Awaited<ReturnType<EvaluationApi["preview"]>>>();
+  const [preview, setPreview] = useState<{
+    key: string;
+    value: Awaited<ReturnType<EvaluationApi["preview"]>>;
+  }>();
+  const [previewError, setPreviewError] = useState<string>();
+  const [previewRevision, refreshPreview] = useState(0);
   const [scope, setScope] =
     useState<Awaited<ReturnType<EvaluationApi["scope"]>>>();
   const [selection, setSelection] = useState<{
@@ -137,19 +140,8 @@ export const EvaluationCaseEditor = ({
         : [...old[key], value],
     }));
   };
-  const fingerprint = preview?.fingerprint;
-
-  const [rows, setRows] = useState<(EvaluationReplacement & { key: string })[]>(
-    [],
-  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  const reviewing = fingerprint !== undefined;
-  const updateRow = (key: string, change: Partial<EvaluationReplacement>) => {
-    setRows((current) =>
-      current.map((row) => (row.key === key ? { ...row, ...change } : row)),
-    );
-  };
 
   const [initialRequest] = useState(() => ({ api, source }));
   useEffect(() => {
@@ -201,138 +193,154 @@ export const EvaluationCaseEditor = ({
       active = false;
     };
   }, [initialRequest]);
-  const replacements = rows.map(({ original, dummy }) => ({ original, dummy }));
-  const changed =
-    reviewing &&
-    JSON.stringify(replacements) !== JSON.stringify(preview?.replacements);
+  const buildRequest = () => {
+    let tools: unknown;
+    if (toolsText.trim()) {
+      try {
+        tools = JSON.parse(toolsText);
+      } catch {
+        return {
+          error: "ツールの記録を JSON 配列で入力してください。",
+        } as const;
+      }
+    }
+    const custom = customEvaluationInput.safeParse({
+      history: prior.trim()
+        ? prior
+            .trim()
+            .split("\n")
+            .filter((s) => s.trim())
+            .map((text, i) => ({ role: i % 2 ? "assistant" : "user", text }))
+        : undefined,
+      tools,
+      omitAnswer,
+      conditions: override ? { agent, model } : undefined,
+    });
+    if (!custom.success) {
+      return {
+        error:
+          "回答モデルとツールの記録（toolName・input・output・match）を確認してください。",
+      } as const;
+    }
+    let requiredTools: ToolRequirement[];
+    try {
+      requiredTools = toolRequirements.parse(
+        requirements.map(({ name, json, match, fieldsText }) => {
+          const matchFields = parseFieldsText(fieldsText);
+          return {
+            name,
+            ...(match === "name" ? {} : { input: JSON.parse(json) }),
+            ...normalizeToolMatch(match, matchFields),
+          };
+        }),
+      );
+    } catch {
+      return {
+        error:
+          "必須条件のツール名・照合方式・入力（JSON）・照合項目を確認してください。",
+      } as const;
+    }
+    const toolMatches: {
+      scope: "history" | "answer";
+      number: number;
+      match: ToolMatchMode;
+      matchFields?: string[];
+    }[] = [];
+    for (const number of selection.tools) {
+      const entry = toolMatchState[`history:${number}`];
+      if (!entry) continue;
+      const fields = parseFieldsText(entry.fieldsText);
+      if (entry.match === "fields" && !fields.length) {
+        return {
+          error:
+            "一部の項目だけで照合するツールは、項目名を 1 つ以上入力してください。",
+        } as const;
+      }
+      toolMatches.push({
+        scope: "history",
+        number,
+        match: entry.match,
+        ...(entry.match === "fields" ? { matchFields: fields } : {}),
+      });
+    }
+    for (const number of selection.answerTools) {
+      const entry = toolMatchState[`answer:${number}`];
+      if (!entry) continue;
+      const fields = parseFieldsText(entry.fieldsText);
+      if (entry.match === "fields" && !fields.length) {
+        return {
+          error:
+            "一部の項目だけで照合するツールは、項目名を 1 つ以上入力してください。",
+        } as const;
+      }
+      toolMatches.push({
+        scope: "answer",
+        number,
+        match: entry.match,
+        ...(entry.match === "fields" ? { matchFields: fields } : {}),
+      });
+    }
+    const selectionWithMatches = {
+      ...selection,
+      ...(toolMatches.length ? { toolMatches } : {}),
+    };
+    const input: EditorInput = {
+      requiredTools,
+      source: source.kind === "text" ? { ...source, question } : source,
+      ...(source.kind === "case" ? {} : { custom: custom.data }),
+      name,
+      expected,
+      selection: selectionWithMatches,
+    };
+    return { input } as const;
+  };
+  const request = buildRequest();
+  const requestKey =
+    scope && name.trim() && expected.trim() && "input" in request
+      ? JSON.stringify(request.input)
+      : undefined;
+  const checked = preview?.key === requestKey ? preview?.value : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 保存時の競合後は入力を変えなくても新しい内容を取得する
+  useEffect(() => {
+    setPreviewError(undefined);
+    if (!requestKey) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void api.preview(JSON.parse(requestKey) as EditorInput).then(
+        (value) => {
+          if (active) setPreview({ key: requestKey, value });
+        },
+        (cause) => {
+          if (active) setPreviewError(errorMessage(cause));
+        },
+      );
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [api, requestKey, previewRevision]);
+
   const submit = async () => {
     if (pending) return;
-    setPending(true);
     setError(undefined);
+    if ("error" in request) {
+      setError(request.error);
+      return;
+    }
+    setPending(true);
     try {
-      let tools: unknown;
-      if (toolsText.trim()) {
-        try {
-          tools = JSON.parse(toolsText);
-        } catch {
-          setError("ツールの記録を JSON 配列で入力してください。");
-          return;
-        }
-      }
-      const custom = customEvaluationInput.safeParse({
-        history: prior.trim()
-          ? prior
-              .trim()
-              .split("\n")
-              .filter((s) => s.trim())
-              .map((text, i) => ({ role: i % 2 ? "assistant" : "user", text }))
-          : undefined,
-        tools,
-        omitAnswer,
-        conditions: override ? { agent, model } : undefined,
+      const reviewed = checked ?? (await api.preview(request.input));
+      const saved = await api.save({
+        ...(proposal ? { proposalSets: proposal.ids } : {}),
+        ...request.input,
+        fingerprint: reviewed.fingerprint,
       });
-      if (!custom.success) {
-        setError(
-          "回答モデルとツールの記録（toolName・input・output・match）を確認してください。",
-        );
-        return;
-      }
-      let requiredTools: ToolRequirement[];
-      try {
-        requiredTools = toolRequirements.parse(
-          requirements.map(({ name, json, match, fieldsText }) => {
-            const matchFields = parseFieldsText(fieldsText);
-            return {
-              name,
-              ...(match === "name" ? {} : { input: JSON.parse(json) }),
-              ...normalizeToolMatch(match, matchFields),
-            };
-          }),
-        );
-      } catch {
-        setError(
-          "必須条件のツール名・照合方式・入力（JSON）・照合項目を確認してください。",
-        );
-        return;
-      }
-      const toolMatches: {
-        scope: "history" | "answer";
-        number: number;
-        match: ToolMatchMode;
-        matchFields?: string[];
-      }[] = [];
-      for (const number of selection.tools) {
-        const entry = toolMatchState[`history:${number}`];
-        if (!entry) continue;
-        const fields = parseFieldsText(entry.fieldsText);
-        if (entry.match === "fields" && !fields.length) {
-          setError(
-            "一部の項目だけで照合するツールは、項目名を 1 つ以上入力してください。",
-          );
-          return;
-        }
-        toolMatches.push({
-          scope: "history",
-          number,
-          match: entry.match,
-          ...(entry.match === "fields" ? { matchFields: fields } : {}),
-        });
-      }
-      for (const number of selection.answerTools) {
-        const entry = toolMatchState[`answer:${number}`];
-        if (!entry) continue;
-        const fields = parseFieldsText(entry.fieldsText);
-        if (entry.match === "fields" && !fields.length) {
-          setError(
-            "一部の項目だけで照合するツールは、項目名を 1 つ以上入力してください。",
-          );
-          return;
-        }
-        toolMatches.push({
-          scope: "answer",
-          number,
-          match: entry.match,
-          ...(entry.match === "fields" ? { matchFields: fields } : {}),
-        });
-      }
-      const selectionWithMatches = {
-        ...selection,
-        ...(toolMatches.length ? { toolMatches } : {}),
-      };
-      const request = {
-        requiredTools,
-        source: source.kind === "text" ? { ...source, question } : source,
-        ...(source.kind === "case" ? {} : { custom: custom.data }),
-      };
-      if (fingerprint === undefined || changed) {
-        const preview = await api.preview({
-          ...request,
-          name,
-          expected,
-          selection: selectionWithMatches,
-          ...(changed ? { replacements } : {}),
-        });
-        setRows(
-          preview.replacements.map((row) => ({
-            ...row,
-            key: crypto.randomUUID(),
-          })),
-        );
-        setPreview(preview);
-      } else {
-        await api.save({
-          ...(proposal ? { proposalSets: proposal.ids } : {}),
-          ...request,
-          name,
-          expected,
-          fingerprint,
-          selection: selectionWithMatches,
-          replacements,
-        });
-        onSaved();
-      }
+      onSaved(saved.redactedCount);
     } catch (cause) {
       setError(errorMessage(cause));
+      setPreview(undefined);
+      refreshPreview((old) => old + 1);
     } finally {
       setPending(false);
     }
@@ -384,7 +392,6 @@ export const EvaluationCaseEditor = ({
               required
               maxLength={200}
               value={name}
-              readOnly={reviewing}
               onChange={(event) => setName(event.target.value)}
             />
           </label>
@@ -395,7 +402,6 @@ export const EvaluationCaseEditor = ({
                 required
                 className={field}
                 value={question}
-                readOnly={reviewing}
                 onChange={(e) => setQuestion(e.target.value)}
               />
             </label>
@@ -414,7 +420,6 @@ export const EvaluationCaseEditor = ({
               required
               maxLength={20_000}
               value={expected}
-              readOnly={reviewing}
               onChange={(event) => setExpected(event.target.value)}
             />
           </div>
@@ -426,29 +431,27 @@ export const EvaluationCaseEditor = ({
                 JSON
                 の全体、「名前だけ」はツール名のみ、「一部の項目だけ」は指定した項目（カンマ区切り）の一致で判定します。元の記録は試行中に呼び出された場合だけ照合します。
               </HelpTooltip>
-              {!reviewing && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="ml-auto"
-                  disabled={requirements.length >= 50}
-                  onClick={() =>
-                    setRequirements((old) => [
-                      ...old,
-                      {
-                        id: crypto.randomUUID(),
-                        name: "",
-                        json: "",
-                        match: "exact" as ToolMatchMode,
-                        fieldsText: "",
-                      },
-                    ])
-                  }
-                >
-                  条件を追加
-                </Button>
-              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="ml-auto"
+                disabled={requirements.length >= 50}
+                onClick={() =>
+                  setRequirements((old) => [
+                    ...old,
+                    {
+                      id: crypto.randomUUID(),
+                      name: "",
+                      json: "",
+                      match: "exact" as ToolMatchMode,
+                      fieldsText: "",
+                    },
+                  ])
+                }
+              >
+                条件を追加
+              </Button>
             </div>
             {requirements.map(({ id, name, json, match, fieldsText }, i) => (
               <div key={id} className="grid gap-1.5">
@@ -459,7 +462,6 @@ export const EvaluationCaseEditor = ({
                     aria-label={`ツール名 ${i + 1}`}
                     required
                     maxLength={200}
-                    readOnly={reviewing}
                     value={name}
                     onChange={(e) =>
                       setRequirements(
@@ -472,7 +474,6 @@ export const EvaluationCaseEditor = ({
                   <select
                     className="rounded-md border bg-background px-2 py-2 text-sm"
                     aria-label={`照合方式 ${i + 1}`}
-                    disabled={reviewing}
                     value={match}
                     onChange={(e) =>
                       setRequirements(
@@ -498,7 +499,6 @@ export const EvaluationCaseEditor = ({
                       placeholder='{"path":"AGENTS.md"}'
                       aria-label={`入力 JSON ${i + 1}`}
                       required
-                      readOnly={reviewing}
                       value={json}
                       onChange={(e) =>
                         setRequirements(
@@ -509,19 +509,17 @@ export const EvaluationCaseEditor = ({
                       }
                     />
                   )}
-                  {!reviewing && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`条件 ${i + 1} を削除`}
-                      onClick={() =>
-                        setRequirements(requirements.filter((r) => r.id !== id))
-                      }
-                    >
-                      <Trash2 size={16} />
-                    </Button>
-                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`条件 ${i + 1} を削除`}
+                    onClick={() =>
+                      setRequirements(requirements.filter((r) => r.id !== id))
+                    }
+                  >
+                    <Trash2 size={16} />
+                  </Button>
                 </div>
                 {match === "fields" && (
                   <input
@@ -529,7 +527,6 @@ export const EvaluationCaseEditor = ({
                     placeholder="照合する項目名をカンマ区切りで入力（例: path, query）"
                     aria-label={`照合項目 ${i + 1}`}
                     required
-                    readOnly={reviewing}
                     value={fieldsText}
                     onChange={(e) =>
                       setRequirements(
@@ -545,7 +542,7 @@ export const EvaluationCaseEditor = ({
               </div>
             ))}
           </div>
-          {!reviewing && source.kind !== "case" && (
+          {source.kind !== "case" && (
             <details
               className="rounded-md border p-3 text-sm"
               open={source.kind === "text"}
@@ -643,7 +640,7 @@ export const EvaluationCaseEditor = ({
               </div>
             </details>
           )}
-          {!reviewing && scope && source.kind !== "text" && (
+          {scope && source.kind !== "text" && (
             <fieldset
               className="grid gap-2 text-sm rounded-md border p-3"
               disabled={pending}
@@ -819,133 +816,20 @@ export const EvaluationCaseEditor = ({
               )}
             </fieldset>
           )}
-          {preview && !changed && (
-            <div className="grid gap-2 text-sm">
-              <p>
-                置き換え前 {preview.characters.toLocaleString()} 文字 ・ 保存時{" "}
-                {preview.savedCharacters.toLocaleString()} / 100,000 文字
-              </p>
-              {preview.truncated && (
-                <p role="alert" className="text-destructive">
-                  一部の範囲で候補の上限（200
-                  件）に達しました。見落としがないか確認してください。
-                </p>
-              )}
-              {preview.remaining.length > 0 ? (
-                <div className="rounded-md border p-3 break-words">
-                  <p>
-                    置き換え後にも候補が残っています。保存すると以下の語が残ります。
-                  </p>
-                  {preview.remaining.map((row) => (
-                    <Button
-                      key={row.original}
-                      type="button"
-                      disabled={pending}
-                      size="sm"
-                      variant="outline"
-                      className="m-1 h-auto whitespace-normal max-w-full"
-                      onClick={() =>
-                        setRows((old) => [
-                          ...old,
-                          { ...row, key: crypto.randomUUID() },
-                        ])
-                      }
-                    >
-                      ＋ {row.original}
-                    </Button>
-                  ))}
-                </div>
-              ) : (
-                <p>置き換え後の再検査で追加の候補はありません。</p>
-              )}
-            </div>
+          {checked && (
+            <p className="text-sm" role="status">
+              保存時 {checked.savedCharacters.toLocaleString()} / 100,000 文字
+            </p>
           )}
-          {reviewing && (
-            <section aria-label="置き換え候補" className="grid gap-2">
-              <p className="text-muted-foreground text-sm">
-                会話・ツールの入出力・評価基準に含まれる情報を確認し、必要な語をダミーに置き換えて保存します。
-              </p>
-              {source.kind === "case" && (
-                <p className="text-sm">過去の実行記録は変更されません。</p>
-              )}
-              {rows.length === 0 ? (
-                <p className="text-muted-foreground text-sm">
-                  置き換え候補はありません。
-                </p>
-              ) : (
-                <table className="w-full table-fixed text-left text-sm">
-                  <thead>
-                    <tr>
-                      <th scope="col">元の語</th>
-                      <th scope="col">ダミー</th>
-                      <th scope="col" className="w-10">
-                        <span className="sr-only">操作</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map(({ key, original, dummy }, index) => (
-                      <tr key={key}>
-                        <td className="py-1 pr-2">
-                          <input
-                            aria-label={`元の語 ${index + 1}`}
-                            className="w-full rounded-md border bg-background px-2 py-1.5"
-                            required
-                            maxLength={4096}
-                            value={original}
-                            onChange={(event) =>
-                              updateRow(key, { original: event.target.value })
-                            }
-                          />
-                        </td>
-                        <td className="py-1 pr-2">
-                          <input
-                            aria-label={`ダミー ${index + 1}`}
-                            className="w-full rounded-md border bg-background px-2 py-1.5"
-                            required
-                            maxLength={4096}
-                            value={dummy}
-                            onChange={(event) =>
-                              updateRow(key, { dummy: event.target.value })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            aria-label={`置き換え ${index + 1} を外す`}
-                            onClick={() =>
-                              setRows((current) =>
-                                current.filter((row) => row.key !== key),
-                              )
-                            }
-                          >
-                            <Trash2 className="size-4" />
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="justify-self-start"
-                onClick={() =>
-                  setRows((current) => [
-                    ...current,
-                    { key: crypto.randomUUID(), original: "", dummy: "" },
-                  ])
-                }
-              >
-                <Plus className="size-4" /> 置き換えを追加
-              </Button>
-            </section>
+          {previewError && (
+            <p role="alert" className="text-destructive text-sm">
+              {previewError}
+            </p>
           )}
+          <p className="text-muted-foreground text-sm">
+            保存する内容の認証情報だけ自動で伏せます。氏名、会社名、連絡先などはそのまま保存されます。
+            {source.kind === "case" && " 過去の実行記録は変更されません。"}
+          </p>
         </fieldset>
         {error !== undefined && (
           <p role="alert" className="text-destructive text-sm">
@@ -961,19 +845,6 @@ export const EvaluationCaseEditor = ({
           >
             キャンセル
           </Button>
-          {reviewing && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending}
-              onClick={() => {
-                setPreview(undefined);
-                setError(undefined);
-              }}
-            >
-              戻る
-            </Button>
-          )}
           <Button
             type="submit"
             disabled={
@@ -984,19 +855,7 @@ export const EvaluationCaseEditor = ({
               expected.trim() === ""
             }
           >
-            {changed
-              ? "置き換え後を再確認"
-              : reviewing
-                ? pending
-                  ? "保存中…"
-                  : preview?.remaining.length || preview?.truncated
-                    ? "残りを確認して保存"
-                    : proposal
-                      ? "承認して保存"
-                      : "保存"
-                : pending
-                  ? "候補を確認中…"
-                  : "置き換え候補を確認"}
+            {pending ? "保存中…" : proposal ? "承認して保存" : "保存"}
           </Button>
         </div>
       </form>
@@ -1085,6 +944,7 @@ export const EvaluationCaseList = ({
     : items;
   const [batchCount, setBatchCount] = useState("3");
   const [batchStarting, setBatchStarting] = useState(false);
+  const [saveOutcome, setSaveOutcome] = useState<number>();
   const [batchOutcome, setBatchOutcome] = useState<string>();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: 承認・却下後とレビューへの切り替え時に再取得する
@@ -1311,7 +1171,8 @@ export const EvaluationCaseList = ({
         api={api}
         source={creating}
         onClose={() => setCreating(undefined)}
-        onSaved={() => {
+        onSaved={(count) => {
+          setSaveOutcome(count);
           setCreating(undefined);
           setShowAll(true);
           setSetId("");
@@ -1328,7 +1189,10 @@ export const EvaluationCaseList = ({
         initialExpected={editing.expected}
         initialTools={editing.requiredTools ?? []}
         onClose={() => setEditing(undefined)}
-        onSaved={() => setEditing(undefined)}
+        onSaved={(count) => {
+          setSaveOutcome(count);
+          setEditing(undefined);
+        }}
       />
     );
   }
@@ -1480,6 +1344,11 @@ export const EvaluationCaseList = ({
               {error}
             </p>
           )}
+          {saveOutcome !== undefined && (
+            <p role="status" className="text-muted-foreground text-sm">
+              評価ケースを保存しました。認証情報を {saveOutcome} 件伏せました。
+            </p>
+          )}
           {evaluatorId !== undefined ? (
             <Evaluators
               api={api}
@@ -1521,6 +1390,7 @@ export const EvaluationCaseList = ({
                   </select>
                   {filtered.map((row) => (
                     <ProposalCard
+                      onSaved={setSaveOutcome}
                       key={row.answerId}
                       row={row}
                       onOpenSource={onOpenSource}
@@ -1897,12 +1767,14 @@ function ProposalCard({
   row,
   sets,
   refresh,
+  onSaved,
 }: {
   api: EvaluationApi;
   row: Proposal;
   onOpenSource?: (chatId: string, answerId: string) => void;
   sets: EvaluationSet[];
   refresh: () => void;
+  onSaved: (count: number) => void;
 }) {
   const [editing, edit] = useState(false);
   const [error, setError] = useState("");
@@ -1975,7 +1847,8 @@ function ProposalCard({
               initialExpected={s.expected}
               proposal={{ sets, ids, setIds }}
               onClose={() => edit(false)}
-              onSaved={() => {
+              onSaved={(count) => {
+                onSaved(count);
                 edit(false);
                 refresh();
               }}
@@ -2000,6 +1873,7 @@ export function ThreadProposals({
   last: string | undefined;
 }) {
   const [entries, setEntries] = useState<Proposal[]>([]);
+  const [saved, setSaved] = useState<number>();
   const [sets, setSets] = useState<EvaluationSet[]>([]);
   useEffect(() => {
     if (!last) return;
@@ -2031,13 +1905,19 @@ export function ThreadProposals({
       clearTimeout(timer);
     };
   }, [api, chatId, last, environmentId]);
-  return entries.length ? (
+  return entries.length || saved !== undefined ? (
     <section
       aria-label="評価ケースの推奨アクション"
       className="max-h-48 overflow-y-auto"
     >
+      {saved !== undefined && (
+        <p role="status" className="text-muted-foreground text-xs">
+          評価ケースを保存しました。認証情報を {saved} 件伏せました。
+        </p>
+      )}
       {entries.map((row) => (
         <ProposalCard
+          onSaved={setSaved}
           key={row.answerId}
           api={api.evaluationCases}
           row={row}

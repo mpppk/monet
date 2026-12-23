@@ -42,8 +42,8 @@ test("Codex のケースを個別・一括で再実行し、回答と判定理�
     .getByLabel("名前", { exact: true })
     .fill("Codex の請求書チェック");
   await editor.getByLabel("合格基準").fill("宛先を答える。");
-  await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
-  await expect(editor.getByRole("table")).toBeVisible();
+  await expect(editor.getByText(/保存時 .*100,000/)).toBeVisible();
+  await expect(editor.getByRole("table")).toHaveCount(0);
   await editor.getByRole("button", { name: "保存", exact: true }).click();
   await expect(main.getByText("評価ケースを保存しました。")).toBeVisible();
 
@@ -78,7 +78,9 @@ test("Codex のケースを個別・一括で再実行し、回答と判定理�
   await expect(
     first
       .locator("details[open]")
-      .getByText("Codex で確認しました。会社Bの人物A宛です。"),
+      .getByText(
+        "Codex で確認しました。サンプル商事の検証用の山田さん宛です。",
+      ),
   ).toBeVisible();
   await testInfo.attach("Codex の個別・一括再実行の履歴", {
     body: await detail.screenshot(),

@@ -7,7 +7,6 @@ import {
   customEvaluationInput,
   toolRequirements,
 } from "../chat/evaluation-input.ts";
-import { evaluationReplacement } from "../chat/evaluation-redaction.ts";
 import { selectionSchema } from "../chat/evaluation-selection.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import { type RouterContext, router } from "../router.ts";
@@ -36,18 +35,11 @@ const sourceFields = {
     .describe(
       "試行中に成功が必要なツールの条件配列。match は exact（既定）/ name（名前だけ・input 省略可）/ fields（matchFields 必須）。",
     ),
-  replacements: z
-    .array(evaluationReplacement)
-    .max(1000)
-    .optional()
-    .describe("置き換えを変更したら一覧を指定し直して残りを再確認する"),
   case_id: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      "既存ケースの名前・期待値の更新や会話の伏せ直しをする場合だけ指定",
-    ),
+    .describe("既存ケースの名前・期待値などを更新する場合だけ指定"),
   chat_id: z
     .string()
     .min(1)
@@ -72,10 +64,9 @@ const sourceSchema = z.object(sourceFields);
 const saveFields = {
   ...sourceFields,
   fingerprint: z.string().length(64),
-  replacements: z.array(evaluationReplacement).max(1000),
   confirmed: z
     .literal(true)
-    .describe("利用者が置き換え一覧を確認して保存を承認した場合のみ true"),
+    .describe("利用者が保存する内容を確認して承認した場合のみ true"),
 };
 const deleteSchema = z.object({
   case_id: z.string().min(1),
@@ -268,7 +259,7 @@ export const evaluationTools = (context: RouterContext, chatId: string) => {
     ),
     tool(
       "preview_evaluation_case",
-      "質問の手入力、同じ環境の会話の回答、既存ケースの編集に対応。候補が複数なら回答番号を指定し直す。置き換え一覧・残った候補 remaining・上限到達 truncated・文字数を利用者に見せ、確認を待つ。",
+      "質問の手入力、同じ環境の会話の回答、既存ケースの編集に対応。候補が複数なら回答番号を指定し直す。保存する内容と文字数を利用者に見せ、確認を待つ。保存時に既知の認証情報だけ自動で伏せる。",
       sourceFields,
       async (args) =>
         run(async () => {
@@ -287,7 +278,7 @@ export const evaluationTools = (context: RouterContext, chatId: string) => {
     ),
     tool(
       "save_evaluation_case",
-      "preview_evaluation_case と同じ指定・fingerprint と、残った候補も含め利用者に提示し確認を受けた置き換え一覧でのみ保存する。確認なしで実行しない。",
+      "preview_evaluation_case と同じ指定・fingerprint で、保存する内容を利用者に確認してから保存する。認証情報だけ自動で伏せ、伏せた件数を返す。確認なしで実行しない。",
       saveFields,
       async (args) =>
         run(async () => {

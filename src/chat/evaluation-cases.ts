@@ -5,11 +5,6 @@ import { restoreWikiReference } from "../wiki/reference-snapshot.ts";
 import { chatAtMessage } from "./agent-switch.ts";
 import type { ChatMessageMetadata } from "./chat-service.ts";
 import type { ToolMatchMode } from "./evaluation-input.ts";
-import {
-  createEvaluationRedactor,
-  type EvaluationJson,
-  type EvaluationReplacement,
-} from "./evaluation-redaction.ts";
 import type { EvaluationToolDefinition } from "./evaluation-tool-definitions.ts";
 import { questionTextOf } from "./quote.ts";
 
@@ -170,81 +165,3 @@ export const evaluationFingerprint = (
   createHash("sha256")
     .update(JSON.stringify({ content, revision }))
     .digest("hex");
-
-export const redactEvaluationCase = (
-  content: EvaluationContent,
-  replacements: readonly EvaluationReplacement[],
-): EvaluationContent => {
-  const redact = createEvaluationRedactor(replacements);
-  const text = (value: string) => redact(value) as string;
-  const message = (value: EvaluationMessage): EvaluationMessage => ({
-    role: value.role,
-    text: text(value.text),
-    tools: value.tools.map(
-      ({ toolName, input, output, errorText, match, matchFields }) => ({
-        toolName: text(toolName),
-        ...(input === undefined ? {} : { input: redact(input) }),
-        ...(output === undefined ? {} : { output: redact(output) }),
-        ...(errorText === undefined ? {} : { errorText: text(errorText) }),
-        ...(match === undefined ? {} : { match }),
-        ...(matchFields?.length ? { matchFields: matchFields.map(text) } : {}),
-      }),
-    ),
-  });
-  const { context } = content.snapshot;
-  const redactDefinition = ({
-    name,
-    description,
-    inputSchema,
-  }: EvaluationToolDefinition): EvaluationToolDefinition => ({
-    name: text(name),
-    ...(description === undefined ? {} : { description: text(description) }),
-    ...(inputSchema === undefined
-      ? {}
-      : {
-          inputSchema: redact(inputSchema) as Record<string, EvaluationJson>,
-        }),
-  });
-  return {
-    name: text(content.name),
-    expected: text(content.expected),
-    snapshot: {
-      ...(content.snapshot.requiredTools?.length
-        ? {
-            requiredTools: content.snapshot.requiredTools.map(
-              ({ name, input, match, matchFields }) => ({
-                name: text(name),
-                ...(input === undefined ? {} : { input: redact(input) }),
-                ...(match === undefined ? {} : { match }),
-                ...(matchFields?.length
-                  ? { matchFields: matchFields.map(text) }
-                  : {}),
-              }),
-            ),
-          }
-        : {}),
-      ...(content.snapshot.manual ? { manual: true } : {}),
-      ...(content.snapshot.source ? { source: content.snapshot.source } : {}),
-      history: content.snapshot.history.map(message),
-      question: message(content.snapshot.question),
-      originalAnswer: content.snapshot.originalAnswer.map(message),
-      context: {
-        environment: text(context.environment),
-        agent: context.agent,
-        model: text(context.model),
-        task: text(context.task),
-        references: context.references.map(text),
-        ...(context.referenceExcerpts === undefined
-          ? {}
-          : { referenceExcerpts: context.referenceExcerpts.map(text) }),
-        tools: context.tools.map(text),
-        ...(context.toolDefinitions?.length
-          ? { toolDefinitions: context.toolDefinitions.map(redactDefinition) }
-          : {}),
-        cwd: text(context.cwd),
-        gitCommit: context.gitCommit,
-        ...(context.capturedAtGeneration ? { capturedAtGeneration: true } : {}),
-      },
-    },
-  };
-};

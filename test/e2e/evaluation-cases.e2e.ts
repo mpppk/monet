@@ -6,7 +6,7 @@ import type { RouterClient } from "@orpc/server";
 import type { Router } from "../../src/router.ts";
 import { expect, test } from "./fixtures.ts";
 
-test("回答を評価ケースとして匿名化し、環境の一覧から編集できる（#721）", async ({
+test("回答の氏名・連絡先を維持して評価ケースに保存し、環境の一覧から編集できる（#1113）", async ({
   page,
 }) => {
   await page.goto("/#token=e2e-token");
@@ -37,21 +37,12 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await editor
     .getByLabel("合格基準")
     .fill("サンプル商事の宛先を確認し、電話番号を回答に含めない。");
-  await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
-  await expect(editor.getByRole("table")).toBeVisible();
-  const rows = editor.getByRole("row");
-  await expect(rows.nth(1).getByLabel("元の語 1")).toHaveValue(
-    "yamada@billing.example.net",
-  );
-  await expect(rows.nth(2).getByLabel("元の語 2")).toHaveValue("03-1234-5678");
-  await editor.getByLabel("ダミー 4", { exact: true }).fill("会社B");
-  await expect(editor.getByLabel("元の語 4", { exact: true })).toHaveValue(
-    "サンプル商事",
-  );
-  await editor.getByRole("button", { name: "置き換え後を再確認" }).click();
   await expect(editor.getByText(/保存時 .*100,000/)).toBeVisible();
+  await expect(editor.getByRole("table")).toHaveCount(0);
   await editor.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(main.getByText("評価ケースを保存しました。")).toBeVisible();
+  await expect(
+    main.getByText(/評価ケースを保存しました。認証情報を 0 件伏せました。/),
+  ).toBeVisible();
 
   await page.reload();
   await expect(
@@ -65,12 +56,11 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(list.getByText("請求書の宛先確認")).toBeVisible();
   await expect(
     list.getByRole("list", { name: "ケース一覧" }),
-  ).not.toContainText("会社Bの宛先");
+  ).not.toContainText("サンプル商事の宛先");
   await list.getByRole("button", { name: "編集" }).click();
   const edit = page.getByRole("dialog", { name: "評価ケースを編集" });
   await edit.getByLabel("名前", { exact: true }).fill("請求書の宛先を再確認");
-  await edit.getByRole("button", { name: "置き換え候補を確認" }).click();
-  await expect(edit.getByText("置き換え候補はありません。")).toBeVisible();
+  await expect(edit.getByText(/保存時 .*100,000/)).toBeVisible();
   await edit.getByRole("button", { name: "保存", exact: true }).click();
   await expect(list.getByText("請求書の宛先を再確認")).toBeVisible();
 
@@ -92,7 +82,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
   await expect(
     detail
       .locator("details[open]")
-      .getByText("会社Bの人物A宛です。", { exact: true }),
+      .getByText("サンプル商事の検証用の山田さん宛です。", { exact: true }),
   ).toBeVisible();
   await detail.getByRole("button", { name: "この試行に質問" }).click();
   await detail
@@ -177,7 +167,7 @@ test("回答を評価ケースとして匿名化し、環境の一覧から編�
     .click();
   const pair = page.getByRole("dialog", { name: "請求書の宛先を再確認" });
   await expect(
-    pair.getByText("会社Bの人物A宛です。", { exact: true }),
+    pair.getByText("サンプル商事の検証用の山田さん宛です。", { exact: true }),
   ).toHaveCount(2);
   await pair.getByRole("button", { name: "ツール呼び出し" }).click();
   await pair.getByRole("button", { name: "閉じる" }).click();
@@ -333,12 +323,11 @@ test("評価ケースは回答時点の Wiki・タスク・コミットを保存
   const editor = page.getByRole("dialog", { name: "評価ケースに保存" });
   await editor.getByLabel("名前", { exact: true }).fill("参照資料の確認");
   await editor.getByLabel("合格基準").fill("宛先を答える。");
-  await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
-  await expect(editor.getByLabel("元の語 2")).toHaveValue(
-    "old@document.example.org",
-  );
+  await expect(editor.getByText(/保存時 .*100,000/)).toBeVisible();
   await editor.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(main.getByText("評価ケースを保存しました。")).toBeVisible();
+  await expect(
+    main.getByText(/評価ケースを保存しました。認証情報を 0 件伏せました。/),
+  ).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
@@ -350,14 +339,13 @@ test("評価ケースは回答時点の Wiki・タスク・コミットを保存
   const detail = page.getByRole("region", { name: "参照資料の確認" });
   await detail.getByText("参照資料", { exact: true }).click();
   await expect(
-    detail.getByText(/旧窓口は person-b@example\.com です。/),
+    detail.getByText(/旧窓口は old@document\.example\.org です。/),
   ).toBeVisible();
-  await expect(detail).not.toContainText("old@document.example.org");
   await expect(detail).not.toContainText("新しい窓口");
   await detail.getByText("回答時の条件", { exact: true }).click();
   await expect(detail.getByTitle(originalCommit)).toBeVisible();
   await expect(detail.getByTitle(updatedCommit)).toHaveCount(0);
-  await expect(detail.getByText(/会社Aの回答時の手順/)).toBeVisible();
+  await expect(detail.getByText(/サンプル商事の回答時の手順/)).toBeVisible();
   await expect(detail).not.toContainText("保存時に更新した手順");
   await detail.getByRole("spinbutton", { name: "再実行の回数" }).fill("1");
   await detail.getByRole("button", { name: "再実行", exact: true }).click();
@@ -369,7 +357,9 @@ test("評価ケースは回答時点の Wiki・タスク・コミットを保存
   });
 });
 
-test("手入力の質問とツールを確認して保存する（#908）", async ({ page }) => {
+test("手入力の質問とツールから認証情報だけを自動で伏せる（#908/#1113）", async ({
+  page,
+}, testInfo) => {
   await page.goto("/#token=e2e-token");
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
@@ -381,22 +371,30 @@ test("手入力の質問とツールを確認して保存する（#908）", asyn
   const form = page.getByRole("dialog", { name: "評価ケースに保存" });
   await form.getByLabel("名前", { exact: true }).fill("架空の宛先");
   await form.getByLabel("質問", { exact: true }).fill("請求書の宛先は？");
+  const secret = "sk-" + "x".repeat(32);
   const criteria = "社名のみ。" + "個人名や電話番号を記載しない。".repeat(12);
-  await form.getByLabel("合格基準").fill(criteria);
+  await form.getByLabel("合格基準").fill(`${criteria} ${secret}`);
   await form.getByText("条件を追加", { exact: true }).click();
   await form.getByLabel("ツール名 1").fill("read_file");
   await form.getByLabel("入力 JSON 1").fill('{"path":"AGENTS.md"}');
-  await form
-    .getByPlaceholder(/toolName/)
-    .fill(
-      JSON.stringify([
-        { toolName: "Read", input: { path: "test" }, output: "サンプル商事" },
-      ]),
-    );
-  await form.getByRole("button", { name: "置き換え候補を確認" }).click();
-  await expect(form.getByLabel("元の語 1")).toHaveValue("サンプル商事");
+  await form.getByPlaceholder(/toolName/).fill(
+    JSON.stringify([
+      {
+        toolName: "Read",
+        input: { path: "test", token: secret },
+        output: `サンプル商事 ${secret}`,
+      },
+    ]),
+  );
+  await expect(form.getByText(/保存時 .*100,000/)).toBeVisible();
+  // Capture synthetic data only after the save, not the raw credential input.
+  await expect(form.getByRole("table")).toHaveCount(0);
   await form.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText("手入力あり")).toBeVisible();
+  await expect(page.getByText(/認証情報を 3 件伏せました/)).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("evaluation-credentials-saved.png"),
+  });
   await page.getByRole("button", { name: "編集", exact: true }).click();
   await expect(page.getByLabel("入力 JSON 1")).toHaveValue(
     '{"path":"AGENTS.md"}',
@@ -404,10 +402,10 @@ test("手入力の質問とツールを確認して保存する（#908）", asyn
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "架空の宛先" }).click();
   const detail = page.getByRole("region", { name: "架空の宛先" });
-  await expect(detail.getByText(criteria)).toBeVisible();
+  await expect(detail.getByText(`${criteria} [認証情報-1]`)).toBeVisible();
   await detail.getByRole("button", { name: "合格基準を編集" }).click();
   await expect(page.getByLabel("合格基準", { exact: true })).toHaveValue(
-    criteria,
+    `${criteria} [認証情報-1]`,
   );
   await page.keyboard.press("Escape");
   await page.getByText("保存した質問と回答").click();
@@ -495,17 +493,16 @@ test("訂正をケース追加候補として提案し、確認後だけ保存�
     .click({ timeout: 15000 });
   const editor = page.getByRole("dialog", { name: "評価ケースに保存" });
   await expect(editor.getByLabel("宛先の検証")).toBeChecked();
-  await editor.getByRole("button", { name: "置き換え候補を確認" }).click();
-  await expect(editor.getByRole("table")).toBeVisible();
+  await expect(editor.getByText(/保存時 .*100,000/)).toBeVisible();
+  await expect(editor.getByRole("table")).toHaveCount(0);
   expect(
     (await api.evaluationSets.list({ environmentId: null })).find(
       (s) => s.id === set.id,
     )?.caseIds,
   ).toHaveLength(0);
-  await editor
-    .getByRole("button", { name: /承認して保存|残りを確認して保存/ })
-    .click();
+  await editor.getByRole("button", { name: "承認して保存" }).click();
   await expect(editor).toBeHidden();
+  await expect(main.getByText(/認証情報を 0 件伏せました/)).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "評価に切り替え" }).click();
   await page
@@ -580,6 +577,7 @@ test("評価セットをZIPで書き出し、確認して別名で読み込む�
   const exportDialog = page.getByRole("dialog", {
     name: "評価セットを書き出す",
   });
+  await expect(exportDialog.getByText(/実名や社内の情報/)).toBeVisible();
   const downloaded = page.waitForEvent("download");
   await exportDialog
     .getByRole("button", { name: "書き出す", exact: true })
