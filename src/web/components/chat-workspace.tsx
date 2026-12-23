@@ -116,7 +116,6 @@ import { ModelPicker } from "./model-picker.tsx";
 import { NewNoteForm } from "./new-note-form.tsx";
 import { PathGraph } from "./path-graph.tsx";
 import { RateLimitBadge } from "./rate-limit-badge.tsx";
-import { SessionDetails } from "./session-details.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
@@ -154,6 +153,11 @@ export const SideChat = ({
   | "onWikiPageCreated"
   | "onLocateQuoteElsewhere"
   | "taskWikiId"
+  | "relatedLinkPatterns"
+  | "wikiRevision"
+  | "onOpenTask"
+  | "onOpenDetailsWikiPage"
+  | "onChangeTask"
 > & {
   request: BranchRequest | WikiRequest;
   onClose: () => void;
@@ -558,13 +562,24 @@ export const SideChat = ({
           headerSlot={actionsSlot}
           side
           showRateLimit
-          onChatChange={onChatChange}
+          onChatChange={(changed) => {
+            setConversation((value) =>
+              value?.chat.id === changed.id
+                ? { ...value, chat: changed }
+                : value,
+            );
+            onChatChange?.(changed);
+          }}
           composerFocusRequest={composerFocusRequest}
           noteAskRequest={noteAskRequest}
           {...(wiki !== undefined && title !== undefined
             ? { fixedNoteRef: { pageId: wiki.pageId, title } }
             : {})}
-          {...taskContextFor?.(conversation.chat)}
+          {...taskContextFor?.(
+            liveConversation?.id === conversation.chat.id
+              ? liveConversation
+              : conversation.chat,
+          )}
           {...(wiki === undefined
             ? {}
             : {
@@ -1264,16 +1279,6 @@ export const ChatWorkspace = ({
     }
     return [];
   });
-  const [detailsWorkspace, setDetailsWorkspace] = useState<string>();
-  const detailsOpen = detailsWorkspace === workspace;
-  if (detailsWorkspace !== undefined && !detailsOpen)
-    setDetailsWorkspace(undefined);
-  const closeDetails = () => {
-    setDetailsWorkspace(undefined);
-    main.current?.ownerDocument
-      .querySelector<HTMLElement>("[data-session-details-toggle]")
-      ?.focus({ preventScroll: true });
-  };
   const liveChat =
     props.branches?.find((branch) => branch.id === props.chat.id) ?? props.chat;
 
@@ -1439,6 +1444,10 @@ export const ChatWorkspace = ({
             }}
             onConversation={conversationCallback(column.key)}
             onChatChange={props.onChatChange}
+            relatedLinkPatterns={relatedLinkPatterns}
+            wikiRevision={wikiRevision}
+            onOpenTask={onOpenTask}
+            onChangeTask={props.onChangeTask}
             onLocateQuoteElsewhere={(quote, chat) =>
               locateInMain(quote, chat, column.key)
             }
@@ -1984,11 +1993,14 @@ export const ChatWorkspace = ({
                     })
                   }
                   showRateLimit
-                  detailsOpen={detailsOpen}
-                  onToggleDetails={() =>
-                    detailsOpen
-                      ? closeDetails()
-                      : setDetailsWorkspace(workspace)
+                  relatedLinkPatterns={relatedLinkPatterns}
+                  wikiRevision={wikiRevision}
+                  onOpenTask={onOpenTask}
+                  onOpenDetailsWikiPage={(taskId, pageId) =>
+                    openWikiPane(taskId, pageId, MAIN_COLUMN, {
+                      source: { columnKey: MAIN_COLUMN, chatId: liveChat.id },
+                      fromDetails: true,
+                    })
                   }
                   quoteFocus={quoteFocus}
                   onQuoteFocusResult={onQuoteFocusResult}
@@ -2036,31 +2048,6 @@ export const ChatWorkspace = ({
           />
         )}
       </div>
-      {detailsOpen && (
-        <SessionDetails
-          api={props.api}
-          chat={liveChat}
-          task={task}
-          relatedLinkPatterns={relatedLinkPatterns}
-          environment={props.environment}
-          wikiRevision={wikiRevision}
-          onClose={closeDetails}
-          onOpenTask={
-            onOpenTask &&
-            ((id) => {
-              setDetailsWorkspace(undefined);
-              onOpenTask(id);
-            })
-          }
-          onOpenWikiPage={(taskId, pageId) => {
-            setDetailsWorkspace(undefined);
-            openWikiPane(taskId, pageId, MAIN_COLUMN, {
-              source: { columnKey: MAIN_COLUMN, chatId: liveChat.id },
-              fromDetails: true,
-            });
-          }}
-        />
-      )}
       {activeWorkspace &&
         graphOpen &&
         graphSlot !== null &&

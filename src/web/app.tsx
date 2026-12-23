@@ -563,6 +563,8 @@ export const App = ({ api }: { api: ApiClient }) => {
     filters?: SavedFilterSwitchTarget | undefined;
     /** 開いたときに直接出す 2 段目の一覧の操作（#510）。 */
     submenu?: string | undefined;
+    /** 所属タスク変更を開いたヘッダーの会話。 */
+    moveChatId?: string | undefined;
   }>({ open: false });
   const setPaletteOpen = useCallback(
     (open: boolean) =>
@@ -585,7 +587,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const paletteOpen = palette.open;
   /** 操作の 2 段目の一覧を直接開く（#510。ヘッダーの「…」の「所属タスクを変更」）。 */
   const openPaletteSubmenu = useCallback(
-    (submenu: string) =>
+    (submenu: string, moveChatId?: string, ownerDocument?: Document) =>
       setPalette({
         open: true,
         chatPopouts: currentChatPopouts(),
@@ -596,6 +598,8 @@ export const App = ({ api }: { api: ApiClient }) => {
         threads: currentTaskThreadToggle(),
         filters: currentSavedFilterSwitch(),
         submenu,
+        moveChatId,
+        ownerDocument,
       }),
     [],
   );
@@ -1245,6 +1249,17 @@ export const App = ({ api }: { api: ApiClient }) => {
         : tasks?.find((item) => item.id === chat.taskId)?.environmentId;
     return environments.find((environment) => environment.id === environmentId);
   };
+  const taskContextFor = (chat: ChatDto) => ({
+    task: tasks?.find((item) => item.id === chat.taskId),
+    environment: environmentOf(chat),
+    onEditEnvironment: editEnvironment,
+    onEditTaskSettings: editTaskSettings,
+  });
+  const openMoveThread = (chatId: string, ownerDocument?: Document) =>
+    openPaletteSubmenu("move-thread", chatId, ownerDocument);
+  const liveChatById = (id: string | undefined) =>
+    chats.find((chat) => chat.id === id);
+
   const workspaceGroup =
     chats.find((chat) => chat.id === chatViewId)?.groupId ??
     workspace?.chat.groupId;
@@ -1371,14 +1386,19 @@ export const App = ({ api }: { api: ApiClient }) => {
       ? undefined
       : `作成先: ${newThreadTargetName}`;
   /**
-   * コマンドパレットの「所属タスクを変更」（#476）の対象。メインのチャットで開いているスレッド。
+   * コマンドパレットの「所属タスクを変更」（#476）の対象。操作を呼び出した会話のスレッド。
    * タスク管理スレッド（#391）は移せないので対象にしない（操作ごと出さない）。
    */
-  const movingChat =
-    selectedChat !== undefined &&
-    selectedChat.managesTaskId === null &&
-    selectedChat.wikiPageId === null
+  const moveChatId = palette.moveChatId ?? palette.answers?.chatId;
+  const moveChat =
+    moveChatId === undefined
       ? selectedChat
+      : chats.find((chat) => chat.id === moveChatId);
+  const movingChat =
+    moveChat !== undefined &&
+    moveChat.managesTaskId === null &&
+    moveChat.wikiPageId === null
+      ? moveChat
       : undefined;
   /**
    * コマンドパレットの「スレッドのタイトルをAIで更新」（#547）の対象。メインのチャットで開いている会話。
@@ -1392,7 +1412,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const taskTitleKey = task === undefined ? undefined : `task:${task.id}`;
   const taskTitleJob =
     taskTitleKey === undefined ? undefined : titleJobs.get(taskTitleKey);
-  const isManagerThread = selectedChat?.managesTaskId != null;
+  const isManagerThread = moveChat?.managesTaskId != null;
   // メインのチャットで通常のスレッドを開いたら直近の閲覧履歴へ記録する（#789）
   useEffect(() => {
     if (
@@ -2006,6 +2026,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 ? undefined
                 : {
                     placeholder: "移動先のタスク名・環境名を入力",
+                    description: `「${movingChat.title}」のスレッド全体（すべての分岐を含む）を移動します。`,
                     items: moveTargets(movingChat),
                     onOpen: () => loadMoveSuggestions(movingChat),
                   },
@@ -2703,14 +2724,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                                     environment={environmentOf(workspace.chat)}
                                     onEditEnvironment={editEnvironment}
                                     onEditTaskSettings={editTaskSettings}
-                                    taskContextFor={(chat) => ({
-                                      task: tasks?.find(
-                                        (item) => item.id === chat.taskId,
-                                      ),
-                                      environment: environmentOf(chat),
-                                      onEditEnvironment: editEnvironment,
-                                      onEditTaskSettings: editTaskSettings,
-                                    })}
+                                    taskContextFor={taskContextFor}
                                     onActivity={refreshAfterActivity}
                                     branches={chats.filter(
                                       (chat) =>
@@ -2776,13 +2790,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                                       navigate(pathForTask(id))
                                     }
                                     // 開いているスレッドの所属タスクを、ヘッダーの「…」から変える（#510）
-                                    onChangeTask={
-                                      movingChat?.groupId ===
-                                      workspace.chat.groupId
-                                        ? () =>
-                                            openPaletteSubmenu("move-thread")
-                                        : undefined
-                                    }
+                                    onChangeTask={openMoveThread}
                                     onChatChange={applyChatChange}
                                     unreadChatIds={unreadChatIds}
                                     composerFocusRequest={composerFocusRequest}
@@ -2935,6 +2943,12 @@ export const App = ({ api }: { api: ApiClient }) => {
                                   pageId={wikiRoute.pageId}
                                   chatRequest={wikiChatRequest}
                                   onChatChange={setWikiChatId}
+                                  taskContextFor={taskContextFor}
+                                  liveChatById={liveChatById}
+                                  onConversationChange={applyChatChange}
+                                  relatedLinkPatterns={
+                                    relatedLinkPatterns ?? []
+                                  }
                                   models={models}
                                   hasPageChat={chats.some(
                                     (chat) =>
@@ -3006,6 +3020,11 @@ export const App = ({ api }: { api: ApiClient }) => {
                                     setCreateNotice(undefined)
                                   }
                                   onOpenChat={select}
+                                  onOpenTask={(id) => navigate(pathForTask(id))}
+                                  taskContextFor={taskContextFor}
+                                  liveChatById={liveChatById}
+                                  onConversationChange={applyChatChange}
+                                  onChatActivity={refreshAfterActivity}
                                   onOpenWiki={() =>
                                     navigate(pathForWiki(task.id))
                                   }
@@ -3054,7 +3073,10 @@ export const App = ({ api }: { api: ApiClient }) => {
                   palette.ownerDocument === undefined
                     ? commands
                     : commands.filter(
-                        (command) => command.id === "open-note-relation-graph",
+                        (command) =>
+                          command.id === "open-note-relation-graph" ||
+                          (palette.submenu === "move-thread" &&
+                            command.id === "move-thread"),
                       )
                 }
                 ownerDocument={palette.ownerDocument}

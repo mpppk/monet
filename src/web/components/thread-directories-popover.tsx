@@ -2,6 +2,7 @@ import { Folder, Loader2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ChatDto, EnvironmentDto, WikiPageDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { useColumnDocument } from "./column-window.tsx";
 import { DirectoryList } from "./environment-dialogs.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
@@ -40,6 +41,7 @@ export const ThreadDirectoriesPopover = ({
   onChange?: ((chat: ChatDto) => void) | undefined;
 }) => {
   const [open, setOpen] = useState(false);
+  const popupDocument = useColumnDocument();
   const [directories, setDirectories] = useState<Directories>();
   const [loadError, setLoadError] = useState<string>();
   const [saveError, setSaveError] = useState<string>();
@@ -86,9 +88,10 @@ export const ThreadDirectoriesPopover = ({
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [api, open, load]);
+    const doc = popupDocument ?? document;
+    doc.addEventListener("pointerdown", onPointerDown);
+    return () => doc.removeEventListener("pointerdown", onPointerDown);
+  }, [api, open, load, popupDocument]);
 
   const close = () => {
     setOpen(false);

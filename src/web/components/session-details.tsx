@@ -23,6 +23,7 @@ import {
 } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
 import { AGENT_NAMES } from "./agent-picker.tsx";
+import { useColumnDocument } from "./column-window.tsx";
 import { RelatedLinkWithPreview } from "./link-preview.tsx";
 import { RelatedLinkIcon, RelatedLinksList } from "./related-links-list.tsx";
 import { Button } from "./ui/button.tsx";
@@ -215,22 +216,25 @@ export const SessionDetails = ({
   environment,
   wikiRevision,
   onClose,
+  trigger,
   onOpenTask,
   onOpenWikiPage,
 }: {
   api: ApiClient;
-  /** 表示中の会話（メインの会話。分岐を切り替えるとその会話）。 */
+  /** 表示中の会話。開いた位置に関わらず実際の会話を対象にする。 */
   chat: ChatDto;
   task: TaskDto | undefined;
   relatedLinkPatterns: readonly string[];
   environment: EnvironmentDto | undefined;
   wikiRevision: number;
   onClose: () => void;
+  trigger?: HTMLButtonElement | null | undefined;
   onOpenTask?: ((taskId: string) => void) | undefined;
   onOpenWikiPage?:
     | ((taskId: string | null, pageId: string) => void)
     | undefined;
 }) => {
+  const popupDocument = useColumnDocument();
   const wikiScope = JSON.stringify([
     chat.taskId,
     chat.environmentId,
@@ -490,7 +494,7 @@ export const SessionDetails = ({
         if (!open) onClose();
       }}
     >
-      <Dialog.Portal>
+      <Dialog.Portal container={popupDocument?.body ?? null}>
         <div
           aria-hidden
           className="fixed inset-0 z-30 bg-black/20"
@@ -501,7 +505,8 @@ export const SessionDetails = ({
           className="fixed bottom-0 top-12 right-0 z-40 flex w-[min(28rem,calc(100vw-1.5rem))] border-l bg-background shadow-xl outline-none"
           onEscapeKeyDown={(event) => {
             if (
-              event.target instanceof Element &&
+              event.target instanceof
+                (popupDocument?.defaultView?.Element ?? Element) &&
               event.target.matches("[data-related-link-search-input]")
             ) {
               event.preventDefault();
@@ -510,8 +515,9 @@ export const SessionDetails = ({
           onInteractOutside={(event) => {
             // ヘッダーのトグルではボタン自身が閉じる。二重に反転させない。
             if (
-              event.target instanceof Element &&
-              event.target.closest("[data-session-details-toggle]")
+              event.target instanceof
+                (popupDocument?.defaultView?.Element ?? Element) &&
+              event.target.closest("[data-session-details-toggle]") === trigger
             )
               event.preventDefault();
           }}

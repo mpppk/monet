@@ -6,13 +6,14 @@ import type { ApiClient } from "./orpc.ts";
  * 表示中の会話の Claude Code セッションに、Monet に取り込んでいない質問があるか（#244）。
  * 会話を開いたとき（スレッド・分岐の切り替えを含む）、生成が終わったとき、
  * Monet の画面にフォーカスが戻ったときに確かめる。確かめるのは読み取りだけで、送信はしない。
- * chatId が undefined（サイドチャットなど）なら確かめない。
+ * 対応するセッションを持たない AI（chatId が undefined）なら確かめない。
  */
 export const useSessionSync = (
   api: ApiClient,
   chatId: string | undefined,
   /** 生成中・承認待ち。終わったら確かめ直す。 */
   busy: boolean,
+  ownerDocument?: Document,
 ) => {
   const [state, setState] = useState<SessionSyncState>();
   const [checking, setChecking] = useState(false);
@@ -40,18 +41,21 @@ export const useSessionSync = (
   }, [check, busy]);
 
   useEffect(() => {
-    if (chatId === undefined) return;
+    if (chatId === undefined || busy) return;
+    const doc = ownerDocument ?? document;
+    const view = doc.defaultView;
+    if (view === null) return;
     const onFocus = () => void check();
     const onVisible = () => {
-      if (document.visibilityState === "visible") void check();
+      if (doc.visibilityState === "visible") void check();
     };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisible);
+    view.addEventListener("focus", onFocus);
+    doc.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisible);
+      view.removeEventListener("focus", onFocus);
+      doc.removeEventListener("visibilitychange", onVisible);
     };
-  }, [check, chatId]);
+  }, [check, chatId, busy, ownerDocument]);
 
   return {
     /** Monet の外で足された質問の数（無い・分からないときは 0）。 */
