@@ -149,8 +149,12 @@ export const CommandPalette = ({
   // 選んでいる候補が見えるようにする
   useEffect(() => {
     if (current === undefined) return;
-    list.current
-      ?.querySelector(`[data-command-id="${current.id}"]`)
+    // ID は外部由来の列識別子（JSON 由来の引用符など）を含むので、
+    // CSS セレクタとして解釈せず文字列の完全一致で選ぶ。
+    Array.from(
+      list.current?.querySelectorAll<HTMLElement>("[data-command-id]") ?? [],
+    )
+      .find((option) => option.dataset.commandId === current.id)
       ?.scrollIntoView({ block: "nearest" });
   }, [current]);
 

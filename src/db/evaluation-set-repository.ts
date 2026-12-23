@@ -1,10 +1,18 @@
 import { Result } from "@praha/byethrow";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import {
+  type EvaluationBundle,
+  importedEvaluationCase,
+  portableEvaluationBundle,
+  restoreEvaluationBundlePaths,
+} from "../chat/evaluation-bundle.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
   evaluationCases as cases,
   type EvaluationSetRow,
+  environments,
+  evaluators,
   evaluationSetCases as members,
   evaluationSets as sets,
 } from "./schema.ts";
@@ -57,6 +65,130 @@ export const createEvaluationSetRepository = (db: Db) => ({
           .filter((entry) => entry.environmentId === row.environmentId),
       };
     }),
+  exportBundle: (id: string, environmentId: string | null) =>
+    run(() =>
+      db.transaction((tx) => {
+        const row = tx.select().from(sets).where(eq(sets.id, id)).get();
+        if (!row || row.environmentId !== environmentId) return undefined;
+        const entries = tx
+          .select({ entry: cases })
+          .from(members)
+          .innerJoin(cases, eq(cases.id, members.caseId))
+          .where(eq(members.setId, id))
+          .orderBy(members.addedAt, members.caseId)
+          .all()
+          .map(({ entry }) => entry)
+          .filter((entry) => entry.environmentId === environmentId);
+        const ids = row.plan.evaluatorIds ?? [];
+        const rules = ids.length
+          ? tx
+              .select()
+              .from(evaluators)
+              .where(
+                and(
+                  inArray(evaluators.id, ids),
+                  environmentId === null
+                    ? isNull(evaluators.environmentId)
+                    : eq(evaluators.environmentId, environmentId),
+                ),
+              )
+              .all()
+          : [];
+        const directories =
+          environmentId === null
+            ? []
+            : (tx
+                .select({ directories: environments.directories })
+                .from(environments)
+                .where(eq(environments.id, environmentId))
+                .get()?.directories ?? []);
+        try {
+          return {
+            kind: "exported",
+            bundle: portableEvaluationBundle(row, entries, rules, directories),
+          } as const;
+        } catch {
+          return { kind: "invalid" } as const;
+        }
+      }),
+    ),
+  importBundle: (
+    bundle: EvaluationBundle,
+    target: {
+      environmentId: string | null;
+      environment: string;
+      cwd: string;
+      name: string;
+    },
+  ) =>
+    run(() =>
+      db.transaction((tx) => {
+        const { environmentId, environment, cwd, name } = target;
+        const existing = tx
+          .select({ id: sets.id })
+          .from(sets)
+          .where(
+            and(
+              eq(sets.name, name),
+              environmentId === null
+                ? isNull(sets.environmentId)
+                : eq(sets.environmentId, environmentId),
+            ),
+          )
+          .get();
+        if (existing) return { kind: "name-conflict" } as const;
+        const evaluatorIds = bundle.evaluators.map(({ config }) => {
+          const id = crypto.randomUUID();
+          tx.insert(evaluators)
+            .values({
+              id,
+              environmentId,
+              config: restoreEvaluationBundlePaths(config, cwd),
+              version: 1,
+            })
+            .run();
+          return id;
+        });
+        const { plan, ...settings } = restoreEvaluationBundlePaths(
+          bundle.set,
+          cwd,
+        );
+        const now = Date.now();
+        const id = crypto.randomUUID();
+        tx.insert(sets)
+          .values({
+            ...settings,
+            name,
+            id,
+            environmentId,
+            plan: {
+              ...plan,
+              evaluatorIds,
+              ...(plan.collection
+                ? { collection: { ...plan.collection, enabled: false } }
+                : {}),
+            },
+            createdAt: new Date(now),
+            updatedAt: new Date(now),
+          })
+          .run();
+        bundle.cases.forEach((item, index) => {
+          const caseId = crypto.randomUUID();
+          tx.insert(cases)
+            .values({
+              id: caseId,
+              environmentId,
+              ...importedEvaluationCase(item, environment, cwd),
+              updatedAt: new Date(now),
+            })
+            .run();
+          tx.insert(members)
+            .values({ setId: id, caseId, addedAt: new Date(now + index) })
+            .run();
+        });
+        return { kind: "imported", id } as const;
+      }),
+    ),
   create: (input: Settings & { environmentId: string | null }) =>
     run(() =>
       db

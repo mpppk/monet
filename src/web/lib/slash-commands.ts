@@ -77,10 +77,12 @@ export const useSlashCommands = (
     agent: AgentId;
     cwd?: string | undefined;
     taskId?: string | null | undefined;
+    chatId?: string | undefined;
+    enabled?: boolean;
   },
 ): { items: AgentSlashCommand[]; loading: boolean } => {
-  const { agent, cwd, taskId } = params;
-  const key = JSON.stringify([agent, cwd, taskId]);
+  const { agent, cwd, taskId, chatId, enabled = true } = params;
+  const key = JSON.stringify([agent, cwd, taskId, chatId, enabled]);
   const [result, setResult] = useState<{
     key: string;
     items: AgentSlashCommand[];
@@ -89,11 +91,13 @@ export const useSlashCommands = (
   useEffect(() => {
     let cancelled = false;
     setResult(undefined);
+    if (!enabled) return;
     void api.system
       .commands({
         agent,
         ...(cwd === undefined || cwd === "" ? {} : { cwd }),
         ...(taskId === undefined ? {} : { taskId }),
+        ...(chatId === undefined ? {} : { chatId }),
       })
       .then((next) => {
         if (!cancelled) setResult({ key, items: next });
@@ -104,10 +108,10 @@ export const useSlashCommands = (
     return () => {
       cancelled = true;
     };
-  }, [api, agent, cwd, taskId, key]);
+  }, [api, agent, cwd, taskId, chatId, enabled, key]);
 
   // エージェント・環境が変わった描画で、前の候補を一瞬表示しない。
   return result?.key === key
     ? { items: result.items, loading: false }
-    : { items: EMPTY_COMMANDS, loading: true };
+    : { items: EMPTY_COMMANDS, loading: enabled };
 };

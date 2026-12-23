@@ -82,6 +82,7 @@ export const Composer = ({
   busy,
   sendWhileBusy = false,
   pending = false,
+  sendBlocked = false,
   messageLabel = "メッセージ",
   geminiContext,
   geminiApi,
@@ -112,6 +113,8 @@ export const Composer = ({
    */
   sendWhileBusy?: boolean;
   pending?: boolean;
+  /** 送信の前提を読み込み中も入力は続けられる。 */
+  sendBlocked?: boolean;
   messageLabel?: string;
   /** 入力欄の本文をコピーして、ブラウザで Gemini を開く（#677）。 */
   geminiApi?: ApiClient;
@@ -185,6 +188,9 @@ export const Composer = ({
   );
   const [input, setInput] = useState(restored?.text ?? "");
   const [cursor, setCursor] = useState(restored?.cursor ?? 0);
+  const [pairCursor, setPairCursor] = useState(0);
+  const singlePair =
+    quoteBatch?.pairs.length === 1 ? quoteBatch.pairs[0] : undefined;
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [images, setImages] = useState<ImageAttachment[]>([]);
@@ -214,6 +220,27 @@ export const Composer = ({
   const slashListboxId = useId();
   const pairInputs = useRef(new Map<string, HTMLTextAreaElement>());
   const focusedPair = quoteBatch?.focusedId;
+  const slashSelection = useRef<
+    | {
+        pairId?: string | undefined;
+        value: string;
+        cursor: number;
+      }
+    | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    const next = slashSelection.current;
+    if (next === undefined) return;
+    slashSelection.current = undefined;
+    const el =
+      next.pairId === undefined
+        ? textarea.current
+        : pairInputs.current.get(next.pairId);
+    // 更新の描画が終わった時点で同期してカーソルを移す。次の文字入力を遅いフレームで上書きしない。
+    if (el == null || el.value !== next.value) return;
+    el.focus();
+    el.setSelectionRange(next.cursor, next.cursor);
+  });
   useLayoutEffect(() => {
     if (!hidden && focusedPair !== undefined)
       pairInputs.current.get(focusedPair)?.focus();
@@ -263,11 +290,16 @@ export const Composer = ({
   }, [draftKey, input, cursor]);
 
   const slashQuery =
-    gemini || quoteBatch !== undefined || slashDismissed
+    gemini ||
+    (quoteBatch !== undefined && singlePair === undefined) ||
+    slashDismissed
       ? null
-      : extractSlashQuery(input, cursor);
+      : extractSlashQuery(
+          singlePair?.question ?? input,
+          singlePair === undefined ? cursor : pairCursor,
+        );
   const commands =
-    localCommand === undefined
+    localCommand === undefined || quoteBatch !== undefined
       ? slashCommands
       : [
           ...slashCommands.filter(
@@ -308,18 +340,26 @@ export const Composer = ({
 
   const selectSlashCommand = (command: AgentSlashCommand) => {
     if (slashQuery === null) return;
-    const next = applySlashCommand(input, slashQuery.replaceEnd, command);
-    setInput(next.value);
-    setCursor(next.cursor);
+    const next = applySlashCommand(
+      singlePair?.question ?? input,
+      slashQuery.replaceEnd,
+      command,
+    );
+    slashSelection.current = {
+      pairId: singlePair?.id,
+      value: next.value,
+      cursor: next.cursor,
+    };
+    if (singlePair !== undefined) {
+      quoteBatch?.onEdit(singlePair.id, next.value);
+      setPairCursor(next.cursor);
+    } else {
+      setInput(next.value);
+      setCursor(next.cursor);
+    }
     setSlashDismissed(false);
     setSlashActiveIndex(0);
     setBranchNotice(undefined);
-    requestAnimationFrame(() => {
-      const el = textarea.current;
-      if (el === null) return;
-      el.focus();
-      el.setSelectionRange(next.cursor, next.cursor);
-    });
   };
 
   const addFiles = async (files: File[]) => {
@@ -366,13 +406,14 @@ export const Composer = ({
       (queue && onSendNow !== undefined));
   const hasContent =
     !pending &&
+    !sendBlocked &&
     !runningCommand &&
     loading === 0 &&
     (quoteBatch === undefined
       ? input.trim() !== "" || images.length > 0
       : quoteBatchReady(quoteBatch.pairs));
   const canSend = gemini
-    ? !busy && !pending && !openingGemini && input.trim() !== ""
+    ? !busy && !pending && !sendBlocked && !openingGemini && input.trim() !== ""
     : hasContent && (command !== undefined || !busy || queue || sendWhileBusy);
 
   const clear = () => {
@@ -775,17 +816,23 @@ export const Composer = ({
                 className="rounded-md border bg-muted/30 px-2 py-1.5"
               >
                 <div className="flex min-w-0 items-start gap-1">
-                  <details className="min-w-0 flex-1">
-                    <summary
-                      className="cursor-pointer truncate text-xs text-muted-foreground"
-                      title={pair.quote.text}
-                    >
-                      {index + 1}. {pair.quote.text.replace(/\s+/g, " ")}
-                    </summary>
-                    <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-2 text-xs">
+                  {quoteBatch.pairs.length === 1 ? (
+                    <blockquote className="min-w-0 flex-1 max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-2 text-xs">
                       {pair.quote.text}
                     </blockquote>
-                  </details>
+                  ) : (
+                    <details className="min-w-0 flex-1">
+                      <summary
+                        className="cursor-pointer truncate text-xs text-muted-foreground"
+                        title={pair.quote.text}
+                      >
+                        {index + 1}. {pair.quote.text.replace(/\s+/g, " ")}
+                      </summary>
+                      <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-2 text-xs">
+                        {pair.quote.text}
+                      </blockquote>
+                    </details>
+                  )}
                   <Button
                     type="button"
                     size="icon"
@@ -803,6 +850,7 @@ export const Composer = ({
                   </Button>
                 </div>
                 <textarea
+                  data-quote-question-id={pair.id}
                   ref={(el) => {
                     if (el === null) pairInputs.current.delete(pair.id);
                     else pairInputs.current.set(pair.id, el);
@@ -813,13 +861,62 @@ export const Composer = ({
                       : `質問 ${index + 1}`
                   }
                   aria-describedby={hintId}
-                  placeholder={`質問 ${index + 1} を入力`}
+                  aria-autocomplete={
+                    singlePair !== undefined &&
+                    (slashCommandsLoading || commands.length > 0)
+                      ? "list"
+                      : undefined
+                  }
+                  aria-busy={singlePair !== undefined && slashCommandsLoading}
+                  aria-controls={
+                    singlePair !== undefined && slashOpen
+                      ? slashListboxId
+                      : undefined
+                  }
+                  aria-activedescendant={
+                    singlePair !== undefined &&
+                    slashOpen &&
+                    slashCandidates.length > 0
+                      ? `${slashListboxId}-${safeActiveIndex}`
+                      : undefined
+                  }
+                  placeholder={
+                    singlePair !== undefined
+                      ? queue
+                        ? "メッセージを予約"
+                        : "メッセージを入力"
+                      : `質問 ${index + 1} を入力`
+                  }
                   rows={1}
                   className="min-h-9 w-full field-sizing-content max-h-32 resize-none rounded-md bg-transparent px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   value={pair.question}
                   readOnly={pending}
-                  onChange={(event) =>
-                    quoteBatch.onEdit(pair.id, event.target.value)
+                  onChange={(event) => {
+                    quoteBatch.onEdit(pair.id, event.target.value);
+                    setPairCursor(
+                      event.target.selectionStart ?? event.target.value.length,
+                    );
+                    setSlashDismissed(false);
+                    setBranchNotice(undefined);
+                    setCommandNotice(undefined);
+                  }}
+                  onSelect={(event) =>
+                    setPairCursor(
+                      event.currentTarget.selectionStart ??
+                        pair.question.length,
+                    )
+                  }
+                  onClick={(event) =>
+                    setPairCursor(
+                      event.currentTarget.selectionStart ??
+                        pair.question.length,
+                    )
+                  }
+                  onKeyUp={(event) =>
+                    setPairCursor(
+                      event.currentTarget.selectionStart ??
+                        pair.question.length,
+                    )
                   }
                   onKeyDown={onKeyDown}
                   onPaste={onPaste}

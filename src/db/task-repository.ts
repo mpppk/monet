@@ -26,6 +26,7 @@ import {
 import type { Db } from "./index.ts";
 import {
   chats,
+  cloudThreads,
   environments,
   type TaskChecklistItemRow,
   type TaskFieldEdits,
@@ -441,6 +442,11 @@ export const createTaskRepository = (
               tx.update(chats)
                 .set({ cwd })
                 .where(eq(chats.taskId, taskId))
+                .run();
+            if (row)
+              tx.update(cloudThreads)
+                .set({ environmentId })
+                .where(eq(cloudThreads.taskId, taskId))
                 .run();
             return { kind: "updated" as const, row };
           },

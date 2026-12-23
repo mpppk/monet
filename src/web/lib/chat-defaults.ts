@@ -1,10 +1,16 @@
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import {
   type AgentDefaults,
   type ChatDefaults,
   type ModelEffort,
   rememberModelEffort,
+  withRememberedEffort,
 } from "../../chat/chat-defaults.ts";
+import { isFastModeAgent } from "../../chat/fast-mode.ts";
+import type { AgentId } from "../../db/schema.ts";
+import type { AgentRunSettings } from "../components/agent-picker.tsx";
+import type { ModelSelection } from "../components/model-picker.tsx";
 import type { ApiClient } from "./orpc.ts";
 
 export type ChatDefaultsState = {
@@ -21,6 +27,45 @@ export type ChatDefaultsState = {
   chooseEffort: (next: ModelEffort) => void;
   /** 既定の AI とモデルを変える（null で未設定に戻す）。保存できなければ例外にする（画面に理由を出す）。 */
   setAgentDefaults: (next: AgentDefaults | null) => Promise<void>;
+};
+
+/** メイン・初回タスク/ノート/分岐の入力欄で同じ選択の記憶を適用する。#1103 */
+export const selectRunSettings = ({
+  agent,
+  current,
+  next,
+  changed,
+  models,
+  defaults,
+}: {
+  agent: AgentId;
+  current: AgentRunSettings;
+  next: ModelSelection;
+  changed: "model" | "effort" | "fastMode";
+  models: readonly ModelInfo[];
+  defaults: Pick<ChatDefaultsState, "choose" | "chooseEffort" | "modelEfforts">;
+}): AgentRunSettings => {
+  const updated: AgentRunSettings = {
+    model: next.model,
+    effort: next.effort,
+    fastMode: isFastModeAgent(agent)
+      ? (next.fastMode ?? current.fastMode)
+      : false,
+  };
+  const resolved =
+    changed === "model"
+      ? withRememberedEffort(updated, agent, models, defaults.modelEfforts)
+      : updated;
+  if (changed === "effort")
+    defaults.chooseEffort({
+      agent,
+      model: resolved.model,
+      effort: resolved.effort,
+    });
+  // Claudeの最後の明示選択を記憶する。Fastは会話ごとの設定のみ。
+  if (agent === "claude-code" && changed !== "fastMode")
+    defaults.choose({ model: resolved.model, effort: resolved.effort });
+  return resolved;
 };
 
 /** 新規スレッドの初期値（#164・#554）。 */
@@ -40,6 +85,7 @@ export const useChatDefaultsState = (api: ApiClient): ChatDefaultsState => {
     useState<AgentDefaults | null>();
   const [modelEfforts, setModelEfforts] = useState<ModelEffort[]>([]);
   const effortWrites = useRef(Promise.resolve());
+  const defaultWrites = useRef(Promise.resolve());
   const chooseEffort = useCallback(
     (next: ModelEffort) => {
       setModelEfforts((current) => rememberModelEffort(current, next));
@@ -86,7 +132,9 @@ export const useChatDefaultsState = (api: ApiClient): ChatDefaultsState => {
     (next: ChatDefaults) => {
       setDefaults(next);
       // 保存できなくても、この画面の中では選んだ値を使う
-      api.preferences.setChatDefaults(next).catch(() => {});
+      defaultWrites.current = defaultWrites.current
+        .then(() => api.preferences.setChatDefaults(next))
+        .catch(() => {});
     },
     [api],
   );

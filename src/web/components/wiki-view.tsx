@@ -18,6 +18,10 @@ import type { ChatDto, WikiPageDto, WikiVersionDto } from "../../router.ts";
 import { searchPages } from "../../wiki/match.ts";
 import { useColumnData } from "../lib/column-memory.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
+import {
+  appendQuotePairDraft,
+  wikiQuoteDraftTarget,
+} from "../lib/composer-drafts.ts";
 import type { ChatGroup } from "../lib/groups.ts";
 import type { NoteGraphColumn } from "../lib/note-path-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -74,7 +78,12 @@ import {
 
 /** ノートの右に開くカラム（#248）。 */
 type WikiColumn =
-  | { kind: "chat"; pageId: string; chatId?: string | undefined }
+  | {
+      kind: "chat";
+      pageId: string;
+      chatId?: string | undefined;
+      environmentWiki?: boolean | undefined;
+    }
   | {
       kind: "page";
       pageId: string;
@@ -542,13 +551,33 @@ export const WikiView = ({
     from = MAIN_COLUMN,
     chatId?: string,
     quote?: WikiPageQuote,
+    targetEnvironmentWiki = environmentWiki,
   ) => {
     if (from !== MAIN_COLUMN && detached?.has(from)) stack.switchToPath(from);
     const key = openColumn(
       [wikiChatIdentity(taskId, id, chatId)],
-      { kind: "chat", pageId: id, chatId },
+      {
+        kind: "chat",
+        pageId: id,
+        chatId,
+        environmentWiki: targetEnvironmentWiki,
+      },
       from,
     );
+    if (quote !== undefined) {
+      const existing = stack.all.find((column) => column.key === key);
+      appendQuotePairDraft(
+        chatId ??
+          existing?.conversationId ??
+          wikiQuoteDraftTarget(taskId, id, targetEnvironmentWiki),
+        quote,
+        existing === undefined,
+      );
+      setComposerFocus((current) => ({
+        key,
+        request: (current?.request ?? 0) + 1,
+      }));
+    }
     setQuote(key, quote);
     revealNoteQuestion(from, key);
     return key;
@@ -557,8 +586,13 @@ export const WikiView = ({
     key: string;
     request: number;
   }>();
-  const askNote = (id: string, from = MAIN_COLUMN, chatId?: string) => {
-    const key = ask(id, from, chatId);
+  const askNote = (
+    id: string,
+    from = MAIN_COLUMN,
+    chatId?: string,
+    targetEnvironmentWiki = environmentWiki,
+  ) => {
+    const key = ask(id, from, chatId, undefined, targetEnvironmentWiki);
     setComposerFocus((current) => ({
       key,
       request: (current?.request ?? 0) + 1,
@@ -1096,6 +1130,7 @@ export const WikiView = ({
       return (
         <ExistingNoteEditor
           focusBody={focusBody.current}
+          selectionActions={selectionActions(page.id)}
           key={page.id}
           api={api}
           page={page}
@@ -1436,7 +1471,12 @@ export const WikiView = ({
                   onBranchCreated={(id) =>
                     openColumn(
                       [wikiChatIdentity(taskId, column.pageId, id)],
-                      { kind: "chat", pageId: column.pageId, chatId: id },
+                      {
+                        kind: "chat",
+                        pageId: column.pageId,
+                        chatId: id,
+                        environmentWiki: column.environmentWiki,
+                      },
                       column.key,
                       { origin: null },
                     )
@@ -1450,7 +1490,7 @@ export const WikiView = ({
                   request={{
                     kind: "wiki",
                     taskId,
-                    environmentWiki,
+                    environmentWiki: column.environmentWiki ?? environmentWiki,
                     pageId: column.pageId,
                     chatId: column.chatId,
                     title: pages?.find((p) => p.id === column.pageId)?.title,
@@ -1509,8 +1549,13 @@ export const WikiView = ({
                       onOpenPage={(id) =>
                         openTermPane(id, column.key, paneSource)
                       }
-                      onAskNote={(_, chatId) =>
-                        askNote(column.pageId, column.key, chatId)
+                      onAskNote={(_, chatId, targetEnvironmentWiki) =>
+                        askNote(
+                          column.pageId,
+                          column.key,
+                          chatId,
+                          targetEnvironmentWiki,
+                        )
                       }
                       openNoteConversationId={openedIdFor(column.pageId)}
                       onAskAppend={
@@ -1530,8 +1575,19 @@ export const WikiView = ({
                           ? "この回答からは分岐できません。回答が終わってから選んでください。"
                           : undefined
                       }
-                      onAskSelection={(selected, _, chatId) =>
-                        ask(column.pageId, column.key, chatId, selected)
+                      onAskSelection={(
+                        selected,
+                        _,
+                        chatId,
+                        targetEnvironmentWiki,
+                      ) =>
+                        ask(
+                          column.pageId,
+                          column.key,
+                          chatId,
+                          selected,
+                          targetEnvironmentWiki,
+                        )
                       }
                       onWikiPageCreated={() => void refresh()}
                     />

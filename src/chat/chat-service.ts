@@ -2309,6 +2309,8 @@ export const createChatService = (deps: {
   };
 
   return {
+    /** コマンド補完も実際の送信と同じ作業環境を使う（#1103）。 */
+    commandWorkspace: workspaceOf,
     retrySideSummary,
     recoverCodexAnchors,
     noteModel,

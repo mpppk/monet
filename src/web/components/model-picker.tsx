@@ -169,11 +169,6 @@ export const ModelPicker = ({
           ))}
         </select>
       )}
-      {canFastMode && claudeFastMode && (
-        <span className="text-amber-700 text-xs dark:text-amber-300">
-          Fast は通常枠外の追加クレジットを消費します
-        </span>
-      )}
       {canFastMode && (
         <button
           type="button"

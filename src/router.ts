@@ -25,6 +25,7 @@ import {
   clarificationAnswerId,
 } from "./chat/clarification-questions.ts";
 import { supportsEvaluationReplay } from "./chat/evaluation-agents.ts";
+import { evaluationBundleSchema } from "./chat/evaluation-bundle.ts";
 import {
   type EvaluationContent,
   evaluationFingerprint,
@@ -70,6 +71,7 @@ import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
+import { type CloudSender, parseCloudThreadId } from "./claude/cloud-thread.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
 import { cloudSessionId, type TeleportCheckout } from "./claude/teleport.ts";
 import type { AutoBackupService } from "./db/backup.ts";
@@ -78,6 +80,7 @@ import {
   type DatabaseError,
   WikiChatTaskError,
 } from "./db/chat-repository.ts";
+import type { CloudThreadRepository } from "./db/cloud-thread-repository.ts";
 import {
   EnvironmentNotFoundError,
   type EnvironmentRepository,
@@ -269,6 +272,7 @@ export type RouterContext = {
   relationGraphs?: RelationGraphService | undefined;
   chatService: ChatService;
   prepareTeleportCheckout?: TeleportCheckout;
+  cloudThreads?: { repository: CloudThreadRepository; send: CloudSender };
   autoCompaction?: AutoCompactionScheduler | undefined;
   approvals: ApprovalBroker;
   claude: ClaudeStatusHolder;
@@ -418,6 +422,7 @@ export class ChatCwdLockedError extends ErrorFactory({
 }) {}
 
 const ERROR_CODES: OrpcErrorCodeMap = {
+  CloudThreadError: "BAD_REQUEST",
   AgentUnavailableError: "BAD_REQUEST",
   RelationGraphError: "BAD_REQUEST",
   RoutineStateError: "BAD_REQUEST",
@@ -1741,6 +1746,63 @@ const setCasesProcedure = (add: boolean) =>
       return { id: input.id };
     });
 const evaluationSetsRouter = {
+  exportBundle: base
+    .input(setIdInput.extend({ environmentId: z.string().nullable() }))
+    .handler(async ({ context, input }) => {
+      const bundle = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.exportBundle(
+          input.id,
+          input.environmentId,
+        ),
+        ERROR_CODES,
+      );
+      if (!bundle)
+        throw new ORPCError("NOT_FOUND", {
+          message: "評価セットがありません。",
+        });
+      if (bundle.kind === "invalid")
+        throw new ORPCError("BAD_REQUEST", {
+          message:
+            "評価セットを書き出せません。認証情報、サイズ上限、参照する評価器を確認してください。",
+        });
+      return bundle.bundle;
+    }),
+  importBundle: base
+    .input(
+      z.object({
+        environmentId: z.string().nullable(),
+        name: z.string().trim().min(1).max(200),
+        bundle: evaluationBundleSchema,
+      }),
+    )
+    .handler(async ({ context, input }) => {
+      const environment =
+        input.environmentId === null
+          ? undefined
+          : await unwrapForOrpc(
+              context.environments.getEnvironment(input.environmentId),
+              ERROR_CODES,
+            );
+      if (input.environmentId !== null && !environment)
+        throw new ORPCError("NOT_FOUND", {
+          message: "取り込み先の環境がありません。",
+        });
+      const result = await unwrapForOrpc(
+        evaluationServices(context).repository.sets.importBundle(input.bundle, {
+          environmentId: input.environmentId,
+          name: input.name,
+          environment: environment?.name ?? "",
+          cwd: environment?.directories[0] ?? context.cwd,
+        }),
+        ERROR_CODES,
+      );
+      if (result.kind === "name-conflict")
+        throw new ORPCError("CONFLICT", {
+          message:
+            "同じ名前の評価セットがあります。別の名前を指定してください。",
+        });
+      return { id: result.id };
+    }),
   list: base
     .input(z.object({ environmentId: z.string().nullable() }))
     .handler(({ context, input }) =>
@@ -1829,7 +1891,132 @@ const evaluationSetsRouter = {
     }),
 };
 
+const cloudScope = z.object({
+  environmentId: z.string().min(1),
+  taskId: z.string().min(1).nullable(),
+});
+const cloudThreadInput = cloudScope.extend({ id: z.string().uuid() });
+const cloudService = (context: RouterContext) => {
+  if (!context.cloudThreads)
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "クラウドスレッドを利用できません。",
+    });
+  return context.cloudThreads;
+};
+const authorizeCloudScope = async (
+  context: RouterContext,
+  input: z.infer<typeof cloudScope>,
+) => {
+  await unwrapForOrpc(
+    context.environments.getEnvironment(input.environmentId),
+    ERROR_CODES,
+  );
+  if (input.taskId !== null) {
+    const task = await unwrapForOrpc(
+      context.tasks.getTask(input.taskId),
+      ERROR_CODES,
+    );
+    if (task.environmentId !== input.environmentId)
+      throw new ORPCError("BAD_REQUEST", {
+        message: "タスクの所属環境が一致しません。",
+      });
+  }
+};
 export const router = {
+  cloudThreads: {
+    // 所有者の認証済みUI用。通常の chats.list と同じ範囲で名前だけを返し、AIには公開しない。
+    index: base.handler(({ context }) =>
+      unwrapForOrpc(cloudService(context).repository.index(), ERROR_CODES),
+    ),
+    list: base.input(cloudScope).handler(async ({ context, input }) => {
+      await authorizeCloudScope(context, input);
+      return unwrapForOrpc(
+        cloudService(context).repository.list(input),
+        ERROR_CODES,
+      );
+    }),
+    register: base
+      .input(
+        cloudScope.extend({
+          session: z.string().trim().min(1).max(512),
+          title: z.string().trim().max(200),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        await authorizeCloudScope(context, input);
+        const session = parseCloudThreadId(input.session);
+        if (!session)
+          throw new ORPCError("BAD_REQUEST", {
+            message:
+              "Claude CodeのクラウドセッションURLまたはIDを入力してください。",
+          });
+        return unwrapForOrpc(
+          cloudService(context).repository.register(
+            { environmentId: input.environmentId, taskId: input.taskId },
+            session,
+            input.title || session,
+          ),
+          ERROR_CODES,
+        );
+      }),
+    get: base.input(cloudThreadInput).handler(async ({ context, input }) => {
+      await authorizeCloudScope(context, input);
+      return unwrapForOrpc(
+        cloudService(context).repository.get(input, input.id),
+        ERROR_CODES,
+      );
+    }),
+    send: base
+      .input(
+        cloudThreadInput.extend({
+          requestId: z.string().uuid(),
+          question: z
+            .string()
+            .trim()
+            .min(1)
+            .max(100000)
+            .refine((value) => !value.includes("\0")),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        await authorizeCloudScope(context, input);
+        const service = cloudService(context);
+        const started = await unwrapForOrpc(
+          service.repository.beginSend(
+            input,
+            input.id,
+            input.requestId,
+            input.question,
+          ),
+          ERROR_CODES,
+        );
+        if (!started.started) return started.send;
+        let result: Awaited<ReturnType<CloudSender>>;
+        try {
+          result = await service.send(
+            started.thread.canonicalId ?? started.thread.sessionId,
+            input.question,
+          );
+        } catch {
+          result = {
+            status: "unknown",
+            reason:
+              "送信確認に失敗しました。再送前にクラウド側を確認してください。",
+          };
+        }
+        return unwrapForOrpc(
+          service.repository.finishSend(input.id, input.requestId, result),
+          ERROR_CODES,
+        );
+      }),
+    remove: base.input(cloudThreadInput).handler(async ({ context, input }) => {
+      await authorizeCloudScope(context, input);
+      return unwrapForOrpc(
+        cloudService(context).repository.remove(input, input.id),
+        ERROR_CODES,
+      );
+    }),
+  },
   evaluationSets: evaluationSetsRouter,
   evaluationBatches: {
     list: base
@@ -1901,28 +2088,44 @@ export const router = {
           agent: z.enum(AGENT_IDS),
           cwd: z.string().min(1).optional(),
           taskId: z.string().min(1).nullable().optional(),
+          chatId: z.string().min(1).optional(),
         }),
       )
       .handler(async ({ context, input }): Promise<AgentSlashCommand[]> => {
         if (context.listAgentCommands === undefined) return [];
-        let cwd = input.cwd ?? context.cwd;
-        let additionalDirectories: string[] | undefined;
-        if (input.taskId !== null && input.taskId !== undefined) {
-          const dirs = context.environments.directoriesOfTask(input.taskId);
-          if (
-            Result.isSuccess(dirs) &&
-            dirs.value !== undefined &&
-            dirs.value.length > 0
-          ) {
-            cwd = dirs.value[0] ?? cwd;
-            additionalDirectories = dirs.value.slice(1);
-          }
-        }
         try {
+          const existing =
+            input.chatId === undefined
+              ? undefined
+              : await unwrapForOrpc(
+                  context.chats.getChatRow(input.chatId),
+                  ERROR_CODES,
+                );
+          const newTaskCwd =
+            existing === undefined
+              ? await unwrapForOrpc(
+                  cwdForTask(context, input.taskId),
+                  ERROR_CODES,
+                )
+              : undefined;
+          const workspace = context.chatService.commandWorkspace(
+            existing === undefined
+              ? {
+                  id: "",
+                  agent: input.agent,
+                  taskId: input.taskId ?? null,
+                  environmentId: null,
+                  additionalDirectories: [],
+                  cwd:
+                    input.taskId != null
+                      ? (newTaskCwd ?? context.cwd)
+                      : (input.cwd ?? context.cwd),
+                }
+              : { ...existing, agent: input.agent },
+          );
           return await context.listAgentCommands({
             agent: input.agent,
-            cwd,
-            additionalDirectories,
+            ...workspace,
           });
         } catch {
           return [];

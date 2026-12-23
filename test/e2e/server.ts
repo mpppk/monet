@@ -60,12 +60,14 @@ import {
   THREAD_TITLE_MODEL,
   THREAD_TITLE_SETTINGS,
 } from "../../src/chat/thread-title.ts";
+import { createCloudSender } from "../../src/claude/cloud-thread.ts";
 import { createClaudeStatus } from "../../src/claude/status.ts";
 import {
   createAutoBackupService,
   defaultBackupDirectory,
 } from "../../src/db/backup.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
+import { createCloudThreadRepository } from "../../src/db/cloud-thread-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
@@ -899,6 +901,10 @@ const started = startServer({
   router,
   index,
   context: {
+    cloudThreads: {
+      repository: createCloudThreadRepository(opened.value.db),
+      send: createCloudSender(path.resolve("test/fixtures/cloud-cli.ts")),
+    },
     prepareTeleportCheckout: async () =>
       Result.succeed("/e2e-teleport-checkout"),
     chats,

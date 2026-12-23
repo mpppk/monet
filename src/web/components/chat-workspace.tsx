@@ -10,23 +10,45 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import type {
   AnswerQuote,
   NoteRefData,
+  QuoteData,
   WikiPageQuote,
 } from "../../chat/quote.ts";
+import {
+  editQuotePair,
+  type QuoteQuestionPair,
+  quoteBatchParts,
+  quoteBatchReady,
+  removeQuotePair,
+} from "../../chat/quote-batch.ts";
 import type { GroupForkPoint } from "../../db/chat-repository.ts";
 import type { AgentId } from "../../db/schema.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { AgentsContext } from "../lib/agents.ts";
-import { ChatDefaultsContext } from "../lib/chat-defaults.ts";
+import {
+  ChatDefaultsContext,
+  selectRunSettings,
+} from "../lib/chat-defaults.ts";
 import { useColumnData, writeColumnMemory } from "../lib/column-memory.ts";
 import { type ColumnOrigin, originColorOf } from "../lib/column-origin.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
-import { quoteDraftKey, wikiDraftKey } from "../lib/composer-drafts.ts";
+import {
+  appendQuotePairDraft,
+  branchQuoteDraftTarget,
+  DRAFT_STORAGE_PREFIX,
+  loadQuotePairs,
+  QUOTE_PAIR_ADDED,
+  QUOTE_PAIRS_CHANGED,
+  quoteBatchDraftKey,
+  quoteDraftKey,
+  saveQuotePairs,
+  wikiDraftKey,
+  wikiQuoteDraftTarget,
+} from "../lib/composer-drafts.ts";
 import { markComposing } from "../lib/composer-open.ts";
 import {
   buildConversationGraph,
@@ -66,6 +88,7 @@ import {
   type AgentRunSettings,
   AgentUnavailableNotice,
   agentStatusOf,
+  defaultAgentOf,
   firstSettingsOfAgent,
   hasAgentNotice,
   modelsOfAgent,
@@ -112,9 +135,6 @@ export const SideChat = ({
   composerFocusRequest,
   noteAskRequest,
   quoteNotice,
-  defaultAgent,
-  defaultCwd,
-  defaultTaskId,
   taskContextFor,
   liveConversation,
   rememberedConversationId,
@@ -146,10 +166,6 @@ export const SideChat = ({
   composerFocusRequest?: number | undefined;
   /** ノートから「元のチャットに追加」「元のチャットから分岐」を選んだときの指示（#557）。 */
   noteAskRequest?: NoteAskRequest | undefined;
-  /** 最初の質問を送る前のスラッシュコマンド補完に使う（#404）。 */
-  defaultAgent?: AgentId | undefined;
-  defaultCwd?: string | undefined;
-  defaultTaskId?: string | null | undefined;
   liveConversation?: ChatDto | undefined;
   rememberedConversationId?: string | undefined;
   onRememberConversation?: ((chatId: string) => void) | undefined;
@@ -176,34 +192,97 @@ export const SideChat = ({
     | undefined;
 }) => {
   const wiki = request.kind === "wiki" ? request : undefined;
-  const taskId = wiki?.taskId;
+  const draft = request.kind === "branch" ? request.draft : undefined;
+  const parentId = draft?.parentId;
   const agents = useContext(AgentsContext);
-  const [agent, setAgent] = useState<AgentId>(
-    wiki ? "claude-code" : (defaultAgent ?? "claude-code"),
-  );
+  const chatDefaults = useContext(ChatDefaultsContext);
+  const [pickedAgent, setAgent] = useState<AgentId>();
+  const [parent, setParent] = useState<ChatDto>();
+  const [parentFailed, setParentFailed] = useState(false);
+  const [parentRetry, setParentRetry] = useState(0);
+  // メイン表示中の会話ではなく、分岐の直接の親から設定と作業環境を取得する。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: エラー時の再試行で取得する。
+  useEffect(() => {
+    if (parentId === undefined) return;
+    let active = true;
+    setParentFailed(false);
+    void api.chats.get({ id: parentId }).then(
+      ({ chat }) => {
+        if (active) setParent(chat);
+      },
+      () => {
+        if (active) setParentFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, parentId, parentRetry]);
+  const directParent = parent?.id === parentId ? parent : undefined;
+  const parentPending = parentId !== undefined && directParent === undefined;
+  const agent =
+    pickedAgent ??
+    directParent?.agent ??
+    defaultAgentOf(agents, chatDefaults.agentDefaults);
   const [notice, setNotice] = useState<AgentId>();
   const draftSlashCommands = useSlashCommands(api, {
     agent,
-    cwd: defaultCwd,
-    taskId: wiki?.environmentWiki ? null : (taskId ?? defaultTaskId),
+    enabled: !parentPending,
+    chatId: directParent?.id,
+    cwd: directParent?.cwd,
+    taskId: wiki?.taskId ?? directParent?.taskId,
   });
-  // Wiki ページの本文から選んだ引用。開いたまま別の部分を選んだら差し替える
-  const requestedQuote = wiki?.quote;
-  const [wikiQuote, setWikiQuote] = useState(requestedQuote);
-  const clearWikiQuote = useCallback(() => {
-    setWikiQuote(undefined);
-    onClearWikiQuote?.();
-  }, [onClearWikiQuote]);
-  useEffect(() => setWikiQuote(requestedQuote), [requestedQuote]);
-  useEffect(() => {
-    if (composerFocusRequest !== undefined) setWikiQuote(undefined);
-  }, [composerFocusRequest]);
-  const draft = request.kind === "branch" ? request.draft : undefined;
+  const clearWikiQuote = useCallback(
+    () => onClearWikiQuote?.(),
+    [onClearWikiQuote],
+  );
   const branchId = request.kind === "branch" ? request.id : undefined;
   const existingId =
     wiki?.chatId ?? (draft === undefined ? branchId : undefined);
   const [submittedId, setSubmittedId] = useState(rememberedConversationId);
   const [creating, setCreating] = useState(false);
+  const sendingRef = useRef(false);
+  const draftTarget =
+    wiki !== undefined
+      ? wikiQuoteDraftTarget(wiki.taskId, wiki.pageId, wiki.environmentWiki)
+      : draft === undefined
+        ? undefined
+        : branchQuoteDraftTarget(draft.parentId, draft.messageId);
+  const [draftPairs, setDraftPairs] = useState<QuoteQuestionPair[]>(() =>
+    draftTarget === undefined ? [] : loadQuotePairs(draftTarget),
+  );
+  const [focusedDraftPair, setFocusedDraftPair] = useState<string>();
+  const updateDraftPairs = (next: QuoteQuestionPair[]) => {
+    if (draftTarget !== undefined) saveQuotePairs(draftTarget, next);
+    setDraftPairs(next);
+    if (!next.length) clearWikiQuote();
+  };
+  useEffect(() => {
+    if (draftTarget === undefined) return;
+    const refresh = () => setDraftPairs(loadQuotePairs(draftTarget));
+    refresh();
+    const changed = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === draftTarget) refresh();
+    };
+    const added = (event: Event) => {
+      const { target, id } = (
+        event as CustomEvent<{ target: string; id: string }>
+      ).detail;
+      if (target === draftTarget) setFocusedDraftPair(id);
+    };
+    const stored = (event: StorageEvent) => {
+      if (event.key === DRAFT_STORAGE_PREFIX + quoteBatchDraftKey(draftTarget))
+        refresh();
+    };
+    window.addEventListener(QUOTE_PAIRS_CHANGED, changed);
+    window.addEventListener(QUOTE_PAIR_ADDED, added);
+    window.addEventListener("storage", stored);
+    return () => {
+      window.removeEventListener(QUOTE_PAIRS_CHANGED, changed);
+      window.removeEventListener(QUOTE_PAIR_ADDED, added);
+      window.removeEventListener("storage", stored);
+    };
+  }, [draftTarget]);
   const [conversation, setConversation] = useState<
     SideConversation | null | undefined
   >(
@@ -212,8 +291,6 @@ export const SideChat = ({
       : undefined,
   );
   const [error, setError] = useState<string>();
-  // Wiki ページについての最初の質問は、最後に選んだモデルと effort で送る（#164）
-  const chatDefaults = useContext(ChatDefaultsContext);
   const [pickedSettings, setPickedSettings] = useState<AgentRunSettings>();
   const initial = firstSettingsOfAgent(
     agents,
@@ -225,15 +302,15 @@ export const SideChat = ({
   );
   const firstSettings: AgentRunSettings =
     pickedSettings ??
-    (draft && agent === defaultAgent
+    (draft && directParent && agent === directParent.agent
       ? {
-          model: draft.settings.model ?? initial.model,
+          model: draft.settings.model ?? directParent.model,
           effort:
             draft.settings.effort === undefined
-              ? initial.effort
+              ? (directParent.effort as AgentRunSettings["effort"])
               : draft.settings.effort,
           fastMode: isFastModeAgent(agent)
-            ? (draft.settings.fastMode ?? initial.fastMode)
+            ? (draft.settings.fastMode ?? directParent.fastMode)
             : false,
         }
       : initial);
@@ -246,19 +323,34 @@ export const SideChat = ({
   // 引用を添えたら、続けて質問を書けるよう入力欄に移る（回答の選択範囲からの質問も。#220）。
   // 会話があれば ChatView が移すので、ここでは最初の質問の入力欄（会話が無いと分かってから出る）だけを扱う
   const composingFirst = conversation === null;
+  const lastDraftPairId = draftPairs.at(-1)?.id;
   useEffect(() => {
     if (
-      (wikiQuote === undefined &&
+      (draftPairs.length === 0 &&
         draft === undefined &&
         composerFocusRequest === undefined) ||
       !composingFirst
     ) {
       return;
     }
-    panel.current
-      ?.querySelector<HTMLTextAreaElement>("textarea:not([disabled])")
-      ?.focus();
-  }, [wikiQuote, draft, composingFirst, composerFocusRequest]);
+    if (lastDraftPairId !== undefined) {
+      setFocusedDraftPair(lastDraftPairId);
+      panel.current
+        ?.querySelector<HTMLTextAreaElement>(
+          `textarea[data-quote-question-id="${CSS.escape(lastDraftPairId)}"]`,
+        )
+        ?.focus();
+    } else
+      panel.current
+        ?.querySelector<HTMLTextAreaElement>("textarea:not([disabled])")
+        ?.focus();
+  }, [
+    draftPairs.length,
+    lastDraftPairId,
+    draft,
+    composingFirst,
+    composerFocusRequest,
+  ]);
 
   const onActivityRef = useRef(callbacks.onActivity);
   onActivityRef.current = callbacks.onActivity;
@@ -302,7 +394,10 @@ export const SideChat = ({
   useEffect(() => () => onConversation?.(undefined), [onConversation]);
 
   const submit = async (text: string, images: ImageAttachment[]) => {
-    if (creating) return false;
+    if (creating || parentPending || sendingRef.current) return false;
+    const pairs = draftTarget === undefined ? [] : loadQuotePairs(draftTarget);
+    if (pairs.length > 0 && !quoteBatchReady(pairs)) return false;
+    sendingRef.current = true;
     requestNotificationPermission();
     setCreating(true);
     setError(undefined);
@@ -311,11 +406,12 @@ export const SideChat = ({
         id: crypto.randomUUID(),
         role: "user" as const,
         parts: [
-          ...(wiki === undefined || wikiQuote === undefined
-            ? []
-            : [{ type: "data-quote" as const, data: wikiQuote }]),
+          ...(pairs.length > 0
+            ? quoteBatchParts(pairs)
+            : text === ""
+              ? []
+              : [{ type: "text" as const, text }]),
           ...imageFileParts(images),
-          ...(text === "" ? [] : [{ type: "text" as const, text }]),
         ],
       };
       const result =
@@ -336,7 +432,9 @@ export const SideChat = ({
                 message: {
                   ...message,
                   parts: [
-                    { type: "data-quote", data: draft.quote },
+                    ...(draft.quoteBatch === true || pairs.length > 0
+                      ? []
+                      : [{ type: "data-quote" as const, data: draft.quote }]),
                     ...message.parts,
                   ],
                 },
@@ -349,6 +447,19 @@ export const SideChat = ({
       if (result === undefined) return false;
       // 質問した先の会話でも、続けて書けるよう入力欄を開いておく（#272）
       markComposing(result.chatId);
+      if (draftTarget !== undefined) {
+        const sent = new Set(pairs.map((pair) => pair.id));
+        const remaining = loadQuotePairs(draftTarget).filter(
+          (pair) => !sent.has(pair.id),
+        );
+        saveQuotePairs(draftTarget, []);
+        if (remaining.length > 0)
+          saveQuotePairs(result.chatId, [
+            ...loadQuotePairs(result.chatId),
+            ...remaining,
+          ]);
+        setDraftPairs([]);
+      }
       clearWikiQuote();
       setConversation(undefined);
       setSubmittedId(result.chatId);
@@ -361,6 +472,7 @@ export const SideChat = ({
       );
       return false;
     } finally {
+      sendingRef.current = false;
       setCreating(false);
     }
     callbacks.onActivity?.();
@@ -471,7 +583,6 @@ export const SideChat = ({
           {...(wiki === undefined
             ? {}
             : {
-                pendingQuote: wikiQuote,
                 onClearQuote: clearWikiQuote,
               })}
           {...callbacks}
@@ -498,21 +609,9 @@ export const SideChat = ({
       ) : (
         <>
           <div className="flex-1 overflow-y-auto p-4">
-            {draft !== undefined && <QuoteBlock text={draft.quote.text} />}
-            {wiki !== undefined && wikiQuote !== undefined && (
-              <div className="flex items-start gap-1">
-                <QuoteBlock text={wikiQuote.text} />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7 shrink-0"
-                  aria-label="引用を外す"
-                  onClick={clearWikiQuote}
-                >
-                  <X className="size-3.5" aria-hidden />
-                </Button>
-              </div>
-            )}
+            {draft !== undefined &&
+              draft.quoteBatch !== true &&
+              draftPairs.length === 0 && <QuoteBlock text={draft.quote.text} />}
           </div>
           <div className="border-t p-4">
             {wiki !== undefined && title !== undefined && (
@@ -532,16 +631,60 @@ export const SideChat = ({
                 onDismiss={() => setNotice(undefined)}
               />
             )}
+            {parentPending && (
+              <p
+                role={parentFailed ? "alert" : "status"}
+                className="mb-2 text-xs text-muted-foreground"
+              >
+                {parentFailed
+                  ? "分岐元の設定を取得できませんでした。"
+                  : "分岐元の設定を読み込み中…"}
+                {parentFailed && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setParentRetry((n) => n + 1)}
+                  >
+                    再試行
+                  </Button>
+                )}
+              </p>
+            )}
             <Composer
               busy={false}
               pending={creating}
+              sendBlocked={parentPending}
+              quoteBatch={
+                draftPairs.length === 0
+                  ? undefined
+                  : {
+                      pairs: draftPairs,
+                      focusedId: focusedDraftPair,
+                      onEdit: (id, question) =>
+                        updateDraftPairs(
+                          editQuotePair(
+                            loadQuotePairs(draftTarget ?? ""),
+                            id,
+                            question,
+                          ),
+                        ),
+                      onRemove: (id) =>
+                        updateDraftPairs(
+                          removeQuotePair(
+                            loadQuotePairs(draftTarget ?? ""),
+                            id,
+                          ),
+                        ),
+                      onClear: () => updateDraftPairs([]),
+                    }
+              }
               messageLabel="サイドチャットのメッセージ"
               slashCommands={draftSlashCommands.items}
               slashCommandsLoading={draftSlashCommands.loading}
               // 会話を作る前の書きかけも、同じ引用・ノートに戻ったら出す（#490）
               draftKey={
                 wiki !== undefined
-                  ? wikiDraftKey(wiki.pageId)
+                  ? wikiDraftKey(wiki.taskId, wiki.pageId, wiki.environmentWiki)
                   : draft !== undefined
                     ? quoteDraftKey(draft.messageId, draft.quote.text)
                     : undefined
@@ -551,7 +694,8 @@ export const SideChat = ({
                   <AgentPicker
                     agents={agents}
                     agent={agent}
-                    disabled={creating}
+                    disabled={creating || parentPending}
+                    geminiUnavailableReason="最初のノート質問・分岐は非対応"
                     onChange={(next) => {
                       const status = agentStatusOf(agents, next);
                       setNotice(hasAgentNotice(status) ? next : undefined);
@@ -571,31 +715,18 @@ export const SideChat = ({
                     showFastMode={agent === "codex"}
                     claudeFastMode={agent === "claude-code"}
                     fastMode={firstSettings.fastMode}
-                    disabled={creating}
+                    disabled={creating || parentPending}
                     onChange={(next, changed) => {
-                      const updated: AgentRunSettings = {
-                        model: next.model,
-                        effort: next.effort,
-                        fastMode: isFastModeAgent(agent)
-                          ? (next.fastMode ?? firstSettings.fastMode)
-                          : false,
-                      };
-                      const resolved =
-                        changed === "model"
-                          ? withRememberedEffort(
-                              updated,
-                              agent,
-                              modelsOfAgent(agents, agent, models),
-                              chatDefaults.modelEfforts,
-                            )
-                          : updated;
-                      setPickedSettings(resolved);
-                      if (changed === "effort")
-                        chatDefaults.chooseEffort({
+                      setPickedSettings(
+                        selectRunSettings({
                           agent,
-                          model: resolved.model,
-                          effort: resolved.effort,
-                        });
+                          current: firstSettings,
+                          next,
+                          changed,
+                          models: modelsOfAgent(agents, agent, models),
+                          defaults: chatDefaults,
+                        }),
+                      );
                     }}
                   />
                 </>
@@ -1007,25 +1138,82 @@ export const ChatWorkspace = ({
     title: string,
     quote?: WikiPageQuote,
     chatId?: string,
+    environmentWiki?: boolean,
   ) => {
     if (from !== MAIN_COLUMN && detached?.has(from)) stack.switchToPath(from);
     const key = open(
       [wikiChatIdentity(taskId, pageId, chatId)],
       {
         kind: "wiki",
-        request: { kind: "wiki", taskId, pageId, title, chatId },
+        request: {
+          kind: "wiki",
+          taskId,
+          pageId,
+          title,
+          chatId,
+          environmentWiki,
+        },
         openedFromChatId: originChatIdOf(from),
       },
       from,
     );
+    const existing = stack.all.find((column) => column.key === key);
+    if (quote !== undefined)
+      appendQuotePairDraft(
+        chatId ??
+          sideChats[key] ??
+          existing?.conversationId ??
+          wikiQuoteDraftTarget(taskId, pageId, environmentWiki),
+        quote,
+        existing === undefined,
+      );
     setWikiQuotes((current) => ({ ...current, [key]: quote }));
     revealNoteQuestion(from, key);
-    if (quote === undefined) {
-      setComposerFocus((current) => ({
-        key,
-        request: (current?.request ?? 0) + 1,
-      }));
-    }
+    setComposerFocus((current) => ({
+      key,
+      request: (current?.request ?? 0) + 1,
+    }));
+  };
+
+  /** 同じ分岐元の未送信カラムを再利用する。別の分岐元の下書きはそのまま残す。 */
+  const openQuotedBranch = (
+    parentId: string,
+    messageId: string,
+    quote: QuoteData,
+    settings: NonNullable<BranchRequest["draft"]>["settings"],
+    from: string,
+  ) => {
+    const existing = stack.all.findLast(
+      (column) =>
+        column.kind === "branch" &&
+        column.request.draft?.quoteBatch === true &&
+        column.request.draft.parentId === parentId &&
+        column.request.draft.messageId === messageId &&
+        column.conversationId === undefined &&
+        sideChats[column.key] === undefined,
+    );
+    const id =
+      existing?.kind === "branch" ? existing.request.id : crypto.randomUUID();
+    const key =
+      existing?.key ??
+      openBranch(
+        {
+          kind: "branch",
+          id,
+          draft: { parentId, messageId, quote, settings, quoteBatch: true },
+        },
+        from,
+      );
+    if (existing !== undefined) stack.switchToPath(existing.key);
+    appendQuotePairDraft(
+      branchQuoteDraftTarget(parentId, messageId),
+      quote,
+      existing === undefined,
+    );
+    setComposerFocus((current) => ({
+      key,
+      request: (current?.request ?? 0) + 1,
+    }));
   };
 
   /**
@@ -1041,14 +1229,7 @@ export const ChatWorkspace = ({
       (message) => message.role === "assistant",
     );
     if (answer === undefined) return;
-    openBranch(
-      {
-        kind: "branch",
-        id: crypto.randomUUID(),
-        draft: { parentId, messageId: answer.id, quote, settings: {} },
-      },
-      from,
-    );
+    openQuotedBranch(parentId, answer.id, quote, {}, from);
   };
 
   /** 経路の切り替えに出す、カラムの名前（#254）。 */
@@ -1129,7 +1310,7 @@ export const ChatWorkspace = ({
             onAskNote={
               columnTaskId === null
                 ? undefined
-                : (title, chatId) =>
+                : (title, chatId, environmentWiki) =>
                     askWikiNote(
                       columnTaskId,
                       column.pageId,
@@ -1137,6 +1318,7 @@ export const ChatWorkspace = ({
                       title,
                       undefined,
                       chatId,
+                      environmentWiki,
                     )
             }
             openNoteConversationId={openedWikiChatId(
@@ -1163,7 +1345,7 @@ export const ChatWorkspace = ({
                 ? "この回答からは分岐できません。回答が終わってから選んでください。"
                 : undefined
             }
-            onAskSelection={(quote, scope, chatId) => {
+            onAskSelection={(quote, scope, chatId, environmentWiki) => {
               if (scope === "thread") {
                 void askThreadNote(quote, column.key);
               } else if (columnTaskId !== null) {
@@ -1174,6 +1356,7 @@ export const ChatWorkspace = ({
                   quote.sourcePage.title,
                   quote,
                   chatId,
+                  environmentWiki,
                 );
               }
             }}
@@ -1233,9 +1416,6 @@ export const ChatWorkspace = ({
             noteAskRequest={sideNoteAsks[column.key]}
             api={props.api}
             models={props.models}
-            defaultAgent={props.chat.agent}
-            defaultCwd={props.cwd ?? props.chat.cwd}
-            defaultTaskId={props.chat.taskId}
             taskContextFor={props.taskContextFor}
             liveConversation={chatById?.(sideChats[column.key])}
             rememberedConversationId={column.conversationId}
@@ -1791,17 +1971,11 @@ export const ChatWorkspace = ({
                   onActivity={onActivity}
                   onOpenGraph={() => openGraph(conversationNode(liveChat.id))}
                   onAskSelection={(quote, settings) =>
-                    openBranch(
-                      {
-                        kind: "branch",
-                        id: crypto.randomUUID(),
-                        draft: {
-                          parentId: props.chat.id,
-                          messageId: quote.sourceMessageId,
-                          quote,
-                          settings,
-                        },
-                      },
+                    openQuotedBranch(
+                      props.chat.id,
+                      quote.sourceMessageId,
+                      quote,
+                      settings,
                       MAIN_COLUMN,
                     )
                   }

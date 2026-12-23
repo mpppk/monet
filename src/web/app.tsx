@@ -61,6 +61,7 @@ import type {
   WikiPaneOpenSource,
 } from "./components/chat-view.tsx";
 import { ChatWorkspace } from "./components/chat-workspace.tsx";
+import { CloudThreadDialog } from "./components/cloud-thread-dialog.tsx";
 import {
   currentChatPopouts,
   RetainedColumnView,
@@ -450,6 +451,31 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [teleportOpen, setTeleportOpen] = useState(false);
+  const [cloudThreadsOpen, setCloudThreadsOpen] = useState<{
+    taskId: string | null;
+    id?: string;
+    environmentId?: string;
+  }>();
+  const [cloudThreadsRevision, setCloudThreadsRevision] = useState(0);
+  const [cloudThreadIndex, setCloudThreadIndex] = useState<
+    Awaited<ReturnType<ApiClient["cloudThreads"]["index"]>>
+  >([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opening/closing the cloud dialog requests a fresh sidebar index.
+  useEffect(() => {
+    let cancelled = false;
+    void api.cloudThreads
+      .index()
+      .then((rows) => {
+        if (!cancelled) setCloudThreadIndex(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setCloudThreadIndex([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, cloudThreadsRevision]);
+
   const [mobileOpen, setMobileOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [routineId, setRoutineId] = useState<string>();
@@ -1804,6 +1830,13 @@ export const App = ({ api }: { api: ApiClient }) => {
       },
     },
     {
+      id: "cloud-threads",
+      label: "Claudeのクラウドスレッドを開く・登録する",
+      keywords: ["claude", "cloud", "クラウド", "セッション", "登録"],
+      icon: <ExternalLink />,
+      run: () => setCloudThreadsOpen({ taskId }),
+    },
+    {
       id: "teleport-claude-cloud",
       label: "Claudeのクラウドセッションを取り込む",
       keywords: ["claude", "cloud", "teleport", "クラウド", "取り込み"],
@@ -2193,11 +2226,13 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const deleteEnvironment = async (id: string) => {
     await api.environments.delete({ id });
+    setCloudThreadsRevision((value) => value + 1);
     await refreshTasks();
   };
 
   const setTaskEnvironment = async (id: string, environmentId: string) => {
     await api.tasks.setEnvironment({ id, environmentId });
+    setCloudThreadsRevision((value) => value + 1);
     await refreshTasks();
   };
 
@@ -2210,6 +2245,7 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const deleteTask = async (id: string) => {
     await api.tasks.delete({ id });
+    setCloudThreadsRevision((value) => value + 1);
     clearDraft(taskDraftKey(id));
     await Promise.all([refreshTasks(), refreshChats()]);
     // 開いているタスク（またはその会話）を消したときだけ移動する
@@ -2441,6 +2477,16 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onSetWikiMode={setWikiMode}
                   onOpenEvaluationSets={openEvaluationSets}
                   onOpenGeneralSettings={() => setSettingsOpen(true)}
+                  cloudThreads={cloudThreadIndex}
+                  selectedCloudThreadId={cloudThreadsOpen?.id}
+                  onOpenCloudThreads={(id, thread) =>
+                    setCloudThreadsOpen({
+                      taskId: id,
+                      ...(thread
+                        ? { id: thread.id, environmentId: thread.environmentId }
+                        : {}),
+                    })
+                  }
                   onOpenMobile={() => setMobileOpen(true)}
                   routines={routines}
                   onReadRoutine={async (id) => {
@@ -2953,6 +2999,13 @@ export const App = ({ api }: { api: ApiClient }) => {
                                     relatedLinkPatterns ?? []
                                   }
                                   threads={taskGroups}
+                                  cloudThreadsRevision={cloudThreadsRevision}
+                                  onOpenCloudThreads={(id) =>
+                                    setCloudThreadsOpen({
+                                      taskId: task.id,
+                                      ...(id === undefined ? {} : { id }),
+                                    })
+                                  }
                                   unreadChatIds={unreadChatIds}
                                   sendTargets={threadSendTargets(taskGroups)}
                                   managerChat={chats.find(
@@ -3055,6 +3108,25 @@ export const App = ({ api }: { api: ApiClient }) => {
                   </Button>
                 </div>
               )}
+              {cloudThreadsOpen &&
+                (cloudThreadsOpen.taskId === null ||
+                  tasks?.some(
+                    (item) => item.id === cloudThreadsOpen.taskId,
+                  )) && (
+                  <CloudThreadDialog
+                    api={api}
+                    environments={environments}
+                    task={tasks?.find(
+                      (item) => item.id === cloudThreadsOpen.taskId,
+                    )}
+                    initialId={cloudThreadsOpen.id}
+                    initialEnvironmentId={cloudThreadsOpen.environmentId}
+                    onClose={() => {
+                      setCloudThreadsOpen(undefined);
+                      setCloudThreadsRevision((value) => value + 1);
+                    }}
+                  />
+                )}
               {teleportOpen && (
                 <TeleportDialog
                   api={api}

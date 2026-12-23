@@ -79,8 +79,61 @@ import { createRoot } from "react-dom/client";
 import { parseVisualizationReference } from "../../wiki/visualization-references.ts";
 import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { cn } from "../lib/utils.ts";
+import { useColumnDocument } from "./column-window.tsx";
+import {
+  SelectionPopup,
+  type TextSelection,
+  useTextSelection,
+} from "./selection-popup.tsx";
 import { Button } from "./ui/button.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
+
+type EditorQuoteActions = {
+  pageId: string;
+  onAsk: (text: string, chatId?: string) => void;
+  choices?: readonly { label: string; chatId: string }[] | undefined;
+};
+const EditorQuotePopup = ({
+  selection,
+  actions,
+  clear,
+}: {
+  selection: TextSelection;
+  actions: EditorQuoteActions;
+  clear: () => void;
+}) => {
+  const ask = (chatId?: string) => {
+    actions.onAsk(selection.text, chatId);
+    clear();
+  };
+  return (
+    <SelectionPopup
+      selection={selection}
+      ask={{ title: "選択範囲を引用して質問します", onClick: () => ask() }}
+      askChoices={
+        actions.choices?.length
+          ? [
+              {
+                label: "新しいチャットで質問",
+                title: "新しい会話を始めます",
+                onClick: () => ask(),
+              },
+              ...actions.choices.map(({ label, chatId }) => ({
+                label,
+                title: "選択範囲を以前の会話に追加します",
+                onClick: () => ask(chatId),
+              })),
+            ]
+          : undefined
+      }
+      createPage={{
+        onClick: undefined,
+        title: "ノートの作成は閲覧モードで行えます",
+      }}
+    />
+  );
+};
+
 import {
   EmbeddedVisualization,
   type VisualizationScope,
@@ -578,6 +631,7 @@ const VisualEditor = ({
   autoFocus,
   modeSwitch,
   visualizationScope,
+  quoteActions,
 }: {
   renderToolbar?: ((toolbar: ReactNode) => ReactNode) | undefined;
   initialValue: string;
@@ -587,8 +641,15 @@ const VisualEditor = ({
   /** ツールバーの右端に置く、編集の方式の切り替え。 */
   modeSwitch: ReactNode;
   visualizationScope?: VisualizationScope | undefined;
+  quoteActions?: EditorQuoteActions | undefined;
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
+  const selection = useTextSelection(
+    rootRef,
+    "data-note-edit-body",
+    quoteActions !== undefined,
+  );
+  const owner = useColumnDocument();
   const editorRef = useRef<Editor | undefined>(undefined);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -850,6 +911,7 @@ const VisualEditor = ({
       )}
       <div
         ref={rootRef}
+        data-note-edit-body={quoteActions?.pageId}
         className={cn(
           "focus-within:shadow-[inset_0_2px_var(--ring)]",
           renderToolbar
@@ -858,6 +920,13 @@ const VisualEditor = ({
           disabled && "opacity-60",
         )}
       />
+      {quoteActions && selection && (
+        <EditorQuotePopup
+          actions={quoteActions}
+          selection={selection}
+          clear={() => (owner ?? document).getSelection()?.removeAllRanges()}
+        />
+      )}
     </>
   );
 };
@@ -873,6 +942,7 @@ export const NoteEditor = ({
   disabled = false,
   autoFocus = false,
   visualizationScope,
+  quoteActions,
 }: {
   value: string;
   onChange: (markdown: string) => void;
@@ -880,12 +950,14 @@ export const NoteEditor = ({
   autoFocus?: boolean | undefined;
   visualizationScope?: VisualizationScope | undefined;
   renderToolbar?: ((toolbar: ReactNode) => ReactNode) | undefined;
+  quoteActions?: EditorQuoteActions | undefined;
 }) => {
   const [mode, setMode] = useState<NoteEditorMode>(loadMode);
   // 切り替えるたびに作り直し、切り替えた時点の本文から編集を続ける
   const [visualKey, setVisualKey] = useState(0);
   const [focusOnSwitch, setFocusOnSwitch] = useState(autoFocus);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [markdownSelection, setMarkdownSelection] = useState<TextSelection>();
   useEffect(() => {
     if (mode === "markdown" && focusOnSwitch) textareaRef.current?.focus();
   }, [mode, focusOnSwitch]);
@@ -895,6 +967,7 @@ export const NoteEditor = ({
     saveMode(next);
     setFocusOnSwitch(true);
     if (next === "visual") setVisualKey((key) => key + 1);
+    setMarkdownSelection(undefined);
     setMode(next);
   };
 
@@ -940,6 +1013,26 @@ export const NoteEditor = ({
     </>
   );
 
+  const selectMarkdown = (target: HTMLTextAreaElement) => {
+    const text = target.value
+      .slice(target.selectionStart, target.selectionEnd)
+      .trim();
+    if (!text || !quoteActions) {
+      setMarkdownSelection(undefined);
+      return;
+    }
+    const { top, bottom, left, right } = target.getBoundingClientRect();
+    setMarkdownSelection({
+      sourceId: quoteActions.pageId,
+      text,
+      rect: {
+        top: Math.max(64, top),
+        bottom: Math.max(64, Math.min(bottom, top + 40)),
+        left,
+        right,
+      },
+    });
+  };
   const markdownToolbar = (
     <div className="flex items-center justify-end gap-1 border-b px-1.5 py-1">
       {modeSwitch}
@@ -963,6 +1056,7 @@ export const NoteEditor = ({
           autoFocus={focusOnSwitch}
           modeSwitch={modeSwitch}
           visualizationScope={visualizationScope}
+          quoteActions={quoteActions}
         />
       ) : (
         <>
@@ -979,8 +1073,21 @@ export const NoteEditor = ({
             placeholder="本文（Markdown）"
             disabled={disabled}
             value={value}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              setMarkdownSelection(undefined);
+              onChange(event.target.value);
+            }}
+            onSelect={(event) => selectMarkdown(event.currentTarget)}
+            onPointerUp={(event) => selectMarkdown(event.currentTarget)}
+            onKeyUp={(event) => selectMarkdown(event.currentTarget)}
           />
+          {quoteActions && markdownSelection && (
+            <EditorQuotePopup
+              actions={quoteActions}
+              selection={markdownSelection}
+              clear={() => setMarkdownSelection(undefined)}
+            />
+          )}
         </>
       )}
     </div>
