@@ -15041,6 +15041,80 @@ test("選択中のタスク・スレッドだけをフィルタ外でも一時�
   await expect(taskRow(page, excluded)).toHaveCount(0);
 });
 
+test("メインのチャットでも複数の引用と質問を一括送信できる（#1097）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const input = main.getByRole("textbox", { name: "メッセージ", exact: true });
+  const batch = main.getByRole("group", { name: "引用と質問" });
+  await send(page, "回答Aと回答B");
+  await idle(page);
+  const answer = main.locator("[data-assistant-message]").last();
+  const count = await main.locator("[data-user-message]").count();
+  await selectAnswerText(answer, "回答A");
+  await askSelectionIn(main, "この会話で続ける");
+  await expect(input).toBeFocused();
+  await input.fill("質問A");
+  await selectAnswerText(answer, "回答B");
+  await askSelectionIn(main, "この会話で続ける");
+  await expect(batch.getByRole("textbox", { name: "質問 1" })).toHaveValue(
+    "質問A",
+  );
+  const second = batch.getByRole("textbox", { name: "質問 2" });
+  await expect(second).toBeFocused();
+  await expect(
+    main.getByRole("button", { name: "送信", exact: true }),
+  ).toBeDisabled();
+  await second.fill("質問B");
+  await expect(main.locator("[data-user-message]")).toHaveCount(count);
+  await second.press("Enter");
+  await expect(main.locator("[data-user-message]")).toHaveCount(count + 1);
+  await expect(main.locator("[data-user-message]").last()).toContainText(
+    "質問A",
+  );
+  await expect(main.locator("[data-user-message]").last()).toContainText(
+    "質問B",
+  );
+  await expect(batch).toHaveCount(0);
+  await idle(page);
+});
+
+test("メインから新しいサイドチャットへ複数引用を追加して一括送信する（#1097）", async ({
+  page,
+}) => {
+  await open(page);
+  await newChat(page);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const batch = side.getByRole("group", { name: "引用と質問" });
+  await send(page, "回答Aと回答B");
+  await idle(page);
+  const answer = main.locator("[data-assistant-message]").last();
+  await selectAnswerText(answer, "回答A");
+  await askSelectionIn(main, "サイドチャットで質問");
+  await side
+    .getByRole("textbox", { name: "サイドチャットのメッセージ" })
+    .fill("分岐質問A");
+  await selectAnswerText(answer, "回答B");
+  await askSelectionIn(main, "サイドチャットで質問");
+  await expect(side).toHaveCount(1);
+  await expect(batch.getByRole("textbox", { name: "質問 1" })).toHaveValue(
+    "分岐質問A",
+  );
+  const second = batch.getByRole("textbox", { name: "質問 2" });
+  await second.fill("分岐質問B");
+  await second.press("Enter");
+  await expect(side.locator("[data-user-message]").last()).toContainText(
+    "分岐質問A",
+  );
+  await expect(side.locator("[data-user-message]").last()).toContainText(
+    "分岐質問B",
+  );
+  await expect(batch).toHaveCount(0);
+});
+
 test("サイドチャットで複数の引用と質問を編集・保持して一度に送る（#1066）", async ({
   page,
 }) => {
@@ -15123,7 +15197,7 @@ test("サイドチャットで複数の引用と質問を編集・保持して�
   // 別の会話に分岐する入力欄へ切り替えてもペアは送信されない。取消で戻る。
   await selectAnswerParagraph(answers.last());
   await askSelectionIn(side, "別の会話に分岐して質問");
-  await expect(batch).toHaveCount(0);
+  await expect(batch.getByRole("textbox")).toHaveCount(1);
   await expect(sideInput).toBeFocused();
   await side.getByRole("button", { name: "引用を外す" }).click();
   await expect(batch.getByRole("textbox", { name: "質問 1" })).toHaveValue(

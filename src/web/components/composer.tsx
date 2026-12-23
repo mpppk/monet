@@ -775,17 +775,23 @@ export const Composer = ({
                 className="rounded-md border bg-muted/30 px-2 py-1.5"
               >
                 <div className="flex min-w-0 items-start gap-1">
-                  <details className="min-w-0 flex-1">
-                    <summary
-                      className="cursor-pointer truncate text-xs text-muted-foreground"
-                      title={pair.quote.text}
-                    >
-                      {index + 1}. {pair.quote.text.replace(/\s+/g, " ")}
-                    </summary>
-                    <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-2 text-xs">
+                  {quoteBatch.pairs.length === 1 ? (
+                    <blockquote className="min-w-0 flex-1 max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-2 text-xs">
                       {pair.quote.text}
                     </blockquote>
-                  </details>
+                  ) : (
+                    <details className="min-w-0 flex-1">
+                      <summary
+                        className="cursor-pointer truncate text-xs text-muted-foreground"
+                        title={pair.quote.text}
+                      >
+                        {index + 1}. {pair.quote.text.replace(/\s+/g, " ")}
+                      </summary>
+                      <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-2 text-xs">
+                        {pair.quote.text}
+                      </blockquote>
+                    </details>
+                  )}
                   <Button
                     type="button"
                     size="icon"
@@ -803,6 +809,7 @@ export const Composer = ({
                   </Button>
                 </div>
                 <textarea
+                  data-quote-question-id={pair.id}
                   ref={(el) => {
                     if (el === null) pairInputs.current.delete(pair.id);
                     else pairInputs.current.set(pair.id, el);

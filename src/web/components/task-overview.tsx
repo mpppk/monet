@@ -18,7 +18,12 @@ import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { useColumnData } from "../lib/column-memory.ts";
 import { MAIN_COLUMN, useColumns } from "../lib/columns.ts";
-import { hasDraft, taskDraftKey } from "../lib/composer-drafts.ts";
+import {
+  appendQuotePairDraft,
+  hasDraft,
+  taskDraftKey,
+  wikiQuoteDraftTarget,
+} from "../lib/composer-drafts.ts";
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
 import type { ChatGroup, ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -60,6 +65,7 @@ type NoteColumn =
       pageId: string;
       title: string;
       chatId?: string | undefined;
+      environmentWiki?: boolean | undefined;
     };
 
 /** タスク画面（`/t/<id>`）。スレッド・Wiki への入口と関連リンク。 */
@@ -244,19 +250,27 @@ export const TaskOverview = ({
     from: string,
     quote?: WikiPageQuote,
     chatId?: string,
+    environmentWiki?: boolean,
   ) => {
     const key = stack.open(
       [wikiChatIdentity(task.id, pageId, chatId)],
-      { kind: "chat", pageId, title, chatId },
+      { kind: "chat", pageId, title, chatId, environmentWiki },
       from,
     );
+    const existing = stack.all.find((column) => column.key === key);
+    if (quote !== undefined)
+      appendQuotePairDraft(
+        chatId ??
+          existing?.conversationId ??
+          wikiQuoteDraftTarget(task.id, pageId, environmentWiki),
+        quote,
+        existing === undefined,
+      );
     setQuotes((current) => ({ ...current, [key]: quote }));
-    if (quote === undefined) {
-      setComposerFocus((current) => ({
-        key,
-        request: (current?.request ?? 0) + 1,
-      }));
-    }
+    setComposerFocus((current) => ({
+      key,
+      request: (current?.request ?? 0) + 1,
+    }));
   };
   // 一覧が変わったら（ノートが作られた・更新された）、開いているノートも読み直す
   const [noteRevision, setNoteRevision] = useState(0);
@@ -585,6 +599,7 @@ export const TaskOverview = ({
                         pageId: column.pageId,
                         title: column.title,
                         chatId: id,
+                        environmentWiki: column.environmentWiki,
                       },
                       column.key,
                       { origin: null },
@@ -593,6 +608,7 @@ export const TaskOverview = ({
                   request={{
                     kind: "wiki",
                     taskId: task.id,
+                    environmentWiki: column.environmentWiki,
                     pageId: column.pageId,
                     chatId: column.chatId,
                     title: column.title,
@@ -653,13 +669,14 @@ export const TaskOverview = ({
                           : (envWiki) => onOpenWikiPage(column.pageId, envWiki)
                       }
                       // ノート全体や選択範囲について、右側のサイドチャットで質問する（#556）
-                      onAskNote={(title, chatId) =>
+                      onAskNote={(title, chatId, environmentWiki) =>
                         askNote(
                           column.pageId,
                           title,
                           column.key,
                           undefined,
                           chatId,
+                          environmentWiki,
                         )
                       }
                       openNoteConversationId={openedWikiChatId(
@@ -687,13 +704,14 @@ export const TaskOverview = ({
                           ? "この回答からは分岐できません。回答が終わってから選んでください。"
                           : undefined
                       }
-                      onAskSelection={(quote, _, chatId) =>
+                      onAskSelection={(quote, _, chatId, environmentWiki) =>
                         askNote(
                           column.pageId,
                           quote.sourcePage.title,
                           column.key,
                           quote,
                           chatId,
+                          environmentWiki,
                         )
                       }
                     />

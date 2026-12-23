@@ -26,6 +26,7 @@ type SideDraft = {
   messageId: string;
   quote: AnswerQuote | WikiPageQuote;
   settings: SendSettings;
+  quoteBatch?: true;
 };
 export type BranchRequest = { kind: "branch"; id: string; draft?: SideDraft };
 export type WikiRequest = {

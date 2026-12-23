@@ -10,12 +10,14 @@ import {
   removeQuotePair,
 } from "../../src/chat/quote-batch.ts";
 import {
+  branchQuoteDraftTarget,
   chatDraftIds,
   chatDraftKey,
   hasDraft,
   pruneChatDrafts,
   quoteBatchDraftKey,
   saveDraft,
+  wikiQuoteDraftTarget,
 } from "../../src/web/lib/composer-drafts.ts";
 
 describe("サイドチャットの引用と質問（#1066）", () => {
@@ -67,6 +69,38 @@ describe("サイドチャットの引用と質問（#1066）", () => {
       { type: "text", text: "質問 B" },
     ]);
   });
+  test("ノートと回答の引用を混在して送信し、ノートの番号・出典を維持する", () => {
+    const note = {
+      text: "ノート本文",
+      sourcePage: { id: "note1", title: "ノート" },
+      range: { start: 3, end: 8 },
+    };
+    const pairs = [
+      { id: "a", quote: first, question: "質問 A" },
+      { id: "b", quote: note, question: "質問 B" },
+    ];
+    expect(parseQuotePairs(JSON.stringify(pairs))).toEqual(pairs);
+    const parts = quoteBatchParts(pairs);
+    expect(quotesOf(parts)).toEqual([
+      { ...first, questionNumber: 1 },
+      { ...note, questionNumber: 2 },
+    ]);
+    const content = JSON.stringify(toUserContent(parts));
+    expect(content).toContain("引用 2（同じ番号の質問に対応）:");
+    expect(content).toContain("ノート本文");
+    expect(content).toContain("note1");
+    expect(
+      parseQuotePairs(
+        JSON.stringify([
+          {
+            id: "bad",
+            quote: { text: "x", sourcePage: { id: "note" } },
+            question: "?",
+          },
+        ]),
+      ),
+    ).toEqual([]);
+  });
   test("普通の下書きと別の会話に干渉せず、削除された会話のペアだけ消す", () => {
     const values = new Map<string, string>();
     const storage = {
@@ -89,10 +123,26 @@ describe("サイドチャットの引用と質問（#1066）", () => {
         { text: JSON.stringify(addQuotePair([], id, first)), cursor: 0 },
         storage,
       );
+    const pending = [
+      wikiQuoteDraftTarget("task1", "note1", true),
+      wikiQuoteDraftTarget("task1", "note1", false),
+      wikiQuoteDraftTarget("task2", "note1", true),
+      branchQuoteDraftTarget("parent", "message"),
+      branchQuoteDraftTarget("other-parent", "message"),
+    ];
+    expect(new Set(pending).size).toBe(pending.length);
+    for (const id of pending)
+      saveDraft(
+        quoteBatchDraftKey(id),
+        { text: JSON.stringify(addQuotePair([], id, first)), cursor: 0 },
+        storage,
+      );
     expect(chatDraftIds(storage).sort()).toEqual(["a", "b"]);
     pruneChatDrafts(["a"], undefined, storage);
     expect(hasDraft(chatDraftKey("a"), storage)).toBe(true);
     expect(hasDraft(quoteBatchDraftKey("a"), storage)).toBe(true);
     expect(hasDraft(quoteBatchDraftKey("b"), storage)).toBe(false);
+    for (const id of pending)
+      expect(hasDraft(quoteBatchDraftKey(id), storage)).toBe(true);
   });
 });

@@ -25,6 +25,8 @@ export type WikiPageQuote = {
   sourcePage: { id: string; title: string };
   /** 選んだ範囲の、ノートの本文の中の位置（#359）。Q&A からの引用・以前の引用には無い。 */
   range?: QuoteRange;
+  /** 質問の対応番号（#1097）。 */
+  questionNumber?: number;
 };
 
 export type QuoteData = AnswerQuote | WikiPageQuote;
@@ -34,7 +36,6 @@ export const isWikiPageQuote = (quote: QuoteData): quote is WikiPageQuote =>
 
 /** 既存の引用・外部入力の形式と互換性を保って対応番号を読む。 */
 export const quoteQuestionNumber = (quote: QuoteData): number | undefined => {
-  if (isWikiPageQuote(quote)) return undefined;
   const number = quote.questionNumber;
   return typeof number === "number" &&
     Number.isSafeInteger(number) &&

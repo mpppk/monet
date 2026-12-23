@@ -691,7 +691,9 @@ export const WikiPane = ({
   /** 選択範囲から作ったページを、このペインで開く。 */
   onOpenPage?: ((pageId: string) => void) | undefined;
   /** ノート全体について新しいチャット（サイドチャット）で質問する。 */
-  onAskNote?: ((title: string, chatId?: string) => void) | undefined;
+  onAskNote?:
+    | ((title: string, chatId?: string, environmentWiki?: boolean) => void)
+    | undefined;
   openNoteConversationId?: string | undefined;
   chatById?: ((id: string) => ChatDto | undefined) | undefined;
   /** ノートの参照を開いた元の会話の末尾に追加して質問する（#557）。 */
@@ -709,6 +711,7 @@ export const WikiPane = ({
         quote: WikiPageQuote,
         scope: WikiPageDto["scope"],
         chatId?: string,
+        environmentWiki?: boolean,
       ) => void)
     | undefined;
   /** 選択範囲からページを作ったあとに呼ぶ。 */
@@ -793,6 +796,12 @@ export const WikiPane = ({
   const pageScope = state.status === "ready" ? state.page.scope : "wiki";
   const pageWikiKind =
     state.status === "ready" ? state.page.wikiKind : undefined;
+  const pageEnvironmentWiki =
+    pageWikiKind === "environment"
+      ? true
+      : pageWikiKind === "task"
+        ? false
+        : environmentWiki;
   const isWikiScope = pageScope === "wiki";
   const editable = state.status === "ready";
   // Wiki のノートとタスク限定ノート（#442）は、タスクの会話で質問できる
@@ -830,7 +839,7 @@ export const WikiPane = ({
     onAskSelection === undefined
       ? undefined
       : (quote: WikiPageQuote, chatId?: string) =>
-          onAskSelection(quote, pageScope, chatId);
+          onAskSelection(quote, pageScope, chatId, pageEnvironmentWiki);
   const selectionActions: WikiSelectionActions | undefined =
     pageScope === "thread"
       ? chatId === undefined
@@ -876,7 +885,7 @@ export const WikiPane = ({
       : {
           onAskNew:
             askable && onAskNote !== undefined
-              ? () => onAskNote(noteRef.title)
+              ? () => onAskNote(noteRef.title, undefined, pageEnvironmentWiki)
               : undefined,
           continueActions:
             onAskNote === undefined
@@ -884,7 +893,8 @@ export const WikiPane = ({
               : continueChoices.map(({ label, chatId }) => ({
                   id: chatId,
                   label,
-                  onSelect: () => onAskNote(noteRef.title, chatId),
+                  onSelect: () =>
+                    onAskNote(noteRef.title, chatId, pageEnvironmentWiki),
                 })),
           historyActions:
             onAskNote === undefined
@@ -893,7 +903,8 @@ export const WikiPane = ({
                   ({ label, chatId }) => ({
                     id: chatId,
                     label,
-                    onSelect: () => onAskNote(noteRef.title, chatId),
+                    onSelect: () =>
+                      onAskNote(noteRef.title, chatId, pageEnvironmentWiki),
                   }),
                 ),
           onAskAppend:
@@ -980,6 +991,7 @@ export const WikiPane = ({
         )}
       {editing && state.status === "ready" ? (
         <ExistingNoteEditor
+          selectionActions={selectionActions}
           compact
           key={pageId}
           api={api}
@@ -1088,7 +1100,12 @@ export const WikiPane = ({
                           onOpen:
                             onAskNote === undefined
                               ? undefined
-                              : (chatId) => onAskNote(state.page.title, chatId),
+                              : (chatId) =>
+                                  onAskNote(
+                                    state.page.title,
+                                    chatId,
+                                    pageEnvironmentWiki,
+                                  ),
                         }
                       : undefined
                   }
