@@ -52,9 +52,12 @@ export const createEvaluationRunRepository = (db: Db) => ({
         .select()
         .from(evaluators)
         .where(
-          environmentId === null
-            ? isNull(evaluators.environmentId)
-            : eq(evaluators.environmentId, environmentId),
+          and(
+            eq(evaluators.folderArchived, false),
+            environmentId === null
+              ? isNull(evaluators.environmentId)
+              : eq(evaluators.environmentId, environmentId),
+          ),
         )
         .orderBy(evaluators.id)
         .all(),

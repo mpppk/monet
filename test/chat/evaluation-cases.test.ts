@@ -141,6 +141,7 @@ test("対象ターンまでの会話・参照資料を保存し、固有名詞�
     "expected",
     "snapshot",
     "updated_at",
+    "folder_archived",
   ]);
   expect(saved.snapshot.question.text).toBe(
     "**山田さん**へ渡す資料は？ [認証情報-1]",

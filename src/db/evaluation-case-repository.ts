@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, notExists, sql } from "drizzle-orm";
 import type { EvaluationContent } from "../chat/evaluation-cases.ts";
 import { createCaseProposalRepository } from "./case-proposal-repository.ts";
 import { DatabaseError } from "./chat-repository.ts";
+import { createEvaluationFolderRepository } from "./evaluation-folder-repository.ts";
 import { createEvaluationSetRepository } from "./evaluation-set-repository.ts";
 import type { Db } from "./index.ts";
 import { type AgentId, evaluationCases, evaluationRuns } from "./schema.ts";
@@ -12,6 +13,7 @@ const run = <T>(fn: () => T) =>
 
 export const createEvaluationCaseRepository = (db: Db) => ({
   sets: createEvaluationSetRepository(db),
+  folders: createEvaluationFolderRepository(db),
   proposals: createCaseProposalRepository(db),
   list: (environmentId: string | null) =>
     run(() =>
@@ -34,9 +36,12 @@ export const createEvaluationCaseRepository = (db: Db) => ({
         })
         .from(evaluationCases)
         .where(
-          environmentId === null
-            ? isNull(evaluationCases.environmentId)
-            : eq(evaluationCases.environmentId, environmentId),
+          and(
+            eq(evaluationCases.folderArchived, false),
+            environmentId === null
+              ? isNull(evaluationCases.environmentId)
+              : eq(evaluationCases.environmentId, environmentId),
+          ),
         )
         .orderBy(desc(evaluationCases.updatedAt), desc(evaluationCases.id))
         .all(),

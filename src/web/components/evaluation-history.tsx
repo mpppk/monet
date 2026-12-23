@@ -15,7 +15,7 @@ const rate = (n: number, total: number) =>
 function version(batch: Batch) {
   const versions = Object.values(batch.version).map((v) =>
     v
-      ? `${v.commit?.slice(0, 8) ?? "不明"}・差分${v.changes.length ? "あり" : v.incomplete ? "不明" : "なし"}`
+      ? `${v.commit?.slice(0, 8) ?? "不明"}・差分${v.changes.length ? "あり" : v.incomplete ? "不明" : "なし"}${v.definition ? `・評価定義 ${v.definition.hash.slice(0, 8)} / ${v.definition.commit?.slice(0, 8) ?? "Git 管理外"}${v.definition.changes.length ? "（差分あり）" : ""}` : ""}`
       : "版不明",
   );
   return [...new Set(versions)].join("、") || "版不明";

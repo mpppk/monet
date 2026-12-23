@@ -17,6 +17,7 @@ import {
   EvaluationBundleExport,
   EvaluationBundleImport,
 } from "./evaluation-bundle-transfer.tsx";
+import { EvaluationFolderTransfer } from "./evaluation-folder-transfer.tsx";
 import {
   type Batch,
   EvaluationHistory,
@@ -1313,6 +1314,15 @@ export const EvaluationCaseList = ({
                     <Button onClick={() => setAction("create")}>
                       セットを作成
                     </Button>
+                    {environmentId && (
+                      <EvaluationFolderTransfer
+                        key={environmentId}
+                        api={setsApi}
+                        environmentId={environmentId}
+                        disabled={batchStarting}
+                        onChanged={() => refresh((value) => value + 1)}
+                      />
+                    )}
                     <EvaluationBundleImport
                       key={environmentId ?? ""}
                       api={setsApi}

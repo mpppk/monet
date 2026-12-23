@@ -1229,6 +1229,9 @@ export const evaluationCases = sqliteTable(
   "evaluation_cases",
   {
     id: text("id").primaryKey(),
+    folderArchived: integer("folder_archived", { mode: "boolean" })
+      .notNull()
+      .default(false),
     environmentId: text("environment_id").references(() => environments.id, {
       onDelete: "set null",
     }),
@@ -1269,6 +1272,9 @@ export const evaluationSets = sqliteTable(
   "evaluation_sets",
   {
     id: text("id").primaryKey(),
+    folderArchived: integer("folder_archived", { mode: "boolean" })
+      .notNull()
+      .default(false),
     environmentId: text("environment_id").references(() => environments.id, {
       onDelete: "set null",
     }),
@@ -1440,11 +1446,31 @@ export const evaluationReviews = sqliteTable("evaluation_reviews", {
 });
 export const evaluators = sqliteTable("evaluators", {
   id: text("id").primaryKey(),
+  folderArchived: integer("folder_archived", { mode: "boolean" })
+    .notNull()
+    .default(false),
   environmentId: text("environment_id").references(() => environments.id, {
     onDelete: "set null",
   }),
   version: integer("version").notNull(),
   config: text("config", { mode: "json" }).$type<EvaluatorConfig>().notNull(),
+});
+
+/** Local definition folder and last explicit synchronization, not a remote Git integration. */
+export const evaluationFolders = sqliteTable("evaluation_folders", {
+  environmentId: text("environment_id")
+    .primaryKey()
+    .references(() => environments.id, { onDelete: "cascade" }),
+  directory: text("directory").notNull(),
+  baseline: text("baseline", { mode: "json" })
+    .$type<
+      Record<
+        string,
+        { hash: string | null; rawHash: string | null; dbId: string }
+      >
+    >()
+    .notNull()
+    .default({}),
 });
 
 export const caseProposals = sqliteTable(

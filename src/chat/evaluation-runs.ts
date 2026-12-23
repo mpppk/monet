@@ -41,7 +41,11 @@ function isUsageLimit(error: unknown) {
   }
   return false;
 }
-type Job = { entry: EvaluationCaseRow; cwd: string };
+type Job = {
+  entry: EvaluationCaseRow;
+  cwd: string;
+  definitionDirectory?: string;
+};
 type RunSet = { id: string; name: string; plan?: EvaluationPlan };
 const defaultJudge: EvaluationJudge = {
   judgeAgent: "claude-code",
@@ -99,10 +103,11 @@ export const createEvaluationRuns = ({
     const fingerprint = createHash("sha256")
       .update(
         JSON.stringify({
-          jobs: jobs.map(({ entry, cwd }) => ({
+          jobs: jobs.map(({ entry, cwd, definitionDirectory }) => ({
             id: entry.id,
             revision: entry.updatedAt,
             cwd,
+            definitionDirectory,
             agent: entry.snapshot.context.agent,
             model: entry.snapshot.context.model,
           })),
@@ -170,8 +175,33 @@ export const createEvaluationRuns = ({
     const work = result.value.flatMap((row) => {
       const job = jobs.find((j) => j.entry.id === row.caseId);
       if (!job) return [];
-      const version = versions.get(job.cwd) ?? evaluationVersion(job.cwd);
-      versions.set(job.cwd, version);
+      const workspaceVersion =
+        versions.get(job.cwd) ?? evaluationVersion(job.cwd);
+      versions.set(job.cwd, workspaceVersion);
+      let version = workspaceVersion;
+      if (job.definitionDirectory) {
+        const folderVersion =
+          versions.get(job.definitionDirectory) ??
+          evaluationVersion(job.definitionDirectory);
+        versions.set(job.definitionDirectory, folderVersion);
+        const hash = createHash("sha256")
+          .update(
+            JSON.stringify({
+              entry: job.entry.snapshot,
+              expected: job.entry.expected,
+              settings,
+              set,
+              active,
+            }),
+          )
+          .digest("hex");
+        version = Promise.all([workspaceVersion, folderVersion]).then(
+          ([workspace, folder]) => ({
+            ...(workspace ?? { commit: null, changes: [] }),
+            definition: { ...(folder ?? { commit: null, changes: [] }), hash },
+          }),
+        );
+      }
       return [
         {
           row,
