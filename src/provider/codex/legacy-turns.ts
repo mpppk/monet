@@ -111,6 +111,17 @@ const assistantText = (message: MessageRow): string => {
   return textOf(part.array().safeParse(message.parts).data ?? []);
 };
 
+/** サイドチャット記録や失敗・中断を除き、Codex のターン ID を補完できる回答があるか。 */
+export const hasRecoverableCodexAnchor = (
+  messages: readonly MessageRow[],
+): boolean =>
+  messages.some(
+    (row) =>
+      row.role === "assistant" &&
+      row.sdkUuid === null &&
+      assistantText(row) !== "",
+  );
+
 /** 質問と回答の両方が一致し、monet と Codex の双方で候補が一つの場合だけ使う。 */
 export const legacyCodexAnchors = (
   messages: readonly MessageRow[],

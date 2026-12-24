@@ -2150,6 +2150,11 @@ export const ChatView = ({
   const hasSideBranches = branches.some(
     (branch) => branch.parentId === chat.id,
   );
+  const hasSideReceipts = messages.some(
+    (message, index) =>
+      index >= chat.inheritedCount &&
+      branchSummaryOf(message.parts)?.sideChat !== undefined,
+  );
   const summarizing = messages.some(
     (message, index) =>
       index >= chat.inheritedCount &&
@@ -2159,7 +2164,7 @@ export const ChatView = ({
     (message) => branchSummaryOf(message.parts)?.sideChat !== undefined,
   )?.id;
   useEffect(() => {
-    if (busy || (!hasSideBranches && !summarizing)) return;
+    if (busy || (!hasSideBranches && !hasSideReceipts && !summarizing)) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
@@ -2182,7 +2187,15 @@ export const ChatView = ({
       active = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [api, chat.id, busy, hasSideBranches, latestSideReceipt, summarizing]);
+  }, [
+    api,
+    chat.id,
+    busy,
+    hasSideBranches,
+    hasSideReceipts,
+    latestSideReceipt,
+    summarizing,
+  ]);
   const queueState = queue.state;
   const queueing =
     busy ||
@@ -2755,6 +2768,7 @@ export const ChatView = ({
         .findLast(
           (message) =>
             message.role === "assistant" &&
+            !agentSwitchIn(message) &&
             !geminiQuestionOf(message) &&
             !isBranchSummaryMessage(message) &&
             !isThreadNoteMessage(message),

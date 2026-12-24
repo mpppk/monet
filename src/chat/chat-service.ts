@@ -34,6 +34,7 @@ import {
 import type { StdioMcpServer } from "../mcp/command.ts";
 import { CodexResumeBusyError } from "../provider/codex/app-server.ts";
 import {
+  hasRecoverableCodexAnchor,
   legacyCodexAnchors,
   type ReadLegacyCodexTurns,
 } from "../provider/codex/legacy-turns.ts";
@@ -2144,7 +2145,13 @@ export const createChatService = (deps: {
               Result.pipe(
                 chats.deleteMessagesFrom(chat.id, rejected.seq),
                 Result.andThen(() =>
-                  continueChat(chat, parts, messages.slice(0, index), context),
+                  continueChat(
+                    chat,
+                    parts,
+                    messages.slice(0, index),
+                    context,
+                    user.id,
+                  ),
                 ),
               ),
             ),
@@ -2325,7 +2332,7 @@ export const createChatService = (deps: {
       read === undefined ||
       chat.agent !== "codex" ||
       threadId === null ||
-      !messages.some((row) => row.role === "assistant" && row.sdkUuid === null)
+      !hasRecoverableCodexAnchor(messages)
     )
       return undefined;
     const lookup = legacyLookups.get(threadId);
