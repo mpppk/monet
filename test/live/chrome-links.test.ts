@@ -41,10 +41,11 @@ end run`,
       expect(await focusUrl(url)).toBe(true);
       expect(await focusUrl(url)).toBe(true);
       await Bun.sleep(400);
-      const front = await runAppleScript(`tell application "Google Chrome"
+      const front = await runAppleScript(`set sep to character id 9
+tell application "Google Chrome"
   set w to front window
   if minimized of w or (count of tabs of w) is not 1 then return "unexpected"
-  return (id of w as text) & tab & (URL of active tab of w)
+  return (id of w as text) & sep & (URL of active tab of w)
 end tell`);
       if (Result.isFailure(front)) throw front.error;
       expect(front.value.trim()).toBe(`${id}\t${url}`);

@@ -70,6 +70,7 @@ import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
+import { chromeLinkUrl } from "./chrome-link.ts";
 import { type CloudSender, parseCloudThreadId } from "./claude/cloud-thread.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
 import { cloudSessionId, type TeleportCheckout } from "./claude/teleport.ts";
@@ -2210,7 +2211,11 @@ export const router = {
   }),
   chrome: {
     openTab: localChrome
-      .input(z.object({ url: z.httpUrl() }))
+      .input(
+        z.object({
+          url: z.string().refine((url) => chromeLinkUrl(url) !== null),
+        }),
+      )
       .handler(({ input }) => openChromeTab(input.url)),
     focusTab: localChrome
       .input(z.object({ tabId: z.int().positive() }))
@@ -2222,7 +2227,11 @@ export const router = {
       .input(z.object({ urls: z.array(z.string()) }))
       .handler(({ input }) => matchOpenTabs(input.urls)),
     focusUrl: localChrome
-      .input(z.object({ url: z.httpUrl() }))
+      .input(
+        z.object({
+          url: z.string().refine((url) => chromeLinkUrl(url) !== null),
+        }),
+      )
       .handler(({ input }) => focusUrl(input.url)),
     focusGeminiTab: localChrome
       .input(z.object({ url: z.string().trim().refine(isGeminiConversation) }))
