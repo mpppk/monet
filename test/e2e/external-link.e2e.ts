@@ -131,12 +131,29 @@ test("未表示のタブもクリック時に照合し、API とポップアッ�
   const link = page.getByRole("link", { name: /外部ページ/ });
   await link.click();
   await expect.poll(() => calls).toEqual([url]);
-  const [other] = await Promise.all([
-    page.waitForEvent("popup"),
-    link.click({ modifiers: ["ControlOrMeta"] }),
-  ]);
-  await expect(other).toHaveURL(url);
-  await other.close();
+  // ブラウザ固有のタブの開き方に依存せず、アプリが既定動作を奪っていないことを確認する。
+  for (const modifier of ["ctrlKey", "metaKey", "altKey", "shiftKey"]) {
+    const prevented = await link.evaluate((anchor, key) => {
+      let intercepted = true;
+      anchor.ownerDocument.addEventListener(
+        "click",
+        (event) => {
+          intercepted = event.defaultPrevented;
+          event.preventDefault();
+        },
+        { once: true },
+      );
+      anchor.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          [key]: true,
+        }),
+      );
+      return intercepted;
+    }, modifier);
+    expect(prevented).toBe(false);
+  }
   expect(calls).toEqual([url]);
   await page.route("**/chrome/focusUrl", (r) => r.abort());
   await page.evaluate(() => {
