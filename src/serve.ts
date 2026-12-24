@@ -908,8 +908,8 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           return Result.isSuccess(directories) ? directories.value : undefined;
         },
         onAnswerComplete: (event) => void writeTermPages(event),
+        summarizeAnswer,
         onAnswerFinish: (event) => {
-          void summarizeAnswer(event);
           void workSummaries.refresh(event.chatId);
           void wikiThreadTitler.onAnswerFinish(event);
           void writePageQa(event);

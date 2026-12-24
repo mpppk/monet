@@ -7,7 +7,7 @@ import type { Router } from "../../src/router.ts";
 import { pathForChat } from "../../src/web/lib/route.ts";
 import { expect, test } from "./fixtures.ts";
 
-test("サイドチャットの結果をコンパクトにし、対応する質問全文・開始記録と引き継ぎを独立操作する（#1079）", async ({
+test("サイドチャットの結果をコンパクトにし、質問全文と引き継ぎを確認する（#1079・#1130）", async ({
   page,
   baseURL,
 }) => {
@@ -104,7 +104,7 @@ test("サイドチャットの結果をコンパクトにし、対応する質�
   await expect(starts).toContainText(waiting.parts[0]?.text ?? "");
   await expect(
     second.locator(":scope > [data-branch-summary-text]"),
-  ).toHaveAttribute("data-expanded", "true");
+  ).toHaveAttribute("data-expanded", "false");
   await firstHeader.hover();
   await expect(page.getByRole("tooltip")).toHaveText(long.parts[0]?.text ?? "");
   await firstHeader.focus();
@@ -122,18 +122,12 @@ test("サイドチャットの結果をコンパクトにし、対応する質�
   await first.getByRole("button", { name: "結果を折りたたむ" }).click();
   await expect(firstText).toHaveAttribute("data-expanded", "false");
   const detail = first.getByText("開始記録の設定", { exact: true });
-  await detail.click();
-  const start = first.getByRole("region", {
-    name: "サイドチャットで実行を開始",
-  });
-  const startSwitch = start.getByRole("switch", {
-    name: "AIのコンテキストに含める",
-  });
-  await expect(startSwitch).toHaveAttribute("aria-checked", "true");
-  await startSwitch.click();
-  await expect(startSwitch).toHaveAttribute("aria-checked", "false");
-  await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
-  await detail.click();
+  await expect(detail).toHaveCount(0);
+  await expect(firstText).toContainText("要約（");
+  await firstText.click();
+  await expect(firstText).toContainText("完全な質問末尾");
+  await first.getByRole("button", { name: "結果を折りたたむ" }).click();
+  await expect(detail).toHaveCount(0);
 
   // 更新に失敗しても前状態と折りたたみは維持される。
   const route = "**/orpc/chats/setSideChatReceiptIncluded";
@@ -164,7 +158,7 @@ test("サイドチャットの結果をコンパクトにし、対応する質�
     await first.screenshot({ path: "/tmp/monet-1079-excluded.png" });
   await expect(
     second.locator(":scope > [data-branch-summary-text]"),
-  ).toHaveAttribute("data-expanded", "true");
+  ).toHaveAttribute("data-expanded", "false");
 
   // 旧カード相当のレスポンスでも質問IDから全文を取得する（元サイドチャット API は実データ）。
   let sourceUnavailable = false;
@@ -190,8 +184,7 @@ test("サイドチャットの結果をコンパクトにし、対応する質�
   await firstHeader.click();
   await expect(page.getByRole("tooltip")).toHaveText(long.parts[0]?.text ?? "");
   await page.keyboard.press("Escape");
-  await detail.click();
-  await expect(startSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(detail).toHaveCount(0);
   sourceUnavailable = true;
   await page.reload();
   await firstHeader.focus();
@@ -211,7 +204,7 @@ test("サイドチャットの結果をコンパクトにし、対応する質�
     ({ receipt }) =>
       receipt.sideChat === "started" && receipt.fromMessageId === long.id,
   );
-  expect(firstStart?.receipt.includeInContext).toBe(false);
+  expect(firstStart?.receipt.includeInContext).toBeUndefined();
   expect(firstResult?.receipt.includeInContext).toBe(false);
   expect(firstResult?.receipt.questionText).toBe(long.parts[0]?.text);
   expect(
@@ -251,6 +244,88 @@ test("サイドチャットの結果をコンパクトにし、対応する質�
   await page.goto(`${pathForChat(inherited)}#token=e2e-token`);
   await expect(resultSwitch).toBeDisabled();
   await expect(resultSwitch).toHaveAttribute("aria-checked", "false");
-  await detail.click();
-  await expect(startSwitch).toBeDisabled();
+  await expect(detail).toHaveCount(0);
+});
+
+test("逆順で完了した結果は途中の発言をまたいで開始位置に収まり、履歴は動かない（#1130）", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const question = (text: string) => ({
+    id: randomUUID(),
+    role: "user" as const,
+    parts: [{ type: "text" as const, text }],
+  });
+  const drain = async (stream: AsyncIterable<unknown>) => {
+    for await (const _ of stream) {
+    }
+  };
+  const parent = await api.chats.create({});
+  await drain(
+    await api.chat.send({ chatId: parent.id, message: question("親の質問") }),
+  );
+  const fork = (await api.chats.get({ id: parent.id })).messages.at(-1);
+  if (!fork) throw new Error("分岐点がありません");
+
+  const slow = randomUUID();
+  const fast = randomUUID();
+  await api.chat.branch({
+    parentId: parent.id,
+    messageId: fork.id,
+    branchId: slow,
+    message: question("ゆっくり最初の調査"),
+    selectBranch: false,
+    sideDelivery: true,
+  });
+  const history = async () => (await api.chats.get({ id: parent.id })).messages;
+  const start = (await history()).at(-1);
+  if (!start || branchSummaryOf(start.parts)?.sideChat !== "started")
+    throw new Error("開始記録なし");
+  await api.chats.setSideChatReceiptIncluded({
+    id: parent.id,
+    messageId: start.id,
+    includeInContext: false,
+  });
+  const middle = question("途中の発言");
+  await drain(await api.chat.send({ chatId: parent.id, message: middle }));
+  await api.chat.branch({
+    parentId: parent.id,
+    messageId: fork.id,
+    branchId: fast,
+    message: question("二番目の調査"),
+    selectBranch: false,
+    sideDelivery: true,
+  });
+  await drain(await api.chat.reconnect({ chatId: fast }));
+  await drain(await api.chat.reconnect({ chatId: slow }));
+  const original = (await history()).flatMap((m) => {
+    const data = branchSummaryOf(m.parts);
+    return data?.sideChat === "completed" ? [data.sourceChatId] : [];
+  });
+  expect(original).toEqual([fast, slow]);
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.goto(`${pathForChat(parent.id)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const order = main.locator(
+    `[data-side-chat-receipt], [data-message-id="${middle.id}"]`,
+  );
+  await expect(order).toHaveCount(3);
+  await expect(order.nth(0)).toContainText("最初の調査");
+  await expect(order.nth(1)).toContainText("途中の発言");
+  await expect(order.nth(2)).toContainText("二番目の調査");
+  await expect(order.first().getByRole("switch")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.reload();
+  await expect(order.first()).toContainText("最初の調査");
+  expect(
+    await order.first().evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
 });

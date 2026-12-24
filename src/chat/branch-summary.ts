@@ -16,6 +16,8 @@ export type BranchSummaryData = {
   summary: string;
   /** サイドチャットの結果に対応する送信質問の表示用全文。AI 入力には従来通り summary だけを渡す。 */
   questionText?: string;
+  /** 折りたたみ表示専用。引き継ぎと展開時には引き続き summary を使う。 */
+  preview?: { state: "pending" | "failed" } | { state: "ready"; text: string };
   /** 取り込み元の会話。 */
   sourceChatId: string;
   /** 取り込んだときの取り込み元の名前（取り込み元を消したあとも出せるように）。 */
@@ -31,6 +33,21 @@ export type BranchSummaryData = {
   summaryState?: "pending" | "failed";
   /** 見た目は残し、次のAI入力からは外す。 */
   includeInContext?: boolean;
+};
+
+/** そのまま読める短文だけを使い、抜粋や途中で切れた要約は表示しない。 */
+export const conciseResult = (value: string | undefined) => {
+  const text = value?.trim();
+  if (
+    !text ||
+    [...text].length > 180 ||
+    /(?:…|\.\.\.)$|[\r\n]|^[-#*>]|`|\]\(/u.test(text)
+  )
+    return;
+  const sentences = text
+    .split(/[。！？!?]+|\.(?:\s|$)/u)
+    .filter((part) => part.trim());
+  return sentences.length <= 2 ? text : undefined;
 };
 
 type PartLike = { type?: unknown; data?: unknown };

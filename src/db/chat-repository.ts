@@ -1206,6 +1206,37 @@ export const createChatRepository = (db: Db) => {
           .all(),
       ),
 
+    pendingSidePreviews: () =>
+      run(() =>
+        db
+          .select({ id: messages.id, chatId: messages.chatId })
+          .from(messages)
+          .where(
+            and(
+              sql`${messages.id} glob 'side-receipt-*'`,
+              sql`json_extract(${messages.parts}, '$[0].data.preview.state') = 'pending'`,
+            ),
+          )
+          .all(),
+      ),
+
+    finishSidePreview: (chatId: string, id: string, text: string | undefined) =>
+      run(() =>
+        db
+          .update(messages)
+          .set({
+            parts: sql`json_set(${messages.parts}, '$[0].data.preview', json(${JSON.stringify(text ? { state: "ready", text } : { state: "failed" })}))`,
+          })
+          .where(
+            and(
+              eq(messages.chatId, chatId),
+              eq(messages.id, id),
+              sql`json_extract(${messages.parts}, '$[0].data.preview.state') = 'pending'`,
+            ),
+          )
+          .run(),
+      ),
+
     // 要約中の除外設定の変更を残し、削除済みのカードは復活させない。
     transitionSideSummary: (
       chatId: string,

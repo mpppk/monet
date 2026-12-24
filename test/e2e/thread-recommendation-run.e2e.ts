@@ -85,9 +85,9 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
     .getByRole("region", { name: "サイドチャットの結果" })
     .first();
   await expect(result).toContainText(`了解: ${insertPrompt}`);
-  await expect(
-    result.getByText("開始記録の設定", { exact: true }),
-  ).toBeVisible();
+  await expect(result.getByText("開始記録の設定", { exact: true })).toHaveCount(
+    0,
+  );
   const toggle = result.getByRole("switch", {
     name: "AIのコンテキストに含める",
   });
@@ -184,23 +184,7 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   await page.goto(`${pathForChat(parent.id)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
   const startDetails = main.getByText("開始記録の設定", { exact: true });
-  await startDetails.click();
-  const started = main.getByRole("region", {
-    name: "サイドチャットで実行を開始",
-  });
-  const startToggle = started.getByRole("switch", {
-    name: "AIのコンテキストに含める",
-  });
-  await expect(startToggle).toHaveAttribute("aria-checked", "true");
-  await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-checked", "false");
-  await expect(
-    started.getByRole("button", { name: "サイドチャットを開く" }),
-  ).toBeVisible();
-  await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-checked", "true");
-  await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-checked", "false");
+  await expect(startDetails).toHaveCount(0);
   const excluded = main
     .getByRole("region", { name: "サイドチャットの結果" })
     .filter({
@@ -228,20 +212,23 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   );
   await page.reload();
   await expect(included).toBeVisible();
-  await startDetails.click();
-  await expect(startToggle).toHaveAttribute("aria-checked", "false");
+  await expect(startDetails).toHaveCount(0);
   await drain(
     await api.chat.send({ chatId: parent.id, message: question("親の続き") }),
   );
   await page.reload();
-  await startDetails.click();
-  await expect(excluded).toContainText(
+  const statusOf = async (card: typeof excluded, text: string) => {
+    await card.getByRole("switch").focus();
+    await expect(
+      page.getByRole("tooltip").filter({ hasText: text }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  };
+  await statusOf(
+    excluded,
     "AIに渡していません。コンテキストから除外しています。",
   );
-  await expect(started).toContainText(
-    "AIに渡していません。コンテキストから除外しています。",
-  );
-  await expect(included).toContainText("AI に渡しました。");
+  await statusOf(included, "AI に渡しました。");
   await included
     .getByRole("switch", { name: "AIのコンテキストに含める" })
     .first()
@@ -250,7 +237,8 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
     "AIに渡した内容を取り消すには、手前から分岐してください。",
   );
   await page.reload();
-  await expect(excluded).toContainText(
+  await statusOf(
+    excluded,
     "AIに渡していません。コンテキストから除外しています。",
   );
   await expect(included).toContainText(
@@ -330,7 +318,7 @@ test("失敗したサイドチャットの推奨アクションを呼び出し�
     main
       .getByRole("region", { name: "サイドチャットの結果" })
       .getByText("開始記録の設定", { exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(retry).toHaveCount(0);
   const latest = (
     await api.chats.sideRecommendationRuns({

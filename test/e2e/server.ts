@@ -581,8 +581,8 @@ const chatService = createChatService({
   onAnswerComplete: (event) => void writeTermPages(event),
   // 回答完了の通知（#495）。E2E ではサーバの通知（osascript）は出さず、タブのブラウザ通知だけを確かめる
   onAnswerSaved: (event) => void notifyAnswer(event),
+  summarizeAnswer,
   onAnswerFinish: (event) => {
-    void summarizeAnswer(event);
     void workSummaries.refresh(event.chatId);
     void wikiThreadTitler.onAnswerFinish(event);
     void writePageQa(event);

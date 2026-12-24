@@ -302,8 +302,10 @@ export const createTestContext = (
     ...(summarizeAnswer === undefined
       ? {}
       : {
-          onAnswerFinish: (event) => {
-            summaryJobs.push(summarizeAnswer(event));
+          summarizeAnswer: (event) => {
+            const job = summarizeAnswer(event);
+            summaryJobs.push(job);
+            return job;
           },
         }),
   });

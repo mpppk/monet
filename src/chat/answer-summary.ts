@@ -13,7 +13,7 @@ import { toUserErrorMessage } from "./error-messages.ts";
 export const MAX_ANSWER_SUMMARY_LENGTH = 100;
 
 /** モデルに渡す回答の上限（文字数）。長い回答でも呼び出しを軽く保つ。 */
-const MAX_ANSWER_INPUT_LENGTH = 8000;
+export const MAX_ANSWER_INPUT_LENGTH = 8000;
 
 /** 要約に使うモデル（安く速いもの）。 */
 export const ANSWER_SUMMARY_MODEL = "haiku";

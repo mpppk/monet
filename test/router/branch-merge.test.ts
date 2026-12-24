@@ -644,3 +644,67 @@ test("ノート起点のサイドチャットは別スレッドのまま明示�
   expect(await receipts(other.id)).toHaveLength(0);
   expect(await receipts(independent.chatId)).toHaveLength(0);
 });
+
+test("表示専用の結論は通常の要約を再利用し、長い回答の末尾も読み、引き継ぎと分ける（#1130）", async () => {
+  const prompts: string[] = [];
+  const ctx = createTestContext({
+    query: createScriptedQuery(),
+    summarize: async () => "通常の回答要約です。",
+    summarizeBranch: async (prompt) => {
+      prompts.push(prompt);
+      return prompt.includes("回答全体を読み")
+        ? "末尾の結論です。"
+        : "引き継ぎ用の詳細です。";
+    },
+  });
+  const client = createRouterClient(router, { context: ctx.context });
+  const { id } = await client.chats.create({});
+  await send(client, id, "リリースの確認");
+  const fork = (await client.chats.get({ id })).messages.at(-1);
+  if (!fork) throw new Error("分岐点なし");
+  const branchId = crypto.randomUUID();
+  const message = userMessage(
+    `CIの失敗を調査してください。${"ログを確認しました。".repeat(910)}末尾で原因判明。`,
+  );
+  await client.chat.branch({
+    parentId: id,
+    messageId: fork.id,
+    branchId,
+    message,
+    selectBranch: false,
+    sideDelivery: true,
+  });
+  await drain(await client.chat.reconnect({ chatId: branchId }));
+  const results = async () =>
+    (await client.chats.get({ id })).messages.flatMap((m) => {
+      const data = branchSummaryOf(m.parts);
+      return data?.sideChat === "completed" ? [data] : [];
+    });
+  await waitFor(
+    async () =>
+      (await results())[0]?.preview?.state === "ready" &&
+      !(await results())[0]?.summaryState,
+  );
+  expect((await results())[0]).toMatchObject({
+    summary: "引き継ぎ用の詳細です。",
+    preview: { state: "ready", text: "末尾の結論です。" },
+  });
+  expect(prompts.find((p) => p.includes("回答全体を読み"))).toContain(
+    "末尾で原因判明。",
+  );
+  await send(
+    client,
+    branchId,
+    "調査中です。追加で確認しました。問題は解消しました。",
+  );
+  await waitFor(async () => (await results())[1]?.preview?.state === "ready");
+  expect((await results())[1]?.preview).toEqual({
+    state: "ready",
+    text: "通常の回答要約です。",
+  });
+  expect(prompts).toHaveLength(2);
+  await send(client, id, "続き");
+  const answer = (await historyOf(client, id)).at(-1);
+  expect(answer).toContain("引き継ぎ用の詳細です。");
+  expect(answer).not.toContain("末尾の結論です。");
+});
