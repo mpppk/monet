@@ -171,6 +171,7 @@ import {
   createTaskToolServers,
   describeTaskToolApproval,
 } from "./task/chat-tools.ts";
+import { createCosDelegations } from "./task/cos-delegations.ts";
 import {
   createLinkLabeler,
   fetchPageTitle,
@@ -777,6 +778,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       let submitThread: ReturnType<typeof createThreadSubmit>;
       const taskTools = createTaskToolServers({
+        cosDb: db,
         evaluationContext: () => routerContext,
         threads: { chats, submit: (request) => submitThread(request) },
         routines: routineRepository,
@@ -1513,6 +1515,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const cloudThreads = createCloudThreadRepository(db);
       cloudThreads.recover();
       const routerContext: RouterContext = {
+        cosDelegations: createCosDelegations(
+          db,
+          tasks,
+          submitThread,
+          taskCreation.mark,
+        ),
         cloudThreads: {
           repository: cloudThreads,
           send: createCloudSender(

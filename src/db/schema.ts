@@ -1607,3 +1607,37 @@ export const cloudThreadSends = sqliteTable(
       .where(sql`${table.status} = 'pending'`),
   ],
 );
+
+// 送信先が削除されても、同じ依頼を再送しないように ID を残す。
+export const cosDelegations = sqliteTable(
+  "cos_delegations",
+  {
+    id: text("id").primaryKey(),
+    sourceId: text("source_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    questionId: text("question_id").notNull(),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => environments.id, { onDelete: "cascade" }),
+    proposal: text("proposal", { mode: "json" })
+      .notNull()
+      .$type<import("../task/cos-delegations.ts").Proposal>(),
+    taskId: text("task_id"),
+    threadId: text("thread_id"),
+    chatId: text("chat_id"),
+    queued: integer("queued", { mode: "boolean" }),
+    error: text("error"),
+    dismissed: integer("dismissed", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("cos_proposal_idx").on(
+      table.sourceId,
+      table.questionId,
+      table.proposal,
+    ),
+  ],
+);

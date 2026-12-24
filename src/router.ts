@@ -188,6 +188,7 @@ import {
   type TaskUrlDraftStatus,
 } from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
+import type { createCosDelegations } from "./task/cos-delegations.ts";
 import {
   checklistItemBody,
   taskDescription,
@@ -232,6 +233,7 @@ import {
 export type RouterContext = {
   /** ループバックのサーバだけが許可する。 */
   localChrome?: boolean;
+  cosDelegations?: ReturnType<typeof createCosDelegations>;
   mobile?: MobileAccess;
   chats: ChatRepository;
   tasks: TaskRepository;
@@ -2306,6 +2308,28 @@ export const router = {
         } catch {
           return [];
         }
+      }),
+  },
+  cos: {
+    list: base
+      .input(chatId)
+      .handler(
+        ({ context, input }) => context.cosDelegations?.list(input.id) ?? [],
+      ),
+    act: base
+      .input(
+        chatId.extend({
+          requestId: z.string().uuid(),
+          dismiss: z.boolean().default(false),
+        }),
+      )
+      .handler(({ context, input }) => {
+        if (!context.cosDelegations) throw new ORPCError("SERVICE_UNAVAILABLE");
+        return context.cosDelegations.act(
+          input.id,
+          input.requestId,
+          input.dismiss,
+        );
       }),
   },
   environments: {

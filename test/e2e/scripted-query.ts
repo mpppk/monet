@@ -1567,6 +1567,18 @@ export const createScriptedQuery = (
         } else {
           yield* textMessage(["削除を中止しました。"], 0);
         }
+      } else if (text.includes("CoSの委任テスト")) {
+        for (const title of ["認証調査", "CI調査"])
+          await callTool("task", "propose_work", {
+            title,
+            new_task: title,
+            prompt: "原因を調査する",
+            background: "調査依頼",
+            sources: "議事録",
+            completion: "結果を報告",
+            exclusions: "実装",
+          });
+        yield* textMessage(["2件の作業を提案しました。"], 0);
       } else if (/ツールで(スレッドを移す|スレッドを一括で移す)/.test(text)) {
         // list_tasks・list_threads で探し、承認を求めてから移す（#494・#678）
         const name = /「(.+?)」/.exec(text)?.[1] ?? "";
