@@ -53,6 +53,7 @@ import {
   CLAUDE_WORK_PLAN_TOOLS,
   claudeWorkPlanOf,
 } from "../../chat/claude-work-plan.ts";
+import { isCos } from "../../chat/cos.ts";
 import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import { geminiHistory } from "../../chat/gemini-context.ts";
 import { geminiQuestionOf } from "../../chat/gemini-question.ts";
@@ -4163,6 +4164,7 @@ export const ChatView = ({
 
   const conversationActions: DropdownMenuItem[] = [
     ...(onChangeTask !== undefined &&
+    !isCos(liveChat) &&
     liveChat.managesTaskId === null &&
     liveChat.wikiPageId === null
       ? [
@@ -5100,7 +5102,7 @@ export const ChatView = ({
             onStop={onStop}
           />
           <div className="mx-auto mt-1.5 flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
-            {liveChat.taskId === null ? (
+            {liveChat.taskId === null && !isCos(liveChat) ? (
               <ThreadDirectoriesPopover
                 api={api}
                 chat={liveChat}

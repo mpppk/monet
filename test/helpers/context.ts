@@ -286,6 +286,10 @@ export const createTestContext = (
     onWikiBatchFinish: (batchId, messageId) =>
       wikiHistory.attachAnswer(batchId, messageId),
     wikiContext: createWikiContextBuilder(wiki, tasks),
+    unassignedEnvironmentOf: (id) => {
+      const found = environments.getEnvironment(id);
+      return Result.isSuccess(found) ? found.value : undefined;
+    },
     ...(options.taskContext === true
       ? { taskContext: createTaskContextBuilder(tasks, environments) }
       : {}),

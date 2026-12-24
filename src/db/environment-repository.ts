@@ -65,6 +65,7 @@ export const insertEnvironment = (
     name: string;
     directories: string[];
     description?: string;
+    cosInstructions?: string;
     wikiId?: string | null;
     id?: string;
   },
@@ -84,6 +85,7 @@ export const insertEnvironment = (
       wikiId,
       directories: input.directories,
       description: input.description ?? "",
+      cosInstructions: input.cosInstructions ?? "",
       createdAt: now,
       updatedAt: now,
     })
@@ -175,6 +177,7 @@ export const createEnvironmentRepository = (db: Db) => {
       name: string;
       directories: string[];
       description?: string;
+      cosInstructions?: string;
       wikiId?: string | null;
       id?: string;
     }): Result.Result<EnvironmentRow, WikiNotFoundError | DatabaseError> =>
@@ -200,6 +203,7 @@ export const createEnvironmentRepository = (db: Db) => {
         name?: string;
         directories?: string[];
         description?: string;
+        cosInstructions?: string;
         wikiId?: string | null;
         newWiki?: boolean;
       },
@@ -236,6 +240,9 @@ export const createEnvironmentRepository = (db: Db) => {
                 ...(input.directories === undefined
                   ? {}
                   : { directories: input.directories }),
+                ...(input.cosInstructions === undefined
+                  ? {}
+                  : { cosInstructions: input.cosInstructions }),
                 ...(input.description === undefined
                   ? {}
                   : { description: input.description }),
