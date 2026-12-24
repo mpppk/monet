@@ -423,11 +423,12 @@ export const createChatRecommendationRepository = (db: Db) => ({
         .where(
           and(
             eq(messages.chatId, chatId),
-            // 自動の開始・結果通知は、親の新しい発話ではない。候補IDと実行記録を保つ。
+            // 自動の開始・結果通知や AI 切替の記録は、親の新しい発話ではない。候補IDと実行記録を保つ。
             sql`not exists (
             select 1 from json_each(${messages.parts}) as part
-            where json_extract(part.value, '$.type') = 'data-branch-summary'
-              and json_extract(part.value, '$.data.sideChat') in ('started', 'completed')
+            where (json_extract(part.value, '$.type') = 'data-branch-summary'
+              and json_extract(part.value, '$.data.sideChat') in ('started', 'completed'))
+              or json_extract(part.value, '$.type') = 'data-agent-switch'
           )`,
           ),
         )
