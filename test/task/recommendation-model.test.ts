@@ -53,12 +53,14 @@ test("既定値は従来の Haiku。自動選択は各 AI の系列の最新版"
       ).toEqual(Result.succeed(expected ?? ""));
     }
   }
+  const basis = recommendationBasis("v1", "env", undefined);
+  expect(recommendationBasis("v2", "env", undefined)).not.toBe(basis);
   expect(
-    recommendationBasis("env", { agent: "claude-code", model: "haiku" }),
-  ).toBe("env");
+    recommendationBasis("v1", "env", { agent: "claude-code", model: "haiku" }),
+  ).toBe(basis);
   expect(
-    recommendationBasis("env", { agent: "copilot", model: "another" }),
-  ).not.toBe("env");
+    recommendationBasis("v1", "env", { agent: "copilot", model: "another" }),
+  ).not.toBe(basis);
 });
 test("モデルを指定でき、利用できない場合は別のモデルに切り替えない", () => {
   const config = { agent: "copilot" as const, model: "another" };

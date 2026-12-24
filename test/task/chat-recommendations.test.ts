@@ -800,9 +800,8 @@ describe("スレッドの推奨アクションの履歴（#508）", () => {
         model: "claude-sonnet-4-6",
       }),
     });
-    say("user", "終わり");
-    say("assistant", "了解です");
-    unwrap(serviceV2.get(chat.id));
+    // 入力が同じでも生成ルールの版が変われば再生成し、旧版の履歴も残す。
+    expect(unwrap(serviceV2.get(chat.id)).generating).toBe(true);
     await serviceV2.settled();
 
     const entries = unwrap(history.list({ kind: "chat", chatId: chat.id }));
