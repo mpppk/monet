@@ -24,6 +24,7 @@ import {
   canAnswerClarification,
   clarificationAnswerId,
 } from "./chat/clarification-questions.ts";
+import { cosChatId, isCos } from "./chat/cos.ts";
 import { supportsEvaluationReplay } from "./chat/evaluation-agents.ts";
 import { evaluationBundleSchema } from "./chat/evaluation-bundle.ts";
 import {
@@ -798,7 +799,7 @@ const tagTitle = z.string().trim().min(1).max(40);
 const tagDescription = z.string().trim().max(1000);
 
 /** クライアントに返す環境。 */
-export type EnvironmentDto = Pick<
+export type EnvironmentDto = { cosInstructions?: string } & Pick<
   EnvironmentSummary,
   | "id"
   | "name"
@@ -817,6 +818,7 @@ const toEnvironmentDto = (row: EnvironmentSummary): EnvironmentDto => ({
   directories: row.directories,
   description: row.description,
   taskCount: row.taskCount,
+  cosInstructions: row.cosInstructions,
 });
 
 /** 環境の入力。ディレクトリは 1 つ以上（先頭が作業ディレクトリ）。 */
@@ -2307,6 +2309,29 @@ export const router = {
       }),
   },
   environments: {
+    openCos: base
+      .input(z.object({ id: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        const environment = await unwrapForOrpc(
+          context.environments.getEnvironment(input.id),
+          ERROR_CODES,
+        );
+        const defaults = await unwrapForOrpc(
+          context.preferences.agentDefaults(),
+          ERROR_CODES,
+        );
+        return toChatDto(
+          await unwrapForOrpc(
+            context.chats.openCos({
+              ...defaults,
+              id: cosChatId(environment.id),
+              environmentId: environment.id,
+              cwd: environment.directories[0] ?? context.cwd,
+            }),
+            ERROR_CODES,
+          ),
+        );
+      }),
     /** 環境（作った順）と、参照する Wiki の名前・タスクの数。 */
     list: base.handler(async ({ context }) =>
       (
@@ -2326,6 +2351,7 @@ export const router = {
           name: environmentName,
           directories: directoriesInput,
           description: environmentDescription.optional(),
+          cosInstructions: environmentDescription.optional(),
           /** null なら Wiki を使わない（#232）。 */
           wikiId: z.string().min(1).nullable().optional(),
         }),
@@ -2338,6 +2364,9 @@ export const router = {
               context.environments.createEnvironment({
                 name: input.name,
                 directories,
+                ...(input.cosInstructions === undefined
+                  ? {}
+                  : { cosInstructions: input.cosInstructions }),
                 ...(input.description === undefined
                   ? {}
                   : { description: input.description }),
@@ -2360,6 +2389,7 @@ export const router = {
           name: environmentName.optional(),
           directories: directoriesInput.optional(),
           description: environmentDescription.optional(),
+          cosInstructions: environmentDescription.optional(),
           /** null なら Wiki を使わなくする（#232）。 */
           wikiId: z.string().min(1).nullable().optional(),
           /** 環境と同じ名前の Wiki を新しく作って使う。wikiId と同時には指定しない。 */
@@ -2376,6 +2406,9 @@ export const router = {
               context.environments.updateEnvironment(input.id, {
                 ...(input.name === undefined ? {} : { name: input.name }),
                 ...(directories === undefined ? {} : { directories }),
+                ...(input.cosInstructions === undefined
+                  ? {}
+                  : { cosInstructions: input.cosInstructions }),
                 ...(input.description === undefined
                   ? {}
                   : { description: input.description }),
@@ -4849,6 +4882,10 @@ export const router = {
       .handler(async ({ context, input }) => {
         const row = context.chats.getChatRow(input.id);
         if (Result.isFailure(row)) throw toOrpcError(row.error, ERROR_CODES);
+        if (isCos(row.value))
+          throw new ORPCError("BAD_REQUEST", {
+            message: "CoSの環境は変更できません。",
+          });
         if (row.value.taskId !== null) {
           throw new ORPCError("BAD_REQUEST", {
             message: "タスクに所属するスレッドは、タスクの環境を使います。",
@@ -4898,6 +4935,10 @@ export const router = {
               Result.andThen(() => context.chats.getChat(input.id)),
               // 分岐元と分岐先は同じタスクに属する（スレッドごと移す）
               Result.andThen(({ chat }) => {
+                if (isCos(chat))
+                  throw new ORPCError("BAD_REQUEST", {
+                    message: "CoSはタスクに移動できません。",
+                  });
                 if (
                   input.fromUnassigned === true &&
                   (input.taskId === null ||

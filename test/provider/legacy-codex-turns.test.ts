@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
+import { AGENT_SWITCH_PART } from "../../src/chat/agent-switch.ts";
+import { BRANCH_SUMMARY_PART } from "../../src/chat/branch-summary.ts";
 import type { MessageRow } from "../../src/db/schema.ts";
-import { legacyCodexAnchors } from "../../src/provider/codex/legacy-turns.ts";
+import {
+  hasRecoverableCodexAnchor,
+  legacyCodexAnchors,
+} from "../../src/provider/codex/legacy-turns.ts";
 
 const message = (
   id: string,
@@ -50,4 +55,71 @@ test("保存済みの Codex 会話で双方の候補が一意の回答だけを�
       "thread-1",
     ).size,
   ).toBe(0);
+});
+
+test("hasRecoverableCodexAnchor はサイドチャット記録や失敗・中断・AI切替を除外する", () => {
+  const withSdkUuid: MessageRow = {
+    ...message("a1", "assistant", "完了した回答"),
+    sdkUuid: "turn-1",
+  };
+  const sideReceipt: MessageRow = {
+    ...message("r1", "assistant", ""),
+    parts: [
+      {
+        type: BRANCH_SUMMARY_PART,
+        data: {
+          sideChat: "completed",
+          summary: "サイド結果",
+          sourceChatId: "side-1",
+          sourceLabel: "サイド",
+          fromMessageId: "sq1",
+          untilMessageId: "sa1",
+          questionCount: 1,
+        },
+      },
+    ],
+  };
+  const agentSwitch: MessageRow = {
+    ...message("sw1", "assistant", ""),
+    parts: [
+      {
+        type: AGENT_SWITCH_PART,
+        data: {
+          from: {
+            agent: "codex",
+            model: "gpt-test",
+            effort: null,
+            sessionId: "t1",
+            forkSessionId: null,
+          },
+          to: "copilot",
+        },
+      },
+    ],
+  };
+  const failed: MessageRow = {
+    ...message("a2", "assistant", "失敗途中の本文"),
+    metadata: { failed: true },
+  };
+  const aborted: MessageRow = {
+    ...message("a3", "assistant", "中断途中の本文"),
+    metadata: { aborted: true },
+  };
+  expect(
+    hasRecoverableCodexAnchor([
+      message("q1", "user", "質問"),
+      withSdkUuid,
+      sideReceipt,
+      agentSwitch,
+      failed,
+      aborted,
+    ]),
+  ).toBe(false);
+  expect(
+    hasRecoverableCodexAnchor([
+      message("q1", "user", "質問"),
+      withSdkUuid,
+      message("a-legacy", "assistant", "旧バージョンの回答"),
+    ]),
+  ).toBe(true);
 });

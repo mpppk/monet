@@ -693,7 +693,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
         ): Promise<"accept" | "decline"> => {
           if (settings.canUseTool === undefined) return "decline";
           const result = await settings.canUseTool(toolName, input, {
-            signal: signal ?? new AbortController().signal,
+            signal: requestSignal,
             toolUseID,
             ...(description === undefined ? {} : { description }),
           } as Parameters<CanUseTool>[2]);

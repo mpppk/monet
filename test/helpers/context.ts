@@ -38,6 +38,10 @@ import {
   createAutoTagger,
   environmentOfTask,
 } from "../../src/task/auto-tags.ts";
+import {
+  createChatRecommendationRepository,
+  createChatRecommendationService,
+} from "../../src/task/chat-recommendations.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
@@ -137,6 +141,13 @@ export const createTestContext = (
     generateThreadTitle?: (prompt: string) => Promise<string>;
     /** タスクの推奨アクションのモデル呼び出し（#437・#483）。省略すると推奨アクションを使わない。 */
     recommend?: (prompt: string) => Promise<string>;
+    /** スレッドの推奨アクションのモデル呼び出し。省略するとスレッドの推奨アクションを使わない。 */
+    recommendChat?: (prompt: string) => Promise<string>;
+    /** プロバイダーごとの LanguageModel を差し替える。 */
+    languageModel?: Parameters<typeof createChatService>[0]["languageModel"];
+    readLegacyCodexTurns?: Parameters<
+      typeof createChatService
+    >[0]["readLegacyCodexTurns"];
     /** macOS でスリープ防止設定がオフのとき true（#848）。 */
     shouldSuggestPreventIdleSleep?: () => boolean;
     /** streamText のエラーログ出力（#848）。 */
@@ -229,32 +240,37 @@ export const createTestContext = (
     approvals,
     onAnswerUsage: usageRecorder.recordAnswer,
     sessionReader: options.sessionReader ?? sessions.reader,
+    ...(options.readLegacyCodexTurns === undefined
+      ? {}
+      : { readLegacyCodexTurns: options.readLegacyCodexTurns }),
     // Codex の会話も、差し替えた query() で答える（AI ごとの違いは provider のテストで確かめる）
-    languageModel: (
-      modelId,
-      {
-        canUseTool,
-        mcpServers,
-        onContextUsage,
-        onSubagentEvent,
-        steering,
-        appendSystemPrompt,
-      },
-    ) =>
-      createClaudeCode({
-        cwd: "/work",
-        query,
-        canUseTool,
-        onRateLimit,
-        ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
-        ...(mcpServers === undefined ? {} : { mcpServers }),
-        ...(onSubagentEvent === undefined ? {} : { onSubagentEvent }),
-        ...(steering === undefined ? {} : { steering }),
-        // 入力を開けておく形になるので、使うテストだけで有効にする（#245）
-        ...(options.contextUsage === true && onContextUsage !== undefined
-          ? { onContextUsage }
-          : {}),
-      })(modelId),
+    languageModel:
+      options.languageModel ??
+      ((
+        modelId,
+        {
+          canUseTool,
+          mcpServers,
+          onContextUsage,
+          onSubagentEvent,
+          steering,
+          appendSystemPrompt,
+        },
+      ) =>
+        createClaudeCode({
+          cwd: "/work",
+          query,
+          canUseTool,
+          onRateLimit,
+          ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
+          ...(mcpServers === undefined ? {} : { mcpServers }),
+          ...(onSubagentEvent === undefined ? {} : { onSubagentEvent }),
+          ...(steering === undefined ? {} : { steering }),
+          // 入力を開けておく形になるので、使うテストだけで有効にする（#245）
+          ...(options.contextUsage === true && onContextUsage !== undefined
+            ? { onContextUsage }
+            : {}),
+        })(modelId)),
     taskTools: createTaskToolServers({
       tasks,
       environments,
@@ -270,6 +286,10 @@ export const createTestContext = (
     onWikiBatchFinish: (batchId, messageId) =>
       wikiHistory.attachAnswer(batchId, messageId),
     wikiContext: createWikiContextBuilder(wiki, tasks),
+    unassignedEnvironmentOf: (id) => {
+      const found = environments.getEnvironment(id);
+      return Result.isSuccess(found) ? found.value : undefined;
+    },
     ...(options.taskContext === true
       ? { taskContext: createTaskContextBuilder(tasks, environments) }
       : {}),
@@ -302,8 +322,10 @@ export const createTestContext = (
     ...(summarizeAnswer === undefined
       ? {}
       : {
-          onAnswerFinish: (event) => {
-            summaryJobs.push(summarizeAnswer(event));
+          summarizeAnswer: (event) => {
+            const job = summarizeAnswer(event);
+            summaryJobs.push(job);
+            return job;
           },
         }),
   });
@@ -397,6 +419,17 @@ export const createTestContext = (
             tasks,
             repository: createRecommendationRepository(opened.value.db),
             generate: options.recommend,
+            onError: () => {},
+          }),
+        }),
+    ...(options.recommendChat === undefined
+      ? {}
+      : {
+          chatRecommendations: createChatRecommendationService({
+            chats,
+            tasks,
+            repository: createChatRecommendationRepository(opened.value.db),
+            generate: options.recommendChat,
             onError: () => {},
           }),
         }),

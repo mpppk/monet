@@ -42,6 +42,7 @@ import {
 } from "react";
 import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
+import { isCos } from "../chat/cos.ts";
 import { isLoopbackHost } from "../chrome-link.ts";
 import type { TaskWikiMode } from "../db/schema.ts";
 import type {
@@ -1406,6 +1407,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       : chats.find((chat) => chat.id === moveChatId);
   const movingChat =
     moveChat !== undefined &&
+    !isCos(moveChat) &&
     moveChat.managesTaskId === null &&
     moveChat.wikiPageId === null
       ? moveChat
@@ -1761,6 +1763,45 @@ export const App = ({ api }: { api: ApiClient }) => {
         : []),
     ];
   })();
+  const openCos = async (id: string) => {
+    try {
+      const chat = await api.environments.openCos({ id });
+      await refreshChats();
+      select(chat.id);
+    } catch {
+      setAgentDefaultsNotice({
+        tone: "error",
+        text: "CoSを開けませんでした。環境を確認してください。",
+      });
+    }
+  };
+  const cosEnvironment = selectedChat
+    ? environmentOf(selectedChat)
+    : environments.find((e) => e.id === task?.environmentId);
+  const cosCommand: CommandItem = {
+    id: "open-cos",
+    run: () => {},
+    label: "CoSを開く",
+    keywords: ["chief of staff", "環境", "窓口"],
+    icon: <Sparkles />,
+    ...(cosEnvironment
+      ? {
+          detail: cosEnvironment.name,
+          run: () => void openCos(cosEnvironment.id),
+        }
+      : {
+          submenu: {
+            placeholder: "環境を選択",
+            items: environments.map((e) => ({
+              id: `cos:${e.id}`,
+              keywords: ["CoS"],
+              label: e.name,
+              icon: <Sparkles />,
+              run: () => void openCos(e.id),
+            })),
+          },
+        }),
+  };
   const commands: CommandItem[] = [
     ...(palette.chatPopouts ?? []).map((target) => ({
       id: `popout:${target.id}`,
@@ -1902,6 +1943,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       icon: <LayoutList />,
       run: () => navigate(TASK_LIST_PATH),
     },
+    ...(environments.length ? [cosCommand] : []),
     ...taskWikiCommands,
     {
       id: "new-task",
@@ -2011,7 +2053,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       onChoose: (next) => void chooseAgentDefaults(next),
     }),
     // 開いているスレッドの所属タスクを変える（#476）。タスク管理スレッドでは出さない
-    ...(isManagerThread
+    ...(isManagerThread || (moveChat && isCos(moveChat))
       ? []
       : [
           {
@@ -2517,6 +2559,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onOpenTagSettings={() => setTagsOpen(true)}
                   onOpenUsage={() => setUsageOpen(true)}
                   onOpenRecommendationFeedback={() => openFeedbackList()}
+                  onOpenCos={openCos}
                   onOpenEvaluationCases={openEvaluation}
                   evaluation={
                     evaluationList && {

@@ -249,6 +249,23 @@ export const createChatRepository = (db: Db) => {
   };
 
   return {
+    openCos: (
+      input: Parameters<typeof newChatValues>[0] & {
+        id: string;
+        environmentId: string;
+      },
+    ): Result.Result<ChatRow, DatabaseError> =>
+      run(() =>
+        db
+          .insert(chats)
+          .values(newChatValues({ ...input, title: "CoS" }))
+          .onConflictDoUpdate({
+            target: chats.id,
+            set: { archivedAt: null, branchArchivedAt: null },
+          })
+          .returning()
+          .get(),
+      ),
     createChat: (
       input: Omit<Parameters<typeof newChatValues>[0], "wikiPageId">,
     ): Result.Result<ChatRow, DatabaseError> =>
@@ -822,7 +839,12 @@ export const createChatRepository = (db: Db) => {
               .from(tasks)
               .where(and(eq(tasks.id, taskId), isNull(tasks.archivedAt)))
               .get();
-            if (target === undefined || groupIds.length === 0) return false;
+            if (
+              target === undefined ||
+              groupIds.length === 0 ||
+              groupIds.some((id) => id.startsWith("cos-"))
+            )
+              return false;
             const groups = tx
               .select({
                 id: chats.groupId,
@@ -1204,6 +1226,37 @@ export const createChatRepository = (db: Db) => {
           )
           .orderBy(asc(messages.createdAt))
           .all(),
+      ),
+
+    pendingSidePreviews: () =>
+      run(() =>
+        db
+          .select({ id: messages.id, chatId: messages.chatId })
+          .from(messages)
+          .where(
+            and(
+              sql`${messages.id} glob 'side-receipt-*'`,
+              sql`json_extract(${messages.parts}, '$[0].data.preview.state') = 'pending'`,
+            ),
+          )
+          .all(),
+      ),
+
+    finishSidePreview: (chatId: string, id: string, text: string | undefined) =>
+      run(() =>
+        db
+          .update(messages)
+          .set({
+            parts: sql`json_set(${messages.parts}, '$[0].data.preview', json(${JSON.stringify(text ? { state: "ready", text } : { state: "failed" })}))`,
+          })
+          .where(
+            and(
+              eq(messages.chatId, chatId),
+              eq(messages.id, id),
+              sql`json_extract(${messages.parts}, '$[0].data.preview.state') = 'pending'`,
+            ),
+          )
+          .run(),
       ),
 
     // 要約中の除外設定の変更を残し、削除済みのカードは復活させない。

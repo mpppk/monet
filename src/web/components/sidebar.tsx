@@ -44,6 +44,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { cosChatId } from "../../chat/cos.ts";
 import { cloudThreadDisplayName } from "../../claude/cloud-thread.ts";
 import type {
   SnoozeExpiry,
@@ -651,6 +652,7 @@ export const Sidebar = ({
   onOpenTagSettings,
   onOpenUsage,
   onOpenRecommendationFeedback,
+  onOpenCos,
   onOpenEvaluationCases,
   onSearch,
   onOpenSearchHit,
@@ -755,6 +757,7 @@ export const Sidebar = ({
   onOpenUsage: () => void;
   /** 推奨アクションのフィードバック一覧を開く（#611）。 */
   onOpenRecommendationFeedback?: () => void;
+  onOpenCos: (id: string) => void;
   onOpenEvaluationCases: (environmentId: string | null) => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
@@ -2251,6 +2254,25 @@ export const Sidebar = ({
                           </>
                         }
                       />
+                      {open && (
+                        <button
+                          type="button"
+                          aria-label={`環境「${environment.name}」のCoSを開く`}
+                          aria-current={
+                            selectedId === cosChatId(environment.id)
+                              ? "page"
+                              : undefined
+                          }
+                          className="flex w-full items-center gap-1.5 rounded-md py-1 pl-9 text-sm hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium"
+                          onClick={() => onOpenCos(environment.id)}
+                        >
+                          <MessagesSquare
+                            aria-hidden
+                            className="size-4 text-muted-foreground"
+                          />
+                          CoS
+                        </button>
+                      )}
                       {open &&
                         (members.length === 0 ? (
                           <p

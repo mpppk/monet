@@ -85,9 +85,9 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
     .getByRole("region", { name: "サイドチャットの結果" })
     .first();
   await expect(result).toContainText(`了解: ${insertPrompt}`);
-  await expect(
-    result.getByText("開始記録の設定", { exact: true }),
-  ).toBeVisible();
+  await expect(result.getByText("開始記録の設定", { exact: true })).toHaveCount(
+    0,
+  );
   const toggle = result.getByRole("switch", {
     name: "AIのコンテキストに含める",
   });
@@ -184,23 +184,7 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   await page.goto(`${pathForChat(parent.id)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
   const startDetails = main.getByText("開始記録の設定", { exact: true });
-  await startDetails.click();
-  const started = main.getByRole("region", {
-    name: "サイドチャットで実行を開始",
-  });
-  const startToggle = started.getByRole("switch", {
-    name: "AIのコンテキストに含める",
-  });
-  await expect(startToggle).toHaveAttribute("aria-checked", "true");
-  await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-checked", "false");
-  await expect(
-    started.getByRole("button", { name: "サイドチャットを開く" }),
-  ).toBeVisible();
-  await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-checked", "true");
-  await startToggle.click();
-  await expect(startToggle).toHaveAttribute("aria-checked", "false");
+  await expect(startDetails).toHaveCount(0);
   const excluded = main
     .getByRole("region", { name: "サイドチャットの結果" })
     .filter({
@@ -228,20 +212,23 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   );
   await page.reload();
   await expect(included).toBeVisible();
-  await startDetails.click();
-  await expect(startToggle).toHaveAttribute("aria-checked", "false");
+  await expect(startDetails).toHaveCount(0);
   await drain(
     await api.chat.send({ chatId: parent.id, message: question("親の続き") }),
   );
   await page.reload();
-  await startDetails.click();
-  await expect(excluded).toContainText(
+  const statusOf = async (card: typeof excluded, text: string) => {
+    await card.getByRole("switch").focus();
+    await expect(
+      page.getByRole("tooltip").filter({ hasText: text }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  };
+  await statusOf(
+    excluded,
     "AIに渡していません。コンテキストから除外しています。",
   );
-  await expect(started).toContainText(
-    "AIに渡していません。コンテキストから除外しています。",
-  );
-  await expect(included).toContainText("AI に渡しました。");
+  await statusOf(included, "AI に渡しました。");
   await included
     .getByRole("switch", { name: "AIのコンテキストに含める" })
     .first()
@@ -250,7 +237,8 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
     "AIに渡した内容を取り消すには、手前から分岐してください。",
   );
   await page.reload();
-  await expect(excluded).toContainText(
+  await statusOf(
+    excluded,
     "AIに渡していません。コンテキストから除外しています。",
   );
   await expect(included).toContainText(
@@ -330,7 +318,7 @@ test("失敗したサイドチャットの推奨アクションを呼び出し�
     main
       .getByRole("region", { name: "サイドチャットの結果" })
       .getByText("開始記録の設定", { exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(retry).toHaveCount(0);
   const latest = (
     await api.chats.sideRecommendationRuns({
@@ -514,4 +502,58 @@ test("子サイドの推奨アクションは親に実行結果を返し、元�
   ).toBeVisible();
   await expect(page).toHaveURL(mainPath);
   await page.screenshot({ path: info.outputPath("child-recommendation.png") });
+});
+
+test("AI を切り替えた直後でも直前の分岐可能な回答から推奨アクションをサイドチャットで実行できる (#1025)", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const name = "AI切替後のサイド実行";
+  const task = await api.tasks.create({ name });
+  const { chatId } = await api.chats.start({
+    taskId: task.id,
+    chatId: randomUUID(),
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "切替前の相談" }],
+    },
+  });
+  await page.goto(`${baseURL}${pathForChat(chatId)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const section = main.getByRole("region", { name: "推奨アクション" });
+  const actionTitle = `${name} の続きを進める`;
+  await expect(
+    section.getByRole("button", { name: `「${actionTitle}」の実行方法` }),
+  ).toBeVisible();
+  // AI を Codex に切り替えて data-agent-switch を末尾に記録してもサイド実行が有効なまま
+  const openComposer = main.getByTestId("open-composer");
+  if (await openComposer.isVisible()) await openComposer.click();
+  const agent = main.getByRole("combobox", { name: "AI" });
+  await agent.selectOption("codex");
+  const dialog = page.getByRole("dialog", { name: "Codex に切り替える" });
+  if (await dialog.isVisible().catch(() => false)) {
+    await dialog
+      .getByRole("button", { name: "切り替える", exact: true })
+      .click();
+  }
+  await expect(main.getByText("Codex に切り替えました")).toBeVisible();
+  await expect(agent).toHaveValue("codex");
+  await section
+    .getByRole("button", { name: `「${actionTitle}」の実行方法` })
+    .click();
+  const sideRunItem = section.getByRole("menuitem", {
+    name: /サイドチャットで実行/,
+  });
+  await expect(sideRunItem).toBeEnabled();
+  await sideRunItem.click();
+  await expect(
+    section.getByRole("button", { name: `「${actionTitle}」: 完了` }),
+  ).toBeVisible();
 });

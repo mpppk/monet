@@ -65,16 +65,18 @@ export const resolveRecommendationModel = (
       );
 };
 
-// 既定の Haiku は更新前のキャッシュも使えるようにする。
 export type RecommendationModelStatus =
   | { agent: AgentId; model: string; error?: undefined }
   | { error: string };
+/** 通常の候補は生成ルールが変わったときも作り直す。モデル指定なしは既定の Haiku と同じ。 */
 export const recommendationBasis = (
+  promptVersion: string | null,
   environment: string,
   model: RecommendationModelStatus | undefined,
 ) =>
-  !model ||
-  model.error !== undefined ||
-  (model.agent === "claude-code" && model.model === "haiku")
-    ? environment
-    : JSON.stringify([environment, model.agent, model.model]);
+  JSON.stringify([
+    promptVersion,
+    environment,
+    model && model.error === undefined ? model.agent : "claude-code",
+    model && model.error === undefined ? model.model : "haiku",
+  ]);
