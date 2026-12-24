@@ -142,6 +142,7 @@ export const environments = sqliteTable("environments", {
    * 環境の目的や扱うテーマ（任意）。回答からの用語ページの自動作成で、
    * Wiki に残す価値のある語を選ぶのに使う（#160）。
    */
+  cosInstructions: text("cos_instructions").notNull().default(""),
   description: text("description").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()

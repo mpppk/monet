@@ -16,6 +16,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import * as z from "zod";
+import { isCos } from "../chat/cos.ts";
 import type { ThreadWorkSummaries } from "../chat/thread-work-summary.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
 import { TaskNotFoundError } from "../db/task-repository.ts";
@@ -256,6 +257,7 @@ export const createMoveThreadHandler =
       const name = threadName(chat.title);
       if (chat.wikiPageId !== null)
         return moveFail("Wiki ページの会話は、ほかのタスクに移せません。");
+      if (isCos(chat)) return moveFail("CoSはタスクに移動できません。");
       if (chat.managesTaskId !== null)
         return moveFail("タスク管理スレッドは、ほかのタスクに移せません。");
       if (chat.taskId === task.id) {

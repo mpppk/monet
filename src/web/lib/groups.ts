@@ -1,3 +1,4 @@
+import { isCos } from "../../chat/cos.ts";
 import type { ChatDto } from "../../router.ts";
 
 /** サイドバーに 1 行で出すスレッド（会話のまとまり、#76）。 */
@@ -35,7 +36,9 @@ export const listedChats = (
 ): ChatDto[] =>
   chats.filter(
     (chat) =>
-      !isTaskManagerChat(chat) && (!isBlankChat(chat) || chat.id === openId),
+      !isCos(chat) &&
+      !isTaskManagerChat(chat) &&
+      (!isBlankChat(chat) || chat.id === openId),
   );
 
 const STATUS_PRIORITY: ChatDto["status"][] = [

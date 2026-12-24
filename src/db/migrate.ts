@@ -206,7 +206,6 @@ import evaluators from "./migrations/0075_evaluators.sql" with { type: "text" };
 import proposals from "./migrations/0076_case_proposals.sql" with {
   type: "text",
 };
-
 import relationGraphs from "./migrations/0077_note_relation_graphs.sql" with {
   type: "text",
 };
@@ -220,10 +219,10 @@ import visualizationResources from "./migrations/0080_visualization_resources.sq
 import cloudThreads from "./migrations/0081_cloud_threads.sql" with {
   type: "text",
 };
-
 import evaluationFolders from "./migrations/0082_evaluation_folders.sql" with {
   type: "text",
 };
+import cos from "./migrations/0083_cos.sql" with { type: "text" };
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -325,6 +324,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0080_visualization_resources", sql: visualizationResources },
   { name: "0081_cloud_threads", sql: cloudThreads },
   { name: "0082_evaluation_folders", sql: evaluationFolders },
+  { name: "0083_cos", sql: cos },
 ];
 
 /**

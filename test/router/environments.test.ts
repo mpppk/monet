@@ -384,3 +384,49 @@ describe("environments", () => {
     });
   });
 });
+
+test("同じ環境で同時に開いたCoSは1本で、環境の追加指示と作業場所を反映する（#1134）", async () => {
+  const { client, calls } = await setup();
+  const a = await client.environments.create({
+    name: "a",
+    directories: [repo, docs],
+    cosInstructions: "最初の指示",
+  });
+  const b = await client.environments.create({
+    name: "b",
+    directories: [docs],
+  });
+  const [first, second, other] = await Promise.all(
+    [a, a, b].map(({ id }) => client.environments.openCos({ id })),
+  );
+  expect(first?.id).toBe(second?.id);
+  expect(first?.id).not.toBe(other?.id);
+  if (!first) throw Error("CoS がありません");
+  expect(first.environmentId).toBe(a.id);
+  await client.environments.update({
+    id: a.id,
+    cosInstructions: "変更後の指示",
+  });
+  await drain(
+    await client.chat.send({ chatId: first.id, message: message("状況は？") }),
+  );
+  expect(calls[0]?.options?.cwd).toBe(repo);
+  expect(calls[0]?.options?.additionalDirectories).toEqual([docs]);
+  const blocks = [];
+  const prompt = calls[0]?.prompt;
+  for await (const item of prompt as AsyncIterable<{
+    message: { content: { text: string }[] };
+  }>)
+    blocks.push(...item.message.content);
+  expect(blocks[0]?.text).toContain("変更後の指示");
+  await expect(
+    client.chats.setEnvironment({ id: first.id, environmentId: b.id }),
+  ).rejects.toThrow("CoS");
+  const task = await client.tasks.create({
+    name: "別タスク",
+    environmentId: b.id,
+  });
+  await expect(
+    client.chats.setTask({ id: first.id, taskId: task.id }),
+  ).rejects.toThrow("CoS");
+});

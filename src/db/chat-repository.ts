@@ -249,6 +249,23 @@ export const createChatRepository = (db: Db) => {
   };
 
   return {
+    openCos: (
+      input: Parameters<typeof newChatValues>[0] & {
+        id: string;
+        environmentId: string;
+      },
+    ): Result.Result<ChatRow, DatabaseError> =>
+      run(() =>
+        db
+          .insert(chats)
+          .values(newChatValues({ ...input, title: "CoS" }))
+          .onConflictDoUpdate({
+            target: chats.id,
+            set: { archivedAt: null, branchArchivedAt: null },
+          })
+          .returning()
+          .get(),
+      ),
     createChat: (
       input: Omit<Parameters<typeof newChatValues>[0], "wikiPageId">,
     ): Result.Result<ChatRow, DatabaseError> =>
@@ -822,7 +839,12 @@ export const createChatRepository = (db: Db) => {
               .from(tasks)
               .where(and(eq(tasks.id, taskId), isNull(tasks.archivedAt)))
               .get();
-            if (target === undefined || groupIds.length === 0) return false;
+            if (
+              target === undefined ||
+              groupIds.length === 0 ||
+              groupIds.some((id) => id.startsWith("cos-"))
+            )
+              return false;
             const groups = tx
               .select({
                 id: chats.groupId,

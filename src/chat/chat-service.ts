@@ -18,6 +18,7 @@ import {
   type UIMessageChunk,
   type UserContent,
 } from "ai";
+import { cosInstructions, isCos } from "../chat/cos.ts";
 import { isOnSessionChain, type SessionReader } from "../claude/sessions.ts";
 import { teleportHistory } from "../claude/teleport.ts";
 import type {
@@ -479,7 +480,9 @@ export const createChatService = (deps: {
   wikiContext?: WikiContextBuilder;
   unassignedEnvironmentOf?: (
     id: string,
-  ) => { directories: string[]; wikiId: string | null } | undefined;
+  ) =>
+    | { directories: string[]; wikiId: string | null; cosInstructions?: string }
+    | undefined;
   /**
    * タスクの会話で、タスクと環境の保存情報を参照情報にする（#186）。
    * 生成を始めるたびに、その時点で会話が属するタスクから読み直す。
@@ -872,6 +875,7 @@ export const createChatService = (deps: {
   };
 
   const startGeneration = (params: {
+    cosEnvironmentId?: string | null;
     chatId: string;
     /** 会話に使う AI（#265）。省くと Claude Code。 */
     agent?: AgentId;
@@ -1076,7 +1080,17 @@ export const createChatService = (deps: {
               : deps.taskContext?.(params.taskId);
           const context = slashCommand
             ? ""
-            : [resume.handoff?.text, taskContext, params.context?.text]
+            : [
+                resume.handoff?.text,
+                params.cosEnvironmentId
+                  ? cosInstructions(
+                      deps.unassignedEnvironmentOf?.(params.cosEnvironmentId)
+                        ?.cosInstructions,
+                    )
+                  : undefined,
+                taskContext,
+                params.context?.text,
+              ]
                 .filter((text) => text !== undefined && text.trim() !== "")
                 .join("\n\n");
           const subagents = new SubagentTracker();
@@ -1596,6 +1610,7 @@ export const createChatService = (deps: {
       // 分岐した会話の最初の送信で、分岐点から再開できなければ、引き継いだ履歴で始める（#724）
       resumeFallback: { history: messages },
       content: toUserContent(parts),
+      cosEnvironmentId: isCos(chat) ? chat.environmentId : null,
       taskId: chat.taskId,
       wikiPageId: chat.wikiPageId,
       ...workspaceOf(chat),
@@ -2079,6 +2094,7 @@ export const createChatService = (deps: {
               ? handoffHistory(prior)
               : undefined,
           content: toUserContent(userMessage.parts),
+          cosEnvironmentId: isCos(chat) ? chat.environmentId : null,
           taskId: chat.taskId,
           wikiPageId: chat.wikiPageId,
           ...workspaceOf(chat),
@@ -2307,6 +2323,7 @@ export const createChatService = (deps: {
         ? {}
         : { resumeSessionAt: target.assistantUuid }),
       forkSession: true,
+      cosEnvironmentId: isCos(chat) ? chat.environmentId : null,
       taskId: chat.taskId,
       wikiPageId: chat.wikiPageId,
       ...workspaceOf(chat),

@@ -14,6 +14,7 @@ export type EnvironmentInput = {
   directories: string[];
   /** 環境の目的や扱うテーマ（空欄でもよい）。 */
   description: string;
+  cosInstructions?: string;
   wikiId?: string | null;
   newWiki?: boolean;
 };
@@ -262,6 +263,7 @@ const EnvironmentFormDialog = ({
 }) => {
   const [name, setName] = useState("");
   const [directories, setDirectories] = useState<string[]>([]);
+  const [cosInstructions, setCosInstructions] = useState("");
   const [description, setDescription] = useState("");
   const [wikiMode, setWikiMode] = useState<WikiMode>("new");
   const [wikiId, setWikiId] = useState("");
@@ -279,6 +281,7 @@ const EnvironmentFormDialog = ({
           (defaultDirectory === undefined ? [] : [defaultDirectory]),
       );
       setDescription(environment?.description ?? "");
+      setCosInstructions(environment?.cosInstructions ?? "");
       setWikiMode(
         environment === undefined
           ? "new"
@@ -322,6 +325,7 @@ const EnvironmentFormDialog = ({
         name: name.trim(),
         directories,
         description: description.trim(),
+        cosInstructions: cosInstructions.trim(),
         ...wikiInput(),
         ...(renamingWiki ? { wikiName: wikiName.trim() } : {}),
       });
@@ -373,6 +377,20 @@ const EnvironmentFormDialog = ({
             onChange={(event) => setDescription(event.target.value)}
           />
         </div>
+        <details className="text-sm">
+          <summary className="cursor-pointer font-medium">
+            CoS の追加指示（任意）
+          </summary>
+          <textarea
+            className="mt-2 w-full resize-y rounded-md border bg-background px-3 py-2"
+            aria-label="CoS の追加指示"
+            placeholder="例: 期限が近い仕事を優先し、判断が必要な点を先に報告する"
+            maxLength={2000}
+            rows={3}
+            value={cosInstructions}
+            onChange={(e) => setCosInstructions(e.target.value)}
+          />
+        </details>
         <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-sm">
           <legend className="mb-1 font-medium">
             <span className="flex items-center gap-1.5">
