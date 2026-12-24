@@ -352,3 +352,53 @@ test("生成中のサイドから完了済み回答を起点に子へ送信で�
   });
   await stop.click();
 });
+
+test("生成中のノート起点サイドチャットを閉じても親に結果カードが自動反映される (#1025)", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  const task = await rpc(page, "tasks/create", {
+    name: "閉じたノート結果確認",
+  });
+  await rpc(page, "wiki/create", {
+    taskId: task.id,
+    title: "非同期確認ノート",
+    aliases: [],
+    body: "資料本文",
+  });
+  const parent = await rpc(page, "chats/create", { taskId: task.id });
+  await page.goto(`/c/${parent.id}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const composer = main.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("非同期確認ノートを参照する");
+  await composer.press("Enter");
+  const term = main.locator("button[data-wiki-term]", {
+    hasText: "非同期確認ノート",
+  });
+  await expect(term).toBeVisible();
+  await term.click();
+  const pane = page.getByRole("complementary", { name: "ノート" });
+  await askNew(pane);
+  const input = side(page).getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  // 「じっくり数えて」は生成が数秒続く台本。生成中にサイドチャットを閉じる。
+  await input.fill("じっくり数えて");
+  await input.press("Enter");
+  await expect(side(page).getByRole("button", { name: "停止" })).toBeVisible();
+  await side(page)
+    .getByRole("button", { name: "サイドチャットを閉じる" })
+    .click();
+  await expect(side(page)).toHaveCount(0);
+  await expect(
+    main.getByRole("region", { name: "サイドチャットで実行を開始" }),
+  ).toHaveCount(1);
+  // サイドチャットを閉じたままでもリロードなしで結果カードが反映される。
+  await expect(
+    main.getByRole("region", { name: "サイドチャットの結果" }),
+  ).toHaveCount(1, { timeout: 15_000 });
+});

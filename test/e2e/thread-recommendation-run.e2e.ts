@@ -503,3 +503,57 @@ test("子サイドの推奨アクションは親に実行結果を返し、元�
   await expect(page).toHaveURL(mainPath);
   await page.screenshot({ path: info.outputPath("child-recommendation.png") });
 });
+
+test("AI を切り替えた直後でも直前の分岐可能な回答から推奨アクションをサイドチャットで実行できる (#1025)", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const name = "AI切替後のサイド実行";
+  const task = await api.tasks.create({ name });
+  const { chatId } = await api.chats.start({
+    taskId: task.id,
+    chatId: randomUUID(),
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "切替前の相談" }],
+    },
+  });
+  await page.goto(`${baseURL}${pathForChat(chatId)}#token=e2e-token`);
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const section = main.getByRole("region", { name: "推奨アクション" });
+  const actionTitle = `${name} の続きを進める`;
+  await expect(
+    section.getByRole("button", { name: `「${actionTitle}」の実行方法` }),
+  ).toBeVisible();
+  // AI を Codex に切り替えて data-agent-switch を末尾に記録してもサイド実行が有効なまま
+  const openComposer = main.getByTestId("open-composer");
+  if (await openComposer.isVisible()) await openComposer.click();
+  const agent = main.getByRole("combobox", { name: "AI" });
+  await agent.selectOption("codex");
+  const dialog = page.getByRole("dialog", { name: "Codex に切り替える" });
+  if (await dialog.isVisible().catch(() => false)) {
+    await dialog
+      .getByRole("button", { name: "切り替える", exact: true })
+      .click();
+  }
+  await expect(main.getByText("Codex に切り替えました")).toBeVisible();
+  await expect(agent).toHaveValue("codex");
+  await section
+    .getByRole("button", { name: `「${actionTitle}」の実行方法` })
+    .click();
+  const sideRunItem = section.getByRole("menuitem", {
+    name: /サイドチャットで実行/,
+  });
+  await expect(sideRunItem).toBeEnabled();
+  await sideRunItem.click();
+  await expect(
+    section.getByRole("button", { name: `「${actionTitle}」: 完了` }),
+  ).toBeVisible();
+});

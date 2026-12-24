@@ -41,6 +41,7 @@ import {
   type RecommendationModelStatus,
   recommendationBasis,
 } from "./recommendation-model.ts";
+import { RECOMMENDATION_PROMPT_RULES } from "./recommendation-prompt-rules.ts";
 import { READ_ONLY_RECOMMENDATION_TOOLS } from "./recommendation-tools.ts";
 
 /** 推奨アクションを作れなかった（#483）。 */
@@ -53,7 +54,6 @@ export class RecommendationUnavailableError extends ErrorFactory({
 /** 候補の最大数。 */
 export const MAX_RECOMMENDED_ACTIONS = 3;
 const MAX_TITLE_LENGTH = 40;
-const MAX_PROMPT_LENGTH = 2000;
 export const MAX_REASON_LENGTH = 240;
 /** モデルに渡すメッセージの件数の上限。 */
 const MAX_EXCHANGE_MESSAGES = 30;
@@ -65,10 +65,11 @@ export const RECOMMENDATION_SYSTEM_PROMPT = [
   `- 候補は 0〜${MAX_RECOMMENDED_ACTIONS} 件。役に立つものだけを、優先度の高い順に並べる。提案できることが無ければ空配列`,
   "- すでに終わっている作業・やりとりで断られた作業は提案しない",
   `- title: 画面のボタンの横に出す短い名前（${MAX_TITLE_LENGTH} 文字まで）。「〜する」の形で、やることが分かるようにする`,
-  "- prompt: 新しいスレッドの最初のメッセージとして AI にそのまま送る依頼の本文。前のスレッドの内容を知らない AI が読んでも分かるよう、必要な背景（決まったこと・対象・前提）を含めて具体的に書く。タスクの進捗メモは別に渡るので、繰り返さなくてよい",
+  "- prompt: 新しいスレッドの最初の依頼。別に渡るタスク情報や進捗メモは繰り返さず、作業を特定するために不足するID・リンク・決定事項だけを補う。例「Issue #123 の不具合を再現し、原因と修正方針を整理して。」",
+  ...RECOMMENDATION_PROMPT_RULES,
   `- reason: 既知の状況に照らして、なぜ今この作業を推奨するのか（${MAX_REASON_LENGTH} 文字まで）`,
   "- 利用者の確認や判断が要る作業は、AI が調べて案を出すところまでを依頼にする",
-  "- <environment> の <skills> にこのタスクに関連するスキルがある場合は、依頼を作る前に参照専用の読み取りツールでその SKILL.md（必要なら関連ファイルも）の本文を読み、スキルで定められた最初の作業手順や出力形式（表の項目・判定記号・根拠の書き方など）を title と prompt に具体的に反映する",
+  "- <environment> の <skills> にこのタスクに関連するスキルがある場合は、依頼を作る前に参照専用の読み取りツールでその SKILL.md（必要なら関連ファイルも）の本文を読み、最初に行う作業を title に、スキル名と必須の成果物・出力形式を prompt に短く反映する",
   "- 候補生成中にファイルの変更・作成や外部サービスへの書き込みは行わない（実行は新しいスレッドで行う）",
   ...ENVIRONMENT_RULES,
   '- 最終出力は JSON のみを返す（説明や前置きを付けない）: {"actions": [{"title": "", "prompt": "", "reason": ""}]}',
@@ -398,7 +399,7 @@ export const parseRecommendations = (
       if (title.trim() === "" || prompt.trim() === "") continue;
       result.push({
         title: truncate(title.trim().replace(/\s+/g, " "), MAX_TITLE_LENGTH),
-        prompt: truncate(prompt.trim(), MAX_PROMPT_LENGTH),
+        prompt: prompt.trim(),
         ...(typeof clarification === "string" &&
         clarification.trim() &&
         options.latestAnswer !== undefined &&
@@ -765,7 +766,7 @@ export const createRecommendationService = (deps: {
           const basis = basisOf(
             task,
             history.latestMessageId,
-            recommendationBasis(environmentKey, model),
+            recommendationBasis(promptVersion, environmentKey, model),
           );
           if (stored?.basis === basis) {
             return Result.succeed({ actions, generating: false });
@@ -837,7 +838,7 @@ export const createRecommendationService = (deps: {
       const basis = basisOf(
         task,
         history.latestMessageId,
-        recommendationBasis(environmentKey, model),
+        recommendationBasis(promptVersion, environmentKey, model),
       );
       if (stored?.basis === basis && stored.actions.length > 0) {
         return Result.succeed(stored.actions);
@@ -879,6 +880,7 @@ export const createRecommendationService = (deps: {
                   task,
                   history.latestMessageId,
                   recommendationBasis(
+                    promptVersion,
                     deps.environmentBasisOf?.(taskId) ??
                       deps.environmentOf?.(taskId) ??
                       "",
