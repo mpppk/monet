@@ -1801,7 +1801,6 @@ export const App = ({ api }: { api: ApiClient }) => {
         }),
   };
   const commands: CommandItem[] = [
-    ...(environments.length ? [cosCommand] : []),
     ...(palette.chatPopouts ?? []).map((target) => ({
       id: `popout:${target.id}`,
       label: `${target.label}を別ウィンドウで開く`,
@@ -1942,6 +1941,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       icon: <LayoutList />,
       run: () => navigate(TASK_LIST_PATH),
     },
+    ...(environments.length ? [cosCommand] : []),
     ...taskWikiCommands,
     {
       id: "new-task",

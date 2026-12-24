@@ -9107,6 +9107,11 @@ test("全文検索のショートカットで検索欄を開閉する（#874、#
 test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操作をキーボードとクリックで実行できる（#243）", async ({
   page,
 }) => {
+  const env = await page.request.post("/orpc/environments/create", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: { json: { name: "パレット確認用", directories: [process.cwd()] } },
+  });
+  expect(env.ok()).toBe(true);
   await open(page);
   const mac = await page.evaluate(() =>
     /Mac|iPhone|iPad/.test(navigator.platform),
@@ -9134,6 +9139,7 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     mac ? "スレッドへ移動⌘P" : "スレッドへ移動Ctrl+P",
     `スレッド・タスク・ノートを検索${mac ? "⌘⇧F" : "Ctrl+Shift+F"}`,
     "タスク一覧",
+    "CoSを開く",
     "タスクのWiki一覧を開く 所属タスクなし",
     "新しいタスク",
     "進捗の状態を変更…",
