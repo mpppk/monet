@@ -2156,11 +2156,13 @@ export const ChatView = ({
       index >= chat.inheritedCount &&
       branchSummaryOf(message.parts)?.sideChat !== undefined,
   );
-  const summarizing = messages.some(
-    (message, index) =>
-      index >= chat.inheritedCount &&
-      branchSummaryOf(message.parts)?.summaryState === "pending",
-  );
+  const summarizing = messages.some((message, index) => {
+    if (index < chat.inheritedCount) return false;
+    const data = branchSummaryOf(message.parts);
+    return (
+      data?.summaryState === "pending" || data?.preview?.state === "pending"
+    );
+  });
   const latestSideReceipt = messages.findLast(
     (message) => branchSummaryOf(message.parts)?.sideChat !== undefined,
   )?.id;
@@ -3402,9 +3404,12 @@ export const ChatView = ({
     }
   };
   // 表示中の完全一致する開始・結果だけをまとめる。履歴やAIへ渡す messages は変更しない。
-  const { matchedStarts, startForResult } = useMemo(() => {
+  const { resultForStart, startForResult } = useMemo(() => {
     const starts = new Map<string, { message: ChatUIMessage; index: number }>();
-    const matchedStarts = new Set<string>();
+    const resultForStart = new Map<
+      string,
+      { message: ChatUIMessage; index: number }
+    >();
     const startForResult = new Map<
       string,
       { message: ChatUIMessage; index: number }
@@ -3422,15 +3427,15 @@ export const ChatView = ({
         starts.set(key, { message, index });
       } else if (data.sideChat === "completed") {
         const start = starts.get(key);
-        // 分岐の継承境界をまたいでまとめない。開始記録の設定は元の位置の権限を保つ。
+        // 分岐の継承境界をまたいでまとめない。表示だけを移し、引き継ぎ判定には結果の元の位置を使う。
         if (!start || start.index < inheritedCount !== index < inheritedCount)
           continue;
-        matchedStarts.add(start.message.id);
+        resultForStart.set(start.message.id, { message, index });
         startForResult.set(message.id, start);
         starts.delete(key);
       }
     }
-    return { matchedStarts, startForResult };
+    return { resultForStart, startForResult };
   }, [messages, firstVisible, visibleCount, inheritedCount]);
 
   const renderBranchSummary = (
@@ -3549,9 +3554,6 @@ export const ChatView = ({
         inherited={index < inheritedCount}
         startExcerpt={
           paired ? branchSummaryOf(paired.message.parts)?.summary : undefined
-        }
-        startDetails={
-          paired ? renderBranchSummary(paired.message, paired.index) : undefined
         }
         loadQuestion={
           data.sideChat === "completed"
@@ -4451,12 +4453,17 @@ export const ChatView = ({
                     agentSwitchIn(message) === undefined,
                 );
                 const merged = visibleAnswers.flatMap((message, index) =>
-                  !matchedStarts.has(message.id) &&
+                  !startForResult.has(message.id) &&
                   (geminiQuestionOf(message) ||
                     isBranchSummaryMessage(message) ||
                     isThreadNoteMessage(message) ||
                     agentSwitchIn(message) !== undefined)
-                    ? [{ message, index: answerStart + index }]
+                    ? [
+                        resultForStart.get(message.id) ?? {
+                          message,
+                          index: answerStart + index,
+                        },
+                      ]
                     : [],
                 );
                 const pending = answers.flatMap((message) =>
