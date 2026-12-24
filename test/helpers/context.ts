@@ -272,6 +272,7 @@ export const createTestContext = (
             : {}),
         })(modelId)),
     taskTools: createTaskToolServers({
+      cosDb: opened.value.db,
       tasks,
       environments,
       chats,

@@ -39,3 +39,35 @@ test("環境ごとにCoSを開き、別ウィンドウとコマンドパレッ�
     page.locator("li[data-unassigned]").getByText("CoS", { exact: true }),
   ).toHaveCount(0);
 });
+
+test("CoSの提案内容を確認し、まとめて開始し、再読み込み後も担当へ移動できる（#1135）", async ({
+  page,
+}) => {
+  const name = "委任テスト";
+  const env = await page.request.post("/orpc/environments/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { name, directories: [process.cwd()] } },
+  });
+  expect(env.ok()).toBe(true);
+  await page.goto("/#token=e2e-token");
+  await page
+    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+    .click();
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill("CoSの委任テスト");
+  await box.press("Enter");
+  const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+  await panel
+    .locator("summary")
+    .filter({ hasText: "認証調査" })
+    .click({ timeout: 8000 });
+  await expect(
+    panel.locator("details[open]").getByText(/完了条件.*結果を報告/),
+  ).toBeVisible();
+  await panel.getByRole("button", { name: /まとめて開始/ }).click();
+  await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(2);
+  await page.reload();
+  await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(2);
+  await panel.getByRole("link", { name: "送信済み" }).first().click();
+  await expect(page).toHaveURL(/\/c\/[a-f0-9-]+$/);
+});

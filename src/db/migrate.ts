@@ -223,6 +223,9 @@ import evaluationFolders from "./migrations/0082_evaluation_folders.sql" with {
   type: "text",
 };
 import cos from "./migrations/0083_cos.sql" with { type: "text" };
+import cosDelegations from "./migrations/0084_cos_delegations.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -325,6 +328,7 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0081_cloud_threads", sql: cloudThreads },
   { name: "0082_evaluation_folders", sql: evaluationFolders },
   { name: "0083_cos", sql: cos },
+  { name: "0084_cos_delegations", sql: cosDelegations },
 ];
 
 /**

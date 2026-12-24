@@ -283,6 +283,7 @@ describe("migration 0012_environments", () => {
       "0081_cloud_threads",
       "0082_evaluation_folders",
       "0083_cos",
+      "0084_cos_delegations",
     ]);
     const db = drizzle(sqlite, { schema });
     const repo = createEnvironmentRepository(db);
@@ -455,6 +456,7 @@ describe("Wiki を使わない環境（#232）", () => {
       "0081_cloud_threads",
       "0082_evaluation_folders",
       "0083_cos",
+      "0084_cos_delegations",
     ]);
     expect(
       sqlite.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get(),

@@ -19,6 +19,7 @@ import * as z from "zod";
 import { isCos } from "../chat/cos.ts";
 import type { ThreadWorkSummaries } from "../chat/thread-work-summary.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
+import type { Db } from "../db/index.ts";
 import { TaskNotFoundError } from "../db/task-repository.ts";
 import {
   createTaskFields,
@@ -52,6 +53,7 @@ import {
   DEFAULT_WATCH_MAX_RUNS,
 } from "../routine/schedule.ts";
 import type { RecordTaskChange } from "./changes.ts";
+import { cosTools, proposalSchema, scopeSchema } from "./cos-delegations.ts";
 import { evaluationSetTools } from "./evaluation-set-tools.ts";
 import {
   type ConfirmEvaluationFiles,
@@ -77,6 +79,7 @@ export type ChatTaskToolDeps = Omit<DesktopToolDeps, "wikiToolHint"> & {
     ChatRepository,
     "getChatRow" | "searchThreadGroups" | "moveUnassignedGroups"
   >;
+  cosDb?: Db;
   evaluationContext?: () => RouterContext;
   workSummaries?: ThreadWorkSummaries;
   isRoutineChat?: (chatId: string) => boolean;
@@ -763,6 +766,33 @@ export const createChatTaskMcpServer = (
     confirmEvaluationFiles?: ConfirmEvaluationFiles | undefined;
   },
 ): McpServerConfig => {
+  if (scope.chatId) {
+    const row = deps.chats.getChatRow(scope.chatId);
+    if (Result.isSuccess(row) && row.value.groupId.startsWith("cos-")) {
+      const co = deps.cosDb && cosTools(deps.cosDb, scope.chatId);
+      return createSdkMcpServer({
+        name: TASK_MCP_SERVER_NAME,
+        version: "1.0.0",
+        alwaysLoad: true,
+        tools: co
+          ? [
+              tool(
+                "cos_tasks",
+                "この環境のタスク一覧。task_id を指定すると進捗・関連リンク・担当の状態と回答を返す。",
+                scopeSchema.shape,
+                co.inspect,
+              ),
+              tool(
+                "propose_work",
+                "同じ環境の task_id または new_task（新規タスク名）の一方を指定。既存担当に送る場合のみ chat_id を指定。利用者の開始操作まで実行しない。",
+                proposalSchema.shape,
+                co.propose,
+              ),
+            ]
+          : [],
+      });
+    }
+  }
   const global = createGlobalTaskToolHandlers(deps, scope.taskId, scope.chatId);
   const routineTools: NonNullable<
     Parameters<typeof createSdkMcpServer>[0]["tools"]
