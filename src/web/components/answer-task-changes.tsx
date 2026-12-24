@@ -203,6 +203,7 @@ const ChromeChange = ({
       Chrome で「
       <a
         className={LINK_STYLE}
+        data-native-open=""
         href={change.url}
         title={change.fullTitle}
         target="_blank"
@@ -238,6 +239,7 @@ const ChromeChange = ({
           {error}
           <a
             className={LINK_STYLE}
+            data-native-open=""
             href={change.url}
             target="_blank"
             rel="noreferrer"

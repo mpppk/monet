@@ -9,6 +9,7 @@ import {
   useContext,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import remarkBreaks from "remark-breaks";
 import {
@@ -24,11 +25,13 @@ import {
   type CitationSource,
   citationNumberFromHref,
 } from "../../chat/citations.ts";
+import { chromeLinkUrl } from "../../chrome-link.ts";
 import { parseGitHubItemUrl } from "../../links/github.ts";
 import { taskIdFromHref } from "../../task/task-links.ts";
 import { pageIdFromHref, sectionFromHref } from "../../wiki/citations.ts";
 import { decodeSection, sectionLinkOf } from "../../wiki/sections.ts";
 import type { TermMatch } from "../../wiki/term-matcher.ts";
+import { isPlainClick } from "../lib/external-link.ts";
 import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
 import { requestNoteSection } from "../lib/note-section-navigation.ts";
@@ -36,10 +39,13 @@ import { rehypeCosenseLinks } from "../lib/rehype-cosense-links.ts";
 import { isPendingTermId, rehypeWikiTerms } from "../lib/rehype-wiki-terms.ts";
 import { chatIdFromPath } from "../lib/route.ts";
 import type { TaskLinks } from "../lib/task-links.ts";
+import { ChromeFocusContext } from "../lib/task-links.ts";
 import { CitationBadge } from "./citation-badge.tsx";
 import { CosenseBlock } from "./cosense-block.tsx";
 import { GitHubStatusIcon } from "./github-status-icon.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
+import { Button } from "./ui/button.tsx";
+import { Dialog } from "./ui/dialog.tsx";
 import { EmbeddedVisualization } from "./visualization-resource.tsx";
 import { WikiTerm } from "./wiki-term.tsx";
 
@@ -117,9 +123,78 @@ const TermSpan = ({
   return <WikiTerm pageId={pageId}>{props.children}</WikiTerm>;
 };
 
-const DefaultLink = defaultComponents.a as (
+const StreamdownLink = defaultComponents.a as (
   props: ComponentProps<"a">,
 ) => React.ReactNode;
+
+// Streamdown 標準の確認後は直接 window.open が呼ばれるため、Chrome 連携時は
+// 同じ確認を行い、「開く」を通常のリンクとして共通処理に渡す。
+const DefaultLink = (props: ComponentProps<"a">) => {
+  const chrome = useContext(ChromeFocusContext);
+  const [confirming, setConfirming] = useState<string>();
+  const [copyLabel, setCopyLabel] = useState("URL をコピー");
+  const url = chrome && props.href ? chromeLinkUrl(props.href) : null;
+  if (!url || url.origin === location.origin)
+    return <StreamdownLink {...props} />;
+  return (
+    <>
+      <a
+        href={url.href}
+        rel="noreferrer"
+        target="_blank"
+        data-streamdown="link"
+        className="wrap-anywhere font-medium text-primary underline"
+        onClick={(event) => {
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          setCopyLabel("URL をコピー");
+          setConfirming(url.href);
+        }}
+      >
+        {props.children}
+      </a>
+      {confirming && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setConfirming(undefined);
+          }}
+          title="外部リンクを開く"
+          description="移動先の URL を確認してください。"
+        >
+          <p className="max-h-32 overflow-auto break-all font-mono text-sm">
+            {confirming}
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(confirming);
+                  setCopyLabel("コピーしました");
+                } catch {
+                  setCopyLabel("コピーできませんでした");
+                }
+              }}
+            >
+              {copyLabel}
+            </Button>
+            <Button asChild>
+              <a
+                href={confirming}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setConfirming(undefined)}
+              >
+                開く
+              </a>
+            </Button>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+};
 
 const DefaultImage = defaultComponents.img as (
   props: ComponentProps<"img">,
