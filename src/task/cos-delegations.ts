@@ -1,0 +1,331 @@
+import { Result } from "@praha/byethrow";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import * as z from "zod";
+import { isCos } from "../chat/cos.ts";
+import { questionTextOf } from "../chat/quote.ts";
+import type { Db } from "../db/index.ts";
+import {
+  chats,
+  cosDelegations as jobs,
+  messages,
+  taskChecklistItems,
+  taskLinks,
+  tasks,
+  threadWorkSummaries,
+} from "../db/schema.ts";
+import type { TaskRepository } from "../db/task-repository.ts";
+import type { createThreadSubmit } from "./thread-requests.ts";
+
+const field = z.string().trim().min(1).max(2000);
+export const proposalSchema = z
+  .object({
+    task_id: z.string().min(1).optional(),
+    new_task: z.string().trim().min(1).max(100).optional(),
+    chat_id: z.string().min(1).optional(),
+    title: z.string().trim().min(1).max(100),
+    prompt: z.string().trim().min(1).max(12000),
+    background: field,
+    sources: field,
+    completion: field,
+    exclusions: field,
+  })
+  .strict();
+export type Proposal = z.infer<typeof proposalSchema>;
+export const scopeSchema = z
+  .object({ task_id: z.string().min(1).optional() })
+  .strict();
+const missing = "この環境で利用できる依頼先が見つかりません。";
+const sourceOf = (db: Db, id: string) => {
+  const row = db.select().from(chats).where(eq(chats.id, id)).get();
+  return row && isCos(row) && !row.archivedAt && !row.branchArchivedAt
+    ? row.environmentId
+    : null;
+};
+const activeTask = (env: string) =>
+  and(eq(tasks.environmentId, env), isNull(tasks.archivedAt));
+const worker = and(
+  isNull(chats.managesTaskId),
+  isNull(chats.wikiPageId),
+  isNull(chats.archivedAt),
+  isNull(chats.branchArchivedAt),
+);
+const destination = (db: Db, env: string, taskId: string, chatId?: string) => {
+  const task = db
+    .select()
+    .from(tasks)
+    .where(and(activeTask(env), eq(tasks.id, taskId)))
+    .get();
+  if (!task) return;
+  const chat = chatId
+    ? db
+        .select()
+        .from(chats)
+        .where(and(worker, eq(chats.taskId, taskId), eq(chats.id, chatId)))
+        .get()
+    : undefined;
+  if (chatId && !chat) return;
+  return { task, chat };
+};
+
+// MCP には環境内の照会と下書きだけを公開する。送信は画面で確認された依頼 ID から行う。
+export const cosTools = (db: Db, sourceId: string) => {
+  const run = async (fn: (env: string) => unknown) => {
+    const result = Result.try({
+      try: () =>
+        db.transaction((tx) => {
+          const env = sourceOf(tx, sourceId);
+          return env ? fn(env) : undefined;
+        }),
+      catch: () => missing,
+    });
+    const value = Result.isSuccess(result) ? result.value : undefined;
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: value
+            ? JSON.stringify(value).replaceAll("<", "\\u003c")
+            : missing,
+        },
+      ],
+      isError: !value,
+    };
+  };
+  return {
+    inspect: ({ task_id }: z.infer<typeof scopeSchema>) =>
+      run((env) => {
+        if (!task_id)
+          return db
+            .select({
+              task_id: tasks.id,
+              name: tasks.name,
+              status: tasks.status,
+              progress: tasks.progressNote,
+              due: tasks.dueDate,
+            })
+            .from(tasks)
+            .where(activeTask(env))
+            .orderBy(desc(tasks.updatedAt))
+            .all();
+        const target = destination(db, env, task_id);
+        if (!target) return;
+        const threads = db
+          .select({
+            chat_id: chats.id,
+            thread_id: chats.groupId,
+            title: chats.title,
+            status: chats.status,
+            summary: threadWorkSummaries.summary,
+          })
+          .from(chats)
+          .leftJoin(
+            threadWorkSummaries,
+            eq(chats.id, threadWorkSummaries.chatId),
+          )
+          .where(and(worker, eq(chats.taskId, task_id)))
+          .orderBy(desc(chats.updatedAt))
+          .all();
+        return {
+          name: target.task.name,
+          status: target.task.status,
+          description: target.task.description,
+          progress: target.task.progressNote,
+          links: db
+            .select({ url: taskLinks.url, label: taskLinks.label })
+            .from(taskLinks)
+            .where(eq(taskLinks.taskId, task_id))
+            .all(),
+          checklist: db
+            .select({
+              body: taskChecklistItems.body,
+              done: taskChecklistItems.done,
+            })
+            .from(taskChecklistItems)
+            .where(eq(taskChecklistItems.taskId, task_id))
+            .all(),
+          delegations: db
+            .select({
+              proposal: jobs.proposal,
+              chat_id: jobs.chatId,
+              error: jobs.error,
+            })
+            .from(jobs)
+            .where(
+              and(
+                eq(jobs.sourceId, sourceId),
+                eq(jobs.taskId, task_id),
+                eq(jobs.environmentId, env),
+                eq(jobs.dismissed, false),
+              ),
+            )
+            .orderBy(desc(jobs.createdAt))
+            .limit(20)
+            .all()
+            .filter(
+              (d) => !d.chat_id || threads.some((t) => t.chat_id === d.chat_id),
+            )
+            .map((d) => ({
+              title: d.proposal.title,
+              chat_id: d.chat_id,
+              state: d.chat_id ? "送信済み" : d.error ? "開始失敗" : "確認待ち",
+            })),
+          threads: threads.map((t) => {
+            const last = db
+              .select({ parts: messages.parts })
+              .from(messages)
+              .where(
+                and(
+                  eq(messages.chatId, t.chat_id),
+                  eq(messages.role, "assistant"),
+                ),
+              )
+              .orderBy(desc(messages.seq))
+              .get();
+            return {
+              ...t,
+              answer: last
+                ? questionTextOf(last.parts).slice(0, 800)
+                : undefined,
+            };
+          }),
+        };
+      }),
+    propose: (input: Proposal) =>
+      run((env) => {
+        const parsed = proposalSchema.safeParse(input);
+        if (!parsed.success) return;
+        const p = parsed.data;
+        if (
+          Boolean(p.task_id) === Boolean(p.new_task) ||
+          (!p.task_id && p.chat_id)
+        )
+          return;
+        if (p.task_id && !destination(db, env, p.task_id, p.chat_id)) return;
+        const question = db
+          .select({ id: messages.id })
+          .from(messages)
+          .where(and(eq(messages.chatId, sourceId), eq(messages.role, "user")))
+          .orderBy(desc(messages.seq))
+          .get();
+        if (!question) return;
+        db.insert(jobs)
+          .values({
+            id: crypto.randomUUID(),
+            sourceId,
+            questionId: question.id,
+            environmentId: env,
+            proposal: p,
+            taskId: p.task_id ?? null,
+            createdAt: Date.now(),
+          })
+          .onConflictDoNothing()
+          .run();
+        return {
+          message: "推奨アクションに登録しました。開始は利用者が選びます。",
+        };
+      }),
+  };
+};
+
+export const createCosDelegations = (
+  db: Db,
+  repository: TaskRepository,
+  submit: ReturnType<typeof createThreadSubmit>,
+  onCreated?: (id: string) => void,
+) => {
+  const forSource = (sourceId: string) =>
+    and(
+      eq(jobs.sourceId, sourceId),
+      eq(jobs.environmentId, sourceOf(db, sourceId) ?? ""),
+      eq(jobs.dismissed, false),
+    );
+  return {
+    list: (sourceId: string) =>
+      db
+        .select()
+        .from(jobs)
+        .where(forSource(sourceId))
+        .orderBy(desc(jobs.createdAt))
+        .all()
+        .flatMap((row) => {
+          const target = row.taskId
+            ? destination(
+                db,
+                row.environmentId,
+                row.taskId,
+                row.chatId ?? row.proposal.chat_id,
+              )
+            : undefined;
+          if (row.taskId && !target) return [];
+          return [
+            {
+              ...row,
+              taskName: target?.task.name ?? row.proposal.new_task,
+              chatName: row.proposal.chat_id ? target?.chat?.title : undefined,
+            },
+          ];
+        }),
+    act: (sourceId: string, id: string, dismiss: boolean) =>
+      db.transaction(
+        (tx) => {
+          const where = and(forSource(sourceId), eq(jobs.id, id));
+          const row = tx.select().from(jobs).where(where).get();
+          if (!row) return { error: missing };
+          if (dismiss) {
+            tx.update(jobs).set({ dismissed: true }).where(where).run();
+            return { error: null };
+          }
+          if (row.chatId) return { error: null };
+          const p = row.proposal;
+          const fail = (error: string) => {
+            tx.update(jobs).set({ error }).where(where).run();
+            return { error };
+          };
+          let taskId = row.taskId;
+          if (!taskId && p.new_task) {
+            const made = repository.createTask({
+              name: p.new_task,
+              description: p.completion,
+              environmentId: row.environmentId,
+            });
+            if (Result.isFailure(made))
+              return fail("タスクを作成できませんでした。");
+            taskId = made.value.id;
+            tx.update(jobs).set({ taskId }).where(where).run();
+            onCreated?.(taskId);
+          }
+          if (!taskId) return fail(missing);
+          const target = destination(tx, row.environmentId, taskId, p.chat_id);
+          if (!target) return fail(missing);
+          const prompt = [
+            p.prompt,
+            `背景: ${p.background}`,
+            `出典: ${p.sources}`,
+            `完了条件: ${p.completion}`,
+            `対象外: ${p.exclusions}`,
+          ].join("\n");
+          const sent = submit(
+            target.chat
+              ? {
+                  thread_id: target.chat.groupId,
+                  chat_id: target.chat.id,
+                  prompt,
+                }
+              : { task_id: taskId, title: p.title, prompt },
+          );
+          if ("error" in sent) return fail(sent.error);
+          tx.update(jobs)
+            .set({
+              chatId: sent.chat_id,
+              threadId: sent.thread_id,
+              queued: sent.queued,
+              error: null,
+            })
+            .where(where)
+            .run();
+          return { error: null };
+        },
+        { behavior: "immediate" },
+      ),
+  };
+};

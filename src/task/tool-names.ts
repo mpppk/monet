@@ -30,6 +30,8 @@ export const TASK_TOOL_NAMES = {
   runEvaluationSet: toolName("run_evaluation_set"),
   listEvaluationRuns: toolName("list_evaluation_runs"),
   getEvaluationRun: toolName("get_evaluation_run"),
+  cosTasks: toolName("cos_tasks"),
+  proposeWork: toolName("propose_work"),
   startThread: toolName("start_thread"),
   sendToThread: toolName("send_to_thread"),
   readThread: toolName("read_thread"),
@@ -80,6 +82,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.previewEvaluationSetRun,
   TASK_TOOL_NAMES.listEvaluationRuns,
   TASK_TOOL_NAMES.getEvaluationRun,
+  TASK_TOOL_NAMES.cosTasks,
   TASK_TOOL_NAMES.readThread,
   TASK_TOOL_NAMES.waitThread,
   TASK_TOOL_NAMES.getTask,
@@ -158,6 +161,10 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "評価の実行を一覧する";
     case TASK_TOOL_NAMES.getEvaluationRun:
       return "評価の実行結果を読む";
+    case TASK_TOOL_NAMES.cosTasks:
+      return "環境内のタスクと進捗を確認する";
+    case TASK_TOOL_NAMES.proposeWork:
+      return "CoSの推奨アクションを作る";
     case TASK_TOOL_NAMES.startThread:
       return "スレッドを作って質問する";
     case TASK_TOOL_NAMES.sendToThread:
