@@ -71,6 +71,7 @@ import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
+import { chromeLinkUrl } from "./chrome-link.ts";
 import { type CloudSender, parseCloudThreadId } from "./claude/cloud-thread.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
 import { cloudSessionId, type TeleportCheckout } from "./claude/teleport.ts";
@@ -230,6 +231,8 @@ import {
 
 /** oRPC ハンドラに渡すコンテキスト。 */
 export type RouterContext = {
+  /** ループバックのサーバだけが許可する。 */
+  localChrome?: boolean;
   cosDelegations?: ReturnType<typeof createCosDelegations>;
   mobile?: MobileAccess;
   chats: ChatRepository;
@@ -360,6 +363,10 @@ const latestSideRecommendationRun = (
 };
 
 export const base = os.$context<RouterContext>();
+const localChrome = base.use(({ context, next }) => {
+  if (!context.localChrome) throw new ORPCError("FORBIDDEN");
+  return next();
+});
 
 /** 作業ディレクトリを変えられない理由（#509）。ポップオーバーにも出す。 */
 const CWD_LOCKED_REASON =
@@ -2207,22 +2214,30 @@ export const router = {
     return context.mobile.manage(input);
   }),
   chrome: {
-    openTab: base
-      .input(z.object({ url: z.httpUrl() }))
+    openTab: localChrome
+      .input(
+        z.object({
+          url: z.string().refine((url) => chromeLinkUrl(url) !== null),
+        }),
+      )
       .handler(({ input }) => openChromeTab(input.url)),
-    focusTab: base
+    focusTab: localChrome
       .input(z.object({ tabId: z.int().positive() }))
       .handler(async ({ input }) => {
         const result = await focusChromeTab(input.tabId);
         return Result.isFailure(result) ? ("failed" as const) : result.value;
       }),
-    matchOpenTabs: base
+    matchOpenTabs: localChrome
       .input(z.object({ urls: z.array(z.string()) }))
       .handler(({ input }) => matchOpenTabs(input.urls)),
-    focusUrl: base
-      .input(z.object({ url: z.httpUrl() }))
+    focusUrl: localChrome
+      .input(
+        z.object({
+          url: z.string().refine((url) => chromeLinkUrl(url) !== null),
+        }),
+      )
       .handler(({ input }) => focusUrl(input.url)),
-    focusGeminiTab: base
+    focusGeminiTab: localChrome
       .input(z.object({ url: z.string().trim().refine(isGeminiConversation) }))
       .handler(async ({ input }) => {
         const result = await focusGeminiConversationTab(input.url);
@@ -2235,7 +2250,7 @@ export const router = {
     /** Claude Code の状態（インストール・バージョン・アカウント種別・モデル一覧）。 */
     status: base.handler(({ context }) => ({
       version,
-      canFocusChromeTab: canFocusChromeTab(),
+      canFocusChromeTab: context.localChrome === true && canFocusChromeTab(),
       cwd: context.cwd,
       claude: context.claude.get(),
       agents: context.agents.get(),

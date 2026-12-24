@@ -9,10 +9,6 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { ChromeFocusContext } from "../lib/task-links.ts";
 import { Button } from "./ui/button.tsx";
 
-const isLocalHost = () =>
-  typeof location !== "undefined" &&
-  ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-
 export const GeminiItem = ({
   api,
   chatId,
@@ -55,6 +51,7 @@ export const GeminiItem = ({
     <article className="space-y-3 rounded-lg border bg-muted/30 p-4 text-sm">
       <div className="flex items-start justify-between gap-2">
         <a
+          data-native-open=""
           href={valid ? url : GEMINI_HOME}
           target="_blank"
           rel="noreferrer"
@@ -63,7 +60,6 @@ export const GeminiItem = ({
             if (
               !valid ||
               !canFocusChrome ||
-              !isLocalHost() ||
               event.button !== 0 ||
               event.metaKey ||
               event.ctrlKey ||

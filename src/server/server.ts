@@ -74,9 +74,7 @@ export const startServer = (
           rpc(req, options.context),
         )
       : undefined;
-  const localContext = mobile
-    ? { ...options.context, mobile }
-    : options.context;
+  const localContext = { ...options.context, mobile, localChrome: true };
   let actualPort = options.port;
 
   return Result.pipe(

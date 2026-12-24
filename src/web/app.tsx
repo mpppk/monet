@@ -43,6 +43,7 @@ import {
 import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
 import { isCos } from "../chat/cos.ts";
+import { isLoopbackHost } from "../chrome-link.ts";
 import type { TaskWikiMode } from "../db/schema.ts";
 import type {
   ChatDto,
@@ -115,6 +116,7 @@ import {
   taskDraftKey,
 } from "./lib/composer-drafts.ts";
 import { evaluationPath, evaluationRoute } from "./lib/evaluation-path.ts";
+import { focusExternalLink } from "./lib/external-link.ts";
 import {
   GitHubStatusContext,
   type GitHubStatusFetcher,
@@ -2427,13 +2429,20 @@ export const App = ({ api }: { api: ApiClient }) => {
     await refreshChats();
   };
 
+  const chrome =
+    status?.canFocusChromeTab && isLoopbackHost(location.hostname)
+      ? api.chrome
+      : undefined;
   const content = (
     <ChatDefaultsContext.Provider value={chatDefaults}>
       <AgentsContext.Provider value={status?.agents}>
         <TaskLinksContext.Provider value={taskLinks}>
           <TagsContext.Provider value={tagList}>
             <RecommendationFeedbackContext.Provider value={openFeedbackList}>
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: 子のリンク（別窓の Portal を含む）のクリックを委譲するだけ。 */}
+              {/* biome-ignore lint/a11y/useKeyWithClickEvents: リンクの Enter 操作も click が発生する。 */}
               <div
+                onClick={(event) => void focusExternalLink(event, chrome)}
                 className={
                   mobileScreen
                     ? "flex h-full [&>#sidebar]:fixed [&>#sidebar]:inset-y-0 [&>#sidebar]:left-0 [&>#sidebar]:z-40"
@@ -3259,11 +3268,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   );
   return (
     <GitHubStatusContext value={fetchGitHubStatuses}>
-      <ChromeFocusContext
-        value={status?.canFocusChromeTab ? api.chrome : undefined}
-      >
-        {content}
-      </ChromeFocusContext>
+      <ChromeFocusContext value={chrome}>{content}</ChromeFocusContext>
     </GitHubStatusContext>
   );
 };
