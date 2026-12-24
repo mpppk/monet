@@ -51,6 +51,8 @@ import {
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "../../src/chat/thread-work-summary.ts";
 import type { TranscriptEntry } from "../../src/claude/sessions.ts";
+import { createCosDelegations } from "../../src/task/cos-delegations.ts";
+import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 
 /** E2E のサーバで同時に生成できる会話の数。 */
 const E2E_MAX_CONCURRENT = 3;
@@ -538,6 +540,7 @@ const chatService = createChatService({
           ...options,
         })(modelId),
   taskTools: createTaskToolServers({
+    cosDb: opened.value.db,
     tasks,
     environments,
     chats,
@@ -906,6 +909,21 @@ const started = startServer({
   router,
   index,
   context: {
+    cosDelegations: createCosDelegations(
+      opened.value.db,
+      tasks,
+      createThreadSubmit({
+        chats,
+        tasks,
+        queue,
+        chatService,
+        environments,
+        preferences,
+        agents: () => agents,
+        dispatch: (id) => queueDispatcher?.dispatch(id),
+        cwd: "/e2e",
+      }),
+    ),
     cloudThreads: {
       repository: createCloudThreadRepository(opened.value.db),
       send: createCloudSender(path.resolve("test/fixtures/cloud-cli.ts")),

@@ -176,6 +176,7 @@ import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
+import { CosActions } from "./cos-actions.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { EvaluationCaseEditor, ThreadProposals } from "./evaluation-cases.tsx";
 import { GeminiItem } from "./gemini-item.tsx";
@@ -4623,69 +4624,82 @@ export const ChatView = ({
                 last={messages.at(-1)?.id}
               />
             )}
-            <ThreadRecommendedActions
-              key={`thread-recommendations:${chat.id}`}
-              api={api}
-              chatId={chat.id}
-              taskId={liveChat.taskId}
-              enabled={
-                liveChat.managesTaskId === null &&
-                liveChat.archivedAt === null &&
-                liveChat.branchArchivedAt === null &&
-                task?.archivedAt == null &&
-                !chatBusy &&
-                !queueing &&
-                queueState?.items.length === 0 &&
-                branchFrom === undefined &&
-                messages.some(
-                  (message) =>
-                    message.role === "assistant" && !geminiQuestionOf(message),
-                )
-              }
-              basis={JSON.stringify([
-                chat.id,
-                messages.at(-1)?.id ?? null,
-                messages.length,
-                liveChat.status,
-                liveChat.updatedAt,
-                liveChat.taskId,
-                liveChat.taskId === null ? taskMatchBasis : undefined,
-                task?.name,
-                task?.description,
-                task?.status,
-                task?.progressNote,
-              ])}
-              clarificationAnswerId={
-                liveChat.status === "idle" &&
-                !chatBusy &&
-                !queueing &&
-                queueState?.items.length === 0 &&
-                branchFrom === undefined &&
-                messages.at(-1)?.role === "assistant"
-                  ? messages.at(-1)?.id
-                  : undefined
-              }
-              onRetitle={
-                suggestRetitle
-                  ? async () => {
-                      await api.chats.generateTitle({ id: chat.id });
-                      await Promise.resolve(onActivity?.()).catch(() => {});
-                    }
-                  : undefined
-              }
-              onClarify={sendFollowUp}
-              onRun={runRecommendation}
-              onOpenSideRun={onOpenSideBranch}
-              sideRunBlocker={
-                onOpenSideBranch === undefined
-                  ? "サイドチャットを開けません。"
-                  : branchSendBlocker
-              }
-              onInsert={(prompt) => {
-                openComposer();
-                composer.current?.appendDraft(prompt);
-              }}
-            />
+            {isCos(liveChat) ? (
+              branchFrom === undefined && (
+                <CosActions
+                  key={chat.id}
+                  api={api}
+                  chatId={chat.id}
+                  busy={chatBusy}
+                  onActivity={onActivity}
+                />
+              )
+            ) : (
+              <ThreadRecommendedActions
+                key={`thread-recommendations:${chat.id}`}
+                api={api}
+                chatId={chat.id}
+                taskId={liveChat.taskId}
+                enabled={
+                  liveChat.managesTaskId === null &&
+                  liveChat.archivedAt === null &&
+                  liveChat.branchArchivedAt === null &&
+                  task?.archivedAt == null &&
+                  !chatBusy &&
+                  !queueing &&
+                  queueState?.items.length === 0 &&
+                  branchFrom === undefined &&
+                  messages.some(
+                    (message) =>
+                      message.role === "assistant" &&
+                      !geminiQuestionOf(message),
+                  )
+                }
+                basis={JSON.stringify([
+                  chat.id,
+                  messages.at(-1)?.id ?? null,
+                  messages.length,
+                  liveChat.status,
+                  liveChat.updatedAt,
+                  liveChat.taskId,
+                  liveChat.taskId === null ? taskMatchBasis : undefined,
+                  task?.name,
+                  task?.description,
+                  task?.status,
+                  task?.progressNote,
+                ])}
+                clarificationAnswerId={
+                  liveChat.status === "idle" &&
+                  !chatBusy &&
+                  !queueing &&
+                  queueState?.items.length === 0 &&
+                  branchFrom === undefined &&
+                  messages.at(-1)?.role === "assistant"
+                    ? messages.at(-1)?.id
+                    : undefined
+                }
+                onRetitle={
+                  suggestRetitle
+                    ? async () => {
+                        await api.chats.generateTitle({ id: chat.id });
+                        await Promise.resolve(onActivity?.()).catch(() => {});
+                      }
+                    : undefined
+                }
+                onClarify={sendFollowUp}
+                onRun={runRecommendation}
+                onOpenSideRun={onOpenSideBranch}
+                sideRunBlocker={
+                  onOpenSideBranch === undefined
+                    ? "サイドチャットを開けません。"
+                    : branchSendBlocker
+                }
+                onInsert={(prompt) => {
+                  openComposer();
+                  composer.current?.appendDraft(prompt);
+                }}
+              />
+            )}
             {branchFrom !== undefined && (
               <div
                 role="status"

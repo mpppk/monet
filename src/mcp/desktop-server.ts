@@ -1,5 +1,10 @@
 import { questionTextOf } from "../chat/quote.ts";
 import {
+  cosTools,
+  proposalSchema,
+  scopeSchema,
+} from "../task/cos-delegations.ts";
+import {
   findThread,
   requestThread,
   type ThreadTools,
@@ -1415,6 +1420,30 @@ const taskThreadsServerFactory = (db: Db, chatId: string, origin: string) => {
     const server = createThreadWorkSummaryMcpServer(summaries, chatId);
     const chats = createChatRepository(db);
     const current = chats.getChatRow(chatId);
+    if (Result.isSuccess(current) && current.value.groupId.startsWith("cos-")) {
+      const restricted = new McpServer({ name: "task", version });
+      const co = cosTools(db, chatId);
+      restricted.registerTool(
+        "cos_tasks",
+        {
+          description:
+            "この環境のタスク一覧。task_id で詳細と担当の進捗を確認。",
+          inputSchema: scopeSchema,
+          annotations: { readOnlyHint: true },
+        },
+        co.inspect,
+      );
+      restricted.registerTool(
+        "propose_work",
+        {
+          description:
+            "task_id または new_task（新規タスク名）と、既存担当なら chat_id を指定。利用者が開始するまで送信しない。",
+          inputSchema: proposalSchema,
+        },
+        co.propose,
+      );
+      return restricted;
+    }
     if (Result.isSuccess(current))
       registerThreadTools(
         { chats, submit: (request) => requestThread(db, request) },
