@@ -528,8 +528,8 @@ describe("推奨アクションの履歴（#508）", () => {
         model: "claude-sonnet-4-6",
       }),
     });
-    unwrap(tasks.updateProgress(task.id, { progressNote: "二次面接" }));
-    unwrap(serviceV2.get(task.id));
+    // 入力が同じでも生成ルールの版が変われば再生成し、旧版の履歴も残す。
+    expect(unwrap(serviceV2.get(task.id)).generating).toBe(true);
     await serviceV2.settled();
 
     const entries = unwrap(history.list({ kind: "task", taskId: task.id }));
@@ -787,4 +787,18 @@ test("スレッドの最後の回答にある確認事項の引用だけを残�
     })?.[0]?.clarification,
   ).toBeUndefined();
   expect(parseRecommendations(output)?.[0]?.clarification).toBeUndefined();
+});
+
+test("通常の依頼は短くても、長い成果物指定があっても末尾の承認条件まで保持する", () => {
+  for (const prompt of [
+    "先ほどの案で実装し、関連テストを実行して。",
+    "Issue #123 の不具合を再現し、原因と修正方針を整理して。",
+    "監査スキルに沿って3案を表で比較して。変更はまだ行わない。",
+    `次の全項目を出力して。\n${Array.from({ length: 400 }, (_, i) => `- 項目${i}`).join("\n")}\n公開には承認が必要。`,
+  ]) {
+    const action = { title: "作業する", prompt, reason: "次の作業" };
+    expect(parseRecommendations(JSON.stringify({ actions: [action] }))).toEqual(
+      [action],
+    );
+  }
 });

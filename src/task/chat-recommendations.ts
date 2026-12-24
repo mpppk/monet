@@ -48,6 +48,7 @@ import {
   type RecommendationModelStatus,
   recommendationBasis,
 } from "./recommendation-model.ts";
+import { RECOMMENDATION_PROMPT_RULES } from "./recommendation-prompt-rules.ts";
 import {
   formatRecommendationErrorContext,
   MAX_REASON_LENGTH,
@@ -79,7 +80,8 @@ export const CHAT_RECOMMENDATION_SYSTEM_PROMPT = [
   `- 候補は 0〜${MAX_RECOMMENDED_ACTIONS} 件。役に立つものだけを、優先度の高い順に並べる。提案できることが無ければ空配列`,
   "- すでに終わっている作業・やりとりで断られた作業は提案しない",
   `- title: 画面のボタンの横に出す短い名前（${MAX_TITLE_LENGTH} 文字まで）。「〜する」の形で、やることが分かるようにする`,
-  "- prompt: この会話の続きとして AI にそのまま送る依頼の本文。これまでのやりとりは会話に残っているので、すでに済んだ背景は繰り返さず、次にやってほしいことを簡潔に具体的に書く",
+  "- prompt: この会話の続きとして送る。履歴・タスク説明・進捗は繰り返さない。例「先ほどの案で実装し、関連テストを実行して。」",
+  ...RECOMMENDATION_PROMPT_RULES,
   `- reason: 既知の状況に照らして、なぜ今この作業を推奨するのか（${MAX_REASON_LENGTH} 文字まで）`,
   "- clarification: 会話の最後の回答で、その候補と同じ操作を行ってよいか利用者に尋ねている場合だけ、その質問文を省略せず原文のまま引用する。対象・操作・条件が異なる場合や、選択肢の一部だけに対応する場合は空文字にする",
   "- 利用者の確認や判断が要る作業は、AI が調べて案を出すところまでを依頼にする",
@@ -842,7 +844,7 @@ export const createChatRecommendationService = (deps: {
           const normalBasis = unassignedNormalBasisOf(
             history.latestMessageId,
             history.latestMessageText,
-            recommendationBasis(environment, model),
+            recommendationBasis(promptVersion, environment, model),
           );
           if (storedBasis.normal === normalBasis) {
             normalActions = storedNormal;
@@ -947,7 +949,7 @@ export const createChatRecommendationService = (deps: {
                     task,
                     history.latestMessageId,
                     history.latestMessageText,
-                    recommendationBasis(environment, model),
+                    recommendationBasis(promptVersion, environment, model),
                   );
                   if (stored?.basis === basis)
                     return { actions, generating: false };
