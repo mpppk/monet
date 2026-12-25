@@ -31,7 +31,7 @@ export type BranchSummaryData = {
   sideChat?: "started" | "completed";
   /** 長文回答の抜粋を表示している間の要約状態。旧記録・短文・要約済みでは省略。 */
   summaryState?: "pending" | "failed";
-  /** 見た目は残し、次のAI入力からは外す。 */
+  /** 自動記録は明示的に選んだときだけ、手動マージは既定で AI に渡す。 */
   includeInContext?: boolean;
 };
 
@@ -49,6 +49,8 @@ export const conciseResult = (value: string | undefined) => {
     .filter((part) => part.trim());
   return sentences.length <= 2 ? text : undefined;
 };
+export const includedInContext = (data: BranchSummaryData): boolean =>
+  data.includeInContext ?? data.sideChat === undefined;
 
 type PartLike = { type?: unknown; data?: unknown };
 
@@ -145,7 +147,7 @@ export const pendingContextEntries = (
       break;
     }
     const summary = branchSummaryOf(message.parts);
-    if (summary && summary.includeInContext !== false)
+    if (summary && includedInContext(summary))
       pending.push({
         text: branchSummaryText(summary),
         sideReceiptKey: sideReceiptKey(summary),

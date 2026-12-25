@@ -641,7 +641,12 @@ describe("Codex でのサイドチャット実行記録・状態遷移・コン�
         r.data.sourceChatId === approvalSideId &&
         r.data.sideChat === "completed",
     )!;
-    // 開始カードも個別に OFF にする → 結果カードだけが届く
+    // 結果カードだけを選択する
+    await client.chats.setSideChatReceiptIncluded({
+      id: parent.id,
+      messageId: approvalCompleted.id,
+      includeInContext: true,
+    });
     await client.chats.setSideChatReceiptIncluded({
       id: parent.id,
       messageId: approvalStart.id,
@@ -891,13 +896,11 @@ describe("GitHub Copilot でのサイドチャット実行記録・状態遷移�
     await waitFor(async () => (await receipts(copilotParent.id)).length === 4);
 
     const cpReceipts = await receipts(copilotParent.id);
-    for (const r of cpReceipts.filter(
-      (x) => x.data.sourceChatId === noteOff.chatId,
-    )) {
+    for (const r of cpReceipts) {
       await client.chats.setSideChatReceiptIncluded({
         id: copilotParent.id,
         messageId: r.id,
-        includeInContext: false,
+        includeInContext: r.data.sourceChatId === noteOn.chatId,
       });
     }
     await drain(
@@ -1050,13 +1053,11 @@ describe("GitHub Copilot でのサイドチャット実行記録・状態遷移�
 
     // 3. 親を Codex → Copilot に切り替えたとき、ON の記録だけが handoffHistory で引き継がれる
     const allCodexReceipts = await receipts(codexParent.id);
-    for (const r of allCodexReceipts.filter(
-      (x) => x.data.sourceChatId !== cpSideApprove,
-    )) {
+    for (const r of allCodexReceipts) {
       await client.chats.setSideChatReceiptIncluded({
         id: codexParent.id,
         messageId: r.id,
-        includeInContext: false,
+        includeInContext: r.data.sourceChatId === cpSideApprove,
       });
     }
     await client.chats.setAgent({

@@ -578,6 +578,53 @@ describe("会話のタスクのツールで、今のスレッドを既存のタ�
     return { chat, branch };
   };
 
+  test("サイドチャットは直接の分岐だけを一覧し、本文は指定したときだけ読む（#1147）", async () => {
+    const context = setup();
+    const { chat, branch } = unassigned(context);
+    const other = unassigned(context).branch;
+    const { chats, deps } = context;
+    const server = createTaskToolServers({
+      ...deps,
+      threads: { chats, submit: () => ({ error: "unused" }) },
+    })({ taskId: null, chatId: chat.id }).task;
+    for (const source of [branch, branch, other]) {
+      unwrap(
+        chats.saveMessage(chat.id, {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          parts: [
+            {
+              type: "data-branch-summary",
+              data: {
+                sideChat: "completed",
+                sourceChatId: source.id,
+                summary: "詳細な回答",
+                untilMessageId: crypto.randomUUID(),
+              },
+            },
+          ],
+        }),
+      );
+    }
+    const list = await callTool(server, "list_side_chats", {});
+    expect(JSON.parse(list.content[0]?.text ?? "")).toEqual([
+      { thread_id: chat.id, chat_id: branch.id, title: "分岐" },
+    ]);
+    unwrap(
+      chats.saveMessage(branch.id, {
+        id: crypto.randomUUID(),
+        role: "user",
+        parts: [{ type: "text", text: "分岐の質問" }],
+      }),
+    );
+    const read = await callTool(server, "read_thread", {
+      thread_id: chat.id,
+      chat_id: branch.id,
+      limit: 1,
+    });
+    expect(read.content[0]?.text).toContain("分岐の質問");
+  });
+
   test("タスクに属さない会話にだけ渡し、タスクに属する会話には渡さない", () => {
     const context = setup();
     const { chat } = unassigned(context);

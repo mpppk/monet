@@ -91,6 +91,8 @@ test("スレッドの推奨アクションを入力欄に入れるか、サイ�
   const toggle = result.getByRole("switch", {
     name: "AIのコンテキストに含める",
   });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -200,10 +202,7 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
         .getByText("了解: 含める調査", { exact: true }),
     });
   await expect(excluded).toBeVisible();
-  await excluded
-    .getByRole("switch", { name: "AIのコンテキストに含める" })
-    .first()
-    .click();
+
   await expect(
     excluded.getByRole("switch", { name: "AIのコンテキストに含める" }).first(),
   ).toHaveAttribute("aria-checked", "false");
@@ -212,11 +211,18 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
   );
   await page.reload();
   await expect(included).toBeVisible();
+  const history = main.getByText("過去の結果（1件）");
+  await included.getByRole("switch").click();
+  await expect(included.getByRole("switch")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
   await expect(startDetails).toHaveCount(0);
   await drain(
     await api.chat.send({ chatId: parent.id, message: question("親の続き") }),
   );
   await page.reload();
+  await history.click();
   const statusOf = async (card: typeof excluded, text: string) => {
     await card.getByRole("switch").focus();
     await expect(
@@ -237,6 +243,7 @@ test("サイドチャット結果を送信前に除外した記録と送信後�
     "AIに渡した内容を取り消すには、手前から分岐してください。",
   );
   await page.reload();
+  await history.click();
   await statusOf(
     excluded,
     "AIに渡していません。コンテキストから除外しています。",

@@ -381,14 +381,11 @@ test("サイドチャットの開始と完了だけを親に記録して、次�
   expect(await receipts(branchId)).toEqual([]);
   context.chats.saveSideChatReceipt(parent.id, "別IDでも同じ回答", result.data);
   expect(await receipts(parent.id)).toHaveLength(2);
-  const merged = await client.chat.mergeBranch({
-    sourceChatId: branchId,
-    targetChatId: parent.id,
-    fromMessageId: result.data.fromMessageId,
-    untilMessageId: result.data.untilMessageId,
-    summary: "重複する手動要約",
+  await client.chats.setSideChatReceiptIncluded({
+    id: parent.id,
+    messageId: started.id,
+    includeInContext: true,
   });
-  expect(merged).toMatchObject({ created: false, messageId: result.id });
   await client.chats.setSideChatReceiptIncluded({
     id: parent.id,
     messageId: result.id,
@@ -412,12 +409,17 @@ test("サイドチャットの開始と完了だけを親に記録して、次�
   ).not.toContain(sideReceiptKey(result.data) ?? "missing");
   await send(client, branchId, "サイドの次の調査");
   await waitFor(async () => (await receipts(parent.id)).length === 3);
+  const latestReceipt = (await receipts(parent.id)).at(-1);
+  if (latestReceipt === undefined) throw new Error("結果がありません");
+  await client.chats.setSideChatReceiptIncluded({
+    id: parent.id,
+    messageId: latestReceipt.id,
+    includeInContext: true,
+  });
   await send(client, parent.id, "結果を含めて続けて");
   expect((await historyOf(client, parent.id)).at(-1)).toContain(
     "<branch-summary>\n了解: サイドの次の調査\n</branch-summary>",
   );
-  const latestReceipt = (await receipts(parent.id)).at(-1);
-  if (latestReceipt === undefined) throw new Error("結果がありません");
   const deliveredResponse = (
     await client.chats.get({ id: parent.id })
   ).messages.at(-1);
@@ -439,6 +441,46 @@ test("サイドチャットの開始と完了だけを親に記録して、次�
     (nextResponse?.metadata as ChatMessageMetadata | undefined)
       ?.sideContextReceiptKeys,
   ).toEqual([]);
+});
+
+test("自動記録は既定で渡さず、手動マージで全質問を一度だけ取り込む（#1147）", async () => {
+  const { client } = setup();
+  const parent = await client.chats.create({});
+  await send(client, parent.id, "親");
+  const fork = (await client.chats.get({ id: parent.id })).messages.at(-1);
+  if (!fork) throw Error("分岐点なし");
+  const branchId = crypto.randomUUID();
+  await client.chat.branch({
+    parentId: parent.id,
+    messageId: fork.id,
+    branchId,
+    message: userMessage("調査1"),
+    selectBranch: false,
+    sideDelivery: true,
+  });
+  await drain(await client.chat.reconnect({ chatId: branchId }));
+  await send(client, branchId, "調査2");
+  await waitFor(
+    async () =>
+      (await client.chats.get({ id: parent.id })).messages.filter(
+        (m) => branchSummaryOf(m.parts)?.sideChat === "completed",
+      ).length === 2,
+  );
+  await send(client, parent.id, "続き");
+  expect((await historyOf(client, parent.id)).at(-1)).toBe("了解: 続き");
+  const pair = { sourceChatId: branchId, targetChatId: parent.id };
+  const draft = await client.chat.summarizeBranch(pair);
+  expect(draft.questionCount).toBe(2);
+  const input = {
+    ...pair,
+    fromMessageId: draft.fromMessageId,
+    untilMessageId: draft.untilMessageId,
+    summary: "調査の結論",
+  };
+  expect((await client.chat.mergeBranch(input)).created).toBe(true);
+  expect((await client.chat.mergeBranch(input)).created).toBe(false);
+  await send(client, parent.id, "確認");
+  expect((await historyOf(client, parent.id)).at(-1)).toContain("調査の結論");
 });
 
 test("サイドチャット開始記録を個別に除外・再有効化できる（#1027）", async () => {
@@ -482,7 +524,11 @@ test("サイドチャット開始記録を個別に除外・再有効化でき�
   await setStart(true);
   expect((await receipts())[0]?.data.includeInContext).toBe(true);
   await setStart(false);
-  expect((await receipts())[1]?.data.includeInContext).not.toBe(false);
+  await client.chats.setSideChatReceiptIncluded({
+    id: parent.id,
+    messageId: result.id,
+    includeInContext: true,
+  });
   await send(client, parent.id, "結果だけを含める");
   const answer = (await historyOf(client, parent.id)).at(-1);
   expect(answer).not.toContain("開始記録です");
@@ -703,6 +749,15 @@ test("表示専用の結論は通常の要約を再利用し、長い回答の�
     text: "通常の回答要約です。",
   });
   expect(prompts).toHaveLength(2);
+  const firstResult = (await client.chats.get({ id })).messages.find(
+    (m) => branchSummaryOf(m.parts)?.sideChat === "completed",
+  );
+  if (!firstResult) throw new Error("結果なし");
+  await client.chats.setSideChatReceiptIncluded({
+    id,
+    messageId: firstResult.id,
+    includeInContext: true,
+  });
   await send(client, id, "続き");
   const answer = (await historyOf(client, id)).at(-1);
   expect(answer).toContain("引き継ぎ用の詳細です。");
