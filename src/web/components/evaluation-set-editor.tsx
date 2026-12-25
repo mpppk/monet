@@ -23,6 +23,7 @@ const titles = {
 const field = "w-full min-w-0 rounded-md border bg-background px-3 py-2";
 export function EvaluationSetEditor({
   api,
+  directories,
   action,
   evaluators,
   current,
@@ -32,6 +33,7 @@ export function EvaluationSetEditor({
   onSaved,
 }: {
   api: ApiClient["evaluationSets"];
+  directories: readonly string[];
   action: SetAction;
   evaluators: Evaluator[];
   current: EvaluationSet | undefined;
@@ -286,6 +288,28 @@ export function EvaluationSetEditor({
                 ))}
               </fieldset>
             )}
+            <label className="grid gap-1">
+              評価で使うディレクトリ
+              <select
+                className={field}
+                value={plan.cwd ?? ""}
+                onChange={(event) =>
+                  setPlan({ ...plan, cwd: event.target.value || undefined })
+                }
+              >
+                <option value="">ケースごとの設定を使う</option>
+                {plan.cwd && !directories.includes(plan.cwd) && (
+                  <option disabled value={plan.cwd}>
+                    未登録（{plan.cwd}）
+                  </option>
+                )}
+                {directories.map((path) => (
+                  <option key={path} value={path}>
+                    {path}
+                  </option>
+                ))}
+              </select>
+            </label>
             <PlanEditor value={plan} change={setPlan} />
           </>
         )}

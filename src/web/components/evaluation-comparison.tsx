@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  batchDirectories,
   compareResults,
   comparisonWarnings,
   type Outcome,
@@ -72,6 +73,10 @@ export function EvaluationComparison({ api, current, batches, items }: Props) {
       </label>
       {base && result && (
         <>
+          <div className="break-all text-xs text-muted-foreground">
+            <p>基準のディレクトリ　{batchDirectories(base)}</p>
+            <p>今回のディレクトリ　{batchDirectories(current)}</p>
+          </div>
           {comparisonWarnings(base, current).map((w) => (
             <p key={w} className="text-xs text-amber-700 dark:text-amber-400">
               {w}

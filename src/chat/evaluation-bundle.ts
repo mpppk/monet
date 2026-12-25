@@ -202,7 +202,7 @@ export const portableEvaluationBundle = (
   evaluators: readonly Evaluator[],
   directories: readonly string[] = [],
 ): EvaluationBundle => {
-  const { collection, evaluatorIds, ...plan } = set.plan;
+  const { collection, evaluatorIds, cwd: _cwd, ...plan } = set.plan;
   const byId = new Map(evaluators.map((e) => [e.id, e]));
   const picked = [...new Set(evaluatorIds ?? [])].map((key) => {
     const e = byId.get(key);

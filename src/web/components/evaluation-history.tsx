@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { candidateLabel } from "../lib/evaluation-candidates.ts";
+import { batchDirectories } from "../lib/evaluation-comparison.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { CandidateTable } from "./evaluation-candidates.tsx";
 import { EvaluationComparison } from "./evaluation-comparison.tsx";
@@ -88,6 +89,9 @@ export function EvaluationHistory({
               </span>
               <span className="flex flex-wrap justify-between text-xs">
                 <span>{version(b)}</span>
+                <span className="break-all">
+                  ディレクトリ　{batchDirectories(b)}
+                </span>
                 <span>
                   {b.status === "running"
                     ? "実行中 " + done + " / "
