@@ -55,6 +55,11 @@ import {
 } from "../provider/steering.ts";
 import type { RecordTaskChange, TaskChange } from "../task/changes.ts";
 import type { ConfirmEvaluationFiles } from "../task/evaluation-tools.ts";
+import {
+  matchesWorktree,
+  WorktreeError,
+  worktreeBranch,
+} from "../task/git-worktree.ts";
 import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
 import { EVALUATION_FILE_APPROVAL } from "../task/tool-names.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
@@ -284,6 +289,7 @@ export type SendInput = {
 };
 
 export type SendError =
+  | WorktreeError
   | ChatNotFoundError
   | DatabaseError
   | WikiPageUnavailableError
@@ -588,28 +594,30 @@ export const createChatService = (deps: {
     >,
   ) => ({
     cwd: chat.cwd,
-    additionalDirectories: [
-      ...new Set([
-        ...(chat.taskId === null
-          ? [
-              ...(chat.environmentId === null
-                ? []
-                : (deps.unassignedEnvironmentOf?.(chat.environmentId)
-                    ?.directories ?? [])),
-              ...chat.additionalDirectories,
-            ].filter((dir) => isDirectory(dir))
-          : (deps.directoriesOf?.(chat.taskId) ?? [])),
-        ...(chat.taskId !== null && chat.agent === "claude-code"
-          ? (deps.taskDirectoriesOf?.(chat.taskId) ?? []).filter((dir) =>
-              isDirectory(dir),
-            )
-          : []),
-        // 承認の「このフォルダへのアクセスを許可」で、この会話に足したディレクトリ（#513）
-        ...approvals
-          .grantedDirectories(chat.id)
-          .filter((dir) => isDirectory(dir)),
-      ]),
-    ].filter((dir) => dir !== chat.cwd),
+    additionalDirectories: worktreeBranch(chat.cwd)
+      ? []
+      : [
+          ...new Set([
+            ...(chat.taskId === null
+              ? [
+                  ...(chat.environmentId === null
+                    ? []
+                    : (deps.unassignedEnvironmentOf?.(chat.environmentId)
+                        ?.directories ?? [])),
+                  ...chat.additionalDirectories,
+                ].filter((dir) => isDirectory(dir))
+              : (deps.directoriesOf?.(chat.taskId) ?? [])),
+            ...(chat.taskId !== null && chat.agent === "claude-code"
+              ? (deps.taskDirectoriesOf?.(chat.taskId) ?? []).filter((dir) =>
+                  isDirectory(dir),
+                )
+              : []),
+            // 承認の「このフォルダへのアクセスを許可」で、この会話に足したディレクトリ（#513）
+            ...approvals
+              .grantedDirectories(chat.id)
+              .filter((dir) => isDirectory(dir)),
+          ]),
+        ].filter((dir) => dir !== chat.cwd),
   });
 
   const toolServers = (
@@ -696,6 +704,13 @@ export const createChatService = (deps: {
 
   /** ページにひも付く会話は、ページを参照できない場合に生成を始めない。 */
   const contextFor = (chat: ChatRow, parts: ChatUIMessage["parts"]) => {
+    const branch = worktreeBranch(chat.cwd);
+    if (branch && !matchesWorktree(chat.cwd, branch))
+      return Result.fail(
+        new WorktreeError({
+          reason: "担当の worktree とブランチを確認できません。",
+        }),
+      );
     const { taskId, wikiPageId } = chat;
     const question = textOf(parts);
     // 質問に引用したノート・参照に指定したノートは、ID で特定して参照資料に必ず入れる（#556, #557）

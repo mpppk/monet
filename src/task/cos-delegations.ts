@@ -6,6 +6,7 @@ import { questionTextOf } from "../chat/quote.ts";
 import type { Db } from "../db/index.ts";
 import {
   chats,
+  environments,
   cosDelegations as jobs,
   messages,
   taskChecklistItems,
@@ -14,6 +15,14 @@ import {
   threadWorkSummaries,
 } from "../db/schema.ts";
 import type { TaskRepository } from "../db/task-repository.ts";
+import {
+  type Base,
+  inspectWorktree,
+  matchesWorktree,
+  prepareWorktree,
+  type Workspace,
+  worktreeBase,
+} from "./git-worktree.ts";
 import type { createThreadSubmit } from "./thread-requests.ts";
 
 const field = z.string().trim().min(1).max(2000);
@@ -30,7 +39,9 @@ export const proposalSchema = z
     exclusions: field,
   })
   .strict();
-export type Proposal = z.infer<typeof proposalSchema>;
+export type Proposal = z.infer<typeof proposalSchema> & {
+  workspace?: Workspace;
+};
 export const scopeSchema = z
   .object({ task_id: z.string().min(1).optional() })
   .strict();
@@ -239,7 +250,82 @@ export const createCosDelegations = (
       eq(jobs.environmentId, sourceOf(db, sourceId) ?? ""),
       eq(jobs.dismissed, false),
     );
+  const job = (sourceId: string, id: string) =>
+    db
+      .select()
+      .from(jobs)
+      .where(and(forSource(sourceId), eq(jobs.id, id)))
+      .get();
+  const baseDirectory = (sourceId: string, id: string) => {
+    const row = job(sourceId, id);
+    if (
+      !row ||
+      row.chatId ||
+      row.proposal.chat_id ||
+      row.proposal.workspace ||
+      (row.taskId && !destination(db, row.environmentId, row.taskId))
+    )
+      return;
+    return db
+      .select()
+      .from(environments)
+      .where(eq(environments.id, row.environmentId))
+      .get()?.directories[0];
+  };
   return {
+    preview: async (sourceId: string, id: string) => {
+      const cwd = baseDirectory(sourceId, id);
+      if (!cwd) return { error: missing };
+      const base = await worktreeBase(cwd);
+      return Result.isFailure(base)
+        ? { error: base.error.message }
+        : { base: base.value };
+    },
+    prepare: async (sourceId: string, id: string, base: Base) => {
+      const cwd = baseDirectory(sourceId, id);
+      if (!cwd) return missing;
+      const made = await prepareWorktree(cwd, id, base);
+      if (Result.isFailure(made)) return made.error.message;
+      return db.transaction(
+        (tx) => {
+          const row = job(sourceId, id);
+          if (!row || baseDirectory(sourceId, id) !== cwd)
+            return `依頼が変更されました。作成した worktree は保持しています（${made.value.path}）。`;
+          tx.update(jobs)
+            .set({ proposal: { ...row.proposal, workspace: made.value } })
+            .where(eq(jobs.id, id))
+            .run();
+          return null;
+        },
+        { behavior: "immediate" },
+      );
+    },
+    inspect: async (chatId: string) => {
+      const chat = db.select().from(chats).where(eq(chats.id, chatId)).get();
+      if (!chat?.taskId) return null;
+      const row = db
+        .select()
+        .from(jobs)
+        .where(eq(jobs.chatId, chatId))
+        .all()
+        .find((item) => item.proposal.workspace);
+      const workspace = row?.proposal.workspace;
+      if (
+        !row ||
+        !workspace ||
+        chat.cwd !== workspace.path ||
+        row.taskId !== chat.taskId ||
+        !destination(db, row.environmentId, chat.taskId, chatId)
+      )
+        return null;
+      const status = matchesWorktree(workspace.path, workspace.branch)
+        ? await inspectWorktree(workspace)
+        : null;
+      return {
+        workspace,
+        status: status && Result.isSuccess(status) ? status.value : null,
+      };
+    },
     list: (sourceId: string) =>
       db
         .select()
@@ -281,6 +367,11 @@ export const createCosDelegations = (
             tx.update(jobs).set({ error }).where(where).run();
             return { error };
           };
+          if (
+            p.workspace &&
+            !matchesWorktree(p.workspace.path, p.workspace.branch)
+          )
+            return fail("担当の worktree とブランチを確認できません。");
           let taskId = row.taskId;
           if (!taskId && p.new_task) {
             const made = repository.createTask({
@@ -312,6 +403,7 @@ export const createCosDelegations = (
                   prompt,
                 }
               : { task_id: taskId, title: p.title, prompt },
+            p.workspace?.path,
           );
           if ("error" in sent) return fail(sent.error);
           tx.update(jobs)

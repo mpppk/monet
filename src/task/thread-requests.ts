@@ -33,7 +33,7 @@ export const threadSend = z.object({ ...threadTarget, prompt });
 const requestSchema = z.union([threadSend.strict(), threadStart.strict()]);
 type Request = z.infer<typeof requestSchema>;
 type Answer = NonNullable<typeof threadRequests.$inferSelect.result>;
-type Submit = (input: Request) => Answer;
+type Submit = (input: Request, worktree?: string) => Answer;
 export type ThreadTools = {
   chats: Pick<ChatRepository, "getChat" | "getChatRow">;
   submit: (input: Request) => Answer | Promise<Answer>;
@@ -76,7 +76,7 @@ export const createThreadSubmit =
     dispatch: (id: string) => void;
     cwd: string;
   }): Submit =>
-  (input) => {
+  (input, worktree) => {
     const message = {
       id: crypto.randomUUID(),
       role: "user" as const,
@@ -134,7 +134,7 @@ export const createThreadSubmit =
       if (Result.isFailure(dirs)) return { error: dirs.error.message };
       const sent = chatService.startInTask({
         ...params,
-        cwd: dirs.value?.[0] ?? cwd,
+        cwd: worktree ?? dirs.value?.[0] ?? cwd,
         taskId: input.task_id,
       });
       if (Result.isFailure(sent)) return { error: sent.error.message };
