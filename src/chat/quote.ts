@@ -5,6 +5,14 @@
 /** 回答の本文（テキストのパーツを描画した文字）・ノートの本文の中の位置（#239, #359）。 */
 export type QuoteRange = { start: number; end: number };
 
+export type DiagramQuote = {
+  figure: number;
+  kind: "node" | "edge";
+  id: string;
+  label: string;
+  context: string;
+};
+
 /** 質問の対象として選んだ回答の一部。 */
 export type AnswerQuote = {
   /** 選んだテキスト（改行を含む）。 */
@@ -13,6 +21,7 @@ export type AnswerQuote = {
   sourceMessageId: string;
   /** 選んだ範囲の、回答の本文の中の位置（#239）。以前の引用には無い。 */
   range?: QuoteRange;
+  diagram?: DiagramQuote;
   /** 複数の引用と質問を送った際の、質問との対応番号（#1066）。 */
   questionNumber?: number;
 };
@@ -25,6 +34,7 @@ export type WikiPageQuote = {
   sourcePage: { id: string; title: string };
   /** 選んだ範囲の、ノートの本文の中の位置（#359）。Q&A からの引用・以前の引用には無い。 */
   range?: QuoteRange;
+  diagram?: DiagramQuote;
   /** 質問の対応番号（#1097）。 */
   questionNumber?: number;
 };
@@ -88,6 +98,9 @@ export const quoteText = (quote: QuoteData): string => {
           tag.replace("<", "&lt;").replace(">", "&gt;"),
         )
       : stripQuoteTags(quote.text),
+    ...(quote.diagram && typeof quote.diagram.context === "string"
+      ? [stripQuoteTags(`図 ${quote.diagram.figure}: ${quote.diagram.context}`)]
+      : []),
     "</quote>",
   ].join("\n");
 };

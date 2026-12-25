@@ -295,7 +295,7 @@ export const WikiSelectionArea = ({
     }
   };
 
-  const term = selection?.text.trim();
+  const term = (selection?.diagram?.label ?? selection?.text)?.trim();
   const createBlocker =
     term === undefined || !isPageTerm(term)
       ? "1 行・2〜40 文字の語句を選ぶと、ノートを作れます"
@@ -308,6 +308,7 @@ export const WikiSelectionArea = ({
     onAsk(
       {
         text: selection.text,
+        ...(selection.diagram ? { diagram: selection.diagram } : {}),
         sourcePage: { id: page.id, title: page.title },
         // ノートの本文なら、本文の中の位置も残して下線を引く（#359）
         ...(qa || selection.range === undefined

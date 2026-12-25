@@ -41,6 +41,7 @@ import { chatIdFromPath } from "../lib/route.ts";
 import type { TaskLinks } from "../lib/task-links.ts";
 import { ChromeFocusContext } from "../lib/task-links.ts";
 import { CitationBadge } from "./citation-badge.tsx";
+import { useColumnDocument } from "./column-window.tsx";
 import { CosenseBlock } from "./cosense-block.tsx";
 import { GitHubStatusIcon } from "./github-status-icon.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
@@ -274,6 +275,7 @@ export const Markdown = ({
 }) => {
   // 上書きするコンポーネントの型が描画のたびに変わると、中の状態（用語の説明の開閉など）が消える。
   // 型は「使うかどうか」だけで決め、wikiLinks の中身は ref から読む
+  const columnDocument = useColumnDocument();
   const linksRef = useRef(wikiLinks);
   linksRef.current = wikiLinks;
   const citationsRef = useRef(citations);
@@ -464,6 +466,7 @@ export const Markdown = ({
       <Streamdown
         // Streamdown は rehypePlugins の変化では描き直さないので、用語の一覧が変わったら作り直す
         key={`${cosenseLinks}-${termMatcher === undefined ? "plain" : matcherKey(termMatcher)}`}
+        portal={columnDocument?.body}
         plugins={plugins}
         remarkPlugins={remarkPlugins}
         isAnimating={streaming}

@@ -1,6 +1,8 @@
 import { ChevronDown, FilePlus, TextQuote } from "lucide-react";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
-import type { QuoteRange } from "../../chat/quote.ts";
+import { createPortal } from "react-dom";
+import type { DiagramQuote, QuoteRange } from "../../chat/quote.ts";
+import { listenForDiagram } from "../lib/diagram-quote.ts";
 import { rangeToOffsets } from "../lib/quote-range.ts";
 import { useColumnDocument } from "./column-window.tsx";
 import { Button } from "./ui/button.tsx";
@@ -9,6 +11,9 @@ import { Button } from "./ui/button.tsx";
 export type TextSelection = {
   /** 選択範囲を含む要素の、attribute の値（回答のメッセージ id・Wiki ページの id）。 */
   sourceId: string;
+  diagram?: DiagramQuote;
+  dismiss?: () => void;
+  modal?: Element | null;
   text: string;
   /** 回答の本文の中の位置（#239）。本文にかからない選択では undefined。 */
   range?: QuoteRange | undefined;
@@ -25,6 +30,7 @@ export const useTextSelection = (
   enabled: boolean,
 ) => {
   const popupDocument = useColumnDocument();
+  const [diagramSelection, setDiagramSelection] = useState<TextSelection>();
   const [selection, setSelection] = useState<TextSelection>();
   useEffect(() => {
     if (!enabled) {
@@ -32,6 +38,12 @@ export const useTextSelection = (
       return;
     }
     const owner = popupDocument ?? document;
+    const stop = listenForDiagram(
+      owner,
+      container,
+      attribute,
+      setDiagramSelection,
+    );
     const view = owner.defaultView ?? window;
     const update = () => {
       const current = owner.getSelection();
@@ -77,12 +89,13 @@ export const useTextSelection = (
     view.addEventListener("scroll", update, true);
     view.addEventListener("resize", update);
     return () => {
+      stop();
       owner.removeEventListener("selectionchange", update);
       view.removeEventListener("scroll", update, true);
       view.removeEventListener("resize", update);
     };
   }, [enabled, container, attribute, popupDocument]);
-  return selection;
+  return diagramSelection ?? selection;
 };
 
 const POPUP_HEIGHT = 36;
@@ -174,11 +187,11 @@ export const SelectionPopup = ({
             choices: createPageChoices,
           }
         : undefined;
-  return (
+  const toolbar = (
     <div
       role="toolbar"
       aria-label="選択範囲の操作"
-      className="fixed z-40 flex items-center gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+      className="fixed z-[60] flex items-center gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
       style={{ top, left }}
       {...keepSelection}
     >
@@ -200,44 +213,61 @@ export const SelectionPopup = ({
               "aria-controls": openMenu === "ask" ? askMenuId : undefined,
               onClick: () => setOpenMenu(openMenu === "ask" ? null : "ask"),
             }
-          : { onClick: ask.onClick })}
+          : {
+              onClick: () => {
+                ask.onClick?.();
+                selection.dismiss?.();
+              },
+            })}
       >
         <TextQuote className="size-3.5" />
         質問
         {hasAskChoices && <ChevronDown className="size-3" aria-hidden />}
       </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 px-2 text-xs"
-        disabled={
-          hasCreatePageChoices
-            ? createPage.onClick === undefined &&
-              !createPageChoices.some((c) => c.onClick !== undefined)
-            : createPage.onClick === undefined
-        }
-        title={createPage.title}
-        {...(hasCreatePageChoices
-          ? {
-              "aria-haspopup": "menu" as const,
-              "aria-expanded": openMenu === "createPage",
-              "aria-controls":
-                openMenu === "createPage" ? createPageMenuId : undefined,
-              onClick: () =>
-                setOpenMenu(openMenu === "createPage" ? null : "createPage"),
-            }
-          : { onClick: createPage.onClick })}
-      >
-        <FilePlus className="size-3.5" />
-        ノートを作成
-        {hasCreatePageChoices && <ChevronDown className="size-3" aria-hidden />}
-      </Button>
+      {selection.diagram?.kind !== "edge" && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          disabled={
+            hasCreatePageChoices
+              ? createPage.onClick === undefined &&
+                !createPageChoices.some((c) => c.onClick !== undefined)
+              : createPage.onClick === undefined
+          }
+          title={createPage.title}
+          {...(hasCreatePageChoices
+            ? {
+                "aria-haspopup": "menu" as const,
+                "aria-expanded": openMenu === "createPage",
+                "aria-controls":
+                  openMenu === "createPage" ? createPageMenuId : undefined,
+                onClick: () =>
+                  setOpenMenu(openMenu === "createPage" ? null : "createPage"),
+              }
+            : {
+                onClick: () => {
+                  createPage.onClick?.();
+                  selection.dismiss?.();
+                },
+              })}
+        >
+          <FilePlus className="size-3.5" />
+          ノートを作成
+          {hasCreatePageChoices && (
+            <ChevronDown className="size-3" aria-hidden />
+          )}
+        </Button>
+      )}
       {createGraph && (
         <Button
           variant="ghost"
           size="sm"
           className="h-7 px-2 text-xs"
-          onClick={createGraph}
+          onClick={() => {
+            createGraph();
+            selection.dismiss?.();
+          }}
         >
           関係図を作成
         </Button>
@@ -283,6 +313,7 @@ export const SelectionPopup = ({
               onClick={() => {
                 setOpenMenu(null);
                 choice.onClick?.();
+                selection.dismiss?.();
               }}
             >
               {choice.label}
@@ -292,4 +323,7 @@ export const SelectionPopup = ({
       )}
     </div>
   );
+  return selection.modal
+    ? createPortal(toolbar, selection.modal.ownerDocument.body)
+    : toolbar;
 };

@@ -126,6 +126,7 @@ import {
   saveQuotePairs,
 } from "../lib/composer-drafts.ts";
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
+import { flashDiagram } from "../lib/diagram-quote.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
 import { rememberView } from "../lib/last-view.ts";
@@ -558,7 +559,9 @@ const UserMessage = ({
               <QuoteBlock
                 text={quote.text}
                 onLocate={
-                  isWikiPageQuote(quote) ? undefined : locateQuote?.(quote)
+                  isWikiPageQuote(quote)
+                    ? noteDiagramLocator(quote)
+                    : locateQuote?.(quote)
                 }
               />
             </div>
@@ -568,7 +571,9 @@ const UserMessage = ({
               key={i}
               text={quote.text}
               onLocate={
-                isWikiPageQuote(quote) ? undefined : locateQuote?.(quote)
+                isWikiPageQuote(quote)
+                  ? noteDiagramLocator(quote)
+                  : locateQuote?.(quote)
               }
             />
           ),
@@ -1180,6 +1185,17 @@ const UsageTotal = ({ messages }: { messages: ChatUIMessage[] }) => {
 
 const QUOTE_CLASS =
   "max-h-40 w-full overflow-y-auto whitespace-pre-wrap border-l-4 border-sky-500/60 bg-muted/50 px-3 py-2 text-left text-muted-foreground text-sm";
+
+function noteDiagramLocator(quote: WikiPageQuote) {
+  const diagram = quote.diagram;
+  if (!diagram) return;
+  return () => {
+    const root = document.querySelector(
+      `[data-wiki-page-body="${CSS.escape(quote.sourcePage.id)}"]`,
+    );
+    if (root) flashDiagram(root, diagram);
+  };
+}
 
 /**
  * 質問の対象として引用した回答の一部。onLocate があれば、押すと引用元を示す（#239）。
@@ -2396,6 +2412,7 @@ export const ChatView = ({
       ? undefined
       : {
           text: selection.text,
+          ...(selection.diagram ? { diagram: selection.diagram } : {}),
           sourceMessageId: selection.sourceId,
           ...(selection.range === undefined ? {} : { range: selection.range }),
         };
@@ -2530,7 +2547,7 @@ export const ChatView = ({
       setGeneratingTerms((current) => current.filter((t) => t !== term));
     }
   };
-  const selectedTerm = selection?.text.trim();
+  const selectedTerm = (selection?.diagram?.label ?? selection?.text)?.trim();
   const createPageBlocker =
     selectedTerm === undefined || !isPageTerm(selectedTerm)
       ? "1 行・2〜40 文字の語句を選ぶと、ノートを作れます"
@@ -3918,6 +3935,8 @@ export const ChatView = ({
         `[data-assistant-message="${CSS.escape(quoteFlash.messageId)}"]`,
       );
       if (element == null) return;
+      if (quoteFlash.quote.diagram)
+        return flashDiagram(element, quoteFlash.quote.diagram);
       const range =
         findQuoteRange(element, quoteFlash.quote) ?? wholeAnswerRange(element);
       (range?.startContainer.parentElement ?? element).scrollIntoView({

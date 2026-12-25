@@ -470,3 +470,17 @@
 .relation-flow-canvas .react-flow__edgelabel-renderer {
   z-index: 1100;
 }
+
+svg.flowchart .node {
+  cursor: pointer;
+}
+svg.flowchart .node:is([data-diagram-selected], [data-diagram-flash]) {
+  outline: 3px solid #0284c7;
+  outline-offset: 2px;
+}
+svg.flowchart
+  .edgePaths
+  path:is([data-diagram-selected], [data-diagram-flash]) {
+  stroke: #0284c7 !important;
+  stroke-width: 4px !important;
+}
