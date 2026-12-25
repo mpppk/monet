@@ -3,6 +3,14 @@ import type { ChatDto } from "../../router.ts";
 import type { PathGraphItem } from "../components/path-graph.tsx";
 import { branchLabel } from "./groups.ts";
 
+export type Delegation = {
+  sourceId: string;
+  chatId: string;
+  task: string;
+  worker: string;
+  state: string;
+};
+
 /** グラフに組み込むサイドカラムの情報（#644）。 */
 export type ConversationGraphColumn = {
   key: string;
@@ -45,6 +53,7 @@ export const buildConversationGraph = ({
   showForkPoints = true,
   showArchived = false,
   detachedMain = false,
+  delegations = [],
 }: {
   chats: readonly ChatDto[];
   currentChat: ChatDto;
@@ -53,6 +62,7 @@ export const buildConversationGraph = ({
   showForkPoints?: boolean;
   showArchived?: boolean;
   detachedMain?: boolean;
+  delegations?: readonly Delegation[];
 }): {
   root: PathGraphItem;
   items: PathGraphItem[];
@@ -322,6 +332,31 @@ export const buildConversationGraph = ({
       }
       for (const branch of pending) {
         visitChat(branch, showForkPoints ? fork.forkKey : key, depth + 1);
+      }
+    }
+    // 委任先は別のスレッド。分岐の探索や履歴の継承には含めない。
+    if (chat.id === currentChat.id) {
+      const workers = new Map<string, Delegation[]>();
+      for (const job of delegations) {
+        if (job.sourceId !== chat.id) continue;
+        const group = workers.get(job.chatId) ?? [];
+        group.push(job);
+        workers.set(job.chatId, group);
+      }
+      for (const [chatId, group] of workers) {
+        const latest = group[0];
+        if (!latest) continue;
+        const workerKey = `delegation:${chatId}`;
+        const count = group.length > 1 ? `・${group.length}件` : "";
+        items.push({
+          key: workerKey,
+          parentKey: key,
+          depth: depth + 1,
+          kind: "delegation",
+          onPath: false,
+          label: `${latest.state}${count}　${latest.task} / ${latest.worker}`,
+        });
+        targets.set(workerKey, { kind: "conversation", chatId });
       }
     }
     return node;

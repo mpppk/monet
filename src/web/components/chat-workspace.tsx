@@ -59,6 +59,7 @@ import type {
 import {
   buildConversationGraph,
   conversationNode,
+  type Delegation,
 } from "../lib/conversation-graph.ts";
 import { branchLabel, type ChatGroup } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
@@ -1829,7 +1830,9 @@ export const ChatWorkspace = ({
       .map((group) => [group.groupId, readThreadPathColumns(group)]),
   );
   const graphColumns = activeEntries.map((entry) => entry.column);
+  const [delegations, setDelegations] = useState<Delegation[]>([]);
   const selectedGraph = buildConversationGraph({
+    delegations,
     detachedMain: mainDetached,
     chats: props.branches ?? [liveChat],
     currentChat: liveChat,
@@ -1930,8 +1933,8 @@ export const ChatWorkspace = ({
           return undefined;
         return {
           kind:
-            item.kind === "question"
-              ? "question"
+            item.kind === "delegation" || item.kind === "question"
+              ? item.kind
               : item.kind === "root"
                 ? "root"
                 : "branch",
@@ -2090,6 +2093,7 @@ export const ChatWorkspace = ({
                 <ChatView
                   key={props.chat.id}
                   {...props}
+                  onDelegations={setDelegations}
                   headerSlot={
                     mainDetached
                       ? windowHeader

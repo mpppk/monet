@@ -195,3 +195,18 @@ test("担当への直接の指示と再起動で最新の結果を読み、進�
   expect(updated?.progressNote).toBe("【認証調査】結論はAです。次はBです。");
   expect(updated?.status).toBe(task.status);
 });
+
+test("アーカイブ・削除した担当は委任先の一覧から外れる（#1142）", async () => {
+  const { db, tools, id, task, target, service } = setup();
+  await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
+  const job = service.list(id)[0];
+  if (!job) throw Error();
+  expect(service.act(id, job.id, false).error).toBeNull();
+  const condition = eq(chats.id, target.id);
+  db.update(chats).set({ archivedAt: new Date() }).where(condition).run();
+  expect(service.list(id)).toEqual([]);
+  db.update(chats).set({ archivedAt: null }).where(condition).run();
+  expect(service.list(id)[0]?.chatId).toBe(target.id);
+  db.delete(chats).where(condition).run();
+  expect(service.list(id)).toEqual([]);
+});

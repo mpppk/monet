@@ -1,6 +1,7 @@
 import { ArrowUpRight, PanelRightOpen, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { Delegation } from "../lib/conversation-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
 import { useColumnDocument } from "./column-window.tsx";
@@ -16,8 +17,10 @@ export function CosActions({
   onActivity,
   headerSlot,
   onOpenSide,
+  onDelegations,
 }: {
   api: ApiClient;
+  onDelegations: ((rows: Delegation[]) => void) | undefined;
   headerSlot: HTMLElement | null | undefined;
   onOpenSide: ((id: string) => void) | undefined;
   chatId: string;
@@ -93,12 +96,28 @@ export function CosActions({
     const key = ++version.current;
     try {
       const data = await api.cos.list({ id: chatId });
-      if (key === version.current) setRows(data);
+      if (key !== version.current) return;
+      setRows(data);
+      onDelegations?.(
+        data.flatMap((row) =>
+          row.chatId && row.report
+            ? [
+                {
+                  sourceId: row.sourceId,
+                  chatId: row.chatId,
+                  state: row.report.state,
+                  task: row.taskName || "タスク",
+                  worker: row.chatName || row.proposal.title,
+                },
+              ]
+            : [],
+        ),
+      );
     } catch {
       if (key === version.current)
         setError("推奨アクションを読み込めませんでした。");
     }
-  }, [api, chatId]);
+  }, [api, chatId, onDelegations]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 生成が終わったらすぐに提案を取得する
   useEffect(() => {
     void refresh();

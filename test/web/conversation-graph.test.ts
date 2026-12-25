@@ -599,3 +599,40 @@ test("ノート起点の開いた経路・閉じたノート・会話分岐を�
     depth: 0,
   });
 });
+
+test("同じ担当への委任をまとめ、分岐や別の委任元と混ぜない（#1142）", () => {
+  const root = makeChat("root");
+  const job = {
+    sourceId: "root",
+    chatId: "worker",
+    state: "回答終了",
+    task: "認証",
+    worker: "調査",
+  };
+  const { items, targets } = buildConversationGraph({
+    chats: [root],
+    currentChat: root,
+    columns: [],
+    points: [],
+    delegations: [
+      job,
+      { ...job, state: "生成中" },
+      { ...job, sourceId: "other" },
+    ],
+  });
+  expect(items).toEqual([
+    {
+      key: "delegation:worker",
+      kind: "delegation",
+      depth: 1,
+      parentKey: conversationNode("root"),
+      onPath: false,
+      label: "回答終了・2件　認証 / 調査",
+    },
+  ]);
+  expect(targets.get("delegation:worker")).toEqual({
+    kind: "conversation",
+    chatId: "worker",
+  });
+  expect(targets.has(conversationNode("worker"))).toBe(false);
+});

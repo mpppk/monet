@@ -8,6 +8,7 @@ export type PathGraphNodeKind =
   | "root"
   | "question"
   | "fork"
+  | "delegation"
   | "branch"
   | "side-chat"
   | "wiki";
@@ -59,6 +60,11 @@ const KIND_BADGE: Record<
   fork: {
     label: "分岐点",
     className: "border-border bg-muted/70 text-muted-foreground",
+  },
+  delegation: {
+    label: "委任",
+    className:
+      "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
   },
   branch: {
     label: "分岐",
@@ -222,11 +228,23 @@ export const PathGraph = ({
             <path
               key={item.key}
               data-graph-edge={item.key}
-              data-edge-kind={item.branchEdge === true ? "branch" : "column"}
+              data-edge-kind={
+                item.kind === "delegation"
+                  ? "delegation"
+                  : item.branchEdge === true
+                    ? "branch"
+                    : "column"
+              }
               data-edge-tone={edgeActive ? "active" : "muted"}
               d={`M ${px} ${py} V ${cy - r} Q ${px} ${cy} ${px + r} ${cy} H ${cx}`}
               fill="none"
-              strokeDasharray={item.closed ? "4 3" : undefined}
+              strokeDasharray={
+                item.kind === "delegation"
+                  ? "3 2"
+                  : item.closed
+                    ? "4 3"
+                    : undefined
+              }
               strokeWidth={edgeActive ? 2.5 : 1.5}
               className={
                 edgeActive ? "stroke-primary" : "stroke-muted-foreground/50"

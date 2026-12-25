@@ -91,7 +91,20 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
     panel.locator("summary").filter({ hasText: "結果を再確認" }),
   ).toHaveCount(1);
   await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(2);
-  await panel.getByRole("link", { name: "送信済み" }).first().click();
+  await page
+    .getByRole("button", { name: "分岐・経路グラフに切り替え" })
+    .click();
+  const workers = page.locator('[data-graph-kind="delegation"]');
+  await expect(workers).toHaveCount(2);
+  await expect(
+    page.locator('[data-edge-kind="delegation"][stroke-dasharray="3 2"]'),
+  ).toHaveCount(2);
+  await expect(workers.first()).toContainText("回答終了");
+  await workers.first().hover();
+  await expect(
+    page.locator('[data-graph-preview-kind="delegation"]'),
+  ).toBeVisible();
+  await workers.first().click();
   await expect(page).toHaveURL(/\/c\/[a-f0-9-]+$/);
 });
 
