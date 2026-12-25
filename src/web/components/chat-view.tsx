@@ -178,6 +178,7 @@ import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
 import { CosActions } from "./cos-actions.tsx";
+import { CosWorktree } from "./cos-worktree.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
 import { EvaluationCaseEditor, ThreadProposals } from "./evaluation-cases.tsx";
 import { GeminiItem } from "./gemini-item.tsx";
@@ -5182,6 +5183,14 @@ export const ChatView = ({
             onStop={onStop}
           />
           <div className="mx-auto mt-1.5 flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
+            {liveChat.cwd.includes(".monet-worktree-") && (
+              <CosWorktree
+                key={chat.id}
+                api={api}
+                chatId={chat.id}
+                busy={chatBusy}
+              />
+            )}
             {liveChat.taskId === null && !isCos(liveChat) ? (
               <ThreadDirectoriesPopover
                 api={api}

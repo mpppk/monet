@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "./fixtures.ts";
 
 test("環境ごとにCoSを開き、別ウィンドウとコマンドパレットから同じ会話に戻る（#1134）", async ({
@@ -89,4 +93,65 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
   await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(2);
   await panel.getByRole("link", { name: "送信済み" }).first().click();
   await expect(page).toHaveURL(/\/c\/[a-f0-9-]+$/);
+});
+
+test("作業場所を確認して CoS から専用 worktree に委任し、再読み込み後も担当で確認する", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const tmp = mkdtempSync(join(tmpdir(), "monet-cos-"));
+  const root = join(tmp, "project");
+  mkdirSync(root);
+  try {
+    execFileSync("git", ["init", "-b", "main"], { cwd: root });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "init",
+      ],
+      { cwd: root },
+    );
+    const name = "並行実装";
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json: { name, directories: [root] } },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const input = page.getByRole("textbox", {
+      name: "メッセージ",
+      exact: true,
+    });
+    await input.fill("CoSの委任テスト");
+    await input.press("Enter");
+    const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+    await panel
+      .getByRole("checkbox", { name: "別の Git worktree で実装" })
+      .first()
+      .check();
+    await expect(panel.getByText(/開始時に .*project の main/)).toBeVisible();
+    await panel
+      .getByRole("button", { name: "開始", exact: true })
+      .first()
+      .click();
+    await panel.getByRole("link", { name: "送信済み" }).click();
+    const details = page.getByText(/Git worktree · monet/);
+    await details.click();
+    await expect(page.getByText(/未統合コミット 0件/)).toBeVisible();
+    const label = (await details.textContent()) ?? "";
+    await page.reload();
+    await expect(details).toHaveText(label);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

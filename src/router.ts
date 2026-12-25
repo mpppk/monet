@@ -189,6 +189,7 @@ import {
 } from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import type { createCosDelegations } from "./task/cos-delegations.ts";
+import { baseSchema } from "./task/git-worktree.ts";
 import {
   checklistItemBody,
   taskDescription,
@@ -461,6 +462,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   WikiPageConflictError: "CONFLICT",
   VisualizationResourceError: "BAD_REQUEST",
   WikiMergeError: "BAD_REQUEST",
+  WorktreeError: "BAD_REQUEST",
   WikiPageUnavailableError: "NOT_FOUND",
   WikiChatTaskError: "BAD_REQUEST",
   ChatWithoutTaskError: "BAD_REQUEST",
@@ -2340,16 +2342,39 @@ export const router = {
         chatId.extend({
           requestId: z.string().uuid(),
           dismiss: z.boolean().default(false),
+          base: baseSchema.optional(),
         }),
       )
-      .handler(({ context, input }) => {
+      .handler(async ({ context, input }) => {
         if (!context.cosDelegations) throw new ORPCError("SERVICE_UNAVAILABLE");
+        if (input.base && !input.dismiss) {
+          const error = await context.cosDelegations.prepare(
+            input.id,
+            input.requestId,
+            input.base,
+          );
+          if (error) return { error };
+        }
         return context.cosDelegations.act(
           input.id,
           input.requestId,
           input.dismiss,
         );
       }),
+    preview: base
+      .input(chatId.extend({ requestId: z.string().uuid() }))
+      .handler(
+        async ({ context, input }) =>
+          context.cosDelegations?.preview(input.id, input.requestId) ?? {
+            error: "委任できません。",
+          },
+      ),
+    worktree: base
+      .input(chatId)
+      .handler(
+        async ({ context, input }) =>
+          context.cosDelegations?.inspect(input.id) ?? null,
+      ),
   },
   environments: {
     openCos: base

@@ -6,6 +6,7 @@ import { pathForChat } from "../lib/route.ts";
 import { useColumnDocument } from "./column-window.tsx";
 import { Button } from "./ui/button.tsx";
 
+type Base = NonNullable<Parameters<ApiClient["cos"]["act"]>[0]["base"]>;
 type Rows = Awaited<ReturnType<ApiClient["cos"]["list"]>>;
 
 export function CosActions({
@@ -65,6 +66,29 @@ export function CosActions({
     }
   };
   const version = useRef(0);
+  const [bases, setBases] = useState<Record<string, Base | null>>({});
+  const selectWorktree = async (row: Rows[number], selected: boolean) => {
+    setError("");
+    if (!selected) {
+      setBases((current) => {
+        const next = { ...current };
+        delete next[row.id];
+        return next;
+      });
+      return;
+    }
+    setBases((current) => ({ ...current, [row.id]: null }));
+    setRunning(true);
+    try {
+      const result = await api.cos.preview({ id: chatId, requestId: row.id });
+      if ("error" in result) setError(result.error ?? "基点を確認できません。");
+      else setBases((current) => ({ ...current, [row.id]: result.base }));
+    } catch {
+      setError("Git の基点を確認できません。");
+    } finally {
+      setRunning(false);
+    }
+  };
   const refresh = useCallback(async () => {
     const key = ++version.current;
     try {
@@ -94,15 +118,24 @@ export function CosActions({
     setRunning(true);
     setError("");
     try {
+      if (
+        !dismiss &&
+        items.some((row) => bases[row.id] === null && !row.proposal.workspace)
+      ) {
+        setError("worktree の基点を確認できないため開始しませんでした。");
+        return;
+      }
       for (const row of items) {
+        const base = bases[row.id];
         const result = await api.cos.act({
           id: chatId,
           requestId: row.id,
           dismiss,
+          ...(base && !row.proposal.workspace ? { base } : {}),
         });
         if (result.error)
           setError(
-            `${row.proposal.title}を開始できませんでした。依頼先と状態を確認してください。`,
+            `${row.proposal.title}を開始できませんでした。${result.error}`,
           );
       }
     } catch {
@@ -157,7 +190,7 @@ export function CosActions({
       {rows.map((row) => (
         <div
           key={row.id}
-          className="flex items-start gap-2 rounded-md border bg-background px-3 py-2"
+          className="flex flex-wrap items-start gap-x-2 gap-y-1 rounded-md border bg-background px-3 py-2"
         >
           <details className="min-w-0 flex-1 break-words">
             <summary className="cursor-pointer">
@@ -266,6 +299,34 @@ export function CosActions({
           >
             <X />
           </Button>
+          {row.proposal.workspace ? (
+            <div className="w-full break-all text-muted-foreground text-xs">
+              {row.proposal.workspace.branch} · {row.proposal.workspace.path}
+            </div>
+          ) : (
+            !row.chatId &&
+            !row.proposal.chat_id && (
+              <div className="w-full break-words text-xs">
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    disabled={running}
+                    checked={row.id in bases}
+                    onChange={(e) => void selectWorktree(row, e.target.checked)}
+                  />
+                  別の Git worktree で実装
+                </label>
+                {bases[row.id] && (
+                  <p className="text-muted-foreground">
+                    開始時に {bases[row.id]?.root} の{" "}
+                    {bases[row.id]?.ref.replace("refs/heads/", "")}（
+                    {bases[row.id]?.commit.slice(0, 10)}
+                    ）から専用ブランチを作成します。未コミットの変更は含みません。
+                  </p>
+                )}
+              </div>
+            )
+          )}
         </div>
       ))}
       {error && (
