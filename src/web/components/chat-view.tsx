@@ -4691,6 +4691,8 @@ export const ChatView = ({
             {isCos(liveChat) ? (
               branchFrom === undefined && (
                 <CosActions
+                  headerSlot={headerSlot}
+                  onOpenSide={onOpenSideBranch}
                   key={chat.id}
                   api={api}
                   chatId={chat.id}

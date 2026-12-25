@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { eq } from "drizzle-orm";
 import { cosChatId } from "../../src/chat/cos.ts";
-import { messages, tasks as taskTable } from "../../src/db/schema.ts";
+import { chats, messages, tasks as taskTable } from "../../src/db/schema.ts";
 import {
   cosTools,
   createCosDelegations,
@@ -129,4 +129,69 @@ test("新規タスクは確認後に作り、開始失敗後も同じタスク�
   expect(service.act(id, row.id, false).error).toBe("busy");
   expect(service.act(id, row.id, false).error).toBeNull();
   expect(unwrap(tasks.listTasks())).toHaveLength(3);
+});
+
+test("担当への直接の指示と再起動で最新の結果を読み、進捗メモを重複させない", async () => {
+  const { db, tools, target, id, task, tasks } = setup();
+  const service = createCosDelegations(db, tasks, () => ({
+    thread_id: target.groupId,
+    chat_id: target.id,
+    queued: false,
+  }));
+  await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
+  const job = service.list(id)[0];
+  if (!job) throw Error();
+  service.act(id, job.id, false);
+  const state = (status: typeof target.status) =>
+    db.update(chats).set({ status }).where(eq(chats.id, target.id)).run();
+  const report = () => service.list(id)[0]?.report;
+  state("running");
+  expect(report()?.state).toBe("生成中");
+  state("awaiting_approval");
+  expect(report()?.state).toBe("承認待ち");
+  expect(
+    service.list(id, () => [{ toolName: "AskUserQuestion" }])[0]?.report?.state,
+  ).toBe("入力待ち");
+  state("error");
+  expect(report()?.state).toBe("エラー");
+  state("idle");
+  const add = (
+    seq: number,
+    role: "assistant" | "user",
+    text: string,
+    aborted = false,
+  ) =>
+    db
+      .insert(messages)
+      .values({
+        chatId: target.id,
+        id: String(seq),
+        seq,
+        role,
+        parts: [{ type: "text", text }],
+        metadata: { aborted },
+      })
+      .run();
+  add(0, "user", "調査");
+  add(1, "assistant", "処理中", true);
+  expect(report()?.state).toBe("中断");
+  add(2, "user", "追加指示");
+  add(4, "assistant", "詳細\n\n結論はAです。次はBです。補足です。");
+  add(3, "assistant", "前の回答");
+  expect(report()).toMatchObject({
+    state: "回答終了",
+    summary: "結論はAです。次はBです。",
+  });
+  const resumed = createCosDelegations(db, tasks, () => ({ error: "unused" }));
+  expect(resumed.list(id)[0]?.report).toEqual(report());
+  expect(resumed.saveProgress(id, job.id, "3")).toBe(false);
+  for (let i = 0; i < 2; i++)
+    expect(resumed.saveProgress(id, job.id, "4")).toBe(true);
+  const updated = db
+    .select()
+    .from(taskTable)
+    .where(eq(taskTable.id, task.id))
+    .get();
+  expect(updated?.progressNote).toBe("【認証調査】結論はAです。次はBです。");
+  expect(updated?.status).toBe(task.status);
 });

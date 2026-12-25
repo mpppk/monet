@@ -2311,10 +2311,29 @@ export const router = {
       }),
   },
   cos: {
+    saveProgress: base
+      .input(
+        chatId.extend({
+          requestId: z.string().uuid(),
+          answerId: z.string().min(1),
+        }),
+      )
+      .handler(
+        ({ context, input }) =>
+          context.cosDelegations?.saveProgress(
+            input.id,
+            input.requestId,
+            input.answerId,
+          ) ?? false,
+      ),
     list: base
       .input(chatId)
       .handler(
-        ({ context, input }) => context.cosDelegations?.list(input.id) ?? [],
+        ({ context, input }) =>
+          context.cosDelegations?.list(
+            input.id,
+            context.approvals.pendingFor,
+          ) ?? [],
       ),
     act: base
       .input(
