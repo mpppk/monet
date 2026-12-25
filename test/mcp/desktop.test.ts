@@ -129,6 +129,7 @@ test("会話から起動した stdio MCP には作業サマリとスレッド操
       ["list_task_threads", true],
       ["start_thread", false],
       ["send_to_thread", false],
+      ["list_side_chats", true],
       ["read_thread", true],
       ["wait_thread", true],
     ]);
