@@ -1,6 +1,7 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: Recorded chart data is immutable and can contain repeated labels.
 import { useId, useState } from "react";
 import { flowMermaid, type Visualization } from "../../chat/visualization.ts";
+import { originalFlowNodes } from "../lib/diagram-quote.ts";
 import { Markdown } from "./markdown.tsx";
 
 const colors = [
@@ -24,6 +25,10 @@ export function VisualizationCard({ data }: { data: Visualization }) {
       aria-labelledby={titleId}
       className="min-w-0 rounded-lg border bg-card p-3"
       data-visualization={data.kind}
+      ref={(element) => {
+        if (element && data.kind === "flow")
+          originalFlowNodes.set(element, data.nodes);
+      }}
     >
       <figcaption id={titleId} className="mb-2 font-medium">
         {data.title}

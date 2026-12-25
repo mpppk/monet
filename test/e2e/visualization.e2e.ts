@@ -5,6 +5,7 @@ test("会話の本文中に可視化を表示し、再読み込みとサイド�
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   // 同じワーカーに残った未送信の別エージェントの会話を再利用しない。
+  test.setTimeout(60000);
   const response = await page.request.post("/orpc/chats/create", {
     headers: { Authorization: "Bearer e2e-token" },
     data: { json: { agent: "claude-code" } },
@@ -78,6 +79,16 @@ test("会話の本文中に可視化を表示し、再読み込みとサイド�
     path: testInfo.outputPath("visualization-side.png"),
   });
 
+  const node = flow.locator(".node").first();
+  await node.click();
+  const tools = side.getByRole("toolbar", { name: "選択範囲の操作" });
+  await expect(tools).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tools).toBeHidden();
+  await flow.locator(".edgePaths path").click({ force: true });
+  await expect(tools).toBeVisible();
+  await expect(tools.getByText("ノートを作成")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
   const beforeBranch = page.url();
   const branch = main.getByRole("button", {
@@ -102,4 +113,66 @@ test("会話の本文中に可視化を表示し、再読み込みとサイド�
       .first()
       .click();
   await expect(bar).toBeVisible();
+});
+
+test("フロー図を全画面から引用し、線と文章の質問をまとめて送って再表示する", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const response = await page.request.post("/orpc/chats/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { agent: "claude-code" } },
+  });
+  const { json: chat } = await response.json();
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const input = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await input.fill("フロー図の確認");
+  await input.press("Enter");
+  const chart = page.locator("svg.flowchart").first();
+  const node = chart.locator(".node").first();
+  await expect(node).toBeVisible({ timeout: 15000 });
+  const tools = page.getByRole("toolbar", { name: "選択範囲の操作" });
+  const ask = async () => {
+    await tools.getByText("質問", { exact: true }).click();
+    await tools.getByText("この会話で続ける").click();
+  };
+  const box = await node.boundingBox();
+  if (!box) return expect(box).not.toBeNull();
+  await page.mouse.move(box.x + 10, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 22, box.y + 10, { steps: 4 });
+  await page.mouse.up();
+  await expect(tools).toBeHidden();
+  await page.getByRole("button", { name: "View fullscreen" }).click();
+  await page
+    .locator('[data-streamdown="mermaid-fullscreen"] .node')
+    .first()
+    .click();
+  await ask();
+  await input.fill("入口は？");
+  await chart.locator(".edgeLabel").first().click();
+  await ask();
+  await page.getByRole("textbox", { name: "質問 2" }).fill("向きは？");
+  await page.getByText("処理の流れです。", { exact: true }).evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    document.getSelection()?.removeAllRanges();
+    document.getSelection()?.addRange(range);
+  });
+  await ask();
+  const third = page.getByRole("textbox", { name: "質問 3" });
+  await third.fill("概要は？");
+  await third.press("Enter");
+  const answer = page.locator("[data-assistant-message]").last();
+  await expect(answer).toContainText(
+    "受付 (id=input_a) → 集計 (id=end_b)（確認）",
+  );
+  await page.reload();
+  await expect(page.locator("blockquote")).toHaveText([
+    "図のノード『受付』",
+    "図の線『受付 → 集計』",
+    "処理の流れです。",
+  ]);
+  await page.getByRole("button", { name: "引用元を表示" }).nth(1).click();
+  await expect(chart.locator(".edgePaths [data-diagram-flash]")).toHaveCount(1);
 });

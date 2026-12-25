@@ -781,6 +781,16 @@ export const createScriptedQuery = (
             yield* textMessage(["補足: 管理者のロールは admin です。"], 0);
           }
         }
+      } else if (
+        text.includes("フロー図の確認") &&
+        !text.includes("<wiki-page-qa>")
+      ) {
+        yield* textMessage(
+          [
+            "処理の流れです。\n\n```mermaid\nflowchart TD\ninput_a[受付] -->|確認| end_b[集計]\n```",
+          ],
+          0,
+        );
       } else if (text.includes("可視化の確認:")) {
         yield* textMessage(["可視化の前の説明です。"], 0);
         const kind = text.includes("可視化の確認: 折れ線") ? "line" : "bar";
