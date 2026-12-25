@@ -1,10 +1,10 @@
 import { ArrowUpRight, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Base } from "../../task/git-worktree.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
 import { Button } from "./ui/button.tsx";
 
+type Base = NonNullable<Parameters<ApiClient["cos"]["act"]>[0]["base"]>;
 type Rows = Awaited<ReturnType<ApiClient["cos"]["list"]>>;
 
 export function CosActions({
@@ -21,6 +21,7 @@ export function CosActions({
   const [rows, setRows] = useState<Rows>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
+  const version = useRef(0);
   const [bases, setBases] = useState<Record<string, Base | null>>({});
   const selectWorktree = async (row: Rows[number], selected: boolean) => {
     setError("");
@@ -44,7 +45,6 @@ export function CosActions({
       setRunning(false);
     }
   };
-  const version = useRef(0);
   const refresh = useCallback(async () => {
     const key = ++version.current;
     try {
@@ -124,63 +124,31 @@ export function CosActions({
       {rows.map((row) => (
         <div
           key={row.id}
-          className="flex items-start gap-2 rounded-md border bg-background px-3 py-2"
+          className="flex flex-wrap items-start gap-x-2 gap-y-1 rounded-md border bg-background px-3 py-2"
         >
-          <div className="min-w-0 flex-1 break-words">
-            <details>
-              <summary className="cursor-pointer">
-                <span>{row.proposal.title}</span>
-                <span className="block text-muted-foreground text-xs">
-                  {row.taskName}
-                  {!row.taskId ? "（新規タスク）" : ""} ·{" "}
-                  {row.chatName ||
-                    (row.proposal.chat_id ? "既存スレッド" : "新規スレッド")}
+          <details className="min-w-0 flex-1 break-words">
+            <summary className="cursor-pointer">
+              <span>{row.proposal.title}</span>
+              <span className="block text-muted-foreground text-xs">
+                {row.taskName}
+                {!row.taskId ? "（新規タスク）" : ""} ·{" "}
+                {row.chatName ||
+                  (row.proposal.chat_id ? "既存スレッド" : "新規スレッド")}
+              </span>
+              {row.error && (
+                <span className="block text-xs text-destructive">
+                  {row.error}
                 </span>
-                {row.error && (
-                  <span className="block text-xs text-destructive">
-                    {row.error}
-                  </span>
-                )}
-              </summary>
-              <div className="mt-2 space-y-1 whitespace-pre-wrap">
-                <p>{row.proposal.prompt}</p>
-                <p>背景　{row.proposal.background}</p>
-                <p>出典　{row.proposal.sources}</p>
-                <p>完了条件　{row.proposal.completion}</p>
-                <p>対象外　{row.proposal.exclusions}</p>
-              </div>
-            </details>
-            {row.proposal.workspace ? (
-              <div className="text-muted-foreground text-xs">
-                {row.proposal.workspace.branch} · {row.proposal.workspace.path}
-              </div>
-            ) : (
-              !row.chatId &&
-              !row.proposal.chat_id && (
-                <div className="mt-1 text-xs">
-                  <label className="inline-flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      disabled={running}
-                      checked={row.id in bases}
-                      onChange={(e) =>
-                        void selectWorktree(row, e.target.checked)
-                      }
-                    />
-                    別の Git worktree で実装
-                  </label>
-                  {bases[row.id] && (
-                    <p className="text-muted-foreground">
-                      開始時に {bases[row.id]?.root} の{" "}
-                      {bases[row.id]?.ref.replace("refs/heads/", "")}（
-                      {bases[row.id]?.commit.slice(0, 10)}
-                      ）から専用ブランチを作成します。未コミットの変更は含みません。
-                    </p>
-                  )}
-                </div>
-              )
-            )}
-          </div>
+              )}
+            </summary>
+            <div className="mt-2 space-y-1 whitespace-pre-wrap">
+              <p>{row.proposal.prompt}</p>
+              <p>背景　{row.proposal.background}</p>
+              <p>出典　{row.proposal.sources}</p>
+              <p>完了条件　{row.proposal.completion}</p>
+              <p>対象外　{row.proposal.exclusions}</p>
+            </div>
+          </details>
           {row.chatId ? (
             <a
               href={pathForChat(row.chatId)}
@@ -209,6 +177,34 @@ export function CosActions({
           >
             <X />
           </Button>
+          {row.proposal.workspace ? (
+            <div className="w-full break-all text-muted-foreground text-xs">
+              {row.proposal.workspace.branch} · {row.proposal.workspace.path}
+            </div>
+          ) : (
+            !row.chatId &&
+            !row.proposal.chat_id && (
+              <div className="w-full break-words text-xs">
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    disabled={running}
+                    checked={row.id in bases}
+                    onChange={(e) => void selectWorktree(row, e.target.checked)}
+                  />
+                  別の Git worktree で実装
+                </label>
+                {bases[row.id] && (
+                  <p className="text-muted-foreground">
+                    開始時に {bases[row.id]?.root} の{" "}
+                    {bases[row.id]?.ref.replace("refs/heads/", "")}（
+                    {bases[row.id]?.commit.slice(0, 10)}
+                    ）から専用ブランチを作成します。未コミットの変更は含みません。
+                  </p>
+                )}
+              </div>
+            )
+          )}
         </div>
       ))}
       {error && (

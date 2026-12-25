@@ -2313,20 +2313,6 @@ export const router = {
       }),
   },
   cos: {
-    preview: base
-      .input(chatId.extend({ requestId: z.string().uuid() }))
-      .handler(
-        async ({ context, input }) =>
-          context.cosDelegations?.preview(input.id, input.requestId) ?? {
-            error: "委任できません。",
-          },
-      ),
-    worktree: base
-      .input(chatId)
-      .handler(
-        async ({ context, input }) =>
-          context.cosDelegations?.inspect(input.id) ?? null,
-      ),
     list: base
       .input(chatId)
       .handler(
@@ -2356,6 +2342,20 @@ export const router = {
           input.dismiss,
         );
       }),
+    preview: base
+      .input(chatId.extend({ requestId: z.string().uuid() }))
+      .handler(
+        async ({ context, input }) =>
+          context.cosDelegations?.preview(input.id, input.requestId) ?? {
+            error: "委任できません。",
+          },
+      ),
+    worktree: base
+      .input(chatId)
+      .handler(
+        async ({ context, input }) =>
+          context.cosDelegations?.inspect(input.id) ?? null,
+      ),
   },
   environments: {
     openCos: base
