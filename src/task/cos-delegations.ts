@@ -1,13 +1,16 @@
 import { Result } from "@praha/byethrow";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import * as z from "zod";
+import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
 import { isCos } from "../chat/cos.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import type { Db } from "../db/index.ts";
 import {
+  type ChatRow,
   chats,
   cosDelegations as jobs,
   messages,
+  queuedMessages,
   taskChecklistItems,
   taskLinks,
   tasks,
@@ -227,6 +230,75 @@ export const cosTools = (db: Db, sourceId: string) => {
   };
 };
 
+// 通知の到着順には依存せず、担当の現在の状態と最新のターンを毎回読む。
+function workerReport(
+  db: Db,
+  chat: ChatRow,
+  pending: readonly { toolName: string }[],
+) {
+  const latest = db
+    .select({
+      id: messages.id,
+      role: messages.role,
+      parts: messages.parts,
+      metadata: messages.metadata,
+    })
+    .from(messages)
+    .where(eq(messages.chatId, chat.id))
+    .orderBy(desc(messages.seq))
+    .get();
+  const queued = !!db
+    .select({ id: queuedMessages.id })
+    .from(queuedMessages)
+    .where(eq(queuedMessages.chatId, chat.id))
+    .get();
+  const answer =
+    latest?.role === "assistant" ? questionTextOf(latest.parts) : "";
+  const interrupted =
+    (latest?.metadata as { aborted?: boolean } | null)?.aborted === true ||
+    latest?.parts.some(
+      (part) =>
+        (part as { type?: string } | null)?.type === "data-sleep-interrupted",
+    );
+  const state =
+    chat.status === "error"
+      ? "エラー"
+      : chat.status === "awaiting_approval"
+        ? pending.some((item) => item.toolName === ASK_USER_QUESTION_TOOL)
+          ? "入力待ち"
+          : "承認待ち"
+        : chat.status === "running"
+          ? "生成中"
+          : interrupted || latest?.role === "user"
+            ? "中断"
+            : latest
+              ? "回答終了"
+              : queued
+                ? "予約中"
+                : "入力待ち";
+  // 最終回答の結論を優先し、見出しがないときには末尾の段落を使う。要約用の生成は行わない。
+  const paragraphs = answer.split(/\n\s*\n/).filter(Boolean);
+  const conclusion =
+    paragraphs.findLast((line) =>
+      /^(?:#+\s*)?(?:結論|まとめ|結果)/.test(line),
+    ) ??
+    paragraphs.at(-1) ??
+    "";
+  const excerpt = conclusion
+    .replace(/^#+\s*/, "")
+    .split(/(?<=[。！？])|\n/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("");
+  return {
+    state,
+    queued,
+    answer,
+    answerId: latest?.role === "assistant" ? latest.id : null,
+    summary: excerpt.length > 160 ? `${excerpt.slice(0, 159)}…` : excerpt,
+  };
+}
+
 export const createCosDelegations = (
   db: Db,
   repository: TaskRepository,
@@ -240,7 +312,44 @@ export const createCosDelegations = (
       eq(jobs.dismissed, false),
     );
   return {
-    list: (sourceId: string) =>
+    saveProgress: (sourceId: string, requestId: string, answerId: string) =>
+      db.transaction(
+        (tx) => {
+          const row = tx
+            .select()
+            .from(jobs)
+            .where(and(forSource(sourceId), eq(jobs.id, requestId)))
+            .get();
+          if (!row?.taskId || !row.chatId) return false;
+          const target = destination(
+            tx,
+            row.environmentId,
+            row.taskId,
+            row.chatId,
+          );
+          if (!target?.chat) return false;
+          const report = workerReport(tx, target.chat, []);
+          if (
+            report.state !== "回答終了" ||
+            !report.summary ||
+            report.answerId !== answerId
+          )
+            return false;
+          const entry = `【${row.proposal.title}】${report.summary}`;
+          const previous = target.task.progressNote;
+          if (previous.split("\n").includes(entry)) return true;
+          return Result.isSuccess(
+            repository.updateProgress(row.taskId, {
+              progressNote: [previous, entry].filter(Boolean).join("\n"),
+            }),
+          );
+        },
+        { behavior: "immediate" },
+      ),
+    list: (
+      sourceId: string,
+      pendingFor: (id: string) => readonly { toolName: string }[] = () => [],
+    ) =>
       db
         .select()
         .from(jobs)
@@ -260,6 +369,10 @@ export const createCosDelegations = (
           return [
             {
               ...row,
+              report:
+                row.chatId && target?.chat
+                  ? workerReport(db, target.chat, pendingFor(row.chatId))
+                  : null,
               taskName: target?.task.name ?? row.proposal.new_task,
               chatName: row.proposal.chat_id ? target?.chat?.title : undefined,
             },

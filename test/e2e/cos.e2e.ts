@@ -66,7 +66,26 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
   ).toBeVisible();
   await panel.getByRole("button", { name: /まとめて開始/ }).click();
   await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(2);
+  await expect(panel.getByText("回答終了", { exact: true })).toHaveCount(2, {
+    timeout: 10000,
+  });
+  await panel
+    .getByRole("button", { name: "認証調査をサイドチャットで開く" })
+    .click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  await side.getByRole("button", { name: "メッセージを追加" }).last().click();
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("結果を再確認");
+  await input.press("Enter");
+  await expect(
+    panel.locator("summary").filter({ hasText: "結果を再確認" }),
+  ).toHaveCount(1, { timeout: 10000 });
   await page.reload();
+  await expect(
+    panel.locator("summary").filter({ hasText: "結果を再確認" }),
+  ).toHaveCount(1);
   await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(2);
   await panel.getByRole("link", { name: "送信済み" }).first().click();
   await expect(page).toHaveURL(/\/c\/[a-f0-9-]+$/);

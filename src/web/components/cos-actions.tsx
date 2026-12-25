@@ -1,7 +1,9 @@
-import { ArrowUpRight, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, PanelRightOpen, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
+import { useColumnDocument } from "./column-window.tsx";
 import { Button } from "./ui/button.tsx";
 
 type Rows = Awaited<ReturnType<ApiClient["cos"]["list"]>>;
@@ -11,15 +13,57 @@ export function CosActions({
   chatId,
   busy,
   onActivity,
+  headerSlot,
+  onOpenSide,
 }: {
   api: ApiClient;
+  headerSlot: HTMLElement | null | undefined;
+  onOpenSide: ((id: string) => void) | undefined;
   chatId: string;
   busy: boolean;
   onActivity: (() => unknown) | undefined;
 }) {
+  const owner = useColumnDocument() ?? document;
   const [rows, setRows] = useState<Rows>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
+  const [savedId, setSavedId] = useState("");
+  const [notice, setNotice] = useState("");
+  const save = async (row: Rows[number], note: boolean) => {
+    const report = row.report;
+    if (!report?.answerId || !row.taskId) return;
+    setRunning(true);
+    setSavedId(row.id);
+    setNotice("");
+    try {
+      if (note) {
+        await api.wiki.create({
+          taskId: row.taskId,
+          title: row.proposal.title,
+          body: report.answer,
+          aliases: [],
+        });
+        setNotice("ノートに保存しました");
+      } else if (
+        await api.cos.saveProgress({
+          id: chatId,
+          requestId: row.id,
+          answerId: report.answerId,
+        })
+      ) {
+        setNotice("進捗メモに追加しました");
+      } else setNotice("最新の回答を確認してから、もう一度お試しください。");
+      onActivity?.();
+    } catch {
+      setNotice(
+        note
+          ? "ノートを保存できませんでした。Wiki の設定と同名のノートを確認してください。"
+          : "進捗メモを保存できませんでした。",
+      );
+    } finally {
+      setRunning(false);
+    }
+  };
   const version = useRef(0);
   const refresh = useCallback(async () => {
     const key = ++version.current;
@@ -31,16 +75,21 @@ export function CosActions({
         setError("推奨アクションを読み込めませんでした。");
     }
   }, [api, chatId]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 生成が終わったらすぐに提案を取得する
   useEffect(() => {
-    if (busy) return;
     void refresh();
     const focus = () => void refresh();
-    window.addEventListener("focus", focus);
+    const view = owner.defaultView ?? window;
+    const timer = view.setInterval(() => {
+      if (!owner.hidden) void refresh();
+    }, 3000);
+    view.addEventListener("focus", focus);
     return () => {
+      view.clearInterval(timer);
       version.current++;
-      window.removeEventListener("focus", focus);
+      view.removeEventListener("focus", focus);
     };
-  }, [busy, refresh]);
+  }, [busy, refresh, owner]);
   const act = async (items: Rows, dismiss = false) => {
     setRunning(true);
     setError("");
@@ -69,6 +118,22 @@ export function CosActions({
   const pending = rows.filter(
     (row) => !row.chatId && row.questionId === rows[0]?.questionId,
   );
+  // 同じ担当への追加指示では、最新の依頼にだけ現在の結果を表示する。
+  const latest = rows.filter(
+    (row, index) =>
+      row.chatId &&
+      rows.findIndex((item) => item.chatId === row.chatId) === index,
+  );
+  const active = latest.filter(
+    (row) =>
+      row.report &&
+      ["生成中", "承認待ち", "入力待ち", "予約中"].includes(row.report.state),
+  ).length;
+  const counter = (
+    <span className="whitespace-nowrap text-xs font-medium text-muted-foreground">
+      進行中 {active}件
+    </span>
+  );
   return (
     <section
       aria-label="CoSの推奨アクション"
@@ -77,6 +142,7 @@ export function CosActions({
       <div className="flex items-center gap-2 font-medium">
         <Sparkles className="size-4" aria-hidden />
         推奨アクション
+        {headerSlot ? createPortal(counter, headerSlot) : counter}
         {pending.length > 1 && (
           <Button
             size="sm"
@@ -102,6 +168,22 @@ export function CosActions({
                 {row.chatName ||
                   (row.proposal.chat_id ? "既存スレッド" : "新規スレッド")}
               </span>
+              {row.report && latest.includes(row) && (
+                <span className="mt-1 block text-xs">
+                  <span className="font-medium text-primary">
+                    {row.report.state}
+                    {row.report.queued && row.report.state !== "予約中"
+                      ? "・予約あり"
+                      : ""}
+                  </span>
+                  {row.report.state === "回答終了" && (
+                    <span className="ml-2">
+                      {row.report.summary ||
+                        "担当の会話で回答を確認してください"}
+                    </span>
+                  )}
+                </span>
+              )}
               {row.error && (
                 <span className="block text-xs text-destructive">
                   {row.error}
@@ -109,6 +191,35 @@ export function CosActions({
               )}
             </summary>
             <div className="mt-2 space-y-1 whitespace-pre-wrap">
+              {row.report && latest.includes(row) && row.report.answer && (
+                <div className="mb-3 border-b pb-2">
+                  <p className="mb-1 font-medium">担当の回答</p>
+                  <p>{row.report.answer}</p>
+                  {row.report.state === "回答終了" && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={running}
+                        onClick={() => void save(row, false)}
+                      >
+                        進捗メモに追加
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={running}
+                        onClick={() => void save(row, true)}
+                      >
+                        ノートに保存
+                      </Button>
+                    </div>
+                  )}
+                  {savedId === row.id && notice && (
+                    <div role="status">{notice}</div>
+                  )}
+                </div>
+              )}
               <p>{row.proposal.prompt}</p>
               <p>背景　{row.proposal.background}</p>
               <p>出典　{row.proposal.sources}</p>
@@ -116,12 +227,23 @@ export function CosActions({
               <p>対象外　{row.proposal.exclusions}</p>
             </div>
           </details>
+          {row.chatId && onOpenSide && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label={`${row.proposal.title}をサイドチャットで開く`}
+              onClick={() => row.chatId && onOpenSide(row.chatId)}
+            >
+              <PanelRightOpen />
+            </Button>
+          )}
           {row.chatId ? (
             <a
               href={pathForChat(row.chatId)}
               className="inline-flex items-center gap-1 text-xs hover:underline"
             >
-              {row.queued ? "予約済み" : "送信済み"}
+              {row.report?.queued && row.queued ? "予約済み" : "送信済み"}
               <ArrowUpRight className="size-4" aria-hidden />
             </a>
           ) : (
@@ -138,7 +260,7 @@ export function CosActions({
             size="icon"
             variant="ghost"
             className="size-7"
-            aria-label={`$<span>{row.proposal.title}</span>を非表示`}
+            aria-label={`${row.proposal.title}を非表示`}
             disabled={running}
             onClick={() => void act([row], true)}
           >
