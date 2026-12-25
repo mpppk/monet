@@ -1011,6 +1011,46 @@ export const EvaluationCaseList = ({
     };
   }, [batchesApi, environmentId, batchStarting, items]);
   const [failedOnly, setFailedOnly] = useState(false);
+  const directories =
+    environments.find((env) => env.id === environmentId)?.directories ?? [];
+  const [runDirectory, setRunDirectory] = useState("");
+  const [preview, setPreview] =
+    useState<Awaited<ReturnType<typeof setsApi.previewRun>>>();
+  const [previewError, setPreviewError] = useState<string>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 別のセットへは実行時の指定を持ち越さない
+  useEffect(() => setRunDirectory(""), [setId]);
+  useEffect(() => {
+    setPreview(undefined);
+    setPreviewError(undefined);
+    if (!current || opened || action || results || review) return;
+    let active = true;
+    void setsApi
+      .previewRun({
+        id: current.id,
+        failedOnly,
+        cwd: runDirectory || undefined,
+      })
+      .then(
+        (value) => {
+          if (active) setPreview(value);
+        },
+        (error) => {
+          if (active) setPreviewError(errorMessage(error));
+        },
+      );
+    return () => {
+      active = false;
+    };
+  }, [
+    current,
+    setsApi,
+    failedOnly,
+    runDirectory,
+    opened,
+    action,
+    results,
+    review,
+  ]);
   const [failed, setFailed] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
@@ -1056,11 +1096,17 @@ export const EvaluationCaseList = ({
     setError(undefined);
     try {
       const { started, busy, unsupported } = current
-        ? await setsApi.run({ id: current.id, failedOnly })
+        ? await setsApi.run({
+            id: current.id,
+            failedOnly,
+            cwd: runDirectory || undefined,
+            confirmation: preview,
+          })
         : await api.runAll({
             environmentId,
             count: Number(batchCount),
           });
+      setRunDirectory("");
       setBatchOutcome(
         [
           `${started} 件の再実行を受け付けました。`,
@@ -1082,6 +1128,7 @@ export const EvaluationCaseList = ({
   if (action)
     return (
       <EvaluationSetEditor
+        directories={directories}
         action={action}
         evaluators={evaluators}
         api={setsApi}
@@ -1603,6 +1650,45 @@ export const EvaluationCaseList = ({
                   ) && (
                     <>
                       {current && (
+                        <div className="grid gap-1 text-sm">
+                          <label className="grid gap-1">
+                            今回の評価で使うディレクトリ
+                            <select
+                              className="min-w-0 rounded-md border bg-background px-2 py-1.5"
+                              disabled={batchStarting}
+                              value={runDirectory}
+                              onChange={(event) =>
+                                setRunDirectory(event.target.value)
+                              }
+                            >
+                              <option value="">
+                                {current.plan.cwd
+                                  ? `セットの設定（${current.plan.cwd}）`
+                                  : "ケースごとの設定を使う"}
+                              </option>
+                              {directories.map((path) => (
+                                <option key={path} value={path}>
+                                  {path}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          {previewError && (
+                            <p role="alert" className="text-destructive">
+                              {previewError}
+                            </p>
+                          )}
+                          {preview && (
+                            <p className="break-all text-muted-foreground">
+                              実行先{" "}
+                              {[
+                                ...new Set(Object.values(preview.directories)),
+                              ].join("、") || "対象なし"}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {current && (
                         <label className="flex gap-2 text-sm">
                           <input
                             type="checkbox"
@@ -1662,7 +1748,9 @@ export const EvaluationCaseList = ({
                         <Button
                           type="submit"
                           variant="outline"
-                          disabled={batchStarting || !planned}
+                          disabled={
+                            batchStarting || !planned || (!!current && !preview)
+                          }
                         >
                           まとめて再実行
                         </Button>

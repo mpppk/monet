@@ -39,6 +39,11 @@ export function compareResults(before: Result[], after: Result[]) {
   return { rows, verdict };
 }
 
+export const batchDirectories = (batch: Batch) =>
+  [...new Set(batch.caseRevisions.map((r) => r.cwd).filter(Boolean))].join(
+    "、",
+  ) || "記録なし";
+
 export function comparisonWarnings(a: Batch, b: Batch) {
   const warnings = new Set<string>();
   if (
@@ -58,6 +63,8 @@ export function comparisonWarnings(a: Batch, b: Batch) {
       continue;
     }
     previous.delete(r.id);
+    if (old.cwd && r.cwd && old.cwd !== r.cwd)
+      warnings.add("評価で使ったディレクトリが違います。");
     if (old.expectedHash !== r.expectedHash)
       warnings.add("期待が変更されています。");
     if (

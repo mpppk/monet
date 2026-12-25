@@ -26,7 +26,11 @@ import {
 } from "./chat/clarification-questions.ts";
 import { cosChatId, isCos } from "./chat/cos.ts";
 import { supportsEvaluationReplay } from "./chat/evaluation-agents.ts";
-import { evaluationBundleSchema } from "./chat/evaluation-bundle.ts";
+import {
+  evaluationBundleSchema,
+  redactPaths,
+  restoreEvaluationBundlePaths,
+} from "./chat/evaluation-bundle.ts";
 import {
   type EvaluationContent,
   evaluationFingerprint,
@@ -1113,21 +1117,62 @@ const requireEvaluationRuns = (context: RouterContext) => {
   return runs;
 };
 
+const validateEvaluationDirectory = async (
+  context: RouterContext,
+  environmentId: string | null,
+  cwd?: string,
+) => {
+  if (cwd === undefined) return;
+  const environment =
+    environmentId === null
+      ? undefined
+      : await unwrapForOrpc(
+          context.environments.getEnvironment(environmentId),
+          ERROR_CODES,
+        );
+  if (!environment?.directories.includes(cwd))
+    throw new ORPCError("BAD_REQUEST", {
+      message: `環境に登録されていないディレクトリです（${cwd}）。`,
+    });
+  if (!isDirectoryOnDisk(cwd))
+    throw new ORPCError("BAD_REQUEST", {
+      message: `評価で使うディレクトリが見つかりません（${cwd}）。`,
+    });
+};
+
 const evaluationJob = async (
   context: RouterContext,
   entry: EvaluationCaseRow,
+  override?: string,
 ) => {
   const { cwd } = entry.snapshot.context;
-  const environment =
-    entry.environmentId === null
-      ? undefined
-      : await unwrapForOrpc(
-          context.environments.getEnvironment(entry.environmentId),
-          ERROR_CODES,
-        );
-  const directory = isDirectoryOnDisk(cwd)
-    ? cwd
-    : (environment?.directories[0] ?? cwd);
+  const directory = override ?? cwd;
+  if (!isDirectoryOnDisk(directory))
+    throw new ORPCError("BAD_REQUEST", {
+      message: `評価で使うディレクトリが見つかりません（${directory}）。`,
+    });
+  // 実行用のコピーだけを移し替え、元のケースと履歴は変更しない。
+  if (directory !== cwd) {
+    const { context: saved, source: _source, ...content } = entry.snapshot;
+    try {
+      const restored = restoreEvaluationBundlePaths(
+        redactPaths(content, [cwd]),
+        directory,
+      );
+      entry = {
+        ...entry,
+        snapshot: {
+          ...entry.snapshot,
+          ...restored,
+          context: { ...saved, cwd: directory },
+        },
+      };
+    } catch {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "評価ケースのパスを置き換えられません。",
+      });
+    }
+  }
   if (entry.folderArchived)
     throw new ORPCError("BAD_REQUEST", {
       message: "削除済みの評価ケースは実行できません。",
@@ -1149,11 +1194,14 @@ const evaluationJob = async (
 const groupJobs = async (
   context: RouterContext,
   entries: EvaluationCaseRow[],
+  cwd?: string,
 ) => {
   const supported = entries.filter((entry) =>
     supportsEvaluationReplay(entry.snapshot.context.agent),
   );
-  return Promise.all(supported.map((entry) => evaluationJob(context, entry)));
+  return Promise.all(
+    supported.map((entry) => evaluationJob(context, entry, cwd)),
+  );
 };
 const evaluationConfirmation = z.object({
   fingerprint: z.string().length(64),
@@ -1168,7 +1216,7 @@ const startGroup = async (
   set?: { id: string; name: string; plan: EvaluationPlan },
   confirmation?: z.infer<typeof evaluationConfirmation>,
 ) => {
-  const jobs = await groupJobs(context, entries);
+  const jobs = await groupJobs(context, entries, set?.plan.cwd);
   const runs = requireEvaluationRuns(context);
   const planned = await unwrapForOrpc(
     runs.previewMany(jobs, count, judge, set),
@@ -1752,6 +1800,7 @@ const evaluationSetSettings = z
     defaultRepeat: evaluationRunCount,
     plan: z
       .object({
+        cwd: z.string().min(1).optional(),
         collection: z
           .object({
             enabled: z.boolean(),
@@ -1813,7 +1862,10 @@ const setCasesProcedure = (add: boolean) =>
         });
       return { id: input.id };
     });
-const setRunInput = setIdInput.extend({ failedOnly: z.boolean().optional() });
+const setRunInput = setIdInput.extend({
+  cwd: z.string().min(1).optional(),
+  failedOnly: z.boolean().optional(),
+});
 const evaluationSetRunInput = async (
   context: RouterContext,
   input: z.infer<typeof setRunInput>,
@@ -1824,6 +1876,8 @@ const evaluationSetRunInput = async (
   );
   if (!set)
     throw new ORPCError("NOT_FOUND", { message: "評価セットがありません。" });
+  const cwd = input.cwd ?? set.plan.cwd;
+  await validateEvaluationDirectory(context, set.environmentId, cwd);
   const failed = input.failedOnly
     ? new Set(
         await unwrapForOrpc(
@@ -1836,7 +1890,11 @@ const evaluationSetRunInput = async (
     entries: set.entries.filter((entry) => !failed || failed.has(entry.id)),
     count: set.defaultRepeat,
     judge: { judgeAgent: set.judgeAgent, judgeModel: set.judgeModel },
-    set: { id: set.id, name: set.name, plan: set.plan },
+    set: {
+      id: set.id,
+      name: set.name,
+      plan: cwd ? { ...set.plan, cwd } : set.plan,
+    },
   };
 };
 
@@ -1973,6 +2031,11 @@ const evaluationSetsRouter = {
           context.environments.getEnvironment(input.environmentId),
           ERROR_CODES,
         );
+      await validateEvaluationDirectory(
+        context,
+        input.environmentId,
+        input.settings.plan?.cwd,
+      );
       const result = await unwrapForOrpc(
         evaluationServices(context).repository.sets.createWithCases(
           {
@@ -1992,6 +2055,21 @@ const evaluationSetsRouter = {
   update: base
     .input(setIdInput.extend({ settings: evaluationSetSettings }))
     .handler(async ({ context, input }) => {
+      if (input.settings.plan?.cwd) {
+        const stored = await unwrapForOrpc(
+          evaluationServices(context).repository.sets.get(input.id),
+          ERROR_CODES,
+        );
+        if (!stored)
+          throw new ORPCError("NOT_FOUND", {
+            message: "評価セットがありません。",
+          });
+        await validateEvaluationDirectory(
+          context,
+          stored.environmentId,
+          input.settings.plan.cwd,
+        );
+      }
       const row = await unwrapForOrpc(
         evaluationServices(context).repository.sets.update(
           input.id,
@@ -2029,7 +2107,7 @@ const evaluationSetsRouter = {
       context,
       input,
     );
-    const jobs = await groupJobs(context, entries);
+    const jobs = await groupJobs(context, entries, set.plan.cwd);
     const planned = await unwrapForOrpc(
       requireEvaluationRuns(context).previewMany(jobs, count, judge, set),
       ERROR_CODES,
@@ -2038,6 +2116,9 @@ const evaluationSetsRouter = {
       ...planned,
       setId: set.id,
       setName: set.name,
+      directories: Object.fromEntries(
+        jobs.map((job) => [job.entry.id, job.cwd]),
+      ),
       unsupported: entries.length - jobs.length,
     };
   }),

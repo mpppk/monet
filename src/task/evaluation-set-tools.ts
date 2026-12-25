@@ -32,6 +32,12 @@ const candidates = z
   )
   .max(12);
 const settingsFields = {
+  cwd: z
+    .string()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe("環境に登録した評価ディレクトリ。null で解除"),
   name: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(5000).optional(),
   judge_agent: agent.optional(),
@@ -55,7 +61,15 @@ const createFields = {
   confirmed,
 };
 const updateFields = { ...setFields, ...settingsFields, confirmed };
-const runFields = { ...setFields, failed_only: z.boolean().optional() };
+const runFields = {
+  ...setFields,
+  cwd: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("この実行だけで使う環境のディレクトリ"),
+  failed_only: z.boolean().optional(),
+};
 const startFields = {
   ...runFields,
   fingerprint: z
@@ -95,6 +109,7 @@ const settingsOf = (set: EvaluationSetRow) => ({
   judge_agent: set.judgeAgent,
   judge_model: set.judgeModel,
   repeat: set.defaultRepeat,
+  cwd: set.plan.cwd ?? null,
   min_rate: set.plan.minRate,
   concurrency: set.plan.concurrency,
   candidates: set.plan.candidates,
@@ -137,6 +152,9 @@ const summarizeBatch = (batch: BatchSummary) => ({
   created_at: batch.createdAt,
   finished_at: batch.finishedAt,
   version: batch.version,
+  directories: Object.fromEntries(
+    batch.caseRevisions.map((r) => [r.id, r.cwd ?? null]),
+  ),
   ...summarizeResults(batch.results),
 });
 
@@ -262,6 +280,7 @@ export const evaluationSetTools = (context: RouterContext, chatId: string) => {
               judgeModel: input.judge_model,
               defaultRepeat: input.repeat ?? 3,
               plan: {
+                cwd: input.cwd ?? undefined,
                 minRate: input.min_rate ?? null,
                 concurrency: input.concurrency ?? 1,
                 candidates: input.candidates ?? [],
@@ -311,6 +330,10 @@ export const evaluationSetTools = (context: RouterContext, chatId: string) => {
               defaultRepeat: input.repeat ?? previous.defaultRepeat,
               plan: {
                 ...previous.plan,
+                cwd:
+                  input.cwd === undefined
+                    ? previous.plan.cwd
+                    : (input.cwd ?? undefined),
                 candidates: input.candidates ?? previous.plan.candidates,
                 minRate:
                   input.min_rate === undefined
@@ -353,6 +376,7 @@ export const evaluationSetTools = (context: RouterContext, chatId: string) => {
           const planned = await sets.previewRun({
             id: input.set_id,
             failedOnly: input.failed_only,
+            cwd: input.cwd,
           });
           return {
             set_id: planned.setId,
@@ -361,6 +385,7 @@ export const evaluationSetTools = (context: RouterContext, chatId: string) => {
             unsupported: planned.unsupported,
             answer_calls: planned.answerCalls,
             judge_calls: planned.judgeCalls,
+            directories: planned.directories,
             fingerprint: planned.fingerprint,
           };
         }),
@@ -377,6 +402,7 @@ export const evaluationSetTools = (context: RouterContext, chatId: string) => {
           const started = await sets.run({
             id: input.set_id,
             failedOnly: input.failed_only,
+            cwd: input.cwd,
             confirmation: {
               fingerprint: input.fingerprint,
               answerCalls: input.answer_calls,

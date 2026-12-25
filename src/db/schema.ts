@@ -1263,6 +1263,7 @@ export type EvaluationCandidate = {
   effort: "default" | "low" | "medium" | "high" | "xhigh";
 };
 export type EvaluationPlan = {
+  cwd?: string | undefined;
   collection?: { enabled: boolean; condition: string } | undefined;
   evaluatorIds?: string[] | undefined;
   candidates: EvaluationCandidate[];
@@ -1315,6 +1316,7 @@ export const evaluationSetCases = sqliteTable(
 );
 
 export type CaseRevision = {
+  cwd?: string;
   id: string;
   expectedHash: string | null;
   agent: AgentId;

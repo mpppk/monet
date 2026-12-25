@@ -6,6 +6,9 @@ import type { RouterClient } from "@orpc/server";
 import type { Router } from "../../src/router.ts";
 import { expect, test } from "./fixtures.ts";
 
+// 再実行は保存したディレクトリが実在する場合だけ開始できる。
+test.use({ serverCwd: process.cwd() });
+
 test("回答の氏名・連絡先を維持して評価ケースに保存し、環境の一覧から編集できる（#1113）", async ({
   page,
 }) => {
@@ -113,6 +116,7 @@ test("回答の氏名・連絡先を維持して評価ケースに保存し、�
   await list.getByRole("button", { name: "セットを作成" }).click();
   const form = page.getByRole("dialog", { name: "評価セットを作成" });
   await form.getByLabel("セット名").fill("請求書");
+  await expect(form.getByLabel("評価で使うディレクトリ")).toHaveValue("");
   await form.getByLabel("採点モデル").fill("sonnet");
   await form.getByLabel("ケースごとの回数").fill("1");
   await form.getByRole("button", { name: "評価セットを作成" }).click();
@@ -121,6 +125,7 @@ test("回答の氏名・連絡先を維持して評価ケースに保存し、�
   await add.getByRole("checkbox", { name: /請求書の宛先を再確認/ }).check();
   await add.getByRole("button", { name: "セットに追加" }).click();
   await expect(list.getByText(/sonnet/)).toBeVisible();
+  await expect(list.getByText(`実行先 ${process.cwd()}`)).toBeVisible();
   await list.getByRole("button", { name: "まとめて再実行" }).click();
   await expect(list.getByText("1 件の再実行を受け付けました。")).toBeVisible();
   await list.getByRole("button", { name: "請求書の宛先を再確認" }).click();

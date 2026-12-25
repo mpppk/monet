@@ -1100,7 +1100,7 @@ const started = startServer({
     },
     generateWikiPage,
     relationGraphs,
-    cwd: "/e2e",
+    cwd: process.env.E2E_CWD ?? "/e2e",
     // フォルダを選ぶダイアログの代わりに、E2E_PICKED_DIR（無ければ一時ディレクトリ）を返す
     pickDirectory: async () =>
       Result.succeed(process.env.E2E_PICKED_DIR ?? realpathSync(tmpdir())),

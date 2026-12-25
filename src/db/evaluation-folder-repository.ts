@@ -151,7 +151,7 @@ const environmentEntries = (tx: Tx, config: Binding) => {
       .where(eq(members.setId, row.id))
       .orderBy(members.addedAt, members.caseId)
       .all();
-    const { evaluatorIds, ...plan } = row.plan;
+    const { evaluatorIds, cwd: _cwd, ...plan } = row.plan;
     const set = redactPaths(
       {
         name: row.name,
@@ -377,6 +377,7 @@ const applyImport = (tx: Tx, p: ReturnType<typeof plan>) => {
       ),
       plan: {
         ...plan,
+        ...(previous?.plan.cwd ? { cwd: previous.plan.cwd } : {}),
         evaluatorIds: file.data.evaluators.map((key) =>
           idFor(folderPath("evaluators", key)),
         ),

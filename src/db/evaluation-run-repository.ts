@@ -286,6 +286,7 @@ export const createEvaluationRunRepository = (db: Db) => ({
                 : expected,
             )
             .digest("hex"),
+          cwd: snapshot.context.cwd,
           agent: snapshot.context.agent,
           model: snapshot.context.model,
         }));

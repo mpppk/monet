@@ -17,12 +17,14 @@ test("MCP: 評価セットの環境境界、確認、試行数、開始・結果
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const repository = createEvaluationCaseRepository(db);
   const gate = Promise.withResolvers<void>();
+  const used: string[] = [];
   let generated = 0;
   let judged = 0;
   try {
     const runs = createEvaluationRuns({
       repository: createEvaluationRunRepository(db),
-      generate: async () => {
+      generate: async (_, cwd) => {
+        used.push(cwd);
         generated++;
         await gate.promise;
         return "synthetic answer";
@@ -41,7 +43,7 @@ test("MCP: 評価セットの環境境界、確認、試行数、開始・結果
     const env = Result.unwrap(
       context.environments.createEnvironment({
         name: "別環境",
-        directories: ["/tmp"],
+        directories: ["/tmp", process.cwd()],
       }),
     );
     const chat = Result.unwrap(context.chats.createChat({ cwd: "/tmp" }));
@@ -121,6 +123,8 @@ test("MCP: 評価セットの環境境界、確認、試行数、開始・結果
     const other = await call("create_evaluation_set", {
       ...create,
       name: "another",
+      cwd: process.cwd(),
+      case_ids: [foreign.id],
       environment_id: env.id,
     });
     expect(
@@ -225,6 +229,89 @@ test("MCP: 評価セットの環境境界、確認、試行数、開始・結果
       (await call("get_evaluation_run", { run_id: started.run_id }))
         .completed_trials,
     ).toBe(3);
+    const missing = "/tmp/monet-missing-" + crypto.randomUUID();
+    const gone = Result.unwrap(
+      repository.create(env.id, {
+        name: "gone",
+        expected: "expected",
+        snapshot: {
+          ...snapshot,
+          context: { ...snapshot.context, cwd: missing },
+        },
+      }),
+    );
+    const invalid = await call("create_evaluation_set", {
+      ...create,
+      environment_id: env.id,
+      name: "missing",
+      case_ids: [gone.id],
+    });
+    const rejected = await invoke("preview_evaluation_set_run", {
+      environment_id: env.id,
+      set_id: invalid.id,
+    });
+    expect(rejected.isError).toBe(true);
+    expect(JSON.stringify(rejected.content)).toContain(missing);
+    const scoped = { environment_id: env.id, set_id: other.id };
+    const plan = await call("preview_evaluation_set_run", scoped);
+    expect(plan.directories[foreign.id]).toBe(process.cwd());
+    await fail("preview_evaluation_set_run", { ...scoped, cwd: "/" });
+    await fail("update_evaluation_set", {
+      ...scoped,
+      cwd: "/",
+      confirmed: true,
+    });
+    const once = { ...scoped, cwd: "/tmp" };
+    const perRun = await call("preview_evaluation_set_run", once);
+    expect(perRun.directories[foreign.id]).toBe("/tmp");
+    const confirm = {
+      ...once,
+      confirmed: true,
+      answer_calls: 2,
+      judge_calls: 2,
+    };
+    await fail("run_evaluation_set", {
+      ...confirm,
+      fingerprint: plan.fingerprint,
+    });
+    expect(generated).toBe(3);
+    for (const [options, preview, expected] of [
+      [scoped, plan, process.cwd()],
+      [once, perRun, "/tmp"],
+    ] as const) {
+      const run = await call("run_evaluation_set", {
+        ...options,
+        confirmed: true,
+        answer_calls: 2,
+        judge_calls: 2,
+        fingerprint: preview.fingerprint,
+      });
+      await waitFor(
+        () => Result.unwrap(runs.batch(run.run_id))?.status === "done",
+      );
+      expect(used.slice(-2)).toEqual([expected, expected]);
+      const detail = await call("get_evaluation_run", {
+        environment_id: env.id,
+        run_id: run.run_id,
+      });
+      expect(detail.directories[foreign.id]).toBe(expected);
+    }
+    expect((await call("get_evaluation_set", scoped)).settings.cwd).toBe(
+      process.cwd(),
+    );
+    await call("update_evaluation_set", {
+      ...scoped,
+      cwd: null,
+      confirmed: true,
+    });
+    expect(
+      (await call("preview_evaluation_set_run", scoped)).directories[
+        foreign.id
+      ],
+    ).toBe("/tmp");
+    expect(
+      Result.unwrap(repository.get(foreign.id))?.snapshot.context.cwd,
+    ).toBe("/tmp");
   } finally {
     gate.resolve();
     await client.close();
