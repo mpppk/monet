@@ -8,11 +8,12 @@ const WORKER_PORT_BASE = 45210;
 const STARTUP_TIMEOUT_MS = 60_000;
 
 /** test/e2e/server.ts を起動し、待ち受けを始めるまで待つ。 */
-const startServer = (port: number, copilotReady: boolean) =>
+const startServer = (port: number, copilotReady: boolean, serverCwd: string) =>
   new Promise<ChildProcess>((resolve, reject) => {
     const child = spawn("bun", ["test/e2e/server.ts"], {
       env: {
         ...process.env,
+        E2E_CWD: serverCwd,
         E2E_PORT: String(port),
         E2E_COPILOT_READY: copilotReady ? "1" : "0",
         // 開発モード（HMR・未圧縮のバンドル）で配信しない。ページの読み込みが速くなる
@@ -54,8 +55,9 @@ export const test = base.extend<
      */
     noteEditorMode: "visual" | "markdown" | null;
   },
-  { e2eBaseURL: string; copilotReady: boolean }
+  { e2eBaseURL: string; copilotReady: boolean; serverCwd: string }
 >({
+  serverCwd: ["/e2e", { option: true, scope: "worker" }],
   copilotReady: [false, { option: true, scope: "worker" }],
   noteEditorMode: ["markdown", { option: true }],
   page: async ({ page, noteEditorMode }, use) => {
@@ -70,9 +72,9 @@ export const test = base.extend<
     await use(page);
   },
   e2eBaseURL: [
-    async ({ copilotReady }, use, workerInfo) => {
+    async ({ copilotReady, serverCwd }, use, workerInfo) => {
       const port = WORKER_PORT_BASE + workerInfo.parallelIndex;
-      const server = await startServer(port, copilotReady);
+      const server = await startServer(port, copilotReady, serverCwd);
       await use(`http://127.0.0.1:${port}`);
       server.kill();
     },
