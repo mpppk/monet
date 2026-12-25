@@ -1,3 +1,4 @@
+import { branchSummaryOf } from "../chat/branch-summary.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import {
   cosTools,
@@ -464,6 +465,45 @@ export const registerThreadTools = (
       await Bun.sleep(250);
     }
   };
+  // 質問や結果は常時プロンプトに含めず、必要な分岐だけ read_thread で読む。
+  const parentId = scope.chatId;
+  if (parentId !== undefined) {
+    register(
+      "list_side_chats",
+      {
+        title: "サイドチャットを探す",
+        description:
+          "利用者がサイドチャットの参照を求めたときだけ使う。今の会話から直接分岐したサイドチャットの名前と ID を新しい記録順で返す。必要な会話だけ read_thread に thread_id と chat_id を指定して読む。",
+        inputSchema: z.object({}),
+        annotations: READ_ONLY,
+      },
+      async () => {
+        const parent = tools.chats.getChat(parentId);
+        if (Result.isFailure(parent))
+          return routineFailure("会話を読めませんでした。");
+        const seen = new Set<string>();
+        const references = [];
+        for (const message of parent.value.messages.toReversed()) {
+          const data = branchSummaryOf(message.parts);
+          if (!data?.sideChat || seen.has(data.sourceChatId)) continue;
+          seen.add(data.sourceChatId);
+          const target = {
+            thread_id: parent.value.chat.groupId,
+            chat_id: data.sourceChatId,
+          };
+          const source = findThread(tools.chats, target);
+          if (source?.parentId !== parentId) continue;
+          references.push({
+            ...target,
+            title: (source.branchTitle || source.title).slice(0, 120),
+          });
+        }
+        return toCallToolResult(
+          Result.succeed(JSON.stringify(references).replaceAll("<", "\\u003c")),
+        );
+      },
+    );
+  }
   register(
     "read_thread",
     {

@@ -34,6 +34,7 @@ export const TASK_TOOL_NAMES = {
   proposeWork: toolName("propose_work"),
   startThread: toolName("start_thread"),
   sendToThread: toolName("send_to_thread"),
+  listSideChats: toolName("list_side_chats"),
   readThread: toolName("read_thread"),
   waitThread: toolName("wait_thread"),
   getTask: toolName("get_task"),
@@ -83,6 +84,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.listEvaluationRuns,
   TASK_TOOL_NAMES.getEvaluationRun,
   TASK_TOOL_NAMES.cosTasks,
+  TASK_TOOL_NAMES.listSideChats,
   TASK_TOOL_NAMES.readThread,
   TASK_TOOL_NAMES.waitThread,
   TASK_TOOL_NAMES.getTask,
@@ -169,6 +171,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "スレッドを作って質問する";
     case TASK_TOOL_NAMES.sendToThread:
       return "スレッドに質問する";
+    case TASK_TOOL_NAMES.listSideChats:
+      return "サイドチャットを探す";
     case TASK_TOOL_NAMES.readThread:
       return "スレッドを読む";
     case TASK_TOOL_NAMES.waitThread:

@@ -74,6 +74,10 @@ test("サイドチャットの結果をコンパクトにし、質問全文と�
   await page.goto(`${pathForChat(parent.id)}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
   const results = main.getByRole("region", { name: "サイドチャットの結果" });
+  await expect(results).toHaveCount(1);
+  await expect(results).toContainText("二番目の質問");
+  const history = main.getByText("過去の結果（1件）");
+  await history.click();
   await expect(results).toHaveCount(2);
   const first = results.filter({
     has: page
@@ -113,6 +117,8 @@ test("サイドチャットの結果をコンパクトにし、質問全文と�
   await page.keyboard.press("Escape");
   await expect(page.getByRole("tooltip")).toHaveCount(0);
 
+  await expect(resultSwitch).toHaveAttribute("aria-checked", "false");
+  await resultSwitch.click();
   await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
   await first.getByRole("button", { name: "結果を展開" }).press("Enter");
   await expect(firstText).toContainText("完全な質問末尾");
@@ -179,6 +185,7 @@ test("サイドチャットの結果をコンパクトにし、質問全文と�
     await request.fulfill({ response, json: body });
   });
   await page.reload();
+  await history.click();
   await expect(resultSwitch).toHaveAttribute("aria-checked", "false");
   await expect(firstText).toHaveAttribute("data-expanded", "false");
   await firstHeader.click();
@@ -187,6 +194,7 @@ test("サイドチャットの結果をコンパクトにし、質問全文と�
   await expect(detail).toHaveCount(0);
   sourceUnavailable = true;
   await page.reload();
+  await history.click();
   await firstHeader.focus();
   await expect(page.getByRole("tooltip")).toContainText(
     "開始記録の抜粋（全文を取得できませんでした）",
@@ -242,6 +250,7 @@ test("サイドチャットの結果をコンパクトにし、質問全文と�
   });
   await drain(await api.chat.reconnect({ chatId: inherited }));
   await page.goto(`${pathForChat(inherited)}#token=e2e-token`);
+  await history.click();
   await expect(resultSwitch).toBeDisabled();
   await expect(resultSwitch).toHaveAttribute("aria-checked", "false");
   await expect(detail).toHaveCount(0);
@@ -321,7 +330,7 @@ test("逆順で完了した結果は途中の発言をまたいで開始位置�
   await expect(order.nth(2)).toContainText("二番目の調査");
   await expect(order.first().getByRole("switch")).toHaveAttribute(
     "aria-checked",
-    "true",
+    "false",
   );
   await page.reload();
   await expect(order.first()).toContainText("最初の調査");

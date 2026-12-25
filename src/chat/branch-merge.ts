@@ -11,6 +11,7 @@ import {
   BRANCH_SUMMARY_PART,
   type BranchSummaryData,
   branchSummaryOf,
+  includedInContext,
   MERGE_RECEIPT_PART,
   mergeReceiptOf,
   sideReceiptKey,
@@ -140,7 +141,7 @@ export const mergeRangeOf = (
   );
   for (const message of target) {
     const merged = branchSummaryOf(message.parts);
-    if (merged?.sourceChatId !== sourceChatId || merged.sideChat === "started")
+    if (merged?.sourceChatId !== sourceChatId || merged.sideChat !== undefined)
       continue;
     const until = source.findIndex((m) => m.id === merged.untilMessageId);
     if (until >= start) start = until + 1;
@@ -206,7 +207,7 @@ export const buildBranchTranscriptDetails = (
         ];
       }
       const merged = branchSummaryOf(parts);
-      if (merged?.includeInContext === false) return [];
+      if (merged && !includedInContext(merged)) return [];
       const text = merged === undefined ? textPartsOf(parts) : merged.summary;
       if (text === "") return [];
       return [
@@ -387,7 +388,7 @@ export const createBranchMerger = (deps: {
       const merged = branchSummaryOf(message.parts);
       return (
         merged?.sourceChatId === source.chat.id &&
-        merged.sideChat !== "started" &&
+        merged.sideChat === undefined &&
         merged.untilMessageId === input.untilMessageId
       );
     });

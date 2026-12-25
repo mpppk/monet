@@ -3405,12 +3405,12 @@ export const ChatView = ({
     }
   };
   // 表示中の完全一致する開始・結果だけをまとめる。履歴やAIへ渡す messages は変更しない。
-  const { resultForStart, startForResult } = useMemo(() => {
+  const { hiddenReceipts, groups, startForResult } = useMemo(() => {
     const starts = new Map<string, { message: ChatUIMessage; index: number }>();
-    const resultForStart = new Map<
-      string,
-      { message: ChatUIMessage; index: number }
-    >();
+    const hiddenReceipts = new Set<string>();
+    type Entry = { message: ChatUIMessage; index: number };
+    const bySource = new Map<string, Entry[]>();
+    const groups = new Map<string, Entry[]>();
     const startForResult = new Map<
       string,
       { message: ChatUIMessage; index: number }
@@ -3420,7 +3420,14 @@ export const ChatView = ({
       if (!message) continue;
       const data = branchSummaryOf(message.parts);
       if (!data?.sideChat) continue;
-      const key = JSON.stringify([data.sourceChatId, data.fromMessageId]);
+      const source = JSON.stringify([
+        index < inheritedCount,
+        data.sourceChatId,
+      ]);
+      const entries = bySource.get(source) ?? [];
+      entries.push({ message, index });
+      bySource.set(source, entries);
+      const key = JSON.stringify([source, data.fromMessageId]);
       if (
         data.sideChat === "started" &&
         data.fromMessageId === data.untilMessageId
@@ -3428,15 +3435,25 @@ export const ChatView = ({
         starts.set(key, { message, index });
       } else if (data.sideChat === "completed") {
         const start = starts.get(key);
-        // 分岐の継承境界をまたいでまとめない。表示だけを移し、引き継ぎ判定には結果の元の位置を使う。
-        if (!start || start.index < inheritedCount !== index < inheritedCount)
-          continue;
-        resultForStart.set(start.message.id, { message, index });
+        // 分岐の継承境界をまたいでまとめない。開始記録の設定は元の位置の権限を保つ。
+        if (!start) continue;
+        hiddenReceipts.add(start.message.id);
         startForResult.set(message.id, start);
         starts.delete(key);
       }
     }
-    return { resultForStart, startForResult };
+    // 最初の位置を固定し、引き継ぎ判定と操作には各記録の実際の位置を使う。
+    for (const entries of bySource.values()) {
+      const anchor = entries[0];
+      if (!anchor) continue;
+      const items = entries.filter(
+        ({ message }) => !hiddenReceipts.has(message.id),
+      );
+      for (const { message } of entries) hiddenReceipts.add(message.id);
+      hiddenReceipts.delete(anchor.message.id);
+      groups.set(anchor.message.id, items.reverse());
+    }
+    return { hiddenReceipts, groups, startForResult };
   }, [messages, firstVisible, visibleCount, inheritedCount]);
 
   const renderBranchSummary = (
@@ -3551,6 +3568,7 @@ export const ChatView = ({
     const paired = startForResult.get(message.id);
     return (
       <BranchSummaryItem
+        key={message.id}
         data={data}
         inherited={index < inheritedCount}
         startExcerpt={
@@ -3651,6 +3669,26 @@ export const ChatView = ({
     );
   };
 
+  const renderSummaryGroup = (message: ChatUIMessage, index: number) => {
+    const group = groups.get(message.id);
+    const latest = group?.[0];
+    if (!group || !latest) return renderBranchSummary(message, index);
+    return (
+      <>
+        {renderBranchSummary(latest.message, latest.index)}
+        {group.length > 1 && (
+          <ReceiptHistory count={group.length - 1}>
+            {() =>
+              group
+                .slice(1)
+                .map((entry) => renderBranchSummary(entry.message, entry.index))
+            }
+          </ReceiptHistory>
+        )}
+      </>
+    );
+  };
+
   const [evaluationSource, setEvaluationSource] = useState<{
     chatId: string;
     answerId: string;
@@ -3691,7 +3729,7 @@ export const ChatView = ({
             "ring-2 ring-amber-400 ring-offset-4 ring-offset-background",
         )}
       >
-        {renderBranchSummary(message, index) ??
+        {renderSummaryGroup(message, index) ??
           (() => {
             const change = agentSwitchIn(message);
             return change === undefined ? undefined : (
@@ -4454,13 +4492,13 @@ export const ChatView = ({
                     agentSwitchIn(message) === undefined,
                 );
                 const merged = visibleAnswers.flatMap((message, index) =>
-                  !startForResult.has(message.id) &&
+                  !hiddenReceipts.has(message.id) &&
                   (geminiQuestionOf(message) ||
                     isBranchSummaryMessage(message) ||
                     isThreadNoteMessage(message) ||
                     agentSwitchIn(message) !== undefined)
                     ? [
-                        resultForStart.get(message.id) ?? {
+                        {
                           message,
                           index: answerStart + index,
                         },
@@ -5189,3 +5227,26 @@ export const ChatView = ({
     </WikiTermsContext.Provider>
   );
 };
+
+function ReceiptHistory({
+  count,
+  children,
+}: {
+  count: number;
+  children: () => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="mt-1 text-muted-foreground text-xs"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+        過去の結果（{count}件）
+      </summary>
+      {open && (
+        <div className="mt-2 space-y-2 text-foreground">{children()}</div>
+      )}
+    </details>
+  );
+}

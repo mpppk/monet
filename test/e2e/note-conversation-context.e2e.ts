@@ -68,7 +68,7 @@ test("チャットから開いたノートの回答は呼び出し元へ返り�
     .click();
   await expect(
     cards.first().getByRole("switch", { name: "AIのコンテキストに含める" }),
-  ).toHaveAttribute("aria-checked", "false");
+  ).toHaveAttribute("aria-checked", "true");
   await page.screenshot({ path: info.outputPath("note-parent-result.png") });
   // ポップアウトからの続きの質問も、同じ実際の親へ結果が返る。
   await side(page).click();
@@ -89,7 +89,17 @@ test("チャットから開いたノートの回答は呼び出し元へ返り�
   await expect(
     side(popup).locator("[data-assistant-message]").last(),
   ).toContainText("別窓から再確認");
-  await expect(cards).toHaveCount(2);
+  await expect(cards).toContainText("別窓から再確認");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.getByRole("switch")).toHaveAttribute(
+    "aria-checked",
+    "false",
+  );
+  await main.getByText("過去の結果（1件）").click();
+  await expect(cards.nth(1).getByRole("switch")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
   await returnPopupToOpener(popup);
   await expect.poll(() => popup.isClosed()).toBe(true);
   // 同じノートを独立画面で開いた場合は、架空の親を作らない。

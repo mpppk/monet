@@ -201,7 +201,11 @@ test("Gemini の質問と要約を時系列で一度だけ添え、編集時は�
 });
 
 test("実際に送る記録だけを識別する（除外、長い履歴の省略）", () => {
-  const result = { ...data("確認結果"), sideChat: "completed" as const };
+  const result = {
+    ...data("確認結果"),
+    sideChat: "completed" as const,
+    includeInContext: true,
+  };
   const excluded = { ...result, includeInContext: false };
   const receipt = (value: BranchSummaryData) => ({
     ...row("assistant", "", 1),

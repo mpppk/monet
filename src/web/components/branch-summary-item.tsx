@@ -11,6 +11,7 @@ import { useId, useRef, useState } from "react";
 import {
   type BranchSummaryData,
   conciseResult,
+  includedInContext,
 } from "../../chat/branch-summary.ts";
 import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
@@ -65,7 +66,7 @@ export const BranchSummaryItem = ({
       : !data.summaryState && !data.preview
         ? conciseResult(data.summary)
         : undefined;
-  const included = data.includeInContext !== false;
+  const included = includedInContext(data);
   const beginUpdate = () => {
     if (pendingRef.current) return false;
     pendingRef.current = true;
@@ -84,22 +85,21 @@ export const BranchSummaryItem = ({
       : data.sideChat === "completed"
         ? "サイドチャットの結果"
         : "分岐から取り込んだ要約";
-  const status =
-    data.includeInContext === false
-      ? delivered
-        ? "今後の引き継ぎから除外します。AIに渡した内容を取り消すには、手前から分岐してください。"
-        : hasContextHistory
-          ? hasRecordedContextHistory
-            ? "AIに渡していません。コンテキストから除外しています。"
-            : "AIへの引き継ぎ対象外です。過去の引き継ぎ状況は記録されていません。"
-          : "AIに渡さない設定です。"
-      : delivered
-        ? "AI に渡しました。"
-        : hasContextHistory
-          ? hasRecordedContextHistory
-            ? "この記録はAIに渡していません。"
-            : "過去のAIへの引き継ぎ状況は記録されていません。"
-          : "次にこの会話で送るときに、AI へ渡します。";
+  const status = !included
+    ? delivered
+      ? "今後の引き継ぎから除外します。AIに渡した内容を取り消すには、手前から分岐してください。"
+      : hasContextHistory
+        ? hasRecordedContextHistory
+          ? "AIに渡していません。コンテキストから除外しています。"
+          : "AIへの引き継ぎ対象外です。過去の引き継ぎ状況は記録されていません。"
+        : "AIに渡さない設定です。"
+    : delivered
+      ? "AI に渡しました。"
+      : hasContextHistory
+        ? hasRecordedContextHistory
+          ? "この記録はAIに渡していません。"
+          : "過去のAIへの引き継ぎ状況は記録されていません。"
+        : "次にこの会話で送るときに、AI へ渡します。";
   const toggle = () => {
     if (inherited || !onIncludeChange || !beginUpdate()) return;
     setError(false);
