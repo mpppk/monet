@@ -149,7 +149,7 @@ export const createReplyInbox = (
       }
     });
   };
-  const active = (env: string, only?: string) =>
+  const active = (env: string, only?: string, includeSnoozed = false) =>
     change(env, (state, tx) => {
       const rows: (Item & { title: string })[] = [];
       state.items = state.items.filter((i) => {
@@ -195,7 +195,8 @@ export const createReplyInbox = (
           )
             return true;
         }
-        if (i.until <= Date.now()) rows.push({ ...i, title: target.title });
+        if (includeSnoozed || i.until <= Date.now())
+          rows.push({ ...i, title: target.title });
         return true;
       });
       return rows;
@@ -210,6 +211,8 @@ export const createReplyInbox = (
     register,
     sync,
     list,
+    waiting: (env: string) =>
+      new Set(active(env, undefined, true).map((item) => item.chatId)),
     counts: () =>
       db
         .select({ key: appState.key })

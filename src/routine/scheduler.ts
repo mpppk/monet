@@ -1,5 +1,6 @@
 import { Result } from "@praha/byethrow";
 import type { ChatService } from "../chat/chat-service.ts";
+import { cosChatId, isCos } from "../chat/cos.ts";
 import {
   ChatAlreadyRunningError,
   TooManyRunnersError,
@@ -10,6 +11,7 @@ import type { EnvironmentRepository } from "../db/environment-repository.ts";
 import type { QueueRepository } from "../db/queue-repository.ts";
 import type { RoutineRepository } from "../db/routine-repository.ts";
 import type { ChatRow, RoutineRunRow } from "../db/schema.ts";
+import type { patrolCos } from "./cos-patrol.ts";
 import type { WatchCheckRunner } from "./watch.ts";
 
 const POLL_MS = 1000;
@@ -34,6 +36,7 @@ export const createRoutineScheduler = ({
   queue,
   dispatch,
   runWatchCheck,
+  patrol,
   now = Date.now,
   ownerPid = process.pid,
   processExists = processIsRunning,
@@ -51,6 +54,7 @@ export const createRoutineScheduler = ({
   queue?: Pick<QueueRepository, "add">;
   dispatch?: (chatId: string) => void;
   runWatchCheck?: WatchCheckRunner;
+  patrol?: (env: string, at: number) => ReturnType<typeof patrolCos>;
   now?: () => number;
   ownerPid?: number;
   processExists?: (pid: number) => boolean;
@@ -350,6 +354,39 @@ export const createRoutineScheduler = ({
         );
         return;
       }
+      if (isCos(targetChat) || settings.mode === "patrol") {
+        const env = settings.environmentId;
+        if (
+          !env ||
+          !isCos(targetChat) ||
+          env !== targetChat.environmentId ||
+          targetChat.id !== cosChatId(env)
+        ) {
+          finish(id, "failed", "実行先のCoSと環境が一致しません。");
+          return;
+        }
+        if (settings.mode === "patrol") {
+          const linked = repository.linkChat(id, targetChat.id);
+          if (Result.isFailure(linked) || !patrol) {
+            finish(id, "failed", "見回りを開始できませんでした。");
+            return;
+          }
+          try {
+            const result = patrol(env, now());
+            if (Result.isFailure(result))
+              finish(id, "failed", result.error.message);
+            else
+              finish(
+                id,
+                result.value.ok ? "succeeded" : "failed",
+                result.value.detail,
+              );
+          } catch {
+            finish(id, "failed", "見回り中にエラーが発生しました。");
+          }
+          return;
+        }
+      }
       if (settings.mode === "watch") {
         startWatch(run, targetChat);
         return;
@@ -358,6 +395,10 @@ export const createRoutineScheduler = ({
       return;
     }
 
+    if (settings.mode === "patrol") {
+      finish(id, "failed", "実行先のCoSがありません。");
+      return;
+    }
     let destination: string | undefined;
     let note: string | null = null;
     if (settings.continueThread) {

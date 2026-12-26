@@ -13,6 +13,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { cosChatId } from "../chat/cos.ts";
 import {
   DEFAULT_WATCH_DURATION_MINUTES,
   DEFAULT_WATCH_MAX_RUNS,
@@ -68,6 +69,13 @@ type TerminalStatus = "skipped" | "succeeded" | "failed" | "interrupted";
 const run = <T>(action: () => T): Result.Result<T, DatabaseError> =>
   Result.try({ try: action, catch: (cause) => new DatabaseError({ cause }) });
 
+const invalidCos = (
+  mode: RoutineMode,
+  target: string | null,
+  env: string | null,
+) =>
+  (mode === "patrol" || target?.startsWith("cos-")) &&
+  (!env || target !== cosChatId(env));
 const inactive = (detail: string) =>
   Result.fail(new RoutineStateError({ detail }));
 
@@ -304,6 +312,8 @@ export const createRoutineRepository = (db: Db) => ({
   create: (input: RoutineInput, now: number) => {
     const mode: RoutineMode = input.mode ?? "normal";
     const targetChatId = input.targetChatId ?? null;
+    if (invalidCos(mode, targetChatId, input.environmentId))
+      return inactive("対象環境のCoSを指定してください。");
     const intervalMinutes =
       input.frequency === "interval" ? (input.intervalMinutes ?? null) : null;
     if (
@@ -389,6 +399,8 @@ export const createRoutineRepository = (db: Db) => ({
               ...input,
               intervalMinutes: nextIntervalMinutes,
             };
+            if (invalidCos(next.mode, next.targetChatId, next.environmentId))
+              return inactive("対象環境のCoSを指定してください。");
             if (next.mode === "watch" && next.targetChatId === null) {
               return inactive(
                 "監視モードでは紐づけ先のスレッド（targetChatId）が必要です。",

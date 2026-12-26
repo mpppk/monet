@@ -101,6 +101,7 @@ import { createLinkPreviewService } from "../../src/links/preview.ts";
 import { createCodex } from "../../src/provider/codex/codex-language-model.ts";
 import { createClaudeCode } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
+import { patrolCos } from "../../src/routine/cos-patrol.ts";
 import { createRoutineScheduler } from "../../src/routine/scheduler.ts";
 import { createAnswerNotifier } from "../../src/server/answer-notification.ts";
 import { createPresence } from "../../src/server/presence.ts";
@@ -863,6 +864,8 @@ const claude = createClaudeStatus(
 );
 
 const routineScheduler = createRoutineScheduler({
+  patrol: (env, at) =>
+    patrolCos(opened.value.db, env, replyInbox.waiting(env), at),
   repository: routineRepository,
   chats,
   chatService,
