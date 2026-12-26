@@ -194,6 +194,7 @@ import { QuestionCard } from "./question-card.tsx";
 import { QueuePanel, type QueueState } from "./queue-panel.tsx";
 import { RateLimitBadge } from "./rate-limit-badge.tsx";
 import { Reasoning } from "./reasoning.tsx";
+import { ReplyInbox } from "./reply-inbox.tsx";
 import {
   type AskChoice,
   SelectionPopup,
@@ -4692,6 +4693,19 @@ export const ChatView = ({
                 last={messages.at(-1)?.id}
               />
             )}
+            {branchFrom === undefined &&
+              !liveChat.wikiPageId &&
+              !liveChat.managesTaskId &&
+              (liveChat.environmentId || liveChat.taskId) && (
+                <ReplyInbox
+                  key={`replies:${chat.id}`}
+                  api={api}
+                  id={chat.id}
+                  header={headerSlot}
+                  open={onOpenSideBranch ?? onOpenChat ?? onSelectBranch}
+                  status={liveChat.status}
+                />
+              )}
             {isCos(liveChat) ? (
               branchFrom === undefined && (
                 <CosActions

@@ -1,54 +1,13 @@
 import { MessageCircleQuestion } from "lucide-react";
 import { useId, useState } from "react";
 import type { ApprovalData } from "../../chat/approval-broker.ts";
+import { type Question, questionsOf } from "../../chat/ask-user-question.ts";
 import { Button } from "./ui/button.tsx";
 
-/** AskUserQuestion の質問（Agent SDK の入力の questions の 1 つ）。 */
-export type Question = {
-  question: string;
-  header: string;
-  options: { label: string; description: string }[];
-  multiSelect: boolean;
-};
+export { type Question, questionsOf };
 
 /** 「その他」の選択肢の値（選択肢のラベルと重ならない）。 */
 const OTHER = "\u0000other";
-
-/** 入力の questions を読める形で取り出す（形が違う項目は飛ばす）。 */
-export const questionsOf = (input: Record<string, unknown>): Question[] =>
-  Array.isArray(input.questions)
-    ? input.questions.flatMap((item): Question[] => {
-        if (typeof item !== "object" || item === null) return [];
-        const value = item as Record<string, unknown>;
-        if (typeof value.question !== "string") return [];
-        const options = Array.isArray(value.options)
-          ? value.options.flatMap((option) =>
-              typeof option === "object" &&
-              option !== null &&
-              typeof (option as { label?: unknown }).label === "string"
-                ? [
-                    {
-                      label: (option as { label: string }).label,
-                      description:
-                        typeof (option as { description?: unknown })
-                          .description === "string"
-                          ? (option as { description: string }).description
-                          : "",
-                    },
-                  ]
-                : [],
-            )
-          : [];
-        return [
-          {
-            question: value.question,
-            header: typeof value.header === "string" ? value.header : "",
-            options,
-            multiSelect: value.multiSelect === true,
-          },
-        ];
-      })
-    : [];
 
 /**
  * 選んだ選択肢と「その他」の文から、質問の答えを作る（#422）。複数選択はカンマでつなぎ、
@@ -105,6 +64,7 @@ export const QuestionCard = ({
 
   return (
     <QuestionForm
+      replyId={approval.approvalId}
       questions={questions}
       onAnswer={onAnswer}
       onDismiss={onDismiss}
@@ -121,6 +81,7 @@ export const QuestionForm = ({
   onDismiss,
   dismissLabel,
   dismissTitle,
+  replyId,
   clarification = false,
 }: {
   questions: Question[];
@@ -128,6 +89,7 @@ export const QuestionForm = ({
   onDismiss: () => Promise<void>;
   dismissLabel: string;
   dismissTitle?: string;
+  replyId?: string;
   clarification?: boolean;
 }) => {
   const [selected, setSelected] = useState<Record<string, string[]>>({});
@@ -186,6 +148,7 @@ export const QuestionForm = ({
           ? "flex flex-col gap-4 text-sm"
           : "flex flex-col gap-3 rounded-lg border border-sky-500/50 bg-sky-500/5 p-3 text-sm"
       }
+      data-reply-id={replyId}
       aria-label={clarification ? "回答フォーム" : "Claude からの質問"}
     >
       {questions.map((question, index) => {

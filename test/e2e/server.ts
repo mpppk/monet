@@ -52,6 +52,7 @@ import {
 } from "../../src/chat/thread-work-summary.ts";
 import type { TranscriptEntry } from "../../src/claude/sessions.ts";
 import { createCosDelegations } from "../../src/task/cos-delegations.ts";
+import { createReplyInbox } from "../../src/task/reply-inbox.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 
 /** E2E のサーバで同時に生成できる会話の数。 */
@@ -371,6 +372,11 @@ const approvals = createApprovalBroker({
   onPendingChange: (chatId, count) => {
     chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
     presence.onApprovalCount(chatId, count);
+    try {
+      replyInbox.sync(chatId);
+    } catch {
+      console.warn("返事待ちを更新できませんでした");
+    }
   },
   describe: describeTaskToolApproval({ tasks, environments, chats }),
 });
@@ -512,6 +518,7 @@ const FAST_MODEL = {
   description: "",
   supportsFastMode: true,
 };
+const replyInbox = createReplyInbox(opened.value.db, approvals);
 const chatService = createChatService({
   claudeModels: () => [FAST_MODEL],
   onAnswerUsage: usageRecorder.recordAnswer,
@@ -579,7 +586,12 @@ const chatService = createChatService({
   onRunnerFinish: (chatId, outcome, automatic) => {
     queueDispatcher?.onRunnerFinish(chatId, automatic ? "success" : outcome);
     if (automatic) return;
-    if (outcome === "success") autoCompaction.refresh(chatId);
+    if (outcome === "success") {
+      void replyInbox
+        .collect(chatId, chats, clarificationQuestions)
+        .catch(() => console.warn("返事待ちを取得できませんでした"));
+      autoCompaction.refresh(chatId);
+    }
   },
   onAnswerComplete: (event) => void writeTermPages(event),
   // 回答完了の通知（#495）。E2E ではサーバの通知（osascript）は出さず、タブのブラウザ通知だけを確かめる
@@ -909,6 +921,7 @@ const started = startServer({
   router,
   index,
   context: {
+    replyInbox,
     cosDelegations: createCosDelegations(
       opened.value.db,
       tasks,

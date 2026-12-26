@@ -112,6 +112,7 @@ export const ApprovalCard = ({
           : "border-amber-500/50 bg-amber-500/5",
       )}
       aria-label="ツール実行の承認"
+      data-reply-id={approval.approvalId}
     >
       <header className="flex items-center gap-2">
         <ShieldAlert

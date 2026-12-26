@@ -60,6 +60,7 @@ import type {
 import type { SearchFilters } from "../../search/filters.ts";
 import { formatStartTime } from "../lib/date-time.ts";
 import { activeBranchesOf, type ChatGroup, groupChats } from "../lib/groups.ts";
+import type { ApiClient } from "../lib/orpc.ts";
 import { registerSavedFilterSwitch } from "../lib/saved-filter-switch.ts";
 import { TagsContext } from "../lib/tags.ts";
 import { useTaskSnoozeNotices } from "../lib/task-snooze-notices.ts";
@@ -98,6 +99,7 @@ import {
   EnvironmentDialogs,
   type EnvironmentInput,
 } from "./environment-dialogs.tsx";
+import { useReplyCounts } from "./reply-inbox.tsx";
 import {
   SearchBox,
   type SearchResult,
@@ -596,6 +598,7 @@ type CloudThreadIndexEntry = {
   updatedAt: Date;
 };
 export const Sidebar = ({
+  api,
   id,
   hidden = false,
   width,
@@ -675,6 +678,7 @@ export const Sidebar = ({
   tasks: TaskDto[];
   pinnedTaskIds: readonly string[] | undefined;
   onSetTaskPinned: (taskId: string, pinned: boolean) => Promise<void>;
+  api: ApiClient;
   snoozeNoticesReady: boolean;
   onAcknowledgeSnoozeExpiry: (
     taskId: string,
@@ -801,6 +805,7 @@ export const Sidebar = ({
   onOpenGraph?: (() => void) | undefined;
   onCloseGraph: () => void;
 }) => {
+  const replyCounts = useReplyCounts(api);
   const [deleting, setDeleting] = useState<ChatDto>();
   // スレッドのキャッシュの印（#515）および時刻ベースの絞り込み（#443・#856）に使う現在時刻。
   const hasPromptCache = chats.some(
@@ -2271,6 +2276,11 @@ export const Sidebar = ({
                             className="size-4 text-muted-foreground"
                           />
                           CoS
+                          {replyCounts.get(environment.id) && (
+                            <span className="rounded bg-muted px-1.5 text-xs">
+                              返事待ち {replyCounts.get(environment.id)}件
+                            </span>
+                          )}
                         </button>
                       )}
                       {open &&
