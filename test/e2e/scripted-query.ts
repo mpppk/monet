@@ -707,7 +707,7 @@ export const createScriptedQuery = (
           ],
           0,
         );
-      } else if (text === "納品前の確認事項を教えて") {
+      } else if (text.startsWith("納品前の確認事項を教えて")) {
         yield* textMessage(
           [
             "1. `納品資料`は[どの形式](https://example.com/formats)で共有しますか？ `PDF` ファイル または **Markdown** ファイル から選べます。\n",
@@ -1582,7 +1582,11 @@ export const createScriptedQuery = (
           await callTool("task", "propose_work", {
             title,
             new_task: title,
-            prompt: "原因を調査する",
+            prompt: text.includes("返事待ち")
+              ? title === "認証調査"
+                ? "納品前の確認事項を教えて"
+                : "承認が必要な操作をして"
+              : "原因を調査する",
             background: "調査依頼",
             sources: "議事録",
             completion: "結果を報告",

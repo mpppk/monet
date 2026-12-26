@@ -168,3 +168,48 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("CoSの返事待ちから担当の承認カードを開き、却下とスヌーズを同期する（#1137）", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const name = "返事待ちの確認";
+  const env = await page.request.post("/orpc/environments/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { name, directories: [process.cwd()] } },
+  });
+  expect(env.ok()).toBe(true);
+  await page.goto("/#token=e2e-token");
+  const cos = page.getByRole("button", { name: `環境「${name}」のCoSを開く` });
+  await cos.click();
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill("CoSの委任テスト 返事待ち");
+  await box.press("Enter");
+  const start = (title: string) =>
+    page
+      .locator("summary")
+      .filter({ hasText: title })
+      .locator("../..")
+      .getByRole("button", { name: "開始", exact: true })
+      .click();
+  await start("認証調査");
+  const inbox = page.getByRole("region", { name: "返事待ち" }).first();
+  await expect(inbox).toContainText("納品資料", { timeout: 12000 });
+  await start("CI調査");
+  await expect(inbox).toContainText("承認待ち", { timeout: 12000 });
+  await expect(cos).toContainText("返事待ち 2件", { timeout: 12000 });
+  await inbox.getByRole("button", { name: "承認カードを開く" }).click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  const card = side.getByRole("region", { name: "ツール実行の承認" });
+  await expect(card).toContainText("touch e2e.txt");
+  await card.getByRole("button", { name: "拒否" }).click();
+  await card.getByRole("button", { name: "拒否する" }).click();
+  await expect(inbox).not.toContainText("承認待ち", { timeout: 10000 });
+  await inbox.getByRole("button", { name: "1時間スヌーズ" }).click();
+  await expect(cos).not.toContainText("返事待ち", { timeout: 10000 });
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "CoSの推奨アクション" }),
+  ).toBeVisible();
+  await expect(inbox).toHaveCount(0);
+});

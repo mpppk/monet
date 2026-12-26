@@ -195,6 +195,7 @@ import {
   RECOMMENDATION_SETTINGS,
   resolveRecommendationModelId,
 } from "./task/recommendations.ts";
+import { createReplyInbox } from "./task/reply-inbox.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
   createSnoozeSuggestionRepository,
@@ -539,6 +540,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onPendingChange: (chatId, count) => {
           chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
           presence.onApprovalCount(chatId, count);
+          try {
+            replyInbox.sync(chatId);
+          } catch {
+            console.warn("返事待ちを更新できませんでした");
+          }
         },
         autoAllow: (chatId, toolName, input) => {
           const row = chats.getChatRow(chatId);
@@ -818,6 +824,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         history: wikiHistory,
         relationGraphs,
       });
+      const replyInbox = createReplyInbox(db, approvals);
       const chatService = createChatService({
         claudeModels: () => {
           const status = claude.get();
@@ -944,7 +951,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             automatic ? "success" : outcome,
           );
           if (automatic) return;
-          if (outcome === "success") autoCompaction.refresh(chatId);
+          if (outcome === "success") {
+            void replyInbox
+              .collect(chatId, chats, clarificationQuestions)
+              .catch(() => console.warn("返事待ちを取得できませんでした"));
+            autoCompaction.refresh(chatId);
+          }
         },
         shouldSuggestPreventIdleSleep: () => {
           if (process.platform !== "darwin") return false;
@@ -1515,6 +1527,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       const cloudThreads = createCloudThreadRepository(db);
       cloudThreads.recover();
       const routerContext: RouterContext = {
+        replyInbox,
         cosDelegations: createCosDelegations(
           db,
           tasks,

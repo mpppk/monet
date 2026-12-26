@@ -2450,6 +2450,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                 }
               >
                 <Sidebar
+                  api={api}
                   id="sidebar"
                   hidden={!sidebarOpen}
                   width={

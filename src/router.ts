@@ -200,6 +200,7 @@ import {
 } from "./task/inputs.ts";
 import type { RecommendationService } from "./task/recommendations.ts";
 import { relatedLinkPatterns } from "./task/related-link-patterns.ts";
+import type { createReplyInbox } from "./task/reply-inbox.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import type { SnoozeSuggestionService } from "./task/snooze-suggestions.ts";
 import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
@@ -234,6 +235,7 @@ import {
 export type RouterContext = {
   /** ループバックのサーバだけが許可する。 */
   localChrome?: boolean;
+  replyInbox?: ReturnType<typeof createReplyInbox>;
   cosDelegations?: ReturnType<typeof createCosDelegations>;
   mobile?: MobileAccess;
   chats: ChatRepository;
@@ -2311,6 +2313,31 @@ export const router = {
           return [];
         }
       }),
+  },
+  replies: {
+    list: base
+      .input(chatId)
+      .handler(
+        ({ context, input }) => context.replyInbox?.list(input.id) ?? [],
+      ),
+    counts: base.handler(({ context }) => context.replyInbox?.counts() ?? []),
+    snooze: base
+      .input(
+        chatId.extend({
+          number: z.number().int().positive(),
+          messageId: z.string().min(1),
+          minutes: z.number().int().min(1).max(1440),
+        }),
+      )
+      .handler(
+        ({ context, input }) =>
+          context.replyInbox?.snooze(
+            input.id,
+            input.number,
+            input.messageId,
+            input.minutes,
+          ) ?? false,
+      ),
   },
   cos: {
     saveProgress: base
@@ -4454,7 +4481,13 @@ export const router = {
           ERROR_CODES,
         );
         if (queued.length > 0) return [];
-        return context.clarificationQuestions(chat, messages, input.answerId);
+        const questions = await context.clarificationQuestions(
+          chat,
+          messages,
+          input.answerId,
+        );
+        context.replyInbox?.register(chat.id, input.answerId, questions);
+        return questions;
       }),
     /**
      * スレッドの推奨アクションの候補を実行したことを記録する（#508）。id は送り先の会話。
