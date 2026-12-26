@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import type { ApprovalData } from "../../src/chat/approval-broker.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
 import { chats, messages, tasks } from "../../src/db/schema.ts";
+import { answerReply } from "../../src/task/reply-answer.ts";
 import { createReplyInbox } from "../../src/task/reply-inbox.ts";
 import { createTestContext } from "../helpers/context.ts";
 
@@ -121,4 +122,56 @@ test("承認は実行中のものだけを表示し、再起動で質問の番�
   expect(restored).toHaveLength(1);
   expect(restored[0]?.approvalId).toBeUndefined();
   expect(restored[0]?.number).toBe(2);
+});
+
+test("別環境・送信待ちの回答を拒み、元の質問を付けて1回だけ予約する", () => {
+  const { ctx, id, create, a, b } = setup();
+  const replyInbox = create();
+  replyInbox.register(id, "1", questions);
+  const context = { ...ctx.context, replyInbox };
+  ok(ctx.queue.setPaused(id, true));
+  const input = {
+    id: a,
+    chatId: id,
+    number: 1,
+    messageId: "1",
+    answers: ["来週"],
+  };
+  expect(answerReply(context, { ...input, id: b })).toBeTruthy();
+  expect(answerReply(context, { ...input, messageId: "0" })).toBeTruthy();
+  expect(answerReply(context, input)).toBeNull();
+  expect(answerReply(context, input)).toBeTruthy();
+  const queued = ok(ctx.queue.list(id));
+  expect(queued).toHaveLength(1);
+  expect(queued[0]?.parts).toEqual([
+    { type: "text", text: "1. いつ移行しますか？\n   回答：来週" },
+  ]);
+});
+test("ツール承認を通常回答で処理しない", () => {
+  const { ctx, id, create, a, pending } = setup();
+  const replyInbox = create();
+  pending.push({
+    approvalId: "tool",
+    toolName: "Bash",
+    input: { questions },
+    status: "pending",
+    toolUseId: undefined,
+    displayName: undefined,
+    description: undefined,
+  });
+  replyInbox.sync(id);
+  expect(
+    answerReply(
+      { ...ctx.context, replyInbox },
+      {
+        id: a,
+        chatId: id,
+        number: 1,
+        messageId: "1",
+        approvalId: "tool",
+        answers: ["許可"],
+      },
+    ),
+  ).toBeTruthy();
+  expect(ok(ctx.queue.list(id))).toHaveLength(0);
 });

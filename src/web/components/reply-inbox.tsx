@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ApiClient } from "../lib/orpc.ts";
 import { useColumnDocument } from "./column-window.tsx";
+import { ReplyBatch } from "./reply-batch.tsx";
 import { Button } from "./ui/button.tsx";
 
 type Rows = Awaited<ReturnType<ApiClient["replies"]["list"]>>;
@@ -80,7 +81,6 @@ export function ReplyInbox({
   const { value: rows, refresh, failed } = useRefresh<Rows>(load, []);
   const [error, setError] = useState("");
   const owner = useColumnDocument() ?? document;
-  if (!rows.length) return null;
   const counter = (
     <span className="whitespace-nowrap text-xs text-amber-700 dark:text-amber-300">
       返事待ち {rows.length}件
@@ -103,11 +103,13 @@ export function ReplyInbox({
   return (
     <section
       aria-label="返事待ち"
-      className="max-h-56 space-y-1 overflow-auto rounded-lg border border-amber-500/40 bg-amber-500/5 p-2 text-sm"
+      className="empty:hidden max-h-96 space-y-1 overflow-auto rounded-lg border border-amber-500/40 bg-amber-500/5 p-2 text-sm"
     >
-      <div className="flex items-center gap-2 font-medium">
-        返事待ち{header ? createPortal(counter, header) : counter}
-      </div>
+      {rows.length > 0 && (
+        <div className="flex items-center gap-2 font-medium">
+          返事待ち{header ? createPortal(counter, header) : counter}
+        </div>
+      )}
       {rows.map((row) => (
         <div
           key={row.number}
@@ -151,6 +153,7 @@ export function ReplyInbox({
           </Button>
         </div>
       ))}
+      <ReplyBatch api={api} id={id} rows={rows} refresh={refresh} />
       {(failed || error) && (
         <p role="alert">{error || "返事待ちを更新できませんでした。"}</p>
       )}

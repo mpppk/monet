@@ -200,6 +200,7 @@ import {
 } from "./task/inputs.ts";
 import type { RecommendationService } from "./task/recommendations.ts";
 import { relatedLinkPatterns } from "./task/related-link-patterns.ts";
+import { answerReply, replyInput } from "./task/reply-answer.ts";
 import type { createReplyInbox } from "./task/reply-inbox.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import type { SnoozeSuggestionService } from "./task/snooze-suggestions.ts";
@@ -2315,6 +2316,9 @@ export const router = {
       }),
   },
   replies: {
+    answer: base
+      .input(replyInput)
+      .handler(({ context, input }) => answerReply(context, input)),
     list: base
       .input(chatId)
       .handler(

@@ -728,20 +728,29 @@ const clarificationQuestions = createClarificationQuestionExtractor(
   async (answer) =>
     JSON.stringify({
       questions:
-        answer.includes(
-          "[どの形式](https://example.com/formats)で共有しますか？",
-        ) && answer.includes("いつまでに必要ですか？")
+        answer === "認証は段階移行と一括移行のどちらにしますか？"
           ? [
               {
-                question: "納品資料はどの形式で共有しますか？",
-                options: [
-                  { label: "PDF ファイル" },
-                  { label: "Markdown ファイル" },
-                ],
+                question: answer,
+                options: [{ label: "段階移行" }, { label: "一括移行" }],
               },
-              { question: "いつまでに必要ですか？" },
             ]
-          : [],
+          : answer === "CIはいつ再実行しますか？"
+            ? [{ question: answer }]
+            : answer.includes(
+                  "[どの形式](https://example.com/formats)で共有しますか？",
+                ) && answer.includes("いつまでに必要ですか？")
+              ? [
+                  {
+                    question: "納品資料はどの形式で共有しますか？",
+                    options: [
+                      { label: "PDF ファイル" },
+                      { label: "Markdown ファイル" },
+                    ],
+                  },
+                  { question: "いつまでに必要ですか？" },
+                ]
+              : [],
     }),
 );
 // スヌーズの終了日時の候補（#445）
