@@ -407,7 +407,7 @@ export const createCosDelegations = (
                   ? workerReport(db, target.chat, pendingFor(row.chatId))
                   : null,
               taskName: target?.task.name ?? row.proposal.new_task,
-              chatName: row.proposal.chat_id ? target?.chat?.title : undefined,
+              chatName: target?.chat?.title,
             },
           ];
         }),

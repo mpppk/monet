@@ -126,6 +126,7 @@ import {
   saveQuotePairs,
 } from "../lib/composer-drafts.ts";
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
+import type { Delegation } from "../lib/conversation-graph.ts";
 import { flashDiagram } from "../lib/diagram-quote.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
@@ -1573,6 +1574,7 @@ export type NoteAskRequest = {
 };
 
 export type ChatViewProps = {
+  onDelegations?: (rows: Delegation[]) => void;
   /**
    * 渡すと、回答の選択範囲から Wiki のページを AI で作れる（タスクの会話だけ、#121）。
    * ページを作ったあとに呼ぶ。
@@ -1717,6 +1719,7 @@ export const ChatView = ({
   onOpenChat,
   onArchiveBranch,
   onOpenSideBranch,
+  onDelegations,
   sideQuoteOrigins,
   focusMessage,
   onWikiPageCreated,
@@ -4692,6 +4695,7 @@ export const ChatView = ({
             {isCos(liveChat) ? (
               branchFrom === undefined && (
                 <CosActions
+                  onDelegations={onDelegations}
                   headerSlot={headerSlot}
                   onOpenSide={onOpenSideBranch}
                   key={chat.id}
