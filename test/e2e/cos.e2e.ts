@@ -308,3 +308,34 @@ test("ルーティンの実行先を環境のCoSに固定し、見回り・停�
   await save.click();
   await expect(dialog.getByText("監視モード", { exact: true })).toBeVisible();
 });
+
+test("選んだ提案だけを自動委任し、再読込後も重複しない（#1140）", async ({
+  page,
+}) => {
+  const name = "自動委任" + crypto.randomUUID().slice(0, 6);
+  const env = await page.request.post("/orpc/environments/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { name, directories: [process.cwd()] } },
+  });
+  expect(env.ok()).toBe(true);
+  await page.goto("/#token=e2e-token");
+  await page
+    .getByRole("button", { name: "環境「" + name + "」のCoSを開く" })
+    .click();
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill("CoSの委任テスト");
+  await box.press("Enter");
+  const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+  const add = panel.getByRole("button", { name: "この提案を自動委任" });
+  await expect(add).toHaveCount(2);
+  const limit = panel.getByRole("combobox", { name: /同時実行上限/ });
+  await limit.selectOption("2");
+  await add.first().click();
+  await expect(panel.getByText("回答終了", { exact: true })).toHaveCount(1, {
+    timeout: 15000,
+  });
+  await page.reload();
+  await expect(limit).toHaveValue("2");
+  await expect(add).toHaveCount(1);
+  await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(1);
+});

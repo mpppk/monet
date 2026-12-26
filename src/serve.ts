@@ -172,6 +172,7 @@ import {
   createTaskToolServers,
   describeTaskToolApproval,
 } from "./task/chat-tools.ts";
+import { createCosAuto } from "./task/cos-auto.ts";
 import { createCosDelegations } from "./task/cos-delegations.ts";
 import {
   createLinkLabeler,
@@ -284,6 +285,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
   const registry = new RunnerRegistry({ onCount: idleSleep.setCount });
   let monetOrigin = "";
   let stopChromeReturnTabs: (() => void) | undefined;
+  let autoTimer: ReturnType<typeof setInterval> | undefined;
   let stopRoutines: (() => void) | undefined;
   let stopAutoBackup: (() => void) | undefined;
   const dbPath = resolveDbPath();
@@ -1528,14 +1530,23 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       const cloudThreads = createCloudThreadRepository(db);
       cloudThreads.recover();
+      const cosDelegations = createCosDelegations(
+        db,
+        tasks,
+        submitThread,
+        taskCreation.mark,
+      );
+      const cosAuto = createCosAuto(
+        db,
+        cosDelegations,
+        preferences,
+        rateLimits,
+        process.cwd(),
+      );
       const routerContext: RouterContext = {
         replyInbox,
-        cosDelegations: createCosDelegations(
-          db,
-          tasks,
-          submitThread,
-          taskCreation.mark,
-        ),
+        cosDelegations,
+        cosAuto,
         cloudThreads: {
           repository: cloudThreads,
           send: createCloudSender(
@@ -1641,6 +1652,14 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
           stopRoutines = routineScheduler.begin();
+          autoTimer = setInterval(() => {
+            try {
+              cosAuto.poll();
+            } catch (error) {
+              console.warn("自動委任を確認できませんでした", error);
+            }
+          }, 3000);
+          autoTimer.unref();
           stopAutoBackup = autoBackup.begin();
           const savedChats = chats.listChats();
           if (Result.isSuccess(savedChats)) {
@@ -1701,6 +1720,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
     shutdown: async () => {
       idleSleep.shutdown();
       stopAutoBackup?.();
+      clearInterval(autoTimer);
       stopRoutines?.();
       stopChromeReturnTabs?.();
       await Promise.allSettled([

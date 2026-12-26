@@ -188,6 +188,7 @@ import {
   type TaskUrlDraftStatus,
 } from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
+import { autoChange, type createCosAuto } from "./task/cos-auto.ts";
 import type { createCosDelegations } from "./task/cos-delegations.ts";
 import { baseSchema } from "./task/git-worktree.ts";
 import {
@@ -237,6 +238,7 @@ export type RouterContext = {
   /** ループバックのサーバだけが許可する。 */
   localChrome?: boolean;
   replyInbox?: ReturnType<typeof createReplyInbox>;
+  cosAuto?: ReturnType<typeof createCosAuto>;
   cosDelegations?: ReturnType<typeof createCosDelegations>;
   mobile?: MobileAccess;
   chats: ChatRepository;
@@ -2344,6 +2346,17 @@ export const router = {
       ),
   },
   cos: {
+    automatic: base
+      .input(chatId)
+      .handler(
+        ({ context, input }) => context.cosAuto?.status(input.id) ?? null,
+      ),
+    configure: base
+      .input(chatId.extend({ change: autoChange }))
+      .handler(
+        ({ context, input }) =>
+          context.cosAuto?.configure(input.id, input.change) ?? false,
+      ),
     saveProgress: base
       .input(
         chatId.extend({

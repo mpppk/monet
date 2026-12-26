@@ -1,0 +1,284 @@
+import { realpathSync } from "node:fs";
+import { resolve, sep } from "node:path";
+import { Result } from "@praha/byethrow";
+import { and, eq, isNotNull, isNull, like, ne, or } from "drizzle-orm";
+import * as z from "zod";
+import type { Db } from "../db/index.ts";
+import type { PreferencesRepository } from "../db/preferences-repository.ts";
+import type { RateLimitRepository } from "../db/rate-limit-repository.ts";
+import {
+  appState,
+  chats,
+  environments,
+  cosDelegations as jobs,
+  queuedMessages,
+  taskChecklistItems,
+  tasks,
+} from "../db/schema.ts";
+import { type createCosDelegations, sourceOf } from "./cos-delegations.ts";
+
+export const autoChange = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("limit"), limit: z.number().int().min(1).max(4) }),
+  z.object({ kind: z.literal("stop") }),
+  z.object({ kind: z.literal("remove"), requestId: z.string().uuid() }),
+  z.object({
+    kind: z.literal("add"),
+    requestId: z.string().uuid(),
+    after: z.string().min(1).nullable(),
+  }),
+]);
+const keyOf = (env: string) => "cos-auto:" + env;
+const config = z.object({
+  limit: z.number().int().min(1).max(4),
+  entries: z.array(z.object({ id: z.string(), after: z.string().nullable() })),
+});
+function directory(path: string) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+function overlaps(a: string, b: string) {
+  const x = directory(a),
+    y = directory(b);
+  return (
+    x === y ||
+    x.startsWith(resolve(y) + sep) ||
+    y.startsWith(resolve(x) + sep) ||
+    x === sep ||
+    y === sep
+  );
+}
+
+export function createCosAuto(
+  db: Db,
+  service: ReturnType<typeof createCosDelegations>,
+  preferences: PreferencesRepository,
+  limits: RateLimitRepository,
+  cwd: string,
+) {
+  function read(env: string) {
+    const saved = config.safeParse(
+      db
+        .select()
+        .from(appState)
+        .where(eq(appState.key, keyOf(env)))
+        .get()?.value,
+    );
+    return saved.success ? saved.data : { limit: 1, entries: [] };
+  }
+  function pending(env: string) {
+    return db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.environmentId, env),
+          eq(jobs.dismissed, false),
+          isNull(jobs.chatId),
+        ),
+      )
+      .orderBy(jobs.createdAt)
+      .all()
+      .filter((j) => sourceOf(db, j.sourceId) === env);
+  }
+  function candidates(env: string) {
+    return db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.environmentId, env), isNull(tasks.archivedAt)))
+      .all();
+  }
+  function configure(source: string, change: z.infer<typeof autoChange>) {
+    return db.transaction(
+      (tx) => {
+        const env = sourceOf(tx, source);
+        if (!env) return false;
+        const key = keyOf(env),
+          value = read(env),
+          rows = pending(env);
+        value.entries = value.entries.filter((e) =>
+          rows.some((j) => j.id === e.id),
+        );
+        if (change.kind === "stop") value.entries = [];
+        else if (change.kind === "limit") value.limit = change.limit;
+        else {
+          const row = rows.find(
+            (j) => j.id === change.requestId && j.sourceId === source,
+          );
+          if (!row) return false;
+          value.entries = value.entries.filter((e) => e.id !== row.id);
+          if (change.kind === "add") {
+            const list = candidates(env);
+            if (
+              row.error ||
+              (row.taskId && !list.some((t) => t.id === row.taskId)) ||
+              (change.after && !list.some((t) => t.id === change.after))
+            )
+              return false;
+            value.entries.push({ id: row.id, after: change.after });
+          }
+        }
+        const record = { key, value, updatedAt: new Date() };
+        tx.insert(appState)
+          .values(record)
+          .onConflictDoUpdate({ target: appState.key, set: record })
+          .run();
+        return true;
+      },
+      { behavior: "immediate" },
+    );
+  }
+  function status(source: string) {
+    const env = sourceOf(db, source);
+    if (!env) return null;
+    const { limit, entries } = read(env);
+    const list = candidates(env);
+    const choices = list.map(({ id, name }) => ({ id, name }));
+    const selected = (entries.length ? pending(env) : []).flatMap((row) => {
+      const entry = entries.find((e) => e.id === row.id);
+      return entry ? [{ row, after: entry.after }] : [];
+    });
+    if (!selected.length) return { limit, choices, waiting: [] };
+    const root =
+      db.select().from(environments).where(eq(environments.id, env)).get()
+        ?.directories[0] ?? cwd;
+    const busy = db
+      .selectDistinct({
+        id: chats.id,
+        cwd: chats.cwd,
+        env: tasks.environmentId,
+        task: chats.taskId,
+        status: chats.status,
+        queued: isNotNull(queuedMessages.id),
+      })
+      .from(chats)
+      .leftJoin(tasks, eq(tasks.id, chats.taskId))
+      .leftJoin(queuedMessages, eq(queuedMessages.chatId, chats.id))
+      .where(or(ne(chats.status, "idle"), isNotNull(queuedMessages.id)))
+      .all();
+    const active = busy.filter((c) => c.status !== "error" || c.queued);
+    const now = Date.now();
+    function blocked(id: string, prerequisite: boolean) {
+      const task = list.find((t) => t.id === id);
+      if (!task) return "タスクが見つかりません";
+      if (task.status === "on_hold") return task.name + " は保留中";
+      if (task.snoozedUntil && task.snoozedUntil.getTime() > now)
+        return task.name + " はスヌーズ中";
+      if (busy.some((c) => c.task === id && c.status === "error"))
+        return task.name + " の担当が失敗しました";
+      if (task.status === "needs_review") return task.name + " は確認待ち";
+      if (!prerequisite)
+        return task.status === "done" ? "委任先は完了済み" : null;
+      if (task.status !== "done" || active.some((c) => c.task === id))
+        return task.name + " の完了待ち";
+      if (
+        db
+          .select()
+          .from(taskChecklistItems)
+          .where(
+            and(
+              eq(taskChecklistItems.taskId, id),
+              eq(taskChecklistItems.done, false),
+            ),
+          )
+          .get()
+      )
+        return task.name + " のチェック項目が未完了";
+      return null;
+    }
+    function reason({ row, after }: (typeof selected)[number]) {
+      if (row.error) return "開始失敗。手動で再試行してください";
+      const seen = new Set<string>();
+      function depends(id: string): string | null {
+        if (id === row.taskId || seen.has(id))
+          return "前提タスクの依存が循環しています";
+        seen.add(id);
+        for (const next of selected) {
+          if (next.row.taskId !== id) continue;
+          if (next.row.error) return "前提の委任に失敗しました";
+          if (next.after) {
+            const error = depends(next.after);
+            if (error) return error;
+          }
+        }
+        seen.delete(id);
+        return blocked(id, true);
+      }
+      if (after) {
+        const error = depends(after);
+        if (error) return error;
+      }
+      if (row.taskId) {
+        const error = blocked(row.taskId, false);
+        if (error) return error;
+      }
+      const target = row.proposal.chat_id
+        ? db
+            .select()
+            .from(chats)
+            .where(eq(chats.id, row.proposal.chat_id))
+            .get()
+        : null;
+      if (
+        row.proposal.chat_id &&
+        (!target ||
+          target.taskId !== row.taskId ||
+          target.archivedAt ||
+          target.branchArchivedAt)
+      )
+        return "委任先を確認してください";
+      const defaults = preferences.runDefaults();
+      const agent =
+        target?.agent ??
+        (Result.isSuccess(defaults) ? defaults.value.agent : null);
+      const snapshot = agent ? limits.latest(agent) : null;
+      const quota =
+        snapshot && Result.isSuccess(snapshot) ? snapshot.value : null;
+      if (!quota || now - quota.observedAt > 30 * 60_000)
+        return "利用枠が不明です。最新の利用枠を確認してください";
+      if (
+        quota.status === "rejected" ||
+        quota.windows.some(
+          (w) => w.status === "rejected" || (w.utilization ?? 0) >= 1,
+        )
+      )
+        return "利用枠が不足しています";
+      if (active.filter((c) => c.env === env).length >= limit)
+        return "同時実行の上限に達しています";
+      const path = target?.cwd ?? row.proposal.workspace?.path ?? root;
+      if (active.some((c) => overlaps(c.cwd, path)))
+        return "作業場所が重なるため待機中";
+      return null;
+    }
+    const waiting = selected.map((item) => ({
+      id: item.row.id,
+      after: item.after,
+      reason: reason(item),
+    }));
+    return { limit, choices, waiting };
+  }
+  // 同一の依頼IDについて、設定変更・前提の再確認と送信を act の書き込みロックで直列化する。
+  function poll() {
+    const settings = db
+      .select()
+      .from(appState)
+      .where(like(appState.key, "cos-auto:%"))
+      .all();
+    for (const { key, value } of settings) {
+      const saved = config.safeParse(value);
+      if (!saved.success || !saved.data.entries.length) continue;
+      const ids = new Set(saved.data.entries.map((entry) => entry.id));
+      for (const job of pending(key.slice("cos-auto:".length))) {
+        if (job.error || !ids.has(job.id)) continue;
+        const ready = () =>
+          status(job.sourceId)?.waiting.some(
+            (w) => w.id === job.id && !w.reason,
+          ) === true;
+        if (ready()) service.act(job.sourceId, job.id, false, ready);
+      }
+    }
+  }
+  return { configure, status, poll };
+}
