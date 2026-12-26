@@ -1,5 +1,6 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { type FormEvent, useEffect, useState } from "react";
+import { cosChatId } from "../../chat/cos.ts";
 import type { EnvironmentDto, RoutineDto } from "../../router.ts";
 import {
   hasHourlyInterval,
@@ -248,10 +249,12 @@ export const RoutinesDialog = ({
         maxRuns,
         expiresAt,
       } = form;
+      if (environmentId && targetChatId === cosChatId(environmentId))
+        await api.environments.openCos({ id: environmentId });
       const input = {
         continueThread: targetChatId !== null ? false : form.continueThread,
         name,
-        prompt,
+        prompt: mode === "patrol" ? "24時間更新のない担当を確認" : prompt,
         frequency,
         localStart,
         timeZone,
@@ -463,9 +466,11 @@ export const RoutinesDialog = ({
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">
-                      {active.mode === "watch"
-                        ? "監視モード"
-                        : "スレッド紐づけ実行"}
+                      {active.mode === "patrol"
+                        ? "停滞した作業の見回り"
+                        : active.mode === "watch"
+                          ? "監視モード"
+                          : "スレッド紐づけ実行"}
                     </span>
                     <span className="rounded bg-background px-1.5 py-0.5 text-muted-foreground">
                       {active.enabled ? "有効" : "停止中"}
@@ -537,17 +542,19 @@ export const RoutinesDialog = ({
                     onChange={(event) => set("name", event.target.value)}
                   />
                 </label>
-                <label className="grid gap-1">
-                  プロンプト
-                  <textarea
-                    className={FIELD_CLASS}
-                    rows={4}
-                    required
-                    maxLength={60_000}
-                    value={form.prompt}
-                    onChange={(event) => set("prompt", event.target.value)}
-                  />
-                </label>
+                {form.mode !== "patrol" && (
+                  <label className="grid gap-1">
+                    プロンプト
+                    <textarea
+                      className={FIELD_CLASS}
+                      rows={4}
+                      required
+                      maxLength={60_000}
+                      value={form.prompt}
+                      onChange={(event) => set("prompt", event.target.value)}
+                    />
+                  </label>
+                )}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="grid gap-1">
                     繰り返し
@@ -749,7 +756,8 @@ export const RoutinesDialog = ({
                       : dateLabel(nextPreview, form.timeZone)}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {form.targetChatId === null && (
+                  {(form.targetChatId === null ||
+                    form.targetChatId.startsWith("cos-")) && (
                     <label className="grid gap-1">
                       <span>
                         実行先{" "}
@@ -760,11 +768,30 @@ export const RoutinesDialog = ({
                       <select
                         aria-label="実行先"
                         className={FIELD_CLASS}
-                        value={form.continueThread ? "continue" : "new"}
+                        value={
+                          form.targetChatId
+                            ? "cos"
+                            : form.continueThread
+                              ? "continue"
+                              : "new"
+                        }
                         onChange={(e) =>
-                          set("continueThread", e.target.value === "continue")
+                          setForm({
+                            ...form,
+                            continueThread: e.target.value === "continue",
+                            targetChatId:
+                              e.target.value === "cos" && form.environmentId
+                                ? cosChatId(form.environmentId)
+                                : null,
+                            mode: "normal",
+                            expiresAt: null,
+                            maxRuns: null,
+                          })
                         }
                       >
+                        <option value="cos" disabled={!form.environmentId}>
+                          選択した環境のCoS
+                        </option>
                         <option value="new">毎回新しいスレッド</option>
                         <option value="continue">同じスレッドで続ける</option>
                       </select>
@@ -776,7 +803,20 @@ export const RoutinesDialog = ({
                       className={FIELD_CLASS}
                       value={form.environmentId ?? ""}
                       onChange={(event) =>
-                        set("environmentId", event.target.value || null)
+                        setForm({
+                          ...form,
+                          environmentId: event.target.value || null,
+                          ...(form.targetChatId?.startsWith("cos-")
+                            ? event.target.value
+                              ? { targetChatId: cosChatId(event.target.value) }
+                              : {
+                                  targetChatId: null,
+                                  mode: "normal",
+                                  expiresAt: null,
+                                  maxRuns: null,
+                                }
+                            : {}),
+                        })
                       }
                     >
                       <option value="">環境なし</option>
@@ -787,6 +827,51 @@ export const RoutinesDialog = ({
                       ))}
                     </select>
                   </label>
+                  {form.targetChatId?.startsWith("cos-") && (
+                    <>
+                      <label className="grid gap-1">
+                        <span>
+                          CoSの実行内容{" "}
+                          <HelpTooltip label="CoSの実行内容">
+                            条件付き監視では条件達成か上限到達時に報告して停止します。見回りでは24時間更新のない未完了の担当を重複なく通知します。保留・スヌーズ・返事待ちは実行履歴に件数だけ残します。
+                          </HelpTooltip>
+                        </span>
+                        <select
+                          aria-label="CoSの実行内容"
+                          className={FIELD_CLASS}
+                          value={form.mode}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              mode: e.target.value as Form["mode"],
+                              maxRuns: e.target.value === "watch" ? 24 : null,
+                              expiresAt: null,
+                            })
+                          }
+                        >
+                          <option value="normal">定期報告</option>
+                          <option value="watch">条件付き監視</option>
+                          <option value="patrol">停滞した作業の見回り</option>
+                        </select>
+                      </label>
+                      {form.mode === "watch" && (
+                        <label className="grid gap-1">
+                          最大チェック回数
+                          <input
+                            type="number"
+                            required
+                            min={1}
+                            max={1000}
+                            className={FIELD_CLASS}
+                            value={form.maxRuns ?? 24}
+                            onChange={(e) =>
+                              set("maxRuns", Number(e.target.value))
+                            }
+                          />
+                        </label>
+                      )}
+                    </>
+                  )}
                   <label className="grid gap-1">
                     Claude Code のモデル
                     <select

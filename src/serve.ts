@@ -127,6 +127,7 @@ import {
 } from "./provider/index.ts";
 import { waitForMcpConnections } from "./provider/mcp-env.ts";
 import { AgentUnavailableError, type RouterContext, router } from "./router.ts";
+import { patrolCos } from "./routine/cos-patrol.ts";
 import { createRoutineScheduler } from "./routine/scheduler.ts";
 import { createWatchCheckRunner } from "./routine/watch.ts";
 import type { RuntimeConfig } from "./runtime-config.ts";
@@ -1025,6 +1026,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         },
       });
       const routineScheduler = createRoutineScheduler({
+        patrol: (env, at) => patrolCos(db, env, replyInbox.waiting(env), at),
         repository: routineRepository,
         chats,
         chatService,

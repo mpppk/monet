@@ -268,3 +268,43 @@ test("2件の返事待ちの一方に担当で直接回答し、CoSから残り�
     page.getByRole("region", { name: "CoSの推奨アクション" }),
   ).toContainText("判断を反映しました。", { timeout: 12000 });
 });
+
+test("ルーティンの実行先を環境のCoSに固定し、見回り・停止・変更を行う（#1139）", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const name = "定期報告の確認";
+  const env = await page.request.post("/orpc/environments/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { name, directories: [process.cwd()] } },
+  });
+  expect(env.ok()).toBe(true);
+  await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name: "設定", exact: true }).click();
+  await page.getByRole("menuitem", { name: "ルーティン", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "ルーティン" });
+  await dialog.getByRole("button", { name: "新しいルーティン" }).click();
+  await dialog
+    .getByRole("textbox", { name: "名前", exact: true })
+    .fill("朝の見回り");
+  await dialog
+    .getByRole("combobox", { name: "環境", exact: true })
+    .selectOption({ label: name });
+  await dialog.getByRole("combobox", { name: "実行先" }).selectOption("cos");
+  const mode = dialog.getByRole("combobox", { name: "CoSの実行内容" });
+  await mode.selectOption("patrol");
+  const save = dialog.getByRole("button", { name: "保存", exact: true });
+  await save.click();
+  const run = dialog.getByRole("button", { name: "今すぐ実行" });
+  await run.click();
+  const history = dialog.getByRole("region", { name: "実行履歴" });
+  await expect(history).toContainText("新しい停滞 0件");
+  await dialog.getByRole("button", { name: "停止", exact: true }).click();
+  await expect(
+    dialog.getByRole("button", { name: "有効にする" }),
+  ).toBeVisible();
+  await mode.selectOption("watch");
+  await dialog.getByRole("textbox", { name: "プロンプト" }).fill("常に未達成");
+  await save.click();
+  await expect(dialog.getByText("監視モード", { exact: true })).toBeVisible();
+});

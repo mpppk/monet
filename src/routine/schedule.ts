@@ -7,7 +7,7 @@ export const ROUTINE_FREQUENCIES = [
   "weekly",
 ] as const;
 
-export const ROUTINE_MODES = ["normal", "watch"] as const;
+export const ROUTINE_MODES = ["normal", "watch", "patrol"] as const;
 
 export type RoutineFrequency = (typeof ROUTINE_FREQUENCIES)[number];
 export type RoutineMode = (typeof ROUTINE_MODES)[number];
