@@ -29,6 +29,9 @@ export function CosActions({
 }) {
   const owner = useColumnDocument() ?? document;
   const [rows, setRows] = useState<Rows>([]);
+  const [auto, setAuto] =
+    useState<Awaited<ReturnType<ApiClient["cos"]["automatic"]>>>(null);
+  const [after, setAfter] = useState<Record<string, string>>({});
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [savedId, setSavedId] = useState("");
@@ -95,9 +98,13 @@ export function CosActions({
   const refresh = useCallback(async () => {
     const key = ++version.current;
     try {
-      const data = await api.cos.list({ id: chatId });
+      const [data, settings] = await Promise.all([
+        api.cos.list({ id: chatId }),
+        api.cos.automatic({ id: chatId }),
+      ]);
       if (key !== version.current) return;
       setRows(data);
+      setAuto(settings);
       onDelegations?.(
         data.flatMap((row) =>
           row.chatId && row.report
@@ -165,10 +172,27 @@ export function CosActions({
       onActivity?.();
     }
   };
+  const configure = async (
+    change: Parameters<ApiClient["cos"]["configure"]>[0]["change"],
+  ) => {
+    setRunning(true);
+    setError("");
+    try {
+      if (!(await api.cos.configure({ id: chatId, change })))
+        setError("対象の提案と前提タスクを確認してください。");
+      await refresh();
+    } catch {
+      setError("自動委任の設定を更新できませんでした。");
+    } finally {
+      setRunning(false);
+    }
+  };
+  const waiting = (id: string) => auto?.waiting.find((w) => w.id === id);
   if (!rows.length && !error) return null;
   // 前の依頼で保留した作業を、新しい依頼と一緒に送らない。
   const pending = rows.filter(
-    (row) => !row.chatId && row.questionId === rows[0]?.questionId,
+    (row) =>
+      !row.chatId && !waiting(row.id) && row.questionId === rows[0]?.questionId,
   );
   // 同じ担当への追加指示では、最新の依頼にだけ現在の結果を表示する。
   const latest = rows.filter(
@@ -206,6 +230,39 @@ export function CosActions({
           </Button>
         )}
       </div>
+      {auto && rows.some((row) => !row.chatId) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label>
+            この環境の自動委任・同時実行上限{" "}
+            <select
+              disabled={running}
+              value={auto.limit}
+              onChange={(e) =>
+                void configure({ kind: "limit", limit: Number(e.target.value) })
+              }
+            >
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>
+                  {n}件
+                </option>
+              ))}
+            </select>
+          </label>
+          {auto.waiting.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={running}
+              onClick={() => void configure({ kind: "stop" })}
+            >
+              自動委任を全停止
+            </Button>
+          )}
+          <span className="text-muted-foreground">
+            選んだ提案のみ自動で開始します。停止しても開始済みの作業は続きます。
+          </span>
+        </div>
+      )}
       {rows.map((row) => (
         <div
           key={row.id}
@@ -300,7 +357,7 @@ export function CosActions({
             </a>
           ) : (
             <Button
-              disabled={running || busy}
+              disabled={running || busy || !!waiting(row.id)}
               size="sm"
               variant="outline"
               onClick={() => void act([row])}
@@ -318,12 +375,73 @@ export function CosActions({
           >
             <X />
           </Button>
+          {auto && !row.chatId && (
+            <div className="flex w-full flex-wrap items-center gap-2 text-xs">
+              {waiting(row.id) ? (
+                <>
+                  <span>
+                    自動委任 · {waiting(row.id)?.reason ?? "開始待ち"}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={running}
+                    onClick={() =>
+                      void configure({ kind: "remove", requestId: row.id })
+                    }
+                  >
+                    自動委任を解除
+                  </Button>
+                </>
+              ) : (
+                !row.error &&
+                !(row.id in bases) && (
+                  <>
+                    <label>
+                      前提タスク{" "}
+                      <select
+                        className="max-w-52"
+                        value={after[row.id] ?? ""}
+                        onChange={(e) =>
+                          setAfter({ ...after, [row.id]: e.target.value })
+                        }
+                      >
+                        <option value="">なし</option>
+                        {auto.choices
+                          .filter((t) => t.id !== row.taskId)
+                          .map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={running || busy}
+                      onClick={() =>
+                        void configure({
+                          kind: "add",
+                          requestId: row.id,
+                          after: after[row.id] || null,
+                        })
+                      }
+                    >
+                      この提案を自動委任
+                    </Button>
+                  </>
+                )
+              )}
+            </div>
+          )}
           {row.proposal.workspace ? (
             <div className="w-full break-all text-muted-foreground text-xs">
               {row.proposal.workspace.branch} · {row.proposal.workspace.path}
             </div>
           ) : (
             !row.chatId &&
+            !waiting(row.id) &&
             !row.proposal.chat_id && (
               <div className="w-full break-words text-xs">
                 <label className="inline-flex items-center gap-1">

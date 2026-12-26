@@ -49,7 +49,7 @@ export const scopeSchema = z
   .object({ task_id: z.string().min(1).optional() })
   .strict();
 const missing = "この環境で利用できる依頼先が見つかりません。";
-const sourceOf = (db: Db, id: string) => {
+export const sourceOf = (db: Db, id: string) => {
   const row = db.select().from(chats).where(eq(chats.id, id)).get();
   return row && isCos(row) && !row.archivedAt && !row.branchArchivedAt
     ? row.environmentId
@@ -411,7 +411,12 @@ export const createCosDelegations = (
             },
           ];
         }),
-    act: (sourceId: string, id: string, dismiss: boolean) =>
+    act: (
+      sourceId: string,
+      id: string,
+      dismiss: boolean,
+      canStart?: () => boolean,
+    ) =>
       db.transaction(
         (tx) => {
           const where = and(forSource(sourceId), eq(jobs.id, id));
@@ -422,6 +427,7 @@ export const createCosDelegations = (
             return { error: null };
           }
           if (row.chatId) return { error: null };
+          if (canStart && !canStart()) return { error: null };
           const p = row.proposal;
           const fail = (error: string) => {
             tx.update(jobs).set({ error }).where(where).run();
