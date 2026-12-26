@@ -82,6 +82,7 @@ export const QuestionForm = ({
   dismissLabel,
   dismissTitle,
   replyId,
+  submitLabel,
   clarification = false,
 }: {
   questions: Question[];
@@ -90,6 +91,7 @@ export const QuestionForm = ({
   dismissLabel: string;
   dismissTitle?: string;
   replyId?: string;
+  submitLabel?: string;
   clarification?: boolean;
 }) => {
   const [selected, setSelected] = useState<Record<string, string[]>>({});
@@ -253,7 +255,7 @@ export const QuestionForm = ({
           disabled={sending || !complete}
           onClick={() => void send(() => onAnswer(answers))}
         >
-          {clarification ? "回答を送信" : "回答する"}
+          {submitLabel ?? (clarification ? "回答を送信" : "回答する")}
         </Button>
       </div>
     </section>

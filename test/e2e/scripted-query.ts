@@ -707,6 +707,12 @@ export const createScriptedQuery = (
           ],
           0,
         );
+      } else if (text.startsWith("認証の移行方法を聞く")) {
+        yield* textMessage(["認証は段階移行と一括移行のどちらにしますか？"], 0);
+      } else if (text.startsWith("CIの再実行を聞く")) {
+        yield* textMessage(["CIはいつ再実行しますか？"], 0);
+      } else if (text.startsWith("1. 認証は") || text.startsWith("1. CIは")) {
+        yield* textMessage(["判断を反映しました。"], 0);
       } else if (text.startsWith("納品前の確認事項を教えて")) {
         yield* textMessage(
           [
@@ -1582,11 +1588,15 @@ export const createScriptedQuery = (
           await callTool("task", "propose_work", {
             title,
             new_task: title,
-            prompt: text.includes("返事待ち")
+            prompt: text.includes("一括返信")
               ? title === "認証調査"
-                ? "納品前の確認事項を教えて"
-                : "承認が必要な操作をして"
-              : "原因を調査する",
+                ? "認証の移行方法を聞く"
+                : "CIの再実行を聞く"
+              : text.includes("返事待ち")
+                ? title === "認証調査"
+                  ? "納品前の確認事項を教えて"
+                  : "承認が必要な操作をして"
+                : "原因を調査する",
             background: "調査依頼",
             sources: "議事録",
             completion: "結果を報告",

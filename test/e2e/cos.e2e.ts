@@ -213,3 +213,58 @@ test("CoSの返事待ちから担当の承認カードを開き、却下とス�
   ).toBeVisible();
   await expect(inbox).toHaveCount(0);
 });
+
+test("2件の返事待ちの一方に担当で直接回答し、CoSから残りだけ再開する（#1138）", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const name = "まとめて回答の確認";
+  const env = await page.request.post("/orpc/environments/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { name, directories: [process.cwd()] } },
+  });
+  expect(env.ok()).toBe(true);
+  await page.goto("/#token=e2e-token");
+  await page
+    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+    .click();
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill("CoSの委任テスト 一括返信");
+  await box.press("Enter");
+  const start = (title: string) =>
+    page
+      .locator("summary")
+      .filter({ hasText: title })
+      .locator("../..")
+      .getByRole("button", { name: "開始", exact: true })
+      .click();
+  await start("認証調査");
+  const inbox = page.getByRole("region", { name: "返事待ち" }).first();
+  await expect(inbox).toContainText("認証は段階移行", { timeout: 15000 });
+  await start("CI調査");
+  await expect(inbox).toContainText("CIはいつ", { timeout: 15000 });
+  await inbox
+    .getByRole("textbox", { name: "番号でまとめて回答" })
+    .fill("1は段階移行、2は見送り");
+  await inbox.getByRole("button", { name: "回答を確認" }).click();
+  await inbox.getByRole("button", { name: "元の質問を開く" }).last().click();
+  const side = page.getByRole("complementary", { name: "サイドチャット" });
+  await side.getByRole("button", { name: "メッセージを追加" }).last().click();
+  const input = side.getByRole("textbox", {
+    name: "サイドチャットのメッセージ",
+  });
+  await input.fill("担当で直接回答");
+  await input.press("Enter");
+  await expect(
+    inbox.getByRole("button", { name: "元の質問を開く" }),
+  ).toHaveCount(1, { timeout: 12000 });
+  await inbox.getByRole("button", { name: "回答を送信" }).click();
+  await expect(inbox).toContainText("#1 認証調査 ・ 回答済み");
+  await expect(inbox).toContainText("#2 CI調査 ・ 失敗");
+  await expect(
+    inbox.getByRole("button", { name: "失敗分だけ再試行" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "CoSの推奨アクション" }),
+  ).toContainText("判断を反映しました。", { timeout: 12000 });
+});
