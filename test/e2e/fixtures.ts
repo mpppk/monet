@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { test as base } from "@playwright/test";
+import { test as base, type Page } from "@playwright/test";
+import type { FilterState } from "../../src/web/lib/thread-filter.ts";
 
 export { expect, type Locator, type Page } from "@playwright/test";
 
@@ -18,7 +19,7 @@ const startServer = (port: number, copilotReady: boolean) =>
         // 開発モード（HMR・未圧縮のバンドル）で配信しない。ページの読み込みが速くなる
         NODE_ENV: "production",
       },
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: ["pipe", "pipe", "inherit"],
     });
     const timer = setTimeout(() => {
       child.kill();
@@ -54,11 +55,21 @@ export const test = base.extend<
      */
     noteEditorMode: "visual" | "markdown" | null;
   },
-  { e2eBaseURL: string; copilotReady: boolean }
+  { workerServer: ChildProcess; e2eBaseURL: string; copilotReady: boolean }
 >({
   copilotReady: [false, { option: true, scope: "worker" }],
   noteEditorMode: ["markdown", { option: true }],
-  page: async ({ page, noteEditorMode }, use) => {
+  page: async ({ page, noteEditorMode, workerServer }, use) => {
+    // DB はワーカー内で共有するが、フィルタは各テストの初期状態に戻す。
+    await new Promise<void>((resolve) => {
+      const onData = (chunk: Buffer) => {
+        if (!chunk.toString().includes("filter reset")) return;
+        workerServer.stdout?.off("data", onData);
+        resolve();
+      };
+      workerServer.stdout?.on("data", onData);
+      workerServer.stdin?.write("reset-filter\n");
+    });
     if (noteEditorMode !== null) {
       // テストの途中で切り替えたら、その選択を残す
       await page.addInitScript((mode) => {
@@ -69,16 +80,34 @@ export const test = base.extend<
     }
     await use(page);
   },
-  e2eBaseURL: [
+  workerServer: [
     async ({ copilotReady }, use, workerInfo) => {
       const port = WORKER_PORT_BASE + workerInfo.parallelIndex;
       const server = await startServer(port, copilotReady);
-      await use(`http://127.0.0.1:${port}`);
+      await use(server);
       server.kill();
     },
     { scope: "worker", timeout: STARTUP_TIMEOUT_MS },
+  ],
+  e2eBaseURL: [
+    async ({ workerServer }, use, workerInfo) => {
+      if (workerServer.killed) throw new Error("E2E server stopped");
+      await use(
+        `http://127.0.0.1:${WORKER_PORT_BASE + workerInfo.parallelIndex}`,
+      );
+    },
+    { scope: "worker" },
   ],
   baseURL: async ({ e2eBaseURL }, use) => {
     await use(e2eBaseURL);
   },
 });
+
+export const storedFilter = async (page: Page): Promise<FilterState | null> => {
+  const response = await page.request.post("/orpc/preferences/threadFilter", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: {} },
+  });
+  if (!response.ok()) throw new Error(await response.text());
+  return (await response.json()).json;
+};

@@ -135,6 +135,8 @@ open dist/monet.app
 
 アプリは同梱のサーバーを起動し、既存の会話と同じ DB を使います。通常版を終了してから起動してください。アプリを終了するとサーバーも停止し、生成中の回答は中断されます。Finder からの起動時に `claude` が見つからない場合は、ターミナルで `MONET_CLAUDE_PATH="$(which claude)" dist/monet.app/Contents/MacOS/monet` を実行してください。
 
+同じ DB を使う CLI 版と macOS 版では、左ペインの保存済みフィルタ、適用中の条件、並び順、まとめ方を共有します。更新前に両方で別々の設定を使っていた場合は、引き継ぎたい設定がある方を先に開いてください。最初に DB に保存された設定が優先され、もう一方の設定は自動で統合されません。
+
 ### macOS の Chrome で PWA として開く
 
 1. `MONET_PORT=4000 MONET_NO_OPEN=1 monet` で起動します。ターミナルに表示された起動 URL を、PWA を使う Chrome プロファイルで開きます。

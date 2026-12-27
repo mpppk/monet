@@ -179,6 +179,7 @@ import type { TaskRetitler } from "./task/title.ts";
 import { USAGE_KINDS } from "./usage/kinds.ts";
 import { breakdownUsage, summarizeUsage } from "./usage/usage.ts";
 import { version } from "./version.ts";
+import { type FilterState, isFilterState } from "./web/lib/thread-filter.ts";
 import { noteBacklinks } from "./wiki/backlinks.tsx";
 import {
   NOTE_TARGETS,
@@ -4883,6 +4884,24 @@ export const router = {
       .handler(async ({ context, input }) => {
         await unwrapForOrpc(
           context.preferences.setAutoTags(input.enabled),
+          ERROR_CODES,
+        );
+      }),
+    threadFilter: base
+      .input(
+        z.object({ legacy: z.custom<FilterState>(isFilterState).optional() }),
+      )
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.threadFilter(input.legacy),
+          ERROR_CODES,
+        ),
+      ),
+    setThreadFilter: base
+      .input(z.object({ state: z.custom<FilterState>(isFilterState) }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.preferences.saveThreadFilter(input.state),
           ERROR_CODES,
         );
       }),

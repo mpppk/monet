@@ -14,6 +14,7 @@ import {
   type RecommendationModel,
 } from "../task/recommendation-model.ts";
 import { relatedLinkPatterns } from "../task/related-link-patterns.ts";
+import { type FilterState, isFilterState } from "../web/lib/thread-filter.ts";
 import { DEFAULT_AUTO_COMPACTION_KEY, readAppState } from "./app-state.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
@@ -58,6 +59,7 @@ const readModelEfforts = (db: Pick<Db, "select">): ModelEffort[] => {
 
 const RECOMMENDATION_KEY = "recommendation_model";
 const AGENT_DEFAULTS_KEY = "agent_defaults";
+const THREAD_FILTER_KEY = "thread_filter";
 const PINNED_TASKS_KEY = "pinned_tasks";
 const FAVORITE_NOTES_KEY = "favorite_notes";
 const AUTO_TAGS_KEY = "auto_tags";
@@ -129,6 +131,38 @@ export const createPreferencesRepository = (db: Db) => ({
         };
         db.insert(appState)
           .values({ key: RECOMMENDATION_KEY, ...values })
+          .onConflictDoUpdate({ target: appState.key, set: values })
+          .run();
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+  threadFilter: (
+    legacy?: FilterState,
+  ): Result.Result<FilterState | null, DatabaseError> =>
+    Result.try({
+      try: () => {
+        // 別のブラウザが先に移行・編集した設定を上書きしない。
+        if (legacy) {
+          db.insert(appState)
+            .values({
+              key: THREAD_FILTER_KEY,
+              value: legacy,
+              updatedAt: new Date(),
+            })
+            .onConflictDoNothing()
+            .run();
+        }
+        const value = readAppState(db, THREAD_FILTER_KEY);
+        return isFilterState(value) ? value : null;
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+  saveThreadFilter: (state: FilterState): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => {
+        const values = { value: state, updatedAt: new Date() };
+        db.insert(appState)
+          .values({ key: THREAD_FILTER_KEY, ...values })
           .onConflictDoUpdate({ target: appState.key, set: values })
           .run();
       },

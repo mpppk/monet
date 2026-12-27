@@ -26,12 +26,14 @@ const post = async <T>(
 };
 
 const filterBy = async (page: Page, statuses: TaskStatus[]) => {
-  await page.evaluate((current) => {
-    localStorage.setItem(
-      "monet.threadFilter",
-      JSON.stringify({ current, grouping: "none" }),
-    );
-  }, fromLegacyStatuses(statuses));
+  await post(page, "preferences/setThreadFilter", {
+    state: {
+      current: fromLegacyStatuses(statuses),
+      grouping: "none",
+      sort: "default",
+      saved: [],
+    },
+  });
   await page.reload();
 };
 

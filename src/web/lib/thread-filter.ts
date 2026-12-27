@@ -574,7 +574,7 @@ export type SavedFilter = {
   grouping: SidebarGrouping;
 };
 
-/** ブラウザに保存する絞り込みの状態。 */
+/** SQLite に保存する絞り込みの状態。 */
 export type FilterState = {
   /** 適用中の条件。 */
   current: FilterGroup;
@@ -741,41 +741,55 @@ export const parseFilterState = (
   };
 };
 
-export const loadFilterState = (): FilterState => {
+/** #1166 以前の設定がある場合だけ移行する。新規ブラウザで空の設定を登録しない。 */
+export const legacyFilterState = (): FilterState | undefined => {
   try {
+    const raw = localStorage.getItem(STATE_KEY);
+    const statuses = localStorage.getItem(LEGACY_STATUS_KEY);
+    const grouping = localStorage.getItem(LEGACY_GROUPING_KEY);
+    const byEnvironment = localStorage.getItem(LEGACY_GROUP_BY_ENVIRONMENT_KEY);
+    if (
+      [raw, statuses, grouping, byEnvironment].every((value) => value === null)
+    )
+      return;
     return parseFilterState(
-      localStorage.getItem(STATE_KEY),
-      localStorage.getItem(LEGACY_STATUS_KEY),
-      parseLegacyGrouping(
-        localStorage.getItem(LEGACY_GROUPING_KEY),
-        localStorage.getItem(LEGACY_GROUP_BY_ENVIRONMENT_KEY),
-      ),
+      raw,
+      statuses,
+      parseLegacyGrouping(grouping, byEnvironment),
     );
   } catch {
-    return {
-      current: emptyFilter(),
-      sort: "default",
-      grouping: DEFAULT_SIDEBAR_GROUPING,
-      appliedId: undefined,
-      saved: [],
-    };
+    return;
   }
 };
 
-export const saveFilterState = (state: FilterState) => {
-  try {
-    const sanitized: FilterState = {
-      ...state,
-      current: sanitizeFilterGroup(state.current),
-      saved: state.saved.map((item) => ({
-        ...item,
-        filter: sanitizeFilterGroup(item.filter),
-      })),
-    };
-    localStorage.setItem(STATE_KEY, JSON.stringify(sanitized));
-  } catch {
-    // 覚えられなくても絞り込みはできる
-  }
+export const sanitizeFilterState = (state: FilterState): FilterState => ({
+  ...state,
+  current: sanitizeFilterGroup(state.current),
+  saved: state.saved.map((item) => ({
+    ...item,
+    filter: sanitizeFilterGroup(item.filter),
+  })),
+});
+
+export const isFilterState = (value: unknown): value is FilterState => {
+  if (typeof value !== "object" || value === null) return false;
+  const state = value as Partial<FilterState>;
+  return (
+    isFilterGroup(state.current) &&
+    isGroupingValue(state.grouping) &&
+    taskSortOf(state.sort) === state.sort &&
+    Array.isArray(state.saved) &&
+    state.saved.every(
+      (item) =>
+        typeof item?.id === "string" &&
+        typeof item.name === "string" &&
+        isFilterGroup(item.filter) &&
+        isGroupingValue(item.grouping) &&
+        taskSortOf(item.sort) === item.sort,
+    ) &&
+    (state.appliedId === undefined ||
+      state.saved.some((item) => item.id === state.appliedId))
+  );
 };
 
 /** 2 つの条件が同じか（id は見ない）。適用中の保存済みの絞り込みを変えたかを見分ける。 */
