@@ -116,6 +116,7 @@ const urlOnly = (value: string): string | undefined => {
  * バックグラウンドでリンク先を読んで項目を自動入力する（#402・#465）。
  */
 const CreateTaskDialog = ({
+  initialDescription,
   open,
   environments,
   initialEnvironmentId,
@@ -129,6 +130,7 @@ const CreateTaskDialog = ({
   environments: EnvironmentDto[];
   /** 環境を選んだ状態で開く（環境の行から作るとき）。 */
   initialEnvironmentId?: string | undefined;
+  initialDescription?: string | undefined;
   /** 作ったタスクに付けるタグ（タグの行から作るとき。#395）。 */
   tag?: { id: string; title: string } | undefined;
   /** URL から下書きを作る（#402）。無ければ下書きを作らない。 */
@@ -155,7 +157,7 @@ const CreateTaskDialog = ({
     setPrevOpen(open);
     if (open) {
       setName("");
-      setDescription("");
+      setDescription(initialDescription ?? "");
       touched.current = new Set(
         initialEnvironmentId === undefined ? [] : ["env"],
       );
@@ -315,6 +317,7 @@ const CreateTaskDialog = ({
 export type TaskDialog =
   | {
       kind: "create";
+      description?: string;
       environmentId?: string;
       /** 付けるタグ（左ペインのタグの行から作るとき。#395）。 */
       tag?: { id: string; title: string };
@@ -446,6 +449,9 @@ export const TaskDialogs = ({
   return (
     <>
       <CreateTaskDialog
+        initialDescription={
+          dialog?.kind === "create" ? dialog.description : undefined
+        }
         open={dialog?.kind === "create"}
         environments={environments}
         initialEnvironmentId={

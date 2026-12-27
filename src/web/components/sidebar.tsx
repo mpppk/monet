@@ -975,6 +975,15 @@ export const Sidebar = ({
   /** 既存のスレッドを追加する先のタスク。 */
   const [addingTo, setAddingTo] = useState<TaskDto>();
   const [taskDialog, setTaskDialog] = useState<TaskDialog>();
+  useEffect(() => {
+    const create = (event: Event) =>
+      setTaskDialog({
+        kind: "create",
+        description: (event as CustomEvent<string>).detail,
+      });
+    window.addEventListener("monet:new-task", create);
+    return () => window.removeEventListener("monet:new-task", create);
+  }, []);
   const taskReturnFocus = useRef<HTMLElement | null>(null);
   const closeTaskDialog = () => {
     setTaskDialog(undefined);

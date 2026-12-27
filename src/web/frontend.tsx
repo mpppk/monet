@@ -60,3 +60,16 @@ const access = await resolveAccess(token, async () => {
 // Bun の HMR で root を作り直さないようにする
 // biome-ignore lint/suspicious/noAssignInExpressions: Bun HMR pattern
 (import.meta.hot.data.root ??= createRoot(root)).render(render(access));
+
+import { initPanel, notifyPanel } from "./lib/chrome-panel.ts";
+
+if (window.parent !== window && access.kind === "token") {
+  const stop = initPanel();
+  import.meta.hot.dispose?.(stop);
+  void createApiClient(access.token)
+    .environments.list()
+    .then(
+      () => notifyPanel({ type: "monet:ready", ok: true }),
+      () => notifyPanel({ type: "monet:ready", ok: false }),
+    );
+}
