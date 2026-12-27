@@ -1754,6 +1754,17 @@ export const ChatView = ({
    */
   const agents = useContext(AgentsContext);
   const [agent, setAgent] = useState<AgentId>(chat.agent);
+  const [clarificationQuestions, setClarificationQuestions] = useState<
+    string[]
+  >([]);
+  const [excludedClarifications, setExcludedClarifications] = useState<
+    string[]
+  >([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 会話を切り替えたら確認事項の照合状態を初期化する
+  useEffect(() => {
+    setClarificationQuestions([]);
+    setExcludedClarifications([]);
+  }, [chat.id]);
   const slashCommands = useSlashCommands(api, {
     agent,
     chatId: chat.id,
@@ -4624,19 +4635,40 @@ export const ChatView = ({
                 </p>
               </div>
             )}
-            {branchFrom === undefined &&
-              !liveChat.wikiPageId &&
-              !liveChat.managesTaskId &&
-              (liveChat.environmentId || liveChat.taskId) && (
-                <ReplyInbox
-                  key={`replies:${chat.id}`}
-                  api={api}
-                  id={chat.id}
-                  header={headerSlot}
-                  open={onOpenSideBranch ?? onOpenChat ?? onSelectBranch}
-                  status={liveChat.status}
-                />
-              )}
+            {branchFrom === undefined && (
+              <ReplyInbox
+                key={`replies:${chat.id}`}
+                api={api}
+                id={chat.id}
+                header={headerSlot}
+                open={onOpenSideBranch ?? onOpenChat ?? onSelectBranch}
+                status={liveChat.status}
+                clarificationAnswerId={
+                  !isCos(liveChat) &&
+                  liveChat.status === "idle" &&
+                  !chatBusy &&
+                  !queueing &&
+                  queueState?.items.length === 0 &&
+                  messages.at(-1)?.role === "assistant"
+                    ? messages.at(-1)?.id
+                    : undefined
+                }
+                excludedClarifications={
+                  isCos(liveChat) ? [] : excludedClarifications
+                }
+                onQuestionsChange={setClarificationQuestions}
+                onAnswered={(sent) => {
+                  requestNotificationPermission();
+                  for (const item of sent) {
+                    if (item.chatId === chat.id) queue.track(item.queuedId);
+                  }
+                  if (sent.some((item) => item.chatId === chat.id)) {
+                    void queue.refresh();
+                  }
+                  void onActivity?.();
+                }}
+              />
+            )}
             {isCos(liveChat) ? (
               branchFrom === undefined && (
                 <CosActions
@@ -4684,16 +4716,8 @@ export const ChatView = ({
                   task?.status,
                   task?.progressNote,
                 ])}
-                clarificationAnswerId={
-                  liveChat.status === "idle" &&
-                  !chatBusy &&
-                  !queueing &&
-                  queueState?.items.length === 0 &&
-                  branchFrom === undefined &&
-                  messages.at(-1)?.role === "assistant"
-                    ? messages.at(-1)?.id
-                    : undefined
-                }
+                clarificationQuestions={clarificationQuestions}
+                onMatchedClarifications={setExcludedClarifications}
                 onRetitle={
                   suggestRetitle
                     ? async () => {
@@ -4702,7 +4726,6 @@ export const ChatView = ({
                       }
                     : undefined
                 }
-                onClarify={sendFollowUp}
                 onRun={runRecommendation}
                 onOpenSideRun={onOpenSideBranch}
                 sideRunBlocker={

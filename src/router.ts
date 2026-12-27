@@ -1655,6 +1655,21 @@ export const router = {
             input.minutes,
           ) ?? false,
       ),
+    dismiss: base
+      .input(
+        chatId.extend({
+          number: z.number().int().positive(),
+          messageId: z.string().min(1),
+        }),
+      )
+      .handler(
+        ({ context, input }) =>
+          context.replyInbox?.dismiss(
+            input.id,
+            input.number,
+            input.messageId,
+          ) ?? false,
+      ),
   },
   cos: {
     automatic: base

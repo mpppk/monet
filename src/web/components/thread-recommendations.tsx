@@ -14,20 +14,18 @@ import {
   Sparkles,
   TextCursorInput,
 } from "lucide-react";
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { normalizeInlineMarkdown } from "../../chat/clarification-questions.ts";
 import type { SideRecommendationStatus } from "../../chat/side-recommendation-run.ts";
 import type { RecommendedAction } from "../../db/schema.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { hasShortcutModifier, MODIFIER_LABEL } from "../lib/shortcut.ts";
-import { type Question, QuestionForm } from "./question-card.tsx";
 import {
   RecommendationFeedbackContext,
   RecommendationFeedbackDialog,
 } from "./recommendation-feedback-dialog.tsx";
 import { RecommendedActionTitle } from "./recommended-action-title.tsx";
 import { Button } from "./ui/button.tsx";
-import { Dialog } from "./ui/dialog.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 
 /** 作り直している間に取り直す間隔。 */
@@ -62,9 +60,9 @@ export const ThreadRecommendedActions = ({
   taskId,
   enabled,
   basis,
-  clarificationAnswerId,
+  clarificationQuestions = [],
+  onMatchedClarifications,
   onRetitle,
-  onClarify,
   onRun,
   onOpenSideRun,
   onInsert,
@@ -79,6 +77,10 @@ export const ThreadRecommendedActions = ({
   enabled: boolean;
   /** 会話のやりとりやタスク情報が変わったら変わる値。変わったら取り直す（作り直しはサーバが決める）。 */
   basis: string;
+  /** この会話に残っている確認事項の質問文（#838 の重複マーク用）。 */
+  clarificationQuestions?: readonly string[];
+  /** 推奨アクションにまとめた確認事項の質問文を通知する（#838）。 */
+  onMatchedClarifications?: (clarifications: string[]) => void;
   /**
    * 「実行」「移動」「開く」を押したとき。依頼の候補はこの会話の続きとして送るか、分岐した会話を
    * サイドチャットで開いて送る。移動の候補は target によらずスレッドを移す。Claude Desktop で開く候補（#742）は
@@ -93,9 +95,7 @@ export const ThreadRecommendedActions = ({
   onInsert: (prompt: string) => void;
   /** サイドチャットで実行できない理由。 */
   sideRunBlocker?: string | undefined;
-  clarificationAnswerId: string | undefined;
   onRetitle?: (() => Promise<void>) | undefined;
-  onClarify: (text: string, answerId: string) => Promise<void>;
   /** このスレッドのフィードバック一覧を開く（#611）。 */
   onOpenFeedbackList?: () => void;
 }) => {
@@ -107,7 +107,10 @@ export const ThreadRecommendedActions = ({
   const regularActions = fetchedActions.filter(
     (action) => action.moveToTaskId === undefined,
   );
-  const actions = [...moveCandidates.slice(0, 1), ...regularActions];
+  const actions = useMemo(
+    () => [...moveCandidates.slice(0, 1), ...regularActions],
+    [moveCandidates, regularActions],
+  );
   const [modelError, setModelError] = useState<string>();
   const [generating, setGenerating] = useState(false);
   /** 実行中の候補（二重に送らない）。 */
@@ -163,57 +166,31 @@ export const ThreadRecommendedActions = ({
   /** このスレッドに保存されているフィードバック件数。 */
   const [feedbackCount, setFeedbackCount] = useState(0);
   const headingId = useId();
-  const [clarification, setClarification] = useState<{
-    answerId: string;
-    questions: Question[];
-  }>();
-  const [opened, setOpened] = useState<typeof clarification>();
-  const [submittedAnswerId, setSubmittedAnswerId] = useState<string>();
-  const current =
-    clarification !== undefined &&
-    clarification.answerId === clarificationAnswerId &&
-    clarification.questions.length > 0 &&
-    clarificationAnswerId !== submittedAnswerId
-      ? clarification
-      : undefined;
 
-  // 回答中に推奨アクションが届いても、入力を始めた質問は残す。
-  const editing = opened !== undefined && opened.answerId === current?.answerId;
-  const matched = new Set<string>();
-  const questions = current?.questions.filter(({ question }) => {
-    if (!enabled) return true;
-    const text = normalizeInlineMarkdown(question);
-    const action = actions.find(
-      (candidate) =>
-        candidate.clarification &&
-        normalizeInlineMarkdown(candidate.clarification) === text,
-    );
-    if (!action) return true;
-    matched.add(action.id);
-    return false;
-  });
-  const pendingClarification = editing
-    ? opened
-    : current && questions?.length
-      ? { ...current, questions }
-      : undefined;
-
-  useEffect(() => {
-    if (clarificationAnswerId === undefined) return;
-    let cancelled = false;
-    void api.chats
-      .clarificationQuestions({ id: chatId, answerId: clarificationAnswerId })
-      .then((questions) => {
-        if (!cancelled) {
-          setClarification({ answerId: clarificationAnswerId, questions });
+  const questionSet = useMemo(
+    () => new Set(clarificationQuestions.map(normalizeInlineMarkdown)),
+    [clarificationQuestions],
+  );
+  const { matched, matchedKey } = useMemo(() => {
+    const matchedIds = new Set<string>();
+    const matchedTexts: string[] = [];
+    if (enabled) {
+      for (const action of actions) {
+        if (!action.clarification) continue;
+        if (questionSet.has(normalizeInlineMarkdown(action.clarification))) {
+          matchedIds.add(action.id);
+          matchedTexts.push(action.clarification);
         }
-      })
-      .catch(() => {});
+      }
+    }
+    return { matched: matchedIds, matchedKey: JSON.stringify(matchedTexts) };
+  }, [actions, enabled, questionSet]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [api, chatId, clarificationAnswerId]);
+  const onMatchedClarificationsRef = useRef(onMatchedClarifications);
+  onMatchedClarificationsRef.current = onMatchedClarifications;
+  useEffect(() => {
+    onMatchedClarificationsRef.current?.(JSON.parse(matchedKey) as string[]);
+  }, [matchedKey]);
 
   const openFeedbackListFromContext = useContext(RecommendationFeedbackContext);
   const openFeedbackList =
@@ -273,13 +250,12 @@ export const ThreadRecommendedActions = ({
   }, [api, chatId, enabled]);
 
   if (
-    pendingClarification === undefined &&
-    (!enabled ||
-      (!modelError &&
-        onRetitle === undefined &&
-        actions.length === 0 &&
-        !generating &&
-        feedbackCount === 0))
+    !enabled ||
+    (!modelError &&
+      onRetitle === undefined &&
+      actions.length === 0 &&
+      !generating &&
+      feedbackCount === 0)
   ) {
     return null;
   }
@@ -358,56 +334,6 @@ export const ThreadRecommendedActions = ({
           </Button>
         )}
       </div>
-      {pendingClarification !== undefined && (
-        <div className="flex items-center justify-between gap-2 rounded-md border bg-background px-3 py-1.5 text-sm">
-          <span className="flex items-center gap-2">
-            <MessageCircleQuestion
-              className="size-4 shrink-0 text-sky-600"
-              aria-hidden
-            />
-            AIからの確認事項（{pendingClarification.questions.length}件）
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="shrink-0"
-            onClick={() => setOpened(pendingClarification)}
-          >
-            確認事項に回答する
-          </Button>
-        </div>
-      )}
-      {pendingClarification !== undefined && (
-        <Dialog
-          open={editing}
-          onOpenChange={(open) => {
-            if (!open) setOpened(undefined);
-          }}
-          title="AIからの確認事項"
-          description="すべての回答をまとめて、この会話に1件のメッセージとして送信します。"
-        >
-          <QuestionForm
-            key={pendingClarification.answerId}
-            questions={pendingClarification.questions}
-            clarification
-            dismissLabel="閉じる"
-            onDismiss={async () => setOpened(undefined)}
-            onAnswer={async (answers) => {
-              const message = pendingClarification.questions
-                .map(
-                  ({ question }, index) =>
-                    `${index + 1}. ${question}
-   回答：${answers[question]}`,
-                )
-                .join("\n\n");
-              await onClarify(message, pendingClarification.answerId);
-              setSubmittedAnswerId(pendingClarification.answerId);
-              setOpened(undefined);
-            }}
-          />
-        </Dialog>
-      )}
       {enabled && (onRetitle !== undefined || actions.length > 0) && (
         <ul className="flex flex-col gap-1.5">
           {onRetitle !== undefined && (
@@ -652,7 +578,7 @@ export const ThreadRecommendedActions = ({
             <Loader2 className="size-4 animate-spin" aria-hidden />
             生成中…
           </p>
-        ) : pendingClarification === undefined && onRetitle === undefined ? (
+        ) : onRetitle === undefined ? (
           <p className="text-muted-foreground text-xs">
             現在の推奨アクションはありません。
           </p>

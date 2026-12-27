@@ -178,7 +178,7 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
   }
 });
 
-test("CoSの返事待ちから担当の承認カードを開き、却下とスヌーズを同期する（#1137）", async ({
+test("CoSの確認事項から担当の承認カードを開き、却下と後で（スヌーズ）を同期する（#1137）", async ({
   page,
 }) => {
   test.setTimeout(60000);
@@ -203,12 +203,14 @@ test("CoSの返事待ちから担当の承認カードを開き、却下とス�
       .getByRole("button", { name: "開始", exact: true })
       .click();
   await start("認証調査");
-  const inbox = page.getByRole("region", { name: "返事待ち" }).first();
-  await expect(inbox).toContainText("納品資料", { timeout: 12000 });
+  const inbox = page.getByRole("region", { name: "AIからの確認事項" }).first();
+  await expect(inbox).toContainText("AIからの確認事項（2件）", {
+    timeout: 12000,
+  });
   await start("CI調査");
-  await expect(inbox).toContainText("承認待ち", { timeout: 12000 });
+  await expect(inbox).toContainText("承認待ち（1件）", { timeout: 12000 });
   const badge = page.getByRole("img", { name: /CoSの返事待ち/ });
-  await expect(badge).toHaveText("2", { timeout: 12000 });
+  await expect(badge).toHaveText("3", { timeout: 12000 });
   await inbox.getByRole("button", { name: "承認カードを開く" }).click();
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   const card = side.getByRole("region", { name: "ツール実行の承認" });
@@ -216,7 +218,16 @@ test("CoSの返事待ちから担当の承認カードを開き、却下とス�
   await card.getByRole("button", { name: "拒否" }).click();
   await card.getByRole("button", { name: "拒否する" }).click();
   await expect(inbox).not.toContainText("承認待ち", { timeout: 10000 });
-  await inbox.getByRole("button", { name: "1時間スヌーズ" }).click();
+  await expect(badge).toHaveText("2", { timeout: 10000 });
+
+  await inbox.getByRole("button", { name: "確認事項に回答する" }).click();
+  const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
+  await expect(dialog).toContainText("担当：認証調査");
+  await expect(dialog.getByText("1 / 2")).toBeVisible();
+  await dialog.getByRole("button", { name: "後で" }).click();
+  await expect(dialog.getByText("1 / 1")).toBeVisible();
+  await dialog.getByRole("button", { name: "後で" }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(badge).toHaveCount(0, { timeout: 10000 });
   await page.reload();
   await expect(
@@ -225,7 +236,7 @@ test("CoSの返事待ちから担当の承認カードを開き、却下とス�
   await expect(inbox).toHaveCount(0);
 });
 
-test("2件の返事待ちの一方に担当で直接回答し、CoSから残りだけ再開する（#1138）", async ({
+test("CoSの確認事項ダイアログで複数担当にまとめて回答し、直接回答済みの担当との競合を検知する（#1138）", async ({
   page,
 }) => {
   test.setTimeout(90000);
@@ -251,31 +262,64 @@ test("2件の返事待ちの一方に担当で直接回答し、CoSから残り�
       .getByRole("button", { name: "開始", exact: true })
       .click();
   await start("認証調査");
-  const inbox = page.getByRole("region", { name: "返事待ち" }).first();
-  await expect(inbox).toContainText("認証は段階移行", { timeout: 15000 });
-  await start("CI調査");
-  await expect(inbox).toContainText("CIはいつ", { timeout: 15000 });
-  await inbox
-    .getByRole("textbox", { name: "番号でまとめて回答" })
-    .fill("1は段階移行、2は見送り");
-  await inbox.getByRole("button", { name: "回答を確認" }).click();
-  await inbox.getByRole("button", { name: "元の質問を開く" }).last().click();
-  const side = page.getByRole("complementary", { name: "サイドチャット" });
-  await side.getByRole("button", { name: "メッセージを追加" }).last().click();
-  const input = side.getByRole("textbox", {
-    name: "サイドチャットのメッセージ",
+  const inbox = page.getByRole("region", { name: "AIからの確認事項" }).first();
+  await expect(inbox).toContainText("AIからの確認事項（1件）", {
+    timeout: 15000,
   });
-  await input.fill("担当で直接回答");
-  await input.press("Enter");
-  await expect(
-    inbox.getByRole("button", { name: "元の質問を開く" }),
-  ).toHaveCount(1, { timeout: 12000 });
-  await inbox.getByRole("button", { name: "回答を送信" }).click();
-  await expect(inbox).toContainText("#1 認証調査 ・ 回答済み");
-  await expect(inbox).toContainText("#2 CI調査 ・ 失敗");
-  await expect(
-    inbox.getByRole("button", { name: "失敗分だけ再試行" }),
-  ).toBeVisible();
+  await start("CI調査");
+  await expect(inbox).toContainText("AIからの確認事項（2件）", {
+    timeout: 15000,
+  });
+
+  // 2 問目（CI調査）の会話 ID を取得しておく（ダイアログを開いたまま直接回答を再現する）
+  const cosId = page.url().split("/c/")[1]?.split("?")[0] ?? "";
+  const listed = await page.request.post("/orpc/replies/list", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { id: cosId } },
+  });
+  const rows = (
+    (await listed.json()) as {
+      json: { chatId: string; title: string }[];
+    }
+  ).json;
+  const ciChatId = rows.find((r) => r.title === "CI調査")?.chatId;
+  expect(ciChatId).toBeTruthy();
+
+  await inbox.getByRole("button", { name: "確認事項に回答する" }).click();
+  const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
+  await expect(dialog.getByText("1 / 2")).toBeVisible();
+  await expect(dialog).toContainText("担当：認証調査");
+  await dialog.getByRole("radio", { name: "段階移行" }).check();
+  await dialog.getByRole("button", { name: "次の質問" }).click();
+  await expect(dialog.getByText("2 / 2")).toBeVisible();
+  await expect(dialog).toContainText("担当：CI調査");
+  await dialog
+    .getByRole("textbox", { name: /CIはいつ再実行しますか/ })
+    .fill("見送り");
+
+  // 送信前に CI調査 へ直接回答された状態を再現する
+  const direct = await page.request.post("/orpc/queue/add", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: {
+      json: {
+        chatId: ciChatId,
+        message: {
+          id: crypto.randomUUID(),
+          role: "user",
+          parts: [{ type: "text", text: "担当で直接回答" }],
+        },
+      },
+    },
+  });
+  expect(direct.ok()).toBe(true);
+
+  await dialog.getByRole("button", { name: "回答を送信" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("CI調査:", {
+    timeout: 10000,
+  });
+  await expect(dialog.getByText("1 / 1")).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "CoSの推奨アクション" }),
   ).toContainText("判断を反映しました。", { timeout: 12000 });
