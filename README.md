@@ -75,7 +75,9 @@ install monet ~/.local/bin/
 ```sh
 cd your-project
 monet            # ローカルサーバを起動してブラウザを開く
-monet update     # GitHub Releases の最新版に更新する（SHA-256 を検証してから置き換える）
+monet update     # CLI とインストール済みの macOS アプリを更新する
+monet update --cli  # CLI のみ更新する
+monet update --app  # macOS アプリのみ更新する
 monet mcp        # Claude Desktop・Claude Code 向けの MCP サーバ（stdio）を起動する（下の「Claude Desktop から使う」「Claude Code で monet のスキルを使う」）
 monet --help
 ```
@@ -111,7 +113,13 @@ monet は cc-manabu を改名したものです（リポジトリも `mpppk/cc-m
 
 ### macOS アプリで外部リンクを横に開く（実験版）
 
-Apple Silicon 搭載の Mac（macOS 13 以降）では、[GitHub Releases](https://github.com/mpppk/monet/releases/latest) の `monet-app-darwin-arm64.zip` を展開し、`monet.app` を「アプリケーション」に移動します。更新時も新しいアプリに入れ替えます。
+Apple Silicon 搭載の Mac（macOS 13 以降）では、[GitHub Releases](https://github.com/mpppk/monet/releases/latest) の `monet-app-darwin-arm64.zip` を展開し、`monet.app` を「アプリケーション」に移動します。
+
+**更新するには**、monet メニューの「アップデートを確認」を選び、新しいバージョンがあれば「更新する」を押します。会話の生成が終わったら、アプリを終了して開き直してください。メニューの操作では、起動中のアプリだけを更新します。
+
+ターミナルの `monet update` は CLI とアプリのバージョンを個別に比較して、古いものを更新します。`~/Applications/monet.app`、`/Applications/monet.app` の順で最初に見つかったアプリが対象です。`monet update --app --check` は更新先のバージョンだけを表示します。更新時は GitHub Releases の SHA-256 と展開したアプリの署名を検証してから、アプリ全体を入れ替えます。
+
+v0.68.0 からの初回更新では、旧 CLI で一度 `monet update` を実行して CLI を更新し、続いて `monet update --app` を実行してください。CLI がない場合は最初の一度だけ新しい ZIP を展開してアプリを入れ替えます。
 
 アドホック署名のみで Apple の公証は受けていません。初回起動がブロックされた場合は、配布元と `checksums.txt` を確認し、信頼できる場合に限り「システム設定 → プライバシーとセキュリティ」から「このまま開く」を選びます。
 

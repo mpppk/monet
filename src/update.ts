@@ -3,6 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
+import {
+  APP_ASSET,
+  appVersion,
+  enclosingApp,
+  installApp,
+  installedApp,
+} from "./app-update.ts";
 
 export const REPOSITORY = "mpppk/monet";
 
@@ -38,7 +45,14 @@ export class UpdateInstallError extends ErrorFactory({
   message: "新しいバイナリへの置き換えに失敗しました",
 }) {}
 
+export class AppUpdateError extends ErrorFactory({
+  name: "AppUpdateError",
+  message: (fields) => `macOS アプリを更新できません。${fields.detail}`,
+  fields: ErrorFactory.fields<{ detail: string }>(),
+}) {}
+
 export type UpdateError =
+  | AppUpdateError
   | RunningFromSourceError
   | UnsupportedPlatformError
   | UpdateFetchError
@@ -271,42 +285,123 @@ const install = (
   });
 
 export type UpdateOutcome =
+  | { kind: "checked"; version: string }
+  | { kind: "reported" }
   | { kind: "up-to-date"; version: string }
   | { kind: "updated"; from: string; to: string };
 
-/** monet update の本体。 */
-export const update = (deps: {
+export type UpdateOptions = {
+  target?: "cli" | "app";
+  check?: boolean;
+};
+
+const macApps = { installedApp, appVersion, installApp };
+
+type UpdateDeps = {
   currentVersion: string;
   execPath: string;
   platform: string;
   arch: string;
   fetch: Fetch;
   log: (message: string) => void;
-}): Result.ResultAsync<UpdateOutcome, UpdateError> => {
-  if (isRunningFromSource(deps.execPath)) {
-    return Promise.resolve(Result.fail(new RunningFromSourceError()));
+  apps?: typeof macApps;
+};
+
+const appError = (cause: unknown) =>
+  new AppUpdateError({ detail: reasonOf(cause), cause });
+
+/** CLI とアプリで同じリリースを使い、それぞれのインストール済みバージョンと比較する。 */
+export const update = async (
+  deps: UpdateDeps,
+  options: UpdateOptions = {},
+): Result.ResultAsync<UpdateOutcome, UpdateError> => {
+  if (isRunningFromSource(deps.execPath))
+    return Result.fail(new RunningFromSourceError());
+  const apps = deps.apps ?? macApps;
+  const mac = deps.platform === "darwin" && deps.arch === "arm64";
+  const bundled = mac && !!enclosingApp(deps.execPath);
+  if (bundled && options.target === "cli")
+    return Result.fail(
+      appError("同梱のサーバーだけを置き換えることはできません。"),
+    );
+  const app =
+    mac && options.target !== "cli"
+      ? apps.installedApp(deps.execPath)
+      : undefined;
+  if (!app && options.target === "app")
+    return Result.fail(
+      appError(
+        mac
+          ? "「アプリケーション」に monet.app が見つかりません。"
+          : "Apple Silicon 搭載の Mac が必要です。",
+      ),
+    );
+
+  const latest = await findLatestRelease(deps);
+  if (Result.isFailure(latest)) return latest;
+  const release = latest.value;
+  const cli = !bundled && options.target !== "app";
+  const targets = [];
+  if (cli)
+    targets.push({ version: deps.currentVersion, release, app: undefined });
+  if (app) {
+    const current = await Result.try({
+      try: () => apps.appVersion(app),
+      catch: appError,
+    });
+    if (Result.isFailure(current)) return current;
+    targets.push({
+      version: current.value,
+      app,
+      release: {
+        ...release,
+        assetName: APP_ASSET,
+        assetUrl: new URL(APP_ASSET, release.assetUrl).href,
+      },
+    });
   }
-  return Result.pipe(
-    findLatestRelease(deps),
-    Result.andThen((release) => {
-      if (compareVersions(release.version, deps.currentVersion) <= 0) {
-        return Result.succeed<UpdateOutcome>({
-          kind: "up-to-date",
-          version: deps.currentVersion,
-        });
-      }
-      deps.log(`v${deps.currentVersion} → v${release.version} に更新します…`);
-      return Result.pipe(
-        downloadVerified(deps.fetch, release),
-        Result.andThen((data) => install(data, release, deps)),
-        Result.map(
-          (): UpdateOutcome => ({
-            kind: "updated",
-            from: deps.currentVersion,
-            to: release.version,
-          }),
-        ),
-      );
-    }),
-  );
+
+  let outcome: UpdateOutcome = {
+    kind: "up-to-date",
+    version: deps.currentVersion,
+  };
+  for (const target of targets) {
+    const from = target.version;
+    const to = release.version;
+    const label = target.app ? "macOS アプリ" : "CLI";
+    const newer = compareVersions(to, from) > 0;
+    if (options.check)
+      return Result.succeed({ kind: "checked", version: newer ? to : from });
+    if (!newer) {
+      outcome = { kind: "up-to-date", version: from };
+    } else {
+      deps.log(`${label} を v${from} → v${to} に更新します…`);
+      const data = await downloadVerified(deps.fetch, target.release);
+      if (Result.isFailure(data)) return data;
+      const bundle = target.app;
+      const result = bundle
+        ? await Result.try({
+            try: () => apps.installApp(bundle, data.value, to, from),
+            catch: appError,
+          })
+        : await install(data.value, release, deps);
+      if (Result.isFailure(result)) return result;
+      outcome = { kind: "updated", from, to };
+    }
+    if (targets.length > 1) deps.log(`${label}　${updateMessage(outcome)}`);
+  }
+  return Result.succeed(targets.length > 1 ? { kind: "reported" } : outcome);
+};
+
+export const updateMessage = (outcome: UpdateOutcome) => {
+  switch (outcome.kind) {
+    case "updated":
+      return `v${outcome.to} に更新しました。`;
+    case "up-to-date":
+      return `最新版（v${outcome.version}）です。`;
+    case "checked":
+      return outcome.version;
+    case "reported":
+      return "";
+  }
 };

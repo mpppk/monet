@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Result } from "@praha/byethrow";
+import { installedApp, replaceApp } from "../src/app-update.ts";
 import { runCli } from "../src/cli.ts";
 import {
   assetNameFor,
@@ -192,5 +193,128 @@ describe("monet update", () => {
         Result.succeed({ kind: "up-to-date", version: "0.1.0" }),
     });
     expect(output).toEqual(["最新版（v0.1.0）です。"]);
+  });
+});
+
+describe("macOS アプリの更新", () => {
+  const asset = "monet-app-darwin-arm64.zip";
+  const app = "/Applications/monet.app";
+  const bundled = `${app}/Contents/MacOS/monet-server`;
+  const setup = (current = "0.1.0") => {
+    const data = new ArrayBuffer(12);
+    const calls: string[] = [];
+    const deps = {
+      currentVersion: "0.2.0",
+      execPath: "/usr/local/bin/monet",
+      platform: "darwin",
+      arch: "arm64",
+      log: (message: string) => calls.push(message),
+      fetch: async (url: string) => {
+        calls.push(url);
+        if (url.endsWith("/latest")) {
+          return Object.defineProperty(new Response(), "url", {
+            value: url.replace("/latest", "/tag/v0.2.0"),
+          });
+        }
+        if (url.endsWith("/checksums.txt"))
+          return new Response(`${sha256(data)}  ${asset}`);
+        if (url.endsWith(`/${asset}`)) return new Response(data);
+        throw new Error(url);
+      },
+      apps: {
+        installedApp: () => app,
+        appVersion: async () => current,
+        installApp: async (
+          dest: string,
+          bytes: ArrayBuffer,
+          version: string,
+          previous: string,
+        ) => {
+          expect(bytes).toEqual(data);
+          calls.push(`install ${dest} ${previous} -> ${version}`);
+        },
+      },
+    };
+    return { deps, calls };
+  };
+
+  test("CLI が最新でも古いアプリの ZIP を検証して更新する", async () => {
+    const { deps, calls } = setup();
+    expect(Result.isSuccess(await update(deps))).toBe(true);
+    expect(calls).toContain("install /Applications/monet.app 0.1.0 -> 0.2.0");
+    expect(calls.filter((x) => x.endsWith("/latest"))).toHaveLength(1);
+  });
+
+  test("確認だけなら ZIP は取得せず、CLI の版に影響されない", async () => {
+    const { deps, calls } = setup();
+    deps.execPath = bundled;
+    deps.currentVersion = "0.0.1";
+    expect(await update(deps, { target: "app", check: true })).toEqual(
+      Result.succeed({ kind: "checked", version: "0.2.0" }),
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  test("同梱サーバー単体の更新を拒否する", async () => {
+    const { deps, calls } = setup();
+    deps.execPath = bundled;
+    expect(Result.isFailure(await update(deps, { target: "cli" }))).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("CLI のみならアプリを更新せず、新しいアプリはダウングレードしない", async () => {
+    const { deps, calls } = setup("0.3.0");
+    expect(await update(deps, { target: "cli" })).toEqual(
+      Result.succeed({ kind: "up-to-date", version: "0.2.0" }),
+    );
+    expect(await update(deps, { target: "app" })).toEqual(
+      Result.succeed({ kind: "up-to-date", version: "0.3.0" }),
+    );
+    expect(calls).toHaveLength(2);
+  });
+
+  test("移動したアプリでは自分のバンドルを更新する", () => {
+    expect(
+      installedApp("/Users/me/My Monet.app/Contents/MacOS/monet-server"),
+    ).toBe("/Users/me/My Monet.app");
+  });
+
+  test("破損した ZIP はインストールしない", async () => {
+    const { deps, calls } = setup();
+    const fetchRelease = deps.fetch;
+    deps.fetch = async (url) =>
+      url.endsWith(asset) ? new Response("broken") : fetchRelease(url);
+    const result = await update(deps, { target: "app" });
+    expect(Result.isFailure(result) && result.error.name).toBe(
+      "ChecksumMismatchError",
+    );
+    expect(calls.some((line) => line.startsWith("install "))).toBe(false);
+  });
+
+  test("置き換えに失敗したら元のアプリを復元する", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "monet-restore-"));
+    const dest = path.join(dir, "monet.app");
+    const oldFile = path.join(dest, "Contents/Info.plist");
+    try {
+      await Bun.write(oldFile, "old");
+      await expect(
+        replaceApp(dest, path.join(dir, "missing"), path.join(dir, "backup")),
+      ).rejects.toThrow();
+      expect(await readFile(oldFile, "utf8")).toBe("old");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("オプションの矛盾を拒否する", async () => {
+    for (const flags of [
+      ["--cli", "--app"],
+      ["--check"],
+      ["--cli", "--check"],
+    ]) {
+      expect(
+        Result.isFailure(await runCli(["update", ...flags], "monet")),
+      ).toBe(true);
+    }
   });
 });

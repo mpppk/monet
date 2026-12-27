@@ -7,6 +7,9 @@ on:
       - ".github/workflows/cd.yml"
       - "build-binary.ts"
       - "src/binary.ts"
+      - "src/cli.ts"
+      - "src/update.ts"
+      - "src/app-update.ts"
   workflow_call:
     inputs:
       tag:
@@ -37,7 +40,20 @@ jobs:
           ditto -x -k "$archive" verify
           codesign --verify --deep --strict verify/monet.app
           verify/monet.app/Contents/MacOS/monet-server --version
-      - name: Launch the extracted app with a temporary database
+      - name: Replace a test installation with the signed ZIP
+        run: |
+          app=dist/verify/monet.app
+          plutil -replace CFBundleShortVersionString -string 0.0.0 "$app/Contents/Info.plist"
+          bun -e '
+            import { APP_ASSET, installApp, appVersion } from "./src/app-update.ts";
+            const app = "dist/verify/monet.app";
+            const zip = await Bun.file("dist/" + APP_ASSET).arrayBuffer();
+            const version = await appVersion("dist/monet.app");
+            await installApp(app, zip, version, "0.0.0");
+            if (await appVersion(app) !== version) throw new Error("version mismatch");
+          '
+          codesign --verify --deep --strict "$app"
+      - name: Launch the updated app with a temporary database
         working-directory: dist
         env:
           MONET_DB: ${{ runner.temp }}/smoke.sqlite
