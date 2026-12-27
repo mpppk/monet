@@ -58,6 +58,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         NSApp.activate(ignoringOtherApps: true)
 
         let config = WKWebViewConfiguration()
+        if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
         config.applicationNameForUserAgent = "MonetDesktop/1"
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(self, name: "monet")
@@ -160,12 +161,50 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             let events = pending
             pending.removeAll()
             events.forEach { sendToChat($0) }
+        case "activity":
+            if let rows = body["rows"] as? [[String: Any]] {
+                updateMenu(rows, limits: body["limits"] as? [String] ?? [])
+            }
         case "copy":
             guard let value = body["url"] as? String, value.hasPrefix("monet://") else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(value, forType: .string)
         default: break
         }
+    }
+
+    @objc func openActivity(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { openLink("monet://thread/" + id) }
+    }
+
+    private func updateMenu(_ rows: [[String: Any]], limits: [String]) {
+        guard let status = statusItem, let menu = status.menu else { return }
+        let approvals = rows.filter { $0["state"] as? String == "awaiting_approval" }.count
+        status.button?.title = approvals == 0 ? "monet" : "monet ⚠ \(approvals)"
+        // 固定の「開く」、区切り、終了を残す。
+        while menu.items.first?.action != #selector(showMainWindow), menu.numberOfItems > 0 {
+            menu.removeItem(at: 0)
+        }
+        var index = 0
+        for (key, label) in [("awaiting_approval","承認待ち"),("running","実行中"),("unread","未確認"),("error","エラー")] {
+            let group = rows.filter { $0["state"] as? String == key }
+            guard !group.isEmpty else { continue }
+            menu.insertItem(withTitle: "\(label)  \(group.count)", action: nil, keyEquivalent: "", at: index)
+            index += 1
+            for row in group {
+                guard let id = row["id"] as? String, let title = row["title"] as? String else { continue }
+                let item = menu.insertItem(withTitle: String(title.prefix(55)), action: #selector(openActivity(_:)), keyEquivalent: "", at: index)
+                item.target = self
+                item.representedObject = id
+                item.indentationLevel = 1
+                index += 1
+            }
+        }
+        for limit in limits {
+            menu.insertItem(withTitle: limit, action: nil, keyEquivalent: "", at: index)
+            index += 1
+        }
+        if index > 0 { menu.insertItem(.separator(), at: index) }
     }
 
     @objc func checkForUpdates(_ item: NSMenuItem) {

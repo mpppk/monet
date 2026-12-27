@@ -22,3 +22,29 @@ export function parseLink(url: unknown) {
     return;
   return { kind, id, child };
 }
+
+import type { ChatDto } from "../../router.ts";
+export function activityRows(
+  chats: Pick<ChatDto, "id" | "status" | "title" | "taskId" | "unreadToken">[],
+  visible: string[],
+) {
+  return chats.flatMap((chat) => {
+    const state =
+      chat.status === "idle"
+        ? chat.unreadToken && !visible.includes(chat.id)
+          ? "unread"
+          : null
+        : chat.status;
+    if (!state) return [];
+    return [
+      {
+        id: chat.id,
+        state,
+        title: chat.title || "新しいスレッド",
+        group: chat.taskId ?? chat.id,
+        visible: visible.includes(chat.id),
+        revision: state === "unread" ? chat.unreadToken : "",
+      },
+    ];
+  });
+}
