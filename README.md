@@ -109,6 +109,20 @@ monet は cc-manabu を改名したものです（リポジトリも `mpppk/cc-m
 4. `CC_MANABU_*` の環境変数もそのまま使えます。新しく設定するときは `MONET_*` を使ってください
 5. インストール済みの PWA は、同じポートで起動すればそのまま開けます（マニフェスト ID と起動 URL は変えていません）。テーマやサイドバーなど、ブラウザに保存した設定も引き継がれます。PWA の表示名は、Chrome が次にマニフェストを確認したときに「monet」に変わります
 
+### macOS アプリで外部リンクを横に開く（実験版）
+
+macOS 13 以降で、Xcode Command Line Tools と Bun を用意し、リポジトリのルートで実行します。
+
+```sh
+bun install --frozen-lockfile
+bun run build:macos
+open dist/monet.app
+```
+
+会話やノートの外部リンク（HTTP / HTTPS）を開くと、右側に WebKit のブラウザが表示されます。境界をドラッグして幅を変えられます。「閉じる」で会話を元の幅に戻せます。外部サイトの Cookie は monet の画面から分離され、普段の Chrome のログイン状態は引き継ぎません。
+
+アプリは同梱のサーバーを起動し、既存の会話と同じ DB を使います。通常版を終了してから起動してください。アプリを終了するとサーバーも停止し、生成中の回答は中断されます。Finder からの起動時に `claude` が見つからない場合は、ターミナルで `MONET_CLAUDE_PATH="$(which claude)" dist/monet.app/Contents/MacOS/monet` を実行してください。
+
 ### macOS の Chrome で PWA として開く
 
 1. `MONET_PORT=4000 MONET_NO_OPEN=1 monet` で起動します。ターミナルに表示された起動 URL を、PWA を使う Chrome プロファイルで開きます。

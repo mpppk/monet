@@ -18,6 +18,7 @@
     "record:fixtures": "bun scripts/record-sdk-messages.ts",
     "test:live": "MONET_LIVE=1 bun test test/live",
     "test:e2e": "playwright test",
+    "build:macos": "bash macos/build.sh",
     "build:binary": "bun run build-binary.ts"
   },
   "patchedDependencies": {

@@ -13,6 +13,7 @@ export type RuntimeConfig = {
   readonly port: number;
   /** 起動時にブラウザを開くか。 */
   readonly openBrowser: boolean;
+  readonly nativeServer?: boolean;
   /**
    * API にアクセストークンを要求するか。MONET_NO_AUTH=1 で false（デバッグ用）。
    * `bun run dev` の再起動でトークンが変わり、開いているページが 401 になるのを避ける。

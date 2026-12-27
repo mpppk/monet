@@ -4,12 +4,18 @@ import { handleCliError } from "./errors/index.ts";
 const COMMAND_NAME = "monet";
 const args = process.argv.slice(2);
 const pwa = args.length === 1 && args[0] === "--pwa";
+const nativeServer = args.length === 1 && args[0] === "--native-server";
 
-if (args.length > 0 && !pwa) {
+if (args.length > 0 && !pwa && !nativeServer) {
   const { runCliOrThrow } = await import("./cli.ts");
   await runCliOrThrow(args, COMMAND_NAME).catch(handleCliError);
 } else {
   const { serve } = await import("./serve.ts");
   const { loadRuntimeConfig } = await import("./runtime-config.ts");
-  await serve(loadRuntimeConfig(process.env, pwa)).catch(handleCliError);
+  const config = loadRuntimeConfig(process.env, pwa);
+  await serve(
+    nativeServer
+      ? { ...config, openBrowser: false, requireToken: true, nativeServer }
+      : config,
+  ).catch(handleCliError);
 }

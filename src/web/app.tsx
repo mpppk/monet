@@ -2382,7 +2382,9 @@ export const App = ({ api }: { api: ApiClient }) => {
   };
 
   const chrome =
-    status?.canFocusChromeTab && isLoopbackHost(location.hostname)
+    status?.canFocusChromeTab &&
+    isLoopbackHost(location.hostname) &&
+    !navigator.userAgent.includes("MonetDesktop/")
       ? api.chrome
       : undefined;
   const content = (
