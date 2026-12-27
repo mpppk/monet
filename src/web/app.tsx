@@ -1132,6 +1132,9 @@ export const App = ({ api }: { api: ApiClient }) => {
               label: String(data.title || target.hostname).slice(0, 100),
               description: "",
             });
+          window.dispatchEvent(
+            new CustomEvent("monet:links-updated", { detail: task.id }),
+          );
           notifyPanel({ type: "monet:added" });
         };
         void add().catch(() =>

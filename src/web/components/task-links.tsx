@@ -203,6 +203,13 @@ export const TaskLinks = ({
   useEffect(() => {
     void refresh();
   }, [refresh, revision]);
+  useEffect(() => {
+    const update = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === taskId) void refresh();
+    };
+    window.addEventListener("monet:links-updated", update);
+    return () => window.removeEventListener("monet:links-updated", update);
+  }, [taskId, refresh]);
 
   /**
    * 表示名なしで保存し、AI が表示名を付けるのを待っているリンク（#400）。付くまで（長くても
