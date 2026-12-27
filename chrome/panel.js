@@ -181,7 +181,11 @@ async function refresh() {
     hits.append(label);
     for (const hit of matches) {
       const button = document.createElement("button");
-      button.textContent = hit.label;
+      button.textContent = matches.some(
+        (other) => other !== hit && other.label === hit.label,
+      )
+        ? `${hit.label} · ${hit.id.slice(0, 8)}`
+        : hit.label;
       button.onclick = () => {
         send({ type: "monet:open", hit });
         section.hidden = true;
