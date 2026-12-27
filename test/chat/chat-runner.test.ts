@@ -121,6 +121,24 @@ describe("ChatRunner", () => {
 });
 
 describe("RunnerRegistry", () => {
+  test("終了確認用の件数は最後の会話が終わるまでゼロにならない", async () => {
+    const counts: number[] = [];
+    const registry = new RunnerRegistry({
+      onCount: (count) => counts.push(count),
+    });
+    const first = controllableSource();
+    const second = controllableSource();
+    registry.start("a", first.start);
+    registry.start("b", second.start);
+    registry.start("b", controllableSource().start);
+    const done = registry.get("a")?.done;
+    first.close();
+    await done;
+    expect(counts).toEqual([1, 2, 1]);
+    await registry.stopAll();
+    expect(counts).toEqual([1, 2, 1, 0]);
+  });
+
   test("同じ会話は二重に開始できない", () => {
     const registry = new RunnerRegistry();
     registry.start("c1", controllableSource().start);
