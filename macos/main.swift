@@ -18,6 +18,9 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         let menu = NSMenu()
         let app = NSMenu()
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
+        app.autoenablesItems = false
+        app.addItem(withTitle: "アップデートを確認", action: #selector(checkForUpdates(_:)), keyEquivalent: "").target = self
+        app.addItem(.separator())
         app.addItem(withTitle: "monet を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenu(title: "編集")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
@@ -94,6 +97,71 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                 }
             }
         } catch { fail(error.localizedDescription) }
+    }
+
+    @objc func checkForUpdates(_ item: NSMenuItem) {
+        guard let executable = server.executableURL,
+              let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        else { return }
+        item.isEnabled = false
+        item.title = "アップデートを確認中…"
+        let title = window.title
+        window.title = item.title
+        Task {
+            defer {
+                item.title = "アップデートを確認"
+                item.isEnabled = true
+                window.title = title
+            }
+            let alert = NSAlert()
+            do {
+                let version = try await Self.runUpdater(executable, check: true)
+                if version == current {
+                    alert.messageText = "monet は最新版です（v\(current)）。"
+                } else {
+                    alert.messageText = "monet を v\(current) から v\(version) に更新しますか？"
+                    alert.informativeText = "アプリ全体を入れ替えます。次回の起動から新しいバージョンが使えます。"
+                    alert.addButton(withTitle: "更新する")
+                    alert.addButton(withTitle: "キャンセル")
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    item.title = "アップデート中…"
+                    window.title = item.title
+                    let result = try await Self.runUpdater(executable, check: false)
+                    let done = NSAlert()
+                    done.messageText = result
+                    done.informativeText = "生成中の回答が完了してから、monet を終了して開き直してください。"
+                    done.runModal()
+                    return
+                }
+            } catch {
+                let failure = NSAlert()
+                failure.messageText = "アップデートに失敗しました"
+                failure.informativeText = error.localizedDescription
+                failure.runModal()
+                return
+            }
+            alert.runModal()
+        }
+    }
+
+    // ダウンロードと署名の検証は CLI と共有し、画面の操作を止めない。
+    nonisolated static func runUpdater(_ executable: URL, check: Bool) async throws -> String {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = executable
+        process.arguments = ["update", "--app"] + (check ? ["--check"] : [])
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard process.terminationStatus == 0, let result = text.split(separator: "\n").last else {
+            throw NSError(domain: "monet", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: text.isEmpty ? "更新処理が終了しました。" : text
+            ])
+        }
+        return String(result)
     }
 
     func fail(_ message: String) {

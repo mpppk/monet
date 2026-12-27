@@ -2,7 +2,13 @@ import { parseArgs } from "node:util";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { CliExit } from "./errors/index.ts";
-import { type UpdateError, type UpdateOutcome, update } from "./update.ts";
+import {
+  type UpdateError,
+  type UpdateOptions,
+  type UpdateOutcome,
+  update,
+  updateMessage,
+} from "./update.ts";
 import { name, version } from "./version.ts";
 
 export class UnknownCommandError extends ErrorFactory({
@@ -45,7 +51,12 @@ ${table([
     `${commandName} --pwa`,
     "固定ポートで起動して Chrome の PWA を開く（macOS）",
   ],
-  [`${commandName} update`, "最新版に更新する"],
+  [`${commandName} update`, "CLI とインストール済みの macOS アプリを更新する"],
+  [`${commandName} update --cli`, "CLI のみ更新する"],
+  [
+    `${commandName} update --app`,
+    "macOS アプリのみ更新する（--check で更新先のバージョンを表示）",
+  ],
   [
     `${commandName} mcp`,
     "Claude Desktop 向けの MCP サーバ（stdio）を起動する",
@@ -82,6 +93,7 @@ type CliIo = {
   /** update コマンドの本体（テストで差し替える）。 */
   update: (
     log: (message: string) => void,
+    options: UpdateOptions,
   ) => Result.ResultAsync<UpdateOutcome, UpdateError>;
   /** mcp コマンドの本体（Claude Desktop 向けの MCP サーバ。#212）。 */
   mcp: () => Result.ResultAsync<void, Error>;
@@ -89,15 +101,18 @@ type CliIo = {
 
 const defaultIo: CliIo = {
   print: (message) => console.log(message),
-  update: (log) =>
-    update({
-      currentVersion: version,
-      execPath: process.execPath,
-      platform: process.platform,
-      arch: process.arch,
-      fetch: (url) => fetch(url),
-      log,
-    }),
+  update: (log, options) =>
+    update(
+      {
+        currentVersion: version,
+        execPath: process.execPath,
+        platform: process.platform,
+        arch: process.arch,
+        fetch: (url) => fetch(url, { signal: AbortSignal.timeout(120_000) }),
+        log,
+      },
+      options,
+    ),
   mcp: async () => {
     const { runDesktopMcpServer } = await import("./mcp/desktop-server.ts");
     return runDesktopMcpServer();
@@ -132,7 +147,11 @@ export const runCli = async (
         try: () =>
           parseArgs({
             args: [...rest],
-            options: {},
+            options: {
+              app: { type: "boolean" },
+              cli: { type: "boolean" },
+              check: { type: "boolean" },
+            },
             strict: true,
             allowPositionals: false,
           }),
@@ -145,15 +164,21 @@ export const runCli = async (
       if (Result.isFailure(parsed)) {
         return parsed;
       }
-      const outcome = await io.update(io.print);
-      if (Result.isFailure(outcome)) {
-        return outcome;
+      const { app, cli, check } = parsed.value.values;
+      if ((app && cli) || (check && !app)) {
+        return Result.fail(
+          new InvalidArgumentsError({
+            detail: `使い方: ${commandName} update [--cli | --app [--check]]`,
+          }),
+        );
       }
-      io.print(
-        outcome.value.kind === "updated"
-          ? `v${outcome.value.to} に更新しました。`
-          : `最新版（v${outcome.value.version}）です。`,
-      );
+      const outcome = await io.update(io.print, {
+        target: app ? "app" : cli ? "cli" : undefined,
+        check,
+      });
+      if (Result.isFailure(outcome)) return outcome;
+      const message = updateMessage(outcome.value);
+      if (message) io.print(message);
       return Result.succeed();
     }
     case "mcp": {
