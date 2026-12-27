@@ -241,7 +241,8 @@ const SIDEBAR_KEY = "cc-manabu.sidebarOpen";
 
 /** サイドバーを開いているか（ブラウザに覚える。既定は開く）。 */
 const isMobileScreen = () =>
-  location.protocol === "https:" && window.innerWidth < 640;
+  (location.protocol === "https:" || window.parent !== window) &&
+  window.innerWidth < 640;
 const loadSidebarOpen = (): boolean => {
   if (isMobileScreen()) return location.pathname === "/";
   try {
@@ -510,7 +511,9 @@ export const App = ({ api }: { api: ApiClient }) => {
   // 左サイドバーの幅（#185）。保存していなければ既定の幅で開き、画面の幅に収めて表示する
   const [savedSidebarWidth, setSavedSidebarWidth] = useState(loadSidebarWidth);
   const viewportWidth = useViewportWidth();
-  const mobileScreen = location.protocol === "https:" && viewportWidth < 640;
+  const mobileScreen =
+    (location.protocol === "https:" || window.parent !== window) &&
+    viewportWidth < 640;
   // 右側のペインを開いている間は、メインと右側のペインの操作に必要な幅を残す（#209）
   const reservedMainWidth = useReservedMainWidth();
   const sidebarReserved =

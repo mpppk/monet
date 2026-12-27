@@ -19,6 +19,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -37,6 +38,7 @@ import {
   type QuoteQuestionPair,
   quoteBatchReady,
 } from "../../chat/quote-batch.ts";
+import { panelSource } from "../lib/chrome-panel.ts";
 import {
   clearDraft,
   draftTextNeedsWarning,
@@ -286,21 +288,24 @@ export const Composer = ({
     quoteBatch !== undefined ||
     hasDraftReference;
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      appendDraft: (text) => {
-        const next = input === "" ? text : `${input}\n\n${text}`;
-        setInput(next);
-        setCursor(next.length);
-        setSlashDismissed(true);
-        requestAnimationFrame(() => {
-          textarea.current?.setSelectionRange(next.length, next.length);
-        });
-      },
-    }),
+  const source = useSyncExternalStore(
+    panelSource.subscribe,
+    panelSource.read,
+    panelSource.read,
+  );
+  const appendDraft = useCallback(
+    (text: string) => {
+      const next = input === "" ? text : input + "\n\n" + text;
+      setInput(next);
+      setCursor(next.length);
+      setSlashDismissed(true);
+      requestAnimationFrame(() =>
+        textarea.current?.setSelectionRange(next.length, next.length),
+      );
+    },
     [input],
   );
+  useImperativeHandle(ref, () => ({ appendDraft }), [appendDraft]);
   useEffect(() => {
     onDraftChange?.(hasDraft);
   }, [hasDraft, onDraftChange]);
@@ -1058,54 +1063,84 @@ export const Composer = ({
           )}
         </fieldset>
       ) : (
-        <textarea
-          ref={textarea}
-          className={cn(
-            "min-h-10 w-full resize-none bg-transparent px-2 py-1.5 outline-none",
-            // ふだんは書いた分だけ広がり、画面の 4 割で止める。広げたときは画面の 6 割に固定する（#518）
-            expanded
-              ? "h-[60dvh] max-h-none"
-              : "field-sizing-content max-h-[40dvh]",
+        <>
+          {source && (
+            <div className="flex items-center gap-2 px-2 text-xs">
+              <span className="truncate">{source.split("\n")[0]}</span>
+              <button
+                type="button"
+                className="shrink-0 text-primary"
+                disabled={
+                  pending || submitting || runningCommand || openingGemini
+                }
+                onClick={() => {
+                  appendDraft(source + "\n\n");
+                  panelSource.clear();
+                  textarea.current?.focus();
+                }}
+              >
+                引用を追加
+              </button>
+              <button
+                type="button"
+                className="shrink-0"
+                onClick={panelSource.clear}
+              >
+                破棄
+              </button>
+            </div>
           )}
-          placeholder={queue ? "メッセージを予約" : "メッセージを入力"}
-          aria-label={messageLabel}
-          aria-describedby={hintId}
-          aria-autocomplete={
-            !gemini && (slashCommandsLoading || commands.length > 0)
-              ? "list"
-              : undefined
-          }
-          aria-busy={!gemini && slashCommandsLoading}
-          aria-controls={slashOpen ? slashListboxId : undefined}
-          aria-activedescendant={
-            slashOpen && slashCandidates.length > 0
-              ? `${slashListboxId}-${safeActiveIndex}`
-              : undefined
-          }
-          rows={1}
-          value={input}
-          // 送信処理中の古い入力欄に追記して消えることを防ぐ。
-          readOnly={pending || submitting || runningCommand || openingGemini}
-          onChange={(event) => {
-            setInput(event.target.value);
-            setCursor(event.target.selectionStart ?? event.target.value.length);
-            setSlashDismissed(false);
-            setBranchNotice(undefined);
-            setCommandNotice(undefined);
-            setGeminiNotice(undefined);
-          }}
-          onSelect={(event) => {
-            setCursor(event.currentTarget.selectionStart ?? input.length);
-          }}
-          onClick={(event) => {
-            setCursor(event.currentTarget.selectionStart ?? input.length);
-          }}
-          onKeyUp={(event) => {
-            setCursor(event.currentTarget.selectionStart ?? input.length);
-          }}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-        />
+          <textarea
+            ref={textarea}
+            className={cn(
+              "min-h-10 w-full resize-none bg-transparent px-2 py-1.5 outline-none",
+              // ふだんは書いた分だけ広がり、画面の 4 割で止める。広げたときは画面の 6 割に固定する（#518）
+              expanded
+                ? "h-[60dvh] max-h-none"
+                : "field-sizing-content max-h-[40dvh]",
+            )}
+            placeholder={queue ? "メッセージを予約" : "メッセージを入力"}
+            aria-label={messageLabel}
+            aria-describedby={hintId}
+            aria-autocomplete={
+              !gemini && (slashCommandsLoading || commands.length > 0)
+                ? "list"
+                : undefined
+            }
+            aria-busy={!gemini && slashCommandsLoading}
+            aria-controls={slashOpen ? slashListboxId : undefined}
+            aria-activedescendant={
+              slashOpen && slashCandidates.length > 0
+                ? `${slashListboxId}-${safeActiveIndex}`
+                : undefined
+            }
+            rows={1}
+            value={input}
+            // 送信処理中の古い入力欄に追記して消えることを防ぐ。
+            readOnly={pending || submitting || runningCommand || openingGemini}
+            onChange={(event) => {
+              setInput(event.target.value);
+              setCursor(
+                event.target.selectionStart ?? event.target.value.length,
+              );
+              setSlashDismissed(false);
+              setBranchNotice(undefined);
+              setCommandNotice(undefined);
+              setGeminiNotice(undefined);
+            }}
+            onSelect={(event) => {
+              setCursor(event.currentTarget.selectionStart ?? input.length);
+            }}
+            onClick={(event) => {
+              setCursor(event.currentTarget.selectionStart ?? input.length);
+            }}
+            onKeyUp={(event) => {
+              setCursor(event.currentTarget.selectionStart ?? input.length);
+            }}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+          />
+        </>
       )}
       {commandNotice !== undefined && (
         <p
