@@ -30,6 +30,14 @@ test("クイック入力は変換中の確定やEscで送らず、下書きを�
   await expect(dialog).toBeHidden();
   await open();
   await expect(field).toHaveValue("日本語の質問");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("monet-desktop", {
+        detail: { kind: "quick", selection: "追加の引用\n二行目" },
+      }),
+    );
+  });
+  await expect(field).toHaveValue("日本語の質問\n\n追加の引用\n二行目");
   const queued = page.waitForResponse((r) =>
     r.url().endsWith("/orpc/queue/add"),
   );

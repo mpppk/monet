@@ -64,6 +64,12 @@ export function QuickInput({
         setChat(recent?.id ?? "");
         setMode(recent ? "existing" : "new");
       }
+      if (typeof data.selection === "string" && data.selection.trim()) {
+        const selection = data.selection;
+        setText((previous) =>
+          previous ? [previous, selection].join("\n\n") : selection,
+        );
+      }
       setOpen(true);
       input.current?.focus();
     };
