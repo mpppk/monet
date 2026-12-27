@@ -181,8 +181,10 @@ describe("推奨アクション生成時のスキル本文読み取りと読み�
     });
     const scope = { cwd: join(root, "ws"), home: join(root, "home") };
     const tools = createCodexRecommendationTools(scope);
-    const readTool = tools.find((t) => t.name === "evaluation_read_file");
-    const listTool = tools.find((t) => t.name === "evaluation_list_directory");
+    const readTool = tools.find((t) => t.name === "recommendation_read_file");
+    const listTool = tools.find(
+      (t) => t.name === "recommendation_list_directory",
+    );
     expect(readTool).toBeDefined();
     expect(listTool).toBeDefined();
 

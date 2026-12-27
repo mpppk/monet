@@ -21,6 +21,7 @@ export const USAGE_KINDS = [
   "link-label",
   "link-preview",
   "task-draft",
+  // 廃止した評価機能の使用量も過去の集計に含める。
   "evaluation-redaction",
   "evaluation-replay",
   "evaluation-followup",

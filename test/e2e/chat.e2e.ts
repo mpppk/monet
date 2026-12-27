@@ -1717,9 +1717,7 @@ const openTaskList = async (page: Page) => {
   await expect(page).toHaveURL(/\/tasks$/);
 };
 
-test("設定から評価セット、コマンドパレットからカンバンを開ける（#946）", async ({
-  page,
-}) => {
+test("コマンドパレットからカンバンを開ける（#946）", async ({ page }) => {
   await page.goto("/#token=e2e-token");
   await page
     .getByRole("complementary", { name: "サイドバー" })
@@ -1728,9 +1726,7 @@ test("設定から評価セット、コマンドパレットからカンバン�
   await expect(page.getByRole("menuitem", { name: "タスク一覧" })).toHaveCount(
     0,
   );
-  await page.getByRole("menuitem", { name: "評価セット" }).click();
-  await expect(page).toHaveURL(/\/evaluations\/-\/all$/);
-  await expect(page.getByRole("main", { name: "評価セット" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await openTaskList(page);
 });
 
@@ -9153,7 +9149,6 @@ test("⌘K（Ctrl+K）でコマンドパレットを開き、絞り込んだ操�
     "すべての回答を折りたたむ",
     "使用量",
     "推奨アクションのフィードバック",
-    "評価セットを開く",
     "タスクのグルーピング 環境ごと",
   ]);
   await search.press("Escape");
@@ -14877,7 +14872,7 @@ test("起動時に最後のタスク、スレッド、操作したサイドチ�
   await expect(page).toHaveURL(/\/$/);
 });
 
-test("評価・分岐グラフ・タスク一覧を共通の左ペインヘッダーで切り替える（#947・#1057）", async ({
+test("分岐グラフ・タスク一覧を共通の左ペインヘッダーで切り替える（#947・#1057）", async ({
   page,
 }) => {
   await open(page);
@@ -14888,11 +14883,10 @@ test("評価・分岐グラフ・タスク一覧を共通の左ペインヘッ�
   const graph = group.getByRole("button", {
     name: "分岐・経路グラフに切り替え",
   });
-  const evaluation = group.getByRole("button", { name: "評価に切り替え" });
   const settings = header.getByRole("button", { name: "設定", exact: true });
   await expect(tasks).toHaveAttribute("aria-pressed", "true");
   await expect(graph).toBeDisabled();
-  await expect(group.getByRole("button")).toHaveCount(3);
+  await expect(group.getByRole("button")).toHaveCount(2);
   await newChat(page);
   const url = page.url();
   await expect(graph).toBeEnabled();
@@ -14905,20 +14899,15 @@ test("評価・分岐グラフ・タスク一覧を共通の左ペインヘッ�
     await expect(active).toHaveAttribute("aria-pressed", "true");
     await expect(group.getByRole("button", { pressed: true })).toHaveCount(1);
     const boxes = await Promise.all(
-      [tasks, graph, evaluation, settings, header].map((item) =>
-        item.boundingBox(),
-      ),
+      [tasks, graph, settings, header].map((item) => item.boundingBox()),
     );
-    const [a, b, c, d, h] = boxes;
-    if (!a || !b || !c || !d || !h)
-      throw new Error("左ペインのボタンが見えない");
+    const [a, b, c, h] = boxes;
+    if (!a || !b || !c || !h) throw new Error("左ペインのボタンが見えない");
     expect(a.x + a.width).toBeLessThanOrEqual(b.x);
     expect(b.x + b.width).toBeLessThanOrEqual(c.x);
-    expect(c.x + c.width).toBeLessThanOrEqual(d.x);
-    expect(d.x + d.width).toBeLessThanOrEqual(h.x + h.width);
-    expect(h.x + h.width - d.x - d.width).toBeLessThanOrEqual(10);
+    expect(c.x + c.width).toBeLessThanOrEqual(h.x + h.width);
+    expect(h.x + h.width - c.x - c.width).toBeLessThanOrEqual(10);
     expect(a.y).toBe(b.y);
-    expect(b.y).toBe(c.y);
     const visibleButtons = header.getByRole("button");
     const visibleBoxes = await Promise.all(
       (await visibleButtons.all()).map((item) => item.boundingBox()),
@@ -14944,14 +14933,6 @@ test("評価・分岐グラフ・タスク一覧を共通の左ペインヘッ�
   await expect(page.locator("[data-sidebar-path-graph]")).toBeVisible();
   await expect(page).toHaveURL(url);
   await assertHeader(graph);
-  await evaluation.click();
-  await expect(sidebar.getByRole("navigation", { name: "評価" })).toBeVisible();
-  await assertHeader(evaluation);
-  await graph.click();
-  await expect(page).toHaveURL(url);
-  await expect(page.locator("[data-sidebar-path-graph]")).toBeVisible();
-  await assertHeader(graph);
-  await evaluation.click();
   await tasks.click();
   await expect(page).toHaveURL(url);
   await assertHeader(tasks);

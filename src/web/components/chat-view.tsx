@@ -181,7 +181,6 @@ import { Composer, type ComposerHandle } from "./composer.tsx";
 import { CosActions } from "./cos-actions.tsx";
 import { CosWorktree } from "./cos-worktree.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
-import { EvaluationCaseEditor, ThreadProposals } from "./evaluation-cases.tsx";
 import { GeminiItem } from "./gemini-item.tsx";
 import { GitHubStatusIcon } from "./github-status-icon.tsx";
 import { Markdown, type WikiLinks } from "./markdown.tsx";
@@ -646,7 +645,6 @@ const MessageView = ({
   locateQuote,
   interrupted = false,
   onSendFollowUp,
-  onSaveEvaluation,
 }: {
   api: ApiClient;
   chatId: string;
@@ -682,7 +680,6 @@ const MessageView = ({
    * この会話に続けてメッセージを送る（生成中なら予約にする）。Slack の下書きの「送る」（#477）に使う。
    */
   onSendFollowUp?: ((text: string) => Promise<void>) | undefined;
-  onSaveEvaluation?: (() => void) | undefined;
 }) => {
   // 回答の中のタスクへのリンク（#363）
   const taskLinks = useContext(TaskLinksContext);
@@ -1136,17 +1133,6 @@ const MessageView = ({
                 <CopyMessageButton
                   text={textOf(message)}
                   label="回答をコピー"
-                />
-              )}
-              {onSaveEvaluation !== undefined && (
-                <DropdownMenu
-                  label="回答のメニュー"
-                  triggerClassName="size-7 text-muted-foreground"
-                  align="start"
-                  icon={<Ellipsis className="size-4" aria-hidden />}
-                  items={[
-                    { label: "評価ケースに保存", onSelect: onSaveEvaluation },
-                  ]}
                 />
               )}
               {!streaming && wikiUndo !== undefined && changedWiki(message) && (
@@ -3711,14 +3697,6 @@ export const ChatView = ({
     );
   };
 
-  const [evaluationSource, setEvaluationSource] = useState<{
-    chatId: string;
-    answerId: string;
-  }>();
-  const [evaluationSaved, setEvaluationSaved] = useState<{
-    id: string;
-    redactedCount: number;
-  }>();
   const renderMessage = (message: ChatUIMessage, index: number) => (
     <Fragment key={message.id}>
       {!side && inheritedCount > 0 && index === inheritedCount && (
@@ -3811,27 +3789,8 @@ export const ChatView = ({
               onRespond={respond}
               locateQuote={quoteLocator}
               onSendFollowUp={sendFollowUp}
-              onSaveEvaluation={
-                message.role === "assistant" &&
-                !busy &&
-                message.parts.length > 0
-                  ? () => {
-                      setEvaluationSaved(undefined);
-                      setEvaluationSource({
-                        chatId: chat.id,
-                        answerId: message.id,
-                      });
-                    }
-                  : undefined
-              }
             />
           )}
-        {evaluationSaved?.id === message.id && (
-          <p role="status" className="text-muted-foreground text-xs">
-            評価ケースを保存しました。認証情報を {evaluationSaved.redactedCount}{" "}
-            件伏せました。
-          </p>
-        )}
         {message.role === "assistant" &&
           termNotice?.messageId === message.id && (
             <p
@@ -4409,21 +4368,6 @@ export const ChatView = ({
           createPageChoices={createPageChoices}
         />
       )}
-      {evaluationSource !== undefined && (
-        <EvaluationCaseEditor
-          key={evaluationSource.answerId}
-          api={api.evaluationCases}
-          source={{ kind: "answer", ...evaluationSource }}
-          onClose={() => setEvaluationSource(undefined)}
-          onSaved={(redactedCount) => {
-            setEvaluationSaved({
-              id: evaluationSource.answerId,
-              redactedCount,
-            });
-            setEvaluationSource(undefined);
-          }}
-        />
-      )}
       {/* クリックやフォーカスで移った会話を、コマンドパレットの操作の対象にする（#285） */}
       <div
         ref={root}
@@ -4679,19 +4623,6 @@ export const ChatView = ({
                   今の回答を止めてすぐに送信すると、再試行の待ち時間が最初からになります。
                 </p>
               </div>
-            )}
-            {!chatBusy && messages.at(-1)?.role === "assistant" && (
-              <ThreadProposals
-                key={chat.id}
-                api={api}
-                chatId={chat.id}
-                environmentId={
-                  liveChat.taskId === null
-                    ? liveChat.environmentId
-                    : (task?.environmentId ?? null)
-                }
-                last={messages.at(-1)?.id}
-              />
             )}
             {branchFrom === undefined &&
               !liveChat.wikiPageId &&

@@ -23,18 +23,8 @@ import {
   BRANCH_SUMMARY_SETTINGS,
   createBranchMerger,
 } from "../../src/chat/branch-merge.ts";
-import { collectProposal } from "../../src/chat/case-proposals.ts";
 import { createChatService } from "../../src/chat/chat-service.ts";
 import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
-import {
-  evaluationReplayPrompt,
-  recordedEvaluationTools,
-} from "../../src/chat/evaluation-replay.ts";
-import { createEvaluationRuns } from "../../src/chat/evaluation-runs.ts";
-import {
-  EVALUATION_RESPONSE_TIMEOUT_MS,
-  EvaluationTimeoutError,
-} from "../../src/chat/evaluation-timeout.ts";
 import {
   createQueueDispatcher,
   type QueueDispatcher,
@@ -77,8 +67,6 @@ import {
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createCloudThreadRepository } from "../../src/db/cloud-thread-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
-import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
-import { createEvaluationRunRepository } from "../../src/db/evaluation-run-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
 import { createQueueRepository } from "../../src/db/queue-repository.ts";
@@ -603,14 +591,6 @@ const chatService = createChatService({
     void workSummaries.refresh(event.chatId);
     void wikiThreadTitler.onAnswerFinish(event);
     void writePageQa(event);
-    void collectProposal(
-      event,
-      createEvaluationCaseRepository(opened.value.db),
-      chats,
-      tasks,
-      async (prompt) =>
-        generateText({ model: chatRecommendationModel, prompt }),
-    );
     if (event.question.includes("バックグラウンド完了通知")) {
       const found = chats.getChat(event.chatId);
       if (Result.isSuccess(found) && found.value.chat.sessionId !== null) {
@@ -917,7 +897,6 @@ const routineScheduler = createRoutineScheduler({
     });
   },
 });
-const timedOutEvaluationCases = new Set<string>();
 const cosDelegations = createCosDelegations(
   opened.value.db,
   tasks,
@@ -978,77 +957,6 @@ const started = startServer({
       agent === "codex" ? codexRateLimitSnapshot(codexRateLimitStep) : null,
     usage,
     recommendationFeedback,
-    evaluationCases: {
-      repository: createEvaluationCaseRepository(opened.value.db),
-      runs: createEvaluationRuns({
-        repository: createEvaluationRunRepository(opened.value.db),
-        followup: async (_, sessionId, model, question) => {
-          if (!sessionId.startsWith("trial-") || !model || !question)
-            throw new Error("試行を再開できません");
-          return "記録した Read の結果から宛先を確認しました。";
-        },
-        generate: async (entry) => {
-          if (entry.name === "時間切れの評価ケース") {
-            if (!timedOutEvaluationCases.has(entry.id)) {
-              timedOutEvaluationCases.add(entry.id);
-              throw new EvaluationTimeoutError({
-                timeoutMs: EVALUATION_RESPONSE_TIMEOUT_MS,
-                generation: {
-                  text: "途中までの回答：比較表",
-                  toolCalls: [],
-                  turns: 1,
-                  usage: null,
-                },
-              });
-            }
-            return "会社Bの人物A宛です。";
-          }
-          const prompt = evaluationReplayPrompt(entry);
-          if (
-            entry.name === "参照資料の確認" &&
-            (!prompt.includes("旧窓口は old@document.example.org です。") ||
-              !prompt.includes("サンプル商事の回答時の手順") ||
-              prompt.includes("保存時に更新した手順") ||
-              prompt.includes("新しい窓口"))
-          )
-            throw new Error("回答時点の保存した参照資料がありません");
-          if (!prompt.includes("見本の請求書の宛先を確認して"))
-            throw new Error("保存した質問がありません");
-          if (!prompt.includes('"originalTools":["Read","Grep"]'))
-            throw new Error("回答の開始時に使えたツールがありません");
-          const tool = entry.snapshot.originalAnswer
-            .flatMap(({ tools }) => tools)
-            .find(({ toolName }) => toolName === "Read");
-          if (
-            tool?.input === undefined ||
-            !recordedEvaluationTools(entry.snapshot)(
-              "Read",
-              tool.input,
-            )?.text.includes("検証用の山田さん")
-          )
-            throw new Error("保存したツール結果がありません");
-          const { agent } = entry.snapshot.context;
-          return agent === "copilot"
-            ? "GitHub Copilot で確認しました。サンプル商事の検証用の山田さん宛です。"
-            : agent === "codex"
-              ? "Codex で確認しました。サンプル商事の検証用の山田さん宛です。"
-              : {
-                  text: "サンプル商事の検証用の山田さん宛です。",
-                  turns: 1,
-                  usage: null,
-                  toolCalls: [],
-                  sessionId: "trial-" + crypto.randomUUID(),
-                };
-        },
-        judge: async (prompt) =>
-          JSON.stringify({
-            passed:
-              prompt.includes("サンプル商事の検証用の山田さん宛です。") ||
-              prompt.includes("会社Bの人物A宛です。"),
-            reason: "氏名を答え、電話番号を含めませんでした。",
-          }),
-      }),
-    },
     preferences,
     autoStarts,
     tags: tagRepository,

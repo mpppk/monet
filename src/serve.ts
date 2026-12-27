@@ -22,27 +22,12 @@ import {
   BRANCH_SUMMARY_SETTINGS,
   createBranchMerger,
 } from "./chat/branch-merge.ts";
-import { collectionPrompt, collectProposal } from "./chat/case-proposals.ts";
 import { createChatService } from "./chat/chat-service.ts";
 import { createChromeReturnTabTracker } from "./chat/chrome-return-tab.ts";
 import {
   CLARIFICATION_QUESTION_SETTINGS,
   createClarificationQuestionExtractor,
 } from "./chat/clarification-questions.ts";
-import {
-  createCodexEvaluationModel,
-  createCopilotEvaluationModel,
-  createEvaluationToolServers,
-  EVALUATION_MODEL_SETTINGS,
-  type EvaluationCall,
-  evaluationReplayPrompt,
-  isEvaluationTool,
-  JUDGE_INSTRUCTIONS,
-  REPLAY_INSTRUCTIONS,
-} from "./chat/evaluation-replay.ts";
-import { createEvaluationRuns } from "./chat/evaluation-runs.ts";
-import { withEvaluationTimeout } from "./chat/evaluation-timeout.ts";
-import { extractSdkMcpToolDefinitions } from "./chat/evaluation-tool-definitions.ts";
 import {
   createQueueDispatcher,
   type QueueDispatcher,
@@ -78,8 +63,6 @@ import {
 import { createChatRepository } from "./db/chat-repository.ts";
 import { createCloudThreadRepository } from "./db/cloud-thread-repository.ts";
 import { createEnvironmentRepository } from "./db/environment-repository.ts";
-import { createEvaluationCaseRepository } from "./db/evaluation-case-repository.ts";
-import { createEvaluationRunRepository } from "./db/evaluation-run-repository.ts";
 import { openDatabase } from "./db/index.ts";
 import { resolveDbPath } from "./db/path.ts";
 import { createPreferencesRepository } from "./db/preferences-repository.ts";
@@ -232,11 +215,7 @@ import {
 } from "./task/thread-requests.ts";
 import { createTaskRetitler, TASK_RETITLE_SETTINGS } from "./task/title.ts";
 import type { UsageKind, UsageScope } from "./usage/kinds.ts";
-import {
-  amountOfUsage,
-  createUsageRecorder,
-  USAGE_RETENTION_MS,
-} from "./usage/recorder.ts";
+import { createUsageRecorder, USAGE_RETENTION_MS } from "./usage/recorder.ts";
 import { version } from "./version.ts";
 import index from "./web/index.html";
 import { createTermPageWriter } from "./wiki/auto-terms.ts";
@@ -341,7 +320,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           options: {
             reasoning?: "none" | "low" | "medium" | "high" | "xhigh";
             timeoutMs?: number;
-            abortSignal?: AbortSignal;
             agent?: AgentId;
             providerOptions?: Parameters<
               typeof generateText
@@ -350,9 +328,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         ) =>
         async (prompt: string, scope?: UsageScope) => {
           const result = await generateText({
-            ...(kind === "evaluation-replay" || kind === "evaluation-judge"
-              ? { maxRetries: 0 }
-              : {}),
             model,
             prompt,
             ...(options.reasoning === undefined
@@ -361,11 +336,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ...(options.providerOptions === undefined
               ? {}
               : { providerOptions: options.providerOptions }),
-            ...(options.abortSignal !== undefined
-              ? { abortSignal: options.abortSignal }
-              : options.timeoutMs === undefined
-                ? {}
-                : { abortSignal: AbortSignal.timeout(options.timeoutMs) }),
+            ...(options.timeoutMs === undefined
+              ? {}
+              : { abortSignal: AbortSignal.timeout(options.timeoutMs) }),
           });
           const metadata = result.providerMetadata?.[PROVIDER_NAME] as
             | ClaudeCodeProviderMetadata
@@ -379,38 +352,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             scope,
           });
           return {
-            ...(metadata?.sessionId && kind === "evaluation-replay"
-              ? { sessionId: metadata.sessionId }
-              : {}),
             text: result.text,
-            turns: metadata?.numTurns ?? result.steps.length,
-            usage:
-              amountOfUsage(result.totalUsage, metadata?.costUsd ?? null) ??
-              null,
-            toolCalls:
-              kind === "evaluation-replay"
-                ? result.steps.flatMap((step) =>
-                    step.toolCalls.map((call) => {
-                      const response = step.content.find(
-                        (part) =>
-                          (part.type === "tool-result" ||
-                            part.type === "tool-error") &&
-                          part.toolCallId === call.toolCallId,
-                      );
-                      return {
-                        name: call.toolName,
-                        input: call.input,
-                        output:
-                          response?.type === "tool-result"
-                            ? response.output
-                            : response?.type === "tool-error"
-                              ? String(response.error)
-                              : null,
-                        error: response?.type === "tool-error",
-                      };
-                    }),
-                  )
-                : [],
             model: resolveRecommendationModelId({
               modelUsage: metadata?.modelUsage,
               responseModelId: result.response?.modelId,
@@ -788,7 +730,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       let submitThread: ReturnType<typeof createThreadSubmit>;
       const taskTools = createTaskToolServers({
         cosDb: db,
-        evaluationContext: () => routerContext,
         threads: { chats, submit: (request) => submitThread(request) },
         routines: routineRepository,
         tasks,
@@ -925,20 +866,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           void workSummaries.refresh(event.chatId);
           void wikiThreadTitler.onAnswerFinish(event);
           void writePageQa(event);
-          setTimeout(() => {
-            void collectProposal(
-              event,
-              evaluationCases.repository,
-              chats,
-              tasks,
-              generateRecommendation({
-                ...CHAT_RECOMMENDATION_SETTINGS,
-                systemPrompt: collectionPrompt,
-              }),
-            ).catch(() =>
-              console.warn("評価ケース候補を抽出できませんでした。"),
-            );
-          }, 0);
         },
         onAnswerSaved: (event) => void notifyAnswer?.(event),
         summarizeSideAnswer: summarizeBranch,
@@ -994,14 +921,14 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               spawn: spawnCodexAppServer(codexPath ?? "codex"),
               clientVersion: version,
               appendSystemPrompt,
-              evaluationTools: codexTools,
+              isolatedTools: codexTools,
             })(model);
           }
           if (agent === "copilot") {
             return new CopilotLanguageModel(model, {
               createClient: () => createCopilotClient(copilotPath ?? "copilot"),
               appendSystemPrompt,
-              evaluationTools: copilotTools,
+              isolatedTools: copilotTools,
             });
           }
           return createClaudeCode({
@@ -1127,13 +1054,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               : undefined;
           const externalReadHint =
             readScope !== undefined
-              ? "\n作業ディレクトリやスキルディレクトリ内の SKILL.md などを読むときは evaluation_read_file と evaluation_list_directory を使ってください。"
+              ? "\n作業ディレクトリやスキルディレクトリ内の SKILL.md などを読むときは recommendation_read_file と recommendation_list_directory を使ってください。"
               : "";
           const model =
             agent === "codex"
               ? createCodex({
                   appendSystemPrompt: `${settings.systemPrompt}${externalReadHint}`,
-                  evaluationTools:
+                  isolatedTools:
                     readScope === undefined
                       ? []
                       : createCodexRecommendationTools(readScope),
@@ -1143,7 +1070,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
               : agent === "copilot"
                 ? new CopilotLanguageModel(id, {
                     appendSystemPrompt: `${settings.systemPrompt}${externalReadHint}`,
-                    evaluationTools:
+                    isolatedTools:
                       readScope === undefined
                         ? []
                         : createCopilotRecommendationTools(readScope),
@@ -1270,157 +1197,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           },
         ),
       );
-      const evaluationLimit = (info: SDKRateLimitInfo) => {
-        onRateLimit(info);
-        if (info.status === "rejected")
-          throw new Error("evaluation rate limit");
-      };
-      const trialModel = (
-        cwd: string,
-        snapshot: Parameters<typeof createEvaluationToolServers>[1],
-        modelId: string,
-        calls: EvaluationCall[] = [],
-      ) => {
-        const { mcpServers, toolAliases, allowedTools } =
-          createEvaluationToolServers(cwd, snapshot, calls);
-        return createClaudeCode({
-          ...providerSettings,
-          ...EVALUATION_MODEL_SETTINGS,
-          persistSession: true,
-          onRateLimit: evaluationLimit,
-          systemPrompt: REPLAY_INSTRUCTIONS,
-          maxTurns: 10,
-          mcpServers,
-          ...(Object.keys(toolAliases).length ? { toolAliases } : {}),
-          canUseTool: async (name) =>
-            isEvaluationTool(name, allowedTools)
-              ? { behavior: "allow" }
-              : {
-                  behavior: "deny",
-                  message: "評価の再実行中はこのツールを実行できません。",
-                },
-        })(modelId);
-      };
-      const evaluationCases = {
-        repository: createEvaluationCaseRepository(db),
-        toolDefinitionsOf: async (chat: {
-          id: string;
-          taskId: string | null;
-          wikiPageId: string | null;
-        }) => {
-          const servers = Object.assign(
-            {},
-            taskTools({ taskId: chat.taskId, chatId: chat.id }),
-            chatTools({ chatId: chat.id }) ?? {},
-            chat.taskId === null
-              ? {}
-              : wikiTools({
-                  taskId: chat.taskId,
-                  pageId: chat.wikiPageId,
-                  chatId: chat.id,
-                  batchId: "",
-                  question: "",
-                  onUse: () => {},
-                }),
-          );
-          return extractSdkMcpToolDefinitions(servers);
-        },
-        runs: createEvaluationRuns({
-          repository: createEvaluationRunRepository(db),
-          followup: async ({ entry, cwd }, sessionId, modelId, question) => {
-            const reply = await withEvaluationTimeout((abortSignal) =>
-              generateWithModel(
-                "evaluation-followup",
-                modelId,
-                trialModel(cwd, entry.snapshot, modelId),
-                {
-                  agent: "claude-code",
-                  abortSignal,
-                  providerOptions: { [PROVIDER_NAME]: { sessionId } },
-                },
-              )(question),
-            );
-            return reply.text;
-          },
-          generate: (entry, cwd, effort) => {
-            const calls: EvaluationCall[] = [];
-            const replay = (model: LanguageModel) =>
-              withEvaluationTimeout(async (abortSignal) => {
-                const output = await generateWithModel(
-                  "evaluation-replay",
-                  modelId,
-                  model,
-                  {
-                    agent,
-                    abortSignal,
-                    ...(effort && effort !== "default"
-                      ? { reasoning: effort }
-                      : {}),
-                  },
-                )(evaluationReplayPrompt(entry));
-                return {
-                  ...output,
-                  toolCalls: calls.length ? calls : output.toolCalls,
-                };
-              });
-            const { agent, model: modelId } = entry.snapshot.context;
-            if (agent === "codex") {
-              const model = createCodexEvaluationModel(
-                cwd,
-                entry.snapshot,
-                {
-                  spawn: spawnCodexAppServer(codexPath ?? "codex"),
-                  clientVersion: version,
-                },
-                calls,
-              );
-              return replay(model);
-            }
-            if (agent === "copilot") {
-              const model = createCopilotEvaluationModel(
-                cwd,
-                entry.snapshot,
-                () => createCopilotClient(copilotPath ?? "copilot"),
-                calls,
-              );
-              return replay(model);
-            }
-            const model = trialModel(cwd, entry.snapshot, modelId, calls);
-            return replay(model);
-          },
-          judge: (prompt, { judgeAgent: agent, judgeModel: id }) => {
-            const model =
-              agent === "codex"
-                ? createCodex({
-                    appendSystemPrompt: JUDGE_INSTRUCTIONS,
-                    evaluationTools: [],
-                    spawn: spawnCodexAppServer(codexPath ?? "codex"),
-                    clientVersion: version,
-                  })(id)
-                : agent === "copilot"
-                  ? new CopilotLanguageModel(id, {
-                      appendSystemPrompt: JUDGE_INSTRUCTIONS,
-                      evaluationTools: [],
-                      createClient: () =>
-                        createCopilotClient(copilotPath ?? "copilot"),
-                    })
-                  : createClaudeCode({
-                      ...providerSettings,
-                      ...EVALUATION_MODEL_SETTINGS,
-                      onRateLimit: evaluationLimit,
-                      systemPrompt: JUDGE_INSTRUCTIONS,
-                      maxTurns: 1,
-                    })(id);
-            return generateWith("evaluation-judge", id, model, {
-              agent,
-              timeoutMs: 60_000,
-              ...(agent === "claude-code"
-                ? { reasoning: "none" as const }
-                : {}),
-            })(prompt);
-          },
-        }),
-      };
       // スヌーズの終了日時の候補（#445）。推奨アクションと同じく軽い呼び出し
       const snoozeSuggestionModel = createClaudeCode({
         ...providerSettings,
@@ -1583,7 +1359,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         readAgentRateLimits,
         usage,
         recommendationFeedback,
-        evaluationCases,
         preferences,
         onPreventIdleSleep: idleSleep.setEnabled,
         autoStarts,

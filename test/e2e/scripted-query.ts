@@ -695,18 +695,6 @@ export const createScriptedQuery = (
         const id = /（id: ([^）]+)）。/.exec(result ?? "")?.[1];
         const name = id === undefined ? title : `[${title}](wiki:${id})`;
         yield* textMessage([`Wiki の「${name}」に書きました。`], 0);
-      } else if (text === "見本の請求書の宛先を確認して") {
-        yield* fakeToolCall(
-          "Read",
-          { path: "サンプル商事の請求書.txt" },
-          "検証用の山田さん <yamada@billing.example.net>、03-1234-5678",
-        );
-        yield* textMessage(
-          [
-            "サンプル商事の検証用の山田さん宛です。連絡先は yamada@billing.example.net、03-1234-5678 です。",
-          ],
-          0,
-        );
       } else if (text.startsWith("認証の移行方法を聞く")) {
         yield* textMessage(["認証は段階移行と一括移行のどちらにしますか？"], 0);
       } else if (text.startsWith("CIの再実行を聞く")) {

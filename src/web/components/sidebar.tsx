@@ -11,7 +11,6 @@ import {
   ChevronRight,
   Cloud,
   FileText,
-  FlaskConical,
   FolderPlus,
   GitBranch,
   LayoutDashboard,
@@ -643,7 +642,6 @@ export const Sidebar = ({
   onSetWikiMode,
   onSetTaskEnvironment,
   onSetTaskAdditionalDirectories,
-  onOpenEvaluationSets,
   onOpenGeneralSettings,
   onOpenCloudThreads,
   cloudThreads = [],
@@ -656,11 +654,9 @@ export const Sidebar = ({
   onOpenUsage,
   onOpenRecommendationFeedback,
   onOpenCos,
-  onOpenEvaluationCases,
   onSearch,
   onOpenSearchHit,
   request,
-  evaluation,
   graphOpen = false,
   graphSlotRef,
   canShowGraph = false,
@@ -754,7 +750,6 @@ export const Sidebar = ({
     taskId: string,
     directories: string[],
   ) => Promise<void>;
-  onOpenEvaluationSets: () => void;
   /** 設定の「タグ」を開く（#361）。 */
   onOpenTagSettings: () => void;
   /** 使用量の画面を開く（#489）。 */
@@ -762,7 +757,6 @@ export const Sidebar = ({
   /** 推奨アクションのフィードバック一覧を開く（#611）。 */
   onOpenRecommendationFeedback?: () => void;
   onOpenCos: (id: string) => void;
-  onOpenEvaluationCases: (environmentId: string | null) => void;
   /** 設定の「一般」を開く（#170）。 */
   onOpenGeneralSettings: () => void;
   cloudThreads?: readonly CloudThreadIndexEntry[];
@@ -784,18 +778,6 @@ export const Sidebar = ({
    */
   request?: SidebarRequest | undefined;
   /** 左ペインに分岐・経路グラフを表示しているか（#863）。 */
-  evaluation?:
-    | {
-        results: boolean;
-        review: boolean;
-        showReview: () => void;
-        evaluators: boolean;
-        showEvaluators: () => void;
-        leave: () => void;
-        showResults: () => void;
-        graph: (() => void) | undefined;
-      }
-    | undefined;
   graphOpen?: boolean | undefined;
   /** 分岐・経路グラフを差し込むコンテナの ref（#863）。 */
   graphSlotRef?: ((node: HTMLElement | null) => void) | undefined;
@@ -1818,12 +1800,7 @@ export const Sidebar = ({
         className="relative flex shrink-0 items-center gap-1 p-2"
         data-sidebar-view-header
       >
-        <div
-          className={cn(
-            "flex items-center",
-            (evaluation || graphOpen) && "hidden",
-          )}
-        >
+        <div className={cn("flex items-center", graphOpen && "hidden")}>
           <Button
             variant="ghost"
             size="icon"
@@ -1867,15 +1844,14 @@ export const Sidebar = ({
             className="flex shrink-0 items-center rounded-md bg-muted p-0.5"
           >
             <Button
-              variant={!evaluation && !graphOpen ? "secondary" : "ghost"}
+              variant={!graphOpen ? "secondary" : "ghost"}
               size="icon"
               className="size-7 aria-pressed:bg-background aria-pressed:shadow-sm"
               aria-label="タスク一覧に切り替え"
               title="タスク一覧"
-              aria-pressed={!evaluation && !graphOpen}
+              aria-pressed={!graphOpen}
               onClick={() => {
-                if (graphOpen || evaluation) onCloseGraph();
-                evaluation?.leave();
+                if (graphOpen) onCloseGraph();
               }}
             >
               <LayoutList />
@@ -1883,48 +1859,26 @@ export const Sidebar = ({
             <span
               className="flex"
               title={
-                evaluation
-                  ? !evaluation.graph
-                    ? "分岐・経路グラフを表示できる会話を開いてください"
-                    : undefined
-                  : !canShowGraph
-                    ? "分岐・経路グラフを表示できる会話・ノートを開いてください"
-                    : undefined
+                !canShowGraph
+                  ? "分岐・経路グラフを表示できる会話・ノートを開いてください"
+                  : undefined
               }
             >
               <Button
-                variant={!evaluation && graphOpen ? "secondary" : "ghost"}
+                variant={graphOpen ? "secondary" : "ghost"}
                 size="icon"
                 className="size-7 aria-pressed:bg-background aria-pressed:shadow-sm"
                 aria-label="分岐・経路グラフに切り替え"
                 title="分岐・経路グラフ"
-                aria-pressed={!evaluation && graphOpen}
-                disabled={
-                  evaluation
-                    ? evaluation.graph === undefined
-                    : !canShowGraph || onOpenGraph === undefined
-                }
+                aria-pressed={graphOpen}
+                disabled={!canShowGraph || onOpenGraph === undefined}
                 onClick={() => {
-                  if (evaluation) evaluation.graph?.();
-                  else if (!graphOpen) onOpenGraph?.();
+                  if (!graphOpen) onOpenGraph?.();
                 }}
               >
                 <Network />
               </Button>
             </span>
-            <Button
-              variant={evaluation ? "secondary" : "ghost"}
-              size="icon"
-              className="size-7 aria-pressed:bg-background aria-pressed:shadow-sm"
-              aria-label="評価に切り替え"
-              title="評価"
-              aria-pressed={evaluation !== undefined}
-              onClick={() => {
-                if (!evaluation) onOpenEvaluationSets();
-              }}
-            >
-              <FlaskConical />
-            </Button>
           </div>
           <DropdownMenu
             label="設定"
@@ -1941,11 +1895,6 @@ export const Sidebar = ({
                     },
                   ]
                 : []),
-              {
-                label: "評価セット",
-                icon: <LayoutList />,
-                onSelect: onOpenEvaluationSets,
-              },
               {
                 label: "環境一覧",
                 icon: <Boxes />,
@@ -2002,64 +1951,7 @@ export const Sidebar = ({
         ref={graphSlotRef}
         className={graphOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}
       />
-      {evaluation && (
-        <nav aria-label="評価" className="flex flex-col gap-1 p-2">
-          <h2 className="mb-2 text-sm font-semibold">評価</h2>
-          <Button
-            variant={
-              !evaluation.results &&
-              !evaluation.review &&
-              !evaluation.evaluators
-                ? "secondary"
-                : "ghost"
-            }
-            className="justify-start"
-            aria-current={
-              !evaluation.results &&
-              !evaluation.review &&
-              !evaluation.evaluators
-                ? "page"
-                : undefined
-            }
-            onClick={onOpenEvaluationSets}
-          >
-            <FlaskConical />
-            評価セット
-          </Button>
-          <Button
-            variant={evaluation.results ? "secondary" : "ghost"}
-            className="justify-start"
-            aria-current={evaluation.results ? "page" : undefined}
-            onClick={evaluation.showResults}
-          >
-            <ChartColumn />
-            実行結果
-          </Button>
-          <Button
-            variant={evaluation.review ? "secondary" : "ghost"}
-            className="justify-start"
-            aria-current={evaluation.review ? "page" : undefined}
-            onClick={evaluation.showReview}
-          >
-            <CheckCheck />
-            レビュー
-          </Button>
-          <Button
-            variant={evaluation.evaluators ? "secondary" : "ghost"}
-            className="justify-start"
-            aria-current={evaluation.evaluators ? "page" : undefined}
-            onClick={evaluation.showEvaluators}
-          >
-            <SlidersHorizontal />
-            評価器
-          </Button>
-        </nav>
-      )}
-      <div
-        className={
-          graphOpen || evaluation ? "hidden" : "flex min-h-0 flex-1 flex-col"
-        }
-      >
+      <div className={graphOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
         {searchOpen && (
           <SearchBox
             id={searchId}
@@ -2229,12 +2121,6 @@ export const Sidebar = ({
                               triggerClassName="size-6"
                               icon={<Settings className="size-3.5" />}
                               items={[
-                                {
-                                  label: "評価セット",
-                                  icon: <FlaskConical />,
-                                  onSelect: () =>
-                                    onOpenEvaluationCases(environment.id),
-                                },
                                 {
                                   label: "環境の設定",
                                   icon: <SlidersHorizontal />,

@@ -63,14 +63,14 @@ export type CodexProviderSettings = {
   /** 利用枠を取得・更新したときに呼ぶ（#549）。 */
   onRateLimit?: (snapshot: RateLimitSnapshot) => void;
   /**
-   * 評価ケースの再実行（#721）で使うツール。渡すと、保存しない新しいスレッドで、このツールだけを使って答える。
+   * 隔離実行で使うツール。渡すと、保存しない新しいスレッドで、このツールだけを使って答える。
    * シェル・Web 検索・プラグイン・利用者の MCP サーバなどは止め、サンドボックスは読み取り専用にする。
    */
-  evaluationTools?: readonly CodexEvaluationTool[];
+  isolatedTools?: readonly CodexIsolatedTool[];
 };
 
-/** 評価ケースの再実行で Codex に渡すツール（App Server の dynamicTools。#721）。 */
-export type CodexEvaluationTool = {
+/** 隔離実行で Codex に渡すツール（App Server の dynamicTools）。 */
+export type CodexIsolatedTool = {
   name: string;
   description: string;
   /** 入力の JSON Schema。 */
@@ -79,10 +79,10 @@ export type CodexEvaluationTool = {
 };
 
 /**
- * 評価ケースの再実行で止める Codex の機能（#721）。ファイルの読み取りは評価用のツールに限り、
+ * 隔離実行で止める Codex の機能。ファイルの読み取りは指定されたツールに限り、
  * コマンドの実行・外部サービス・記憶・画像の生成を使わせない。
  */
-const EVALUATION_DISABLED_FEATURES = [
+const ISOLATED_DISABLED_FEATURES = [
   "shell_tool",
   "unified_exec",
   "apps",
@@ -100,12 +100,12 @@ const EVALUATION_DISABLED_FEATURES = [
 ] as const;
 
 /**
- * 評価ケースの再実行のスレッドの設定（#721）。利用者の設定にある MCP サーバは 1 つずつ止める
+ * 隔離実行のスレッドの設定。利用者の設定にある MCP サーバは 1 つずつ止める
  * （設定の表を空で上書きしても、既存のサーバは消えないため）。
  */
-const evaluationThreadConfig = (mcpServers: readonly string[]) => ({
+const isolatedThreadConfig = (mcpServers: readonly string[]) => ({
   features: Object.fromEntries(
-    EVALUATION_DISABLED_FEATURES.map((name) => [name, false]),
+    ISOLATED_DISABLED_FEATURES.map((name) => [name, false]),
   ),
   web_search: "disabled",
   ...Object.fromEntries(
@@ -192,7 +192,7 @@ const toolOf = (
       };
     case "webSearch":
       return { name: "WebSearch", input: { query: item.query ?? "" } };
-    // 評価ケースの再実行で渡したツール（#721）
+    // 隔離実行で渡したツール
     case "dynamicToolCall":
       return {
         name: String(item.tool),
@@ -356,10 +356,10 @@ export class CodexLanguageModel implements LanguageModelV4 {
   ): Promise<LanguageModelV4StreamResult> {
     const prompt = extractLatestUserPrompt(options.prompt);
     if (Result.isFailure(prompt)) throw prompt.error;
-    const evaluationTools = this.settings.evaluationTools;
-    // 評価ケースの再実行は、元のスレッドを再開・分岐せず、保存しない新しいスレッドで答える（#721）
+    const isolatedTools = this.settings.isolatedTools;
+    // 隔離実行は、元のスレッドを再開・分岐せず、保存しない新しいスレッドで答える
     const call =
-      evaluationTools === undefined
+      isolatedTools === undefined
         ? readCallOptions(options)
         : {
             ...readCallOptions(options),
@@ -421,8 +421,8 @@ export class CodexLanguageModel implements LanguageModelV4 {
         const connected = await connectCodex(
           settings.spawn ?? spawnCodexAppServer(),
           settings.clientVersion ?? "0",
-          // 評価用のツール（dynamicTools）は実験的な項目
-          { experimentalApi: evaluationTools !== undefined },
+          // 指定されたツール（dynamicTools）は実験的な項目
+          { experimentalApi: isolatedTools !== undefined },
         );
         if (Result.isFailure(connected)) {
           released.resolve();
@@ -713,11 +713,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
               )
                 return cancel;
               const form = readElicitation(params);
-              if (
-                !form ||
-                !settings.canUseTool ||
-                evaluationTools !== undefined
-              )
+              if (!form || !settings.canUseTool || isolatedTools !== undefined)
                 return decline;
               const result = await settings.canUseTool(ELICITATION_TOOL, form, {
                 signal: requestSignal,
@@ -754,9 +750,9 @@ export class CodexLanguageModel implements LanguageModelV4 {
             case "applyPatchApproval":
             case "execCommandApproval":
               return { decision: "denied" };
-            // 評価ケースの再実行で渡したツール（#721）
+            // 隔離実行で渡したツール
             case "item/tool/call": {
-              const tool = evaluationTools?.find(
+              const tool = isolatedTools?.find(
                 ({ name }) => name === params.tool,
               );
               const output =
@@ -791,9 +787,9 @@ export class CodexLanguageModel implements LanguageModelV4 {
         }
 
         try {
-          // 評価ケースの再実行（#721）: 利用者の設定にある MCP サーバを、名前を読んで 1 つずつ止める
-          let evaluationParams: Record<string, unknown> | undefined;
-          if (evaluationTools !== undefined) {
+          // 隔離実行: 利用者の設定にある MCP サーバを、名前を読んで 1 つずつ止める
+          let isolatedParams: Record<string, unknown> | undefined;
+          if (isolatedTools !== undefined) {
             const read = await app.request<{
               config?: { mcp_servers?: Record<string, unknown> | null };
             }>("config/read", { cwd: call.cwd ?? null });
@@ -803,21 +799,21 @@ export class CodexLanguageModel implements LanguageModelV4 {
                   type: "error",
                   error: new CodexAppServerError({
                     detail:
-                      "Codex の設定を読めなかったため、評価ケースを再実行できませんでした。",
+                      "Codex の設定を読めなかったため、隔離セッションを開始できませんでした。",
                     cause: read.error,
                   }),
                 });
               }
               return;
             }
-            evaluationParams = {
+            isolatedParams = {
               approvalPolicy: "never",
               sandbox: "read-only",
               ephemeral: true,
-              config: evaluationThreadConfig(
+              config: isolatedThreadConfig(
                 Object.keys(read.value.config?.mcp_servers ?? {}),
               ),
-              dynamicTools: evaluationTools.map(
+              dynamicTools: isolatedTools.map(
                 ({ name, description, inputSchema }) => ({
                   type: "function",
                   name,
@@ -853,7 +849,7 @@ export class CodexLanguageModel implements LanguageModelV4 {
                       : { mcp_servers: settings.mcpServers }),
                   },
                 }),
-            ...evaluationParams,
+            ...isolatedParams,
           };
           const method =
             call.sessionId === undefined

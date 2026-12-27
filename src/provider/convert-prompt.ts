@@ -241,9 +241,6 @@ export const buildQueryOptions = (params: {
     ...(settings.mcpServers === undefined
       ? {}
       : { mcpServers: settings.mcpServers }),
-    ...(settings.toolAliases === undefined
-      ? {}
-      : { toolAliases: settings.toolAliases }),
     ...(settings.strictMcpConfig === undefined
       ? {}
       : { strictMcpConfig: settings.strictMcpConfig }),

@@ -24,7 +24,7 @@ import type {
   RoutineRow,
   RoutineRunRow,
 } from "../db/schema.ts";
-import type { CodexEvaluationTool } from "../provider/codex/codex-language-model.ts";
+import type { CodexIsolatedTool } from "../provider/codex/codex-language-model.ts";
 import { PROVIDER_NAME } from "../provider/index.ts";
 import {
   TASK_MCP_SERVER_NAME,
@@ -241,7 +241,7 @@ export type WatchModelFactory = (params: {
   appendSystemPrompt: string;
   mcpServers: Record<string, McpSdkServerConfigWithInstance>;
   canUseTool: CanUseTool;
-  codexTools: CodexEvaluationTool[];
+  codexTools: CodexIsolatedTool[];
   copilotTools: CopilotTool[];
   maxTurns: number;
 }) => LanguageModelV4;
@@ -316,7 +316,7 @@ export const createWatchCheckRunner = ({
       additionalProperties: false,
     };
 
-    const codexTools: CodexEvaluationTool[] = [
+    const codexTools: CodexIsolatedTool[] = [
       {
         name: "finish_watch_check",
         description:

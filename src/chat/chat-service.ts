@@ -54,14 +54,12 @@ import {
   type SteeringInput,
 } from "../provider/steering.ts";
 import type { RecordTaskChange, TaskChange } from "../task/changes.ts";
-import type { ConfirmEvaluationFiles } from "../task/evaluation-tools.ts";
 import {
   matchesWorktree,
   WorktreeError,
   worktreeBranch,
 } from "../task/git-worktree.ts";
 import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
-import { EVALUATION_FILE_APPROVAL } from "../task/tool-names.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
 import {
   type WikiContext,
@@ -113,7 +111,6 @@ import {
 } from "./error-messages.ts";
 import { claudeFastModelOf, isFastModeAgent } from "./fast-mode.ts";
 import type { GeminiQuestion } from "./gemini-question.ts";
-import { gitCommitOf } from "./git-commit.ts";
 import {
   isWikiPageQuote,
   type NoteRefData,
@@ -208,8 +205,6 @@ export type ChatMessageMetadata = {
   /** 実際にこの回答の入力へ添えたサイドチャット記録。空配列は添えなかったことの記録。 */
   sideContextReceiptKeys?: string[];
   agent?: AgentId;
-  /** 生成前に取得した作業ディレクトリのコミットと、実際に渡したタスク情報。 */
-  evaluationContext?: { gitCommit: string | null; task: string };
   automaticCompaction?: AutomaticCompaction;
   model?: string;
   /** 利用者がこのターンに指定した Claude Fast モード。実際の状態とは区別する。 */
@@ -476,7 +471,6 @@ export const createChatService = (deps: {
     taskId: string | null;
     chatId: string;
     recordChange: RecordTaskChange;
-    confirmEvaluationFiles?: ConfirmEvaluationFiles | undefined;
   }) => Record<string, McpServerConfig> | undefined;
   /**
    * タスクに属するかによらず、会話ごとに渡す MCP サーバ（#372。タスク管理スレッドに、
@@ -631,7 +625,6 @@ export const createChatService = (deps: {
     recordChange: RecordTaskChange,
     onUse: (use: WikiToolUse) => void,
     confirmGraphDelete?: ConfirmGraphDelete,
-    confirmEvaluationFiles?: ConfirmEvaluationFiles,
   ) => {
     // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
     const servers = [
@@ -653,7 +646,6 @@ export const createChatService = (deps: {
         taskId: params.taskId,
         chatId: params.chatId,
         recordChange,
-        confirmEvaluationFiles,
       }),
       deps.chatTools?.({ chatId: params.chatId, recordChange }),
     ].filter((server) => server !== undefined);
@@ -1025,9 +1017,6 @@ export const createChatService = (deps: {
       let finishMetadata: ClaudeCodeProviderMetadata | undefined;
       let finishUsage: LanguageModelUsage | undefined;
       let boundary: ReturnType<typeof compactionBoundary>;
-      let evaluationContext:
-        | Promise<ChatMessageMetadata["evaluationContext"]>
-        | undefined;
       return createUIMessageStream<ChatUIMessage>({
         generateId,
         execute: async ({ writer }) => {
@@ -1110,22 +1099,6 @@ export const createChatService = (deps: {
               );
               return permission?.behavior === "allow";
             },
-            async (input, signal) => {
-              const permission = await canUseTool(
-                EVALUATION_FILE_APPROVAL,
-                input,
-                {
-                  signal,
-                  toolUseID: crypto.randomUUID(),
-                  requestId: crypto.randomUUID(),
-                  defaultToNo: true,
-                  suppressAlwaysAllowRule: true,
-                  displayName: "評価ケースの入力ファイルを読む",
-                  description: "指定された絶対パスのファイルを読みます。",
-                },
-              );
-              return permission?.behavior === "allow";
-            },
           );
           const mcpServers =
             agent === "claude-code" && params.compactAfter === undefined
@@ -1196,13 +1169,6 @@ export const createChatService = (deps: {
                   taskId: params.taskId,
                 })
               : undefined;
-          if (params.compactAfter === undefined) {
-            // HEAD の確認を始め、モデルへの送信とは並行して進める。
-            evaluationContext = gitCommitOf(params.cwd).then((gitCommit) => ({
-              gitCommit,
-              task: taskContext ?? "",
-            }));
-          }
           if (
             queue !== undefined &&
             params.teleport === undefined &&
@@ -1560,19 +1526,12 @@ export const createChatService = (deps: {
           }
           // 本文の印に結び付いた出典を、回答と一緒に残す（再読み込み・分岐しても同じ記述に付く。#258）
           const citations = citationsOfMessage(responseMessage, params.taskId);
-          const conditions =
-            responseMessage.parts.length > 0
-              ? await evaluationContext
-              : undefined;
           const metadata = {
             ...responseMessage.metadata,
             ...(sideContextReceiptKeys !== undefined &&
             (receivedProviderOutput || (providerFinishSucceeded && !isAborted))
               ? { sideContextReceiptKeys }
               : {}),
-            ...(conditions === undefined
-              ? {}
-              : { evaluationContext: conditions }),
             ...(isAborted ? { aborted: true } : {}),
             ...(failed ? { failed: true } : {}),
             ...(citations.sources.length > 0 ? { citations } : {}),
