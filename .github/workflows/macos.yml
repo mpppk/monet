@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +37,18 @@ jobs:
           ditto -x -k "$archive" verify
           codesign --verify --deep --strict verify/monet.app
           verify/monet.app/Contents/MacOS/monet-server --version
+      - name: Launch the extracted app with a temporary database
+        working-directory: dist
+        env:
+          MONET_DB: ${{ runner.temp }}/smoke.sqlite
+          MONET_PORT: "41423"
+        run: |
+          verify/monet.app/Contents/MacOS/monet &
+          app=$!
+          trap 'kill "$app" || true' EXIT
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:41423/auth-mode | grep '"tokenRequired":true'
+          test -s "$MONET_DB"
+          kill -0 "$app"
       - uses: actions/upload-artifact@v4
         with:
           name: app-darwin-arm64
