@@ -1,8 +1,14 @@
+import { Result } from "@praha/byethrow";
 import { useEffect, useRef, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { canBranchFrom } from "../lib/branch-points.ts";
 import { desktop } from "../lib/desktop.ts";
+import {
+  type ImageAttachment,
+  imageFileParts,
+  toImageAttachment,
+} from "../lib/image.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -34,6 +40,36 @@ export function QuickInput({
   refresh: () => void;
   defaults: Parameters<ApiClient["chats"]["create"]>[0];
 }) {
+  const [image, setImage] = useState<ImageAttachment>();
+  const [capturing, setCapturing] = useState(false);
+  useEffect(() => {
+    const receive = async (event: Event) => {
+      const data = (event as CustomEvent).detail;
+      if (data?.kind !== "capture") return;
+      try {
+        if (!data.png) {
+          setError(data.error);
+          return;
+        }
+        const bytes = Uint8Array.from(atob(data.png), (c) => c.charCodeAt(0));
+        const result = await toImageAttachment(
+          new File([bytes], "selection.png", { type: "image/png" }),
+        );
+        if (Result.isFailure(result)) {
+          setError(result.error.message);
+          return;
+        }
+        setImage(result.value);
+        setError("");
+      } catch {
+        setError("画像を読み込めませんでした。");
+      } finally {
+        setCapturing(false);
+      }
+    };
+    window.addEventListener("monet-desktop", receive);
+    return () => window.removeEventListener("monet-desktop", receive);
+  }, []);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("new");
   const [text, setText] = useState("");
@@ -56,7 +92,7 @@ export function QuickInput({
     const receive = (event: Event) => {
       const data = (event as CustomEvent).detail;
       if (data?.kind !== "quick" || sending.current) return;
-      if (!open && !text) {
+      if (!open && !text && !image) {
         const recent = chats.find((c) => c.id === current);
         const chosen = tasks.find((t) => t.id === (owner ?? recent?.taskId));
         setEnv(chosen?.environmentId ?? recent?.environmentId ?? "");
@@ -75,23 +111,25 @@ export function QuickInput({
     };
     window.addEventListener("monet-desktop", receive);
     return () => window.removeEventListener("monet-desktop", receive);
-  }, [open, text, current, owner, chats, tasks]);
+  }, [open, text, image, current, owner, chats, tasks]);
   const close = () => {
-    if (sending.current) return;
+    if (sending.current || capturing) return;
     setOpen(false);
     desktop?.postMessage({ kind: "quickClosed" });
   };
   const reason =
-    needsChat && !target
-      ? "送り先の会話を選んでください。"
-      : mode === "wiki" && !task?.wikiId
-        ? "Wiki を使えるタスクを選んでください。"
-        : mode !== "task" && taskId && !task
-          ? "タスクを選び直してください。"
-          : "";
+    image && (mode === "task" || mode === "wiki")
+      ? "画像を送るには会話を選択してください。"
+      : needsChat && !target
+        ? "送り先の会話を選んでください。"
+        : mode === "wiki" && !task?.wikiId
+          ? "Wiki を使えるタスクを選んでください。"
+          : mode !== "task" && taskId && !task
+            ? "タスクを選び直してください。"
+            : "";
   const submit = async () => {
     const body = text.trim();
-    if (!body || reason || sending.current) return;
+    if (capturing || (!body && !image) || reason || sending.current) return;
     sending.current = true;
     setBusy(true);
     setError("");
@@ -109,7 +147,10 @@ export function QuickInput({
         const message = {
           id: crypto.randomUUID(),
           role: "user" as const,
-          parts: [{ type: "text", text: body }],
+          parts: [
+            ...(body ? [{ type: "text", text: body }] : []),
+            ...imageFileParts(image ? [image] : []),
+          ],
         };
         if (mode === "side") {
           const history = await api.chats.get({ id: chatId });
@@ -144,6 +185,7 @@ export function QuickInput({
           await api.queue.add({ chatId: id, message });
         }
       }
+      setImage(undefined);
       setText("");
       refresh();
       setOpen(false);
@@ -169,7 +211,7 @@ export function QuickInput({
         input.current?.focus();
       }}
     >
-      <fieldset disabled={busy} className="grid min-w-0 gap-3">
+      <fieldset disabled={busy || capturing} className="grid min-w-0 gap-3">
         <select
           className={field}
           aria-label="操作"
@@ -236,6 +278,31 @@ export function QuickInput({
             ))}
           </select>
         )}
+        {image ? (
+          <div className="flex items-center justify-between">
+            <img
+              className="max-h-36 max-w-64 rounded border object-contain"
+              src={image.url}
+              alt="選択した範囲"
+            />
+            <Button variant="outline" onClick={() => setImage(undefined)}>
+              画像を削除
+            </Button>
+          </div>
+        ) : (
+          mode !== "task" &&
+          mode !== "wiki" && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setCapturing(true);
+                desktop?.postMessage({ kind: "capture" });
+              }}
+            >
+              画面の範囲を選択
+            </Button>
+          )
+        )}
         <textarea
           ref={input}
           rows={6}
@@ -265,7 +332,7 @@ export function QuickInput({
             閉じる
           </Button>
           <Button
-            disabled={!text.trim() || !!reason || busy}
+            disabled={(!text.trim() && !image) || !!reason || busy}
             onClick={() => void submit()}
           >
             {busy

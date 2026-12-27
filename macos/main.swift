@@ -192,6 +192,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 updateNotices(rows)
                 updateMenu(rows, limits: body["limits"] as? [String] ?? [])
             }
+        case "capture":
+            captureSelection()
         case "quickClosed":
             if restoreHidden { window.orderOut(nil) }
             previousApp?.activate(options: [.activateIgnoringOtherApps])
@@ -203,6 +205,46 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             NSPasteboard.general.setString(value, forType: .string)
         default: break
         }
+    }
+
+    private var capturing = false
+
+    private func captureSelection() {
+        guard !capturing else { return }
+        capturing = true
+        window.orderOut(nil)
+        Task {
+            defer {
+                capturing = false
+                showMainWindow()
+            }
+            do {
+                let png = try await Self.selectedPNG()
+                if let png {
+                    sendToChat(["kind": "capture", "png": png.base64EncodedString()])
+                } else {
+                    sendToChat(["kind": "capture", "error": "撮影をキャンセルしました。撮影できない場合はシステム設定の「プライバシーとセキュリティ」→「画面収録」を確認してください。"])
+                }
+            } catch {
+                sendToChat(["kind": "capture", "error": "撮影に失敗しました。画面収録の許可と空き容量を確認してください。"])
+            }
+        }
+    }
+
+    nonisolated static func selectedPNG() async throws -> Data? {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("selection.png")
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-i", "-s", "-x", "-t", "png", file.path]
+        try capture.run()
+        capture.waitUntilExit()
+        guard capture.terminationStatus == 0, manager.fileExists(atPath: file.path) else { return nil }
+        return try Data(contentsOf: file)
     }
 
     private var hotKey: EventHotKeyRef?
