@@ -12,6 +12,7 @@ function ok<T>(r: Result.Result<T, unknown>) {
   if (Result.isFailure(r)) throw r.error;
   return r.value;
 }
+
 const questions = [
   {
     question: "いつ移行しますか？",
@@ -20,6 +21,25 @@ const questions = [
     multiSelect: false,
   },
 ];
+
+const twoQuestions = [
+  {
+    question: "いつ移行しますか？",
+    options: [],
+    header: "",
+    multiSelect: false,
+  },
+  {
+    question: "どの形式で共有しますか？",
+    options: [
+      { label: "PDF", description: "" },
+      { label: "Markdown", description: "" },
+    ],
+    header: "",
+    multiSelect: false,
+  },
+];
+
 function setup() {
   const ctx = createTestContext();
   const env = (name: string) =>
@@ -36,14 +56,19 @@ function setup() {
     ).id;
   const task = ok(ctx.tasks.createTask({ name: "移行", environmentId: a }));
   const chat = ok(ctx.chats.createChat({ taskId: task.id, cwd: "/tmp" }));
-  const add = (seq: number, role: "assistant" | "user") =>
+  const add = (
+    seq: number,
+    role: "assistant" | "user",
+    messageId = String(seq),
+    targetChatId = chat.id,
+  ) =>
     ctx.db
       .insert(messages)
       .values({
         seq,
-        id: String(seq),
+        id: messageId,
         role,
-        chatId: chat.id,
+        chatId: targetChatId,
         parts: [{ type: "text", text: "いつ移行しますか？" }],
       })
       .run();
@@ -63,6 +88,7 @@ function setup() {
     pending,
   };
 }
+
 test("再起動やコンパクションでも番号を保ち、環境をまたがず直接の回答を反映する", () => {
   const { ctx, id, create, a, b, add, task, other } = setup();
   const inbox = create();
@@ -102,6 +128,7 @@ test("再起動やコンパクションでも番号を保ち、環境をまた�
   expect(inbox.list(a)).toEqual([]);
   expect(inbox.list(b)).toEqual([]);
 });
+
 test("承認は実行中のものだけを表示し、再起動で質問の番号だけを復元する", () => {
   const { pending, id, create, a } = setup();
   const inbox = create();
@@ -124,30 +151,104 @@ test("承認は実行中のものだけを表示し、再起動で質問の番�
   expect(restored[0]?.number).toBe(2);
 });
 
-test("別環境・送信待ちの回答を拒み、元の質問を付けて1回だけ予約する", () => {
+test("複数の質問を個別に管理し、部分回答・スヌーズ・削除しても未回答を残す", () => {
+  const { ctx, id, create, a, add } = setup();
+  const replyInbox = create();
+  const context = { ...ctx.context, replyInbox };
+  ok(ctx.queue.setPaused(id, true));
+
+  replyInbox.register(id, "1", [
+    ...twoQuestions,
+    {
+      question: "テストは実行しますか？",
+      options: [],
+      header: "",
+      multiSelect: false,
+    },
+  ]);
+  expect(replyInbox.list(id).map((i) => i.number)).toEqual([1, 2, 3]);
+
+  // 3 問目を削除しても、同じ回答の再登録で復活しない
+  expect(replyInbox.dismiss(id, 3, "1")).toBe(true);
+  expect(replyInbox.dismiss(id, 3, "1")).toBe(false);
+  replyInbox.register(id, "1", [
+    ...twoQuestions,
+    {
+      question: "テストは実行しますか？",
+      options: [],
+      header: "",
+      multiSelect: false,
+    },
+  ]);
+  expect(replyInbox.list(id).map((i) => i.number)).toEqual([1, 2]);
+
+  // 1 問目だけを回答しても、2 問目は返事待ちに残る
+  const first = answerReply(context, {
+    id: a,
+    chatId: id,
+    items: [{ number: 1, messageId: "1", answer: "来週" }],
+  });
+  expect(first.error).toBeNull();
+  expect(first.queuedId).toStartWith("clarification:");
+  expect(replyInbox.list(id).map((i) => i.number)).toEqual([2]);
+
+  // 確認事項からの送信メッセージが履歴に入っても、未回答の 2 問目は残る
+  add(2, "user", first.queuedId);
+  add(3, "assistant");
+  expect(replyInbox.list(id).map((i) => i.number)).toEqual([2]);
+
+  // 残った 2 問目もあとから回答できる
+  const second = answerReply(context, {
+    id,
+    chatId: id,
+    items: [{ number: 2, messageId: "1", answer: "PDF" }],
+  });
+  expect(second.error).toBeNull();
+  expect(replyInbox.list(id)).toEqual([]);
+  const queued = ok(ctx.queue.list(id));
+  expect(queued).toHaveLength(2);
+  expect(queued[0]?.parts).toEqual([
+    { type: "text", text: "1. いつ移行しますか？\n   回答：来週" },
+  ]);
+  expect(queued[1]?.parts).toEqual([
+    { type: "text", text: "1. どの形式で共有しますか？\n   回答：PDF" },
+  ]);
+});
+
+test("別環境・送信済みの回答を拒み、複数回答をまとめて1件で予約する", () => {
   const { ctx, id, create, a, b } = setup();
   const replyInbox = create();
-  replyInbox.register(id, "1", questions);
+  replyInbox.register(id, "1", twoQuestions);
   const context = { ...ctx.context, replyInbox };
   ok(ctx.queue.setPaused(id, true));
   const input = {
     id: a,
     chatId: id,
-    number: 1,
-    messageId: "1",
-    answers: ["来週"],
+    items: [
+      { number: 1, messageId: "1", answer: "来週" },
+      { number: 2, messageId: "1", answer: "PDF" },
+    ],
   };
-  expect(answerReply(context, { ...input, id: b })).toBeTruthy();
-  expect(answerReply(context, { ...input, messageId: "0" })).toBeTruthy();
-  expect(answerReply(context, input)).toBeNull();
-  expect(answerReply(context, input)).toBeTruthy();
+  expect(answerReply(context, { ...input, id: b }).error).toBeTruthy();
+  expect(
+    answerReply(context, {
+      ...input,
+      items: [{ number: 1, messageId: "0", answer: "来週" }],
+    }).error,
+  ).toBeTruthy();
+  expect(answerReply(context, input).error).toBeNull();
+  expect(answerReply(context, input).error).toBeTruthy();
   const queued = ok(ctx.queue.list(id));
   expect(queued).toHaveLength(1);
   expect(queued[0]?.parts).toEqual([
-    { type: "text", text: "1. いつ移行しますか？\n   回答：来週" },
+    {
+      type: "text",
+      text: "1. いつ移行しますか？\n   回答：来週\n\n2. どの形式で共有しますか？\n   回答：PDF",
+    },
   ]);
 });
-test("ツール承認を通常回答で処理しない", () => {
+
+test("ツール承認を通常回答や削除で処理しない", () => {
   const { ctx, id, create, a, pending } = setup();
   const replyInbox = create();
   pending.push({
@@ -160,18 +261,34 @@ test("ツール承認を通常回答で処理しない", () => {
     description: undefined,
   });
   replyInbox.sync(id);
+  expect(replyInbox.dismiss(a, 1, "1")).toBe(false);
   expect(
     answerReply(
       { ...ctx.context, replyInbox },
       {
         id: a,
         chatId: id,
-        number: 1,
-        messageId: "1",
-        approvalId: "tool",
-        answers: ["許可"],
+        items: [{ number: 1, messageId: "1", answer: "許可" }],
       },
-    ),
+    ).error,
   ).toBeTruthy();
   expect(ok(ctx.queue.list(id))).toHaveLength(0);
+});
+
+test("未所属のスレッドでも確認事項を管理でき、CoSの件数には混ぜない", () => {
+  const { ctx, create, a, add } = setup();
+  const replyInbox = create();
+  const unassigned = ok(ctx.chats.createChat({ taskId: null, cwd: "/tmp" })).id;
+  add(0, "user", "u0", unassigned);
+  add(1, "assistant", "u1", unassigned);
+
+  replyInbox.register(unassigned, "u1", twoQuestions);
+  expect(replyInbox.list(unassigned)).toHaveLength(2);
+  expect(replyInbox.list(a)).toEqual([]);
+  expect(replyInbox.counts()).toEqual([]);
+
+  expect(replyInbox.snooze(unassigned, 2, "u1", 60)).toBe(true);
+  expect(replyInbox.list(unassigned)).toHaveLength(1);
+  expect(replyInbox.dismiss(unassigned, 1, "u1")).toBe(true);
+  expect(replyInbox.list(unassigned)).toEqual([]);
 });

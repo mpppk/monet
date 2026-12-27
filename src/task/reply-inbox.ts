@@ -1,13 +1,14 @@
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, like } from "drizzle-orm";
+import { and, desc, eq, gt, like, notLike } from "drizzle-orm";
 import type { ApprovalBroker } from "../chat/approval-broker.ts";
 import {
   ASK_USER_QUESTION_TOOL,
   questionsOf,
 } from "../chat/ask-user-question.ts";
-import type {
-  ClarificationQuestion,
-  ClarificationQuestionExtractor,
+import {
+  type ClarificationQuestion,
+  type ClarificationQuestionExtractor,
+  normalizeInlineMarkdown,
 } from "../chat/clarification-questions.ts";
 import { isCos } from "../chat/cos.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
@@ -21,7 +22,7 @@ import {
   tasks,
 } from "../db/index.ts";
 
-type Item = {
+export type ReplyInboxItem = {
   number: number;
   chatId: string;
   messageId: string;
@@ -30,25 +31,39 @@ type Item = {
   questions: ClarificationQuestion[];
   until: number;
 };
-type State = { next: number; items: Item[] };
+
+type State = {
+  next: number;
+  items: ReplyInboxItem[];
+  /** すでに確認事項を取り込んだ messageId の履歴（chatId ごと）。削除・回答済みの再登録を防ぐ。 */
+  registered?: Record<string, string[]>;
+};
+
 const prefix = "reply-inbox:";
+const chatBucketPrefix = "chat:";
+
 const scope = (db: Db, id: string) => {
   const chat = db.select().from(chats).where(eq(chats.id, id)).get();
-  if (
-    !chat ||
-    chat.archivedAt ||
-    chat.branchArchivedAt ||
-    chat.managesTaskId ||
-    chat.wikiPageId
-  )
-    return;
+  if (!chat || chat.archivedAt || chat.branchArchivedAt) return;
   const task = chat.taskId
     ? db.select().from(tasks).where(eq(tasks.id, chat.taskId)).get()
     : null;
   if (chat.taskId && (!task || task.archivedAt)) return;
-  const env = task ? task.environmentId : chat.environmentId;
-  if (env) return { chat, env, title: chat.title || task?.name || "会話" };
+  const tracksApprovals = !chat.managesTaskId && !chat.wikiPageId;
+  const env = tracksApprovals
+    ? task
+      ? task.environmentId
+      : chat.environmentId
+    : null;
+  return {
+    chat,
+    env,
+    bucket: env ?? `${chatBucketPrefix}${chat.id}`,
+    tracksApprovals,
+    title: chat.title || task?.name || "会話",
+  };
 };
+
 const last = (db: Db, id: string) =>
   db
     .select({ id: messages.id, role: messages.role })
@@ -56,25 +71,64 @@ const last = (db: Db, id: string) =>
     .where(eq(messages.chatId, id))
     .orderBy(desc(messages.seq))
     .get();
+
+const recordRegistered = (state: State, chatId: string, messageId: string) => {
+  if (!state.registered) state.registered = {};
+  const seen = state.registered[chatId] ?? [];
+  if (!seen.includes(messageId)) {
+    state.registered[chatId] = [...seen.slice(-19), messageId];
+  }
+};
+
+/** 以前のバージョンで 1 行に複数質問が入っていた確認事項を、1 問 1 項目に展開する。 */
+const normalizeState = (raw: State): State => {
+  const items: ReplyInboxItem[] = [];
+  const state: State = {
+    next: raw.next,
+    items,
+    ...(raw.registered ? { registered: { ...raw.registered } } : {}),
+  };
+  for (const item of raw.items) {
+    if (!item.approvalId && item.questions.length > 1) {
+      recordRegistered(state, item.chatId, item.messageId);
+      const [first, ...rest] = item.questions;
+      if (first) items.push({ ...item, questions: [first] });
+      for (const question of rest) {
+        items.push({
+          ...item,
+          number: state.next++,
+          questions: [question],
+        });
+      }
+      continue;
+    }
+    items.push(item);
+  }
+  return state;
+};
+
 export const createReplyInbox = (
   db: Db,
   approvals: Pick<ApprovalBroker, "pendingFor">,
 ) => {
-  const read = (tx: Db, env: string): State =>
-    (tx
-      .select()
-      .from(appState)
-      .where(eq(appState.key, prefix + env))
-      .get()?.value as State | undefined) ?? { next: 1, items: [] };
-  const change = <T>(env: string, fn: (state: State, tx: Db) => T) =>
+  const change = <T>(bucket: string, fn: (state: State, tx: Db) => T) =>
     db.transaction(
       (tx) => {
-        const state = read(tx, env);
-        const before = JSON.stringify(state);
+        const stored = tx
+          .select()
+          .from(appState)
+          .where(eq(appState.key, prefix + bucket))
+          .get()?.value as State | undefined;
+        const before = stored ? JSON.stringify(stored) : "";
+        const state = stored ? normalizeState(stored) : { next: 1, items: [] };
         const result = fn(state, tx);
-        if (JSON.stringify(state) !== before) {
+        const after = JSON.stringify(state);
+        if (
+          after !== before &&
+          (stored !== undefined || state.items.length > 0)
+        ) {
           const row = {
-            key: prefix + env,
+            key: prefix + bucket,
             value: state,
             updatedAt: new Date(),
           };
@@ -90,6 +144,7 @@ export const createReplyInbox = (
       },
       { behavior: "immediate" },
     );
+
   const register = (
     id: string,
     messageId: string,
@@ -97,35 +152,46 @@ export const createReplyInbox = (
   ) => {
     const origin = scope(db, id);
     if (!origin || !questions.length) return;
-    change(origin.env, (state, tx) => {
+    change(origin.bucket, (state, tx) => {
       const current = last(tx, id);
       if (
         current?.id !== messageId ||
         current.role !== "assistant" ||
-        scope(tx, id)?.env !== origin.env
+        scope(tx, id)?.bucket !== origin.bucket
       )
         return;
-      if (
-        state.items.some(
-          (i) => i.chatId === id && i.messageId === messageId && !i.approvalId,
-        )
-      )
-        return;
-      state.items = state.items.filter((i) => i.chatId !== id || i.approvalId);
-      state.items.push({
-        number: state.next++,
-        chatId: id,
-        messageId,
-        questions,
-        until: 0,
-      });
+      const seen = state.registered?.[id] ?? [];
+      if (seen.includes(messageId)) return;
+      recordRegistered(state, id, messageId);
+
+      // 未回答のまま残っている質問と同じ文言は二重に登録しない。
+      const existing = new Set(
+        state.items
+          .filter((i) => i.chatId === id && !i.approvalId)
+          .flatMap((i) =>
+            i.questions.map((q) => normalizeInlineMarkdown(q.question)),
+          ),
+      );
+      for (const question of questions) {
+        const normalized = normalizeInlineMarkdown(question.question);
+        if (!normalized || existing.has(normalized)) continue;
+        existing.add(normalized);
+        state.items.push({
+          number: state.next++,
+          chatId: id,
+          messageId,
+          questions: [question],
+          until: 0,
+        });
+      }
     });
   };
+
   // 承認の入力や許可情報はコピーせず、実行中のブローカーだけを正とする。
   const sync = (id: string) => {
     const origin = scope(db, id);
-    if (!origin) return;
-    change(origin.env, (state, tx) => {
+    if (!origin?.tracksApprovals) return;
+    change(origin.bucket, (state, tx) => {
       const pending = approvals.pendingFor(id);
       state.items = state.items.filter(
         (i) =>
@@ -149,13 +215,15 @@ export const createReplyInbox = (
       }
     });
   };
-  const active = (env: string, only?: string, includeSnoozed = false) =>
-    change(env, (state, tx) => {
-      const rows: (Item & { title: string })[] = [];
+
+  const active = (bucket: string, only?: string, includeSnoozed = false) =>
+    change(bucket, (state, tx) => {
+      const rows: (ReplyInboxItem & { title: string })[] = [];
+      const extra: ReplyInboxItem[] = [];
       state.items = state.items.filter((i) => {
         if (only && only !== i.chatId) return true;
         const target = scope(tx, i.chatId);
-        if (target?.env !== env) return false;
+        if (target?.bucket !== bucket) return false;
         if (i.approvalId) {
           if (
             !approvals
@@ -166,17 +234,20 @@ export const createReplyInbox = (
             if (!i.questions.length) return false;
             delete i.approvalId;
             delete i.tool;
+            if (i.questions.length > 1) {
+              const [first, ...rest] = i.questions;
+              if (first) i.questions = [first];
+              for (const q of rest) {
+                extra.push({
+                  ...i,
+                  number: state.next++,
+                  questions: [q],
+                });
+              }
+            }
           }
         }
         if (!i.approvalId) {
-          const latestUser = tx
-            .select({ seq: messages.seq })
-            .from(messages)
-            .where(
-              and(eq(messages.chatId, i.chatId), eq(messages.role, "user")),
-            )
-            .orderBy(desc(messages.seq))
-            .get();
           const source = tx
             .select({ seq: messages.seq })
             .from(messages)
@@ -184,13 +255,32 @@ export const createReplyInbox = (
               and(eq(messages.id, i.messageId), eq(messages.chatId, i.chatId)),
             )
             .get();
-          if (!source || (latestUser && latestUser.seq > source.seq))
-            return false;
+          if (!source) return false;
+          // 確認事項ダイアログからの部分回答（clarification:%）では未回答の質問を消さない。
+          // 利用者が通常のチャット入力で返信したときだけ古い確認事項を取り除く。
+          const manualUserAfter = tx
+            .select({ seq: messages.seq })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.chatId, i.chatId),
+                eq(messages.role, "user"),
+                notLike(messages.id, "clarification:%"),
+                gt(messages.seq, source.seq),
+              ),
+            )
+            .get();
+          if (manualUserAfter) return false;
           if (
             tx
               .select({ id: queuedMessages.id })
               .from(queuedMessages)
-              .where(eq(queuedMessages.chatId, i.chatId))
+              .where(
+                and(
+                  eq(queuedMessages.chatId, i.chatId),
+                  notLike(queuedMessages.id, "clarification:%"),
+                ),
+              )
               .get()
           )
             return true;
@@ -199,14 +289,32 @@ export const createReplyInbox = (
           rows.push({ ...i, title: target.title });
         return true;
       });
+      if (extra.length > 0) {
+        for (const item of extra) {
+          state.items.push(item);
+          const target = scope(tx, item.chatId);
+          if (target && (includeSnoozed || item.until <= Date.now())) {
+            rows.push({ ...item, title: target.title });
+          }
+        }
+      }
+      if (!only && state.registered) {
+        for (const chatId of Object.keys(state.registered)) {
+          if (scope(tx, chatId)?.bucket !== bucket) {
+            delete state.registered[chatId];
+          }
+        }
+      }
       return rows;
     });
+
   const list = (id: string) => {
     const origin = scope(db, id);
     return origin
-      ? active(origin.env, isCos(origin.chat) ? undefined : id)
+      ? active(origin.bucket, isCos(origin.chat) ? undefined : id)
       : [];
   };
+
   return {
     register,
     sync,
@@ -217,15 +325,16 @@ export const createReplyInbox = (
       db
         .select({ key: appState.key })
         .from(appState)
-        .where(like(appState.key, prefix + "%"))
+        .where(like(appState.key, `${prefix}%`))
         .all()
         .flatMap(({ key }) => {
-          const env = key.slice(prefix.length);
-          const items = active(env);
+          const bucket = key.slice(prefix.length);
+          if (bucket.startsWith(chatBucketPrefix)) return [];
+          const items = active(bucket);
           return items.length
             ? [
                 {
-                  env,
+                  env: bucket,
                   count: items.length,
                   expired: items.filter((i) => i.until > 0).map((i) => i.until),
                 },
@@ -244,13 +353,57 @@ export const createReplyInbox = (
         !list(id).some((i) => i.number === number && i.messageId === messageId)
       )
         return false;
-      return change(origin.env, (state) => {
+      return change(origin.bucket, (state) => {
         const item = state.items.find(
           (i) => i.number === number && i.messageId === messageId,
         );
         if (!item) return false;
         item.until = Date.now() + minutes * 60000;
         return true;
+      });
+    },
+    dismiss: (id: string, number: number, messageId: string) => {
+      const origin = scope(db, id);
+      if (
+        !origin ||
+        !list(id).some(
+          (i) =>
+            i.number === number && i.messageId === messageId && !i.approvalId,
+        )
+      )
+        return false;
+      return change(origin.bucket, (state) => {
+        const before = state.items.length;
+        state.items = state.items.filter(
+          (i) =>
+            !(
+              i.number === number &&
+              i.messageId === messageId &&
+              !i.approvalId
+            ),
+        );
+        return state.items.length !== before;
+      });
+    },
+    remove: (
+      id: string,
+      chatId: string,
+      targets: readonly { number: number; messageId: string }[],
+    ) => {
+      const origin = scope(db, id);
+      if (!origin || targets.length === 0) return false;
+      const keys = new Set(targets.map((t) => `${t.number}:${t.messageId}`));
+      return change(origin.bucket, (state) => {
+        const before = state.items.length;
+        state.items = state.items.filter(
+          (i) =>
+            !(
+              i.chatId === chatId &&
+              !i.approvalId &&
+              keys.has(`${i.number}:${i.messageId}`)
+            ),
+        );
+        return state.items.length !== before;
       });
     },
     // 担当を開いていないときも、回答終了時に既存の確認事項抽出を一度だけ実行する。
@@ -261,7 +414,7 @@ export const createReplyInbox = (
     ) => {
       const origin = scope(db, id);
       if (
-        !origin ||
+        !origin?.env ||
         !db
           .select({ id: cosDelegations.id })
           .from(cosDelegations)
