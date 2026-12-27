@@ -111,7 +111,11 @@ monet は cc-manabu を改名したものです（リポジトリも `mpppk/cc-m
 
 ### macOS アプリで外部リンクを横に開く（実験版）
 
-macOS 13 以降で、Xcode Command Line Tools と Bun を用意し、リポジトリのルートで実行します。
+Apple Silicon 搭載の Mac（macOS 13 以降）では、[GitHub Releases](https://github.com/mpppk/monet/releases/latest) の `monet-app-darwin-arm64.zip` を展開し、`monet.app` を「アプリケーション」に移動します。更新時も新しいアプリに入れ替えます。
+
+アドホック署名のみで Apple の公証は受けていません。初回起動がブロックされた場合は、配布元と `checksums.txt` を確認し、信頼できる場合に限り「システム設定 → プライバシーとセキュリティ」から「このまま開く」を選びます。
+
+ソースからビルドする場合は、Xcode Command Line Tools と Bun を用意し、リポジトリのルートで実行します。
 
 ```sh
 bun install --frozen-lockfile

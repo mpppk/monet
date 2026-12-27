@@ -1,0 +1,44 @@
+name: macOS app
+on:
+  pull_request:
+    paths:
+      - "macos/**"
+      - ".github/workflows/macos.yml"
+      - ".github/workflows/cd.yml"
+      - "build-binary.ts"
+      - "src/binary.ts"
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run build:macos
+      - name: Package and verify the extracted app
+        working-directory: dist
+        run: |
+          test "$(uname -m)" = arm64
+          archive=monet-app-darwin-arm64.zip
+          ditto -c -k --keepParent monet.app "$archive"
+          ditto -x -k "$archive" verify
+          codesign --verify --deep --strict verify/monet.app
+          verify/monet.app/Contents/MacOS/monet-server --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-darwin-arm64
+          path: dist/monet-app-darwin-arm64.zip
+          if-no-files-found: error

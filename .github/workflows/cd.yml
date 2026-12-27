@@ -82,8 +82,14 @@ jobs:
           path: dist/${{ matrix.archive }}
           if-no-files-found: error
 
+  macos:
+    needs: check
+    uses: ./.github/workflows/macos.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+
   release:
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
