@@ -13237,7 +13237,7 @@ test("Slack の下書きツールの結果に、宛先・本文と「Slackで開
   await expect(card.locator("[data-slack-draft-message] li")).toHaveText(
     "原因: 設定の漏れ",
   );
-  // 「Slackで開く」は、下書きを作ったスレッドを新しいタブで開く
+  // 「Slackで開く」は、下書きを作ったスレッドの Web リンクを保持する
   const openLink = card.getByRole("link", { name: "Slackで開く" });
   await expect(openLink).toHaveAttribute(
     "href",
