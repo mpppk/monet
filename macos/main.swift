@@ -182,8 +182,14 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     }
 }
 
-let app = NSApplication.shared
-let desktop = Desktop()
-app.delegate = desktop
-app.setActivationPolicy(.regular)
-app.run()
+@main
+struct MonetApp {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let desktop = Desktop()
+        app.delegate = desktop
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(desktop) { app.run() }
+    }
+}
