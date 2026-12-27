@@ -5,6 +5,7 @@
 <header><strong>monet</strong>
 <button type="button" id="link" disabled>リンク</button><button type="button" id="selection" disabled>選択範囲</button><button type="button" id="body" disabled>本文</button>
 <button type="button" id="task" disabled title="monet の回答で選択した文章を新しいタスクの説明に使います">選択からタスク</button>
+<button type="button" id="groups" disabled>タブ</button>
 <button type="button" id="lookup" disabled>関連</button>
 <button type="button" id="settings">接続</button></header>
 <form><label>monet の起動 URL<input type="password" required autocomplete="off" placeholder="http://127.0.0.1:…/#token=…"></label>
@@ -12,6 +13,12 @@
 <button type="submit">接続する</button> <button type="button" id="retry">再試行</button>
 </form>
 <section hidden><label><input type="checkbox" id="auto"> URL を自動照合してバッジに表示</label><div id="hits"></div><button type="button" id="add" disabled>タスクを選択してください</button></section>
+<section id="tabs" hidden>
+<label><input type="checkbox" id="follow"> タスク切り替え時にグループを開く</label>
+<div id="summary"></div>
+<div id="actions"><button type="button" id="join">現在のタブを追加</button> <button type="button" id="focus">表示</button> <button type="button" id="save">保存</button> <button type="button" id="restore">復元</button> <button type="button" id="closeGroup">まとめて閉じる…</button></div>
+<div id="confirmClose" hidden>次のタブを閉じます。入力中の内容は失われることがあります。<ol></ol><button type="button" id="cancel">キャンセル</button> <button type="button" id="closeTabs">閉じる</button></div>
+</section>
 <div role="status"></div>
 <iframe title="monet" referrerpolicy="no-referrer" hidden></iframe>
 </body></html>
