@@ -142,7 +142,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         view.callAsyncJavaScript(
             "window.dispatchEvent(new CustomEvent('monet-desktop', {detail: payload}))",
-            arguments: ["payload": event], in: nil, contentWorld: .page, completionHandler: nil)
+            arguments: ["payload": event], in: nil, in: .page, completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
