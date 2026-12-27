@@ -872,7 +872,18 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           void wikiThreadTitler.onAnswerFinish(event);
           void writePageQa(event);
         },
-        onAnswerSaved: (event) => void notifyAnswer?.(event),
+        onAnswerSaved: (event) => {
+          if (!config.nativeServer) return void notifyAnswer?.(event);
+          if (!notifyAnswer) return;
+          const row = chats.getChat(event.chatId);
+          if (Result.isSuccess(row)) {
+            const { id, title, taskId } = row.value.chat;
+            console.log(
+              "monet:answer=" +
+                JSON.stringify({ id, title, group: taskId ?? id }),
+            );
+          }
+        },
         summarizeSideAnswer: summarizeBranch,
         onAnswerUsage: usageRecorder.recordAnswer,
         onWikiChatCreated: (chat) => wikiThreadTitler.track(chat),

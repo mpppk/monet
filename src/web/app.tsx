@@ -855,7 +855,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       void api.presence
         .claimApprovalNotice({ chatId: chat.id })
         .then(({ notify }) => {
-          if (notify) notifyAwaitingApproval(chat.title);
+          if (notify && !desktop) notifyAwaitingApproval(chat.title);
         })
         .catch(() => {});
     }
@@ -1286,6 +1286,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     if (desktop && chatsLoaded)
       desktop.postMessage({
         kind: "activity",
+        visible: JSON.parse(visibleKey),
         rows: activityRows(chats, JSON.parse(visibleKey)),
         limits,
       });
