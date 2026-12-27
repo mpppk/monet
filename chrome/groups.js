@@ -80,15 +80,33 @@ async function restore(task, origin) {
   if (!urls.length) return message("保存されたページはありません。");
   let group = await find(task);
   const existing = group ? await members(group) : [];
+  const free = await chrome.tabs.query({
+    ...(group ? { windowId: group.windowId } : { currentWindow: true }),
+    pinned: false,
+    groupId: chrome.tabGroups.TAB_GROUP_ID_NONE,
+  });
   const ordered = [];
   for (const step of restorePlan(urls, existing)) {
     let id = step.id;
     if (id === undefined) {
-      const tab = await chrome.tabs.create({
-        url: step.url,
-        active: false,
-        ...(group ? { windowId: group.windowId } : {}),
-      });
+      // 手動でグループを解除した直後も、同じウィンドウの未所属タブを再利用する。
+      const candidate = free.find(
+        (tab) => tab.url === step.url && !tab.pendingUrl && tab.groupId === -1,
+      );
+      const fresh = candidate ? await chrome.tabs.get(candidate.id) : undefined;
+      const tab =
+        fresh &&
+        fresh.groupId === -1 &&
+        !fresh.pinned &&
+        !fresh.pendingUrl &&
+        fresh.url === step.url &&
+        fresh.windowId === candidate.windowId
+          ? fresh
+          : await chrome.tabs.create({
+              url: step.url,
+              active: false,
+              ...(group ? { windowId: group.windowId } : {}),
+            });
       if (group)
         await chrome.tabs.group({ tabIds: [tab.id], groupId: group.id });
       else group = await makeGroup(task, tab);
