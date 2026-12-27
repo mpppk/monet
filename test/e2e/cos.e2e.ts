@@ -21,8 +21,15 @@ test("環境ごとにCoSを開き、別ウィンドウとコマンドパレッ�
       await p.goto(`/#token=${token}`);
       const env = p.getByRole("button", { name, exact: true });
       await expect(env).toBeVisible();
-      if ((await env.getAttribute("aria-expanded")) === "false")
+      if ((await env.getAttribute("aria-expanded")) === "true")
         await env.click();
+      await expect(env).toHaveAttribute("aria-expanded", "false");
+      await p.mouse.move(0, 0);
+      await env.blur();
+      await expect(
+        p.getByRole("button", { name: `環境「${name}」のCoSを開く` }),
+      ).toBeHidden();
+      await env.hover();
       await p
         .getByRole("button", { name: `環境「${name}」のCoSを開く` })
         .click();
@@ -54,6 +61,7 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
   });
   expect(env.ok()).toBe(true);
   await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
   await page
     .getByRole("button", { name: `環境「${name}」のCoSを開く` })
     .click();
@@ -138,6 +146,7 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     });
     expect(env.ok()).toBe(true);
     await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
     await page
       .getByRole("button", { name: `環境「${name}」のCoSを開く` })
       .click();
@@ -180,6 +189,7 @@ test("CoSの返事待ちから担当の承認カードを開き、却下とス�
   });
   expect(env.ok()).toBe(true);
   await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
   const cos = page.getByRole("button", { name: `環境「${name}」のCoSを開く` });
   await cos.click();
   const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
@@ -197,7 +207,8 @@ test("CoSの返事待ちから担当の承認カードを開き、却下とス�
   await expect(inbox).toContainText("納品資料", { timeout: 12000 });
   await start("CI調査");
   await expect(inbox).toContainText("承認待ち", { timeout: 12000 });
-  await expect(cos).toContainText("返事待ち 2件", { timeout: 12000 });
+  const badge = page.getByRole("img", { name: /CoSの返事待ち/ });
+  await expect(badge).toHaveText("2", { timeout: 12000 });
   await inbox.getByRole("button", { name: "承認カードを開く" }).click();
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   const card = side.getByRole("region", { name: "ツール実行の承認" });
@@ -206,7 +217,7 @@ test("CoSの返事待ちから担当の承認カードを開き、却下とス�
   await card.getByRole("button", { name: "拒否する" }).click();
   await expect(inbox).not.toContainText("承認待ち", { timeout: 10000 });
   await inbox.getByRole("button", { name: "1時間スヌーズ" }).click();
-  await expect(cos).not.toContainText("返事待ち", { timeout: 10000 });
+  await expect(badge).toHaveCount(0, { timeout: 10000 });
   await page.reload();
   await expect(
     page.getByRole("region", { name: "CoSの推奨アクション" }),
@@ -225,6 +236,7 @@ test("2件の返事待ちの一方に担当で直接回答し、CoSから残り�
   });
   expect(env.ok()).toBe(true);
   await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
   await page
     .getByRole("button", { name: `環境「${name}」のCoSを開く` })
     .click();
@@ -319,6 +331,7 @@ test("選んだ提案だけを自動委任し、再読込後も重複しない�
   });
   expect(env.ok()).toBe(true);
   await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
   await page
     .getByRole("button", { name: "環境「" + name + "」のCoSを開く" })
     .click();
