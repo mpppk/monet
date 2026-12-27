@@ -328,3 +328,20 @@ test("移行: 既存のタスクはそれぞれ同じ ID・名前の Wiki を持
       .get(),
   ).toEqual({ task_id: "p1", wiki_page_id: null });
 });
+
+test("Chrome の逆引きでは共有ノートを一度だけ返し、似た URL は除外する", () => {
+  const task = unwrap(tasks.createTask({ name: "調査" }));
+  const url = new URL("https://example.org/issues/12");
+  const wikiId = wikiIdOf(task);
+  for (const suffix of ["", "3"]) {
+    unwrap(
+      wiki.createPage({
+        wikiId,
+        title: "課題" + suffix,
+        aliases: [],
+        body: `[出典](${url.href}${suffix})`,
+      }),
+    );
+  }
+  expect(unwrap(search.related(url)).map((hit) => hit.label)).toEqual(["課題"]);
+});

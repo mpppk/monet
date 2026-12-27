@@ -44,6 +44,7 @@ import { type AgentDefaults, agentDefaultsOf } from "../chat/chat-defaults.ts";
 import type { ChatUIMessage } from "../chat/chat-service.ts";
 import { isCos } from "../chat/cos.ts";
 import { isLoopbackHost } from "../chrome-link.ts";
+import { matchesPage, type RelatedHit } from "../chrome-related.ts";
 import type { TaskWikiMode } from "../db/schema.ts";
 import type {
   ChatDto,
@@ -107,6 +108,7 @@ import {
   ChatDefaultsContext,
   useChatDefaultsState,
 } from "./lib/chat-defaults.ts";
+import { listenPanel, notifyPanel } from "./lib/chrome-panel.ts";
 import { currentColumnWidthAdjustment } from "./lib/column-widths.ts";
 import {
   chatDraftIds,
@@ -1096,6 +1098,54 @@ export const App = ({ api }: { api: ApiClient }) => {
         : null;
 
   const task = tasks?.find((p) => p.id === taskId);
+  useEffect(() => {
+    if (window.parent === window) return;
+    const selected = task
+      ? { id: task.id, name: task.name, status: task.status }
+      : null;
+    const update = () =>
+      notifyPanel({ type: "monet:selected", task: selected });
+    update();
+    return listenPanel((data) => {
+      if (data.type === "monet:current") update();
+      if (data.type === "monet:open") {
+        const hit = data.hit as RelatedHit;
+        if (hit.kind === "chat") openSearchHit(hit.id, hit.messageId);
+        if (hit.kind === "task") navigate(pathForTask(hit.id));
+        if (hit.kind === "wiki" && hit.taskId)
+          navigate(pathForWiki(hit.taskId, hit.id, hit.environment));
+      }
+      if (
+        data.type === "monet:add-link" &&
+        task &&
+        data.taskId === task.id &&
+        typeof data.url === "string"
+      ) {
+        const url = data.url;
+        const add = async () => {
+          const target = new URL(url);
+          const links = await api.links.list({ taskId: task.id });
+          if (!links.some((link) => matchesPage(target, link.url)))
+            await api.links.create({
+              taskId: task.id,
+              url,
+              label: String(data.title || target.hostname).slice(0, 100),
+              description: "",
+            });
+          window.dispatchEvent(
+            new CustomEvent("monet:links-updated", { detail: task.id }),
+          );
+          notifyPanel({ type: "monet:added" });
+        };
+        void add().catch(() =>
+          notifyPanel({
+            type: "monet:notice",
+            message: "関連リンクを追加できませんでした。",
+          }),
+        );
+      }
+    });
+  }, [api, task, navigate, openSearchHit]);
   /** 開いているタスクのスレッド（タスク概要に出す）。 */
   const taskGroups = useMemo(
     () =>

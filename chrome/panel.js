@@ -40,7 +40,7 @@ window.addEventListener("message", async (event) => {
       ? ""
       : "接続できません。最新の起動 URL を入力してください。";
     if (data.ok) {
-      $("input").value = "";
+      $("input[type=password]").value = "";
       await chrome.storage.session.set({ launchUrl: frame.src });
     }
   }
@@ -48,14 +48,14 @@ window.addEventListener("message", async (event) => {
 });
 async function retry() {
   const { launchUrl } = await chrome.storage.session.get("launchUrl");
-  connect($("input").value || launchUrl || "");
+  connect($("input[type=password]").value || launchUrl || "");
 }
 $("#settings").onclick = () => {
   form.hidden = !form.hidden;
 };
 form.onsubmit = (e) => {
   e.preventDefault();
-  connect($("input").value);
+  connect($("input[type=password]").value);
 };
 $("#retry").onclick = retry;
 function send(data) {
@@ -124,3 +124,116 @@ for (const mode of ["link", "selection", "body"])
     });
 const saved = await chrome.storage.session.get("launchUrl");
 if (saved.launchUrl) connect(saved.launchUrl);
+
+import { related } from "./related.js";
+
+const section = $("section"),
+  hits = $("#hits"),
+  add = $("#add"),
+  auto = $("#auto");
+let selected,
+  active,
+  results,
+  request = 0;
+function updateAdd() {
+  const exists = results?.some(
+    (hit) => hit.kind === "task" && hit.id === selected?.id,
+  );
+  add.disabled = !active || !selected || !!exists || !results;
+  add.textContent = selected
+    ? `「${selected.name}」に${exists ? "登録済み" : "追加"}`
+    : "monet でタスクを選択してください";
+}
+async function refresh() {
+  const id = ++request;
+  active = undefined;
+  results = undefined;
+  hits.textContent = "";
+  updateAdd();
+  if (section.hidden) return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (id !== request) return;
+  if (
+    !tab?.url ||
+    !/^https?:\/\//.test(tab.url) ||
+    new URL(tab.url).origin === origin
+  ) {
+    hits.textContent = "Web ページを開いてください。";
+    return;
+  }
+  hits.textContent = "照合中…";
+  const found = await related(tab.url).catch(() => null);
+  if (id !== request) return;
+  if (!found) {
+    hits.textContent = "接続を確認して再試行してください。";
+    return;
+  }
+  active = tab;
+  results = found;
+  hits.textContent = found.length ? "" : "関連する記録はありません。";
+  for (const [kind, label] of Object.entries({
+    task: "タスク",
+    chat: "会話",
+    wiki: "ノート",
+  })) {
+    const matches = found.filter((hit) => hit.kind === kind);
+    if (!matches.length) continue;
+    hits.append(label);
+    for (const hit of matches) {
+      const button = document.createElement("button");
+      button.textContent = matches.some(
+        (other) => other !== hit && other.label === hit.label,
+      )
+        ? `${hit.label} · ${hit.id.slice(0, 8)}`
+        : hit.label;
+      button.onclick = () => {
+        send({ type: "monet:open", hit });
+        section.hidden = true;
+      };
+      hits.append(button);
+    }
+  }
+  updateAdd();
+}
+$("#lookup").onclick = () => {
+  section.hidden = !section.hidden;
+  send({ type: "monet:current" });
+  void refresh();
+};
+auto.checked = !!(await chrome.storage.local.get("auto")).auto;
+auto.onchange = () => chrome.storage.local.set({ auto: auto.checked });
+chrome.tabs.onActivated.addListener(refresh);
+chrome.tabs.onUpdated.addListener((id, info, tab) => {
+  if (info.url && tab.active) void refresh();
+});
+add.onclick = async () => {
+  const tab = active,
+    task = selected;
+  add.disabled = true;
+  const [now] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (
+    !tab ||
+    !task ||
+    now?.url !== tab.url ||
+    now?.id !== tab.id ||
+    task !== selected
+  )
+    return refresh();
+  send({
+    type: "monet:add-link",
+    taskId: task.id,
+    url: tab.url,
+    title: tab.title,
+  });
+};
+window.addEventListener("message", (event) => {
+  if (event.source !== frame.contentWindow || event.origin !== origin) return;
+  if (event.data?.type === "monet:selected") {
+    selected = event.data.task;
+    updateAdd();
+  }
+  if (event.data?.type === "monet:added") {
+    void chrome.storage.session.set({ refresh: Date.now() });
+    void refresh();
+  }
+});

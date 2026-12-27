@@ -1,5 +1,10 @@
 import { Result } from "@praha/byethrow";
 import { type SQL, sql } from "drizzle-orm";
+import {
+  matchesPage,
+  mentionsPage,
+  type RelatedHit,
+} from "../chrome-related.ts";
 import { SEARCH_KINDS, type SearchFilters } from "../search/filters.ts";
 import { slackMessageKey } from "../search/slack-permalink.ts";
 import { DatabaseError } from "./chat-repository.ts";
@@ -72,6 +77,95 @@ const SECTION_LIMIT = 50;
 
 /** 保存した会話・タスク・ノートの検索（#115, #365）。 */
 export const createSearchRepository = (db: Db) => ({
+  related: (target: URL) =>
+    Result.try({
+      try: () => {
+        const hits: RelatedHit[] = [];
+        const domain = target.hostname;
+        const tasks = db.all<{ id: string; name: string; url: string }>(
+          sql`SELECT t.id,t.name,l.url FROM task_links l JOIN tasks t ON t.id=l.task_id WHERE instr(lower(l.url),${domain})>0`,
+        );
+        const seen = new Set<string>();
+        for (const task of tasks)
+          if (!seen.has(task.id) && matchesPage(target, task.url)) {
+            seen.add(task.id);
+            hits.push({ kind: "task", id: task.id, label: task.name });
+          }
+        const messages = db.all<{
+          id: string;
+          title: string;
+          messageId: string;
+          parts: string;
+          sources: string | null;
+        }>(sql`
+ SELECT c.id,c.title,m.id AS messageId,m.parts,
+ json_extract(m.metadata,'$.citations.sources') AS sources FROM messages m JOIN chats c ON c.id=m.chat_id
+ WHERE c.manages_task_id IS NULL AND m.role IN ('user','assistant') AND (instr(lower(m.parts),${domain})>0 OR instr(lower(m.metadata),${domain})>0)
+ AND (c.inherited_count=0 OR (SELECT count(*) FROM messages prev WHERE prev.chat_id=c.id AND prev.seq<m.seq)>=c.inherited_count)
+ ORDER BY m.created_at DESC`);
+        const chats = new Set<string>();
+        for (const row of messages) {
+          if (chats.has(row.id)) continue;
+          const parts: {
+            type: string;
+            text?: string;
+            url?: string;
+            data?: { text?: string; url?: string };
+          }[] = JSON.parse(row.parts);
+          if (row.sources) {
+            const sources: { url: string }[] = JSON.parse(row.sources);
+            for (const source of sources)
+              parts.push({ type: "source-url", url: source.url });
+          }
+          for (const part of parts) {
+            const value =
+              part.type === "text"
+                ? part.text
+                : part.type === "source-url"
+                  ? part.url
+                  : part.type === "data-quote"
+                    ? part.data?.text
+                    : undefined;
+            if (!value || !mentionsPage(target, value)) continue;
+            hits.push({
+              kind: "chat",
+              id: row.id,
+              messageId: row.messageId,
+              label: row.title || value.slice(0, 80),
+            });
+            chats.add(row.id);
+            break;
+          }
+        }
+        const pages = db.all<{
+          id: string;
+          title: string;
+          body: string;
+          taskId: string;
+          environment: number;
+        }>(sql`
+ SELECT p.id,p.title,p.body,t.id AS taskId, t.wiki_mode='both' AND t.wiki_id=p.wiki_id AS environment
+ FROM wiki_pages p JOIN wikis w ON w.id=p.wiki_id JOIN tasks t ON
+ (t.task_wiki_id=p.wiki_id AND t.wiki_mode IN ('both','task')) OR
+ (t.wiki_id=p.wiki_id AND t.wiki_mode IN ('environment','both') AND w.task_private=0)
+ WHERE w.scope='wiki' AND p.merged_into_page_id IS NULL AND instr(lower(p.body),${domain})>0
+ ORDER BY t.archived_at IS NULL DESC,t.updated_at DESC`);
+        const notes = new Set<string>();
+        for (const page of pages)
+          if (!notes.has(page.id) && mentionsPage(target, page.body)) {
+            notes.add(page.id);
+            hits.push({
+              kind: "wiki",
+              id: page.id,
+              label: page.title,
+              taskId: page.taskId,
+              environment: !!page.environment,
+            });
+          }
+        return hits;
+      },
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
   /**
    * 会話タイトルと、発言のテキストを部分一致で探す（英字の大文字・小文字は区別しない）。
    * 分岐した会話が引き継いだ発言（分岐元の写し）は除く。発言は新しい順。

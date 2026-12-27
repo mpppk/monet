@@ -1,5 +1,5 @@
 // chrome/manifest.json の公開鍵から決まる固定 ID。通常の Web ページからは受け取らない。
-const extension = "chrome-extension://hgkapcnibfkhbagjhfdlepoogpgkngdj";
+import { extensionOrigin as extension } from "../../chrome-related.ts";
 export function notifyPanel(data: unknown) {
   if (window.parent !== window) window.parent.postMessage(data, extension);
 }
