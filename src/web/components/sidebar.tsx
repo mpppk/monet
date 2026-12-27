@@ -1012,7 +1012,7 @@ export const Sidebar = ({
   const [expanded, setExpanded] = useState<Expanded>(loadExpanded);
   // 絞り込みをやめたら、次の絞り込みでは当てはまるタスクをまた開いて出す（#382）。
   useEffect(() => {
-    if (threadFiltering) return;
+    if (!filterReady || threadFiltering) return;
     setExpanded((current) => {
       const keys = Object.keys(current).filter((key) =>
         key.startsWith(FILTER_COLLAPSED_PREFIX),
@@ -1023,7 +1023,7 @@ export const Sidebar = ({
       saveExpanded(next);
       return next;
     });
-  }, [threadFiltering]);
+  }, [filterReady, threadFiltering]);
   /** 絞り込みに当てはまるスレッド（スレッドの行を単位にする）。 */
   const evaluationNowMs = Math.max(now, Date.now());
   const evaluationNow = new Date(evaluationNowMs);
