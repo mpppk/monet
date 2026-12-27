@@ -414,11 +414,13 @@ const threadIndent = (level: number, extra = 0): string =>
 
 /** 行の右端に出す操作（ホバー・フォーカス中だけ表示）。 */
 const RowAction = ({
+  current,
   label,
   title,
   onClick,
   children,
 }: {
+  current?: boolean;
   label: string;
   title?: string;
   onClick: () => void;
@@ -429,6 +431,7 @@ const RowAction = ({
     size="icon"
     className="size-6"
     aria-label={label}
+    aria-current={current ? "page" : undefined}
     title={title ?? label}
     onClick={onClick}
   >
@@ -2077,6 +2080,8 @@ export const Sidebar = ({
                   if (filtering && members.length === 0) {
                     return null;
                   }
+                  const cosSelected = selectedId === cosChatId(environment.id);
+                  const replyCount = replyCounts.get(environment.id) ?? 0;
                   return (
                     <li
                       key={environment.id}
@@ -2088,9 +2093,31 @@ export const Sidebar = ({
                         onToggle={() => toggleInView(key)}
                         icon={<Boxes aria-hidden />}
                         label={environment.name}
-                        selected={openWikiEnvironmentId === environment.id}
+                        selected={
+                          cosSelected ||
+                          openWikiEnvironmentId === environment.id
+                        }
+                        trailing={
+                          replyCount > 0 && (
+                            <span
+                              role="img"
+                              aria-label={`CoSの返事待ち ${replyCount}件`}
+                              title={`CoSの返事待ち ${replyCount}件`}
+                              className="min-w-5 shrink-0 rounded-full bg-primary px-1.5 text-center text-primary-foreground text-xs leading-5"
+                            >
+                              {replyCount}
+                            </span>
+                          )
+                        }
                         actions={
                           <>
+                            <RowAction
+                              label={`環境「${environment.name}」のCoSを開く`}
+                              current={cosSelected}
+                              onClick={() => onOpenCos(environment.id)}
+                            >
+                              <MessagesSquare className="size-3.5" />
+                            </RowAction>
                             {first !== undefined &&
                               environment.wikiId !== null && (
                                 <RowAction
@@ -2145,30 +2172,6 @@ export const Sidebar = ({
                           </>
                         }
                       />
-                      {open && (
-                        <button
-                          type="button"
-                          aria-label={`環境「${environment.name}」のCoSを開く`}
-                          aria-current={
-                            selectedId === cosChatId(environment.id)
-                              ? "page"
-                              : undefined
-                          }
-                          className="flex w-full items-center gap-1.5 rounded-md py-1 pl-9 text-sm hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium"
-                          onClick={() => onOpenCos(environment.id)}
-                        >
-                          <MessagesSquare
-                            aria-hidden
-                            className="size-4 text-muted-foreground"
-                          />
-                          CoS
-                          {replyCounts.get(environment.id) && (
-                            <span className="rounded bg-muted px-1.5 text-xs">
-                              返事待ち {replyCounts.get(environment.id)}件
-                            </span>
-                          )}
-                        </button>
-                      )}
                       {open &&
                         (members.length === 0 ? (
                           <p
