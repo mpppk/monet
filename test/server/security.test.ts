@@ -209,3 +209,18 @@ describe("承認", () => {
     expect(response.status).toBe(404);
   });
 });
+
+test("拡張からの URL 照合は専用 Origin と Bearer の両方が必要", async () => {
+  const origin = "chrome-extension://hgkapcnibfkhbagjhfdlepoogpgkngdj";
+  const request = (headers: Record<string, string>) =>
+    fetch(base + "/chrome/related", {
+      method: "POST",
+      headers,
+      body: "https://example.org/",
+    });
+  expect((await request({ origin })).status).toBe(403);
+  expect(
+    (await request({ ...auth, origin: "https://example.org" })).status,
+  ).toBe(403);
+  expect(await (await request({ ...auth, origin })).json()).toEqual([]);
+});

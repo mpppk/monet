@@ -60,3 +60,23 @@ iframe {
   width: 100%;
   min-height: 0;
 }
+section {
+  padding: 10px;
+  max-height: 35vh;
+  overflow: auto;
+  border-bottom: 1px solid #8885;
+}
+#auto {
+  display: inline;
+  width: auto;
+}
+#hits button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+#hits {
+  margin: 6px 0;
+}

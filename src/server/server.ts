@@ -2,11 +2,14 @@ import type { Database } from "bun:sqlite";
 import { RPCHandler } from "@orpc/server/fetch";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
+import { chromeLinkUrl } from "../chrome-link.ts";
+import { extensionOrigin } from "../chrome-related.ts";
 import type { Router, RouterContext } from "../router.ts";
 import {
   accessErrorResponse,
   buildSessionCookie,
   checkApiRequest,
+  checkHost,
   checkLocalRequest,
   checkToken,
   hasValidSessionCookie,
@@ -92,6 +95,26 @@ export const startServer = (
             : {}),
           routes: {
             ...pwaRoutes,
+            "/chrome/related": async (request) => {
+              // 拡張専用の読み取り。通常の RPC の Origin 検証と Cookie の扱いは変更しない。
+              if (
+                request.method !== "POST" ||
+                request.headers.get("origin") !== extensionOrigin ||
+                !options.token ||
+                Result.isFailure(checkHost(request, actualPort)) ||
+                Result.isFailure(checkToken(request, options.token))
+              )
+                return new Response(null, { status: 403 });
+              const input = await request.text();
+              const url = input.length <= 8192 ? chromeLinkUrl(input) : null;
+              if (!url) return new Response(null, { status: 400 });
+              const hits = localContext.search.related(url);
+              if (Result.isFailure(hits))
+                return new Response(null, { status: 500 });
+              return Response.json(hits.value, {
+                headers: { "cache-control": "no-store" },
+              });
+            },
             "/orpc/*": async (request) => {
               const access = checkApiRequest(request, {
                 port: actualPort,
