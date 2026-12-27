@@ -1108,3 +1108,13 @@ const started = startServer({
 if (Result.isFailure(started)) throw started.error;
 autoBackup.begin();
 console.log(`e2e server: ${started.value.url}`);
+
+if (process.env.E2E_NO_AUTH !== "1") {
+  process.stdin.on("data", (data) => {
+    if (data.toString().trim() !== "reset-filter") return;
+    opened.value.sqlite.run(
+      "DELETE FROM app_state WHERE key = 'thread_filter'",
+    );
+    console.log("filter reset");
+  });
+}

@@ -35,7 +35,7 @@ const loadDecisions = (): Map<string, Decision> => {
 export const useTaskSnoozeNotices = (
   tasks: readonly TaskDto[],
   ready: boolean,
-  filter: FilterGroup,
+  filter: FilterGroup | undefined,
   wasRevealed: (
     task: TaskDto,
     expiry: SnoozeExpiry,
@@ -44,12 +44,14 @@ export const useTaskSnoozeNotices = (
 ): ReadonlySet<string> => {
   const [decisions, setDecisions] = useState(loadDecisions);
   // 起動時に選ばれていた絞り込みは、画面を閉じていた間の満了にも使う。
-  const filters = useRef([{ since: -Infinity, filter }]);
+  const filters = useRef<{ since: number; filter: FilterGroup }[]>([]);
 
   useLayoutEffect(() => {
+    if (!filter) return;
     const history = filters.current;
     const last = history.at(-1);
-    if (last !== undefined && !sameFilter(last.filter, filter)) {
+    if (!last) history.push({ since: -Infinity, filter });
+    else if (!sameFilter(last.filter, filter)) {
       history.push({ since: Date.now(), filter });
     }
     if (!ready) return;

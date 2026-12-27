@@ -1,5 +1,5 @@
 import type { ChatDto, TaskDto } from "../../src/router.ts";
-import { expect, type Page, test } from "./fixtures.ts";
+import { expect, type Page, storedFilter, test } from "./fixtures.ts";
 
 const TOKEN = "e2e-token";
 
@@ -137,9 +137,10 @@ test("最終更新が直近N時間以内のフィルタで絞り込み・保存�
     .getByRole("textbox", { name: "絞り込みの名前" })
     .fill("直近12時間");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
-  const savedRaw = await page.evaluate(() =>
-    localStorage.getItem("monet.threadFilter"),
-  );
+  await expect
+    .poll(async () => (await storedFilter(page))?.saved[0]?.name)
+    .toBe("直近12時間");
+  const savedRaw = JSON.stringify(await storedFilter(page));
   expect(savedRaw).toContain('"operator":"withinHours"');
   expect(savedRaw).toContain('"value":"12"');
 

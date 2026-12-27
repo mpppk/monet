@@ -36,6 +36,7 @@ import {
 import {
   type FormEvent,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -76,11 +77,12 @@ import {
   fieldsOf,
   isDefaultFilterState,
   isEmptyFilter,
-  loadFilterState,
+  legacyFilterState,
   nextWithinHoursExpiry,
+  parseFilterState,
   sameFilter,
   sameFilterState,
-  saveFilterState,
+  sanitizeFilterState,
   selectedGroupExceptions,
   showsTaskWithoutThreads,
   showsThread,
@@ -820,41 +822,71 @@ export const Sidebar = ({
    * 絞り込み（#256）。環境・タスクの進捗・スレッドの状態・アーカイブを AND／OR で組み合わせる。
    * 以前の進捗の絞り込み（#195）は、そのどれかに当てはまる条件として引き継ぐ。
    */
-  const [filterState, setFilterState] = useState<FilterState>(loadFilterState);
-  const changeFilter = (next: FilterState) => {
-    setFilterState(next);
-    saveFilterState(next);
-  };
+  const [filterState, setFilterState] = useState<FilterState>(() =>
+    parseFilterState(null, null),
+  );
+  const [filterReady, setFilterReady] = useState(false);
+  const [filterError, setFilterError] = useState<string>();
+  const writes = useRef(Promise.resolve());
+  useEffect(() => {
+    let cancelled = false;
+    const legacy = legacyFilterState();
+    api.preferences
+      .threadFilter({ legacy })
+      .then((state) => {
+        if (cancelled) return;
+        if (state) setFilterState(state);
+        setFilterReady(true);
+      })
+      .catch(() => {
+        if (!cancelled)
+          setFilterError(
+            "フィルタを読み込めませんでした。再読み込みしてください。",
+          );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+  const changeFilter = useCallback(
+    (next: FilterState) => {
+      setFilterState(next);
+      // 入力中も一覧には即時反映し、DB への書き込みだけを直列化する。
+      writes.current = writes.current
+        .then(() =>
+          api.preferences.setThreadFilter({ state: sanitizeFilterState(next) }),
+        )
+        .then(() => setFilterError(undefined))
+        .catch(() => setFilterError("フィルタを保存できませんでした。"));
+    },
+    [api],
+  );
   // コマンドパレットからの保存済みの絞り込みの切り替え（#439）。フィルタパネルと同じ処理で適用する
   const filterStateRef = useRef(filterState);
   filterStateRef.current = filterState;
   useEffect(
     () =>
-      registerSavedFilterSwitch(() => {
-        const state = filterStateRef.current;
-        const applied = state.saved.find((item) => item.id === state.appliedId);
-        return {
-          saved: state.saved.map(({ id, name }) => ({ id, name })),
-          appliedId: applied?.id,
-          modified: applied !== undefined && !sameFilterState(applied, state),
-          isDefault: isDefaultFilterState(state),
-          grouping: state.grouping,
-          apply: (id) =>
-            setFilterState((prev) => {
-              const next = applySavedFilter(prev, id);
-              saveFilterState(next);
-              return next;
-            }),
-          // まとめ方だけを変える（#537）。ほかの変更と同じく、未保存の変更として扱う
-          setGrouping: (grouping) =>
-            setFilterState((prev) => {
-              const next = { ...prev, grouping };
-              saveFilterState(next);
-              return next;
-            }),
-        };
-      }),
-    [],
+      filterReady
+        ? registerSavedFilterSwitch(() => {
+            const state = filterStateRef.current;
+            const applied = state.saved.find(
+              (item) => item.id === state.appliedId,
+            );
+            return {
+              saved: state.saved.map(({ id, name }) => ({ id, name })),
+              appliedId: applied?.id,
+              modified:
+                applied !== undefined && !sameFilterState(applied, state),
+              isDefault: isDefaultFilterState(state),
+              grouping: state.grouping,
+              apply: (id) =>
+                changeFilter(applySavedFilter(filterStateRef.current, id)),
+              setGrouping: (grouping) =>
+                changeFilter({ ...filterStateRef.current, grouping }),
+            };
+          })
+        : undefined,
+    [changeFilter, filterReady],
   );
   const filter = filterState.current;
   const filterFields = fieldsOf(filter);
@@ -1180,7 +1212,7 @@ export const Sidebar = ({
   const snoozeNotices = useTaskSnoozeNotices(
     tasks,
     snoozeNoticesReady,
-    filter,
+    filterReady ? filter : undefined,
     wasRevealed,
   );
   /**
@@ -1833,11 +1865,13 @@ export const Sidebar = ({
           >
             <Search />
           </Button>
-          <ThreadFilterPanel
-            state={filterState}
-            environments={environments}
-            onChange={changeFilter}
-          />
+          {filterReady && (
+            <ThreadFilterPanel
+              state={filterState}
+              environments={environments}
+              onChange={changeFilter}
+            />
+          )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {/* biome-ignore lint/a11y/useSemanticElements: 左ペインの表示を切り替えるボタン群 */}
@@ -1989,6 +2023,11 @@ export const Sidebar = ({
             className="flex-1 overflow-y-auto px-2 pb-2"
             aria-label="スレッド一覧"
           >
+            {filterError && (
+              <p role="alert" className="py-1 text-destructive text-xs">
+                {filterError}
+              </p>
+            )}
             {actionError !== undefined && (
               <p role="alert" className="py-1 text-destructive text-xs">
                 {actionError}

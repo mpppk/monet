@@ -1,7 +1,13 @@
 import path from "node:path";
 import { version } from "../../src/version.ts";
 import { CODEX_WRITER_FIXTURE_MODEL } from "../helpers/codex-writer-fixture.ts";
-import { expect, type Locator, type Page, test } from "./fixtures.ts";
+import {
+  expect,
+  type Locator,
+  type Page,
+  storedFilter,
+  test,
+} from "./fixtures.ts";
 
 const TOKEN = "e2e-token";
 
@@ -1633,16 +1639,9 @@ const setGrouping = async (
   await expect(page.getByRole("dialog", { name: "絞り込み" })).toHaveCount(0);
 };
 
-/** 適用中のまとめ方（ブラウザに保存した絞り込みの状態から読む。#537）。 */
-const currentGrouping = (page: Page) =>
-  page.evaluate(
-    () =>
-      (
-        JSON.parse(localStorage.getItem("monet.threadFilter") ?? "{}") as {
-          grouping?: string;
-        }
-      ).grouping ?? "environment",
-  );
+/** 適用中のまとめ方（DB に保存した絞り込みの状態から読む。#537）。 */
+const currentGrouping = async (page: Page) =>
+  (await storedFilter(page))?.grouping ?? "environment";
 
 /** 絞り込み（#256）に条件を足す。button は「条件を追加」か「グループに条件を追加」。 */
 const addFilterRule = async (
@@ -4817,9 +4816,7 @@ test("タスクの開始日時を設定・解除でき、開始日時の順に�
   await page.reload();
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await expect(ours).toHaveCount(2);
-  const stored = await page.evaluate(() =>
-    localStorage.getItem("monet.threadFilter"),
-  );
+  const stored = JSON.stringify(await storedFilter(page));
   expect(stored).toContain('"field":"startAt"');
   expect(stored).toContain('"value":"today"');
   await openFilterForm(page);
@@ -15014,9 +15011,7 @@ test("選択中のタスク・スレッドだけをフィルタ外でも一時�
   await page.keyboard.press("Escape");
   await expect(taskRow(page, matching)).toBeVisible();
   await expect(taskRow(page, excluded)).toHaveCount(0);
-  const before = await page.evaluate(() =>
-    localStorage.getItem("monet.threadFilter"),
-  );
+  const before = await storedFilter(page);
   const tree = sidebarTree(page);
   const selectedThread = tree.getByRole("button", { name: "1052開くスレッド" });
 
@@ -15041,9 +15036,7 @@ test("選択中のタスク・スレッドだけをフィルタ外でも一時�
     body: await page.screenshot(),
     contentType: "image/png",
   });
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem("monet.threadFilter")))
-    .toBe(before);
+  expect(await storedFilter(page)).toEqual(before);
 
   // フィルタ変更・まとめ方変更でも表示し、選択を移すと元の結果に戻る。
   await setGrouping(page, "タグごと");

@@ -1,5 +1,11 @@
 import type { TaskDto } from "../../src/router.ts";
-import { expect, type Locator, type Page, test } from "./fixtures.ts";
+import {
+  expect,
+  type Locator,
+  type Page,
+  storedFilter,
+  test,
+} from "./fixtures.ts";
 
 const token = "e2e-token";
 const post = async <T>(
@@ -194,10 +200,11 @@ const prepare = async (page: Page, createTasks: boolean) => {
   const moving = dialog.locator('[data-filter-rule="moving"]');
   const child = dialog.locator('[data-filter-group-id="group"]');
   const empty = dialog.locator('[data-filter-group-id="empty"]');
-  const readSaved = () =>
-    page.evaluate(() =>
-      JSON.parse(localStorage.getItem("monet.threadFilter") ?? "{}"),
-    );
+  const readSaved = async () => {
+    const state = await storedFilter(page);
+    if (!state) throw new Error("フィルタ未保存");
+    return state;
+  };
   return { dialog, moving, child, empty, readSaved, rowOne, rowTwo };
 };
 
