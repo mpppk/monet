@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 @MainActor
-final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     let server = Process()
     let window = NSWindow(contentRect: NSMakeRect(0, 0, 1440, 900),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -13,6 +13,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     let address = NSTextField(labelWithString: "")
     private var statusItem: NSStatusItem?
     private var activeCount = 0
+    private var chatView: WKWebView?
+    private var ready = false
+    private var pending: [[String: Any]] = []
     var origin: URL?
     var observation: NSKeyValueObservation?
 
@@ -57,7 +60,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let config = WKWebViewConfiguration()
         config.applicationNameForUserAgent = "MonetDesktop/1"
         config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(self, name: "monet")
         let chat = WKWebView(frame: split.bounds, configuration: config)
+        chatView = chat
         chat.navigationDelegate = self
         chat.uiDelegate = self
         split.addArrangedSubview(chat)
@@ -118,6 +123,49 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 }
             }
         } catch { fail(error.localizedDescription) }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.last, url.scheme == "monet" else { return }
+        openLink(url.absoluteString)
+    }
+
+    func openLink(_ link: String) {
+        if chatView != nil { showMainWindow() }
+        sendToChat(["kind": "link", "url": link])
+    }
+
+    func sendToChat(_ event: [String: Any]) {
+        guard ready, let view = chatView, let url = view.url, isMonet(url) else {
+            pending.append(event)
+            return
+        }
+        view.callAsyncJavaScript(
+            "window.dispatchEvent(new CustomEvent('monet-desktop', {detail: payload}))",
+            arguments: ["payload": event], in: nil, contentWorld: .page, completionHandler: nil)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if webView === chatView { ready = false }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.webView === chatView, message.frameInfo.isMainFrame,
+              let url = message.frameInfo.request.url, isMonet(url),
+              let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        switch kind {
+        case "ready":
+            ready = true
+            let events = pending
+            pending.removeAll()
+            events.forEach { sendToChat($0) }
+        case "copy":
+            guard let value = body["url"] as? String, value.hasPrefix("monet://") else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(value, forType: .string)
+        default: break
+        }
     }
 
     @objc func checkForUpdates(_ item: NSMenuItem) {

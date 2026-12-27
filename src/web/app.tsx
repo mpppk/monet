@@ -116,6 +116,7 @@ import {
   pruneChatDrafts,
   taskDraftKey,
 } from "./lib/composer-drafts.ts";
+import { copyLink, desktop, parseLink } from "./lib/desktop.ts";
 import { focusExternalLink } from "./lib/external-link.ts";
 import {
   GitHubStatusContext,
@@ -1275,6 +1276,52 @@ export const App = ({ api }: { api: ApiClient }) => {
         .finally(() => reading.current.delete(unreadToken));
     }
   }, [api, chats, visibleKey]);
+  useEffect(() => {
+    if (!desktop || !tasks || !chatsLoaded) return;
+    const receive = async (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.kind !== "link") return;
+      const target = parseLink(detail.url);
+      if (!target) return;
+      const { kind, id, child } = target;
+      if (kind === "environment" && environments.some((e) => e.id === id)) {
+        setSidebarRequest((prev) => ({
+          kind: "editEnvironment",
+          environmentId: id,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      } else if (kind === "thread") {
+        const row = await api.chats.get({ id }).catch(() => null);
+        if (row && (!child || row.messages.some((m) => m.id === child)))
+          openSearchHit(id, child);
+        else setLoadError("リンク先の会話または発言が見つかりません。");
+      } else if (tasks.some((t) => t.id === id)) {
+        if (kind === "task") navigate(pathForTask(id));
+        if (
+          (kind === "wiki" || kind === "environment-wiki") &&
+          child &&
+          (await api.wiki.get({ id: child }).catch(() => null))
+        )
+          navigate(pathForWiki(id, child, kind === "environment-wiki"));
+      }
+    };
+    const copyMessage = (event: MouseEvent) => {
+      if (!event.altKey || !(event.target instanceof Element)) return;
+      const data = event.target.closest<HTMLElement>(
+        "[data-message-chat]",
+      )?.dataset;
+      if (!data?.messageChat || !data.messageId) return;
+      event.preventDefault();
+      copyLink("thread/" + data.messageChat + "/message/" + data.messageId);
+    };
+    document.addEventListener("contextmenu", copyMessage);
+    window.addEventListener("monet-desktop", receive);
+    desktop.postMessage({ kind: "ready" });
+    return () => {
+      document.removeEventListener("contextmenu", copyMessage);
+      window.removeEventListener("monet-desktop", receive);
+    };
+  }, [api, tasks, environments, chatsLoaded, openSearchHit, navigate]);
   const workspace = chatViewId === undefined ? undefined : current;
   const isThreadScreen = workspace !== undefined && !showWiki;
   // 環境共通のノートも、Wiki を開いた経路のタスクを使う。スレッド限定ノートは
@@ -1957,6 +2004,33 @@ export const App = ({ api }: { api: ApiClient }) => {
     },
     ...(environments.length ? [cosCommand] : []),
     ...taskWikiCommands,
+    ...(desktop
+      ? [
+          ...(selectedId ? [["スレッド", "thread/" + selectedId]] : []),
+          ...(taskId ? [["タスク", "task/" + taskId]] : []),
+          ...(wikiRoute?.pageId
+            ? [
+                [
+                  "ノート",
+                  (wikiRoute.environmentWiki ? "environment-wiki/" : "wiki/") +
+                    wikiRoute.taskId +
+                    "/" +
+                    wikiRoute.pageId,
+                ],
+              ]
+            : []),
+          ...environments.map((e) => [
+            "環境「" + e.name + "」",
+            "environment/" + e.id,
+          ]),
+        ].map(([label, path]) => ({
+          id: "monet-" + path,
+          label: label + "のmonetリンクをコピー",
+          keywords: ["リンク", "コピー"],
+          icon: <LayoutList />,
+          run: () => copyLink(String(path)),
+        }))
+      : []),
     {
       id: "new-task",
       label: "新しいタスク",
