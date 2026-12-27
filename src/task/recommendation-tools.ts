@@ -12,7 +12,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { defineTool } from "@microsoft/copilot-sdk";
 import { z } from "zod";
-import type { CodexEvaluationTool } from "../provider/codex/codex-language-model.ts";
+import type { CodexIsolatedTool } from "../provider/codex/codex-language-model.ts";
 
 /** Claude Code の推奨アクション生成で許可する組み込みの読み取り専用ツール。 */
 export const READ_ONLY_RECOMMENDATION_TOOLS = ["Read", "Glob", "Grep"] as const;
@@ -240,19 +240,19 @@ const runListDir = async (scope: RecommendationReadScope, input: unknown) => {
   }
 };
 
-/** Codex の推奨アクション生成で使う参照専用ツール（`evaluationTools` 経由で完全隔離実行）。 */
+/** Codex の推奨アクション生成で使う参照専用ツール（`isolatedTools` 経由で完全隔離実行）。 */
 export const createCodexRecommendationTools = (
   scope: RecommendationReadScope,
-): CodexEvaluationTool[] => [
+): CodexIsolatedTool[] => [
   {
-    name: "evaluation_read_file",
+    name: "recommendation_read_file",
     description:
       "作業ディレクトリまたはスキルディレクトリ内のテキストファイル（SKILL.md など）を読み取る。",
     inputSchema: z.toJSONSchema(readFileSchema),
     run: (input) => runReadFile(scope, input),
   },
   {
-    name: "evaluation_list_directory",
+    name: "recommendation_list_directory",
     description: "作業ディレクトリまたはスキルディレクトリ内の項目を一覧する。",
     inputSchema: z.toJSONSchema(listDirSchema),
     run: (input) => runListDir(scope, input),
@@ -263,7 +263,7 @@ export const createCodexRecommendationTools = (
 export const createCopilotRecommendationTools = (
   scope: RecommendationReadScope,
 ) => [
-  defineTool("evaluation_read_file", {
+  defineTool("recommendation_read_file", {
     description:
       "作業ディレクトリまたはスキルディレクトリ内のテキストファイル（SKILL.md など）を読み取る。",
     parameters: z.toJSONSchema(readFileSchema),
@@ -277,7 +277,7 @@ export const createCopilotRecommendationTools = (
       };
     },
   }),
-  defineTool("evaluation_list_directory", {
+  defineTool("recommendation_list_directory", {
     description: "作業ディレクトリまたはスキルディレクトリ内の項目を一覧する。",
     parameters: z.toJSONSchema(listDirSchema),
     skipPermission: true,

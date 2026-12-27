@@ -47,23 +47,13 @@ import {
   listTaskThreads,
   listTaskThreadsFields,
 } from "../mcp/thread-work-summary-tools.ts";
-import type { RouterContext } from "../router.ts";
 import {
   DEFAULT_WATCH_DURATION_MINUTES,
   DEFAULT_WATCH_MAX_RUNS,
 } from "../routine/schedule.ts";
 import type { RecordTaskChange } from "./changes.ts";
 import { cosTools, proposalSchema, scopeSchema } from "./cos-delegations.ts";
-import { evaluationSetTools } from "./evaluation-set-tools.ts";
-import {
-  type ConfirmEvaluationFiles,
-  evaluationTools,
-} from "./evaluation-tools.ts";
-import {
-  EVALUATION_FILE_APPROVAL,
-  TASK_MCP_SERVER_NAME,
-  TASK_TOOL_NAMES,
-} from "./tool-names.ts";
+import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
   snoozeTaskFields,
@@ -80,7 +70,6 @@ export type ChatTaskToolDeps = Omit<DesktopToolDeps, "wikiToolHint"> & {
     "getChatRow" | "searchThreadGroups" | "moveUnassignedGroups"
   >;
   cosDb?: Db;
-  evaluationContext?: () => RouterContext;
   workSummaries?: ThreadWorkSummaries;
   isRoutineChat?: (chatId: string) => boolean;
 };
@@ -409,25 +398,6 @@ export const describeTaskToolApproval =
           ? `新規スレッド（タスク: ${input.task_id ?? "現在の所属先"}、AI: ${input.agent ?? "既定"}）`
           : `スレッド: ${input.thread_id}（会話: ${input.chat_id ?? "元の会話"}）`;
       return `${target}\n質問: ${input.prompt}`;
-    }
-    if (
-      toolName === EVALUATION_FILE_APPROVAL ||
-      toolName === TASK_TOOL_NAMES.previewEvaluationCase ||
-      toolName === TASK_TOOL_NAMES.saveEvaluationCase
-    ) {
-      const files = [
-        typeof input.question_file === "string"
-          ? `質問: ${input.question_file}`
-          : undefined,
-        typeof input.expected_file === "string"
-          ? `合格基準: ${input.expected_file}`
-          : undefined,
-      ].filter(Boolean);
-      if (files.length)
-        return `評価ケースの${input.operation === "save" ? "保存直前の確認" : "保存前の確認"}のためサーバーが次のファイルを読みます。\n${files.join("\n")}\n環境: ${input.environment_id === null ? "未所属" : (input.environment_id ?? "現在の所属先")}`;
-    }
-    if (toolName === TASK_TOOL_NAMES.runEvaluationSet) {
-      return `評価セット: ${input.set_id}（環境: ${input.environment_id === null ? "未所属" : (input.environment_id ?? "現在の所属先")}）\n回答: ${input.answer_calls} 回・採点: ${input.judge_calls} 回（最大）\nAI の利用枠を使います。`;
     }
     if (toolName === TASK_TOOL_NAMES.createRoutine) {
       const name =
@@ -763,7 +733,6 @@ export const createChatTaskMcpServer = (
   scope: {
     taskId: string | null;
     chatId?: string | undefined;
-    confirmEvaluationFiles?: ConfirmEvaluationFiles | undefined;
   },
 ): McpServerConfig => {
   if (scope.chatId) {
@@ -897,16 +866,6 @@ export const createChatTaskMcpServer = (
             ),
           ]
         : []),
-      ...(deps.evaluationContext && scope.chatId
-        ? [
-            ...evaluationTools(
-              deps.evaluationContext(),
-              scope.chatId,
-              scope.confirmEvaluationFiles,
-            ),
-            ...evaluationSetTools(deps.evaluationContext(), scope.chatId),
-          ]
-        : []),
       ...(scope.taskId !== null &&
       scope.chatId !== undefined &&
       deps.workSummaries !== undefined
@@ -935,7 +894,6 @@ export const createTaskToolServers =
     /** 会話の id（その会話のツールからの更新として、タスクの更新イベントに載せる。#313）。 */
     chatId?: string;
     recordChange?: RecordTaskChange;
-    confirmEvaluationFiles?: ConfirmEvaluationFiles | undefined;
   }): Record<string, McpServerConfig> => ({
     [TASK_MCP_SERVER_NAME]: createChatTaskMcpServer(
       { ...deps, recordChange: scope.recordChange },

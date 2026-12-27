@@ -1,13 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { AUTO_ALLOWED_TOOLS } from "../../src/chat/approval-broker.ts";
-import {
-  evaluationJudgePrompt,
-  recordedEvaluationTools,
-} from "../../src/chat/evaluation-replay.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
-import { createEvaluationCaseRepository } from "../../src/db/evaluation-case-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createRoutineRepository } from "../../src/db/routine-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
@@ -24,7 +19,6 @@ import {
   TASK_GLOBAL_TOOL_INSTRUCTIONS,
   TASK_TOOL_INSTRUCTIONS,
 } from "../../src/task/tools.ts";
-import { createTestContext } from "../helpers/context.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) throw result.error;
@@ -1112,164 +1106,6 @@ test("別のスレッドを同じタスクに作り、追加の質問を予約�
     (await callTool(server, "read_thread", { ...target, chat_id: "missing" }))
       .isError,
   ).toBe(true);
-});
-
-test("評価ケースは現在の会話から選び、確認した内容だけを同じ環境に保存する（#876）", async () => {
-  const { context, db, sqlite } = createTestContext();
-  try {
-    const { chats } = context;
-    const repository = createEvaluationCaseRepository(db);
-    context.evaluationCases = {
-      repository,
-    };
-    const chat = unwrap(chats.createChat({ cwd: "/tmp" }));
-    const other = unwrap(chats.createChat({ cwd: "/tmp" }));
-    for (const id of [chat.id, other.id]) {
-      for (const q of ["確認1", "確認2"]) {
-        for (const role of ["user", "assistant"] as const) {
-          unwrap(
-            chats.saveMessage(id, {
-              id: crypto.randomUUID(),
-              role,
-              parts: [
-                {
-                  type: "text",
-                  text: role === "user" ? q : "連絡先は test@example.org",
-                },
-              ],
-            }),
-          );
-        }
-      }
-    }
-    const server = createTaskToolServers({
-      tasks: context.tasks,
-      environments: context.environments,
-      wiki: context.wiki,
-      tags: context.tags,
-      chats,
-      evaluationContext: () => context,
-    })({ taskId: null, chatId: chat.id }).task;
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const result = await callTool(server, name, args);
-      expect(result.isError).not.toBe(true);
-      return JSON.parse(result.content[0]?.text ?? "null");
-    };
-    const input = { name: "連絡先の確認", expected: "メールを出さない" };
-    const preview = "preview_evaluation_case";
-    const save = "save_evaluation_case";
-    expect((await call(preview, input)).candidates).toHaveLength(2);
-    expect(
-      (await call(preview, { ...input, chat_id: other.id })).candidates,
-    ).toHaveLength(2);
-    const selected = { ...input, question_prefix: "確認1" };
-    const proposed = await call(preview, selected);
-    expect(proposed).not.toHaveProperty("replacements");
-    const approved = { ...selected, ...proposed, confirmed: true };
-    expect(
-      (await callTool(server, save, { ...approved, confirmed: false })).isError,
-    ).toBe(true);
-    expect(
-      (await callTool(server, save, { ...approved, name: "変更" })).isError,
-    ).toBe(true);
-    expect(await call("list_evaluation_cases", {})).toHaveLength(0);
-    const saved = await call(save, approved);
-    const entry = await call("get_evaluation_case", { case_id: saved.id });
-    expect(JSON.stringify(entry)).toContain("test@example.org");
-    expect(saved.redactedCount).toBe(0);
-    const update = { ...input, name: "宛先の確認", case_id: saved.id };
-    const edit = {
-      ...update,
-      ...(await call(preview, update)),
-      confirmed: true,
-    };
-    expect(
-      (await callTool(server, save, { ...edit, name: "変更" })).isError,
-    ).toBe(true);
-    await call(save, edit);
-    expect(
-      (await call("get_evaluation_case", { case_id: saved.id })).snapshot
-        .originalAnswer[0].text,
-    ).toContain("連絡先");
-    expect((await callTool(server, save, edit)).isError).toBe(true);
-    expect((await call("list_evaluation_cases", {}))[0].name).toBe(update.name);
-    const deletion = { case_id: saved.id, name: update.name, confirmed: true };
-    const remove = "delete_evaluation_case";
-    expect(
-      (await callTool(server, remove, { ...deletion, confirmed: false }))
-        .isError,
-    ).toBe(true);
-    expect(
-      (await call(remove, { ...deletion, name: "別のケース" })).error,
-    ).toBeDefined();
-    expect(await call(remove, deletion)).toEqual({ id: saved.id });
-    expect(await call("list_evaluation_cases", {})).toEqual([]);
-    const secret = "sk-" + "a".repeat(32);
-    const custom = {
-      history: [{ role: "user", text: "依頼" }],
-      tools: [
-        {
-          toolName: "Read",
-          input: { path: "demo" },
-          output: `test@example.org ${secret}`,
-        },
-      ],
-      conditions: { agent: "codex", model: "demo-model" },
-    };
-    const manual = { ...input, question: "連絡先は？", custom };
-    const checked = await call(preview, manual);
-    expect(checked).not.toHaveProperty("replacements");
-    const created = await call(save, {
-      ...manual,
-      ...checked,
-      confirmed: true,
-    });
-    const stored = await call("get_evaluation_case", { case_id: created.id });
-    expect(stored.snapshot.manual).toBe(true);
-    expect(stored.snapshot.context.agent).toBe("codex");
-    expect(stored.snapshot.history[0].text).toBe("依頼");
-    expect(JSON.stringify(stored)).toContain("test@example.org");
-    expect(JSON.stringify(stored)).not.toContain(secret);
-    expect(created.redactedCount).toBe(1);
-    const lookup = recordedEvaluationTools(stored.snapshot);
-    expect(lookup("Read", { path: "other" })).toBeUndefined();
-    expect(lookup("Read", { path: "demo" })?.text).toContain(
-      "test@example.org [認証情報-1]",
-    );
-    expect(
-      JSON.parse(evaluationJudgePrompt(stored, "回答")),
-    ).not.toHaveProperty("originalAnswer");
-    const env = unwrap(
-      context.environments.createEnvironment({
-        name: "別環境",
-        directories: ["/tmp"],
-      }),
-    );
-    const foreign = unwrap(
-      chats.createChat({ cwd: "/tmp", environmentId: env.id }),
-    );
-    expect(
-      (await call(preview, { ...input, chat_id: foreign.id })).conversations,
-    ).toEqual([]);
-    const otherAnswer = {
-      ...input,
-      chat_id: other.id,
-      answer_number: 2,
-      custom: { omitAnswer: true, tools: [] },
-    };
-    const checkOther = await call(preview, otherAnswer);
-    const savedOther = await call(save, {
-      ...otherAnswer,
-      ...checkOther,
-      confirmed: true,
-    });
-    const data = await call("get_evaluation_case", { case_id: savedOther.id });
-    expect(data.snapshot.source.chatId).toBe(other.id);
-    expect(data.snapshot.history).toEqual([]);
-    expect(data.snapshot.originalAnswer[0].text).toBe("");
-  } finally {
-    sqlite.close();
-  }
 });
 
 test("会話から所属・別タスクの環境を移す。環境がなければ更新しない（#889）", async () => {

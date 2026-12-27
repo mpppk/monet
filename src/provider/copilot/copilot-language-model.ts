@@ -30,8 +30,8 @@ type CopilotSettings = {
   appendSystemPrompt?: string | undefined;
   /** 標準入出力でつなぐ MCP サーバ（タスク管理スレッドの monet のツール。#554）。 */
   mcpServers?: Record<string, StdioMcpServer> | undefined;
-  /** 評価ケース専用。設定探索・組み込みツール・コネクタを読み込まない新規セッション。 */
-  evaluationTools?: readonly Tool[] | undefined;
+  /** 隔離実行用。設定探索・組み込みツール・コネクタを読み込まない新規セッション。 */
+  isolatedTools?: readonly Tool[] | undefined;
 };
 
 type StreamPart = LanguageModelV4StreamPart;
@@ -398,17 +398,17 @@ export class CopilotLanguageModel implements LanguageModelV4 {
       await client.start();
       signal.throwIfAborted();
       const reasoning = reasoningEffort(options.reasoning);
-      const evaluationTools = this.settings.evaluationTools;
-      const evaluating = evaluationTools !== undefined;
-      const evaluationNames = new Set(evaluationTools?.map(({ name }) => name));
+      const isolatedTools = this.settings.isolatedTools;
+      const isolated = isolatedTools !== undefined;
+      const isolatedNames = new Set(isolatedTools?.map(({ name }) => name));
       const config: SessionOptionsBase = {
         clientName: "monet",
-        enableConfigDiscovery: !evaluating,
-        ...(evaluating
+        enableConfigDiscovery: !isolated,
+        ...(isolated
           ? {
               tools: {
-                definitions: evaluationTools,
-                availableTools: evaluationTools.map(
+                definitions: isolatedTools,
+                availableTools: isolatedTools.map(
                   ({ name }) => `custom:${name}`,
                 ),
                 manageScheduleEnabled: false,
@@ -425,12 +425,12 @@ export class CopilotLanguageModel implements LanguageModelV4 {
                 enableRepositoryHooks: false,
                 handlers: {
                   onPreToolUse: ({ toolName }) =>
-                    evaluationNames.has(toolName)
+                    isolatedNames.has(toolName)
                       ? undefined
                       : {
                           permissionDecision: "deny",
                           permissionDecisionReason:
-                            "評価の再実行中はこのツールを実行できません。",
+                            "隔離実行中はこのツールを実行できません。",
                         },
                 },
               },
@@ -458,14 +458,14 @@ export class CopilotLanguageModel implements LanguageModelV4 {
           ? {}
           : {
               systemMessage: {
-                mode: evaluating ? "replace" : "append",
+                mode: isolated ? "replace" : "append",
                 content: this.settings.appendSystemPrompt,
               },
             }),
         mcp: {
           // 対話 CLI で OS キーチェーンに保存したリモート MCP の OAuth トークンを引き継ぐ（#580）
-          oauthTokenStorage: evaluating ? "in-memory" : "persistent",
-          ...(evaluating || this.settings.mcpServers === undefined
+          oauthTokenStorage: isolated ? "in-memory" : "persistent",
+          ...(isolated || this.settings.mcpServers === undefined
             ? {}
             : {
                 servers: Object.fromEntries(
@@ -478,15 +478,15 @@ export class CopilotLanguageModel implements LanguageModelV4 {
         events: { streaming: true, includeSubAgentStreamingEvents: false },
         permissions: {
           mode: "manual",
-          onRequest: evaluating
+          onRequest: isolated
             ? async () => ({ kind: "reject" })
             : onPermissionRequest(signal, this.settings.canUseTool),
         },
       };
       const compactAutomatically =
-        !evaluating &&
+        !isolated &&
         options.providerOptions?.[PROVIDER_NAME]?.compactAutomatically === true;
-      let sessionId = evaluating ? undefined : call.sessionId;
+      let sessionId = isolated ? undefined : call.sessionId;
       if (compactAutomatically) {
         if (client.rpc === undefined || sessionId === undefined) {
           throw new Error(
@@ -508,7 +508,7 @@ export class CopilotLanguageModel implements LanguageModelV4 {
             "Copilot のツール承認を手動に設定できませんでした。Copilot CLI のバージョンと権限設定を確認してください。",
         });
       }
-      if (!evaluating) await reconcileConnectors(session, signal);
+      if (!isolated) await reconcileConnectors(session, signal);
       signal.throwIfAborted();
       if (options.includeRawChunks === true) {
         emit({
@@ -561,10 +561,7 @@ export class CopilotLanguageModel implements LanguageModelV4 {
     } finally {
       signal.removeEventListener("abort", stop);
       events?.unsubscribe();
-      if (
-        this.settings.evaluationTools !== undefined &&
-        session !== undefined
-      ) {
+      if (this.settings.isolatedTools !== undefined && session !== undefined) {
         await client.deleteSession?.(session.sessionId).catch(() => {});
       }
       await client.stop().catch(() => client.forceStop().catch(() => {}));

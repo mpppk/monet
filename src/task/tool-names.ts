@@ -1,7 +1,3 @@
-export const EVALUATION_FILE_APPROVAL = "mcp__task__read_evaluation_input_file";
-export const hasEvaluationFiles = (input: Record<string, unknown>) =>
-  typeof input.question_file === "string" ||
-  typeof input.expected_file === "string";
 /**
  * Claude がタスクの進捗と関連リンクを読み書きするツールの名前（#187）。
  * サーバと Web UI の両方で使うので、ほかに依存しない。
@@ -14,22 +10,6 @@ const toolName = (name: string) => `mcp__${TASK_MCP_SERVER_NAME}__${name}`;
 
 /** Claude が使うタスクのツールの名前（canUseTool・ツールの表示に届く名前）。 */
 export const TASK_TOOL_NAMES = {
-  listEvaluationCases: toolName("list_evaluation_cases"),
-  getEvaluationCase: toolName("get_evaluation_case"),
-  previewEvaluationCase: toolName("preview_evaluation_case"),
-  deleteEvaluationCase: toolName("delete_evaluation_case"),
-  saveEvaluationCase: toolName("save_evaluation_case"),
-  listEvaluationSets: toolName("list_evaluation_sets"),
-  getEvaluationSet: toolName("get_evaluation_set"),
-  createEvaluationSet: toolName("create_evaluation_set"),
-  updateEvaluationSet: toolName("update_evaluation_set"),
-  addEvaluationSetCases: toolName("add_evaluation_set_cases"),
-  removeEvaluationSetCases: toolName("remove_evaluation_set_cases"),
-  deleteEvaluationSet: toolName("delete_evaluation_set"),
-  previewEvaluationSetRun: toolName("preview_evaluation_set_run"),
-  runEvaluationSet: toolName("run_evaluation_set"),
-  listEvaluationRuns: toolName("list_evaluation_runs"),
-  getEvaluationRun: toolName("get_evaluation_run"),
   cosTasks: toolName("cos_tasks"),
   proposeWork: toolName("propose_work"),
   startThread: toolName("start_thread"),
@@ -76,13 +56,6 @@ export const TASK_TOOL_NAMES = {
 
 /** 承認なしで使える、読むだけのツール。 */
 export const TASK_READ_TOOL_NAMES: readonly string[] = [
-  TASK_TOOL_NAMES.listEvaluationCases,
-  TASK_TOOL_NAMES.getEvaluationCase,
-  TASK_TOOL_NAMES.listEvaluationSets,
-  TASK_TOOL_NAMES.getEvaluationSet,
-  TASK_TOOL_NAMES.previewEvaluationSetRun,
-  TASK_TOOL_NAMES.listEvaluationRuns,
-  TASK_TOOL_NAMES.getEvaluationRun,
   TASK_TOOL_NAMES.cosTasks,
   TASK_TOOL_NAMES.listSideChats,
   TASK_TOOL_NAMES.readThread,
@@ -97,72 +70,9 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.listThreads,
 ];
 
-/** 評価の制御ツールは評価の再実行時に記録スタブとしても公開しない。 */
-const evaluationControlNames = [
-  EVALUATION_FILE_APPROVAL,
-  TASK_TOOL_NAMES.listEvaluationCases,
-  TASK_TOOL_NAMES.getEvaluationCase,
-  TASK_TOOL_NAMES.previewEvaluationCase,
-  TASK_TOOL_NAMES.deleteEvaluationCase,
-  TASK_TOOL_NAMES.saveEvaluationCase,
-  TASK_TOOL_NAMES.listEvaluationSets,
-  TASK_TOOL_NAMES.getEvaluationSet,
-  TASK_TOOL_NAMES.createEvaluationSet,
-  TASK_TOOL_NAMES.updateEvaluationSet,
-  TASK_TOOL_NAMES.addEvaluationSetCases,
-  TASK_TOOL_NAMES.removeEvaluationSetCases,
-  TASK_TOOL_NAMES.deleteEvaluationSet,
-  TASK_TOOL_NAMES.previewEvaluationSetRun,
-  TASK_TOOL_NAMES.runEvaluationSet,
-  TASK_TOOL_NAMES.listEvaluationRuns,
-  TASK_TOOL_NAMES.getEvaluationRun,
-];
-const evaluationControlTools = new Set(
-  evaluationControlNames.flatMap((name) => [
-    name,
-    name.replace(`mcp__${TASK_MCP_SERVER_NAME}__`, ""),
-  ]),
-);
-export const isEvaluationControlTool = (name: string) =>
-  evaluationControlTools.has(name);
-
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
 export const taskToolLabel = (name: string): string | undefined => {
   switch (name) {
-    case EVALUATION_FILE_APPROVAL:
-      return "評価ケースの入力ファイルを読む";
-    case TASK_TOOL_NAMES.listEvaluationCases:
-      return "評価ケースを一覧する";
-    case TASK_TOOL_NAMES.getEvaluationCase:
-      return "評価ケースを読む";
-    case TASK_TOOL_NAMES.previewEvaluationCase:
-      return "評価ケースの保存内容を確認する";
-    case TASK_TOOL_NAMES.deleteEvaluationCase:
-      return "評価ケースと実行記録を削除する";
-    case TASK_TOOL_NAMES.saveEvaluationCase:
-      return "評価ケースを保存する";
-    case TASK_TOOL_NAMES.listEvaluationSets:
-      return "評価セットを一覧する";
-    case TASK_TOOL_NAMES.getEvaluationSet:
-      return "評価セットの設定とケースを読む";
-    case TASK_TOOL_NAMES.createEvaluationSet:
-      return "評価セットを作成する";
-    case TASK_TOOL_NAMES.updateEvaluationSet:
-      return "評価セットの設定を更新する";
-    case TASK_TOOL_NAMES.addEvaluationSetCases:
-      return "評価セットにケースを追加する";
-    case TASK_TOOL_NAMES.removeEvaluationSetCases:
-      return "評価セットからケースを外す";
-    case TASK_TOOL_NAMES.deleteEvaluationSet:
-      return "評価セットを削除する";
-    case TASK_TOOL_NAMES.previewEvaluationSetRun:
-      return "評価の呼び出し回数を確認する";
-    case TASK_TOOL_NAMES.runEvaluationSet:
-      return "評価セットを実行する";
-    case TASK_TOOL_NAMES.listEvaluationRuns:
-      return "評価の実行を一覧する";
-    case TASK_TOOL_NAMES.getEvaluationRun:
-      return "評価の実行結果を読む";
     case TASK_TOOL_NAMES.cosTasks:
       return "環境内のタスクと進捗を確認する";
     case TASK_TOOL_NAMES.proposeWork:
