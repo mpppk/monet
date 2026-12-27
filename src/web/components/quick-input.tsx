@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
 import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
 import { canBranchFrom } from "../lib/branch-points.ts";
-import { desktop } from "../lib/desktop.ts";
+import { type Citation, citationText, desktop } from "../lib/desktop.ts";
 import {
   type ImageAttachment,
   imageFileParts,
@@ -19,6 +19,7 @@ const modes = {
   side: "サイドチャット",
   task: "タスクを作成",
   wiki: "Wiki に保存",
+  link: "関連リンクに登録",
 };
 type Mode = keyof typeof modes;
 export function QuickInput({
@@ -40,6 +41,7 @@ export function QuickInput({
   refresh: () => void;
   defaults: Parameters<ApiClient["chats"]["create"]>[0];
 }) {
+  const [source, setSource] = useState<Citation>();
   const [image, setImage] = useState<ImageAttachment>();
   const [capturing, setCapturing] = useState(false);
   useEffect(() => {
@@ -100,6 +102,14 @@ export function QuickInput({
         setChat(recent?.id ?? "");
         setMode(recent ? "existing" : "new");
       }
+      if (data.source) {
+        if (source)
+          setError("添付中の出典を外してから、もう一度取り込んでください。");
+        else {
+          setError("");
+          setSource(data.source);
+        }
+      }
       if (typeof data.selection === "string" && data.selection.trim()) {
         const selection = data.selection;
         setText((previous) =>
@@ -111,31 +121,43 @@ export function QuickInput({
     };
     window.addEventListener("monet-desktop", receive);
     return () => window.removeEventListener("monet-desktop", receive);
-  }, [open, text, image, current, owner, chats, tasks]);
+  }, [open, text, image, source, current, owner, chats, tasks]);
   const close = () => {
     if (sending.current || capturing) return;
     setOpen(false);
     desktop?.postMessage({ kind: "quickClosed" });
   };
   const reason =
-    image && (mode === "task" || mode === "wiki")
-      ? "画像を送るには会話を選択してください。"
-      : needsChat && !target
-        ? "送り先の会話を選んでください。"
-        : mode === "wiki" && !task?.wikiId
-          ? "Wiki を使えるタスクを選んでください。"
-          : mode !== "task" && taskId && !task
-            ? "タスクを選び直してください。"
-            : "";
+    mode === "link" && (!task || !source)
+      ? "ページとタスクを選んでください。"
+      : image && (mode === "task" || mode === "wiki" || mode === "link")
+        ? "画像を送るには会話を選択してください。"
+        : needsChat && !target
+          ? "送り先の会話を選んでください。"
+          : mode === "wiki" && !task?.wikiId
+            ? "Wiki を使えるタスクを選んでください。"
+            : mode !== "task" && taskId && !task
+              ? "タスクを選び直してください。"
+              : "";
   const submit = async () => {
-    const body = text.trim();
+    const body = [text.trim(), source ? citationText(source) : ""]
+      .filter(Boolean)
+      .join("\n\n");
     if (capturing || (!body && !image) || reason || sending.current) return;
     sending.current = true;
     setBusy(true);
     setError("");
-    const title = body.split("\n")[0]?.slice(0, 80) ?? "";
+    const title =
+      (text.trim() || source?.title || body).split("\n")[0]?.slice(0, 80) ?? "";
     try {
-      if (mode === "task") {
+      if (mode === "link" && source) {
+        await api.links.create({
+          taskId,
+          url: source.url,
+          label: source.title.slice(0, 200),
+          description: [text.trim(), source.quote].filter(Boolean).join("\n\n"),
+        });
+      } else if (mode === "task") {
         await api.tasks.create({
           name: title,
           description: body,
@@ -185,6 +207,7 @@ export function QuickInput({
           await api.queue.add({ chatId: id, message });
         }
       }
+      setSource(undefined);
       setImage(undefined);
       setText("");
       refresh();
@@ -218,11 +241,13 @@ export function QuickInput({
           value={mode}
           onChange={(e) => setMode(e.target.value as Mode)}
         >
-          {Object.entries(modes).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
+          {Object.entries(modes)
+            .filter(([key]) => key !== "link" || source)
+            .map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
         </select>
         <div className="flex gap-2">
           <select
@@ -278,6 +303,27 @@ export function QuickInput({
             ))}
           </select>
         )}
+        {source && (
+          <div className="grid gap-2 rounded-md border p-3 text-sm">
+            <strong className="break-all">{source.title}</strong>
+            <p className="max-h-24 overflow-auto break-all">{source.url}</p>
+            {source.quote && (
+              <blockquote className="max-h-36 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-3">
+                {source.quote}
+              </blockquote>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => {
+                setSource(undefined);
+                setError("");
+                if (mode === "link") setMode("new");
+              }}
+            >
+              出典を外す
+            </Button>
+          </div>
+        )}
         {image ? (
           <div className="flex items-center justify-between">
             <img
@@ -291,7 +337,8 @@ export function QuickInput({
           </div>
         ) : (
           mode !== "task" &&
-          mode !== "wiki" && (
+          mode !== "wiki" &&
+          mode !== "link" && (
             <Button
               variant="outline"
               onClick={() => {
@@ -332,12 +379,12 @@ export function QuickInput({
             閉じる
           </Button>
           <Button
-            disabled={(!text.trim() && !image) || !!reason || busy}
+            disabled={(!text.trim() && !image && !source) || !!reason || busy}
             onClick={() => void submit()}
           >
             {busy
               ? "処理中…"
-              : mode === "task" || mode === "wiki"
+              : mode === "task" || mode === "wiki" || mode === "link"
                 ? modes[mode]
                 : mode === "existing" &&
                     (target?.status === "running" ||
