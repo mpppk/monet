@@ -1511,6 +1511,10 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       "警告: MONET_NO_AUTH=1 のため、アクセストークンなしで API を呼べます（デバッグ用）。このマシンの他のプロセスやユーザーからも、Claude にファイル編集やコマンド実行をさせられます。",
     );
   }
+  if (config.nativeServer) {
+    console.log(server.url);
+    return;
+  }
   console.log(`monet を起動しました: ${server.url}`);
   console.log("終了するには Ctrl+C を押してください。");
   if (!config.openBrowser) return;
