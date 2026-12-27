@@ -1,0 +1,57 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Asia/Tokyo",
+  "schedule": ["* 6-11 * * 1"],
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 5,
+  "dependencyDashboard": { "enabled": true },
+  "automerge": false,
+  "vulnerabilityAlerts": {
+    "schedule": [],
+    "minimumReleaseAge": null,
+    "groupName": null,
+    "automerge": false
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["bun", "npm"],
+      "matchDepTypes": ["dependencies", "devDependencies"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "matchPackageNames": [
+        "react",
+        "react-dom",
+        "@types/react",
+        "@types/react-dom"
+      ],
+      "groupName": "React"
+    },
+    {
+      "matchPackageNames": ["ai", "@ai-sdk/*"],
+      "groupName": "AI SDK"
+    },
+    {
+      "matchPackageNames": ["@orpc/*"],
+      "groupName": "oRPC"
+    },
+    {
+      "matchPackageNames": ["@modelcontextprotocol/*"],
+      "groupName": "MCP"
+    },
+    {
+      "matchPackageNames": ["drizzle-orm", "drizzle-kit"],
+      "groupName": "Drizzle"
+    },
+    {
+      "matchPackageNames": ["@streamdown/*"],
+      "groupName": "Streamdown plugins"
+    },
+    {
+      "description": "独自パッチの再確認が必要なため手動更新する（patches/README.md）",
+      "matchPackageNames": ["streamdown"],
+      "enabled": false
+    }
+  ]
+}
