@@ -8,7 +8,7 @@ import { requestNoteSection } from "../lib/note-section-navigation.ts";
 
 /**
  * 本文の出典のバッジ（#258）。番号を出し、ホバー・フォーカスで種類・タイトル・抜粋を出す。
- * 押すと出典を開く（Cosense のページ・Slack の発言・Web のページは新しいタブ、Wiki のノートは右側のペイン）。
+ * 押すと出典を開く（Slack の発言はアプリ、Cosense・Web のページはブラウザ、Wiki のノートは右側のペイン）。
  */
 export const CitationBadge = ({
   source,

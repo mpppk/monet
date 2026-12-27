@@ -15,6 +15,17 @@ const side = (page: Page) =>
 const composer = (page: Page) =>
   side(page).getByRole("textbox", { name: "サイドチャットのメッセージ" });
 
+// OS に依存せず、起動直前の URL とターゲットを確認する。
+const mockSlack = async (page: Page) => {
+  await page.evaluate(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.protocol !== "slack:") return click.call(this);
+      document.body.dataset.slack = `${this.target} ${this.href}`;
+    };
+  });
+};
+
 const mockChrome = async (page: Page) => {
   const calls: string[] = [];
   await page.route("**/system/status", async (route) => {
@@ -35,7 +46,7 @@ test("ノート、サイドチャット、別窓の Markdown から同じタブ�
 }) => {
   const calls = await mockChrome(page);
   const url = "https://example.org/doc?q=1#part";
-  const link = `[資料](${url})`;
+  const link = `[資料](${url}) [連絡](https://team.slack.com/archives/C123)`;
   const task = await post(page, "tasks/create", { name: "リンクのテスト" });
   const note = await post(page, "wiki/create", {
     taskId: task.id,
@@ -49,6 +60,17 @@ test("ノート、サイドチャット、別窓の Markdown から同じタブ�
     p
       .getByRole("dialog", { name: "外部リンクを開く" })
       .getByRole("link", { name: "開く" });
+  const checkSlack = async (p: Page) => {
+    await mockSlack(p);
+    await p.getByRole("link", { name: "連絡", exact: true }).last().click();
+    await confirm(p).click();
+    await expect(p.locator("body")).toHaveAttribute(
+      "data-slack",
+      "_self slack://channel?id=C123",
+    );
+    await p.evaluate(() => delete document.body.dataset.slack);
+  };
+  await checkSlack(page);
   await doc.press("Enter");
   await expect(confirm(page)).toBeVisible();
   expect(calls).toEqual([]);
@@ -65,6 +87,7 @@ test("ノート、サイドチャット、別窓の Markdown から同じタブ�
   await answer(page).click();
   await confirm(page).click();
   await expect.poll(() => calls.length).toBe(2);
+  await checkSlack(page);
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   await palette.getByRole("combobox").fill("ポップアウト");
@@ -74,6 +97,7 @@ test("ノート、サイドチャット、別窓の Markdown から同じタブ�
       .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
       .click(),
   ]);
+  await checkSlack(popup);
   await answer(popup).click();
   await confirm(popup).click();
   await expect.poll(() => calls).toEqual([url, url, url]);
@@ -81,7 +105,7 @@ test("ノート、サイドチャット、別窓の Markdown から同じタブ�
   await returnPopupToOpener(popup);
 });
 
-test("メインの回答にある Web・Slack・Cosense 出典をクリック時に照合する", async ({
+test("メインの回答の Slack 出典はアプリで開き、Web・Cosense はタブを照合する", async ({
   page,
 }) => {
   const calls = await mockChrome(page);
@@ -96,13 +120,22 @@ test("メインの回答にある Web・Slack・Cosense 出典をクリック時
     },
   });
   await page.goto(`/c/${chatId}#token=e2e-token`);
+  await mockSlack(page);
   const badges = page.locator("[data-assistant-message] a[data-citation]");
   const urls: string[] = [];
   for (let i = 0; i < 3; i++) {
     const badge = badges.nth(i);
-    urls.push(await badge.evaluate((a: HTMLAnchorElement) => a.href));
+    const href = await badge.evaluate((a: HTMLAnchorElement) => a.href);
     await badge.dblclick();
-    await expect.poll(() => calls.length).toBe(i + 1);
+    if (href.includes(".slack.com/")) {
+      await expect(page.locator("body")).toHaveAttribute(
+        "data-slack",
+        "_self slack://channel?id=C1&message=1700000000.000100",
+      );
+    } else {
+      urls.push(href);
+      await expect.poll(() => calls.length).toBe(urls.length);
+    }
   }
   expect(calls).toEqual(urls);
   expect(page.context().pages()).toHaveLength(1);
