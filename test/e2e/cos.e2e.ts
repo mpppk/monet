@@ -678,8 +678,10 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
       /monet\/[0-9a-f-]{36}|\.monet-worktree-|基点/,
     );
     await links.click();
-    await page.getByText(/Git worktree · monet/).click();
-    await expect(page.getByText(/基点　main（[0-9a-f]{10}）/)).toBeVisible();
+    await page.getByRole("button", { name: /^Git worktree: monet\// }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Git worktree の詳細" }),
+    ).toContainText(/基点main（[0-9a-f]{10}）/);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
