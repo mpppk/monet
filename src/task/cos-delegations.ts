@@ -1410,18 +1410,18 @@ export const createCosDelegations = (
     inspect: async (chatId: string) => {
       const chat = db.select().from(chats).where(eq(chats.id, chatId)).get();
       if (!chat?.taskId) return null;
+      // 依頼に残るのは担当の会話の ID だけなので、分岐した会話でも見つかるように、
+      // 分岐で引き継ぐタスクと作業ディレクトリで照合する（#1252）
       const row = db
         .select()
         .from(jobs)
-        .where(eq(jobs.chatId, chatId))
+        .where(and(eq(jobs.taskId, chat.taskId), isNotNull(jobs.chatId)))
         .all()
-        .find((item) => item.proposal.workspace);
+        .find((item) => item.proposal.workspace?.path === chat.cwd);
       const workspace = row?.proposal.workspace;
       if (
         !row ||
         !workspace ||
-        chat.cwd !== workspace.path ||
-        row.taskId !== chat.taskId ||
         !destination(db, row.environmentId, chat.taskId, chatId)
       )
         return null;
