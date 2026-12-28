@@ -85,7 +85,7 @@ if (desktop) {
     const url = messageLink(link.href, location.origin);
     if (!url) return;
     event.preventDefault();
-    desktop.postMessage({ kind: "linkMenu", url });
+    desktop?.postMessage({ kind: "linkMenu", url });
   };
   document.addEventListener("contextmenu", showLinkMenu);
   import.meta.hot.dispose?.(() =>
