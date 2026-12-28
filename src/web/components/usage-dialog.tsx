@@ -16,6 +16,7 @@ import {
 import { AGENT_NAMES } from "./agent-picker.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 type SummaryRow = Awaited<
   ReturnType<ApiClient["usage"]["summary"]>
@@ -181,6 +182,103 @@ const Breakdown = ({
 /**
  * 処理の種類・モデルごとのトークン使用量（#489）。期間を選び、行を開くとタスク・会話ごとの内訳を見られる。
  */
+type ToolGroups = Awaited<ReturnType<ApiClient["usage"]["tools"]>>;
+const originLabels = {
+  task: "タスク",
+  routine: "ルーティン",
+  unassigned: "未所属",
+};
+
+const ToolUsage = ({ api, since }: { api: ApiClient; since: number }) => {
+  const [groups, setGroups] = useState<ToolGroups>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api.usage
+      .tools({ since })
+      .then((data) => {
+        if (active) setGroups(data);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, since]);
+  if (failed)
+    return <p role="alert">ツールの使用状況を読み込めませんでした。</p>;
+  if (!groups) return <p role="status">集計中…</p>;
+  if (groups.length === 0) return <p>この期間に回答のある会話はありません。</p>;
+  return (
+    <div className="min-h-0 space-y-5 overflow-auto">
+      {groups.map((group) => (
+        <section key={group.origin} className="space-y-2">
+          <h3 className="font-semibold text-sm">
+            {originLabels[group.origin]}{" "}
+            <span className="font-normal text-muted-foreground">
+              （{group.total} 会話）
+            </span>
+          </h3>
+          {group.tools.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              ツールの呼び出しはありません。
+            </p>
+          ) : (
+            <div className="overflow-auto rounded-lg border">
+              <table className="w-full text-right text-sm tabular-nums">
+                <thead className="whitespace-nowrap bg-muted text-muted-foreground">
+                  <tr>
+                    {[
+                      "ツール",
+                      "使用した会話",
+                      "使用率",
+                      "呼び出し",
+                      "ToolSearch で読み込み",
+                    ].map((label) => (
+                      <th
+                        key={label}
+                        scope="col"
+                        className="px-3 py-2 font-medium first:text-left"
+                      >
+                        {label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {group.tools.map((tool) => (
+                    <tr key={tool.name} className="border-t">
+                      <th
+                        scope="row"
+                        className="wrap-anywhere px-3 py-2 text-left font-mono font-normal"
+                      >
+                        {tool.name}
+                      </th>
+                      <td className="px-3">{tool.used}</td>
+                      <td className="px-3">
+                        {((tool.used / group.total) * 100).toFixed(1)}%
+                      </td>
+                      <td className="px-3">{tool.calls}</td>
+                      <td className="px-3">{tool.loads}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {group.unknown > 0 && (
+            <p className="text-muted-foreground text-xs">
+              ツール名の記録がない読み込み {group.unknown}{" "}
+              件は、ツールごとの回数から除いています。
+            </p>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+};
+
 export const UsageDialog = ({
   open,
   onClose,
@@ -190,6 +288,7 @@ export const UsageDialog = ({
   onClose: () => void;
   api: ApiClient;
 }) => {
+  const [showTools, setShowTools] = useState(false);
   const [period, setPeriod] = useState<UsagePeriod>("7d");
   const [since, setSince] = useState(() => usagePeriodStart("7d", new Date()));
   const [rows, setRows] = useState<SummaryRow[]>();
@@ -256,7 +355,31 @@ export const UsageDialog = ({
           ))}
         </select>
       </label>
-      {error !== undefined ? (
+      <div className="flex items-center gap-1">
+        <Button
+          variant={!showTools ? "secondary" : "ghost"}
+          size="sm"
+          aria-pressed={!showTools}
+          onClick={() => setShowTools(false)}
+        >
+          トークン
+        </Button>
+        <Button
+          variant={showTools ? "secondary" : "ghost"}
+          size="sm"
+          aria-pressed={showTools}
+          onClick={() => setShowTools(true)}
+        >
+          ツール
+        </Button>
+        <HelpTooltip label="ツールの使用率">
+          期間内に回答がある会話のうち、そのツールを呼び出した会話の割合です。分岐で引き継いだ履歴は除きます。ToolSearch
+          で読み込んだだけでは使用に含めません。集計はこの端末のデータベース内で行います。
+        </HelpTooltip>
+      </div>
+      {showTools ? (
+        open && <ToolUsage key={since} api={api} since={since} />
+      ) : error !== undefined ? (
         <p role="alert" className="text-destructive text-sm">
           {error}
         </p>

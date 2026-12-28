@@ -170,16 +170,21 @@ export const mapUsage = (
 };
 
 /** tool_result の content を AI SDK の result（JSON 値）にする。 */
-const toToolResultValue = (content: unknown): string => {
+const toToolResultValue = (content: unknown, toolName: string): string => {
   if (typeof content === "string") {
     return content;
   }
   if (Array.isArray(content)) {
     return content
-      .map((block: { type?: string; text?: string }) =>
+      .map((block: { type?: string; text?: string; tool_name?: unknown }) =>
         block.type === "text" && typeof block.text === "string"
           ? block.text
-          : `[${block.type ?? "unknown"}]`,
+          : toolName === "ToolSearch" &&
+              block.type === "tool_reference" &&
+              typeof block.tool_name === "string" &&
+              /^[\w.-]+$/.test(block.tool_name)
+            ? `[tool_reference: ${block.tool_name}]`
+            : `[${block.type ?? "unknown"}]`,
       )
       .join("\n");
   }
@@ -471,7 +476,8 @@ export class StreamMapper {
           type: "tool-result",
           toolCallId: block.tool_use_id,
           toolName,
-          result: structuredResult ?? toToolResultValue(block.content),
+          result:
+            structuredResult ?? toToolResultValue(block.content, toolName),
           ...(block.is_error === true ? { isError: true } : {}),
           dynamic: true,
         });
