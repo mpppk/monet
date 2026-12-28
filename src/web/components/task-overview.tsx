@@ -135,7 +135,7 @@ export const TaskOverview = ({
   /** 推奨アクションを既存のスレッドで実行するときの送り先（#446。更新の新しい順）。 */
   sendTargets: ThreadSendTarget[];
   /**
-   * タスク管理スレッド（#391）。一覧に出さないので、生成中・承認待ち・エラーはここで知らせる。
+   * 廃止した以前のタスク管理スレッド（#391）。一覧に出さないので、生成中・承認待ち・エラーはここで知らせる。
    * まだ読み込んでいなければ undefined。
    */
   managerChat?: ChatDto | undefined;
@@ -415,7 +415,7 @@ export const TaskOverview = ({
                 </Button>
               )
             )}
-            {/* タスク管理スレッド（#391）は、通常のスレッドの一覧に出さず、ここから開く */}
+            {/* 廃止した以前のタスク管理スレッド（#391）は、一覧に出さず、履歴をここから開く */}
             {task.managerChatId !== null && (
               <Button
                 size="sm"
@@ -426,7 +426,7 @@ export const TaskOverview = ({
                 }}
               >
                 <ClipboardList className="size-4" />
-                タスク管理スレッドを開く
+                以前のタスク管理スレッドを開く
                 {managerChat !== undefined && (
                   <ChatStatusBadge status={managerChat.status} />
                 )}

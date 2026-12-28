@@ -5,6 +5,8 @@ import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Result } from "@praha/byethrow";
+import { cosChatId } from "../../src/chat/cos.ts";
+import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { createThreadWorkSummaries } from "../../src/chat/thread-work-summary.ts";
 import {
   createChatRepository,
@@ -14,7 +16,6 @@ import { createEnvironmentRepository } from "../../src/db/environment-repository
 import { openDatabase } from "../../src/db/index.ts";
 import { findUnknownMigrations } from "../../src/db/migrate.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
-import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskAutoStartRepository } from "../../src/db/task-auto-start-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
@@ -25,10 +26,6 @@ import {
   createDesktopMcpServer,
   runDesktopMcpServer,
 } from "../../src/mcp/desktop-server.ts";
-import {
-  createTaskEventService,
-  createTaskEventSettingsRepository,
-} from "../../src/task/task-events.ts";
 import { createRelationGraphService } from "../../src/wiki/relation-graph-service.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
@@ -514,21 +511,25 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
   }, 20_000);
 });
 
-describe("タスクの更新イベント（#313）", () => {
-  test("`monet mcp` からの更新も、そのタスクのタスク管理スレッドの予約に積む", async () => {
+describe("状態の変更の記録（#1243）", () => {
+  test("`monet mcp`（別のプロセス）からの変更も、環境の CoS の会話に記録する", async () => {
     const dir = tempDir();
     const dbPath = path.join(dir, "db.sqlite");
     const { db, sqlite } = unwrap(openDatabase(dbPath));
     const tasks = createTaskRepository(db);
-    const queue = createQueueRepository(db);
     const task = unwrap(
       tasks.createTask({ name: "外から変える", directories: [dir] }),
     );
-    const settings = createTaskEventService({
-      settings: createTaskEventSettingsRepository(db),
-    });
-    unwrap(settings.update({ enabled: true }));
     const chats = createChatRepository(db);
+    const environmentId = task.environmentId ?? "";
+    const cosId = cosChatId(environmentId);
+    unwrap(
+      chats.openCos({
+        id: cosId,
+        cwd: dir,
+        environmentId,
+      }),
+    );
 
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -544,14 +545,13 @@ describe("タスクの更新イベント（#313）", () => {
         arguments: { task_id: task.id, status: "in_progress" },
       })) as CallResult;
       expect(updated.isError).toBeFalsy();
-      // そのタスクのタスク管理スレッド（#391）を、タスクの環境のディレクトリで作って積む
-      const chat = unwrap(chats.getManagerChat(task.id));
-      expect(chat).toMatchObject({ managesTaskId: task.id, cwd: dir });
-      const items = unwrap(queue.list(chat?.id ?? ""));
-      expect(items).toHaveLength(1);
-      const text = (items[0]?.parts[0] as { text?: string } | undefined)?.text;
-      expect(text).toContain('"source": "mcp"');
-      expect(text).toContain('"after": "in_progress"');
+      const cos = unwrap(chats.getChat(cosId));
+      expect(cos.messages).toHaveLength(1);
+      const note = threadNoteOf(cos.messages[0]?.parts ?? []);
+      expect(note?.entries?.map((entry) => entry.text)).toEqual([
+        "「外から変える」 未着手 → 進行中（MCP）",
+      ]);
+      expect(cos.chat.unreadToken).not.toBeNull();
     } finally {
       await client.close();
       sqlite.close();

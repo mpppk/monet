@@ -13,7 +13,7 @@ import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 
 /**
  * コマンドパレットの「進捗の状態を変更…」（#372・#391）。変更先の状態と理由（任意）を入力して、すぐ保存する。
- * タスク管理スレッドへの更新イベントを送る設定なら、保存したあとに理由を添えて送る。
+ * 変更と理由は、環境の CoS の会話に記録する（#1243）。
  */
 export const TaskStatusDialog = ({
   open,
@@ -90,7 +90,7 @@ export const TaskStatusDialog = ({
       description={
         task === undefined ? undefined : `「${task.name}」の状態を変更します。`
       }
-      help="更新イベントを送る設定なら、変更のあとに理由を添えてタスク管理スレッドへ送ります。"
+      help="変更と理由は、環境の CoS の会話に記録します（CoS をまだ開いていない環境では記録しません）。"
     >
       {/* ⌘/Ctrl+Enter で送る（中の入力欄からのキー入力を受ける） */}
       <form className="grid gap-4" onSubmit={onSubmit} onKeyDown={onKeyDown}>

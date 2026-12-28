@@ -81,7 +81,7 @@ export const resolveChatDefaults = (
 };
 
 /**
- * コマンドパレットで選んだ、既定の AI とモデル（#554）。新規スレッド・タスク管理スレッド・
+ * コマンドパレットで選んだ、既定の AI とモデル（#554）。新規スレッド・
  * 推奨アクションの自動実行に使う。
  */
 export type AgentDefaults = {

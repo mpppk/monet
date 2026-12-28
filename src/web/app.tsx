@@ -2179,7 +2179,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               ),
           } satisfies CommandItem,
         ]),
-    // 新規スレッド・タスク管理スレッド・推奨アクションの自動実行に使う AI とモデル（#554）
+    // 新規スレッド・推奨アクションの自動実行に使う AI とモデル（#554）
     agentDefaultsCommand({
       current: agentDefaultsOf(
         chatDefaults.agentDefaults,
@@ -2956,7 +2956,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                       tasks={tasks ?? []}
                       onOpen={(id) => navigate(pathForTask(id))}
                       onMove={async (id, status) => {
-                        // monet がすぐ保存する。タスク管理スレッドへは保存後に更新イベントを送る（#391）
                         await api.tasks.updateProgress({
                           id,
                           status,

@@ -450,8 +450,8 @@ export const createChatService = (deps: {
     },
   ) => LanguageModelV4;
   /**
-   * Claude Code 以外の AI の会話に渡す、標準入出力の MCP サーバ（#554。タスク管理スレッドの monet のツール）。
-   * in-process の MCP サーバ（taskTools・chatTools など）は Claude Code にしか渡せないので、その代わりに使う。
+   * Claude Code 以外の AI の会話に渡す、標準入出力の MCP サーバ（#554。monet のツール）。
+   * in-process の MCP サーバ（taskTools など）は Claude Code にしか渡せないので、その代わりに使う。
    */
   stdioTools?: (scope: {
     chatId: string;
@@ -506,14 +506,6 @@ export const createChatService = (deps: {
     toolName: string,
     input: Record<string, unknown>,
   ) => string | undefined;
-  /**
-   * タスクに属するかによらず、会話ごとに渡す MCP サーバ（#372。タスク管理スレッドに、
-   * 任意のタスクの進捗を読み書きするツールを渡す）。渡さない会話では undefined を返す。
-   */
-  chatTools?: (scope: {
-    chatId: string;
-    recordChange: RecordTaskChange;
-  }) => Record<string, McpServerConfig> | undefined;
   /** タスクの会話で、質問に関係する Wiki ページを参照資料にする。 */
   wikiContext?: WikiContextBuilder;
   unassignedEnvironmentOf?: (
@@ -685,7 +677,6 @@ export const createChatService = (deps: {
         recordChange,
         turn,
       }),
-      deps.chatTools?.({ chatId: params.chatId, recordChange }),
     ].filter((server) => server !== undefined);
     return servers.length === 0 ? undefined : Object.assign({}, ...servers);
   };
