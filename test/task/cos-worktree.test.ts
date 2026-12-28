@@ -6,7 +6,12 @@ import { join } from "node:path";
 import { Result } from "@praha/byethrow";
 import { eq } from "drizzle-orm";
 import { cosChatId } from "../../src/chat/cos.ts";
-import { type ChatRow, chats, messages } from "../../src/db/schema.ts";
+import {
+  type ChatRow,
+  chats,
+  cosDelegations,
+  messages,
+} from "../../src/db/schema.ts";
 import {
   cosTools,
   createCosDelegations,
@@ -54,9 +59,15 @@ test("分岐した会話でも担当の会話と同じ worktree を返し、別�
       tasks.createTask({ name: "別件", environmentId: env.id }),
     );
     const service = createCosDelegations(db, tasks, ((
-      _input: unknown,
+      input: { thread_id?: string; chat_id?: string },
       worktree?: string,
     ) => {
+      if (input.chat_id)
+        return {
+          thread_id: input.thread_id,
+          chat_id: input.chat_id,
+          queued: false,
+        };
       const chat = unwrap(
         repo.createChat({ taskId: task.id, cwd: worktree ?? root }),
       );
@@ -121,6 +132,40 @@ test("分岐した会話でも担当の会話と同じ worktree を返し、別�
       );
       expect(await service.inspect(elsewhere.id)).toBeNull();
       expect(await service.inspect(foreign.id)).toBeNull();
+
+      // 同じ会話への追加の依頼（作業場所の記録が無い）があっても、元の依頼の作業場所を返す
+      for (const { id } of [chat, child]) {
+        const title = `追加 ${id}`;
+        await cosTools(db, cos.id).propose({
+          title,
+          prompt: "続き",
+          background: "背景",
+          sources: "資料",
+          completion: "完了",
+          exclusions: "なし",
+          task_id: task.id,
+          chat_id: id,
+        });
+        const row = service
+          .list(cos.id)
+          .find((r) => r.proposal.title === title);
+        if (!row) throw Error(title);
+        expect(service.act(cos.id, row.id, false).error).toBeNull();
+        expect(
+          db
+            .select()
+            .from(cosDelegations)
+            .where(eq(cosDelegations.id, row.id))
+            .get(),
+        ).toMatchObject({ chatId: id, taskId: task.id });
+      }
+      for (const { id } of [chat, child, grandchild])
+        expect(await service.inspect(id)).toEqual(expected);
+
+      // アーカイブした会話には返さない
+      unwrap(repo.setBranchArchived(grandchild.id, true));
+      expect(await service.inspect(grandchild.id)).toBeNull();
+      expect(await service.inspect(child.id)).toEqual(expected);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
