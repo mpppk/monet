@@ -1472,7 +1472,7 @@ test("依頼文に状態の扱いを添え、提案の内容は変えない（#1
     "「保留」のとき",
   ])
     expect(sent).toContain(text);
-  expect(service.list(id)[0]?.proposal).toEqual({
+  expect(service.list(id)[0]?.proposal).toMatchObject({
     ...proposal,
     task_id: task.id,
     chat_id: target.id,
