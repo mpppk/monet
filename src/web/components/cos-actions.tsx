@@ -216,7 +216,7 @@ export function CosActions({
       key={row.id}
       className={cn(
         "flex flex-wrap items-start gap-x-2 gap-y-1 rounded-md border bg-background px-3 py-2",
-        row.chatId && moved.includes(row.id) && "border-primary",
+        row.chatId && moved.includes(row.id) && "border-primary/40",
       )}
     >
       <details className="min-w-0 flex-1 break-words">
@@ -432,7 +432,11 @@ export function CosActions({
       {proposals.length > 0 && (
         <section
           aria-label="CoSの推奨アクション"
-          className="flex min-h-0 flex-col gap-2 overflow-auto rounded-lg border bg-muted/20 p-3"
+          className={cn(
+            "flex flex-col gap-2 overflow-auto rounded-lg border bg-muted/20 p-3",
+            // 委任した作業が多くても、判断待ちの欄がつぶれないようにする
+            open && delegated.length > 0 ? "max-h-[20vh] shrink-0" : "min-h-0",
+          )}
         >
           <div className="flex items-center gap-2 font-medium">
             <Sparkles className="size-4" aria-hidden />
@@ -531,7 +535,7 @@ export function CosActions({
               担当に送信した依頼です。件数は担当の会話ごとに、今の状態で数えます。回答が終わっても残り、タスクを完了にすると外れます。
             </HelpTooltip>
           </div>
-          <div role="status" className="text-primary text-xs">
+          <div role="status" className="pl-6 text-primary text-xs">
             {movedRows.length > 0 &&
               `${
                 movedRows.length === 1
