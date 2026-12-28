@@ -272,7 +272,11 @@ export const cosTools = (db: Db, sourceId: string) => {
           .onConflictDoNothing()
           .run();
         return {
-          message: "推奨アクションに登録しました。開始は利用者が選びます。",
+          message: `推奨アクションに登録しました。開始は利用者が選びます。${
+            p.after_task_id
+              ? "前提タスクは初期値として表示します。利用者が自動委任を選ぶと完了を待ちますが、手動では未完了でも開始できます。"
+              : ""
+          }`,
         };
       }),
   };

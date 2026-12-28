@@ -372,7 +372,11 @@ test("提案に前提タスクと理由を付けられ、指定できない前�
   expect(service.list(id)).toEqual([]);
 
   const extra = { after_task_id: dep.id, after_reason: "設計で範囲が決まる" };
-  expect((await propose(extra)).isError).toBe(false);
+  const registered = await propose(extra);
+  expect(registered.isError).toBe(false);
+  expect(registered.content[0]?.text).toContain(
+    "手動では未完了でも開始できます",
+  );
   expect(service.list(id)[0]?.proposal).toMatchObject(extra);
   const delegations = async () =>
     JSON.parse(
