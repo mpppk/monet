@@ -258,6 +258,15 @@ export function CosActions({
       const result = await api.cos.configure({ id: chatId, change });
       if (result !== true)
         setError(result || "対象の提案と前提タスクを確認してください。");
+      else if (change.kind === "add")
+        // 登録した前提はサーバに残る。古い選択が、解除のあとで復活しないようにする
+        setAfter((current) =>
+          Object.fromEntries(
+            Object.entries(current).filter(
+              ([key]) => !key.startsWith(`${change.requestId}:`),
+            ),
+          ),
+        );
       await refresh();
     } catch {
       setError("自動委任の設定を更新できませんでした。");

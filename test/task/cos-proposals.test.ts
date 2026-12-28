@@ -723,3 +723,32 @@ test("見ていない内容は見送りにせず、画面に出ない提案は�
     (await call({ proposal_id: jobId, withdraw_reason: "不要" })).text,
   ).not.toContain("元に戻せます");
 });
+
+test("作成済みのタスクとは別の新規タスクに変えたあと、ほかの項目の書き換えで依頼先を変えない（#1230）", async () => {
+  const { db, call, propose, service, id, next, task, row, sent } = setup();
+  const jobId = await propose({ new_task: "N" });
+  next.error = "busy";
+  service.act(id, jobId, false);
+  next.error = "";
+  const created = row(jobId).taskId ?? "";
+  await call({ proposal_id: jobId, task_id: task.id });
+  await call({ proposal_id: jobId, new_task: "M" });
+  await call({ proposal_id: jobId, title: "題だけ" });
+  expect(row(jobId).taskId).toBeNull();
+  expect(service.list(id)[0]).toMatchObject({
+    taskName: "M",
+    changes: [{ label: "タイトル" }],
+  });
+  // まだ作っていない新規タスクの名前は変えられ、作成済みのタスクが使えなくても書き換えられる
+  expect((await call({ proposal_id: jobId, new_task: "K" })).isError).toBe(
+    false,
+  );
+  db.update(taskTable)
+    .set({ archivedAt: new Date() })
+    .where(eq(taskTable.id, created))
+    .run();
+  expect((await call({ proposal_id: jobId, title: "題" })).isError).toBe(false);
+  service.act(id, jobId, false, service.list(id)[0]?.revision);
+  expect(sent).toHaveLength(1);
+  expect(row(jobId).taskId).not.toBe(created);
+});

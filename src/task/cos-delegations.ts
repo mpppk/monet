@@ -434,17 +434,22 @@ export const cosTools = (db: Db, sourceId: string) => {
       return "作業用の worktree を作成済みのため、依頼先（task_id・new_task・chat_id）は変更できません。ほかの項目は変更できます。";
     // 開始に失敗するまでに作ったタスクは使い続け、重複して作らない
     let taskId = next.task_id ?? null;
-    const createdTaskId =
-      (current.new_task ? row.taskId : null) ?? row.proposal.createdTaskId;
-    if (next.new_task && createdTaskId) {
-      const created = destination(db, env, createdTaskId);
-      if (current.new_task && created && next.new_task !== current.new_task)
+    const made = current.new_task ? row.taskId : null;
+    const createdTaskId = made ?? row.proposal.createdTaskId;
+    if (next.new_task && made) {
+      const created = destination(db, env, made);
+      if (created && next.new_task !== current.new_task)
         return `前の開始で新規タスク「${created.task.name}」を作成済みのため、new_task は変更できません。別のタスクに依頼するなら task_id を指定してください。`;
-      if (current.new_task && !created && !patch.new_task)
+      if (!created && !patch.new_task)
         return "前の開始で作成したタスクが見つかりません。task_id か new_task で依頼先を指定し直してください。";
-      if (created && (current.new_task || created.task.name === next.new_task))
-        taskId = createdTaskId;
-    }
+      if (created) taskId = made;
+    } else if (
+      next.new_task &&
+      createdTaskId &&
+      destination(db, env, createdTaskId)?.task.name === next.new_task
+    )
+      // 別の依頼先から、作成済みの新規タスクに戻した
+      taskId = createdTaskId;
     const error = proposalError(db, env, next, taskId ?? undefined);
     if (error) return error;
     const same = openJobs(env).find(
