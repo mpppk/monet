@@ -2,6 +2,7 @@
  * タスクの状態が変わったとき、会話の末尾へ自動で記録（`data-thread-note`）を書き込む。
  *
  * - 環境の CoS の会話へ、状態の変更を一覧にして書く（#1243）。CoS 自身の変更は書かない
+ * - 利用者以外の操作で「要確認」になったら、CoS の AI を起動するイベントも残す（#1244。cos-events.ts が送る）
  * - 定時更新などの別スレッドからの変更は、変更前の状態または進捗メモを更新していた依頼元スレッドへも書く（#851）。
  *   依頼元が CoS なら、上の記録だけにする
  * - AI は起動せず、assistant メッセージ（`sdkUuid: null`）を末尾に追記して未読（`unreadToken`）にする
@@ -28,6 +29,7 @@ import {
   type TaskRow,
 } from "../db/schema.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
+import { queueReviewEvent } from "./cos-event-store.ts";
 import {
   isUserUpdate,
   type TaskUpdateOrigin,
@@ -202,7 +204,10 @@ const SOURCE_LABELS: Record<TaskUpdateSource, string> = {
   auto: "自動",
 };
 
-const oneLine = (text: string, max: number): string => {
+/** CoS の会話に、状態の変更と担当の状況を 1 件にまとめて書く記録の見出し。 */
+export const COS_NOTE_TITLE = "タスクと担当の記録";
+
+export const oneLine = (text: string, max: number): string => {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
@@ -237,7 +242,7 @@ const recordInCos = (
       cosId,
       {
         kind: "note",
-        title: "タスクの状態の変更",
+        title: COS_NOTE_TITLE,
         entries: [
           {
             // 同じタスクが続けて変わっても、途中の変更と理由を残す
@@ -290,6 +295,19 @@ export const createTaskThreadNoteWriterForDb = (
         newId: options?.newId ?? (() => crypto.randomUUID()),
       });
       if (Result.isFailure(recorded)) onError(recorded.error);
+      if (
+        after.status === "needs_review" &&
+        after.environmentId !== null &&
+        !isUserUpdate(origin) &&
+        (originChat === undefined ||
+          threadIdOf(originChat) !== cosChatId(after.environmentId))
+      )
+        queueReviewEvent(db, after.environmentId, {
+          taskId: after.id,
+          chatId: originChat?.id,
+          external: origin.source === "mcp",
+          at: now().getTime(),
+        });
 
       if (origin.source !== "chat" && origin.source !== "mcp") return;
       const requester = requesterEditOf(before);

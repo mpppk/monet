@@ -515,7 +515,11 @@ test("同時実行上限を増やしても重なる作業場所は直列にす�
     .run();
   expect(reason()).toContain("上限");
   if (!task.environmentId) throw Error();
-  auto.saveSettings(task.environmentId, { limit: 2, worktree: false });
+  auto.saveSettings(task.environmentId, {
+    limit: 2,
+    worktree: false,
+    events: true,
+  });
   expect(reason()).toContain("作業場所");
   auto.poll();
   expect(unwrap(queue.list(target.id))).toHaveLength(0);
@@ -870,7 +874,11 @@ async function worktreeContext(tmp: string, initialize: boolean) {
 
 test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ、設定の変更で待機中の選択を変えない（#1228）", async () => {
   await inRepository(async ({ db, auto, env, propose, restart, waiting }) => {
-    expect(auto.settings(env)).toEqual({ limit: 1, worktree: false });
+    expect(auto.settings(env)).toEqual({
+      limit: 1,
+      worktree: false,
+      events: true,
+    });
     const id = await propose("A");
     db.insert(appState)
       .values({
@@ -879,9 +887,17 @@ test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ�
         updatedAt: new Date(),
       })
       .run();
-    expect(auto.settings(env)).toEqual({ limit: 3, worktree: false });
-    auto.saveSettings(env, { limit: 2, worktree: true });
-    expect(restart().settings(env)).toEqual({ limit: 2, worktree: true });
+    expect(auto.settings(env)).toEqual({
+      limit: 3,
+      worktree: false,
+      events: true,
+    });
+    auto.saveSettings(env, { limit: 2, worktree: true, events: true });
+    expect(restart().settings(env)).toEqual({
+      limit: 2,
+      worktree: true,
+      events: true,
+    });
     expect(waiting(id)).toMatchObject({ worktree: false });
   });
 });
@@ -901,7 +917,7 @@ test("待つ間に進んだ基点から worktree を作り、再起動後も登�
     }) => {
       const id = await propose("A");
       expect(add(id, true)).toBe(true);
-      auto.saveSettings(env, { limit: 1, worktree: false });
+      auto.saveSettings(env, { limit: 1, worktree: false, events: true });
       const latest = commit();
       const next = restart();
       await Promise.all([next.poll(), next.poll()]);
@@ -920,7 +936,7 @@ test("環境のディレクトリで会話が動いていても、worktree を�
   await inRepository(
     async ({ auto, propose, add, row, env, waiting, worktrees, ...ctx }) => {
       ctx.setStatus(ctx.target.id, "running");
-      auto.saveSettings(env, { limit: 3, worktree: true });
+      auto.saveSettings(env, { limit: 3, worktree: true, events: true });
       const plain = await propose("元の場所");
       const ids = [];
       for (const title of ["A", "B", "C"]) ids.push(await propose(title));
@@ -1002,7 +1018,7 @@ test("作成中に停止・選び直し・上限の変更があれば送らず�
       expect(ctx.git(cwdOf("A") ?? "", "rev-parse", "HEAD")).toBe(latest);
       expect(worktrees()).toHaveLength(1);
 
-      auto.saveSettings(ctx.env, { limit: 2, worktree: false });
+      auto.saveSettings(ctx.env, { limit: 2, worktree: false, events: true });
       const second = await propose("B");
       add(second, true);
       running = auto.poll();
@@ -1035,7 +1051,7 @@ test("使われずに残った worktree に作業の跡があれば、上書き�
 test("既存の担当への依頼は、worktree を指定しても今の作業場所で続ける（#1228）", async () => {
   await inRepository(
     async ({ auto, propose, add, env, target, queue, waiting, worktrees }) => {
-      auto.saveSettings(env, { limit: 1, worktree: true });
+      auto.saveSettings(env, { limit: 1, worktree: true, events: true });
       const id = await propose("追加", target.id);
       add(id, true);
       expect(waiting(id)).toMatchObject({ worktree: false });

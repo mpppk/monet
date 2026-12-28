@@ -110,6 +110,7 @@ import {
   isSleepInterruptionError,
   toUserErrorMessage,
 } from "./error-messages.ts";
+import { EVENT_TURN_NO_WAIT, withEventTurnHooks } from "./event-turn.ts";
 import { claudeFastModelOf, isFastModeAgent } from "./fast-mode.ts";
 import type { GeminiQuestion } from "./gemini-question.ts";
 import {
@@ -566,10 +567,16 @@ export const createChatService = (deps: {
     model: string;
     metadata: ClaudeCodeProviderMetadata | undefined;
     usage: LanguageModelUsage | undefined;
+    /** 出来事の知らせで始まった、CoS の回答か（#1244）。 */
+    event?: boolean;
     resume?: { sessionId: string; at?: string | undefined };
   }) => void;
   /** 会話の生成が始まったとき（ゴールの実行の進捗の更新に使う。#198）。 */
   onRunnerStart?: (chatId: string) => void;
+  /** 予約を、生成中の回答に差し込んだとき（#1244）。 */
+  onSteer?: (chatId: string, sender: MessageSender | undefined) => void;
+  /** 利用者が、最後の質問への回答を再生成した・質問を書き換えたとき（#1244）。 */
+  onRestart?: (chatId: string) => void;
   /** 会話の生成が終わったとき（予約したメッセージの送信に使う。#102）。 */
   onRunnerFinish?: (
     chatId: string,
@@ -591,6 +598,11 @@ export const createChatService = (deps: {
   const steeringByChat = new Map<string, SteeringInput>();
   /** 生成中の回答に、利用者以外が送ったメッセージを差し込んだ会話（#1237）。 */
   const mixedTurns = new Set<string>();
+  /**
+   * 出来事の知らせで始まった回答（#1244）の会話。利用者のメッセージを差し込むと、頼まれた変更を
+   * 実行できなくなるので、差し込まずに予約のまま次の独立した回答にする。
+   */
+  const eventTurns = new Set<string>();
   const automaticCompactions = new Set<string>();
 
   const readWikiPage: WikiPageReader = (taskId, pageId, scope) =>
@@ -1008,6 +1020,8 @@ export const createChatService = (deps: {
     additionalDirectories: string[];
     /** 予約・再送も含め、結果を対応づけるための質問のID。 */
     questionId?: string;
+    /** 質問の送信元（#1237）。 */
+    sender?: MessageSender | undefined;
     /** 質問の本文（回答後の用語ページ作成に使う）。 */
     question: string;
     /** 質問とは別に渡す Wiki の参照資料。DB の発話には保存しない。 */
@@ -1028,6 +1042,9 @@ export const createChatService = (deps: {
   > =>
     registry.start(params.chatId, (signal) => {
       mixedTurns.delete(params.chatId);
+      const eventTurn = params.sender?.by === "event";
+      if (eventTurn) eventTurns.add(params.chatId);
+      else eventTurns.delete(params.chatId);
       let failed = false;
       let sideContextReceiptKeys: string[] | undefined;
       let receivedProviderOutput = false;
@@ -1109,6 +1126,7 @@ export const createChatService = (deps: {
               additionalDirectories: params.additionalDirectories,
             },
             () => capabilities,
+            eventTurn ? EVENT_TURN_NO_WAIT : undefined,
           );
           const canUseTool: CanUseTool =
             params.compactAfter !== undefined
@@ -1215,13 +1233,17 @@ export const createChatService = (deps: {
                   agent,
                   questionId: params.questionId,
                 });
-          const hooks =
+          const chatHooks =
             agent === "claude-code"
               ? deps.hooksFor?.({
                   chatId: params.chatId,
                   taskId: params.taskId,
                 })
               : undefined;
+          const hooks =
+            eventTurn && agent === "claude-code"
+              ? withEventTurnHooks(chatHooks)
+              : chatHooks;
           if (
             queue !== undefined &&
             params.teleport === undefined &&
@@ -1257,7 +1279,7 @@ export const createChatService = (deps: {
                 ...(slashCommand && resume.handoff !== undefined
                   ? [resume.handoff.text]
                   : []),
-                ...(hooks === undefined
+                ...(chatHooks === undefined
                   ? []
                   : [CHROME_RETURN_TAB_INSTRUCTIONS]),
               ].join("\n"),
@@ -1497,6 +1519,7 @@ export const createChatService = (deps: {
               model: params.model,
               metadata: finishMetadata,
               usage: finishUsage,
+              event: eventTurn,
               ...(resume.sessionId === null
                 ? {}
                 : {
@@ -1728,6 +1751,7 @@ export const createChatService = (deps: {
       ...workspaceOf(chat),
       question: textOf(parts),
       ...(questionId === undefined ? {} : { questionId }),
+      sender: senderOf(parts),
       context,
     });
   };
@@ -2224,6 +2248,7 @@ export const createChatService = (deps: {
           ...workspaceOf(chat),
           question: textOf(userMessage.parts),
           questionId: userMessage.id,
+          sender: senderOf(userMessage.parts),
           context: context.value,
           ...(forkPoint === undefined
             ? {}
@@ -2511,7 +2536,9 @@ export const createChatService = (deps: {
     noteModel,
     noteApprovals,
     canSteer: (chatId: string): boolean =>
-      steeringByChat.get(chatId)?.isOpen() === true,
+      !eventTurns.has(chatId) && steeringByChat.get(chatId)?.isOpen() === true,
+    isEventTurn: (chatId: string): boolean =>
+      eventTurns.has(chatId) && registry.get(chatId) !== undefined,
     steer: (id: string) => {
       if (queue === undefined) return Result.succeed(false);
       return Result.pipe(
@@ -2522,6 +2549,7 @@ export const createChatService = (deps: {
           if (
             item.status !== "pending" ||
             steering === undefined ||
+            eventTurns.has(item.chatId) ||
             !steering.isOpen() ||
             text === undefined
           ) {
@@ -2545,6 +2573,7 @@ export const createChatService = (deps: {
               );
               if (offered) {
                 if (!isSentByUser(item.parts)) mixedTurns.add(item.chatId);
+                deps.onSteer?.(item.chatId, sender);
                 return Result.succeed(true);
               }
               return Result.pipe(
@@ -2561,8 +2590,16 @@ export const createChatService = (deps: {
     startInTask,
     startTeleport,
     branch,
-    regenerate,
-    edit,
+    regenerate: (chatId: string) =>
+      Result.pipe(
+        regenerate(chatId),
+        Result.inspect(() => deps.onRestart?.(chatId)),
+      ),
+    edit: (input: Parameters<typeof edit>[0]) =>
+      Result.pipe(
+        edit(input),
+        Result.inspect(() => deps.onRestart?.(input.chatId)),
+      ),
     startGeneration,
     trackStatus,
     compactAutomatically,
