@@ -10,6 +10,7 @@
  *   作業を始めるとき（#483）は、名前・説明・関連リンクだけからでも作る（`generateNow`）
  * - 会話の本体が読む環境の指示（AGENTS.md・CLAUDE.md・スキルなど）も材料にする（#485）
  */
+
 import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
@@ -29,6 +30,7 @@ import type {
   TaskNotFoundError,
   TaskRepository,
 } from "../db/task-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
@@ -125,11 +127,8 @@ export const RECOMMENDATION_MODEL = "haiku";
  */
 export const RECOMMENDATION_SETTINGS = {
   systemPrompt: RECOMMENDATION_SYSTEM_PROMPT,
+  ...backgroundSettings(),
   tools: [...READ_ONLY_RECOMMENDATION_TOOLS] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  strictMcpConfig: true,
-  mcpServers: {},
   maxTurns: 6,
 };
 

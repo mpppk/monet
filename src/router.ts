@@ -43,6 +43,7 @@ import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
+import { workspaceFiles } from "./chat/workspace-files.ts";
 import { chromeLinkUrl } from "./chrome-link.ts";
 import { type CloudSender, parseCloudThreadId } from "./claude/cloud-thread.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
@@ -1454,7 +1455,30 @@ const authorizeCloudScope = async (
       });
   }
 };
+const filesForChat = async (context: RouterContext, id: string) => {
+  const chat = await unwrapForOrpc(context.chats.getChatRow(id), ERROR_CODES);
+  return workspaceFiles(context.chatService.commandWorkspace(chat));
+};
+const filePath = z.string().min(1).max(4096);
+
 export const router = {
+  files: {
+    matches: base
+      .input(
+        z.object({
+          chatId: z.string().min(1),
+          paths: z.array(filePath).max(64),
+        }),
+      )
+      .handler(async ({ context, input }) =>
+        (await filesForChat(context, input.chatId)).matches(input.paths),
+      ),
+    read: base
+      .input(z.object({ chatId: z.string().min(1), path: filePath }))
+      .handler(async ({ context, input }) =>
+        (await filesForChat(context, input.chatId)).read(input.path),
+      ),
+  },
   cloudThreads: {
     // 所有者の認証済みUI用。通常の chats.list と同じ範囲で名前だけを返し、AIには公開しない。
     index: base.handler(({ context }) =>

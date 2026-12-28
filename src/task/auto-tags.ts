@@ -3,10 +3,12 @@
  * AI で選んで割り当てる。用語ノートの自動作成（src/wiki/auto-terms.ts）と同じく、作成とは切り離して
  * 後から動かし、失敗しても例外を投げない（警告をログに出すだけ）。
  */
+
 import { Result } from "@praha/byethrow";
 import type { EnvironmentRepository } from "../db/environment-repository.ts";
 import type { TagRepository } from "../db/tag-repository.ts";
 import type { TaskRepository } from "../db/task-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 
 /** MCP から作ったタスクを見つけるために、タスクの一覧を見直す間隔。 */
@@ -50,10 +52,7 @@ export const TAG_ASSIGNMENT_MODEL = "haiku";
  */
 export const TAG_ASSIGNMENT_SETTINGS = {
   systemPrompt: TAG_ASSIGNMENT_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 /** タグを選ぶ材料にするタスクの内容。 */

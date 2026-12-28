@@ -3,6 +3,7 @@ import type { AnswerFinished } from "../chat/answer-summary.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
 import type { WikiPageQaRow } from "../db/schema.ts";
 import type { WikiRepository } from "../db/wiki-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 
 /**
@@ -41,10 +42,7 @@ export const PAGE_QA_SYSTEM_PROMPT = [
 /** Q&A 作成の Provider 設定（回答の要約と同じ、ツールもセッションも使わない軽い呼び出し）。 */
 export const PAGE_QA_SETTINGS = {
   systemPrompt: PAGE_QA_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 const truncate = (value: string, max: number): string => {
