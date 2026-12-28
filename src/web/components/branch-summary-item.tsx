@@ -1,11 +1,10 @@
 import {
   ChevronDown,
-  ChevronRight,
+  ChevronUp,
   GitBranch,
   GitMerge,
   MessageSquareOff,
   MessageSquareShare,
-  PanelRightOpen,
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import {
@@ -15,6 +14,7 @@ import {
 } from "../../chat/branch-summary.ts";
 import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
+import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import { Button } from "./ui/button.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
@@ -183,25 +183,6 @@ export const BranchSummaryItem = ({
             >
               AIのコンテキストに含める（{included ? "オン" : "オフ"}）。{status}
             </Tooltip>
-            {onOpenSource && (
-              <Tooltip
-                asChild
-                interactive={false}
-                triggerContent={
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label="サイドチャットを開く"
-                    onClick={onOpenSource}
-                  >
-                    <PanelRightOpen aria-hidden />
-                  </Button>
-                }
-              >
-                サイドチャットを開く
-              </Tooltip>
-            )}
             <Tooltip
               asChild
               interactive={false}
@@ -216,15 +197,21 @@ export const BranchSummaryItem = ({
                   onClick={() => setExpandedOverride(!expanded)}
                 >
                   {expanded ? (
-                    <ChevronDown aria-hidden />
+                    <ChevronUp aria-hidden />
                   ) : (
-                    <ChevronRight aria-hidden />
+                    <ChevronDown aria-hidden />
                   )}
                 </Button>
               }
             >
               {expanded ? "結果を折りたたむ" : "結果を展開"}
             </Tooltip>
+            {onOpenSource && (
+              <OpenSideChatButton
+                label="サイドチャットを開く"
+                onClick={onOpenSource}
+              />
+            )}
           </div>
         </header>
       ) : (
