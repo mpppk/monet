@@ -1,9 +1,21 @@
 import { isDeepStrictEqual } from "node:util";
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import * as z from "zod";
 import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
 import { isCos } from "../chat/cos.ts";
+import { type MessageSender, SENDER_PART } from "../chat/message-sender.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
@@ -14,12 +26,15 @@ import {
   cosDelegations as jobs,
   messages,
   queuedMessages,
+  tags,
   taskChecklistItems,
   taskLinks,
   tasks,
+  taskTags,
   threadWorkSummaries,
 } from "../db/schema.ts";
 import type { TaskRepository } from "../db/task-repository.ts";
+import { readAuto, releaseAuto } from "./cos-auto-entries.ts";
 import {
   type Base,
   inspectWorktree,
@@ -28,6 +43,7 @@ import {
   type Workspace,
   worktreeBase,
 } from "./git-worktree.ts";
+import { toOffsetIso } from "./snooze.ts";
 import { appendThreadNote } from "./thread-notes.ts";
 import type { createThreadSubmit } from "./thread-requests.ts";
 
@@ -43,18 +59,81 @@ export const proposalSchema = z
     sources: field,
     completion: field,
     exclusions: field,
+    after_task_id: z.string().min(1).optional(),
+    after_reason: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
-export type Proposal = z.infer<typeof proposalSchema> & {
+type ProposalContent = z.infer<typeof proposalSchema>;
+/** 提案の JSON に足す項目。どれも持たない以前の提案は、書き換えも取り下げもしていないものとして扱う。 */
+export type Proposal = ProposalContent & {
   workspace?: Workspace;
+  /** CoS による書き換え（#1230）。比べられるように、直前の版だけを残す。 */
+  revision?: {
+    number: number;
+    /** 提案の ID。同じ書き換えをした別の提案と JSON が一致して、一意制約に当たるのを防ぐ。 */
+    of: string;
+    previous: ProposalContent;
+    /** 書き換えで自動委任を解除し、まだ登録し直していない。 */
+    autoReleased: boolean;
+  };
+  /** CoS による取り下げ。利用者の見送りは dismissed だけで、これを持たない。 */
+  withdrawn?: { reason: string; at: number; autoReleased: boolean };
+  /** 書き換え・取り下げで解除した自動委任に、利用者が選んでいた前提タスク。登録し直すときの初期値にする。 */
+  selectedAfter?: string | null;
+  /** 同じく、利用者が選んでいた worktree を使うかどうか。 */
+  selectedWorktree?: boolean;
+  /** 開始に失敗するまでに作ったタスク。依頼先を変えてから戻しても、重複して作らない。 */
+  createdTaskId?: string;
 };
+export const revisionOf = (p: Proposal) => p.revision?.number ?? 0;
+const contentOf = ({
+  workspace: _workspace,
+  revision: _revision,
+  withdrawn: _withdrawn,
+  selectedAfter: _selectedAfter,
+  selectedWorktree: _selectedWorktree,
+  createdTaskId: _createdTaskId,
+  ...content
+}: Proposal): ProposalContent => content;
+
 export const scopeSchema = z
-  .object({ task_id: z.string().min(1).optional() })
+  .object({
+    task_id: z.string().min(1).optional(),
+    proposal_id: z.string().min(1).optional(),
+    chat_id: z.string().min(1).optional(),
+    offset: z.number().int().nonnegative().optional(),
+    archived: z.boolean().optional(),
+  })
   .strict();
 /** 自動委任で、開始の直前に作った worktree か、作れなかった理由。 */
 export type Prepared =
   | { cwd: string; workspace: Workspace }
   | { error: string };
+// 登録・書き換え・取り下げを 1 つのツールで受ける。定義は毎回コンテキストに載るため、ツールを増やさない。
+export const proposeSchema = proposalSchema
+  .partial()
+  .extend({
+    proposal_id: z.string().min(1).optional(),
+    withdraw_reason: z.string().trim().min(1).max(300).optional(),
+    chat_id: z.string().min(1).nullable().optional(),
+    after_task_id: z.string().min(1).nullable().optional(),
+    after_reason: z.string().trim().min(1).max(200).nullable().optional(),
+  })
+  .strict();
+export const COS_TASKS_DESCRIPTION =
+  "この環境のタスクと、この会話の未開始の提案（proposals）の一覧。task_id を指定すると進捗・関連リンク・担当の状態と回答、proposal_id を指定すると未開始の提案の全文、chat_id を指定すると担当の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true でアーカイブ済みのタスクの一覧を返す。";
+export const PROPOSE_WORK_DESCRIPTION =
+  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（chat_id・after_task_id・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。利用者の開始操作まで実行しない。";
+/** 一覧で返す件数の上限。 */
+const MAX_LISTED = 50;
+const MAX_ARCHIVED = 200;
+const MAX_WITHDRAWN = 20;
+/** タスクの詳細で返す回答の先頭と、chat_id を指定したときに 1 回で返す回答の長さ。 */
+const ANSWER_EXCERPT = 800;
+const ANSWER_PAGE = 12_000;
+/** CoS が担当に直接送ったものを、担当ごとに返す件数と本文の長さ。 */
+const MAX_SENT = 5;
+const MAX_SENT_TEXT = 1000;
 const missing = "この環境で利用できる依頼先が見つかりません。";
 export const sourceOf = (db: Db, id: string) => {
   const row = db.select().from(chats).where(eq(chats.id, id)).get();
@@ -70,7 +149,12 @@ const worker = and(
   isNull(chats.archivedAt),
   isNull(chats.branchArchivedAt),
 );
-const destination = (db: Db, env: string, taskId: string, chatId?: string) => {
+export const destination = (
+  db: Db,
+  env: string,
+  taskId: string,
+  chatId?: string,
+) => {
   const task = db
     .select()
     .from(tasks)
@@ -88,35 +172,541 @@ const destination = (db: Db, env: string, taskId: string, chatId?: string) => {
   return { task, chat };
 };
 
+/** 前提タスクに指定できない理由。AI が直せるように、何が問題かを返す。 */
+const prerequisiteError = (
+  db: Db,
+  env: string,
+  p: ProposalContent,
+  taskId = p.task_id,
+) => {
+  if (!p.after_task_id)
+    return p.after_reason
+      ? "after_reason は after_task_id と一緒に指定してください。"
+      : null;
+  if (p.after_task_id === taskId)
+    return "提案先と同じタスクは前提タスクに指定できません。";
+  const task = db
+    .select({ archivedAt: tasks.archivedAt })
+    .from(tasks)
+    .where(and(eq(tasks.environmentId, env), eq(tasks.id, p.after_task_id)))
+    .get();
+  // 別の環境のタスクは、存在することも伝えない
+  if (!task)
+    return "前提タスクがこの環境に見つかりません。cos_tasks で返る task_id を指定してください。";
+  return task.archivedAt
+    ? "アーカイブ済みのタスクは前提タスクに指定できません。"
+    : null;
+};
+
+/** 登録と書き換えで共通の検証。AI が直せるように、何が問題かを返す。 */
+const proposalError = (
+  db: Db,
+  env: string,
+  p: ProposalContent,
+  taskId = p.task_id,
+) => {
+  if (Boolean(p.task_id) === Boolean(p.new_task))
+    return "task_id と new_task は、どちらか一方だけを指定してください。";
+  if (!p.task_id && p.chat_id)
+    return "chat_id は task_id と一緒に指定してください。不要なら null で外してください。";
+  if (p.task_id && !destination(db, env, p.task_id)) return missing;
+  if (p.task_id && !destination(db, env, p.task_id, p.chat_id))
+    return "chat_id の会話は、このタスクの担当として利用できません。指定し直すか、null で外してください。";
+  return prerequisiteError(db, env, p, taskId);
+};
+const parseContent = (input: object) => {
+  const parsed = proposalSchema.safeParse(
+    Object.fromEntries(Object.entries(input).filter(([, v]) => v != null)),
+  );
+  return parsed.success
+    ? parsed.data
+    : `指定を確認してください: ${[...new Set(parsed.error.issues.map((i) => i.path.join(".") || i.message))].join("、")}`;
+};
+
+type SteerPart = {
+  type?: unknown;
+  data?: { text?: unknown; sender?: MessageSender };
+};
+/** この CoS が担当の会話に直接送ったもの（#1237）。新しい順。 */
+const sentByCos = (db: Db, sourceId: string, chatId: string) => {
+  // 送った質問か、生成中の回答に差し込まれたもの
+  const marked = (parts: SQLWrapper) => sql`EXISTS (
+    SELECT 1 FROM json_each(${parts}) AS part
+    WHERE (json_extract(part.value, '$.type') = ${SENDER_PART}
+        AND json_extract(part.value, '$.data.chatId') = ${sourceId})
+      OR (json_extract(part.value, '$.type') = 'data-steer'
+        AND json_extract(part.value, '$.data.sender.chatId') = ${sourceId}))`;
+  const texts = (parts: readonly unknown[]) => {
+    const steered = (parts as SteerPart[]).flatMap((part) =>
+      part?.type === "data-steer" &&
+      part.data?.sender?.by === "cos" &&
+      part.data.sender.chatId === sourceId &&
+      typeof part.data.text === "string"
+        ? [part.data.text]
+        : [],
+    );
+    return (steered.length ? steered : [questionTextOf(parts)]).map((text) =>
+      text.slice(0, MAX_SENT_TEXT),
+    );
+  };
+  const queued = db
+    .select()
+    .from(queuedMessages)
+    .where(and(eq(queuedMessages.chatId, chatId), marked(queuedMessages.parts)))
+    .orderBy(desc(queuedMessages.position))
+    .limit(MAX_SENT)
+    .all()
+    .flatMap((row) =>
+      texts(row.parts).map((text) => ({
+        state: row.status === "held" ? "送信済みか不明" : "予約中",
+        at: row.createdAt.toISOString(),
+        text,
+      })),
+    );
+  const sent = db
+    .select()
+    .from(messages)
+    .where(and(eq(messages.chatId, chatId), marked(messages.parts)))
+    .orderBy(desc(messages.seq))
+    .limit(MAX_SENT)
+    .all()
+    .flatMap((row) =>
+      texts(row.parts)
+        .toReversed()
+        .map((text) => ({
+          state: "送信済み",
+          at: row.createdAt.toISOString(),
+          text,
+        })),
+    );
+  return [...queued, ...sent].slice(0, MAX_SENT);
+};
+
+/** 担当の最後の質問と、その回答の全文。まだ回答が無ければ、回答は空。 */
+const lastTurn = (db: Db, chatId: string) => {
+  const questionBefore = (seq = Number.MAX_SAFE_INTEGER) =>
+    db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.chatId, chatId),
+          eq(messages.role, "user"),
+          lt(messages.seq, seq),
+        ),
+      )
+      .orderBy(desc(messages.seq))
+      .get();
+  const answerOf = (from = -1, to = Number.MAX_SAFE_INTEGER) =>
+    db
+      .select({ parts: messages.parts })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.chatId, chatId),
+          eq(messages.role, "assistant"),
+          gt(messages.seq, from),
+          lt(messages.seq, to),
+        ),
+      )
+      .orderBy(asc(messages.seq))
+      .all()
+      .map(({ parts }) => questionTextOf(parts))
+      .filter((text) => text !== "")
+      .join("\n\n");
+  const last = questionBefore();
+  const text = last ? questionTextOf(last.parts) : "";
+  // 生成中・失敗などで回答がまだ無ければ、本文のある回答まで遡る
+  for (
+    let question = last, end: number | undefined;
+    question;
+    end = question.seq, question = questionBefore(end)
+  ) {
+    const answer = answerOf(question.seq, end);
+    if (answer !== "")
+      return {
+        question: questionTextOf(question.parts),
+        answer,
+        ...(question === last ? {} : { waiting: text }),
+      };
+  }
+  return { question: text, answer: last ? "" : answerOf() };
+};
+
+type Job = typeof jobs.$inferSelect;
+const taskLabel = (db: Db, env: string, id: string) =>
+  destination(db, env, id)?.task.name ??
+  "見つかりません（削除・アーカイブなど）";
+const destinationLabel = (db: Db, env: string, p: ProposalContent) =>
+  p.task_id
+    ? taskLabel(db, env, p.task_id)
+    : `新規タスク「${p.new_task ?? ""}」`;
+const FIELD_LABELS = {
+  title: "タイトル",
+  prompt: "依頼内容",
+  background: "背景",
+  sources: "出典",
+  completion: "完了条件",
+  exclusions: "対象外",
+  after_reason: "前提の理由",
+} as const;
+/** 直前の版からの変更。ID ではなく、画面で読める名前で返す。 */
+const changesOf = (db: Db, env: string, p: Proposal) => {
+  const previous = p.revision?.previous;
+  if (!previous) return [];
+  const chat = (c: ProposalContent) =>
+    c.chat_id && c.task_id
+      ? (destination(db, env, c.task_id, c.chat_id)?.chat?.title ??
+        "見つからないスレッド")
+      : "新規スレッド";
+  const after = (c: ProposalContent) =>
+    c.after_task_id ? taskLabel(db, env, c.after_task_id) : "なし";
+  const labels = Object.entries(FIELD_LABELS) as [
+    keyof typeof FIELD_LABELS,
+    string,
+  ][];
+  return [
+    ...(previous.task_id !== p.task_id || previous.new_task !== p.new_task
+      ? [
+          {
+            label: "タスク",
+            before: destinationLabel(db, env, previous),
+            after: destinationLabel(db, env, p),
+          },
+        ]
+      : []),
+    ...(previous.chat_id !== p.chat_id
+      ? [{ label: "スレッド", before: chat(previous), after: chat(p) }]
+      : []),
+    ...(previous.after_task_id !== p.after_task_id
+      ? [{ label: "前提タスク", before: after(previous), after: after(p) }]
+      : []),
+    ...labels.flatMap(([key, label]) =>
+      previous[key] === p[key]
+        ? []
+        : [{ label, before: previous[key] ?? "なし", after: p[key] ?? "なし" }],
+    ),
+  ];
+};
+
+/**
+ * 画面で見ていた提案を、そのまま始められない理由（#1230）。
+ * revision は画面に出ていた版。送信と同じ書き込みロックの中で確かめる。
+ */
+export const startBlocker = (
+  db: Db,
+  sourceId: string,
+  id: string,
+  revision: number,
+  action: string,
+) => {
+  const row = db
+    .select()
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.sourceId, sourceId),
+        eq(jobs.environmentId, sourceOf(db, sourceId) ?? ""),
+        eq(jobs.id, id),
+      ),
+    )
+    .get();
+  if (!row || (row.dismissed && !row.proposal.withdrawn)) return missing;
+  if (row.dismissed)
+    return `CoS が取り下げた提案のため、${action}しませんでした。必要なら「CoS が取り下げた提案」から元に戻してください。`;
+  return !row.chatId && revisionOf(row.proposal) !== revision
+    ? `CoS が内容を書き換えたため、${action}しませんでした。表示を最新にしたので、内容を確認してからもう一度操作してください。`
+    : null;
+};
+
 // MCP には環境内の照会と下書きだけを公開する。送信は画面で確認された依頼 ID から行う。
 export const cosTools = (db: Db, sourceId: string) => {
-  const run = async (fn: (env: string) => unknown) => {
+  // 文字列を返したら、AI に見せるエラーとして扱う
+  const run = async (
+    fn: (env: string) => object | string | undefined,
+    behavior: "deferred" | "immediate" = "deferred",
+  ) => {
     const result = Result.try({
       try: () =>
-        db.transaction((tx) => {
-          const env = sourceOf(tx, sourceId);
-          return env ? fn(env) : undefined;
-        }),
-      catch: () => missing,
+        db.transaction(
+          (tx) => {
+            const env = sourceOf(tx, sourceId);
+            return env ? fn(env) : undefined;
+          },
+          { behavior },
+        ),
+      catch: (cause) => new DatabaseError({ cause }),
     });
-    const value = Result.isSuccess(result) ? result.value : undefined;
+    const value = Result.isSuccess(result)
+      ? (result.value ?? missing)
+      : "処理できず、何も変更していません。cos_tasks で状態を確かめてから、もう一度試してください。";
+    const isError = typeof value === "string";
     return {
       content: [
         {
           type: "text" as const,
-          text: value
-            ? JSON.stringify(value).replaceAll("<", "\\u003c")
-            : missing,
+          text: isError
+            ? value
+            : JSON.stringify(value).replaceAll("<", "\\u003c"),
         },
       ],
-      isError: !value,
+      isError,
+    };
+  };
+  /** この会話が登録した未開始の提案。使えなければ、AI が次の行動を選べる理由を返す。 */
+  const openJob = (env: string, id: string): Job | string => {
+    const row = db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.environmentId, env), eq(jobs.id, id)))
+      .get();
+    // 別の環境の提案は、存在することも伝えない
+    if (!row)
+      return "提案が見つかりません。cos_tasks の proposals にある proposal_id を指定してください。";
+    if (row.sourceId !== sourceId)
+      return "別の会話が登録した提案のため、この会話からは扱えません。";
+    if (row.chatId)
+      return "すでに送信済みのため変更できません。変更は、担当への追加の依頼として chat_id を指定して新しく提案してください。";
+    if (row.proposal.withdrawn)
+      return "すでに取り下げた提案です。元に戻せるのは利用者だけです。";
+    if (row.dismissed)
+      return "利用者が見送った提案のため、変更も復元もできません。必要かどうかを利用者に確かめてください。";
+    return row;
+  };
+  /** 依頼先のタスクや会話が使えなくなった提案は、画面に出ない。 */
+  const hidden = (row: Pick<Job, "taskId" | "proposal">, env: string) =>
+    !!row.taskId && !destination(db, env, row.taskId, row.proposal.chat_id);
+  const stateOf = (
+    row: Pick<Job, "id" | "taskId" | "error" | "proposal">,
+    env: string,
+  ) =>
+    hidden(row, env)
+      ? "依頼先を利用できないため画面に出ていない"
+      : row.error
+        ? "開始失敗"
+        : readAuto(db, env).entries.some(
+              (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
+            )
+          ? "自動委任で待機中"
+          : "確認待ち";
+  const openJobs = (env: string) =>
+    db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.sourceId, sourceId),
+          eq(jobs.environmentId, env),
+          eq(jobs.dismissed, false),
+          isNull(jobs.chatId),
+        ),
+      )
+      .orderBy(desc(jobs.createdAt))
+      .all();
+  const nameOf = (env: string, row: Job) =>
+    row.taskId
+      ? taskLabel(db, env, row.taskId)
+      : destinationLabel(db, env, row.proposal);
+
+  const withdraw = (env: string, row: Job, reason: string) => {
+    const released = releaseAuto(db, env, row.id);
+    const autoReleased = !!released;
+    db.update(jobs)
+      .set({
+        dismissed: true,
+        proposal: {
+          ...row.proposal,
+          ...(released
+            ? {
+                selectedAfter: released.after,
+                selectedWorktree: released.worktree,
+              }
+            : {}),
+          withdrawn: { reason, at: Date.now(), autoReleased },
+        },
+      })
+      .where(eq(jobs.id, row.id))
+      .run();
+    return {
+      message: `提案を取り下げました。${
+        hidden(row, env)
+          ? "依頼先を利用できないため、画面には出ていません。"
+          : "利用者は推奨アクションから元に戻せます。"
+      }${autoReleased ? "自動委任も解除しました。" : ""}${
+        row.taskId && row.proposal.new_task
+          ? "開始に失敗したときに作成したタスクは残っています。"
+          : ""
+      }`,
+      proposal_id: row.id,
+      auto_released: autoReleased,
+    };
+  };
+  const rewrite = (
+    env: string,
+    row: Job,
+    patch: Omit<
+      z.infer<typeof proposeSchema>,
+      "proposal_id" | "withdraw_reason"
+    >,
+  ) => {
+    const current = contentOf(row.proposal);
+    const given = Object.fromEntries(
+      Object.entries(patch).filter(([, value]) => value !== undefined),
+    );
+    if (!Object.keys(given).length)
+      return "変える項目を指定してください。取り下げるときは withdraw_reason を指定してください。";
+    const next = parseContent({
+      ...current,
+      // 委任先は、既存のタスクか新規タスクのどちらか一方
+      ...(patch.task_id ? { new_task: null } : {}),
+      ...(patch.new_task ? { task_id: null } : {}),
+      // 前提を外したら、その理由も外す
+      ...(patch.after_task_id === null ? { after_reason: null } : {}),
+      ...given,
+    });
+    if (typeof next === "string") return next;
+    if (isDeepStrictEqual(next, current))
+      return {
+        message: "内容が同じため、変更していません。",
+        proposal_id: row.id,
+        auto_released: false,
+      };
+    if (
+      patch.after_task_id &&
+      current.after_reason &&
+      patch.after_task_id !== current.after_task_id &&
+      patch.after_reason === undefined
+    )
+      return "前提タスクを変えるときは、after_reason も指定してください。不要なら null で外してください。";
+    const moved =
+      next.task_id !== current.task_id ||
+      next.new_task !== current.new_task ||
+      next.chat_id !== current.chat_id;
+    if (moved && row.proposal.workspace)
+      return "作業用の worktree を作成済みのため、依頼先（task_id・new_task・chat_id）は変更できません。ほかの項目は変更できます。";
+    // 開始に失敗するまでに作ったタスクは使い続け、重複して作らない
+    let taskId = next.task_id ?? null;
+    const made = current.new_task ? row.taskId : null;
+    const createdTaskId = made ?? row.proposal.createdTaskId;
+    if (next.new_task && made) {
+      const created = destination(db, env, made);
+      if (created && next.new_task !== current.new_task)
+        return `前の開始で新規タスク「${created.task.name}」を作成済みのため、new_task は変更できません。別のタスクに依頼するなら task_id を指定してください。`;
+      if (!created && !patch.new_task)
+        return "前の開始で作成したタスクが見つかりません。task_id か new_task で依頼先を指定し直してください。";
+      if (created) taskId = made;
+    } else if (
+      next.new_task &&
+      createdTaskId &&
+      destination(db, env, createdTaskId)?.task.name === next.new_task
+    )
+      // 別の依頼先から、作成済みの新規タスクに戻した
+      taskId = createdTaskId;
+    const error = proposalError(db, env, next, taskId ?? undefined);
+    if (error) return error;
+    const same = openJobs(env).find(
+      (other) =>
+        other.id !== row.id &&
+        isDeepStrictEqual(contentOf(other.proposal), next),
+    );
+    if (same)
+      return `同じ内容の提案があります（proposal_id: ${same.id}）。1つにまとめるなら、片方を取り下げてください。`;
+    const entry = releaseAuto(db, env, row.id);
+    const released = !!entry;
+    // 前提そのものを書き換えたとき以外は、利用者が選んだ前提を引き継ぐ
+    const selectedAfter = entry ? entry.after : row.proposal.selectedAfter;
+    const selectedWorktree = entry
+      ? entry.worktree
+      : row.proposal.selectedWorktree;
+    const proposal: Proposal = {
+      ...next,
+      ...(selectedAfter !== undefined &&
+      next.after_task_id === current.after_task_id &&
+      (selectedAfter === null || selectedAfter !== taskId)
+        ? { selectedAfter }
+        : {}),
+      // 担当を既存・新規の間で変えたら、作業場所の選び直しになる
+      ...(selectedWorktree !== undefined && !next.chat_id === !current.chat_id
+        ? { selectedWorktree }
+        : {}),
+      ...(createdTaskId ? { createdTaskId } : {}),
+      ...(row.proposal.workspace ? { workspace: row.proposal.workspace } : {}),
+      revision: {
+        number: revisionOf(row.proposal) + 1,
+        of: row.id,
+        previous: current,
+        autoReleased: released || !!row.proposal.revision?.autoReleased,
+      },
+    };
+    db.update(jobs)
+      .set({ proposal, taskId, error: null })
+      .where(eq(jobs.id, row.id))
+      .run();
+    return {
+      message: `提案を書き換えました。開始は利用者が選びます。${
+        released
+          ? "自動委任は解除しました。利用者が確認して登録し直すまで始まりません。"
+          : ""
+      }`,
+      proposal_id: row.id,
+      changed: changesOf(db, env, proposal).map(({ label }) => label),
+      auto_released: released,
     };
   };
   return {
-    inspect: ({ task_id }: z.infer<typeof scopeSchema>) =>
+    inspect: ({
+      task_id,
+      proposal_id,
+      chat_id,
+      offset = 0,
+      archived = false,
+    }: z.infer<typeof scopeSchema>) =>
       run((env) => {
-        if (!task_id)
-          return db
+        if (chat_id) {
+          const row = db
+            .select({ taskId: chats.taskId })
+            .from(chats)
+            .where(eq(chats.id, chat_id))
+            .get();
+          const found = row?.taskId
+            ? destination(db, env, row.taskId, chat_id)
+            : undefined;
+          if (!found?.chat || (task_id && task_id !== found.task.id))
+            return "担当の会話がこの環境に見つかりません。cos_tasks に task_id を指定して、threads の chat_id を確かめてください。";
+          const { question, answer, waiting } = lastTurn(db, chat_id);
+          const end = offset + ANSWER_PAGE;
+          return {
+            chat_id,
+            task_id: found.task.id,
+            task_name: found.task.name,
+            title: found.chat.title,
+            status: found.chat.status,
+            question: question.slice(0, 2000),
+            // まだ回答の無い質問。answer はその前の質問への回答
+            ...(waiting === undefined
+              ? {}
+              : { unanswered_question: waiting.slice(0, 2000) }),
+            answer: answer.slice(offset, end),
+            ...(answer.length > end ? { next_offset: end } : {}),
+            sent_by_cos: sentByCos(db, sourceId, chat_id),
+          };
+        }
+        if (proposal_id) {
+          const row = openJob(env, proposal_id);
+          return typeof row === "string"
+            ? row
+            : {
+                proposal_id: row.id,
+                state: stateOf(row, env),
+                error: row.error ?? undefined,
+                destination: nameOf(env, row),
+                ...contentOf(row.proposal),
+                worktree: row.proposal.workspace?.branch,
+              };
+        }
+        if (!task_id) {
+          const open = openJobs(env);
+          const all = db
             .select({
               task_id: tasks.id,
               name: tasks.name,
@@ -125,9 +715,40 @@ export const cosTools = (db: Db, sourceId: string) => {
               due: tasks.dueDate,
             })
             .from(tasks)
-            .where(activeTask(env))
+            .where(
+              archived
+                ? and(eq(tasks.environmentId, env), isNotNull(tasks.archivedAt))
+                : activeTask(env),
+            )
             .orderBy(desc(tasks.updatedAt))
             .all();
+          if (archived)
+            return {
+              archived_tasks: all
+                .slice(0, MAX_ARCHIVED)
+                .map(({ task_id, name, status }) => ({
+                  task_id,
+                  name,
+                  status,
+                })),
+              ...(all.length > MAX_ARCHIVED
+                ? { omitted: all.length - MAX_ARCHIVED }
+                : {}),
+            };
+          return {
+            tasks: all,
+            // 全文は proposal_id で 1 件ずつ読む
+            proposals: open.slice(0, MAX_LISTED).map((row) => ({
+              proposal_id: row.id,
+              title: row.proposal.title,
+              destination: nameOf(env, row),
+              state: stateOf(row, env),
+            })),
+            ...(open.length > MAX_LISTED
+              ? { omitted_proposals: open.length - MAX_LISTED }
+              : {}),
+          };
+        }
         const target = destination(db, env, task_id);
         if (!target) return;
         const threads = db
@@ -151,21 +772,45 @@ export const cosTools = (db: Db, sourceId: string) => {
           status: target.task.status,
           description: target.task.description,
           progress: target.task.progressNote,
+          due: target.task.dueDate,
+          snoozed_until: target.task.snoozedUntil
+            ? toOffsetIso(target.task.snoozedUntil)
+            : null,
+          now: toOffsetIso(new Date()),
+          tags: db
+            .select({ title: tags.title })
+            .from(taskTags)
+            .innerJoin(tags, eq(tags.id, taskTags.tagId))
+            .where(eq(taskTags.taskId, task_id))
+            .all()
+            .map(({ title }) => title),
           links: db
-            .select({ url: taskLinks.url, label: taskLinks.label })
+            .select({
+              id: taskLinks.id,
+              url: taskLinks.url,
+              label: taskLinks.label,
+            })
             .from(taskLinks)
             .where(eq(taskLinks.taskId, task_id))
             .all(),
           checklist: db
             .select({
+              id: taskChecklistItems.id,
               body: taskChecklistItems.body,
               done: taskChecklistItems.done,
             })
             .from(taskChecklistItems)
             .where(eq(taskChecklistItems.taskId, task_id))
+            // 画面と同じ並び（「一番上の項目」などの指定で取り違えないように）
+            .orderBy(
+              asc(taskChecklistItems.position),
+              asc(taskChecklistItems.createdAt),
+            )
             .all(),
           delegations: db
             .select({
+              id: jobs.id,
+              taskId: jobs.taskId,
               proposal: jobs.proposal,
               chat_id: jobs.chatId,
               error: jobs.error,
@@ -186,9 +831,21 @@ export const cosTools = (db: Db, sourceId: string) => {
               (d) => !d.chat_id || threads.some((t) => t.chat_id === d.chat_id),
             )
             .map((d) => ({
+              ...(d.chat_id ? {} : { proposal_id: d.id }),
               title: d.proposal.title,
               chat_id: d.chat_id,
-              state: d.chat_id ? "送信済み" : d.error ? "開始失敗" : "確認待ち",
+              state: d.chat_id ? "送信済み" : stateOf(d, env),
+              ...(!d.chat_id && d.proposal.after_task_id
+                ? {
+                    after_task_id: d.proposal.after_task_id,
+                    after_task_name: taskLabel(
+                      db,
+                      env,
+                      d.proposal.after_task_id,
+                    ),
+                    after_reason: d.proposal.after_reason,
+                  }
+                : {}),
             })),
           threads: threads.map((t) => {
             const last = db
@@ -202,26 +859,37 @@ export const cosTools = (db: Db, sourceId: string) => {
               )
               .orderBy(desc(messages.seq))
               .get();
+            const answer = last ? questionTextOf(last.parts) : undefined;
+            const sent = sentByCos(db, sourceId, t.chat_id);
             return {
               ...t,
-              answer: last
-                ? questionTextOf(last.parts).slice(0, 800)
-                : undefined,
+              answer: answer?.slice(0, ANSWER_EXCERPT),
+              // 続きは chat_id を指定して読む
+              ...((answer?.length ?? 0) > ANSWER_EXCERPT
+                ? { answer_truncated: true }
+                : {}),
+              ...(sent.length ? { sent_by_cos: sent } : {}),
             };
           }),
         };
       }),
-    propose: (input: Proposal) =>
+    propose: (input: z.input<typeof proposeSchema>) =>
       run((env) => {
-        const parsed = proposalSchema.safeParse(input);
-        if (!parsed.success) return;
-        const p = parsed.data;
-        if (
-          Boolean(p.task_id) === Boolean(p.new_task) ||
-          (!p.task_id && p.chat_id)
-        )
-          return;
-        if (p.task_id && !destination(db, env, p.task_id, p.chat_id)) return;
+        const { proposal_id, withdraw_reason, ...fields } = input;
+        if (proposal_id) {
+          const row = openJob(env, proposal_id);
+          if (typeof row === "string") return row;
+          if (withdraw_reason === undefined) return rewrite(env, row, fields);
+          return Object.values(fields).some((value) => value !== undefined)
+            ? "取り下げるときは proposal_id と withdraw_reason だけを指定してください。"
+            : withdraw(env, row, withdraw_reason);
+        }
+        if (withdraw_reason !== undefined)
+          return "取り下げる提案の proposal_id を指定してください。";
+        const p = parseContent(fields);
+        if (typeof p === "string") return p;
+        const error = proposalError(db, env, p);
+        if (error) return error;
         const question = db
           .select({ id: messages.id })
           .from(messages)
@@ -229,24 +897,32 @@ export const cosTools = (db: Db, sourceId: string) => {
           .orderBy(desc(messages.seq))
           .get();
         if (!question) return;
-        const registered = {
-          message: "推奨アクションに登録しました。開始は利用者が選びます。",
-        };
-        // 生成中に worktree を付けて開始すると保存した提案が変わるので、それを除いて重複を確かめる
+        const registered = (id: string) => ({
+          proposal_id: id,
+          message: `推奨アクションに登録しました。開始は利用者が選びます。${
+            p.after_task_id
+              ? "前提タスクは初期値として表示します。利用者が自動委任を選ぶと完了を待ちますが、手動では未完了でも開始できます。"
+              : ""
+          }`,
+        });
+        // 生成中に worktree を付けて開始すると保存した提案が変わるので、内容だけで重複を確かめる
         const same = db
-          .select({ proposal: jobs.proposal })
+          .select()
           .from(jobs)
           .where(
             and(eq(jobs.sourceId, sourceId), eq(jobs.questionId, question.id)),
           )
           .all()
-          .some(({ proposal: { workspace: _, ...saved } }) =>
-            isDeepStrictEqual(saved, p),
-          );
-        if (same) return registered;
+          .find((row) => isDeepStrictEqual(contentOf(row.proposal), p));
+        if (same?.dismissed && !same.chatId)
+          return same.proposal.withdrawn
+            ? "同じ内容の提案を取り下げ済みのため、登録していません。利用者が推奨アクションから元に戻せます。"
+            : "同じ内容の提案を利用者が見送ったため、登録していません。";
+        if (same) return registered(same.id);
+        const id = crypto.randomUUID();
         db.insert(jobs)
           .values({
-            id: crypto.randomUUID(),
+            id,
             sourceId,
             questionId: question.id,
             environmentId: env,
@@ -254,10 +930,9 @@ export const cosTools = (db: Db, sourceId: string) => {
             taskId: p.task_id ?? null,
             createdAt: Date.now(),
           })
-          .onConflictDoNothing()
           .run();
-        return registered;
-      }),
+        return registered(id);
+      }, "immediate"),
   };
 };
 
@@ -337,7 +1012,8 @@ const oneLine = (text: string, max: number) => {
 type Outcome =
   | { kind: "started"; chatId: string; queued: boolean }
   | { kind: "failed"; error: string }
-  | { kind: "dismissed" };
+  | { kind: "dismissed" }
+  | { kind: "restored" };
 
 /**
  * 推奨アクションの開始・見送り・開始失敗を、依頼元の CoS の会話に記録する（#1214）。
@@ -369,9 +1045,11 @@ const recordOutcome = (
           ? `開始（${by}${outcome.queued ? "・予約" : ""}）`
           : outcome.kind === "failed"
             ? `開始失敗（${by}）`
-            : "見送り";
+            : outcome.kind === "restored"
+              ? "取り下げを元に戻した"
+              : "見送り";
       // まだ作っていないタスクを、既存のタスクと読み違えないようにする
-      const taskLabel = name ? "タスク" : "新規タスク";
+      const kindLabel = name ? "タスク" : "新規タスク";
       const taskName = name ?? row.proposal.new_task;
       return appendThreadNote(
         db,
@@ -385,7 +1063,7 @@ const recordOutcome = (
               text: [
                 `${label}: ${oneLine(row.proposal.title, 100)}`,
                 ...(taskName
-                  ? [`${taskLabel}「${oneLine(taskName, 100)}」`]
+                  ? [`${kindLabel}「${oneLine(taskName, 100)}」`]
                   : []),
                 ...(outcome.kind === "failed"
                   ? [`理由: ${oneLine(outcome.error, 200)}`]
@@ -408,6 +1086,12 @@ const recordOutcome = (
       result.error,
     );
 };
+
+const isWithdrawn = and(
+  eq(jobs.dismissed, true),
+  isNull(jobs.chatId),
+  sql`json_extract(${jobs.proposal}, '$.withdrawn') IS NOT NULL`,
+);
 
 export const createCosDelegations = (
   db: Db,
@@ -506,15 +1190,85 @@ export const createCosDelegations = (
                   ? workerReport(db, target.chat, pendingFor(row.chatId))
                   : null,
               taskName: target?.task.name ?? row.proposal.new_task,
+              taskStatus: target?.task.status ?? null,
               chatName: target?.chat?.title,
+              revision: revisionOf(row.proposal),
+              changes: row.chatId
+                ? []
+                : changesOf(db, row.environmentId, row.proposal),
             },
           ];
         }),
-    /** canStart は自動委任だけが渡す。渡されたら、利用者の操作ではない開始として記録する。 */
+    /** CoS が取り下げ、利用者が元に戻せる提案。 */
+    withdrawn: (sourceId: string) => {
+      const env = sourceOf(db, sourceId);
+      if (!env) return [];
+      return db
+        .select()
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.sourceId, sourceId),
+            eq(jobs.environmentId, env),
+            isWithdrawn,
+          ),
+        )
+        .orderBy(desc(sql`json_extract(${jobs.proposal}, '$.withdrawn.at')`))
+        .limit(MAX_WITHDRAWN)
+        .all()
+        .flatMap((row) => {
+          const { withdrawn } = row.proposal;
+          const target = row.taskId
+            ? destination(db, env, row.taskId, row.proposal.chat_id)
+            : undefined;
+          if (!withdrawn || (row.taskId && !target)) return [];
+          return [
+            {
+              id: row.id,
+              title: row.proposal.title,
+              taskName: target?.task.name ?? row.proposal.new_task,
+              ...withdrawn,
+            },
+          ];
+        });
+    },
+    /** 取り下げた提案を確認待ちに戻す。自動委任の登録は戻さない。 */
+    restore: (sourceId: string, id: string) =>
+      db.transaction(
+        (tx) => {
+          const row = tx
+            .select()
+            .from(jobs)
+            .where(
+              and(
+                eq(jobs.sourceId, sourceId),
+                eq(jobs.environmentId, sourceOf(tx, sourceId) ?? ""),
+                eq(jobs.id, id),
+                isWithdrawn,
+              ),
+            )
+            .get();
+          if (!row) return false;
+          const { withdrawn: _, ...proposal } = row.proposal;
+          releaseAuto(tx, row.environmentId, id);
+          tx.update(jobs)
+            .set({ dismissed: false, error: null, proposal })
+            .where(eq(jobs.id, id))
+            .run();
+          recordOutcome(tx, row, row.taskId, { kind: "restored" }, false);
+          return true;
+        },
+        { behavior: "immediate" },
+      ),
+    /**
+     * revision は画面で見ていた版。違う内容では送信しない。
+     * canStart は自動委任だけが渡す。渡されたら、利用者の操作ではない開始として記録する。
+     */
     act: (
       sourceId: string,
       id: string,
       dismiss: boolean,
+      revision = 0,
       canStart?: () => boolean,
       prepared?: Prepared,
     ) =>
@@ -522,15 +1276,26 @@ export const createCosDelegations = (
         (tx) => {
           const where = and(forSource(sourceId), eq(jobs.id, id));
           const row = tx.select().from(jobs).where(where).get();
-          if (!row) return { error: missing };
+          const blocked = startBlocker(
+            tx,
+            sourceId,
+            id,
+            revision,
+            dismiss ? "見送りに" : "開始",
+          );
+          if (!row) return { error: blocked ?? missing };
+          // 見送りは元に戻せないので、見ていない内容は見送りにもしない
+          if (dismiss && blocked) return { error: blocked };
+          // 送信済みの依頼を外すと担当の追跡も止まる。古い画面から押されても残す（#1224）。
+          if (dismiss && row.chatId)
+            return { error: "すでに送信済みのため、見送りにしませんでした。" };
           if (dismiss) {
             tx.update(jobs).set({ dismissed: true }).where(where).run();
-            // 開始済みの依頼を一覧から隠すだけの操作は、見送りではない
-            if (!row.chatId)
-              recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);
+            recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);
             return { error: null };
           }
           if (row.chatId) return { error: null };
+          if (blocked) return { error: canStart ? null : blocked };
           if (canStart && !canStart()) return { error: null };
           let p = row.proposal;
           const automatic = canStart !== undefined;
@@ -633,7 +1398,9 @@ export const createCosDelegations = (
         ? { error: made.error.message }
         : { cwd, workspace: made.value };
     },
-    prepare: async (sourceId: string, id: string, base: Base) => {
+    prepare: async (sourceId: string, id: string, base: Base, revision = 0) => {
+      const blocked = startBlocker(db, sourceId, id, revision, "開始");
+      if (blocked) return blocked;
       const cwd = baseDirectory(sourceId, id);
       if (!cwd) return missing;
       const made = await prepareWorktree(cwd, id, base);
@@ -658,14 +1425,21 @@ export const createCosDelegations = (
       }
       return db.transaction(
         (tx) => {
-          const row = job(sourceId, id);
-          if (!row || baseDirectory(sourceId, id) !== cwd)
+          // 作成中に取り下げられても、元に戻したあとで同じ worktree を使えるように残す
+          const row = tx.select().from(jobs).where(eq(jobs.id, id)).get();
+          const withdrawn = !!row?.proposal.withdrawn;
+          if (
+            !row ||
+            (withdrawn
+              ? row.proposal.workspace || row.proposal.chat_id
+              : baseDirectory(sourceId, id) !== cwd)
+          )
             return `依頼が変更されました。作成した worktree は保持しています（${made.value.path}）。`;
           tx.update(jobs)
             .set({ proposal: { ...row.proposal, workspace: made.value } })
             .where(eq(jobs.id, id))
             .run();
-          return null;
+          return startBlocker(tx, sourceId, id, revision, "開始");
         },
         { behavior: "immediate" },
       );

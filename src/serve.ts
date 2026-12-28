@@ -157,6 +157,7 @@ import {
 } from "./task/chat-tools.ts";
 import { createCosAuto } from "./task/cos-auto.ts";
 import { createCosDelegations } from "./task/cos-delegations.ts";
+import { createCosMessageHold, createCosToolGate } from "./task/cos-tools.ts";
 import {
   createLinkLabeler,
   fetchPageTitle,
@@ -512,6 +513,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           environments,
           chats,
           routines: routineRepository,
+          cosDb: db,
         }),
       };
       const approvals = createApprovalBroker(approvalOptions);
@@ -827,8 +829,9 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         },
         // 所属タスクの読み書きと、monet 全体のタスクの一覧・作成（#187・#436）
         taskTools,
+        refuseTool: createCosToolGate(db),
         // Codex・GitHub Copilot のタスク管理スレッドには、monet のツールを `monet mcp` で渡す（#554）
-        stdioTools: ({ chatId }) => {
+        stdioTools: ({ chatId, questionId }) => {
           const dbPath = resolveDbPath();
           if (dbPath === ":memory:") return undefined;
           const chat = chats.getChatRow(chatId);
@@ -842,7 +845,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             ...(chat.value.taskId !== null || chat.value.managesTaskId === null
               ? {
                   task: monetMcpServer(dbPath, {
-                    taskThreads: { chatId, origin: monetOrigin },
+                    taskThreads: { chatId, origin: monetOrigin, questionId },
                   }),
                 }
               : {}),
@@ -1270,6 +1273,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onUnlabeledLink: (link) => void labelLink(link),
       });
       queueDispatcher = createQueueDispatcher({
+        hold: createCosMessageHold(db),
         queue,
         registry,
         chatService,

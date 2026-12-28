@@ -18,6 +18,7 @@ import {
   Pencil,
   Play,
   RotateCcw,
+  Send,
   Square,
   X,
 } from "lucide-react";
@@ -58,6 +59,7 @@ import { isCos } from "../../chat/cos.ts";
 import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import { geminiHistory } from "../../chat/gemini-context.ts";
 import { geminiQuestionOf } from "../../chat/gemini-question.ts";
+import { senderOf } from "../../chat/message-sender.ts";
 import {
   type AnswerQuote,
   isWikiPageQuote,
@@ -584,6 +586,12 @@ const UserMessage = ({
           ),
         )}
         <MessageImages images={images} />
+        {senderOf(message.parts)?.by === "cos" && (
+          <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+            <Send className="size-3 shrink-0" aria-hidden />
+            CoS から届いたメッセージ
+          </div>
+        )}
         {text !== "" && (
           // 長い URL も吹き出しの幅で折り返す（#399）
           <div
@@ -831,6 +839,7 @@ const MessageView = ({
           >
             <p className="text-muted-foreground text-xs">
               差し込んだメッセージ
+              {part.data.sender?.by === "cos" && "（CoS から）"}
             </p>
             <p className="whitespace-pre-wrap break-words">{part.data.text}</p>
           </div>

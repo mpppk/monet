@@ -1,9 +1,12 @@
+import { isSenderPart } from "./message-sender.ts";
+
 /** 予約の本文だけを差し込める。添付などがあれば予約のまま送る。 */
 export const steeringTextOf = (
   parts: readonly unknown[],
 ): string | undefined => {
   const texts: string[] = [];
   for (const part of parts) {
+    if (isSenderPart(part)) continue;
     if (
       typeof part !== "object" ||
       part === null ||

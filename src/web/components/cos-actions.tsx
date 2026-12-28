@@ -1,12 +1,26 @@
-import { ArrowUpRight, PanelRightOpen, Sparkles, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  PanelRightOpen,
+  Sparkles,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { notifyChatUpdated } from "../lib/chat-updates.ts";
 import type { Delegation } from "../lib/conversation-graph.ts";
+import { graphDelegations, splitCosRows } from "../lib/cos-delegations.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
+import { cn } from "../lib/utils.ts";
 import { useColumnDocument } from "./column-window.tsx";
+import {
+  ProposalChanges,
+  WithdrawnProposals,
+} from "./cos-proposal-changes.tsx";
 import { Button } from "./ui/button.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 type Base = NonNullable<Parameters<ApiClient["cos"]["act"]>[0]["base"]>;
 type Rows = Awaited<ReturnType<ApiClient["cos"]["list"]>>;
@@ -30,6 +44,9 @@ export function CosActions({
 }) {
   const owner = useColumnDocument() ?? document;
   const [rows, setRows] = useState<Rows>([]);
+  const [withdrawn, setWithdrawn] = useState<
+    Awaited<ReturnType<ApiClient["cos"]["withdrawn"]>>
+  >([]);
   const [loaded, setLoaded] = useState(false);
   const [auto, setAuto] =
     useState<Awaited<ReturnType<ApiClient["cos"]["automatic"]>>>(null);
@@ -38,6 +55,14 @@ export function CosActions({
   const [error, setError] = useState("");
   const [savedId, setSavedId] = useState("");
   const [notice, setNotice] = useState("");
+  const [open, setOpen] = useState(false);
+  // 送信して「委任した作業」に移った依頼。自動委任や別の画面から送ったものも含む。
+  const [moved, setMoved] = useState<string[]>([]);
+  const unsent = useRef(new Set<string>());
+  const delegatedRef = useRef<HTMLElement>(null);
+  // この画面で開始している間は true。送信済みになった依頼を受け取ったら、移り先まで動かす。
+  const follow = useRef(false);
+  const [reveal, setReveal] = useState(0);
   const save = async (row: Rows[number], note: boolean) => {
     const report = row.report;
     if (!report?.answerId || !row.taskId) return;
@@ -74,7 +99,7 @@ export function CosActions({
     }
   };
   const version = useRef(0);
-  // 依頼ごとに選び直した worktree の使用。無ければ環境の設定に合わせる。
+  // 依頼ごとに選び直した worktree の使用。無ければ、書き換えなどで解除した登録の選択、環境の設定の順に合わせる。
   const [choices, setChoices] = useState<Record<string, boolean>>({});
   // 表示中の基点。確認できなかったときは理由を入れる。
   const [bases, setBases] = useState<Record<string, Base | string>>({});
@@ -85,7 +110,10 @@ export function CosActions({
     !row.chatId &&
     !row.proposal.chat_id &&
     !row.proposal.workspace &&
-    (choices[row.id] ?? auto?.worktree ?? false);
+    (choices[row.id] ??
+      row.proposal.selectedWorktree ??
+      auto?.worktree ??
+      false);
   const forgetBase = (id: string) => setBases(({ [id]: _, ...rest }) => rest);
   const selectWorktree = (id: string, selected: boolean) => {
     setError("");
@@ -95,44 +123,49 @@ export function CosActions({
   const refresh = useCallback(async () => {
     const key = ++version.current;
     try {
-      const [data, settings] = await Promise.all([
+      const [data, settings, removed] = await Promise.all([
         api.cos.list({ id: chatId }),
         api.cos.automatic({ id: chatId }),
+        api.cos.withdrawn({ id: chatId }),
       ]);
       if (key !== version.current) return;
       setRows(data);
+      setWithdrawn(removed);
       setLoaded(true);
       setAuto(settings);
-      // 解除・全停止のあとも登録時の選択をカードに残し、基点は確認し直す
-      const registered = settings?.waiting ?? [];
-      if (registered.length) {
-        setChoices((current) => ({
-          ...current,
-          ...Object.fromEntries(registered.map((w) => [w.id, w.worktree])),
-        }));
-        setBases((current) =>
-          Object.fromEntries(
-            Object.entries(current).filter(
-              ([id]) => !registered.some((w) => w.id === id),
-            ),
+      // 登録済みの前提はサーバにある。前の選択が、解除のあとで復活しないようにする
+      const registered = new Map(
+        settings?.waiting.map((w) => [w.id, w.worktree]),
+      );
+      const forget = <T,>(current: Record<string, T>) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([key]) => !registered.has(key.split(":")[0] ?? ""),
           ),
         );
+      setAfter(forget);
+      // worktree は、解除・全停止のあとも登録時の選択をカードに残し、基点は確認し直す
+      if (registered.size) {
+        setChoices((current) => ({
+          ...current,
+          ...Object.fromEntries(registered),
+        }));
+        setBases(forget);
       }
-      onDelegations?.(
-        data.flatMap((row) =>
-          row.chatId && row.report
-            ? [
-                {
-                  sourceId: row.sourceId,
-                  chatId: row.chatId,
-                  state: row.report.state,
-                  task: row.taskName || "タスク",
-                  worker: row.chatName || row.proposal.title,
-                },
-              ]
-            : [],
-        ),
+      const sent = data.filter(
+        (row) => row.chatId && unsent.current.has(row.id),
       );
+      if (sent.length) {
+        setMoved((current) => [
+          ...current.filter((id) => !sent.some((row) => row.id === id)),
+          ...sent.map((row) => row.id),
+        ]);
+        if (follow.current) setReveal((count) => count + 1);
+      }
+      unsent.current = new Set(
+        data.filter((row) => !row.chatId).map((row) => row.id),
+      );
+      onDelegations?.(graphDelegations(data));
     } catch {
       if (key === version.current)
         setError("推奨アクションを読み込めませんでした。");
@@ -165,6 +198,31 @@ export function CosActions({
     shown.current = activity;
     notifyChatUpdated(chatId);
   }, [loaded, busy, activity, chatId]);
+  // 次の質問を送ったら、前に送った依頼の移り先の案内は片付ける。
+  useEffect(() => {
+    if (busy) setMoved([]);
+  }, [busy]);
+  // この画面で開始したときだけ、移り先が見える位置まで動かす。自動委任では読んでいる位置を保つ。
+  useEffect(() => {
+    const target = delegatedRef.current;
+    const column = target?.parentElement?.parentElement;
+    if (!reveal || !target || !column) return;
+    const show = () => target.scrollIntoView({ block: "nearest" });
+    show();
+    // 直後に開始の記録（#1214）が上に入り、下へ押し出される。利用者が操作するまでの少しの間だけ追いかける。
+    const view = column.ownerDocument.defaultView ?? window;
+    const observer = new view.ResizeObserver(show);
+    observer.observe(column);
+    const stop = () => observer.disconnect();
+    const timer = view.setTimeout(stop, 2000);
+    const events = ["wheel", "pointerdown", "keydown"] as const;
+    for (const name of events) view.addEventListener(name, stop);
+    return () => {
+      stop();
+      view.clearTimeout(timer);
+      for (const name of events) view.removeEventListener(name, stop);
+    };
+  }, [reveal]);
   const unconfirmed = rows
     .filter(
       (row) => usesWorktree(row) && !waiting(row.id) && !(row.id in bases),
@@ -203,10 +261,12 @@ export function CosActions({
     return false;
   };
   const act = async (items: Rows, dismiss = false) => {
+    follow.current = !dismiss;
     setRunning(true);
     setError("");
     try {
       if (!dismiss && !confirmed(items)) return;
+      const errors: string[] = [];
       for (const row of items) {
         const shown = bases[row.id];
         const base =
@@ -217,20 +277,25 @@ export function CosActions({
           id: chatId,
           requestId: row.id,
           dismiss,
+          // 画面に出ている版。違う内容になっていたら、サーバが送信を断る
+          revision: row.revision,
           ...(base ? { base } : {}),
         });
         if (result.error) {
-          setError(
-            `${row.proposal.title}を開始できませんでした。${result.error}`,
+          errors.push(
+            `${row.proposal.title}を${dismiss ? "見送りに" : "開始"}できませんでした。${result.error}`,
           );
           // 基点が進んでいたときは、今の基点を表示し直して確認してもらう
           if (base) forgetBase(row.id);
         }
       }
+      setError(errors.join("\n"));
     } catch {
       setError("通信に失敗しました。送信状況を確認してください。");
     } finally {
       await refresh();
+      // 開始できなかったときも、あとの自動委任で画面を動かさない
+      follow.current = false;
       notifyChatUpdated(chatId);
       setRunning(false);
       onActivity?.();
@@ -242,8 +307,9 @@ export function CosActions({
     setRunning(true);
     setError("");
     try {
-      if (!(await api.cos.configure({ id: chatId, change })))
-        setError("対象の提案と前提タスクを確認してください。");
+      const result = await api.cos.configure({ id: chatId, change });
+      if (result !== true)
+        setError(result || "対象の提案と前提タスクを確認してください。");
       await refresh();
     } catch {
       setError("自動委任の設定を更新できませんでした。");
@@ -251,284 +317,438 @@ export function CosActions({
       setRunning(false);
     }
   };
-  if (!rows.length && !error) return null;
+  const restore = async (id: string) => {
+    setRunning(true);
+    setError("");
+    try {
+      if (!(await api.cos.restore({ id: chatId, requestId: id })))
+        setError("この提案は元に戻せません。最新の表示を確認してください。");
+    } catch {
+      setError("提案を元に戻せませんでした。");
+    } finally {
+      await refresh();
+      notifyChatUpdated(chatId);
+      setRunning(false);
+    }
+  };
+  if (!rows.length && !withdrawn.length && !error) return null;
   // 前の依頼で保留した作業を、新しい依頼と一緒に送らない。
   const pending = rows.filter(
     (row) =>
       !row.chatId && !waiting(row.id) && row.questionId === rows[0]?.questionId,
   );
-  // 同じ担当への追加指示では、最新の依頼にだけ現在の結果を表示する。
-  const latest = rows.filter(
-    (row, index) =>
-      row.chatId &&
-      rows.findIndex((item) => item.chatId === row.chatId) === index,
-  );
-  const active = latest.filter(
-    (row) =>
-      row.report &&
-      ["生成中", "承認待ち", "入力待ち", "予約中"].includes(row.report.state),
-  ).length;
-  const counter = (
-    <span className="whitespace-nowrap text-xs font-medium text-muted-foreground">
-      進行中 {active}件
-    </span>
-  );
-  return (
-    <section
-      aria-label="CoSの推奨アクション"
-      className="flex max-h-[35vh] flex-col gap-2 overflow-auto rounded-lg border bg-muted/20 p-3 text-sm"
-    >
-      <div className="flex items-center gap-2 font-medium">
-        <Sparkles className="size-4" aria-hidden />
-        推奨アクション
-        {headerSlot ? createPortal(counter, headerSlot) : counter}
-        {pending.length > 1 && (
-          <Button
-            size="sm"
-            className="ml-auto"
-            disabled={running}
-            onClick={() => void act(pending)}
-          >
-            まとめて開始（{pending.length}件）
-          </Button>
-        )}
-      </div>
-      {auto && rows.some((row) => !row.chatId) && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {auto.waiting.length > 0 && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={running}
-              onClick={() => void configure({ kind: "stop" })}
-            >
-              自動委任を全停止
-            </Button>
-          )}
-          <span className="text-muted-foreground">
-            選んだ提案のみ自動で開始します。停止しても開始済みの作業は続きます。
-          </span>
-        </div>
+  // 書き換えで解除した自動委任に選んでいた前提があれば、提案の前提より優先する
+  const initialAfter = ({ proposal }: Rows[number]) =>
+    (proposal.selectedAfter === undefined
+      ? proposal.after_task_id
+      : proposal.selectedAfter) ?? "";
+  // 書き換えで前提の初期値や依頼先が変わったら、前に選び直した値は使わない
+  const afterKey = (row: Rows[number]) =>
+    `${row.id}:${row.taskId}:${initialAfter(row)}`;
+  // 利用者が選び直すまでは、提案に付いた前提タスクを表示する。
+  const prerequisite = (row: Rows[number]) => {
+    const registered = waiting(row.id);
+    if (registered) return registered.after ?? "";
+    return after[afterKey(row)] ?? initialAfter(row);
+  };
+  const choice = (id: string) => auto?.choices.find((t) => t.id === id);
+  const unmet = (row: Rows[number]) => {
+    const id = prerequisite(row);
+    if (!id) return null;
+    const task = choice(id);
+    return task ? task.unmet : "前提タスクが見つかりません。選び直してください";
+  };
+  const ready = pending.filter((row) => !unmet(row));
+  const { proposals, delegated, latest, active, counts } = splitCosRows(rows);
+  const movedRows = delegated.filter((row) => moved.includes(row.id));
+  const card = (row: Rows[number]) => (
+    <div
+      key={row.id}
+      className={cn(
+        "flex flex-wrap items-start gap-x-2 gap-y-1 rounded-md border bg-background px-3 py-2",
+        row.chatId && moved.includes(row.id) && "border-primary/40",
       )}
-      {rows.map((row) => (
-        <div
-          key={row.id}
-          className="flex flex-wrap items-start gap-x-2 gap-y-1 rounded-md border bg-background px-3 py-2"
-        >
-          <details className="min-w-0 flex-1 break-words">
-            <summary className="cursor-pointer">
-              <span>{row.proposal.title}</span>
-              <span className="block text-muted-foreground text-xs">
-                {row.taskName}
-                {!row.taskId ? "（新規タスク）" : ""} ·{" "}
-                {row.chatName ||
-                  (row.proposal.chat_id ? "既存スレッド" : "新規スレッド")}
+    >
+      <details className="min-w-0 flex-1 break-words">
+        <summary className="cursor-pointer">
+          <span>{row.proposal.title}</span>
+          <span className="block text-muted-foreground text-xs">
+            {row.taskName}
+            {!row.taskId ? "（新規タスク）" : ""} ·{" "}
+            {row.chatName ||
+              (row.proposal.chat_id ? "既存スレッド" : "新規スレッド")}
+          </span>
+          {row.report && latest.includes(row) && (
+            <span className="mt-1 block text-xs">
+              <span className="font-medium text-primary">
+                {row.report.state}
+                {row.report.queued && row.report.state !== "予約中"
+                  ? "・予約あり"
+                  : ""}
               </span>
-              {row.report && latest.includes(row) && (
-                <span className="mt-1 block text-xs">
-                  <span className="font-medium text-primary">
-                    {row.report.state}
-                    {row.report.queued && row.report.state !== "予約中"
-                      ? "・予約あり"
-                      : ""}
-                  </span>
-                  {row.report.state === "回答終了" && (
-                    <span className="ml-2">
-                      {row.report.summary ||
-                        "担当の会話で回答を確認してください"}
-                    </span>
-                  )}
+              {row.report.state === "回答終了" && (
+                <span className="ml-2">
+                  {row.report.summary || "担当の会話で回答を確認してください"}
                 </span>
               )}
-              {row.error && (
-                <span className="block text-xs text-destructive">
-                  {row.error}
-                </span>
-              )}
-            </summary>
-            <div className="mt-2 space-y-1 whitespace-pre-wrap">
-              {row.report && latest.includes(row) && row.report.answer && (
-                <div className="mb-3 border-b pb-2">
-                  <p className="mb-1 font-medium">担当の回答</p>
-                  <p>{row.report.answer}</p>
-                  {row.report.state === "回答終了" && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={running}
-                        onClick={() => void save(row, false)}
-                      >
-                        進捗メモに追加
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={running}
-                        onClick={() => void save(row, true)}
-                      >
-                        ノートに保存
-                      </Button>
-                    </div>
-                  )}
-                  {savedId === row.id && notice && (
-                    <div role="status">{notice}</div>
-                  )}
-                </div>
-              )}
-              <p>{row.proposal.prompt}</p>
-              <p>背景　{row.proposal.background}</p>
-              <p>出典　{row.proposal.sources}</p>
-              <p>完了条件　{row.proposal.completion}</p>
-              <p>対象外　{row.proposal.exclusions}</p>
-            </div>
-          </details>
-          {row.chatId && onOpenSide && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label={`${row.proposal.title}をサイドチャットで開く`}
-              onClick={() => row.chatId && onOpenSide(row.chatId)}
-            >
-              <PanelRightOpen />
-            </Button>
+            </span>
           )}
-          {row.chatId ? (
-            <a
-              href={pathForChat(row.chatId)}
-              className="inline-flex items-center gap-1 text-xs hover:underline"
-            >
-              {row.report?.queued && row.queued ? "予約済み" : "送信済み"}
-              <ArrowUpRight className="size-4" aria-hidden />
-            </a>
-          ) : (
-            <Button
-              disabled={running || !!waiting(row.id)}
-              size="sm"
-              variant="outline"
-              onClick={() => void act([row])}
-            >
-              {row.error ? "再試行" : "開始"}
-            </Button>
+          {row.error && (
+            <span className="block text-xs text-destructive">{row.error}</span>
           )}
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-7"
-            aria-label={`${row.proposal.title}を非表示`}
-            disabled={running}
-            onClick={() => void act([row], true)}
-          >
-            <X />
-          </Button>
-          {auto && !row.chatId && (
-            <div className="flex w-full flex-wrap items-center gap-2 text-xs">
-              {waiting(row.id) ? (
-                <>
-                  <span>
-                    自動委任 ·{" "}
-                    {waiting(row.id)?.creating
-                      ? "worktree を作成中"
-                      : (waiting(row.id)?.reason ?? "開始待ち")}
-                  </span>
-                  {!row.proposal.chat_id && (
-                    <span className="text-muted-foreground">
-                      {row.proposal.workspace
-                        ? "作成済みの Git worktree で実装"
-                        : waiting(row.id)?.worktree
-                          ? "別の Git worktree で実装（始まる時点の基点から作成）"
-                          : "環境のディレクトリで実装"}
-                    </span>
-                  )}
+        </summary>
+        <div className="mt-2 space-y-1 whitespace-pre-wrap">
+          {row.report && latest.includes(row) && row.report.answer && (
+            <div className="mb-3 border-b pb-2">
+              <p className="mb-1 font-medium">担当の回答</p>
+              <p>{row.report.answer}</p>
+              {row.report.state === "回答終了" && (
+                <div className="mt-2 flex flex-wrap gap-2">
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={running}
-                    onClick={() =>
-                      void configure({ kind: "remove", requestId: row.id })
-                    }
+                    onClick={() => void save(row, false)}
                   >
-                    自動委任を解除
+                    進捗メモに追加
                   </Button>
-                </>
-              ) : (
-                !row.error && (
-                  <>
-                    <label>
-                      前提タスク{" "}
-                      <select
-                        className="max-w-52"
-                        value={after[row.id] ?? ""}
-                        onChange={(e) =>
-                          setAfter({ ...after, [row.id]: e.target.value })
-                        }
-                      >
-                        <option value="">なし</option>
-                        {auto.choices
-                          .filter((t) => t.id !== row.taskId)
-                          .map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.name}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={running}
-                      onClick={() => {
-                        if (confirmed([row]))
-                          void configure({
-                            kind: "add",
-                            requestId: row.id,
-                            after: after[row.id] || null,
-                            worktree: usesWorktree(row),
-                          });
-                      }}
-                    >
-                      この提案を自動委任
-                    </Button>
-                  </>
-                )
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={running}
+                    onClick={() => void save(row, true)}
+                  >
+                    ノートに保存
+                  </Button>
+                </div>
+              )}
+              {savedId === row.id && notice && (
+                <div role="status">{notice}</div>
               )}
             </div>
           )}
-          {row.proposal.workspace ? (
+          <p>{row.proposal.prompt}</p>
+          <p>背景　{row.proposal.background}</p>
+          <p>出典　{row.proposal.sources}</p>
+          <p>完了条件　{row.proposal.completion}</p>
+          <p>対象外　{row.proposal.exclusions}</p>
+        </div>
+      </details>
+      {row.chatId && onOpenSide && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7"
+          aria-label={`${row.proposal.title}をサイドチャットで開く`}
+          onClick={() => row.chatId && onOpenSide(row.chatId)}
+        >
+          <PanelRightOpen />
+        </Button>
+      )}
+      {row.chatId ? (
+        <a
+          href={pathForChat(row.chatId)}
+          className="inline-flex items-center gap-1 text-xs hover:underline"
+        >
+          {row.report?.queued && row.queued ? "予約済み" : "送信済み"}
+          <ArrowUpRight className="size-4" aria-hidden />
+        </a>
+      ) : (
+        <Button
+          disabled={running || !!waiting(row.id)}
+          size="sm"
+          variant="outline"
+          aria-describedby={
+            !waiting(row.id) && unmet(row)
+              ? `cos-prerequisite-${row.id}`
+              : undefined
+          }
+          onClick={() => void act([row])}
+        >
+          {row.error ? "再試行" : "開始"}
+        </Button>
+      )}
+      {!row.chatId && (
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-7"
+          aria-label={`${row.proposal.title}を非表示`}
+          disabled={running}
+          onClick={() => void act([row], true)}
+        >
+          <X />
+        </Button>
+      )}
+      <ProposalChanges row={row} waiting={!!waiting(row.id)} />
+      {auto && !row.chatId && (
+        <div className="flex w-full flex-wrap items-center gap-2 text-xs">
+          {waiting(row.id) ? (
+            <>
+              <span>
+                自動委任 ·{" "}
+                {waiting(row.id)?.creating
+                  ? "worktree を作成中"
+                  : (waiting(row.id)?.reason ?? "開始待ち")}
+              </span>
+              {!row.proposal.chat_id && (
+                <span className="text-muted-foreground">
+                  {row.proposal.workspace
+                    ? "作成済みの Git worktree で実装"
+                    : waiting(row.id)?.worktree
+                      ? "別の Git worktree で実装（始まる時点の基点から作成）"
+                      : "環境のディレクトリで実装"}
+                </span>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={running}
+                onClick={() =>
+                  void configure({ kind: "remove", requestId: row.id })
+                }
+              >
+                自動委任を解除
+              </Button>
+            </>
+          ) : (
+            <>
+              {(!row.error ||
+                afterKey(row) in after ||
+                initialAfter(row) ||
+                row.proposal.after_task_id) && (
+                <label>
+                  前提タスク{" "}
+                  <select
+                    className="max-w-52"
+                    value={prerequisite(row)}
+                    onChange={(e) =>
+                      setAfter({ ...after, [afterKey(row)]: e.target.value })
+                    }
+                  >
+                    <option value="">なし</option>
+                    {prerequisite(row) && !choice(prerequisite(row)) && (
+                      <option value={prerequisite(row)}>
+                        見つからないタスク
+                      </option>
+                    )}
+                    {auto.choices
+                      .filter((t) => t.id !== row.taskId)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              {!row.error && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    running ||
+                    (!!prerequisite(row) && !choice(prerequisite(row)))
+                  }
+                  onClick={() => {
+                    if (confirmed([row]))
+                      void configure({
+                        kind: "add",
+                        requestId: row.id,
+                        after: prerequisite(row) || null,
+                        revision: row.revision,
+                        worktree: usesWorktree(row),
+                      });
+                  }}
+                >
+                  この提案を自動委任
+                </Button>
+              )}
+              {unmet(row) && (
+                <span
+                  id={`cos-prerequisite-${row.id}`}
+                  className="text-amber-700 dark:text-amber-400"
+                >
+                  {choice(prerequisite(row)) && "前提が未完了 · "}
+                  {unmet(row)}
+                </span>
+              )}
+            </>
+          )}
+          {row.proposal.after_reason &&
+            prerequisite(row) === row.proposal.after_task_id && (
+              <p className="w-full break-words text-muted-foreground">
+                前提の理由　{row.proposal.after_reason}
+              </p>
+            )}
+        </div>
+      )}
+      {/* 送信済みの依頼の作業場所は、担当の会話で確認できる。 */}
+      {row.proposal.workspace
+        ? !row.chatId && (
             <div className="w-full break-all text-muted-foreground text-xs">
-              {row.proposal.workspace.branch} · {row.proposal.workspace.path}
-              <span className="block">
+              <p>
+                {row.proposal.workspace.branch} · {row.proposal.workspace.path}
+              </p>
+              <p>
                 基点　{row.proposal.workspace.ref.replace("refs/heads/", "")}（
                 {row.proposal.workspace.commit.slice(0, 10)}）
+              </p>
+            </div>
+          )
+        : !row.chatId &&
+          !waiting(row.id) &&
+          !row.proposal.chat_id && (
+            <div className="w-full break-words text-xs">
+              <label className="inline-flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  disabled={running}
+                  checked={usesWorktree(row)}
+                  onChange={(e) => selectWorktree(row.id, e.target.checked)}
+                />
+                別の Git worktree で実装
+              </label>
+              {usesWorktree(row) && <BaseNote base={bases[row.id]} />}
+            </div>
+          )}
+    </div>
+  );
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-2 text-sm empty:hidden",
+        open ? "max-h-[50vh]" : "max-h-[35vh]",
+      )}
+    >
+      {headerSlot &&
+        rows.length > 0 &&
+        createPortal(
+          <span className="whitespace-nowrap text-xs font-medium text-muted-foreground">
+            進行中 {active}件
+          </span>,
+          headerSlot,
+        )}
+      {(proposals.length > 0 || withdrawn.length > 0) && (
+        <section
+          aria-label="CoSの推奨アクション"
+          className={cn(
+            "flex flex-col gap-2 overflow-auto rounded-lg border bg-muted/20 p-3",
+            // 委任した作業が多くても、判断待ちの欄がつぶれないようにする
+            open && delegated.length > 0 ? "max-h-[20vh] shrink-0" : "min-h-0",
+          )}
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <Sparkles className="size-4" aria-hidden />
+            推奨アクション
+            {pending.length > 1 && (
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                {ready.length < pending.length && (
+                  <span className="font-normal text-muted-foreground text-xs">
+                    前提が未完了の{pending.length - ready.length}件は含みません
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  disabled={running || !ready.length}
+                  onClick={() => void act(ready)}
+                >
+                  まとめて開始（{ready.length}件）
+                </Button>
+              </div>
+            )}
+          </div>
+          {auto && proposals.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {auto.waiting.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={running}
+                  onClick={() => void configure({ kind: "stop" })}
+                >
+                  自動委任を全停止
+                </Button>
+              )}
+              <span className="text-muted-foreground">
+                選んだ提案のみ自動で開始します。停止しても開始済みの作業は続きます。
               </span>
             </div>
-          ) : (
-            !row.chatId &&
-            !waiting(row.id) &&
-            !row.proposal.chat_id && (
-              <div className="w-full break-words text-xs">
-                <label className="inline-flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    disabled={running}
-                    checked={usesWorktree(row)}
-                    onChange={(e) => selectWorktree(row.id, e.target.checked)}
-                  />
-                  別の Git worktree で実装
-                </label>
-                {usesWorktree(row) && <BaseNote base={bases[row.id]} />}
-              </div>
-            )
           )}
-        </div>
-      ))}
+          {proposals.map(card)}
+          <WithdrawnProposals
+            items={withdrawn}
+            disabled={running}
+            onRestore={(id) => void restore(id)}
+          />
+        </section>
+      )}
+      {delegated.length > 0 && (
+        <section
+          ref={delegatedRef}
+          aria-label="委任した作業"
+          className={cn(
+            "flex flex-col rounded-lg border bg-muted/20 px-3 py-2",
+            open ? "min-h-0" : "shrink-0",
+          )}
+        >
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-expanded={open}
+              className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => {
+                if (open) setMoved([]);
+                setOpen(!open);
+              }}
+            >
+              <ChevronRight
+                className={cn("size-4 shrink-0", open && "rotate-90")}
+                aria-hidden
+              />
+              <span className="font-medium">委任した作業</span>
+              {counts.map(({ label, count }) => (
+                <span
+                  key={label}
+                  className={cn(
+                    "inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground text-xs",
+                    label === "エラー" && "font-medium text-destructive",
+                    label === "中断" &&
+                      "font-medium text-amber-700 dark:text-amber-300",
+                  )}
+                >
+                  {(label === "エラー" || label === "中断") && (
+                    <TriangleAlert className="size-3.5" aria-hidden />
+                  )}
+                  {label} {count}件
+                </span>
+              ))}
+            </button>
+            <HelpTooltip label="委任した作業">
+              担当に送信した依頼です。件数は担当の会話ごとに、今の状態で数えます。回答が終わっても残り、タスクを完了にすると外れます。
+            </HelpTooltip>
+          </div>
+          <div role="status" className="pl-6 text-primary text-xs">
+            {movedRows.length > 0 &&
+              `${
+                movedRows.length === 1
+                  ? `「${movedRows[0]?.proposal.title}」`
+                  : `${movedRows.length}件の依頼`
+              }を送信し、ここに移しました。`}
+          </div>
+          {open && (
+            <div className="mt-2 flex min-h-0 flex-col gap-2 overflow-auto">
+              {delegated.map(card)}
+            </div>
+          )}
+        </section>
+      )}
       {error && (
-        <div role="alert" className="text-destructive">
+        <div role="alert" className="whitespace-pre-wrap text-destructive">
           {error}
         </div>
       )}
-    </section>
+    </div>
   );
 }
 

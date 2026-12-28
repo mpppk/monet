@@ -1,0 +1,62 @@
+import { eq } from "drizzle-orm";
+import * as z from "zod";
+import type { Db } from "../db/index.ts";
+import { appState } from "../db/schema.ts";
+
+export const AUTO_KEY_PREFIX = "cos-auto:";
+const keyOf = (env: string) => AUTO_KEY_PREFIX + env;
+/** 環境の設定で変える、CoS の委任の設定。 */
+export const cosSettingsSchema = z.object({
+  /** 自動委任の同時実行数。手動の開始には効かない。 */
+  limit: z.number().int().min(1).max(4),
+  /** 新しい担当に委任するとき、Git worktree を既定で使う。 */
+  worktree: z.boolean(),
+});
+export type CosSettings = z.infer<typeof cosSettingsSchema>;
+export const DEFAULT_COS_SETTINGS: CosSettings = { limit: 1, worktree: false };
+// worktree の項目が無い保存済みの値は、オフとして引き継ぐ。
+export const autoConfig = z.object({
+  limit: cosSettingsSchema.shape.limit,
+  worktree: z.boolean().default(false),
+  entries: z.array(
+    z.object({
+      id: z.string(),
+      after: z.string().nullable(),
+      // 利用者が確認した提案の版。版を持たない以前の登録は、書き換え前の内容とみなす（#1230）
+      revision: z.number().int().nonnegative().default(0),
+      worktree: z.boolean().default(false),
+    }),
+  ),
+});
+export type AutoConfig = z.infer<typeof autoConfig>;
+
+export const readAuto = (db: Db, env: string): AutoConfig => {
+  const saved = autoConfig.safeParse(
+    db
+      .select()
+      .from(appState)
+      .where(eq(appState.key, keyOf(env)))
+      .get()?.value,
+  );
+  return saved.success ? saved.data : { ...DEFAULT_COS_SETTINGS, entries: [] };
+};
+
+export const saveAuto = (db: Db, env: string, value: AutoConfig) => {
+  const record = { key: keyOf(env), value, updatedAt: new Date() };
+  db.insert(appState)
+    .values(record)
+    .onConflictDoUpdate({ target: appState.key, set: record })
+    .run();
+};
+
+/** 提案の自動委任を解除し、登録されていた内容を返す。 */
+export const releaseAuto = (db: Db, env: string, id: string) => {
+  const value = readAuto(db, env);
+  const released = value.entries.find((entry) => entry.id === id);
+  if (released)
+    saveAuto(db, env, {
+      ...value,
+      entries: value.entries.filter((entry) => entry.id !== id),
+    });
+  return released;
+};

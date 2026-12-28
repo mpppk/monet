@@ -1572,7 +1572,62 @@ export const createScriptedQuery = (
         } else {
           yield* textMessage(["削除を中止しました。"], 0);
         }
+      } else if (text.includes("CoSの操作テスト")) {
+        // 本文の JSON（[ツール名, 引数] の配列）を、承認を求めてから順に呼ぶ（#1237）
+        const calls = JSON.parse(/\[\[.*\]\]/s.exec(text)?.[0] ?? "[]") as [
+          string,
+          Record<string, unknown>,
+        ][];
+        const results: string[] = [];
+        for (const [name, args] of calls) {
+          const decision = await options?.canUseTool?.(
+            `mcp__task__${name}`,
+            args,
+            {
+              signal: signal ?? new AbortController().signal,
+              suggestions: [],
+              toolUseID: `toolu_${crypto.randomUUID()}`,
+            } as never,
+          );
+          results.push(
+            decision?.behavior === "allow"
+              ? ((yield* toolCall("task", name, args)) ?? "")
+              : `拒否: ${decision?.message ?? ""}`,
+          );
+        }
+        yield* textMessage([`操作しました。${results.join("\n")}`], 0);
+      } else if (text.includes("CoSの提案の変更テスト")) {
+        // 未開始の提案を探し、「」内の文面に書き換える。「まとめる」なら、もう片方を取り下げる（#1230）
+        const listed = await callTool("task", "cos_tasks", {});
+        const { proposals } = JSON.parse(
+          listed?.content[0]?.text ?? '{"proposals":[]}',
+        ) as { proposals: { proposal_id: string; title: string }[] };
+        const idOf = (title: string) =>
+          proposals.find((p) => p.title === title)?.proposal_id;
+        const merge = text.includes("まとめる");
+        const result = await callTool("task", "propose_work", {
+          proposal_id: idOf(merge ? "CI調査" : "認証調査"),
+          prompt: /「(.+?)」/.exec(text)?.[1] ?? "条件を追加",
+        });
+        if (merge)
+          await callTool("task", "propose_work", {
+            proposal_id: idOf("認証調査"),
+            withdraw_reason: "CI調査に統合したため",
+          });
+        const done = `提案を変更しました。${result?.content[0]?.text ?? ""}`;
+        yield* text.includes("生成を続ける")
+          ? textMessage([done, "最後まで答えました。"], 8000)
+          : textMessage([done], 0);
       } else if (text.includes("CoSの委任テスト")) {
+        // 「前提付き」では、環境にある「設計」のタスクを認証調査の前提にする（#1216）
+        const listed = text.includes("前提付き")
+          ? await callTool("task", "cos_tasks", {})
+          : undefined;
+        const design = (
+          JSON.parse(listed?.content[0]?.text ?? '{"tasks":[]}') as {
+            tasks: { task_id: string; name: string }[];
+          }
+        ).tasks.find((task) => task.name === "設計");
         for (const title of ["認証調査", "CI調査"])
           await callTool("task", "propose_work", {
             title,
@@ -1590,6 +1645,12 @@ export const createScriptedQuery = (
             sources: "議事録",
             completion: "結果を報告",
             exclusions: "実装",
+            ...(design && title === "認証調査"
+              ? {
+                  after_task_id: design.task_id,
+                  after_reason: "設計の結論で調べる範囲が変わるため",
+                }
+              : {}),
           });
         if (text.includes("生成を続ける")) {
           // 提案を登録したあとも回答が続き、途中で 1 件増える（#1226）

@@ -18,6 +18,11 @@ export const createQueueDispatcher = (deps: {
    * 予約を送る直前（生成中でないとき）に呼ぶ。タスク管理スレッドの AI とモデルを、その時点の既定に合わせる（#554）。
    */
   beforeSend?: (chatId: string) => void;
+  /**
+   * 自動では送らない予約か（予約したあとで事情が変わったもの。#1237）。true なら一時停止し、
+   * 利用者が「再開」か「すぐに送る」を選ぶまで送らない。
+   */
+  hold?: (chatId: string, parts: readonly unknown[]) => boolean;
   onError?: (error: unknown) => void;
 }) => {
   const { queue, registry } = deps;
@@ -31,6 +36,8 @@ export const createQueueDispatcher = (deps: {
    * 止まったら一時停止せずに、この予約を先に送る。
    */
   const urgent = new Map<string, string>();
+  /** 「再開」で、利用者が送ると選んだ予約の id。上限などですぐ送れなくても、送るまで覚えておく（#1237）。 */
+  const confirmed = new Set<string>();
 
   /**
    * 会話の次の予約を送る。送ったら true。
@@ -57,7 +64,16 @@ export const createQueueDispatcher = (deps: {
     const sent = queue.isSent(chatId, next.id);
     if (Result.isSuccess(sent) && sent.value) {
       queue.remove(next.id);
+      confirmed.delete(next.id);
       return itemId === undefined ? dispatch(chatId) : false;
+    }
+    if (
+      itemId === undefined &&
+      !confirmed.has(next.id) &&
+      deps.hold?.(chatId, next.parts as unknown[])
+    ) {
+      queue.setPaused(chatId, true);
+      return false;
     }
     queue.setStatus(next.id, "sending");
     deps.beforeSend?.(chatId);
@@ -70,6 +86,7 @@ export const createQueueDispatcher = (deps: {
       },
     });
     if (Result.isSuccess(result)) {
+      confirmed.delete(next.id);
       queue.remove(next.id);
       return true;
     }
@@ -136,6 +153,11 @@ export const createQueueDispatcher = (deps: {
     },
     /** 一時停止を解いて送り始める。 */
     resume: (chatId: string) => {
+      const items = queue.list(chatId);
+      const next = Result.isSuccess(items)
+        ? items.value.find((item) => item.status === "pending")
+        : undefined;
+      if (next !== undefined) confirmed.add(next.id);
       queue.setPaused(chatId, false);
       dispatch(chatId);
     },

@@ -43,6 +43,10 @@ import {
   createChatRecommendationService,
 } from "../../src/task/chat-recommendations.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
+import {
+  createCosMessageHold,
+  createCosToolGate,
+} from "../../src/task/cos-tools.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
@@ -61,6 +65,7 @@ import {
   listManagerChatIds,
 } from "../../src/task/task-events.ts";
 import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
+import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 import { createUsageRecorder } from "../../src/usage/recorder.ts";
 import { createTermPageWriter } from "../../src/wiki/auto-terms.ts";
 import {
@@ -101,6 +106,8 @@ export const createTestContext = (
     query?: QueryFunction;
     claudeModels?: import("@anthropic-ai/claude-agent-sdk").ModelInfo[];
     steering?: boolean;
+    /** CoS から担当への送信（#1237）も使えるようにする。 */
+    cosSend?: boolean;
     maxConcurrent?: number;
     /** タグの自動割り当てのモデル呼び出し。指定するとタスクの作成後に割り当てる（#361）。 */
     assignTags?: (prompt: string) => Promise<string>;
@@ -278,7 +285,27 @@ export const createTestContext = (
       chats,
       wiki,
       tags: createTagRepository(opened.value.db),
+      ...(options.cosSend === true
+        ? {
+            threads: {
+              chats,
+              submit: (request) =>
+                createThreadSubmit({
+                  chats,
+                  tasks,
+                  environments,
+                  preferences: createPreferencesRepository(opened.value.db),
+                  agents: () => TEST_AGENTS,
+                  chatService,
+                  queue,
+                  dispatch: (id) => queueDispatcher?.dispatch(id),
+                  cwd: "/work",
+                })(request),
+            },
+          }
+        : {}),
     }),
+    refuseTool: createCosToolGate(opened.value.db),
     chatTools: createTaskManagerToolServers({
       tasks,
       isManagerChat: chatIsManager(opened.value.db),
@@ -330,7 +357,12 @@ export const createTestContext = (
           },
         }),
   });
-  queueDispatcher = createQueueDispatcher({ queue, registry, chatService });
+  queueDispatcher = createQueueDispatcher({
+    queue,
+    registry,
+    chatService,
+    hold: createCosMessageHold(opened.value.db),
+  });
   dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
   const taskEvents = createTaskEventService({
     settings: taskEventSettings,

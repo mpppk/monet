@@ -1,7 +1,7 @@
 import { ArrowUp, FolderOpen, Loader2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import type { EnvironmentDto, WikiDto } from "../../router.ts";
-import type { CosSettings } from "../../task/cos-auto.ts";
+import type { CosSettings } from "../../task/cos-auto-entries.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";

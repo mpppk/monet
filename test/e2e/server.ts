@@ -43,6 +43,10 @@ import {
 import type { TranscriptEntry } from "../../src/claude/sessions.ts";
 import { createCosAuto } from "../../src/task/cos-auto.ts";
 import { createCosDelegations } from "../../src/task/cos-delegations.ts";
+import {
+  createCosMessageHold,
+  createCosToolGate,
+} from "../../src/task/cos-tools.ts";
 import { createReplyInbox } from "../../src/task/reply-inbox.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 
@@ -368,7 +372,12 @@ const approvals = createApprovalBroker({
       console.warn("返事待ちを更新できませんでした");
     }
   },
-  describe: describeTaskToolApproval({ tasks, environments, chats }),
+  describe: describeTaskToolApproval({
+    tasks,
+    environments,
+    chats,
+    cosDb: opened.value.db,
+  }),
 });
 const writerFixture = createCodexWriterFixture();
 // Claude Desktop で開くと、Desktop で質問と回答を 1 組足したことにする（#244）
@@ -536,8 +545,10 @@ const chatService = createChatService({
               : onRateLimit,
           ...options,
         })(modelId),
+  refuseTool: createCosToolGate(opened.value.db),
   taskTools: createTaskToolServers({
     cosDb: opened.value.db,
+    threads: { chats, submit: (request) => submitThread(request) },
     tasks,
     environments,
     chats,
@@ -612,6 +623,7 @@ const autoCompaction = createAutoCompactionScheduler({
 });
 refreshTaskCompaction = autoCompaction.refreshTask;
 queueDispatcher = createQueueDispatcher({
+  hold: createCosMessageHold(opened.value.db),
   queue,
   registry,
   chatService,
@@ -901,20 +913,21 @@ const routineScheduler = createRoutineScheduler({
     });
   },
 });
+const submitThread = createThreadSubmit({
+  chats,
+  tasks,
+  queue,
+  chatService,
+  environments,
+  preferences,
+  agents: () => agents,
+  dispatch: (id) => queueDispatcher?.dispatch(id),
+  cwd: "/e2e",
+});
 const cosDelegations = createCosDelegations(
   opened.value.db,
   tasks,
-  createThreadSubmit({
-    chats,
-    tasks,
-    queue,
-    chatService,
-    environments,
-    preferences,
-    agents: () => agents,
-    dispatch: (id) => queueDispatcher?.dispatch(id),
-    cwd: "/e2e",
-  }),
+  submitThread,
 );
 const cosAuto = createCosAuto(
   opened.value.db,

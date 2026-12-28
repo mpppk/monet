@@ -30,6 +30,7 @@ import {
   geminiQuestionOf,
   isGeminiConversation,
 } from "./chat/gemini-question.ts";
+import { isSentByUser, withSender } from "./chat/message-sender.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
@@ -153,12 +154,11 @@ import {
   type TaskUrlDraftStatus,
 } from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
+import { autoChange, type createCosAuto } from "./task/cos-auto.ts";
 import {
-  autoChange,
   type CosSettings,
   cosSettingsSchema,
-  type createCosAuto,
-} from "./task/cos-auto.ts";
+} from "./task/cos-auto-entries.ts";
 import type { createCosDelegations } from "./task/cos-delegations.ts";
 import { baseSchema } from "./task/git-worktree.ts";
 import {
@@ -1323,6 +1323,15 @@ const sendSettings = {
   fastMode: z.boolean().optional(),
 };
 
+/**
+ * 画面から送った発話に、利用者が送った印を付ける（#1237）。CoS は、この印のある質問でだけタスクを変更できる。
+ * ルーティンや別の会話からの送信は router を通らないので、印が付かない。
+ */
+const fromUser = <P>(
+  chat: Pick<ChatRow, "groupId" | "environmentId">,
+  parts: readonly P[],
+): P[] => (isCos(chat) ? withSender(parts, { by: "user" }) : [...parts]);
+
 const userMessage = z.object({
   id: z.string().min(1),
   role: z.literal("user"),
@@ -1725,6 +1734,8 @@ export const router = {
         chatId.extend({
           requestId: z.string().uuid(),
           dismiss: z.boolean().default(false),
+          // 送らない古い画面は、書き換え前の内容を見ているものとして扱う
+          revision: z.number().int().nonnegative().default(0),
           base: baseSchema.optional(),
         }),
       )
@@ -1735,6 +1746,7 @@ export const router = {
             input.id,
             input.requestId,
             input.base,
+            input.revision,
           );
           if (error) return { error };
         }
@@ -1742,8 +1754,21 @@ export const router = {
           input.id,
           input.requestId,
           input.dismiss,
+          input.revision,
         );
       }),
+    withdrawn: base
+      .input(chatId)
+      .handler(
+        ({ context, input }) =>
+          context.cosDelegations?.withdrawn(input.id) ?? [],
+      ),
+    restore: base
+      .input(chatId.extend({ requestId: z.string().uuid() }))
+      .handler(
+        ({ context, input }) =>
+          context.cosDelegations?.restore(input.id, input.requestId) ?? false,
+      ),
     preview: base
       .input(chatId.extend({ requestId: z.string().uuid() }))
       .handler(
@@ -5244,7 +5269,7 @@ export const router = {
           context.queue.add({
             id,
             chatId: input.chatId,
-            parts: input.message.parts,
+            parts: fromUser(chat, input.message.parts),
           }),
           ERROR_CODES,
         );
@@ -5260,12 +5285,15 @@ export const router = {
     sendNow: base
       .input(z.object({ chatId: z.string().min(1), message: userMessage }))
       .handler(async ({ context, input }) => {
-        await unwrapForOrpc(context.chats.getChat(input.chatId), ERROR_CODES);
+        const { chat } = await unwrapForOrpc(
+          context.chats.getChat(input.chatId),
+          ERROR_CODES,
+        );
         const item = await unwrapForOrpc(
           context.queue.addFirst({
             id: input.message.id,
             chatId: input.chatId,
-            parts: input.message.parts,
+            parts: fromUser(chat, input.message.parts),
           }),
           ERROR_CODES,
         );
@@ -5334,12 +5362,14 @@ export const router = {
           context.queue.get(input.id),
           ERROR_CODES,
         );
-        const parts = [
+        const kept = [
           ...(item.parts as { type: string }[]).filter(
             (part) => part.type !== "text",
           ),
           { type: "text", text: input.text },
         ];
+        // 書き換えた本文は CoS が送ったものではない（#1237）。利用者の印は足さず、あれば残す
+        const parts = isSentByUser(kept) ? kept : withSender(kept, undefined);
         await unwrapForOrpc(
           context.queue.updateParts(input.id, parts),
           ERROR_CODES,
@@ -5400,13 +5430,18 @@ export const router = {
           input.chatId,
         );
         if (compacting !== undefined) await compacting;
+        const chat = await unwrapForOrpc(
+          context.chats.getChatRow(input.chatId),
+          ERROR_CODES,
+        );
         // 失敗（存在しない会話・生成中など）は、ストリームを返す前に呼び出しのエラーにする
         const runner = await unwrapForOrpc(
           context.chatService.send({
             chatId: input.chatId,
-            message: input.message as Parameters<
-              ChatService["send"]
-            >[0]["message"],
+            message: {
+              ...input.message,
+              parts: fromUser(chat, input.message.parts),
+            } as Parameters<ChatService["send"]>[0]["message"],
             model: input.model,
             effort: input.effort,
             fastMode: input.fastMode,
@@ -5493,9 +5528,10 @@ export const router = {
           selectBranch: input.selectBranch,
           sideDelivery: input.sideDelivery,
           sideRecommendationActionId: actionId,
-          message: input.message as Parameters<
-            ChatService["send"]
-          >[0]["message"],
+          message: {
+            ...input.message,
+            parts: fromUser(chat, input.message.parts),
+          } as Parameters<ChatService["send"]>[0]["message"],
           model: input.model,
           effort: input.effort,
           fastMode: input.fastMode,
@@ -5670,11 +5706,15 @@ export const router = {
           input.chatId,
         );
         if (compacting !== undefined) await compacting;
+        const chat = await unwrapForOrpc(
+          context.chats.getChatRow(input.chatId),
+          ERROR_CODES,
+        );
         const runner = await unwrapForOrpc(
           context.chatService.edit({
             chatId: input.chatId,
             messageId: input.messageId,
-            parts: [{ type: "text", text: input.text }],
+            parts: fromUser(chat, [{ type: "text", text: input.text }]),
           }),
           ERROR_CODES,
         );
