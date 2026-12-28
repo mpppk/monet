@@ -15,8 +15,9 @@ import {
   taskStatusRequests,
 } from "../db/schema.ts";
 
-/** 以前の自動送信の目印。 */
-const TASK_EVENT_MARKER = "[monet:task-event]";
+/** 以前の自動送信の本文（スキルの指定があれば、その呼び出しの行から）。 */
+const QUEUED_EVENT =
+  /(?:^\/[^\n]+\n)?^\[monet:task-event\][^\n]*\n<monet-task-event>\n[\s\S]*?\n<\/monet-task-event>/gm;
 /** 以前の自動送信の設定（app_state）。 */
 const SETTINGS_KEY = "task_events";
 
@@ -49,28 +50,50 @@ const retireStatusRequests = (tx: Tx, now: Date): number => {
   return active.length;
 };
 
-/** 予約のうち、monet が自動で積んだイベントを消す。利用者が書いた予約は残す。 */
+/**
+ * 予約から、monet が自動で積んだイベントを取り除く。
+ * 利用者が書いた予約は残し、イベントとマージした予約（#444）からはイベントの部分だけを除く。
+ */
 const retireQueuedEvents = (tx: Tx): number => {
   const managers = tx
     .select({ id: chats.id })
     .from(chats)
     .where(isNotNull(chats.managesTaskId));
-  const events = tx
-    .delete(queuedMessages)
-    .where(
-      and(
-        inArray(queuedMessages.chatId, managers),
-        sql`EXISTS (
-          SELECT 1 FROM json_each(${queuedMessages.parts}) AS part
-          WHERE json_extract(part.value, '$.type') = 'text'
-            AND instr(json_extract(part.value, '$.text'), ${TASK_EVENT_MARKER}) > 0
-        )`,
-      ),
-    )
-    .returning({ chatId: queuedMessages.chatId })
+  const items = tx
+    .select()
+    .from(queuedMessages)
+    .where(inArray(queuedMessages.chatId, managers))
     .all();
+  let retired = 0;
+  const emptied = new Set<string>();
+  for (const { id, chatId, parts } of items) {
+    let found = 0;
+    const kept = parts.flatMap((part) => {
+      const { type, text } = part as { type?: unknown; text?: unknown };
+      if (type !== "text" || typeof text !== "string") return [part];
+      const rest = text.replace(QUEUED_EVENT, () => {
+        found++;
+        return "";
+      });
+      if (rest === text) return [part];
+      return rest.trim() === ""
+        ? []
+        : [{ ...(part as object), text: rest.trim() }];
+    });
+    if (found === 0) continue;
+    retired += found;
+    if (kept.length > 0) {
+      tx.update(queuedMessages)
+        .set({ parts: kept, updatedAt: new Date() })
+        .where(eq(queuedMessages.id, id))
+        .run();
+      continue;
+    }
+    tx.delete(queuedMessages).where(eq(queuedMessages.id, id)).run();
+    emptied.add(chatId);
+  }
   // 予約が無くなった会話は、一時停止も解く（利用者があとで送る予約が止まったままにならないように）
-  for (const chatId of new Set(events.map((event) => event.chatId))) {
+  for (const chatId of emptied) {
     const left = tx
       .select({ id: queuedMessages.id })
       .from(queuedMessages)
@@ -82,7 +105,7 @@ const retireQueuedEvents = (tx: Tx): number => {
         .where(eq(chats.id, chatId))
         .run();
   }
-  return events.length;
+  return retired;
 };
 
 /** 片付けた依頼とイベントの数を返す。 */

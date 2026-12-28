@@ -642,4 +642,23 @@ describe("CoS の会話への状態の変更の記録（#1243）", () => {
       },
     );
   });
+
+  test("長くたまった記録は、新しい 50 件と省略した件数だけを AI に渡す", () => {
+    const { tasks, task, openCos, cos, entries } = setupCos();
+    openCos();
+    for (let i = 0; i < 52; i++)
+      unwrap(
+        tasks.updateProgress(
+          task.id,
+          { status: i % 2 === 0 ? "in_progress" : "on_hold" },
+          { source: "mcp", reason: `変更${i}番` },
+        ),
+      );
+    expect(entries()).toHaveLength(52);
+    const text = pendingContext(cos().messages).join("\n");
+    expect(text).toContain("これより古い 2 件は省略");
+    expect(text).not.toContain("変更1番");
+    expect(text).toContain("変更2番");
+    expect(text).toContain("変更51番");
+  });
 });

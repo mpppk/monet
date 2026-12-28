@@ -72,15 +72,34 @@ describe("廃止したタスク管理スレッドの後始末（#1243）", () =>
         parts: [{ type: "text", text: "利用者の予約" }],
       }),
     );
+    // 利用者の予約とマージしたイベント・目印だけの引用は、利用者の文章を残す
+    const event = eventParts("/task-sync\n")[0]?.text;
+    unwrap(
+      queue.add({
+        id: "merged",
+        chatId: mixed,
+        parts: [{ type: "text", text: `先に書いた\n\n${event}\n\n後に書いた` }],
+      }),
+    );
+    unwrap(
+      queue.add({
+        id: "marker",
+        chatId: mixed,
+        parts: [{ type: "text", text: "[monet:task-event] とは？" }],
+      }),
+    );
     // ふつうの会話に貼り付けた文章は、イベントではない
     unwrap(queue.add({ id: "quoted", chatId: normal, parts: eventParts() }));
     unwrap(queue.recover());
 
-    expect(unwrap(retireTaskManager(db)).events).toBe(3);
+    expect(unwrap(retireTaskManager(db)).events).toBe(4);
     const ids = (chatId: string) =>
       unwrap(queue.list(chatId)).map((item) => item.id);
     expect(ids(onlyEvents)).toEqual([]);
-    expect(ids(mixed)).toEqual(["mine"]);
+    expect(ids(mixed)).toEqual(["mine", "merged", "marker"]);
+    const merged = unwrap(queue.get("merged")).parts[0] as { text: string };
+    expect(merged.text).not.toContain("monet-task-event");
+    expect(merged.text).toMatch(/^先に書いた\s+後に書いた$/);
     expect(ids(normal)).toEqual(["quoted"]);
     // 予約が無くなった会話だけ、一時停止を解く
     expect(unwrap(queue.isPaused(onlyEvents))).toBe(false);

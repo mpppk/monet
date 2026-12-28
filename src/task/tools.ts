@@ -218,7 +218,7 @@ const changeLines = (before: TaskRow, after: TaskRow): string[] => {
 export const createTaskToolHandlers = (
   deps: Deps,
   taskId: string,
-  /** 更新の出どころ（タスクの更新イベントに載せる。#313）。既定は会話のツール。 */
+  /** 更新の出どころ（会話への記録に使う。#1243）。既定は会話のツール。 */
   origin: TaskUpdateOrigin = { source: "chat" },
 ) => {
   const { tasks, recordChange } = deps;

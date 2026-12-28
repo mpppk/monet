@@ -77,90 +77,94 @@ export const appendThreadNote = (
   const newId = options?.newId ?? (() => crypto.randomUUID());
   return Result.try({
     try: () =>
-      db.transaction((tx) => {
-        const target = tx
-          .select()
-          .from(chats)
-          .where(eq(chats.id, targetChatId))
-          .get();
-        if (
-          target === undefined ||
-          target.archivedAt !== null ||
-          target.branchArchivedAt !== null ||
-          target.managesTaskId !== null
-        ) {
-          return { written: false as const };
-        }
-        const groupId = threadIdOf(target);
-        const archivedBranch = tx
-          .select({ id: chats.id })
-          .from(chats)
-          .where(and(eq(chats.groupId, groupId), isNotNull(chats.archivedAt)))
-          .get();
-        if (archivedBranch !== undefined) {
-          return { written: false as const };
-        }
-        const at = now();
-        const tail = data.entries
-          ? tx
-              .select()
-              .from(messages)
-              .where(eq(messages.chatId, target.id))
-              .orderBy(desc(messages.seq))
-              .get()
-          : undefined;
-        const previous =
-          tail?.role === "assistant" && tail.seq >= target.inheritedCount
-            ? threadNoteOf(tail.parts)
+      db.transaction(
+        (tx) => {
+          const target = tx
+            .select()
+            .from(chats)
+            .where(eq(chats.id, targetChatId))
+            .get();
+          if (
+            target === undefined ||
+            target.archivedAt !== null ||
+            target.branchArchivedAt !== null ||
+            target.managesTaskId !== null
+          ) {
+            return { written: false as const };
+          }
+          const groupId = threadIdOf(target);
+          const archivedBranch = tx
+            .select({ id: chats.id })
+            .from(chats)
+            .where(and(eq(chats.groupId, groupId), isNotNull(chats.archivedAt)))
+            .get();
+          if (archivedBranch !== undefined) {
+            return { written: false as const };
+          }
+          const at = now();
+          const tail = data.entries
+            ? tx
+                .select()
+                .from(messages)
+                .where(eq(messages.chatId, target.id))
+                .orderBy(desc(messages.seq))
+                .get()
             : undefined;
-        let messageId: string;
-        if (
-          tail !== undefined &&
-          data.entries !== undefined &&
-          previous?.entries !== undefined &&
-          previous.kind === data.kind &&
-          previous.title === data.title
-        ) {
-          const keys = new Set(data.entries.map(({ key }) => key));
-          const entries = [
-            ...previous.entries.filter(({ key }) => !keys.has(key)),
-            ...data.entries,
-          ];
-          messageId = tail.id;
-          tx.update(messages)
+          const previous =
+            tail?.role === "assistant" && tail.seq >= target.inheritedCount
+              ? threadNoteOf(tail.parts)
+              : undefined;
+          let messageId: string;
+          if (
+            tail !== undefined &&
+            data.entries !== undefined &&
+            previous?.entries !== undefined &&
+            previous.kind === data.kind &&
+            previous.title === data.title
+          ) {
+            const keys = new Set(data.entries.map(({ key }) => key));
+            const entries = [
+              ...previous.entries.filter(({ key }) => !keys.has(key)),
+              ...data.entries,
+            ];
+            messageId = tail.id;
+            tx.update(messages)
+              .set({
+                parts: [{ type: THREAD_NOTE_PART, data: { ...data, entries } }],
+              })
+              .where(eq(messages.id, tail.id))
+              .run();
+          } else {
+            messageId = newId();
+            tx.insert(messages)
+              .values({
+                id: messageId,
+                chatId: target.id,
+                role: "assistant",
+                seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${target.id})`,
+                parts: [{ type: THREAD_NOTE_PART, data }],
+                metadata: null,
+                sdkUuid: null,
+                createdAt: at,
+              })
+              .run();
+          }
+          tx.update(chats)
             .set({
-              parts: [{ type: THREAD_NOTE_PART, data: { ...data, entries } }],
+              ...(options?.unread === false ? {} : { unreadToken: newId() }),
+              updatedAt: at,
             })
-            .where(eq(messages.id, tail.id))
+            .where(eq(chats.id, target.id))
             .run();
-        } else {
-          messageId = newId();
-          tx.insert(messages)
-            .values({
-              id: messageId,
-              chatId: target.id,
-              role: "assistant",
-              seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${target.id})`,
-              parts: [{ type: THREAD_NOTE_PART, data }],
-              metadata: null,
-              sdkUuid: null,
-              createdAt: at,
-            })
-            .run();
-        }
-        tx.update(chats)
-          .set({
-            ...(options?.unread === false ? {} : { unreadToken: newId() }),
-            updatedAt: at,
-          })
-          .where(eq(chats.id, target.id))
-          .run();
-        return {
-          written: true as const,
-          messageId,
-          chatId: target.id,
-        };
-      }),
+          return {
+            written: true as const,
+            messageId,
+            chatId: target.id,
+          };
+          // 別のプロセス（monet mcp）の書き込みと重なっても、読んでから書くまでに割り込まれないようにする
+        },
+        { behavior: "immediate" },
+      ),
     catch: (cause) => new DatabaseError({ cause }),
   });
 };

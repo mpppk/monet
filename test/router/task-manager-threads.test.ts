@@ -36,6 +36,14 @@ test("状態・進捗メモを変えてもタスク管理スレッドを作ら�
   const task = (await client.tasks.list()).find((row) => row.id === a.id);
   expect(task?.managerChatId).toBe(id);
   expect((await client.chats.get({ id })).messages).toHaveLength(1);
+  // 既定の AI との同期は無くなったので、ふつうの会話と同じように AI を選べる
+  await client.chats.setAgent({
+    id,
+    agent: "codex",
+    model: "gpt-test",
+    effort: null,
+  });
+  expect((await client.chats.get({ id })).chat.agent).toBe("codex");
   const hits = await client.search.query({ q: "タスク管理スレッド" });
   expect(hits.titles).toHaveLength(0);
 });

@@ -285,7 +285,7 @@ export const createTaskRepository = (
   db: Db,
   options: {
     /**
-     * 進捗を保存したあとに呼ぶ（タスクの更新イベント。#313）。保存の前後のタスクと、更新の出どころを渡す。
+     * 進捗を保存したあとに呼ぶ（会話への記録。#1243）。保存の前後のタスクと、更新の出どころを渡す。
      * 例外を投げても保存は取り消さない。
      */
     onProgressSaved?: ProgressSavedListener;
@@ -798,7 +798,7 @@ export const createTaskRepository = (
 
   /**
    * 説明・進捗・完了期限・優先度のうち、指定した項目だけを更新する。
-   * 進捗の最終更新日時と更新イベントは、状態・進捗メモの更新に限る。
+   * 進捗の最終更新日時と会話への記録は、状態・進捗メモの更新に限る。
    */
   updateProgress: (
     taskId: string,
@@ -807,11 +807,11 @@ export const createTaskRepository = (
       description?: string;
       progressNote?: string;
       dueDate?: string | null;
-      /** 開始日時（#443）。完了期限と同じく、進捗の最終更新日時・更新イベントの対象にしない。 */
+      /** 開始日時（#443）。完了期限と同じく、進捗の最終更新日時・会話への記録の対象にしない。 */
       startAt?: Date | null;
       priority?: TaskPriority | null;
     },
-    /** 更新の出どころ（タスクの更新イベントに載せる。#313）。 */
+    /** 更新の出どころ（会話への記録に使う。#1243）。 */
     origin: TaskUpdateOrigin = { source: "task_screen" },
   ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
     Result.pipe(
@@ -883,7 +883,7 @@ export const createTaskRepository = (
   setSnooze: (
     taskId: string,
     snooze: { until: Date; target: SnoozeTarget } | null,
-    /** 変更の出どころ（タスクの更新イベントに載せる。#313）。会話のツールからは source: "chat"（#458）。 */
+    /** 変更の出どころ（会話への記録に使う。#1243）。会話のツールからは source: "chat"（#458）。 */
     origin: TaskUpdateOrigin = { source: "task_screen" },
   ): Result.Result<TaskRow, TaskNotFoundError | DatabaseError> =>
     Result.pipe(
