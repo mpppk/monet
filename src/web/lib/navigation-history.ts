@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   chatIdFromPath,
   isArchivedTaskListPath,
@@ -35,7 +35,22 @@ const historyTarget = (
   return undefined;
 };
 
-const historyTargets = (navigation: Navigation | undefined) => {
+// Navigation API のない WebKit では、monet が追加した履歴だけをたどる。
+// 戻った位置で再読み込みしても進めるよう、末尾も現在のエントリに保存する。
+const position = (): { index: number; end: number } =>
+  window.history.state?.monetHistory ?? { index: 0, end: 0 };
+
+type Target = string | -1 | 1;
+const historyTargets = (
+  navigation: Navigation | undefined,
+): { back: Target | undefined; forward: Target | undefined } | undefined => {
+  if (navigation === undefined) {
+    const { index, end } = position();
+    return {
+      back: index > 0 ? -1 : undefined,
+      forward: index < end ? 1 : undefined,
+    };
+  }
   const current = navigation?.currentEntry;
   if (current == null || navigation === undefined) return undefined;
   const entries = navigation.entries();
@@ -49,8 +64,38 @@ const historyTargets = (navigation: Navigation | undefined) => {
 export const useNavigationHistory = () => {
   const navigation = window.navigation;
   const [targets, setTargets] = useState(() => historyTargets(navigation));
+  const end = useRef(position().end);
+  const push = useCallback((next: string, state?: object) => {
+    if (navigation !== undefined) {
+      window.history.pushState(state ?? null, "", next);
+      return;
+    }
+    const index = position().index + 1;
+    window.history.pushState(
+      { ...state, monetHistory: { index, end: index } },
+      "",
+      next,
+    );
+    end.current = index;
+    setTargets(historyTargets(navigation));
+  }, []);
+
   useEffect(() => {
-    if (navigation === undefined) return;
+    if (navigation === undefined) {
+      const onPopState = () => {
+        const { index } = position();
+        window.history.replaceState(
+          {
+            ...window.history.state,
+            monetHistory: { index, end: end.current },
+          },
+          "",
+        );
+        setTargets(historyTargets(navigation));
+      };
+      window.addEventListener("popstate", onPopState);
+      return () => window.removeEventListener("popstate", onPopState);
+    }
     const update = () => setTargets(historyTargets(navigation));
     navigation.addEventListener("currententrychange", update);
     window.addEventListener("pageshow", update);
@@ -63,7 +108,9 @@ export const useNavigationHistory = () => {
 
   return {
     targets,
-    traverse: (key: string | undefined) => {
+    push,
+    traverse: (key: Target | undefined) => {
+      if (typeof key === "number") return window.history.go(key);
       if (key === undefined || navigation === undefined) return;
       const { committed, finished } = navigation.traverseTo(key);
       // ボタンを連打したりブラウザ側から移動したりすると、移動中の操作が取り消される。
