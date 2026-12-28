@@ -281,6 +281,7 @@ test("根拠は利用者自身の文章だけから探し、引用・資料・AI
     text("マージ\n> 前の文\nして"),
     text("```\r\nマージして\r\n```\r\nどう?"),
     text("```\n- ```\nマージして\n```\nどう?"),
+    text("```\n    ```\nマージして\n```\nどう?"),
   ];
   for (const part of others)
     expect(quotedFromUser(user(text("これは?"), part), "マージして")).toBe(
@@ -642,6 +643,35 @@ test("次の回答の途中で取り消したら、その回答の別件の発�
   expect((await propose(ask(byUser("やはりお願いします")), again)).start).toBe(
     "registered",
   );
+});
+
+test("取り消す前に予約したメッセージは、送ったあとも登録し直す根拠にしない", async () => {
+  const { db, chats, ask, answer, propose, auto, id } = setup();
+  const { proposal_id } = await propose(ask(), { start_quote: ASK });
+  const questionId = crypto.randomUUID();
+  const parts = byUser("別件もお願いします");
+  db.insert(queuedMessages)
+    .values({ id: questionId, chatId: id, parts, position: 0 })
+    .run();
+  auto.configure(id, { kind: "remove", requestId: proposal_id });
+  answer();
+  unwrap(chats.saveMessage(id, { id: questionId, role: "user", parts }));
+  const again = await propose(
+    { questionId, mixed: () => false },
+    { proposal_id, start_quote: "お願いします" },
+  );
+  expect(again.message).toContain("取り消しました");
+});
+
+test("待機中に見送った作業も、改めて頼まれたら始める", async () => {
+  const { ask, answer, propose, service, id } = setup();
+  const { proposal_id } = await propose(ask(), { start_quote: ASK });
+  service.act(id, proposal_id, true);
+  answer();
+  const again = await propose(ask(byUser("やはりお願いします")), {
+    start_quote: "お願いします",
+  });
+  expect(again.start).toBe("registered");
 });
 
 test("同じ内容の確認待ちが 2 件あっても、頼まれたら 1 件だけ始める", async () => {

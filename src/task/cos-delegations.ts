@@ -94,8 +94,8 @@ export type Proposal = ProposalContent & {
   /** CoS が確認なしで開始を登録した根拠（#1254）。書き換え・手動の開始・利用者による登録で外す。 */
   start?: { quote: string; questionId: string };
   /**
-   * CoS が登録した開始を利用者が取り消したときの、登録した質問と会話の最新の質問。
-   * どちらも取り消しより前の発言なので、その回答ではどの作業も登録し直さない。
+   * CoS が登録した開始を利用者が取り消したときの、登録した質問と、
+   * 会話の最新の質問・予約。どれも取り消しより前の発言なので、その回答ではどの作業も登録し直さない。
    */
   startCancelled?: string[];
   /** CoS が登録した開始を、始まる前に確認待ちへ戻した理由。 */
@@ -708,7 +708,8 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
     const same = others.find(
       (other) =>
         // 確認を待っているだけの提案は、二重に始まらないので止めない
-        (other.chatId || entries.some(({ id }) => id === other.id)) &&
+        (other.chatId ||
+          (!other.dismissed && entries.some(({ id }) => id === other.id))) &&
         isDeepStrictEqual(contentOf(other.proposal), contentOf(row.proposal)),
     );
     if (same)
@@ -1274,9 +1275,19 @@ export const cancelStart = (
     .where(and(eq(messages.chatId, sourceId), eq(messages.role, "user")))
     .orderBy(desc(messages.seq))
     .get();
+  // 予約は、同じ ID のまま質問になる
+  const queued = db
+    .select({ id: queuedMessages.id })
+    .from(queuedMessages)
+    .where(eq(queuedMessages.chatId, sourceId))
+    .all();
   return {
     ...proposal,
-    startCancelled: [start.questionId, ...(latest ? [latest.id] : [])],
+    startCancelled: [
+      start.questionId,
+      ...(latest ? [latest.id] : []),
+      ...queued.map(({ id }) => id),
+    ],
   };
 };
 

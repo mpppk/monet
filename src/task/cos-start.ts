@@ -17,23 +17,28 @@ const MIN_QUOTE = 2;
 
 const normalize = (text: string) => text.normalize("NFKC").replace(/\s+/g, "");
 const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$/;
-const FENCE_END = /^\s*(`{3,}|~{3,})\s*$/;
+const FENCE_END = /^(\s*)(`{3,}|~{3,})\s*$/;
+const widthOf = (text: string) => text.replaceAll("\t", "    ").length;
 /**
  * 引用（>）とコードブロックを除いた文章。ほかから貼った文を、利用者の依頼と取り違えないため。
  * 除いた前後をつなげて別の文にしないよう、そこで分ける。
  */
 const ownTexts = (text: string): string[] => {
   const blocks: string[][] = [[]];
-  let fence: string | undefined;
+  let fence: { mark: string; column: number } | undefined;
   for (const line of text.split(/\r\n?|[\n\u2028\u2029]/)) {
     if (fence !== undefined) {
-      if (FENCE_END.exec(line)?.[1]?.startsWith(fence)) fence = undefined;
+      const [, indent = "", end = ""] = FENCE_END.exec(line) ?? [];
+      // 4 字以上深い行は、コードの中身
+      if (end.startsWith(fence.mark) && widthOf(indent) < fence.column + 4)
+        fence = undefined;
       continue;
     }
     const [, mark = "", rest = ""] = FENCE.exec(line) ?? [];
     if (mark || /^\s*[>＞]/.test(line)) {
       // 1 行で閉じた ```…``` は、コードブロックの始まりではない
-      if (mark && !(mark.startsWith("`") && rest.includes("`"))) fence = mark;
+      if (mark && !(mark.startsWith("`") && rest.includes("`")))
+        fence = { mark, column: widthOf(line.slice(0, line.indexOf(mark))) };
       blocks.push([]);
     } else blocks.at(-1)?.push(line);
   }
