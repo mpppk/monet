@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { notifyChatUpdated } from "../lib/chat-updates.ts";
 import type { Delegation } from "../lib/conversation-graph.ts";
 import { graphDelegations, splitCosRows } from "../lib/cos-delegations.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -39,6 +40,7 @@ export function CosActions({
 }) {
   const owner = useColumnDocument() ?? document;
   const [rows, setRows] = useState<Rows>([]);
+  const [loaded, setLoaded] = useState(false);
   const [auto, setAuto] =
     useState<Awaited<ReturnType<ApiClient["cos"]["automatic"]>>>(null);
   const [after, setAfter] = useState<Record<string, string>>({});
@@ -51,7 +53,9 @@ export function CosActions({
   const [moved, setMoved] = useState<string[]>([]);
   const unsent = useRef(new Set<string>());
   const delegatedRef = useRef<HTMLElement>(null);
+  // この画面で開始している間は true。送信済みになった依頼を受け取ったら、移り先まで動かす。
   const follow = useRef(false);
+  const [reveal, setReveal] = useState(0);
   const save = async (row: Rows[number], note: boolean) => {
     const report = row.report;
     if (!report?.answerId || !row.taskId) return;
@@ -120,15 +124,18 @@ export function CosActions({
       ]);
       if (key !== version.current) return;
       setRows(data);
+      setLoaded(true);
       setAuto(settings);
       const sent = data.filter(
         (row) => row.chatId && unsent.current.has(row.id),
       );
-      if (sent.length)
+      if (sent.length) {
         setMoved((current) => [
           ...current.filter((id) => !sent.some((row) => row.id === id)),
           ...sent.map((row) => row.id),
         ]);
+        if (follow.current) setReveal((count) => count + 1);
+      }
       unsent.current = new Set(
         data.filter((row) => !row.chatId).map((row) => row.id),
       );
@@ -153,16 +160,43 @@ export function CosActions({
       view.removeEventListener("focus", focus);
     };
   }, [busy, refresh, owner]);
+  // 自動委任や別ウィンドウでの操作も会話に記録される。生成中は読み直せないので、終わってから反映する。
+  const activity = rows
+    .map((row) => `${row.id}:${row.chatId}:${row.error}`)
+    .join("\n");
+  const shown = useRef<string>(undefined);
+  useEffect(() => {
+    if (!loaded) return;
+    shown.current ??= activity;
+    if (busy || shown.current === activity) return;
+    shown.current = activity;
+    notifyChatUpdated(chatId);
+  }, [loaded, busy, activity, chatId]);
   // 次の質問を送ったら、前に送った依頼の移り先の案内は片付ける。
   useEffect(() => {
     if (busy) setMoved([]);
   }, [busy]);
   // この画面で開始したときだけ、移り先が見える位置まで動かす。自動委任では読んでいる位置を保つ。
   useEffect(() => {
-    if (!moved.length || !follow.current) return;
-    follow.current = false;
-    delegatedRef.current?.scrollIntoView({ block: "nearest" });
-  }, [moved]);
+    const target = delegatedRef.current;
+    const column = target?.parentElement?.parentElement;
+    if (!reveal || !target || !column) return;
+    const show = () => target.scrollIntoView({ block: "nearest" });
+    show();
+    // 直後に開始の記録（#1214）が上に入り、下へ押し出される。利用者が操作するまでの少しの間だけ追いかける。
+    const view = column.ownerDocument.defaultView ?? window;
+    const observer = new view.ResizeObserver(show);
+    observer.observe(column);
+    const stop = () => observer.disconnect();
+    const timer = view.setTimeout(stop, 2000);
+    const events = ["wheel", "pointerdown", "keydown"] as const;
+    for (const name of events) view.addEventListener(name, stop);
+    return () => {
+      stop();
+      view.clearTimeout(timer);
+      for (const name of events) view.removeEventListener(name, stop);
+    };
+  }, [reveal]);
   const act = async (items: Rows, dismiss = false) => {
     follow.current = !dismiss;
     setRunning(true);
@@ -192,11 +226,10 @@ export function CosActions({
       setError("通信に失敗しました。送信状況を確認してください。");
     } finally {
       await refresh();
+      // 開始できなかったときも、あとの自動委任で画面を動かさない
+      follow.current = false;
+      notifyChatUpdated(chatId);
       setRunning(false);
-      // 開始できなかったときは、あとの自動委任で画面を動かさない
-      setTimeout(() => {
-        follow.current = false;
-      });
       onActivity?.();
     }
   };
@@ -222,6 +255,21 @@ export function CosActions({
     (row) =>
       !row.chatId && !waiting(row.id) && row.questionId === rows[0]?.questionId,
   );
+  // 利用者が選び直すまでは、提案に付いた前提タスクを表示する。
+  const prerequisite = (row: Rows[number]) => {
+    const registered = waiting(row.id);
+    if (registered) return registered.after ?? "";
+    return after[row.id] ?? row.proposal.after_task_id ?? "";
+  };
+  const choice = (id: string) => auto?.choices.find((t) => t.id === id);
+  const unmet = (row: Rows[number]) => {
+    const id = prerequisite(row);
+    if (!id) return null;
+    const task = choice(id);
+    return task ? task.unmet : "前提タスクが見つかりません。選び直してください";
+  };
+  const automatable = (row: Rows[number]) => !row.error && !(row.id in bases);
+  const ready = pending.filter((row) => !unmet(row));
   const { proposals, delegated, latest, active, counts } = splitCosRows(rows);
   const movedRows = delegated.filter((row) => moved.includes(row.id));
   const card = (row: Rows[number]) => (
@@ -318,9 +366,14 @@ export function CosActions({
         </a>
       ) : (
         <Button
-          disabled={running || busy || !!waiting(row.id)}
+          disabled={running || !!waiting(row.id)}
           size="sm"
           variant="outline"
+          aria-describedby={
+            !waiting(row.id) && unmet(row)
+              ? `cos-prerequisite-${row.id}`
+              : undefined
+          }
           onClick={() => void act([row])}
         >
           {row.error ? "再試行" : "開始"}
@@ -355,19 +408,25 @@ export function CosActions({
               </Button>
             </>
           ) : (
-            !row.error &&
-            !(row.id in bases) && (
-              <>
+            <>
+              {(automatable(row) ||
+                row.id in after ||
+                row.proposal.after_task_id) && (
                 <label>
                   前提タスク{" "}
                   <select
                     className="max-w-52"
-                    value={after[row.id] ?? ""}
+                    value={prerequisite(row)}
                     onChange={(e) =>
                       setAfter({ ...after, [row.id]: e.target.value })
                     }
                   >
                     <option value="">なし</option>
+                    {prerequisite(row) && !choice(prerequisite(row)) && (
+                      <option value={prerequisite(row)}>
+                        見つからないタスク
+                      </option>
+                    )}
                     {auto.choices
                       .filter((t) => t.id !== row.taskId)
                       .map((t) => (
@@ -377,23 +436,43 @@ export function CosActions({
                       ))}
                   </select>
                 </label>
+              )}
+              {automatable(row) && (
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={running || busy}
+                  disabled={
+                    running ||
+                    (!!prerequisite(row) && !choice(prerequisite(row)))
+                  }
                   onClick={() =>
                     void configure({
                       kind: "add",
                       requestId: row.id,
-                      after: after[row.id] || null,
+                      after: prerequisite(row) || null,
                     })
                   }
                 >
                   この提案を自動委任
                 </Button>
-              </>
-            )
+              )}
+              {unmet(row) && (
+                <span
+                  id={`cos-prerequisite-${row.id}`}
+                  className="text-amber-700 dark:text-amber-400"
+                >
+                  {choice(prerequisite(row)) && "前提が未完了 · "}
+                  {unmet(row)}
+                </span>
+              )}
+            </>
           )}
+          {row.proposal.after_reason &&
+            prerequisite(row) === row.proposal.after_task_id && (
+              <p className="w-full break-words text-muted-foreground">
+                前提の理由　{row.proposal.after_reason}
+              </p>
+            )}
         </div>
       )}
       {/* 送信済みの依頼の作業場所は、担当の会話で確認できる。 */}
@@ -456,14 +535,20 @@ export function CosActions({
             <Sparkles className="size-4" aria-hidden />
             推奨アクション
             {pending.length > 1 && (
-              <Button
-                size="sm"
-                className="ml-auto"
-                disabled={running || busy}
-                onClick={() => void act(pending)}
-              >
-                まとめて開始（{pending.length}件）
-              </Button>
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                {ready.length < pending.length && (
+                  <span className="font-normal text-muted-foreground text-xs">
+                    前提が未完了の{pending.length - ready.length}件は含みません
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  disabled={running || !ready.length}
+                  onClick={() => void act(ready)}
+                >
+                  まとめて開始（{ready.length}件）
+                </Button>
+              </div>
             )}
           </div>
           {auto && (

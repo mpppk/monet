@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
+import { pendingContext } from "../../src/chat/branch-summary.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
+import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import {
   chats,
+  cosDelegations,
   messages,
+  queuedMessages,
   taskChecklistItems,
   tasks as taskTable,
 } from "../../src/db/schema.ts";
@@ -305,6 +309,125 @@ test("自動委任は明示した提案だけ。停止・枠不足・古い観�
   auto.poll();
   expect(count()).toBe(1);
 });
+test("提案に前提タスクと理由を付けられ、指定できない前提は理由を返して登録しない（#1216）", async () => {
+  const { db, tools, service, id, task, other, tasks } = setup();
+  const create = (name: string) =>
+    unwrap(tasks.createTask({ name, environmentId: task.environmentId ?? "" }));
+  const dep = create("設計");
+  const archived = create("旧設計");
+  db.update(taskTable)
+    .set({ archivedAt: new Date() })
+    .where(eq(taskTable.id, archived.id))
+    .run();
+  const propose = (extra: object) =>
+    tools.propose({ ...proposal, task_id: task.id, ...extra });
+  for (const [extra, message] of [
+    [{ after_task_id: other.id }, "この環境に見つかりません"],
+    [{ after_task_id: "missing" }, "この環境に見つかりません"],
+    [{ after_task_id: archived.id }, "アーカイブ済み"],
+    [{ after_task_id: task.id }, "提案先と同じ"],
+    [{ after_reason: "理由だけ" }, "after_task_id と一緒に"],
+  ] as const) {
+    const result = await propose(extra);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain(message);
+    expect(result.content[0]?.text).not.toContain(other.name);
+  }
+  expect(service.list(id)).toEqual([]);
+
+  const extra = { after_task_id: dep.id, after_reason: "設計で範囲が決まる" };
+  const registered = await propose(extra);
+  expect(registered.isError).toBe(false);
+  expect(registered.content[0]?.text).toContain(
+    "手動では未完了でも開始できます",
+  );
+  expect(service.list(id)[0]?.proposal).toMatchObject(extra);
+  const delegations = async () =>
+    JSON.parse(
+      (await tools.inspect({ task_id: task.id })).content[0]?.text ?? "",
+    ).delegations;
+  expect(await delegations()).toEqual([
+    {
+      title: "認証調査",
+      chat_id: null,
+      state: "確認待ち",
+      ...extra,
+      after_task_name: "設計",
+    },
+  ]);
+  // 提案のあとで別の環境に移ったタスクの名前は返さない
+  db.update(taskTable)
+    .set({ environmentId: other.environmentId })
+    .where(eq(taskTable.id, dep.id))
+    .run();
+  expect((await delegations())[0].after_task_name).toContain("見つかりません");
+});
+
+test("前提付きの提案も自動では始めず、手動の開始は前提が未完了でもできる（#1216）", async () => {
+  const {
+    auto,
+    quota,
+    restart,
+    tools,
+    service,
+    queue,
+    tasks,
+    task,
+    target,
+    id,
+  } = await automatic();
+  const dep = unwrap(
+    tasks.createTask({ name: "設計", environmentId: task.environmentId ?? "" }),
+  );
+  quota();
+  await tools.propose({
+    ...proposal,
+    title: "前提付き",
+    task_id: task.id,
+    chat_id: target.id,
+    after_task_id: dep.id,
+  });
+  auto.poll();
+  restart().poll();
+  expect(auto.status(id)?.waiting).toEqual([]);
+  expect(unwrap(queue.list(target.id))).toHaveLength(0);
+  const row = service.list(id).find((r) => r.proposal.title === "前提付き");
+  if (!row) throw Error();
+  expect(service.act(id, row.id, false).error).toBeNull();
+  expect(unwrap(queue.list(target.id))).toHaveLength(1);
+});
+
+test("前提が未完了の理由は、自動委任の待機と同じ判定で候補ごとに返す（#1216）", async () => {
+  const { auto, add, quota, reason, tasks, task, db, id } = await automatic();
+  const dep = unwrap(
+    tasks.createTask({ name: "設計", environmentId: task.environmentId ?? "" }),
+  );
+  quota();
+  const unmet = () =>
+    auto.status(id)?.choices.find((c) => c.id === dep.id)?.unmet;
+  const set = (values: Partial<typeof taskTable.$inferInsert>) =>
+    db.update(taskTable).set(values).where(eq(taskTable.id, dep.id)).run();
+  // 自動委任を 1 件も登録していなくても判定する
+  expect(unmet()).toBe("設計 の完了待ち");
+  add(dep.id);
+  expect(reason()).toBe("設計 の完了待ち");
+  set({ status: "on_hold" });
+  expect(unmet()).toContain("保留");
+  expect(reason()).toBe(unmet());
+  set({ status: "done" });
+  db.insert(taskChecklistItems)
+    .values({ id: "step", taskId: dep.id, body: "確認", position: 0 })
+    .run();
+  expect(unmet()).toContain("未完了");
+  expect(reason()).toBe(unmet());
+  db.update(taskChecklistItems).set({ done: true }).run();
+  expect(unmet()).toBeNull();
+  expect(reason()).toBeNull();
+  // アーカイブすると候補から外れる
+  set({ archivedAt: new Date() });
+  expect(unmet()).toBeUndefined();
+});
+
 test("循環・保留・失敗・未完了の項目を区別し、前提を勝手に完了させない", async () => {
   const {
     auto,
@@ -372,4 +495,290 @@ test("同時実行上限を増やしても重なる作業場所は直列にす�
   expect(reason()).toContain("作業場所");
   auto.poll();
   expect(unwrap(queue.list(target.id))).toHaveLength(0);
+});
+
+type TestDb = ReturnType<typeof setup>["db"];
+const history = (db: TestDb, id: string) =>
+  db
+    .select()
+    .from(messages)
+    .where(eq(messages.chatId, id))
+    .orderBy(asc(messages.seq))
+    .all();
+const entriesOf = (db: TestDb, id: string) =>
+  history(db, id).flatMap((m) => threadNoteOf(m.parts)?.entries ?? []);
+const addMessage = (
+  db: TestDb,
+  chatId: string,
+  role: "user" | "assistant",
+  text: string,
+) =>
+  db
+    .insert(messages)
+    .values({
+      id: crypto.randomUUID(),
+      chatId,
+      seq: history(db, chatId).length,
+      role,
+      parts: [{ type: "text", text }],
+    })
+    .run();
+const cosRow = (db: TestDb, id: string) =>
+  db.select().from(chats).where(eq(chats.id, id)).get();
+
+test("手動の開始をCoSの会話に一度だけ記録し、未読・生成にせず次の送信で一度だけ渡す（#1214）", async () => {
+  const { db, tools, service, id, task, target } = setup();
+  await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  for (let i = 0; i < 2; i++) service.act(id, row.id, false);
+  expect(entriesOf(db, id)).toEqual([
+    {
+      key: `${row.id}:started`,
+      text: "開始（手動・予約）: 認証調査 / タスク「認証」",
+      taskId: task.id,
+      chatId: target.id,
+    },
+  ]);
+  expect(cosRow(db, id)).toMatchObject({ status: "idle", unreadToken: null });
+  const context = pendingContext(history(db, id));
+  expect(context).toHaveLength(1);
+  expect(context[0]).toContain(`task_id: ${task.id}, chat_id: ${target.id}`);
+  expect(context[0]).toContain("利用者の画面操作");
+  addMessage(db, id, "user", "次は？");
+  expect(pendingContext(history(db, id))).toEqual([]);
+  // 開始済みの依頼の見送りは断り、見送りとは記録しない
+  service.act(id, row.id, true);
+  expect(entriesOf(db, id)).toHaveLength(1);
+});
+
+test("続けて起きた開始・見送りは1件の記録にまとめ、AIに渡したあとは新しい記録にする（#1214）", async () => {
+  const { db, tools, service, id, task, target } = setup();
+  for (const title of ["A", "B", "C", "D"])
+    await tools.propose({
+      ...proposal,
+      title,
+      task_id: task.id,
+      chat_id: target.id,
+    });
+  const act = (title: string, dismiss = false) => {
+    const row = service.list(id).find((r) => r.proposal.title === title);
+    if (!row) throw Error(title);
+    // 見送りの二重実行は対象なしになる
+    for (let i = 0; i < 2; i++) service.act(id, row.id, dismiss);
+  };
+  act("A");
+  act("B");
+  act("C", true);
+  expect(history(db, id)).toHaveLength(2);
+  expect(entriesOf(db, id).map((e) => e.text.split(" / ")[0])).toEqual([
+    "開始（手動・予約）: A",
+    "開始（手動・予約）: B",
+    "見送り: C",
+  ]);
+  addMessage(db, id, "user", "続き");
+  act("D");
+  expect(history(db, id)).toHaveLength(4);
+  const context = pendingContext(history(db, id));
+  expect(context).toHaveLength(1);
+  expect(context[0]).toContain(": D");
+  expect(context[0]).not.toContain(": A");
+});
+
+test("開始失敗は理由付きで記録し、同じ失敗を重ねず、再試行の開始も残す（#1214）", async () => {
+  const { db, tools, tasks, id, target } = setup();
+  let attempts = 0;
+  const service = createCosDelegations(db, tasks, () =>
+    ++attempts <= 2
+      ? { error: "busy\n詳細" }
+      : { thread_id: target.groupId, chat_id: target.id, queued: false },
+  );
+  await tools.propose({ ...proposal, new_task: "新規" });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  for (let i = 0; i < 2; i++) service.act(id, row.id, false);
+  expect(entriesOf(db, id).map((e) => e.text)).toEqual([
+    "開始失敗（手動）: 認証調査 / タスク「新規」 / 理由: busy 詳細",
+  ]);
+  service.act(id, row.id, false);
+  expect(entriesOf(db, id).map((e) => e.key)).toEqual([
+    `${row.id}:failed`,
+    `${row.id}:started`,
+  ]);
+});
+
+test("自動委任は生成中でも一度だけ記録して未読にし、回答のあとの送信で渡す（#1214）", async () => {
+  const { auto, add, quota, restart, db, id } = await automatic();
+  quota();
+  add();
+  addMessage(db, id, "user", "生成中の質問");
+  auto.poll();
+  restart().poll();
+  addMessage(db, id, "assistant", "あとから保存された回答");
+  expect(entriesOf(db, id).map((e) => e.text)).toEqual([
+    "開始（自動委任・予約）: 認証調査 / タスク「認証」",
+  ]);
+  expect(history(db, id).map((m) => m.seq)).toEqual([0, 1, 2, 3]);
+  expect(cosRow(db, id)?.unreadToken).toBeTruthy();
+  expect(pendingContext(history(db, id))).toHaveLength(1);
+});
+
+test("記録に失敗しても送信は成功のままで、二重送信しない（#1214）", async () => {
+  const { db, tools, service, id, task, target, queue } = setup();
+  await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  db.run(
+    "CREATE TRIGGER reject_note BEFORE INSERT ON messages WHEN NEW.role = 'assistant' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+  );
+  for (let i = 0; i < 2; i++)
+    expect(service.act(id, row.id, false).error).toBeNull();
+  expect(entriesOf(db, id)).toEqual([]);
+  expect(service.list(id)[0]?.chatId).toBe(target.id);
+  expect(unwrap(queue.list(target.id))).toHaveLength(1);
+});
+
+test("worktree を準備できない開始失敗も記録する（#1214）", async () => {
+  const { db, tools, service, id, task } = setup();
+  await tools.propose({ ...proposal, task_id: task.id });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  const error = await service.prepare(id, row.id, {
+    root: "/tmp",
+    ref: "refs/heads/main",
+    commit: "0".repeat(40),
+  });
+  expect(error).toBeTruthy();
+  expect(entriesOf(db, id)[0]?.text).toContain("開始失敗（手動）: 認証調査");
+});
+
+test("生成中の開始を1枚に記録し、登録した自動委任は回答のあとに始め、次の送信で一度だけ渡す（#1226）", async () => {
+  const { auto, quota, db, tools, service, id, task, target, queue, reason } =
+    await automatic();
+  quota();
+  for (const title of ["B", "C"])
+    await tools.propose({
+      ...proposal,
+      title,
+      task_id: task.id,
+      chat_id: target.id,
+    });
+  db.update(chats).set({ status: "running" }).where(eq(chats.id, id)).run();
+  const rowOf = (title: string) => {
+    const row = service.list(id).find((r) => r.proposal.title === title);
+    if (!row) throw Error(title);
+    return row;
+  };
+  const selected = rowOf(proposal.title);
+  expect(
+    auto.configure(id, { kind: "add", requestId: selected.id, after: null }),
+  ).toBe(true);
+  auto.poll();
+  // CoS と作業場所が重なる自動委任は、これまでどおり生成が終わるまで待つ
+  expect(rowOf(proposal.title).chatId).toBeNull();
+  expect(reason()).toContain("作業場所");
+  // まとめて開始は、押した時点の提案を順に始める
+  const shown = [rowOf("B"), rowOf("C")];
+  await tools.propose({
+    ...proposal,
+    title: "D",
+    task_id: task.id,
+    chat_id: target.id,
+  });
+  for (const row of [...shown, ...shown]) service.act(id, row.id, false);
+  expect(rowOf("D").chatId).toBeNull();
+  // 開始の操作は、CoS の生成中の状態を変えない
+  expect(cosRow(db, id)?.status).toBe("running");
+  addMessage(db, id, "assistant", "途中まで");
+  db.update(chats).set({ status: "error" }).where(eq(chats.id, id)).run();
+  expect(entriesOf(db, id).map((e) => e.text.split(" / ")[0])).toEqual([
+    "開始（手動・予約）: B",
+    "開始（手動・予約）: C",
+  ]);
+  expect(history(db, id).map((m) => m.role)).toEqual([
+    "user",
+    "assistant",
+    "assistant",
+  ]);
+  expect(unwrap(queue.list(target.id))).toHaveLength(2);
+  // 回答のあとに始めた分は、回答より後ろの新しい記録になる
+  service.act(id, rowOf("D").id, false);
+  expect(history(db, id)).toHaveLength(4);
+  // 担当への予約が片付くと、登録しておいた自動委任が始まる
+  db.delete(queuedMessages).run();
+  auto.poll();
+  auto.poll();
+  expect(entriesOf(db, id).map((e) => e.text.split(" / ")[0])).toEqual([
+    "開始（手動・予約）: B",
+    "開始（手動・予約）: C",
+    "開始（手動・予約）: D",
+    "開始（自動委任・予約）: 認証調査",
+  ]);
+  expect(pendingContext(history(db, id))).toHaveLength(2);
+  addMessage(db, id, "user", "次は？");
+  expect(pendingContext(history(db, id))).toEqual([]);
+});
+
+test("生成中にworktree付きで開始した提案を、同じ回答で再登録しても増やさない（#1226）", async () => {
+  const { db, tools, service, id, task } = setup();
+  const input = { ...proposal, task_id: task.id };
+  await tools.propose(input);
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  const workspace = {
+    path: "/tmp/w",
+    branch: "monet/w",
+    root: "/tmp",
+    commit: "0".repeat(40),
+  } as unknown as NonNullable<typeof row.proposal.workspace>;
+  db.update(cosDelegations)
+    .set({ proposal: { ...row.proposal, workspace } })
+    .where(eq(cosDelegations.id, row.id))
+    .run();
+  expect((await tools.propose(input)).isError).toBe(false);
+  expect(service.list(id)).toHaveLength(1);
+  await tools.propose({ ...input, title: "別の調査" });
+  expect(service.list(id)).toHaveLength(2);
+  // 次の質問では、同じ内容でも新しい提案として登録できる
+  addMessage(db, id, "user", "もう一度提案して");
+  await tools.propose(input);
+  expect(service.list(id)).toHaveLength(3);
+});
+
+test("前提付きの提案は自動委任で待ち、前提が完了したら一度だけ始めて自動委任として記録する（#1214・#1216）", async () => {
+  const { auto, quota, restart, db, tools, service, id, task, target, queue } =
+    await automatic();
+  quota();
+  db.insert(taskTable)
+    .values({ ...task, id: "before", name: "前提", status: "in_progress" })
+    .run();
+  await tools.propose({
+    ...proposal,
+    title: "前提付き",
+    task_id: task.id,
+    chat_id: target.id,
+    after_task_id: "before",
+  });
+  const row = service.list(id).find((r) => r.proposal.title === "前提付き");
+  if (!row) throw Error();
+  auto.configure(id, {
+    kind: "add",
+    requestId: row.id,
+    after: row.proposal.after_task_id ?? null,
+  });
+  auto.poll();
+  expect(auto.status(id)?.waiting[0]?.reason).toBe("前提 の完了待ち");
+  expect(entriesOf(db, id)).toEqual([]);
+  db.update(taskTable)
+    .set({ status: "done" })
+    .where(eq(taskTable.id, "before"))
+    .run();
+  auto.poll();
+  restart().poll();
+  service.act(id, row.id, false);
+  expect(unwrap(queue.list(target.id))).toHaveLength(1);
+  expect(entriesOf(db, id).map((e) => e.text)).toEqual([
+    "開始（自動委任・予約）: 前提付き / タスク「認証」",
+  ]);
+  expect(cosRow(db, id)?.unreadToken).toBeTruthy();
 });

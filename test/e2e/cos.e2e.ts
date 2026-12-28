@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "./fixtures.ts";
+import { expect, type Page, test } from "./fixtures.ts";
 
 test("環境ごとにCoSを開き、別ウィンドウとコマンドパレットから同じ会話に戻る（#1134）", async ({
   page,
@@ -101,6 +101,15 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
   await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
     0,
   );
+  // 開始した2件は、CoS の会話に1枚の記録として出る（#1214）
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const note = main.locator("[data-thread-note]");
+  await expect(note).toHaveCount(1);
+  await expect(note.getByRole("listitem")).toHaveCount(2);
+  await expect(note).toContainText("開始（手動）: 認証調査");
+  await expect(note.locator("[data-thread-note-state]")).toHaveText(
+    "次にこの会話で送るときに、AI へ渡します。",
+  );
   await toggle.click();
   await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
     2,
@@ -162,6 +171,169 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
   ).toBeVisible();
   await workers.first().click();
   await expect(page).toHaveURL(/\/c\/[a-f0-9-]+$/);
+});
+
+test("推奨アクションの記録から担当を開き、次の送信で一度だけAIへ渡す（#1214）", async ({
+  page,
+}) => {
+  const name = `記録の確認${crypto.randomUUID().slice(0, 6)}`;
+  const env = await page.request.post("/orpc/environments/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { name, directories: [process.cwd()] } },
+  });
+  expect(env.ok()).toBe(true);
+  await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
+  await page
+    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+    .click();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const send = async (text: string) => {
+    const add = main.getByRole("button", { name: "メッセージを追加" });
+    if (await add.isVisible().catch(() => false)) await add.click();
+    const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+    await box.fill(text);
+    await box.press("Enter");
+  };
+  await send("CoSの委任テスト");
+  const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+  await panel
+    .getByRole("button", { name: "CI調査を非表示" })
+    .click({ timeout: 8000 });
+  const start = panel.getByRole("button", { name: "開始", exact: true });
+  await expect(start).toHaveCount(1);
+  await start.click();
+  const note = main.locator("[data-thread-note]");
+  await expect(note.getByRole("listitem")).toHaveCount(2);
+  await expect(note).toContainText("見送り: CI調査 / 新規タスク「CI調査」");
+  await expect(note).toContainText("開始（手動）: 認証調査");
+  const cosUrl = page.url();
+  await note.getByRole("button", { name: /会話を開く/ }).click();
+  await expect(page).not.toHaveURL(cosUrl);
+  await page.goBack();
+  await expect(page).toHaveURL(cosUrl);
+  await send("届いた背景記録を教えて");
+  await expect(main.getByText(/背景記録あり:/)).toBeVisible();
+  await expect(note.locator("[data-thread-note-state]")).toHaveText(
+    "AI に渡しました。",
+  );
+  await send("届いた背景記録を教えて");
+  await expect(main.getByText("背景記録なし")).toBeVisible();
+});
+
+/** 新しい環境の CoS を開き、提案を登録したあとも回答を続けさせる（#1226）。 */
+const openGeneratingCos = async (page: Page) => {
+  const name = `生成中の開始${crypto.randomUUID().slice(0, 6)}`;
+  const env = await page.request.post("/orpc/environments/create", {
+    headers: { Authorization: "Bearer e2e-token" },
+    data: { json: { name, directories: [process.cwd()] } },
+  });
+  expect(env.ok()).toBe(true);
+  await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
+  await page
+    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+    .click();
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill("CoSの委任テスト 生成を続ける");
+  await box.press("Enter");
+};
+const cosPane = (page: Page) => ({
+  panel: page.getByRole("region", { name: "CoSの推奨アクション" }),
+  // 送信した依頼は、生成中でも折りたたんだ「委任した作業」に移る（#1224）
+  delegated: page.getByRole("region", { name: "委任した作業" }),
+  toggle: page.getByRole("button", { name: /^委任した作業 / }),
+  main: page.getByRole("region", { name: "メインのチャット" }),
+  stop: page.getByRole("button", { name: "停止", exact: true }),
+});
+
+test("CoSの生成中に別の画面からも開始でき、回答は続き、記録は一度だけ渡る（#1226）", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60000);
+  await openGeneratingCos(page);
+  const { panel, delegated, toggle, main, stop } = cosPane(page);
+  await panel
+    .getByRole("button", { name: "まとめて開始（2件）" })
+    .click({ timeout: 8000 });
+  await toggle.click();
+  await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
+    2,
+  );
+  await expect(stop).toBeVisible();
+  // 生成中に開いた別の画面で、あとから登録された提案を始める
+  const second = await context.newPage();
+  await second.goto(page.url());
+  const other = cosPane(second);
+  const start = other.panel.getByRole("button", { name: "開始", exact: true });
+  await expect(start).toHaveCount(1, { timeout: 10000 });
+  await start.click();
+  await expect(other.panel).toHaveCount(0);
+  await other.toggle.click();
+  await expect(
+    other.delegated.getByRole("link", { name: "送信済み" }),
+  ).toHaveCount(3);
+  await expect(other.stop).toBeVisible();
+  await expect(stop).toBeVisible();
+  for (const pane of [main, other.main]) {
+    await expect(pane.getByText(/最後まで答えました。/)).toBeVisible({
+      timeout: 20000,
+    });
+    const note = pane.locator("[data-thread-note]");
+    await expect(note).toHaveCount(1, { timeout: 10000 });
+    await expect(note.getByRole("listitem")).toHaveCount(3);
+  }
+  await expect(stop).toBeHidden();
+  const send = async (text: string) => {
+    const add = main.getByRole("button", { name: "メッセージを追加" });
+    if (await add.isVisible().catch(() => false)) await add.click();
+    const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+    await box.fill(text);
+    await box.press("Enter");
+  };
+  await send("届いた背景記録を教えて");
+  await expect(main.getByText(/背景記録あり:.*追加調査/s)).toBeVisible();
+  await send("届いた背景記録を教えて");
+  await expect(main.getByText("背景記録なし")).toBeVisible();
+});
+
+test("CoSの生成を止めて再生成しても開始と記録が残り、生成中に登録した自動委任は回答のあとに始まる（#1226）", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await openGeneratingCos(page);
+  const { panel, delegated, toggle, main, stop } = cosPane(page);
+  const start = panel.getByRole("button", { name: "開始", exact: true });
+  await expect(start).toHaveCount(2, { timeout: 8000 });
+  await start.first().click();
+  const sent = delegated.getByRole("link", { name: "送信済み" });
+  await toggle.click();
+  await expect(sent).toHaveCount(1);
+  await expect(start).toHaveCount(1);
+  await expect(stop).toBeVisible();
+  await stop.click();
+  const note = main.locator("[data-thread-note]");
+  await expect(note.getByRole("listitem")).toHaveCount(1, { timeout: 10000 });
+  await expect(toggle).toContainText("回答終了 1件", { timeout: 10000 });
+  await main.getByRole("button", { name: "再生成" }).click();
+  await expect(stop).toBeVisible();
+  await panel
+    .getByRole("button", { name: "この提案を自動委任" })
+    .first()
+    .click();
+  await expect(panel.getByText(/作業場所が重なるため待機中/)).toBeVisible();
+  await expect(sent).toHaveCount(1);
+  await expect(stop).toBeVisible();
+  await stop.click();
+  await expect(sent).toHaveCount(2, { timeout: 15000 });
+  await expect(panel).toHaveCount(0);
+  await expect(note.getByRole("listitem")).toHaveCount(2, { timeout: 10000 });
+  await expect(main).toContainText("開始（自動委任）");
+  await page.reload();
+  await expect(note.getByRole("listitem")).toHaveCount(2);
+  await toggle.click();
+  await expect(sent).toHaveCount(2);
 });
 
 test("作業場所を確認して CoS から専用 worktree に委任し、再読み込み後も担当で確認する", async ({
@@ -491,4 +663,87 @@ test("選んだ提案だけを自動委任し、再読込後も重複しない�
   await expect(add).toHaveCount(1);
   await toggle.click();
   await expect(page.getByRole("link", { name: "送信済み" })).toHaveCount(1);
+});
+
+test("提案に付いた前提タスクを初期値に表示し、未完了ならまとめて開始から除く（#1216）", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const name = `前提の確認${crypto.randomUUID().slice(0, 6)}`;
+  const call = async (path: string, json: object) => {
+    const result = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(result.ok(), await result.text()).toBe(true);
+    return ((await result.json()) as { json: { id: string } }).json;
+  };
+  const env = await call("environments/create", {
+    name,
+    directories: [process.cwd()],
+  });
+  const design = await call("tasks/create", {
+    name: "設計",
+    environmentId: env.id,
+  });
+  await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
+  await page
+    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+    .click();
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  await box.fill("CoSの委任テスト 前提付き");
+  await box.press("Enter");
+  const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+  const card = panel
+    .locator("summary")
+    .filter({ hasText: "認証調査" })
+    .locator("../..");
+  const select = card.getByRole("combobox", { name: "前提タスク" });
+  const reason = card.getByText(/前提の理由.*設計の結論/);
+  const bulk = panel.getByRole("button", { name: /まとめて開始/ });
+  await expect(select).toHaveValue(design.id, { timeout: 8000 });
+  await expect(reason).toBeVisible();
+  await expect(card.getByText("前提が未完了 · 設計 の完了待ち")).toBeVisible();
+  await expect(
+    card.getByRole("button", { name: "開始", exact: true }),
+  ).toBeEnabled();
+  await expect(bulk).toHaveText("まとめて開始（1件）");
+  await expect(panel.getByText("前提が未完了の1件は含みません")).toBeVisible();
+
+  // 選び直した値は、一覧の読み直し（3 秒ごと）でも初期値に戻らない
+  await select.selectOption("");
+  await expect(bulk).toHaveText("まとめて開始（2件）");
+  await expect(reason).toHaveCount(0);
+  for (let i = 0; i < 2; i++)
+    await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
+  await expect(select).toHaveValue("");
+
+  // 表示中の前提で自動委任に登録し、解除すると手動に戻る
+  await select.selectOption(design.id);
+  await card.getByRole("button", { name: "この提案を自動委任" }).click();
+  await expect(card.getByText("自動委任 · 設計 の完了待ち")).toBeVisible();
+  await expect(reason).toBeVisible();
+  await card.getByRole("button", { name: "自動委任を解除" }).click();
+  await expect(select).toHaveValue(design.id);
+
+  await bulk.click();
+  // 始めた提案だけが移り、前提が未完了の提案は推奨アクションに残る（#1224）
+  await expect(page.getByRole("button", { name: /^委任した作業 / })).toHaveText(
+    /(進行中|回答終了) 1件/,
+  );
+  await expect(panel.locator("summary")).toHaveCount(1);
+  await expect(
+    card.getByRole("button", { name: "開始", exact: true }),
+  ).toBeVisible();
+
+  // 提案のあとで前提タスクがアーカイブされても、選び直せる
+  await call("tasks/setArchived", { id: design.id, archived: true });
+  await expect(
+    card.getByText("前提タスクが見つかりません。選び直してください"),
+  ).toBeVisible({ timeout: 8000 });
+  const auto = card.getByRole("button", { name: "この提案を自動委任" });
+  await expect(auto).toBeDisabled();
+  await select.selectOption("");
+  await expect(auto).toBeEnabled();
 });

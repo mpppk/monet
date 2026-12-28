@@ -13,12 +13,15 @@ export const ThreadNoteItem = ({
   data,
   delivered,
   onOpenSource,
+  onOpenChat,
 }: {
   data: ThreadNoteData;
   /** この記録のあとに通常の質問を送り、AI へ渡したか。 */
   delivered: boolean;
   /** 更新元の会話を開く。開けなければ undefined。 */
   onOpenSource: (() => void) | undefined;
+  /** 一覧の出来事に関係する会話を開く。開けなければ undefined。 */
+  onOpenChat?: ((chatId: string) => void) | undefined;
 }) => {
   const change = data.taskStatusChange;
   const heading =
@@ -77,6 +80,26 @@ export const ThreadNoteItem = ({
             進捗メモ: {change.progressNote}
           </div>
         )}
+      {data.entries !== undefined && (
+        <ul data-thread-note-entries className="flex flex-col gap-1">
+          {data.entries.map(({ key, text, chatId }) => (
+            <li key={key} className="flex min-h-8 items-center gap-2">
+              <span className="min-w-0 flex-1 break-words">{text}</span>
+              {chatId !== undefined && onOpenChat !== undefined && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={`会話を開く（${text}）`}
+                  onClick={() => onOpenChat(chatId)}
+                >
+                  <ExternalLink className="size-3.5" aria-hidden />
+                  会話を開く
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {data.body !== undefined && data.body.trim() !== "" && (
         <div data-thread-note-body>
           <Markdown text={data.body} />

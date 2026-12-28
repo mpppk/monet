@@ -98,6 +98,7 @@ import {
   conciseResult,
   type MergeReceipt,
   pendingContextEntries,
+  undeliveredThreadNotes,
 } from "./branch-summary.ts";
 import type { ChatRunner } from "./chat-runner.ts";
 import { CHROME_RETURN_TAB_INSTRUCTIONS } from "./chrome-return-tab.ts";
@@ -2138,6 +2139,18 @@ export const createChatService = (deps: {
           ...(target.metadata === null ? {} : { metadata: target.metadata }),
         }),
       ),
+      // 生成中に足した記録などは、やり直した回答でもまだ AI に渡らないので残す（#1226）
+      Result.andThen(() => {
+        for (const note of undeliveredThreadNotes(messages, index)) {
+          const kept = chats.saveMessage(chat.id, {
+            id: note.id,
+            role: "assistant",
+            parts: note.parts,
+          });
+          if (Result.isFailure(kept)) return kept;
+        }
+        return Result.succeed();
+      }),
       Result.andThen(() =>
         startGeneration({
           chatId: chat.id,

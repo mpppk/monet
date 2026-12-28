@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { Result } from "@praha/byethrow";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import * as z from "zod";
 import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
 import { isCos } from "../chat/cos.ts";
 import { questionTextOf } from "../chat/quote.ts";
+import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
 import {
   type ChatRow,
@@ -26,6 +28,7 @@ import {
   type Workspace,
   worktreeBase,
 } from "./git-worktree.ts";
+import { appendThreadNote } from "./thread-notes.ts";
 import type { createThreadSubmit } from "./thread-requests.ts";
 
 const field = z.string().trim().min(1).max(2000);
@@ -40,6 +43,8 @@ export const proposalSchema = z
     sources: field,
     completion: field,
     exclusions: field,
+    after_task_id: z.string().min(1).optional(),
+    after_reason: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
 export type Proposal = z.infer<typeof proposalSchema> & {
@@ -81,9 +86,31 @@ const destination = (db: Db, env: string, taskId: string, chatId?: string) => {
   return { task, chat };
 };
 
+/** 前提タスクに指定できない理由。AI が直せるように、何が問題かを返す。 */
+const prerequisiteError = (db: Db, env: string, p: Proposal) => {
+  if (!p.after_task_id)
+    return p.after_reason
+      ? "after_reason は after_task_id と一緒に指定してください。"
+      : null;
+  if (p.after_task_id === p.task_id)
+    return "提案先と同じタスクは前提タスクに指定できません。";
+  const task = db
+    .select({ archivedAt: tasks.archivedAt })
+    .from(tasks)
+    .where(and(eq(tasks.environmentId, env), eq(tasks.id, p.after_task_id)))
+    .get();
+  // 別の環境のタスクは、存在することも伝えない
+  if (!task)
+    return "前提タスクがこの環境に見つかりません。cos_tasks で返る task_id を指定してください。";
+  return task.archivedAt
+    ? "アーカイブ済みのタスクは前提タスクに指定できません。"
+    : null;
+};
+
 // MCP には環境内の照会と下書きだけを公開する。送信は画面で確認された依頼 ID から行う。
 export const cosTools = (db: Db, sourceId: string) => {
-  const run = async (fn: (env: string) => unknown) => {
+  // 文字列を返したら、AI に見せるエラーとして扱う
+  const run = async (fn: (env: string) => object | string | undefined) => {
     const result = Result.try({
       try: () =>
         db.transaction((tx) => {
@@ -92,17 +119,19 @@ export const cosTools = (db: Db, sourceId: string) => {
         }),
       catch: () => missing,
     });
-    const value = Result.isSuccess(result) ? result.value : undefined;
+    const value =
+      (Result.isSuccess(result) ? result.value : undefined) ?? missing;
+    const isError = typeof value === "string";
     return {
       content: [
         {
           type: "text" as const,
-          text: value
-            ? JSON.stringify(value).replaceAll("<", "\\u003c")
-            : missing,
+          text: isError
+            ? value
+            : JSON.stringify(value).replaceAll("<", "\\u003c"),
         },
       ],
-      isError: !value,
+      isError,
     };
   };
   return {
@@ -182,6 +211,15 @@ export const cosTools = (db: Db, sourceId: string) => {
               title: d.proposal.title,
               chat_id: d.chat_id,
               state: d.chat_id ? "送信済み" : d.error ? "開始失敗" : "確認待ち",
+              ...(!d.chat_id && d.proposal.after_task_id
+                ? {
+                    after_task_id: d.proposal.after_task_id,
+                    after_task_name:
+                      destination(db, env, d.proposal.after_task_id)?.task
+                        .name ?? "見つかりません（削除・アーカイブなど）",
+                    after_reason: d.proposal.after_reason,
+                  }
+                : {}),
             })),
           threads: threads.map((t) => {
             const last = db
@@ -215,6 +253,8 @@ export const cosTools = (db: Db, sourceId: string) => {
         )
           return;
         if (p.task_id && !destination(db, env, p.task_id, p.chat_id)) return;
+        const error = prerequisiteError(db, env, p);
+        if (error) return error;
         const question = db
           .select({ id: messages.id })
           .from(messages)
@@ -222,6 +262,25 @@ export const cosTools = (db: Db, sourceId: string) => {
           .orderBy(desc(messages.seq))
           .get();
         if (!question) return;
+        const registered = {
+          message: `推奨アクションに登録しました。開始は利用者が選びます。${
+            p.after_task_id
+              ? "前提タスクは初期値として表示します。利用者が自動委任を選ぶと完了を待ちますが、手動では未完了でも開始できます。"
+              : ""
+          }`,
+        };
+        // 生成中に worktree を付けて開始すると保存した提案が変わるので、それを除いて重複を確かめる
+        const same = db
+          .select({ proposal: jobs.proposal })
+          .from(jobs)
+          .where(
+            and(eq(jobs.sourceId, sourceId), eq(jobs.questionId, question.id)),
+          )
+          .all()
+          .some(({ proposal: { workspace: _, ...saved } }) =>
+            isDeepStrictEqual(saved, p),
+          );
+        if (same) return registered;
         db.insert(jobs)
           .values({
             id: crypto.randomUUID(),
@@ -234,9 +293,7 @@ export const cosTools = (db: Db, sourceId: string) => {
           })
           .onConflictDoNothing()
           .run();
-        return {
-          message: "推奨アクションに登録しました。開始は利用者が選びます。",
-        };
+        return registered;
       }),
   };
 };
@@ -309,6 +366,85 @@ function workerReport(
     summary: excerpt.length > 160 ? `${excerpt.slice(0, 159)}…` : excerpt,
   };
 }
+
+const oneLine = (text: string, max: number) => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+type Outcome =
+  | { kind: "started"; chatId: string; queued: boolean }
+  | { kind: "failed"; error: string }
+  | { kind: "dismissed" };
+
+/**
+ * 推奨アクションの開始・見送り・開始失敗を、依頼元の CoS の会話に記録する（#1214）。
+ * AI は起動せず、次に利用者が送るときに渡る。記録できなくても、担当への送信には影響させない。
+ */
+const recordOutcome = (
+  db: Db,
+  row: typeof jobs.$inferSelect,
+  taskId: string | null,
+  outcome: Outcome,
+  automatic: boolean,
+) => {
+  const result = Result.pipe(
+    Result.try({
+      try: () =>
+        taskId
+          ? db
+              .select({ name: tasks.name })
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get()?.name
+          : undefined,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+    Result.andThen((name) => {
+      const by = automatic ? "自動委任" : "手動";
+      const label =
+        outcome.kind === "started"
+          ? `開始（${by}${outcome.queued ? "・予約" : ""}）`
+          : outcome.kind === "failed"
+            ? `開始失敗（${by}）`
+            : "見送り";
+      // まだ作っていないタスクを、既存のタスクと読み違えないようにする
+      const taskLabel = name ? "タスク" : "新規タスク";
+      const taskName = name ?? row.proposal.new_task;
+      return appendThreadNote(
+        db,
+        row.sourceId,
+        {
+          kind: "note",
+          title: "推奨アクションの記録",
+          entries: [
+            {
+              key: `${row.id}:${outcome.kind}`,
+              text: [
+                `${label}: ${oneLine(row.proposal.title, 100)}`,
+                ...(taskName
+                  ? [`${taskLabel}「${oneLine(taskName, 100)}」`]
+                  : []),
+                ...(outcome.kind === "failed"
+                  ? [`理由: ${oneLine(outcome.error, 200)}`]
+                  : []),
+              ].join(" / "),
+              ...(taskId ? { taskId } : {}),
+              ...(outcome.kind === "started" ? { chatId: outcome.chatId } : {}),
+            },
+          ],
+          createdAt: new Date().toISOString(),
+        },
+        // 利用者が自分で押した操作は、未読として知らせない
+        { unread: automatic },
+      );
+    }),
+  );
+  if (Result.isFailure(result))
+    console.warn(
+      "推奨アクションの実行を CoS の会話に記録できませんでした:",
+      result.error,
+    );
+};
 
 export const createCosDelegations = (
   db: Db,
@@ -412,6 +548,7 @@ export const createCosDelegations = (
             },
           ];
         }),
+    /** canStart は自動委任だけが渡す。渡されたら、利用者の操作ではない開始として記録する。 */
     act: (
       sourceId: string,
       id: string,
@@ -428,13 +565,23 @@ export const createCosDelegations = (
             return { error: "すでに送信済みのため、見送りにしませんでした。" };
           if (dismiss) {
             tx.update(jobs).set({ dismissed: true }).where(where).run();
+            recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);
             return { error: null };
           }
           if (row.chatId) return { error: null };
           if (canStart && !canStart()) return { error: null };
           const p = row.proposal;
+          const automatic = canStart !== undefined;
+          let taskId = row.taskId;
           const fail = (error: string) => {
             tx.update(jobs).set({ error }).where(where).run();
+            recordOutcome(
+              tx,
+              row,
+              taskId,
+              { kind: "failed", error },
+              automatic,
+            );
             return { error };
           };
           if (
@@ -442,7 +589,6 @@ export const createCosDelegations = (
             !matchesWorktree(p.workspace.path, p.workspace.branch)
           )
             return fail("担当の worktree とブランチを確認できません。");
-          let taskId = row.taskId;
           if (!taskId && p.new_task) {
             const made = repository.createTask({
               name: p.new_task,
@@ -485,6 +631,17 @@ export const createCosDelegations = (
             })
             .where(where)
             .run();
+          recordOutcome(
+            tx,
+            row,
+            taskId,
+            {
+              kind: "started",
+              chatId: sent.chat_id,
+              queued: sent.queued,
+            },
+            automatic,
+          );
           return { error: null };
         },
         { behavior: "immediate" },
@@ -501,7 +658,25 @@ export const createCosDelegations = (
       const cwd = baseDirectory(sourceId, id);
       if (!cwd) return missing;
       const made = await prepareWorktree(cwd, id, base);
-      if (Result.isFailure(made)) return made.error.message;
+      if (Result.isFailure(made)) {
+        const error = made.error.message;
+        // 別の画面が先に準備・開始していたら、失敗とは記録しない
+        db.transaction(
+          () => {
+            const row = job(sourceId, id);
+            if (row && baseDirectory(sourceId, id) === cwd)
+              recordOutcome(
+                db,
+                row,
+                row.taskId,
+                { kind: "failed", error },
+                false,
+              );
+          },
+          { behavior: "immediate" },
+        );
+        return error;
+      }
       return db.transaction(
         (tx) => {
           const row = job(sourceId, id);

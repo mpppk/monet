@@ -1573,6 +1573,16 @@ export const createScriptedQuery = (
           yield* textMessage(["削除を中止しました。"], 0);
         }
       } else if (text.includes("CoSの委任テスト")) {
+        // 「前提付き」では、環境にある「設計」のタスクを認証調査の前提にする（#1216）
+        const listed = text.includes("前提付き")
+          ? await callTool("task", "cos_tasks", {})
+          : undefined;
+        const design = (
+          JSON.parse(listed?.content[0]?.text ?? "[]") as {
+            task_id: string;
+            name: string;
+          }[]
+        ).find((task) => task.name === "設計");
         for (const title of ["認証調査", "CI調査"])
           await callTool("task", "propose_work", {
             title,
@@ -1590,8 +1600,31 @@ export const createScriptedQuery = (
             sources: "議事録",
             completion: "結果を報告",
             exclusions: "実装",
+            ...(design && title === "認証調査"
+              ? {
+                  after_task_id: design.task_id,
+                  after_reason: "設計の結論で調べる範囲が変わるため",
+                }
+              : {}),
           });
-        yield* textMessage(["2件の作業を提案しました。"], 0);
+        if (text.includes("生成を続ける")) {
+          // 提案を登録したあとも回答が続き、途中で 1 件増える（#1226）
+          yield* textMessage(["作業を提案しました。"], 4000);
+          if (signal?.aborted) return;
+          await callTool("task", "propose_work", {
+            title: "追加調査",
+            new_task: "追加調査",
+            prompt: "原因を調査する",
+            background: "調査依頼",
+            sources: "議事録",
+            completion: "結果を報告",
+            exclusions: "実装",
+          });
+          yield* textMessage(
+            ["続きを確認しています。", "最後まで答えました。"],
+            7000,
+          );
+        } else yield* textMessage(["2件の作業を提案しました。"], 0);
       } else if (/ツールで(スレッドを移す|スレッドを一括で移す)/.test(text)) {
         // list_tasks・list_threads で探し、承認を求めてから移す（#494・#678）
         const name = /「(.+?)」/.exec(text)?.[1] ?? "";
