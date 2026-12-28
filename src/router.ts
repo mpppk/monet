@@ -156,10 +156,7 @@ import {
 } from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import { autoChange, type createCosAuto } from "./task/cos-auto.ts";
-import {
-  type CosSettings,
-  cosSettingsSchema,
-} from "./task/cos-auto-entries.ts";
+import { type CosSettings, cosSettingsInput } from "./task/cos-auto-entries.ts";
 import type { createCosDelegations } from "./task/cos-delegations.ts";
 import { baseSchema } from "./task/git-worktree.ts";
 import {
@@ -1902,7 +1899,7 @@ export const router = {
           directories: directoriesInput,
           description: environmentDescription.optional(),
           cosInstructions: environmentDescription.optional(),
-          cosSettings: cosSettingsSchema.optional(),
+          cosSettings: cosSettingsInput.optional(),
           /** null なら Wiki を使わない（#232）。 */
           wikiId: z.string().min(1).nullable().optional(),
         }),
@@ -1945,7 +1942,7 @@ export const router = {
           directories: directoriesInput.optional(),
           description: environmentDescription.optional(),
           cosInstructions: environmentDescription.optional(),
-          cosSettings: cosSettingsSchema.optional(),
+          cosSettings: cosSettingsInput.optional(),
           /** null なら Wiki を使わなくする（#232）。 */
           wikiId: z.string().min(1).nullable().optional(),
           /** 環境と同じ名前の Wiki を新しく作って使う。wikiId と同時には指定しない。 */

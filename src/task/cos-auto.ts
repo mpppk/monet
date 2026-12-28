@@ -19,15 +19,19 @@ import {
   AUTO_KEY_PREFIX,
   autoConfig,
   type CosSettings,
+  type cosSettingsInput,
   readAuto,
   saveAuto,
 } from "./cos-auto-entries.ts";
 import {
+  cancelStart,
   type createCosDelegations,
+  holdStart,
   revisionOf,
   sourceOf,
   startBlocker,
 } from "./cos-delegations.ts";
+import { answerStateOf } from "./cos-start.ts";
 import { plannedWorktree } from "./git-worktree.ts";
 
 export const autoChange = z.discriminatedUnion("kind", [
@@ -71,12 +75,59 @@ export function createCosAuto(
   // worktree を作っている依頼 ID と環境。同時実行数に数え、二重に作らない。
   const creating = new Map<string, string>();
   function settings(env: string): CosSettings {
-    const { limit, worktree, events } = readAuto(db, env);
-    return { limit, worktree, events };
+    const { limit, worktree, start, events } = readAuto(db, env);
+    return { limit, worktree, start, events };
   }
-  function saveSettings(env: string, value: CosSettings) {
+  function saveSettings(env: string, value: z.infer<typeof cosSettingsInput>) {
     db.transaction(
-      (tx) => saveAuto(tx, env, { ...readAuto(tx, env), ...value }),
+      (tx) => {
+        const current = readAuto(tx, env);
+        saveAuto(tx, env, {
+          ...current,
+          ...value,
+          start: value.start ?? current.start,
+        });
+      },
+      { behavior: "immediate" },
+    );
+    holdCancelled(env);
+  }
+  /** CoS が登録した開始を、確認待ちに戻す理由（#1254）。 */
+  function cancelled(row: typeof jobs.$inferSelect, start: string) {
+    if (!row.proposal.start) return null;
+    if (start !== "requested") return "毎回確認する設定に変わったため";
+    return answerStateOf(db, row.sourceId, row.proposal.start.questionId) ===
+      "cancelled"
+      ? "登録した回答が最後まで終わらなかったため"
+      : null;
+  }
+  /** 起動したときに呼ぶ。前のサーバが落ちて途中で終わった回答は、もう続かない。 */
+  function recover() {
+    for (const { key } of db
+      .select({ key: appState.key })
+      .from(appState)
+      .where(like(appState.key, `${AUTO_KEY_PREFIX}%`))
+      .all())
+      holdCancelled(key.slice(AUTO_KEY_PREFIX.length), true);
+  }
+  function holdCancelled(env: string, restarted = false) {
+    db.transaction(
+      (tx) => {
+        const { entries, start } = readAuto(tx, env);
+        if (!entries.length) return;
+        for (const row of pending(env)) {
+          if (!entries.some((e) => e.id === row.id)) continue;
+          const reason =
+            cancelled(row, start) ??
+            (restarted &&
+            row.proposal.start &&
+            answerStateOf(db, row.sourceId, row.proposal.start.questionId) ===
+              "answering"
+              ? "登録した回答が最後まで終わらなかったため"
+              : null);
+          if (reason) holdStart(tx, row.id, reason);
+        }
+      },
       { behavior: "immediate" },
     );
   }
@@ -116,6 +167,20 @@ export function createCosAuto(
         value.entries = value.entries.filter((e) =>
           rows.some((j) => j.id === e.id),
         );
+        // CoS が登録した開始を利用者が取り消したら、同じ回答で登録し直させない（#1254）
+        for (const row of rows)
+          if (
+            row.proposal.start &&
+            (change.kind === "stop" ||
+              (change.kind === "remove" &&
+                change.requestId === row.id &&
+                row.sourceId === source)) &&
+            value.entries.some((e) => e.id === row.id)
+          )
+            tx.update(jobs)
+              .set({ proposal: cancelStart(tx, row.sourceId, row.proposal) })
+              .where(eq(jobs.id, row.id))
+              .run();
         if (change.kind === "stop") value.entries = [];
         else {
           if (change.kind === "add") {
@@ -143,8 +208,13 @@ export function createCosAuto(
                   !list.some((t) => t.id === change.after)))
             )
               return false;
-            const { selectedAfter, selectedWorktree, ...proposal } =
-              row.proposal;
+            const {
+              selectedAfter,
+              selectedWorktree,
+              start,
+              startHeld,
+              ...proposal
+            } = row.proposal;
             const { revision } = proposal;
             value.entries.push({
               id: row.id,
@@ -159,7 +229,9 @@ export function createCosAuto(
             if (
               revision?.autoReleased ||
               selectedAfter !== undefined ||
-              selectedWorktree !== undefined
+              selectedWorktree !== undefined ||
+              start ||
+              startHeld
             )
               tx.update(jobs)
                 .set({
@@ -183,14 +255,14 @@ export function createCosAuto(
   function status(source: string) {
     const env = sourceOf(db, source);
     if (!env) return null;
-    const { limit, worktree, entries } = readAuto(db, env);
+    const { limit, worktree, start, entries } = readAuto(db, env);
     const list = candidates(env);
     const selected = (entries.length ? pending(env) : []).flatMap((row) => {
       // 登録のあとで内容が変わった提案は、待機中として扱わない
       const entry = entries.find(
         (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
       );
-      return entry
+      return entry && !cancelled(row, start)
         ? [{ row, after: entry.after, worktree: entry.worktree }]
         : [];
     });
@@ -264,6 +336,13 @@ export function createCosAuto(
     function reason({ row, after, worktree }: (typeof selected)[number]) {
       if (row.error)
         return "開始失敗。自動委任を解除すると、手動で再試行できます";
+      // 止める・やり直す時間を残すため、登録した回答が終わるまで始めない
+      if (
+        row.proposal.start &&
+        answerStateOf(db, row.sourceId, row.proposal.start.questionId) !==
+          "done"
+      )
+        return "CoS の回答が終わるのを待っています";
       if (after) {
         const error = unmet(after, row.taskId);
         if (error) return error;
@@ -343,6 +422,7 @@ export function createCosAuto(
     for (const { key, value } of settings) {
       const saved = autoConfig.safeParse(value);
       if (!saved.success || !saved.data.entries.length) continue;
+      holdCancelled(key.slice(AUTO_KEY_PREFIX.length));
       const revisions = new Map(
         saved.data.entries.map((entry) => [entry.id, entry.revision]),
       );
@@ -389,5 +469,5 @@ export function createCosAuto(
       creating.delete(id);
     }
   }
-  return { configure, settings, saveSettings, status, poll };
+  return { configure, settings, saveSettings, status, poll, recover };
 }

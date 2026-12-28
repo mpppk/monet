@@ -382,6 +382,10 @@ export function CosActions({
   const ready = pending.filter((row) => !unmet(row));
   const { proposals, delegated, latest, active, counts } = splitCosRows(rows);
   const movedRows = delegated.filter((row) => moved.includes(row.id));
+  // 取り消したあとも根拠は残るので、登録中か送信済みのときだけ CoS が開始したものとして示す
+  const startedByCos = (row: Rows[number]) =>
+    row.chatId || waiting(row.id) ? row.proposal.start : undefined;
+  const cosWaiting = proposals.some(startedByCos);
   const card = (row: Rows[number]) => (
     <div
       key={row.id}
@@ -498,16 +502,32 @@ export function CosActions({
           <X />
         </Button>
       )}
+      {startedByCos(row) && (
+        <p className="w-full break-words text-xs">
+          <span className="font-medium text-primary">
+            {row.chatId ? "CoS が開始" : "CoS が開始を登録"}
+          </span>
+          <span className="ml-2 text-muted-foreground">
+            根拠にしたあなたの発言「{startedByCos(row)?.quote}」
+          </span>
+        </p>
+      )}
+      {!row.chatId && !waiting(row.id) && row.proposal.startHeld && (
+        <p className="w-full break-words text-amber-700 text-xs dark:text-amber-400">
+          {row.proposal.startHeld}、CoS が登録した開始を確認待ちに戻しました。
+        </p>
+      )}
       <ProposalChanges row={row} waiting={!!waiting(row.id)} />
       {auto && !row.chatId && (
         <div className="flex w-full flex-wrap items-center gap-2 text-xs">
           {waiting(row.id) ? (
             <>
               <span>
-                自動委任 ·{" "}
+                {startedByCos(row) ? "開始待ち" : "自動委任"} ·{" "}
                 {waiting(row.id)?.creating
                   ? "worktree を作成中"
-                  : (waiting(row.id)?.reason ?? "開始待ち")}
+                  : (waiting(row.id)?.reason ??
+                    (startedByCos(row) ? "まもなく始まります" : "開始待ち"))}
               </span>
               {!row.proposal.chat_id && (
                 <span className="text-muted-foreground">
@@ -526,7 +546,7 @@ export function CosActions({
                   void configure({ kind: "remove", requestId: row.id })
                 }
               >
-                自動委任を解除
+                {startedByCos(row) ? "開始を取り消す" : "自動委任を解除"}
               </Button>
             </>
           ) : (
@@ -689,7 +709,10 @@ export function CosActions({
                 </Button>
               )}
               <span className="text-muted-foreground">
-                選んだ提案のみ自動で開始します。停止しても開始済みの作業は続きます。
+                {cosWaiting
+                  ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
+                  : "選んだ提案のみ自動で開始します。"}
+                停止しても開始済みの作業は続きます。
               </span>
             </div>
           )}
