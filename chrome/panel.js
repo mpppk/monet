@@ -37,6 +37,10 @@ void checkUpdate();
 // 開いたままのパネルでも、設定から更新したあとに戻ると案内する
 window.addEventListener("focus", checkUpdate);
 document.addEventListener("visibilitychange", checkUpdate);
+// フォーカスが中の monet の画面へ直接戻ると、上のイベントは届かない
+setInterval(() => {
+  if (!document.hidden) void checkUpdate();
+}, 60000);
 function connect(value) {
   const url = launch(value);
   if (!url) {

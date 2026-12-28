@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/client";
 import { X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ChromeExtensionStatus } from "../../chrome-extension.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { extensionLaunchUrl } from "../lib/token.ts";
@@ -282,12 +282,14 @@ export const ChromeExtensionNotice = ({
   onOpenSettings: () => void;
 }) => {
   const [version, setVersion] = useState<string | null>(null);
+  /** 閉じる前に始めた読み直しが後から届いても、もう一度出さない。 */
+  const dismissed = useRef(false);
   useEffect(() => {
     let active = true;
     const load = () =>
       api.chrome.extension.status().then(
         (status) => {
-          if (active) setVersion(status.updatedTo);
+          if (active && !dismissed.current) setVersion(status.updatedTo);
         },
         // 設定の「Chrome 拡張」でも確認できるので、知らせだけを省く
         () => {},
@@ -318,6 +320,7 @@ export const ChromeExtensionNotice = ({
           className="size-6"
           aria-label="Chrome 拡張の更新の知らせを閉じる"
           onClick={() => {
+            dismissed.current = true;
             setVersion(null);
             void api.chrome.extension.dismissUpdate().catch(() => {});
           }}
