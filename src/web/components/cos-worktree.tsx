@@ -24,7 +24,6 @@ export function CosWorktree({
   const [open, setOpen] = useState(false);
   const doc = useColumnDocument() ?? document;
   const view = doc.defaultView ?? window;
-  const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
@@ -48,7 +47,13 @@ export function CosWorktree({
     if (!open) return;
     panelRef.current?.focus();
     const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      // 外側の枠は残り幅まで伸びるので、余白を押したときも閉じるようにボタンとパネルで判定する
+      const target = event.target as Node;
+      if (
+        !buttonRef.current?.contains(target) &&
+        !panelRef.current?.contains(target)
+      )
+        setOpen(false);
     };
     doc.addEventListener("pointerdown", onPointerDown);
     return () => doc.removeEventListener("pointerdown", onPointerDown);
@@ -67,9 +72,13 @@ export function CosWorktree({
       ? "変更を確認できません。作業場所は保持しています。"
       : undefined;
   const label = `Git worktree${workspace ? `: ${workspace.branch}` : ""}`;
-  const Icon = warning === undefined ? FolderGit2 : TriangleAlert;
   return (
-    <div ref={rootRef} className="min-w-14 flex-1 basis-0 text-xs">
+    <div
+      className={cn(
+        "flex-1 basis-0 text-xs",
+        warning === undefined ? "min-w-14" : "min-w-20",
+      )}
+    >
       <button
         ref={buttonRef}
         type="button"
@@ -86,7 +95,10 @@ export function CosWorktree({
         title={warning === undefined ? label : `${label}\n${warning}`}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <Icon className="size-3.5 shrink-0" aria-hidden />
+        <FolderGit2 className="size-3.5 shrink-0" aria-hidden />
+        {warning !== undefined && (
+          <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+        )}
         <span className="truncate">{workspace?.branch ?? warning}</span>
       </button>
       {/* 閉じたままでも、確認できないことを読み上げで伝える */}

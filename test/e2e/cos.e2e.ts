@@ -470,6 +470,19 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     const row = await expectWorktreeInOneLine(main, name);
     expect(Math.abs((await middle(row.timer)) - row.y)).toBeLessThan(3);
     const label = (await row.chip.textContent()) ?? "";
+    // 狭くなったら、ブランチ名だけを省略して 1 行を保つ
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 820, height: 720 });
+    const truncated = (button: Locator) =>
+      button
+        .locator("span")
+        .evaluate((text) => text.scrollWidth > text.clientWidth);
+    await expect.poll(() => truncated(row.chip)).toBe(true);
+    expect(await truncated(row.env)).toBe(false);
+    const narrow = await middle(row.env);
+    for (const item of [row.chip, row.timer])
+      expect(Math.abs((await middle(item)) - narrow)).toBeLessThan(3);
+    if (viewport !== null) await page.setViewportSize(viewport);
     // 作業場所は担当の会話にだけ記録されるので、分岐した会話からの確認を担当の会話に向ける。
     // page.route を使うと、別ウィンドウに CSS が読み込まれない
     const id = new URL(page.url()).pathname.split("/").at(-1) ?? "";
