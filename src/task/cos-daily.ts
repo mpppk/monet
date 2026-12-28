@@ -56,6 +56,11 @@ export const saveCosDailyReport = (db: Db, value: CosDailyReport) =>
 
 const FIELDS = ["status", "dueDate", "progressNote"] as const;
 type Field = (typeof FIELDS)[number];
+const FIELD_LABELS: Record<Field, string> = {
+  status: "状態",
+  dueDate: "完了期限",
+  progressNote: "進捗メモ",
+};
 type Value = string | null;
 const taskChange = z.object({
   /** 前回の報告のあとに作られたタスク。 */
@@ -66,7 +71,7 @@ const taskChange = z.object({
       z.object({
         /** 前回の報告時の値。 */
         before: z.string().nullable(),
-        /** 最新の値。利用者がそのあとに変えた値は含まない。 */
+        /** 最新の値。利用者の変更と、報告がオフの間の変更は含まない。 */
         after: z.string().nullable(),
         /** 変わった回数。報告の途中に変わったことを見分ける。 */
         count: z.number(),
@@ -74,7 +79,14 @@ const taskChange = z.object({
     )
     .default({}),
   /** 担当の状況の自動の報告（#1244）で、このタスクを扱った環境の CoS と日時。 */
-  told: z.object({ env: z.string(), at: z.number() }).optional(),
+  told: z
+    .object({
+      env: z.string(),
+      at: z.number(),
+      /** その報告のあとに変わった項目。 */
+      later: z.array(z.enum(FIELDS)).default([]),
+    })
+    .optional(),
 });
 type TaskChange = z.infer<typeof taskChange>;
 
@@ -142,6 +154,8 @@ export const recordDailyChange = (
             after: late ? saved.after : after[field],
             count: (saved?.count ?? 0) + 1,
           };
+          if (change.told && !change.told.later.includes(field))
+            change.told.later.push(field);
         }
       }
       saveChange(tx, after.id, change);
@@ -271,15 +285,18 @@ const describeTask = (
       if (field === "progressNote") {
         if (detailed) lines.push(...noteLines(before, after));
         else summary.push("進捗メモの変更");
-        if (later) summary.push("進捗メモは、そのあと利用者が変えた");
+        if (later)
+          summary.push(
+            "進捗メモはそのあとさらに変わった（今の全文は cos_tasks）",
+          );
       } else
         summary.push(
-          `${field === "status" ? "状態" : "完了期限"}: ${labelOf(field, before)} → ${labelOf(field, after)}${later ? `（今は ${labelOf(field, task[field])}）` : ""}`,
+          `${FIELD_LABELS[field]}: ${labelOf(field, before)} → ${labelOf(field, after)}${later ? `（今は ${labelOf(field, task[field])}）` : ""}`,
         );
     }
   if (change.told?.env === task.environmentId && change.told !== undefined)
     summary.push(
-      `${Temporal.Instant.fromEpochMilliseconds(change.told.at).toZonedDateTimeISO(timeZone).toPlainDateTime().toString().slice(0, 16)} の自動の報告で扱った`,
+      `${Temporal.Instant.fromEpochMilliseconds(change.told.at).toZonedDateTimeISO(timeZone).toPlainDateTime().toString().slice(0, 16)} の自動の報告で扱った${change.told.later.length === 0 ? "" : `（そのあと変わった項目: ${change.told.later.map((field) => FIELD_LABELS[field]).join("・")}）`}`,
     );
   return [
     `- 「${plain(task.name, 100)}」 (task_id: ${task.id}) ${summary.join("、")}`.trimEnd(),
@@ -359,6 +376,6 @@ export const markToldByEvents = (
       events.some((event) => event.kind === "review" && event.taskId === taskId)
     )
       delete change.fields.status;
-    saveChange(db, taskId, { ...change, told: { env, at: now } });
+    saveChange(db, taskId, { ...change, told: { env, at: now, later: [] } });
   }
 };

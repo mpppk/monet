@@ -555,6 +555,7 @@ export const createCosEvents = (deps: {
         events: events ?? [],
         ...(daily === undefined ? {} : { daily: daily.daily }),
       };
+      state.unfinished = null;
       return { chatId: cos.id, message };
     });
 
@@ -737,6 +738,7 @@ export const createCosEvents = (deps: {
       const outcome = outcomeOf(inflight.messageId);
       if (outcome.sent && outcome.kind === "finished")
         markReported(env, inflight, tx);
+      else if (outcome.sent) state.unfinished = inflight;
       if (!outcome.sent || outcome.kind === "interrupted") {
         retryDaily(state, inflight, outcome.sent);
         for (const event of inflight.events) {
@@ -954,13 +956,26 @@ export const createCosEvents = (deps: {
             changeCosEvents(db, reporting.env, (state, tx) => {
               if (state.inflight !== null && outcome === "success")
                 markReported(reporting.env, state.inflight, tx);
+              else state.unfinished = state.inflight;
               state.inflight = null;
             });
             return true;
           }
           // 利用者が、自動の報告を再生成したとき
-          if (senderOf(lastQuestion(chatId)?.parts ?? [])?.by === "event")
+          const question = lastQuestion(chatId);
+          if (senderOf(question?.parts ?? [])?.by === "event") {
+            const env = listCosEventStates(db).find(
+              (item) =>
+                cosChatId(item.env) === chatId &&
+                item.state.unfinished?.messageId === question?.id,
+            )?.env;
+            if (env !== undefined && outcome === "success")
+              changeCosEvents(db, env, (state, tx) => {
+                if (state.unfinished) markReported(env, state.unfinished, tx);
+                state.unfinished = null;
+              });
             return true;
+          }
           finishWorker(chatId, outcome);
           return false;
         }) ?? false

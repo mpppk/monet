@@ -392,6 +392,39 @@ test("報告の途中の変化は次の日に残し、自動の報告で伝え�
   expect(s.reports(env)).toHaveLength(3);
   expect(s.reports(env)[2]).toContain("2026-12-30T09:00 の自動の報告で扱った");
   expect(s.reports(env)[2]).not.toContain("状態:");
+  expect(s.reports(env)[2]).not.toContain("そのあと変わった項目");
+
+  s.edit(id, { status: "in_progress" });
+  s.edit(id, { status: "needs_review", dueDate: "2027-02-01" });
+  await s.settle();
+  s.edit(id, { progressNote: "4" });
+  await s.goto("2027-01-01T09:00");
+  expect(s.reports(env)[3]).toContain("（そのあと変わった項目: 進捗メモ）");
+});
+
+test("失敗・停止した報告を利用者が再生成して終われば、次の日に繰り返さない", async () => {
+  const s = setup();
+  const env = s.environment("A");
+  const cos = cosChatId(env);
+  const id = s.task(env, "請求");
+  await s.goto("2026-12-28T09:00");
+  s.edit(id, { progressNote: "一度だけ" });
+  s.claude.fail = true;
+  await s.goto("2026-12-29T09:00");
+  expect(s.stored()).toBe(1);
+  // 再生成も失敗したら残す
+  unwrap(s.chatService.regenerate(cos));
+  await s.settle();
+  expect(s.stored()).toBe(1);
+  s.claude.fail = false;
+  s.edit(id, { dueDate: "2027-01-10" });
+  unwrap(s.chatService.regenerate(cos));
+  await s.settle();
+  await s.goto("2026-12-30T09:00");
+  expect(s.reports(env)).toHaveLength(2);
+  // 失敗した報告のあとの変化だけを報告する
+  expect(s.reports(env)[1]).toContain("完了期限: なし → 2027-01-10");
+  expect(s.reports(env)[1]).not.toContain("一度だけ");
 });
 
 test("別の環境へ移ったタスクは移った先だけが報告し、オフの環境と全体のオフでは報告しない", async () => {
