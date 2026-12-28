@@ -780,6 +780,13 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
   await expect(waiting).toBeVisible();
   await expect(released).toHaveCount(0);
 
+  // CoS が前提を付けていない提案に、利用者が前提を選んで登録する
+  const ci = card("CI調査");
+  const ciAfter = ci.getByRole("combobox", { name: "前提タスク" });
+  await ciAfter.selectOption(design.id);
+  await ci.getByRole("button", { name: "この提案を自動委任" }).click();
+  await expect(ci.getByText("自動委任 · 設計 の完了待ち")).toBeVisible();
+
   await send("CoSの提案の変更テスト「認証も調べる」まとめる");
   const withdrawn = panel.getByText("CoS が取り下げた提案（1件）");
   await expect(withdrawn).toBeVisible({ timeout: 8000 });
@@ -798,6 +805,8 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
   };
   await polls();
   await page.reload();
+  // 自動委任は解除されても、利用者が選んだ前提は別の画面でも残る
+  await expect(ciAfter).toHaveValue(design.id);
   await withdrawn.click();
   await panel.getByRole("button", { name: "認証調査を元に戻す" }).click();
   await expect(

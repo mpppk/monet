@@ -125,22 +125,27 @@ export function createCosAuto(
             if (
               row.error ||
               (row.taskId && !list.some((t) => t.id === row.taskId)) ||
-              (change.after && !list.some((t) => t.id === change.after))
+              (change.after &&
+                (change.after === row.taskId ||
+                  !list.some((t) => t.id === change.after)))
             )
               return false;
-            const { revision } = row.proposal;
+            const { selectedAfter, ...proposal } = row.proposal;
+            const { revision } = proposal;
             value.entries.push({
               id: row.id,
               after: change.after,
               revision: revisionOf(row.proposal),
             });
             // 利用者が確認して登録し直したので、解除の案内は片付ける
-            if (revision?.autoReleased)
+            if (revision?.autoReleased || selectedAfter !== undefined)
               tx.update(jobs)
                 .set({
                   proposal: {
-                    ...row.proposal,
-                    revision: { ...revision, autoReleased: false },
+                    ...proposal,
+                    ...(revision
+                      ? { revision: { ...revision, autoReleased: false } }
+                      : {}),
                   },
                 })
                 .where(eq(jobs.id, row.id))

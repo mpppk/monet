@@ -568,7 +568,7 @@ test("別のプロセスからの書き換え・取り下げと開始が重な�
     other.run("PRAGMA busy_timeout = 0");
     const tools = cosTools(other, id);
     const sent: string[] = [];
-    let during: Promise<{ isError: boolean }>[] = [];
+    let during: ReturnType<typeof tools.propose>[] = [];
     const service = createCosDelegations(main, tasks, ((input: {
       prompt: string;
     }) => {
@@ -581,10 +581,10 @@ test("別のプロセスからの書き換え・取り下げと開始が重な�
       return { thread_id: "t", chat_id: "c", queued: false };
     }) as Parameters<typeof createCosDelegations>[2]);
     expect(service.act(id, jobId, false).error).toBeNull();
-    expect((await Promise.all(during)).map((r) => r.isError)).toEqual([
-      true,
-      true,
-    ]);
+    for (const result of await Promise.all(during)) {
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toContain("もう一度試して");
+    }
     const saved = main.select().from(cosDelegations).get();
     expect(saved).toMatchObject({ chatId: "c", dismissed: false });
     expect(saved?.proposal).toMatchObject({ prompt: content.prompt });
@@ -636,4 +636,90 @@ test("worktree の作成中に書き換え・取り下げが起きたら送ら�
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("同じ書き換えをした提案が並んでも、復元・書き換え・自動委任の登録ができる（#1230）", async () => {
+  const { call, propose, service, auto, id, sent } = setup();
+  const rewritten = async () => {
+    const jobId = await propose();
+    expect((await call({ proposal_id: jobId, title: "Y" })).isError).toBe(
+      false,
+    );
+    return jobId;
+  };
+  const withdrawn = await rewritten();
+  await call({ proposal_id: withdrawn, withdraw_reason: "不要" });
+  const started = await rewritten();
+  expect(service.restore(id, withdrawn)).toBe(true);
+  expect(service.act(id, withdrawn, true, 1).error).toBeNull();
+  expect(service.act(id, started, false, 1).error).toBeNull();
+  const last = await propose();
+  auto.configure(id, { kind: "add", requestId: last, after: null });
+  expect((await call({ proposal_id: last, title: "Y" })).isError).toBe(false);
+  expect(
+    auto.configure(id, {
+      kind: "add",
+      requestId: last,
+      after: null,
+      revision: 1,
+    }),
+  ).toBe(true);
+  expect(sent).toHaveLength(1);
+});
+
+test("自動委任の解除で、利用者が選んだ前提タスクを失わない（#1230）", async () => {
+  const { call, propose, service, auto, id, create, row } = setup();
+  const [chosen, proposed] = [create("利用者の前提"), create("CoSの前提")];
+  const jobId = await propose();
+  const add = (after: string | null, revision: number) =>
+    auto.configure(id, { kind: "add", requestId: jobId, after, revision });
+  const selected = () => service.list(id)[0]?.proposal.selectedAfter;
+  add(chosen.id, 0);
+  await call({ proposal_id: jobId, title: "変更" });
+  await call({ proposal_id: jobId, title: "変更2" });
+  expect(selected()).toBe(chosen.id);
+  expect(add(chosen.id, 2)).toBe(true);
+  expect(row(jobId).proposal).not.toHaveProperty("selectedAfter");
+  await call({ proposal_id: jobId, withdraw_reason: "不要" });
+  service.restore(id, jobId);
+  expect(selected()).toBe(chosen.id);
+  // 前提そのものを書き換えたら、新しい前提を見せる
+  await call({ proposal_id: jobId, after_task_id: proposed.id });
+  expect(selected()).toBeUndefined();
+  // 依頼先と同じタスクは前提として登録できない
+  await call({ proposal_id: jobId, after_task_id: null });
+  await call({ proposal_id: jobId, task_id: chosen.id });
+  expect(add(chosen.id, 5)).toBe(false);
+});
+
+test("作成済みのタスクは、依頼先を変えて戻しても重複して作らない（#1230）", async () => {
+  const { call, propose, service, id, next, tasks, task, row } = setup();
+  const jobId = await propose({ new_task: "新規" });
+  next.error = "busy";
+  service.act(id, jobId, false);
+  const created = row(jobId).taskId;
+  const count = unwrap(tasks.listTasks()).length;
+  await call({ proposal_id: jobId, task_id: task.id });
+  await call({ proposal_id: jobId, new_task: "新規" });
+  expect(row(jobId).taskId).toBe(created);
+  next.error = "";
+  expect(service.act(id, jobId, false, 2).error).toBeNull();
+  expect(unwrap(tasks.listTasks())).toHaveLength(count);
+});
+
+test("見ていない内容は見送りにせず、画面に出ない提案はそのことを CoS に伝える（#1230）", async () => {
+  const { db, call, inspect, propose, service, id, task, target, row } =
+    setup();
+  const jobId = await propose({ task_id: task.id, chat_id: target.id });
+  await call({ proposal_id: jobId, title: "変更" });
+  expect(service.act(id, jobId, true, 0).error).toContain("見送りにしません");
+  expect(row(jobId).dismissed).toBe(false);
+  db.update(chats)
+    .set({ archivedAt: new Date() })
+    .where(eq(chats.id, target.id))
+    .run();
+  expect((await inspect({})).proposals[0].state).toContain("画面に出ていない");
+  expect(
+    (await call({ proposal_id: jobId, withdraw_reason: "不要" })).text,
+  ).not.toContain("元に戻せます");
 });

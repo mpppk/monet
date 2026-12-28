@@ -55,18 +55,26 @@ export type Proposal = ProposalContent & {
   /** CoS による書き換え（#1230）。比べられるように、直前の版だけを残す。 */
   revision?: {
     number: number;
+    /** 提案の ID。同じ書き換えをした別の提案と JSON が一致して、一意制約に当たるのを防ぐ。 */
+    of: string;
     previous: ProposalContent;
     /** 書き換えで自動委任を解除し、まだ登録し直していない。 */
     autoReleased: boolean;
   };
   /** CoS による取り下げ。利用者の見送りは dismissed だけで、これを持たない。 */
   withdrawn?: { reason: string; at: number; autoReleased: boolean };
+  /** 書き換え・取り下げで解除した自動委任に、利用者が選んでいた前提タスク。登録し直すときの初期値にする。 */
+  selectedAfter?: string | null;
+  /** 開始に失敗するまでに作ったタスク。依頼先を変えてから戻しても、重複して作らない。 */
+  createdTaskId?: string;
 };
 export const revisionOf = (p: Proposal) => p.revision?.number ?? 0;
 const contentOf = ({
   workspace: _workspace,
   revision: _revision,
   withdrawn: _withdrawn,
+  selectedAfter: _selectedAfter,
+  createdTaskId: _createdTaskId,
   ...content
 }: Proposal): ProposalContent => content;
 
@@ -280,10 +288,11 @@ export const cosTools = (db: Db, sourceId: string) => {
           },
           { behavior },
         ),
-      catch: () => missing,
+      catch: (cause) => new DatabaseError({ cause }),
     });
-    const value =
-      (Result.isSuccess(result) ? result.value : undefined) ?? missing;
+    const value = Result.isSuccess(result)
+      ? (result.value ?? missing)
+      : "処理できず、何も変更していません。cos_tasks で状態を確かめてから、もう一度試してください。";
     const isError = typeof value === "string";
     return {
       content: [
@@ -317,14 +326,22 @@ export const cosTools = (db: Db, sourceId: string) => {
       return "利用者が見送った提案のため、変更も復元もできません。必要かどうかを利用者に確かめてください。";
     return row;
   };
-  const stateOf = (row: Pick<Job, "id" | "error" | "proposal">, env: string) =>
-    row.error
-      ? "開始失敗"
-      : readAuto(db, env).entries.some(
-            (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
-          )
-        ? "自動委任で待機中"
-        : "確認待ち";
+  /** 依頼先のタスクや会話が使えなくなった提案は、画面に出ない。 */
+  const hidden = (row: Pick<Job, "taskId" | "proposal">, env: string) =>
+    !!row.taskId && !destination(db, env, row.taskId, row.proposal.chat_id);
+  const stateOf = (
+    row: Pick<Job, "id" | "taskId" | "error" | "proposal">,
+    env: string,
+  ) =>
+    hidden(row, env)
+      ? "依頼先を利用できないため画面に出ていない"
+      : row.error
+        ? "開始失敗"
+        : readAuto(db, env).entries.some(
+              (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
+            )
+          ? "自動委任で待機中"
+          : "確認待ち";
   const openJobs = (env: string) =>
     db
       .select()
@@ -345,21 +362,25 @@ export const cosTools = (db: Db, sourceId: string) => {
       : destinationLabel(db, env, row.proposal);
 
   const withdraw = (env: string, row: Job, reason: string) => {
-    const autoReleased = releaseAuto(db, env, row.id);
+    const released = releaseAuto(db, env, row.id);
+    const autoReleased = !!released;
     db.update(jobs)
       .set({
         dismissed: true,
         proposal: {
           ...row.proposal,
+          ...(released ? { selectedAfter: released.after } : {}),
           withdrawn: { reason, at: Date.now(), autoReleased },
         },
       })
       .where(eq(jobs.id, row.id))
       .run();
     return {
-      message: `提案を取り下げました。利用者は推奨アクションから元に戻せます。${
-        autoReleased ? "自動委任も解除しました。" : ""
-      }${
+      message: `提案を取り下げました。${
+        hidden(row, env)
+          ? "依頼先を利用できないため、画面には出ていません。"
+          : "利用者は推奨アクションから元に戻せます。"
+      }${autoReleased ? "自動委任も解除しました。" : ""}${
         row.taskId && row.proposal.new_task
           ? "開始に失敗したときに作成したタスクは残っています。"
           : ""
@@ -413,13 +434,16 @@ export const cosTools = (db: Db, sourceId: string) => {
       return "作業用の worktree を作成済みのため、依頼先（task_id・new_task・chat_id）は変更できません。ほかの項目は変更できます。";
     // 開始に失敗するまでに作ったタスクは使い続け、重複して作らない
     let taskId = next.task_id ?? null;
-    if (next.new_task && row.taskId && current.new_task) {
-      const created = destination(db, env, row.taskId);
-      if (created && next.new_task !== current.new_task)
+    const createdTaskId =
+      (current.new_task ? row.taskId : null) ?? row.proposal.createdTaskId;
+    if (next.new_task && createdTaskId) {
+      const created = destination(db, env, createdTaskId);
+      if (current.new_task && created && next.new_task !== current.new_task)
         return `前の開始で新規タスク「${created.task.name}」を作成済みのため、new_task は変更できません。別のタスクに依頼するなら task_id を指定してください。`;
-      if (!created && !patch.new_task)
+      if (current.new_task && !created && !patch.new_task)
         return "前の開始で作成したタスクが見つかりません。task_id か new_task で依頼先を指定し直してください。";
-      if (created) taskId = row.taskId;
+      if (created && (current.new_task || created.task.name === next.new_task))
+        taskId = createdTaskId;
     }
     const error = proposalError(db, env, next, taskId ?? undefined);
     if (error) return error;
@@ -430,12 +454,22 @@ export const cosTools = (db: Db, sourceId: string) => {
     );
     if (same)
       return `同じ内容の提案があります（proposal_id: ${same.id}）。1つにまとめるなら、片方を取り下げてください。`;
-    const released = releaseAuto(db, env, row.id);
+    const entry = releaseAuto(db, env, row.id);
+    const released = !!entry;
+    // 前提そのものを書き換えたとき以外は、利用者が選んだ前提を引き継ぐ
+    const selectedAfter = entry ? entry.after : row.proposal.selectedAfter;
     const proposal: Proposal = {
       ...next,
+      ...(selectedAfter !== undefined &&
+      next.after_task_id === current.after_task_id &&
+      (selectedAfter === null || selectedAfter !== taskId)
+        ? { selectedAfter }
+        : {}),
+      ...(createdTaskId ? { createdTaskId } : {}),
       ...(row.proposal.workspace ? { workspace: row.proposal.workspace } : {}),
       revision: {
         number: revisionOf(row.proposal) + 1,
+        of: row.id,
         previous: current,
         autoReleased: released || !!row.proposal.revision?.autoReleased,
       },
@@ -538,6 +572,7 @@ export const cosTools = (db: Db, sourceId: string) => {
           delegations: db
             .select({
               id: jobs.id,
+              taskId: jobs.taskId,
               proposal: jobs.proposal,
               chat_id: jobs.chatId,
               error: jobs.error,
@@ -1004,6 +1039,8 @@ export const createCosDelegations = (
             dismiss ? "見送りに" : "開始",
           );
           if (!row) return { error: blocked ?? missing };
+          // 見送りは元に戻せないので、見ていない内容は見送りにもしない
+          if (dismiss && blocked) return { error: blocked };
           if (dismiss) {
             tx.update(jobs).set({ dismissed: true }).where(where).run();
             // 開始済みの依頼を一覧から隠すだけの操作は、見送りではない

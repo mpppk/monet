@@ -241,14 +241,19 @@ export function CosActions({
     (row) =>
       !row.chatId && !waiting(row.id) && row.questionId === rows[0]?.questionId,
   );
-  // 書き換えで前提タスクの初期値が変わったら、前の初期値から選び直した値は使わない
+  // 書き換えで解除した自動委任に選んでいた前提があれば、提案の前提より優先する
+  const initialAfter = ({ proposal }: Rows[number]) =>
+    (proposal.selectedAfter === undefined
+      ? proposal.after_task_id
+      : proposal.selectedAfter) ?? "";
+  // 書き換えで前提の初期値や依頼先が変わったら、前に選び直した値は使わない
   const afterKey = (row: Rows[number]) =>
-    `${row.id}:${row.proposal.after_task_id ?? ""}`;
+    `${row.id}:${row.taskId}:${initialAfter(row)}`;
   // 利用者が選び直すまでは、提案に付いた前提タスクを表示する。
   const prerequisite = (row: Rows[number]) => {
     const registered = waiting(row.id);
     if (registered) return registered.after ?? "";
-    return after[afterKey(row)] ?? row.proposal.after_task_id ?? "";
+    return after[afterKey(row)] ?? initialAfter(row);
   };
   const choice = (id: string) => auto?.choices.find((t) => t.id === id);
   const unmet = (row: Rows[number]) => {
@@ -474,6 +479,7 @@ export function CosActions({
                 <>
                   {(automatable(row) ||
                     afterKey(row) in after ||
+                    initialAfter(row) ||
                     row.proposal.after_task_id) && (
                     <label>
                       前提タスク{" "}

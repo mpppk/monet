@@ -60,7 +60,8 @@ export function WithdrawnProposals({
   return (
     <details className="text-xs">
       <summary className="cursor-pointer text-muted-foreground">
-        CoS が取り下げた提案（{items.length}件）
+        CoS が取り下げた提案（{items.length < 20 ? "" : "最新の"}
+        {items.length}件）
       </summary>
       <ul className="mt-1 space-y-1">
         {items.map((item) => (

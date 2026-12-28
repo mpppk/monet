@@ -37,11 +37,14 @@ export const saveAuto = (db: Db, env: string, value: AutoConfig) => {
     .run();
 };
 
-/** 提案の自動委任を解除する。登録されていたら true を返す。 */
+/** 提案の自動委任を解除し、登録されていた内容を返す。 */
 export const releaseAuto = (db: Db, env: string, id: string) => {
   const value = readAuto(db, env);
-  const entries = value.entries.filter((entry) => entry.id !== id);
-  if (entries.length === value.entries.length) return false;
-  saveAuto(db, env, { ...value, entries });
-  return true;
+  const released = value.entries.find((entry) => entry.id === id);
+  if (released)
+    saveAuto(db, env, {
+      ...value,
+      entries: value.entries.filter((entry) => entry.id !== id),
+    });
+  return released;
 };

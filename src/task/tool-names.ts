@@ -76,9 +76,9 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
 export const taskToolLabel = (name: string): string | undefined => {
   switch (name) {
     case TASK_TOOL_NAMES.cosTasks:
-      return "環境内のタスクと進捗を確認する";
+      return "環境内のタスクと提案を確認する";
     case TASK_TOOL_NAMES.proposeWork:
-      return "CoSの推奨アクションを作る";
+      return "CoSの推奨アクションを作る・変更する";
     case TASK_TOOL_NAMES.startThread:
       return "スレッドを作って質問する";
     case TASK_TOOL_NAMES.sendToThread:
