@@ -2,6 +2,7 @@ import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
 import type { ChatRow, MessageRow } from "../db/schema.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import { excerptOf } from "./thread-preview.ts";
 
@@ -16,10 +17,7 @@ export const CLARIFICATION_QUESTION_SETTINGS = {
     "複数選べることが明記されている場合だけ multiSelect を true にしてください。",
     'JSON のみ返してください。形式は {"questions":[{"question":"質問文","context":"背景と経緯","options":[{"label":"選択肢"}],"multiSelect":false}]} です。',
   ].join("\n"),
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 const output = z.object({

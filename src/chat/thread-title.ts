@@ -5,6 +5,7 @@ import type {
   ChatRepository,
   DatabaseError,
 } from "../db/chat-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import type { AnswerFinished } from "./answer-summary.ts";
 import { buildBranchTranscript } from "./branch-merge.ts";
@@ -35,10 +36,7 @@ export const THREAD_TITLE_SYSTEM_PROMPT = [
 /** タイトル生成の Provider 設定（回答の要約と同じ、ツールもセッションも使わない軽い呼び出し）。 */
 export const THREAD_TITLE_SETTINGS = {
   systemPrompt: THREAD_TITLE_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 const truncate = (value: string, max: number): string => {

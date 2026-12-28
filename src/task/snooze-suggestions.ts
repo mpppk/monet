@@ -8,6 +8,7 @@
  * - 読み取った記述（年・月・日・時・分・曜日）だけを保存して返す。日時にするのは画面で、利用者の
  *   ローカル時刻で決める（すでに過ぎた日時も、そこで除く）
  */
+
 import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
 import { eq } from "drizzle-orm";
@@ -22,6 +23,7 @@ import type {
   TaskNotFoundError,
   TaskRepository,
 } from "../db/task-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import { MAX_SOURCE_LENGTH, parseReadDates, WEEKDAYS } from "./snooze-dates.ts";
 
@@ -46,10 +48,7 @@ export const SNOOZE_SUGGESTION_MODEL = "haiku";
 /** Provider 設定。Claude Code の機能を使わない軽い呼び出し（推奨アクションと同じ）。 */
 export const SNOOZE_SUGGESTION_SETTINGS = {
   systemPrompt: SNOOZE_SUGGESTION_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 /** 候補の材料。 */
