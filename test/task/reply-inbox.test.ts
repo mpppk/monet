@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { eq } from "drizzle-orm";
 import type { ApprovalData } from "../../src/chat/approval-broker.ts";
+import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
 import { chats, messages, tasks } from "../../src/db/schema.ts";
 import { answerReply } from "../../src/task/reply-answer.ts";
@@ -291,4 +292,55 @@ test("未所属のスレッドでも確認事項を管理でき、CoSの件数�
   expect(replyInbox.list(unassigned)).toHaveLength(1);
   expect(replyInbox.dismiss(unassigned, 1, "u1")).toBe(true);
   expect(replyInbox.list(unassigned)).toEqual([]);
+});
+
+test("履歴は背景にだけ使い、CoSで表示した説明は返信に含めない", async () => {
+  const { ctx, id, create, a, b } = setup();
+  const request = "旧版の保守が今月末に終了します。移行の準備はできますか？";
+  ctx.db
+    .update(messages)
+    .set({
+      parts: [
+        { type: "text", text: request },
+        { type: "tool-result", output: "非公開" },
+      ],
+    })
+    .where(eq(messages.id, "0"))
+    .run();
+  const context = "旧版の保守が今月末に終わるため、移行日の判断が必要です。";
+  const extract = createClarificationQuestionExtractor(async (prompt) => {
+    expect(JSON.parse(prompt)).toEqual({
+      history: [{ role: "user", text: request }],
+      answer: "いつ移行しますか？",
+    });
+    return JSON.stringify({
+      questions: [
+        { question: "移行の準備はできますか？" },
+        { question: "いつ移行しますか？", context },
+      ],
+    });
+  });
+  const history = ok(ctx.chats.getChat(id));
+  const inbox = create();
+  inbox.register(id, "1", await extract(history.chat, history.messages, "1"));
+  expect(
+    create()
+      .list(a)
+      .map((row) => row.questions[0]?.context),
+  ).toEqual([context]);
+  expect(inbox.list(b)).toEqual([]);
+  ok(ctx.queue.setPaused(id, true));
+  expect(
+    answerReply(
+      { ...ctx.context, replyInbox: inbox },
+      {
+        id: a,
+        chatId: id,
+        items: [{ number: 1, messageId: "1", answer: "来週" }],
+      },
+    ).error,
+  ).toBeNull();
+  expect(ok(ctx.queue.list(id))[0]?.parts).toEqual([
+    { type: "text", text: "1. いつ移行しますか？\n   回答：来週" },
+  ]);
 });

@@ -508,6 +508,12 @@ export function ReplyInbox({
             </Button>
           </div>
 
+          {current.chatId !== id && current.question.context && (
+            <div className="rounded-md bg-muted/60 p-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
+              <p className="mb-1 font-medium">背景と経緯</p>
+              <p className="whitespace-pre-wrap">{current.question.context}</p>
+            </div>
+          )}
           <fieldset
             key={itemKey(current)}
             className="flex min-w-0 flex-col gap-2"

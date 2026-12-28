@@ -707,13 +707,15 @@ const chatRecommendations = createChatRecommendationService({
   },
 });
 const clarificationQuestions = createClarificationQuestionExtractor(
-  async (answer) =>
-    JSON.stringify({
+  async (prompt) => {
+    const { answer } = JSON.parse(prompt);
+    return JSON.stringify({
       questions:
         answer === "認証は段階移行と一括移行のどちらにしますか？"
           ? [
               {
                 question: answer,
+                context: "認証の移行方法を決める段階です。",
                 options: [{ label: "段階移行" }, { label: "一括移行" }],
               },
             ]
@@ -734,7 +736,8 @@ const clarificationQuestions = createClarificationQuestionExtractor(
                   { question: "いつまでに必要ですか？" },
                 ]
               : [],
-    }),
+    });
+  },
 );
 // スヌーズの終了日時の候補（#445）
 const snoozeSuggestionModel = createClaudeCode({
