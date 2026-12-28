@@ -31,6 +31,7 @@ import { taskIdFromHref } from "../../task/task-links.ts";
 import { pageIdFromHref, sectionFromHref } from "../../wiki/citations.ts";
 import { decodeSection, sectionLinkOf } from "../../wiki/sections.ts";
 import type { TermMatch } from "../../wiki/term-matcher.ts";
+import { desktop } from "../lib/desktop.ts";
 import { isPlainClick } from "../lib/external-link.ts";
 import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
@@ -134,7 +135,8 @@ const DefaultLink = (props: ComponentProps<"a">) => {
   const chrome = useContext(ChromeFocusContext);
   const [confirming, setConfirming] = useState<string>();
   const [copyLabel, setCopyLabel] = useState("URL をコピー");
-  const url = chrome && props.href ? chromeLinkUrl(props.href) : null;
+  const url =
+    (chrome || desktop) && props.href ? chromeLinkUrl(props.href) : null;
   if (!url || url.origin === location.origin)
     return <StreamdownLink {...props} />;
   return (

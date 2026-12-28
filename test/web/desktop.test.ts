@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseLink } from "../../src/web/lib/desktop.ts";
+import { messageLink, parseLink } from "../../src/web/lib/desktop.ts";
 
 test("monet リンクの種類と階層を制限する", () => {
   for (const path of [
@@ -63,4 +63,17 @@ test("外部ページの引用の各行と出典を分ける", () => {
     "> 一行目\n> \n> 二行目\n\n出典：\\[参考\\] 資料 <https://example.com/a?q=1&b=2>",
   );
   expect(citationText({ ...source, quote: "" })).toStartWith("出典：");
+});
+
+test("メッセージのリンクメニューは外部の HTTP(S) のみを対象にする", () => {
+  const origin = "http://127.0.0.1:4321";
+  for (const url of ["https://example.org/a?b=1#c", "http://example.org/"])
+    expect(messageLink(url, origin)).toBe(url);
+  for (const url of [
+    `${origin}/chat`,
+    "file:///tmp/test",
+    "javascript:void(0)",
+    "https://u:p@example.org/",
+  ])
+    expect(messageLink(url, origin)).toBeUndefined();
 });

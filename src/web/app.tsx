@@ -1247,6 +1247,16 @@ export const App = ({ api }: { api: ApiClient }) => {
     }
   }, [selectedId, loadedChatId, sideChatIds, loadedTaskId, path, returnTaskId]);
 
+  const browserChatId = showWiki ? wikiChatId : chatViewId;
+  const browserThread =
+    chats.find((chat) => chat.id === browserChatId)?.groupId ||
+    (current?.chat.id === browserChatId && current?.chat.groupId) ||
+    browserChatId ||
+    "";
+  useLayoutEffect(() => {
+    desktop?.postMessage({ kind: "browserThread", id: browserThread });
+  }, [browserThread]);
+
   const openChatIds = [
     showWiki ? wikiChatId : chatViewId,
     ...sideChatIds,

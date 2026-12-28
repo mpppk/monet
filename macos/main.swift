@@ -3,6 +3,8 @@ import Carbon.HIToolbox
 import WebKit
 import UserNotifications
 
+private final class BrowserView: WKWebView {}
+
 @MainActor
 final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate, WKNavigationDelegate, WKUIDelegate {
     let server = Process()
@@ -11,7 +13,25 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                           backing: .buffered, defer: false)
     let split = NSSplitView()
     let panel = NSStackView()
-    let browser: WKWebView = {
+    private func icon(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)!
+        let button = NSButton(image: image, target: self, action: action)
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        return button
+    }
+
+    private struct Tabs {
+        var pages: [BrowserView] = []
+        var selected = 0
+    }
+    private var thread = ""
+    private var groups: [String: Tabs] = [:]
+    private var browser: BrowserView?
+    private let tabs = NSPopUpButton()
+    private var titleObservation: NSKeyValueObservation?
+
+    private func makeBrowser() -> BrowserView {
         let config = WKWebViewConfiguration()
         // Slack などが対応ブラウザを判定できるよう、外部ページ用の WebView に
         // Safari のバージョンと、Safari が UA で固定している製品トークンを付ける。
@@ -20,8 +40,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
            !version.isEmpty {
             config.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
         }
-        return WKWebView(frame: .zero, configuration: config)
-    }()
+        return BrowserView(frame: .zero, configuration: config)
+    }
     let address = NSTextField(labelWithString: "")
     private var statusItem: NSStatusItem?
     private var activeCount = 0
@@ -102,27 +122,26 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         address.lineBreakMode = .byTruncatingTail
         address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let bar = NSStackView(views: [
-            NSButton(title: "戻る", target: self, action: #selector(goBack)),
-            NSButton(title: "進む", target: self, action: #selector(goForward)),
-            NSButton(title: "再読み込み", target: self, action: #selector(reload)),
+            icon("chevron.left", "戻る", #selector(goBack)),
+            icon("chevron.right", "進む", #selector(goForward)),
+            icon("arrow.clockwise", "再読み込み", #selector(reload)),
             address,
-            NSButton(title: "ページを添付", target: self, action: #selector(attachPage)),
-            NSButton(title: "選択範囲を引用", target: self, action: #selector(attachQuote)),
-            NSButton(title: "閉じる", target: self, action: #selector(closePanel))
+            icon("paperclip", "ページを添付", #selector(attachPage)),
+            icon("text.quote", "選択範囲を引用", #selector(attachQuote))
         ])
         bar.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
         panel.orientation = .vertical
         panel.alignment = .leading
+        tabs.target = self
+        tabs.action = #selector(selectTab)
+        tabs.setAccessibilityLabel("ブラウザタブ")
+        tabs.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [tabs, icon("xmark", "タブを閉じる", #selector(closeTab))])
+        row.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 0, right: 6)
+        panel.addArrangedSubview(row)
         panel.addArrangedSubview(bar)
-        panel.addArrangedSubview(browser)
+        row.widthAnchor.constraint(equalTo: panel.widthAnchor).isActive = true
         bar.widthAnchor.constraint(equalTo: panel.widthAnchor).isActive = true
-        browser.widthAnchor.constraint(equalTo: panel.widthAnchor).isActive = true
-        browser.navigationDelegate = self
-        browser.uiDelegate = self
-        observation = browser.observe(\.url, options: [.new]) { [weak self] view, _ in
-            let url = view.url?.absoluteString ?? ""
-            DispatchQueue.main.async { self?.address.stringValue = url }
-        }
 
         let output = Pipe()
         server.executableURL = Bundle.main.url(forAuxiliaryExecutable: "monet-server")
@@ -190,10 +209,29 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard message.webView === chatView, message.frameInfo.isMainFrame,
+        guard message.frameInfo.isMainFrame,
               let url = message.frameInfo.request.url, isMonet(url),
               let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        if kind == "linkMenu", let view = message.webView, !(view is BrowserView),
+           let raw = body["url"] as? String, let link = URL(string: raw),
+           isWebPage(link), !isMonet(link) {
+            let menu = NSMenu()
+            for (title, action) in [("内蔵ブラウザで開く", #selector(openInPanel(_:))),
+                                    ("デフォルトのブラウザで開く", #selector(openExternally(_:))),
+                                    ("URL をコピー", #selector(copyURL(_:)))] {
+                let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = link
+            }
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            return
+        }
+        guard message.webView === chatView else { return }
         switch kind {
+        case "browserThread":
+            guard let id = body["id"] as? String, thread != id else { return }
+            thread = id
+            displayTab()
         case "ready":
             ready = true
             let events = pending
@@ -522,7 +560,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             alert.messageText = message
             alert.runModal()
         }
-        guard let url = browser.url, isWebPage(url), !browser.isLoading else {
+        guard let browser, let url = browser.url, isWebPage(url), !browser.isLoading else {
             return explain("ページの読み込みが終わってからお試しください。")
         }
         let version = pageVersion
@@ -530,7 +568,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         browser.callAsyncJavaScript("return quoted ? window.getSelection().toString() : ''",
             arguments: ["quoted": quoted], in: nil, in: .defaultClient) { [weak self] result in
             guard let self else { return }
-            guard self.pageVersion == version, self.browser.url == url, !self.browser.isLoading,
+            guard self.pageVersion == version, self.browser === browser, browser.url == url, !browser.isLoading,
                   case .success(let value) = result, let text = value as? String else {
                 return explain("ページが変わったか、読み取れませんでした。もう一度お試しください。")
             }
@@ -538,18 +576,81 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 return explain("引用する文章をページ内で選択してください。")
             }
             self.presentQuick(["kind": "quick", "source": [
-                "title": self.browser.title ?? url.host ?? "", "url": url.absoluteString, "quote": text
+                "title": browser.title ?? url.host ?? "", "url": url.absoluteString, "quote": text
             ]])
         }
     }
 
-    @objc func goBack() { browser.goBack() }
-    @objc func goForward() { browser.goForward() }
-    @objc func reload() { browser.reload() }
-    @objc func closePanel() {
-        browser.stopLoading()
-        panel.removeFromSuperview()
-        browser.loadHTMLString("", baseURL: nil)
+    @objc func goBack() { browser?.goBack() }
+    @objc func goForward() { browser?.goForward() }
+    @objc func reload() { browser?.reload() }
+
+    @objc private func selectTab() {
+        guard let group = groups[thread], group.pages.indices.contains(tabs.indexOfSelectedItem) else { return }
+        groups[thread]?.selected = tabs.indexOfSelectedItem
+        displayTab()
+    }
+
+    @objc private func closeTab() {
+        guard var group = groups[thread] else { return }
+        let removed = group.pages.remove(at: group.selected)
+        removed.stopLoading()
+        group.selected = max(0, min(group.selected, group.pages.count - 1))
+        groups[thread] = group.pages.isEmpty ? nil : group
+        displayTab()
+    }
+
+    private func refreshTabs() {
+        guard let group = groups[thread] else { return }
+        address.stringValue = browser?.url?.absoluteString ?? ""
+        tabs.removeAllItems()
+        for (index, page) in group.pages.enumerated() {
+            let title = page.title ?? page.url?.host ?? "読み込み中…"
+            tabs.addItem(withTitle: "\(index + 1) / \(group.pages.count)  \(title.prefix(60))")
+        }
+        tabs.selectItem(at: group.selected)
+    }
+
+    private func displayTab() {
+        pageVersion += 1
+        observation = nil
+        titleObservation = nil
+        browser?.removeFromSuperview()
+        browser = nil
+        guard let group = groups[thread] else {
+            panel.removeFromSuperview()
+            return
+        }
+        let page = group.pages[group.selected]
+        browser = page
+        panel.addArrangedSubview(page)
+        page.widthAnchor.constraint(equalTo: panel.widthAnchor).isActive = true
+        if panel.superview == nil {
+            panel.frame = split.bounds
+            split.addArrangedSubview(panel)
+            split.setPosition(split.bounds.width * 0.55, ofDividerAt: 0)
+        }
+        refreshTabs()
+        observation = page.observe(\.url, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.refreshTabs() }
+        }
+        titleObservation = page.observe(\.title, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.refreshTabs() }
+        }
+    }
+
+    @objc private func openInPanel(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { showPage(url) }
+    }
+
+    @objc private func openExternally(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { NSWorkspace.shared.open(url) }
+    }
+
+    @objc private func copyURL(_ item: NSMenuItem) {
+        guard let url = item.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 
     func isMonet(_ url: URL) -> Bool {
@@ -567,28 +668,33 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return decide(.allow)
         }
         guard isWebPage(url) else { return decide(.cancel) }
-        if isMonet(url) { return decide(view === browser ? .cancel : .allow) }
-        if view === browser && action.targetFrame != nil { return decide(.allow) }
+        if isMonet(url) { return decide(view is BrowserView ? .cancel : .allow) }
+        if view is BrowserView && action.targetFrame != nil { return decide(.allow) }
         decide(.cancel)
+        if view is BrowserView && view !== browser { return }
         showPage(url)
     }
 
-    func showPage(_ url: URL) {
-        if panel.superview == nil {
-            panel.frame = split.bounds
-            split.addArrangedSubview(panel)
-            split.setPosition(split.bounds.width * 0.55, ofDividerAt: 0)
-        }
-        browser.load(URLRequest(url: url))
+    private func showPage(_ url: URL) {
+        let page = makeBrowser()
+        page.navigationDelegate = self
+        page.uiDelegate = self
+        var group = groups[thread] ?? Tabs()
+        group.selected = group.pages.count
+        group.pages.append(page)
+        groups[thread] = group
+        displayTab()
+        page.load(URLRequest(url: url))
     }
 
     func webView(_ view: WKWebView, createWebViewWith config: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if view is BrowserView && view !== browser { return nil }
         if let url = action.request.url, url.absoluteString != "about:blank", !isMonet(url) {
             if isWebPage(url) { showPage(url) }
             return nil
         }
-        guard view !== browser else { return nil }
+        guard !(view is BrowserView) else { return nil }
         let popup = WKWebView(frame: .zero, configuration: config)
         popup.navigationDelegate = self
         popup.uiDelegate = self
@@ -601,12 +707,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func webViewDidClose(_ view: WKWebView) {
-        if view !== browser && view.window !== window { view.window?.close() }
+        if !(view is BrowserView) && view.window !== window { view.window?.close() }
     }
 
     func webView(_ view: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        guard view !== browser else { return completionHandler(false) }
+        guard !(view is BrowserView) else { return completionHandler(false) }
         let alert = NSAlert()
         alert.messageText = message
         alert.addButton(withTitle: "OK")

@@ -128,6 +128,7 @@ import {
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
 import type { Delegation } from "../lib/conversation-graph.ts";
 
+import { desktop, messageLink } from "../lib/desktop.ts";
 import { flashDiagram } from "../lib/diagram-quote.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
@@ -4414,6 +4415,17 @@ export const ChatView = ({
           onMouseLeave={() => setHoveredSideQuote(undefined)}
           onScroll={() => {
             if (hoveredSideQuote !== undefined) setHoveredSideQuote(undefined);
+          }}
+          onContextMenu={(event) => {
+            if (!desktop || event.defaultPrevented) return;
+            const link = (event.target as Element).closest?.<HTMLAnchorElement>(
+              "[data-message-id] a[href]",
+            );
+            if (!link) return;
+            const url = messageLink(link.href, location.origin);
+            if (!url) return;
+            event.preventDefault();
+            desktop.postMessage({ kind: "linkMenu", url });
           }}
           onClick={(event) => {
             // 文字を選んでいる途中のクリックでは開かない
