@@ -12386,7 +12386,7 @@ test("タスクに属さないスレッドで、承認のうえで Claude がス
   await send(page, "タスクのツールを確かめて");
   await idle(page);
   await expect(
-    main.getByText(/^タスクのツール: get_task, update_task/),
+    main.getByText(/^タスクのツール: get_task, search_links, update_task/),
   ).toBeVisible();
 });
 

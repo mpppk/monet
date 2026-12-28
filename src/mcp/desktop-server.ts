@@ -99,7 +99,13 @@ import {
   createTaskEventSettingsRepository,
 } from "../task/task-events.ts";
 import { createTaskThreadNoteWriterForDb } from "../task/thread-notes.ts";
-import { taskToolDescription } from "../task/tools.ts";
+import {
+  createTaskToolHandlers,
+  linkPageSchema,
+  searchLinksDescription,
+  taskToolDescription,
+  toTaskToolResult,
+} from "../task/tools.ts";
 import { createUsageRecorder } from "../usage/recorder.ts";
 import { version } from "../version.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
@@ -1492,6 +1498,32 @@ const taskThreadsServerFactory = (db: Db, chatId: string, origin: string) => {
         },
         { taskId: current.value.taskId, chatId },
       );
+    if (Result.isSuccess(current) && current.value.taskId !== null) {
+      const taskId = current.value.taskId;
+      const handlers = createTaskToolHandlers(
+        { tasks: createTaskRepository(db) },
+        taskId,
+      );
+      server.registerTool(
+        "search_links",
+        {
+          description: searchLinksDescription,
+          inputSchema: z.object(linkPageSchema),
+          annotations: READ_ONLY,
+        },
+        async (input) => {
+          const latest = chats.getChatRow(chatId);
+          if (Result.isFailure(latest) || latest.value.taskId !== taskId)
+            return {
+              isError: true,
+              content: [
+                { type: "text", text: "スレッドの所属を確認できません。" },
+              ],
+            };
+          return toTaskToolResult(handlers.searchLinks(input));
+        },
+      );
+    }
     return server;
   };
 };

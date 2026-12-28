@@ -31,6 +31,7 @@ import {
   recordTaskUpdates,
   taskRef,
 } from "./changes.ts";
+import { filterRelatedLinks } from "./filter-related-links.ts";
 import {
   checklistItemBody,
   MAX_CHECKLIST_ITEMS,
@@ -131,11 +132,41 @@ export const taskFieldEditsOf = (task: Pick<TaskRow, "fieldEdits">) => ({
   status: task.fieldEdits?.status ?? null,
 });
 
+export const searchLinksDescription =
+  "所属タスクの関連リンクを検索し、id・表示名・URLを作成順に10件ずつ返す。検索語の省略で全件をページ順に取得できる。";
+export const linkPageSchema = {
+  query: z
+    .string()
+    .optional()
+    .describe("関連リンクの表示名・URL・説明を空白区切りでAND検索"),
+  page: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe("関連リンクのページ（1から、10件ずつ）"),
+};
+type LinkPage = z.infer<z.ZodObject<typeof linkPageSchema>>;
+
+const taskLinkLines = (links: readonly TaskLinkRow[], input?: LinkPage) => {
+  // デスクトップなどの既存の呼び出しは全件を返す。
+  if (!input) return links.length ? links.map(linkText) : ["（なし）"];
+  const matches = input.query ? filterRelatedLinks(links, input.query) : links;
+  const page = input.page ?? 1;
+  const size = 10;
+  const rows = matches.slice((page - 1) * size, page * size);
+  return [
+    `該当${matches.length}件（全${links.length}件） / ${page}ページ目${page * size < matches.length ? ` / 次は search_links の page: ${page + 1}` : ""}`,
+    ...(rows.length ? rows.map(linkText) : ["（なし）"]),
+  ];
+};
+
 const taskText = (
   task: TaskRow,
   links: readonly TaskLinkRow[],
   checklist: readonly TaskChecklistItemRow[],
   now: Date,
+  input?: LinkPage,
 ) =>
   [
     `タスク名: ${task.name}`,
@@ -149,7 +180,7 @@ const taskText = (
     multiline(task.progressNote),
     `各欄の最後の書き手: ${JSON.stringify(taskFieldEditsOf(task))}`,
     "関連リンク:",
-    ...(links.length === 0 ? ["（なし）"] : links.map(linkText)),
+    ...taskLinkLines(links, input),
     ...checklistText(checklist),
     `現在日時: ${toOffsetIso(now)}`,
   ].join("\n");
@@ -221,14 +252,20 @@ export const createTaskToolHandlers = (
     );
 
   return {
-    getTask: (): Result.Result<string, TaskToolError> =>
+    searchLinks: (input: LinkPage) =>
+      Result.pipe(
+        tasks.listLinks(taskId),
+        Result.map((links) => taskLinkLines(links, input).join("\n")),
+      ),
+
+    getTask: (input?: LinkPage): Result.Result<string, TaskToolError> =>
       Result.pipe(
         Result.do(),
         Result.bind("task", () => tasks.getTask(taskId)),
         Result.bind("links", () => tasks.listLinks(taskId)),
         Result.bind("checklist", () => tasks.listChecklistItems(taskId)),
         Result.map(({ task, links, checklist }) =>
-          taskText(task, links, checklist, now()),
+          taskText(task, links, checklist, now(), input),
         ),
       ),
 
@@ -828,9 +865,16 @@ export const taskScopedTools = (
 ) => [
   tool(
     "get_task",
-    "この会話が属するタスクの名前・状態・スヌーズ・説明・進捗メモ・各欄の最後の書き手・完了期限と、関連リンク、チェックリスト、現在日時を返す。",
+    "この会話が属するタスクの名前・状態・スヌーズ・説明・進捗メモ・各欄の最後の書き手・完了期限と、関連リンク（先頭10件。続きは search_links）、チェックリスト、現在日時を返す。",
     {},
-    async () => toTaskToolResult(handlers.getTask()),
+    async () => toTaskToolResult(handlers.getTask({})),
+    { annotations: { readOnlyHint: true } },
+  ),
+  tool(
+    "search_links",
+    searchLinksDescription,
+    linkPageSchema,
+    async (input) => toTaskToolResult(handlers.searchLinks(input)),
     { annotations: { readOnlyHint: true } },
   ),
   tool(

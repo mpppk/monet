@@ -79,6 +79,57 @@ describe("buildTaskContextText（#186）", () => {
     );
   });
 
+  test("300件でもピン留めと新しいリンクを優先し、長すぎる行を飛ばす", () => {
+    const links = Array.from({ length: 300 }, (_, i) => ({
+      url: `https://example.com/${i}`,
+      label: `資料${i}`,
+      pinOrder: i < 2 ? i + 1 : null,
+    }));
+    const task = {
+      id: "1",
+      name: "資料",
+      status: "in_progress" as const,
+      progressNote: "確認中",
+    };
+    const text = buildTaskContextText({
+      task,
+      links: [
+        ...links,
+        { url: `https://long/${"x".repeat(2000)}`, label: null },
+        { url: "https://skip", label: "長".repeat(2000) },
+      ],
+    });
+    expect(text).toContain("全302件中5件を掲載。search_links");
+    expect(text.match(/^- 資料\d+/gm)).toEqual([
+      "- 資料1",
+      "- 資料0",
+      "- 資料299",
+      "- 資料298",
+      "- 資料297",
+    ]);
+    expect(text).not.toContain("https://long");
+    expect(text).not.toContain("https://skip");
+    const pinned = buildTaskContextText({
+      task,
+      links: links.map((link, i) => ({
+        ...link,
+        pinOrder: i + 1,
+        label: "長".repeat(700),
+      })),
+    });
+    expect(pinned).toContain("全300件中2件");
+    expect(pinned).toContain("https://example.com/299");
+    expect(
+      pinned.split("関連リンク:\n")[1]?.split("\n</task-context>")[0]?.length,
+    ).toBeLessThanOrEqual(2000);
+    expect(
+      buildTaskContextText({
+        task,
+        links: [{ url: "x".repeat(2001), label: null }],
+      }),
+    ).toContain("全1件中0件");
+  });
+
   test("空の項目は「（なし）」にし、区切りタグを閉じられないようにする", () => {
     const text = buildTaskContextText({
       task: {
@@ -163,6 +214,12 @@ describe("回答時のタスク情報（#186）", () => {
     expect(next).toContain("進捗メモ:\n権限モデルを試す");
     expect(next).toContain("- 設計資料 v2: https://example.com/design/v2");
     expect(next).not.toContain("https://example.com/design\n");
+    await client.links.delete({ id: link.id });
+    await drain(
+      await client.chat.send({ chatId: chat.id, message: message("削除後") }),
+    );
+    const [after] = await textsOf(calls[2]?.prompt);
+    expect(after).toContain("関連リンク:\n（なし）");
     expect(next).toContain("環境の説明:\n仮名加工情報の検討");
   });
 

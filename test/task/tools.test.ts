@@ -46,6 +46,44 @@ const reason = (result: Result.Result<unknown, unknown>): string => {
 };
 
 describe("タスクのツール（#187）", () => {
+  test("所属タスクの関連リンクを10件ずつ取得し、表示名・URL・説明を横断して検索する", () => {
+    const { tasks, task, other, handlers } = setup();
+    for (let i = 0; i < 300; i++)
+      unwrap(
+        tasks.createLink({
+          taskId: task.id,
+          url: `https://example.com/docs/${i}`,
+          label: `設計${i}`,
+          description: i < 11 ? "API仕様" : null,
+        }),
+      );
+    unwrap(
+      tasks.createLink({
+        taskId: other.id,
+        url: "https://example.com/docs/private",
+        label: "設計",
+        description: "API仕様",
+      }),
+    );
+    const first = unwrap(handlers.searchLinks({}));
+    expect(first).toContain("該当300件");
+    expect(first.match(/URL: /g)).toHaveLength(10);
+    expect(first).toContain("次は search_links の page: 2");
+    const last = unwrap(handlers.searchLinks({ page: 30 }));
+    expect(last).toContain("docs/299");
+    expect(last).not.toContain("次は");
+    const result = unwrap(
+      handlers.searchLinks({ query: "設計　DOCS api", page: 2 }),
+    );
+    expect(result).toContain("該当11件");
+    expect(result).toContain("docs/10");
+    expect(result).not.toContain("private");
+    expect(result.match(/URL: /g)).toHaveLength(1);
+    expect(unwrap(handlers.searchLinks({ query: "該当なし" }))).toContain(
+      "該当0件",
+    );
+  });
+
   test("指定した項目だけを更新し、変更内容を返す", () => {
     const { tasks, task, handlers } = setup();
     unwrap(
