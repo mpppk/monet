@@ -790,7 +790,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   };
   const [path, setPath] = useState(() => window.location.pathname);
   const [search, setSearch] = useState(() => window.location.search);
-  const { targets: historyTargets, traverse } = useNavigationHistory();
+  const { targets: historyTargets, traverse, push } = useNavigationHistory();
   const selectedId = chatIdFromPath(path);
   const wikiRoute = wikiFromPath(path);
   const wikiState = window.history.state as {
@@ -971,13 +971,13 @@ export const App = ({ api }: { api: ApiClient }) => {
       setFocus(undefined);
       if (isMobileScreen()) setSidebarOpen(false);
       if (window.location.pathname !== next) {
-        window.history.pushState(state ?? null, "", next);
+        push(next, state);
       }
       setPath(next);
       setSearch(window.location.search);
       return true;
     },
-    [],
+    [push],
   );
   // 回答の中のタスクへのリンク（#363）。アーカイブしたタスクも開ける
   const taskIds = (tasks ?? []).map((task) => task.id).join(",");
