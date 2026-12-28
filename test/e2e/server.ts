@@ -728,6 +728,7 @@ const clarificationQuestions = createClarificationQuestionExtractor(
                     options: [
                       { label: "PDF ファイル" },
                       { label: "Markdown ファイル" },
+                      { label: `${"a".repeat(100)}.zip` },
                     ],
                   },
                   { question: "いつまでに必要ですか？" },

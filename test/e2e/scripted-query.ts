@@ -705,6 +705,7 @@ export const createScriptedQuery = (
         yield* textMessage(
           [
             "1. `納品資料`は[どの形式](https://example.com/formats)で共有しますか？ `PDF` ファイル または **Markdown** ファイル から選べます。\n",
+            `${"a".repeat(100)}.zip も選べます。\n`,
             "2. いつまでに必要ですか？",
           ],
           0,

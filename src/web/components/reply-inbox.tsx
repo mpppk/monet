@@ -459,6 +459,7 @@ export function ReplyInbox({
         if (!nextOpen) closeDialog();
       }}
       title="AIからの確認事項"
+      className="max-w-2xl grid-cols-1 wrap-anywhere"
       help="＜・＞ で質問を移動し、回答した分だけをまとめて送信します。未回答の質問は残ります。回答不要な質問は「削除」、後で答える質問は「後で」を使えます。"
     >
       {current !== undefined && (
@@ -507,7 +508,10 @@ export function ReplyInbox({
             </Button>
           </div>
 
-          <fieldset key={itemKey(current)} className="flex flex-col gap-2">
+          <fieldset
+            key={itemKey(current)}
+            className="flex min-w-0 flex-col gap-2"
+          >
             <legend className="flex flex-wrap items-center gap-2 font-medium">
               <MessageCircleQuestion className="size-5 shrink-0 text-sky-600" />
               {current.question.header !== "" && (
