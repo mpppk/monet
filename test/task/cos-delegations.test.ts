@@ -276,75 +276,6 @@ test("自動委任は明示した提案だけ。停止・枠不足・古い観�
   auto.poll();
   expect(count()).toBe(1);
 });
-test("循環・保留・失敗・未完了の項目を区別し、前提を勝手に完了させない", async () => {
-  const {
-    auto,
-    add,
-    quota,
-    reason,
-    tasks,
-    task,
-    db,
-    target,
-    queue,
-    tools,
-    id,
-    service,
-  } = await automatic();
-  if (!task.environmentId) throw Error();
-  const dep = unwrap(
-    tasks.createTask({ name: "設計", environmentId: task.environmentId }),
-  );
-  quota();
-  add(dep.id);
-  await tools.propose({ ...proposal, title: "設計作業", task_id: dep.id });
-  const requestId = service.list(id).find((j) => j.taskId === dep.id)?.id;
-  if (!requestId) throw Error();
-  auto.configure(id, { kind: "add", requestId, after: task.id });
-  expect(reason()).toContain("循環");
-  auto.configure(id, { kind: "remove", requestId });
-  expect(reason()).toContain("完了待ち");
-  db.update(taskTable)
-    .set({ status: "on_hold" })
-    .where(eq(taskTable.id, dep.id))
-    .run();
-  auto.poll();
-  expect(reason()).toContain("保留");
-  expect(unwrap(tasks.getTask(dep.id)).status).toBe("on_hold");
-  db.update(taskTable)
-    .set({ status: "done" })
-    .where(eq(taskTable.id, dep.id))
-    .run();
-  db.insert(taskChecklistItems)
-    .values({ id: "step", taskId: dep.id, body: "確認", position: 0 })
-    .run();
-  expect(reason()).toContain("未完了");
-  db.update(taskChecklistItems).set({ done: true }).run();
-  db.update(chats)
-    .set({ status: "error" })
-    .where(eq(chats.id, target.id))
-    .run();
-  expect(reason()).toContain("失敗");
-  auto.poll();
-  db.update(chats).set({ status: "idle" }).where(eq(chats.id, target.id)).run();
-  auto.poll();
-  expect(unwrap(queue.list(target.id))).toHaveLength(1);
-});
-test("同時実行上限を増やしても重なる作業場所は直列にする", async () => {
-  const { auto, add, quota, reason, id, db, target, queue } = await automatic();
-  quota();
-  add();
-  db.update(chats)
-    .set({ status: "running" })
-    .where(eq(chats.id, target.id))
-    .run();
-  expect(reason()).toContain("上限");
-  auto.configure(id, { kind: "limit", limit: 2 });
-  expect(reason()).toContain("作業場所");
-  auto.poll();
-  expect(unwrap(queue.list(target.id))).toHaveLength(0);
-});
-
 test("提案に前提タスクと理由を付けられ、指定できない前提は理由を返して登録しない（#1216）", async () => {
   const { db, tools, service, id, task, other, tasks } = setup();
   const create = (name: string) =>
@@ -462,4 +393,73 @@ test("前提が未完了の理由は、自動委任の待機と同じ判定で�
   // アーカイブすると候補から外れる
   set({ archivedAt: new Date() });
   expect(unmet()).toBeUndefined();
+});
+
+test("循環・保留・失敗・未完了の項目を区別し、前提を勝手に完了させない", async () => {
+  const {
+    auto,
+    add,
+    quota,
+    reason,
+    tasks,
+    task,
+    db,
+    target,
+    queue,
+    tools,
+    id,
+    service,
+  } = await automatic();
+  if (!task.environmentId) throw Error();
+  const dep = unwrap(
+    tasks.createTask({ name: "設計", environmentId: task.environmentId }),
+  );
+  quota();
+  add(dep.id);
+  await tools.propose({ ...proposal, title: "設計作業", task_id: dep.id });
+  const requestId = service.list(id).find((j) => j.taskId === dep.id)?.id;
+  if (!requestId) throw Error();
+  auto.configure(id, { kind: "add", requestId, after: task.id });
+  expect(reason()).toContain("循環");
+  auto.configure(id, { kind: "remove", requestId });
+  expect(reason()).toContain("完了待ち");
+  db.update(taskTable)
+    .set({ status: "on_hold" })
+    .where(eq(taskTable.id, dep.id))
+    .run();
+  auto.poll();
+  expect(reason()).toContain("保留");
+  expect(unwrap(tasks.getTask(dep.id)).status).toBe("on_hold");
+  db.update(taskTable)
+    .set({ status: "done" })
+    .where(eq(taskTable.id, dep.id))
+    .run();
+  db.insert(taskChecklistItems)
+    .values({ id: "step", taskId: dep.id, body: "確認", position: 0 })
+    .run();
+  expect(reason()).toContain("未完了");
+  db.update(taskChecklistItems).set({ done: true }).run();
+  db.update(chats)
+    .set({ status: "error" })
+    .where(eq(chats.id, target.id))
+    .run();
+  expect(reason()).toContain("失敗");
+  auto.poll();
+  db.update(chats).set({ status: "idle" }).where(eq(chats.id, target.id)).run();
+  auto.poll();
+  expect(unwrap(queue.list(target.id))).toHaveLength(1);
+});
+test("同時実行上限を増やしても重なる作業場所は直列にする", async () => {
+  const { auto, add, quota, reason, id, db, target, queue } = await automatic();
+  quota();
+  add();
+  db.update(chats)
+    .set({ status: "running" })
+    .where(eq(chats.id, target.id))
+    .run();
+  expect(reason()).toContain("上限");
+  auto.configure(id, { kind: "limit", limit: 2 });
+  expect(reason()).toContain("作業場所");
+  auto.poll();
+  expect(unwrap(queue.list(target.id))).toHaveLength(0);
 });
