@@ -877,6 +877,7 @@ test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ�
     expect(auto.settings(env)).toEqual({
       limit: 1,
       worktree: false,
+      start: "confirm",
       events: true,
     });
     const id = await propose("A");
@@ -890,12 +891,14 @@ test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ�
     expect(auto.settings(env)).toEqual({
       limit: 3,
       worktree: false,
+      start: "confirm",
       events: true,
     });
     auto.saveSettings(env, { limit: 2, worktree: true, events: true });
     expect(restart().settings(env)).toEqual({
       limit: 2,
       worktree: true,
+      start: "confirm",
       events: true,
     });
     expect(waiting(id)).toMatchObject({ worktree: false });

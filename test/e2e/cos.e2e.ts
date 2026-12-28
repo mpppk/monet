@@ -1479,3 +1479,108 @@ test("タスクの状態の変更をCoSの会話に1件にまとめて記録し�
   ]);
   await expect(page.locator("[data-assistant-message]")).toHaveCount(0);
 });
+
+test("はっきり依頼した作業は確認なしで始まり、根拠を表示し、待機中なら取り消せる（#1254）", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const name = `確認なし${crypto.randomUUID().slice(0, 6)}`;
+  const post = async (path: string, json: object) => {
+    const response = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).json;
+  };
+  const env = await post("environments/create", {
+    name,
+    directories: [process.cwd()],
+  });
+  await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
+  await page
+    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+    .click();
+  const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+  const ask = async (text: string) => {
+    await box.fill(text);
+    await box.press("Enter");
+  };
+  const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+  const start = panel.getByRole("button", { name: "開始", exact: true });
+  const delegated = page.getByRole("region", { name: "委任した作業" });
+  const toggle = delegated.getByRole("button", { name: /^委任した作業 / });
+
+  // 初期値は毎回確認する。はっきり頼んでも、押すまで始まらない
+  await ask("CoSの委任テスト。確認なしで始めてください");
+  await expect(start).toHaveCount(2);
+  await expect(panel).not.toContainText("CoS が開始");
+  await expect(delegated).toHaveCount(0);
+
+  const openSettings = async () => {
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のメニュー` })
+      .click();
+    await page.getByRole("menuitem", { name: "環境の設定" }).click();
+  };
+  await openSettings();
+  const dialog = page.getByRole("dialog", { name: "環境の設定" });
+  const mode = dialog.getByRole("combobox", { name: "作業の開始" });
+  await expect(mode).toHaveValue("confirm");
+  await mode.selectOption("はっきり依頼した作業は確認なしで開始する");
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await openSettings();
+  await expect(mode).toHaveValue("requested");
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await page.getByRole("button", { name: "メッセージを追加" }).click();
+
+  // 頼んだ作業だけが、押さなくても始まる
+  await ask("CoSの委任テスト。確認なしで始めてください");
+  await expect(toggle).toContainText(/1件/, { timeout: 15000 });
+  await toggle.click();
+  await expect(delegated).toContainText(
+    "CoS が開始根拠にしたあなたの発言「確認なしで始めて」",
+  );
+  await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
+    1,
+  );
+  // 前に確認待ちだった同じ提案を始め、二重には登録しない
+  await expect(start).toHaveCount(2);
+  const note = page.locator("[data-thread-note]");
+  await expect(note).toContainText("開始（CoS が確認なしで開始）: 認証調査", {
+    timeout: 10000,
+  });
+  await expect(toggle).toContainText("回答終了 1件", { timeout: 15000 });
+
+  // 前提タスクを待つ間は理由を示し、始まる前に取り消せる
+  await post("tasks/create", { name: "設計", environmentId: env.id });
+  await ask("CoSの委任テスト。前提付き。確認なしで始めてください");
+  await expect(panel).toContainText("開始待ち · 設計 の完了待ち", {
+    timeout: 10000,
+  });
+  await expect(panel).toContainText("CoS が開始を登録");
+  await panel.getByRole("button", { name: "開始を取り消す" }).click();
+  await expect(panel).not.toContainText("CoS が開始を登録");
+  await expect(start).toHaveCount(4);
+
+  // 回答を止めると、始まる前の開始を確認待ちに戻す
+  await ask(
+    "CoSの委任テスト。一括返信。生成を続ける。確認なしで始めてください",
+  );
+  await expect(panel).toContainText(
+    "開始待ち · CoS の回答が終わるのを待っています",
+    { timeout: 10000 },
+  );
+  await page.getByRole("button", { name: "停止", exact: true }).click();
+  await expect(panel).toContainText(
+    "登録した回答が最後まで終わらなかったため、CoS が登録した開始を確認待ちに戻しました。",
+    { timeout: 10000 },
+  );
+  await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
+    1,
+  );
+});

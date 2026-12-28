@@ -10,7 +10,11 @@ export const SENDER_PART = "data-sender";
 
 export type MessageSender =
   /** 利用者が画面から送った。 */
-  | { by: "user" }
+  | {
+      by: "user";
+      /** 本文に利用者以外が書いた文も入るとき、利用者が書いた部分（#1254）。無ければ本文の全部。 */
+      words?: string[];
+    }
   /** 環境の CoS の会話（chatId）の AI が送った。 */
   | { by: "cos"; chatId: string }
   /** 担当やタスクの状況が変わったことを、monet が CoS の会話に知らせた（#1244）。 */
@@ -28,10 +32,18 @@ export const isSenderPart = (part: unknown): boolean =>
 
 const read = (part: unknown): MessageSender | undefined => {
   const data = (part as Part).data as
-    | { by?: unknown; chatId?: unknown; targets?: unknown }
+    | { by?: unknown; chatId?: unknown; words?: unknown; targets?: unknown }
     | null
     | undefined;
-  if (data?.by === "user") return { by: "user" };
+  if (data?.by === "user")
+    return data.words === undefined
+      ? { by: "user" }
+      : {
+          by: "user",
+          words: Array.isArray(data.words)
+            ? data.words.filter((word) => typeof word === "string")
+            : [],
+        };
   if (data?.by === "event")
     return {
       by: "event",
