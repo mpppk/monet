@@ -40,12 +40,12 @@ const cosEvent = z.object({
 });
 export type CosEvent = z.infer<typeof cosEvent>;
 
-/** 1 日 1 回の報告で伝えた、タスクごとの値と、そのときまでに変わった回数（cos-daily.ts）。 */
+/** 1 日 1 回の報告で伝えた、タスクごとの値と、そのときの最後の変更の ID（cos-daily.ts）。 */
 const dailyTold = z.record(
   z.string(),
   z.record(
     z.string(),
-    z.object({ value: z.string().nullable(), count: z.number() }),
+    z.object({ value: z.string().nullable(), rev: z.string().optional() }),
   ),
 );
 export type DailyTold = z.infer<typeof dailyTold>;
@@ -53,6 +53,8 @@ export type DailyTold = z.infer<typeof dailyTold>;
 const inflight = z.object({
   messageId: z.string(),
   events: z.array(cosEvent),
+  /** イベントを送ったときの、1 日 1 回の報告の材料。答えている間の変化を見分ける。 */
+  seen: dailyTold.optional(),
   /** 1 日 1 回の報告（#1261）のとき。 */
   daily: z.object({ told: dailyTold, retries: z.number() }).optional(),
 });

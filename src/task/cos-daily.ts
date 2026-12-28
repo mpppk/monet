@@ -73,8 +73,8 @@ const taskChange = z.object({
         before: z.string().nullable(),
         /** 最新の値。利用者の変更と、報告がオフの間の変更は含まない。 */
         after: z.string().nullable(),
-        /** 変わった回数。報告の途中に変わったことを見分ける。 */
-        count: z.number(),
+        /** 最後の変更の ID。使い回さず、報告のあとに変わったことを見分ける。 */
+        rev: z.string(),
       }),
     )
     .default({}),
@@ -152,7 +152,7 @@ export const recordDailyChange = (
           change.fields[field] = {
             before: late || !saved ? before[field] : saved.before,
             after: late ? saved.after : after[field],
-            count: (saved?.count ?? 0) + 1,
+            rev: crypto.randomUUID(),
           };
           if (change.told && !change.told.later.includes(field))
             change.told.later.push(field);
@@ -304,6 +304,36 @@ const describeTask = (
   ].join("\n");
 };
 
+const valuesOf = (
+  task: TaskRow,
+  change: TaskChange | undefined,
+): DailyTold[string] =>
+  Object.fromEntries(
+    FIELDS.map((field) => [
+      field,
+      { value: task[field], rev: change?.fields[field]?.rev },
+    ]),
+  );
+
+/** 担当の状況の自動の報告を送るときの、対象のタスクの値。 */
+export const seenByEvents = (db: Db, events: readonly CosEvent[]): DailyTold =>
+  Object.fromEntries(
+    events.flatMap(({ taskId }) => {
+      const task = db.select().from(tasks).where(eq(tasks.id, taskId)).get();
+      return task ? [[taskId, valuesOf(task, readChange(db, taskId))]] : [];
+    }),
+  );
+
+/** 報告した環境に今もあるタスクの記録。移ったタスクの分は、移った先の報告に残す。 */
+const readChangeIn = (db: Db, env: string, taskId: string) =>
+  db
+    .select({ env: tasks.environmentId })
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .get()?.env === env
+    ? readChange(db, taskId)
+    : undefined;
+
 /** 環境の報告に載せる変化と、伝えたことになる値。変化が無ければ undefined。 */
 export const dailyReportOf = (
   db: Db,
@@ -328,30 +358,22 @@ export const dailyReportOf = (
       )
       .join("\n"),
     told: Object.fromEntries(
-      items.map(({ change, task }) => [
-        task.id,
-        Object.fromEntries(
-          FIELDS.map((field) => [
-            field,
-            { value: task[field], count: change.fields[field]?.count ?? 0 },
-          ]),
-        ),
-      ]),
+      items.map(({ change, task }) => [task.id, valuesOf(task, change)]),
     ),
   };
 };
 
 /** 報告が終わった。伝えた値を、次の報告の「前回の報告時の値」にする。 */
-export const finishDailyReport = (db: Db, told: DailyTold) => {
+export const finishDailyReport = (db: Db, env: string, told: DailyTold) => {
   for (const [taskId, values] of Object.entries(told)) {
-    const change = readChange(db, taskId);
+    const change = readChangeIn(db, env, taskId);
     if (change === undefined) continue;
     const fields: TaskChange["fields"] = {};
     for (const field of FIELDS) {
       const saved = change.fields[field];
       const value = values[field];
       // 報告の途中に変わった項目だけを、次の報告に残す
-      if (saved && value && saved.count !== value.count)
+      if (saved && value && saved.rev !== value.rev)
         fields[field] = { ...saved, before: value.value };
     }
     saveChange(db, taskId, { created: false, fields });
@@ -366,16 +388,21 @@ export const markToldByEvents = (
   db: Db,
   env: string,
   events: readonly CosEvent[],
+  seen: DailyTold,
   now: number,
 ) => {
   for (const taskId of new Set(events.map((event) => event.taskId))) {
-    const change = readChange(db, taskId);
+    const change = readChangeIn(db, env, taskId);
     if (change === undefined) continue;
+    const later = FIELDS.filter(
+      (field) => change.fields[field]?.rev !== seen[taskId]?.[field]?.rev,
+    );
     if (
+      !later.includes("status") &&
       change.fields.status?.after === "needs_review" &&
       events.some((event) => event.kind === "review" && event.taskId === taskId)
     )
       delete change.fields.status;
-    saveChange(db, taskId, { ...change, told: { env, at: now, later: [] } });
+    saveChange(db, taskId, { ...change, told: { env, at: now, later } });
   }
 };

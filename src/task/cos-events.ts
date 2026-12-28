@@ -41,6 +41,7 @@ import {
   isSameLocalDay,
   markToldByEvents,
   readCosDailyReport,
+  seenByEvents,
   startDailyRun,
 } from "./cos-daily.ts";
 import {
@@ -553,6 +554,7 @@ export const createCosEvents = (deps: {
       state.inflight = {
         messageId: message.id,
         events: events ?? [],
+        ...(events === undefined ? {} : { seen: seenByEvents(tx, events) }),
         ...(daily === undefined ? {} : { daily: daily.daily }),
       };
       state.unfinished = null;
@@ -562,8 +564,8 @@ export const createCosEvents = (deps: {
   type Inflight = NonNullable<CosEventState["inflight"]>;
   /** 報告が最後まで終わった。伝えた分を、次の 1 日 1 回の報告で繰り返さない。 */
   const markReported = (env: string, inflight: Inflight, tx: Db) => {
-    if (inflight.daily) finishDailyReport(tx, inflight.daily.told);
-    markToldByEvents(tx, env, inflight.events, now());
+    if (inflight.daily) finishDailyReport(tx, env, inflight.daily.told);
+    markToldByEvents(tx, env, inflight.events, inflight.seen ?? {}, now());
   };
   /** 途切れた 1 日 1 回の報告を送り直す。回数を超えた分は、記録に残っているので次の日に報告する。 */
   const retryDaily = (
