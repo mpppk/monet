@@ -4120,6 +4120,7 @@ export const ChatView = ({
     busy ||
     liveChat.status === "running" ||
     liveChat.status === "awaiting_approval";
+  const usesWorktree = liveChat.cwd.includes(".monet-worktree-");
   const usesClaudeCode = agent === "claude-code";
   const sessionSync = useSessionSync(
     api,
@@ -5182,55 +5183,64 @@ export const ChatView = ({
             onSendNow={sendNow}
             onStop={onStop}
           />
-          <div className="mx-auto mt-1.5 flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
-            {liveChat.cwd.includes(".monet-worktree-") && (
-              <CosWorktree
-                key={chat.id}
-                api={api}
-                chatId={chat.id}
-                busy={chatBusy}
-              />
-            )}
-            {liveChat.taskId === null && !isCos(liveChat) ? (
-              <ThreadDirectoriesPopover
-                api={api}
-                chat={liveChat}
-                environment={environment}
-                onChange={onChatChange}
-                onOpenWikiPage={
-                  onOpenWikiPane === undefined
-                    ? undefined
-                    : (pageId) =>
-                        onOpenWikiPane(null, pageId, { chatId: chat.id })
-                }
-              />
-            ) : environment !== undefined ? (
-              <EnvironmentPopover
-                environment={environment}
-                cwd={cwd ?? chat.cwd}
-                taskDirectories={task?.additionalDirectories}
-                onEditTask={
-                  task === undefined || onEditTaskSettings === undefined
-                    ? undefined
-                    : () => onEditTaskSettings(task.id)
-                }
-                onEdit={
-                  onEditEnvironment === undefined
-                    ? undefined
-                    : () => onEditEnvironment(environment.id)
-                }
-              />
-            ) : cwd === undefined || cwd === "" ? (
-              <span />
-            ) : (
-              <span
-                className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs"
-                title={cwd}
-              >
-                <Folder className="size-3.5 shrink-0" aria-hidden />
-                <span className="truncate">{folderName(cwd)}</span>
-              </span>
-            )}
+          <div className="relative mx-auto mt-1.5 flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
+            {/* worktree を使うスレッドでは、環境名とブランチ名を 1 つのまとまりにして、ブランチ名から縮める */}
+            <div
+              className={
+                usesWorktree
+                  ? "flex min-w-0 flex-1 basis-48 items-center gap-x-3"
+                  : "contents"
+              }
+            >
+              {liveChat.taskId === null && !isCos(liveChat) ? (
+                <ThreadDirectoriesPopover
+                  api={api}
+                  chat={liveChat}
+                  environment={environment}
+                  onChange={onChatChange}
+                  onOpenWikiPage={
+                    onOpenWikiPane === undefined
+                      ? undefined
+                      : (pageId) =>
+                          onOpenWikiPane(null, pageId, { chatId: chat.id })
+                  }
+                />
+              ) : environment !== undefined ? (
+                <EnvironmentPopover
+                  environment={environment}
+                  cwd={cwd ?? chat.cwd}
+                  taskDirectories={task?.additionalDirectories}
+                  onEditTask={
+                    task === undefined || onEditTaskSettings === undefined
+                      ? undefined
+                      : () => onEditTaskSettings(task.id)
+                  }
+                  onEdit={
+                    onEditEnvironment === undefined
+                      ? undefined
+                      : () => onEditEnvironment(environment.id)
+                  }
+                />
+              ) : cwd === undefined || cwd === "" ? (
+                <span />
+              ) : (
+                <span
+                  className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs"
+                  title={cwd}
+                >
+                  <Folder className="size-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">{folderName(cwd)}</span>
+                </span>
+              )}
+              {usesWorktree && (
+                <CosWorktree
+                  key={chat.id}
+                  api={api}
+                  chatId={chat.id}
+                  busy={chatBusy}
+                />
+              )}
+            </div>
             <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
               {showRateLimit && !gemini && (
                 <RateLimitBadge
