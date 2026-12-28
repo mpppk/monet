@@ -46,6 +46,11 @@ import { createTaskToolServers } from "../../src/task/chat-tools.ts";
 import { startsRequested } from "../../src/task/cos-auto-entries.ts";
 import { discardAnswers } from "../../src/task/cos-delegations.ts";
 import {
+  type COS_EVENT_TIMING,
+  type CosEvents,
+  createCosEvents,
+} from "../../src/task/cos-events.ts";
+import {
   createCosMessageHold,
   createCosToolGate,
 } from "../../src/task/cos-tools.ts";
@@ -153,6 +158,8 @@ export const createTestContext = (
     shouldSuggestPreventIdleSleep?: () => boolean;
     /** streamText のエラーログ出力（#848）。 */
     onStreamError?: (error: unknown) => void;
+    /** 担当の状況で CoS を起動する（#1244）。待ち時間などをここで縮める。 */
+    cosEvents?: Partial<typeof COS_EVENT_TIMING>;
   } = {},
 ) => {
   const opened = openDatabase(options.databasePath ?? ":memory:");
@@ -178,6 +185,7 @@ export const createTestContext = (
     rateLimits.save(normalizeRateLimit(info, Date.now()));
   };
   let queueDispatcher: QueueDispatcher | undefined;
+  let cosEvents: CosEvents | undefined;
   const registry = new RunnerRegistry({
     maxConcurrent: options.maxConcurrent,
   });
@@ -186,6 +194,7 @@ export const createTestContext = (
     onPendingChange: (chatId, count) => {
       chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
       presence.onApprovalCount(chatId, count);
+      cosEvents?.onPendingChange(chatId);
     },
   });
   const query: QueryFunction =
@@ -306,8 +315,12 @@ export const createTestContext = (
       const directories = environments.directoriesOfTask(taskId);
       return Result.isSuccess(directories) ? directories.value : undefined;
     },
+    onRunnerStart: (chatId) => cosEvents?.onRunnerStart(chatId),
+    onSteer: (chatId, sender) => cosEvents?.onSteer(chatId, sender),
+    onRestart: (chatId) => cosEvents?.onRestart(chatId),
     onRunnerFinish: (chatId, outcome) => {
-      queueDispatcher?.onRunnerFinish(chatId, outcome);
+      const reported = cosEvents?.onRunnerFinish(chatId, outcome);
+      queueDispatcher?.onRunnerFinish(chatId, reported ? "success" : outcome);
     },
     ...(options.onAnswerSaved === undefined
       ? {}
@@ -337,6 +350,14 @@ export const createTestContext = (
           },
         }),
   });
+  if (options.cosEvents !== undefined)
+    cosEvents = createCosEvents({
+      db: opened.value.db,
+      registry,
+      approvals,
+      send: chatService.send,
+      timing: options.cosEvents,
+    });
   queueDispatcher = createQueueDispatcher({
     queue,
     registry,
@@ -522,6 +543,7 @@ export const createTestContext = (
     registry,
     chatService,
     approvals,
+    cosEvents,
     sessions,
     sqlite: opened.value.sqlite,
     db: opened.value.db,

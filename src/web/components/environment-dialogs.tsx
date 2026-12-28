@@ -248,6 +248,7 @@ const INITIAL_COS_SETTINGS: CosSettings = {
   limit: 1,
   worktree: false,
   start: "confirm",
+  events: true,
 };
 
 /** 環境を作る・変えるダイアログ。 */
@@ -405,7 +406,7 @@ const EnvironmentFormDialog = ({
           />
         </details>
         <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-sm">
-          <legend className="mb-1 font-medium">CoS からの委任</legend>
+          <legend className="mb-1 font-medium">CoS の委任と報告</legend>
           <div className="flex min-w-0 items-center gap-1.5">
             <label className="flex min-w-0 flex-wrap items-center gap-2">
               作業の開始
@@ -480,6 +481,28 @@ const EnvironmentFormDialog = ({
               を使う担当は、専用のディレクトリとブランチで並行して作業できます。先頭のディレクトリが
               Git
               のリポジトリでなければ使えません。既存の担当への追加の依頼は、今の作業場所のまま続けます。
+            </HelpTooltip>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={cosSettings.events}
+                onChange={(event) =>
+                  setCosSettings({
+                    ...cosSettings,
+                    events: event.target.checked,
+                  })
+                }
+              />
+              担当の状況が変わったら自動で報告
+            </label>
+            <HelpTooltip label="自動の報告">
+              CoS
+              から依頼した担当の回答の終了・質問・承認待ち・エラーと、利用者以外の操作による「要確認」への変更を、CoS
+              の AI
+              が確かめて報告します。続けて起きた分は1回にまとめ、1時間に6回までです。読み取りと提案だけを行い、タスクの変更や担当への送信はしません。オフにすると、AI
+              を起動せずに記録だけを残します。
             </HelpTooltip>
           </div>
         </fieldset>

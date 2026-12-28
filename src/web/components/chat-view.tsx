@@ -2,6 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { DynamicToolUIPart } from "ai";
 import {
+  Bell,
   BookOpen,
   Check,
   ChevronRight,
@@ -590,6 +591,12 @@ const UserMessage = ({
           <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
             <Send className="size-3 shrink-0" aria-hidden />
             CoS から届いたメッセージ
+          </div>
+        )}
+        {senderOf(message.parts)?.by === "event" && (
+          <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+            <Bell className="size-3 shrink-0" aria-hidden />
+            monet からの自動の知らせ
           </div>
         )}
         {text !== "" && (

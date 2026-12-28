@@ -254,6 +254,8 @@ export const createApprovalBroker = (
         emit: (chunk: ApprovalChunk) => void,
         workspace: Workspace,
         capabilities: () => readonly string[] = () => [],
+        /** 承認を待てない回答（#1244）で、待たずに返す理由。 */
+        noWait?: string,
       ): CanUseTool =>
       (toolName, input, context) => {
         // 承認で足したディレクトリも、会話が読めるディレクトリに含める（#513）
@@ -298,6 +300,8 @@ export const createApprovalBroker = (
             message: ABORTED_MESSAGE,
           });
         }
+        if (noWait !== undefined)
+          return Promise.resolve({ behavior: "deny", message: noWait });
         const approvalId = crypto.randomUUID();
         const detail = options.describe?.(toolName, input, chatId);
         const data: ApprovalData = {

@@ -83,7 +83,7 @@ function setup(start: "confirm" | "requested" = "requested") {
     }),
   );
   const auto = createCosAuto(db, service, context.preferences, limits, "/tmp");
-  auto.saveSettings(env.id, { limit: 4, worktree: false, start });
+  auto.saveSettings(env.id, { limit: 4, worktree: false, start, events: true });
   const setStatus = (status: "idle" | "running") =>
     db.update(chatTable).set({ status }).where(eq(chatTable.id, id)).run();
   /** 質問を足して、CoS の回答を始めた状態にする。 */
@@ -220,18 +220,24 @@ test("設定が無効な環境では、CoS への指示とツールの説明を�
   expect(cosInstructions("追加")).toBe(cosInstructions("追加", false));
   expect(cosInstructions()).toContain("利用者が推奨アクションで開始します。");
   expect(cosInstructions()).not.toContain("start_quote");
-  auto.saveSettings(env.id, { limit: 1, worktree: false, start: "requested" });
+  auto.saveSettings(env.id, {
+    limit: 1,
+    worktree: false,
+    start: "requested",
+    events: true,
+  });
   expect(description()).toContain("start_quote");
   expect(cosInstructions("", true)).toContain("start_quote");
   expect(cosInstructions("", true)).not.toContain(
     "利用者が推奨アクションで開始します。",
   );
   // start を送らない古い画面から保存しても、設定を変えない
-  auto.saveSettings(env.id, { limit: 2, worktree: true });
+  auto.saveSettings(env.id, { limit: 2, worktree: true, events: true });
   expect(auto.settings(env.id)).toEqual({
     limit: 2,
     worktree: true,
     start: "requested",
+    events: true,
   });
 });
 
@@ -242,6 +248,8 @@ test("利用者が画面から送ったメッセージ以外では開始でき�
     // ルーティンや、別の会話の AI がツールで送ったもの（印が無い）
     ask([text(ASK)]),
     ask(withSender([text(ASK)], { by: "cos", chatId: id })),
+    // 担当の状況が変わったことを、monet が自動で知らせたもの（#1244）
+    ask(withSender([text(ASK)], { by: "event", targets: [] })),
     // 生成中に、利用者以外のメッセージが差し込まれた
     { ...ask(), mixed: () => true },
     // おすすめの操作から送った、AI が書いた文面
@@ -409,6 +417,7 @@ test("回答の停止・失敗・中断と設定の無効化で、始まる前�
         c.answer();
         c.auto.saveSettings(c.env.id, {
           limit: 4,
+          events: true,
           worktree: false,
           start: "confirm",
         });
@@ -432,6 +441,7 @@ test("回答の停止・失敗・中断と設定の無効化で、始まる前�
     expect(context.notes()[0]).toContain("確認待ちに戻した: 認証調査");
     // 設定を戻しても、古い根拠では始めない
     context.auto.saveSettings(context.env.id, {
+      events: true,
       limit: 4,
       worktree: false,
       start: "requested",

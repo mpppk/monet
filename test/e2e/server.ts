@@ -47,6 +47,7 @@ import {
   createCosDelegations,
   discardAnswers,
 } from "../../src/task/cos-delegations.ts";
+import { createCosEvents } from "../../src/task/cos-events.ts";
 import {
   createCosMessageHold,
   createCosToolGate,
@@ -355,6 +356,7 @@ const approvals = createApprovalBroker({
     } catch {
       console.warn("返事待ちを更新できませんでした");
     }
+    cosEvents.onPendingChange(chatId);
   },
   describe: describeTaskToolApproval({
     tasks,
@@ -567,8 +569,15 @@ const chatService = createChatService({
     const directories = tasks.additionalDirectoriesOf(taskId);
     return Result.isSuccess(directories) ? directories.value : [];
   },
+  onRunnerStart: (chatId) => cosEvents.onRunnerStart(chatId),
+  onSteer: (chatId, sender) => cosEvents.onSteer(chatId, sender),
   onRunnerFinish: (chatId, outcome, automatic) => {
-    queueDispatcher?.onRunnerFinish(chatId, automatic ? "success" : outcome);
+    const reported =
+      automatic !== true && cosEvents.onRunnerFinish(chatId, outcome);
+    queueDispatcher?.onRunnerFinish(
+      chatId,
+      automatic || reported ? "success" : outcome,
+    );
     if (automatic) return;
     if (outcome === "success") {
       void replyInbox
@@ -926,6 +935,15 @@ const cosAuto = createCosAuto(
   "/e2e",
 );
 setInterval(cosAuto.poll, 1000).unref();
+// 担当の状況で CoS を起動する（#1244）。ほかのテストの会話に割り込まないよう、使うテストのサーバだけで動かす
+const cosEvents = createCosEvents({
+  db: opened.value.db,
+  registry,
+  approvals,
+  send: chatService.send,
+  timing: { quietMs: 1500 },
+});
+if (process.env.E2E_COS_EVENTS === "1") cosEvents.begin();
 const started = startServer({
   // Slack のアイコン（#297）。E2E では Slack に取りに行かず、テスト用の画像を返す
   slackIcon: createSlackIconCache({

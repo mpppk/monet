@@ -1324,6 +1324,62 @@ const fromUser = <P>(
   parts: readonly P[],
 ): P[] => (isCos(chat) ? withSender(parts, { by: "user" }) : [...parts]);
 
+/**
+ * 担当の状況の知らせで始まった回答（#1244）の生成中に届いた送信。画面がまだ生成中と気づく前に送ることがある。
+ * 断らずに予約し、今の回答のあとに独立した回答として始まるのを待つ。接続が切れても予約は残る。
+ */
+const sendAfterEventTurn = async (
+  context: RouterContext,
+  chat: ChatRow,
+  input: { message: { id: string; parts: unknown[] } } & Partial<
+    Pick<ChatRow, "model" | "effort" | "fastMode">
+  >,
+  signal: AbortSignal | undefined,
+) => {
+  const { id } = input.message;
+  const { model, effort, fastMode } = input;
+  await unwrapForOrpc(
+    context.chats.updateChat(chat.id, {
+      ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
+      ...(fastMode === undefined ? {} : { fastMode }),
+    }),
+    ERROR_CODES,
+  );
+  await unwrapForOrpc(
+    context.queue.add({
+      id,
+      chatId: chat.id,
+      parts: fromUser(chat, input.message.parts),
+    }),
+    ERROR_CODES,
+  );
+  context.queueDispatcher.dispatch(chat.id);
+  while (signal?.aborted !== true) {
+    const sent = await unwrapForOrpc(
+      context.queue.isSent(chat.id, id),
+      ERROR_CODES,
+    );
+    const runner = context.chatService.reconnect(chat.id);
+    // すぐに答え終えていれば、流すものは無い（回答は会話に保存されている）
+    if (sent) return runner ?? { subscribe: async function* () {} };
+    const waiting = await unwrapForOrpc(
+      context.queue.list(chat.id),
+      ERROR_CODES,
+    );
+    const paused = await unwrapForOrpc(
+      context.queue.isPaused(chat.id),
+      ERROR_CODES,
+    );
+    if (paused || !waiting.some((item) => item.id === id)) break;
+    await Bun.sleep(50);
+  }
+  throw new ORPCError("CONFLICT", {
+    message:
+      "CoS の自動の報告と重なったため、メッセージを予約として受け付けました。予約の一覧か会話で確かめてください。",
+  });
+};
+
 const userMessage = z.object({
   id: z.string().min(1),
   role: z.literal("user"),
@@ -5430,6 +5486,11 @@ export const router = {
           context.chats.getChatRow(input.chatId),
           ERROR_CODES,
         );
+        if (context.chatService.isEventTurn(chat.id))
+          return subscribe(
+            await sendAfterEventTurn(context, chat, input, signal),
+            signal,
+          );
         // 失敗（存在しない会話・生成中など）は、ストリームを返す前に呼び出しのエラーにする
         const runner = await unwrapForOrpc(
           context.chatService.send({
