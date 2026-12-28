@@ -29,6 +29,8 @@ export const TASK_TOOL_NAMES = {
   addChecklistItems: toolName("add_checklist_items"),
   /** チェック項目のチェック・本文の変更（#501）。 */
   updateChecklistItem: toolName("update_checklist_item"),
+  /** チェック項目の削除（CoS だけ。#1237）。 */
+  removeChecklistItem: toolName("remove_checklist_item"),
   archiveTask: toolName("archive_task"),
   createRoutine: toolName("create_routine"),
   updateRoutine: toolName("update_routine"),
@@ -106,6 +108,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "タスク: チェック項目を追加";
     case TASK_TOOL_NAMES.updateChecklistItem:
       return "タスク: チェック項目を更新";
+    case TASK_TOOL_NAMES.removeChecklistItem:
+      return "タスク: チェック項目を削除";
     case TASK_TOOL_NAMES.archiveTask:
       return "タスク: アーカイブ";
     case TASK_TOOL_NAMES.createRoutine:

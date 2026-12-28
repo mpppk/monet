@@ -4,6 +4,8 @@ import * as z from "zod";
 import type { AgentStatuses } from "../agents/status.ts";
 import { resolveAgentDefaults } from "../chat/agent-defaults.ts";
 import type { ChatService } from "../chat/chat-service.ts";
+import { isCos } from "../chat/cos.ts";
+import { withSender } from "../chat/message-sender.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
 import type { EnvironmentRepository } from "../db/environment-repository.ts";
 import type { Db } from "../db/index.ts";
@@ -30,7 +32,13 @@ export const threadStart = z.object({
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
 });
 export const threadSend = z.object({ ...threadTarget, prompt });
-const requestSchema = z.union([threadSend.strict(), threadStart.strict()]);
+/** CoS からの直接の送信（#1237）。cos_chat_id はツールの入力には出さず、サーバが付ける。 */
+const cosSend = threadSend.extend({ cos_chat_id: z.string().min(1) });
+const requestSchema = z.union([
+  threadSend.strict(),
+  cosSend.strict(),
+  threadStart.strict(),
+]);
 type Request = z.infer<typeof requestSchema>;
 type Answer = NonNullable<typeof threadRequests.$inferSelect.result>;
 type Submit = (input: Request, worktree?: string) => Answer;
@@ -86,11 +94,24 @@ export const createThreadSubmit =
       const chat = findThread(chats, input);
       if (!chat || chat.archivedAt || chat.branchArchivedAt)
         return { error: "送信できる会話が見つかりません。" };
-      const added = queue.add({
-        chatId: chat.id,
-        id: message.id,
-        parts: message.parts,
-      });
+      let parts: unknown[] = message.parts;
+      if ("cos_chat_id" in input) {
+        // 依頼を受け付けてから送るまでの間に、所属が変わっていることがある
+        const cos = chats.getChatRow(input.cos_chat_id);
+        const task =
+          chat.taskId === null ? undefined : tasks.getTask(chat.taskId);
+        if (
+          Result.isFailure(cos) ||
+          !isCos(cos.value) ||
+          task === undefined ||
+          Result.isFailure(task) ||
+          task.value.archivedAt !== null ||
+          task.value.environmentId !== cos.value.environmentId
+        )
+          return { error: "送信できる会話が見つかりません。" };
+        parts = withSender(parts, { by: "cos", chatId: cos.value.id });
+      }
+      const added = queue.add({ chatId: chat.id, id: message.id, parts });
       if (Result.isFailure(added)) return { error: added.error.message };
       dispatch(chat.id);
       const items = queue.list(chat.id);

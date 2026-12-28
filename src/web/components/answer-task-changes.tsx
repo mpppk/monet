@@ -151,7 +151,11 @@ const ChangeText = ({
       detail = (
         <>
           のチェック項目「{change.name}」を
-          {change.action === "add" ? "追加" : "更新"}
+          {change.action === "add"
+            ? "追加"
+            : change.action === "remove"
+              ? "削除"
+              : "更新"}
         </>
       );
       break;

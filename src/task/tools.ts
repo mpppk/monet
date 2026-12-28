@@ -76,6 +76,7 @@ type Deps = {
     | "listChecklistItems"
     | "addChecklistItems"
     | "updateChecklistItem"
+    | "deleteChecklistItem"
   >;
   /** 今の日時（テスト用）。 */
   now?: () => Date;
@@ -375,6 +376,30 @@ export const createTaskToolHandlers = (
         ),
       );
     },
+
+    /** チェック項目を消す（CoS から。#1237）。足し直せるよう、消した本文を返す。 */
+    removeChecklistItem: (input: {
+      id: string;
+    }): Result.Result<string, TaskToolError> =>
+      Result.pipe(
+        Result.do(),
+        Result.bind("task", () => tasks.getTask(taskId)),
+        Result.bind("item", () => checklistItemOf(input.id)),
+        Result.andThen(({ task, item }) =>
+          Result.pipe(
+            tasks.deleteChecklistItem(item.id),
+            Result.inspect((removed) =>
+              recordChange?.({
+                kind: "checklist",
+                action: "remove",
+                task: taskRef(task),
+                name: removed.body,
+              }),
+            ),
+          ),
+        ),
+        Result.map((removed) => `チェック項目を消しました: ${removed.body}`),
+      ),
 
     updateTask: (input: {
       task_id?: string | undefined;

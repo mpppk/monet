@@ -21,7 +21,12 @@ export const monetMcpServer = (
   options: {
     argv?: readonly string[];
     execPath?: string;
-    taskThreads?: { chatId: string; origin: string };
+    taskThreads?: {
+      chatId: string;
+      origin: string;
+      /** この回答の質問（CoS の変更系のツールを使えるかを決める。#1237）。 */
+      questionId?: string | undefined;
+    };
   } = {},
 ): StdioMcpServer => {
   const argv = options.argv ?? process.argv;
@@ -43,6 +48,12 @@ export const monetMcpServer = (
         : {
             MONET_TASK_THREADS_CHAT_ID: options.taskThreads.chatId,
             MONET_TASK_THREADS_ORIGIN: options.taskThreads.origin,
+            ...(options.taskThreads.questionId === undefined
+              ? {}
+              : {
+                  MONET_TASK_THREADS_QUESTION_ID:
+                    options.taskThreads.questionId,
+                }),
           }),
     },
   };

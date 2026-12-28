@@ -934,3 +934,92 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
   expect(await sentCount()).toBe(0);
   await expect(auth.getByText(/自動委任 ·/)).toHaveCount(0);
 });
+
+test("CoSに頼むと、承認してから同じ環境のタスクを変え、担当へ直接返答を送る（#1237）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const call = async <T>(path: string, json: object) => {
+    const result = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(result.ok(), await result.text()).toBe(true);
+    return ((await result.json()) as { json: T }).json;
+  };
+  const suffix = crypto.randomUUID().slice(0, 6);
+  const [own, other] = await Promise.all(
+    [`操作${suffix}`, `別の環境${suffix}`].map(async (name) => {
+      const env = await call<{ id: string }>("environments/create", {
+        name,
+        directories: [process.cwd()],
+      });
+      const task = await call<{ id: string }>("tasks/create", {
+        name: `認証を直す（${name}）`,
+        environmentId: env.id,
+      });
+      const chat = await call<{ id: string }>("chats/create", {
+        taskId: task.id,
+      });
+      return { name, task, chat };
+    }),
+  );
+  if (!own || !other) throw Error("setup");
+  await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name: own.name, exact: true }).hover();
+  await page
+    .getByRole("button", { name: `環境「${own.name}」のCoSを開く` })
+    .click();
+  await expect(page).toHaveURL(/\/c\/cos-/);
+  const cosUrl = page.url();
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  const send = async (...calls: [string, object][]) => {
+    const add = main.getByRole("button", { name: "メッセージを追加" });
+    if (await add.isVisible().catch(() => false)) await add.click();
+    const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+    await box.fill(`CoSの操作テスト ${JSON.stringify(calls)}`);
+    await box.press("Enter");
+  };
+  const card = main.getByRole("region", { name: "ツール実行の承認" });
+  const answers = main.getByText(/^操作しました。/);
+  const statusOf = async (id: string) =>
+    (await call<{ id: string; status: string }[]>("tasks/list", {})).find(
+      (task) => task.id === id,
+    )?.status;
+
+  // 普通のスレッドと同じように、承認するまで変えない
+  await send(["update_task", { task_id: own.task.id, status: "done" }]);
+  await expect(card).toBeVisible();
+  expect(await statusOf(own.task.id)).toBe("not_started");
+  await card.getByRole("button", { name: "許可", exact: true }).click();
+  await expect(answers).toHaveCount(1);
+  expect(await statusOf(own.task.id)).toBe("done");
+
+  // 別の環境のものは、承認も求めずに断る
+  await send(
+    ["update_task", { task_id: other.task.id, status: "done" }],
+    ["send_to_thread", { chat_id: other.chat.id, prompt: "漏れる" }],
+  );
+  await expect(answers).toHaveCount(2);
+  await expect(answers.last()).toContainText("この環境に見つかりません");
+  await expect(answers.last()).not.toContainText(other.name);
+  expect(await statusOf(other.task.id)).toBe("not_started");
+
+  await send([
+    "send_to_thread",
+    { chat_id: own.chat.id, prompt: "マージしてください" },
+  ]);
+  await expect(card).toContainText("マージしてください");
+  await expect(card).toContainText(`認証を直す（${own.name}）`);
+  await card.getByRole("button", { name: "許可", exact: true }).click();
+  await expect(answers).toHaveCount(3);
+
+  // 担当の側では CoS から届いたと分かり、CoS の会話には送った内容が残る
+  await page.goto(`/c/${own.chat.id}`);
+  await expect(main.getByText("CoS から届いたメッセージ")).toBeVisible();
+  await expect(main.getByText("マージしてください").first()).toBeVisible();
+  await page.goto(`/c/${other.chat.id}`);
+  await expect(page.getByText("漏れる")).toHaveCount(0);
+  await page.goto(cosUrl);
+  await expect(main.getByText(/マージしてください/).first()).toBeVisible();
+});

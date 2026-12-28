@@ -1,5 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { z } from "zod";
+import { isCos } from "../chat/cos.ts";
+import { withSender } from "../chat/message-sender.ts";
 import type { RouterContext } from "../router.ts";
 
 export const replyInput = z.object({
@@ -92,7 +94,10 @@ export function answerReply(
   const added = context.queue.add({
     id: queueId,
     chatId: input.chatId,
-    parts: [{ type: "text", text }],
+    // 返事待ちの画面で利用者が答えたもの（#1237）
+    parts: isCos(found.value.chat)
+      ? withSender<unknown>([{ type: "text", text }], { by: "user" })
+      : [{ type: "text", text }],
   });
   if (Result.isFailure(added)) {
     return { error: "予約できませんでした。もう一度お試しください。" };

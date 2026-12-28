@@ -1,0 +1,432 @@
+/**
+ * CoS の会話に渡すツール（#1237）。Claude Code（in-process）と、Codex・GitHub Copilot（`monet mcp`）で
+ * 同じ定義を使う。タスクの操作は普通のスレッド・ルーティンと同じ処理を呼び、ここでは次だけを足す。
+ *
+ * - 対象のタスク・会話が CoS と同じ環境にあることを、呼び出しのたびに確かめる
+ * - 利用者が画面から送った質問で始まった回答でだけ、変更・送信できる
+ */
+import { Result } from "@praha/byethrow";
+import { and, eq } from "drizzle-orm";
+import * as z from "zod";
+import type { TurnOrigin } from "../chat/chat-service.ts";
+import { isUserTurn } from "../chat/user-turn.ts";
+import type { Db } from "../db/index.ts";
+import { chats, tasks } from "../db/schema.ts";
+import {
+  createTaskFields,
+  toCallToolResult,
+  updateTaskFields,
+} from "../mcp/desktop-server.ts";
+import {
+  createDesktopToolHandlers,
+  type DesktopToolDeps,
+} from "../mcp/desktop-tools.ts";
+import {
+  COS_TASKS_DESCRIPTION,
+  cosTools,
+  destination,
+  PROPOSE_WORK_DESCRIPTION,
+  proposeSchema,
+  scopeSchema,
+  sourceOf,
+} from "./cos-delegations.ts";
+import type { ThreadTools } from "./thread-requests.ts";
+import { TASK_MCP_SERVER_NAME } from "./tool-names.ts";
+import {
+  createTaskToolHandlers,
+  snoozeTaskFields,
+  toTaskToolResult,
+} from "./tools.ts";
+
+/**
+ * 常に読み込むツール。ほかは、使うときに ToolSearch で読み込む（#1218 と同じ考え方）。
+ * CoS の会話は長く続き、定義が毎回コンテキストに載るため、読むこと・提案・状態の変更・担当への送信に絞る。
+ */
+const ALWAYS_LOADED: ReadonlySet<string> = new Set([
+  "cos_tasks",
+  "propose_work",
+  "update_task",
+  "send_to_thread",
+]);
+
+type ToolResult = {
+  content: { type: "text"; text: string }[];
+  isError?: boolean;
+};
+export type CosTool = {
+  name: string;
+  description: string;
+  schema: z.ZodObject;
+  annotations: {
+    readOnlyHint: boolean;
+    destructiveHint?: boolean;
+    openWorldHint?: boolean;
+  };
+  alwaysLoad: boolean;
+  run: (args: Record<string, unknown>) => Promise<ToolResult>;
+};
+
+export type CosToolDeps = Omit<DesktopToolDeps, "wikiToolHint"> & {
+  submit: ThreadTools["submit"] | undefined;
+};
+
+const READ = { readOnlyHint: true, openWorldHint: false };
+const WRITE = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  openWorldHint: false,
+};
+const DESTRUCTIVE = { ...WRITE, destructiveHint: true };
+
+const fail = (text: string): ToolResult => ({
+  content: [{ type: "text", text }],
+  isError: true,
+});
+
+const task_id = z.string().trim().min(1).describe("cos_tasks の task_id");
+const itemId = z.string().min(1).describe("cos_tasks で確かめた id");
+/** 入力の形。desktop-server.ts と互いに import するので、使うときに作る。 */
+const inputSchemas = () => {
+  const {
+    environment_id: _createEnvironment,
+    directory: _directory,
+    // 作業の開始は propose_work だけから行う（前提タスク・同時実行数・記録の仕組みを通すため）
+    start_work: _startWork,
+    edited_by: _createdBy,
+    tags: createTags,
+    ...createFields
+  } = createTaskFields;
+  const {
+    environment_id: _updateEnvironment,
+    edited_by: _editedBy,
+    task_id: _taskId,
+    tags: updateTags,
+    ...updateFields
+  } = updateTaskFields;
+  const createSchema = z.strictObject({
+    ...createFields,
+    tags: createTags.describe("付けるタグのタイトル（monet にあるタグだけ）"),
+  });
+  const updateSchema = z.strictObject({
+    task_id,
+    ...updateFields,
+    reason: updateFields.reason.describe("状態を変える理由（任意）"),
+    tags: updateTags.describe("タグのタイトル（置き換える）"),
+  });
+  const sendSchema = z.strictObject({
+    chat_id: z.string().min(1).describe("cos_tasks の担当の chat_id"),
+    prompt: z.string().trim().min(1).max(12_000).describe("送る本文"),
+  });
+  return { createSchema, updateSchema, sendSchema };
+};
+
+const NOT_USER_TURN =
+  "この回答は、利用者が画面から送ったメッセージで始まっていない（ルーティンや別の会話からの依頼など）ため、変更も送信もできません。読み取りと propose_work での提案だけを行い、必要な変更は回答で利用者に伝えてください。";
+// 別の環境のものは、存在することも伝えない
+const NO_TASK =
+  "タスクがこの環境に見つかりません。cos_tasks で返る task_id を指定してください。何も変更していません。";
+const NO_CHAT =
+  "担当の会話がこの環境に見つかりません。cos_tasks に task_id を指定して、threads の chat_id を確かめてください。送信していません。";
+
+/** この回答でそのツールを使えない理由。使えるなら undefined。 */
+export const cosToolRefusal = (
+  db: Db,
+  sourceId: string,
+  turn: TurnOrigin | undefined,
+  name: string,
+  input: Record<string, unknown>,
+): string | undefined => {
+  if (name === "cos_tasks" || name === "propose_work") return undefined;
+  if (!isUserTurn(db, sourceId, turn)) return NOT_USER_TURN;
+  const env = sourceOf(db, sourceId);
+  if (env === null) return NO_TASK;
+  if (name === "send_to_thread") {
+    if (input.chat_id === sourceId) return "自分の会話には送れません。";
+    return workerOf(db, env, input.chat_id) ? undefined : NO_CHAT;
+  }
+  if (name === "create_task" || name === "create_tasks") return undefined;
+  const targets = (
+    name === "update_tasks" && Array.isArray(input.tasks)
+      ? input.tasks
+      : [input]
+  ).map((item: { task_id?: unknown } | null) => item?.task_id);
+  return targets.length > 0 && targets.every((id) => inEnvironment(db, env, id))
+    ? undefined
+    : NO_TASK;
+};
+
+const inEnvironment = (db: Db, env: string, id: unknown): boolean =>
+  typeof id === "string" &&
+  db
+    .select({ id: tasks.id })
+    .from(tasks)
+    // アーカイブから復元できるよう、アーカイブ済みも含める
+    .where(and(eq(tasks.id, id.trim()), eq(tasks.environmentId, env)))
+    .get() !== undefined;
+
+const workerOf = (db: Db, env: string, chatId: unknown) => {
+  if (typeof chatId !== "string") return undefined;
+  const row = db
+    .select({ taskId: chats.taskId })
+    .from(chats)
+    .where(eq(chats.id, chatId))
+    .get();
+  return row?.taskId
+    ? destination(db, env, row.taskId, chatId)?.chat
+    : undefined;
+};
+
+/** 承認のカードに添える、送信先の説明。 */
+export const describeCosSend = (
+  db: Db,
+  sourceId: string,
+  input: Record<string, unknown>,
+): string => {
+  const env = sourceOf(db, sourceId);
+  const chat = env === null ? undefined : workerOf(db, env, input.chat_id);
+  const task =
+    env !== null && chat?.taskId
+      ? destination(db, env, chat.taskId)?.task
+      : undefined;
+  return chat && task
+    ? `送信先: タスク「${task.name}」の担当「${chat.title || "新しいスレッド"}」\n本文: ${input.prompt}`
+    : "送信先を確認できません。";
+};
+
+export const createCosTools = (
+  db: Db,
+  sourceId: string,
+  deps: CosToolDeps | undefined,
+  turn: TurnOrigin | undefined,
+): CosTool[] => {
+  const cos = cosTools(db, sourceId);
+  const define = <Schema extends z.ZodObject>(
+    name: string,
+    description: string,
+    schema: Schema,
+    annotations: CosTool["annotations"],
+    handler: (args: z.output<Schema>) => ToolResult | Promise<ToolResult>,
+  ): CosTool => ({
+    name,
+    description,
+    schema,
+    annotations,
+    alwaysLoad: ALWAYS_LOADED.has(name),
+    run: async (args) => {
+      const parsed = schema.safeParse(args);
+      if (!parsed.success)
+        return fail(`指定を確認してください: ${z.prettifyError(parsed.error)}`);
+      const refused = cosToolRefusal(db, sourceId, turn, name, parsed.data);
+      if (refused !== undefined) return fail(refused);
+      const result = await handler(parsed.data);
+      // 共通の処理のエラーは、CoS に無いツールの名前で案内する
+      return result.isError
+        ? fail(
+            result.content
+              .map(({ text }) => text)
+              .join("\n")
+              .replaceAll(/get_task|list_tasks/g, "cos_tasks"),
+          )
+        : result;
+    },
+  });
+  const readers = [
+    define("cos_tasks", COS_TASKS_DESCRIPTION, scopeSchema, READ, cos.inspect),
+    define(
+      "propose_work",
+      PROPOSE_WORK_DESCRIPTION,
+      proposeSchema,
+      WRITE,
+      cos.propose,
+    ),
+  ];
+  if (deps === undefined) return readers;
+
+  const { createSchema, updateSchema, sendSchema } = inputSchemas();
+  const origin = { source: "chat", chatId: sourceId } as const;
+  const shared = createDesktopToolHandlers(
+    { ...deps, wikiToolHint: false },
+    origin,
+  );
+  const scoped = (id: string) => createTaskToolHandlers(deps, id, origin);
+  /** 環境は CoS のものに固定し、作成と同時に作業を始めない。 */
+  const inCos = <T extends object>(input: T) => ({
+    ...input,
+    environment_id: sourceOf(db, sourceId) ?? "",
+    start_work: false,
+  });
+  const { submit } = deps;
+  return [
+    ...readers,
+    define(
+      "update_task",
+      "この環境のタスクの、指定した項目だけを変える。",
+      updateSchema,
+      WRITE,
+      (args) => toCallToolResult(shared.updateTask(args)),
+    ),
+    ...(submit === undefined
+      ? []
+      : [
+          define(
+            "send_to_thread",
+            "既存の担当の会話に、返答や短い連絡をそのまま送る。生成中・承認待ちなら予約になる。担当の承認や質問に、利用者が示していない答えを送らない。新しい作業は propose_work で提案する。",
+            sendSchema,
+            { ...WRITE, openWorldHint: true },
+            async ({ chat_id, prompt }) => {
+              const env = sourceOf(db, sourceId);
+              const chat = env ? workerOf(db, env, chat_id) : undefined;
+              if (!chat) return fail(NO_CHAT);
+              const sent = await Result.try({
+                try: async () =>
+                  submit({
+                    thread_id: chat.groupId,
+                    chat_id: chat.id,
+                    prompt,
+                    cos_chat_id: sourceId,
+                  }),
+                catch: () => "送信を依頼できませんでした。",
+              });
+              if (Result.isFailure(sent)) return fail(sent.error);
+              if ("error" in sent.value) return fail(sent.value.error);
+              const waiting =
+                chat.status === "awaiting_approval"
+                  ? "担当は利用者の承認か回答を待っています。この送信は、その承認・回答の代わりにはなりません。"
+                  : chat.queuePaused
+                    ? "担当の予約は一時停止中です。利用者が担当の会話で再開するまで送られません。"
+                    : "";
+              return toCallToolResult(
+                Result.succeed(
+                  JSON.stringify({
+                    ...sent.value,
+                    message: `${sent.value.queued ? "予約しました。担当の今の回答が終わると送られます。" : "送信しました。"}${waiting}`,
+                  }),
+                ),
+              );
+            },
+          ),
+        ]),
+    define(
+      "update_tasks",
+      "この環境の複数のタスクを一度に変える。各要素は update_task と同じ。",
+      z.strictObject({ tasks: z.array(updateSchema).min(1).max(50) }),
+      WRITE,
+      (args) => toCallToolResult(shared.updateTasks(args)),
+    ),
+    define(
+      "create_task",
+      "この環境にタスクを作る（起票だけで、作業は始めない）。先に cos_tasks で同じタスクが無いか確かめる。",
+      createSchema,
+      WRITE,
+      (args) => toCallToolResult(shared.createTask(inCos(args))),
+    ),
+    define(
+      "create_tasks",
+      "この環境に複数のタスクを作る。各要素は create_task と同じ。",
+      z.strictObject({ tasks: z.array(createSchema).min(1).max(50) }),
+      WRITE,
+      (args) =>
+        toCallToolResult(shared.createTasks({ tasks: args.tasks.map(inCos) })),
+    ),
+    define(
+      "snooze_task",
+      "タスクを終了日時まで保留にし、終了後に指定の状態へ戻す。cancel: true で解除する。計算した終了日時は回答で示す。",
+      z.strictObject({ task_id, ...snoozeTaskFields }),
+      WRITE,
+      ({ task_id, ...args }) =>
+        toTaskToolResult(scoped(task_id).snoozeTask(args)),
+    ),
+    define(
+      "archive_task",
+      "タスクをアーカイブする。archived: false で復元する。",
+      z.strictObject({ task_id, archived: z.boolean().optional() }),
+      WRITE,
+      ({ task_id, ...args }) =>
+        toTaskToolResult(scoped(task_id).archiveTask(args)),
+    ),
+    define(
+      "delete_task",
+      "タスクを削除する（取り消せない。会話は未所属になって残る）。利用者が削除を明示したときだけ使う。",
+      z.strictObject({ task_id }),
+      DESTRUCTIVE,
+      ({ task_id }) => toTaskToolResult(scoped(task_id).deleteTask()),
+    ),
+    define(
+      "add_link",
+      "タスクに関連リンクを足す。",
+      z.strictObject({
+        task_id,
+        url: z.string().describe("http / https の URL"),
+        label: z.string().optional().describe("表示名"),
+      }),
+      WRITE,
+      ({ task_id, ...args }) => toTaskToolResult(scoped(task_id).addLink(args)),
+    ),
+    define(
+      "update_link",
+      "タスクの関連リンクの URL・表示名を変える。",
+      z.strictObject({
+        task_id,
+        id: itemId,
+        url: z.string().optional(),
+        label: z.string().optional(),
+      }),
+      WRITE,
+      ({ task_id, ...args }) =>
+        toTaskToolResult(scoped(task_id).updateLink(args)),
+    ),
+    define(
+      "remove_link",
+      "タスクの関連リンクの登録を消す。",
+      z.strictObject({ task_id, id: itemId }),
+      DESTRUCTIVE,
+      ({ task_id, ...args }) =>
+        toTaskToolResult(scoped(task_id).removeLink(args)),
+    ),
+    define(
+      "add_checklist_items",
+      "タスクのチェックリストの末尾に、チェック項目を足す。",
+      z.strictObject({ task_id, items: z.array(z.string()).min(1) }),
+      WRITE,
+      ({ task_id, ...args }) =>
+        toTaskToolResult(scoped(task_id).addChecklistItems(args)),
+    ),
+    define(
+      "update_checklist_item",
+      "チェック項目のチェック（done）・本文（text）を変える。タスクの状態は変わらない。",
+      z.strictObject({
+        task_id,
+        id: itemId,
+        done: z.boolean().optional(),
+        text: z.string().optional(),
+      }),
+      WRITE,
+      ({ task_id, ...args }) =>
+        toTaskToolResult(scoped(task_id).updateChecklistItem(args)),
+    ),
+    define(
+      "remove_checklist_item",
+      "チェック項目を消す。",
+      z.strictObject({ task_id, id: itemId }),
+      DESTRUCTIVE,
+      ({ task_id, ...args }) =>
+        toTaskToolResult(scoped(task_id).removeChecklistItem(args)),
+    ),
+  ];
+};
+
+const PREFIX = `mcp__${TASK_MCP_SERVER_NAME}__`;
+/** 承認を求める前に、CoS の会話で使えない呼び出しかを確かめる（chat-service の refuseTool）。 */
+export const createCosToolGate =
+  (db: Db) =>
+  (
+    { chatId, turn }: { chatId: string; turn: TurnOrigin | undefined },
+    toolName: string,
+    input: Record<string, unknown>,
+  ): string | undefined => {
+    if (!toolName.startsWith(PREFIX)) return undefined;
+    const row = db.select().from(chats).where(eq(chats.id, chatId)).get();
+    return row?.groupId.startsWith("cos-")
+      ? cosToolRefusal(db, chatId, turn, toolName.slice(PREFIX.length), input)
+      : undefined;
+  };

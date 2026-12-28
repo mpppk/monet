@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
+import { senderOf } from "../../chat/message-sender.ts";
 import { noteRefsOf, quotesOf } from "../../chat/quote.ts";
 import { steeringTextOf } from "../../chat/steering-text.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -30,6 +31,7 @@ const extrasOf = (parts: unknown[]): string => {
   const quotes = quotesOf(typed).length;
   const noteRefs = noteRefsOf(typed);
   return [
+    senderOf(parts)?.by === "cos" ? "CoS から" : "",
     images > 0 ? `画像 ${images} 枚` : "",
     quotes > 0 ? "引用あり" : "",
     ...noteRefs.map((ref) => `ノート「${ref.title}」`),
