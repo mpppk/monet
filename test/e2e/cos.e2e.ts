@@ -8,7 +8,45 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Locator } from "@playwright/test";
 import { expect, type Page, test } from "./fixtures.ts";
+import { returnPopupToOpener } from "./popup-return.ts";
+
+const middle = async (target: Locator) => {
+  const box = await target.boundingBox();
+  if (box === null) throw new Error("表示されていません");
+  return box.y + box.height / 2;
+};
+
+/** 入力欄の下で、worktree のブランチ名が環境名と同じ行に並び、押すと詳細を読める（#1241）。 */
+const expectWorktreeInOneLine = async (region: Locator, name: string) => {
+  const env = region.getByRole("button", { name: `環境: ${name}` });
+  const chip = region.getByRole("button", { name: /^Git worktree: monet\// });
+  await expect(chip).toHaveText(/^monet\/[0-9a-f-]{36}$/);
+  await expect(chip).toHaveAttribute("title", /^Git worktree: monet\//);
+  const timer = region.getByTestId("prompt-cache");
+  await expect(timer).toBeVisible();
+  const y = await middle(env);
+  expect(Math.abs((await middle(chip)) - y)).toBeLessThan(3);
+  // 環境名は省略せず、ブランチ名を先に縮める
+  expect(
+    await env
+      .locator("span")
+      .evaluate((label) => label.scrollWidth <= label.clientWidth),
+  ).toBe(true);
+  await chip.click();
+  const panel = region.getByRole("dialog", { name: "Git worktree の詳細" });
+  await expect(panel).toContainText((await chip.textContent()) ?? "");
+  await expect(panel).toContainText(".monet-worktree-");
+  await expect(panel).toContainText(/基点main（[0-9a-f]{10}）/);
+  await expect(panel).toContainText("未統合コミット 0件");
+  await expect(panel).toBeInViewport({ ratio: 1 });
+  expect(await middle(env)).toBe(y);
+  await panel.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(chip).toBeFocused();
+  return { env, chip, timer, y };
+};
 
 /** 一時ディレクトリに、コミットが 1 つある Git のリポジトリを作る。使い終わったら tmp を消す。 */
 const repository = () => {
@@ -450,12 +488,115 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     await expect(links).toHaveCount(2);
     await expect(delegated).not.toContainText(location);
     await links.first().click();
-    const details = page.getByText(/Git worktree · monet/);
-    await details.click();
-    await expect(page.getByText(/未統合コミット 0件/)).toBeVisible();
-    const label = (await details.textContent()) ?? "";
+    const main = page.getByRole("region", { name: "メインのチャット" });
+    const row = await expectWorktreeInOneLine(main, name);
+    expect(Math.abs((await middle(row.timer)) - row.y)).toBeLessThan(3);
+    const label = (await row.chip.textContent()) ?? "";
+    // 狭くなったら、ブランチ名だけを省略して 1 行を保つ
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 820, height: 720 });
+    const truncated = (button: Locator) =>
+      button
+        .locator("span")
+        .evaluate((text) => text.scrollWidth > text.clientWidth);
+    await expect.poll(() => truncated(row.chip)).toBe(true);
+    expect(await truncated(row.env)).toBe(false);
+    const narrow = await middle(row.env);
+    for (const item of [row.chip, row.timer])
+      expect(Math.abs((await middle(item)) - narrow)).toBeLessThan(3);
+    if (viewport !== null) await page.setViewportSize(viewport);
+    // 作業場所は担当の会話にだけ記録されるので、分岐した会話からの確認を担当の会話に向ける。
+    // page.route を使うと、別ウィンドウに CSS が読み込まれない
+    const id = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+    await page.addInitScript((id) => {
+      const original = window.fetch;
+      const redirected = (
+        input: string | URL | Request,
+        init?: RequestInit,
+      ): Promise<Response> => {
+        const request = input instanceof Request ? input : undefined;
+        const url = request?.url ?? String(input);
+        return url.endsWith("/orpc/cos/worktree")
+          ? original(url, {
+              method: "POST",
+              headers: request?.headers ?? init?.headers ?? {},
+              body: JSON.stringify({ json: { id } }),
+            })
+          : original(input, init);
+      };
+      window.fetch = Object.assign(redirected, original);
+    }, id);
     await page.reload();
-    await expect(details).toHaveText(label);
+    await expect(row.chip).toHaveText(label);
+
+    // サイドチャットと、その別ウィンドウでも同じ表示にする
+    await main
+      .locator("[data-assistant-message]")
+      .last()
+      .locator("p")
+      .first()
+      .evaluate((paragraph) => {
+        const range = document.createRange();
+        range.selectNodeContents(paragraph);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+      });
+    const toolbar = main.getByRole("toolbar", { name: "選択範囲の操作" });
+    await toolbar.getByRole("button", { name: "質問", exact: true }).click();
+    await toolbar
+      .getByRole("menuitem", { name: "サイドチャットで質問" })
+      .click();
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    const sideInput = side.getByRole("textbox", {
+      name: "サイドチャットのメッセージ",
+    });
+    await sideInput.fill("分岐の確認");
+    // 開いた直後の Enter は無視されることがあるので、送信できる状態を待って押す
+    await side.getByRole("button", { name: "送信", exact: true }).click();
+    await expect(side.locator("[data-assistant-message]").last()).toContainText(
+      "分岐の確認",
+    );
+    await expectWorktreeInOneLine(side, name);
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      (async () => {
+        await page.keyboard.press("ControlOrMeta+k");
+        const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+        await palette.getByRole("combobox").fill("ポップアウト");
+        await palette
+          .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
+          .click();
+      })(),
+    ]);
+    await expectWorktreeInOneLine(
+      popup.getByRole("complementary", { name: "サイドチャット" }),
+      name,
+    );
+    await returnPopupToOpener(popup);
+
+    // 確認できないことは、閉じたままでも伝える
+    const chip = main.getByRole("button", { name: /^Git worktree/ });
+    const failed = main.getByRole("alert");
+    await page.route("**/orpc/cos/worktree", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.json.status = null;
+      await route.fulfill({ response, json: body });
+    });
+    await page.reload();
+    await expect(failed).toHaveText(
+      "変更を確認できません。作業場所は保持しています。",
+    );
+    await expect(chip).toHaveText(label);
+    await expect(chip).toHaveAccessibleName(/変更を確認できません/);
+    await page.unroute("**/orpc/cos/worktree");
+    await page.route("**/orpc/cos/worktree", (route) => route.abort());
+    await page.reload();
+    await expect(failed).toHaveText("作業場所を確認できません。");
+    await expect(chip).toHaveText("作業場所を確認できません。");
+    expect(
+      Math.abs((await middle(chip)) - (await middle(row.env))),
+    ).toBeLessThan(3);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
