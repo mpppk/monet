@@ -11,13 +11,22 @@ export const cosSettingsSchema = z.object({
   limit: z.number().int().min(1).max(4),
   /** 新しい担当に委任するとき、Git worktree を既定で使う。 */
   worktree: z.boolean(),
+  /** confirm: 毎回確認する。requested: はっきり依頼した作業は、CoS が確認なしで開始する（#1254）。 */
+  start: z.enum(["confirm", "requested"]),
 });
+/** 画面から保存する値。start を送らない古い画面では、今の設定を変えない。 */
+export const cosSettingsInput = cosSettingsSchema.partial({ start: true });
 export type CosSettings = z.infer<typeof cosSettingsSchema>;
-export const DEFAULT_COS_SETTINGS: CosSettings = { limit: 1, worktree: false };
-// worktree の項目が無い保存済みの値は、オフとして引き継ぐ。
+export const DEFAULT_COS_SETTINGS: CosSettings = {
+  limit: 1,
+  worktree: false,
+  start: "confirm",
+};
+// 項目が無い保存済みの値は、初期値（オフ・毎回確認）として引き継ぐ。
 export const autoConfig = z.object({
   limit: cosSettingsSchema.shape.limit,
   worktree: z.boolean().default(false),
+  start: cosSettingsSchema.shape.start.default("confirm"),
   entries: z.array(
     z.object({
       id: z.string(),
@@ -60,3 +69,7 @@ export const releaseAuto = (db: Db, env: string, id: string) => {
     });
   return released;
 };
+
+/** はっきり依頼した作業を、CoS が確認なしで開始する環境か（#1254）。 */
+export const startsRequested = (db: Db, env: string) =>
+  readAuto(db, env).start === "requested";

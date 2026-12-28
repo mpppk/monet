@@ -244,7 +244,11 @@ export const DirectoryList = ({
 };
 
 /** 新しい環境の初期値（サーバの DEFAULT_COS_SETTINGS と同じ）。 */
-const INITIAL_COS_SETTINGS: CosSettings = { limit: 1, worktree: false };
+const INITIAL_COS_SETTINGS: CosSettings = {
+  limit: 1,
+  worktree: false,
+  start: "confirm",
+};
 
 /** 環境を作る・変えるダイアログ。 */
 const EnvironmentFormDialog = ({
@@ -402,6 +406,36 @@ const EnvironmentFormDialog = ({
         </details>
         <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-sm">
           <legend className="mb-1 font-medium">CoS からの委任</legend>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <label className="flex min-w-0 flex-wrap items-center gap-2">
+              作業の開始
+              <select
+                className="min-w-0 max-w-full rounded-md border bg-background px-2 py-1"
+                value={cosSettings.start}
+                onChange={(event) =>
+                  setCosSettings({
+                    ...cosSettings,
+                    start:
+                      event.target.value === "requested"
+                        ? "requested"
+                        : "confirm",
+                  })
+                }
+              >
+                <option value="confirm">毎回確認する</option>
+                <option value="requested">
+                  はっきり依頼した作業は確認なしで開始する
+                </option>
+              </select>
+            </label>
+            <HelpTooltip label="作業の開始">
+              「確認なしで開始する」を選ぶと、あなたが CoS
+              に実行をはっきり頼んだ作業は、推奨アクションで「開始」を押さなくても始まります。CoS
+              の回答が終わったあと、自動委任と同じ条件（前提タスク・同時実行数・利用枠・作業場所）がそろうと始まり、それまでは取り消せます。質問や相談、CoS
+              が提案した追加の作業は、これまでどおり確認を待ちます。依頼かどうかは
+              AI が判断します。
+            </HelpTooltip>
+          </div>
           <div className="flex items-center gap-1.5">
             <label className="flex items-center gap-2">
               自動委任の同時実行数

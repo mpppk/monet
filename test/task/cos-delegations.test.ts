@@ -869,7 +869,11 @@ async function worktreeContext(tmp: string, initialize: boolean) {
 
 test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ、設定の変更で待機中の選択を変えない（#1228）", async () => {
   await inRepository(async ({ db, auto, env, propose, restart, waiting }) => {
-    expect(auto.settings(env)).toEqual({ limit: 1, worktree: false });
+    expect(auto.settings(env)).toEqual({
+      limit: 1,
+      worktree: false,
+      start: "confirm",
+    });
     const id = await propose("A");
     db.insert(appState)
       .values({
@@ -878,9 +882,17 @@ test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ�
         updatedAt: new Date(),
       })
       .run();
-    expect(auto.settings(env)).toEqual({ limit: 3, worktree: false });
+    expect(auto.settings(env)).toEqual({
+      limit: 3,
+      worktree: false,
+      start: "confirm",
+    });
     auto.saveSettings(env, { limit: 2, worktree: true });
-    expect(restart().settings(env)).toEqual({ limit: 2, worktree: true });
+    expect(restart().settings(env)).toEqual({
+      limit: 2,
+      worktree: true,
+      start: "confirm",
+    });
     expect(waiting(id)).toMatchObject({ worktree: false });
   });
 });

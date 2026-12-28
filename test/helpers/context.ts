@@ -43,6 +43,8 @@ import {
   createChatRecommendationService,
 } from "../../src/task/chat-recommendations.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
+import { startsRequested } from "../../src/task/cos-auto-entries.ts";
+import { discardAnswers } from "../../src/task/cos-delegations.ts";
 import {
   createCosMessageHold,
   createCosToolGate,
@@ -314,6 +316,9 @@ export const createTestContext = (
     onWikiBatchFinish: (batchId, messageId) =>
       wikiHistory.attachAnswer(batchId, messageId),
     wikiContext: createWikiContextBuilder(wiki, tasks),
+    cosStartsRequested: (env) => startsRequested(opened.value.db, env),
+    onQuestionsDiscarded: (chatId, ids) =>
+      discardAnswers(opened.value.db, chatId, ids),
     unassignedEnvironmentOf: (id) => {
       const found = environments.getEnvironment(id);
       return Result.isSuccess(found) ? found.value : undefined;
