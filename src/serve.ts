@@ -157,6 +157,7 @@ import {
 } from "./task/chat-tools.ts";
 import { createCosAuto } from "./task/cos-auto.ts";
 import { startsRequested } from "./task/cos-auto-entries.ts";
+import { recordDailyChange } from "./task/cos-daily.ts";
 import {
   createCosDelegations,
   discardAnswers,
@@ -288,6 +289,8 @@ export const serve = async (
       const writeTaskThreadNote = createTaskThreadNoteWriterForDb(db);
       const tasks = createTaskRepository(db, {
         onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
+        onTaskCreated: (task, origin) =>
+          recordDailyChange(db, undefined, task, origin),
         onProgressSaved: (before, after, origin) => {
           if ((before.status === "done") !== (after.status === "done")) {
             refreshTaskCompaction?.(after.id);

@@ -2240,6 +2240,13 @@ export const Sidebar = ({
                   }
                   const cosSelected = selectedId === cosChatId(environment.id);
                   const replyCount = replyCounts.get(environment.id) ?? 0;
+                  const cosUnread =
+                    unreadBranchOf(
+                      chats.filter(
+                        (chat) => chat.groupId === cosChatId(environment.id),
+                      ),
+                      unreadChatIds,
+                    ) !== undefined;
                   return (
                     <li
                       key={environment.id}
@@ -2256,14 +2263,19 @@ export const Sidebar = ({
                           openWikiEnvironmentId === environment.id
                         }
                         trailing={
-                          replyCount > 0 && (
-                            <span
-                              role="img"
-                              aria-label={`CoSの返事待ち ${replyCount}件`}
-                              title={`CoSの返事待ち ${replyCount}件`}
-                              className="min-w-5 shrink-0 rounded-full bg-primary px-1.5 text-center text-primary-foreground text-xs leading-5"
-                            >
-                              {replyCount}
+                          (cosUnread || replyCount > 0) && (
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {cosUnread && <SidebarActivityDot cos />}
+                              {replyCount > 0 && (
+                                <span
+                                  role="img"
+                                  aria-label={`CoSの返事待ち ${replyCount}件`}
+                                  title={`CoSの返事待ち ${replyCount}件`}
+                                  className="min-w-5 shrink-0 rounded-full bg-primary px-1.5 text-center text-primary-foreground text-xs leading-5"
+                                >
+                                  {replyCount}
+                                </span>
+                              )}
                             </span>
                           )
                         }

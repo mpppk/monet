@@ -82,6 +82,7 @@ import {
   ROUTINE_MODES,
 } from "../routine/schedule.ts";
 import { createAutoStartRequester } from "../task/auto-start.ts";
+import { recordDailyChange } from "../task/cos-daily.ts";
 import {
   MAX_TASK_NAME_LENGTH,
   taskDescription,
@@ -1366,6 +1367,8 @@ export const createDesktopMcpServer = (
 const taskToolDeps = (db: Db, sqlite: Database) => {
   const tasks = createTaskRepository(db, {
     onProgressSaved: createTaskThreadNoteWriterForDb(db),
+    onTaskCreated: (task, origin) =>
+      recordDailyChange(db, undefined, task, origin),
   });
   const preferences = createPreferencesRepository(db);
   return {

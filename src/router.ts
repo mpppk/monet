@@ -158,6 +158,7 @@ import {
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import { autoChange, type createCosAuto } from "./task/cos-auto.ts";
 import { type CosSettings, cosSettingsInput } from "./task/cos-auto-entries.ts";
+import { cosDailyReportSchema } from "./task/cos-daily.ts";
 import type { createCosDelegations } from "./task/cos-delegations.ts";
 import { baseSchema } from "./task/git-worktree.ts";
 import {
@@ -4971,6 +4972,18 @@ export const router = {
       .handler(async ({ context, input }) =>
         unwrapForOrpc(
           context.preferences.setRelatedLinkPatterns(input.patterns),
+          ERROR_CODES,
+        ),
+      ),
+    /** CoS の 1 日 1 回の報告のオン・オフと時刻（#1261）。 */
+    cosDailyReport: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.cosDailyReport(), ERROR_CODES),
+    ),
+    setCosDailyReport: base
+      .input(cosDailyReportSchema)
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.setCosDailyReport(input),
           ERROR_CODES,
         ),
       ),

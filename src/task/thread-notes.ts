@@ -29,7 +29,9 @@ import {
   type TaskRow,
 } from "../db/schema.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
+import { recordDailyChange } from "./cos-daily.ts";
 import { queueReviewEvent } from "./cos-event-store.ts";
+import { oneLine } from "./one-line.ts";
 import {
   isUserUpdate,
   type TaskUpdateOrigin,
@@ -207,11 +209,6 @@ const SOURCE_LABELS: Record<TaskUpdateSource, string> = {
 /** CoS の会話に、状態の変更と担当の状況を 1 件にまとめて書く記録の見出し。 */
 export const COS_NOTE_TITLE = "タスクと担当の記録";
 
-export const oneLine = (text: string, max: number): string => {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-};
-
 /**
  * 環境の CoS の会話に、タスクの状態の変更を記録する（#1243）。AI は起動しない。
  * CoS を開いたことがない環境には書かない（会話を作らない）。
@@ -267,6 +264,7 @@ const recordInCos = (
 /**
  * タスクの進捗保存リスナー（`onProgressSaved`）として登録し、状態の変更を CoS の会話と、
  * 別スレッドや MCP からの変更なら依頼元スレッドにも記録する。
+ * 1 日 1 回の報告の材料（#1261）は、会話には書かずに残す。
  */
 export const createTaskThreadNoteWriterForDb = (
   db: Db,
@@ -283,6 +281,11 @@ export const createTaskThreadNoteWriterForDb = (
       console.warn("タスクの状態の変更を会話に記録できませんでした:", error));
 
   return (before: TaskRow, after: TaskRow, origin: TaskUpdateOrigin) => {
+    try {
+      recordDailyChange(db, before, after, origin);
+    } catch (error) {
+      onError(error);
+    }
     if (before.status === after.status) return;
     try {
       const originChat =

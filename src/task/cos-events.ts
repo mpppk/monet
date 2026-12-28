@@ -5,6 +5,8 @@
  * - 記録だけ: 利用者が担当と直接やり取りした回答の終了、利用者による停止、上限を超えた分
  * - 予約には入れない。CoS が生成中でなく、予約も無いときにだけ、独立した質問として送る。利用者の質問と
  *   同じ回答に混ざらず、利用者の予約が先に送られる
+ * - 決めた時刻に、前回の報告のあとに変化があった環境の CoS だけを、1 日 1 回、1 つずつ起動する（#1261。材料は
+ *   cos-daily.ts）。上の回数の上限には数えず、上限に達していても送る
  * - 送った質問には利用者の印を付けないので、その回答ではタスクの変更も担当への送信もできない（isUserTurn）
  */
 import { Result } from "@praha/byethrow";
@@ -32,6 +34,16 @@ import {
 } from "../db/schema.ts";
 import { readAuto } from "./cos-auto-entries.ts";
 import {
+  dailyReportOf,
+  dueDailyRun,
+  environmentsToReport,
+  finishDailyReport,
+  isSameLocalDay,
+  markToldByEvents,
+  readCosDailyReport,
+  startDailyRun,
+} from "./cos-daily.ts";
+import {
   activeCosOf,
   type CosEvent,
   type CosEventOwner,
@@ -42,7 +54,8 @@ import {
   putCosEvent,
   readCosEventOwner,
 } from "./cos-event-store.ts";
-import { appendThreadNote, COS_NOTE_TITLE, oneLine } from "./thread-notes.ts";
+import { oneLine } from "./one-line.ts";
+import { appendThreadNote, COS_NOTE_TITLE } from "./thread-notes.ts";
 import { TASK_MCP_SERVER_NAME } from "./tool-names.ts";
 
 const MINUTE = 60_000;
@@ -97,6 +110,8 @@ export const createCosEvents = (deps: {
   approvals: Pick<ApprovalBroker, "pendingFor">;
   send: ChatService["send"];
   now?: () => number;
+  /** 1 日 1 回の報告の時刻を数えるタイムゾーン。省くと、この Mac の設定。 */
+  timeZone?: () => string;
   timing?: Partial<typeof COS_EVENT_TIMING>;
   /** テストで、別のプロセスのサーバを模擬する。 */
   pid?: number;
@@ -104,6 +119,7 @@ export const createCosEvents = (deps: {
 }) => {
   const { db, registry, approvals } = deps;
   const now = deps.now ?? Date.now;
+  const timeZone = deps.timeZone ?? (() => Temporal.Now.timeZoneId());
   const timing = { ...COS_EVENT_TIMING, ...deps.timing };
   const onError =
     deps.onError ??
@@ -445,71 +461,149 @@ export const createCosEvents = (deps: {
       },
     );
 
+  /** 今送るイベントを取り出す。すぐに続きが来そうで、まだ送らないときは "wait"。 */
+  const takeEvents = (
+    env: string,
+    state: CosEventState,
+    tx: Db,
+  ): CosEvent[] | "wait" | undefined => {
+    if (!readAuto(tx, env).events) {
+      recordSkipped(env, state.pending, "自動の報告はオフ", true, tx);
+      state.pending = [];
+      return undefined;
+    }
+    const checked = state.pending.map((event) => ({
+      event,
+      result: check(env, event, tx),
+    }));
+    const pick = (result: ReturnType<typeof check>) =>
+      checked.flatMap((item) => (item.result === result ? [item.event] : []));
+    const stale = pick("stale").filter(
+      ({ chatId }) => chatId !== undefined && workerOf(chatId, tx)?.env === env,
+    );
+    const ready = pick("ready");
+    recordSkipped(
+      env,
+      // 同じ担当のほかの待ちをこれから知らせるなら、済んだ待ちは記録しない
+      stale.filter(
+        ({ chatId }) => !ready.some((event) => event.chatId === chatId),
+      ),
+      "その後に対応が進みました",
+      false,
+      tx,
+    );
+    const later = pick("later");
+    state.pending = [...ready, ...later];
+    if (ready.length === 0) return undefined;
+    const at = now();
+    const times = ready.map((event) => event.at);
+    if (
+      at - Math.max(...times) < timing.quietMs &&
+      at - Math.min(...times) < timing.maxWaitMs
+    )
+      return "wait";
+    state.starts = state.starts.filter(
+      (start) => at - start < timing.limitWindowMs,
+    );
+    if (state.starts.length >= timing.limit) {
+      recordSkipped(env, ready, "自動の報告の上限に達しました", true, tx);
+      state.pending = later;
+      return undefined;
+    }
+    state.pending = later;
+    state.starts.push(at);
+    return ready;
+  };
+
+  /** 順番を待っていた 1 日 1 回の報告を取り出す。待つ間に変化が無くなっていれば送らない。 */
+  const takeDaily = (env: string, state: CosEventState, tx: Db) => {
+    const retries = state.daily?.retries ?? 0;
+    state.daily = null;
+    const report = dailyReportOf(tx, env, timeZone());
+    if (report === undefined) return undefined;
+    state.dailyAt = now();
+    return {
+      daily: { told: report.told, retries },
+      parts: withSender(
+        [
+          {
+            type: "text" as const,
+            text: `1 日 1 回の報告です。前回の報告のあとに、${report.count} 件のタスクが変わりました。`,
+          },
+        ],
+        { by: "event", targets: [], daily: report.text },
+      ),
+    };
+  };
+
   /** 送る分を取り出し、答えている間のイベントとして覚えてから返す。 */
-  const take = (env: string, cos: ChatRow) =>
+  const take = (env: string, cos: ChatRow, dailyTurn: boolean) =>
     changeCosEvents(db, env, (state, tx) => {
       // 前の報告の後始末がまだ済んでいない
       if (state.inflight !== null) return undefined;
-      if (!readAuto(tx, env).events) {
-        recordSkipped(env, state.pending, "自動の報告はオフ", true, tx);
-        state.pending = [];
-        return undefined;
-      }
-      const checked = state.pending.map((event) => ({
-        event,
-        result: check(env, event, tx),
-      }));
-      const pick = (result: ReturnType<typeof check>) =>
-        checked.flatMap((item) => (item.result === result ? [item.event] : []));
-      const stale = pick("stale").filter(
-        ({ chatId }) =>
-          chatId !== undefined && workerOf(chatId, tx)?.env === env,
-      );
-      const ready = pick("ready");
-      recordSkipped(
-        env,
-        // 同じ担当のほかの待ちをこれから知らせるなら、済んだ待ちは記録しない
-        stale.filter(
-          ({ chatId }) => !ready.some((event) => event.chatId === chatId),
-        ),
-        "その後に対応が進みました",
-        false,
-        tx,
-      );
-      const later = pick("later");
-      state.pending = [...ready, ...later];
-      if (ready.length === 0) return undefined;
-      const at = now();
-      const times = ready.map((event) => event.at);
-      if (
-        at - Math.max(...times) < timing.quietMs &&
-        at - Math.min(...times) < timing.maxWaitMs
-      )
-        return undefined;
-      state.starts = state.starts.filter(
-        (start) => at - start < timing.limitWindowMs,
-      );
-      if (state.starts.length >= timing.limit) {
-        recordSkipped(env, ready, "自動の報告の上限に達しました", true, tx);
-        state.pending = later;
-        return undefined;
-      }
-      const message = {
-        id: crypto.randomUUID(),
-        role: "user" as const,
-        parts: messageOf(ready, tx),
+      const events = takeEvents(env, state, tx);
+      if (events === "wait") return undefined;
+      const daily =
+        events === undefined && dailyTurn && state.daily !== null
+          ? takeDaily(env, state, tx)
+          : undefined;
+      const parts = events === undefined ? daily?.parts : messageOf(events, tx);
+      if (parts === undefined) return undefined;
+      const message = { id: crypto.randomUUID(), role: "user" as const, parts };
+      state.inflight = {
+        messageId: message.id,
+        events: events ?? [],
+        ...(daily === undefined ? {} : { daily: daily.daily }),
       };
-      state.pending = later;
-      state.starts.push(at);
-      state.inflight = { messageId: message.id, events: ready };
       return { chatId: cos.id, message };
     });
 
-  const deliver = (env: string) => {
+  type Inflight = NonNullable<CosEventState["inflight"]>;
+  /** 報告が最後まで終わった。伝えた分を、次の 1 日 1 回の報告で繰り返さない。 */
+  const markReported = (env: string, inflight: Inflight, tx: Db) => {
+    if (inflight.daily) finishDailyReport(tx, inflight.daily.told);
+    markToldByEvents(tx, env, inflight.events, now());
+  };
+  /** 途切れた 1 日 1 回の報告を送り直す。回数を超えた分は、記録に残っているので次の日に報告する。 */
+  const retryDaily = (
+    state: CosEventState,
+    inflight: Inflight,
+    sent = true,
+  ) => {
+    const retries = (inflight.daily?.retries ?? 0) + (sent ? 1 : 0);
+    if (inflight.daily && retries <= MAX_RETRIES) state.daily = { retries };
+  };
+
+  /** 決めた時刻を過ぎていたら、変化があった環境を 1 日 1 回の報告の順番に入れる。 */
+  const planDaily = () => {
+    const { enabled, time } = readCosDailyReport(db);
+    const at = now();
+    const zone = timeZone();
+    const day = enabled ? dueDailyRun(db, time, at, zone) : undefined;
+    if (day === undefined) return;
+    db.transaction(
+      (tx) => {
+        startDailyRun(tx, day);
+        for (const env of environmentsToReport(tx))
+          changeCosEvents(tx, env, (state) => {
+            // 遅れて報告した日は、その日の時刻が来ても繰り返さない。変化は次の日まで残る
+            if (
+              state.dailyAt === null ||
+              !isSameLocalDay(state.dailyAt, at, zone)
+            )
+              state.daily ??= { retries: 0 };
+          });
+      },
+      { behavior: "immediate" },
+    );
+  };
+
+  const deliver = (env: string, dailyTurn: boolean) => {
     const cos = activeCosOf(db, env);
     if (cos === undefined) {
       changeCosEvents(db, env, (state) => {
         state.pending = [];
+        state.daily = null;
       });
       return;
     }
@@ -539,7 +633,7 @@ export const createCosEvents = (deps: {
         .set({ queuePaused: false })
         .where(eq(chats.id, cos.id))
         .run();
-    const taken = take(env, cos);
+    const taken = take(env, cos, dailyTurn);
     if (taken === undefined) return;
     const sent = Result.try({
       try: () => deps.send(taken),
@@ -552,9 +646,12 @@ export const createCosEvents = (deps: {
         : Result.isFailure(sent.value) && sent.value.error,
     );
     changeCosEvents(db, env, (state, tx) => {
-      const events = state.inflight?.events ?? [];
+      const { inflight } = state;
       state.inflight = null;
-      recordSkipped(env, events, "自動の報告を始められませんでした", true, tx);
+      if (inflight === null) return;
+      const reason = "自動の報告を始められませんでした";
+      recordSkipped(env, inflight.events, reason, true, tx);
+      retryDaily(state, inflight);
     });
   };
 
@@ -563,6 +660,9 @@ export const createCosEvents = (deps: {
   const blocked = new Map<string, number>();
   const poll = () => {
     if (closing || !guard(owns)) return;
+    guard(planDaily);
+    const dailyRunning = () =>
+      listCosEventStates(db).some(({ state }) => state.inflight?.daily);
     for (const { env, state } of guard(() => listCosEventStates(db)) ?? []) {
       const left =
         (state.inflight !== null &&
@@ -577,7 +677,11 @@ export const createCosEvents = (deps: {
         if (polls >= STUCK_POLLS && guard(() => settle(env)))
           unfinished.delete(env);
       }
-      if (state.pending.length > 0) guard(() => deliver(env));
+      guard(() => {
+        // 1 日 1 回の報告は、ほかの環境の分が終わってから始める。待っている環境は飛ばして進める
+        const dailyTurn = state.daily !== null && !dailyRunning();
+        if (state.pending.length > 0 || dailyTurn) deliver(env, dailyTurn);
+      });
     }
   };
 
@@ -631,7 +735,10 @@ export const createCosEvents = (deps: {
     );
     if (inflight !== null && !reporting) {
       const outcome = outcomeOf(inflight.messageId);
-      if (!outcome.sent || outcome.kind === "interrupted")
+      if (outcome.sent && outcome.kind === "finished")
+        markReported(env, inflight, tx);
+      if (!outcome.sent || outcome.kind === "interrupted") {
+        retryDaily(state, inflight, outcome.sent);
         for (const event of inflight.events) {
           const retries = event.retries + (outcome.sent ? 1 : 0);
           if (retries > MAX_RETRIES)
@@ -645,6 +752,7 @@ export const createCosEvents = (deps: {
           )
             putCosEvent(state, { ...event, retries });
         }
+      }
     }
     for (const [chatId, { questionId }] of Object.entries(watching)) {
       // 今このサーバで答えている
@@ -843,7 +951,9 @@ export const createCosEvents = (deps: {
               cosChatId(env) === chatId && state.inflight !== null,
           );
           if (reporting !== undefined && owns()) {
-            changeCosEvents(db, reporting.env, (state) => {
+            changeCosEvents(db, reporting.env, (state, tx) => {
+              if (state.inflight !== null && outcome === "success")
+                markReported(reporting.env, state.inflight, tx);
               state.inflight = null;
             });
             return true;

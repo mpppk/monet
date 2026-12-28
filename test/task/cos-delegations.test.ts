@@ -879,6 +879,7 @@ test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ�
       worktree: false,
       start: "confirm",
       events: true,
+      daily: true,
     });
     const id = await propose("A");
     db.insert(appState)
@@ -893,6 +894,7 @@ test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ�
       worktree: false,
       start: "confirm",
       events: true,
+      daily: true,
     });
     auto.saveSettings(env, { limit: 2, worktree: true, events: true });
     expect(restart().settings(env)).toEqual({
@@ -900,6 +902,7 @@ test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ�
       worktree: true,
       start: "confirm",
       events: true,
+      daily: true,
     });
     expect(waiting(id)).toMatchObject({ worktree: false });
   });

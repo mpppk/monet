@@ -658,11 +658,16 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
     const events = dialog.getByRole("checkbox", {
       name: "担当の状況が変わったら自動で報告",
     });
+    const daily = dialog.getByRole("checkbox", {
+      name: "変わったタスクを1日1回まとめて報告",
+    });
     await expect(limit).toHaveValue("1");
     await expect(events).toBeChecked();
+    await expect(daily).toBeChecked();
     await limit.selectOption("2");
     await standard.check();
     await events.uncheck();
+    await daily.uncheck();
     await dialog.getByRole("button", { name: "保存", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await page.reload();
@@ -670,6 +675,7 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
     await expect(limit).toHaveValue("2");
     await expect(standard).toBeChecked();
     await expect(events).not.toBeChecked();
+    await expect(daily).not.toBeChecked();
     await dialog.getByRole("button", { name: "キャンセル" }).click();
 
     // 環境の設定に合わせた初期値は、提案ごとに変えられる

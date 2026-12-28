@@ -43,6 +43,7 @@ import {
 import type { TranscriptEntry } from "../../src/claude/sessions.ts";
 import { createCosAuto } from "../../src/task/cos-auto.ts";
 import { startsRequested } from "../../src/task/cos-auto-entries.ts";
+import { recordDailyChange } from "../../src/task/cos-daily.ts";
 import {
   createCosDelegations,
   discardAnswers,
@@ -231,6 +232,8 @@ let refreshTaskCompaction: ((taskId: string) => void) | undefined;
 const writeTaskThreadNote = createTaskThreadNoteWriterForDb(opened.value.db);
 const tasks = createTaskRepository(opened.value.db, {
   onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
+  onTaskCreated: (task, origin) =>
+    recordDailyChange(opened.value.db, undefined, task, origin),
   onProgressSaved: (before, after, origin) => {
     if ((before.status === "done") !== (after.status === "done")) {
       refreshTaskCompaction?.(after.id);

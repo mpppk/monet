@@ -242,6 +242,7 @@ test("設定が無効な環境では、CoS への指示とツールの説明を�
     worktree: true,
     start: "requested",
     events: true,
+    daily: true,
   });
 });
 

@@ -15,22 +15,29 @@ export const cosSettingsSchema = z.object({
   start: z.enum(["confirm", "requested"]),
   /** 担当の状況が変わったときに、CoS が自動で報告する（#1244）。 */
   events: z.boolean(),
+  /** 1 日 1 回の報告（#1261）を、この環境でも行う。全体のオン・オフと時刻は「一般」の設定。 */
+  daily: z.boolean(),
 });
-/** 画面から保存する値。start を送らない古い画面では、今の設定を変えない。 */
-export const cosSettingsInput = cosSettingsSchema.partial({ start: true });
+/** 画面から保存する値。start・daily を送らない古い画面では、今の設定を変えない。 */
+export const cosSettingsInput = cosSettingsSchema.partial({
+  start: true,
+  daily: true,
+});
 export type CosSettings = z.infer<typeof cosSettingsSchema>;
 export const DEFAULT_COS_SETTINGS: CosSettings = {
   limit: 1,
   worktree: false,
   start: "confirm",
   events: true,
+  daily: true,
 };
-// 項目が無い保存済みの値は、既定（worktree はオフ、毎回確認、自動の報告はオン）として引き継ぐ。
+// 項目が無い保存済みの値は、既定（worktree はオフ、毎回確認、報告はどちらもオン）として引き継ぐ。
 export const autoConfig = z.object({
   limit: cosSettingsSchema.shape.limit,
   worktree: z.boolean().default(DEFAULT_COS_SETTINGS.worktree),
   start: cosSettingsSchema.shape.start.default(DEFAULT_COS_SETTINGS.start),
   events: z.boolean().default(DEFAULT_COS_SETTINGS.events),
+  daily: z.boolean().default(DEFAULT_COS_SETTINGS.daily),
   entries: z.array(
     z.object({
       id: z.string(),
