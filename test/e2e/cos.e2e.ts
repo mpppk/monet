@@ -470,10 +470,31 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     const row = await expectWorktreeInOneLine(main, name);
     expect(Math.abs((await middle(row.timer)) - row.y)).toBeLessThan(3);
     const label = (await row.chip.textContent()) ?? "";
+    // 作業場所は担当の会話にだけ記録されるので、分岐した会話からの確認を担当の会話に向ける。
+    // page.route を使うと、別ウィンドウに CSS が読み込まれない
+    const id = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+    await page.addInitScript((id) => {
+      const original = window.fetch;
+      const redirected = (
+        input: string | URL | Request,
+        init?: RequestInit,
+      ): Promise<Response> => {
+        const request = input instanceof Request ? input : undefined;
+        const url = request?.url ?? String(input);
+        return url.endsWith("/orpc/cos/worktree")
+          ? original(url, {
+              method: "POST",
+              headers: request?.headers ?? init?.headers ?? {},
+              body: JSON.stringify({ json: { id } }),
+            })
+          : original(input, init);
+      };
+      window.fetch = Object.assign(redirected, original);
+    }, id);
     await page.reload();
     await expect(row.chip).toHaveText(label);
 
-    // 分岐したサイドチャットと、その別ウィンドウでも同じ表示にする
+    // サイドチャットと、その別ウィンドウでも同じ表示にする
     await main
       .locator("[data-assistant-message]")
       .last()

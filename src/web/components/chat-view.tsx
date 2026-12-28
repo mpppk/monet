@@ -5188,7 +5188,7 @@ export const ChatView = ({
             <div
               className={
                 usesWorktree
-                  ? "flex min-w-0 flex-1 basis-48 items-center gap-x-3"
+                  ? "flex min-w-0 flex-1 basis-40 items-center gap-x-3"
                   : "contents"
               }
             >
