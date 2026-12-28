@@ -230,7 +230,8 @@ export function createCosAuto(
       return null;
     }
     function reason({ row, after, worktree }: (typeof selected)[number]) {
-      if (row.error) return "開始失敗。手動で再試行してください";
+      if (row.error)
+        return "開始失敗。自動委任を解除すると、手動で再試行できます";
       const seen = new Set<string>();
       function depends(id: string): string | null {
         if (id === row.taskId || seen.has(id))
