@@ -753,7 +753,7 @@ export const createChatTaskMcpServer = (
               ),
               tool(
                 "propose_work",
-                "同じ環境の task_id または new_task（新規タスク名）の一方を指定。既存担当に送る場合のみ chat_id を指定。利用者の開始操作まで実行しない。",
+                "同じ環境の task_id または new_task（新規タスク名）の一方を指定。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。利用者の開始操作まで実行しない。",
                 proposalSchema.shape,
                 co.propose,
               ),

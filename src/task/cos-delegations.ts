@@ -40,6 +40,8 @@ export const proposalSchema = z
     sources: field,
     completion: field,
     exclusions: field,
+    after_task_id: z.string().min(1).optional(),
+    after_reason: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
 export type Proposal = z.infer<typeof proposalSchema> & {
@@ -81,9 +83,31 @@ const destination = (db: Db, env: string, taskId: string, chatId?: string) => {
   return { task, chat };
 };
 
+/** 前提タスクに指定できない理由。AI が直せるように、何が問題かを返す。 */
+const prerequisiteError = (db: Db, env: string, p: Proposal) => {
+  if (!p.after_task_id)
+    return p.after_reason
+      ? "after_reason は after_task_id と一緒に指定してください。"
+      : null;
+  if (p.after_task_id === p.task_id)
+    return "提案先と同じタスクは前提タスクに指定できません。";
+  const task = db
+    .select({ archivedAt: tasks.archivedAt })
+    .from(tasks)
+    .where(and(eq(tasks.environmentId, env), eq(tasks.id, p.after_task_id)))
+    .get();
+  // 別の環境のタスクは、存在することも伝えない
+  if (!task)
+    return "前提タスクがこの環境に見つかりません。cos_tasks で返る task_id を指定してください。";
+  return task.archivedAt
+    ? "アーカイブ済みのタスクは前提タスクに指定できません。"
+    : null;
+};
+
 // MCP には環境内の照会と下書きだけを公開する。送信は画面で確認された依頼 ID から行う。
 export const cosTools = (db: Db, sourceId: string) => {
-  const run = async (fn: (env: string) => unknown) => {
+  // 文字列を返したら、AI に見せるエラーとして扱う
+  const run = async (fn: (env: string) => object | string | undefined) => {
     const result = Result.try({
       try: () =>
         db.transaction((tx) => {
@@ -92,17 +116,19 @@ export const cosTools = (db: Db, sourceId: string) => {
         }),
       catch: () => missing,
     });
-    const value = Result.isSuccess(result) ? result.value : undefined;
+    const value =
+      (Result.isSuccess(result) ? result.value : undefined) ?? missing;
+    const isError = typeof value === "string";
     return {
       content: [
         {
           type: "text" as const,
-          text: value
-            ? JSON.stringify(value).replaceAll("<", "\\u003c")
-            : missing,
+          text: isError
+            ? value
+            : JSON.stringify(value).replaceAll("<", "\\u003c"),
         },
       ],
-      isError: !value,
+      isError,
     };
   };
   return {
@@ -182,6 +208,15 @@ export const cosTools = (db: Db, sourceId: string) => {
               title: d.proposal.title,
               chat_id: d.chat_id,
               state: d.chat_id ? "送信済み" : d.error ? "開始失敗" : "確認待ち",
+              ...(!d.chat_id && d.proposal.after_task_id
+                ? {
+                    after_task_id: d.proposal.after_task_id,
+                    after_task_name:
+                      destination(db, env, d.proposal.after_task_id)?.task
+                        .name ?? "見つかりません（削除・アーカイブなど）",
+                    after_reason: d.proposal.after_reason,
+                  }
+                : {}),
             })),
           threads: threads.map((t) => {
             const last = db
@@ -215,6 +250,8 @@ export const cosTools = (db: Db, sourceId: string) => {
         )
           return;
         if (p.task_id && !destination(db, env, p.task_id, p.chat_id)) return;
+        const error = prerequisiteError(db, env, p);
+        if (error) return error;
         const question = db
           .select({ id: messages.id })
           .from(messages)

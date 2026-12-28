@@ -344,3 +344,118 @@ test("同時実行上限を増やしても重なる作業場所は直列にす�
   auto.poll();
   expect(unwrap(queue.list(target.id))).toHaveLength(0);
 });
+
+test("提案に前提タスクと理由を付けられ、指定できない前提は理由を返して登録しない（#1216）", async () => {
+  const { db, tools, service, id, task, other, tasks } = setup();
+  const create = (name: string) =>
+    unwrap(tasks.createTask({ name, environmentId: task.environmentId ?? "" }));
+  const dep = create("設計");
+  const archived = create("旧設計");
+  db.update(taskTable)
+    .set({ archivedAt: new Date() })
+    .where(eq(taskTable.id, archived.id))
+    .run();
+  const propose = (extra: object) =>
+    tools.propose({ ...proposal, task_id: task.id, ...extra });
+  for (const [extra, message] of [
+    [{ after_task_id: other.id }, "この環境に見つかりません"],
+    [{ after_task_id: "missing" }, "この環境に見つかりません"],
+    [{ after_task_id: archived.id }, "アーカイブ済み"],
+    [{ after_task_id: task.id }, "提案先と同じ"],
+    [{ after_reason: "理由だけ" }, "after_task_id と一緒に"],
+  ] as const) {
+    const result = await propose(extra);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain(message);
+    expect(result.content[0]?.text).not.toContain(other.name);
+  }
+  expect(service.list(id)).toEqual([]);
+
+  const extra = { after_task_id: dep.id, after_reason: "設計で範囲が決まる" };
+  expect((await propose(extra)).isError).toBe(false);
+  expect(service.list(id)[0]?.proposal).toMatchObject(extra);
+  const delegations = async () =>
+    JSON.parse(
+      (await tools.inspect({ task_id: task.id })).content[0]?.text ?? "",
+    ).delegations;
+  expect(await delegations()).toEqual([
+    {
+      title: "認証調査",
+      chat_id: null,
+      state: "確認待ち",
+      ...extra,
+      after_task_name: "設計",
+    },
+  ]);
+  // 提案のあとで別の環境に移ったタスクの名前は返さない
+  db.update(taskTable)
+    .set({ environmentId: other.environmentId })
+    .where(eq(taskTable.id, dep.id))
+    .run();
+  expect((await delegations())[0].after_task_name).toContain("見つかりません");
+});
+
+test("前提付きの提案も自動では始めず、手動の開始は前提が未完了でもできる（#1216）", async () => {
+  const {
+    auto,
+    quota,
+    restart,
+    tools,
+    service,
+    queue,
+    tasks,
+    task,
+    target,
+    id,
+  } = await automatic();
+  const dep = unwrap(
+    tasks.createTask({ name: "設計", environmentId: task.environmentId ?? "" }),
+  );
+  quota();
+  await tools.propose({
+    ...proposal,
+    title: "前提付き",
+    task_id: task.id,
+    chat_id: target.id,
+    after_task_id: dep.id,
+  });
+  auto.poll();
+  restart().poll();
+  expect(auto.status(id)?.waiting).toEqual([]);
+  expect(unwrap(queue.list(target.id))).toHaveLength(0);
+  const row = service.list(id).find((r) => r.proposal.title === "前提付き");
+  if (!row) throw Error();
+  expect(service.act(id, row.id, false).error).toBeNull();
+  expect(unwrap(queue.list(target.id))).toHaveLength(1);
+});
+
+test("前提が未完了の理由は、自動委任の待機と同じ判定で候補ごとに返す（#1216）", async () => {
+  const { auto, add, quota, reason, tasks, task, db, id } = await automatic();
+  const dep = unwrap(
+    tasks.createTask({ name: "設計", environmentId: task.environmentId ?? "" }),
+  );
+  quota();
+  const unmet = () =>
+    auto.status(id)?.choices.find((c) => c.id === dep.id)?.unmet;
+  const set = (values: Partial<typeof taskTable.$inferInsert>) =>
+    db.update(taskTable).set(values).where(eq(taskTable.id, dep.id)).run();
+  // 自動委任を 1 件も登録していなくても判定する
+  expect(unmet()).toBe("設計 の完了待ち");
+  add(dep.id);
+  expect(reason()).toBe("設計 の完了待ち");
+  set({ status: "on_hold" });
+  expect(unmet()).toContain("保留");
+  expect(reason()).toBe(unmet());
+  set({ status: "done" });
+  db.insert(taskChecklistItems)
+    .values({ id: "step", taskId: dep.id, body: "確認", position: 0 })
+    .run();
+  expect(unmet()).toContain("未完了");
+  expect(reason()).toBe(unmet());
+  db.update(taskChecklistItems).set({ done: true }).run();
+  expect(unmet()).toBeNull();
+  expect(reason()).toBeNull();
+  // アーカイブすると候補から外れる
+  set({ archivedAt: new Date() });
+  expect(unmet()).toBeUndefined();
+});

@@ -1483,7 +1483,7 @@ const taskThreadsServerFactory = (db: Db, chatId: string, origin: string) => {
         "propose_work",
         {
           description:
-            "task_id または new_task（新規タスク名）と、既存担当なら chat_id を指定。利用者が開始するまで送信しない。",
+            "task_id または new_task（新規タスク名）と、既存担当なら chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。利用者が開始するまで送信しない。",
           inputSchema: proposalSchema,
         },
         co.propose,
