@@ -5,10 +5,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import {
-  TASK_MANAGER_READ_TOOL_NAMES,
-  TASK_READ_TOOL_NAMES,
-} from "../task/tool-names.ts";
+import { TASK_READ_TOOL_NAMES } from "../task/tool-names.ts";
 import { WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from "../wiki/tool-names.ts";
 import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
 import { CLAUDE_WORK_PLAN_TOOLS } from "./claude-work-plan.ts";
@@ -42,7 +39,6 @@ export const AUTO_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   ...CLAUDE_WORK_PLAN_TOOLS,
   ...WIKI_READ_TOOL_NAMES,
   ...TASK_READ_TOOL_NAMES,
-  ...TASK_MANAGER_READ_TOOL_NAMES,
 ]);
 
 export type ApprovalStatus = "pending" | "allowed" | "denied";
@@ -154,8 +150,7 @@ export const createApprovalBroker = (
     grantedDirectories?: Map<string, Set<string>>;
     onPendingChange?: (chatId: string, pendingCount: number) => void;
     /**
-     * 会話ごとに、承認を求めずに許可するツールの呼び出し（#372。タスク管理スレッドで、
-     * 利用者が画面で頼んだとおりに進捗の状態を変えるときなど）。
+     * 会話ごとに、承認を求めずに許可するツールの呼び出し（#565。Chrome の「monet に戻る」タブなど）。
      */
     autoAllow?: (
       chatId: string,

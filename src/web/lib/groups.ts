@@ -22,7 +22,7 @@ export const isBlankChat = (chat: ChatDto): boolean =>
   chat.parentId === null &&
   chat.status === "idle";
 
-/** タスク管理スレッド（#391）か。通常のスレッドの一覧・候補には出さず、タスクの概要から開く。 */
+/** 廃止した以前のタスク管理スレッド（#391）か。通常のスレッドの一覧・候補には出さず、タスクの概要から開く。 */
 export const isTaskManagerChat = (chat: ChatDto): boolean =>
   chat.managesTaskId !== null;
 

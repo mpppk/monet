@@ -42,7 +42,7 @@ import {
   taskUpdateFields,
 } from "./inputs.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget, toOffsetIso } from "./snooze.ts";
-import type { TaskUpdateOrigin } from "./task-events.ts";
+import type { TaskUpdateOrigin } from "./update-origin.ts";
 
 /** ツールの入力が使えないとき。message はそのまま Claude に返す。 */
 export class TaskToolInputError extends ErrorFactory({

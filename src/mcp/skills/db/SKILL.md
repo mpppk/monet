@@ -115,7 +115,7 @@ DB ファイルは次の順で探す（`resolveDbPath` と同じ順）。
 | `title` | スレッドのタイトル |
 | `agent` | 使っている AI（`claude-code` など） |
 | `status` | 元の会話の生成の状態（`idle`・`running`・`awaiting_approval`・`error`） |
-| `is_task_manager` | タスク管理スレッドか（`1` / `0`）。通常のスレッドの一覧には出ない |
+| `is_task_manager` | 廃止した以前のタスク管理スレッドか（`1` / `0`）。通常のスレッドの一覧には出ない |
 | `routine_id` | ルーティンが作ったスレッドなら、そのルーティンの ID |
 | `work_summary` | 作業サマリ |
 | `archived_at` | アーカイブした日時（UTC） |

@@ -2054,8 +2054,7 @@ export const ChatView = ({
     notifiedDefaultAgent.current = true;
     setUnavailableAgent(preferred);
   }, [fresh, unsent, chatDefaults.agentDefaults, agents, agent]);
-  // 送信済みの会話の AI とモデルが、ほかの所で変わったら（タスク管理スレッドの自動送信で既定の AI に
-  // 切り替わったなど。#554）合わせる
+  // 送信済みの会話の AI とモデルが、ほかの所（別の画面など）で変わったら合わせる（#554）
   useEffect(() => {
     if (fresh) return;
     setAgent(chat.agent);
@@ -5119,38 +5118,29 @@ export const ChatView = ({
             queueing={queueing && branchFrom === undefined}
             toolbar={
               <>
-                {chat.managesTaskId === null ? (
-                  <AgentPicker
-                    agent={agent}
-                    agents={agents}
-                    disabled={
-                      busy ||
-                      switchingAgent ||
-                      (queueState?.items.length ?? 0) > 0
-                    }
-                    {...(busy ||
+                <AgentPicker
+                  agent={agent}
+                  agents={agents}
+                  disabled={
+                    busy ||
                     switchingAgent ||
                     (queueState?.items.length ?? 0) > 0
-                      ? {
-                          disabledReason:
-                            "生成・切り替え・予約の完了後にAIを変更できます",
-                        }
-                      : {})}
-                    gemini={gemini}
-                    {...(geminiUnavailableReason === undefined
-                      ? { onGeminiChange: setGemini }
-                      : { geminiUnavailableReason })}
-                    currentOnly={branchFrom !== undefined}
-                    onChange={chooseAgent}
-                  />
-                ) : agent !== "claude-code" ? (
-                  <span
-                    className="shrink-0 px-1 text-muted-foreground text-xs"
-                    data-agent={agent}
-                  >
-                    {AGENT_NAMES[agent]}
-                  </span>
-                ) : null}
+                  }
+                  {...(busy ||
+                  switchingAgent ||
+                  (queueState?.items.length ?? 0) > 0
+                    ? {
+                        disabledReason:
+                          "生成・切り替え・予約の完了後にAIを変更できます",
+                      }
+                    : {})}
+                  gemini={gemini}
+                  {...(geminiUnavailableReason === undefined
+                    ? { onGeminiChange: setGemini }
+                    : { geminiUnavailableReason })}
+                  currentOnly={branchFrom !== undefined}
+                  onChange={chooseAgent}
+                />
                 {!gemini && (
                   <ModelPicker
                     models={agentModels}

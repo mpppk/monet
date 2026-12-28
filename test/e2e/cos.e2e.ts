@@ -1023,3 +1023,60 @@ test("CoSに頼むと、承認してから同じ環境のタスクを変え、�
   await page.goto(cosUrl);
   await expect(main.getByText(/マージしてください/).first()).toBeVisible();
 });
+
+test("タスクの状態の変更をCoSの会話に1件にまとめて記録し、画面で変えたものは未読にしない（#1243）", async ({
+  page,
+}) => {
+  const call = async <T>(path: string, json: object) => {
+    const result = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(result.ok(), await result.text()).toBe(true);
+    return (await result.json()).json as T;
+  };
+  const name = `状態の記録${crypto.randomUUID().slice(0, 6)}`;
+  const env = await call<{ id: string }>("environments/create", {
+    name,
+    directories: [process.cwd()],
+  });
+  const task = await call<{ id: string }>("tasks/create", {
+    name: "記録されるタスク",
+    environmentId: env.id,
+  });
+  await page.goto(`/#token=e2e-token`);
+  const button = page.getByRole("button", { name, exact: true });
+  await button.hover();
+  await page
+    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+    .click();
+  await expect(page).toHaveURL(/\/c\/cos-/);
+
+  await call("tasks/updateProgress", {
+    id: task.id,
+    status: "in_progress",
+    source: "kanban",
+  });
+  await call("tasks/updateProgress", {
+    id: task.id,
+    status: "done",
+    source: "command_palette",
+    reason: "確認した",
+  });
+  await call("tasks/updateProgress", { id: task.id, progressNote: "メモだけ" });
+  const chats = await call<{ id: string; unreadToken?: string }[]>(
+    "chats/list",
+    {},
+  );
+  expect(
+    chats.find((chat) => chat.id === `cos-${env.id}`)?.unreadToken,
+  ).toBeUndefined();
+  await page.reload();
+  const note = page.getByRole("region", { name: "タスクの状態の変更" });
+  await expect(note).toHaveCount(1);
+  await expect(note.getByRole("listitem")).toHaveText([
+    "「記録されるタスク」 未着手 → 進行中（カンバン）",
+    "「記録されるタスク」 進行中 → 完了（コマンドパレット） / 理由: 確認した",
+  ]);
+  await expect(page.locator("[data-assistant-message]")).toHaveCount(0);
+});

@@ -172,10 +172,6 @@ import type { createReplyInbox } from "./task/reply-inbox.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import type { SnoozeSuggestionService } from "./task/snooze-suggestions.ts";
 import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
-import {
-  SKILL_NAME_PATTERN,
-  type TaskEventService,
-} from "./task/task-events.ts";
 import type { TaskRetitler } from "./task/title.ts";
 import { USAGE_KINDS } from "./usage/kinds.ts";
 import { breakdownUsage, summarizeUsage } from "./usage/usage.ts";
@@ -270,8 +266,6 @@ export type RouterContext = {
   cwd: string;
   /** OS のフォルダを選ぶダイアログを開く。 */
   pickDirectory: DirectoryPicker;
-  /** タスクの更新イベントを送るタスク管理スレッドの設定（#313）。 */
-  taskEvents: TaskEventService;
   /** monet の画面がアクティブか（通知を省くかの判断。#350）。 */
   presence: Presence;
   /** Claude Code のセッションとの照合と、Claude Desktop で開く操作（#244）。 */
@@ -511,7 +505,7 @@ export type ChatDto = Pick<
   | "status"
   | "createdAt"
   | "updatedAt"
-  /** タスク管理スレッドなら、管理するタスク（#391）。通常のスレッドの一覧には出さない。 */
+  /** 廃止した以前のタスク管理スレッドなら、管理していたタスク（#391）。通常のスレッドの一覧には出さない。 */
   | "managesTaskId"
   /** 未所属のスレッドで Claude Code に渡す追加のディレクトリ（#509）。 */
   | "additionalDirectories"
@@ -624,7 +618,7 @@ export type TaskDto = Pick<
   tags: TaskTag[];
   /** 未確認のスヌーズ満了（#582）。 */
   snoozeExpiry?: NonNullable<TaskRow["snoozeExpiry"]>;
-  /** タスク管理スレッド（#391）。まだ作っていなければ null。 */
+  /** 廃止した以前のタスク管理スレッド（#391）。履歴を読むために開く。無ければ null。 */
   managerChatId: string | null;
   /** URL からのバックグラウンド自動入力の状態（#465）。完了済み・対象外は undefined。 */
   urlDraft?: TaskUrlDraftStatus | undefined;
@@ -2344,11 +2338,11 @@ export const router = {
           /** 開始日時（#443）。null で解除する。 */
           startAt: z.date().nullable().optional(),
           priority: taskPriority.nullable().optional(),
-          /** どの画面から変えたか（タスクの更新イベントに載せる。#313）。既定はタスク画面。 */
+          /** どの画面から変えたか（CoS の記録に載せる。#1243）。既定はタスク画面。 */
           source: z
             .enum(["task_screen", "kanban", "command_palette"])
             .optional(),
-          /** 変更の理由（コマンドパレットで入力したとき。更新イベントに載せる。#391）。 */
+          /** 変更の理由（コマンドパレットで入力したとき。CoS の記録に載せる。#1243）。 */
           reason: z.string().max(4000).optional(),
         }),
       )
@@ -4166,15 +4160,7 @@ export const router = {
       )
       .handler(async ({ context, input }) => {
         await unwrapForOrpc(requireAgent(context, input.agent), ERROR_CODES);
-        const current = await unwrapForOrpc(
-          context.chats.getChatRow(input.id),
-          ERROR_CODES,
-        );
-        if (current.managesTaskId !== null) {
-          throw new ORPCError("BAD_REQUEST", {
-            message: "タスク管理スレッドでは、設定した既定の AI を使います。",
-          });
-        }
+        await unwrapForOrpc(context.chats.getChatRow(input.id), ERROR_CODES);
         const pending = await unwrapForOrpc(
           context.queue.list(input.id),
           ERROR_CODES,
@@ -4611,25 +4597,6 @@ export const router = {
     claimAnswerNotices: base.handler(async ({ context }) => ({
       notices: context.presence.claimAnswerNotices(),
     })),
-  },
-  /** タスクの更新イベントを送るタスク管理スレッド（#313）。 */
-  taskEvents: {
-    get: base.handler(async ({ context }) =>
-      unwrapForOrpc(context.taskEvents.get(), ERROR_CODES),
-    ),
-    update: base
-      .input(
-        z.object({
-          enabled: z.boolean().optional(),
-          skill: z
-            .union([z.literal(""), z.string().trim().regex(SKILL_NAME_PATTERN)])
-            .nullable()
-            .optional(),
-        }),
-      )
-      .handler(async ({ context, input }) =>
-        unwrapForOrpc(context.taskEvents.update(input), ERROR_CODES),
-      ),
   },
   /** Monet の SQLite データの定期自動バックアップ（#649）。 */
   backup: {

@@ -1,13 +1,16 @@
 /**
- * 定時更新などの別スレッドからタスクの状態を変更したとき、変更前の状態または進捗メモを
- * 更新していた依頼元スレッドへ自動で記録（`data-thread-note`）を書き込む（#851）。
+ * タスクの状態が変わったとき、会話の末尾へ自動で記録（`data-thread-note`）を書き込む。
  *
+ * - 環境の CoS の会話へ、状態の変更を一覧にして書く（#1243）。CoS 自身の変更は書かない
+ * - 定時更新などの別スレッドからの変更は、変更前の状態または進捗メモを更新していた依頼元スレッドへも書く（#851）。
+ *   依頼元が CoS なら、上の記録だけにする
  * - AI は起動せず、assistant メッセージ（`sdkUuid: null`）を末尾に追記して未読（`unreadToken`）にする
  * - 依頼元スレッド自身からの更新、削除済み・アーカイブ済み・タスク管理スレッドには書き込まない
  * - 書き込みに失敗しても、タスクの保存には影響させない
  */
 import { Result } from "@praha/byethrow";
 import { and, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { cosChatId } from "../chat/cos.ts";
 import {
   THREAD_NOTE_PART,
   type ThreadNoteData,
@@ -24,7 +27,12 @@ import {
   type TaskFieldEdit,
   type TaskRow,
 } from "../db/schema.ts";
-import type { TaskUpdateOrigin } from "./task-events.ts";
+import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
+import {
+  isUserUpdate,
+  type TaskUpdateOrigin,
+  type TaskUpdateSource,
+} from "./update-origin.ts";
 
 /** 会話が属するスレッド ID（`group_id`、空なら自身の `id`）。 */
 const threadIdOf = (chat: Pick<ChatRow, "id" | "groupId">): string =>
@@ -180,9 +188,76 @@ const requesterEditOf = (
   return undefined;
 };
 
+const SOURCE_LABELS: Record<TaskUpdateSource, string> = {
+  task_screen: "タスク画面",
+  kanban: "カンバン",
+  command_palette: "コマンドパレット",
+  mcp: "MCP",
+  chat: "会話",
+  snooze: "スヌーズの終了",
+  auto: "自動",
+};
+
+const oneLine = (text: string, max: number): string => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
 /**
- * タスクの進捗保存リスナー（`onProgressSaved`）として登録し、別スレッドや MCP からの
- * 状態変更時に依頼元スレッドへ記録カードを自動追記する。
+ * 環境の CoS の会話に、タスクの状態の変更を記録する（#1243）。AI は起動しない。
+ * CoS を開いたことがない環境には書かない（会話を作らない）。
+ */
+const recordInCos = (
+  db: Db,
+  before: TaskRow,
+  after: TaskRow,
+  origin: TaskUpdateOrigin,
+  originChat: ChatRow | undefined,
+  options: { now: () => Date; newId: () => string },
+): Result.Result<void, DatabaseError> => {
+  if (after.environmentId === null) return Result.succeed();
+  const cosId = cosChatId(after.environmentId);
+  // CoS 自身（分岐した会話を含む）の変更は、その会話のやり取りに残っている
+  if (originChat !== undefined && threadIdOf(originChat) === cosId)
+    return Result.succeed();
+  const by = [
+    originChat === undefined
+      ? SOURCE_LABELS[origin.source]
+      : `会話「${oneLine(sourceLabelOf(db, originChat), 60)}」`,
+    ...(origin.editedBy ? [oneLine(origin.editedBy, 60)] : []),
+  ].join("・");
+  const reason = oneLine(origin.reason ?? "", 300);
+  return Result.pipe(
+    appendThreadNote(
+      db,
+      cosId,
+      {
+        kind: "note",
+        title: "タスクの状態の変更",
+        entries: [
+          {
+            // 同じタスクが続けて変わっても、途中の変更と理由を残す
+            key: `${after.id}:${options.newId()}`,
+            text: [
+              `「${oneLine(after.name, 100)}」 ${TASK_STATUS_LABELS[before.status]} → ${TASK_STATUS_LABELS[after.status]}（${by}）`,
+              ...(reason === "" ? [] : [`理由: ${reason}`]),
+            ].join(" / "),
+            taskId: after.id,
+            ...(originChat === undefined ? {} : { chatId: originChat.id }),
+          },
+        ],
+        createdAt: (after.progressUpdatedAt ?? options.now()).toISOString(),
+      },
+      // 利用者が画面で変えたものは、未読として知らせない
+      { ...options, unread: !isUserUpdate(origin) },
+    ),
+    Result.map(() => undefined),
+  );
+};
+
+/**
+ * タスクの進捗保存リスナー（`onProgressSaved`）として登録し、状態の変更を CoS の会話と、
+ * 別スレッドや MCP からの変更なら依頼元スレッドにも記録する。
  */
 export const createTaskThreadNoteWriterForDb = (
   db: Db,
@@ -196,23 +271,24 @@ export const createTaskThreadNoteWriterForDb = (
   const onError =
     options?.onError ??
     ((error: unknown) =>
-      console.warn(
-        "依頼元スレッドへタスク変更の記録を書き込めませんでした:",
-        error,
-      ));
+      console.warn("タスクの状態の変更を会話に記録できませんでした:", error));
 
   return (before: TaskRow, after: TaskRow, origin: TaskUpdateOrigin) => {
     if (before.status === after.status) return;
-    if (origin.source !== "chat" && origin.source !== "mcp") return;
-
-    const requester = requesterEditOf(before);
-    if (requester === undefined) return;
-
     try {
       const originChat =
         origin.source === "chat" && origin.chatId !== undefined
           ? db.select().from(chats).where(eq(chats.id, origin.chatId)).get()
           : undefined;
+      const recorded = recordInCos(db, before, after, origin, originChat, {
+        now,
+        newId: options?.newId ?? (() => crypto.randomUUID()),
+      });
+      if (Result.isFailure(recorded)) onError(recorded.error);
+
+      if (origin.source !== "chat" && origin.source !== "mcp") return;
+      const requester = requesterEditOf(before);
+      if (requester === undefined) return;
       const originThreadId =
         originChat !== undefined
           ? threadIdOf(originChat)
@@ -220,6 +296,12 @@ export const createTaskThreadNoteWriterForDb = (
             ? origin.chatId
             : undefined;
       const requesterThreadId = requester.thread_id ?? requester.chat_id;
+      // 依頼元がこの環境の CoS なら、上で記録した
+      if (
+        after.environmentId !== null &&
+        requesterThreadId === cosChatId(after.environmentId)
+      )
+        return;
       if (
         originThreadId !== undefined &&
         requesterThreadId === originThreadId

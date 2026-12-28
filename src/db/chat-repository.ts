@@ -296,7 +296,7 @@ export const createChatRepository = (db: Db) => {
         db.insert(chats).values(newChatValues(input)).returning().get(),
       ),
 
-    /** タスクのタスク管理スレッド（#391）。まだ無ければ undefined。 */
+    /** タスクの、廃止した以前のタスク管理スレッド（#391）。無ければ undefined。 */
     getManagerChat: (
       taskId: string,
     ): Result.Result<ChatRow | undefined, DatabaseError> =>
@@ -304,43 +304,7 @@ export const createChatRepository = (db: Db) => {
         db.select().from(chats).where(eq(chats.managesTaskId, taskId)).get(),
       ),
 
-    /**
-     * タスクのタスク管理スレッドを返す。無ければ作る（#391）。
-     * サーバと monet mcp（別のプロセス）が同時に作っても、タスクごとに 1 本にする。
-     */
-    getOrCreateManagerChat: (input: {
-      taskId: string;
-      title: string;
-      cwd: string;
-    }): Result.Result<ChatRow, DatabaseError> =>
-      run(() =>
-        db.transaction(
-          (tx) =>
-            tx
-              .select()
-              .from(chats)
-              .where(eq(chats.managesTaskId, input.taskId))
-              .get() ??
-            tx
-              .insert(chats)
-              .values(
-                newChatValues(
-                  {
-                    cwd: input.cwd,
-                    taskId: input.taskId,
-                    managesTaskId: input.taskId,
-                    title: input.title,
-                  },
-                  tx,
-                ),
-              )
-              .returning()
-              .get(),
-          { behavior: "immediate" },
-        ),
-      ),
-
-    /** タスク管理スレッドと、管理するタスク（#391）。 */
+    /** 廃止した以前のタスク管理スレッドと、そのタスク（#391）。 */
     listManagerChats: (): Result.Result<
       { id: string; managesTaskId: string }[],
       DatabaseError

@@ -16,7 +16,7 @@ import { alias } from "drizzle-orm/sqlite-core";
 import { MAX_CHECKLIST_ITEMS } from "../task/inputs.ts";
 import type { TaskPriority } from "../task/priority.ts";
 import type { SnoozeTarget } from "../task/snooze.ts";
-import type { TaskUpdateOrigin } from "../task/task-events.ts";
+import type { TaskUpdateOrigin } from "../task/update-origin.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import {
   EnvironmentNotFoundError,
