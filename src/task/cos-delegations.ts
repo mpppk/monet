@@ -407,6 +407,7 @@ export const createCosDelegations = (
                   ? workerReport(db, target.chat, pendingFor(row.chatId))
                   : null,
               taskName: target?.task.name ?? row.proposal.new_task,
+              taskStatus: target?.task.status ?? null,
               chatName: target?.chat?.title,
             },
           ];
@@ -422,6 +423,9 @@ export const createCosDelegations = (
           const where = and(forSource(sourceId), eq(jobs.id, id));
           const row = tx.select().from(jobs).where(where).get();
           if (!row) return { error: missing };
+          // 送信済みの依頼を外すと担当の追跡も止まる。古い画面から押されても残す（#1224）。
+          if (dismiss && row.chatId)
+            return { error: "すでに送信済みのため、見送りにしませんでした。" };
           if (dismiss) {
             tx.update(jobs).set({ dismissed: true }).where(where).run();
             return { error: null };

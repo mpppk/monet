@@ -60,6 +60,18 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
     data: { json: { name, directories: [process.cwd()] } },
   });
   expect(env.ok()).toBe(true);
+  const call = async (path: string, json: object) => {
+    const result = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(result.ok(), await result.text()).toBe(true);
+    return (
+      (await result.json()) as {
+        json: { taskId: string; proposal: { title: string } }[];
+      }
+    ).json;
+  };
   await page.goto("/#token=e2e-token");
   await page.getByRole("button", { name, exact: true }).hover();
   await page
@@ -77,11 +89,32 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
     panel.locator("details[open]").getByText(/完了条件.*結果を報告/),
   ).toBeVisible();
   await panel.getByRole("button", { name: /まとめて開始/ }).click();
-  await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(2);
-  await expect(panel.getByText("回答終了", { exact: true })).toHaveCount(2, {
-    timeout: 10000,
-  });
-  await panel
+  // 送信した依頼は折りたたんだ別の欄に移り、移り先と状態ごとの件数が分かる（#1224）
+  const delegated = page.getByRole("region", { name: "委任した作業" });
+  const toggle = delegated.getByRole("button", { name: /^委任した作業 / });
+  await expect(panel).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(delegated.getByRole("status")).toHaveText(
+    "2件の依頼を送信し、ここに移しました。",
+  );
+  await expect(toggle).toContainText("回答終了 2件", { timeout: 10000 });
+  await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
+    0,
+  );
+  await toggle.click();
+  await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
+    2,
+  );
+  await expect(
+    delegated.getByRole("button", { name: /を非表示$/ }),
+  ).toHaveCount(0);
+  await expect(delegated.getByText("回答終了", { exact: true })).toHaveCount(
+    2,
+    {
+      timeout: 10000,
+    },
+  );
+  await delegated
     .getByRole("button", { name: "認証調査をサイドチャットで開く" })
     .click();
   const side = page.getByRole("complementary", { name: "サイドチャット" });
@@ -92,13 +125,28 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
   await input.fill("結果を再確認");
   await input.press("Enter");
   await expect(
-    panel.locator("summary").filter({ hasText: "結果を再確認" }),
+    delegated.locator("summary").filter({ hasText: "結果を再確認" }),
   ).toHaveCount(1, { timeout: 10000 });
   await page.reload();
+  await toggle.click();
   await expect(
-    panel.locator("summary").filter({ hasText: "結果を再確認" }),
+    delegated.locator("summary").filter({ hasText: "結果を再確認" }),
   ).toHaveCount(1);
-  await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(2);
+  await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
+    2,
+  );
+  // タスクを完了にした依頼だけが欄から外れ、戻すとまた出る。グラフの担当は減らない
+  const rows = await call("cos/list", { id: page.url().split("/c/")[1] });
+  const taskId = rows.find((row) => row.proposal.title === "CI調査")?.taskId;
+  const links = delegated.getByRole("link", { name: "送信済み" });
+  await call("tasks/updateProgress", { id: taskId, status: "in_progress" });
+  await call("tasks/updateProgress", { id: taskId, status: "done" });
+  await expect(links).toHaveCount(1, { timeout: 10000 });
+  await expect(toggle).toContainText("回答終了 1件");
+  await call("tasks/updateProgress", { id: taskId, status: "in_progress" });
+  await expect(links).toHaveCount(2, { timeout: 10000 });
+  await call("tasks/updateProgress", { id: taskId, status: "done" });
+  await expect(links).toHaveCount(1, { timeout: 10000 });
   await page
     .getByRole("button", { name: "分岐・経路グラフに切り替え" })
     .click();
@@ -166,7 +214,14 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
       .getByRole("button", { name: "開始", exact: true })
       .first()
       .click();
-    await panel.getByRole("link", { name: "送信済み" }).click();
+    const delegated = page.getByRole("region", { name: "委任した作業" });
+    await expect(delegated.getByRole("status")).toContainText(
+      "を送信し、ここに移しました。",
+    );
+    // 残りの提案は、推奨アクションに残る
+    await expect(panel.locator("summary")).toHaveCount(1);
+    await delegated.getByRole("button", { name: /^委任した作業 / }).click();
+    await delegated.getByRole("link", { name: "送信済み" }).click();
     const details = page.getByText(/Git worktree · monet/);
     await details.click();
     await expect(page.getByText(/未統合コミット 0件/)).toBeVisible();
@@ -231,7 +286,7 @@ test("CoSの確認事項から担当の承認カードを開き、却下と後�
   await expect(badge).toHaveCount(0, { timeout: 10000 });
   await page.reload();
   await expect(
-    page.getByRole("region", { name: "CoSの推奨アクション" }),
+    page.getByRole("region", { name: "委任した作業" }),
   ).toBeVisible();
   await expect(inbox).toHaveCount(0);
 });
@@ -323,9 +378,11 @@ test("CoSの確認事項ダイアログで複数担当にまとめて回答し�
   await expect(dialog.getByText("1 / 1")).toBeVisible();
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(
-    page.getByRole("region", { name: "CoSの推奨アクション" }),
-  ).toContainText("判断を反映しました。", { timeout: 12000 });
+  const delegated = page.getByRole("region", { name: "委任した作業" });
+  await delegated.getByRole("button", { name: /^委任した作業 / }).click();
+  await expect(delegated).toContainText("判断を反映しました。", {
+    timeout: 12000,
+  });
 });
 
 test("ルーティンの実行先を環境のCoSに固定し、見回り・停止・変更を行う（#1139）", async ({
@@ -391,11 +448,13 @@ test("選んだ提案だけを自動委任し、再読込後も重複しない�
   const limit = panel.getByRole("combobox", { name: /同時実行上限/ });
   await limit.selectOption("2");
   await add.first().click();
-  await expect(panel.getByText("回答終了", { exact: true })).toHaveCount(1, {
-    timeout: 15000,
-  });
+  const toggle = page
+    .getByRole("region", { name: "委任した作業" })
+    .getByRole("button", { name: /^委任した作業 / });
+  await expect(toggle).toContainText("回答終了 1件", { timeout: 15000 });
   await page.reload();
   await expect(limit).toHaveValue("2");
   await expect(add).toHaveCount(1);
-  await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(1);
+  await toggle.click();
+  await expect(page.getByRole("link", { name: "送信済み" })).toHaveCount(1);
 });
