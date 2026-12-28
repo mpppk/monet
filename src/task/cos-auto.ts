@@ -178,7 +178,7 @@ export function createCosAuto(
             value.entries.some((e) => e.id === row.id)
           )
             tx.update(jobs)
-              .set({ proposal: cancelStart(row.proposal) })
+              .set({ proposal: cancelStart(tx, row.sourceId, row.proposal) })
               .where(eq(jobs.id, row.id))
               .run();
         if (change.kind === "stop") value.entries = [];

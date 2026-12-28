@@ -93,8 +93,11 @@ export type Proposal = ProposalContent & {
   createdTaskId?: string;
   /** CoS が確認なしで開始を登録した根拠（#1254）。書き換え・手動の開始・利用者による登録で外す。 */
   start?: { quote: string; questionId: string };
-  /** CoS が登録した開始を利用者が取り消した質問。その質問への回答では、どの作業も登録し直さない。 */
-  startCancelled?: string;
+  /**
+   * CoS が登録した開始を利用者が取り消したときの、登録した質問と会話の最新の質問。
+   * どちらも取り消しより前の発言なので、その回答ではどの作業も登録し直さない。
+   */
+  startCancelled?: string[];
   /** CoS が登録した開始を、始まる前に確認待ちへ戻した理由。 */
   startHeld?: string;
   /** 送信したあとで、依頼を登録した回答が再生成・編集でやり直された。 */
@@ -693,16 +696,23 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
       return "前の開始に失敗しています。利用者が理由を確かめてから再試行します";
     const questionId = turn?.questionId;
     const all = db.select().from(jobs).where(eq(jobs.sourceId, sourceId)).all();
-    if (all.some(({ proposal }) => proposal.startCancelled === questionId))
-      return "この回答で登録した開始を、利用者が取り消しました";
+    if (
+      all.some(
+        ({ proposal }) =>
+          questionId && proposal.startCancelled?.includes(questionId),
+      )
+    )
+      return "この質問のあとで、CoS が登録した開始を利用者が取り消しました";
     const others = all.filter(({ id }) => id !== row.id);
+    const { entries } = readAuto(db, env);
     const same = others.find(
       (other) =>
-        (other.chatId || !other.dismissed) &&
+        // 確認を待っているだけの提案は、二重に始まらないので止めない
+        (other.chatId || entries.some(({ id }) => id === other.id)) &&
         isDeepStrictEqual(contentOf(other.proposal), contentOf(row.proposal)),
     );
     if (same)
-      return `同じ内容の提案が${same.chatId ? "送信済みです" : "すでにあります"}（proposal_id: ${same.id}）`;
+      return `同じ内容の提案が${same.chatId ? "送信済みです" : "すでに開始を待っています"}（proposal_id: ${same.id}）`;
     // 質問のやり直しで文面が変わると、同じ作業かを内容では見分けられない
     if (
       others.some(
@@ -1252,8 +1262,23 @@ const recordOutcome = (
 };
 
 /** 利用者が、CoS の登録した開始を取り消した提案。 */
-export const cancelStart = ({ start, ...proposal }: Proposal): Proposal =>
-  start ? { ...proposal, startCancelled: start.questionId } : proposal;
+export const cancelStart = (
+  db: Db,
+  sourceId: string,
+  { start, ...proposal }: Proposal,
+): Proposal => {
+  if (!start) return proposal;
+  const latest = db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.chatId, sourceId), eq(messages.role, "user")))
+    .orderBy(desc(messages.seq))
+    .get();
+  return {
+    ...proposal,
+    startCancelled: [start.questionId, ...(latest ? [latest.id] : [])],
+  };
+};
 
 /** CoS が登録した開始を、始まる前に確認待ちへ戻す（#1254）。書き込みのトランザクションの中で呼ぶ。 */
 export const holdStart = (db: Db, id: string, reason: string, note = true) => {
@@ -1528,7 +1553,10 @@ export const createCosDelegations = (
             return { error: "すでに送信済みのため、見送りにしませんでした。" };
           if (dismiss) {
             tx.update(jobs)
-              .set({ dismissed: true, proposal: cancelStart(row.proposal) })
+              .set({
+                dismissed: true,
+                proposal: cancelStart(tx, row.sourceId, row.proposal),
+              })
               .where(where)
               .run();
             recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);

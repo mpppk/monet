@@ -1394,7 +1394,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
           stopRoutines = routineScheduler.begin();
-          cosAuto.recover();
+          try {
+            cosAuto.recover();
+          } catch (error) {
+            console.warn("中断した開始の登録を確認できませんでした", error);
+          }
           autoTimer = setInterval(() => {
             try {
               cosAuto.poll();

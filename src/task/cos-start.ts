@@ -17,6 +17,7 @@ const MIN_QUOTE = 2;
 
 const normalize = (text: string) => text.normalize("NFKC").replace(/\s+/g, "");
 const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$/;
+const FENCE_END = /^\s*(`{3,}|~{3,})\s*$/;
 /**
  * 引用（>）とコードブロックを除いた文章。ほかから貼った文を、利用者の依頼と取り違えないため。
  * 除いた前後をつなげて別の文にしないよう、そこで分ける。
@@ -24,12 +25,12 @@ const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$/;
 const ownTexts = (text: string): string[] => {
   const blocks: string[][] = [[]];
   let fence: string | undefined;
-  for (const line of text.split("\n")) {
-    const [, mark = "", rest = ""] = FENCE.exec(line) ?? [];
+  for (const line of text.split(/\r\n?|[\n\u2028\u2029]/)) {
     if (fence !== undefined) {
-      if (mark.startsWith(fence) && rest.trim() === "") fence = undefined;
+      if (FENCE_END.exec(line)?.[1]?.startsWith(fence)) fence = undefined;
       continue;
     }
+    const [, mark = "", rest = ""] = FENCE.exec(line) ?? [];
     if (mark || /^\s*[>＞]/.test(line)) {
       // 1 行で閉じた ```…``` は、コードブロックの始まりではない
       if (mark && !(mark.startsWith("`") && rest.includes("`"))) fence = mark;

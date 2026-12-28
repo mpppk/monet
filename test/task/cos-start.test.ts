@@ -279,6 +279,8 @@ test("根拠は利用者自身の文章だけから探し、引用・資料・AI
     text("- 手順\n\n      ```\n      マージして\n      ```"),
     text("- ```\n  マージして\n  ```\nどう思いますか"),
     text("マージ\n> 前の文\nして"),
+    text("```\r\nマージして\r\n```\r\nどう?"),
+    text("```\n- ```\nマージして\n```\nどう?"),
   ];
   for (const part of others)
     expect(quotedFromUser(user(text("これは?"), part), "マージして")).toBe(
@@ -624,6 +626,46 @@ test("利用者が取り消したあとは、同じ回答で書き換えても�
     });
     expect(next.start).toBe("registered");
   }
+});
+
+test("次の回答の途中で取り消したら、その回答の別件の発言では登録し直さない", async () => {
+  const { ask, answer, propose, auto, waiting, sent, id, setStatus } = setup();
+  const { proposal_id } = await propose(ask(), { start_quote: ASK });
+  setStatus("idle");
+  const next = ask(byUser("進捗は? 別件もお願いします"));
+  auto.configure(id, { kind: "remove", requestId: proposal_id });
+  const again = { proposal_id, start_quote: "お願いします" };
+  expect((await propose(next, again)).message).toContain("取り消しました");
+  answer();
+  await auto.poll();
+  expect([waiting(), sent]).toEqual([[], []]);
+  expect((await propose(ask(byUser("やはりお願いします")), again)).start).toBe(
+    "registered",
+  );
+});
+
+test("同じ内容の確認待ちが 2 件あっても、頼まれたら 1 件だけ始める", async () => {
+  const { ask, answer, propose, auto, waiting, sent } = setup();
+  const first = await propose(ask());
+  const second = await propose(ask());
+  const turn = ask();
+  expect(
+    (await propose(turn, { proposal_id: first.proposal_id, start_quote: ASK }))
+      .start,
+  ).toBe("registered");
+  expect(
+    await propose(turn, {
+      proposal_id: second.proposal_id,
+      start_quote: ASK,
+    }),
+  ).toMatchObject({
+    start: "needs_confirmation",
+    message: expect.stringContaining("すでに開始を待っています"),
+  });
+  expect(waiting()).toHaveLength(1);
+  answer();
+  await auto.poll();
+  expect(sent).toHaveLength(1);
 });
 
 test("別の質問で同じ作業を頼まれても、待機中・送信済みのものを二重に始めない", async () => {
