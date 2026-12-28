@@ -51,6 +51,10 @@ export type Proposal = z.infer<typeof proposalSchema> & {
 export const scopeSchema = z
   .object({ task_id: z.string().min(1).optional() })
   .strict();
+/** 自動委任で、開始の直前に作った worktree か、作れなかった理由。 */
+export type Prepared =
+  | { cwd: string; workspace: Workspace }
+  | { error: string };
 const missing = "この環境で利用できる依頼先が見つかりません。";
 export const sourceOf = (db: Db, id: string) => {
   const row = db.select().from(chats).where(eq(chats.id, id)).get();
@@ -512,6 +516,7 @@ export const createCosDelegations = (
       id: string,
       dismiss: boolean,
       canStart?: () => boolean,
+      prepared?: Prepared,
     ) =>
       db.transaction(
         (tx) => {
@@ -527,7 +532,7 @@ export const createCosDelegations = (
           }
           if (row.chatId) return { error: null };
           if (canStart && !canStart()) return { error: null };
-          const p = row.proposal;
+          let p = row.proposal;
           const automatic = canStart !== undefined;
           let taskId = row.taskId;
           const fail = (error: string) => {
@@ -541,6 +546,14 @@ export const createCosDelegations = (
             );
             return { error };
           };
+          if (prepared && "error" in prepared) return fail(prepared.error);
+          if (prepared) {
+            // 作成中に環境のディレクトリや依頼が変わったら送らず、次の確認でやり直す
+            if (baseDirectory(sourceId, id) !== prepared.cwd)
+              return { error: null };
+            p = { ...p, workspace: prepared.workspace };
+            tx.update(jobs).set({ proposal: p }).where(where).run();
+          }
           if (
             p.workspace &&
             !matchesWorktree(p.workspace.path, p.workspace.branch)
@@ -610,6 +623,15 @@ export const createCosDelegations = (
       return Result.isFailure(base)
         ? { error: base.error.message }
         : { base: base.value };
+    },
+    /** 始まる時点の基点から worktree を作る。依頼への保存は、送信と同じトランザクションで act が行う。 */
+    prepareLatest: async (sourceId: string, id: string): Promise<Prepared> => {
+      const cwd = baseDirectory(sourceId, id);
+      if (!cwd) return { error: missing };
+      const made = await prepareWorktree(cwd, id, null);
+      return Result.isFailure(made)
+        ? { error: made.error.message }
+        : { cwd, workspace: made.value };
     },
     prepare: async (sourceId: string, id: string, base: Base) => {
       const cwd = baseDirectory(sourceId, id);

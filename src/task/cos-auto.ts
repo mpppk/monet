@@ -16,21 +16,39 @@ import {
   tasks,
 } from "../db/schema.ts";
 import { type createCosDelegations, sourceOf } from "./cos-delegations.ts";
+import { plannedWorktree } from "./git-worktree.ts";
 
 export const autoChange = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("limit"), limit: z.number().int().min(1).max(4) }),
   z.object({ kind: z.literal("stop") }),
   z.object({ kind: z.literal("remove"), requestId: z.string().uuid() }),
   z.object({
     kind: z.literal("add"),
     requestId: z.string().uuid(),
     after: z.string().min(1).nullable(),
+    worktree: z.boolean().default(false),
   }),
 ]);
-const keyOf = (env: string) => "cos-auto:" + env;
-const config = z.object({
+/** 環境の設定で変える、CoS の委任の設定。 */
+export const cosSettingsSchema = z.object({
+  /** 自動委任の同時実行数。手動の開始には効かない。 */
   limit: z.number().int().min(1).max(4),
-  entries: z.array(z.object({ id: z.string(), after: z.string().nullable() })),
+  /** 新しい担当に委任するとき、Git worktree を既定で使う。 */
+  worktree: z.boolean(),
+});
+export type CosSettings = z.infer<typeof cosSettingsSchema>;
+export const DEFAULT_COS_SETTINGS: CosSettings = { limit: 1, worktree: false };
+const keyOf = (env: string) => "cos-auto:" + env;
+// worktree の項目が無い保存済みの値は、オフとして引き継ぐ。
+const config = z.object({
+  limit: cosSettingsSchema.shape.limit,
+  worktree: z.boolean().default(false),
+  entries: z.array(
+    z.object({
+      id: z.string(),
+      after: z.string().nullable(),
+      worktree: z.boolean().default(false),
+    }),
+  ),
 });
 function directory(path: string) {
   try {
@@ -58,7 +76,16 @@ export function createCosAuto(
   limits: RateLimitRepository,
   cwd: string,
 ) {
-  function read(env: string) {
+  // worktree を作っている依頼 ID と環境。同時実行数に数え、二重に作らない。
+  const creating = new Map<string, string>();
+  function write(tx: Db, env: string, value: z.infer<typeof config>) {
+    const record = { key: keyOf(env), value, updatedAt: new Date() };
+    tx.insert(appState)
+      .values(record)
+      .onConflictDoUpdate({ target: appState.key, set: record })
+      .run();
+  }
+  function read(env: string): z.infer<typeof config> {
     const saved = config.safeParse(
       db
         .select()
@@ -66,7 +93,18 @@ export function createCosAuto(
         .where(eq(appState.key, keyOf(env)))
         .get()?.value,
     );
-    return saved.success ? saved.data : { limit: 1, entries: [] };
+    return saved.success
+      ? saved.data
+      : { ...DEFAULT_COS_SETTINGS, entries: [] };
+  }
+  function settings(env: string): CosSettings {
+    const { limit, worktree } = read(env);
+    return { limit, worktree };
+  }
+  function saveSettings(env: string, value: CosSettings) {
+    db.transaction((tx) => write(tx, env, { ...read(env), ...value }), {
+      behavior: "immediate",
+    });
   }
   function pending(env: string) {
     return db
@@ -95,14 +133,12 @@ export function createCosAuto(
       (tx) => {
         const env = sourceOf(tx, source);
         if (!env) return false;
-        const key = keyOf(env),
-          value = read(env),
+        const value = read(env),
           rows = pending(env);
         value.entries = value.entries.filter((e) =>
           rows.some((j) => j.id === e.id),
         );
         if (change.kind === "stop") value.entries = [];
-        else if (change.kind === "limit") value.limit = change.limit;
         else {
           const row = rows.find(
             (j) => j.id === change.requestId && j.sourceId === source,
@@ -117,14 +153,17 @@ export function createCosAuto(
               (change.after && !list.some((t) => t.id === change.after))
             )
               return false;
-            value.entries.push({ id: row.id, after: change.after });
+            value.entries.push({
+              id: row.id,
+              after: change.after,
+              // 既存の担当は今の作業場所のまま続け、作成済みの worktree はそのまま使う
+              worktree:
+                !row.proposal.chat_id &&
+                (change.worktree || !!row.proposal.workspace),
+            });
           }
         }
-        const record = { key, value, updatedAt: new Date() };
-        tx.insert(appState)
-          .values(record)
-          .onConflictDoUpdate({ target: appState.key, set: record })
-          .run();
+        write(tx, env, value);
         return true;
       },
       { behavior: "immediate" },
@@ -133,14 +172,16 @@ export function createCosAuto(
   function status(source: string) {
     const env = sourceOf(db, source);
     if (!env) return null;
-    const { limit, entries } = read(env);
+    const { limit, worktree, entries } = read(env);
     const list = candidates(env);
     const choices = list.map(({ id, name }) => ({ id, name }));
     const selected = (entries.length ? pending(env) : []).flatMap((row) => {
       const entry = entries.find((e) => e.id === row.id);
-      return entry ? [{ row, after: entry.after }] : [];
+      return entry
+        ? [{ row, after: entry.after, worktree: entry.worktree }]
+        : [];
     });
-    if (!selected.length) return { limit, choices, waiting: [] };
+    if (!selected.length) return { worktree, choices, waiting: [] };
     const root =
       db.select().from(environments).where(eq(environments.id, env)).get()
         ?.directories[0] ?? cwd;
@@ -188,7 +229,7 @@ export function createCosAuto(
         return task.name + " のチェック項目が未完了";
       return null;
     }
-    function reason({ row, after }: (typeof selected)[number]) {
+    function reason({ row, after, worktree }: (typeof selected)[number]) {
       if (row.error) return "開始失敗。手動で再試行してください";
       const seen = new Set<string>();
       function depends(id: string): string | null {
@@ -245,9 +286,15 @@ export function createCosAuto(
         )
       )
         return "利用枠が不足しています";
-      if (active.filter((c) => c.env === env).length >= limit)
+      const others = [...creating].filter(
+        ([id, e]) => e === env && id !== row.id,
+      ).length;
+      if (active.filter((c) => c.env === env).length + others >= limit)
         return "同時実行の上限に達しています";
-      const path = target?.cwd ?? row.proposal.workspace?.path ?? root;
+      const path =
+        target?.cwd ??
+        row.proposal.workspace?.path ??
+        (worktree ? plannedWorktree(root, row.id) : root);
       if (active.some((c) => overlaps(c.cwd, path)))
         return "作業場所が重なるため待機中";
       return null;
@@ -255,12 +302,16 @@ export function createCosAuto(
     const waiting = selected.map((item) => ({
       id: item.row.id,
       after: item.after,
+      worktree: item.worktree,
+      creating: creating.has(item.row.id),
       reason: reason(item),
     }));
-    return { limit, choices, waiting };
+    return { worktree, choices, waiting };
   }
   // 同一の依頼IDについて、設定変更・前提の再確認と送信を act の書き込みロックで直列化する。
-  function poll() {
+  // worktree を使う依頼は、作成のあとに条件をもう一度確かめ、保存と送信をまとめて行う。
+  function poll(): Promise<unknown> {
+    const started: Promise<void>[] = [];
     const settings = db
       .select()
       .from(appState)
@@ -271,14 +322,40 @@ export function createCosAuto(
       if (!saved.success || !saved.data.entries.length) continue;
       const ids = new Set(saved.data.entries.map((entry) => entry.id));
       for (const job of pending(key.slice("cos-auto:".length))) {
-        if (job.error || !ids.has(job.id)) continue;
-        const ready = () =>
+        if (job.error || !ids.has(job.id) || creating.has(job.id)) continue;
+        const ready = (worktree: boolean) =>
           status(job.sourceId)?.waiting.some(
-            (w) => w.id === job.id && !w.reason,
+            (w) => w.id === job.id && !w.reason && w.worktree === worktree,
           ) === true;
-        if (ready()) service.act(job.sourceId, job.id, false, ready);
+        if (ready(false))
+          service.act(job.sourceId, job.id, false, () => ready(false));
+        else if (ready(true)) {
+          if (job.proposal.workspace)
+            service.act(job.sourceId, job.id, false, () => ready(true));
+          else {
+            creating.set(job.id, job.environmentId);
+            started.push(
+              startInWorktree(job.sourceId, job.id, () => ready(true)),
+            );
+          }
+        }
       }
     }
+    return Promise.all(started);
   }
-  return { configure, status, poll };
+  async function startInWorktree(
+    sourceId: string,
+    id: string,
+    ready: () => boolean,
+  ) {
+    try {
+      const prepared = await service.prepareLatest(sourceId, id);
+      service.act(sourceId, id, false, ready, prepared);
+    } catch (error) {
+      console.warn("自動委任を開始できませんでした", error);
+    } finally {
+      creating.delete(id);
+    }
+  }
+  return { configure, settings, saveSettings, status, poll };
 }

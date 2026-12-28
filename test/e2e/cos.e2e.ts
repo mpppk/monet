@@ -340,6 +340,98 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
   }
 });
 
+test("環境の設定で worktree を既定にし、選んだ提案を自動委任でも専用の worktree で始める（#1228）", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const tmp = mkdtempSync(join(tmpdir(), "monet-cos-"));
+  const root = join(tmp, "project");
+  mkdirSync(root);
+  try {
+    execFileSync("git", ["init", "-b", "main"], { cwd: root });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "init",
+      ],
+      { cwd: root },
+    );
+    const name = "並行実装";
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json: { name, directories: [root] } },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const input = page.getByRole("textbox", {
+      name: "メッセージ",
+      exact: true,
+    });
+    await input.fill("CoSの委任テスト");
+    await input.press("Enter");
+    const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+    const worktree = panel.getByRole("checkbox", {
+      name: "別の Git worktree で実装",
+    });
+    await expect(worktree).toHaveCount(2);
+    await expect(worktree.first()).not.toBeChecked();
+
+    const openSettings = async () => {
+      await page.getByRole("button", { name, exact: true }).hover();
+      await page
+        .getByRole("button", { name: `環境「${name}」のメニュー` })
+        .click();
+      await page.getByRole("menuitem", { name: "環境の設定" }).click();
+    };
+    await openSettings();
+    const dialog = page.getByRole("dialog", { name: "環境の設定" });
+    const limit = dialog.getByRole("combobox", {
+      name: "自動委任の同時実行数",
+    });
+    const standard = dialog.getByRole("checkbox", {
+      name: "新しい担当は別の Git worktree で実装",
+    });
+    await expect(limit).toHaveValue("1");
+    await limit.selectOption("2");
+    await standard.check();
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.reload();
+    await openSettings();
+    await expect(limit).toHaveValue("2");
+    await expect(standard).toBeChecked();
+    await dialog.getByRole("button", { name: "キャンセル" }).click();
+
+    // 環境の設定に合わせた初期値は、提案ごとに変えられる
+    await expect(worktree.first()).toBeChecked();
+    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(2);
+    await worktree.last().uncheck();
+    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(1);
+    await panel
+      .getByRole("button", { name: "この提案を自動委任" })
+      .first()
+      .click();
+    await expect(panel.getByText(/monet\/[0-9a-f-]{36} · /)).toHaveCount(1, {
+      timeout: 15000,
+    });
+    await expect(panel.getByText(/基点　main（[0-9a-f]{10}）/)).toBeVisible();
+    await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("CoSの確認事項から担当の承認カードを開き、却下と後で（スヌーズ）を同期する（#1137）", async ({
   page,
 }) => {
@@ -550,14 +642,14 @@ test("選んだ提案だけを自動委任し、再読込後も重複しない�
   const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
   const add = panel.getByRole("button", { name: "この提案を自動委任" });
   await expect(add).toHaveCount(2);
-  const limit = panel.getByRole("combobox", { name: /同時実行上限/ });
-  await limit.selectOption("2");
+  await expect(panel.getByRole("combobox", { name: /同時実行/ })).toHaveCount(
+    0,
+  );
   await add.first().click();
   await expect(panel.getByText("回答終了", { exact: true })).toHaveCount(1, {
     timeout: 15000,
   });
   await page.reload();
-  await expect(limit).toHaveValue("2");
   await expect(add).toHaveCount(1);
   await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(1);
 });

@@ -1,6 +1,7 @@
 import { ArrowUp, FolderOpen, Loader2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import type { EnvironmentDto, WikiDto } from "../../router.ts";
+import type { CosSettings } from "../../task/cos-auto.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
@@ -15,6 +16,7 @@ export type EnvironmentInput = {
   /** 環境の目的や扱うテーマ（空欄でもよい）。 */
   description: string;
   cosInstructions?: string;
+  cosSettings?: CosSettings;
   wikiId?: string | null;
   newWiki?: boolean;
 };
@@ -241,6 +243,9 @@ export const DirectoryList = ({
   );
 };
 
+/** 新しい環境の初期値（サーバの DEFAULT_COS_SETTINGS と同じ）。 */
+const INITIAL_COS_SETTINGS: CosSettings = { limit: 1, worktree: false };
+
 /** 環境を作る・変えるダイアログ。 */
 const EnvironmentFormDialog = ({
   open,
@@ -264,6 +269,8 @@ const EnvironmentFormDialog = ({
   const [name, setName] = useState("");
   const [directories, setDirectories] = useState<string[]>([]);
   const [cosInstructions, setCosInstructions] = useState("");
+  const [cosSettings, setCosSettings] =
+    useState<CosSettings>(INITIAL_COS_SETTINGS);
   const [description, setDescription] = useState("");
   const [wikiMode, setWikiMode] = useState<WikiMode>("new");
   const [wikiId, setWikiId] = useState("");
@@ -282,6 +289,7 @@ const EnvironmentFormDialog = ({
       );
       setDescription(environment?.description ?? "");
       setCosInstructions(environment?.cosInstructions ?? "");
+      setCosSettings(environment?.cosSettings ?? INITIAL_COS_SETTINGS);
       setWikiMode(
         environment === undefined
           ? "new"
@@ -326,6 +334,7 @@ const EnvironmentFormDialog = ({
         directories,
         description: description.trim(),
         cosInstructions: cosInstructions.trim(),
+        cosSettings,
         ...wikiInput(),
         ...(renamingWiki ? { wikiName: wikiName.trim() } : {}),
       });
@@ -391,6 +400,55 @@ const EnvironmentFormDialog = ({
             onChange={(e) => setCosInstructions(e.target.value)}
           />
         </details>
+        <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-sm">
+          <legend className="mb-1 font-medium">CoS からの委任</legend>
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-2">
+              自動委任の同時実行数
+              <select
+                className="rounded-md border bg-background px-2 py-1"
+                value={cosSettings.limit}
+                onChange={(event) =>
+                  setCosSettings({
+                    ...cosSettings,
+                    limit: Number(event.target.value),
+                  })
+                }
+              >
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    {n}件
+                  </option>
+                ))}
+              </select>
+            </label>
+            <HelpTooltip label="自動委任の同時実行数">
+              この環境で動いている会話がこの数に達している間、自動委任は次の提案を始めずに待ちます。手動の「開始」は制限しません。Git
+              worktree を使わない担当は、同じディレクトリでは同時に動きません。
+            </HelpTooltip>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={cosSettings.worktree}
+                onChange={(event) =>
+                  setCosSettings({
+                    ...cosSettings,
+                    worktree: event.target.checked,
+                  })
+                }
+              />
+              新しい担当は別の Git worktree で実装
+            </label>
+            <HelpTooltip label="別の Git worktree で実装">
+              CoS の提案ごとの初期値です。提案のカードで変更できます。worktree
+              を使う担当は、専用のディレクトリとブランチで並行して作業できます。先頭のディレクトリが
+              Git
+              のリポジトリでなければ使えません。既存の担当への追加の依頼は、今の作業場所のまま続けます。
+            </HelpTooltip>
+          </div>
+        </fieldset>
         <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-sm">
           <legend className="mb-1 font-medium">
             <span className="flex items-center gap-1.5">
