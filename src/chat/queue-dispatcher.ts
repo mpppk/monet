@@ -15,10 +15,6 @@ export const createQueueDispatcher = (deps: {
   registry: Pick<RunnerRegistry, "get">;
   chatService: Pick<ChatService, "send" | "stop">;
   /**
-   * 予約を送る直前（生成中でないとき）に呼ぶ。タスク管理スレッドの AI とモデルを、その時点の既定に合わせる（#554）。
-   */
-  beforeSend?: (chatId: string) => void;
-  /**
    * 自動では送らない予約か（予約したあとで事情が変わったもの。#1237）。true なら一時停止し、
    * 利用者が「再開」か「すぐに送る」を選ぶまで送らない。
    */
@@ -76,7 +72,6 @@ export const createQueueDispatcher = (deps: {
       return false;
     }
     queue.setStatus(next.id, "sending");
-    deps.beforeSend?.(chatId);
     const result = deps.chatService.send({
       chatId,
       message: {

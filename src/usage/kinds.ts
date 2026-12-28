@@ -5,6 +5,7 @@
 export const USAGE_KINDS = [
   "chat",
   "goal",
+  // 廃止したタスク管理スレッドの使用量も過去の集計に含める（#1243）。
   "task-manager",
   "recommendation",
   "snooze",
@@ -33,7 +34,7 @@ export type UsageKind = (typeof USAGE_KINDS)[number];
 export const USAGE_KIND_LABELS: Record<UsageKind, string> = {
   chat: "会話の回答",
   goal: "ゴールの実行",
-  "task-manager": "タスク管理スレッド",
+  "task-manager": "タスク管理スレッド（廃止）",
   recommendation: "推奨アクションの作成",
   snooze: "スヌーズの日時の提案",
   "thread-title": "スレッドのタイトル",

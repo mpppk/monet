@@ -58,7 +58,7 @@ export type CodexProviderSettings = {
   canUseTool?: CanUseTool;
   /** 開発者向けの指示（出典の付け方など）。 */
   appendSystemPrompt?: string;
-  /** 標準入出力でつなぐ MCP サーバ（タスク管理スレッドの monet のツール。#554）。 */
+  /** 標準入出力でつなぐ MCP サーバ（monet のツール。#554）。 */
   mcpServers?: Record<string, StdioMcpServer>;
   /** 利用枠を取得・更新したときに呼ぶ（#549）。 */
   onRateLimit?: (snapshot: RateLimitSnapshot) => void;

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { buildBranchTranscript } from "../../src/chat/branch-merge.ts";
 import { pendingContext } from "../../src/chat/branch-summary.ts";
+import { cosChatId } from "../../src/chat/cos.ts";
 import {
   THREAD_NOTE_PART,
   type ThreadNoteData,
@@ -10,15 +11,10 @@ import {
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
-import { createQueueRepository } from "../../src/db/queue-repository.ts";
 import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import { createDesktopToolHandlers } from "../../src/mcp/desktop-tools.ts";
-import {
-  createTaskEventPublisherForDb,
-  createTaskEventSettingsRepository,
-} from "../../src/task/task-events.ts";
 import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
 import { createTaskToolHandlers } from "../../src/task/tools.ts";
 
@@ -30,21 +26,8 @@ const unwrap = <T>(result: Result.Result<T, unknown>): T => {
 const setup = () => {
   const { db, sqlite } = unwrap(openDatabase(":memory:"));
   const chats = createChatRepository(db);
-  const queue = createQueueRepository(db);
-  const taskEventSettings = createTaskEventSettingsRepository(db);
-  const queuedEvents: string[] = [];
-  const publishTaskEvent = createTaskEventPublisherForDb(db, {
-    settings: taskEventSettings.get,
-    queue,
-    cwd: "/work",
-    onQueued: (chatId) => queuedEvents.push(chatId),
-  });
-  const writeTaskThreadNote = createTaskThreadNoteWriterForDb(db);
   const tasks = createTaskRepository(db, {
-    onProgressSaved: (before, after, origin) => {
-      publishTaskEvent(before, after, origin);
-      writeTaskThreadNote(before, after, origin);
-    },
+    onProgressSaved: createTaskThreadNoteWriterForDb(db),
   });
   const environments = createEnvironmentRepository(db);
   const wiki = createWikiRepository(db);
@@ -59,9 +42,6 @@ const setup = () => {
     db,
     sqlite,
     chats,
-    queue,
-    taskEventSettings,
-    queuedEvents,
     tasks,
     environments,
     wiki,
@@ -315,18 +295,8 @@ describe("タスク変更時の依頼元スレッドへの記録書き込み（#
     }
   });
 
-  test("依頼元スレッド自身からの更新・アーカイブ済み・削除済み・タスク管理スレッドへの書き込みはスキップし、タスク更新は成功する", () => {
-    const {
-      sqlite,
-      chats,
-      tasks,
-      taskEventSettings,
-      queuedEvents,
-      environments,
-      wiki,
-      tags,
-      task,
-    } = setup();
+  test("依頼元スレッド自身からの更新・アーカイブ済み・削除済みへの書き込みはスキップし、タスク更新は成功する", () => {
+    const { sqlite, chats, tasks, environments, wiki, tags, task } = setup();
     try {
       const requester = unwrap(
         chats.createChat({ cwd: "/work", taskId: task.id, title: "依頼元" }),
@@ -406,33 +376,6 @@ describe("タスク変更時の依頼元スレッドへの記録書き込み（#
         }),
       );
       expect(unwrap(tasks.getTask(task.id)).status).toBe("needs_review");
-
-      // 4. タスク管理スレッドが有効でも干渉・ループせず、タスク管理スレッド自体には記録を書き込まない
-      unwrap(taskEventSettings.save({ enabled: true, skill: null }));
-      const regular = unwrap(
-        chats.createChat({
-          cwd: "/work",
-          taskId: task.id,
-          title: "通常スレッド",
-        }),
-      );
-      unwrap(
-        createTaskToolHandlers({ tasks }, task.id, {
-          source: "chat",
-          chatId: regular.id,
-        }).updateTask({ status: "on_hold" }),
-      );
-      const eventsBefore = queuedEvents.length;
-      unwrap(
-        routineTools.updateTask({
-          task_id: task.id,
-          status: "in_progress",
-          reason: "イベント共存確認",
-        }),
-      );
-      // タスク管理スレッドへ 1 件だけイベントが積まれ、通常スレッドには記録が 1 件追記される
-      expect(queuedEvents.length).toBe(eventsBefore + 1);
-      expect(unwrap(chats.getChat(regular.id)).messages).toHaveLength(1);
     } finally {
       sqlite.close();
     }
@@ -532,5 +475,190 @@ describe("タスク変更時の依頼元スレッドへの記録書き込み（#
     expect(transcript).toContain('<turn role="thread-note">');
     expect(transcript).toContain("保留 → 進行中");
     expect(transcript).toContain("Slack で返信がありました");
+  });
+});
+
+describe("CoS の会話への状態の変更の記録（#1243）", () => {
+  const setupCos = () => {
+    const context = setup();
+    const cosId = cosChatId(context.env.id);
+    const openCos = () =>
+      unwrap(
+        context.chats.openCos({
+          id: cosId,
+          cwd: "/work",
+          environmentId: context.env.id,
+        }),
+      );
+    const cos = () => unwrap(context.chats.getChat(cosId));
+    const entries = () =>
+      cos().messages.flatMap(
+        (message) => threadNoteOf(message.parts)?.entries ?? [],
+      );
+    return { ...context, cosId, openCos, cos, entries };
+  };
+
+  test("変更の前後・経路・理由を 1 件の記録にまとめ、利用者が画面で変えたものは未読にしない", () => {
+    const { tasks, chats, task, openCos, cos, entries } = setupCos();
+    openCos();
+    for (const [source, status] of [
+      ["task_screen", "in_progress"],
+      ["kanban", "on_hold"],
+    ] as const)
+      unwrap(tasks.updateProgress(task.id, { status }, { source }));
+    unwrap(
+      tasks.updateProgress(
+        task.id,
+        { status: "needs_review", progressNote: "同時に変えたメモ" },
+        { source: "command_palette", reason: " 確認\nしたい " },
+      ),
+    );
+    expect(cos().chat.unreadToken).toBeNull();
+    expect(cos().chat.status).toBe("idle");
+    const worker = unwrap(
+      chats.createChat({ cwd: "/work", taskId: task.id, title: "担当" }),
+    );
+    unwrap(
+      tasks.updateProgress(
+        task.id,
+        { status: "done" },
+        { source: "chat", chatId: worker.id },
+      ),
+    );
+    expect(cos().chat.unreadToken).not.toBeNull();
+    unwrap(
+      tasks.updateProgress(
+        task.id,
+        { status: "in_progress" },
+        { source: "mcp", editedBy: "todo-sync" },
+      ),
+    );
+    expect(cos().messages).toHaveLength(1);
+    expect(entries().map(({ text }) => text)).toEqual([
+      "「返信待ちタスク」 未着手 → 進行中（タスク画面）",
+      "「返信待ちタスク」 進行中 → 保留（カンバン）",
+      "「返信待ちタスク」 保留 → 要確認（コマンドパレット） / 理由: 確認 したい",
+      "「返信待ちタスク」 要確認 → 完了（会話「担当」）",
+      "「返信待ちタスク」 完了 → 進行中（MCP・todo-sync）",
+    ]);
+    expect(entries().map(({ chatId }) => chatId)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      worker.id,
+      undefined,
+    ]);
+    expect(entries().every(({ taskId }) => taskId === task.id)).toBe(true);
+  });
+
+  test("スヌーズの開始と終了も記録し、進捗メモだけの変更と、変わらない保存は記録しない", () => {
+    const { tasks, task, openCos, entries } = setupCos();
+    openCos();
+    unwrap(tasks.updateProgress(task.id, { progressNote: "メモだけ" }));
+    unwrap(tasks.updateProgress(task.id, { status: "not_started" }));
+    expect(entries()).toEqual([]);
+    const until = new Date(Date.now() + 60_000);
+    unwrap(tasks.setSnooze(task.id, { until, target: "in_progress" }));
+    unwrap(tasks.applyExpiredSnoozes(new Date(until.getTime() + 1)));
+    expect(entries().map(({ text }) => text)).toEqual([
+      "「返信待ちタスク」 未着手 → 保留（タスク画面）",
+      "「返信待ちタスク」 保留 → 進行中（スヌーズの終了）",
+    ]);
+  });
+
+  test("CoS 自身（分岐を含む）の変更は記録せず、CoS を開いたことがない環境では会話も作らない", () => {
+    const { tasks, chats, env, environments, task, cosId, openCos, cos } =
+      setupCos();
+    unwrap(tasks.updateProgress(task.id, { status: "in_progress" }));
+    expect(Result.isFailure(chats.getChat(cosId))).toBe(true);
+    const parent = openCos();
+    const branch = unwrap(
+      chats.createBranch({
+        id: crypto.randomUUID(),
+        parent,
+        forkMessageId: "m0",
+        upToSeq: -1,
+        branchTitle: "分岐",
+        forkSessionId: "sess-2",
+        forkFromUuid: "uuid-0",
+        model: parent.model,
+        effort: parent.effort,
+        selectBranch: false,
+      }),
+    );
+    unwrap(
+      tasks.updateProgress(
+        task.id,
+        { status: "on_hold" },
+        { source: "chat", chatId: cosId },
+      ),
+    );
+    unwrap(
+      tasks.updateProgress(
+        task.id,
+        { status: "done" },
+        { source: "chat", chatId: branch.id },
+      ),
+    );
+    expect(cos().messages).toHaveLength(0);
+    // 別の環境のタスクの変更は書かない
+    const other = unwrap(
+      environments.createEnvironment({ name: "別", directories: ["/other"] }),
+    );
+    expect(other.id).not.toBe(env.id);
+    const outside = unwrap(
+      tasks.createTask({ name: "別環境", environmentId: other.id }),
+    );
+    unwrap(tasks.updateProgress(outside.id, { status: "done" }));
+    expect(cos().messages).toHaveLength(0);
+  });
+
+  test("依頼元が CoS なら 1 件だけ書き、依頼元が別のスレッドなら両方に書く", () => {
+    const { tasks, chats, task, cosId, openCos, cos, entries } = setupCos();
+    openCos();
+    const routine = unwrap(
+      chats.createChat({ cwd: "/work", title: "定時更新" }),
+    );
+    const requester = unwrap(
+      chats.createChat({ cwd: "/work", taskId: task.id, title: "依頼元" }),
+    );
+    const update = (chatId: string, status: "on_hold" | "in_progress") =>
+      unwrap(
+        tasks.updateProgress(task.id, { status }, { source: "chat", chatId }),
+      );
+    update(cosId, "on_hold");
+    update(routine.id, "in_progress");
+    expect(cos().messages).toHaveLength(1);
+    expect(entries()).toHaveLength(1);
+    update(requester.id, "on_hold");
+    update(routine.id, "in_progress");
+    expect(entries()).toHaveLength(3);
+    const notes = unwrap(chats.getChat(requester.id)).messages;
+    expect(notes).toHaveLength(1);
+    expect(threadNoteOf(notes[0]?.parts ?? [])?.taskStatusChange).toMatchObject(
+      {
+        beforeStatus: "on_hold",
+        afterStatus: "in_progress",
+      },
+    );
+  });
+
+  test("長くたまった記録は、新しい 50 件と省略した件数だけを AI に渡す", () => {
+    const { tasks, task, openCos, cos, entries } = setupCos();
+    openCos();
+    for (let i = 0; i < 52; i++)
+      unwrap(
+        tasks.updateProgress(
+          task.id,
+          { status: i % 2 === 0 ? "in_progress" : "on_hold" },
+          { source: "mcp", reason: `変更${i}番` },
+        ),
+      );
+    expect(entries()).toHaveLength(52);
+    const text = pendingContext(cos().messages).join("\n");
+    expect(text).toContain("これより古い 2 件は省略");
+    expect(text).not.toContain("変更1番");
+    expect(text).toContain("変更2番");
+    expect(text).toContain("変更51番");
   });
 });

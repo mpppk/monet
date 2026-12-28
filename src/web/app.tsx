@@ -206,6 +206,7 @@ import {
   SIDEBAR_GROUPING_LABELS,
   type SidebarGrouping,
 } from "./lib/thread-filter.ts";
+import type { SideChatMarks } from "./lib/use-report-side-chats.ts";
 import { useWikiPages } from "./lib/use-wiki-pages.ts";
 import { cn } from "./lib/utils.ts";
 
@@ -1222,6 +1223,8 @@ export const App = ({ api }: { api: ApiClient }) => {
   const models = status?.claude.state === "ready" ? status.claude.models : [];
   // 右側のペインで開いている会話。メインの会話とともに、新しい回答の印を外す（#234）
   const [sideChatIds, setSideChatIds] = useState<string[]>([]);
+  // 画面ごとのサイドチャット（別ウィンドウも含む）。左ペインの印だけに使う（#1246）
+  const [sideChatMarks, setSideChatMarks] = useState<SideChatMarks>({});
   // 初回の / だけで復元する。読み込み中の操作や明示的なリンクを上書きしない（#924）。
   const restorePending = useRef(path === "/" && search === "");
   useEffect(() => {
@@ -2177,7 +2180,7 @@ export const App = ({ api }: { api: ApiClient }) => {
               ),
           } satisfies CommandItem,
         ]),
-    // 新規スレッド・タスク管理スレッド・推奨アクションの自動実行に使う AI とモデル（#554）
+    // 新規スレッド・推奨アクションの自動実行に使う AI とモデル（#554）
     agentDefaultsCommand({
       current: agentDefaultsOf(
         chatDefaults.agentDefaults,
@@ -2604,6 +2607,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   taskId={taskId}
                   selectedId={showWiki ? wikiChatId : selectedId}
                   openChatIds={openChatIds}
+                  sideChatIds={Object.values(sideChatMarks).flat()}
                   openTaskId={
                     selectedId === undefined && wikiRoute === undefined
                       ? task?.id
@@ -2940,6 +2944,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                                   graphSlot={showWiki ? null : sidebarGraphSlot}
                                   noteAskRequest={pendingNoteAsk}
                                   onSideChatsChange={setSideChatIds}
+                                  onSideChatMarksChange={setSideChatMarks}
                                 />
                               </div>
                             ),
@@ -2952,7 +2957,6 @@ export const App = ({ api }: { api: ApiClient }) => {
                       tasks={tasks ?? []}
                       onOpen={(id) => navigate(pathForTask(id))}
                       onMove={async (id, status) => {
-                        // monet がすぐ保存する。タスク管理スレッドへは保存後に更新イベントを送る（#391）
                         await api.tasks.updateProgress({
                           id,
                           status,
@@ -3081,6 +3085,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                                 onChangeTask={openMoveThread}
                                 liveChatById={liveChatById}
                                 onConversationChange={applyChatChange}
+                                onSideChatMarksChange={setSideChatMarks}
                                 relatedLinkPatterns={relatedLinkPatterns ?? []}
                                 models={models}
                                 hasPageChat={chats.some(
@@ -3156,6 +3161,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                                 onChangeTask={openMoveThread}
                                 liveChatById={liveChatById}
                                 onConversationChange={applyChatChange}
+                                onSideChatMarksChange={setSideChatMarks}
                                 onChatActivity={refreshAfterActivity}
                                 onAskInSourceChat={(request) => {
                                   setPendingNoteAsk(request);

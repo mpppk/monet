@@ -28,7 +28,7 @@ type CopilotSettings = {
   createClient: CreateCopilotClient;
   canUseTool?: CanUseTool | undefined;
   appendSystemPrompt?: string | undefined;
-  /** 標準入出力でつなぐ MCP サーバ（タスク管理スレッドの monet のツール。#554）。 */
+  /** 標準入出力でつなぐ MCP サーバ（monet のツール。#554）。 */
   mcpServers?: Record<string, StdioMcpServer> | undefined;
   /** 隔離実行用。設定探索・組み込みツール・コネクタを読み込まない新規セッション。 */
   isolatedTools?: readonly Tool[] | undefined;
