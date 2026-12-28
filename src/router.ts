@@ -44,6 +44,7 @@ import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
 import { workspaceFiles } from "./chat/workspace-files.ts";
+import type { ChromeExtension } from "./chrome-extension.ts";
 import { chromeLinkUrl } from "./chrome-link.ts";
 import { type CloudSender, parseCloudThreadId } from "./claude/cloud-thread.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
@@ -205,6 +206,8 @@ import {
 export type RouterContext = {
   /** ループバックのサーバだけが許可する。 */
   localChrome?: boolean;
+  /** 個人用の Chrome 拡張の導入・更新。localChrome のときだけ使える。 */
+  chromeExtension?: ChromeExtension | undefined;
   replyInbox?: ReturnType<typeof createReplyInbox>;
   cosAuto?: ReturnType<typeof createCosAuto>;
   cosDelegations?: ReturnType<typeof createCosDelegations>;
@@ -333,6 +336,12 @@ const localChrome = base.use(({ context, next }) => {
   return next();
 });
 
+/** 個人用の Chrome 拡張の操作。LAN 接続からは使えない。 */
+const localExtension = localChrome.use(({ context, next }) => {
+  if (!context.chromeExtension) throw new ORPCError("FORBIDDEN");
+  return next({ context: { extension: context.chromeExtension } });
+});
+
 /** 作業ディレクトリを変えられない理由（#509）。ポップオーバーにも出す。 */
 const CWD_LOCKED_REASON =
   "最初のメッセージを送ったあとは、作業ディレクトリを変えられません。Claude Code のセッションは作業ディレクトリごとに保存されるので、変えると続きから再開できなくなります。";
@@ -397,6 +406,8 @@ export class ChatCwdLockedError extends ErrorFactory({
 
 const ERROR_CODES: OrpcErrorCodeMap = {
   CloudThreadError: "BAD_REQUEST",
+  ChromeInstallError: "BAD_REQUEST",
+  ChromeExtensionError: "BAD_REQUEST",
   AgentUnavailableError: "BAD_REQUEST",
   RelationGraphError: "BAD_REQUEST",
   RoutineStateError: "BAD_REQUEST",
@@ -1567,6 +1578,24 @@ export const router = {
     return context.mobile.manage(input);
   }),
   chrome: {
+    /** 個人用の Chrome 拡張。どの操作も、場所や版を入力として受け取らない。 */
+    extension: {
+      status: localExtension.handler(({ context }) =>
+        unwrapForOrpc(context.extension.status(), ERROR_CODES),
+      ),
+      install: localExtension.handler(({ context }) =>
+        unwrapForOrpc(context.extension.install(), ERROR_CODES),
+      ),
+      reveal: localExtension.handler(({ context }) =>
+        unwrapForOrpc(context.extension.reveal(), ERROR_CODES),
+      ),
+      openPage: localExtension.handler(({ context }) =>
+        unwrapForOrpc(context.extension.openPage(), ERROR_CODES),
+      ),
+      dismissUpdate: localExtension.handler(({ context }) =>
+        context.extension.dismissUpdate(),
+      ),
+    },
     openTab: localChrome
       .input(
         z.object({
@@ -1604,6 +1633,9 @@ export const router = {
     status: base.handler(({ context }) => ({
       version,
       canFocusChromeTab: context.localChrome === true && canFocusChromeTab(),
+      /** Chrome 拡張の欄を出すか。LAN 接続では出さない。 */
+      canManageChromeExtension:
+        context.localChrome === true && context.chromeExtension !== undefined,
       cwd: context.cwd,
       claude: context.claude.get(),
       agents: context.agents.get(),

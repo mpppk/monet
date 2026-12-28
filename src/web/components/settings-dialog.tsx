@@ -7,6 +7,7 @@ import { relatedLinkPatterns } from "../../task/related-link-patterns.ts";
 import type { TaskEventSettings } from "../../task/task-events.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import type { Theme } from "../lib/theme.ts";
+import { ChromeExtensionSettings } from "./chrome-extension.tsx";
 import { RecommendationModelSettings } from "./recommendation-model-settings.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -721,6 +722,7 @@ export const GeneralSettingsDialog = ({
   relatedLinkPatterns: linkPatterns,
   onRelatedLinkPatternsChange,
   environments,
+  canManageChromeExtension,
   api,
 }: {
   open: boolean;
@@ -732,6 +734,8 @@ export const GeneralSettingsDialog = ({
   relatedLinkPatterns: string[] | null | undefined;
   onRelatedLinkPatternsChange: (patterns: string[]) => void;
   environments: readonly EnvironmentDto[];
+  /** この PC の画面か。LAN 接続では Chrome 拡張の欄を出さない。 */
+  canManageChromeExtension: boolean;
   api: ApiClient;
 }) => (
   <Dialog
@@ -764,6 +768,9 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    {canManageChromeExtension && (
+      <ChromeExtensionSettings api={api} open={open} />
+    )}
     <RecommendationModelSettings api={api} claude={claude} />
     <DefaultAutoCompactionSettings api={api} open={open} />
     <RelatedLinkPatternsSettings

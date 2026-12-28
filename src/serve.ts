@@ -51,6 +51,7 @@ import {
   THREAD_WORK_SUMMARY_MODEL,
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "./chat/thread-work-summary.ts";
+import { createChromeExtension } from "./chrome-extension.ts";
 import { createCloudSender } from "./claude/cloud-thread.ts";
 import { resolveClaudePath } from "./claude/detect.ts";
 import { createDesktopLauncher, sdkSessionReader } from "./claude/sessions.ts";
@@ -244,7 +245,11 @@ import {
 import { createWikiToolServers } from "./wiki/tools.ts";
 
 /** DB を開いてサーバを立ち上げ、設定に応じてブラウザを開く。 */
-export const serve = async (config: RuntimeConfig): Promise<void> => {
+export const serve = async (
+  config: RuntimeConfig,
+  /** 起動時に Chrome 拡張を差し替えたときの新しい版。画面で知らせる。 */
+  chromeUpdatedTo?: string,
+): Promise<void> => {
   if (config.pwa !== undefined && config.port === 0) {
     console.error(
       "--pwa には MONET_PORT が必要です。PWA をインストールしたときのポート（1〜65535）を指定してください。",
@@ -1414,6 +1419,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         generateWikiPage,
         cwd: process.cwd(),
         pickDirectory: createDirectoryPicker(),
+        chromeExtension: createChromeExtension({ updatedTo: chromeUpdatedTo }),
         sessionSync: createSessionSync({
           chats,
           reader: sdkSessionReader,

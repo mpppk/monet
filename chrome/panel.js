@@ -1,5 +1,6 @@
 import { installGroups } from "./groups.js";
 import { citation, launch } from "./source.js";
+import { pendingVersion } from "./update.js";
 
 const $ = (selector) => document.querySelector(selector);
 const frame = $("iframe"),
@@ -23,6 +24,16 @@ function connected(ok) {
   frame.hidden = !ok;
   form.hidden = ok;
 }
+// 本体が差し替えた新しいファイルは、再読み込みするまで反映されない。自動では再読み込みしない。
+async function checkUpdate() {
+  const version = await pendingVersion();
+  $("#update").hidden = !version;
+  $("#update p").textContent = version
+    ? `v${version} に更新できます。適用するとこのパネルが閉じ、monet との接続が解除されます。開き直して、接続用の URL をもう一度貼り付けてください。`
+    : "";
+}
+$("#update button").onclick = () => chrome.runtime.reload();
+void checkUpdate();
 function connect(value) {
   const url = launch(value);
   if (!url) {
@@ -53,6 +64,7 @@ window.addEventListener("message", async (event) => {
       return;
     }
     connected(data.ok);
+    void checkUpdate();
     status.textContent = data.ok
       ? ""
       : "接続できません。最新の起動 URL を入力してください。";

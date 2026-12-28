@@ -13,9 +13,9 @@ import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { version } from "./version.ts";
 
-type Files = Record<string, string>;
+export type Files = Record<string, string>;
 declare const MONET_CHROME_FILES: Files | null;
-const bundled =
+export const bundled =
   typeof MONET_CHROME_FILES === "undefined" ? null : MONET_CHROME_FILES;
 
 class ChromeInstallError extends ErrorFactory({
@@ -25,7 +25,21 @@ class ChromeInstallError extends ErrorFactory({
 }) {}
 
 const marker = "monet-managed-version";
-function managedVersion(dir: string) {
+
+/** 拡張の管理先。画面や CLI の引数では変えられない。 */
+export function chromePaths(xdg = process.env.XDG_DATA_HOME) {
+  const base =
+    xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share");
+  const root = join(base, "monet");
+  return {
+    root,
+    dir: join(root, "chrome"),
+    previous: join(root, "chrome.previous"),
+  };
+}
+
+/** monet が管理しているフォルダなら、その版。 */
+export function managedVersion(dir: string) {
   if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
   const path = join(dir, marker);
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return;
@@ -46,11 +60,7 @@ export function syncChrome(
     return auto
       ? Result.succeed(undefined)
       : fail("安定版の monet バイナリを使ってください。");
-  const base =
-    xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share");
-  const root = join(base, "monet");
-  const dir = join(root, "chrome");
-  const previous = join(root, "chrome.previous");
+  const { root, dir, previous } = chromePaths(xdg);
   const result = Result.try({
     try: () => {
       // 前回の差し替え中にプロセスが終了した場合は退避版を戻す。
@@ -69,7 +79,9 @@ export function syncChrome(
       if (current && Bun.semver.order(current, target) >= 0)
         return auto
           ? undefined
-          : `Chrome 拡張 v${current} は更新不要です。\n${mode === "install" ? instructions : dir}`;
+          : {
+              message: `Chrome 拡張 v${current} は更新不要です。\n${mode === "install" ? instructions : dir}`,
+            };
       mkdirSync(root, { recursive: true });
       const staging = mkdtempSync(join(root, "chrome-"));
       try {
@@ -92,13 +104,18 @@ export function syncChrome(
         rmSync(staging, { recursive: true, force: true });
       }
       return current
-        ? `Chrome 拡張を v${current} から v${target} に更新しました。chrome://extensions/ で monet を再読み込みしてください。`
-        : `Chrome 拡張 v${target} を展開しました。\n${instructions}`;
+        ? {
+            message: `Chrome 拡張を v${current} から v${target} に更新しました。chrome://extensions/ で monet を再読み込みしてください。`,
+            updatedTo: target,
+          }
+        : {
+            message: `Chrome 拡張 v${target} を展開しました。\n${instructions}`,
+          };
     },
     catch: (cause) => new ChromeInstallError({ detail: String(cause), cause }),
   });
   if (Result.isFailure(result)) return result;
-  if (typeof result.value === "object")
+  if (result.value && "blocked" in result.value)
     return fail(`退避先が使用中です。 ${result.value.blocked}`);
   if (result.value === false)
     return fail(

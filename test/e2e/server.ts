@@ -62,6 +62,7 @@ import {
   THREAD_TITLE_MODEL,
   THREAD_TITLE_SETTINGS,
 } from "../../src/chat/thread-title.ts";
+import { createChromeExtension } from "../../src/chrome-extension.ts";
 import { createCloudSender } from "../../src/claude/cloud-thread.ts";
 import { createClaudeStatus } from "../../src/claude/status.ts";
 import {
@@ -953,6 +954,14 @@ const started = startServer({
   router,
   index,
   context: {
+    // 利用者の管理先には触らず、Finder や Chrome も開かない
+    chromeExtension: createChromeExtension({
+      files: { "manifest.json": btoa("{}") },
+      target: "1.2.3",
+      xdg: mkdtempSync(path.join(realpathSync(tmpdir()), "monet-e2e-chrome-")),
+      platform: "darwin",
+      open: async () => true,
+    }),
     replyInbox,
     cosDelegations,
     cosAuto,
