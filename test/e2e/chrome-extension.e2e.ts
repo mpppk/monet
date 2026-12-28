@@ -28,10 +28,20 @@ const mockStatus = (page: Page, status: Record<string, unknown>) =>
 
 test("設定から Chrome 拡張を導入し、接続用の URL を画面に出さずにコピーする", async ({
   page,
-  context,
   baseURL,
 }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // クリップボードは並列のテストと共有なので、取り合わないようページの中に書き込む
+  await page.addInitScript(() => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          copied = text;
+        },
+        readText: async () => copied,
+      },
+    });
+  });
   await page.goto(`/#token=${TOKEN}`);
   const section = (await openSettings(page)).getByRole("region", {
     name: "Chrome 拡張",
