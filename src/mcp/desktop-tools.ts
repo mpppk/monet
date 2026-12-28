@@ -61,6 +61,7 @@ import {
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import {
   createWikiToolHandlers,
+  type ListPagesInput,
   type WikiNoteScope,
   type WikiToolError,
   WikiToolInputError,
@@ -1091,10 +1092,12 @@ export const createDesktopToolHandlers = (
         ),
       ),
 
-    listPages: (input: {
-      task_id?: string | undefined;
-    }): Result.Result<string, DesktopToolError> =>
-      withTask(input.task_id, (task) => wikiHandlers(task.id).listPages()),
+    listPages: (
+      input: ListPagesInput & {
+        task_id?: string | undefined;
+      },
+    ): Result.Result<string, DesktopToolError> =>
+      withTask(input.task_id, (task) => wikiHandlers(task.id).listPages(input)),
 
     readPage: (input: {
       task_id?: string | undefined;

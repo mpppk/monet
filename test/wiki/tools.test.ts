@@ -36,6 +36,45 @@ const errorOf = (result: Result.Result<string, unknown>) => {
 };
 
 describe("Wiki のツール（Claude が Wiki を読み書きする）", () => {
+  test("一覧をタイトル・別名で絞り込み、既定30件の続きから最後まで読める（#1219）", () => {
+    const { handlers, wiki, wikiId, page } = setup();
+    for (let i = 0; i < 32; i++)
+      Result.unwrap(
+        wiki.createPage({
+          wikiId,
+          title: `API ${i}`,
+          aliases: [],
+          body: "本文",
+        }),
+      );
+    const first = Result.unwrap(handlers.listPages());
+    expect(first).toContain("全 33 件");
+    expect(first).toContain("offset: 30");
+    expect(first.match(/^- /gm)).toHaveLength(30);
+    const rest = Result.unwrap(handlers.listPages({ offset: 30 }));
+    expect(rest).not.toContain("offset:");
+    expect(
+      new Set(
+        [
+          ...first.matchAll(/id: ([\w-]+)/g),
+          ...rest.matchAll(/id: ([\w-]+)/g),
+        ].map((m) => m[1]),
+      ).size,
+    ).toBe(33);
+    expect(
+      Result.unwrap(handlers.listPages({ query: " IDEMPOTENCY " })),
+    ).toContain(page.id);
+    expect(
+      Result.unwrap(handlers.listPages({ query: "api", limit: 1 })),
+    ).toContain("全 32 件");
+    expect(Result.unwrap(handlers.listPages({ query: "本文" }))).toContain(
+      "全 0 件",
+    );
+    expect(Result.unwrap(handlers.listPages({ offset: 33 }))).toContain(
+      "表示するノートはありません",
+    );
+  });
+
   test("一覧と読み込み", () => {
     const { handlers, page } = setup();
     const list = Result.unwrap(handlers.listPages());

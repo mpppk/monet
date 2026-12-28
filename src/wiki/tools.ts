@@ -188,6 +188,27 @@ const pageText = ({ page, place }: ScopedPage): string =>
 const fail = (reason: string) =>
   Result.fail(new WikiToolInputError({ reason }));
 
+export const listPagesFields = {
+  query: z
+    .string()
+    .optional()
+    .describe("タイトル・別名に含まれる文字列（大文字・小文字を区別しない）"),
+  offset: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe("先頭から飛ばす件数"),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .optional()
+    .describe("取得件数（既定30、最大50）"),
+};
+export type ListPagesInput = z.infer<z.ZodObject<typeof listPagesFields>>;
+
 const pageLine = (page: WikiPageRow) =>
   `- ${page.title}（id: ${page.id}${page.aliases.length === 0 ? "" : `、別名: ${page.aliases.join(", ")}`}）`;
 
@@ -479,7 +500,11 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
         ),
       ),
     /** Wiki のページとタスク限定ノートを、置き場所ごとに分けて返す。 */
-    listPages: (): Result.Result<string, WikiToolError> =>
+    listPages: ({
+      query,
+      offset = 0,
+      limit = 30,
+    }: ListPagesInput = {}): Result.Result<string, WikiToolError> =>
       Result.pipe(
         Result.do(),
         Result.bind("wikis", () => resolveTaskWikis()),
@@ -489,47 +514,75 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
           Result.pipe(taskNoteWikiId(), Result.andThen(pagesIn)),
         ),
         Result.map(({ wikis, envPages, taskWikiPages, taskNotePages }) => {
-          const taskNoteSection =
-            taskNotePages.length === 0
-              ? "タスク限定ノートはまだありません。"
-              : [
-                  `タスク限定ノート（このタスクだけのノート。${taskNotePages.length} 件）:`,
-                  ...taskNotePages.map(pageLine),
-                ].join("\n");
+          const keyword = query?.trim().toLowerCase();
+          // 置き場所をまたいで offset を数える。ページ外の置き場所を「空」と表示しない。
+          const sections: string[] = [];
+          let total = 0;
+          const append = (
+            pages: WikiPageRow[],
+            heading: (count: number) => string,
+            empty: string,
+          ) => {
+            const matches = keyword
+              ? pages.filter((page) =>
+                  [page.title, ...page.aliases].some((name) =>
+                    name.toLowerCase().includes(keyword),
+                  ),
+                )
+              : pages;
+            const start = Math.max(0, offset - total);
+            const end = Math.max(0, offset + limit - total);
+            total += matches.length;
+            const visible = matches.slice(start, end);
+            if (visible.length)
+              sections.push(
+                [heading(matches.length), ...visible.map(pageLine)].join("\n"),
+              );
+            else if (!keyword && !pages.length) sections.push(empty);
+          };
           if (wikis.dual) {
-            const envSection =
+            append(
+              envPages,
+              (count) => `環境の Wiki のページ（環境で共有。${count} 件）:`,
               wikis.envWikiId === null
                 ? "環境の Wiki: このタスクの環境は Wiki を使っていません。"
-                : envPages.length === 0
-                  ? "環境の Wiki にページはまだありません。"
-                  : [
-                      `環境の Wiki のページ（環境で共有。${envPages.length} 件）:`,
-                      ...envPages.map(pageLine),
-                    ].join("\n");
-            const taskWikiSection =
-              wikis.taskWikiId === null
-                ? "タスク限定 Wiki にページはまだありません。"
-                : taskWikiPages.length === 0
-                  ? "タスク限定 Wiki にページはまだありません。"
-                  : [
-                      `タスク限定 Wiki のページ（このタスクだけ。${taskWikiPages.length} 件）:`,
-                      ...taskWikiPages.map(pageLine),
-                    ].join("\n");
-            return [envSection, taskWikiSection, taskNoteSection].join("\n\n");
+                : "環境の Wiki にページはまだありません。",
+            );
+            append(
+              taskWikiPages,
+              (count) =>
+                `タスク限定 Wiki のページ（このタスクだけ。${count} 件）:`,
+              "タスク限定 Wiki にページはまだありません。",
+            );
+          } else {
+            append(
+              wikis.taskWikiId !== null ? taskWikiPages : envPages,
+              (count) => `Wiki のページ（${count} 件）:`,
+              (wikis.taskWikiId ?? wikis.envWikiId) === null
+                ? "このタスクは Wiki を使っていません（タスク限定ノートだけを扱えます）。"
+                : "Wiki にページはまだありません。",
+            );
           }
-          const singleWikiId = wikis.taskWikiId ?? wikis.envWikiId;
-          const wikiPages =
-            wikis.taskWikiId !== null ? taskWikiPages : envPages;
-          const wikiSection =
-            singleWikiId === null
-              ? "このタスクは Wiki を使っていません（タスク限定ノートだけを扱えます）。"
-              : wikiPages.length === 0
-                ? "Wiki にページはまだありません。"
-                : [
-                    `Wiki のページ（${wikiPages.length} 件）:`,
-                    ...wikiPages.map(pageLine),
-                  ].join("\n");
-          return [wikiSection, taskNoteSection].join("\n\n");
+          append(
+            taskNotePages,
+            (count) =>
+              `タスク限定ノート（このタスクだけのノート。${count} 件）:`,
+            "タスク限定ノートはまだありません。",
+          );
+          const next = offset + limit;
+          if (keyword || offset || next < total) {
+            const range =
+              offset >= total
+                ? "表示するノートはありません。"
+                : `${offset + 1}〜${Math.min(next, total)} 件目を表示。`;
+            sections.unshift(
+              `全 ${total} 件。${range}` +
+                (next < total
+                  ? `続きは同じ条件で list_pages に offset: ${next} を指定してください。`
+                  : ""),
+            );
+          }
+          return sections.join("\n\n");
         }),
       ),
 
@@ -975,8 +1028,8 @@ export const createWikiMcpServer = (
       tool(
         "list_pages",
         "利用中の Wiki（環境の Wiki・タスク限定 Wiki）と、このタスクのタスク限定ノートの一覧（タイトル・id・別名）を、置き場所ごとに分けて返す。",
-        {},
-        async () => toCallToolResult(handlers.listPages()),
+        listPagesFields,
+        async (args) => toCallToolResult(handlers.listPages(args)),
         { annotations: { readOnlyHint: true } },
       ),
       tool(
