@@ -6,6 +6,7 @@ import type {
   DatabaseError,
 } from "../db/chat-repository.ts";
 import type { ChatRow, MessageRow } from "../db/schema.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import {
   BRANCH_SUMMARY_PART,
@@ -86,10 +87,7 @@ export const BRANCH_SUMMARY_SYSTEM_PROMPT = [
  */
 export const BRANCH_SUMMARY_SETTINGS = {
   systemPrompt: BRANCH_SUMMARY_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 /** 会話の名前（画面の分岐の名前と同じ）。 */

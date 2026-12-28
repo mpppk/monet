@@ -31,6 +31,7 @@ import { taskIdFromHref } from "../../task/task-links.ts";
 import { pageIdFromHref, sectionFromHref } from "../../wiki/citations.ts";
 import { decodeSection, sectionLinkOf } from "../../wiki/sections.ts";
 import type { TermMatch } from "../../wiki/term-matcher.ts";
+import { rehypeAnswerFiles } from "../lib/answer-files.ts";
 import { desktop } from "../lib/desktop.ts";
 import { isPlainClick } from "../lib/external-link.ts";
 import { isInlineImageSrc } from "../lib/inline-image.ts";
@@ -44,6 +45,7 @@ import { ChromeFocusContext } from "../lib/task-links.ts";
 import { CitationBadge } from "./citation-badge.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import { CosenseBlock } from "./cosense-block.tsx";
+import { FileContext, FileLink, type FileScope } from "./file-viewer.tsx";
 import { GitHubStatusIcon } from "./github-status-icon.tsx";
 import { ServiceIcon } from "./service-icon.tsx";
 import { Button } from "./ui/button.tsx";
@@ -107,7 +109,13 @@ const matcherKey = (matcher: object): string => {
 const TermSpan = ({
   node: _node,
   ...props
-}: ComponentProps<"span"> & { node?: unknown; "data-wiki-term"?: string }) => {
+}: ComponentProps<"span"> & {
+  node?: unknown;
+  "data-wiki-term"?: string;
+  "data-answer-file"?: string;
+}) => {
+  const file = props["data-answer-file"];
+  if (file) return <FileLink value={file}>{props.children}</FileLink>;
   const pageId = props["data-wiki-term"];
   if (pageId === undefined) return <span {...props} />;
   // ページを AI で作っている最中の語句
@@ -260,6 +268,7 @@ const NoSource = () => null;
 export const Markdown = ({
   text,
   streaming = false,
+  files,
   cosenseLinks = false,
   wikiLinks,
   taskLinks,
@@ -268,6 +277,7 @@ export const Markdown = ({
 }: {
   text: string;
   streaming?: boolean;
+  files?: FileScope;
   cosenseLinks?: boolean;
   wikiLinks?: WikiLinks;
   taskLinks?: TaskLinks | undefined;
@@ -284,7 +294,8 @@ export const Markdown = ({
   citationsRef.current = citations;
   const taskLinksRef = useRef(taskLinks);
   taskLinksRef.current = taskLinks;
-  const hasTerms = termMatcher !== undefined;
+  const hasFiles = files !== undefined && !streaming;
+  const hasTerms = termMatcher !== undefined || hasFiles;
   const components = useMemo<Components>(() => {
     return {
       // Cosense・Slack のリンクには、いつも先頭にサービスのアイコンを付ける（#275）
@@ -459,29 +470,32 @@ export const Markdown = ({
     () => [
       ...imagePlugins,
       ...(cosenseLinks ? [rehypeCosenseLinks] : []),
+      ...(hasFiles ? [rehypeAnswerFiles] : []),
       ...(termMatcher === undefined ? [] : [rehypeWikiTerms(termMatcher)]),
     ],
-    [cosenseLinks, termMatcher],
+    [cosenseLinks, termMatcher, hasFiles],
   );
   return (
-    <MarkdownStreamingContext value={streaming}>
-      <Streamdown
-        // Streamdown は rehypePlugins の変化では描き直さないので、用語の一覧が変わったら作り直す
-        key={`${cosenseLinks}-${termMatcher === undefined ? "plain" : matcherKey(termMatcher)}`}
-        portal={columnDocument?.body}
-        plugins={plugins}
-        remarkPlugins={remarkPlugins}
-        isAnimating={streaming}
-        components={components}
-        rehypePlugins={rehypePlugins}
-        urlTransform={(url, key, node) =>
-          key === "src" && url.startsWith("monet:visualization/")
-            ? url
-            : defaultUrlTransform(url, key, node)
-        }
-      >
-        {text}
-      </Streamdown>
-    </MarkdownStreamingContext>
+    <FileContext value={files}>
+      <MarkdownStreamingContext value={streaming}>
+        <Streamdown
+          // Streamdown は rehypePlugins の変化では描き直さないので、用語の一覧が変わったら作り直す
+          key={`${hasFiles}-${cosenseLinks}-${termMatcher === undefined ? "plain" : matcherKey(termMatcher)}`}
+          portal={columnDocument?.body}
+          plugins={plugins}
+          remarkPlugins={remarkPlugins}
+          isAnimating={streaming}
+          components={components}
+          rehypePlugins={rehypePlugins}
+          urlTransform={(url, key, node) =>
+            key === "src" && url.startsWith("monet:visualization/")
+              ? url
+              : defaultUrlTransform(url, key, node)
+          }
+        >
+          {text}
+        </Streamdown>
+      </MarkdownStreamingContext>
+    </FileContext>
   );
 };

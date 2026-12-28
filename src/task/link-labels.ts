@@ -3,8 +3,10 @@
  * タスクの名前から、短く分かりやすい表示名を AI で付ける。タグの自動割り当て（auto-tags.ts）と同じく、
  * 保存とは切り離して後から動かし、失敗しても例外を投げない（表示名は空のまま＝URL を表示する）。
  */
+
 import { Result } from "@praha/byethrow";
 import type { TaskRepository } from "../db/task-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 
 /** 表示名を作るシステムプロンプト。 */
@@ -27,10 +29,7 @@ export const LINK_LABEL_MODEL = "haiku";
  */
 export const LINK_LABEL_SETTINGS = {
   systemPrompt: LINK_LABEL_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 /** 生成した表示名の長さの上限（保存できる表示名の上限と同じ）。 */
