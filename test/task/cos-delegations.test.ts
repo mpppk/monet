@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -31,6 +32,7 @@ import {
   cosTools,
   createCosDelegations,
 } from "../../src/task/cos-delegations.ts";
+import { prepareWorktree, worktreeBase } from "../../src/task/git-worktree.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext, TEST_AGENTS } from "../helpers/context.ts";
@@ -1230,6 +1232,68 @@ test("worktree 付きの手動の開始は、見ていない内容では worktre
         expect.stringContaining("開始失敗（手動）: A"),
         "開始（手動）: A / タスク「認証」",
       ]);
+    },
+  );
+});
+
+test("残った worktree を進めるとき、無視対象のファイルがあれば上書きしない（#1228）", async () => {
+  await inRepository(
+    async ({ auto, propose, add, row, id, tmp, root, git }) => {
+      writeFileSync(join(root, ".gitignore"), ".env\n");
+      git(root, "add", ".");
+      git(root, "commit", "-m", "ignore");
+      const requestId = await propose("A");
+      add(requestId, true);
+      const running = auto.poll();
+      auto.configure(id, { kind: "stop" });
+      await running;
+      const file = join(tmp, `.monet-worktree-${requestId}`, ".env");
+      writeFileSync(file, "利用者の値");
+      writeFileSync(join(root, ".env"), "追跡する値");
+      git(root, "add", "-f", ".env");
+      git(root, "commit", "-m", "track");
+      add(requestId, true);
+      await auto.poll();
+      expect(row("A").error).toContain("既存の作業場所");
+      expect(readFileSync(file, "utf8")).toBe("利用者の値");
+    },
+  );
+});
+
+test("環境のディレクトリを別の clone に変えたら、元の clone の worktree を使わない（#1228）", async () => {
+  await inRepository(async ({ propose, id, service, root, tmp, git }) => {
+    const requestId = await propose("A");
+    const other = join(tmp, "other");
+    git(root, "clone", "-q", root, other);
+    const prepare = async (cwd: string) => {
+      const base = unwrap(await worktreeBase(cwd));
+      return prepareWorktree(cwd, requestId, base);
+    };
+    unwrap(await prepare(other));
+    const shown = await service.preview(id, requestId);
+    if (!("base" in shown) || !shown.base) throw Error();
+    expect(await service.prepare(id, requestId, shown.base)).toContain(
+      "既存の作業場所",
+    );
+  });
+});
+
+test("自動委任と worktree 付きの手動の開始が重なっても、一度だけ送り、失敗とは示さない（#1228）", async () => {
+  await inRepository(
+    async ({ db, auto, propose, add, row, id, service, worktrees }) => {
+      const requestId = await propose("A");
+      const shown = await service.preview(id, requestId);
+      if (!("base" in shown) || !shown.base) throw Error();
+      add(requestId, true);
+      const running = auto.poll();
+      const error = await service.prepare(id, requestId, shown.base);
+      await running;
+      expect(error).toBeNull();
+      expect(service.act(id, requestId, false).error).toBeNull();
+      expect(row("A")).toMatchObject({ error: null });
+      expect(row("A").chatId).toBeTruthy();
+      expect(worktrees()).toHaveLength(1);
+      expect(entriesOf(db, id)).toHaveLength(1);
     },
   );
 });

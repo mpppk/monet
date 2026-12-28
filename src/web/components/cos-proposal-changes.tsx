@@ -21,7 +21,7 @@ export function ProposalChanges({
           {!row.proposal.chat_id &&
             !row.proposal.workspace &&
             row.proposal.selectedWorktree !== undefined &&
-            `worktree の選択（${row.proposal.selectedWorktree ? "使う" : "使わない"}）は残しています。`}
+            `worktree は、登録時の選択（${row.proposal.selectedWorktree ? "使う" : "使わない"}）を初期値にしています。`}
         </p>
       )}
       <details>

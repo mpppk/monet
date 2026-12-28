@@ -1111,6 +1111,11 @@ export const createCosDelegations = (
       .from(jobs)
       .where(and(forSource(sourceId), eq(jobs.id, id)))
       .get();
+  /** まだ送信も worktree の保存もしていないか。取り下げた提案も、元に戻したあとのために含める。 */
+  const unprepared = (id: string) => {
+    const row = db.select().from(jobs).where(eq(jobs.id, id)).get();
+    return !!row && !row.chatId && !row.proposal.workspace;
+  };
   const baseDirectory = (sourceId: string, id: string) => {
     const row = job(sourceId, id);
     if (
@@ -1393,7 +1398,7 @@ export const createCosDelegations = (
     prepareLatest: async (sourceId: string, id: string): Promise<Prepared> => {
       const cwd = baseDirectory(sourceId, id);
       if (!cwd) return { error: missing };
-      const made = await prepareWorktree(cwd, id, null);
+      const made = await prepareWorktree(cwd, id, null, () => unprepared(id));
       return Result.isFailure(made)
         ? { error: made.error.message }
         : { cwd, workspace: made.value };
@@ -1401,9 +1406,13 @@ export const createCosDelegations = (
     prepare: async (sourceId: string, id: string, base: Base, revision = 0) => {
       const blocked = startBlocker(db, sourceId, id, revision, "開始");
       if (blocked) return blocked;
+      // 自動委任や別の画面が先に始めていたら、送信済みとして扱う（act は何もしない）
+      const sent = () => !!job(sourceId, id)?.chatId;
+      if (sent()) return null;
       const cwd = baseDirectory(sourceId, id);
       if (!cwd) return missing;
-      const made = await prepareWorktree(cwd, id, base);
+      const made = await prepareWorktree(cwd, id, base, () => unprepared(id));
+      if (sent()) return null;
       if (Result.isFailure(made)) {
         const error = made.error.message;
         // 別の画面が先に準備・開始していたら、失敗とは記録しない
@@ -1427,6 +1436,7 @@ export const createCosDelegations = (
         (tx) => {
           // 作成中に取り下げられても、元に戻したあとで同じ worktree を使えるように残す
           const row = tx.select().from(jobs).where(eq(jobs.id, id)).get();
+          if (row?.chatId) return null;
           const withdrawn = !!row?.proposal.withdrawn;
           if (
             !row ||

@@ -599,6 +599,55 @@ test("まとめて開始は、カードごとの worktree の選択を反映す�
   }
 });
 
+test("worktree の基点を確認できなくても、原因を直せば再読み込みせずに始められる（#1228）", async ({
+  page,
+}) => {
+  const { tmp, root } = repository();
+  try {
+    execFileSync("git", ["checkout", "-q", "--detach"], { cwd: root });
+    const name = "基点の確認";
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: {
+        json: {
+          name,
+          directories: [root],
+          cosSettings: { limit: 1, worktree: true },
+        },
+      },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const input = page.getByRole("textbox", {
+      name: "メッセージ",
+      exact: true,
+    });
+    await input.fill("CoSの委任テスト");
+    await input.press("Enter");
+    const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+    await expect(panel.getByText(/基点のブランチを確認できません/)).toHaveCount(
+      2,
+    );
+    execFileSync("git", ["checkout", "-q", "main"], { cwd: root });
+    const start = panel.getByRole("button", { name: "開始", exact: true });
+    await start.first().click();
+    await expect(page.getByRole("alert")).toContainText(
+      "もう一度確認しています",
+    );
+    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(1);
+    await start.first().click();
+    await expect(
+      page.getByRole("region", { name: "委任した作業" }).getByRole("status"),
+    ).toContainText("を送信し、ここに移しました。");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("CoSの確認事項から担当の承認カードを開き、却下と後で（スヌーズ）を同期する（#1137）", async ({
   page,
 }) => {
@@ -1063,7 +1112,7 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
     ).toHaveValue(design.id);
     // worktree の選択も残り、再読み込みしても確認してから登録し直せる
     await expect(released).toContainText(
-      "worktree の選択（使う）は残しています",
+      "worktree は、登録時の選択（使う）を初期値にしています",
     );
     await page.reload();
     await expect(worktree).toBeChecked();

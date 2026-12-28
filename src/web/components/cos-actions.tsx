@@ -25,6 +25,10 @@ import { HelpTooltip } from "./ui/help-tooltip.tsx";
 type Base = NonNullable<Parameters<ApiClient["cos"]["act"]>[0]["base"]>;
 type Rows = Awaited<ReturnType<ApiClient["cos"]["list"]>>;
 
+/** 書き換えで依頼先の種類や解除した登録の選択が変わったら、前に選び直した値は使わない。 */
+const choiceKey = ({ id, proposal }: Rows[number]) =>
+  `${id}:${!!proposal.chat_id}:${proposal.selectedWorktree}`;
+
 export function CosActions({
   api,
   chatId,
@@ -110,15 +114,15 @@ export function CosActions({
     !row.chatId &&
     !row.proposal.chat_id &&
     !row.proposal.workspace &&
-    (choices[row.id] ??
+    (choices[choiceKey(row)] ??
       row.proposal.selectedWorktree ??
       auto?.worktree ??
       false);
   const forgetBase = (id: string) => setBases(({ [id]: _, ...rest }) => rest);
-  const selectWorktree = (id: string, selected: boolean) => {
+  const selectWorktree = (row: Rows[number], selected: boolean) => {
     setError("");
-    setChoices((current) => ({ ...current, [id]: selected }));
-    forgetBase(id);
+    setChoices((current) => ({ ...current, [choiceKey(row)]: selected }));
+    forgetBase(row.id);
   };
   const refresh = useCallback(async () => {
     const key = ++version.current;
@@ -147,8 +151,13 @@ export function CosActions({
       // worktree は、解除・全停止のあとも登録時の選択をカードに残し、基点は確認し直す
       if (registered.size) {
         setChoices((current) => ({
-          ...current,
-          ...Object.fromEntries(registered),
+          ...forget(current),
+          ...Object.fromEntries(
+            data.flatMap((row) => {
+              const selected = registered.get(row.id);
+              return selected === undefined ? [] : [[choiceKey(row), selected]];
+            }),
+          ),
         }));
         setBases(forget);
       }
@@ -174,7 +183,17 @@ export function CosActions({
   // biome-ignore lint/correctness/useExhaustiveDependencies: 生成が終わったらすぐに提案を取得する
   useEffect(() => {
     void refresh();
-    const focus = () => void refresh();
+    const focus = () => {
+      // 別のアプリで Git の状態を直して戻ったときに、確認できなかった基点を取り直す
+      setBases((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([, base]) => typeof base !== "string",
+          ),
+        ),
+      );
+      void refresh();
+    };
     const view = owner.defaultView ?? window;
     const timer = view.setInterval(() => {
       if (!owner.hidden) void refresh();
@@ -255,9 +274,11 @@ export function CosActions({
     if (!row) return true;
     setError(
       row.id in bases
-        ? `「${row.proposal.title}」の worktree の基点を確認できないため開始しませんでした。「別の Git worktree で実装」のチェックを外すと、環境のディレクトリで開始できます。`
+        ? `「${row.proposal.title}」の worktree の基点を確認できなかったため開始しませんでした。もう一度確認しています。確認できないときは、「別の Git worktree で実装」のチェックを外すと、環境のディレクトリで開始できます。`
         : "worktree の基点を確認しています。表示されてから、もう一度お試しください。",
     );
+    // 失敗したままにせず、原因が直っていれば次は始められるようにする
+    if (row.id in bases) forgetBase(row.id);
     return false;
   };
   const act = async (items: Rows, dismiss = false) => {
@@ -605,7 +626,7 @@ export function CosActions({
                   type="checkbox"
                   disabled={running}
                   checked={usesWorktree(row)}
-                  onChange={(e) => selectWorktree(row.id, e.target.checked)}
+                  onChange={(e) => selectWorktree(row, e.target.checked)}
                 />
                 別の Git worktree で実装
               </label>
