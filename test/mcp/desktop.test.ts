@@ -132,7 +132,20 @@ test("会話から起動した stdio MCP には作業サマリとスレッド操
       ["list_side_chats", true],
       ["read_thread", true],
       ["wait_thread", true],
+      ["search_links", true],
     ]);
+    unwrap(
+      createTaskRepository(db).createLink({
+        taskId: task.id,
+        label: "確認用",
+        url: "https://example.com/stdio",
+      }),
+    );
+    const page = (await client.callTool({
+      name: "search_links",
+      arguments: { query: "確認用" },
+    })) as CallResult;
+    expect(page.content[0]?.text).toContain("https://example.com/stdio");
     const result = (await client.callTool({
       name: "list_task_threads",
       arguments: {},

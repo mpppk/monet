@@ -181,6 +181,7 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
     const servers = createTaskToolServers(deps);
     expect(toolNamesOf(servers({ taskId: task.id }).task)).toEqual([
       "get_task",
+      "search_links",
       "update_task",
       "add_link",
       "update_link",
@@ -208,6 +209,24 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
       "update_task",
       "snooze_task",
     ]);
+  });
+
+  test("get_task が省略したリンクを search_links で取得する", async () => {
+    const { deps, tasks, task } = setup();
+    const server = createTaskToolServers(deps)({ taskId: task.id }).task;
+    for (let i = 1; i <= 11; i++)
+      unwrap(
+        tasks.createLink({
+          taskId: task.id,
+          url: `https://example.com/doc/${i}`,
+          label: null,
+        }),
+      );
+    const info = await callTool(server, "get_task", {});
+    expect(info.content[0]?.text).toContain("search_links");
+    expect(info.content[0]?.text).not.toContain("doc/11");
+    const next = await callTool(server, "search_links", { page: 2 });
+    expect(next.content[0]?.text).toContain("doc/11");
   });
 
   test("list_tasks は query・status・environment_id で絞り込み、名前・task_id・状態・完了期限・環境を返す", () => {

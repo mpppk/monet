@@ -10,7 +10,8 @@ import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 
 export type TaskContextSource = {
   task: Pick<TaskRow, "id" | "name" | "status" | "progressNote">;
-  links: Pick<TaskLinkRow, "url" | "label">[];
+  links: (Pick<TaskLinkRow, "url" | "label"> &
+    Partial<Pick<TaskLinkRow, "pinOrder">>)[];
   environment?: { name: string; description: string };
 };
 
@@ -35,6 +36,36 @@ const block = (value: string): string => {
   return trimmed === "" ? "（なし）" : trimmed;
 };
 
+// listLinks は作成順。全件が収まる場合は従来の順序を維持する。
+const linkLines = (links: TaskContextSource["links"]) => {
+  if (!links.length) return ["（なし）"];
+  const format = (link: TaskContextSource["links"][number]) =>
+    link.label?.trim()
+      ? `- ${line(link.label)}: ${line(link.url)}`
+      : `- ${line(link.url)}`;
+  const limit = 5;
+  const budget = 2000;
+  if (links.length <= limit) {
+    const all = links.map(format);
+    if (all.join("\n").length <= budget) return all;
+  }
+  const ordered = [...links]
+    .reverse()
+    .sort((a, b) => (b.pinOrder ?? -1) - (a.pinOrder ?? -1));
+  const summary = (count: number) =>
+    `全${links.length}件中${count}件を掲載。search_links で検索（query）・ページ取得（page、1から）ができます。`;
+  let remaining = budget - summary(limit).length;
+  const rows: string[] = [];
+  for (const link of ordered) {
+    const row = format(link);
+    if (row.length + 1 > remaining) continue;
+    rows.push(row);
+    remaining -= row.length + 1;
+    if (rows.length === limit) break;
+  }
+  return [summary(rows.length), ...rows];
+};
+
 export const buildTaskContextText = ({
   task,
   links,
@@ -52,13 +83,7 @@ export const buildTaskContextText = ({
     "進捗メモ:",
     block(task.progressNote),
     "関連リンク:",
-    ...(links.length === 0
-      ? ["（なし）"]
-      : links.map((link) =>
-          link.label === null || link.label.trim() === ""
-            ? `- ${line(link.url)}`
-            : `- ${line(link.label)}: ${line(link.url)}`,
-        )),
+    ...linkLines(links),
     ...(environment === undefined
       ? []
       : [

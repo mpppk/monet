@@ -17,6 +17,7 @@ export const TASK_TOOL_NAMES = {
   listSideChats: toolName("list_side_chats"),
   readThread: toolName("read_thread"),
   waitThread: toolName("wait_thread"),
+  searchLinks: toolName("search_links"),
   getTask: toolName("get_task"),
   updateTask: toolName("update_task"),
   updateTasks: toolName("update_tasks"),
@@ -61,6 +62,7 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.readThread,
   TASK_TOOL_NAMES.waitThread,
   TASK_TOOL_NAMES.getTask,
+  TASK_TOOL_NAMES.searchLinks,
   TASK_TOOL_NAMES.listTasks,
   TASK_TOOL_NAMES.listEnvironments,
   TASK_TOOL_NAMES.readTask,
@@ -87,6 +89,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "スレッドを読む";
     case TASK_TOOL_NAMES.waitThread:
       return "スレッドの回答を待つ";
+    case TASK_TOOL_NAMES.searchLinks:
+      return "タスク: 関連リンクを検索する";
     case TASK_TOOL_NAMES.getTask:
       return "タスク: 情報を読む";
     case TASK_TOOL_NAMES.updateTask:

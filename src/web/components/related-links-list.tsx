@@ -1,6 +1,7 @@
 import { ExternalLink, Pin, Search, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { TaskLinkDto } from "../../router.ts";
+import { filterRelatedLinks } from "../../task/filter-related-links.ts";
 import { createRelatedLinkMatcher } from "../../task/related-link-patterns.ts";
 import { useGitHubItemStatus } from "../lib/github-status.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -70,21 +71,7 @@ export const partitionRelatedLinks = (
   };
 };
 
-/** 表示名・URL・説明のいずれかに、すべての検索語が含まれるリンクを返す（#1019）。 */
-export const filterRelatedLinks = (
-  links: readonly TaskLinkDto[],
-  query: string,
-): TaskLinkDto[] => {
-  const tokens = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
-  return links.filter((link) => {
-    const fields = [link.label ?? "", link.url, link.description ?? ""].map(
-      (value) => value.toLowerCase(),
-    );
-    return tokens.every((token) =>
-      fields.some((field) => field.includes(token)),
-    );
-  });
-};
+export { filterRelatedLinks };
 
 export const RelatedLinksList = ({
   links,
