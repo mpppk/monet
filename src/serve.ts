@@ -157,6 +157,7 @@ import {
 } from "./task/chat-tools.ts";
 import { createCosAuto } from "./task/cos-auto.ts";
 import { createCosDelegations } from "./task/cos-delegations.ts";
+import { createCosEvents } from "./task/cos-events.ts";
 import { createCosMessageHold, createCosToolGate } from "./task/cos-tools.ts";
 import {
   createLinkLabeler,
@@ -265,6 +266,7 @@ export const serve = async (
   let monetOrigin = "";
   let stopChromeReturnTabs: (() => void) | undefined;
   let autoTimer: ReturnType<typeof setInterval> | undefined;
+  let stopCosEvents: (() => void) | undefined;
   let stopRoutines: (() => void) | undefined;
   let stopAutoBackup: (() => void) | undefined;
   const dbPath = resolveDbPath();
@@ -484,6 +486,7 @@ export const serve = async (
           } catch {
             console.warn("返事待ちを更新できませんでした");
           }
+          cosEvents.onPendingChange(chatId);
         },
         autoAllow: (chatId, toolName, input) => {
           const row = chats.getChatRow(chatId);
@@ -869,10 +872,15 @@ export const serve = async (
           const directories = tasks.additionalDirectoriesOf(taskId);
           return Result.isSuccess(directories) ? directories.value : [];
         },
+        onRunnerStart: (chatId) => cosEvents.onRunnerStart(chatId),
+        onSteer: (chatId, sender) => cosEvents.onSteer(chatId, sender),
+        onRestart: (chatId) => cosEvents.onRestart(chatId),
         onRunnerFinish: (chatId, outcome, automatic) => {
+          const reported =
+            automatic !== true && cosEvents.onRunnerFinish(chatId, outcome);
           queueDispatcher?.onRunnerFinish(
             chatId,
-            automatic ? "success" : outcome,
+            automatic || reported ? "success" : outcome,
           );
           if (automatic) return;
           if (outcome === "success") {
@@ -887,6 +895,12 @@ export const serve = async (
           const enabled = preferences.preventIdleSleep();
           return Result.isSuccess(enabled) && !enabled.value;
         },
+      });
+      const cosEvents = createCosEvents({
+        db,
+        registry,
+        approvals,
+        send: chatService.send,
       });
       const autoCompaction = createAutoCompactionScheduler({
         chats,
@@ -1402,6 +1416,7 @@ export const serve = async (
             }
           }, 3000);
           autoTimer.unref();
+          stopCosEvents = cosEvents.begin();
           stopAutoBackup = autoBackup.begin();
           const savedChats = chats.listChats();
           if (Result.isSuccess(savedChats)) {
@@ -1463,6 +1478,7 @@ export const serve = async (
       idleSleep.shutdown();
       stopAutoBackup?.();
       clearInterval(autoTimer);
+      stopCosEvents?.();
       stopRoutines?.();
       stopChromeReturnTabs?.();
       await Promise.allSettled([

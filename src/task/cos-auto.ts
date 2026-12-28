@@ -71,8 +71,8 @@ export function createCosAuto(
   // worktree を作っている依頼 ID と環境。同時実行数に数え、二重に作らない。
   const creating = new Map<string, string>();
   function settings(env: string): CosSettings {
-    const { limit, worktree } = readAuto(db, env);
-    return { limit, worktree };
+    const { limit, worktree, events } = readAuto(db, env);
+    return { limit, worktree, events };
   }
   function saveSettings(env: string, value: CosSettings) {
     db.transaction(
