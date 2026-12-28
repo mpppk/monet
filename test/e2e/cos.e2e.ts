@@ -529,7 +529,8 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
       name: "サイドチャットのメッセージ",
     });
     await sideInput.fill("分岐の確認");
-    await sideInput.press("Enter");
+    // 開いた直後の Enter は無視されることがあるので、送信できる状態を待って押す
+    await side.getByRole("button", { name: "送信", exact: true }).click();
     await expect(side.locator("[data-assistant-message]").last()).toContainText(
       "分岐の確認",
     );
