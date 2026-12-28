@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,8 @@ import { newer, pendingVersion } from "../chrome/update.js";
 import { createChromeExtension } from "../src/chrome-extension.ts";
 import { syncChrome } from "../src/chrome-install.ts";
 import { router } from "../src/router.ts";
+import { startServer } from "../src/server/server.ts";
+import index from "../src/web/index.html";
 import { extensionLaunchUrl } from "../src/web/lib/token.ts";
 import { createTestContext } from "./helpers/context.ts";
 
@@ -122,6 +125,50 @@ test("LAN 接続からは、状態の確認も操作もできない", async () =
   });
   expect((await local.system.status()).canManageChromeExtension).toBe(true);
   expect((await local.chrome.extension.install()).state).toBe("installed");
+});
+
+test("サーバが LAN 用に渡す経路では、認証済みの端末でも操作できない", async () => {
+  const { context } = createTestContext({});
+  const chromeExtension = create();
+  let lan: ((request: Request) => Promise<Response>) | undefined;
+  const server = Result.unwrap(
+    startServer({
+      port: 0,
+      token: "test-token",
+      router,
+      index,
+      sqlite: new Database(":memory:"),
+      context: { ...context, chromeExtension },
+      createMobile: (_db, _index, rpc) => {
+        lan = rpc;
+        return { stop() {}, manage: () => Promise.reject() } as never;
+      },
+    }),
+  );
+  const origin = new URL(server.url).origin;
+  const request = (operation: string) =>
+    new Request(`${origin}/orpc/chrome/extension/${operation}`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer test-token",
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
+  try {
+    for (const operation of [
+      "status",
+      "install",
+      "reveal",
+      "openPage",
+      "dismissUpdate",
+    ])
+      expect((await lan?.(request(operation)))?.status).toBe(403);
+    expect(stateOf(chromeExtension)).toBe("missing");
+    expect((await fetch(request("status"))).status).toBe(200);
+  } finally {
+    await server.stop();
+  }
 });
 
 test("接続用の URL は、今も有効なトークンを持つ画面だけが作れる", async () => {

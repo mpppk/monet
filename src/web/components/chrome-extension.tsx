@@ -270,7 +270,10 @@ export const ChromeExtensionSettings = ({
   );
 };
 
-/** 起動時に拡張を差し替えたことの知らせ。閉じるまで表示し、閉じたらその起動では出さない。 */
+/**
+ * 起動時に拡張を差し替えたことの知らせ。入力欄の操作を覆わないよう、画面の上に出す。
+ * 閉じるまで表示し、閉じたらその起動では出さない。
+ */
 export const ChromeExtensionNotice = ({
   api,
   onOpenSettings,
@@ -281,15 +284,20 @@ export const ChromeExtensionNotice = ({
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
-    api.chrome.extension.status().then(
-      (status) => {
-        if (active) setVersion(status.updatedTo);
-      },
-      // 設定の「Chrome 拡張」でも確認できるので、知らせだけを省く
-      () => {},
-    );
+    const load = () =>
+      api.chrome.extension.status().then(
+        (status) => {
+          if (active) setVersion(status.updatedTo);
+        },
+        // 設定の「Chrome 拡張」でも確認できるので、知らせだけを省く
+        () => {},
+      );
+    void load();
+    // 別の画面で閉じた知らせは、この画面に戻ったときに消す
+    window.addEventListener("focus", load);
     return () => {
       active = false;
+      window.removeEventListener("focus", load);
     };
   }, [api]);
   if (version === null) return null;
@@ -297,7 +305,7 @@ export const ChromeExtensionNotice = ({
     <div
       role="status"
       aria-label="Chrome 拡張の更新"
-      className="fixed right-4 bottom-4 z-50 grid w-[min(24rem,calc(100vw-2rem))] gap-2 rounded-lg border bg-background p-3 text-sm shadow-lg"
+      className="fixed top-14 left-1/2 z-50 grid w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 gap-2 rounded-lg border bg-background p-3 text-sm shadow-lg"
     >
       <div className="flex items-start gap-2">
         <p className="flex-1 font-medium">

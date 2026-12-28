@@ -34,6 +34,9 @@ async function checkUpdate() {
 }
 $("#update button").onclick = () => chrome.runtime.reload();
 void checkUpdate();
+// 開いたままのパネルでも、設定から更新したあとに戻ると案内する
+window.addEventListener("focus", checkUpdate);
+document.addEventListener("visibilitychange", checkUpdate);
 function connect(value) {
   const url = launch(value);
   if (!url) {
@@ -56,6 +59,7 @@ window.addEventListener("message", async (event) => {
   const data = event.data;
   if (data?.type === "monet:ready") {
     clearTimeout(timer);
+    void checkUpdate();
     // 0.69 系の初期実装は protocol を送信しない。
     if (data.ok && (data.protocol ?? 1) !== 1) {
       connected(false);
@@ -64,7 +68,6 @@ window.addEventListener("message", async (event) => {
       return;
     }
     connected(data.ok);
-    void checkUpdate();
     status.textContent = data.ok
       ? ""
       : "接続できません。最新の起動 URL を入力してください。";

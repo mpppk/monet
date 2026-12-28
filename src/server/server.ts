@@ -45,6 +45,8 @@ export type StartServerOptions = {
   development?: boolean;
   /** 本文リンクの Slack のアイコン（#297）。省略時は返さない（画面はラベルだけにする）。 */
   slackIcon?: Pick<SlackIconCache, "response">;
+  /** LAN 接続の受け口（テストで差し替える）。 */
+  createMobile?: typeof createMobileAccess;
 };
 
 export type RunningServer = {
@@ -73,8 +75,10 @@ export const startServer = (
   };
   const mobile =
     options.sqlite && options.index
-      ? createMobileAccess(options.sqlite, options.index, (req) =>
-          rpc(req, options.context),
+      ? (options.createMobile ?? createMobileAccess)(
+          options.sqlite,
+          options.index,
+          (req) => rpc(req, options.context),
         )
       : undefined;
   const localContext = { ...options.context, mobile, localChrome: true };

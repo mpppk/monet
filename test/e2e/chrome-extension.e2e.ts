@@ -125,6 +125,16 @@ test("起動時に更新した知らせは、閉じると開き直しても出�
   const notice = page.getByRole("status", { name: "Chrome 拡張の更新" });
   await expect(notice).toContainText("Chrome 拡張を v1.2.3 に更新しました");
   await expect(notice).toContainText("もう一度接続してください");
+  // 知らせを閉じなくても、スレッドの入力欄を操作できる
+  await page.keyboard.press("Control+n");
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("下書き");
+  await page
+    .getByRole("button", { name: "送信", exact: true })
+    .click({ trial: true });
   await notice
     .getByRole("button", { name: "Chrome 拡張の更新の知らせを閉じる" })
     .click();

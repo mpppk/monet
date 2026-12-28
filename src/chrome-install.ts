@@ -116,7 +116,9 @@ export function syncChrome(
   });
   if (Result.isFailure(result)) return result;
   if (result.value && "blocked" in result.value)
-    return fail(`退避先が使用中です。 ${result.value.blocked}`);
+    return fail(
+      `前回の更新の退避先が残っています。中身を確認し、別の場所へ移してからやり直してください。 ${result.value.blocked}`,
+    );
   if (result.value === false)
     return fail(
       mode === "update"
