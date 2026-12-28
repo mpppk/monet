@@ -127,6 +127,7 @@ import {
 } from "../lib/composer-drafts.ts";
 import { composerInitiallyOpen, markComposing } from "../lib/composer-open.ts";
 import type { Delegation } from "../lib/conversation-graph.ts";
+
 import { flashDiagram } from "../lib/diagram-quote.ts";
 import { branchLabel } from "../lib/groups.ts";
 import { type ImageAttachment, imageFileParts } from "../lib/image.ts";
@@ -3723,6 +3724,7 @@ export const ChatView = ({
       <div
         ref={index === lastQuestionIndex ? lastQuestionRef : undefined}
         data-message-id={message.id}
+        data-message-chat={chat.id}
         {...(index === lastQuestionIndex
           ? { "data-sticky-question": stickyLastQuestion ? "true" : "false" }
           : {})}
