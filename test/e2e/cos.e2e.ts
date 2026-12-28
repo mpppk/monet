@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
@@ -40,6 +46,29 @@ const expectWorktreeInOneLine = async (region: Locator, name: string) => {
   await expect(panel).toHaveCount(0);
   await expect(chip).toBeFocused();
   return { env, chip, timer, y };
+};
+
+/** 一時ディレクトリに、コミットが 1 つある Git のリポジトリを作る。使い終わったら tmp を消す。 */
+const repository = () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "monet-cos-")));
+  const root = join(tmp, "project");
+  mkdirSync(root);
+  execFileSync("git", ["init", "-b", "main"], { cwd: root });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ],
+    { cwd: root },
+  );
+  return { tmp, root };
 };
 
 test("環境ごとにCoSを開き、別ウィンドウとコマンドパレットから同じ会話に戻る（#1134）", async ({
@@ -388,25 +417,8 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
   page,
 }) => {
   test.setTimeout(60000);
-  const tmp = mkdtempSync(join(tmpdir(), "monet-cos-"));
-  const root = join(tmp, "project");
-  mkdirSync(root);
+  const { tmp, root } = repository();
   try {
-    execFileSync("git", ["init", "-b", "main"], { cwd: root });
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "init",
-      ],
-      { cwd: root },
-    );
     const name = "並行実装";
     const env = await page.request.post("/orpc/environments/create", {
       headers: { Authorization: "Bearer e2e-token" },
@@ -565,6 +577,205 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     expect(
       Math.abs((await middle(chip)) - (await middle(row.env))),
     ).toBeLessThan(3);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("環境の設定で worktree を既定にし、選んだ提案を自動委任でも専用の worktree で始める（#1228）", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const { tmp, root } = repository();
+  try {
+    const name = "並行の既定";
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json: { name, directories: [root] } },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const input = page.getByRole("textbox", {
+      name: "メッセージ",
+      exact: true,
+    });
+    await input.fill("CoSの委任テスト");
+    await input.press("Enter");
+    const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+    const worktree = panel.getByRole("checkbox", {
+      name: "別の Git worktree で実装",
+    });
+    await expect(worktree).toHaveCount(2);
+    await expect(worktree.first()).not.toBeChecked();
+
+    const openSettings = async () => {
+      await page.getByRole("button", { name, exact: true }).hover();
+      await page
+        .getByRole("button", { name: `環境「${name}」のメニュー` })
+        .click();
+      await page.getByRole("menuitem", { name: "環境の設定" }).click();
+    };
+    await openSettings();
+    const dialog = page.getByRole("dialog", { name: "環境の設定" });
+    const limit = dialog.getByRole("combobox", {
+      name: "自動委任の同時実行数",
+    });
+    const standard = dialog.getByRole("checkbox", {
+      name: "新しい担当は別の Git worktree で実装",
+    });
+    await expect(limit).toHaveValue("1");
+    await limit.selectOption("2");
+    await standard.check();
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.reload();
+    await openSettings();
+    await expect(limit).toHaveValue("2");
+    await expect(standard).toBeChecked();
+    await dialog.getByRole("button", { name: "キャンセル" }).click();
+
+    // 環境の設定に合わせた初期値は、提案ごとに変えられる
+    await expect(worktree.first()).toBeChecked();
+    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(2);
+    await worktree.last().uncheck();
+    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(1);
+    await panel
+      .getByRole("button", { name: "この提案を自動委任" })
+      .first()
+      .click();
+    const delegated = page.getByRole("region", { name: "委任した作業" });
+    const toggle = delegated.getByRole("button", { name: /^委任した作業 / });
+    await expect(toggle).toContainText("回答終了 1件", { timeout: 15000 });
+    await toggle.click();
+    const links = delegated.getByRole("link", { name: "送信済み" });
+    await expect(links).toHaveCount(1);
+    // 使った作業場所と基点は、送信済みのカードではなく担当の会話で確認する
+    await expect(delegated).not.toContainText(
+      /monet\/[0-9a-f-]{36}|\.monet-worktree-|基点/,
+    );
+    await links.click();
+    await page.getByRole("button", { name: /^Git worktree: monet\// }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Git worktree の詳細" }),
+    ).toContainText(/基点main（[0-9a-f]{10}）/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("まとめて開始は、カードごとの worktree の選択を反映する（#1228）", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const { tmp, root } = repository();
+  try {
+    const name = "まとめて並行";
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: {
+        json: {
+          name,
+          directories: [root],
+          cosSettings: { limit: 1, worktree: true },
+        },
+      },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const input = page.getByRole("textbox", {
+      name: "メッセージ",
+      exact: true,
+    });
+    await input.fill("CoSの委任テスト");
+    await input.press("Enter");
+    const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+    const worktree = panel.getByRole("checkbox", {
+      name: "別の Git worktree で実装",
+    });
+    await expect(worktree).toHaveCount(2);
+    await worktree.last().uncheck();
+    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(1);
+    const listed = page.waitForResponse(
+      async (r) =>
+        r.url().includes("/orpc/cos/list") &&
+        ((await r.json()) as { json: { chatId: string | null }[] }).json.filter(
+          (row) => row.chatId,
+        ).length === 2,
+    );
+    await panel.getByRole("button", { name: "まとめて開始（2件）" }).click();
+    const { json: rows } = (await (await listed).json()) as {
+      json: { chatId: string; proposal: { workspace?: { path: string } } }[];
+    };
+    const paths = rows.map((row) => row.proposal.workspace?.path);
+    expect(paths.filter(Boolean)).toHaveLength(1);
+    const response = await page.request.post("/orpc/chats/list", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json: {} },
+    });
+    const { json: chats } = (await response.json()) as {
+      json: { id: string; cwd: string }[];
+    };
+    for (const row of rows)
+      expect(chats.find(({ id }) => id === row.chatId)?.cwd).toBe(
+        row.proposal.workspace?.path ?? root,
+      );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("worktree の基点を確認できなくても、原因を直せば再読み込みせずに始められる（#1228）", async ({
+  page,
+}) => {
+  const { tmp, root } = repository();
+  try {
+    execFileSync("git", ["checkout", "-q", "--detach"], { cwd: root });
+    const name = "基点の確認";
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: {
+        json: {
+          name,
+          directories: [root],
+          cosSettings: { limit: 1, worktree: true },
+        },
+      },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const input = page.getByRole("textbox", {
+      name: "メッセージ",
+      exact: true,
+    });
+    await input.fill("CoSの委任テスト");
+    await input.press("Enter");
+    const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+    await expect(panel.getByText(/基点のブランチを確認できません/)).toHaveCount(
+      2,
+    );
+    execFileSync("git", ["checkout", "-q", "main"], { cwd: root });
+    const start = panel.getByRole("button", { name: "開始", exact: true });
+    await start.first().click();
+    await expect(page.getByRole("alert")).toContainText(
+      "もう一度確認しています",
+    );
+    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(1);
+    await start.first().click();
+    await expect(
+      page.getByRole("region", { name: "委任した作業" }).getByRole("status"),
+    ).toContainText("を送信し、ここに移しました。");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -782,15 +993,15 @@ test("選んだ提案だけを自動委任し、再読込後も重複しない�
   const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
   const add = panel.getByRole("button", { name: "この提案を自動委任" });
   await expect(add).toHaveCount(2);
-  const limit = panel.getByRole("combobox", { name: /同時実行上限/ });
-  await limit.selectOption("2");
+  await expect(panel.getByRole("combobox", { name: /同時実行/ })).toHaveCount(
+    0,
+  );
   await add.first().click();
   const toggle = page
     .getByRole("region", { name: "委任した作業" })
     .getByRole("button", { name: /^委任した作業 / });
   await expect(toggle).toContainText("回答終了 1件", { timeout: 15000 });
   await page.reload();
-  await expect(limit).toHaveValue("2");
   await expect(add).toHaveCount(1);
   await toggle.click();
   await expect(page.getByRole("link", { name: "送信済み" })).toHaveCount(1);
@@ -880,7 +1091,11 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
 });
 
 /** 新しい環境の CoS で 2 件の提案を登録し、変更を頼めるようにする（#1230）。 */
-const openProposals = async (page: Page, message: string) => {
+const openProposals = async (
+  page: Page,
+  message: string,
+  directory = process.cwd(),
+) => {
   const name = `提案の変更${crypto.randomUUID().slice(0, 6)}`;
   const call = async (path: string, json: object) => {
     const result = await page.request.post(`/orpc/${path}`, {
@@ -892,7 +1107,7 @@ const openProposals = async (page: Page, message: string) => {
   };
   const env = await call("environments/create", {
     name,
-    directories: [process.cwd()],
+    directories: [directory],
   });
   const design = await call("tasks/create", {
     name: "設計",
@@ -1009,63 +1224,80 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
   page,
 }) => {
   test.setTimeout(90000);
-  const { call, design, panel, main, send, card, sentCount } =
-    await openProposals(page, "CoSの委任テスト 前提付き");
-  const auth = card("認証調査");
-  const register = auth.getByRole("button", { name: "この提案を自動委任" });
-  const waiting = auth.getByText("自動委任 · 設計 の完了待ち");
-  await register.click();
-  await expect(waiting).toBeVisible();
-  await send("CoSの提案の変更テスト「条件を追加」");
-  const released = auth.getByText(/書き換えにより自動委任を解除しました/);
-  await expect(released).toBeVisible({ timeout: 8000 });
-  await expect(waiting).toHaveCount(0);
-  await expect(auth.getByRole("combobox", { name: "前提タスク" })).toHaveValue(
-    design.id,
-  );
-  await register.click();
-  await expect(waiting).toBeVisible();
-  await expect(released).toHaveCount(0);
+  const { tmp, root } = repository();
+  try {
+    const { call, design, panel, main, send, card, sentCount } =
+      await openProposals(page, "CoSの委任テスト 前提付き", root);
+    const auth = card("認証調査");
+    const register = auth.getByRole("button", { name: "この提案を自動委任" });
+    const waiting = auth.getByText("自動委任 · 設計 の完了待ち");
+    const worktree = auth.getByRole("checkbox", {
+      name: "別の Git worktree で実装",
+    });
+    await worktree.check();
+    await expect(auth.getByText(/開始時に/)).toBeVisible();
+    await register.click();
+    await expect(waiting).toBeVisible();
+    await send("CoSの提案の変更テスト「条件を追加」");
+    const released = auth.getByText(/書き換えにより自動委任を解除しました/);
+    await expect(released).toBeVisible({ timeout: 8000 });
+    await expect(waiting).toHaveCount(0);
+    await expect(
+      auth.getByRole("combobox", { name: "前提タスク" }),
+    ).toHaveValue(design.id);
+    // worktree の選択も残り、再読み込みしても確認してから登録し直せる
+    await expect(released).toContainText(
+      "worktree は、登録時の選択（使う）を初期値にしています",
+    );
+    await page.reload();
+    await expect(worktree).toBeChecked();
+    await expect(auth.getByText(/開始時に/)).toBeVisible();
+    await register.click();
+    await expect(waiting).toBeVisible();
+    await expect(released).toHaveCount(0);
 
-  // CoS が前提を付けていない提案に、利用者が前提を選んで登録する
-  const ci = card("CI調査");
-  const ciAfter = ci.getByRole("combobox", { name: "前提タスク" });
-  await ciAfter.selectOption(design.id);
-  await ci.getByRole("button", { name: "この提案を自動委任" }).click();
-  await expect(ci.getByText("自動委任 · 設計 の完了待ち")).toBeVisible();
+    // CoS が前提を付けていない提案に、利用者が前提を選んで登録する
+    const ci = card("CI調査");
+    const ciAfter = ci.getByRole("combobox", { name: "前提タスク" });
+    await ciAfter.selectOption(design.id);
+    await ci.getByRole("button", { name: "この提案を自動委任" }).click();
+    await expect(ci.getByText("自動委任 · 設計 の完了待ち")).toBeVisible();
 
-  await send("CoSの提案の変更テスト「認証も調べる」まとめる");
-  const withdrawn = panel.getByText("CoS が取り下げた提案（1件）");
-  await expect(withdrawn).toBeVisible({ timeout: 8000 });
-  await expect(
-    panel.getByRole("button", { name: "認証調査を非表示" }),
-  ).toHaveCount(0);
-  await expect(card("CI調査")).toContainText("CoS が書き換えました");
-  await withdrawn.click();
-  await expect(panel.getByText(/理由.*CI調査に統合したため/)).toBeVisible();
+    await send("CoSの提案の変更テスト「認証も調べる」まとめる");
+    const withdrawn = panel.getByText("CoS が取り下げた提案（1件）");
+    await expect(withdrawn).toBeVisible({ timeout: 8000 });
+    await expect(
+      panel.getByRole("button", { name: "認証調査を非表示" }),
+    ).toHaveCount(0);
+    await expect(card("CI調査")).toContainText("CoS が書き換えました");
+    await withdrawn.click();
+    await expect(panel.getByText(/理由.*CI調査に統合したため/)).toBeVisible();
 
-  // 前提が完了しても、取り下げた提案も元に戻した提案も始まらない
-  await call("tasks/updateProgress", { id: design.id, status: "done" });
-  const polls = async () => {
-    for (let i = 0; i < 2; i++)
-      await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
-  };
-  await polls();
-  await page.reload();
-  // 自動委任は解除されても、利用者が選んだ前提は別の画面でも残る
-  await expect(ciAfter).toHaveValue(design.id);
-  await withdrawn.click();
-  await panel.getByRole("button", { name: "認証調査を元に戻す" }).click();
-  await expect(
-    auth.getByRole("button", { name: "開始", exact: true }),
-  ).toBeEnabled();
-  await expect(withdrawn).toHaveCount(0);
-  await expect(main.locator("[data-thread-note]").last()).toContainText(
-    "取り下げを元に戻した: 認証調査",
-  );
-  await polls();
-  expect(await sentCount()).toBe(0);
-  await expect(auth.getByText(/自動委任 ·/)).toHaveCount(0);
+    // 前提が完了しても、取り下げた提案も元に戻した提案も始まらない
+    await call("tasks/updateProgress", { id: design.id, status: "done" });
+    const polls = async () => {
+      for (let i = 0; i < 2; i++)
+        await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
+    };
+    await polls();
+    await page.reload();
+    // 自動委任は解除されても、利用者が選んだ前提は別の画面でも残る
+    await expect(ciAfter).toHaveValue(design.id);
+    await withdrawn.click();
+    await panel.getByRole("button", { name: "認証調査を元に戻す" }).click();
+    await expect(
+      auth.getByRole("button", { name: "開始", exact: true }),
+    ).toBeEnabled();
+    await expect(withdrawn).toHaveCount(0);
+    await expect(main.locator("[data-thread-note]").last()).toContainText(
+      "取り下げを元に戻した: 認証調査",
+    );
+    await polls();
+    expect(await sentCount()).toBe(0);
+    await expect(auth.getByText(/自動委任 ·/)).toHaveCount(0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("CoSに頼むと、承認してから同じ環境のタスクを変え、担当へ直接返答を送る（#1237）", async ({
