@@ -156,7 +156,11 @@ import {
   describeTaskToolApproval,
 } from "./task/chat-tools.ts";
 import { createCosAuto } from "./task/cos-auto.ts";
-import { createCosDelegations } from "./task/cos-delegations.ts";
+import { startsRequested } from "./task/cos-auto-entries.ts";
+import {
+  createCosDelegations,
+  discardAnswers,
+} from "./task/cos-delegations.ts";
 import { createCosEvents } from "./task/cos-events.ts";
 import { createCosMessageHold, createCosToolGate } from "./task/cos-tools.ts";
 import {
@@ -836,6 +840,8 @@ export const serve = async (
         onWikiBatchFinish: (batchId, messageId) =>
           wikiHistory.attachAnswer(batchId, messageId),
         wikiContext: createWikiContextBuilder(wiki, tasks),
+        cosStartsRequested: (env) => startsRequested(db, env),
+        onQuestionsDiscarded: (chatId, ids) => discardAnswers(db, chatId, ids),
         unassignedEnvironmentOf: (id) => {
           const found = environments.getEnvironment(id);
           return Result.isSuccess(found) ? found.value : undefined;
@@ -1408,6 +1414,11 @@ export const serve = async (
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
           stopRoutines = routineScheduler.begin();
+          try {
+            cosAuto.recover();
+          } catch (error) {
+            console.warn("中断した開始の登録を確認できませんでした", error);
+          }
           autoTimer = setInterval(() => {
             try {
               cosAuto.poll();

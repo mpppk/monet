@@ -22,11 +22,13 @@ import {
   createDesktopToolHandlers,
   type DesktopToolDeps,
 } from "../mcp/desktop-tools.ts";
+import { startsRequested } from "./cos-auto-entries.ts";
 import {
   COS_TASKS_DESCRIPTION,
   cosTools,
   destination,
   PROPOSE_WORK_DESCRIPTION,
+  PROPOSE_WORK_START_DESCRIPTION,
   proposeSchema,
   scopeSchema,
   sourceOf,
@@ -215,7 +217,8 @@ export const createCosTools = (
   deps: CosToolDeps | undefined,
   turn: TurnOrigin | undefined,
 ): CosTool[] => {
-  const cos = cosTools(db, sourceId);
+  const cos = cosTools(db, sourceId, turn);
+  const environment = sourceOf(db, sourceId);
   const define = <Schema extends z.ZodObject>(
     name: string,
     description: string,
@@ -250,7 +253,9 @@ export const createCosTools = (
     define("cos_tasks", COS_TASKS_DESCRIPTION, scopeSchema, READ, cos.inspect),
     define(
       "propose_work",
-      PROPOSE_WORK_DESCRIPTION,
+      environment !== null && startsRequested(db, environment)
+        ? PROPOSE_WORK_START_DESCRIPTION
+        : PROPOSE_WORK_DESCRIPTION,
       proposeSchema,
       WRITE,
       cos.propose,

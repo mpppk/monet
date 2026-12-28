@@ -96,7 +96,11 @@ export function answerReply(
     chatId: input.chatId,
     // 返事待ちの画面で利用者が答えたもの（#1237）
     parts: isCos(found.value.chat)
-      ? withSender<unknown>([{ type: "text", text }], { by: "user" })
+      ? withSender<unknown>([{ type: "text", text }], {
+          by: "user",
+          // 本文には AI が書いた質問も入るので、利用者の答えを分けて残す（#1254）
+          words: matched.map(({ answer }) => answer),
+        })
       : [{ type: "text", text }],
   });
   if (Result.isFailure(added)) {

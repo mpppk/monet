@@ -119,6 +119,7 @@ import {
   SENDER_PART,
   senderNotice,
   senderOf,
+  withSender,
 } from "./message-sender.ts";
 import {
   isWikiPageQuote,
@@ -514,6 +515,13 @@ export const createChatService = (deps: {
   ) =>
     | { directories: string[]; wikiId: string | null; cosInstructions?: string }
     | undefined;
+  /** はっきり依頼した作業を、CoS が確認なしで開始する環境か（#1254）。 */
+  cosStartsRequested?: (environmentId: string) => boolean;
+  /** 再生成・編集で、これらの質問への回答を捨てる直前に呼ぶ（#1254）。 */
+  onQuestionsDiscarded?: (
+    chatId: string,
+    questionIds: string[],
+  ) => Result.Result<void, DatabaseError>;
   /**
    * タスクの会話で、タスクと環境の保存情報を参照情報にする（#186）。
    * 生成を始めるたびに、その時点で会話が属するタスクから読み直す。
@@ -1217,6 +1225,7 @@ export const createChatService = (deps: {
                   ? cosInstructions(
                       deps.unassignedEnvironmentOf?.(params.cosEnvironmentId)
                         ?.cosInstructions,
+                      deps.cosStartsRequested?.(params.cosEnvironmentId),
                     )
                   : undefined,
                 taskContext,
@@ -2190,6 +2199,13 @@ export const createChatService = (deps: {
         }),
       );
     }
+    // 戻せないままやり直すと、捨てた回答の登録で作業が始まりうるので、先に確かめる
+    const discarded = deps.onQuestionsDiscarded?.(
+      chat.id,
+      messages.slice(index).flatMap((m) => (m.role === "user" ? [m.id] : [])),
+    );
+    if (discarded !== undefined && Result.isFailure(discarded))
+      return discarded;
     return Result.pipe(
       chats.deleteMessagesFrom(chat.id, target.seq),
       Result.andThen(() =>
@@ -2358,6 +2374,8 @@ export const createChatService = (deps: {
           );
         }
         const original = messages[index]?.parts as ChatUIMessage["parts"];
+        const before = senderOf(original);
+        const words = before?.by === "user" ? before.words : [];
         return restartFrom(chat, messages, index, {
           id: input.messageId,
           // 書き換えるのは本文だけ。画像と引用はそのまま
@@ -2366,7 +2384,11 @@ export const createChatService = (deps: {
             ...original.filter(
               (part) => part.type !== "text" && part.type !== SENDER_PART,
             ),
-            ...input.parts,
+            // 書き換えても AI やルーティンが書いた文は残りうるので、利用者が書いた部分の記録を引き継ぐ。
+            // 利用者が送ったと分からない質問では、どの文も利用者が書いたものとみなさない（#1254）
+            ...(words !== undefined && isSentByUser(input.parts)
+              ? withSender(input.parts, { by: "user", words })
+              : input.parts),
           ],
         });
       }),

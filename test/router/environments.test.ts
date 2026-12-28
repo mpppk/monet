@@ -458,8 +458,18 @@ test("CoS の委任の設定を環境ごとに保存し、指定しない更新�
     name: "b",
     directories: [docs],
   });
-  expect(a.cosSettings).toEqual({ limit: 3, worktree: true, events: false });
-  expect(b.cosSettings).toEqual({ limit: 1, worktree: false, events: true });
+  expect(a.cosSettings).toEqual({
+    limit: 3,
+    worktree: true,
+    start: "confirm",
+    events: false,
+  });
+  expect(b.cosSettings).toEqual({
+    limit: 1,
+    worktree: false,
+    start: "confirm",
+    events: true,
+  });
   await client.environments.update({ id: a.id, name: "改名" });
   await client.environments.update({
     id: b.id,
@@ -468,7 +478,7 @@ test("CoS の委任の設定を環境ごとに保存し、指定しない更新�
   expect(
     (await client.environments.list()).map((e) => e.cosSettings).slice(-2),
   ).toEqual([
-    { limit: 3, worktree: true, events: false },
-    { limit: 2, worktree: false, events: true },
+    { limit: 3, worktree: true, start: "confirm", events: false },
+    { limit: 2, worktree: false, start: "confirm", events: true },
   ]);
 });
