@@ -1465,6 +1465,7 @@ test("はっきり依頼した作業は確認なしで始まり、根拠を表�
   await openSettings();
   await expect(mode).toHaveValue("requested");
   await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await page.getByRole("button", { name: "メッセージを追加" }).click();
 
   // 頼んだ作業だけが、押さなくても始まる
   await ask("CoSの委任テスト。確認なしで始めてください");
