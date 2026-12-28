@@ -156,6 +156,10 @@ import {
 } from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import { autoChange, type createCosAuto } from "./task/cos-auto.ts";
+import {
+  type CosSettings,
+  cosSettingsSchema,
+} from "./task/cos-auto-entries.ts";
 import type { createCosDelegations } from "./task/cos-delegations.ts";
 import { baseSchema } from "./task/git-worktree.ts";
 import {
@@ -766,7 +770,10 @@ const tagTitle = z.string().trim().min(1).max(40);
 const tagDescription = z.string().trim().max(1000);
 
 /** クライアントに返す環境。 */
-export type EnvironmentDto = { cosInstructions?: string } & Pick<
+export type EnvironmentDto = {
+  cosInstructions?: string;
+  cosSettings?: CosSettings | undefined;
+} & Pick<
   EnvironmentSummary,
   | "id"
   | "name"
@@ -777,7 +784,10 @@ export type EnvironmentDto = { cosInstructions?: string } & Pick<
   | "taskCount"
 >;
 
-const toEnvironmentDto = (row: EnvironmentSummary): EnvironmentDto => ({
+const toEnvironmentDto = (
+  context: RouterContext,
+  row: EnvironmentSummary,
+): EnvironmentDto => ({
   id: row.id,
   name: row.name,
   wikiId: row.wikiId,
@@ -786,6 +796,7 @@ const toEnvironmentDto = (row: EnvironmentSummary): EnvironmentDto => ({
   description: row.description,
   taskCount: row.taskCount,
   cosInstructions: row.cosInstructions,
+  cosSettings: context.cosAuto?.settings(row.id),
 });
 
 /** 環境の入力。ディレクトリは 1 つ以上（先頭が作業ディレクトリ）。 */
@@ -810,7 +821,7 @@ const environmentDto = (
       );
       return found === undefined
         ? Result.fail(new EnvironmentNotFoundError({ environmentId }))
-        : Result.succeed(toEnvironmentDto(found));
+        : Result.succeed(toEnvironmentDto(context, found));
     }),
   );
 
@@ -1828,7 +1839,7 @@ export const router = {
           context.environments.listEnvironments(),
           ERROR_CODES,
         )
-      ).map(toEnvironmentDto),
+      ).map((row) => toEnvironmentDto(context, row)),
     ),
     /**
      * 環境を作る。wikiId を渡すとその Wiki を共有し、null なら Wiki を使わず（#232）、
@@ -1841,6 +1852,7 @@ export const router = {
           directories: directoriesInput,
           description: environmentDescription.optional(),
           cosInstructions: environmentDescription.optional(),
+          cosSettings: cosSettingsSchema.optional(),
           /** null なら Wiki を使わない（#232）。 */
           wikiId: z.string().min(1).nullable().optional(),
         }),
@@ -1862,6 +1874,10 @@ export const router = {
                 ...(input.wikiId === undefined ? {} : { wikiId: input.wikiId }),
               }),
             ),
+            Result.inspect((row) => {
+              if (input.cosSettings)
+                context.cosAuto?.saveSettings(row.id, input.cosSettings);
+            }),
             Result.andThen((row) => environmentDto(context, row.id)),
           ),
           ERROR_CODES,
@@ -1879,6 +1895,7 @@ export const router = {
           directories: directoriesInput.optional(),
           description: environmentDescription.optional(),
           cosInstructions: environmentDescription.optional(),
+          cosSettings: cosSettingsSchema.optional(),
           /** null なら Wiki を使わなくする（#232）。 */
           wikiId: z.string().min(1).nullable().optional(),
           /** 環境と同じ名前の Wiki を新しく作って使う。wikiId と同時には指定しない。 */
@@ -1905,6 +1922,10 @@ export const router = {
                 ...(input.newWiki === true ? { newWiki: true } : {}),
               }),
             ),
+            Result.inspect((row) => {
+              if (input.cosSettings)
+                context.cosAuto?.saveSettings(row.id, input.cosSettings);
+            }),
             Result.andThen((row) => environmentDto(context, row.id)),
           ),
           ERROR_CODES,

@@ -80,6 +80,8 @@ export type Proposal = ProposalContent & {
   withdrawn?: { reason: string; at: number; autoReleased: boolean };
   /** 書き換え・取り下げで解除した自動委任に、利用者が選んでいた前提タスク。登録し直すときの初期値にする。 */
   selectedAfter?: string | null;
+  /** 同じく、利用者が選んでいた worktree を使うかどうか。 */
+  selectedWorktree?: boolean;
   /** 開始に失敗するまでに作ったタスク。依頼先を変えてから戻しても、重複して作らない。 */
   createdTaskId?: string;
 };
@@ -89,6 +91,7 @@ const contentOf = ({
   revision: _revision,
   withdrawn: _withdrawn,
   selectedAfter: _selectedAfter,
+  selectedWorktree: _selectedWorktree,
   createdTaskId: _createdTaskId,
   ...content
 }: Proposal): ProposalContent => content;
@@ -102,6 +105,10 @@ export const scopeSchema = z
     archived: z.boolean().optional(),
   })
   .strict();
+/** 自動委任で、開始の直前に作った worktree か、作れなかった理由。 */
+export type Prepared =
+  | { cwd: string; workspace: Workspace }
+  | { error: string };
 // 登録・書き換え・取り下げを 1 つのツールで受ける。定義は毎回コンテキストに載るため、ツールを増やさない。
 export const proposeSchema = proposalSchema
   .partial()
@@ -509,7 +516,12 @@ export const cosTools = (db: Db, sourceId: string) => {
         dismissed: true,
         proposal: {
           ...row.proposal,
-          ...(released ? { selectedAfter: released.after } : {}),
+          ...(released
+            ? {
+                selectedAfter: released.after,
+                selectedWorktree: released.worktree,
+              }
+            : {}),
           withdrawn: { reason, at: Date.now(), autoReleased },
         },
       })
@@ -603,12 +615,19 @@ export const cosTools = (db: Db, sourceId: string) => {
     const released = !!entry;
     // 前提そのものを書き換えたとき以外は、利用者が選んだ前提を引き継ぐ
     const selectedAfter = entry ? entry.after : row.proposal.selectedAfter;
+    const selectedWorktree = entry
+      ? entry.worktree
+      : row.proposal.selectedWorktree;
     const proposal: Proposal = {
       ...next,
       ...(selectedAfter !== undefined &&
       next.after_task_id === current.after_task_id &&
       (selectedAfter === null || selectedAfter !== taskId)
         ? { selectedAfter }
+        : {}),
+      // 担当を既存・新規の間で変えたら、作業場所の選び直しになる
+      ...(selectedWorktree !== undefined && !next.chat_id === !current.chat_id
+        ? { selectedWorktree }
         : {}),
       ...(createdTaskId ? { createdTaskId } : {}),
       ...(row.proposal.workspace ? { workspace: row.proposal.workspace } : {}),
@@ -1092,6 +1111,11 @@ export const createCosDelegations = (
       .from(jobs)
       .where(and(forSource(sourceId), eq(jobs.id, id)))
       .get();
+  /** まだ送信も worktree の保存もしていないか。取り下げた提案も、元に戻したあとのために含める。 */
+  const unprepared = (id: string) => {
+    const row = db.select().from(jobs).where(eq(jobs.id, id)).get();
+    return !!row && !row.chatId && !row.proposal.workspace;
+  };
   const baseDirectory = (sourceId: string, id: string) => {
     const row = job(sourceId, id);
     if (
@@ -1251,6 +1275,7 @@ export const createCosDelegations = (
       dismiss: boolean,
       revision = 0,
       canStart?: () => boolean,
+      prepared?: Prepared,
     ) =>
       db.transaction(
         (tx) => {
@@ -1277,7 +1302,7 @@ export const createCosDelegations = (
           if (row.chatId) return { error: null };
           if (blocked) return { error: canStart ? null : blocked };
           if (canStart && !canStart()) return { error: null };
-          const p = row.proposal;
+          let p = row.proposal;
           const automatic = canStart !== undefined;
           let taskId = row.taskId;
           const fail = (error: string) => {
@@ -1291,6 +1316,14 @@ export const createCosDelegations = (
             );
             return { error };
           };
+          if (prepared && "error" in prepared) return fail(prepared.error);
+          if (prepared) {
+            // 作成中に環境のディレクトリや依頼が変わったら送らず、次の確認でやり直す
+            if (baseDirectory(sourceId, id) !== prepared.cwd)
+              return { error: null };
+            p = { ...p, workspace: prepared.workspace };
+            tx.update(jobs).set({ proposal: p }).where(where).run();
+          }
           if (
             p.workspace &&
             !matchesWorktree(p.workspace.path, p.workspace.branch)
@@ -1361,12 +1394,25 @@ export const createCosDelegations = (
         ? { error: base.error.message }
         : { base: base.value };
     },
+    /** 始まる時点の基点から worktree を作る。依頼への保存は、送信と同じトランザクションで act が行う。 */
+    prepareLatest: async (sourceId: string, id: string): Promise<Prepared> => {
+      const cwd = baseDirectory(sourceId, id);
+      if (!cwd) return { error: missing };
+      const made = await prepareWorktree(cwd, id, null, () => unprepared(id));
+      return Result.isFailure(made)
+        ? { error: made.error.message }
+        : { cwd, workspace: made.value };
+    },
     prepare: async (sourceId: string, id: string, base: Base, revision = 0) => {
       const blocked = startBlocker(db, sourceId, id, revision, "開始");
       if (blocked) return blocked;
+      // 自動委任や別の画面が先に始めていたら、送信済みとして扱う（act は何もしない）
+      const sent = () => !!job(sourceId, id)?.chatId;
+      if (sent()) return null;
       const cwd = baseDirectory(sourceId, id);
       if (!cwd) return missing;
-      const made = await prepareWorktree(cwd, id, base);
+      const made = await prepareWorktree(cwd, id, base, () => unprepared(id));
+      if (sent()) return null;
       if (Result.isFailure(made)) {
         const error = made.error.message;
         // 別の画面が先に準備・開始していたら、失敗とは記録しない
@@ -1390,6 +1436,7 @@ export const createCosDelegations = (
         (tx) => {
           // 作成中に取り下げられても、元に戻したあとで同じ worktree を使えるように残す
           const row = tx.select().from(jobs).where(eq(jobs.id, id)).get();
+          if (row?.chatId) return null;
           const withdrawn = !!row?.proposal.withdrawn;
           if (
             !row ||
