@@ -457,7 +457,7 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
   test.setTimeout(60000);
   const { tmp, root } = repository();
   try {
-    const name = "並行実装";
+    const name = "並行の既定";
     const env = await page.request.post("/orpc/environments/create", {
       headers: { Authorization: "Bearer e2e-token" },
       data: { json: { name, directories: [root] } },
