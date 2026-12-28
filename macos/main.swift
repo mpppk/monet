@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 @MainActor
-final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     let server = Process()
     let window = NSWindow(contentRect: NSMakeRect(0, 0, 1440, 900),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -11,6 +11,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     let panel = NSStackView()
     let browser = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     let address = NSTextField(labelWithString: "")
+    private var statusItem: NSStatusItem?
+    private var activeCount = 0
     var origin: URL?
     var observation: NSKeyValueObservation?
 
@@ -30,6 +32,19 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
         NSApp.mainMenu = menu
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.title = "monet"
+        let actions = NSMenu()
+        actions.addItem(withTitle: "monet を開く", action: #selector(showMainWindow), keyEquivalent: "").target = self
+        actions.addItem(.separator())
+        actions.addItem(withTitle: "monet を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
+        status.menu = actions
+        statusItem = status
+
+        let windows = NSMenu(title: "ウィンドウ")
+        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = windows
+        windows.addItem(withTitle: "閉じる", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.delegate = self
         window.title = "monet"
         window.isReleasedWhenClosed = false
         split.isVertical = true
@@ -89,6 +104,12 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             try server.run()
             Task {
                 for try await line in output.fileHandleForReading.bytes.lines {
+                    // 同梱サーバーだけが出力する生成件数。承認待ちも含む。
+                    if line.hasPrefix("monet:active="),
+                       let count = Int(line.dropFirst("monet:active=".count)), count >= 0 {
+                        activeCount = count
+                        continue
+                    }
                     guard origin == nil, let url = URL(string: line), url.scheme == "http",
                           url.host == "127.0.0.1", url.port != nil,
                           url.fragment?.hasPrefix("token=") == true else { continue }
@@ -171,7 +192,38 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         NSApp.terminate(nil)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // WebView と下書きを維持し、ポップアウトしたウィンドウは通常どおり閉じる。
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === window else { return true }
+        sender.orderOut(nil)
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    @objc func showMainWindow() {
+        NSApp.unhide(nil)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showMainWindow()
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard server.isRunning, activeCount > 0 else { return .terminateNow }
+        sender.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "monet を終了しますか？"
+        alert.informativeText = "終了すると実行中の会話（承認待ちを含む）\(activeCount) 件が中断されます。ウィンドウを閉じるだけなら生成を続けられます。"
+        alert.addButton(withTitle: "キャンセル").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "終了する")
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         server.terminationHandler = nil

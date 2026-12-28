@@ -261,7 +261,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
     }
   }
   const idleSleep = createIdleSleepGuard();
-  const registry = new RunnerRegistry({ onCount: idleSleep.setCount });
+  const registry = new RunnerRegistry({
+    onCount: (count) => {
+      idleSleep.setCount(count);
+      if (config.nativeServer) console.log(`monet:active=${count}`);
+    },
+  });
   let monetOrigin = "";
   let stopChromeReturnTabs: (() => void) | undefined;
   let autoTimer: ReturnType<typeof setInterval> | undefined;
