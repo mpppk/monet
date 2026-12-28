@@ -1,8 +1,9 @@
 import AppKit
 import WebKit
+import UserNotifications
 
 @MainActor
-final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate, WKNavigationDelegate, WKUIDelegate {
     let server = Process()
     let window = NSWindow(contentRect: NSMakeRect(0, 0, 1440, 900),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -20,6 +21,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     var observation: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if noticesEnabled {
+            let center = UNUserNotificationCenter.current()
+            center.delegate = self
+            center.requestAuthorization(options: [.alert, .badge]) { _, _ in }
+        }
         let menu = NSMenu()
         let app = NSMenu()
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
@@ -116,6 +122,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                         activeCount = count
                         continue
                     }
+                    if line.hasPrefix("monet:answer="),
+                       let row = try? JSONSerialization.jsonObject(with: Data(line.dropFirst("monet:answer=".count).utf8)) as? [String: Any] {
+                        notify(row, title: "回答が完了しました")
+                        continue
+                    }
                     guard origin == nil, let url = URL(string: line), url.scheme == "http",
                           url.host == "127.0.0.1", url.port != nil,
                           url.fragment?.hasPrefix("token=") == true else { continue }
@@ -163,6 +174,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             events.forEach { sendToChat($0) }
         case "activity":
             if let rows = body["rows"] as? [[String: Any]] {
+                visibleChats = Set(body["visible"] as? [String] ?? [])
+                updateNotices(rows)
                 updateMenu(rows, limits: body["limits"] as? [String] ?? [])
             }
         case "copy":
@@ -171,6 +184,53 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             NSPasteboard.general.setString(value, forType: .string)
         default: break
         }
+    }
+
+    private var visibleChats = Set<String>()
+    private var priorStates: [String: String]?
+    private let noticesEnabled = (ProcessInfo.processInfo.environment["MONET_NO_NOTIFY"]
+        ?? ProcessInfo.processInfo.environment["CC_MANABU_NO_NOTIFY"]) != "1"
+
+    private func updateNotices(_ rows: [[String: Any]]) {
+        var states = [String: String]()
+        var count = 0
+        for row in rows {
+            guard let id = row["id"] as? String, let state = row["state"] as? String else { continue }
+            if state == "unread" { count += 1 }
+            states[id] = state
+            guard let previous = priorStates, previous[id] != state else { continue }
+            if state == "error" { notify(row, title: "回答がエラーで停止しました") }
+            if state == "awaiting_approval" { notify(row, title: "承認待ちです") }
+        }
+        NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+        priorStates = states
+    }
+
+    private func notify(_ row: [String: Any], title: String) {
+        guard noticesEnabled, let id = row["id"] as? String, !visibleChats.contains(id) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = String((row["title"] as? String ?? "新しいスレッド").prefix(80))
+        content.threadIdentifier = row["group"] as? String ?? id
+        content.userInfo = ["chat": id]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: id, content: content, trigger: nil), withCompletionHandler: nil)
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let id = response.notification.request.content.userInfo["chat"] as? String {
+            DispatchQueue.main.async { self.openLink("monet://thread/" + id) }
+        }
+        completionHandler()
     }
 
     @objc func openActivity(_ item: NSMenuItem) {
