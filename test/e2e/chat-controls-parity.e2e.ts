@@ -373,3 +373,73 @@ test("サイドチャットの別ウィンドウでセッション詳細と Desk
   await returnPopupToOpener(popup);
   await expect.poll(() => popup.isClosed()).toBe(true);
 });
+
+test("macOS 版のメッセージの右クリックはメイン・サイド・ノートで同じ URL を渡す (#1210)", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "webkit", {
+      value: {
+        messageHandlers: {
+          monet: {
+            postMessage: (message: {
+              kind: string;
+              url?: string;
+              id?: string;
+            }) => {
+              if (message.kind === "linkMenu")
+                document.body.dataset.linkMenu = message.url;
+              if (message.kind === "browserThread")
+                document.body.dataset.browserThread = message.id;
+            },
+          },
+        },
+      },
+    });
+  });
+  const url = "https://example.org/reference?q=1#section";
+  const check = async (region: Locator) => {
+    const link = region
+      .locator(`[data-assistant-message] a[href="${url}"]`)
+      .last();
+    await link.click({ button: "right" });
+    await expect(page.locator("body")).toHaveAttribute("data-link-menu", url);
+    await page.evaluate(() => {
+      delete document.body.dataset.linkMenu;
+    });
+  };
+  const root = await rpc(page, "chats/create", { taskId: null });
+  await page.goto(`/c/${root.id}#token=e2e-token`);
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-browser-thread",
+    root.id,
+  );
+  const region = main(page);
+  await submit(
+    region,
+    region.getByRole("textbox", { name: "メッセージ", exact: true }),
+    url,
+  );
+  await check(region);
+  await forkSelection(region, "サイドチャットで質問");
+  const side = sides(page).first();
+  await submitBranch(page, side, url);
+  await check(side);
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-browser-thread",
+    root.id,
+  );
+  const task = await rpc(page, "tasks/create", { name: "リンクの確認" });
+  const note = await rpc(page, "wiki/create", {
+    taskId: task.id,
+    title: "確認用ノート",
+    aliases: [],
+    body: "本文",
+  });
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=e2e-token`);
+  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await page.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+  await submit(side, sideComposer(side), url);
+  await check(side);
+});

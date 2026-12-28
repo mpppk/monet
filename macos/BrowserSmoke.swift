@@ -29,13 +29,27 @@ extension Desktop {
         await visit("alpha")
         capture("start")
         let link = "document.querySelector('[data-message-id] a[href^=\"https://example.org\"]')"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            capture("menu", menu: true)
-            NSApp.sendAction(#selector(NSResponder.cancelOperation(_:)), to: nil, from: self)
+        let watcher = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
+            guard let menu = note.object as? NSMenu,
+                  let item = menu.item(withTitle: "デフォルトのブラウザで開く") else { return }
+            let timer = Timer(timeInterval: 1, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    capture("menu", menu: true)
+                    menu.cancelTracking()
+                    self.openExternally(item)
+                    FileManager.default.createFile(atPath: "captures/external", contents: nil)
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
         }
         let result = try? await chat.evaluateJavaScript("\(link)?.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))")
         await pause(2)
+        await pause(3)
+        NotificationCenter.default.removeObserver(watcher)
         print("contextmenu",String(describing: result))
+        capture("external", menu: true)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         showPage(URL(string:"https://example.org/")!)
         await pause(3)
         showPage(URL(string:"https://example.com/")!)
@@ -50,7 +64,7 @@ extension Desktop {
         let isolated = thread == "beta" && browser == nil && panel.superview == nil
         await visit("alpha")
         capture("restored")
-        guard isolated, thread == "alpha", browser === first, tabs.numberOfItems == 2,
+        guard FileManager.default.fileExists(atPath: "captures/external"), isolated, thread == "alpha", browser === first, tabs.numberOfItems == 2,
               tabs.indexOfSelectedItem == 0, result as? Bool == false else { exit(1) }
         closeTab()
         guard browser !== first, tabs.numberOfItems == 1 else { exit(1) }

@@ -5,7 +5,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AUTH_MODE_PATH } from "../server/auth-mode.ts";
 import { App } from "./app.tsx";
-import { desktop, messageLink } from "./lib/desktop.ts";
 import { createApiClient } from "./lib/orpc.ts";
 import {
   type Access,
@@ -73,22 +72,4 @@ if (window.parent !== window && access.kind === "token") {
       () => notifyPanel({ type: "monet:ready", protocol: 1, ok: true }),
       () => notifyPanel({ type: "monet:ready", ok: false }),
     );
-}
-
-if (desktop) {
-  const showLinkMenu = (event: MouseEvent) => {
-    if (event.defaultPrevented || !(event.target instanceof Element)) return;
-    const link = event.target.closest<HTMLAnchorElement>(
-      "[data-message-id] a[href]",
-    );
-    if (!link) return;
-    const url = messageLink(link.href, location.origin);
-    if (!url) return;
-    event.preventDefault();
-    desktop?.postMessage({ kind: "linkMenu", url });
-  };
-  document.addEventListener("contextmenu", showLinkMenu);
-  import.meta.hot.dispose?.(() =>
-    document.removeEventListener("contextmenu", showLinkMenu),
-  );
 }

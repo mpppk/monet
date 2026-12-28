@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,8 +68,8 @@ jobs:
       - name: Exercise browser tabs in the macOS app
         env:
           MONET_DB: ${{ runner.temp }}/browser.sqlite
-          MONET_NO_NOTIFY: '1'
-          MONET_PORT: '41424'
+          MONET_NO_NOTIFY: "1"
+          MONET_PORT: "41424"
         run: |
           mkdir captures
           app=dist/monet.app
