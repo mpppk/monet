@@ -21,6 +21,7 @@ export const isSkippedProseElement = (element: Element): boolean => {
     : String(value ?? "").split(/\s+/);
   return (
     SKIP_TAGS.has(element.tagName) ||
+    element.properties.dataAnswerFile !== undefined ||
     names.some((name) => /katex|math/.test(name))
   );
 };

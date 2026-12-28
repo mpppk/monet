@@ -783,6 +783,7 @@ const MessageView = ({
         return (
           <div key={i} data-answer-text>
             <Markdown
+              files={{ api, chatId }}
               text={linkTaskMentions(
                 linkCitations(
                   part.text,
