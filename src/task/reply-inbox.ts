@@ -1,5 +1,5 @@
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, gt, like, notLike } from "drizzle-orm";
+import { and, desc, eq, gt, like, lte, notLike } from "drizzle-orm";
 import type { ApprovalBroker } from "../chat/approval-broker.ts";
 import {
   ASK_USER_QUESTION_TOOL,
@@ -8,9 +8,11 @@ import {
 import {
   type ClarificationQuestion,
   type ClarificationQuestionExtractor,
+  clarificationText,
   normalizeInlineMarkdown,
 } from "../chat/clarification-questions.ts";
 import { isCos } from "../chat/cos.ts";
+import { excerptOf } from "../chat/thread-preview.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
 import {
   appState,
@@ -216,7 +218,12 @@ export const createReplyInbox = (
     });
   };
 
-  const active = (bucket: string, only?: string, includeSnoozed = false) =>
+  const active = (
+    bucket: string,
+    only?: string,
+    includeSnoozed = false,
+    cosId?: string,
+  ) =>
     change(bucket, (state, tx) => {
       const rows: (ReplyInboxItem & { title: string })[] = [];
       const extra: ReplyInboxItem[] = [];
@@ -305,14 +312,61 @@ export const createReplyInbox = (
           }
         }
       }
+      // 要約のない既存の確認事項には、質問時点までの会話を表示用にだけ添える。
+      if (cosId) {
+        const excerpts = new Map<string, string>();
+        for (const row of rows) {
+          const question = row.questions[0];
+          if (
+            row.chatId === cosId ||
+            row.approvalId ||
+            !question ||
+            question.context
+          )
+            continue;
+          let context = excerpts.get(row.messageId);
+          if (context === undefined) {
+            const end = tx
+              .select({ seq: messages.seq })
+              .from(messages)
+              .where(
+                and(
+                  eq(messages.chatId, row.chatId),
+                  eq(messages.id, row.messageId),
+                ),
+              );
+            context = tx
+              .select({ role: messages.role, parts: messages.parts })
+              .from(messages)
+              .where(
+                and(eq(messages.chatId, row.chatId), lte(messages.seq, end)),
+              )
+              .orderBy(desc(messages.seq))
+              .limit(4)
+              .all()
+              .reverse()
+              .flatMap((message) => {
+                const text = excerptOf(clarificationText(message), 240);
+                if (!text || text === question.question) return [];
+                return [
+                  `${message.role === "user" ? "依頼" : "担当"}：${text}`,
+                ];
+              })
+              .join("\n");
+            excerpts.set(row.messageId, context);
+          }
+          if (context) row.questions = [{ ...question, context }];
+        }
+      }
       return rows;
     });
 
   const list = (id: string) => {
     const origin = scope(db, id);
-    return origin
-      ? active(origin.bucket, isCos(origin.chat) ? undefined : id)
-      : [];
+    if (!origin) return [];
+    return isCos(origin.chat)
+      ? active(origin.bucket, undefined, false, id)
+      : active(origin.bucket, id);
   };
 
   return {

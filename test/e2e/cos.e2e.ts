@@ -289,10 +289,13 @@ test("CoSの確認事項ダイアログで複数担当にまとめて回答し�
   const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
   await expect(dialog.getByText("1 / 2")).toBeVisible();
   await expect(dialog).toContainText("担当：認証調査");
+  await expect(dialog).toContainText("認証の移行方法を決める段階です。");
   await dialog.getByRole("radio", { name: "段階移行" }).check();
   await dialog.getByRole("button", { name: "次の質問" }).click();
   await expect(dialog.getByText("2 / 2")).toBeVisible();
   await expect(dialog).toContainText("担当：CI調査");
+  await expect(dialog).toContainText("依頼：CIの再実行を聞く");
+  await expect(dialog).not.toContainText("認証の移行方法を決める段階です。");
   await dialog
     .getByRole("textbox", { name: /CIはいつ再実行しますか/ })
     .fill("見送り");
