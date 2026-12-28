@@ -419,6 +419,8 @@ export function CosActions({
       {row.chatId && onOpenSide && (
         <OpenSideChatButton
           label={`${row.proposal.title}をサイドチャットで開く`}
+          // 狭い幅で折り返しても右端に置く
+          className="ml-auto"
           onClick={() => row.chatId && onOpenSide(row.chatId)}
         />
       )}
