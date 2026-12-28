@@ -1,8 +1,10 @@
 import { branchSummaryOf } from "../chat/branch-summary.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import {
+  COS_TASKS_DESCRIPTION,
   cosTools,
-  proposalSchema,
+  PROPOSE_WORK_DESCRIPTION,
+  proposeSchema,
   scopeSchema,
 } from "../task/cos-delegations.ts";
 import {
@@ -1472,8 +1474,7 @@ const taskThreadsServerFactory = (db: Db, chatId: string, origin: string) => {
       restricted.registerTool(
         "cos_tasks",
         {
-          description:
-            "この環境のタスク一覧。task_id で詳細と担当の進捗を確認。",
+          description: COS_TASKS_DESCRIPTION,
           inputSchema: scopeSchema,
           annotations: { readOnlyHint: true },
         },
@@ -1482,9 +1483,8 @@ const taskThreadsServerFactory = (db: Db, chatId: string, origin: string) => {
       restricted.registerTool(
         "propose_work",
         {
-          description:
-            "task_id または new_task（新規タスク名）と、既存担当なら chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。利用者が開始するまで送信しない。",
-          inputSchema: proposalSchema,
+          description: PROPOSE_WORK_DESCRIPTION,
+          inputSchema: proposeSchema,
         },
         co.propose,
       );

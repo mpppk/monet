@@ -348,6 +348,7 @@ test("提案に前提タスクと理由を付けられ、指定できない前�
     ).delegations;
   expect(await delegations()).toEqual([
     {
+      proposal_id: service.list(id)[0]?.id,
       title: "認証調査",
       chat_id: null,
       state: "確認待ち",
