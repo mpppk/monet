@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createRouterClient } from "@orpc/server";
 import { and, eq } from "drizzle-orm";
+import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { messages as messageRows } from "../../src/db/schema.ts";
 import { router } from "../../src/router.ts";
+import { appendThreadNote } from "../../src/task/thread-notes.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { createFakeQuery, loadFixture } from "../provider/fake-query.ts";
 
@@ -95,6 +97,67 @@ describe("chat.regenerate", () => {
       "u2",
       "assistant",
     ]);
+  });
+
+  test("生成中に足した未送信の記録は、再生成・編集しても一度だけ残り、次の送信で渡す（#1226）", async () => {
+    const { client, chat, calls, twoTurns, db, messages } = await setup();
+    const note = (title: string) =>
+      appendThreadNote(db, chat.id, {
+        kind: "note",
+        title,
+        createdAt: new Date().toISOString(),
+      });
+    await drain(
+      await client.chat.send({
+        chatId: chat.id,
+        message: userMessage("0", "u0"),
+      }),
+    );
+    note("渡し済みの記録");
+    await twoTurns();
+    // 生成が始まってから、回答が保存される前に記録する
+    const stream = await client.chat.send({
+      chatId: chat.id,
+      message: userMessage("3", "u3"),
+    });
+    note("生成中の記録");
+    await drain(stream);
+    const notes = async () =>
+      (await client.chats.get({ id: chat.id })).messages.map((m) =>
+        m.role === "user"
+          ? m.id
+          : (threadNoteOf(m.parts as unknown[])?.title ?? "回答"),
+      );
+    const before = await notes();
+    expect(before.slice(-3)).toEqual(["u3", "生成中の記録", "回答"]);
+    await drain(await client.chat.regenerate({ chatId: chat.id }));
+    expect(await notes()).toEqual(before);
+    await drain(
+      await client.chat.edit({ chatId: chat.id, messageId: "u3", text: "3b" }),
+    );
+    expect(await notes()).toEqual(before);
+    // 渡し済みの記録は、これまでどおり以降のやり取りと一緒に消える
+    await drain(
+      await client.chat.edit({ chatId: chat.id, messageId: "u0", text: "0b" }),
+    );
+    expect(await notes()).toEqual(["u0", "生成中の記録", "回答"]);
+    expect(await messages()).toHaveLength(3);
+    const sent = async (id: string) => {
+      await drain(
+        await client.chat.send({
+          chatId: chat.id,
+          message: userMessage(id, id),
+        }),
+      );
+      const prompt = calls.at(-1)?.prompt;
+      if (typeof prompt === "string") return prompt;
+      let text = "";
+      for await (const m of prompt as AsyncIterable<unknown>)
+        text += JSON.stringify(m);
+      return text;
+    };
+    expect((await sent("n1")).split("生成中の記録")).toHaveLength(2);
+    expect(await sent("n2")).not.toContain("生成中の記録");
   });
 
   test("1 往復目の再生成は新しいセッションで送り直す", async () => {

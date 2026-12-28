@@ -1607,7 +1607,24 @@ export const createScriptedQuery = (
                 }
               : {}),
           });
-        yield* textMessage(["2件の作業を提案しました。"], 0);
+        if (text.includes("生成を続ける")) {
+          // 提案を登録したあとも回答が続き、途中で 1 件増える（#1226）
+          yield* textMessage(["作業を提案しました。"], 4000);
+          if (signal?.aborted) return;
+          await callTool("task", "propose_work", {
+            title: "追加調査",
+            new_task: "追加調査",
+            prompt: "原因を調査する",
+            background: "調査依頼",
+            sources: "議事録",
+            completion: "結果を報告",
+            exclusions: "実装",
+          });
+          yield* textMessage(
+            ["続きを確認しています。", "最後まで答えました。"],
+            7000,
+          );
+        } else yield* textMessage(["2件の作業を提案しました。"], 0);
       } else if (/ツールで(スレッドを移す|スレッドを一括で移す)/.test(text)) {
         // list_tasks・list_threads で探し、承認を求めてから移す（#494・#678）
         const name = /「(.+?)」/.exec(text)?.[1] ?? "";

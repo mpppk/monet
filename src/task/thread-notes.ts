@@ -7,8 +7,12 @@
  * - 書き込みに失敗しても、タスクの保存には影響させない
  */
 import { Result } from "@praha/byethrow";
-import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
-import { THREAD_NOTE_PART, type ThreadNoteData } from "../chat/thread-note.ts";
+import { and, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  THREAD_NOTE_PART,
+  type ThreadNoteData,
+  threadNoteOf,
+} from "../chat/thread-note.ts";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
 import {
@@ -48,13 +52,15 @@ const sourceLabelOf = (db: Db, chat: ChatRow): string => {
 
 /**
  * 会話の末尾に `data-thread-note` を 1 件追記し、未読（`unreadToken`）にする。
+ * 会話の末尾が、まだ AI に渡していない同じ見出しの一覧（`entries`）なら、新しく足さずにまとめる（#1214）。
+ * 利用者自身の操作の記録など、知らせる必要がなければ `unread: false` で未読にしない。
  * AI は起動しない。対象が存在しない・アーカイブ済み・タスク管理スレッドなら何もせず `written: false` を返す。
  */
 export const appendThreadNote = (
   db: Db,
   targetChatId: string,
   data: ThreadNoteData,
-  options?: { now?: () => Date; newId?: () => string },
+  options?: { now?: () => Date; newId?: () => string; unread?: boolean },
 ): Result.Result<
   { written: true; messageId: string; chatId: string } | { written: false },
   DatabaseError
@@ -86,23 +92,57 @@ export const appendThreadNote = (
         if (archivedBranch !== undefined) {
           return { written: false as const };
         }
-        const messageId = newId();
         const at = now();
-        tx.insert(messages)
-          .values({
-            id: messageId,
-            chatId: target.id,
-            role: "assistant",
-            seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${target.id})`,
-            parts: [{ type: THREAD_NOTE_PART, data }],
-            metadata: null,
-            sdkUuid: null,
-            createdAt: at,
-          })
-          .run();
+        const tail = data.entries
+          ? tx
+              .select()
+              .from(messages)
+              .where(eq(messages.chatId, target.id))
+              .orderBy(desc(messages.seq))
+              .get()
+          : undefined;
+        const previous =
+          tail?.role === "assistant" && tail.seq >= target.inheritedCount
+            ? threadNoteOf(tail.parts)
+            : undefined;
+        let messageId: string;
+        if (
+          tail !== undefined &&
+          data.entries !== undefined &&
+          previous?.entries !== undefined &&
+          previous.kind === data.kind &&
+          previous.title === data.title
+        ) {
+          const keys = new Set(data.entries.map(({ key }) => key));
+          const entries = [
+            ...previous.entries.filter(({ key }) => !keys.has(key)),
+            ...data.entries,
+          ];
+          messageId = tail.id;
+          tx.update(messages)
+            .set({
+              parts: [{ type: THREAD_NOTE_PART, data: { ...data, entries } }],
+            })
+            .where(eq(messages.id, tail.id))
+            .run();
+        } else {
+          messageId = newId();
+          tx.insert(messages)
+            .values({
+              id: messageId,
+              chatId: target.id,
+              role: "assistant",
+              seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${target.id})`,
+              parts: [{ type: THREAD_NOTE_PART, data }],
+              metadata: null,
+              sdkUuid: null,
+              createdAt: at,
+            })
+            .run();
+        }
         tx.update(chats)
           .set({
-            unreadToken: newId(),
+            ...(options?.unread === false ? {} : { unreadToken: newId() }),
             updatedAt: at,
           })
           .where(eq(chats.id, target.id))
