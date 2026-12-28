@@ -396,35 +396,36 @@ export function CosActions({
           )}
         </div>
       )}
-      {row.proposal.workspace ? (
-        <div className="w-full break-all text-muted-foreground text-xs">
-          {row.proposal.workspace.branch} · {row.proposal.workspace.path}
-        </div>
-      ) : (
-        !row.chatId &&
-        !waiting(row.id) &&
-        !row.proposal.chat_id && (
-          <div className="w-full break-words text-xs">
-            <label className="inline-flex items-center gap-1">
-              <input
-                type="checkbox"
-                disabled={running}
-                checked={row.id in bases}
-                onChange={(e) => void selectWorktree(row, e.target.checked)}
-              />
-              別の Git worktree で実装
-            </label>
-            {bases[row.id] && (
-              <p className="text-muted-foreground">
-                開始時に {bases[row.id]?.root} の{" "}
-                {bases[row.id]?.ref.replace("refs/heads/", "")}（
-                {bases[row.id]?.commit.slice(0, 10)}
-                ）から専用ブランチを作成します。未コミットの変更は含みません。
-              </p>
-            )}
-          </div>
-        )
-      )}
+      {/* 送信済みの依頼の作業場所は、担当の会話で確認できる。 */}
+      {row.proposal.workspace
+        ? !row.chatId && (
+            <div className="w-full break-all text-muted-foreground text-xs">
+              {row.proposal.workspace.branch} · {row.proposal.workspace.path}
+            </div>
+          )
+        : !row.chatId &&
+          !waiting(row.id) &&
+          !row.proposal.chat_id && (
+            <div className="w-full break-words text-xs">
+              <label className="inline-flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  disabled={running}
+                  checked={row.id in bases}
+                  onChange={(e) => void selectWorktree(row, e.target.checked)}
+                />
+                別の Git worktree で実装
+              </label>
+              {bases[row.id] && (
+                <p className="text-muted-foreground">
+                  開始時に {bases[row.id]?.root} の{" "}
+                  {bases[row.id]?.ref.replace("refs/heads/", "")}（
+                  {bases[row.id]?.commit.slice(0, 10)}
+                  ）から専用ブランチを作成します。未コミットの変更は含みません。
+                </p>
+              )}
+            </div>
+          )}
     </div>
   );
   return (

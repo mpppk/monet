@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "./fixtures.ts";
@@ -221,8 +221,41 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     await expect(delegated.getByRole("status")).toBeInViewport({ ratio: 1 });
     // 残りの提案は、推奨アクションに残る
     await expect(panel.locator("summary")).toHaveCount(1);
-    await delegated.getByRole("button", { name: /^委任した作業 / }).click();
-    await delegated.getByRole("link", { name: "送信済み" }).click();
+    const toggle = delegated.getByRole("button", { name: /^委任した作業 / });
+    await toggle.click();
+    // 送信済みのカードには、ブランチ名とパスを出さない
+    const links = delegated.getByRole("link", { name: "送信済み" });
+    const location = /monet\/[0-9a-f-]{36}|\.monet-worktree-/;
+    await expect(links).toHaveCount(1);
+    await expect(delegated).not.toContainText(location);
+    await expect(toggle).toContainText("回答終了 1件", { timeout: 10000 });
+    await expect(delegated).not.toContainText(location);
+
+    // worktree を作ったあとに開始に失敗した依頼では、作業場所の表示を残す
+    const hook = join(root, ".git", "hooks", "post-checkout");
+    mkdirSync(join(root, ".git", "hooks"), { recursive: true });
+    writeFileSync(
+      hook,
+      '#!/bin/sh\n[ -n "$HOOKED" ] || HOOKED=1 git checkout -q --detach\n',
+      { mode: 0o755 },
+    );
+    await panel
+      .getByRole("checkbox", { name: "別の Git worktree で実装" })
+      .check();
+    await expect(panel.getByText(/開始時に .*project の main/)).toBeVisible();
+    await panel.getByRole("button", { name: "開始", exact: true }).click();
+    const retry = panel.getByRole("button", { name: "再試行" });
+    await expect(retry).toBeVisible();
+    await expect(panel).toContainText(location);
+    rmSync(hook);
+    const [branch, path] = (
+      (await panel.getByText(/^monet\/.* · /).textContent()) ?? ""
+    ).split(" · ");
+    execFileSync("git", ["checkout", "-q", branch ?? ""], { cwd: path });
+    await retry.click();
+    await expect(links).toHaveCount(2);
+    await expect(delegated).not.toContainText(location);
+    await links.first().click();
     const details = page.getByText(/Git worktree · monet/);
     await details.click();
     await expect(page.getByText(/未統合コミット 0件/)).toBeVisible();
