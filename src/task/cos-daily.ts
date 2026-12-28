@@ -249,7 +249,7 @@ const labelOf = (field: Field, value: Value) =>
     ? TASK_STATUS_LABELS[value as TaskRow["status"]]
     : (value ?? "なし");
 
-const describe = (
+const describeTask = (
   task: TaskRow,
   change: TaskChange,
   detailed: boolean,
@@ -307,7 +307,7 @@ export const dailyReportOf = (
     count: items.length,
     text: items
       .map(({ change, task }, i) =>
-        describe(task, change, i < MAX_DETAILED, timeZone),
+        describeTask(task, change, i < MAX_DETAILED, timeZone),
       )
       .join("\n"),
     told: Object.fromEntries(
