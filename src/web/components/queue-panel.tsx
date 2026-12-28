@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
+import { senderOf } from "../../chat/message-sender.ts";
 import { noteRefsOf, quotesOf } from "../../chat/quote.ts";
 import { steeringTextOf } from "../../chat/steering-text.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -30,6 +31,7 @@ const extrasOf = (parts: unknown[]): string => {
   const quotes = quotesOf(typed).length;
   const noteRefs = noteRefsOf(typed);
   return [
+    senderOf(parts)?.by === "cos" ? "CoS から" : "",
     images > 0 ? `画像 ${images} 枚` : "",
     quotes > 0 ? "引用あり" : "",
     ...noteRefs.map((ref) => `ノート「${ref.title}」`),
@@ -312,6 +314,8 @@ export const QueuePanel = ({
       {state.paused && (
         <p className="text-muted-foreground text-xs">
           停止・エラー・サーバの再起動のため、予約の送信を止めています。内容を確かめてから再開してください。
+          {senderOf(state.items[0]?.parts ?? [])?.by === "cos" &&
+            "CoS からの予約は、タスクが別の環境へ移ったとき、またはタスクや送信元の CoS の会話を利用できなくなったときも止まります。"}
         </p>
       )}
       <ol className="flex flex-col gap-1.5">

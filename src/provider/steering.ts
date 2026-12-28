@@ -1,6 +1,12 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { MessageSender } from "../chat/message-sender.ts";
 
-export type SteeredMessage = { id: string; text: string };
+export type SteeredMessage = {
+  id: string;
+  text: string;
+  /** 利用者以外が送ったとき（#1237）。 */
+  sender?: MessageSender;
+};
 
 export const createSteeringInput = (
   onAccepted: (message: SteeredMessage) => void,
@@ -25,7 +31,8 @@ export const createSteeringInput = (
     isOpen: () => supported && input !== undefined,
     hasPending: () => pending.size > 0,
     hasAccepted: () => accepted.size > 0,
-    offer: (message: SteeredMessage) => {
+    /** content は AI に渡す本文（省くと、画面に出す本文と同じ）。 */
+    offer: (message: SteeredMessage, content = message.text) => {
       if (!supported || input === undefined) return false;
       const uuid = crypto.randomUUID();
       pending.set(uuid, message);
@@ -34,7 +41,7 @@ export const createSteeringInput = (
         uuid,
         priority: "next",
         parent_tool_use_id: null,
-        message: { role: "user", content: message.text },
+        message: { role: "user", content },
       });
       return true;
     },

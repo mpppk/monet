@@ -1,12 +1,6 @@
 import { branchSummaryOf } from "../chat/branch-summary.ts";
 import { questionTextOf } from "../chat/quote.ts";
-import {
-  COS_TASKS_DESCRIPTION,
-  cosTools,
-  PROPOSE_WORK_DESCRIPTION,
-  proposeSchema,
-  scopeSchema,
-} from "../task/cos-delegations.ts";
+import { createCosTools } from "../task/cos-tools.ts";
 import {
   findThread,
   requestThread,
@@ -1373,7 +1367,8 @@ export const createDesktopMcpServer = (
  * （`server/discover`）で話しかけたサーバからだけスキルを読み、Claude Desktop などは
  * 2025 年の版（`initialize`）で話しかけるので、どちらにも答える。
  */
-const desktopServerFactory = async (db: Db, sqlite: Database) => {
+/** monet のサーバとは別のプロセスで、タスクを操作するツールが使うもの。 */
+const taskToolDeps = (db: Db, sqlite: Database) => {
   const settings = createTaskEventSettingsRepository(db);
   // タスクの更新イベント（#313）は、monet のサーバが送るよう、そのタスクのタスク管理スレッド（#391）の予約に積む
   const publishTaskEvent = createTaskEventPublisherForDb(db, {
@@ -1389,12 +1384,7 @@ const desktopServerFactory = async (db: Db, sqlite: Database) => {
     },
   });
   const preferences = createPreferencesRepository(db);
-  // 同梱のスキルを読めなくても、タスクと Wiki のツールは使えるようにする
-  const skills = await loadMonetSkills();
-  if (Result.isFailure(skills)) {
-    console.error(skills.error.message, skills.error.cause);
-  }
-  const deps = {
+  return {
     routines: createRoutineRepository(db),
     threads: {
       chats: createChatRepository(db),
@@ -1419,15 +1409,32 @@ const desktopServerFactory = async (db: Db, sqlite: Database) => {
       },
       autoStarts: createTaskAutoStartRepository(db),
     }),
-    skills: Result.isSuccess(skills) ? skills.value : undefined,
     unknownMigrations: () => findUnknownMigrations(sqlite),
     onDatabaseError: (error: DatabaseError) =>
       console.error("monet の DB 操作に失敗しました:", error.cause ?? error),
   };
+};
+
+const desktopServerFactory = async (db: Db, sqlite: Database) => {
+  // 同梱のスキルを読めなくても、タスクと Wiki のツールは使えるようにする
+  const skills = await loadMonetSkills();
+  if (Result.isFailure(skills)) {
+    console.error(skills.error.message, skills.error.cause);
+  }
+  const deps = {
+    ...taskToolDeps(db, sqlite),
+    skills: Result.isSuccess(skills) ? skills.value : undefined,
+  };
   return () => createDesktopMcpServer(deps);
 };
 
-const taskThreadsServerFactory = (db: Db, chatId: string, origin: string) => {
+const taskThreadsServerFactory = (
+  db: Db,
+  sqlite: Database,
+  chatId: string,
+  origin: string,
+  questionId: string | undefined,
+) => {
   const path = resolveClaudePath({
     env: process.env,
     which: Bun.which,
@@ -1470,24 +1477,22 @@ const taskThreadsServerFactory = (db: Db, chatId: string, origin: string) => {
     const current = chats.getChatRow(chatId);
     if (Result.isSuccess(current) && current.value.groupId.startsWith("cos-")) {
       const restricted = new McpServer({ name: "task", version });
-      const co = cosTools(db, chatId);
-      restricted.registerTool(
-        "cos_tasks",
-        {
-          description: COS_TASKS_DESCRIPTION,
-          inputSchema: scopeSchema,
-          annotations: { readOnlyHint: true },
-        },
-        co.inspect,
+      const deps = taskToolDeps(db, sqlite);
+      const tools = createCosTools(
+        db,
+        chatId,
+        { ...deps, submit: deps.threads.submit },
+        // 差し込みは Claude Code の会話だけなので、質問の送信元だけを確かめればよい
+        questionId === undefined
+          ? undefined
+          : { questionId, mixed: () => false },
       );
-      restricted.registerTool(
-        "propose_work",
-        {
-          description: PROPOSE_WORK_DESCRIPTION,
-          inputSchema: proposeSchema,
-        },
-        co.propose,
-      );
+      for (const { name, description, schema, annotations, run } of tools)
+        restricted.registerTool(
+          name,
+          { description, inputSchema: schema, annotations },
+          run,
+        );
       return restricted;
     }
     if (Result.isSuccess(current))
@@ -1540,8 +1545,10 @@ export const runDesktopMcpServer = async (
       ? await desktopServerFactory(db, sqlite)
       : taskThreadsServerFactory(
           db,
+          sqlite,
           scopedChatId,
           readEnv(process.env, "TASK_THREADS_ORIGIN") ?? "",
+          readEnv(process.env, "TASK_THREADS_QUESTION_ID"),
         );
   const wire = options.transport ?? new StdioServerTransport();
   // 版を決めるまでに複数のインスタンスを作ることがあるので、工場として渡す

@@ -16,6 +16,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import * as z from "zod";
+import type { TurnOrigin } from "../chat/chat-service.ts";
 import { isCos } from "../chat/cos.ts";
 import type { ThreadWorkSummaries } from "../chat/thread-work-summary.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
@@ -52,13 +53,7 @@ import {
   DEFAULT_WATCH_MAX_RUNS,
 } from "../routine/schedule.ts";
 import type { RecordTaskChange } from "./changes.ts";
-import {
-  COS_TASKS_DESCRIPTION,
-  cosTools,
-  PROPOSE_WORK_DESCRIPTION,
-  proposeSchema,
-  scopeSchema,
-} from "./cos-delegations.ts";
+import { createCosTools, describeCosSend } from "./cos-tools.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -387,7 +382,7 @@ export const describeTaskToolApproval =
   (
     deps: Pick<
       ChatTaskToolDeps,
-      "chats" | "tasks" | "environments" | "routines"
+      "chats" | "tasks" | "environments" | "routines" | "cosDb"
     >,
   ) =>
   (
@@ -395,6 +390,15 @@ export const describeTaskToolApproval =
     input: Record<string, unknown>,
     chatId?: string,
   ): string | undefined => {
+    if (
+      toolName === TASK_TOOL_NAMES.sendToThread &&
+      deps.cosDb !== undefined &&
+      chatId !== undefined
+    ) {
+      const chat = deps.chats.getChatRow(chatId);
+      if (Result.isSuccess(chat) && isCos(chat.value))
+        return describeCosSend(deps.cosDb, chatId, input);
+    }
     if (
       toolName === TASK_TOOL_NAMES.startThread ||
       toolName === TASK_TOOL_NAMES.sendToThread
@@ -511,7 +515,10 @@ export const describeTaskToolApproval =
         toolName === TASK_TOOL_NAMES.updateLink ||
         toolName === TASK_TOOL_NAMES.removeLink ||
         toolName === TASK_TOOL_NAMES.addChecklistItems ||
-        toolName === TASK_TOOL_NAMES.updateChecklistItem) &&
+        toolName === TASK_TOOL_NAMES.updateChecklistItem ||
+        toolName === TASK_TOOL_NAMES.removeChecklistItem ||
+        toolName === TASK_TOOL_NAMES.archiveTask ||
+        toolName === TASK_TOOL_NAMES.deleteTask) &&
       typeof input.task_id === "string" &&
       input.task_id.trim() !== "";
     if (
@@ -739,32 +746,31 @@ export const createChatTaskMcpServer = (
   scope: {
     taskId: string | null;
     chatId?: string | undefined;
+    turn?: TurnOrigin | undefined;
   },
 ): McpServerConfig => {
   if (scope.chatId) {
     const row = deps.chats.getChatRow(scope.chatId);
     if (Result.isSuccess(row) && row.value.groupId.startsWith("cos-")) {
-      const co = deps.cosDb && cosTools(deps.cosDb, scope.chatId);
+      const tools = deps.cosDb
+        ? createCosTools(
+            deps.cosDb,
+            scope.chatId,
+            { ...deps, submit: deps.threads?.submit },
+            scope.turn,
+          )
+        : [];
       return createSdkMcpServer({
         name: TASK_MCP_SERVER_NAME,
         version: "1.0.0",
-        alwaysLoad: true,
-        tools: co
-          ? [
-              tool(
-                "cos_tasks",
-                COS_TASKS_DESCRIPTION,
-                scopeSchema.shape,
-                co.inspect,
-              ),
-              tool(
-                "propose_work",
-                PROPOSE_WORK_DESCRIPTION,
-                proposeSchema.shape,
-                co.propose,
-              ),
-            ]
-          : [],
+        // 常に読み込むかはツールごとに決める（cos-tools.ts）
+        tools: tools.map(
+          ({ name, description, schema, annotations, alwaysLoad, run }) =>
+            tool(name, description, schema.shape, run, {
+              annotations,
+              alwaysLoad,
+            }),
+        ),
       });
     }
   }
@@ -900,6 +906,8 @@ export const createTaskToolServers =
     /** 会話の id（その会話のツールからの更新として、タスクの更新イベントに載せる。#313）。 */
     chatId?: string;
     recordChange?: RecordTaskChange;
+    /** この回答を始めた質問（CoS の変更系のツールを使えるかを決める。#1237）。 */
+    turn?: TurnOrigin | undefined;
   }): Record<string, McpServerConfig> => ({
     [TASK_MCP_SERVER_NAME]: createChatTaskMcpServer(
       { ...deps, recordChange: scope.recordChange },

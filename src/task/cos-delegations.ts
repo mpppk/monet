@@ -1,9 +1,21 @@
 import { isDeepStrictEqual } from "node:util";
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import * as z from "zod";
 import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
 import { isCos } from "../chat/cos.ts";
+import { type MessageSender, SENDER_PART } from "../chat/message-sender.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
@@ -14,9 +26,11 @@ import {
   cosDelegations as jobs,
   messages,
   queuedMessages,
+  tags,
   taskChecklistItems,
   taskLinks,
   tasks,
+  taskTags,
   threadWorkSummaries,
 } from "../db/schema.ts";
 import type { TaskRepository } from "../db/task-repository.ts";
@@ -29,6 +43,7 @@ import {
   type Workspace,
   worktreeBase,
 } from "./git-worktree.ts";
+import { toOffsetIso } from "./snooze.ts";
 import { appendThreadNote } from "./thread-notes.ts";
 import type { createThreadSubmit } from "./thread-requests.ts";
 
@@ -82,6 +97,9 @@ export const scopeSchema = z
   .object({
     task_id: z.string().min(1).optional(),
     proposal_id: z.string().min(1).optional(),
+    chat_id: z.string().min(1).optional(),
+    offset: z.number().int().nonnegative().optional(),
+    archived: z.boolean().optional(),
   })
   .strict();
 // 登録・書き換え・取り下げを 1 つのツールで受ける。定義は毎回コンテキストに載るため、ツールを増やさない。
@@ -96,12 +114,19 @@ export const proposeSchema = proposalSchema
   })
   .strict();
 export const COS_TASKS_DESCRIPTION =
-  "この環境のタスクと、この会話の未開始の提案（proposals）の一覧。task_id を指定すると進捗・関連リンク・担当の状態と回答、proposal_id を指定すると未開始の提案の全文を返す。";
+  "この環境のタスクと、この会話の未開始の提案（proposals）の一覧。task_id を指定すると進捗・関連リンク・担当の状態と回答、proposal_id を指定すると未開始の提案の全文、chat_id を指定すると担当の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true でアーカイブ済みのタスクの一覧を返す。";
 export const PROPOSE_WORK_DESCRIPTION =
   "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（chat_id・after_task_id・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。利用者の開始操作まで実行しない。";
 /** 一覧で返す件数の上限。 */
 const MAX_LISTED = 50;
+const MAX_ARCHIVED = 200;
 const MAX_WITHDRAWN = 20;
+/** タスクの詳細で返す回答の先頭と、chat_id を指定したときに 1 回で返す回答の長さ。 */
+const ANSWER_EXCERPT = 800;
+const ANSWER_PAGE = 12_000;
+/** CoS が担当に直接送ったものを、担当ごとに返す件数と本文の長さ。 */
+const MAX_SENT = 5;
+const MAX_SENT_TEXT = 1000;
 const missing = "この環境で利用できる依頼先が見つかりません。";
 export const sourceOf = (db: Db, id: string) => {
   const row = db.select().from(chats).where(eq(chats.id, id)).get();
@@ -117,7 +142,12 @@ const worker = and(
   isNull(chats.archivedAt),
   isNull(chats.branchArchivedAt),
 );
-const destination = (db: Db, env: string, taskId: string, chatId?: string) => {
+export const destination = (
+  db: Db,
+  env: string,
+  taskId: string,
+  chatId?: string,
+) => {
   const task = db
     .select()
     .from(tasks)
@@ -184,6 +214,116 @@ const parseContent = (input: object) => {
   return parsed.success
     ? parsed.data
     : `指定を確認してください: ${[...new Set(parsed.error.issues.map((i) => i.path.join(".") || i.message))].join("、")}`;
+};
+
+type SteerPart = {
+  type?: unknown;
+  data?: { text?: unknown; sender?: MessageSender };
+};
+/** この CoS が担当の会話に直接送ったもの（#1237）。新しい順。 */
+const sentByCos = (db: Db, sourceId: string, chatId: string) => {
+  // 送った質問か、生成中の回答に差し込まれたもの
+  const marked = (parts: SQLWrapper) => sql`EXISTS (
+    SELECT 1 FROM json_each(${parts}) AS part
+    WHERE (json_extract(part.value, '$.type') = ${SENDER_PART}
+        AND json_extract(part.value, '$.data.chatId') = ${sourceId})
+      OR (json_extract(part.value, '$.type') = 'data-steer'
+        AND json_extract(part.value, '$.data.sender.chatId') = ${sourceId}))`;
+  const texts = (parts: readonly unknown[]) => {
+    const steered = (parts as SteerPart[]).flatMap((part) =>
+      part?.type === "data-steer" &&
+      part.data?.sender?.by === "cos" &&
+      part.data.sender.chatId === sourceId &&
+      typeof part.data.text === "string"
+        ? [part.data.text]
+        : [],
+    );
+    return (steered.length ? steered : [questionTextOf(parts)]).map((text) =>
+      text.slice(0, MAX_SENT_TEXT),
+    );
+  };
+  const queued = db
+    .select()
+    .from(queuedMessages)
+    .where(and(eq(queuedMessages.chatId, chatId), marked(queuedMessages.parts)))
+    .orderBy(desc(queuedMessages.position))
+    .limit(MAX_SENT)
+    .all()
+    .flatMap((row) =>
+      texts(row.parts).map((text) => ({
+        state: row.status === "held" ? "送信済みか不明" : "予約中",
+        at: row.createdAt.toISOString(),
+        text,
+      })),
+    );
+  const sent = db
+    .select()
+    .from(messages)
+    .where(and(eq(messages.chatId, chatId), marked(messages.parts)))
+    .orderBy(desc(messages.seq))
+    .limit(MAX_SENT)
+    .all()
+    .flatMap((row) =>
+      texts(row.parts)
+        .toReversed()
+        .map((text) => ({
+          state: "送信済み",
+          at: row.createdAt.toISOString(),
+          text,
+        })),
+    );
+  return [...queued, ...sent].slice(0, MAX_SENT);
+};
+
+/** 担当の最後の質問と、その回答の全文。まだ回答が無ければ、回答は空。 */
+const lastTurn = (db: Db, chatId: string) => {
+  const questionBefore = (seq = Number.MAX_SAFE_INTEGER) =>
+    db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.chatId, chatId),
+          eq(messages.role, "user"),
+          lt(messages.seq, seq),
+        ),
+      )
+      .orderBy(desc(messages.seq))
+      .get();
+  const answerOf = (from = -1, to = Number.MAX_SAFE_INTEGER) =>
+    db
+      .select({ parts: messages.parts })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.chatId, chatId),
+          eq(messages.role, "assistant"),
+          gt(messages.seq, from),
+          lt(messages.seq, to),
+        ),
+      )
+      .orderBy(asc(messages.seq))
+      .all()
+      .map(({ parts }) => questionTextOf(parts))
+      .filter((text) => text !== "")
+      .join("\n\n");
+  const last = questionBefore();
+  const text = last ? questionTextOf(last.parts) : "";
+  // 生成中・失敗などで回答がまだ無ければ、本文のある回答まで遡る
+  for (
+    let question = last, end: number | undefined;
+    question;
+    end = question.seq, question = questionBefore(end)
+  ) {
+    const answer = answerOf(question.seq, end);
+    if (answer !== "")
+      return {
+        question: questionTextOf(question.parts),
+        answer,
+        ...(question === last ? {} : { waiting: text }),
+      };
+  }
+  return { question: text, answer: last ? "" : answerOf() };
 };
 
 type Job = typeof jobs.$inferSelect;
@@ -495,8 +635,43 @@ export const cosTools = (db: Db, sourceId: string) => {
     };
   };
   return {
-    inspect: ({ task_id, proposal_id }: z.infer<typeof scopeSchema>) =>
+    inspect: ({
+      task_id,
+      proposal_id,
+      chat_id,
+      offset = 0,
+      archived = false,
+    }: z.infer<typeof scopeSchema>) =>
       run((env) => {
+        if (chat_id) {
+          const row = db
+            .select({ taskId: chats.taskId })
+            .from(chats)
+            .where(eq(chats.id, chat_id))
+            .get();
+          const found = row?.taskId
+            ? destination(db, env, row.taskId, chat_id)
+            : undefined;
+          if (!found?.chat || (task_id && task_id !== found.task.id))
+            return "担当の会話がこの環境に見つかりません。cos_tasks に task_id を指定して、threads の chat_id を確かめてください。";
+          const { question, answer, waiting } = lastTurn(db, chat_id);
+          const end = offset + ANSWER_PAGE;
+          return {
+            chat_id,
+            task_id: found.task.id,
+            task_name: found.task.name,
+            title: found.chat.title,
+            status: found.chat.status,
+            question: question.slice(0, 2000),
+            // まだ回答の無い質問。answer はその前の質問への回答
+            ...(waiting === undefined
+              ? {}
+              : { unanswered_question: waiting.slice(0, 2000) }),
+            answer: answer.slice(offset, end),
+            ...(answer.length > end ? { next_offset: end } : {}),
+            sent_by_cos: sentByCos(db, sourceId, chat_id),
+          };
+        }
         if (proposal_id) {
           const row = openJob(env, proposal_id);
           return typeof row === "string"
@@ -521,9 +696,26 @@ export const cosTools = (db: Db, sourceId: string) => {
               due: tasks.dueDate,
             })
             .from(tasks)
-            .where(activeTask(env))
+            .where(
+              archived
+                ? and(eq(tasks.environmentId, env), isNotNull(tasks.archivedAt))
+                : activeTask(env),
+            )
             .orderBy(desc(tasks.updatedAt))
             .all();
+          if (archived)
+            return {
+              archived_tasks: all
+                .slice(0, MAX_ARCHIVED)
+                .map(({ task_id, name, status }) => ({
+                  task_id,
+                  name,
+                  status,
+                })),
+              ...(all.length > MAX_ARCHIVED
+                ? { omitted: all.length - MAX_ARCHIVED }
+                : {}),
+            };
           return {
             tasks: all,
             // 全文は proposal_id で 1 件ずつ読む
@@ -561,18 +753,40 @@ export const cosTools = (db: Db, sourceId: string) => {
           status: target.task.status,
           description: target.task.description,
           progress: target.task.progressNote,
+          due: target.task.dueDate,
+          snoozed_until: target.task.snoozedUntil
+            ? toOffsetIso(target.task.snoozedUntil)
+            : null,
+          now: toOffsetIso(new Date()),
+          tags: db
+            .select({ title: tags.title })
+            .from(taskTags)
+            .innerJoin(tags, eq(tags.id, taskTags.tagId))
+            .where(eq(taskTags.taskId, task_id))
+            .all()
+            .map(({ title }) => title),
           links: db
-            .select({ url: taskLinks.url, label: taskLinks.label })
+            .select({
+              id: taskLinks.id,
+              url: taskLinks.url,
+              label: taskLinks.label,
+            })
             .from(taskLinks)
             .where(eq(taskLinks.taskId, task_id))
             .all(),
           checklist: db
             .select({
+              id: taskChecklistItems.id,
               body: taskChecklistItems.body,
               done: taskChecklistItems.done,
             })
             .from(taskChecklistItems)
             .where(eq(taskChecklistItems.taskId, task_id))
+            // 画面と同じ並び（「一番上の項目」などの指定で取り違えないように）
+            .orderBy(
+              asc(taskChecklistItems.position),
+              asc(taskChecklistItems.createdAt),
+            )
             .all(),
           delegations: db
             .select({
@@ -626,11 +840,16 @@ export const cosTools = (db: Db, sourceId: string) => {
               )
               .orderBy(desc(messages.seq))
               .get();
+            const answer = last ? questionTextOf(last.parts) : undefined;
+            const sent = sentByCos(db, sourceId, t.chat_id);
             return {
               ...t,
-              answer: last
-                ? questionTextOf(last.parts).slice(0, 800)
-                : undefined,
+              answer: answer?.slice(0, ANSWER_EXCERPT),
+              // 続きは chat_id を指定して読む
+              ...((answer?.length ?? 0) > ANSWER_EXCERPT
+                ? { answer_truncated: true }
+                : {}),
+              ...(sent.length ? { sent_by_cos: sent } : {}),
             };
           }),
         };

@@ -1572,6 +1572,30 @@ export const createScriptedQuery = (
         } else {
           yield* textMessage(["削除を中止しました。"], 0);
         }
+      } else if (text.includes("CoSの操作テスト")) {
+        // 本文の JSON（[ツール名, 引数] の配列）を、承認を求めてから順に呼ぶ（#1237）
+        const calls = JSON.parse(/\[\[.*\]\]/s.exec(text)?.[0] ?? "[]") as [
+          string,
+          Record<string, unknown>,
+        ][];
+        const results: string[] = [];
+        for (const [name, args] of calls) {
+          const decision = await options?.canUseTool?.(
+            `mcp__task__${name}`,
+            args,
+            {
+              signal: signal ?? new AbortController().signal,
+              suggestions: [],
+              toolUseID: `toolu_${crypto.randomUUID()}`,
+            } as never,
+          );
+          results.push(
+            decision?.behavior === "allow"
+              ? ((yield* toolCall("task", name, args)) ?? "")
+              : `拒否: ${decision?.message ?? ""}`,
+          );
+        }
+        yield* textMessage([`操作しました。${results.join("\n")}`], 0);
       } else if (text.includes("CoSの提案の変更テスト")) {
         // 未開始の提案を探し、「」内の文面に書き換える。「まとめる」なら、もう片方を取り下げる（#1230）
         const listed = await callTool("task", "cos_tasks", {});

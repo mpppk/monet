@@ -113,6 +113,13 @@ import {
 import { claudeFastModelOf, isFastModeAgent } from "./fast-mode.ts";
 import type { GeminiQuestion } from "./gemini-question.ts";
 import {
+  isSentByUser,
+  type MessageSender,
+  SENDER_PART,
+  senderNotice,
+  senderOf,
+} from "./message-sender.ts";
+import {
   isWikiPageQuote,
   type NoteRefData,
   noteRefsOf,
@@ -269,6 +276,8 @@ export type ChatDataParts = {
   /** 定時更新など別スレッドからのタスク状態変更の記録（#851）。 */
   "thread-note": ThreadNoteData;
   "gemini-question": GeminiQuestion;
+  /** 誰が送った質問か（ユーザー発話に付ける。#1237）。 */
+  sender: MessageSender;
 };
 
 export type ChatUIMessage = UIMessage<ChatMessageMetadata, ChatDataParts>;
@@ -282,6 +291,13 @@ export type SendInput = {
   model?: string;
   effort?: Effort | null;
   fastMode?: boolean;
+};
+
+/** 回答を始めた質問（#1237）。誰が送ったかを、ツールの側で確かめるのに使う。 */
+export type TurnOrigin = {
+  questionId: string;
+  /** 生成中に、利用者以外が送ったメッセージが差し込まれたか。 */
+  mixed: () => boolean;
 };
 
 export type SendError =
@@ -331,7 +347,12 @@ const titleOf = (parts: ChatUIMessage["parts"]): string => {
 /** ユーザー発話の parts を、モデルに渡す content（テキストと画像）にする。 */
 export const toUserContent = (parts: ChatUIMessage["parts"]): UserContent => {
   const text = textOf(parts);
+  // スラッシュコマンドは、Claude Code が解釈できるようにそのまま送る（#198）
+  const notice = text.trimStart().startsWith("/")
+    ? undefined
+    : senderNotice(senderOf(parts));
   return [
+    ...(notice === undefined ? [] : [{ type: "text" as const, text: notice }]),
     ...noteRefsOf(parts).map((ref) => ({
       type: "text" as const,
       text: noteRefText(ref),
@@ -435,6 +456,8 @@ export const createChatService = (deps: {
   stdioTools?: (scope: {
     chatId: string;
     agent: AgentId;
+    /** この回答の質問（taskTools と同じ）。 */
+    questionId?: string | undefined;
   }) => Record<string, StdioMcpServer> | undefined;
   /**
    * 会話ごとの Claude Agent SDK フック（#565: Chrome タブグループの「monet に戻る」タブなど）。
@@ -472,7 +495,17 @@ export const createChatService = (deps: {
     taskId: string | null;
     chatId: string;
     recordChange: RecordTaskChange;
+    turn?: TurnOrigin | undefined;
   }) => Record<string, McpServerConfig> | undefined;
+  /**
+   * この回答では使えないツールの呼び出しなら、その理由（#1237）。
+   * 実行できないものの承認を利用者に求めないよう、承認の前に確かめる。
+   */
+  refuseTool?: (
+    scope: { chatId: string; turn: TurnOrigin | undefined },
+    toolName: string,
+    input: Record<string, unknown>,
+  ) => string | undefined;
   /**
    * タスクに属するかによらず、会話ごとに渡す MCP サーバ（#372。タスク管理スレッドに、
    * 任意のタスクの進捗を読み書きするツールを渡す）。渡さない会話では undefined を返す。
@@ -564,6 +597,8 @@ export const createChatService = (deps: {
     (agent === "codex" ||
       (agent === "claude-code" && claudeModel(model) !== undefined));
   const steeringByChat = new Map<string, SteeringInput>();
+  /** 生成中の回答に、利用者以外が送ったメッセージを差し込んだ会話（#1237）。 */
+  const mixedTurns = new Set<string>();
   const automaticCompactions = new Set<string>();
 
   const readWikiPage: WikiPageReader = (taskId, pageId, scope) =>
@@ -622,6 +657,7 @@ export const createChatService = (deps: {
       wikiPageId: string | null;
       question: string;
     },
+    turn: TurnOrigin | undefined,
     wikiBatchId: string,
     recordChange: RecordTaskChange,
     onUse: (use: WikiToolUse) => void,
@@ -647,6 +683,7 @@ export const createChatService = (deps: {
         taskId: params.taskId,
         chatId: params.chatId,
         recordChange,
+        turn,
       }),
       deps.chatTools?.({ chatId: params.chatId, recordChange }),
     ].filter((server) => server !== undefined);
@@ -665,6 +702,7 @@ export const createChatService = (deps: {
       agent === "claude-code"
         ? toolServers(
             { chatId, taskId, wikiPageId, question },
+            undefined,
             crypto.randomUUID(),
             () => {},
             () => {},
@@ -998,6 +1036,7 @@ export const createChatService = (deps: {
     ChatAlreadyRunningError | TooManyRunnersError
   > =>
     registry.start(params.chatId, (signal) => {
+      mixedTurns.delete(params.chatId);
       let failed = false;
       let sideContextReceiptKeys: string[] | undefined;
       let receivedProviderOutput = false;
@@ -1064,23 +1103,41 @@ export const createChatService = (deps: {
             });
           /** CLI が init で知らせた機能（AskUserQuestion の未回答の理由を返せるか。#422）。 */
           let capabilities: readonly string[] = [];
+          const turn: TurnOrigin | undefined =
+            params.questionId === undefined
+              ? undefined
+              : {
+                  questionId: params.questionId,
+                  mixed: () => mixedTurns.has(params.chatId),
+                };
+          const askUser = approvals.createCanUseTool(
+            params.chatId,
+            (chunk) => writer.write(chunk),
+            {
+              cwd: params.cwd,
+              additionalDirectories: params.additionalDirectories,
+            },
+            () => capabilities,
+          );
           const canUseTool: CanUseTool =
             params.compactAfter !== undefined
               ? async () => ({
                   behavior: "deny",
                   message: "自動コンパクションではツールを実行できません。",
                 })
-              : approvals.createCanUseTool(
-                  params.chatId,
-                  (chunk) => writer.write(chunk),
-                  {
-                    cwd: params.cwd,
-                    additionalDirectories: params.additionalDirectories,
-                  },
-                  () => capabilities,
-                );
+              : async (toolName, input, options) => {
+                  const refused = deps.refuseTool?.(
+                    { chatId: params.chatId, turn },
+                    toolName,
+                    input,
+                  );
+                  return refused === undefined
+                    ? askUser(toolName, input, options)
+                    : { behavior: "deny", message: refused };
+                };
           const scopedMcpServers = toolServers(
             params,
+            turn,
             wikiBatchId,
             recordChange,
             (use) => wikiToolUses.set(`${use.kind}:${use.pageId}`, use),
@@ -1162,7 +1219,11 @@ export const createChatService = (deps: {
           const stdioMcpServers =
             agent === "claude-code"
               ? undefined
-              : deps.stdioTools?.({ chatId: params.chatId, agent });
+              : deps.stdioTools?.({
+                  chatId: params.chatId,
+                  agent,
+                  questionId: params.questionId,
+                });
           const hooks =
             agent === "claude-code"
               ? deps.hooksFor?.({
@@ -2285,7 +2346,10 @@ export const createChatService = (deps: {
           id: input.messageId,
           // 書き換えるのは本文だけ。画像と引用はそのまま
           parts: [
-            ...original.filter((part) => part.type !== "text"),
+            // 本文は書き換えた人のものになるので、送信元の印は引き継がない
+            ...original.filter(
+              (part) => part.type !== "text" && part.type !== SENDER_PART,
+            ),
             ...input.parts,
           ],
         });
@@ -2476,7 +2540,22 @@ export const createChatService = (deps: {
             queue.claimPending(id),
             Result.andThen((claimed) => {
               if (!claimed) return Result.succeed(false);
-              if (steering.offer({ id, text })) return Result.succeed(true);
+              const sender = senderOf(item.parts);
+              const notice = senderNotice(sender);
+              const offered = steering.offer(
+                {
+                  id,
+                  text,
+                  ...(sender === undefined || sender.by === "user"
+                    ? {}
+                    : { sender }),
+                },
+                notice === undefined ? text : `${notice}\n${text}`,
+              );
+              if (offered) {
+                if (!isSentByUser(item.parts)) mixedTurns.add(item.chatId);
+                return Result.succeed(true);
+              }
               return Result.pipe(
                 queue.setStatus(id, "pending"),
                 Result.map(() => false),

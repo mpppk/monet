@@ -29,7 +29,7 @@ export type TaskChange =
     }
   | {
       kind: "checklist";
-      action: "add" | "update";
+      action: "add" | "update" | "remove";
       task: TaskRef;
       name: string;
     };

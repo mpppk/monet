@@ -1,6 +1,12 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { MAX_IMAGES_PER_MESSAGE } from "./attachments.ts";
+import {
+  isSenderPart,
+  isSentByUser,
+  senderOf,
+  withSender,
+} from "./message-sender.ts";
 
 /** 予約をマージできないとき（#444）。detail に理由を書く。 */
 export class QueueMergeError extends ErrorFactory({
@@ -25,7 +31,7 @@ export const mergeQueuedParts = (
   partsList: readonly (readonly unknown[])[],
 ): Result.Result<unknown[], QueueMergeError> => {
   const others = partsList.flatMap((parts) =>
-    parts.filter((part) => !isText(part)),
+    parts.filter((part) => !isText(part) && !isSenderPart(part)),
   );
   const images = others.filter(
     (part) => (part as Part | null)?.type === "file",
@@ -47,8 +53,14 @@ export const mergeQueuedParts = (
     )
     .filter((chunk) => chunk !== "")
     .join("\n\n");
-  return Result.succeed([
-    ...others,
-    ...(text === "" ? [] : [{ type: "text", text }]),
-  ]);
+  // 1 件でも利用者以外が送ったものが混ざれば、利用者が送ったものとはみなさない（#1237）
+  const sender = partsList.every(isSentByUser)
+    ? ({ by: "user" } as const)
+    : partsList.map(senderOf).find((item) => item?.by === "cos");
+  return Result.succeed(
+    withSender<unknown>(
+      [...others, ...(text === "" ? [] : [{ type: "text", text }])],
+      sender,
+    ),
+  );
 };
