@@ -1,0 +1,785 @@
+/**
+ * 利用者の対応が要りそうな出来事で、環境の CoS の AI を起動する（#1244）。
+ *
+ * - 起動する: CoS から委任・送信した依頼の回答の終了・エラー・質問や承認待ち、利用者以外の操作による「要確認」
+ * - 記録だけ: 利用者が担当と直接やり取りした回答の終了、利用者による停止、上限を超えた分
+ * - 予約には入れない。CoS が生成中でなく、予約も無いときにだけ、独立した質問として送る。利用者の質問と
+ *   同じ回答に混ざらず、利用者の予約が先に送られる
+ * - 送った質問には利用者の印を付けないので、その回答ではタスクの変更も担当への送信もできない（isUserTurn）
+ */
+import { Result } from "@praha/byethrow";
+import { and, asc, desc, eq, gt, inArray, like } from "drizzle-orm";
+import type { ApprovalBroker } from "../chat/approval-broker.ts";
+import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
+import type { ChatService } from "../chat/chat-service.ts";
+import { cosChatId } from "../chat/cos.ts";
+import {
+  type MessageSender,
+  senderOf,
+  withSender,
+} from "../chat/message-sender.ts";
+import type { RunnerRegistry } from "../chat/runner-registry.ts";
+import { threadNoteOf } from "../chat/thread-note.ts";
+import type { Db } from "../db/index.ts";
+import {
+  type ChatRow,
+  chats,
+  cosDelegations,
+  messages,
+  queuedMessages,
+  tasks,
+} from "../db/schema.ts";
+import { readAuto } from "./cos-auto-entries.ts";
+import {
+  activeCosOf,
+  type CosEvent,
+  type CosEventState,
+  changeCosEventOwner,
+  changeCosEvents,
+  listCosEventStates,
+  putCosEvent,
+} from "./cos-event-store.ts";
+import { appendThreadNote, COS_NOTE_TITLE, oneLine } from "./thread-notes.ts";
+import { TASK_MCP_SERVER_NAME } from "./tool-names.ts";
+
+const MINUTE = 60_000;
+export const COS_EVENT_TIMING = {
+  /** 最後の出来事からこの時間、次が起きなければ送る。担当の終了と状態の変更は、数秒ずれて続けて起きる。 */
+  quietMs: 15_000,
+  /** 出来事が続いても、最初の出来事からこれ以上は待たせない。 */
+  maxWaitMs: MINUTE,
+  /** この時間に、環境ごとに起動できる回数。超えた分は記録だけにする。 */
+  limit: 6,
+  limitWindowMs: 60 * MINUTE,
+};
+/** 再起動で途切れた報告を送り直す回数。 */
+const MAX_RETRIES = 1;
+const POLL_MS = 1000;
+/** 担当のサーバが、動いていることを書き残す間隔（確認の回数）。 */
+const BEAT_POLLS = 30;
+/** この回数続けて確認しても書き残しが変わらなければ、担当のサーバはもう無いとみなす（pid の使い回し対策）。 */
+const OWNER_LOST_POLLS = 4 * BEAT_POLLS;
+
+const processExists = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+};
+
+type Outcome = "success" | "aborted" | "error";
+
+const LABELS: Record<CosEvent["kind"], string> = {
+  finished: "回答が終わりました",
+  failed: "エラーで止まりました",
+  interrupted: "monet の終了で、回答が途中で止まりました",
+  question: "質問への答えを待っています",
+  approval: "ツール実行の承認を待っています",
+  review: "「要確認」になりました",
+};
+
+export const createCosEvents = (deps: {
+  db: Db;
+  registry: Pick<RunnerRegistry, "get" | "canStart">;
+  approvals: Pick<ApprovalBroker, "pendingFor">;
+  send: ChatService["send"];
+  now?: () => number;
+  timing?: Partial<typeof COS_EVENT_TIMING>;
+  /** テストで、別のプロセスのサーバを模擬する。 */
+  pid?: number;
+  onError?: (error: unknown) => void;
+}) => {
+  const { db, registry, approvals } = deps;
+  const now = deps.now ?? Date.now;
+  const timing = { ...COS_EVENT_TIMING, ...deps.timing };
+  const onError =
+    deps.onError ??
+    ((error: unknown) =>
+      console.warn("担当の状況を CoS に知らせられませんでした:", error));
+  const self = { id: crypto.randomUUID(), pid: deps.pid ?? process.pid };
+  let closing = false;
+  /** 利用者が再生成・書き換えた、CoS の依頼への回答。利用者とのやり取りとして扱う。 */
+  const restarted = new Set<string>();
+
+  const lastQuestion = (chatId: string, tx: Db = db) =>
+    tx
+      .select()
+      .from(messages)
+      .where(and(eq(messages.chatId, chatId), eq(messages.role, "user")))
+      .orderBy(desc(messages.seq))
+      .get();
+
+  /** 質問に対する回答（会話の記録は除く）。 */
+  const answersTo = (question: { chatId: string; seq: number }) =>
+    db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.chatId, question.chatId),
+          eq(messages.role, "assistant"),
+          gt(messages.seq, question.seq),
+        ),
+      )
+      .orderBy(asc(messages.seq))
+      .all()
+      .filter(({ parts }) => threadNoteOf(parts) === undefined);
+
+  /** 担当の会話と、そのタスク・環境。CoS から扱えない会話なら undefined。 */
+  const workerOf = (chatId: string, tx: Db = db) => {
+    const chat = tx.select().from(chats).where(eq(chats.id, chatId)).get();
+    if (
+      !chat?.taskId ||
+      chat.managesTaskId ||
+      chat.wikiPageId ||
+      chat.archivedAt ||
+      chat.branchArchivedAt
+    )
+      return undefined;
+    const task = tx.select().from(tasks).where(eq(tasks.id, chat.taskId)).get();
+    return task?.environmentId && !task.archivedAt
+      ? { chat, task, env: task.environmentId }
+      : undefined;
+  };
+
+  const delegationsOf = (env: string, chatId: string) =>
+    db
+      .select({ proposal: cosDelegations.proposal })
+      .from(cosDelegations)
+      .where(
+        and(
+          eq(cosDelegations.environmentId, env),
+          eq(cosDelegations.chatId, chatId),
+        ),
+      )
+      .all();
+
+  /** CoS からの依頼（委任の開始、または直接の送信）に答えている回答か。 */
+  const isRequestedByCos = (
+    env: string,
+    question: typeof messages.$inferSelect,
+  ): boolean => {
+    if (restarted.has(question.chatId)) return false;
+    if (senderOf(question.parts)?.by === "cos") return true;
+    const steered = answersTo(question).some(({ parts }) =>
+      (parts as { type?: unknown; data?: { sender?: MessageSender } }[]).some(
+        (part) =>
+          part?.type === "data-steer" && part.data?.sender?.by === "cos",
+      ),
+    );
+    if (steered) return true;
+    return delegationsOf(env, question.chatId).some(({ proposal }) =>
+      proposal.messageId === undefined
+        ? // 質問の id を残す前（#1244 より前）の委任。新しい会話なら、最初の質問が依頼
+          proposal.chat_id === undefined &&
+          db
+            .select({ id: messages.id })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.chatId, question.chatId),
+                eq(messages.role, "user"),
+              ),
+            )
+            .orderBy(asc(messages.seq))
+            .get()?.id === question.id
+        : proposal.messageId === question.id,
+    );
+  };
+
+  const lineOf = (
+    event: Pick<CosEvent, "taskId" | "chatId">,
+    tx: Db,
+    label: string,
+  ) => {
+    const task = tx
+      .select()
+      .from(tasks)
+      .where(eq(tasks.id, event.taskId))
+      .get();
+    const chat =
+      event.chatId === undefined
+        ? undefined
+        : tx.select().from(chats).where(eq(chats.id, event.chatId)).get();
+    const name = `「${oneLine(task?.name ?? "削除されたタスク", 100)}」`;
+    return `${name}${chat ? `の担当「${oneLine(chat.title || "新しいスレッド", 60)}」` : ""}: ${label}`;
+  };
+
+  /** AI を起動せずに、CoS の会話に記録する。 */
+  const record = (
+    env: string,
+    event: Pick<CosEvent, "taskId" | "chatId">,
+    label: string,
+    unread: boolean,
+    tx: Db = db,
+  ) => {
+    const cos = activeCosOf(tx, env);
+    if (cos === undefined) return;
+    const written = appendThreadNote(
+      tx,
+      cos.id,
+      {
+        kind: "note",
+        title: COS_NOTE_TITLE,
+        entries: [
+          {
+            key: `worker:${event.chatId ?? event.taskId}`,
+            text: lineOf(event, tx, label),
+            taskId: event.taskId,
+            ...(event.chatId === undefined ? {} : { chatId: event.chatId }),
+          },
+        ],
+        createdAt: new Date(now()).toISOString(),
+      },
+      { unread },
+    );
+    if (Result.isFailure(written)) onError(written.error);
+  };
+
+  /** 送らないことにしたイベントを記録する。「要確認」は、状態の変更として記録済み。 */
+  const recordSkipped = (
+    env: string,
+    events: readonly CosEvent[],
+    reason: string,
+    unread: boolean,
+    tx: Db,
+  ) => {
+    for (const event of events)
+      if (event.kind !== "review")
+        record(env, event, `${LABELS[event.kind]}（${reason}）`, unread, tx);
+  };
+
+  const guard = <T>(run: () => T): T | undefined => {
+    try {
+      return run();
+    } catch (error) {
+      onError(error);
+      return undefined;
+    }
+  };
+
+  /** 担当の回答が始まった・CoS の送信が差し込まれた。再起動しても結果を知らせられるように覚えておく。 */
+  const watch = (chatId: string) =>
+    guard(() => {
+      if (!owns()) return;
+      const worker = workerOf(chatId);
+      const question = worker && lastQuestion(chatId);
+      if (
+        !worker ||
+        !question ||
+        activeCosOf(db, worker.env) === undefined ||
+        !isRequestedByCos(worker.env, question)
+      )
+        return;
+      changeCosEvents(db, worker.env, (state) => {
+        state.watching[chatId] = { questionId: question.id, approvals: [] };
+      });
+    });
+
+  const finishWorker = (chatId: string, outcome: Outcome) => {
+    const worker = workerOf(chatId);
+    const question = worker && lastQuestion(chatId);
+    const requested =
+      worker !== undefined &&
+      question !== undefined &&
+      isRequestedByCos(worker.env, question);
+    restarted.delete(chatId);
+    if (!worker || !question || activeCosOf(db, worker.env) === undefined)
+      return;
+    const { env, task } = worker;
+    if (!requested && delegationsOf(env, chatId).length === 0) {
+      changeCosEvents(db, env, (state) => {
+        delete state.watching[chatId];
+      });
+      return;
+    }
+    const kind = outcome === "error" ? "failed" : "finished";
+    changeCosEvents(db, env, (state, tx) => {
+      delete state.watching[chatId];
+      // 承認や質問は、この回答の終わりで無くなった
+      state.pending = state.pending.filter(
+        (event) => event.kind === "review" || event.chatId !== chatId,
+      );
+      const event = { taskId: task.id, chatId };
+      if (outcome === "aborted")
+        record(env, event, "利用者が回答を止めました", false, tx);
+      else if (!requested) record(env, event, LABELS[kind], false, tx);
+      else if (!readAuto(tx, env).events)
+        record(env, event, LABELS[kind], true, tx);
+      else
+        putCosEvent(state, {
+          ...event,
+          kind,
+          questionId: question.id,
+          at: now(),
+          retries: 0,
+        });
+    });
+  };
+
+  /** 自動の報告が、画面の会話の外（利用者が登録した MCP サーバなど）からタスクを変えたか。 */
+  const changedBy = (questionId: string, taskId: string, tx: Db) => {
+    const question = tx
+      .select()
+      .from(messages)
+      .where(eq(messages.id, questionId))
+      .get();
+    return (
+      question !== undefined &&
+      answersTo(question).some(({ parts }) =>
+        (parts as { type: string; toolName?: string; input?: unknown }[]).some(
+          (part) =>
+            part.input !== undefined &&
+            !`${part.type} ${part.toolName ?? ""}`.includes(
+              `mcp__${TASK_MCP_SERVER_NAME}__`,
+            ) &&
+            JSON.stringify(part.input).includes(taskId),
+        ),
+      )
+    );
+  };
+
+  /** イベントがまだ CoS に知らせる必要があるか。later は、続きを待ってまとめて送る。 */
+  const check = (
+    env: string,
+    event: CosEvent,
+    tx: Db,
+  ): "ready" | "later" | "stale" => {
+    const busy =
+      event.chatId !== undefined && registry.get(event.chatId) !== undefined;
+    const waiting =
+      event.chatId === undefined ? [] : approvals.pendingFor(event.chatId);
+    if (event.kind === "review") {
+      const task = tx
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, event.taskId))
+        .get();
+      if (
+        task?.environmentId !== env ||
+        task.archivedAt !== null ||
+        task.status !== "needs_review" ||
+        (event.during !== undefined && changedBy(event.during, task.id, tx))
+      )
+        return "stale";
+      // 状態を変えた会話がまだ答えている間は、回答が終わるのを待つ
+      return busy && waiting.length === 0 ? "later" : "ready";
+    }
+    if (event.chatId === undefined) return "stale";
+    const worker = workerOf(event.chatId, tx);
+    if (worker?.env !== env || worker.task.id !== event.taskId) return "stale";
+    if (event.approvalId !== undefined)
+      return waiting.some(({ approvalId }) => approvalId === event.approvalId)
+        ? "ready"
+        : "stale";
+    // もう次の質問に進んでいる
+    if (lastQuestion(event.chatId, tx)?.id !== event.questionId) return "stale";
+    // 同じ質問のまま動いているのは、自動コンパクションなど
+    return busy ? "later" : "ready";
+  };
+
+  const messageOf = (events: readonly CosEvent[], tx: Db) =>
+    withSender(
+      [
+        {
+          type: "text" as const,
+          text: [
+            "担当とタスクの状況が変わりました。",
+            // 同じ担当が複数の承認を待っていても 1 行にする
+            ...new Set(
+              events.map(
+                (event) => `- ${lineOf(event, tx, LABELS[event.kind])}`,
+              ),
+            ),
+          ].join("\n"),
+        },
+      ],
+      {
+        by: "event",
+        targets: events
+          .filter(
+            ({ taskId, chatId }, index) =>
+              events.findIndex(
+                (other) => other.taskId === taskId && other.chatId === chatId,
+              ) === index,
+          )
+          .map(({ taskId, chatId }) => ({
+            taskId,
+            ...(chatId === undefined ? {} : { chatId }),
+          })),
+      },
+    );
+
+  /** 送る分を取り出し、答えている間のイベントとして覚えてから返す。 */
+  const take = (env: string, cos: ChatRow) =>
+    changeCosEvents(db, env, (state, tx) => {
+      // 前の報告の後始末がまだ済んでいない
+      if (state.inflight !== null) return undefined;
+      if (!readAuto(tx, env).events) {
+        recordSkipped(env, state.pending, "自動の報告はオフ", true, tx);
+        state.pending = [];
+        return undefined;
+      }
+      const checked = state.pending.map((event) => ({
+        event,
+        result: check(env, event, tx),
+      }));
+      const pick = (result: ReturnType<typeof check>) =>
+        checked.flatMap((item) => (item.result === result ? [item.event] : []));
+      const stale = pick("stale").filter(
+        ({ chatId }) =>
+          chatId !== undefined && workerOf(chatId, tx)?.env === env,
+      );
+      const ready = pick("ready");
+      recordSkipped(
+        env,
+        // 同じ担当のほかの待ちをこれから知らせるなら、済んだ待ちは記録しない
+        stale.filter(
+          ({ chatId }) => !ready.some((event) => event.chatId === chatId),
+        ),
+        "その後に対応が進みました",
+        false,
+        tx,
+      );
+      const later = pick("later");
+      state.pending = [...ready, ...later];
+      if (ready.length === 0) return undefined;
+      const at = now();
+      const times = ready.map((event) => event.at);
+      if (
+        at - Math.max(...times) < timing.quietMs &&
+        at - Math.min(...times) < timing.maxWaitMs
+      )
+        return undefined;
+      state.starts = state.starts.filter(
+        (start) => at - start < timing.limitWindowMs,
+      );
+      if (state.starts.length >= timing.limit) {
+        recordSkipped(env, ready, "自動の報告の上限に達しました", true, tx);
+        state.pending = later;
+        return undefined;
+      }
+      const message = {
+        id: crypto.randomUUID(),
+        role: "user" as const,
+        parts: messageOf(ready, tx),
+      };
+      state.pending = later;
+      state.starts.push(at);
+      state.inflight = { messageId: message.id, events: ready };
+      return { chatId: cos.id, message };
+    });
+
+  const deliver = (env: string) => {
+    const cos = activeCosOf(db, env);
+    if (cos === undefined) {
+      changeCosEvents(db, env, (state) => {
+        state.pending = [];
+      });
+      return;
+    }
+    // 利用者の予約（一時停止中のものを含む）があれば、それが先に送られるのを待つ
+    const queued = db
+      .select({ id: queuedMessages.id })
+      .from(queuedMessages)
+      .where(eq(queuedMessages.chatId, cos.id))
+      .get();
+    if (
+      queued !== undefined ||
+      Result.isFailure(registry.canStart(cos.id)) ||
+      // 同じ DB で動く、別の monet が答えている
+      cos.status === "running" ||
+      cos.status === "awaiting_approval"
+    )
+      return;
+    // 予約が無いのに残った一時停止で、報告の間に利用者が送るメッセージを止めない
+    if (cos.queuePaused)
+      db.update(chats)
+        .set({ queuePaused: false })
+        .where(eq(chats.id, cos.id))
+        .run();
+    const taken = take(env, cos);
+    if (taken === undefined) return;
+    const sent = deps.send(taken);
+    if (Result.isSuccess(sent)) return;
+    onError(sent.error);
+    changeCosEvents(db, env, (state, tx) => {
+      const events = state.inflight?.events ?? [];
+      state.inflight = null;
+      recordSkipped(env, events, "自動の報告を始められませんでした", true, tx);
+    });
+  };
+
+  const poll = () => {
+    if (closing || !guard(owns)) return;
+    for (const { env, state } of guard(() => listCosEventStates(db)) ?? [])
+      if (state.pending.length > 0) guard(() => deliver(env));
+  };
+
+  /** 前の担当の終了で途切れた分を、送り直せるように戻す。担当になったときに 1 回呼ぶ。 */
+  const recover = () => {
+    const outcomeOf = (questionId: string) => {
+      const question = db
+        .select()
+        .from(messages)
+        .where(eq(messages.id, questionId))
+        .get();
+      if (question === undefined) return { sent: false } as const;
+      const metadata = answersTo(question).at(-1)?.metadata as
+        | { aborted?: boolean; failed?: boolean }
+        | null
+        | undefined;
+      return {
+        sent: true,
+        kind:
+          metadata === undefined || metadata?.aborted === true
+            ? ("interrupted" as const)
+            : metadata?.failed === true
+              ? ("failed" as const)
+              : ("finished" as const),
+      };
+    };
+    const restore = (env: string, state: CosEventState, tx: Db) => {
+      const { inflight, watching } = state;
+      // 強制終了で「生成中」のまま残った状態を戻す。CoS が担当の状況を読み違えないようにする
+      for (const chatId of Object.keys(watching).filter(
+        (chatId) => registry.get(chatId) === undefined,
+      ))
+        tx.update(chats)
+          .set({ status: "idle" })
+          .where(
+            and(
+              eq(chats.id, chatId),
+              inArray(chats.status, ["running", "awaiting_approval"]),
+            ),
+          )
+          .run();
+      state.inflight = null;
+      state.watching = Object.fromEntries(
+        Object.entries(watching).filter(
+          ([chatId]) => registry.get(chatId) !== undefined,
+        ),
+      );
+      if (inflight !== null) {
+        const outcome = outcomeOf(inflight.messageId);
+        if (!outcome.sent || outcome.kind === "interrupted")
+          for (const event of inflight.events) {
+            const retries = event.retries + (outcome.sent ? 1 : 0);
+            if (retries > MAX_RETRIES)
+              recordSkipped(env, [event], "自動の報告が途切れました", true, tx);
+            // 途切れている間に起きた、同じ担当の新しい出来事があれば、それを残す
+            else if (
+              !state.pending.some(
+                (other) =>
+                  other.taskId === event.taskId &&
+                  other.chatId === event.chatId,
+              )
+            )
+              putCosEvent(state, { ...event, retries });
+          }
+      }
+      for (const [chatId, { questionId }] of Object.entries(watching)) {
+        // 今このサーバで答えている
+        if (registry.get(chatId) !== undefined) continue;
+        const worker = workerOf(chatId, tx);
+        const outcome = outcomeOf(questionId);
+        if (worker?.env === env && outcome.sent)
+          putCosEvent(state, {
+            kind: outcome.kind,
+            taskId: worker.task.id,
+            chatId,
+            questionId,
+            at: now(),
+            retries: 0,
+          });
+      }
+    };
+    guard(() => {
+      const stuck = db
+        .select({ id: chats.id })
+        .from(chats)
+        .where(
+          and(
+            like(chats.id, "cos-%"),
+            inArray(chats.status, ["running", "awaiting_approval"]),
+          ),
+        )
+        .all()
+        .filter(({ id }) => registry.get(id) === undefined);
+      for (const { id } of stuck)
+        db.update(chats).set({ status: "idle" }).where(eq(chats.id, id)).run();
+    });
+    for (const { env } of guard(() => listCosEventStates(db)) ?? [])
+      guard(() =>
+        changeCosEvents(db, env, (state, tx) => restore(env, state, tx)),
+      );
+  };
+
+  let owning = false;
+  let ownPolls = 0;
+  let seen = { id: "", beat: -1, polls: 0 };
+  /**
+   * このサーバが自動の報告を担当しているか。担当が居なければ引き受け、前の担当が残した分を復元する。
+   * 担当でない間は、終わった回答を保存するだけにして、送信と復元は担当に任せる。
+   */
+  const owns = (): boolean => {
+    let taken = false;
+    changeCosEventOwner(db, (owner) => {
+      if (owner?.id === self.id) {
+        owning = true;
+        return undefined;
+      }
+      owning = false;
+      if (owner !== undefined) {
+        seen =
+          seen.id === owner.id && seen.beat === owner.beat
+            ? seen
+            : { id: owner.id, beat: owner.beat, polls: 0 };
+        if (
+          owner.pid !== self.pid &&
+          processExists(owner.pid) &&
+          seen.polls < OWNER_LOST_POLLS
+        )
+          return undefined;
+      }
+      taken = true;
+      owning = true;
+      return { ...self, beat: 0 };
+    });
+    if (taken) recover();
+    return owning;
+  };
+  /** 1 回の確認ごとに呼ぶ。担当なら動いていることを書き残し、担当でなければ書き残しを見張る。 */
+  const beat = () => {
+    if (!owning) seen.polls++;
+    else if (++ownPolls % BEAT_POLLS === 0)
+      changeCosEventOwner(db, (owner) =>
+        owner?.id === self.id ? { ...owner, beat: owner.beat + 1 } : undefined,
+      );
+  };
+
+  return {
+    /** 回答の生成が始まった。委任では、始めたあとで会話と委任が結び付くので、少し遅らせる。 */
+    onRunnerStart: (chatId: string) => {
+      setTimeout(() => {
+        if (!closing) watch(chatId);
+      }, 0);
+    },
+    /** CoS の送信が、生成中の担当の回答に差し込まれた。 */
+    onSteer: (chatId: string, sender: MessageSender | undefined) => {
+      if (sender?.by !== "cos") return;
+      restarted.delete(chatId);
+      guard(() => {
+        if (!owns()) return;
+        const worker = workerOf(chatId);
+        const question = worker && lastQuestion(chatId);
+        if (worker && question && activeCosOf(db, worker.env) !== undefined)
+          changeCosEvents(db, worker.env, (state) => {
+            state.watching[chatId] = { questionId: question.id, approvals: [] };
+          });
+      });
+    },
+    /** 利用者が、最後の質問への回答を再生成した・質問を書き換えた。 */
+    onRestart: (chatId: string) => {
+      restarted.add(chatId);
+    },
+    /**
+     * 回答の生成が終わった。次の予約を送る前に呼ぶ。イベントで始まった回答なら true を返す
+     * （止まっても、利用者の予約は一時停止にしない）。
+     */
+    onRunnerFinish: (chatId: string, outcome: Outcome): boolean => {
+      // 終了処理で止めた回答は、次の起動時に recover で扱う
+      if (closing) return false;
+      return (
+        guard(() => {
+          const reporting = listCosEventStates(db).find(
+            ({ env, state }) =>
+              cosChatId(env) === chatId && state.inflight !== null,
+          );
+          if (reporting !== undefined && owns()) {
+            changeCosEvents(db, reporting.env, (state) => {
+              state.inflight = null;
+            });
+            return true;
+          }
+          // 利用者が、自動の報告を再生成したとき
+          if (senderOf(lastQuestion(chatId)?.parts ?? [])?.by === "event")
+            return true;
+          finishWorker(chatId, outcome);
+          return false;
+        }) ?? false
+      );
+    },
+    /** 担当の承認・質問の待ちが変わった。 */
+    onPendingChange: (chatId: string) => {
+      guard(() => {
+        const waiting = approvals.pendingFor(chatId);
+        const worker = waiting.length > 0 ? workerOf(chatId) : undefined;
+        if (!worker || activeCosOf(db, worker.env) === undefined) return;
+        const { env, task } = worker;
+        const kindOf = (toolName: string) =>
+          toolName === ASK_USER_QUESTION_TOOL ? "question" : "approval";
+        if (!owns()) {
+          // 待ちはこのサーバにしか無く、担当のサーバからは確かめられないので、記録だけにする
+          const question = lastQuestion(chatId);
+          const latest = waiting.at(-1);
+          if (question && latest && isRequestedByCos(env, question))
+            record(
+              env,
+              { taskId: task.id, chatId },
+              LABELS[kindOf(latest.toolName)],
+              true,
+            );
+          return;
+        }
+        // 始まってすぐの待ちでは、まだ見守りを始めていないことがある
+        if (
+          listCosEventStates(db).find((item) => item.env === env)?.state
+            .watching[chatId] === undefined
+        )
+          watch(chatId);
+        changeCosEvents(db, env, (state, tx) => {
+          const watched = state.watching[chatId];
+          if (!watched) return;
+          for (const { approvalId, toolName } of waiting) {
+            if (watched.approvals.includes(approvalId)) continue;
+            watched.approvals.push(approvalId);
+            const kind = kindOf(toolName);
+            const event = { taskId: task.id, chatId };
+            if (!readAuto(tx, env).events)
+              record(env, event, LABELS[kind], true, tx);
+            else
+              putCosEvent(state, {
+                ...event,
+                kind,
+                questionId: watched.questionId,
+                approvalId,
+                at: now(),
+                retries: 0,
+              });
+          }
+        });
+      });
+    },
+    poll,
+    recover,
+    begin: () => {
+      const tick = () => {
+        if (closing) return;
+        guard(beat);
+        poll();
+      };
+      tick();
+      const timer = setInterval(tick, POLL_MS);
+      timer.unref();
+      return () => {
+        closing = true;
+        clearInterval(timer);
+      };
+    },
+  };
+};
+
+export type CosEvents = ReturnType<typeof createCosEvents>;

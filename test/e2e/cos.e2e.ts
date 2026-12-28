@@ -647,15 +647,21 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
     const standard = dialog.getByRole("checkbox", {
       name: "新しい担当は別の Git worktree で実装",
     });
+    const events = dialog.getByRole("checkbox", {
+      name: "担当の状況が変わったら自動で報告",
+    });
     await expect(limit).toHaveValue("1");
+    await expect(events).toBeChecked();
     await limit.selectOption("2");
     await standard.check();
+    await events.uncheck();
     await dialog.getByRole("button", { name: "保存", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await page.reload();
     await openSettings();
     await expect(limit).toHaveValue("2");
     await expect(standard).toBeChecked();
+    await expect(events).not.toBeChecked();
     await dialog.getByRole("button", { name: "キャンセル" }).click();
 
     // 環境の設定に合わせた初期値は、提案ごとに変えられる
@@ -700,7 +706,7 @@ test("まとめて開始は、カードごとの worktree の選択を反映す�
         json: {
           name,
           directories: [root],
-          cosSettings: { limit: 1, worktree: true },
+          cosSettings: { limit: 1, worktree: true, events: true },
         },
       },
     });
@@ -765,7 +771,7 @@ test("worktree の基点を確認できなくても、原因を直せば再読�
         json: {
           name,
           directories: [root],
-          cosSettings: { limit: 1, worktree: true },
+          cosSettings: { limit: 1, worktree: true, events: true },
         },
       },
     });
@@ -1457,7 +1463,7 @@ test("タスクの状態の変更をCoSの会話に1件にまとめて記録し�
     chats.find((chat) => chat.id === `cos-${env.id}`)?.unreadToken,
   ).toBeUndefined();
   await page.reload();
-  const note = page.getByRole("region", { name: "タスクの状態の変更" });
+  const note = page.getByRole("region", { name: "タスクと担当の記録" });
   await expect(note).toHaveCount(1);
   await expect(note.getByRole("listitem")).toHaveText([
     "「記録されるタスク」 未着手 → 進行中（カンバン）",

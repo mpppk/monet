@@ -452,23 +452,23 @@ test("CoS の委任の設定を環境ごとに保存し、指定しない更新�
   const a = await client.environments.create({
     name: "a",
     directories: [repo],
-    cosSettings: { limit: 3, worktree: true },
+    cosSettings: { limit: 3, worktree: true, events: false },
   });
   const b = await client.environments.create({
     name: "b",
     directories: [docs],
   });
-  expect(a.cosSettings).toEqual({ limit: 3, worktree: true });
-  expect(b.cosSettings).toEqual({ limit: 1, worktree: false });
+  expect(a.cosSettings).toEqual({ limit: 3, worktree: true, events: false });
+  expect(b.cosSettings).toEqual({ limit: 1, worktree: false, events: true });
   await client.environments.update({ id: a.id, name: "改名" });
   await client.environments.update({
     id: b.id,
-    cosSettings: { limit: 2, worktree: false },
+    cosSettings: { limit: 2, worktree: false, events: true },
   });
   expect(
     (await client.environments.list()).map((e) => e.cosSettings).slice(-2),
   ).toEqual([
-    { limit: 3, worktree: true },
-    { limit: 2, worktree: false },
+    { limit: 3, worktree: true, events: false },
+    { limit: 2, worktree: false, events: true },
   ]);
 });
