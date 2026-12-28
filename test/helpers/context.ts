@@ -48,7 +48,6 @@ import {
   createCosToolGate,
 } from "../../src/task/cos-tools.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
-import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
   createRecommendationRepository,
   createRecommendationService,
@@ -57,13 +56,6 @@ import {
   createTaskDrafter,
   type PageContent,
 } from "../../src/task/task-draft.ts";
-import {
-  chatIsManager,
-  createTaskEventPublisherForDb,
-  createTaskEventService,
-  createTaskEventSettingsRepository,
-  listManagerChatIds,
-} from "../../src/task/task-events.ts";
 import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 import { createUsageRecorder } from "../../src/usage/recorder.ts";
@@ -166,21 +158,8 @@ export const createTestContext = (
     throw opened.error;
   }
   const chats = createChatRepository(opened.value.db);
-  // タスクの更新イベント（#313）
-  const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
-  let dispatchTaskEvents: ((chatId: string) => void) | undefined;
-  const publishTaskEvent = createTaskEventPublisherForDb(opened.value.db, {
-    settings: taskEventSettings.get,
-    queue: createQueueRepository(opened.value.db),
-    cwd: "/e2e",
-    onQueued: (chatId) => dispatchTaskEvents?.(chatId),
-  });
-  const writeTaskThreadNote = createTaskThreadNoteWriterForDb(opened.value.db);
   const tasks = createTaskRepository(opened.value.db, {
-    onProgressSaved: (before, after, origin) => {
-      publishTaskEvent(before, after, origin);
-      writeTaskThreadNote(before, after, origin);
-    },
+    onProgressSaved: createTaskThreadNoteWriterForDb(opened.value.db),
   });
   const environments = createEnvironmentRepository(opened.value.db);
   const wiki = createWikiRepository(opened.value.db);
@@ -306,10 +285,6 @@ export const createTestContext = (
         : {}),
     }),
     refuseTool: createCosToolGate(opened.value.db),
-    chatTools: createTaskManagerToolServers({
-      tasks,
-      isManagerChat: chatIsManager(opened.value.db),
-    }),
     wikiTools: createWikiToolServers({ wiki, tasks, history: wikiHistory }),
     onWikiBatchFinish: (batchId, messageId) =>
       wikiHistory.attachAnswer(batchId, messageId),
@@ -362,16 +337,6 @@ export const createTestContext = (
     registry,
     chatService,
     hold: createCosMessageHold(opened.value.db),
-  });
-  dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
-  const taskEvents = createTaskEventService({
-    settings: taskEventSettings,
-    // 有効にしたら、送り終えていない予約を送る
-    onEnabled: () => {
-      const ids = listManagerChatIds(opened.value.db)();
-      if (Result.isSuccess(ids))
-        for (const id of ids.value) dispatchTaskEvents?.(id);
-    },
   });
   const preferences = createPreferencesRepository(opened.value.db);
   const tags = createTagRepository(opened.value.db);
@@ -486,7 +451,6 @@ export const createTestContext = (
             linkLabelJobs.push(labelLink(link));
           },
         }),
-    taskEvents,
     presence,
     wikiHistory,
     chatService,

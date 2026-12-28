@@ -112,6 +112,9 @@ export const isThreadNoteMessage = (message: {
 const stripTags = (text: string): string =>
   text.replace(/<\/?thread-note[^>]*>/gi, "");
 
+/** AI に渡す出来事の件数の上限。長く開いていない CoS などで、次の質問の入力が際限なく増えないようにする。 */
+const MAX_ENTRIES_FOR_AI = 50;
+
 /** 記録の本文（履歴引き継ぎや次ターンの背景情報に使う中身）。 */
 export const threadNoteSummary = (data: ThreadNoteData): string => {
   const lines: string[] = [];
@@ -127,7 +130,10 @@ export const threadNoteSummary = (data: ThreadNoteData): string => {
   } else if (data.title !== undefined && data.title.trim() !== "") {
     lines.push(stripTags(data.title.trim()));
   }
-  for (const { text, taskId, chatId } of data.entries ?? []) {
+  const entries = data.entries ?? [];
+  const omitted = entries.length - MAX_ENTRIES_FOR_AI;
+  if (omitted > 0) lines.push(`- （これより古い ${omitted} 件は省略）`);
+  for (const { text, taskId, chatId } of entries.slice(-MAX_ENTRIES_FOR_AI)) {
     const ids = [
       ...(taskId === undefined ? [] : [`task_id: ${taskId}`]),
       ...(chatId === undefined ? [] : [`chat_id: ${chatId}`]),

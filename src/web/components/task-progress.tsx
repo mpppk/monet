@@ -265,7 +265,6 @@ export const TaskProgress = ({
         setStatusError("状態を保存できませんでした。");
         return;
       }
-      // monet がすぐ保存する。タスク管理スレッドへは、保存したあとに更新イベントを送る（#391）
       setSaveState("saving");
       await api.tasks.updateProgress({
         id: task.id,

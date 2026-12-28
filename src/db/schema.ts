@@ -16,7 +16,7 @@ import {
 } from "../routine/schedule.ts";
 import { TASK_PRIORITIES } from "../task/priority.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget } from "../task/snooze.ts";
-import type { TaskEventSource } from "../task/task-events.ts";
+import type { TaskUpdateSource } from "../task/update-origin.ts";
 import type { SectionState } from "../wiki/sections.ts";
 
 /** 会話のコンテキストの使用量（#245）。getContextUsage({ detail: "summary" }) の答えから、表示に使う部分。 */
@@ -148,7 +148,7 @@ export type TaskWikiMode = (typeof TASK_WIKI_MODES)[number];
 
 /** タスクの欄を最後に書いた経路・名前・日時・変更元の会話（#851）。 */
 export type TaskFieldEdit = {
-  source: TaskEventSource;
+  source: TaskUpdateSource;
   edited_by: string | null;
   edited_at: string;
   /** 会話のツール（source: "chat"）から更新したときの会話 ID。 */
@@ -319,7 +319,7 @@ export const chats = sqliteTable(
      */
     contextUsage: text("context_usage", { mode: "json" }).$type<ContextUsage>(),
     /**
-     * タスク管理スレッドなら、管理するタスク（#391）。タスクごとに 1 本で、タスクの更新イベントを受け取る。
+     * 廃止した以前のタスク管理スレッド（#391）なら、管理していたタスク。新しくは作らない（#1243）。
      * 通常のスレッドの一覧には出さず、タスクの概要から開く。タスクを消すと null（通常のスレッドに戻る）。
      */
     managesTaskId: text("manages_task_id").references(() => tasks.id, {

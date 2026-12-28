@@ -42,7 +42,7 @@ import {
   taskUpdateFields,
 } from "./inputs.ts";
 import { SNOOZE_TARGETS, type SnoozeTarget, toOffsetIso } from "./snooze.ts";
-import type { TaskUpdateOrigin } from "./task-events.ts";
+import type { TaskUpdateOrigin } from "./update-origin.ts";
 
 /** ツールの入力が使えないとき。message はそのまま Claude に返す。 */
 export class TaskToolInputError extends ErrorFactory({
@@ -218,7 +218,7 @@ const changeLines = (before: TaskRow, after: TaskRow): string[] => {
 export const createTaskToolHandlers = (
   deps: Deps,
   taskId: string,
-  /** 更新の出どころ（タスクの更新イベントに載せる。#313）。既定は会話のツール。 */
+  /** 更新の出どころ（会話への記録に使う。#1243）。既定は会話のツール。 */
   origin: TaskUpdateOrigin = { source: "chat" },
 ) => {
   const { tasks, recordChange } = deps;

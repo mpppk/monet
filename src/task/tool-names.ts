@@ -155,21 +155,10 @@ export const taskToolLabel = (name: string): string | undefined => {
 };
 
 /**
- * タスク管理スレッドだけに渡す、任意のタスクの進捗を読み書きするツールのサーバの名前（#372）。
- * ツール名は `mcp__task_manager__<ツール>` になる。
+ * 廃止したタスク管理スレッドだけに渡していたツール（#372。#1243 で廃止）。
+ * これまでの履歴に残る呼び出しを、名前で表示するためだけに残す。
  */
-export const TASK_MANAGER_MCP_SERVER_NAME = "task_manager";
-
-const managerToolName = (name: string) =>
-  `mcp__${TASK_MANAGER_MCP_SERVER_NAME}__${name}`;
-
-/** タスク管理スレッドのツールの名前（#372）。 */
-export const TASK_MANAGER_TOOL_NAMES = {
-  getTask: managerToolName("get_task"),
-  updateTask: managerToolName("update_task"),
+const TASK_MANAGER_TOOL_NAMES = {
+  getTask: "mcp__task_manager__get_task",
+  updateTask: "mcp__task_manager__update_task",
 } as const;
-
-/** タスク管理スレッドのツールのうち、承認なしで使える読むだけのツール。 */
-export const TASK_MANAGER_READ_TOOL_NAMES: readonly string[] = [
-  TASK_MANAGER_TOOL_NAMES.getTask,
-];
