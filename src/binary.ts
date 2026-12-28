@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { Result } from "@praha/byethrow";
+import { syncChrome } from "./chrome-install.ts";
 import { handleCliError } from "./errors/index.ts";
 
 const COMMAND_NAME = "monet";
@@ -10,6 +12,9 @@ if (args.length > 0 && !pwa && !nativeServer) {
   const { runCliOrThrow } = await import("./cli.ts");
   await runCliOrThrow(args, COMMAND_NAME).catch(handleCliError);
 } else {
+  const synced = syncChrome("startup");
+  if (Result.isFailure(synced)) console.warn(synced.error.message);
+  else if (synced.value) console.log(synced.value);
   const { serve } = await import("./serve.ts");
   const { loadRuntimeConfig } = await import("./runtime-config.ts");
   const config = loadRuntimeConfig(process.env, pwa);
