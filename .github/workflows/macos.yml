@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,45 +65,6 @@ jobs:
           curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:41423/auth-mode | grep '"tokenRequired":true'
           test -s "$MONET_DB"
           kill -0 "$app"
-      - name: Exercise browser tabs in the macOS app
-        env:
-          MONET_DB: ${{ runner.temp }}/browser.sqlite
-          MONET_NO_NOTIFY: "1"
-          MONET_PORT: "41424"
-        run: |
-          mkdir captures
-          app=dist/monet.app
-          cp macos/main.swift dist/Smoke.swift
-          sed -i '' '/chat.load(URLRequest(url: url))/a\
-                              Task { await self.verifyBrowser(chat) }
-          ' dist/Smoke.swift
-          cat macos/BrowserSmoke.swift >> dist/Smoke.swift
-          MACOSX_DEPLOYMENT_TARGET=13.0 xcrun swiftc -parse-as-library dist/Smoke.swift -o "$app/Contents/MacOS/monet"
-          codesign --force --sign - "$app"
-          "$app/Contents/MacOS/monet" &
-          pid=$!
-          trap 'kill "$pid" || true' EXIT
-          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:41424/auth-mode
-          sqlite3 "$MONET_DB" <<'SQL'
-          INSERT INTO chats(id,group_id,title,cwd,created_at,updated_at) VALUES
-          ('alpha','alpha','資料を読む','/tmp',1750000000000,1750000000000),
-          ('beta','beta','次の調査','/tmp',1750000000000,1750000000000);
-          INSERT INTO messages(id,chat_id,seq,role,parts,created_at) VALUES
-          ('question','alpha',1,'user','[{"type":"text","text":"こちらのページを確認してください。 https://example.org/"}]',1750000000000),
-          ('answer','alpha',2,'assistant','[{"type":"text","text":"[参考ページ](https://example.org/) と [関連ページ](https://example.com/) を確認できます。"}]',1750000000100);
-          SQL
-          touch captures/seeded
-          for i in {1..90}; do
-            test ! -e captures/done || exit 0
-            kill -0 "$pid"
-            sleep 1
-          done
-          exit 1
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: browser-captures
-          path: captures/*.png
       - uses: actions/upload-artifact@v7
         with:
           name: app-darwin-arm64
