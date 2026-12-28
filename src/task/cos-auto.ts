@@ -18,6 +18,7 @@ import {
 import {
   AUTO_KEY_PREFIX,
   autoConfig,
+  type CosSettings,
   readAuto,
   saveAuto,
 } from "./cos-auto-entries.ts";
@@ -27,15 +28,16 @@ import {
   sourceOf,
   startBlocker,
 } from "./cos-delegations.ts";
+import { plannedWorktree } from "./git-worktree.ts";
 
 export const autoChange = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("limit"), limit: z.number().int().min(1).max(4) }),
   z.object({ kind: z.literal("stop") }),
   z.object({ kind: z.literal("remove"), requestId: z.string().uuid() }),
   z.object({
     kind: z.literal("add"),
     requestId: z.string().uuid(),
     after: z.string().min(1).nullable(),
+    worktree: z.boolean().default(false),
     /** 画面で確認した提案の版。 */
     revision: z.number().int().nonnegative().default(0),
   }),
@@ -66,6 +68,18 @@ export function createCosAuto(
   limits: RateLimitRepository,
   cwd: string,
 ) {
+  // worktree を作っている依頼 ID と環境。同時実行数に数え、二重に作らない。
+  const creating = new Map<string, string>();
+  function settings(env: string): CosSettings {
+    const { limit, worktree } = readAuto(db, env);
+    return { limit, worktree };
+  }
+  function saveSettings(env: string, value: CosSettings) {
+    db.transaction(
+      (tx) => saveAuto(tx, env, { ...readAuto(tx, env), ...value }),
+      { behavior: "immediate" },
+    );
+  }
   function pending(env: string) {
     return db
       .select()
@@ -103,7 +117,6 @@ export function createCosAuto(
           rows.some((j) => j.id === e.id),
         );
         if (change.kind === "stop") value.entries = [];
-        else if (change.kind === "limit") value.limit = change.limit;
         else {
           if (change.kind === "add") {
             const blocked = startBlocker(
@@ -130,15 +143,24 @@ export function createCosAuto(
                   !list.some((t) => t.id === change.after)))
             )
               return false;
-            const { selectedAfter, ...proposal } = row.proposal;
+            const { selectedAfter, selectedWorktree, ...proposal } =
+              row.proposal;
             const { revision } = proposal;
             value.entries.push({
               id: row.id,
               after: change.after,
               revision: revisionOf(row.proposal),
+              // 既存の担当は今の作業場所のまま続け、作成済みの worktree はそのまま使う
+              worktree:
+                !proposal.chat_id &&
+                (change.worktree === true || !!proposal.workspace),
             });
             // 利用者が確認して登録し直したので、解除の案内は片付ける
-            if (revision?.autoReleased || selectedAfter !== undefined)
+            if (
+              revision?.autoReleased ||
+              selectedAfter !== undefined ||
+              selectedWorktree !== undefined
+            )
               tx.update(jobs)
                 .set({
                   proposal: {
@@ -161,14 +183,16 @@ export function createCosAuto(
   function status(source: string) {
     const env = sourceOf(db, source);
     if (!env) return null;
-    const { limit, entries } = readAuto(db, env);
+    const { limit, worktree, entries } = readAuto(db, env);
     const list = candidates(env);
     const selected = (entries.length ? pending(env) : []).flatMap((row) => {
       // 登録のあとで内容が変わった提案は、待機中として扱わない
       const entry = entries.find(
         (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
       );
-      return entry ? [{ row, after: entry.after }] : [];
+      return entry
+        ? [{ row, after: entry.after, worktree: entry.worktree }]
+        : [];
     });
     const root =
       db.select().from(environments).where(eq(environments.id, env)).get()
@@ -237,8 +261,9 @@ export function createCosAuto(
       seen.delete(id);
       return blocked(id, true);
     }
-    function reason({ row, after }: (typeof selected)[number]) {
-      if (row.error) return "開始失敗。手動で再試行してください";
+    function reason({ row, after, worktree }: (typeof selected)[number]) {
+      if (row.error)
+        return "開始失敗。自動委任を解除すると、手動で再試行できます";
       if (after) {
         const error = unmet(after, row.taskId);
         if (error) return error;
@@ -278,9 +303,15 @@ export function createCosAuto(
         )
       )
         return "利用枠が不足しています";
-      if (active.filter((c) => c.env === env).length >= limit)
+      const others = [...creating].filter(
+        ([id, e]) => e === env && id !== row.id,
+      ).length;
+      if (active.filter((c) => c.env === env).length + others >= limit)
         return "同時実行の上限に達しています";
-      const path = target?.cwd ?? row.proposal.workspace?.path ?? root;
+      const path =
+        target?.cwd ??
+        row.proposal.workspace?.path ??
+        (worktree ? plannedWorktree(root, row.id) : root);
       if (active.some((c) => overlaps(c.cwd, path)))
         return "作業場所が重なるため待機中";
       return null;
@@ -288,6 +319,8 @@ export function createCosAuto(
     const waiting = selected.map((item) => ({
       id: item.row.id,
       after: item.after,
+      worktree: item.worktree,
+      creating: creating.has(item.row.id),
       reason: reason(item),
     }));
     // 手動で開始する提案でも、同じ判定で前提が未完了だと示せるようにする
@@ -296,10 +329,12 @@ export function createCosAuto(
       name,
       unmet: unmet(id, null),
     }));
-    return { limit, choices, waiting };
+    return { worktree, choices, waiting };
   }
   // 同一の依頼IDについて、設定変更・前提の再確認と送信を act の書き込みロックで直列化する。
-  function poll() {
+  // worktree を使う依頼は、作成のあとに条件をもう一度確かめ、保存と送信をまとめて行う。
+  function poll(): Promise<unknown> {
+    const started: Promise<void>[] = [];
     const settings = db
       .select()
       .from(appState)
@@ -313,14 +348,46 @@ export function createCosAuto(
       );
       for (const job of pending(key.slice(AUTO_KEY_PREFIX.length))) {
         const revision = revisions.get(job.id);
-        if (job.error || revision === undefined) continue;
-        const ready = () =>
+        if (job.error || revision === undefined || creating.has(job.id))
+          continue;
+        const ready = (worktree: boolean) =>
           status(job.sourceId)?.waiting.some(
-            (w) => w.id === job.id && !w.reason,
+            (w) => w.id === job.id && !w.reason && w.worktree === worktree,
           ) === true;
-        if (ready()) service.act(job.sourceId, job.id, false, revision, ready);
+        const start = (worktree: boolean) =>
+          service.act(job.sourceId, job.id, false, revision, () =>
+            ready(worktree),
+          );
+        if (ready(false)) start(false);
+        else if (ready(true)) {
+          if (job.proposal.workspace) start(true);
+          else {
+            creating.set(job.id, job.environmentId);
+            started.push(
+              startInWorktree(job.sourceId, job.id, revision, () =>
+                ready(true),
+              ),
+            );
+          }
+        }
       }
     }
+    return Promise.all(started);
   }
-  return { configure, status, poll };
+  async function startInWorktree(
+    sourceId: string,
+    id: string,
+    revision: number,
+    ready: () => boolean,
+  ) {
+    try {
+      const prepared = await service.prepareLatest(sourceId, id);
+      service.act(sourceId, id, false, revision, ready, prepared);
+    } catch (error) {
+      console.warn("自動委任を開始できませんでした", error);
+    } finally {
+      creating.delete(id);
+    }
+  }
+  return { configure, settings, saveSettings, status, poll };
 }
