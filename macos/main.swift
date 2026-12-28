@@ -51,6 +51,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
         NSApp.mainMenu = menu
+        let services = NSMenu()
+        app.addItem(withTitle: "サービス", action: nil, keyEquivalent: "").submenu = services
+        NSApp.servicesMenu = services
+        NSApp.servicesProvider = self
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.title = "monet"
         let actions = NSMenu()
@@ -204,6 +208,16 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var hotKey: EventHotKeyRef?
     private var previousApp: NSRunningApplication?
     private var restoreHidden = false
+
+    @objc func receiveSelection(_ pasteboard: NSPasteboard, userData: String?,
+                                error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        guard let value = pasteboard.string(forType: .string),
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error.pointee = "テキストを選択してください。"
+            return
+        }
+        presentQuick(["kind": "quick", "selection": value])
+    }
 
     @objc func quick() {
         presentQuick(["kind": "quick"])
