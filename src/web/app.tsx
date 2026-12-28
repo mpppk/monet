@@ -116,7 +116,7 @@ import {
   pruneChatDrafts,
   taskDraftKey,
 } from "./lib/composer-drafts.ts";
-import { copyLink, desktop, parseLink } from "./lib/desktop.ts";
+import { activityRows, copyLink, desktop, parseLink } from "./lib/desktop.ts";
 import { focusExternalLink } from "./lib/external-link.ts";
 import {
   GitHubStatusContext,
@@ -143,6 +143,7 @@ import {
 } from "./lib/notify.ts";
 import type { ApiClient } from "./lib/orpc.ts";
 import { usePresenceReport } from "./lib/presence.ts";
+import { describeRateLimit } from "./lib/rate-limit.ts";
 import {
   loadRecentThreads,
   pruneRecentThreads,
@@ -1252,7 +1253,43 @@ export const App = ({ api }: { api: ApiClient }) => {
   const unreadChatIds = new Set(
     chats.filter((chat) => chat.unreadToken).map((chat) => chat.id),
   );
-  const visibleKey = JSON.stringify(openChatIds);
+  const [foreground, setForeground] = useState(() => document.hasFocus());
+  const [limits, setLimits] = useState<string[]>([]);
+  useEffect(() => {
+    if (!desktop) return;
+    const update = () => setForeground(document.hasFocus() && !document.hidden);
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    const refresh = () =>
+      void api.limits
+        .get({ agent: "claude-code" })
+        .then((snapshot) =>
+          setLimits(
+            snapshot
+              ? describeRateLimit(snapshot, Date.now()).details.slice(0, -1)
+              : [],
+          ),
+        )
+        .catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+    };
+  }, [api]);
+  const visibleKey = JSON.stringify(desktop && !foreground ? [] : openChatIds);
+  useEffect(() => {
+    if (desktop && chatsLoaded)
+      desktop.postMessage({
+        kind: "activity",
+        rows: activityRows(chats, JSON.parse(visibleKey)),
+        limits,
+      });
+  }, [chats, chatsLoaded, visibleKey, limits]);
   const reading = useRef(new Set<string>());
   useEffect(() => {
     const visible = new Set<string>(JSON.parse(visibleKey));
