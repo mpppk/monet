@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "monet",
-  "version": "0.69.0",
+  "version": "0.70.0",
   "description": "閲覧中のページを端末上の monet で引用・質問し、関連するタスクやノートを探してタブを整理します。",
   "icons": {
     "16": "icon-16.png",
