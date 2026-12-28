@@ -968,6 +968,7 @@ test("タグを作ってタスクに自動・手動で割り当て、左ペイ�
       .locator(":scope > ul > li[data-task-pinned]"),
   ).toContainText("ログインの障害調査");
   await expect(treeTags).toHaveCount(0);
+  await expect.poll(() => currentGrouping(page)).toBe("tag");
   await page.reload();
   await expect(group("性能改善")).toContainText("検索の性能改善");
   await openFilterForm(page);
@@ -1642,6 +1643,14 @@ const setGrouping = async (
 /** 適用中のまとめ方（DB に保存した絞り込みの状態から読む。#537）。 */
 const currentGrouping = async (page: Page) =>
   (await storedFilter(page))?.grouping ?? "environment";
+
+const waitForSavedFilter = async (page: Page, name: string) => {
+  await expect
+    .poll(async () =>
+      (await storedFilter(page))?.saved.map((item) => item.name),
+    )
+    .toContain(name);
+};
 
 /** 絞り込み（#256）に条件を足す。button は「条件を追加」か「グループに条件を追加」。 */
 const addFilterRule = async (
@@ -4603,6 +4612,7 @@ test("カンバンの保存に失敗したら元の列に戻し、左パネル�
   await expect(column(page, "完了")).toContainText("カンバンC");
   // フラット表示でも効く。リロードしても保つ
   await setGrouping(page, "まとめない");
+  await expect.poll(() => currentGrouping(page)).toBe("none");
   await page.reload();
   await expect(taskRow(page, "カンバンA")).toBeVisible();
   await expect(taskRow(page, "カンバンC")).toHaveCount(0);
@@ -4813,6 +4823,7 @@ test("タスクの開始日時を設定・解除でき、開始日時の順に�
     .fill(`今日の予定-${suffix}`);
   await filter.getByRole("button", { name: "保存", exact: true }).click();
   await page.keyboard.press("Escape");
+  await waitForSavedFilter(page, `今日の予定-${suffix}`);
   await page.reload();
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await expect(ours).toHaveCount(2);
@@ -8465,8 +8476,8 @@ test("環境のタスクは Wiki を共有し、サイドバーで環境ごと�
         .filter({ has: rowMatching(page, `「${name}」の概要を開く`) }),
     ).toHaveCount(1);
   }
-  await page.reload();
   await expect.poll(() => currentGrouping(page)).toBe("none");
+  await page.reload();
   await expect(taskRow(page, "共有先")).toBeVisible();
   await setGrouping(page, "環境ごと");
   await expect(taskNames("共有元")).toHaveText(["共有元", "共有先"]);
@@ -8477,6 +8488,7 @@ test("環境のタスクは Wiki を共有し、サイドバーで環境ごと�
   );
   await sharedToggle.click();
   await expect(taskRow(page, "共有先")).toHaveCount(0);
+  await expect.poll(() => currentGrouping(page)).toBe("environment");
   await page.reload();
   await expect(sharedToggle).toHaveAttribute("aria-expanded", "false");
   await sharedToggle.click();
@@ -9867,6 +9879,7 @@ test("ルーティンのスレッドだけを左ペインから隠し、保存�
     .getByRole("textbox", { name: "絞り込みの名前" })
     .fill("手動のみ");
   await filter.getByRole("button", { name: "保存", exact: true }).click();
+  await waitForSavedFilter(page, "手動のみ");
   await page.reload();
   await openFilterForm(page);
   await expect(filter).toContainText("所属元 ≠ ルーティン");
@@ -9915,6 +9928,10 @@ test("所属元で未所属を除外し、再読み込みとリセット後の�
   const filter = page.getByRole("dialog", { name: "絞り込み" });
   await addFilterRule(filter, "所属元", "未所属", "≠");
   await expect(row).toHaveCount(0);
+  // 一覧には即時反映される。条件の追加・変更の途中ではなく、最後の値が DB に残るまで待つ。
+  await expect
+    .poll(async () => (await storedFilter(page))?.current.rules)
+    .toMatchObject([{ field: "origin", operator: "!=", value: "unassigned" }]);
   await page.reload();
   await openFilterForm(page);
   await expect(filter).toContainText("所属元 ≠ 未所属");
@@ -10035,6 +10052,9 @@ test("コマンドパレットから、左ペインの保存済みの絞り込�
   await expect(unassigned).toHaveCount(1);
 
   // 再読み込みしても、フィルタパネルで選んだときと同じように残る
+  await expect
+    .poll(async () => (await storedFilter(page))?.appliedId)
+    .toBe("newest");
   await page.reload();
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await expect(filterButton).toHaveAccessibleName(
@@ -10160,6 +10180,9 @@ test("フィルタパネルは編集フォームの開閉状態を覚え、折�
     await expect(filter).toHaveCount(0);
     await filterButton.click();
     await expect(toggle).toHaveAttribute("aria-expanded", String(expanded));
+    await expect
+      .poll(async () => (await storedFilter(page))?.saved[0]?.sort)
+      .toBe("created_newest");
     await page.reload();
     await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
     await filterButton.click();
@@ -10294,6 +10317,9 @@ test("まとめ方はフィルタの設定に含めて保存・復元し、コ�
   await saved.selectOption({ label: "条件なし" });
   await expect(grouping).toHaveValue("environment");
   await page.keyboard.press("Escape");
+  await expect
+    .poll(() => storedFilter(page))
+    .toMatchObject({ grouping: "environment", saved: [{ grouping: "none" }] });
   await page.reload();
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await page.keyboard.press("ControlOrMeta+K");
@@ -10381,6 +10407,7 @@ test("フィルタの「いずれかを含む」で値を複数選んで 1 行�
     .fill("進行中のもの");
   await filter.getByRole("button", { name: "保存", exact: true }).click();
   await page.keyboard.press("Escape");
+  await waitForSavedFilter(page, "進行中のもの");
   await page.reload();
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
   await expectShown(["複数A未着手", "複数C要確認"]);
@@ -10692,6 +10719,7 @@ test("左ペインを環境・スレッドの状態・アーカイブで AND／O
   await summary.expect("アーカイブなし");
 
   // 再読み込みしても、保存した絞り込みと最後に適用した条件を戻す
+  await waitForSavedFilter(page, "アーカイブなし");
   await page.reload();
   await summary.expect("アーカイブなし");
   await openFilterForm(page);
