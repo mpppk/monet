@@ -11,7 +11,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                           backing: .buffered, defer: false)
     let split = NSSplitView()
     let panel = NSStackView()
-    let browser = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let browser: WKWebView = {
+        let config = WKWebViewConfiguration()
+        // Slack などが対応ブラウザを判定できるよう、外部ページ用の WebView に
+        // Safari のバージョンと、Safari が UA で固定している製品トークンを付ける。
+        if let safari = Bundle(path: "/Applications/Safari.app"),
+           let version = safari.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           !version.isEmpty {
+            config.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
+        }
+        return WKWebView(frame: .zero, configuration: config)
+    }()
     let address = NSTextField(labelWithString: "")
     private var statusItem: NSStatusItem?
     private var activeCount = 0
