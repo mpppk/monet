@@ -6,6 +6,10 @@ import type { Delegation } from "../lib/conversation-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
 import { useColumnDocument } from "./column-window.tsx";
+import {
+  ProposalChanges,
+  WithdrawnProposals,
+} from "./cos-proposal-changes.tsx";
 import { Button } from "./ui/button.tsx";
 
 type Base = NonNullable<Parameters<ApiClient["cos"]["act"]>[0]["base"]>;
@@ -30,6 +34,9 @@ export function CosActions({
 }) {
   const owner = useColumnDocument() ?? document;
   const [rows, setRows] = useState<Rows>([]);
+  const [withdrawn, setWithdrawn] = useState<
+    Awaited<ReturnType<ApiClient["cos"]["withdrawn"]>>
+  >([]);
   const [loaded, setLoaded] = useState(false);
   const [auto, setAuto] =
     useState<Awaited<ReturnType<ApiClient["cos"]["automatic"]>>>(null);
@@ -100,12 +107,14 @@ export function CosActions({
   const refresh = useCallback(async () => {
     const key = ++version.current;
     try {
-      const [data, settings] = await Promise.all([
+      const [data, settings, removed] = await Promise.all([
         api.cos.list({ id: chatId }),
         api.cos.automatic({ id: chatId }),
+        api.cos.withdrawn({ id: chatId }),
       ]);
       if (key !== version.current) return;
       setRows(data);
+      setWithdrawn(removed);
       setLoaded(true);
       setAuto(settings);
       onDelegations?.(
@@ -155,30 +164,37 @@ export function CosActions({
     shown.current = activity;
     notifyChatUpdated(chatId);
   }, [loaded, busy, activity, chatId]);
+  // 書き換えで既存スレッドへの依頼になったら、前に選んだ worktree は使わない
+  const usesWorktree = (row: Rows[number]) =>
+    row.id in bases && !row.proposal.workspace && !row.proposal.chat_id;
   const act = async (items: Rows, dismiss = false) => {
     setRunning(true);
     setError("");
     try {
       if (
         !dismiss &&
-        items.some((row) => bases[row.id] === null && !row.proposal.workspace)
+        items.some((row) => usesWorktree(row) && bases[row.id] === null)
       ) {
         setError("worktree の基点を確認できないため開始しませんでした。");
         return;
       }
+      const errors: string[] = [];
       for (const row of items) {
-        const base = bases[row.id];
+        const base = usesWorktree(row) ? bases[row.id] : undefined;
         const result = await api.cos.act({
           id: chatId,
           requestId: row.id,
           dismiss,
-          ...(base && !row.proposal.workspace ? { base } : {}),
+          // 画面に出ている版。違う内容になっていたら、サーバが送信を断る
+          revision: row.revision,
+          ...(base ? { base } : {}),
         });
         if (result.error)
-          setError(
-            `${row.proposal.title}を開始できませんでした。${result.error}`,
+          errors.push(
+            `${row.proposal.title}を${dismiss ? "見送りに" : "開始"}できませんでした。${result.error}`,
           );
       }
+      setError(errors.join("\n"));
     } catch {
       setError("通信に失敗しました。送信状況を確認してください。");
     } finally {
@@ -194,8 +210,9 @@ export function CosActions({
     setRunning(true);
     setError("");
     try {
-      if (!(await api.cos.configure({ id: chatId, change })))
-        setError("対象の提案と前提タスクを確認してください。");
+      const result = await api.cos.configure({ id: chatId, change });
+      if (result !== true)
+        setError(result || "対象の提案と前提タスクを確認してください。");
       await refresh();
     } catch {
       setError("自動委任の設定を更新できませんでした。");
@@ -203,18 +220,35 @@ export function CosActions({
       setRunning(false);
     }
   };
+  const restore = async (id: string) => {
+    setRunning(true);
+    setError("");
+    try {
+      if (!(await api.cos.restore({ id: chatId, requestId: id })))
+        setError("この提案は元に戻せません。最新の表示を確認してください。");
+    } catch {
+      setError("提案を元に戻せませんでした。");
+    } finally {
+      await refresh();
+      notifyChatUpdated(chatId);
+      setRunning(false);
+    }
+  };
   const waiting = (id: string) => auto?.waiting.find((w) => w.id === id);
-  if (!rows.length && !error) return null;
+  if (!rows.length && !withdrawn.length && !error) return null;
   // 前の依頼で保留した作業を、新しい依頼と一緒に送らない。
   const pending = rows.filter(
     (row) =>
       !row.chatId && !waiting(row.id) && row.questionId === rows[0]?.questionId,
   );
+  // 書き換えで前提タスクの初期値が変わったら、前の初期値から選び直した値は使わない
+  const afterKey = (row: Rows[number]) =>
+    `${row.id}:${row.proposal.after_task_id ?? ""}`;
   // 利用者が選び直すまでは、提案に付いた前提タスクを表示する。
   const prerequisite = (row: Rows[number]) => {
     const registered = waiting(row.id);
     if (registered) return registered.after ?? "";
-    return after[row.id] ?? row.proposal.after_task_id ?? "";
+    return after[afterKey(row)] ?? row.proposal.after_task_id ?? "";
   };
   const choice = (id: string) => auto?.choices.find((t) => t.id === id);
   const unmet = (row: Rows[number]) => {
@@ -223,7 +257,7 @@ export function CosActions({
     const task = choice(id);
     return task ? task.unmet : "前提タスクが見つかりません。選び直してください";
   };
-  const automatable = (row: Rows[number]) => !row.error && !(row.id in bases);
+  const automatable = (row: Rows[number]) => !row.error && !usesWorktree(row);
   const ready = pending.filter((row) => !unmet(row));
   // 同じ担当への追加指示では、最新の依頼にだけ現在の結果を表示する。
   const latest = rows.filter(
@@ -417,6 +451,7 @@ export function CosActions({
           >
             <X />
           </Button>
+          <ProposalChanges row={row} waiting={!!waiting(row.id)} />
           {auto && !row.chatId && (
             <div className="flex w-full flex-wrap items-center gap-2 text-xs">
               {waiting(row.id) ? (
@@ -438,7 +473,7 @@ export function CosActions({
               ) : (
                 <>
                   {(automatable(row) ||
-                    row.id in after ||
+                    afterKey(row) in after ||
                     row.proposal.after_task_id) && (
                     <label>
                       前提タスク{" "}
@@ -446,7 +481,10 @@ export function CosActions({
                         className="max-w-52"
                         value={prerequisite(row)}
                         onChange={(e) =>
-                          setAfter({ ...after, [row.id]: e.target.value })
+                          setAfter({
+                            ...after,
+                            [afterKey(row)]: e.target.value,
+                          })
                         }
                       >
                         <option value="">なし</option>
@@ -478,6 +516,7 @@ export function CosActions({
                           kind: "add",
                           requestId: row.id,
                           after: prerequisite(row) || null,
+                          revision: row.revision,
                         })
                       }
                     >
@@ -534,8 +573,13 @@ export function CosActions({
           )}
         </div>
       ))}
+      <WithdrawnProposals
+        items={withdrawn}
+        disabled={running}
+        onRestore={(id) => void restore(id)}
+      />
       {error && (
-        <div role="alert" className="text-destructive">
+        <div role="alert" className="whitespace-pre-wrap text-destructive">
           {error}
         </div>
       )}

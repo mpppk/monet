@@ -15,7 +15,18 @@ import {
   taskChecklistItems,
   tasks,
 } from "../db/schema.ts";
-import { type createCosDelegations, sourceOf } from "./cos-delegations.ts";
+import {
+  AUTO_KEY_PREFIX,
+  autoConfig,
+  readAuto,
+  saveAuto,
+} from "./cos-auto-entries.ts";
+import {
+  type createCosDelegations,
+  revisionOf,
+  sourceOf,
+  startBlocker,
+} from "./cos-delegations.ts";
 
 export const autoChange = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("limit"), limit: z.number().int().min(1).max(4) }),
@@ -25,13 +36,10 @@ export const autoChange = z.discriminatedUnion("kind", [
     kind: z.literal("add"),
     requestId: z.string().uuid(),
     after: z.string().min(1).nullable(),
+    /** 画面で確認した提案の版。 */
+    revision: z.number().int().nonnegative().default(0),
   }),
 ]);
-const keyOf = (env: string) => "cos-auto:" + env;
-const config = z.object({
-  limit: z.number().int().min(1).max(4),
-  entries: z.array(z.object({ id: z.string(), after: z.string().nullable() })),
-});
 function directory(path: string) {
   try {
     return realpathSync(path);
@@ -58,16 +66,6 @@ export function createCosAuto(
   limits: RateLimitRepository,
   cwd: string,
 ) {
-  function read(env: string) {
-    const saved = config.safeParse(
-      db
-        .select()
-        .from(appState)
-        .where(eq(appState.key, keyOf(env)))
-        .get()?.value,
-    );
-    return saved.success ? saved.data : { limit: 1, entries: [] };
-  }
   function pending(env: string) {
     return db
       .select()
@@ -90,13 +88,16 @@ export function createCosAuto(
       .where(and(eq(tasks.environmentId, env), isNull(tasks.archivedAt)))
       .all();
   }
-  function configure(source: string, change: z.infer<typeof autoChange>) {
+  /** 登録できなければ false か、利用者に見せる理由を返す。 */
+  function configure(
+    source: string,
+    change: z.input<typeof autoChange>,
+  ): boolean | string {
     return db.transaction(
       (tx) => {
         const env = sourceOf(tx, source);
         if (!env) return false;
-        const key = keyOf(env),
-          value = read(env),
+        const value = readAuto(tx, env),
           rows = pending(env);
         value.entries = value.entries.filter((e) =>
           rows.some((j) => j.id === e.id),
@@ -104,6 +105,16 @@ export function createCosAuto(
         if (change.kind === "stop") value.entries = [];
         else if (change.kind === "limit") value.limit = change.limit;
         else {
+          if (change.kind === "add") {
+            const blocked = startBlocker(
+              tx,
+              source,
+              change.requestId,
+              change.revision ?? 0,
+              "自動委任に登録",
+            );
+            if (blocked) return blocked;
+          }
           const row = rows.find(
             (j) => j.id === change.requestId && j.sourceId === source,
           );
@@ -117,14 +128,26 @@ export function createCosAuto(
               (change.after && !list.some((t) => t.id === change.after))
             )
               return false;
-            value.entries.push({ id: row.id, after: change.after });
+            const { revision } = row.proposal;
+            value.entries.push({
+              id: row.id,
+              after: change.after,
+              revision: revisionOf(row.proposal),
+            });
+            // 利用者が確認して登録し直したので、解除の案内は片付ける
+            if (revision?.autoReleased)
+              tx.update(jobs)
+                .set({
+                  proposal: {
+                    ...row.proposal,
+                    revision: { ...revision, autoReleased: false },
+                  },
+                })
+                .where(eq(jobs.id, row.id))
+                .run();
           }
         }
-        const record = { key, value, updatedAt: new Date() };
-        tx.insert(appState)
-          .values(record)
-          .onConflictDoUpdate({ target: appState.key, set: record })
-          .run();
+        saveAuto(tx, env, value);
         return true;
       },
       { behavior: "immediate" },
@@ -133,10 +156,13 @@ export function createCosAuto(
   function status(source: string) {
     const env = sourceOf(db, source);
     if (!env) return null;
-    const { limit, entries } = read(env);
+    const { limit, entries } = readAuto(db, env);
     const list = candidates(env);
     const selected = (entries.length ? pending(env) : []).flatMap((row) => {
-      const entry = entries.find((e) => e.id === row.id);
+      // 登録のあとで内容が変わった提案は、待機中として扱わない
+      const entry = entries.find(
+        (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
+      );
       return entry ? [{ row, after: entry.after }] : [];
     });
     const root =
@@ -272,19 +298,22 @@ export function createCosAuto(
     const settings = db
       .select()
       .from(appState)
-      .where(like(appState.key, "cos-auto:%"))
+      .where(like(appState.key, `${AUTO_KEY_PREFIX}%`))
       .all();
     for (const { key, value } of settings) {
-      const saved = config.safeParse(value);
+      const saved = autoConfig.safeParse(value);
       if (!saved.success || !saved.data.entries.length) continue;
-      const ids = new Set(saved.data.entries.map((entry) => entry.id));
-      for (const job of pending(key.slice("cos-auto:".length))) {
-        if (job.error || !ids.has(job.id)) continue;
+      const revisions = new Map(
+        saved.data.entries.map((entry) => [entry.id, entry.revision]),
+      );
+      for (const job of pending(key.slice(AUTO_KEY_PREFIX.length))) {
+        const revision = revisions.get(job.id);
+        if (job.error || revision === undefined) continue;
         const ready = () =>
           status(job.sourceId)?.waiting.some(
             (w) => w.id === job.id && !w.reason,
           ) === true;
-        if (ready()) service.act(job.sourceId, job.id, false, ready);
+        if (ready()) service.act(job.sourceId, job.id, false, revision, ready);
       }
     }
   }

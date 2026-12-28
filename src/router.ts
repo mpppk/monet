@@ -1713,6 +1713,8 @@ export const router = {
         chatId.extend({
           requestId: z.string().uuid(),
           dismiss: z.boolean().default(false),
+          // 送らない古い画面は、書き換え前の内容を見ているものとして扱う
+          revision: z.number().int().nonnegative().default(0),
           base: baseSchema.optional(),
         }),
       )
@@ -1723,6 +1725,7 @@ export const router = {
             input.id,
             input.requestId,
             input.base,
+            input.revision,
           );
           if (error) return { error };
         }
@@ -1730,8 +1733,21 @@ export const router = {
           input.id,
           input.requestId,
           input.dismiss,
+          input.revision,
         );
       }),
+    withdrawn: base
+      .input(chatId)
+      .handler(
+        ({ context, input }) =>
+          context.cosDelegations?.withdrawn(input.id) ?? [],
+      ),
+    restore: base
+      .input(chatId.extend({ requestId: z.string().uuid() }))
+      .handler(
+        ({ context, input }) =>
+          context.cosDelegations?.restore(input.id, input.requestId) ?? false,
+      ),
     preview: base
       .input(chatId.extend({ requestId: z.string().uuid() }))
       .handler(

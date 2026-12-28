@@ -52,7 +52,13 @@ import {
   DEFAULT_WATCH_MAX_RUNS,
 } from "../routine/schedule.ts";
 import type { RecordTaskChange } from "./changes.ts";
-import { cosTools, proposalSchema, scopeSchema } from "./cos-delegations.ts";
+import {
+  COS_TASKS_DESCRIPTION,
+  cosTools,
+  PROPOSE_WORK_DESCRIPTION,
+  proposeSchema,
+  scopeSchema,
+} from "./cos-delegations.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -747,14 +753,14 @@ export const createChatTaskMcpServer = (
           ? [
               tool(
                 "cos_tasks",
-                "この環境のタスク一覧。task_id を指定すると進捗・関連リンク・担当の状態と回答を返す。",
+                COS_TASKS_DESCRIPTION,
                 scopeSchema.shape,
                 co.inspect,
               ),
               tool(
                 "propose_work",
-                "同じ環境の task_id または new_task（新規タスク名）の一方を指定。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。利用者の開始操作まで実行しない。",
-                proposalSchema.shape,
+                PROPOSE_WORK_DESCRIPTION,
+                proposeSchema.shape,
                 co.propose,
               ),
             ]

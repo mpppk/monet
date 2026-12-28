@@ -640,3 +640,174 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
   await select.selectOption("");
   await expect(auto).toBeEnabled();
 });
+
+/** 新しい環境の CoS で 2 件の提案を登録し、変更を頼めるようにする（#1230）。 */
+const openProposals = async (page: Page, message: string) => {
+  const name = `提案の変更${crypto.randomUUID().slice(0, 6)}`;
+  const call = async (path: string, json: object) => {
+    const result = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(result.ok(), await result.text()).toBe(true);
+    return ((await result.json()) as { json: { id: string } }).json;
+  };
+  const env = await call("environments/create", {
+    name,
+    directories: [process.cwd()],
+  });
+  const design = await call("tasks/create", {
+    name: "設計",
+    environmentId: env.id,
+  });
+  await page.goto("/#token=e2e-token");
+  await page.getByRole("button", { name, exact: true }).hover();
+  await page
+    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+    .click();
+  const { panel, main, stop } = cosPane(page);
+  const send = async (text: string) => {
+    await expect(stop).toBeHidden({ timeout: 20000 });
+    const add = main.getByRole("button", { name: "メッセージを追加" });
+    if (await add.isVisible().catch(() => false)) await add.click();
+    const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+    await box.fill(text);
+    await box.press("Enter");
+  };
+  const card = (title: string) =>
+    panel
+      .locator("summary")
+      .filter({ hasText: title })
+      .first()
+      .locator("../..");
+  await send(message);
+  await expect(card("認証調査")).toBeVisible({ timeout: 8000 });
+  await expect(card("CI調査")).toBeVisible();
+  return { call, design, panel, main, stop, send, card };
+};
+
+test("CoSが書き換えた提案は、古い画面からの開始・まとめて開始・自動委任で送らず、変更前後を表示する（#1230）", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const { panel, main, stop, send, card } = await openProposals(
+    page,
+    "CoSの委任テスト",
+  );
+  // 一覧の読み直しを止めて、書き換え前の内容を見ている画面を再現する
+  let stale: string | undefined;
+  let frozen = false;
+  await page.route("**/orpc/cos/list", async (route) => {
+    if (frozen && stale !== undefined)
+      return route.fulfill({ contentType: "application/json", body: stale });
+    const response = await route.fetch();
+    if (!frozen) stale = await response.text();
+    return route.fulfill({ response });
+  });
+  // 操作の結果を受け取ったら、最新の一覧を読めるようにする
+  page.on("request", (request) => {
+    if (/\/orpc\/cos\/(act|configure)$/.test(request.url())) frozen = false;
+  });
+  const rewrite = async (prompt: string, extra = "") => {
+    await expect(stop).toBeHidden({ timeout: 20000 });
+    await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
+    frozen = true;
+    await send(`CoSの提案の変更テスト「${prompt}」${extra}`);
+    await expect(main.getByText(/提案を変更しました。/).last()).toBeVisible();
+    await expect(panel.getByText(prompt)).toHaveCount(0);
+  };
+  const auth = card("認証調査");
+  const sent = panel.getByRole("link", { name: "送信済み" });
+  const alert = panel.getByRole("alert");
+
+  // 生成中に開始を押す
+  await rewrite("条件A", "生成を続ける");
+  await expect(stop).toBeVisible();
+  await auth.getByRole("button", { name: "開始", exact: true }).click();
+  await expect(alert).toContainText("CoS が内容を書き換えたため、開始しません");
+  await expect(stop).toBeVisible();
+  await expect(sent).toHaveCount(0);
+  const changes = auth.getByText("CoS が書き換えました（依頼内容）");
+  await changes.click();
+  await expect(
+    auth.getByText("原因を調査する", { exact: false }),
+  ).toBeVisible();
+  await expect(auth.locator("dd")).toContainText("変更後条件A");
+  await expect(
+    panel.locator("summary").filter({ hasText: "認証調査" }),
+  ).toHaveCount(1);
+
+  // 自動委任への登録
+  await rewrite("条件B");
+  await auth.getByRole("button", { name: "この提案を自動委任" }).click();
+  await expect(alert).toContainText("自動委任に登録しませんでした");
+  await expect(panel.getByText(/自動委任 ·/)).toHaveCount(0);
+
+  // まとめて開始は、見ていたとおりの提案だけを始める
+  await rewrite("条件C");
+  await panel.getByRole("button", { name: "まとめて開始（2件）" }).click();
+  await expect(alert).toContainText("認証調査を開始できませんでした");
+  await expect(sent).toHaveCount(1);
+  await expect(auth.locator("dd")).toContainText("変更後条件C");
+
+  // 最新の内容を見てからなら始められる
+  await auth.getByRole("button", { name: "開始", exact: true }).click();
+  await expect(sent).toHaveCount(2);
+  await expect(alert).toHaveCount(0);
+});
+
+test("自動委任で待機中の提案を書き換え・取り下げると解除し、元に戻しても自動では始めない（#1230）", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const { call, design, panel, main, send, card } = await openProposals(
+    page,
+    "CoSの委任テスト 前提付き",
+  );
+  const auth = card("認証調査");
+  const register = auth.getByRole("button", { name: "この提案を自動委任" });
+  const waiting = auth.getByText("自動委任 · 設計 の完了待ち");
+  await register.click();
+  await expect(waiting).toBeVisible();
+  await send("CoSの提案の変更テスト「条件を追加」");
+  const released = auth.getByText(/書き換えにより自動委任を解除しました/);
+  await expect(released).toBeVisible({ timeout: 8000 });
+  await expect(waiting).toHaveCount(0);
+  await expect(auth.getByRole("combobox", { name: "前提タスク" })).toHaveValue(
+    design.id,
+  );
+  await register.click();
+  await expect(waiting).toBeVisible();
+  await expect(released).toHaveCount(0);
+
+  await send("CoSの提案の変更テスト「認証も調べる」まとめる");
+  const withdrawn = panel.getByText("CoS が取り下げた提案（1件）");
+  await expect(withdrawn).toBeVisible({ timeout: 8000 });
+  await expect(
+    panel.getByRole("button", { name: "認証調査を非表示" }),
+  ).toHaveCount(0);
+  await expect(card("CI調査")).toContainText("CoS が書き換えました");
+  await withdrawn.click();
+  await expect(panel.getByText(/理由.*CI調査に統合したため/)).toBeVisible();
+
+  // 前提が完了しても、取り下げた提案も元に戻した提案も始まらない
+  await call("tasks/updateProgress", { id: design.id, status: "done" });
+  const polls = async () => {
+    for (let i = 0; i < 2; i++)
+      await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
+  };
+  await polls();
+  await page.reload();
+  await withdrawn.click();
+  await panel.getByRole("button", { name: "認証調査を元に戻す" }).click();
+  await expect(
+    auth.getByRole("button", { name: "開始", exact: true }),
+  ).toBeEnabled();
+  await expect(withdrawn).toHaveCount(0);
+  await expect(main.locator("[data-thread-note]").last()).toContainText(
+    "取り下げを元に戻した: 認証調査",
+  );
+  await polls();
+  await expect(panel.getByRole("link", { name: "送信済み" })).toHaveCount(0);
+  await expect(auth.getByText(/自動委任 ·/)).toHaveCount(0);
+});
