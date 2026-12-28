@@ -64,6 +64,7 @@ import type {
   WikiPaneOpenSource,
 } from "./components/chat-view.tsx";
 import { ChatWorkspace } from "./components/chat-workspace.tsx";
+import { ChromeExtensionNotice } from "./components/chrome-extension.tsx";
 import { CloudThreadDialog } from "./components/cloud-thread-dialog.tsx";
 import {
   currentChatPopouts,
@@ -3304,8 +3305,18 @@ export const App = ({ api }: { api: ApiClient }) => {
                 relatedLinkPatterns={relatedLinkPatterns}
                 onRelatedLinkPatternsChange={setRelatedLinkPatterns}
                 environments={environments}
+                canManageChromeExtension={
+                  status?.canManageChromeExtension ?? false
+                }
                 api={api}
               />
+              {/* 拡張のパネルに埋め込まれた画面では、パネル側の「更新を適用」で案内する */}
+              {status?.canManageChromeExtension && window.parent === window && (
+                <ChromeExtensionNotice
+                  api={api}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                />
+              )}
               {desktop && (
                 <QuickInput
                   api={api}

@@ -14,7 +14,7 @@ if (args.length > 0 && !pwa && !nativeServer) {
 } else {
   const synced = syncChrome("startup");
   if (Result.isFailure(synced)) console.warn(synced.error.message);
-  else if (synced.value) console.log(synced.value);
+  else if (synced.value) console.log(synced.value.message);
   const { serve } = await import("./serve.ts");
   const { loadRuntimeConfig } = await import("./runtime-config.ts");
   const config = loadRuntimeConfig(process.env, pwa);
@@ -22,5 +22,6 @@ if (args.length > 0 && !pwa && !nativeServer) {
     nativeServer
       ? { ...config, openBrowser: false, requireToken: true, nativeServer }
       : config,
+    Result.isSuccess(synced) ? synced.value?.updatedTo : undefined,
   ).catch(handleCliError);
 }
