@@ -135,7 +135,11 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
     expect(result.ok(), await result.text()).toBe(true);
     return (
       (await result.json()) as {
-        json: { taskId: string; proposal: { title: string } }[];
+        json: {
+          taskId: string;
+          taskStatus: string;
+          proposal: { title: string };
+        }[];
       }
     ).json;
   };
@@ -223,9 +227,13 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
   );
   // タスクを完了にした依頼だけが欄から外れ、戻すとまた出る。グラフの担当は減らない
   const rows = await call("cos/list", { id: page.url().split("/c/")[1] });
+  // 開始した依頼のタスクは「進行中」になり、回答が終わってもそのまま（#1256）
+  expect(rows.map((row) => row.taskStatus)).toEqual([
+    "in_progress",
+    "in_progress",
+  ]);
   const taskId = rows.find((row) => row.proposal.title === "CI調査")?.taskId;
   const links = delegated.getByRole("link", { name: "送信済み" });
-  await call("tasks/updateProgress", { id: taskId, status: "in_progress" });
   await call("tasks/updateProgress", { id: taskId, status: "done" });
   await expect(links).toHaveCount(1, { timeout: 10000 });
   await expect(toggle).toContainText("回答終了 1件");

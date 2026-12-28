@@ -26,6 +26,7 @@ import {
   cosDelegations as jobs,
   messages,
   queuedMessages,
+  type TaskRow,
   tags,
   taskChecklistItems,
   taskLinks,
@@ -1087,6 +1088,41 @@ const recordOutcome = (
     );
 };
 
+/**
+ * 依頼文に添える、状態の扱い（#1256）。依頼の開始を利用者が選んだことを、この変更への同意として扱う。
+ * CoS 以外の会話にも効く TASK_TOOL_INSTRUCTIONS（利用者が求めたときだけ変える）は緩めず、依頼ごとに伝える。
+ */
+const STATUS_HANDLING = [
+  "タスクの状態の扱い: 利用者はこの依頼を始めるとき、このタスクの状態を次のとおり update_task で変えることも求めています。",
+  "- 完了条件をすべて満たし、このタスクに残りの作業（ほかのスレッドの分を含む）が無いことを確かめたら「完了」（done）にする",
+  "- 利用者の判断や確認が必要で止まるときは「要確認」（needs_review）にする。答えを受けて再開したら「進行中」（in_progress）に戻す",
+  "- 一部だけ終わったとき、確かめられないときは「進行中」のままにし、残りを回答に書く",
+  "- 変えてよいのはこのタスクの状態だけ。ほかのタスクの状態は変えない",
+].join("\n");
+
+/**
+ * 担当に送信できた依頼のタスクを「進行中」にする（#1256）。「保留」（スヌーズ中を含む）は利用者の判断なので変えない。
+ * 変更できなくても、送信は成功のままにする。
+ */
+const markInProgress = (
+  repository: TaskRepository,
+  { id, status }: Pick<TaskRow, "id" | "status">,
+  sourceId: string,
+) => {
+  if (status === "in_progress" || status === "on_hold") return;
+  const result = repository.updateProgress(
+    id,
+    { status: "in_progress" },
+    // CoS の会話には「開始」の記録が残るので、出どころの会話を渡して重ねて書かないようにする
+    { source: "auto", chatId: sourceId },
+  );
+  if (Result.isFailure(result))
+    console.warn(
+      "開始したタスクの状態を「進行中」にできませんでした:",
+      result.error,
+    );
+};
+
 const isWithdrawn = and(
   eq(jobs.dismissed, true),
   isNull(jobs.chatId),
@@ -1350,6 +1386,7 @@ export const createCosDelegations = (
             `出典: ${p.sources}`,
             `完了条件: ${p.completion}`,
             `対象外: ${p.exclusions}`,
+            STATUS_HANDLING,
           ].join("\n");
           const sent = submit(
             target.chat
@@ -1382,6 +1419,7 @@ export const createCosDelegations = (
             },
             automatic,
           );
+          markInProgress(repository, target.task, sourceId);
           return { error: null };
         },
         { behavior: "immediate" },

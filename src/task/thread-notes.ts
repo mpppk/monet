@@ -281,7 +281,8 @@ export const createTaskThreadNoteWriterForDb = (
     if (before.status === after.status) return;
     try {
       const originChat =
-        origin.source === "chat" && origin.chatId !== undefined
+        (origin.source === "chat" || origin.source === "auto") &&
+        origin.chatId !== undefined
           ? db.select().from(chats).where(eq(chats.id, origin.chatId)).get()
           : undefined;
       const recorded = recordInCos(db, before, after, origin, originChat, {
