@@ -2,7 +2,14 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "monet",
-  "version": "0.1.0",
+  "version": "0.69.0",
+  "description": "閲覧中のページを端末上の monet で引用・質問し、関連するタスクやノートを探してタブを整理します。",
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAii6UP8bwhr2QNDTd11whuB1WWsAP7t82LW6F0Yz3c5ed1hiENeEeBJBs+nAmIHblF6C4SBzNOCe0cb9kVKsCdMgXNdi8CdINMBl25OpE/+J0x2t+T4QbbbhA8yoVzX+sBIcEytriVmtDuhaT5pGTuccbX1xiJaARWmU+oNwzMAuFZeO1jgtmzVU2V9f/PCEgtuOzZqnOUmkjtQcMeHTVL8j9Nzf7AGCWkUEmSxWNnAWgP8/xo0uhXPVpaxpLPqCkDVazct66vgtIaTkghouvwXKmP/Zwx9GO7d4XUoHzwMUgVVlLjS5Dyx1cUMRR3F8s2t5TMqrVSR7m4J1R4QL7LQIDAQAB",
   "permissions": ["tabGroups", "sidePanel", "tabs", "scripting", "storage"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],

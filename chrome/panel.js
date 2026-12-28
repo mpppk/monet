@@ -45,6 +45,13 @@ window.addEventListener("message", async (event) => {
   const data = event.data;
   if (data?.type === "monet:ready") {
     clearTimeout(timer);
+    // 0.69 系の初期実装は protocol を送信しない。
+    if (data.ok && (data.protocol ?? 1) !== 1) {
+      connected(false);
+      status.textContent =
+        "接続方式が異なります。monet 本体と拡張を更新してください。";
+      return;
+    }
     connected(data.ok);
     status.textContent = data.ok
       ? ""
