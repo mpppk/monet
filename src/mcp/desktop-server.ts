@@ -105,7 +105,7 @@ import {
 import { createUsageRecorder } from "../usage/recorder.ts";
 import { version } from "../version.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
-import { wikiNoteScopeField } from "../wiki/tools.ts";
+import { listPagesFields, wikiNoteScopeField } from "../wiki/tools.ts";
 import {
   createDesktopToolHandlers,
   type DesktopToolDeps,
@@ -1271,7 +1271,7 @@ export const createDesktopMcpServer = (
       title: "ノートの一覧",
       description:
         "タスクが参照する Wiki のノートと、そのタスクのタスク限定ノートの一覧（タイトル・id・別名）を、置き場所ごとに分けて返す。",
-      inputSchema: z.object({ task_id: taskId }),
+      inputSchema: z.object({ task_id: taskId, ...listPagesFields }),
       annotations: READ_ONLY,
     },
     async (args) => toResult(handlers.listPages(args)),

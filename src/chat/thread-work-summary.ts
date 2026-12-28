@@ -171,7 +171,12 @@ export const createThreadWorkSummaries = ({
     }
   };
 
-  const list = async (viewerId: string, offset: number, limit: number) => {
+  const list = async (
+    viewerId: string,
+    offset: number,
+    limit: number,
+    conversationId?: string,
+  ) => {
     const viewer = chats.getChatRow(viewerId);
     if (Result.isFailure(viewer) || viewer.value.taskId === null)
       return undefined;
@@ -181,6 +186,7 @@ export const createThreadWorkSummaries = ({
     const candidates = listed.value.filter(
       (chat) =>
         chat.taskId === taskId &&
+        (conversationId === undefined || chat.id === conversationId) &&
         chat.groupId !== viewer.value.groupId &&
         chat.managesTaskId === null &&
         (chat.title !== "" ||
@@ -200,6 +206,7 @@ export const createThreadWorkSummaries = ({
         if (Result.isFailure(current) || current.value.taskId !== taskId)
           return undefined;
         return {
+          conversationId: chat.id,
           title: current.value.title || "新しいスレッド",
           conversation: chatLabelOf(current.value),
           url: `${origin()}/c/${encodeURIComponent(chat.id)}`,
@@ -217,6 +224,7 @@ export const createThreadWorkSummaries = ({
       return undefined;
     return {
       conversations: results.filter((entry) => entry !== undefined),
+      total: candidates.length,
       nextOffset: offset + limit < candidates.length ? offset + limit : null,
     };
   };
