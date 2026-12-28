@@ -84,6 +84,8 @@ export type Proposal = ProposalContent & {
   selectedWorktree?: boolean;
   /** 開始に失敗するまでに作ったタスク。依頼先を変えてから戻しても、重複して作らない。 */
   createdTaskId?: string;
+  /** 担当に送った質問の id（#1244）。この依頼への回答かを見分ける。 */
+  messageId?: string;
 };
 export const revisionOf = (p: Proposal) => p.revision?.number ?? 0;
 const contentOf = ({
@@ -93,6 +95,7 @@ const contentOf = ({
   selectedAfter: _selectedAfter,
   selectedWorktree: _selectedWorktree,
   createdTaskId: _createdTaskId,
+  messageId: _messageId,
   ...content
 }: Proposal): ProposalContent => content;
 
@@ -1351,6 +1354,7 @@ export const createCosDelegations = (
             `完了条件: ${p.completion}`,
             `対象外: ${p.exclusions}`,
           ].join("\n");
+          const messageId = crypto.randomUUID();
           const sent = submit(
             target.chat
               ? {
@@ -1360,6 +1364,7 @@ export const createCosDelegations = (
                 }
               : { task_id: taskId, title: p.title, prompt },
             p.workspace?.path,
+            messageId,
           );
           if ("error" in sent) return fail(sent.error);
           tx.update(jobs)
@@ -1368,6 +1373,7 @@ export const createCosDelegations = (
               threadId: sent.thread_id,
               queued: sent.queued,
               error: null,
+              proposal: { ...p, messageId },
             })
             .where(where)
             .run();

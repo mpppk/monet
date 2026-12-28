@@ -4,6 +4,8 @@
  */
 export const USAGE_KINDS = [
   "chat",
+  // 担当の状況の知らせで始まった、CoS の回答（#1244）
+  "cos-event",
   "goal",
   // 廃止したタスク管理スレッドの使用量も過去の集計に含める（#1243）。
   "task-manager",
@@ -33,6 +35,7 @@ export type UsageKind = (typeof USAGE_KINDS)[number];
 
 export const USAGE_KIND_LABELS: Record<UsageKind, string> = {
   chat: "会話の回答",
+  "cos-event": "CoS の自動の報告",
   goal: "ゴールの実行",
   "task-manager": "タスク管理スレッド（廃止）",
   recommendation: "推奨アクションの作成",
@@ -59,6 +62,7 @@ export const USAGE_KIND_LABELS: Record<UsageKind, string> = {
 /** 会話の本体（利用者や Claude が会話として進めるもの）。キャッシュの読み込みあり・なしに分けて集計する。 */
 export const CONVERSATION_USAGE_KINDS: readonly UsageKind[] = [
   "chat",
+  "cos-event",
   "goal",
   "task-manager",
 ];
