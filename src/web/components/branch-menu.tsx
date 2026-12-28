@@ -5,7 +5,6 @@ import {
   GitBranch,
   Loader2,
   Network,
-  PanelRight,
   Plus,
 } from "lucide-react";
 import {
@@ -22,6 +21,7 @@ import type { BranchPoint } from "../lib/branch-points.ts";
 import { activeBranchesOf, branchLabel } from "../lib/groups.ts";
 import { cn } from "../lib/utils.ts";
 import { ChatStatusBadge } from "./chat-status-badge.tsx";
+import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import { Button } from "./ui/button.tsx";
 
 /** 一覧の各行の、会話を開くボタンと「新しい分岐を作成」（上下キーで移る）。 */
@@ -252,24 +252,6 @@ const BranchPopover = ({
                             status={chat.status}
                             unread={unread.has(chat.id)}
                           />
-                          {onOpenSide !== undefined &&
-                            !selected &&
-                            !archived && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="size-7 shrink-0 text-muted-foreground"
-                                aria-label={`「${branchLabel(chat)}」をサイドで開く`}
-                                title="メインはそのままで、サイドで開く"
-                                onClick={() => {
-                                  close(false);
-                                  onOpenSide(chat.id);
-                                }}
-                              >
-                                <PanelRight className="size-3.5" />
-                              </Button>
-                            )}
                           {onArchive !== undefined &&
                             chat.parentId !== null && (
                               <Button
@@ -292,6 +274,20 @@ const BranchPopover = ({
                                 )}
                               </Button>
                             )}
+                          {onOpenSide !== undefined &&
+                            (selected || archived ? (
+                              // 「>」の無い行でも、アーカイブのボタンの位置をそろえる
+                              <span aria-hidden className="size-7 shrink-0" />
+                            ) : (
+                              <OpenSideChatButton
+                                label={`「${branchLabel(chat)}」をサイドで開く`}
+                                className="text-muted-foreground"
+                                onClick={() => {
+                                  close(false);
+                                  onOpenSide(chat.id);
+                                }}
+                              />
+                            ))}
                         </li>
                       );
                     })}
