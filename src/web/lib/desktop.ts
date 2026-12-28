@@ -1,3 +1,10 @@
+import { chromeLinkUrl } from "../../chrome-link.ts";
+
+export function messageLink(href: string, origin: string) {
+  const url = chromeLinkUrl(href);
+  return url && url.origin !== origin ? url.href : undefined;
+}
+
 type Bridge = { postMessage(value: Record<string, unknown>): void };
 export const desktop = (
   globalThis as { webkit?: { messageHandlers?: { monet?: Bridge } } }

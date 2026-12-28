@@ -3,6 +3,8 @@ import Carbon.HIToolbox
 import WebKit
 import UserNotifications
 
+private final class BrowserView: WKWebView {}
+
 @MainActor
 final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate, WKNavigationDelegate, WKUIDelegate {
     let server = Process()
@@ -28,7 +30,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
            !version.isEmpty {
             config.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
         }
-        return WKWebView(frame: .zero, configuration: config)
+        return BrowserView(frame: .zero, configuration: config)
     }()
     let address = NSTextField(labelWithString: "")
     private var statusItem: NSStatusItem?
@@ -198,9 +200,24 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard message.webView === chatView, message.frameInfo.isMainFrame,
+        guard message.frameInfo.isMainFrame,
               let url = message.frameInfo.request.url, isMonet(url),
               let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        if kind == "linkMenu", let view = message.webView, !(view is BrowserView),
+           let raw = body["url"] as? String, let link = URL(string: raw),
+           isWebPage(link), !isMonet(link) {
+            let menu = NSMenu()
+            for (title, action) in [("内蔵ブラウザで開く", #selector(openInPanel(_:))),
+                                    ("デフォルトのブラウザで開く", #selector(openExternally(_:))),
+                                    ("URL をコピー", #selector(copyURL(_:)))] {
+                let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = link
+            }
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            return
+        }
+        guard message.webView === chatView else { return }
         switch kind {
         case "ready":
             ready = true
@@ -558,6 +575,20 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         browser.stopLoading()
         panel.removeFromSuperview()
         browser.loadHTMLString("", baseURL: nil)
+    }
+
+    @objc private func openInPanel(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { showPage(url) }
+    }
+
+    @objc private func openExternally(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { NSWorkspace.shared.open(url) }
+    }
+
+    @objc private func copyURL(_ item: NSMenuItem) {
+        guard let url = item.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 
     func isMonet(_ url: URL) -> Bool {
