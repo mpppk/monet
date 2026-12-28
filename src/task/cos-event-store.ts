@@ -117,6 +117,14 @@ const eventOwner = z.object({
 });
 export type CosEventOwner = z.infer<typeof eventOwner>;
 
+/** 自動の報告を担当するサーバ。書き込みのロックを取らずに読む。 */
+export const readCosEventOwner = (db: Db): CosEventOwner | undefined => {
+  const saved = eventOwner.safeParse(
+    db.select().from(appState).where(eq(appState.key, OWNER_KEY)).get()?.value,
+  );
+  return saved.success ? saved.data : undefined;
+};
+
 /**
  * 自動の報告を担当するサーバを読み、必要なら変える。同じ DB で monet を 2 つ動かしても、
  * 報告や再起動後の復元が二重にならないよう、1 つだけが担当する。
@@ -127,11 +135,7 @@ export const changeCosEventOwner = (
 ) =>
   db.transaction(
     (tx) => {
-      const saved = eventOwner.safeParse(
-        tx.select().from(appState).where(eq(appState.key, OWNER_KEY)).get()
-          ?.value,
-      );
-      const next = change(saved.success ? saved.data : undefined);
+      const next = change(readCosEventOwner(tx));
       if (next === undefined) return;
       const row = { key: OWNER_KEY, value: next, updatedAt: new Date() };
       tx.insert(appState)

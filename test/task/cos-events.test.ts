@@ -3,7 +3,10 @@ import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { asc, eq } from "drizzle-orm";
 import { cosChatId } from "../../src/chat/cos.ts";
-import { withEventTurnHooks } from "../../src/chat/event-turn.ts";
+import {
+  isWriteToolName,
+  withEventTurnHooks,
+} from "../../src/chat/event-turn.ts";
 import { senderOf, withSender } from "../../src/chat/message-sender.ts";
 import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { isUserTurn } from "../../src/chat/user-turn.ts";
@@ -728,4 +731,62 @@ test("自動の報告では、常に許可した monet mcp からの変更と送
     "Read",
   ])
     expect(await call(name)).toBe("{}");
+  expect(isWriteToolName("tool-mcp__monet__update_task")).toBe(true);
+  expect(isWriteToolName("mcp__monet__get_task")).toBe(false);
+});
+
+test("報告の後始末や送信に失敗しても、再起動せずに次の確認で立て直す", async () => {
+  const s = setup();
+  s.ask("調べて");
+  await s.idle(s.worker);
+  const events = s.state()?.pending ?? [];
+  // 後始末に失敗して、報告中のまま残った
+  changeCosEvents(s.db, s.env, (state) => {
+    state.pending = [];
+    state.inflight = { messageId: "送っていない", events };
+  });
+  s.cosEvents.poll();
+  s.cosEvents.poll();
+  expect(s.reports()).toHaveLength(0);
+  s.cosEvents.poll();
+  s.cosEvents.poll();
+  await s.idle(s.cos);
+  expect(s.reports()).toHaveLength(1);
+  expect(s.state()?.inflight).toBeNull();
+
+  // 送信が例外を投げても、報告中のまま残さない
+  s.ask("続けて");
+  await s.idle(s.worker);
+  createCosEvents({
+    db: s.db,
+    registry: s.registry,
+    approvals: s.approvals,
+    send: () => {
+      throw Error("送れない");
+    },
+    timing: { quietMs: 0 },
+    onError: () => {},
+  }).poll();
+  expect(s.state()).toMatchObject({ pending: [], inflight: null });
+  expect(s.records().at(-1)).toContain("自動の報告を始められませんでした");
+});
+
+test("前の担当と同じ pid が使われていても、引き継いだときに待っている承認を報告する", async () => {
+  const s = setup();
+  changeCosEventOwner(s.db, () => ({ id: "前", pid: process.ppid, beat: 1 }));
+  s.ask("承認して");
+  await until(() => s.approvals.pendingFor(s.worker).length === 1);
+  await Bun.sleep(5);
+  expect(pending(s)).toEqual([]);
+  expect(s.records().at(-1)).toContain("承認を待っています");
+  s.cosEvents.poll();
+  expect(s.reports()).toHaveLength(0);
+  // 前の担当が居なくなった
+  changeCosEventOwner(s.db, (owner) => owner && { ...owner, pid: 2 ** 30 });
+  s.cosEvents.poll();
+  await s.idle(s.cos);
+  expect(s.reports()).toHaveLength(1);
+  expect(s.reports()[0]).toContain("承認を待っています");
+  s.approvals.denyAll(s.worker);
+  await s.idle(s.worker);
 });
