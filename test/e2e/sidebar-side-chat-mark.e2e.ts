@@ -270,18 +270,25 @@ test("別ウィンドウに出したサイドチャットも印を保つ（#1246
 test("メインと同じスレッドの分岐をサイドチャットで開いても、印を重ねない（#1246）", async ({
   page,
 }) => {
-  const { mainTitle } = await setup(page, "同じスレッド");
+  const { mainTitle, term } = await setup(page, "同じスレッド");
   const answer = page
     .getByRole("region", { name: "メインのチャット" })
     .locator("[data-assistant-message] p")
     .first();
-  await answer.evaluate((element) => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    window.getSelection()?.removeAllRanges();
-    window.getSelection()?.addRange(range);
-  });
+  // 読み込み直後は用語のリンクで回答を描き直し、選択が外れることがあるので、出るまで選び直す
+  await expect(
+    answer.locator("button[data-wiki-term]", { hasText: term }).first(),
+  ).toBeVisible();
   const toolbar = page.getByRole("toolbar", { name: "選択範囲の操作" });
+  await expect(async () => {
+    await answer.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+    });
+    await expect(toolbar).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await toolbar.getByRole("button", { name: "質問", exact: true }).click();
   await toolbar.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
   const input = side(page).getByRole("textbox", {
