@@ -345,6 +345,23 @@ describe("Claude Desktop 向けの MCP サーバ（#212）", () => {
       `タスク限定ノート（このタスクだけのノート。1 件）:\n- 個人情報の扱い（id: ${idOf(note.text, "id")}）`,
     );
 
+    const first = await call("list_pages", { task_id: taskId, limit: 1 });
+    expect(first.text).toContain("offset: 1");
+    expect(first.text).not.toContain("個人情報の扱い");
+    const next = await call("list_pages", {
+      task_id: taskId,
+      limit: 1,
+      offset: 1,
+    });
+    expect(next.text).toContain("個人情報の扱い");
+    expect(next.text).not.toContain(pageId);
+    expect(
+      (await call("list_pages", { task_id: taskId, query: "個人" })).text,
+    ).not.toContain(pageId);
+    expect(
+      (await call("list_pages", { task_id: taskId, limit: 51 })).isError,
+    ).toBe(true);
+
     // ほかのタスクの Wiki のノートは扱わない
     const other = idOf(
       (await call("create_task", { name: "別の Wiki" })).text,

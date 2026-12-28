@@ -5,6 +5,8 @@ import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 
+import { listTaskThreads } from "../../src/mcp/thread-work-summary-tools.ts";
+
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) throw result.error;
   return result.value;
@@ -200,4 +202,48 @@ test("保存済みの履歴を編集すると全体を要約し直し、失敗�
   );
   expect(inputs.at(-1)).toMatchObject({ previousSummary: null });
   expect(inputs.at(-1)?.transcript).not.toContain("最初の回答");
+});
+
+test("一覧は500文字までで、同じタスクの別スレッドだけ全文を指定できる（#1219）", async () => {
+  const { db, chats, source, reader, turn, newChat, foreignTask } = setup();
+  const foreign = newChat("別タスク", foreignTask.id);
+  const other = newChat("次のスレッド");
+  const text = "📘".repeat(500);
+  turn(source.id, "質問", "回答");
+  turn(other.id, "別の質問", "別の回答");
+  const summaries = createThreadWorkSummaries({
+    db,
+    chats,
+    origin: () => "",
+    summarize: async (prompt) =>
+      unpack(prompt).transcript.includes("別の質問") ? text : `${text}続き`,
+  });
+  const list = listTaskThreads(summaries, reader.id);
+  const read = async (args: Parameters<typeof list>[0]) =>
+    JSON.parse((await list(args)).content[0]?.text ?? "{}");
+  const first = await read({ limit: 1 });
+  expect(first).toMatchObject({ total: 2, nextOffset: 1 });
+  expect(first.next).toContain("offset");
+  const last = await read({ limit: 1, offset: first.nextOffset });
+  expect(last.nextOffset).toBeNull();
+  const entries = [...first.conversations, ...last.conversations];
+  expect(entries).toContainEqual(
+    expect.objectContaining({
+      conversationId: source.id,
+      summary: text,
+      summaryTruncated: true,
+    }),
+  );
+  expect(entries).toContainEqual(
+    expect.objectContaining({ conversationId: other.id, summary: text }),
+  );
+  expect(
+    entries.find((e) => e.conversationId === other.id).summaryTruncated,
+  ).toBeUndefined();
+  expect(
+    (await read({ conversation_id: source.id, offset: 1 })).conversations[0]
+      .summary,
+  ).toBe(`${text}続き`);
+  for (const id of [foreign.id, reader.id])
+    expect((await read({ conversation_id: id })).conversations).toEqual([]);
 });
