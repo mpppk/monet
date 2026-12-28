@@ -1,3 +1,4 @@
+import { installGroups } from "./groups.js";
 import { citation, launch } from "./source.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -5,7 +6,16 @@ const frame = $("iframe"),
   form = $("form"),
   status = $("[role=status]");
 let origin, timer;
+const selectTask = installGroups({
+  getOrigin: () => origin,
+  requestTask: () => send({ type: "monet:current" }),
+});
 function connected(ok) {
+  if (!ok) {
+    selectTask(null);
+    $("#tabs").hidden = true;
+    $("section").hidden = true;
+  }
   for (const button of document.querySelectorAll(
     "header button:not(#settings)",
   ))
@@ -230,6 +240,7 @@ window.addEventListener("message", (event) => {
   if (event.source !== frame.contentWindow || event.origin !== origin) return;
   if (event.data?.type === "monet:selected") {
     selected = event.data.task;
+    selectTask(selected);
     updateAdd();
   }
   if (event.data?.type === "monet:added") {
