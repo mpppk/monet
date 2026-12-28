@@ -37,6 +37,10 @@ import { useSideQuoteNavigation } from "../lib/side-quote-navigation.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { unreadBranchOf } from "../lib/unread.ts";
 import {
+  type SetSideChatMarks,
+  useSideChatMarks,
+} from "../lib/use-report-side-chats.ts";
+import {
   openedWikiChatId,
   wikiChatIdentity,
   wikiConversationFromGroups,
@@ -98,6 +102,7 @@ export const TaskOverview = ({
   onChangeTask,
   liveChatById,
   onConversationChange,
+  onSideChatMarksChange,
   onChatActivity,
   onOpenWiki,
   onOpenEnvironmentWiki,
@@ -144,6 +149,8 @@ export const TaskOverview = ({
   onChangeTask?: ChatViewProps["onChangeTask"];
   liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
   onConversationChange?: ((chat: ChatDto) => void) | undefined;
+  /** サイドチャットで開いている会話が変わったとき（左ペインの印。#1246）。 */
+  onSideChatMarksChange?: SetSideChatMarks | undefined;
   onChatActivity?: (() => void) | undefined;
   onOpenWiki: () => void;
   /** 両方の Wiki を併用しているときに、環境の Wiki を開く（#550）。 */
@@ -235,6 +242,16 @@ export const TaskOverview = ({
       }
     },
     [stack.open, setPaneSources],
+  );
+  useSideChatMarks(
+    stack.columns.flatMap((column) => {
+      const id =
+        column.kind === "chat"
+          ? (column.conversationId ?? column.chatId)
+          : undefined;
+      return id === undefined ? [] : [id];
+    }),
+    onSideChatMarksChange,
   );
   const askInSideChat = (
     source: SideNoteSource,

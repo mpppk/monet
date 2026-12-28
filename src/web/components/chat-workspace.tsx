@@ -1,6 +1,8 @@
 import { FilePlus, Filter, Plus, X } from "lucide-react";
 import {
   type ComponentProps,
+  type Dispatch,
+  type SetStateAction,
   useCallback,
   useContext,
   useEffect,
@@ -83,6 +85,11 @@ import {
   type WikiRequest,
   type WorkspaceColumn,
 } from "../lib/thread-path-columns.ts";
+import {
+  type SetSideChatMarks,
+  useReportSideChats,
+  useSideChatMarks,
+} from "../lib/use-report-side-chats.ts";
 
 export type { WikiRequest } from "../lib/thread-path-columns.ts";
 
@@ -829,6 +836,7 @@ export const ChatWorkspace = ({
   onFocusMessage,
   onOpenWikiPage,
   onSideChatsChange,
+  onSideChatMarksChange,
   task,
   onOpenTask,
   relatedLinkPatterns,
@@ -841,7 +849,9 @@ export const ChatWorkspace = ({
   ...props
 }: Omit<ChatViewProps, "onOpenWikiPage"> & {
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
-  onSideChatsChange?: ((chatIds: string[]) => void) | undefined;
+  onSideChatsChange?: Dispatch<SetStateAction<string[]>> | undefined;
+  /** サイドチャットで開いている会話が変わったとき（左ペインの印。#1246）。 */
+  onSideChatMarksChange?: SetSideChatMarks | undefined;
   loading: boolean;
   onArchiveThread: (id: string, archived: boolean) => Promise<void>;
   onAddTaskThread: (taskId: string) => void;
@@ -1021,12 +1031,8 @@ export const ChatWorkspace = ({
   const sideChatIds = Object.entries(sideChats)
     .filter(([key]) => openKeys.split(",").includes(key))
     .map(([, chatId]) => chatId);
-  const sideChatKey = sideChatIds.join(",");
-  // 会話の並びが変わったときだけ知らせる
-  useEffect(() => {
-    if (activeWorkspace)
-      onSideChatsChange?.(sideChatKey === "" ? [] : sideChatKey.split(","));
-  }, [sideChatKey, onSideChatsChange, activeWorkspace]);
+  useReportSideChats(sideChatIds, onSideChatsChange);
+  useSideChatMarks(sideChatIds, onSideChatMarksChange);
 
   /**
    * サイドチャットの引用の引用元を、メインのチャットで示す（#239）。
