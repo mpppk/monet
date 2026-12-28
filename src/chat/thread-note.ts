@@ -21,6 +21,15 @@ export type ThreadNoteTaskStatusChange = {
   progressNote?: string;
 };
 
+/** 記録 1 件にまとめた出来事（#1214）。同じ key の出来事は最新のものだけを残す。 */
+export type ThreadNoteEntry = {
+  key: string;
+  text: string;
+  taskId?: string;
+  /** 関係する会話。カードから開ける。 */
+  chatId?: string;
+};
+
 export type ThreadNoteData = {
   kind: ThreadNoteKind;
   /** カードの見出し（省略時は kind に応じた既定の見出しを表示）。 */
@@ -29,6 +38,8 @@ export type ThreadNoteData = {
   body?: string;
   /** タスクの状態変更の詳細（kind === "task_status_change" のとき）。 */
   taskStatusChange?: ThreadNoteTaskStatusChange;
+  /** 続けて起きた出来事の一覧。AI に渡す前に続きが起きたら、同じ記録に足す。 */
+  entries?: ThreadNoteEntry[];
   /** 更新元の会話 ID（会話・ルーティンから更新されたとき）。 */
   sourceChatId?: string;
   /** 更新元の表示名（更新元の会話が削除されたあとも表示できるように）。 */
@@ -45,6 +56,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isTaskStatus = (value: unknown): value is TaskStatus =>
   typeof value === "string" && value in TASK_STATUS_LABELS;
 
+const isEntry = (value: unknown): value is ThreadNoteEntry =>
+  isRecord(value) &&
+  typeof value.key === "string" &&
+  typeof value.text === "string" &&
+  (value.taskId === undefined || typeof value.taskId === "string") &&
+  (value.chatId === undefined || typeof value.chatId === "string");
+
 /** メッセージのパーツから、スレッド末尾の記録を読む。記録のメッセージでなければ undefined。 */
 export const threadNoteOf = (
   parts: readonly unknown[],
@@ -60,6 +78,12 @@ export const threadNoteOf = (
         data.kind !== "watch_routine" &&
         data.kind !== "note") ||
       typeof data.createdAt !== "string"
+    ) {
+      continue;
+    }
+    if (
+      data.entries !== undefined &&
+      !(Array.isArray(data.entries) && data.entries.every(isEntry))
     ) {
       continue;
     }
@@ -103,6 +127,13 @@ export const threadNoteSummary = (data: ThreadNoteData): string => {
   } else if (data.title !== undefined && data.title.trim() !== "") {
     lines.push(stripTags(data.title.trim()));
   }
+  for (const { text, taskId, chatId } of data.entries ?? []) {
+    const ids = [
+      ...(taskId === undefined ? [] : [`task_id: ${taskId}`]),
+      ...(chatId === undefined ? [] : [`chat_id: ${chatId}`]),
+    ].join(", ");
+    lines.push(`- ${stripTags(text)}${ids === "" ? "" : ` (${ids})`}`);
+  }
   if (data.body !== undefined && data.body.trim() !== "") {
     lines.push(`理由・詳細: ${stripTags(data.body.trim())}`);
   }
@@ -116,7 +147,7 @@ export const threadNoteSummary = (data: ThreadNoteData): string => {
 /** 記録を、利用者の新しい指示とは区別してモデルへ背景情報として渡すテキスト。 */
 export const threadNoteText = (data: ThreadNoteData): string =>
   [
-    "以下は、別のスレッドやルーティンによってこのスレッドへ自動で記録された状況の変化です。利用者の新しい指示ではありません。この会話の続きを話すための背景情報として踏まえてください。",
+    "以下は、このスレッドに自動で記録された状況の変化です（利用者の画面操作、別のスレッド、ルーティンなどによるもの）。利用者の新しい指示ではありません。この会話の続きを話すための背景情報として踏まえてください。",
     "<thread-note>",
     threadNoteSummary(data),
     "</thread-note>",

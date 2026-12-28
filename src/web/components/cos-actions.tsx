@@ -1,6 +1,7 @@
 import { ArrowUpRight, PanelRightOpen, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { notifyChatUpdated } from "../lib/chat-updates.ts";
 import type { Delegation } from "../lib/conversation-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForChat } from "../lib/route.ts";
@@ -29,6 +30,7 @@ export function CosActions({
 }) {
   const owner = useColumnDocument() ?? document;
   const [rows, setRows] = useState<Rows>([]);
+  const [loaded, setLoaded] = useState(false);
   const [auto, setAuto] =
     useState<Awaited<ReturnType<ApiClient["cos"]["automatic"]>>>(null);
   const [after, setAfter] = useState<Record<string, string>>({});
@@ -104,6 +106,7 @@ export function CosActions({
       ]);
       if (key !== version.current) return;
       setRows(data);
+      setLoaded(true);
       setAuto(settings);
       onDelegations?.(
         data.flatMap((row) =>
@@ -140,6 +143,18 @@ export function CosActions({
       view.removeEventListener("focus", focus);
     };
   }, [busy, refresh, owner]);
+  // 自動委任や別ウィンドウでの操作も会話に記録される。生成中は読み直せないので、終わってから反映する。
+  const activity = rows
+    .map((row) => `${row.id}:${row.chatId}:${row.error}`)
+    .join("\n");
+  const shown = useRef<string>(undefined);
+  useEffect(() => {
+    if (!loaded) return;
+    shown.current ??= activity;
+    if (busy || shown.current === activity) return;
+    shown.current = activity;
+    notifyChatUpdated(chatId);
+  }, [loaded, busy, activity, chatId]);
   const act = async (items: Rows, dismiss = false) => {
     setRunning(true);
     setError("");
@@ -168,6 +183,7 @@ export function CosActions({
       setError("通信に失敗しました。送信状況を確認してください。");
     } finally {
       await refresh();
+      notifyChatUpdated(chatId);
       setRunning(false);
       onActivity?.();
     }

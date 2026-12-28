@@ -3518,6 +3518,7 @@ export const ChatView = ({
               ? undefined
               : () => openChat(sourceChatId)
           }
+          onOpenChat={branchFrom === undefined ? openChat : undefined}
         />
       );
     }

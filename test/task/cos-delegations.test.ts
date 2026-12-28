@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
+import { pendingContext } from "../../src/chat/branch-summary.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
+import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import {
   chats,
@@ -343,4 +345,159 @@ test("同時実行上限を増やしても重なる作業場所は直列にす�
   expect(reason()).toContain("作業場所");
   auto.poll();
   expect(unwrap(queue.list(target.id))).toHaveLength(0);
+});
+
+type TestDb = ReturnType<typeof setup>["db"];
+const history = (db: TestDb, id: string) =>
+  db
+    .select()
+    .from(messages)
+    .where(eq(messages.chatId, id))
+    .orderBy(asc(messages.seq))
+    .all();
+const entriesOf = (db: TestDb, id: string) =>
+  history(db, id).flatMap((m) => threadNoteOf(m.parts)?.entries ?? []);
+const addMessage = (
+  db: TestDb,
+  chatId: string,
+  role: "user" | "assistant",
+  text: string,
+) =>
+  db
+    .insert(messages)
+    .values({
+      id: crypto.randomUUID(),
+      chatId,
+      seq: history(db, chatId).length,
+      role,
+      parts: [{ type: "text", text }],
+    })
+    .run();
+const cosRow = (db: TestDb, id: string) =>
+  db.select().from(chats).where(eq(chats.id, id)).get();
+
+test("手動の開始をCoSの会話に一度だけ記録し、未読・生成にせず次の送信で一度だけ渡す（#1214）", async () => {
+  const { db, tools, service, id, task, target } = setup();
+  await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  for (let i = 0; i < 2; i++) service.act(id, row.id, false);
+  expect(entriesOf(db, id)).toEqual([
+    {
+      key: `${row.id}:started`,
+      text: "開始（手動・予約）: 認証調査 / タスク「認証」",
+      taskId: task.id,
+      chatId: target.id,
+    },
+  ]);
+  expect(cosRow(db, id)).toMatchObject({ status: "idle", unreadToken: null });
+  const context = pendingContext(history(db, id));
+  expect(context).toHaveLength(1);
+  expect(context[0]).toContain(`task_id: ${task.id}, chat_id: ${target.id}`);
+  expect(context[0]).toContain("利用者の画面操作");
+  addMessage(db, id, "user", "次は？");
+  expect(pendingContext(history(db, id))).toEqual([]);
+  // 開始済みの依頼を一覧から隠しても、見送りとは記録しない
+  service.act(id, row.id, true);
+  expect(entriesOf(db, id)).toHaveLength(1);
+});
+
+test("続けて起きた開始・見送りは1件の記録にまとめ、AIに渡したあとは新しい記録にする（#1214）", async () => {
+  const { db, tools, service, id, task, target } = setup();
+  for (const title of ["A", "B", "C", "D"])
+    await tools.propose({
+      ...proposal,
+      title,
+      task_id: task.id,
+      chat_id: target.id,
+    });
+  const act = (title: string, dismiss = false) => {
+    const row = service.list(id).find((r) => r.proposal.title === title);
+    if (!row) throw Error(title);
+    // 見送りの二重実行は対象なしになる
+    for (let i = 0; i < 2; i++) service.act(id, row.id, dismiss);
+  };
+  act("A");
+  act("B");
+  act("C", true);
+  expect(history(db, id)).toHaveLength(2);
+  expect(entriesOf(db, id).map((e) => e.text.split(" / ")[0])).toEqual([
+    "開始（手動・予約）: A",
+    "開始（手動・予約）: B",
+    "見送り: C",
+  ]);
+  addMessage(db, id, "user", "続き");
+  act("D");
+  expect(history(db, id)).toHaveLength(4);
+  const context = pendingContext(history(db, id));
+  expect(context).toHaveLength(1);
+  expect(context[0]).toContain(": D");
+  expect(context[0]).not.toContain(": A");
+});
+
+test("開始失敗は理由付きで記録し、同じ失敗を重ねず、再試行の開始も残す（#1214）", async () => {
+  const { db, tools, tasks, id, target } = setup();
+  let attempts = 0;
+  const service = createCosDelegations(db, tasks, () =>
+    ++attempts <= 2
+      ? { error: "busy\n詳細" }
+      : { thread_id: target.groupId, chat_id: target.id, queued: false },
+  );
+  await tools.propose({ ...proposal, new_task: "新規" });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  for (let i = 0; i < 2; i++) service.act(id, row.id, false);
+  expect(entriesOf(db, id).map((e) => e.text)).toEqual([
+    "開始失敗（手動）: 認証調査 / タスク「新規」 / 理由: busy 詳細",
+  ]);
+  service.act(id, row.id, false);
+  expect(entriesOf(db, id).map((e) => e.key)).toEqual([
+    `${row.id}:failed`,
+    `${row.id}:started`,
+  ]);
+});
+
+test("自動委任は生成中でも一度だけ記録して未読にし、回答のあとの送信で渡す（#1214）", async () => {
+  const { auto, add, quota, restart, db, id } = await automatic();
+  quota();
+  add();
+  addMessage(db, id, "user", "生成中の質問");
+  auto.poll();
+  restart().poll();
+  addMessage(db, id, "assistant", "あとから保存された回答");
+  expect(entriesOf(db, id).map((e) => e.text)).toEqual([
+    "開始（自動委任・予約）: 認証調査 / タスク「認証」",
+  ]);
+  expect(history(db, id).map((m) => m.seq)).toEqual([0, 1, 2, 3]);
+  expect(cosRow(db, id)?.unreadToken).toBeTruthy();
+  expect(pendingContext(history(db, id))).toHaveLength(1);
+});
+
+test("記録に失敗しても送信は成功のままで、二重送信しない（#1214）", async () => {
+  const { db, tools, service, id, task, target, queue } = setup();
+  await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  db.run(
+    "CREATE TRIGGER reject_note BEFORE INSERT ON messages WHEN NEW.role = 'assistant' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+  );
+  for (let i = 0; i < 2; i++)
+    expect(service.act(id, row.id, false).error).toBeNull();
+  expect(entriesOf(db, id)).toEqual([]);
+  expect(service.list(id)[0]?.chatId).toBe(target.id);
+  expect(unwrap(queue.list(target.id))).toHaveLength(1);
+});
+
+test("worktree を準備できない開始失敗も記録する（#1214）", async () => {
+  const { db, tools, service, id, task } = setup();
+  await tools.propose({ ...proposal, task_id: task.id });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  const error = await service.prepare(id, row.id, {
+    root: "/tmp",
+    ref: "refs/heads/main",
+    commit: "0".repeat(40),
+  });
+  expect(error).toBeTruthy();
+  expect(entriesOf(db, id)[0]?.text).toContain("開始失敗（手動）: 認証調査");
 });

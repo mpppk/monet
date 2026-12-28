@@ -4,6 +4,7 @@ import * as z from "zod";
 import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
 import { isCos } from "../chat/cos.ts";
 import { questionTextOf } from "../chat/quote.ts";
+import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
 import {
   type ChatRow,
@@ -26,6 +27,7 @@ import {
   type Workspace,
   worktreeBase,
 } from "./git-worktree.ts";
+import { appendThreadNote } from "./thread-notes.ts";
 import type { createThreadSubmit } from "./thread-requests.ts";
 
 const field = z.string().trim().min(1).max(2000);
@@ -310,6 +312,85 @@ function workerReport(
   };
 }
 
+const oneLine = (text: string, max: number) => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+type Outcome =
+  | { kind: "started"; chatId: string; queued: boolean }
+  | { kind: "failed"; error: string }
+  | { kind: "dismissed" };
+
+/**
+ * 推奨アクションの開始・見送り・開始失敗を、依頼元の CoS の会話に記録する（#1214）。
+ * AI は起動せず、次に利用者が送るときに渡る。記録できなくても、担当への送信には影響させない。
+ */
+const recordOutcome = (
+  db: Db,
+  row: typeof jobs.$inferSelect,
+  taskId: string | null,
+  outcome: Outcome,
+  automatic: boolean,
+) => {
+  const result = Result.pipe(
+    Result.try({
+      try: () =>
+        taskId
+          ? db
+              .select({ name: tasks.name })
+              .from(tasks)
+              .where(eq(tasks.id, taskId))
+              .get()?.name
+          : undefined,
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+    Result.andThen((name) => {
+      const by = automatic ? "自動委任" : "手動";
+      const label =
+        outcome.kind === "started"
+          ? `開始（${by}${outcome.queued ? "・予約" : ""}）`
+          : outcome.kind === "failed"
+            ? `開始失敗（${by}）`
+            : "見送り";
+      // まだ作っていないタスクを、既存のタスクと読み違えないようにする
+      const taskLabel = name ? "タスク" : "新規タスク";
+      const taskName = name ?? row.proposal.new_task;
+      return appendThreadNote(
+        db,
+        row.sourceId,
+        {
+          kind: "note",
+          title: "推奨アクションの記録",
+          entries: [
+            {
+              key: `${row.id}:${outcome.kind}`,
+              text: [
+                `${label}: ${oneLine(row.proposal.title, 100)}`,
+                ...(taskName
+                  ? [`${taskLabel}「${oneLine(taskName, 100)}」`]
+                  : []),
+                ...(outcome.kind === "failed"
+                  ? [`理由: ${oneLine(outcome.error, 200)}`]
+                  : []),
+              ].join(" / "),
+              ...(taskId ? { taskId } : {}),
+              ...(outcome.kind === "started" ? { chatId: outcome.chatId } : {}),
+            },
+          ],
+          createdAt: new Date().toISOString(),
+        },
+        // 利用者が自分で押した操作は、未読として知らせない
+        { unread: automatic },
+      );
+    }),
+  );
+  if (Result.isFailure(result))
+    console.warn(
+      "推奨アクションの実行を CoS の会話に記録できませんでした:",
+      result.error,
+    );
+};
+
 export const createCosDelegations = (
   db: Db,
   repository: TaskRepository,
@@ -411,6 +492,7 @@ export const createCosDelegations = (
             },
           ];
         }),
+    /** canStart は自動委任だけが渡す。渡されたら、利用者の操作ではない開始として記録する。 */
     act: (
       sourceId: string,
       id: string,
@@ -424,13 +506,25 @@ export const createCosDelegations = (
           if (!row) return { error: missing };
           if (dismiss) {
             tx.update(jobs).set({ dismissed: true }).where(where).run();
+            // 開始済みの依頼を一覧から隠すだけの操作は、見送りではない
+            if (!row.chatId)
+              recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);
             return { error: null };
           }
           if (row.chatId) return { error: null };
           if (canStart && !canStart()) return { error: null };
           const p = row.proposal;
+          const automatic = canStart !== undefined;
+          let taskId = row.taskId;
           const fail = (error: string) => {
             tx.update(jobs).set({ error }).where(where).run();
+            recordOutcome(
+              tx,
+              row,
+              taskId,
+              { kind: "failed", error },
+              automatic,
+            );
             return { error };
           };
           if (
@@ -438,7 +532,6 @@ export const createCosDelegations = (
             !matchesWorktree(p.workspace.path, p.workspace.branch)
           )
             return fail("担当の worktree とブランチを確認できません。");
-          let taskId = row.taskId;
           if (!taskId && p.new_task) {
             const made = repository.createTask({
               name: p.new_task,
@@ -481,6 +574,17 @@ export const createCosDelegations = (
             })
             .where(where)
             .run();
+          recordOutcome(
+            tx,
+            row,
+            taskId,
+            {
+              kind: "started",
+              chatId: sent.chat_id,
+              queued: sent.queued,
+            },
+            automatic,
+          );
           return { error: null };
         },
         { behavior: "immediate" },
@@ -497,7 +601,25 @@ export const createCosDelegations = (
       const cwd = baseDirectory(sourceId, id);
       if (!cwd) return missing;
       const made = await prepareWorktree(cwd, id, base);
-      if (Result.isFailure(made)) return made.error.message;
+      if (Result.isFailure(made)) {
+        const error = made.error.message;
+        // 別の画面が先に準備・開始していたら、失敗とは記録しない
+        db.transaction(
+          () => {
+            const row = job(sourceId, id);
+            if (row && baseDirectory(sourceId, id) === cwd)
+              recordOutcome(
+                db,
+                row,
+                row.taskId,
+                { kind: "failed", error },
+                false,
+              );
+          },
+          { behavior: "immediate" },
+        );
+        return error;
+      }
       return db.transaction(
         (tx) => {
           const row = job(sourceId, id);
