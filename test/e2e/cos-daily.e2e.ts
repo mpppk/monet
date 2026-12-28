@@ -121,7 +121,8 @@ test("変わったタスクを CoS が 1 日 1 回報告し、左ペインの環
     const main = page.getByRole("main");
     const report = main.getByText(/^1 日 1 回の報告です。/);
     await expect(report).toHaveCount(1);
-    await expect(main.getByText("取引先の返事を待つ")).toHaveCount(0);
+    // 変わった内容の一覧は AI にだけ渡す
+    await expect(main.getByText(/進捗メモに増えた行/)).toHaveCount(0);
     await expect(mark).toHaveCount(0);
 
     // 起動し直しても、同じ日には繰り返さない
