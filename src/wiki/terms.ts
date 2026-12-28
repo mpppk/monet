@@ -1,3 +1,5 @@
+import { backgroundSettings } from "../provider/background-settings.ts";
+
 /**
  * 回答から重要用語を取り出して、用語ページの候補にする（#80）。
  * モデルの出力は信用せず、回答に実際に出てくる語だけを残す。
@@ -61,10 +63,7 @@ export const TERM_EXTRACTION_MODEL = "haiku";
  */
 export const TERM_EXTRACTION_SETTINGS = {
   systemPrompt: TERM_EXTRACTION_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 /** 用語抽出のユーザープロンプト。 */

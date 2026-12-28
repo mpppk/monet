@@ -11,6 +11,7 @@
  * - 会話の本体が読む環境の指示（AGENTS.md・CLAUDE.md・スキルなど）も材料にする（#485）
  * - Claude Code では扱えない Artifact の操作が要って止まった会話には、Claude Desktop で開く候補を出す（#742）
  */
+
 import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
@@ -36,6 +37,7 @@ import type {
   TaskNotFoundError,
   TaskRepository,
 } from "../db/task-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { ENVIRONMENT_RULES, hashOf } from "./project-instructions.ts";
@@ -102,10 +104,7 @@ export const CHAT_RECOMMENDATION_MODEL = RECOMMENDATION_MODEL;
  */
 export const CHAT_RECOMMENDATION_SETTINGS = {
   systemPrompt: CHAT_RECOMMENDATION_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 /** 提案の材料にする会話のやりとりの 1 件。 */
