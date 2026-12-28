@@ -43,22 +43,15 @@ const background = (row: Locator) =>
   row.evaluate((element) => getComputedStyle(element).backgroundColor);
 
 /** 条件に合うスレッドが無くなる絞り込み（すべて既読なので「回答生成中」に合わない）。 */
-const applyFilter = (page: Page, grouping = "environment", running = true) =>
+const applyFilter = (page: Page, grouping = "environment") =>
   post(page, "preferences/setThreadFilter", {
     state: {
       current: {
         id: "root",
         combinator: "and",
-        rules: running
-          ? [
-              {
-                id: "rule",
-                field: "threadState",
-                operator: "=",
-                value: "running",
-              },
-            ]
-          : [],
+        rules: [
+          { id: "rule", field: "threadState", operator: "=", value: "running" },
+        ],
       },
       sort: "default",
       grouping,
@@ -121,10 +114,29 @@ const openSide = async (page: Page, term: string, sideTitle: string) => {
 const askHistory = async (page: Page, sideTitle: string) => {
   await page.getByRole("button", { name: "このノートについて質問" }).click();
   await page.getByRole("menuitem", { name: "質問の履歴を開く" }).click();
+  // 履歴が 2 件以上なら、続けて会話を選ぶ
+  const item = page
+    .getByRole("menu", { name: "質問の履歴を開く" })
+    .getByRole("menuitem", { name: sideTitle });
+  await expect(item.or(side(page)).first()).toBeVisible();
+  if (await item.isVisible()) await item.click();
   await expect(side(page)).toContainText(sideTitle);
 };
 const closeSide = (page: Page) =>
   side(page).getByRole("button", { name: "サイドチャットを閉じる" }).click();
+
+const popOut = async (page: Page) => {
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("ポップアウト");
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    palette
+      .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
+      .click(),
+  ]);
+  return popup;
+};
 
 const expectMarked = async (page: Page, title: string, description: string) => {
   const row = threadRow(page, title);
@@ -246,15 +258,7 @@ test("別ウィンドウに出したサイドチャットも印を保つ（#1246
 }) => {
   const { term, sideTitle } = await setup(page, "別窓の印");
   await openSide(page, term, sideTitle);
-  await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
-  await palette.getByRole("combobox").fill("ポップアウト");
-  const [popup] = await Promise.all([
-    page.waitForEvent("popup"),
-    palette
-      .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
-      .click(),
-  ]);
+  const popup = await popOut(page);
   await expect(side(popup)).toContainText(sideTitle);
   await expectMarked(page, sideTitle, THREAD_NOTE);
   await returnPopupToOpener(popup);
@@ -324,11 +328,57 @@ test("タスクの概要で開いたノートのサイドチャットにも印�
   const toggle = taskRow(page, task.id).getByRole("button", {
     name: "「概要の印」のスレッド一覧",
   });
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
-    await expect(taskRow(page, task.id).locator(MARK)).toBeVisible();
-    await toggle.click();
-  }
+  // タスクの概要だけを開いた直後は、スレッド一覧を閉じている
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(taskRow(page, task.id).locator(MARK)).toBeVisible();
+  await toggle.click();
   await expectMarked(page, title, THREAD_NOTE);
   await closeSide(page);
+  await expect(tree(page).locator(MARK)).toHaveCount(0);
+});
+
+test("別ウィンドウに出したまま別の画面へ移っても、開いている会話だけに印を付ける（#1246）", async ({
+  page,
+}) => {
+  const { task, note, term, mainTitle, sideTitle } = await setup(
+    page,
+    "裏の別窓",
+  );
+  const another = `${term} の別の質問`;
+  const { chatId } = await post(page, "wiki/ask", {
+    taskId: task.id,
+    pageId: note.id,
+    message: {
+      id: randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: another }],
+    },
+  });
+  await post(page, "chats/rename", { id: chatId, title: another });
+  await page.reload();
+  await expect(threadButton(page, another)).toBeVisible();
+  await openSide(page, term, sideTitle);
+  const popup = await popOut(page);
+  await expect(side(popup)).toContainText(sideTitle);
+
+  // 別のスレッドへ移っても、別ウィンドウの会話の印は残る
+  await threadButton(page, another).click();
+  await expect(threadButton(page, another)).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expectMarked(page, sideTitle, THREAD_NOTE);
+  await expect(tree(page).locator(MARK)).toHaveCount(1);
+
+  // タスクの概要へ移り、別ウィンドウの中で閉じると、印も消える
+  await threadButton(page, mainTitle).click();
+  await taskRow(page, task.id)
+    .getByRole("button", { name: "裏の別窓", exact: true })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/t/${task.id}$`));
+  await expectMarked(page, sideTitle, THREAD_NOTE);
+  await side(popup)
+    .getByRole("button", { name: "サイドチャットを閉じる" })
+    .click();
   await expect(tree(page).locator(MARK)).toHaveCount(0);
 });

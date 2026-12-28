@@ -345,7 +345,12 @@ const ChatItem = ({
             describeTrigger={false}
             interactive={false}
             triggerContent={
-              <span className="flex min-w-0 items-center gap-2">
+              <span
+                className={cn(
+                  "flex min-w-0 items-center gap-2",
+                  note !== undefined && "flex-1",
+                )}
+              >
                 <span ref={labelRef} className="truncate">
                   {label}
                 </span>
@@ -571,7 +576,12 @@ const TreeRow = ({
         describeTrigger={false}
         interactive={false}
         triggerContent={
-          <span className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={cn(
+              "flex min-w-0 items-center gap-1.5",
+              note !== undefined && "flex-1",
+            )}
+          >
             <span
               ref={labelRef}
               className={cn("truncate", selected && "font-medium")}

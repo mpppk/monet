@@ -85,7 +85,11 @@ import {
   type WikiRequest,
   type WorkspaceColumn,
 } from "../lib/thread-path-columns.ts";
-import { useReportSideChats } from "../lib/use-report-side-chats.ts";
+import {
+  type SetSideChatMarks,
+  useReportSideChats,
+  useSideChatMarks,
+} from "../lib/use-report-side-chats.ts";
 
 export type { WikiRequest } from "../lib/thread-path-columns.ts";
 
@@ -832,6 +836,7 @@ export const ChatWorkspace = ({
   onFocusMessage,
   onOpenWikiPage,
   onSideChatsChange,
+  onSideChatMarksChange,
   task,
   onOpenTask,
   relatedLinkPatterns,
@@ -845,6 +850,8 @@ export const ChatWorkspace = ({
 }: Omit<ChatViewProps, "onOpenWikiPage"> & {
   /** カラムで開いている会話が変わったとき（新しい回答の印を外すのに使う。#234）。 */
   onSideChatsChange?: Dispatch<SetStateAction<string[]>> | undefined;
+  /** サイドチャットで開いている会話が変わったとき（左ペインの印。#1246）。 */
+  onSideChatMarksChange?: SetSideChatMarks | undefined;
   loading: boolean;
   onArchiveThread: (id: string, archived: boolean) => Promise<void>;
   onAddTaskThread: (taskId: string) => void;
@@ -1025,6 +1032,7 @@ export const ChatWorkspace = ({
     .filter(([key]) => openKeys.split(",").includes(key))
     .map(([, chatId]) => chatId);
   useReportSideChats(sideChatIds, onSideChatsChange);
+  useSideChatMarks(sideChatIds, onSideChatMarksChange);
 
   /**
    * サイドチャットの引用の引用元を、メインのチャットで示す（#239）。
