@@ -48,10 +48,28 @@ test("クイック入力は変換中の確定やEscで送らず、下書きを�
   await expect(dialog.getByAltText("選択した範囲")).toBeVisible();
   await dialog.getByRole("button", { name: "画像を削除" }).click();
   await expect(dialog.getByAltText("選択した範囲")).toHaveCount(0);
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("monet-desktop", {
+        detail: {
+          kind: "quick",
+          source: {
+            title: "資料",
+            url: "https://example.org/test",
+            quote: "<タグ>の説明",
+          },
+        },
+      }),
+    );
+  });
+  await expect(dialog.getByText("<タグ>の説明")).toBeVisible();
   const queued = page.waitForResponse((r) =>
     r.url().endsWith("/orpc/queue/add"),
   );
   await dialog.getByRole("button", { name: "送信する" }).click();
-  expect((await queued).ok()).toBe(true);
+  const response = await queued;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postData()).toContain("https://example.org/test");
+  expect(response.request().postData()).toContain("> <タグ>の説明");
   await expect(dialog).toBeHidden();
 });

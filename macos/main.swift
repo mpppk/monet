@@ -96,6 +96,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             NSButton(title: "進む", target: self, action: #selector(goForward)),
             NSButton(title: "再読み込み", target: self, action: #selector(reload)),
             address,
+            NSButton(title: "ページを添付", target: self, action: #selector(attachPage)),
+            NSButton(title: "選択範囲を引用", target: self, action: #selector(attachQuote)),
             NSButton(title: "閉じる", target: self, action: #selector(closePanel))
         ])
         bar.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
@@ -173,6 +175,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if webView === chatView { ready = false }
+        if webView === browser { pageVersion += 1 }
     }
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -497,6 +500,37 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     func applicationWillTerminate(_ notification: Notification) {
         server.terminationHandler = nil
         if server.isRunning { server.terminate() }
+    }
+
+    private var pageVersion = 0
+    @objc func attachPage() { importPage(quoted: false) }
+    @objc func attachQuote() { importPage(quoted: true) }
+
+    private func importPage(quoted: Bool) {
+        func explain(_ message: String) {
+            let alert = NSAlert()
+            alert.messageText = message
+            alert.runModal()
+        }
+        guard let url = browser.url, isWebPage(url), !browser.isLoading else {
+            return explain("ページの読み込みが終わってからお試しください。")
+        }
+        let version = pageVersion
+        // 外部サイトのスクリプトと分離したコンテンツワールドで明示された選択だけを取得する。
+        browser.callAsyncJavaScript("return quoted ? window.getSelection().toString() : ''",
+            arguments: ["quoted": quoted], in: nil, in: .defaultClient) { [weak self] result in
+            guard let self else { return }
+            guard self.pageVersion == version, self.browser.url == url, !self.browser.isLoading,
+                  case .success(let value) = result, let text = value as? String else {
+                return explain("ページが変わったか、読み取れませんでした。もう一度お試しください。")
+            }
+            if quoted && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return explain("引用する文章をページ内で選択してください。")
+            }
+            self.presentQuick(["kind": "quick", "source": [
+                "title": self.browser.title ?? url.host ?? "", "url": url.absoluteString, "quote": text
+            ]])
+        }
     }
 
     @objc func goBack() { browser.goBack() }

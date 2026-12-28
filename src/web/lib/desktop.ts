@@ -48,3 +48,17 @@ export function activityRows(
     ];
   });
 }
+
+export type Citation = { title: string; url: string; quote: string };
+export function citationText(source: Citation) {
+  const quote = source.quote.trim()
+    ? source.quote
+        .split(/\r\n?|\n/)
+        .map((line) => `> ${line}`)
+        .join("\n")
+    : "";
+  const title = source.title
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[\\[\]<>*_!`]/g, "\\$&");
+  return [quote, `出典：${title} <${source.url}>`].filter(Boolean).join("\n\n");
+}
