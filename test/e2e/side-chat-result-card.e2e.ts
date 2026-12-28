@@ -101,6 +101,22 @@ test("サイドチャットの結果をコンパクトにし、質問全文と�
   await expect(
     first.getByRole("button", { name: "サイドチャットを開く" }),
   ).toBeVisible();
+  // 右端の「>」はサイドチャット、その左の「⌄」「⌃」は開閉で、見分けられる（#1248）
+  const headerButtons = first.locator("header").getByRole("button");
+  await expect(headerButtons.last()).toHaveAccessibleName(
+    "サイドチャットを開く",
+  );
+  await expect(headerButtons.last().locator("svg")).toHaveClass(
+    /lucide-chevron-right/,
+  );
+  await expect(headerButtons.nth(-2)).toHaveAccessibleName("結果を展開");
+  await expect(headerButtons.nth(-2).locator("svg")).toHaveClass(
+    /lucide-chevron-down/,
+  );
+  await headerButtons.last().hover();
+  await expect(page.getByRole("tooltip")).toHaveText("サイドチャットで開く");
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   const starts = main.getByRole("region", {
     name: "サイドチャットで実行を開始",
   });
@@ -122,6 +138,9 @@ test("サイドチャットの結果をコンパクトにし、質問全文と�
   await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
   await first.getByRole("button", { name: "結果を展開" }).press("Enter");
   await expect(firstText).toContainText("完全な質問末尾");
+  await expect(
+    first.getByRole("button", { name: "結果を折りたたむ" }).locator("svg"),
+  ).toHaveClass(/lucide-chevron-up/);
   if (process.env.MONET_CAPTURE_1079 === "1")
     await first.screenshot({ path: "/tmp/monet-1079-expanded.png" });
   await expect(resultSwitch).toHaveAttribute("aria-checked", "true");
@@ -337,4 +356,12 @@ test("逆順で完了した結果は途中の発言をまたいで開始位置�
   expect(
     await order.first().evaluate((el) => el.scrollWidth <= el.clientWidth),
   ).toBe(true);
+  // 狭い幅でも、右端の「>」からサイドチャットを開ける（#1248）
+  await order
+    .first()
+    .getByRole("button", { name: "サイドチャットを開く" })
+    .click();
+  await expect(
+    page.getByRole("complementary", { name: "サイドチャット" }),
+  ).toContainText("最初の調査");
 });

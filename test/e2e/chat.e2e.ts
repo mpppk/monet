@@ -5168,10 +5168,16 @@ test("分岐点の回答から、そこで分岐した会話を開け、引き�
   await expect(
     forkPopup.getByRole("button", { name: "別案だと？（元の会話 から分岐）" }),
   ).toBeVisible();
-  // サイドで開く
-  await forkPopup
-    .getByRole("button", { name: "「別案だと？」をサイドで開く" })
-    .click();
+  // 行の右端の「>」から、サイドで開く（#1248）
+  const openSide = forkPopup.getByRole("button", {
+    name: "「別案だと？」をサイドで開く",
+  });
+  await expect(
+    forkPopup.getByRole("listitem").getByRole("button").last(),
+  ).toHaveAccessibleName("「別案だと？」をサイドで開く");
+  await openSide.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("サイドチャットで開く");
+  await openSide.click();
   await expect(side.getByText("了解: 別案だと？")).toBeVisible();
   await expect(branches.trigger).toContainText("元の会話");
   await side.getByRole("button", { name: "サイドチャットを閉じる" }).click();
