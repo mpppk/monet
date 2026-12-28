@@ -947,6 +947,7 @@ export const createCosDelegations = (
                   ? workerReport(db, target.chat, pendingFor(row.chatId))
                   : null,
               taskName: target?.task.name ?? row.proposal.new_task,
+              taskStatus: target?.task.status ?? null,
               chatName: target?.chat?.title,
               revision: revisionOf(row.proposal),
               changes: row.chatId
@@ -1041,11 +1042,12 @@ export const createCosDelegations = (
           if (!row) return { error: blocked ?? missing };
           // 見送りは元に戻せないので、見ていない内容は見送りにもしない
           if (dismiss && blocked) return { error: blocked };
+          // 送信済みの依頼を外すと担当の追跡も止まる。古い画面から押されても残す（#1224）。
+          if (dismiss && row.chatId)
+            return { error: "すでに送信済みのため、見送りにしませんでした。" };
           if (dismiss) {
             tx.update(jobs).set({ dismissed: true }).where(where).run();
-            // 開始済みの依頼を一覧から隠すだけの操作は、見送りではない
-            if (!row.chatId)
-              recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);
+            recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);
             return { error: null };
           }
           if (row.chatId) return { error: null };
