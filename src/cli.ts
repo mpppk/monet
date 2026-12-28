@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
+import { syncChrome } from "./chrome-install.ts";
 import { CliExit } from "./errors/index.ts";
 import {
   type UpdateError,
@@ -51,6 +52,11 @@ ${table([
     `${commandName} --pwa`,
     "固定ポートで起動して Chrome の PWA を開く（macOS）",
   ],
+  [
+    `${commandName} chrome install`,
+    "個人用 Chrome 拡張を導入し、起動時の自動更新を有効にする",
+  ],
+  [`${commandName} chrome update`, "個人用 Chrome 拡張を本体の版に更新する"],
   [`${commandName} update`, "CLI とインストール済みの macOS アプリを更新する"],
   [`${commandName} update --cli`, "CLI のみ更新する"],
   [
@@ -142,6 +148,19 @@ export const runCli = async (
     case "help":
       io.print(helpText(commandName));
       return Result.succeed();
+    case "chrome": {
+      const action = rest[0];
+      if (rest.length !== 1 || (action !== "install" && action !== "update"))
+        return Result.fail(
+          new InvalidArgumentsError({
+            detail: `使い方: ${commandName} chrome install | update`,
+          }),
+        );
+      const synced = syncChrome(action);
+      if (Result.isFailure(synced)) return synced;
+      if (synced.value) io.print(synced.value);
+      return Result.succeed();
+    }
     case "update": {
       const parsed = Result.try({
         try: () =>
