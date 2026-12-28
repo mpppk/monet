@@ -1,5 +1,6 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { LinkContent, LinkContentFetcher } from "./content.ts";
 
 /** 関連リンクのホバー・フォーカス時に表示するプレビュー概要（#405）。 */
@@ -27,10 +28,7 @@ export const LINK_PREVIEW_SYSTEM_PROMPT = [
 
 export const LINK_PREVIEW_SETTINGS = {
   systemPrompt: LINK_PREVIEW_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 /** 認証が必要なリンクを既存接続（MCP コネクタ）で読み取るためのプロンプト。 */
