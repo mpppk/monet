@@ -2,8 +2,12 @@
  * 使用量の記録（#489）の読み書き。
  */
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, gte, isNotNull, lt } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import type { UsageKind } from "../usage/kinds.ts";
+import {
+  summarizeToolUsage,
+  type ToolUsageRecord,
+} from "../usage/tool-usage.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
@@ -29,6 +33,32 @@ export type NewUsageRecord = {
 };
 
 export const createUsageRepository = (db: Db) => ({
+  // 所属元はサイドバーと同じ。分岐が引き継いだメッセージは分岐元だけで数える。
+  toolUsage: (since: Date) =>
+    run(() =>
+      summarizeToolUsage(
+        db.all<ToolUsageRecord>(sql`
+    WITH active AS (
+      SELECT m.chat_id, m.parts, c.task_id, c.group_id
+      FROM messages m JOIN chats c ON c.id = m.chat_id
+      WHERE m.role = 'assistant' AND m.seq >= c.inherited_count AND m.created_at >= ${since.getTime()}
+    ), routine_groups AS (
+      SELECT DISTINCT rr.chat_id FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id
+      WHERE r.target_chat_id IS NULL OR r.target_chat_id != rr.chat_id
+    )
+    SELECT a.chat_id AS chatId,
+      CASE WHEN a.task_id IS NOT NULL THEN 'task' WHEN rg.chat_id IS NOT NULL THEN 'routine' ELSE 'unassigned' END AS origin,
+      json_extract(p.value, '$.toolName') AS tool,
+      CASE WHEN json_extract(p.value, '$.toolName') = 'ToolSearch'
+        AND json_extract(p.value, '$.state') = 'output-available'
+        AND json_type(p.value, '$.output') = 'text' THEN json_extract(p.value, '$.output') END AS output
+    FROM active a LEFT JOIN routine_groups rg ON rg.chat_id = a.group_id
+    LEFT JOIN json_each(a.parts) p ON json_extract(p.value, '$.type') = 'dynamic-tool'
+      AND json_type(p.value, '$.toolName') = 'text'
+      AND json_extract(p.value, '$.state') != 'input-streaming'
+  `),
+      ),
+    ),
   record: (
     input: NewUsageRecord,
   ): Result.Result<UsageRecordRow, DatabaseError> =>
