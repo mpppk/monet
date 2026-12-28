@@ -11,7 +11,10 @@ export const TASK_UPDATE_SOURCES = [
 ] as const;
 export type TaskUpdateSource = (typeof TASK_UPDATE_SOURCES)[number];
 
-/** 更新の出どころ（経路と、会話のツールからの更新ならその会話）。 */
+/**
+ * 更新の出どころ。chatId は、会話のツールからの更新ならその会話、
+ * CoS からの委任の開始に合わせた自動の更新（#1256）なら依頼元の CoS の会話。
+ */
 export type TaskUpdateOrigin = {
   source: TaskUpdateSource;
   editedBy?: string | undefined;

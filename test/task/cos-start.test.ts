@@ -186,7 +186,11 @@ test("はっきり依頼した作業は、回答が終わってから確認な�
   expect(notes()).toHaveLength(1);
   expect(notes()[0]).toContain("開始（CoS が確認なしで開始）: 認証調査");
   expect(notes()[0]).toContain("根拠の発言「調査を始めてほしい」");
-  expect(unwrap(tasks.getTask(task.id)).name).toBe("認証");
+  // 確認なしの開始でも、タスクは「進行中」になる（#1256）
+  expect(unwrap(tasks.getTask(task.id))).toMatchObject({
+    name: "認証",
+    status: "in_progress",
+  });
 });
 
 test("start_quote が無い提案と、設定が無効な環境の提案は、確認待ちのまま始めない", async () => {

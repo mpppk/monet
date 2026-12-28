@@ -766,7 +766,7 @@ export function CosActions({
               ))}
             </button>
             <HelpTooltip label="委任した作業">
-              担当に送信した依頼です。件数は担当の会話ごとに、今の状態で数えます。回答が終わっても残り、タスクを完了にすると外れます。
+              担当に送信した依頼です。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。回答が終わっても残り、タスクを完了にすると外れます。
             </HelpTooltip>
           </div>
           <div role="status" className="pl-6 text-primary text-xs">

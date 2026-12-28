@@ -27,6 +27,7 @@ import {
   cosDelegations as jobs,
   messages,
   queuedMessages,
+  type TaskRow,
   tags,
   taskChecklistItems,
   taskLinks,
@@ -1265,6 +1266,74 @@ const recordOutcome = (
     );
 };
 
+/**
+ * 依頼文に添える、状態の扱い（#1256）。依頼の開始を利用者が選んだことを、この変更への同意として扱う。
+ * CoS 以外の会話にも効く TASK_TOOL_INSTRUCTIONS（利用者が求めたときだけ変える）は緩めず、依頼ごとに伝える。
+ */
+const statusHandling = (waiting: boolean) =>
+  [
+    "タスクの状態の扱い: 利用者はこの依頼を始めるとき、このタスクの状態を次のとおり update_task で変えることも求めています。",
+    // 担当に渡すタスクの情報は、monet が状態を変える前に作られる。予約の間に利用者が変えることもある
+    "- 開始に合わせて、monet がこのタスクを「進行中」にした（「保留」なら変えていない）。最初に渡された情報の状態は古いことがあるので、今の状態は get_task で確かめる",
+    waiting
+      ? "- このタスクには、あとから自動で始まる別の依頼が残っている。この依頼の完了条件を満たしても「完了」にはしない"
+      : "- 完了条件をすべて満たし、このタスクに残りの作業（ほかのスレッドの分を含む）が無いことを確かめたら「完了」（done）にする",
+    "- 利用者の判断・確認・質問への答えを待つときは、待つ前に「要確認」（needs_review）にする。答えを受けて再開したら「進行中」（in_progress）に戻す",
+    "- 一部だけ終わったとき、確かめられないときは状態を変えず、残りを回答に書く",
+    "- タスクが「保留」のときは、どの場合も状態を変えない",
+    "- 変えてよいのはこのタスクの状態だけ。ほかのタスクの状態は変えない",
+  ].join("\n");
+
+/**
+ * 同じタスクに、自動委任で待機中の別の依頼があるか。先に「完了」にすると、その依頼が始まらなくなる。
+ * 確認待ちの提案は、始まるとは限らないので数えない。
+ */
+const hasWaiting = (db: Db, env: string, taskId: string, id: string) => {
+  const { entries } = readAuto(db, env);
+  return db
+    .select()
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.environmentId, env),
+        eq(jobs.taskId, taskId),
+        eq(jobs.dismissed, false),
+        isNull(jobs.chatId),
+      ),
+    )
+    .all()
+    .some(
+      (row) =>
+        row.id !== id &&
+        entries.some(
+          (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
+        ),
+    );
+};
+
+/**
+ * 担当に送信できた依頼のタスクを「進行中」にする（#1256）。「保留」（スヌーズ中を含む）は利用者の判断なので変えない。
+ * 変更できなくても、送信は成功のままにする。
+ */
+const markInProgress = (
+  repository: TaskRepository,
+  { id, status }: Pick<TaskRow, "id" | "status">,
+  sourceId: string,
+) => {
+  if (status === "in_progress" || status === "on_hold") return;
+  const result = repository.updateProgress(
+    id,
+    { status: "in_progress" },
+    // CoS の会話には「開始」の記録が残るので、出どころの会話を渡して重ねて書かないようにする
+    { source: "auto", chatId: sourceId },
+  );
+  if (Result.isFailure(result))
+    console.warn(
+      "開始したタスクの状態を「進行中」にできませんでした:",
+      result.error,
+    );
+};
+
 /** 利用者が、CoS の登録した開始を取り消した提案。 */
 export const cancelStart = (
   db: Db,
@@ -1633,6 +1702,7 @@ export const createCosDelegations = (
             `出典: ${p.sources}`,
             `完了条件: ${p.completion}`,
             `対象外: ${p.exclusions}`,
+            statusHandling(hasWaiting(tx, row.environmentId, taskId, id)),
           ].join("\n");
           const messageId = crypto.randomUUID();
           const sent = submit(
@@ -1668,6 +1738,7 @@ export const createCosDelegations = (
             },
             automatic,
           );
+          markInProgress(repository, target.task, sourceId);
           return { error: null };
         },
         { behavior: "immediate" },
