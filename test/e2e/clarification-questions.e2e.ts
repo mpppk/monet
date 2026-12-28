@@ -1,4 +1,13 @@
+import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
+
+async function expectNoHorizontalScroll(dialog: Locator) {
+  expect(
+    await dialog.evaluate(
+      (element) => element.scrollWidth - element.clientWidth,
+    ),
+  ).toBe(0);
+}
 
 test("Markdown を含む確認事項を分岐で開き、< > で移動しながら選択式と自由記述で回答を1件送る（#641・#720）", async ({
   page,
@@ -41,6 +50,13 @@ test("Markdown を含む確認事項を分岐で開き、< > で移動しなが�
   const next = dialog.getByRole("button", { name: "次の質問" });
 
   await expect(dialog.getByText("1 / 2")).toBeVisible();
+  await expectNoHorizontalScroll(dialog);
+  const viewport = page.viewportSize();
+  if (viewport) {
+    await page.setViewportSize({ width: 320, height: viewport.height });
+    await expectNoHorizontalScroll(dialog);
+    await page.setViewportSize(viewport);
+  }
   await expect(prev).toBeDisabled();
   await expect(next).toBeEnabled();
   await expect(submit).toBeDisabled();
@@ -198,6 +214,7 @@ test("サイドチャット（ノート起点の会話）でも同じ確認事�
 
   const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
   await expect(dialog.getByText("1 / 2")).toBeVisible();
+  await expectNoHorizontalScroll(dialog);
   await dialog.getByRole("radio", { name: "Markdown ファイル" }).check();
   await dialog.getByRole("button", { name: "次の質問" }).click();
   await expect(dialog.getByText("2 / 2")).toBeVisible();
