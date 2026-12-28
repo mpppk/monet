@@ -2,6 +2,7 @@ import { ArrowDownLeft, ExternalLink } from "lucide-react";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -158,7 +159,25 @@ const preservePosition = (host: HTMLElement, move: () => void) => {
     focus?.focus({ preventScroll: true });
   };
   restore();
-  return restore;
+  /** 移した時点ではスクロールできず、先頭に戻ったままの要素だけを戻す（#1259）。 */
+  const restoreLost = () => {
+    for (const { el, top, left } of scroll) {
+      if (el.scrollTop === 0) el.scrollTop = top;
+      if (el.scrollLeft === 0) el.scrollLeft = left;
+    }
+  };
+  return { restore, restoreLost };
+};
+
+/** 隠れている要素が見えたら、描画の前に 1 回だけ呼ぶ。 */
+const onceShown = (el: HTMLElement, callback: () => void) => {
+  const observer = new ResizeObserver(() => {
+    if (el.clientHeight === 0) return;
+    observer.disconnect();
+    callback();
+  });
+  observer.observe(el);
+  return () => observer.disconnect();
 };
 
 function prepareDocument(popup: Window, title: string) {
@@ -219,6 +238,10 @@ export const currentChatPopouts = (): ChatPopoutTarget[] =>
       : [],
   );
 
+const CancelRestoreContext = createContext<() => void>(() => {});
+/** 特定の発言へ移るとき、切り離し・戻す操作で控えた位置の復元を取り消す（#1259）。 */
+export const useCancelPositionRestore = () => useContext(CancelRestoreContext);
+
 const ColumnOpenContext = createContext<(() => void) | undefined>(undefined);
 
 export function NotePopoutButton() {
@@ -269,6 +292,8 @@ export function ColumnWindow({
   >(undefined);
   const [popped, setPopped] = useState(false);
   const restoreAfterLayout = useRef<(() => void) | undefined>(undefined);
+  const cancelRestoreShown = useRef<(() => void) | undefined>(undefined);
+  const cancelRestore = useCallback(() => cancelRestoreShown.current?.(), []);
   const [error, setError] = useState(false);
   useLayoutEffect(() => {
     home.current?.append(host);
@@ -283,6 +308,7 @@ export function ColumnWindow({
     return () => {
       window.removeEventListener("pagehide", closePopup);
       closePopup();
+      cancelRestoreShown.current?.();
     };
   }, []);
   const open = () => {
@@ -309,18 +335,38 @@ export function ColumnWindow({
         window.clearInterval(timer);
         disconnect();
         target.removeEventListener("pagehide", restore);
-        restoreAfterLayout.current = preservePosition(host, () =>
+        const position = preservePosition(host, () =>
           home.current?.append(host),
         );
+        restoreAfterLayout.current = position.restore;
+        cancelRestoreShown.current?.();
+        // 別の画面を開いていて隠れているなら、この会話へ戻ったときに位置を戻す
+        if (home.current !== null)
+          cancelRestoreShown.current = onceShown(
+            home.current,
+            position.restoreLost,
+          );
         register(scope, columnKey);
         if (render) setPopped(false);
         if (close && !target.closed) target.close();
       };
       current.current = { popup: target, finish };
       target.addEventListener("pagehide", restore);
-      restoreAfterLayout.current = preservePosition(host, () =>
+      cancelRestoreShown.current?.();
+      const position = preservePosition(host, () =>
         target.document.body.append(host),
       );
+      restoreAfterLayout.current = position.restore;
+      // CSS を読み込むまではスクロール領域にならないので、読み込んだら位置を戻す
+      const loading = new AbortController();
+      cancelRestoreShown.current = () => loading.abort();
+      for (const link of target.document.querySelectorAll(
+        'link[rel="stylesheet"]',
+      ))
+        link.addEventListener("load", position.restoreLost, {
+          once: true,
+          signal: loading.signal,
+        });
       register(scope, columnKey, { focus: () => target.focus() });
       setError(false);
       setPopped(true);
@@ -401,7 +447,9 @@ export function ColumnWindow({
             value={popped ? host.ownerDocument : undefined}
           >
             <ColumnOpenContext.Provider value={popped ? undefined : open}>
-              {children}
+              <CancelRestoreContext.Provider value={cancelRestore}>
+                {children}
+              </CancelRestoreContext.Provider>
             </ColumnOpenContext.Provider>
           </ColumnDocumentContext.Provider>
         </>,
