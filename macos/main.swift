@@ -11,6 +11,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                           backing: .buffered, defer: false)
     let split = NSSplitView()
     let panel = NSStackView()
+    private func icon(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)!
+        let button = NSButton(image: image, target: self, action: action)
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        return button
+    }
+
     let browser: WKWebView = {
         let config = WKWebViewConfiguration()
         // Slack などが対応ブラウザを判定できるよう、外部ページ用の WebView に
@@ -102,13 +110,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         address.lineBreakMode = .byTruncatingTail
         address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let bar = NSStackView(views: [
-            NSButton(title: "戻る", target: self, action: #selector(goBack)),
-            NSButton(title: "進む", target: self, action: #selector(goForward)),
-            NSButton(title: "再読み込み", target: self, action: #selector(reload)),
+            icon("chevron.left", "戻る", #selector(goBack)),
+            icon("chevron.right", "進む", #selector(goForward)),
+            icon("arrow.clockwise", "再読み込み", #selector(reload)),
             address,
-            NSButton(title: "ページを添付", target: self, action: #selector(attachPage)),
-            NSButton(title: "選択範囲を引用", target: self, action: #selector(attachQuote)),
-            NSButton(title: "閉じる", target: self, action: #selector(closePanel))
+            icon("paperclip", "ページを添付", #selector(attachPage)),
+            icon("text.quote", "選択範囲を引用", #selector(attachQuote)),
+            icon("xmark", "閉じる", #selector(closePanel))
         ])
         bar.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
         panel.orientation = .vertical
