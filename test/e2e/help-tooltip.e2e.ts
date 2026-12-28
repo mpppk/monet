@@ -10,14 +10,14 @@ test("設定の補足はホバーとキーボードで読み、ダイアログ�
   await page.getByRole("menuitem", { name: "一般", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "一般" });
   const help = dialog.getByRole("button", {
-    name: "タスク管理スレッドの説明",
+    name: "タスク作成時に作業を開始の説明",
   });
   await expect(dialog).toBeVisible();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
-  await expect(help).toHaveAccessibleDescription(/変更の前後の値/);
+  await expect(help).toHaveAccessibleDescription(/自動で推奨アクションを作り/);
   await help.hover();
   const tooltip = page.getByRole("tooltip");
-  await expect(tooltip).toContainText("変更の前後の値");
+  await expect(tooltip).toContainText("自動で推奨アクションを作り");
   await expect(tooltip).toBeInViewport({ ratio: 1 });
   await tooltip.hover();
   await expect(tooltip).toBeVisible();

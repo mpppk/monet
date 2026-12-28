@@ -43,12 +43,19 @@ import {
   createChatRecommendationService,
 } from "../../src/task/chat-recommendations.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
+import { startsRequested } from "../../src/task/cos-auto-entries.ts";
+import { recordDailyChange } from "../../src/task/cos-daily.ts";
+import { discardAnswers } from "../../src/task/cos-delegations.ts";
+import {
+  type COS_EVENT_TIMING,
+  type CosEvents,
+  createCosEvents,
+} from "../../src/task/cos-events.ts";
 import {
   createCosMessageHold,
   createCosToolGate,
 } from "../../src/task/cos-tools.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
-import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
   createRecommendationRepository,
   createRecommendationService,
@@ -57,13 +64,6 @@ import {
   createTaskDrafter,
   type PageContent,
 } from "../../src/task/task-draft.ts";
-import {
-  chatIsManager,
-  createTaskEventPublisherForDb,
-  createTaskEventService,
-  createTaskEventSettingsRepository,
-  listManagerChatIds,
-} from "../../src/task/task-events.ts";
 import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 import { createUsageRecorder } from "../../src/usage/recorder.ts";
@@ -159,6 +159,10 @@ export const createTestContext = (
     shouldSuggestPreventIdleSleep?: () => boolean;
     /** streamText のエラーログ出力（#848）。 */
     onStreamError?: (error: unknown) => void;
+    /** 担当の状況で CoS を起動する（#1244）。待ち時間などをここで縮める。 */
+    cosEvents?: Partial<typeof COS_EVENT_TIMING>;
+    /** 1 日 1 回の報告（#1261）の時刻を動かす時計。タイムゾーンは Asia/Tokyo にする。 */
+    cosNow?: () => number;
   } = {},
 ) => {
   const opened = openDatabase(options.databasePath ?? ":memory:");
@@ -166,21 +170,10 @@ export const createTestContext = (
     throw opened.error;
   }
   const chats = createChatRepository(opened.value.db);
-  // タスクの更新イベント（#313）
-  const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
-  let dispatchTaskEvents: ((chatId: string) => void) | undefined;
-  const publishTaskEvent = createTaskEventPublisherForDb(opened.value.db, {
-    settings: taskEventSettings.get,
-    queue: createQueueRepository(opened.value.db),
-    cwd: "/e2e",
-    onQueued: (chatId) => dispatchTaskEvents?.(chatId),
-  });
-  const writeTaskThreadNote = createTaskThreadNoteWriterForDb(opened.value.db);
   const tasks = createTaskRepository(opened.value.db, {
-    onProgressSaved: (before, after, origin) => {
-      publishTaskEvent(before, after, origin);
-      writeTaskThreadNote(before, after, origin);
-    },
+    onProgressSaved: createTaskThreadNoteWriterForDb(opened.value.db),
+    onTaskCreated: (task, origin) =>
+      recordDailyChange(opened.value.db, undefined, task, origin),
   });
   const environments = createEnvironmentRepository(opened.value.db);
   const wiki = createWikiRepository(opened.value.db);
@@ -197,6 +190,7 @@ export const createTestContext = (
     rateLimits.save(normalizeRateLimit(info, Date.now()));
   };
   let queueDispatcher: QueueDispatcher | undefined;
+  let cosEvents: CosEvents | undefined;
   const registry = new RunnerRegistry({
     maxConcurrent: options.maxConcurrent,
   });
@@ -205,6 +199,7 @@ export const createTestContext = (
     onPendingChange: (chatId, count) => {
       chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
       presence.onApprovalCount(chatId, count);
+      cosEvents?.onPendingChange(chatId);
     },
   });
   const query: QueryFunction =
@@ -306,14 +301,13 @@ export const createTestContext = (
         : {}),
     }),
     refuseTool: createCosToolGate(opened.value.db),
-    chatTools: createTaskManagerToolServers({
-      tasks,
-      isManagerChat: chatIsManager(opened.value.db),
-    }),
     wikiTools: createWikiToolServers({ wiki, tasks, history: wikiHistory }),
     onWikiBatchFinish: (batchId, messageId) =>
       wikiHistory.attachAnswer(batchId, messageId),
     wikiContext: createWikiContextBuilder(wiki, tasks),
+    cosStartsRequested: (env) => startsRequested(opened.value.db, env),
+    onQuestionsDiscarded: (chatId, ids) =>
+      discardAnswers(opened.value.db, chatId, ids),
     unassignedEnvironmentOf: (id) => {
       const found = environments.getEnvironment(id);
       return Result.isSuccess(found) ? found.value : undefined;
@@ -326,8 +320,12 @@ export const createTestContext = (
       const directories = environments.directoriesOfTask(taskId);
       return Result.isSuccess(directories) ? directories.value : undefined;
     },
+    onRunnerStart: (chatId) => cosEvents?.onRunnerStart(chatId),
+    onSteer: (chatId, sender) => cosEvents?.onSteer(chatId, sender),
+    onRestart: (chatId) => cosEvents?.onRestart(chatId),
     onRunnerFinish: (chatId, outcome) => {
-      queueDispatcher?.onRunnerFinish(chatId, outcome);
+      const reported = cosEvents?.onRunnerFinish(chatId, outcome);
+      queueDispatcher?.onRunnerFinish(chatId, reported ? "success" : outcome);
     },
     ...(options.onAnswerSaved === undefined
       ? {}
@@ -357,21 +355,22 @@ export const createTestContext = (
           },
         }),
   });
+  if (options.cosEvents !== undefined)
+    cosEvents = createCosEvents({
+      db: opened.value.db,
+      registry,
+      approvals,
+      send: chatService.send,
+      timing: options.cosEvents,
+      ...(options.cosNow === undefined
+        ? {}
+        : { now: options.cosNow, timeZone: () => "Asia/Tokyo" }),
+    });
   queueDispatcher = createQueueDispatcher({
     queue,
     registry,
     chatService,
     hold: createCosMessageHold(opened.value.db),
-  });
-  dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
-  const taskEvents = createTaskEventService({
-    settings: taskEventSettings,
-    // 有効にしたら、送り終えていない予約を送る
-    onEnabled: () => {
-      const ids = listManagerChatIds(opened.value.db)();
-      if (Result.isSuccess(ids))
-        for (const id of ids.value) dispatchTaskEvents?.(id);
-    },
   });
   const preferences = createPreferencesRepository(opened.value.db);
   const tags = createTagRepository(opened.value.db);
@@ -486,7 +485,6 @@ export const createTestContext = (
             linkLabelJobs.push(labelLink(link));
           },
         }),
-    taskEvents,
     presence,
     wikiHistory,
     chatService,
@@ -553,6 +551,7 @@ export const createTestContext = (
     registry,
     chatService,
     approvals,
+    cosEvents,
     sessions,
     sqlite: opened.value.sqlite,
     db: opened.value.db,

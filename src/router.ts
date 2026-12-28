@@ -44,6 +44,7 @@ import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
 import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
 import { workspaceFiles } from "./chat/workspace-files.ts";
+import type { ChromeExtension } from "./chrome-extension.ts";
 import { chromeLinkUrl } from "./chrome-link.ts";
 import { type CloudSender, parseCloudThreadId } from "./claude/cloud-thread.ts";
 import type { ClaudeStatusHolder } from "./claude/status.ts";
@@ -156,10 +157,8 @@ import {
 } from "./task/background-task-draft.ts";
 import type { ChatRecommendationService } from "./task/chat-recommendations.ts";
 import { autoChange, type createCosAuto } from "./task/cos-auto.ts";
-import {
-  type CosSettings,
-  cosSettingsSchema,
-} from "./task/cos-auto-entries.ts";
+import { type CosSettings, cosSettingsInput } from "./task/cos-auto-entries.ts";
+import { cosDailyReportSchema } from "./task/cos-daily.ts";
 import type { createCosDelegations } from "./task/cos-delegations.ts";
 import { baseSchema } from "./task/git-worktree.ts";
 import {
@@ -177,10 +176,6 @@ import type { createReplyInbox } from "./task/reply-inbox.ts";
 import { SNOOZE_TARGETS } from "./task/snooze.ts";
 import type { SnoozeSuggestionService } from "./task/snooze-suggestions.ts";
 import type { TaskDraft, TaskDrafter } from "./task/task-draft.ts";
-import {
-  SKILL_NAME_PATTERN,
-  type TaskEventService,
-} from "./task/task-events.ts";
 import type { TaskRetitler } from "./task/title.ts";
 import { USAGE_KINDS } from "./usage/kinds.ts";
 import { breakdownUsage, summarizeUsage } from "./usage/usage.ts";
@@ -209,6 +204,8 @@ import {
 export type RouterContext = {
   /** ループバックのサーバだけが許可する。 */
   localChrome?: boolean;
+  /** 個人用の Chrome 拡張の導入・更新。localChrome のときだけ使える。 */
+  chromeExtension?: ChromeExtension | undefined;
   replyInbox?: ReturnType<typeof createReplyInbox>;
   cosAuto?: ReturnType<typeof createCosAuto>;
   cosDelegations?: ReturnType<typeof createCosDelegations>;
@@ -275,8 +272,6 @@ export type RouterContext = {
   cwd: string;
   /** OS のフォルダを選ぶダイアログを開く。 */
   pickDirectory: DirectoryPicker;
-  /** タスクの更新イベントを送るタスク管理スレッドの設定（#313）。 */
-  taskEvents: TaskEventService;
   /** monet の画面がアクティブか（通知を省くかの判断。#350）。 */
   presence: Presence;
   /** Claude Code のセッションとの照合と、Claude Desktop で開く操作（#244）。 */
@@ -335,6 +330,12 @@ export const base = os.$context<RouterContext>();
 const localChrome = base.use(({ context, next }) => {
   if (!context.localChrome) throw new ORPCError("FORBIDDEN");
   return next();
+});
+
+/** 個人用の Chrome 拡張の操作。LAN 接続からは使えない。 */
+const localExtension = localChrome.use(({ context, next }) => {
+  if (!context.chromeExtension) throw new ORPCError("FORBIDDEN");
+  return next({ context: { extension: context.chromeExtension } });
 });
 
 /** 作業ディレクトリを変えられない理由（#509）。ポップオーバーにも出す。 */
@@ -401,6 +402,8 @@ export class ChatCwdLockedError extends ErrorFactory({
 
 const ERROR_CODES: OrpcErrorCodeMap = {
   CloudThreadError: "BAD_REQUEST",
+  ChromeInstallError: "BAD_REQUEST",
+  ChromeExtensionError: "BAD_REQUEST",
   AgentUnavailableError: "BAD_REQUEST",
   RelationGraphError: "BAD_REQUEST",
   RoutineStateError: "BAD_REQUEST",
@@ -516,7 +519,7 @@ export type ChatDto = Pick<
   | "status"
   | "createdAt"
   | "updatedAt"
-  /** タスク管理スレッドなら、管理するタスク（#391）。通常のスレッドの一覧には出さない。 */
+  /** 廃止した以前のタスク管理スレッドなら、管理していたタスク（#391）。通常のスレッドの一覧には出さない。 */
   | "managesTaskId"
   /** 未所属のスレッドで Claude Code に渡す追加のディレクトリ（#509）。 */
   | "additionalDirectories"
@@ -629,7 +632,7 @@ export type TaskDto = Pick<
   tags: TaskTag[];
   /** 未確認のスヌーズ満了（#582）。 */
   snoozeExpiry?: NonNullable<TaskRow["snoozeExpiry"]>;
-  /** タスク管理スレッド（#391）。まだ作っていなければ null。 */
+  /** 廃止した以前のタスク管理スレッド（#391）。履歴を読むために開く。無ければ null。 */
   managerChatId: string | null;
   /** URL からのバックグラウンド自動入力の状態（#465）。完了済み・対象外は undefined。 */
   urlDraft?: TaskUrlDraftStatus | undefined;
@@ -1333,6 +1336,62 @@ const fromUser = <P>(
   parts: readonly P[],
 ): P[] => (isCos(chat) ? withSender(parts, { by: "user" }) : [...parts]);
 
+/**
+ * 担当の状況の知らせで始まった回答（#1244）の生成中に届いた送信。画面がまだ生成中と気づく前に送ることがある。
+ * 断らずに予約し、今の回答のあとに独立した回答として始まるのを待つ。接続が切れても予約は残る。
+ */
+const sendAfterEventTurn = async (
+  context: RouterContext,
+  chat: ChatRow,
+  input: { message: { id: string; parts: unknown[] } } & Partial<
+    Pick<ChatRow, "model" | "effort" | "fastMode">
+  >,
+  signal: AbortSignal | undefined,
+) => {
+  const { id } = input.message;
+  const { model, effort, fastMode } = input;
+  await unwrapForOrpc(
+    context.chats.updateChat(chat.id, {
+      ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
+      ...(fastMode === undefined ? {} : { fastMode }),
+    }),
+    ERROR_CODES,
+  );
+  await unwrapForOrpc(
+    context.queue.add({
+      id,
+      chatId: chat.id,
+      parts: fromUser(chat, input.message.parts),
+    }),
+    ERROR_CODES,
+  );
+  context.queueDispatcher.dispatch(chat.id);
+  while (signal?.aborted !== true) {
+    const sent = await unwrapForOrpc(
+      context.queue.isSent(chat.id, id),
+      ERROR_CODES,
+    );
+    const runner = context.chatService.reconnect(chat.id);
+    // すぐに答え終えていれば、流すものは無い（回答は会話に保存されている）
+    if (sent) return runner ?? { subscribe: async function* () {} };
+    const waiting = await unwrapForOrpc(
+      context.queue.list(chat.id),
+      ERROR_CODES,
+    );
+    const paused = await unwrapForOrpc(
+      context.queue.isPaused(chat.id),
+      ERROR_CODES,
+    );
+    if (paused || !waiting.some((item) => item.id === id)) break;
+    await Bun.sleep(50);
+  }
+  throw new ORPCError("CONFLICT", {
+    message:
+      "CoS の自動の報告と重なったため、メッセージを予約として受け付けました。予約の一覧か会話で確かめてください。",
+  });
+};
+
 const userMessage = z.object({
   id: z.string().min(1),
   role: z.literal("user"),
@@ -1578,6 +1637,24 @@ export const router = {
     return context.mobile.manage(input);
   }),
   chrome: {
+    /** 個人用の Chrome 拡張。どの操作も、場所や版を入力として受け取らない。 */
+    extension: {
+      status: localExtension.handler(({ context }) =>
+        unwrapForOrpc(context.extension.status(), ERROR_CODES),
+      ),
+      install: localExtension.handler(({ context }) =>
+        unwrapForOrpc(context.extension.install(), ERROR_CODES),
+      ),
+      reveal: localExtension.handler(({ context }) =>
+        unwrapForOrpc(context.extension.reveal(), ERROR_CODES),
+      ),
+      openPage: localExtension.handler(({ context }) =>
+        unwrapForOrpc(context.extension.openPage(), ERROR_CODES),
+      ),
+      dismissUpdate: localExtension.handler(({ context }) =>
+        context.extension.dismissUpdate(),
+      ),
+    },
     openTab: localChrome
       .input(
         z.object({
@@ -1615,6 +1692,9 @@ export const router = {
     status: base.handler(({ context }) => ({
       version,
       canFocusChromeTab: context.localChrome === true && canFocusChromeTab(),
+      /** Chrome 拡張の欄を出すか。LAN 接続では出さない。 */
+      canManageChromeExtension:
+        context.localChrome === true && context.chromeExtension !== undefined,
       cwd: context.cwd,
       claude: context.claude.get(),
       agents: context.agents.get(),
@@ -1852,7 +1932,7 @@ export const router = {
           directories: directoriesInput,
           description: environmentDescription.optional(),
           cosInstructions: environmentDescription.optional(),
-          cosSettings: cosSettingsSchema.optional(),
+          cosSettings: cosSettingsInput.optional(),
           /** null なら Wiki を使わない（#232）。 */
           wikiId: z.string().min(1).nullable().optional(),
         }),
@@ -1895,7 +1975,7 @@ export const router = {
           directories: directoriesInput.optional(),
           description: environmentDescription.optional(),
           cosInstructions: environmentDescription.optional(),
-          cosSettings: cosSettingsSchema.optional(),
+          cosSettings: cosSettingsInput.optional(),
           /** null なら Wiki を使わなくする（#232）。 */
           wikiId: z.string().min(1).nullable().optional(),
           /** 環境と同じ名前の Wiki を新しく作って使う。wikiId と同時には指定しない。 */
@@ -2389,11 +2469,11 @@ export const router = {
           /** 開始日時（#443）。null で解除する。 */
           startAt: z.date().nullable().optional(),
           priority: taskPriority.nullable().optional(),
-          /** どの画面から変えたか（タスクの更新イベントに載せる。#313）。既定はタスク画面。 */
+          /** どの画面から変えたか（CoS の記録に載せる。#1243）。既定はタスク画面。 */
           source: z
             .enum(["task_screen", "kanban", "command_palette"])
             .optional(),
-          /** 変更の理由（コマンドパレットで入力したとき。更新イベントに載せる。#391）。 */
+          /** 変更の理由（コマンドパレットで入力したとき。CoS の記録に載せる。#1243）。 */
           reason: z.string().max(4000).optional(),
         }),
       )
@@ -4211,15 +4291,7 @@ export const router = {
       )
       .handler(async ({ context, input }) => {
         await unwrapForOrpc(requireAgent(context, input.agent), ERROR_CODES);
-        const current = await unwrapForOrpc(
-          context.chats.getChatRow(input.id),
-          ERROR_CODES,
-        );
-        if (current.managesTaskId !== null) {
-          throw new ORPCError("BAD_REQUEST", {
-            message: "タスク管理スレッドでは、設定した既定の AI を使います。",
-          });
-        }
+        await unwrapForOrpc(context.chats.getChatRow(input.id), ERROR_CODES);
         const pending = await unwrapForOrpc(
           context.queue.list(input.id),
           ERROR_CODES,
@@ -4657,25 +4729,6 @@ export const router = {
       notices: context.presence.claimAnswerNotices(),
     })),
   },
-  /** タスクの更新イベントを送るタスク管理スレッド（#313）。 */
-  taskEvents: {
-    get: base.handler(async ({ context }) =>
-      unwrapForOrpc(context.taskEvents.get(), ERROR_CODES),
-    ),
-    update: base
-      .input(
-        z.object({
-          enabled: z.boolean().optional(),
-          skill: z
-            .union([z.literal(""), z.string().trim().regex(SKILL_NAME_PATTERN)])
-            .nullable()
-            .optional(),
-        }),
-      )
-      .handler(async ({ context, input }) =>
-        unwrapForOrpc(context.taskEvents.update(input), ERROR_CODES),
-      ),
-  },
   /** Monet の SQLite データの定期自動バックアップ（#649）。 */
   backup: {
     status: base.handler(async ({ context }) => {
@@ -4919,6 +4972,18 @@ export const router = {
       .handler(async ({ context, input }) =>
         unwrapForOrpc(
           context.preferences.setRelatedLinkPatterns(input.patterns),
+          ERROR_CODES,
+        ),
+      ),
+    /** CoS の 1 日 1 回の報告のオン・オフと時刻（#1261）。 */
+    cosDailyReport: base.handler(async ({ context }) =>
+      unwrapForOrpc(context.preferences.cosDailyReport(), ERROR_CODES),
+    ),
+    setCosDailyReport: base
+      .input(cosDailyReportSchema)
+      .handler(async ({ context, input }) =>
+        unwrapForOrpc(
+          context.preferences.setCosDailyReport(input),
           ERROR_CODES,
         ),
       ),
@@ -5466,6 +5531,11 @@ export const router = {
           context.chats.getChatRow(input.chatId),
           ERROR_CODES,
         );
+        if (context.chatService.isEventTurn(chat.id))
+          return subscribe(
+            await sendAfterEventTurn(context, chat, input, signal),
+            signal,
+          );
         // 失敗（存在しない会話・生成中など）は、ストリームを返す前に呼び出しのエラーにする
         const runner = await unwrapForOrpc(
           context.chatService.send({

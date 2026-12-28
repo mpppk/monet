@@ -4,6 +4,7 @@ import { MAX_IMAGES_PER_MESSAGE } from "./attachments.ts";
 import {
   isSenderPart,
   isSentByUser,
+  type MessageSender,
   senderOf,
   withSender,
 } from "./message-sender.ts";
@@ -22,6 +23,25 @@ const isText = (part: unknown): part is { type: "text"; text: string } =>
   part !== null &&
   (part as Part).type === "text" &&
   typeof (part as Part).text === "string";
+
+/** 利用者が書いた部分だけを記録した予約が混ざれば、まとめたあとも区別を残す（#1254）。 */
+const mergedUser = (
+  partsList: readonly (readonly unknown[])[],
+): MessageSender => {
+  const wordsOf = (parts: readonly unknown[]) => {
+    const sender = senderOf(parts);
+    return sender?.by === "user" ? sender.words : undefined;
+  };
+  return partsList.some((parts) => wordsOf(parts) !== undefined)
+    ? {
+        by: "user",
+        words: partsList.flatMap(
+          (parts) =>
+            wordsOf(parts) ?? parts.filter(isText).map((part) => part.text),
+        ),
+      }
+    : { by: "user" };
+};
 
 /**
  * 予約の中身（パート）を、送る順に 1 つにまとめる（#444）。
@@ -55,7 +75,7 @@ export const mergeQueuedParts = (
     .join("\n\n");
   // 1 件でも利用者以外が送ったものが混ざれば、利用者が送ったものとはみなさない（#1237）
   const sender = partsList.every(isSentByUser)
-    ? ({ by: "user" } as const)
+    ? mergedUser(partsList)
     : partsList.map(senderOf).find((item) => item?.by === "cos");
   return Result.succeed(
     withSender<unknown>(

@@ -33,6 +33,10 @@ import type { NoteGraphColumn } from "../lib/note-path-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { MIN_SIDE_PANEL_WIDTH } from "../lib/side-panel-width.ts";
 import { useSideQuoteNavigation } from "../lib/side-quote-navigation.ts";
+import {
+  type SetSideChatMarks,
+  useSideChatMarks,
+} from "../lib/use-report-side-chats.ts";
 import { cn } from "../lib/utils.ts";
 import {
   openedWikiChatId,
@@ -334,6 +338,7 @@ export const WikiView = ({
   onChangeTask,
   liveChatById,
   onConversationChange,
+  onSideChatMarksChange,
   relatedLinkPatterns,
   onNavigate,
   onOpenChat,
@@ -386,6 +391,8 @@ export const WikiView = ({
   onChangeTask?: ChatViewProps["onChangeTask"];
   liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
   onConversationChange?: ((chat: ChatDto) => void) | undefined;
+  /** サイドチャットで開いている会話が変わったとき（左ペインの印。#1246）。 */
+  onSideChatMarksChange?: SetSideChatMarks | undefined;
   relatedLinkPatterns?: readonly string[] | undefined;
   onNavigate: (
     pageId: string | undefined,
@@ -789,6 +796,16 @@ export const WikiView = ({
     onChatChange(selectedChatId);
     return () => onChatChange(undefined);
   }, [onChatChange, selectedChatId, activeWorkspace]);
+  useSideChatMarks(
+    stack.columns.flatMap((column) => {
+      const id =
+        column.kind === "chat"
+          ? (column.conversationId ?? column.chatId)
+          : undefined;
+      return id === undefined ? [] : [id];
+    }),
+    onSideChatMarksChange,
+  );
 
   const currentConversationId = openedIdFor(pageId);
   const chatById = (id: string) => wikiConversationFromGroups(graphGroups, id);

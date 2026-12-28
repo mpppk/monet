@@ -37,6 +37,10 @@ import { useSideQuoteNavigation } from "../lib/side-quote-navigation.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { unreadBranchOf } from "../lib/unread.ts";
 import {
+  type SetSideChatMarks,
+  useSideChatMarks,
+} from "../lib/use-report-side-chats.ts";
+import {
   openedWikiChatId,
   wikiChatIdentity,
   wikiConversationFromGroups,
@@ -98,6 +102,7 @@ export const TaskOverview = ({
   onChangeTask,
   liveChatById,
   onConversationChange,
+  onSideChatMarksChange,
   onChatActivity,
   onOpenWiki,
   onOpenEnvironmentWiki,
@@ -130,7 +135,7 @@ export const TaskOverview = ({
   /** 推奨アクションを既存のスレッドで実行するときの送り先（#446。更新の新しい順）。 */
   sendTargets: ThreadSendTarget[];
   /**
-   * タスク管理スレッド（#391）。一覧に出さないので、生成中・承認待ち・エラーはここで知らせる。
+   * 廃止した以前のタスク管理スレッド（#391）。一覧に出さないので、生成中・承認待ち・エラーはここで知らせる。
    * まだ読み込んでいなければ undefined。
    */
   managerChat?: ChatDto | undefined;
@@ -144,6 +149,8 @@ export const TaskOverview = ({
   onChangeTask?: ChatViewProps["onChangeTask"];
   liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
   onConversationChange?: ((chat: ChatDto) => void) | undefined;
+  /** サイドチャットで開いている会話が変わったとき（左ペインの印。#1246）。 */
+  onSideChatMarksChange?: SetSideChatMarks | undefined;
   onChatActivity?: (() => void) | undefined;
   onOpenWiki: () => void;
   /** 両方の Wiki を併用しているときに、環境の Wiki を開く（#550）。 */
@@ -235,6 +242,16 @@ export const TaskOverview = ({
       }
     },
     [stack.open, setPaneSources],
+  );
+  useSideChatMarks(
+    stack.columns.flatMap((column) => {
+      const id =
+        column.kind === "chat"
+          ? (column.conversationId ?? column.chatId)
+          : undefined;
+      return id === undefined ? [] : [id];
+    }),
+    onSideChatMarksChange,
   );
   const askInSideChat = (
     source: SideNoteSource,
@@ -398,7 +415,7 @@ export const TaskOverview = ({
                 </Button>
               )
             )}
-            {/* タスク管理スレッド（#391）は、通常のスレッドの一覧に出さず、ここから開く */}
+            {/* 廃止した以前のタスク管理スレッド（#391）は、一覧に出さず、履歴をここから開く */}
             {task.managerChatId !== null && (
               <Button
                 size="sm"
@@ -409,7 +426,7 @@ export const TaskOverview = ({
                 }}
               >
                 <ClipboardList className="size-4" />
-                タスク管理スレッドを開く
+                以前のタスク管理スレッドを開く
                 {managerChat !== undefined && (
                   <ChatStatusBadge status={managerChat.status} />
                 )}

@@ -244,7 +244,13 @@ export const DirectoryList = ({
 };
 
 /** 新しい環境の初期値（サーバの DEFAULT_COS_SETTINGS と同じ）。 */
-const INITIAL_COS_SETTINGS: CosSettings = { limit: 1, worktree: false };
+const INITIAL_COS_SETTINGS: CosSettings = {
+  limit: 1,
+  worktree: false,
+  start: "confirm",
+  events: true,
+  daily: true,
+};
 
 /** 環境を作る・変えるダイアログ。 */
 const EnvironmentFormDialog = ({
@@ -401,7 +407,37 @@ const EnvironmentFormDialog = ({
           />
         </details>
         <fieldset className="grid min-w-0 grid-cols-1 gap-2 text-sm">
-          <legend className="mb-1 font-medium">CoS からの委任</legend>
+          <legend className="mb-1 font-medium">CoS の委任と報告</legend>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <label className="flex min-w-0 flex-wrap items-center gap-2">
+              作業の開始
+              <select
+                className="min-w-0 max-w-full rounded-md border bg-background px-2 py-1"
+                value={cosSettings.start}
+                onChange={(event) =>
+                  setCosSettings({
+                    ...cosSettings,
+                    start:
+                      event.target.value === "requested"
+                        ? "requested"
+                        : "confirm",
+                  })
+                }
+              >
+                <option value="confirm">毎回確認する</option>
+                <option value="requested">
+                  はっきり依頼した作業は確認なしで開始する
+                </option>
+              </select>
+            </label>
+            <HelpTooltip label="作業の開始">
+              「確認なしで開始する」を選ぶと、あなたが CoS
+              に実行をはっきり頼んだ作業は、推奨アクションで「開始」を押さなくても始まります。CoS
+              の回答が終わったあと、自動委任と同じ条件（前提タスク・同時実行数・利用枠・作業場所）がそろうと始まり、それまでは取り消せます。質問や相談、CoS
+              が提案した追加の作業は、これまでどおり確認を待ちます。依頼かどうかは
+              AI が判断します。
+            </HelpTooltip>
+          </div>
           <div className="flex items-center gap-1.5">
             <label className="flex items-center gap-2">
               自動委任の同時実行数
@@ -446,6 +482,48 @@ const EnvironmentFormDialog = ({
               を使う担当は、専用のディレクトリとブランチで並行して作業できます。先頭のディレクトリが
               Git
               のリポジトリでなければ使えません。既存の担当への追加の依頼は、今の作業場所のまま続けます。
+            </HelpTooltip>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={cosSettings.events}
+                onChange={(event) =>
+                  setCosSettings({
+                    ...cosSettings,
+                    events: event.target.checked,
+                  })
+                }
+              />
+              担当の状況が変わったら自動で報告
+            </label>
+            <HelpTooltip label="自動の報告">
+              CoS
+              から依頼した担当の回答の終了・質問・承認待ち・エラーと、利用者以外の操作による「要確認」への変更を、CoS
+              の AI
+              が確かめて報告します。続けて起きた分は1回にまとめ、1時間に6回までです。読み取りと提案だけを行い、タスクの変更や担当への送信はしません。オフにすると、AI
+              を起動せずに記録だけを残します。
+            </HelpTooltip>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={cosSettings.daily}
+                onChange={(event) =>
+                  setCosSettings({
+                    ...cosSettings,
+                    daily: event.target.checked,
+                  })
+                }
+              />
+              変わったタスクを1日1回まとめて報告
+            </label>
+            <HelpTooltip label="1日1回の報告">
+              「担当の状況が変わったら自動で報告」は、対応が要りそうな出来事をその都度知らせます。こちらは、外部の更新や担当の作業で変わった状態・進捗メモ・完了期限と新しいタスクを、決めた時刻に1回だけまとめて知らせます。あなたが画面で変えたものは含めず、変化がない日は
+              AI
+              を起動しません。時刻と全体のオン・オフは「一般」の設定で変えます。オフの間の変化は記録しません。
             </HelpTooltip>
           </div>
         </fieldset>

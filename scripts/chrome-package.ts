@@ -28,6 +28,7 @@ export const files = [
   "groups.js",
   "source.js",
   "related.js",
+  "update.js",
   ...Object.values(manifest.icons),
 ];
 export function buildManifest(version: string, store: boolean) {

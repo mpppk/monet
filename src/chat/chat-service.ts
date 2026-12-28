@@ -110,6 +110,7 @@ import {
   isSleepInterruptionError,
   toUserErrorMessage,
 } from "./error-messages.ts";
+import { EVENT_TURN_NO_WAIT, withEventTurnHooks } from "./event-turn.ts";
 import { claudeFastModelOf, isFastModeAgent } from "./fast-mode.ts";
 import type { GeminiQuestion } from "./gemini-question.ts";
 import {
@@ -118,6 +119,7 @@ import {
   SENDER_PART,
   senderNotice,
   senderOf,
+  withSender,
 } from "./message-sender.ts";
 import {
   isWikiPageQuote,
@@ -450,8 +452,8 @@ export const createChatService = (deps: {
     },
   ) => LanguageModelV4;
   /**
-   * Claude Code 以外の AI の会話に渡す、標準入出力の MCP サーバ（#554。タスク管理スレッドの monet のツール）。
-   * in-process の MCP サーバ（taskTools・chatTools など）は Claude Code にしか渡せないので、その代わりに使う。
+   * Claude Code 以外の AI の会話に渡す、標準入出力の MCP サーバ（#554。monet のツール）。
+   * in-process の MCP サーバ（taskTools など）は Claude Code にしか渡せないので、その代わりに使う。
    */
   stdioTools?: (scope: {
     chatId: string;
@@ -506,14 +508,6 @@ export const createChatService = (deps: {
     toolName: string,
     input: Record<string, unknown>,
   ) => string | undefined;
-  /**
-   * タスクに属するかによらず、会話ごとに渡す MCP サーバ（#372。タスク管理スレッドに、
-   * 任意のタスクの進捗を読み書きするツールを渡す）。渡さない会話では undefined を返す。
-   */
-  chatTools?: (scope: {
-    chatId: string;
-    recordChange: RecordTaskChange;
-  }) => Record<string, McpServerConfig> | undefined;
   /** タスクの会話で、質問に関係する Wiki ページを参照資料にする。 */
   wikiContext?: WikiContextBuilder;
   unassignedEnvironmentOf?: (
@@ -521,6 +515,13 @@ export const createChatService = (deps: {
   ) =>
     | { directories: string[]; wikiId: string | null; cosInstructions?: string }
     | undefined;
+  /** はっきり依頼した作業を、CoS が確認なしで開始する環境か（#1254）。 */
+  cosStartsRequested?: (environmentId: string) => boolean;
+  /** 再生成・編集で、これらの質問への回答を捨てる直前に呼ぶ（#1254）。 */
+  onQuestionsDiscarded?: (
+    chatId: string,
+    questionIds: string[],
+  ) => Result.Result<void, DatabaseError>;
   /**
    * タスクの会話で、タスクと環境の保存情報を参照情報にする（#186）。
    * 生成を始めるたびに、その時点で会話が属するタスクから読み直す。
@@ -574,10 +575,16 @@ export const createChatService = (deps: {
     model: string;
     metadata: ClaudeCodeProviderMetadata | undefined;
     usage: LanguageModelUsage | undefined;
+    /** 出来事の知らせで始まった、CoS の回答か（#1244）。 */
+    event?: boolean;
     resume?: { sessionId: string; at?: string | undefined };
   }) => void;
   /** 会話の生成が始まったとき（ゴールの実行の進捗の更新に使う。#198）。 */
   onRunnerStart?: (chatId: string) => void;
+  /** 予約を、生成中の回答に差し込んだとき（#1244）。 */
+  onSteer?: (chatId: string, sender: MessageSender | undefined) => void;
+  /** 利用者が、最後の質問への回答を再生成した・質問を書き換えたとき（#1244）。 */
+  onRestart?: (chatId: string) => void;
   /** 会話の生成が終わったとき（予約したメッセージの送信に使う。#102）。 */
   onRunnerFinish?: (
     chatId: string,
@@ -599,6 +606,11 @@ export const createChatService = (deps: {
   const steeringByChat = new Map<string, SteeringInput>();
   /** 生成中の回答に、利用者以外が送ったメッセージを差し込んだ会話（#1237）。 */
   const mixedTurns = new Set<string>();
+  /**
+   * 出来事の知らせで始まった回答（#1244）の会話。利用者のメッセージを差し込むと、頼まれた変更を
+   * 実行できなくなるので、差し込まずに予約のまま次の独立した回答にする。
+   */
+  const eventTurns = new Set<string>();
   const automaticCompactions = new Set<string>();
 
   const readWikiPage: WikiPageReader = (taskId, pageId, scope) =>
@@ -685,7 +697,6 @@ export const createChatService = (deps: {
         recordChange,
         turn,
       }),
-      deps.chatTools?.({ chatId: params.chatId, recordChange }),
     ].filter((server) => server !== undefined);
     return servers.length === 0 ? undefined : Object.assign({}, ...servers);
   };
@@ -1017,6 +1028,8 @@ export const createChatService = (deps: {
     additionalDirectories: string[];
     /** 予約・再送も含め、結果を対応づけるための質問のID。 */
     questionId?: string;
+    /** 質問の送信元（#1237）。 */
+    sender?: MessageSender | undefined;
     /** 質問の本文（回答後の用語ページ作成に使う）。 */
     question: string;
     /** 質問とは別に渡す Wiki の参照資料。DB の発話には保存しない。 */
@@ -1037,6 +1050,9 @@ export const createChatService = (deps: {
   > =>
     registry.start(params.chatId, (signal) => {
       mixedTurns.delete(params.chatId);
+      const eventTurn = params.sender?.by === "event";
+      if (eventTurn) eventTurns.add(params.chatId);
+      else eventTurns.delete(params.chatId);
       let failed = false;
       let sideContextReceiptKeys: string[] | undefined;
       let receivedProviderOutput = false;
@@ -1118,6 +1134,7 @@ export const createChatService = (deps: {
               additionalDirectories: params.additionalDirectories,
             },
             () => capabilities,
+            eventTurn ? EVENT_TURN_NO_WAIT : undefined,
           );
           const canUseTool: CanUseTool =
             params.compactAfter !== undefined
@@ -1208,6 +1225,7 @@ export const createChatService = (deps: {
                   ? cosInstructions(
                       deps.unassignedEnvironmentOf?.(params.cosEnvironmentId)
                         ?.cosInstructions,
+                      deps.cosStartsRequested?.(params.cosEnvironmentId),
                     )
                   : undefined,
                 taskContext,
@@ -1224,13 +1242,17 @@ export const createChatService = (deps: {
                   agent,
                   questionId: params.questionId,
                 });
-          const hooks =
+          const chatHooks =
             agent === "claude-code"
               ? deps.hooksFor?.({
                   chatId: params.chatId,
                   taskId: params.taskId,
                 })
               : undefined;
+          const hooks =
+            eventTurn && agent === "claude-code"
+              ? withEventTurnHooks(chatHooks)
+              : chatHooks;
           if (
             queue !== undefined &&
             params.teleport === undefined &&
@@ -1266,7 +1288,7 @@ export const createChatService = (deps: {
                 ...(slashCommand && resume.handoff !== undefined
                   ? [resume.handoff.text]
                   : []),
-                ...(hooks === undefined
+                ...(chatHooks === undefined
                   ? []
                   : [CHROME_RETURN_TAB_INSTRUCTIONS]),
               ].join("\n"),
@@ -1506,6 +1528,7 @@ export const createChatService = (deps: {
               model: params.model,
               metadata: finishMetadata,
               usage: finishUsage,
+              event: eventTurn,
               ...(resume.sessionId === null
                 ? {}
                 : {
@@ -1737,6 +1760,7 @@ export const createChatService = (deps: {
       ...workspaceOf(chat),
       question: textOf(parts),
       ...(questionId === undefined ? {} : { questionId }),
+      sender: senderOf(parts),
       context,
     });
   };
@@ -2175,6 +2199,13 @@ export const createChatService = (deps: {
         }),
       );
     }
+    // 戻せないままやり直すと、捨てた回答の登録で作業が始まりうるので、先に確かめる
+    const discarded = deps.onQuestionsDiscarded?.(
+      chat.id,
+      messages.slice(index).flatMap((m) => (m.role === "user" ? [m.id] : [])),
+    );
+    if (discarded !== undefined && Result.isFailure(discarded))
+      return discarded;
     return Result.pipe(
       chats.deleteMessagesFrom(chat.id, target.seq),
       Result.andThen(() =>
@@ -2233,6 +2264,7 @@ export const createChatService = (deps: {
           ...workspaceOf(chat),
           question: textOf(userMessage.parts),
           questionId: userMessage.id,
+          sender: senderOf(userMessage.parts),
           context: context.value,
           ...(forkPoint === undefined
             ? {}
@@ -2342,6 +2374,8 @@ export const createChatService = (deps: {
           );
         }
         const original = messages[index]?.parts as ChatUIMessage["parts"];
+        const before = senderOf(original);
+        const words = before?.by === "user" ? before.words : [];
         return restartFrom(chat, messages, index, {
           id: input.messageId,
           // 書き換えるのは本文だけ。画像と引用はそのまま
@@ -2350,7 +2384,11 @@ export const createChatService = (deps: {
             ...original.filter(
               (part) => part.type !== "text" && part.type !== SENDER_PART,
             ),
-            ...input.parts,
+            // 書き換えても AI やルーティンが書いた文は残りうるので、利用者が書いた部分の記録を引き継ぐ。
+            // 利用者が送ったと分からない質問では、どの文も利用者が書いたものとみなさない（#1254）
+            ...(words !== undefined && isSentByUser(input.parts)
+              ? withSender(input.parts, { by: "user", words })
+              : input.parts),
           ],
         });
       }),
@@ -2520,7 +2558,9 @@ export const createChatService = (deps: {
     noteModel,
     noteApprovals,
     canSteer: (chatId: string): boolean =>
-      steeringByChat.get(chatId)?.isOpen() === true,
+      !eventTurns.has(chatId) && steeringByChat.get(chatId)?.isOpen() === true,
+    isEventTurn: (chatId: string): boolean =>
+      eventTurns.has(chatId) && registry.get(chatId) !== undefined,
     steer: (id: string) => {
       if (queue === undefined) return Result.succeed(false);
       return Result.pipe(
@@ -2531,6 +2571,7 @@ export const createChatService = (deps: {
           if (
             item.status !== "pending" ||
             steering === undefined ||
+            eventTurns.has(item.chatId) ||
             !steering.isOpen() ||
             text === undefined
           ) {
@@ -2554,6 +2595,7 @@ export const createChatService = (deps: {
               );
               if (offered) {
                 if (!isSentByUser(item.parts)) mixedTurns.add(item.chatId);
+                deps.onSteer?.(item.chatId, sender);
                 return Result.succeed(true);
               }
               return Result.pipe(
@@ -2570,8 +2612,16 @@ export const createChatService = (deps: {
     startInTask,
     startTeleport,
     branch,
-    regenerate,
-    edit,
+    regenerate: (chatId: string) =>
+      Result.pipe(
+        regenerate(chatId),
+        Result.inspect(() => deps.onRestart?.(chatId)),
+      ),
+    edit: (input: Parameters<typeof edit>[0]) =>
+      Result.pipe(
+        edit(input),
+        Result.inspect(() => deps.onRestart?.(input.chatId)),
+      ),
     startGeneration,
     trackStatus,
     compactAutomatically,

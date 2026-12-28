@@ -59,7 +59,6 @@ import { type Db, openDatabase } from "../db/index.ts";
 import { findUnknownMigrations } from "../db/migrate.ts";
 import { resolveDbPath } from "../db/path.ts";
 import { createPreferencesRepository } from "../db/preferences-repository.ts";
-import { createQueueRepository } from "../db/queue-repository.ts";
 import {
   createRoutineRepository,
   type RoutineRepository,
@@ -83,6 +82,7 @@ import {
   ROUTINE_MODES,
 } from "../routine/schedule.ts";
 import { createAutoStartRequester } from "../task/auto-start.ts";
+import { recordDailyChange } from "../task/cos-daily.ts";
 import {
   MAX_TASK_NAME_LENGTH,
   taskDescription,
@@ -90,10 +90,6 @@ import {
   taskEditedBy,
   taskUpdateFields,
 } from "../task/inputs.ts";
-import {
-  createTaskEventPublisherForDb,
-  createTaskEventSettingsRepository,
-} from "../task/task-events.ts";
 import { createTaskThreadNoteWriterForDb } from "../task/thread-notes.ts";
 import {
   createTaskToolHandlers,
@@ -1369,19 +1365,10 @@ export const createDesktopMcpServer = (
  */
 /** monet のサーバとは別のプロセスで、タスクを操作するツールが使うもの。 */
 const taskToolDeps = (db: Db, sqlite: Database) => {
-  const settings = createTaskEventSettingsRepository(db);
-  // タスクの更新イベント（#313）は、monet のサーバが送るよう、そのタスクのタスク管理スレッド（#391）の予約に積む
-  const publishTaskEvent = createTaskEventPublisherForDb(db, {
-    settings: settings.get,
-    queue: createQueueRepository(db),
-    cwd: process.cwd(),
-  });
-  const writeTaskThreadNote = createTaskThreadNoteWriterForDb(db);
   const tasks = createTaskRepository(db, {
-    onProgressSaved: (before, after, origin) => {
-      publishTaskEvent(before, after, origin);
-      writeTaskThreadNote(before, after, origin);
-    },
+    onProgressSaved: createTaskThreadNoteWriterForDb(db),
+    onTaskCreated: (task, origin) =>
+      recordDailyChange(db, undefined, task, origin),
   });
   const preferences = createPreferencesRepository(db);
   return {

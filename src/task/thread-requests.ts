@@ -41,7 +41,8 @@ const requestSchema = z.union([
 ]);
 type Request = z.infer<typeof requestSchema>;
 type Answer = NonNullable<typeof threadRequests.$inferSelect.result>;
-type Submit = (input: Request, worktree?: string) => Answer;
+/** messageId は、送る質問の id。呼び出し側で回答と対応づけるときに渡す。 */
+type Submit = (input: Request, worktree?: string, messageId?: string) => Answer;
 export type ThreadTools = {
   chats: Pick<ChatRepository, "getChat" | "getChatRow">;
   submit: (input: Request) => Answer | Promise<Answer>;
@@ -84,9 +85,9 @@ export const createThreadSubmit =
     dispatch: (id: string) => void;
     cwd: string;
   }): Submit =>
-  (input, worktree) => {
+  (input, worktree, messageId = crypto.randomUUID()) => {
     const message = {
-      id: crypto.randomUUID(),
+      id: messageId,
       role: "user" as const,
       parts: [{ type: "text" as const, text: input.prompt }],
     };

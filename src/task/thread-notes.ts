@@ -1,13 +1,17 @@
 /**
- * 定時更新などの別スレッドからタスクの状態を変更したとき、変更前の状態または進捗メモを
- * 更新していた依頼元スレッドへ自動で記録（`data-thread-note`）を書き込む（#851）。
+ * タスクの状態が変わったとき、会話の末尾へ自動で記録（`data-thread-note`）を書き込む。
  *
+ * - 環境の CoS の会話へ、状態の変更を一覧にして書く（#1243）。CoS 自身の変更は書かない
+ * - 利用者以外の操作で「要確認」になったら、CoS の AI を起動するイベントも残す（#1244。cos-events.ts が送る）
+ * - 定時更新などの別スレッドからの変更は、変更前の状態または進捗メモを更新していた依頼元スレッドへも書く（#851）。
+ *   依頼元が CoS なら、上の記録だけにする
  * - AI は起動せず、assistant メッセージ（`sdkUuid: null`）を末尾に追記して未読（`unreadToken`）にする
  * - 依頼元スレッド自身からの更新、削除済み・アーカイブ済み・タスク管理スレッドには書き込まない
  * - 書き込みに失敗しても、タスクの保存には影響させない
  */
 import { Result } from "@praha/byethrow";
 import { and, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { cosChatId } from "../chat/cos.ts";
 import {
   THREAD_NOTE_PART,
   type ThreadNoteData,
@@ -24,7 +28,15 @@ import {
   type TaskFieldEdit,
   type TaskRow,
 } from "../db/schema.ts";
-import type { TaskUpdateOrigin } from "./task-events.ts";
+import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
+import { recordDailyChange } from "./cos-daily.ts";
+import { queueReviewEvent } from "./cos-event-store.ts";
+import { oneLine } from "./one-line.ts";
+import {
+  isUserUpdate,
+  type TaskUpdateOrigin,
+  type TaskUpdateSource,
+} from "./update-origin.ts";
 
 /** 会話が属するスレッド ID（`group_id`、空なら自身の `id`）。 */
 const threadIdOf = (chat: Pick<ChatRow, "id" | "groupId">): string =>
@@ -69,90 +81,94 @@ export const appendThreadNote = (
   const newId = options?.newId ?? (() => crypto.randomUUID());
   return Result.try({
     try: () =>
-      db.transaction((tx) => {
-        const target = tx
-          .select()
-          .from(chats)
-          .where(eq(chats.id, targetChatId))
-          .get();
-        if (
-          target === undefined ||
-          target.archivedAt !== null ||
-          target.branchArchivedAt !== null ||
-          target.managesTaskId !== null
-        ) {
-          return { written: false as const };
-        }
-        const groupId = threadIdOf(target);
-        const archivedBranch = tx
-          .select({ id: chats.id })
-          .from(chats)
-          .where(and(eq(chats.groupId, groupId), isNotNull(chats.archivedAt)))
-          .get();
-        if (archivedBranch !== undefined) {
-          return { written: false as const };
-        }
-        const at = now();
-        const tail = data.entries
-          ? tx
-              .select()
-              .from(messages)
-              .where(eq(messages.chatId, target.id))
-              .orderBy(desc(messages.seq))
-              .get()
-          : undefined;
-        const previous =
-          tail?.role === "assistant" && tail.seq >= target.inheritedCount
-            ? threadNoteOf(tail.parts)
+      db.transaction(
+        (tx) => {
+          const target = tx
+            .select()
+            .from(chats)
+            .where(eq(chats.id, targetChatId))
+            .get();
+          if (
+            target === undefined ||
+            target.archivedAt !== null ||
+            target.branchArchivedAt !== null ||
+            target.managesTaskId !== null
+          ) {
+            return { written: false as const };
+          }
+          const groupId = threadIdOf(target);
+          const archivedBranch = tx
+            .select({ id: chats.id })
+            .from(chats)
+            .where(and(eq(chats.groupId, groupId), isNotNull(chats.archivedAt)))
+            .get();
+          if (archivedBranch !== undefined) {
+            return { written: false as const };
+          }
+          const at = now();
+          const tail = data.entries
+            ? tx
+                .select()
+                .from(messages)
+                .where(eq(messages.chatId, target.id))
+                .orderBy(desc(messages.seq))
+                .get()
             : undefined;
-        let messageId: string;
-        if (
-          tail !== undefined &&
-          data.entries !== undefined &&
-          previous?.entries !== undefined &&
-          previous.kind === data.kind &&
-          previous.title === data.title
-        ) {
-          const keys = new Set(data.entries.map(({ key }) => key));
-          const entries = [
-            ...previous.entries.filter(({ key }) => !keys.has(key)),
-            ...data.entries,
-          ];
-          messageId = tail.id;
-          tx.update(messages)
+          const previous =
+            tail?.role === "assistant" && tail.seq >= target.inheritedCount
+              ? threadNoteOf(tail.parts)
+              : undefined;
+          let messageId: string;
+          if (
+            tail !== undefined &&
+            data.entries !== undefined &&
+            previous?.entries !== undefined &&
+            previous.kind === data.kind &&
+            previous.title === data.title
+          ) {
+            const keys = new Set(data.entries.map(({ key }) => key));
+            const entries = [
+              ...previous.entries.filter(({ key }) => !keys.has(key)),
+              ...data.entries,
+            ];
+            messageId = tail.id;
+            tx.update(messages)
+              .set({
+                parts: [{ type: THREAD_NOTE_PART, data: { ...data, entries } }],
+              })
+              .where(eq(messages.id, tail.id))
+              .run();
+          } else {
+            messageId = newId();
+            tx.insert(messages)
+              .values({
+                id: messageId,
+                chatId: target.id,
+                role: "assistant",
+                seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${target.id})`,
+                parts: [{ type: THREAD_NOTE_PART, data }],
+                metadata: null,
+                sdkUuid: null,
+                createdAt: at,
+              })
+              .run();
+          }
+          tx.update(chats)
             .set({
-              parts: [{ type: THREAD_NOTE_PART, data: { ...data, entries } }],
+              ...(options?.unread === false ? {} : { unreadToken: newId() }),
+              updatedAt: at,
             })
-            .where(eq(messages.id, tail.id))
+            .where(eq(chats.id, target.id))
             .run();
-        } else {
-          messageId = newId();
-          tx.insert(messages)
-            .values({
-              id: messageId,
-              chatId: target.id,
-              role: "assistant",
-              seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${target.id})`,
-              parts: [{ type: THREAD_NOTE_PART, data }],
-              metadata: null,
-              sdkUuid: null,
-              createdAt: at,
-            })
-            .run();
-        }
-        tx.update(chats)
-          .set({
-            ...(options?.unread === false ? {} : { unreadToken: newId() }),
-            updatedAt: at,
-          })
-          .where(eq(chats.id, target.id))
-          .run();
-        return {
-          written: true as const,
-          messageId,
-          chatId: target.id,
-        };
-      }),
+          return {
+            written: true as const,
+            messageId,
+            chatId: target.id,
+          };
+          // 別のプロセス（monet mcp）の書き込みと重なっても、読んでから書くまでに割り込まれないようにする
+        },
+        { behavior: "immediate" },
+      ),
     catch: (cause) => new DatabaseError({ cause }),
   });
 };
@@ -180,9 +196,75 @@ const requesterEditOf = (
   return undefined;
 };
 
+const SOURCE_LABELS: Record<TaskUpdateSource, string> = {
+  task_screen: "タスク画面",
+  kanban: "カンバン",
+  command_palette: "コマンドパレット",
+  mcp: "MCP",
+  chat: "会話",
+  snooze: "スヌーズの終了",
+  auto: "自動",
+};
+
+/** CoS の会話に、状態の変更と担当の状況を 1 件にまとめて書く記録の見出し。 */
+export const COS_NOTE_TITLE = "タスクと担当の記録";
+
 /**
- * タスクの進捗保存リスナー（`onProgressSaved`）として登録し、別スレッドや MCP からの
- * 状態変更時に依頼元スレッドへ記録カードを自動追記する。
+ * 環境の CoS の会話に、タスクの状態の変更を記録する（#1243）。AI は起動しない。
+ * CoS を開いたことがない環境には書かない（会話を作らない）。
+ */
+const recordInCos = (
+  db: Db,
+  before: TaskRow,
+  after: TaskRow,
+  origin: TaskUpdateOrigin,
+  originChat: ChatRow | undefined,
+  options: { now: () => Date; newId: () => string },
+): Result.Result<void, DatabaseError> => {
+  if (after.environmentId === null) return Result.succeed();
+  const cosId = cosChatId(after.environmentId);
+  // CoS 自身（分岐した会話を含む）の変更は、その会話のやり取りに残っている
+  if (originChat !== undefined && threadIdOf(originChat) === cosId)
+    return Result.succeed();
+  const by = [
+    originChat === undefined
+      ? SOURCE_LABELS[origin.source]
+      : `会話「${oneLine(sourceLabelOf(db, originChat), 60)}」`,
+    ...(origin.editedBy ? [oneLine(origin.editedBy, 60)] : []),
+  ].join("・");
+  const reason = oneLine(origin.reason ?? "", 300);
+  return Result.pipe(
+    appendThreadNote(
+      db,
+      cosId,
+      {
+        kind: "note",
+        title: COS_NOTE_TITLE,
+        entries: [
+          {
+            // 同じタスクが続けて変わっても、途中の変更と理由を残す
+            key: `${after.id}:${options.newId()}`,
+            text: [
+              `「${oneLine(after.name, 100)}」 ${TASK_STATUS_LABELS[before.status]} → ${TASK_STATUS_LABELS[after.status]}（${by}）`,
+              ...(reason === "" ? [] : [`理由: ${reason}`]),
+            ].join(" / "),
+            taskId: after.id,
+            ...(originChat === undefined ? {} : { chatId: originChat.id }),
+          },
+        ],
+        createdAt: (after.progressUpdatedAt ?? options.now()).toISOString(),
+      },
+      // 利用者が画面で変えたものは、未読として知らせない
+      { ...options, unread: !isUserUpdate(origin) },
+    ),
+    Result.map(() => undefined),
+  );
+};
+
+/**
+ * タスクの進捗保存リスナー（`onProgressSaved`）として登録し、状態の変更を CoS の会話と、
+ * 別スレッドや MCP からの変更なら依頼元スレッドにも記録する。
+ * 1 日 1 回の報告の材料（#1261）は、会話には書かずに残す。
  */
 export const createTaskThreadNoteWriterForDb = (
   db: Db,
@@ -196,23 +278,43 @@ export const createTaskThreadNoteWriterForDb = (
   const onError =
     options?.onError ??
     ((error: unknown) =>
-      console.warn(
-        "依頼元スレッドへタスク変更の記録を書き込めませんでした:",
-        error,
-      ));
+      console.warn("タスクの状態の変更を会話に記録できませんでした:", error));
 
   return (before: TaskRow, after: TaskRow, origin: TaskUpdateOrigin) => {
+    try {
+      recordDailyChange(db, before, after, origin);
+    } catch (error) {
+      onError(error);
+    }
     if (before.status === after.status) return;
-    if (origin.source !== "chat" && origin.source !== "mcp") return;
-
-    const requester = requesterEditOf(before);
-    if (requester === undefined) return;
-
     try {
       const originChat =
-        origin.source === "chat" && origin.chatId !== undefined
+        (origin.source === "chat" || origin.source === "auto") &&
+        origin.chatId !== undefined
           ? db.select().from(chats).where(eq(chats.id, origin.chatId)).get()
           : undefined;
+      const recorded = recordInCos(db, before, after, origin, originChat, {
+        now,
+        newId: options?.newId ?? (() => crypto.randomUUID()),
+      });
+      if (Result.isFailure(recorded)) onError(recorded.error);
+      if (
+        after.status === "needs_review" &&
+        after.environmentId !== null &&
+        !isUserUpdate(origin) &&
+        (originChat === undefined ||
+          threadIdOf(originChat) !== cosChatId(after.environmentId))
+      )
+        queueReviewEvent(db, after.environmentId, {
+          taskId: after.id,
+          chatId: originChat?.id,
+          external: origin.source === "mcp",
+          at: now().getTime(),
+        });
+
+      if (origin.source !== "chat" && origin.source !== "mcp") return;
+      const requester = requesterEditOf(before);
+      if (requester === undefined) return;
       const originThreadId =
         originChat !== undefined
           ? threadIdOf(originChat)
@@ -220,6 +322,12 @@ export const createTaskThreadNoteWriterForDb = (
             ? origin.chatId
             : undefined;
       const requesterThreadId = requester.thread_id ?? requester.chat_id;
+      // 依頼元がこの環境の CoS なら、上で記録した
+      if (
+        after.environmentId !== null &&
+        requesterThreadId === cosChatId(after.environmentId)
+      )
+        return;
       if (
         originThreadId !== undefined &&
         requesterThreadId === originThreadId

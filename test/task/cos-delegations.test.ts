@@ -220,7 +220,8 @@ test("担当への直接の指示と再起動で最新の結果を読み、進�
     .where(eq(taskTable.id, task.id))
     .get();
   expect(updated?.progressNote).toBe("【認証調査】結論はAです。次はBです。");
-  expect(updated?.status).toBe(task.status);
+  // 開始で「進行中」になり、回答が終わっても「完了」や「要確認」にはしない（#1256）
+  expect(updated?.status).toBe("in_progress");
 });
 
 test("アーカイブ・削除した担当は委任先の一覧から外れる（#1142）", async () => {
@@ -514,7 +515,11 @@ test("同時実行上限を増やしても重なる作業場所は直列にす�
     .run();
   expect(reason()).toContain("上限");
   if (!task.environmentId) throw Error();
-  auto.saveSettings(task.environmentId, { limit: 2, worktree: false });
+  auto.saveSettings(task.environmentId, {
+    limit: 2,
+    worktree: false,
+    events: true,
+  });
   expect(reason()).toContain("作業場所");
   auto.poll();
   expect(unwrap(queue.list(target.id))).toHaveLength(0);
@@ -869,7 +874,13 @@ async function worktreeContext(tmp: string, initialize: boolean) {
 
 test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ、設定の変更で待機中の選択を変えない（#1228）", async () => {
   await inRepository(async ({ db, auto, env, propose, restart, waiting }) => {
-    expect(auto.settings(env)).toEqual({ limit: 1, worktree: false });
+    expect(auto.settings(env)).toEqual({
+      limit: 1,
+      worktree: false,
+      start: "confirm",
+      events: true,
+      daily: true,
+    });
     const id = await propose("A");
     db.insert(appState)
       .values({
@@ -878,9 +889,21 @@ test("以前の保存値の同時実行数と待機中の依頼を引き継ぎ�
         updatedAt: new Date(),
       })
       .run();
-    expect(auto.settings(env)).toEqual({ limit: 3, worktree: false });
-    auto.saveSettings(env, { limit: 2, worktree: true });
-    expect(restart().settings(env)).toEqual({ limit: 2, worktree: true });
+    expect(auto.settings(env)).toEqual({
+      limit: 3,
+      worktree: false,
+      start: "confirm",
+      events: true,
+      daily: true,
+    });
+    auto.saveSettings(env, { limit: 2, worktree: true, events: true });
+    expect(restart().settings(env)).toEqual({
+      limit: 2,
+      worktree: true,
+      start: "confirm",
+      events: true,
+      daily: true,
+    });
     expect(waiting(id)).toMatchObject({ worktree: false });
   });
 });
@@ -900,7 +923,7 @@ test("待つ間に進んだ基点から worktree を作り、再起動後も登�
     }) => {
       const id = await propose("A");
       expect(add(id, true)).toBe(true);
-      auto.saveSettings(env, { limit: 1, worktree: false });
+      auto.saveSettings(env, { limit: 1, worktree: false, events: true });
       const latest = commit();
       const next = restart();
       await Promise.all([next.poll(), next.poll()]);
@@ -919,7 +942,7 @@ test("環境のディレクトリで会話が動いていても、worktree を�
   await inRepository(
     async ({ auto, propose, add, row, env, waiting, worktrees, ...ctx }) => {
       ctx.setStatus(ctx.target.id, "running");
-      auto.saveSettings(env, { limit: 3, worktree: true });
+      auto.saveSettings(env, { limit: 3, worktree: true, events: true });
       const plain = await propose("元の場所");
       const ids = [];
       for (const title of ["A", "B", "C"]) ids.push(await propose(title));
@@ -1001,7 +1024,7 @@ test("作成中に停止・選び直し・上限の変更があれば送らず�
       expect(ctx.git(cwdOf("A") ?? "", "rev-parse", "HEAD")).toBe(latest);
       expect(worktrees()).toHaveLength(1);
 
-      auto.saveSettings(ctx.env, { limit: 2, worktree: false });
+      auto.saveSettings(ctx.env, { limit: 2, worktree: false, events: true });
       const second = await propose("B");
       add(second, true);
       running = auto.poll();
@@ -1034,7 +1057,7 @@ test("使われずに残った worktree に作業の跡があれば、上書き�
 test("既存の担当への依頼は、worktree を指定しても今の作業場所で続ける（#1228）", async () => {
   await inRepository(
     async ({ auto, propose, add, env, target, queue, waiting, worktrees }) => {
-      auto.saveSettings(env, { limit: 1, worktree: true });
+      auto.saveSettings(env, { limit: 1, worktree: true, events: true });
       const id = await propose("追加", target.id);
       add(id, true);
       expect(waiting(id)).toMatchObject({ worktree: false });
@@ -1296,4 +1319,199 @@ test("自動委任と worktree 付きの手動の開始が重なっても、一�
       expect(entriesOf(db, id)).toHaveLength(1);
     },
   );
+});
+
+const statusOf = (db: ReturnType<typeof setup>["db"], id: string) =>
+  db.select().from(taskTable).where(eq(taskTable.id, id)).get()?.status;
+
+test.each([
+  ["not_started", "in_progress"],
+  ["needs_review", "in_progress"],
+  ["done", "in_progress"],
+  ["in_progress", "in_progress"],
+  ["on_hold", "on_hold"],
+] as const)(
+  "開始すると、手動でも自動でも「%s」のタスクは「%s」になる（#1256）",
+  async (before, after) => {
+    for (const canStart of [undefined, () => true]) {
+      const { db, tools, service, id, task, target } = setup();
+      // 元の状態を、開始の処理とは別の出どころで残しておく
+      const edit = {
+        source: "kanban",
+        edited_by: null,
+        edited_at: "x",
+      } as const;
+      db.update(taskTable)
+        .set({ status: before, fieldEdits: { status: edit } })
+        .where(eq(taskTable.id, task.id))
+        .run();
+      await tools.propose({
+        ...proposal,
+        task_id: task.id,
+        chat_id: target.id,
+      });
+      const row = service.list(id)[0];
+      if (!row) throw Error();
+      expect(service.act(id, row.id, false, 0, canStart).error).toBeNull();
+      // 担当が生成中で予約になったときも、開始として扱う
+      expect(service.list(id)[0]).toMatchObject({
+        queued: true,
+        taskStatus: after,
+      });
+      const saved = db
+        .select()
+        .from(taskTable)
+        .where(eq(taskTable.id, task.id))
+        .get();
+      expect(saved?.fieldEdits?.status?.source).toBe(
+        before === after ? "kanban" : "auto",
+      );
+      // CoS の会話には「開始」だけを残し、状態の変更を重ねて記録しない
+      expect(entriesOf(db, id).map((e) => e.key)).toEqual([
+        `${row.id}:started`,
+      ]);
+      // 送信済みの依頼をもう一度開始しても、あとから変えた状態を戻さない
+      db.update(taskTable)
+        .set({ status: "done" })
+        .where(eq(taskTable.id, task.id))
+        .run();
+      service.act(id, row.id, false, 0, canStart);
+      expect(statusOf(db, task.id)).toBe("done");
+    }
+  },
+);
+
+test("新しいスレッドと新規タスクでの開始も「進行中」にし、スヌーズ中は予約ごと残す（#1256）", async () => {
+  const { tools, service, id, task, tasks } = setup();
+  await tools.propose({ ...proposal, title: "新規", new_task: "新しい作業" });
+  await tools.propose({ ...proposal, title: "既存", task_id: task.id });
+  const until = new Date(Date.now() + 3_600_000);
+  unwrap(tasks.setSnooze(task.id, { until, target: "not_started" }));
+  for (const row of service.list(id))
+    expect(service.act(id, row.id, false).error).toBeNull();
+  const created = unwrap(tasks.listTasks()).find(
+    (t) => t.name === "新しい作業",
+  );
+  expect(created?.status).toBe("in_progress");
+  expect(unwrap(tasks.getTask(task.id))).toMatchObject({
+    status: "on_hold",
+    snoozeTarget: "not_started",
+  });
+  expect(unwrap(tasks.getTask(task.id)).snoozedUntil).not.toBeNull();
+});
+
+test("自動委任で始まったタスクも「進行中」になり、完了するまで次の作業の前提を満たさない（#1256）", async () => {
+  const { auto, add, quota, db, tools, tasks, service, id, task } =
+    await automatic();
+  quota();
+  const next = unwrap(
+    tasks.createTask({ name: "次", environmentId: task.environmentId ?? "" }),
+  );
+  await tools.propose({ ...proposal, title: "次の作業", task_id: next.id });
+  const row = service.list(id).find((r) => r.taskId === next.id);
+  if (!row) throw Error();
+  add();
+  auto.configure(id, {
+    kind: "add",
+    requestId: row.id,
+    after: task.id,
+    worktree: false,
+  });
+  auto.poll();
+  expect(statusOf(db, task.id)).toBe("in_progress");
+  // 担当の回答が終わっただけでは、次の作業は始まらない
+  db.delete(queuedMessages).run();
+  auto.poll();
+  expect(auto.status(id)?.waiting[0]?.reason).toBe("認証 の完了待ち");
+  expect(statusOf(db, next.id)).toBe("not_started");
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  auto.poll();
+  expect(statusOf(db, next.id)).toBe("in_progress");
+  expect(statusOf(db, task.id)).toBe("done");
+});
+
+test("送信の失敗・見送り・取り下げでは状態を変えず、変更に失敗しても送信は成功のままにする（#1256）", async () => {
+  const { db, tools, service, tasks, id, task, target, queue } = setup();
+  const failing = createCosDelegations(db, tasks, () => ({ error: "busy" }));
+  for (const title of ["失敗", "見送り", "取り下げ"])
+    await tools.propose({
+      ...proposal,
+      title,
+      task_id: task.id,
+      chat_id: target.id,
+    });
+  const find = (title: string) => {
+    const row = service.list(id).find((r) => r.proposal.title === title);
+    if (!row) throw Error(title);
+    return row;
+  };
+  expect(failing.act(id, find("失敗").id, false).error).toBe("busy");
+  expect(service.act(id, find("見送り").id, true).error).toBeNull();
+  await tools.propose({
+    proposal_id: find("取り下げ").id,
+    withdraw_reason: "不要",
+  });
+  expect(statusOf(db, task.id)).toBe("not_started");
+  db.run(
+    "CREATE TRIGGER reject_status BEFORE UPDATE OF status ON tasks BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+  );
+  expect(service.act(id, find("失敗").id, false).error).toBeNull();
+  expect(statusOf(db, task.id)).toBe("not_started");
+  expect(service.list(id)[0]?.chatId).toBe(target.id);
+  expect(unwrap(queue.list(target.id))).toHaveLength(1);
+  expect(entriesOf(db, id).map((e) => e.key)).toContain(
+    `${find("失敗").id}:started`,
+  );
+});
+
+test("依頼文に状態の扱いを添え、提案の内容は変えない（#1256）", async () => {
+  const { tools, service, id, task, target, queue } = setup();
+  await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
+  const row = service.list(id)[0];
+  if (!row) throw Error();
+  service.act(id, row.id, false);
+  const sent = JSON.stringify(unwrap(queue.list(target.id))[0]?.parts);
+  for (const text of [
+    "update_task",
+    "（done）",
+    "（needs_review）",
+    "「保留」のとき",
+  ])
+    expect(sent).toContain(text);
+  expect(service.list(id)[0]?.proposal).toMatchObject({
+    ...proposal,
+    task_id: task.id,
+    chat_id: target.id,
+  });
+});
+
+test("自動委任で待機中の依頼が同じタスクに残っている間は、担当に「完了」にさせない（#1256）", async () => {
+  const { auto, add, quota, tools, service, id, task, target, queue, db } =
+    await automatic();
+  quota();
+  const prompts = () =>
+    unwrap(queue.list(target.id)).map((m) => JSON.stringify(m.parts));
+  const second = { ...proposal, title: "続き", task_id: task.id };
+  await tools.propose({ ...second, chat_id: target.id });
+  // 確認待ちなだけの提案は、始まるとは限らないので数えない
+  await tools.propose({ ...second, title: "未確認", chat_id: target.id });
+  const row = service.list(id).find((r) => r.proposal.title === "続き");
+  if (!row) throw Error();
+  add();
+  auto.configure(id, {
+    kind: "add",
+    requestId: row.id,
+    after: null,
+    worktree: false,
+  });
+  auto.poll();
+  expect(prompts()).toHaveLength(1);
+  expect(prompts()[0]).toContain("「完了」にはしない");
+  expect(prompts()[0]).not.toContain("（done）");
+  // 先の担当の作業が終わると、状態を「進行中」にしたまま次が始まる
+  db.delete(queuedMessages).run();
+  auto.poll();
+  expect(prompts()).toHaveLength(1);
+  expect(prompts()[0]).toContain("（done）");
+  expect(statusOf(db, task.id)).toBe("in_progress");
 });

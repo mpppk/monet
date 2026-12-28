@@ -118,8 +118,7 @@ const isReadOnlyExternalMcpTool = (toolName: string): boolean => {
   if (
     server === TASK_MCP_SERVER_NAME ||
     server === WIKI_MCP_SERVER_NAME ||
-    server === WATCH_MCP_SERVER_NAME ||
-    server === "task_manager"
+    server === WATCH_MCP_SERVER_NAME
   ) {
     return false;
   }

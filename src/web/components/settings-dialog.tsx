@@ -3,10 +3,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ClaudeStatus } from "../../claude/status.ts";
 import type { AutoBackupStatus } from "../../db/backup.ts";
 import type { EnvironmentDto } from "../../router.ts";
+import type { CosDailyReport } from "../../task/cos-daily.ts";
 import { relatedLinkPatterns } from "../../task/related-link-patterns.ts";
-import type { TaskEventSettings } from "../../task/task-events.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import type { Theme } from "../lib/theme.ts";
+import { ChromeExtensionSettings } from "./chrome-extension.tsx";
 import { RecommendationModelSettings } from "./recommendation-model-settings.tsx";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
@@ -46,117 +47,6 @@ const ClaudeInfo = ({ claude }: { claude: ClaudeStatus | undefined }) => {
         </>
       )}
     </dl>
-  );
-};
-
-/**
- * タスク管理スレッド（#313）。有効にすると、タスクの状態・進捗メモが変わるたびに、
- * 専用のスレッドへイベントを Claude Code の入力として自動で送る。
- */
-const TaskEventsSection = ({
-  api,
-  open,
-}: {
-  api: ApiClient;
-  open: boolean;
-}) => {
-  const [settings, setSettings] = useState<TaskEventSettings>();
-  const [skill, setSkill] = useState("");
-  const [error, setError] = useState<string>();
-  const [saving, setSaving] = useState(false);
-  const skillId = useId();
-  const helpId = useId();
-  /** 変更した回数。読み込み中に変更したら、読み込んだ（古い）値で上書きしない。 */
-  const changes = useRef(0);
-  useEffect(() => {
-    if (!open) return;
-    setError(undefined);
-    const started = changes.current;
-    api.taskEvents
-      .get()
-      .then((loaded) => {
-        if (changes.current !== started) return;
-        setSettings(loaded);
-        setSkill(loaded.skill ?? "");
-      })
-      .catch(() => setError("設定を読み込めませんでした。"));
-  }, [api, open]);
-  const update = async (input: { enabled?: boolean; skill?: string }) => {
-    changes.current += 1;
-    setError(undefined);
-    setSaving(true);
-    const previous = settings;
-    // チェックはすぐ反映し、保存できなければ戻す
-    const { enabled } = input;
-    if (enabled !== undefined) {
-      setSettings((current) =>
-        current === undefined ? current : { ...current, enabled },
-      );
-    }
-    try {
-      const saved = await api.taskEvents.update(input);
-      setSettings(saved);
-      setSkill(saved.skill ?? "");
-    } catch {
-      setSettings(previous);
-      setError(
-        input.skill === undefined
-          ? "設定を保存できませんでした。"
-          : "スキル名に使えない文字があります（英数字と _ . : - が使えます）。",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-  const saveSkill = () => {
-    if (settings === undefined || skill.trim() === (settings.skill ?? "")) {
-      return;
-    }
-    void update({ skill: skill.trim() });
-  };
-  return (
-    <section aria-label="タスク管理スレッド" className="grid gap-2 text-sm">
-      <div className="flex items-center gap-1.5">
-        <h3 className="font-medium">タスク管理スレッド</h3>
-        <HelpTooltip label="タスク管理スレッド" descriptionId={helpId}>
-          {[
-            "タスクの状態・進捗メモを保存するたびに、変更の前後の値を、そのタスクのタスク管理スレッドへ Claude Code の入力として自動で送ります（タスク画面・カンバン・コマンドパレット・MCP のどれから変えても送ります）。",
-            "タスク管理スレッドはタスクごとに作り、タスクの概要の「タスク管理スレッドを開く」から開けます。",
-            "Claude Code の UserPromptSubmit フックや、下のスキルで後処理できます。",
-          ].join("")}
-        </HelpTooltip>
-      </div>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={settings?.enabled ?? false}
-          disabled={settings === undefined}
-          aria-describedby={helpId}
-          onChange={(event) => void update({ enabled: event.target.checked })}
-        />
-        タスクの更新イベントを送る
-      </label>
-      <label htmlFor={skillId} className="grid gap-1">
-        <span>呼び出すスキル（任意）</span>
-        <input
-          id={skillId}
-          className="rounded-md border bg-background px-2 py-1"
-          placeholder="例: task-sync（/task-sync で呼び出します）"
-          value={skill}
-          disabled={settings === undefined || saving}
-          onChange={(event) => setSkill(event.target.value)}
-          onBlur={saveSkill}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") saveSkill();
-          }}
-        />
-      </label>
-      {error !== undefined && (
-        <p role="alert" className="text-destructive text-xs">
-          {error}
-        </p>
-      )}
-    </section>
   );
 };
 
@@ -220,6 +110,105 @@ const BooleanSettings = ({
         <HelpTooltip label={label} descriptionId={helpId}>
           {help}
         </HelpTooltip>
+      </div>
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+};
+
+/** CoS の 1 日 1 回の報告（#1261）のオン・オフと時刻。全部の環境に効く。 */
+const CosDailyReportSettings = ({
+  api,
+  open,
+}: {
+  api: ApiClient;
+  open: boolean;
+}) => {
+  const [saved, setSaved] = useState<CosDailyReport>();
+  /** 編集中の時刻。入力の途中の時刻で報告を始めないよう、保存を押すまで反映しない。 */
+  const [time, setTime] = useState<string>();
+  const [error, setError] = useState<string>();
+  const helpId = useId();
+  /** 変更した回数。遅れて届いた読み込み・保存の結果で、新しい変更を戻さない。 */
+  const changes = useRef(0);
+  useEffect(() => {
+    if (!open) return;
+    setError(undefined);
+    setTime(undefined);
+    const started = changes.current;
+    api.preferences
+      .cosDailyReport()
+      .then((loaded) => {
+        if (changes.current === started) setSaved(loaded);
+      })
+      .catch(() => setError("設定を読み込めませんでした。"));
+  }, [api, open]);
+  const save = (next: CosDailyReport) => {
+    const change = ++changes.current;
+    const previous = saved;
+    setSaved(next);
+    setError(undefined);
+    api.preferences.setCosDailyReport(next).catch(() => {
+      if (changes.current !== change) return;
+      setSaved(previous);
+      setError("設定を保存できませんでした。");
+    });
+  };
+  return (
+    <section aria-label="CoS の1日1回の報告" className="grid gap-2 text-sm">
+      <h3 className="font-medium">CoS の1日1回の報告</h3>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={saved?.enabled ?? false}
+              disabled={saved === undefined}
+              aria-describedby={helpId}
+              onChange={(event) =>
+                saved && save({ ...saved, enabled: event.target.checked })
+              }
+            />
+            変わったタスクを1日1回まとめて報告
+          </label>
+          <HelpTooltip label="1日1回の報告" descriptionId={helpId}>
+            あなたの画面操作以外で変わった状態・進捗メモ・完了期限と新しいタスクを、各環境の
+            CoS
+            がこの時刻にまとめて報告します。変化がない環境と、CoSを開いたことがない環境では報告しません。時刻を過ぎてから
+            monet
+            が動いたときは、そのときに1回だけ報告します。読み取りと提案だけを行い、タスクの変更や担当への送信はしません。環境ごとのオフは「環境の設定」にあります。
+          </HelpTooltip>
+        </div>
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!saved || !time) return;
+            save({ ...saved, time });
+            setTime(undefined);
+          }}
+        >
+          <label className="flex items-center gap-2">
+            時刻
+            <input
+              type="time"
+              required
+              className="rounded-md border bg-background px-2 py-1"
+              value={time ?? saved?.time ?? ""}
+              disabled={!saved?.enabled}
+              onChange={(event) => setTime(event.target.value)}
+            />
+          </label>
+          {saved?.enabled && time !== undefined && time !== saved.time && (
+            <Button type="submit" variant="outline" size="sm">
+              時刻を保存
+            </Button>
+          )}
+        </form>
       </div>
       {error !== undefined && (
         <p role="alert" className="text-destructive text-xs">
@@ -708,7 +697,7 @@ const AutoBackupSection = ({
 };
 
 /**
- * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。タスク管理スレッド（#313）も設定する。
+ * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
  */
 export const GeneralSettingsDialog = ({
@@ -721,6 +710,7 @@ export const GeneralSettingsDialog = ({
   relatedLinkPatterns: linkPatterns,
   onRelatedLinkPatternsChange,
   environments,
+  canManageChromeExtension,
   api,
 }: {
   open: boolean;
@@ -732,6 +722,8 @@ export const GeneralSettingsDialog = ({
   relatedLinkPatterns: string[] | null | undefined;
   onRelatedLinkPatternsChange: (patterns: string[]) => void;
   environments: readonly EnvironmentDto[];
+  /** この PC の画面か。LAN 接続では Chrome 拡張の欄を出さない。 */
+  canManageChromeExtension: boolean;
   api: ApiClient;
 }) => (
   <Dialog
@@ -764,6 +756,9 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    {canManageChromeExtension && (
+      <ChromeExtensionSettings api={api} open={open} />
+    )}
     <RecommendationModelSettings api={api} claude={claude} />
     <DefaultAutoCompactionSettings api={api} open={open} />
     <RelatedLinkPatternsSettings
@@ -785,6 +780,7 @@ export const GeneralSettingsDialog = ({
       read="startGoalOnCreate"
       write="setStartGoalOnCreate"
     />
+    <CosDailyReportSettings api={api} open={open} />
     <BooleanSettings
       api={api}
       open={open}
@@ -794,7 +790,6 @@ export const GeneralSettingsDialog = ({
       read="preventIdleSleep"
       write="setPreventIdleSleep"
     />
-    <TaskEventsSection api={api} open={open} />
     <AutoBackupSection api={api} open={open} />
     <DialogFooter>
       <Button variant="outline" onClick={onClose}>

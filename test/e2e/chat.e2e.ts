@@ -1748,23 +1748,6 @@ const openGeneralSettings = async (page: Page) => {
   return page.getByRole("dialog", { name: "一般" });
 };
 
-/** タスクの更新イベントの自動送信（#313）を切り替える。 */
-const setTaskEvents = async (page: Page, enabled: boolean) => {
-  const general = await openGeneralSettings(page);
-  const toggle = general.getByRole("checkbox", {
-    name: "タスクの更新イベントを送る",
-  });
-  // 読み込み中は未チェックに見えるため、設定値が反映されてから切り替える。
-  await expect(toggle).toBeEnabled();
-  await toggle.setChecked(enabled);
-  // チェックは先に変わる。スキル欄が再び有効になるまで保存を待つ。
-  await expect(
-    general.getByRole("textbox", { name: "呼び出すスキル（任意）" }),
-  ).toBeEnabled();
-  await expect(toggle).toBeChecked({ checked: enabled });
-  await general.getByRole("button", { name: "閉じる" }).click();
-};
-
 /**
  * 「タスク作成時に作業を開始」（#402）を切り替える。
  * 読み込み中のチェックボックスは無効で未チェックに見え、uncheck は何もせずに終わる。
@@ -1788,134 +1771,58 @@ const setStartWorkOnCreate = async (page: Page, enabled: boolean) => {
   await general.getByRole("button", { name: "閉じる" }).click();
 };
 
-/** 開いているタスクの概要から、タスク管理スレッド（#391）を開く。 */
+/** 開いているタスクの概要から、廃止した以前のタスク管理スレッド（#391）を開く。 */
 const openManagerThread = async (page: Page) => {
   await page
     .getByRole("main")
-    .getByRole("button", { name: "タスク管理スレッドを開く" })
+    .getByRole("button", { name: "以前のタスク管理スレッドを開く" })
     .click();
   await expect(page).toHaveURL(/\/c\/.+/);
 };
 
-test("タスク管理スレッドはタスクごとにあり、更新イベントはそのタスクのスレッドに順に届く。通常のスレッドの一覧には出ない（#313・#391）", async ({
+test("以前のタスク管理スレッドの履歴は概要から読め、一覧には出ない。状態を変えても新しくは作らない（#1243）", async ({
   page,
 }) => {
   await open(page);
-  await createTask(page, "イベント元A");
-  await createTask(page, "イベント元B");
-  // まだイベントが無ければ、タスク管理スレッドは無い
-  await expect(
-    page.getByRole("button", { name: "タスク管理スレッドを開く" }),
-  ).toHaveCount(0);
-
-  const general = await openGeneralSettings(page);
-  const section = general.getByRole("region", { name: "タスク管理スレッド" });
-  const toggle = section.getByRole("checkbox", {
-    name: "タスクの更新イベントを送る",
+  const legacyButton = page.getByRole("button", {
+    name: "以前のタスク管理スレッドを開く",
   });
-  await expect(toggle).toBeEnabled();
-  await expect(toggle).not.toBeChecked();
-  await toggle.check();
+  // 設定からは無くなっている
+  const general = await openGeneralSettings(page);
   await expect(
-    section.getByRole("textbox", { name: "呼び出すスキル（任意）" }),
-  ).toBeEnabled();
-  await expect(toggle).toBeChecked();
-  // 状態の変更を AI に依頼する設定は無くなった（#391）
-  await expect(
-    section.getByRole("checkbox", { name: "進捗の状態の変更を AI に依頼する" }),
+    general.getByRole("region", { name: "タスク管理スレッド" }),
   ).toHaveCount(0);
   await general.getByRole("button", { name: "閉じる" }).click();
 
-  // A: カンバンで状態を変える → タスク画面で進捗メモを変える（自動保存）。B: 状態を変える
-  await openTaskList(page);
-  await dragCardTo(page, "イベント元A", "進行中");
-  await expect(column(page, "進行中")).toContainText("イベント元A");
-  await openTask(page, "イベント元A");
-  await page.getByRole("textbox", { name: "進捗メモ" }).fill("同期が終わる");
-  await expectProgressSaved(page);
-  await openTask(page, "イベント元B");
+  await createTask(page, "管理の履歴なし");
   await page
     .getByRole("combobox", { name: "状態", exact: true })
     .selectOption({ label: "保留" });
   await expectProgressSaved(page);
-
-  // タスク管理スレッドは、左ペインのスレッド一覧（未所属を含む）にも、タスクの最近のスレッドにも出ない
-  const nav = page.getByRole("navigation", { name: "スレッド一覧" });
-  await expect(nav.getByText(/タスク管理スレッド/)).toHaveCount(0);
+  await page.reload();
   await expect(
-    page.getByRole("region", { name: "最近のスレッド" }),
-  ).not.toContainText("タスク管理スレッド");
-
-  // A のスレッドには、A の 2 つのイベントが順に届き、それぞれ回答がある
-  await openTask(page, "イベント元A");
-  await openManagerThread(page);
-  const questions = page.locator("[data-user-message]");
-  await expect(questions).toHaveCount(2, { timeout: 15_000 });
-  await idle(page);
-  await expect(questions.nth(0)).toContainText("[monet:task-event]");
-  await expect(questions.nth(0)).toContainText("イベント元A");
-  await expect(questions.nth(0)).toContainText('"source": "kanban"');
-  await expect(questions.nth(0)).toContainText('"before": "not_started"');
-  await expect(questions.nth(0)).toContainText('"after": "in_progress"');
-  await expect(questions.nth(1)).toContainText('"source": "task_screen"');
-  await expect(questions.nth(1)).toContainText('"after": "同期が終わる"');
-  await expect(page.locator("[data-assistant-message]")).toHaveCount(2);
-  await expect(
-    page.getByText("イベントを受け取りました: イベント元A").first(),
+    page.getByRole("main").getByRole("heading", { name: "管理の履歴なし" }),
   ).toBeVisible();
+  await expect(legacyButton).toHaveCount(0);
+
+  await createTask(page, "以前の管理あり");
+  const nav = page.getByRole("navigation", { name: "スレッド一覧" });
+  await expect(legacyButton).toBeVisible();
+  await expect(nav.getByText(/タスク管理スレッド/)).toHaveCount(0);
+  await openManagerThread(page);
+  await expect(page.locator("[data-user-message]")).toContainText(
+    "[monet:task-event] 以前のイベント",
+  );
+  await expect(page.locator("[data-assistant-message]")).toContainText(
+    "以前のイベントを受け取りました",
+  );
   // 開いていても、スレッド一覧には出さない
   await expect(nav.getByText(/タスク管理スレッド/)).toHaveCount(0);
-
-  // B のスレッドには、B のイベントだけが届く
-  await openTask(page, "イベント元B");
-  await openManagerThread(page);
-  await expect(questions).toHaveCount(1, { timeout: 15_000 });
-  await idle(page);
-  await expect(questions.nth(0)).toContainText("イベント元B");
-  await expect(questions.nth(0)).toContainText('"after": "on_hold"');
-
-  // スキルを指定すると、/<スキル名> で呼び出す
-  let settings = await openGeneralSettings(page);
-  const skill = settings.getByRole("textbox", {
-    name: "呼び出すスキル（任意）",
-  });
-  await skill.fill("task-sync");
-  await skill.press("Enter");
-  await expect(skill).toBeEnabled();
-  await expect(skill).toHaveValue("task-sync");
-  await settings.getByRole("button", { name: "閉じる" }).click();
-  await openTask(page, "イベント元A");
-  await page
-    .getByRole("combobox", { name: "状態", exact: true })
-    .selectOption({ label: "完了" });
-  await expectProgressSaved(page);
-  await openManagerThread(page);
-  await expect(questions).toHaveCount(3, { timeout: 15_000 });
-  await expect(questions.nth(2)).toContainText("/task-sync");
-  await idle(page);
-
-  // 無効にすると送らない（スキルは空に戻しておく）
-  settings = await openGeneralSettings(page);
-  await skill.fill("");
-  await skill.press("Enter");
-  await expect(skill).toBeEnabled();
-  await expect(skill).toHaveValue("");
-  await settings.getByRole("button", { name: "閉じる" }).click();
-  await setTaskEvents(page, false);
-  await openTask(page, "イベント元A");
-  await page
-    .getByRole("combobox", { name: "状態", exact: true })
-    .selectOption({ label: "保留" });
-  await expectProgressSaved(page);
-  await openManagerThread(page);
-  await idle(page);
-  await expect(questions).toHaveCount(3);
 });
 
-test("状態の変更は monet がすぐ保存して画面に出し、AI の応答を待たない。後処理が失敗しても保存した状態は残る（#391）", async ({
+test("状態の変更は monet がすぐ保存して画面に出す（#391）", async ({
   page,
 }) => {
-  test.setTimeout(60_000);
   await open(page);
   const palette = page.getByRole("dialog", { name: "コマンドパレット" });
   const search = palette.getByRole("combobox", { name: "コマンドを検索" });
@@ -1926,12 +1833,10 @@ test("状態の変更は monet がすぐ保存して画面に出し、AI の応�
   await expect(command).toHaveAttribute("aria-disabled", "true");
   await search.press("Escape");
 
-  await setTaskEvents(page, true);
   await createTask(page, "すぐ保存");
   const status = page.getByRole("combobox", { name: "状態", exact: true });
 
-  // コマンドパレットから、変更先と理由を入力して変える（⌘/Ctrl+Enter）。
-  // AI は 3 秒かけて答えるが、保存した状態はすぐ出る
+  // コマンドパレットから、変更先と理由を入力して変える（⌘/Ctrl+Enter）
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("ステータス");
   await command.click();
@@ -1944,65 +1849,22 @@ test("状態の変更は monet がすぐ保存して画面に出し、AI の応�
   await target.selectOption({ label: "完了" });
   const reason = dialog.getByRole("textbox", { name: "変更の理由（任意）" });
   await reason.fill("レビューが通った");
-  await reason.press("Shift+Enter");
-  await reason.pressSequentially("ゆっくり確かめる");
   await reason.press("ControlOrMeta+Enter");
   await expect(dialog).toHaveCount(0);
   await expect(status).toHaveValue("done", { timeout: 2_000 });
   await expect(status).toBeEnabled();
 
-  // カンバン: 応答を待っている間に動かしても、すぐ移動先の列に出る
   await openTaskList(page);
   await expect(column(page, "完了")).toContainText("すぐ保存");
-  // （前のテストのタグの絞り込みの表示が消えて列がずれると、ドロップが外れることがあるのでやり直す。
-  // どの回も、AI の応答（3 秒）を待たずに 1 秒以内に移る）
+  // （前のテストのタグの絞り込みの表示が消えて列がずれると、ドロップが外れることがあるのでやり直す）
   await expect(async () => {
     await dragCardTo(page, "すぐ保存", "要確認");
     await expect(column(page, "要確認")).toContainText("すぐ保存", {
       timeout: 1_000,
     });
   }).toPass({ timeout: 10_000 });
-
-  // そのあとで、変更済みのイベント（理由を含む）が順に届く
   await openTask(page, "すぐ保存");
-  await openManagerThread(page);
-  const questions = page.locator("[data-user-message]");
-  await expect(questions).toHaveCount(2, { timeout: 15_000 });
-  await idle(page);
-  await expect(questions.nth(0)).toContainText('"source": "command_palette"');
-  await expect(questions.nth(0)).toContainText('"after": "done"');
-  await expect(questions.nth(0)).toContainText(
-    '"reason": "レビューが通った\\nゆっくり確かめる"',
-  );
-  await expect(questions.nth(1)).toContainText('"source": "kanban"');
-  await expect(questions.nth(1)).toContainText('"after": "needs_review"');
-  await expect(questions.nth(1)).not.toContainText('"reason"');
-
-  // 後処理が失敗しても、保存した状態は残る
-  await openTask(page, "すぐ保存");
-  await page.keyboard.press("ControlOrMeta+K");
-  await search.fill("進捗");
-  await command.click();
-  await dialog
-    .getByRole("combobox", { name: "変更先の状態" })
-    .selectOption({ label: "保留" });
-  await dialog
-    .getByRole("textbox", { name: "変更の理由（任意）" })
-    .fill("後処理失敗を確かめる");
-  await dialog.getByRole("button", { name: /変更する/ }).click();
-  await expect(status).toHaveValue("on_hold", { timeout: 2_000 });
-  // タスク管理スレッドは一覧に出さないので、エラーは概要の「タスク管理スレッドを開く」に出す
-  const managerButton = page
-    .getByRole("main")
-    .getByRole("button", { name: "タスク管理スレッドを開く" });
-  await expect(managerButton).toContainText("エラー", { timeout: 15_000 });
-  await expect(status).toHaveValue("on_hold");
-  await page.reload();
-  await editTask(page);
-  await expect(status).toHaveValue("on_hold");
-
-  // 後のテストに影響しないよう止める（E2E のサーバは DB を共有する）
-  await setTaskEvents(page, false);
+  await expect(status).toHaveValue("needs_review");
 });
 
 test("経路の切り替えメニューの「グラフで表示」から、隠した経路の奥のカラムへ切り替えられる（#351）", async ({
@@ -8795,19 +8657,13 @@ test("コマンドパレットの「所属タスクを変更」で、開いて�
   await expect(target(/^移動元/)).toContainText("現在の所属");
   await targets.press("Escape");
 
-  // タスク管理スレッドでは出さない
-  await setTaskEvents(page, true);
-  await openTask(page, "移動元");
-  await page
-    .getByRole("combobox", { name: "状態", exact: true })
-    .selectOption({ label: "進行中" });
-  await expectProgressSaved(page);
+  // 以前のタスク管理スレッドでは出さない
+  await createTask(page, "以前の管理と所属");
   await openManagerThread(page);
   await page.keyboard.press("ControlOrMeta+K");
   await search.fill("所属");
   await expect(palette.getByRole("option")).toHaveCount(0);
   await search.press("Escape");
-  await setTaskEvents(page, false);
 });
 
 test("コマンドパレットから、左ペインのタスクのスレッド一覧を一括で開閉する（#382）", async ({
@@ -14550,7 +14406,7 @@ test("タスク概要の「タスクの設定」から、左ペインを閉じ�
   ).toBeVisible();
 });
 
-test("コマンドパレットで既定の AI とモデルを選ぶと、新しいスレッド・タスク管理スレッド・推奨アクションの自動実行に使い、再読み込み後も引き継ぐ（#554）", async ({
+test("コマンドパレットで既定の AI とモデルを選ぶと、新しいスレッド・推奨アクションの自動実行に使い、再読み込み後も引き継ぐ（#554）", async ({
   page,
 }) => {
   await open(page);
@@ -14574,19 +14430,7 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
     await expect(aiSearch).toBeFocused();
   };
 
-  // タスク管理スレッドを Claude Code で作っておく
   await createTask(page, "既定のAIで管理");
-  await setTaskEvents(page, true);
-  await openTask(page, "既定のAIで管理");
-  await page
-    .getByRole("combobox", { name: "状態", exact: true })
-    .selectOption({ label: "進行中" });
-  await expectProgressSaved(page);
-  await openManagerThread(page);
-  const questions = page.locator("[data-user-message]");
-  await expect(questions).toHaveCount(1, { timeout: 15_000 });
-  await idle(page);
-  await expect(main.locator("[data-agent]")).toHaveCount(0);
 
   // 未設定なら、Claude Code と最後に選んだモデルを初期値として出す
   await page.keyboard.press("ControlOrMeta+K");
@@ -14650,20 +14494,6 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
   await idle(page);
   await expect(main.locator('select[aria-label="AI"]')).toHaveValue("codex");
 
-  // タスク管理スレッドは、次のイベントから既定の AI とモデルで送る（それまでのやり取りは残す）
-  await openTask(page, "既定のAIで管理");
-  await page
-    .getByRole("combobox", { name: "状態", exact: true })
-    .selectOption({ label: "保留" });
-  await expectProgressSaved(page);
-  await openManagerThread(page);
-  await expect(questions).toHaveCount(2, { timeout: 15_000 });
-  await idle(page);
-  await expect(questions.nth(0)).toContainText('"after": "in_progress"');
-  await expect(questions.nth(1)).toContainText('"after": "on_hold"');
-  await expect(main.locator('[data-agent="codex"]')).toHaveText("Codex");
-  await expect(modelButton(main)).toHaveAttribute("data-model", "gpt-test");
-
   // 推奨アクションの自動実行も、既定の AI とモデルで新しいスレッドを始める
   await setStartWorkOnCreate(page, true);
   const dialog = page.getByRole("dialog", { name: "新しいタスク" });
@@ -14709,7 +14539,6 @@ test("コマンドパレットで既定の AI とモデルを選ぶと、新し�
     "claude-code",
   );
   await setStartWorkOnCreate(page, false);
-  await setTaskEvents(page, false);
 });
 
 test("Slack の返信のパーマリンクで関連リンクを検索できる", async ({ page }) => {

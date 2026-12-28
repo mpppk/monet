@@ -30,9 +30,6 @@ import type { QueryFunction } from "../../src/provider/types.ts";
  * - Wiki の参照資料付き: 「参照: [出典](wiki:ID)…」と、渡していないページへの偽の引用を返す
  * - 「タスクへのリンク」を含む: 参照情報のタスクへのリンク（`[名前](task:<ID>)`）と、存在しない
  *   タスクへのリンク、コードの中の書き方の例を返す（#363）
- * - タスクの更新イベント（<monet-task-event>。#313・#391）: 「イベントを受け取りました: <タスク名>」と返す。
- *   理由に「ゆっくり」を含むと 3 秒待ってから返し（保存した状態が先に出ることの確認用）、
- *   「後処理失敗」を含むとエラーで終わる（後処理の失敗の確認用）
  * - 関連リンクの表示名（<link-labeling>。#400）: 1 秒待ってから、ページのタイトル（「 - 」より前）か、
  *   GitHub のリポジトリなら「<リポジトリ名> のリポジトリ」、判断できなければ空の表示名を返す
  * - 推奨アクション（<task-recommendation>。#437）: 1 秒待ってから、進捗メモかタスク名に「推奨なし」を含めば空、
@@ -365,8 +362,6 @@ export const createScriptedQuery = (
         text,
       );
       const wikiUse = /^ノート利用の確認: (\S+) (\S+) (.+)$/.exec(text);
-      const taskEvent =
-        /<monet-task-event>\n([\s\S]*?)\n<\/monet-task-event>/.exec(text)?.[1];
       if (text.includes("処理中を確認する質問")) {
         slowCompactionSessions.add(sessionId);
       }
@@ -573,18 +568,6 @@ export const createScriptedQuery = (
             0,
           );
         }
-      } else if (taskEvent !== undefined) {
-        // タスクの更新イベント（#391）。保存は monet が済ませているので、受け取ったことだけを答える
-        const event = JSON.parse(taskEvent) as {
-          task: { name: string };
-          reason?: string;
-        };
-        const reason = event.reason ?? "";
-        if (reason.includes("ゆっくり")) await sleep(3000);
-        if (reason.includes("後処理失敗")) {
-          throw new Error("タスク管理スレッドの後処理に失敗しました");
-        }
-        yield* textMessage([`イベントを受け取りました: ${event.task.name}`], 0);
       } else if (wikiUse !== null) {
         const [, readId = "", editId = "", referenceTitle = ""] = wikiUse;
         yield* wikiToolCall("list_pages", {});
@@ -1650,6 +1633,10 @@ export const createScriptedQuery = (
                   after_task_id: design.task_id,
                   after_reason: "設計の結論で調べる範囲が変わるため",
                 }
+              : {}),
+            // 「確認なしで始めて」なら、認証調査だけを頼まれたものとして開始を登録する（#1254）
+            ...(title === "認証調査" && text.includes("確認なしで始めて")
+              ? { start_quote: "確認なしで始めて" }
               : {}),
           });
         if (text.includes("生成を続ける")) {

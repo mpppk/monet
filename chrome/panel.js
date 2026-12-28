@@ -1,5 +1,6 @@
 import { installGroups } from "./groups.js";
 import { citation, launch } from "./source.js";
+import { pendingVersion } from "./update.js";
 
 const $ = (selector) => document.querySelector(selector);
 const frame = $("iframe"),
@@ -23,6 +24,23 @@ function connected(ok) {
   frame.hidden = !ok;
   form.hidden = ok;
 }
+// 本体が差し替えた新しいファイルは、再読み込みするまで反映されない。自動では再読み込みしない。
+async function checkUpdate() {
+  const version = await pendingVersion();
+  $("#update").hidden = !version;
+  $("#update p").textContent = version
+    ? `v${version} に更新できます。適用するとこのパネルが閉じ、monet との接続が解除されます。開き直して、接続用の URL をもう一度貼り付けてください。`
+    : "";
+}
+$("#update button").onclick = () => chrome.runtime.reload();
+void checkUpdate();
+// 開いたままのパネルでも、設定から更新したあとに戻ると案内する
+window.addEventListener("focus", checkUpdate);
+document.addEventListener("visibilitychange", checkUpdate);
+// フォーカスが中の monet の画面へ直接戻ると、上のイベントは届かない
+setInterval(() => {
+  if (!document.hidden) void checkUpdate();
+}, 60000);
 function connect(value) {
   const url = launch(value);
   if (!url) {
@@ -45,6 +63,7 @@ window.addEventListener("message", async (event) => {
   const data = event.data;
   if (data?.type === "monet:ready") {
     clearTimeout(timer);
+    void checkUpdate();
     // 0.69 系の初期実装は protocol を送信しない。
     if (data.ok && (data.protocol ?? 1) !== 1) {
       connected(false);

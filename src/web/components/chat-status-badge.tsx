@@ -52,19 +52,28 @@ export const ChatStatusBadge = ({
 export const SidebarActivityDot = ({
   unread = true,
   snoozeAwaiting = false,
+  cos = false,
 }: {
   unread?: boolean;
   snoozeAwaiting?: boolean;
+  /** 環境の行に出す、CoS の会話の未読（#1261）。 */
+  cos?: boolean;
 }) => {
   const reasons: string[] = [];
   if (snoozeAwaiting) reasons.push("スヌーズ終了 · 対応待ち");
-  if (unread) reasons.push("新しい回答");
+  if (unread) reasons.push(cos ? "CoSの新しい報告" : "新しい回答");
   const label = reasons.join("。");
   return (
     <span
       role="img"
       aria-label={label}
-      title={snoozeAwaiting ? label : "まだ見ていない回答があります"}
+      title={
+        snoozeAwaiting
+          ? label
+          : cos
+            ? "CoSにまだ見ていない報告があります"
+            : "まだ見ていない回答があります"
+      }
       data-unread={unread || undefined}
       data-snooze-awaiting={snoozeAwaiting || undefined}
       className={cn(

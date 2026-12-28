@@ -158,7 +158,7 @@ export const runCli = async (
         );
       const synced = syncChrome(action);
       if (Result.isFailure(synced)) return synced;
-      if (synced.value) io.print(synced.value);
+      if (synced.value) io.print(synced.value.message);
       return Result.succeed();
     }
     case "update": {

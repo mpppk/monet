@@ -14,6 +14,7 @@ import {
 } from "drizzle-orm";
 import * as z from "zod";
 import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
+import type { TurnOrigin } from "../chat/chat-service.ts";
 import { isCos } from "../chat/cos.ts";
 import { type MessageSender, SENDER_PART } from "../chat/message-sender.ts";
 import { questionTextOf } from "../chat/quote.ts";
@@ -26,6 +27,7 @@ import {
   cosDelegations as jobs,
   messages,
   queuedMessages,
+  type TaskRow,
   tags,
   taskChecklistItems,
   taskLinks,
@@ -34,7 +36,13 @@ import {
   threadWorkSummaries,
 } from "../db/schema.ts";
 import type { TaskRepository } from "../db/task-repository.ts";
-import { readAuto, releaseAuto } from "./cos-auto-entries.ts";
+import {
+  readAuto,
+  releaseAuto,
+  saveAuto,
+  startsRequested,
+} from "./cos-auto-entries.ts";
+import { evidenceProblem, MAX_STARTS_PER_ANSWER } from "./cos-start.ts";
 import {
   type Base,
   inspectWorktree,
@@ -84,6 +92,19 @@ export type Proposal = ProposalContent & {
   selectedWorktree?: boolean;
   /** 開始に失敗するまでに作ったタスク。依頼先を変えてから戻しても、重複して作らない。 */
   createdTaskId?: string;
+  /** CoS が確認なしで開始を登録した根拠（#1254）。書き換え・手動の開始・利用者による登録で外す。 */
+  start?: { quote: string; questionId: string };
+  /**
+   * CoS が登録した開始を利用者が取り消したときの、登録した質問と、
+   * 会話の最新の質問・予約。どれも取り消しより前の発言なので、その回答ではどの作業も登録し直さない。
+   */
+  startCancelled?: string[];
+  /** CoS が登録した開始を、始まる前に確認待ちへ戻した理由。 */
+  startHeld?: string;
+  /** 送信したあとで、依頼を登録した回答が再生成・編集でやり直された。 */
+  superseded?: true;
+  /** 担当に送った質問の id（#1244）。この依頼への回答かを見分ける。 */
+  messageId?: string;
 };
 export const revisionOf = (p: Proposal) => p.revision?.number ?? 0;
 const contentOf = ({
@@ -93,6 +114,11 @@ const contentOf = ({
   selectedAfter: _selectedAfter,
   selectedWorktree: _selectedWorktree,
   createdTaskId: _createdTaskId,
+  start: _start,
+  startHeld: _startHeld,
+  startCancelled: _startCancelled,
+  superseded: _superseded,
+  messageId: _messageId,
   ...content
 }: Proposal): ProposalContent => content;
 
@@ -118,12 +144,16 @@ export const proposeSchema = proposalSchema
     chat_id: z.string().min(1).nullable().optional(),
     after_task_id: z.string().min(1).nullable().optional(),
     after_reason: z.string().trim().min(1).max(200).nullable().optional(),
+    start_quote: z.string().trim().min(1).max(500).optional(),
   })
   .strict();
 export const COS_TASKS_DESCRIPTION =
   "この環境のタスクと、この会話の未開始の提案（proposals）の一覧。task_id を指定すると進捗・関連リンク・担当の状態と回答、proposal_id を指定すると未開始の提案の全文、chat_id を指定すると担当の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true でアーカイブ済みのタスクの一覧を返す。";
-export const PROPOSE_WORK_DESCRIPTION =
-  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（chat_id・after_task_id・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。利用者の開始操作まで実行しない。";
+const PROPOSE_WORK =
+  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（chat_id・after_task_id・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。";
+export const PROPOSE_WORK_DESCRIPTION = `${PROPOSE_WORK}利用者の開始操作まで実行しない。`;
+/** はっきり依頼した作業を確認なしで開始する環境での説明（#1254）。 */
+export const PROPOSE_WORK_START_DESCRIPTION = `${PROPOSE_WORK}利用者が実行をはっきり頼んだ作業だけ、根拠にした今回の利用者の発言を start_quote にそのまま抜き出すと、確認なしで開始を登録する（登録済みの提案は proposal_id と start_quote だけでよい）。start_quote が無ければ、利用者の開始操作まで実行しない。`;
 /** 一覧で返す件数の上限。 */
 const MAX_LISTED = 50;
 const MAX_ARCHIVED = 200;
@@ -420,7 +450,7 @@ export const startBlocker = (
 };
 
 // MCP には環境内の照会と下書きだけを公開する。送信は画面で確認された依頼 ID から行う。
-export const cosTools = (db: Db, sourceId: string) => {
+export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
   // 文字列を返したら、AI に見せるエラーとして扱う
   const run = async (
     fn: (env: string) => object | string | undefined,
@@ -487,7 +517,9 @@ export const cosTools = (db: Db, sourceId: string) => {
         : readAuto(db, env).entries.some(
               (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
             )
-          ? "自動委任で待機中"
+          ? row.proposal.start
+            ? "開始を登録済み（条件を待って自動で始まる）"
+            : "自動委任で待機中"
           : "確認待ち";
   const openJobs = (env: string) =>
     db
@@ -511,11 +543,12 @@ export const cosTools = (db: Db, sourceId: string) => {
   const withdraw = (env: string, row: Job, reason: string) => {
     const released = releaseAuto(db, env, row.id);
     const autoReleased = !!released;
+    const { start: _, startHeld: _held, ...proposal } = row.proposal;
     db.update(jobs)
       .set({
         dismissed: true,
         proposal: {
-          ...row.proposal,
+          ...proposal,
           ...(released
             ? {
                 selectedAfter: released.after,
@@ -546,7 +579,7 @@ export const cosTools = (db: Db, sourceId: string) => {
     row: Job,
     patch: Omit<
       z.infer<typeof proposeSchema>,
-      "proposal_id" | "withdraw_reason"
+      "proposal_id" | "withdraw_reason" | "start_quote"
     >,
   ) => {
     const current = contentOf(row.proposal);
@@ -630,6 +663,9 @@ export const cosTools = (db: Db, sourceId: string) => {
         ? { selectedWorktree }
         : {}),
       ...(createdTaskId ? { createdTaskId } : {}),
+      ...(row.proposal.startCancelled
+        ? { startCancelled: row.proposal.startCancelled }
+        : {}),
       ...(row.proposal.workspace ? { workspace: row.proposal.workspace } : {}),
       revision: {
         number: revisionOf(row.proposal) + 1,
@@ -651,6 +687,117 @@ export const cosTools = (db: Db, sourceId: string) => {
       proposal_id: row.id,
       changed: changesOf(db, env, proposal).map(({ label }) => label),
       auto_released: released,
+    };
+  };
+  /** 確認なしの開始を登録できない理由（#1254）。 */
+  const startProblem = (env: string, row: Job, quote: string) => {
+    if (!startsRequested(db, env))
+      return "この環境は、開始の前に毎回確認する設定です";
+    const evidence = evidenceProblem(db, sourceId, turn, quote);
+    if (evidence) return evidence;
+    if (hidden(row, env)) return "依頼先を利用できません";
+    if (row.error)
+      return "前の開始に失敗しています。利用者が理由を確かめてから再試行します";
+    const questionId = turn?.questionId;
+    const all = db.select().from(jobs).where(eq(jobs.sourceId, sourceId)).all();
+    if (
+      all.some(
+        ({ proposal }) =>
+          questionId && proposal.startCancelled?.includes(questionId),
+      )
+    )
+      return "この質問のあとで、CoS が登録した開始を利用者が取り消しました";
+    const others = all.filter(({ id }) => id !== row.id);
+    const { entries } = readAuto(db, env);
+    const same = others.find(
+      (other) =>
+        // 確認を待っているだけの提案は、二重に始まらないので止めない
+        (other.chatId ||
+          (!other.dismissed && entries.some(({ id }) => id === other.id))) &&
+        isDeepStrictEqual(contentOf(other.proposal), contentOf(row.proposal)),
+    );
+    if (same)
+      return `同じ内容の提案が${same.chatId ? "送信済みです" : "すでに開始を待っています"}（proposal_id: ${same.id}）`;
+    // 質問のやり直しで文面が変わると、同じ作業かを内容では見分けられない
+    if (
+      others.some(
+        ({ proposal, questionId: asked }) =>
+          proposal.superseded &&
+          (asked === questionId || proposal.start?.questionId === questionId),
+      )
+    )
+      return "やり直す前の回答で始めた作業があります。重複しないかを利用者が確かめます";
+    return others.filter(
+      ({ proposal }) => proposal.start?.questionId === questionId,
+    ).length >= MAX_STARTS_PER_ANSWER
+      ? `1 回の回答で確認なしに開始できるのは ${MAX_STARTS_PER_ANSWER} 件までです`
+      : undefined;
+  };
+  /** 提案の開始を自動委任に登録する（#1254）。始めるのは、この回答が最後まで終わったあと。 */
+  const requestStart = (env: string, id: string, quote: string) => {
+    const row = db.select().from(jobs).where(eq(jobs.id, id)).get();
+    if (!row) return { start: "not_registered", message: missing };
+    if (row.chatId)
+      return {
+        start: "already_sent",
+        message: "すでに担当へ送信済みです。新しくは開始しません。",
+      };
+    const auto = readAuto(db, env);
+    if (
+      auto.entries.some(
+        (e) => e.id === id && e.revision === revisionOf(row.proposal),
+      )
+    )
+      return {
+        start: "registered",
+        message: "すでに登録済みです。条件がそろうと自動で始まります。",
+      };
+    const problem = startProblem(env, row, quote);
+    if (problem || !turn)
+      return {
+        start: "needs_confirmation",
+        message: `確認なしでは開始しません（${problem}）。提案は推奨アクションで利用者の確認を待っています。回答でそう伝えてください。`,
+      };
+    const {
+      selectedAfter,
+      selectedWorktree,
+      startHeld: _,
+      revision,
+      ...proposal
+    } = row.proposal;
+    saveAuto(db, env, {
+      ...auto,
+      entries: [
+        ...auto.entries.filter((e) => e.id !== id),
+        {
+          id,
+          after:
+            selectedAfter === undefined
+              ? (proposal.after_task_id ?? null)
+              : selectedAfter,
+          revision: revisionOf(row.proposal),
+          worktree:
+            !proposal.chat_id &&
+            (!!proposal.workspace || (selectedWorktree ?? auto.worktree)),
+        },
+      ],
+    });
+    db.update(jobs)
+      .set({
+        proposal: {
+          ...proposal,
+          ...(revision
+            ? { revision: { ...revision, autoReleased: false } }
+            : {}),
+          start: { quote, questionId: turn.questionId },
+        },
+      })
+      .where(eq(jobs.id, id))
+      .run();
+    return {
+      start: "registered",
+      message:
+        "開始を登録しました。この回答が終わったあと、前提タスク・同時実行数・利用枠・作業場所の条件がそろうと自動で始まります。まだ始まっていないので、開始済みとは伝えないでください。",
     };
   };
   return {
@@ -699,6 +846,7 @@ export const cosTools = (db: Db, sourceId: string) => {
                 proposal_id: row.id,
                 state: stateOf(row, env),
                 error: row.error ?? undefined,
+                start_held: row.proposal.startHeld,
                 destination: nameOf(env, row),
                 ...contentOf(row.proposal),
                 worktree: row.proposal.workspace?.branch,
@@ -875,12 +1023,21 @@ export const cosTools = (db: Db, sourceId: string) => {
       }),
     propose: (input: z.input<typeof proposeSchema>) =>
       run((env) => {
-        const { proposal_id, withdraw_reason, ...fields } = input;
+        const { proposal_id, withdraw_reason, start_quote, ...fields } = input;
+        const changes = Object.values(fields).some((v) => v !== undefined);
         if (proposal_id) {
           const row = openJob(env, proposal_id);
           if (typeof row === "string") return row;
-          if (withdraw_reason === undefined) return rewrite(env, row, fields);
-          return Object.values(fields).some((value) => value !== undefined)
+          if (withdraw_reason === undefined) {
+            if (start_quote === undefined) return rewrite(env, row, fields);
+            const changed = changes
+              ? rewrite(env, row, fields)
+              : { proposal_id: row.id };
+            return typeof changed === "string"
+              ? changed
+              : { ...changed, ...requestStart(env, row.id, start_quote) };
+          }
+          return changes || start_quote !== undefined
             ? "取り下げるときは proposal_id と withdraw_reason だけを指定してください。"
             : withdraw(env, row, withdraw_reason);
         }
@@ -899,12 +1056,17 @@ export const cosTools = (db: Db, sourceId: string) => {
         if (!question) return;
         const registered = (id: string) => ({
           proposal_id: id,
+          ...(start_quote === undefined
+            ? confirmation
+            : requestStart(env, id, start_quote)),
+        });
+        const confirmation = {
           message: `推奨アクションに登録しました。開始は利用者が選びます。${
             p.after_task_id
               ? "前提タスクは初期値として表示します。利用者が自動委任を選ぶと完了を待ちますが、手動では未完了でも開始できます。"
               : ""
           }`,
-        });
+        };
         // 生成中に worktree を付けて開始すると保存した提案が変わるので、内容だけで重複を確かめる
         const same = db
           .select()
@@ -913,6 +1075,10 @@ export const cosTools = (db: Db, sourceId: string) => {
             and(eq(jobs.sourceId, sourceId), eq(jobs.questionId, question.id)),
           )
           .all()
+          .concat(
+            // 前の質問で提案して確認を待っている作業を頼まれたら、それを始める（#1254）
+            start_quote === undefined ? [] : openJobs(env),
+          )
           .find((row) => isDeepStrictEqual(contentOf(row.proposal), p));
         if (same?.dismissed && !same.chatId)
           return same.proposal.withdrawn
@@ -1013,7 +1179,8 @@ type Outcome =
   | { kind: "started"; chatId: string; queued: boolean }
   | { kind: "failed"; error: string }
   | { kind: "dismissed" }
-  | { kind: "restored" };
+  | { kind: "restored" }
+  | { kind: "held"; reason: string };
 
 /**
  * 推奨アクションの開始・見送り・開始失敗を、依頼元の CoS の会話に記録する（#1214）。
@@ -1039,7 +1206,12 @@ const recordOutcome = (
       catch: (cause) => new DatabaseError({ cause }),
     }),
     Result.andThen((name) => {
-      const by = automatic ? "自動委任" : "手動";
+      const start = automatic ? row.proposal.start : undefined;
+      const by = start
+        ? "CoS が確認なしで開始"
+        : automatic
+          ? "自動委任"
+          : "手動";
       const label =
         outcome.kind === "started"
           ? `開始（${by}${outcome.queued ? "・予約" : ""}）`
@@ -1047,7 +1219,9 @@ const recordOutcome = (
             ? `開始失敗（${by}）`
             : outcome.kind === "restored"
               ? "取り下げを元に戻した"
-              : "見送り";
+              : outcome.kind === "held"
+                ? "CoS が登録した開始を確認待ちに戻した"
+                : "見送り";
       // まだ作っていないタスクを、既存のタスクと読み違えないようにする
       const kindLabel = name ? "タスク" : "新規タスク";
       const taskName = name ?? row.proposal.new_task;
@@ -1067,6 +1241,11 @@ const recordOutcome = (
                   : []),
                 ...(outcome.kind === "failed"
                   ? [`理由: ${oneLine(outcome.error, 200)}`]
+                  : outcome.kind === "held"
+                    ? [`理由: ${outcome.reason}`]
+                    : []),
+                ...(start && outcome.kind === "started"
+                  ? [`根拠の発言「${oneLine(start.quote, 200)}」`]
                   : []),
               ].join(" / "),
               ...(taskId ? { taskId } : {}),
@@ -1085,6 +1264,167 @@ const recordOutcome = (
       "推奨アクションの実行を CoS の会話に記録できませんでした:",
       result.error,
     );
+};
+
+/**
+ * 依頼文に添える、状態の扱い（#1256）。依頼の開始を利用者が選んだことを、この変更への同意として扱う。
+ * CoS 以外の会話にも効く TASK_TOOL_INSTRUCTIONS（利用者が求めたときだけ変える）は緩めず、依頼ごとに伝える。
+ */
+const statusHandling = (waiting: boolean) =>
+  [
+    "タスクの状態の扱い: 利用者はこの依頼を始めるとき、このタスクの状態を次のとおり update_task で変えることも求めています。",
+    // 担当に渡すタスクの情報は、monet が状態を変える前に作られる。予約の間に利用者が変えることもある
+    "- 開始に合わせて、monet がこのタスクを「進行中」にした（「保留」なら変えていない）。最初に渡された情報の状態は古いことがあるので、今の状態は get_task で確かめる",
+    waiting
+      ? "- このタスクには、あとから自動で始まる別の依頼が残っている。この依頼の完了条件を満たしても「完了」にはしない"
+      : "- 完了条件をすべて満たし、このタスクに残りの作業（ほかのスレッドの分を含む）が無いことを確かめたら「完了」（done）にする",
+    "- 利用者の判断・確認・質問への答えを待つときは、待つ前に「要確認」（needs_review）にする。答えを受けて再開したら「進行中」（in_progress）に戻す",
+    "- 一部だけ終わったとき、確かめられないときは状態を変えず、残りを回答に書く",
+    "- タスクが「保留」のときは、どの場合も状態を変えない",
+    "- 変えてよいのはこのタスクの状態だけ。ほかのタスクの状態は変えない",
+  ].join("\n");
+
+/**
+ * 同じタスクに、自動委任で待機中の別の依頼があるか。先に「完了」にすると、その依頼が始まらなくなる。
+ * 確認待ちの提案は、始まるとは限らないので数えない。
+ */
+const hasWaiting = (db: Db, env: string, taskId: string, id: string) => {
+  const { entries } = readAuto(db, env);
+  return db
+    .select()
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.environmentId, env),
+        eq(jobs.taskId, taskId),
+        eq(jobs.dismissed, false),
+        isNull(jobs.chatId),
+      ),
+    )
+    .all()
+    .some(
+      (row) =>
+        row.id !== id &&
+        entries.some(
+          (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
+        ),
+    );
+};
+
+/**
+ * 担当に送信できた依頼のタスクを「進行中」にする（#1256）。「保留」（スヌーズ中を含む）は利用者の判断なので変えない。
+ * 変更できなくても、送信は成功のままにする。
+ */
+const markInProgress = (
+  repository: TaskRepository,
+  { id, status }: Pick<TaskRow, "id" | "status">,
+  sourceId: string,
+) => {
+  if (status === "in_progress" || status === "on_hold") return;
+  const result = repository.updateProgress(
+    id,
+    { status: "in_progress" },
+    // CoS の会話には「開始」の記録が残るので、出どころの会話を渡して重ねて書かないようにする
+    { source: "auto", chatId: sourceId },
+  );
+  if (Result.isFailure(result))
+    console.warn(
+      "開始したタスクの状態を「進行中」にできませんでした:",
+      result.error,
+    );
+};
+
+/** 利用者が、CoS の登録した開始を取り消した提案。 */
+export const cancelStart = (
+  db: Db,
+  sourceId: string,
+  { start, ...proposal }: Proposal,
+): Proposal => {
+  if (!start) return proposal;
+  const latest = db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.chatId, sourceId), eq(messages.role, "user")))
+    .orderBy(desc(messages.seq))
+    .get();
+  // 予約は、同じ ID のまま質問になる
+  const queued = db
+    .select({ id: queuedMessages.id })
+    .from(queuedMessages)
+    .where(eq(queuedMessages.chatId, sourceId))
+    .all();
+  return {
+    ...proposal,
+    startCancelled: [
+      start.questionId,
+      ...(latest ? [latest.id] : []),
+      ...queued.map(({ id }) => id),
+    ],
+  };
+};
+
+/** CoS が登録した開始を、始まる前に確認待ちへ戻す（#1254）。書き込みのトランザクションの中で呼ぶ。 */
+export const holdStart = (db: Db, id: string, reason: string, note = true) => {
+  const row = db.select().from(jobs).where(eq(jobs.id, id)).get();
+  if (!row?.proposal.start || row.chatId) return;
+  const released = releaseAuto(db, row.environmentId, id);
+  if (!released) return;
+  const { start: _, ...proposal } = row.proposal;
+  db.update(jobs)
+    .set({
+      proposal: {
+        ...proposal,
+        selectedAfter: released.after,
+        selectedWorktree: released.worktree,
+        startHeld: reason,
+      },
+    })
+    .where(eq(jobs.id, id))
+    .run();
+  if (note) recordOutcome(db, row, row.taskId, { kind: "held", reason }, true);
+};
+
+/** 再生成・編集で回答を捨てるとき、その回答が登録した開始を戻し、送信済みの依頼に印を付ける（#1254）。 */
+export const discardAnswers = (
+  db: Db,
+  sourceId: string,
+  questionIds: readonly string[],
+) => {
+  return Result.try({
+    try: () =>
+      db.transaction(
+        (tx) => {
+          const rows = tx
+            .select()
+            .from(jobs)
+            .where(eq(jobs.sourceId, sourceId))
+            .all();
+          for (const row of rows) {
+            const started = row.proposal.start?.questionId;
+            if (
+              !questionIds.includes(row.questionId) &&
+              (started === undefined || !questionIds.includes(started))
+            )
+              continue;
+            if (row.chatId)
+              tx.update(jobs)
+                .set({ proposal: { ...row.proposal, superseded: true } })
+                .where(eq(jobs.id, row.id))
+                .run();
+            else if (started !== undefined && questionIds.includes(started))
+              // 記録も捨てる回答と一緒に消えるので、カードだけで知らせる
+              holdStart(
+                tx,
+                row.id,
+                "登録した回答を再生成・編集でやり直したため",
+                false,
+              );
+          }
+        },
+        { behavior: "immediate" },
+      ),
+    catch: (cause) => new DatabaseError({ cause }),
+  });
 };
 
 const isWithdrawn = and(
@@ -1295,7 +1635,13 @@ export const createCosDelegations = (
           if (dismiss && row.chatId)
             return { error: "すでに送信済みのため、見送りにしませんでした。" };
           if (dismiss) {
-            tx.update(jobs).set({ dismissed: true }).where(where).run();
+            tx.update(jobs)
+              .set({
+                dismissed: true,
+                proposal: cancelStart(tx, row.sourceId, row.proposal),
+              })
+              .where(where)
+              .run();
             recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);
             return { error: null };
           }
@@ -1304,6 +1650,12 @@ export const createCosDelegations = (
           if (canStart && !canStart()) return { error: null };
           let p = row.proposal;
           const automatic = canStart !== undefined;
+          if (!automatic && (p.start || p.startHeld)) {
+            // 利用者が自分で始めたので、CoS が開始したとは残さない
+            const { start: _, startHeld: _held, ...rest } = p;
+            p = rest;
+            tx.update(jobs).set({ proposal: p }).where(where).run();
+          }
           let taskId = row.taskId;
           const fail = (error: string) => {
             tx.update(jobs).set({ error }).where(where).run();
@@ -1350,7 +1702,9 @@ export const createCosDelegations = (
             `出典: ${p.sources}`,
             `完了条件: ${p.completion}`,
             `対象外: ${p.exclusions}`,
+            statusHandling(hasWaiting(tx, row.environmentId, taskId, id)),
           ].join("\n");
+          const messageId = crypto.randomUUID();
           const sent = submit(
             target.chat
               ? {
@@ -1360,6 +1714,7 @@ export const createCosDelegations = (
                 }
               : { task_id: taskId, title: p.title, prompt },
             p.workspace?.path,
+            messageId,
           );
           if ("error" in sent) return fail(sent.error);
           tx.update(jobs)
@@ -1368,6 +1723,7 @@ export const createCosDelegations = (
               threadId: sent.thread_id,
               queued: sent.queued,
               error: null,
+              proposal: { ...p, messageId },
             })
             .where(where)
             .run();
@@ -1382,6 +1738,7 @@ export const createCosDelegations = (
             },
             automatic,
           );
+          markInProgress(repository, target.task, sourceId);
           return { error: null };
         },
         { behavior: "immediate" },

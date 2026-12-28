@@ -5,19 +5,39 @@ import { appState } from "../db/schema.ts";
 
 export const AUTO_KEY_PREFIX = "cos-auto:";
 const keyOf = (env: string) => AUTO_KEY_PREFIX + env;
-/** 環境の設定で変える、CoS の委任の設定。 */
+/** 環境の設定で変える、CoS の設定。 */
 export const cosSettingsSchema = z.object({
   /** 自動委任の同時実行数。手動の開始には効かない。 */
   limit: z.number().int().min(1).max(4),
   /** 新しい担当に委任するとき、Git worktree を既定で使う。 */
   worktree: z.boolean(),
+  /** confirm: 毎回確認する。requested: はっきり依頼した作業は、CoS が確認なしで開始する（#1254）。 */
+  start: z.enum(["confirm", "requested"]),
+  /** 担当の状況が変わったときに、CoS が自動で報告する（#1244）。 */
+  events: z.boolean(),
+  /** 1 日 1 回の報告（#1261）を、この環境でも行う。全体のオン・オフと時刻は「一般」の設定。 */
+  daily: z.boolean(),
+});
+/** 画面から保存する値。start・daily を送らない古い画面では、今の設定を変えない。 */
+export const cosSettingsInput = cosSettingsSchema.partial({
+  start: true,
+  daily: true,
 });
 export type CosSettings = z.infer<typeof cosSettingsSchema>;
-export const DEFAULT_COS_SETTINGS: CosSettings = { limit: 1, worktree: false };
-// worktree の項目が無い保存済みの値は、オフとして引き継ぐ。
+export const DEFAULT_COS_SETTINGS: CosSettings = {
+  limit: 1,
+  worktree: false,
+  start: "confirm",
+  events: true,
+  daily: true,
+};
+// 項目が無い保存済みの値は、既定（worktree はオフ、毎回確認、報告はどちらもオン）として引き継ぐ。
 export const autoConfig = z.object({
   limit: cosSettingsSchema.shape.limit,
-  worktree: z.boolean().default(false),
+  worktree: z.boolean().default(DEFAULT_COS_SETTINGS.worktree),
+  start: cosSettingsSchema.shape.start.default(DEFAULT_COS_SETTINGS.start),
+  events: z.boolean().default(DEFAULT_COS_SETTINGS.events),
+  daily: z.boolean().default(DEFAULT_COS_SETTINGS.daily),
   entries: z.array(
     z.object({
       id: z.string(),
@@ -60,3 +80,7 @@ export const releaseAuto = (db: Db, env: string, id: string) => {
     });
   return released;
 };
+
+/** はっきり依頼した作業を、CoS が確認なしで開始する環境か（#1254）。 */
+export const startsRequested = (db: Db, env: string) =>
+  readAuto(db, env).start === "requested";

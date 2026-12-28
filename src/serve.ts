@@ -9,7 +9,6 @@ import {
   probeCodex,
   probeCopilot,
 } from "./agents/status.ts";
-import { resolveAgentDefaults } from "./chat/agent-defaults.ts";
 import {
   ANSWER_SUMMARY_MODEL,
   ANSWER_SUMMARY_SETTINGS,
@@ -51,6 +50,7 @@ import {
   THREAD_WORK_SUMMARY_MODEL,
   THREAD_WORK_SUMMARY_SETTINGS,
 } from "./chat/thread-work-summary.ts";
+import { createChromeExtension } from "./chrome-extension.ts";
 import { createCloudSender } from "./claude/cloud-thread.ts";
 import { resolveClaudePath } from "./claude/detect.ts";
 import { createDesktopLauncher, sdkSessionReader } from "./claude/sessions.ts";
@@ -156,7 +156,13 @@ import {
   describeTaskToolApproval,
 } from "./task/chat-tools.ts";
 import { createCosAuto } from "./task/cos-auto.ts";
-import { createCosDelegations } from "./task/cos-delegations.ts";
+import { startsRequested } from "./task/cos-auto-entries.ts";
+import { recordDailyChange } from "./task/cos-daily.ts";
+import {
+  createCosDelegations,
+  discardAnswers,
+} from "./task/cos-delegations.ts";
+import { createCosEvents } from "./task/cos-events.ts";
 import { createCosMessageHold, createCosToolGate } from "./task/cos-tools.ts";
 import {
   createLinkLabeler,
@@ -164,7 +170,6 @@ import {
   LINK_LABEL_MODEL,
   LINK_LABEL_SETTINGS,
 } from "./task/link-labels.ts";
-import { createTaskManagerToolServers } from "./task/manager-tools.ts";
 import {
   createEnvironmentContext,
   createEnvironmentResolver,
@@ -182,6 +187,7 @@ import {
   resolveRecommendationModelId,
 } from "./task/recommendations.ts";
 import { createReplyInbox } from "./task/reply-inbox.ts";
+import { retireTaskManager } from "./task/retire-task-manager.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
   createSnoozeSuggestionRepository,
@@ -195,16 +201,6 @@ import {
   TASK_DRAFT_MODEL,
   TASK_DRAFT_SETTINGS,
 } from "./task/task-draft.ts";
-import {
-  chatIsManager,
-  createManagerChatDefaults,
-  createTaskEventPublisherForDb,
-  createTaskEventService,
-  createTaskEventSettingsRepository,
-  listManagerChatIds,
-  retireTaskStatusRequests,
-  startTaskEventDelivery,
-} from "./task/task-events.ts";
 import { THREAD_MOVE_SYSTEM_PROMPT } from "./task/thread-move-recommendations.ts";
 import {
   appendThreadNote,
@@ -244,7 +240,11 @@ import {
 import { createWikiToolServers } from "./wiki/tools.ts";
 
 /** DB を開いてサーバを立ち上げ、設定に応じてブラウザを開く。 */
-export const serve = async (config: RuntimeConfig): Promise<void> => {
+export const serve = async (
+  config: RuntimeConfig,
+  /** 起動時に Chrome 拡張を差し替えたときの新しい版。画面で知らせる。 */
+  chromeUpdatedTo?: string,
+): Promise<void> => {
   if (config.pwa !== undefined && config.port === 0) {
     console.error(
       "--pwa には MONET_PORT が必要です。PWA をインストールしたときのポート（1〜65535）を指定してください。",
@@ -271,6 +271,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
   let monetOrigin = "";
   let stopChromeReturnTabs: (() => void) | undefined;
   let autoTimer: ReturnType<typeof setInterval> | undefined;
+  let stopCosEvents: (() => void) | undefined;
   let stopRoutines: (() => void) | undefined;
   let stopAutoBackup: (() => void) | undefined;
   const dbPath = resolveDbPath();
@@ -284,25 +285,16 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       const chats = createChatRepository(db);
       const queue = createQueueRepository(db);
-      // タスクの更新イベント（#313）。積んだらすぐ送る（送る仕組みは下で作る）
-      const taskEventSettings = createTaskEventSettingsRepository(db);
-      let dispatchTaskEvents: ((chatId: string) => void) | undefined;
       let refreshTaskCompaction: ((taskId: string) => void) | undefined;
-      // タスク管理スレッドはタスクごとに作る（#391）
-      const publishTaskEvent = createTaskEventPublisherForDb(db, {
-        settings: taskEventSettings.get,
-        queue,
-        cwd: process.cwd(),
-        onQueued: (chatId) => dispatchTaskEvents?.(chatId),
-      });
       const writeTaskThreadNote = createTaskThreadNoteWriterForDb(db);
       const tasks = createTaskRepository(db, {
         onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
+        onTaskCreated: (task, origin) =>
+          recordDailyChange(db, undefined, task, origin),
         onProgressSaved: (before, after, origin) => {
           if ((before.status === "done") !== (after.status === "done")) {
             refreshTaskCompaction?.(after.id);
           }
-          publishTaskEvent(before, after, origin);
           writeTaskThreadNote(before, after, origin);
         },
       });
@@ -402,8 +394,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       };
       // 前回の終了時に送信中だった予約を復元する（#102）
       queue.recover();
-      // 以前の「進捗の状態の変更を AI に依頼する」（#372）の、結果の出ていない依頼は送らない（#391）
-      retireTaskStatusRequests(db);
+      // 廃止したタスク管理スレッドのイベントと変更の依頼は、残っていても送らない（#1243）
+      const retired = retireTaskManager(db);
+      if (Result.isFailure(retired))
+        console.warn(
+          "送り終えていない以前のイベントを片付けられませんでした:",
+          retired.error,
+        );
       const claudePath = resolveClaudePath({
         env: process.env,
         which: (command) => Bun.which(command),
@@ -496,6 +493,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           } catch {
             console.warn("返事待ちを更新できませんでした");
           }
+          cosEvents.onPendingChange(chatId);
         },
         autoAllow: (chatId, toolName, input) => {
           const row = chats.getChatRow(chatId);
@@ -752,10 +750,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onTaskCreated: (taskId) => markTaskCreated?.(taskId),
         requestAutoStart,
       });
-      const chatTools = createTaskManagerToolServers({
-        tasks,
-        isManagerChat: chatIsManager(db),
-      });
       const relationGraphs = createRelationGraphService(
         db,
         generateWith(
@@ -830,7 +824,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         // 所属タスクの読み書きと、monet 全体のタスクの一覧・作成（#187・#436）
         taskTools,
         refuseTool: createCosToolGate(db),
-        // Codex・GitHub Copilot のタスク管理スレッドには、monet のツールを `monet mcp` で渡す（#554）
+        // Codex・GitHub Copilot の会話には、monet のツールを `monet mcp` で渡す（#554）
         stdioTools: ({ chatId, questionId }) => {
           const dbPath = resolveDbPath();
           if (dbPath === ":memory:") return undefined;
@@ -839,25 +833,18 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           if (chat.value.taskId === null && chat.value.wikiPageId !== null)
             return undefined;
           return {
-            ...(chat.value.managesTaskId !== null
-              ? { monet: monetMcpServer(dbPath) }
-              : {}),
-            ...(chat.value.taskId !== null || chat.value.managesTaskId === null
-              ? {
-                  task: monetMcpServer(dbPath, {
-                    taskThreads: { chatId, origin: monetOrigin, questionId },
-                  }),
-                }
-              : {}),
+            task: monetMcpServer(dbPath, {
+              taskThreads: { chatId, origin: monetOrigin, questionId },
+            }),
           };
         },
-        // タスク管理スレッドに、任意のタスクの進捗を読み書きするツールを渡す（#372）
-        chatTools,
         hooksFor: chromeReturnTabs.hooksFor,
         wikiTools,
         onWikiBatchFinish: (batchId, messageId) =>
           wikiHistory.attachAnswer(batchId, messageId),
         wikiContext: createWikiContextBuilder(wiki, tasks),
+        cosStartsRequested: (env) => startsRequested(db, env),
+        onQuestionsDiscarded: (chatId, ids) => discardAnswers(db, chatId, ids),
         unassignedEnvironmentOf: (id) => {
           const found = environments.getEnvironment(id);
           return Result.isSuccess(found) ? found.value : undefined;
@@ -894,10 +881,15 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           const directories = tasks.additionalDirectoriesOf(taskId);
           return Result.isSuccess(directories) ? directories.value : [];
         },
+        onRunnerStart: (chatId) => cosEvents.onRunnerStart(chatId),
+        onSteer: (chatId, sender) => cosEvents.onSteer(chatId, sender),
+        onRestart: (chatId) => cosEvents.onRestart(chatId),
         onRunnerFinish: (chatId, outcome, automatic) => {
+          const reported =
+            automatic !== true && cosEvents.onRunnerFinish(chatId, outcome);
           queueDispatcher?.onRunnerFinish(
             chatId,
-            automatic ? "success" : outcome,
+            automatic || reported ? "success" : outcome,
           );
           if (automatic) return;
           if (outcome === "success") {
@@ -912,6 +904,12 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           const enabled = preferences.preventIdleSleep();
           return Result.isSuccess(enabled) && !enabled.value;
         },
+      });
+      const cosEvents = createCosEvents({
+        db,
+        registry,
+        approvals,
+        send: chatService.send,
       });
       const autoCompaction = createAutoCompactionScheduler({
         chats,
@@ -1277,16 +1275,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         queue,
         registry,
         chatService,
-        // タスク管理スレッドは、送る時点の既定の AI とモデルで送る（#554）
-        beforeSend: createManagerChatDefaults({
-          chats,
-          defaults: preferences.runDefaults,
-          resolve: (defaults) => resolveAgentDefaults(defaults, agents.get()),
-          onUnavailable: (_chatId, reason) =>
-            console.warn(
-              `タスク管理スレッドは、いまの AI とモデルのまま送ります。${reason}`,
-            ),
-        }),
       });
       const dispatcher = queueDispatcher;
       submitThread = createThreadSubmit({
@@ -1299,24 +1287,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         agents: () => agents.get(),
         dispatch: (id) => dispatcher.dispatch(id),
         cwd: process.cwd(),
-      });
-      dispatchTaskEvents = (chatId) => dispatcher.dispatch(chatId);
-      const managerChatIds = listManagerChatIds(db);
-      const deliverTaskEvents = dispatchTaskEvents;
-      startTaskEventDelivery({
-        settings: taskEventSettings.get,
-        managerChatIds,
-        queue,
-        dispatch: deliverTaskEvents,
-      });
-      const taskEvents = createTaskEventService({
-        settings: taskEventSettings,
-        // 有効にしたら、送り終えていない予約を送る
-        onEnabled: () => {
-          const ids = managerChatIds();
-          if (Result.isSuccess(ids))
-            for (const id of ids.value) deliverTaskEvents(id);
-        },
       });
       const slackIcon = createSlackIconCache({
         cacheDir:
@@ -1391,7 +1361,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         chatRecommendations,
         clarificationQuestions,
         snoozeSuggestions,
-        taskEvents,
         presence,
         wikiHistory,
         chatService,
@@ -1414,6 +1383,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         generateWikiPage,
         cwd: process.cwd(),
         pickDirectory: createDirectoryPicker(),
+        chromeExtension: createChromeExtension({ updatedTo: chromeUpdatedTo }),
         sessionSync: createSessionSync({
           chats,
           reader: sdkSessionReader,
@@ -1447,6 +1417,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
           stopRoutines = routineScheduler.begin();
+          try {
+            cosAuto.recover();
+          } catch (error) {
+            console.warn("中断した開始の登録を確認できませんでした", error);
+          }
           autoTimer = setInterval(() => {
             try {
               cosAuto.poll();
@@ -1455,6 +1430,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
             }
           }, 3000);
           autoTimer.unref();
+          stopCosEvents = cosEvents.begin();
           stopAutoBackup = autoBackup.begin();
           const savedChats = chats.listChats();
           if (Result.isSuccess(savedChats)) {
@@ -1516,6 +1492,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       idleSleep.shutdown();
       stopAutoBackup?.();
       clearInterval(autoTimer);
+      stopCosEvents?.();
       stopRoutines?.();
       stopChromeReturnTabs?.();
       await Promise.allSettled([

@@ -10,6 +10,11 @@ import {
 } from "../chat/chat-defaults.ts";
 import type { Effort } from "../chat/chat-service.ts";
 import {
+  type CosDailyReport,
+  readCosDailyReport,
+  saveCosDailyReport,
+} from "../task/cos-daily.ts";
+import {
   DEFAULT_RECOMMENDATION_MODEL,
   type RecommendationModel,
 } from "../task/recommendation-model.ts";
@@ -438,6 +443,20 @@ export const createPreferencesRepository = (db: Db) => ({
   setStartGoalOnCreate: booleanPreference(db, START_GOAL_ON_CREATE_KEY).write,
   preventIdleSleep: booleanPreference(db, PREVENT_SLEEP_KEY, true).read,
   setPreventIdleSleep: booleanPreference(db, PREVENT_SLEEP_KEY, true).write,
+
+  /** CoS の 1 日 1 回の報告（#1261）。既定はオン、9:00。 */
+  cosDailyReport: (): Result.Result<CosDailyReport, DatabaseError> =>
+    Result.try({
+      try: () => readCosDailyReport(db),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
+  setCosDailyReport: (
+    value: CosDailyReport,
+  ): Result.Result<void, DatabaseError> =>
+    Result.try({
+      try: () => saveCosDailyReport(db, value),
+      catch: (cause) => new DatabaseError({ cause }),
+    }),
 
   /** タスクの関連リンクを折りたたむ、アプリ共通の URL パターン（#564）。 */
   relatedLinkPatterns: (): Result.Result<string[], DatabaseError> =>

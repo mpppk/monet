@@ -129,6 +129,8 @@ export const createUsageRecorder = (deps: {
       model: string;
       metadata: ClaudeCodeProviderMetadata | undefined;
       usage: LanguageModelUsage | undefined;
+      /** 担当の状況の知らせで始まった、CoS の回答か（#1244）。 */
+      event?: boolean | undefined;
       /** resume・fork したセッションと、fork の分岐点の assistant メッセージ。 */
       resume?: { sessionId: string; at?: string | undefined } | undefined;
     }) => {
@@ -138,7 +140,9 @@ export const createUsageRecorder = (deps: {
           onError(conversation.error);
           return;
         }
-        const kind = conversation.value?.kind ?? "chat";
+        const kind = input.event
+          ? "cos-event"
+          : (conversation.value?.kind ?? "chat");
         const taskId = conversation.value?.taskId ?? null;
         const totals = totalsOf(input.metadata);
         let models: UsageTotals;
