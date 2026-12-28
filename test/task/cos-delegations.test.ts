@@ -1449,11 +1449,47 @@ test("依頼文に状態の扱いを添え、提案の内容は変えない（#1
   if (!row) throw Error();
   service.act(id, row.id, false);
   const sent = JSON.stringify(unwrap(queue.list(target.id))[0]?.parts);
-  for (const text of ["update_task", "（done）", "（needs_review）", "のまま"])
+  for (const text of [
+    "update_task",
+    "（done）",
+    "（needs_review）",
+    "「保留」のとき",
+  ])
     expect(sent).toContain(text);
   expect(service.list(id)[0]?.proposal).toEqual({
     ...proposal,
     task_id: task.id,
     chat_id: target.id,
   });
+});
+
+test("自動委任で待機中の依頼が同じタスクに残っている間は、担当に「完了」にさせない（#1256）", async () => {
+  const { auto, add, quota, tools, service, id, task, target, queue, db } =
+    await automatic();
+  quota();
+  const prompts = () =>
+    unwrap(queue.list(target.id)).map((m) => JSON.stringify(m.parts));
+  const second = { ...proposal, title: "続き", task_id: task.id };
+  await tools.propose({ ...second, chat_id: target.id });
+  // 確認待ちなだけの提案は、始まるとは限らないので数えない
+  await tools.propose({ ...second, title: "未確認", chat_id: target.id });
+  const row = service.list(id).find((r) => r.proposal.title === "続き");
+  if (!row) throw Error();
+  add();
+  auto.configure(id, {
+    kind: "add",
+    requestId: row.id,
+    after: null,
+    worktree: false,
+  });
+  auto.poll();
+  expect(prompts()).toHaveLength(1);
+  expect(prompts()[0]).toContain("「完了」にはしない");
+  expect(prompts()[0]).not.toContain("（done）");
+  // 先の担当の作業が終わると、状態を「進行中」にしたまま次が始まる
+  db.delete(queuedMessages).run();
+  auto.poll();
+  expect(prompts()).toHaveLength(1);
+  expect(prompts()[0]).toContain("（done）");
+  expect(statusOf(db, task.id)).toBe("in_progress");
 });
