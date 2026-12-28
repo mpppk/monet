@@ -731,6 +731,7 @@ export const Sidebar = ({
   onArchiveTask,
   onArchiveThread,
   unreadChatIds,
+  cosChats,
   onSetTask,
   onLoadThreadPreview,
   onSetAutoTerms,
@@ -831,6 +832,8 @@ export const Sidebar = ({
   onArchiveThread: (chatId: string, archived: boolean) => Promise<void>;
   /** 新しい回答の印が付いた会話（スレッドの状態の未読・既読に使う。#256）。 */
   unreadChatIds: ReadonlySet<string>;
+  /** 環境の CoS の会話。スレッドの一覧には出さず、未読の印だけに使う（#1261）。 */
+  cosChats: readonly ChatDto[];
   /** スレッドの所属を変える（null で未所属に戻す）。 */
   onSetTask: (chatId: string, taskId: string | null) => Promise<void>;
   /** 「既存のスレッドを追加」の候補の会話のプレビューを読む（#383）。 */
@@ -2240,6 +2243,13 @@ export const Sidebar = ({
                   }
                   const cosSelected = selectedId === cosChatId(environment.id);
                   const replyCount = replyCounts.get(environment.id) ?? 0;
+                  const cosUnread =
+                    unreadBranchOf(
+                      cosChats.filter(
+                        (chat) => chat.environmentId === environment.id,
+                      ),
+                      unreadChatIds,
+                    ) !== undefined;
                   return (
                     <li
                       key={environment.id}
@@ -2256,14 +2266,19 @@ export const Sidebar = ({
                           openWikiEnvironmentId === environment.id
                         }
                         trailing={
-                          replyCount > 0 && (
-                            <span
-                              role="img"
-                              aria-label={`CoSの返事待ち ${replyCount}件`}
-                              title={`CoSの返事待ち ${replyCount}件`}
-                              className="min-w-5 shrink-0 rounded-full bg-primary px-1.5 text-center text-primary-foreground text-xs leading-5"
-                            >
-                              {replyCount}
+                          (cosUnread || replyCount > 0) && (
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {cosUnread && <SidebarActivityDot cos />}
+                              {replyCount > 0 && (
+                                <span
+                                  role="img"
+                                  aria-label={`CoSの返事待ち ${replyCount}件`}
+                                  title={`CoSの返事待ち ${replyCount}件`}
+                                  className="min-w-5 shrink-0 rounded-full bg-primary px-1.5 text-center text-primary-foreground text-xs leading-5"
+                                >
+                                  {replyCount}
+                                </span>
+                              )}
                             </span>
                           )
                         }

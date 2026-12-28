@@ -40,6 +40,25 @@ const cosEvent = z.object({
 });
 export type CosEvent = z.infer<typeof cosEvent>;
 
+/** 1 日 1 回の報告で伝えた、タスクごとの値と、そのときの最後の変更の ID（cos-daily.ts）。 */
+const dailyTold = z.record(
+  z.string(),
+  z.record(
+    z.string(),
+    z.object({ value: z.string().nullable(), rev: z.string().optional() }),
+  ),
+);
+export type DailyTold = z.infer<typeof dailyTold>;
+
+const inflight = z.object({
+  messageId: z.string(),
+  events: z.array(cosEvent),
+  /** イベントを送ったときの、1 日 1 回の報告の材料。答えている間の変化を見分ける。 */
+  seen: dailyTold.optional(),
+  /** 1 日 1 回の報告（#1261）のとき。 */
+  daily: z.object({ told: dailyTold, retries: z.number() }).optional(),
+});
+
 const cosEventState = z.object({
   /** まだ CoS に送っていないイベント。 */
   pending: z.array(cosEvent).default([]),
@@ -51,12 +70,15 @@ const cosEventState = z.object({
     )
     .default({}),
   /** 今 CoS が答えているイベント。 */
-  inflight: z
-    .object({ messageId: z.string(), events: z.array(cosEvent) })
-    .nullable()
-    .default(null),
+  inflight: inflight.nullable().default(null),
+  /** 最後まで終わらなかった報告。利用者が再生成して終われば、伝えたことにする。 */
+  unfinished: inflight.nullable().default(null),
   /** イベントで回答を始めた日時（上限の判定に使う）。 */
   starts: z.array(z.number()).default([]),
+  /** 順番や CoS の回答の終了を待っている、1 日 1 回の報告（#1261）。retries は送り直した回数。 */
+  daily: z.object({ retries: z.number() }).nullable().default(null),
+  /** 最後に 1 日 1 回の報告を始めた日時。同じ日に 2 回始めない。 */
+  dailyAt: z.number().nullable().default(null),
 });
 export type CosEventState = z.infer<typeof cosEventState>;
 

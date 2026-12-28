@@ -2664,6 +2664,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   onArchiveTask={(id) => setTaskArchived(id, true)}
                   onArchiveThread={archiveThread}
                   unreadChatIds={unreadChatIds}
+                  cosChats={chats.filter(isCos)}
                   onLoadThreadPreview={(chatId) =>
                     api.chats.preview({ id: chatId })
                   }

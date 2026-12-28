@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ClaudeStatus } from "../../claude/status.ts";
 import type { AutoBackupStatus } from "../../db/backup.ts";
 import type { EnvironmentDto } from "../../router.ts";
+import type { CosDailyReport } from "../../task/cos-daily.ts";
 import { relatedLinkPatterns } from "../../task/related-link-patterns.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import type { Theme } from "../lib/theme.ts";
@@ -109,6 +110,105 @@ const BooleanSettings = ({
         <HelpTooltip label={label} descriptionId={helpId}>
           {help}
         </HelpTooltip>
+      </div>
+      {error !== undefined && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+};
+
+/** CoS の 1 日 1 回の報告（#1261）のオン・オフと時刻。全部の環境に効く。 */
+const CosDailyReportSettings = ({
+  api,
+  open,
+}: {
+  api: ApiClient;
+  open: boolean;
+}) => {
+  const [saved, setSaved] = useState<CosDailyReport>();
+  /** 編集中の時刻。入力の途中の時刻で報告を始めないよう、保存を押すまで反映しない。 */
+  const [time, setTime] = useState<string>();
+  const [error, setError] = useState<string>();
+  const helpId = useId();
+  /** 変更した回数。遅れて届いた読み込み・保存の結果で、新しい変更を戻さない。 */
+  const changes = useRef(0);
+  useEffect(() => {
+    if (!open) return;
+    setError(undefined);
+    setTime(undefined);
+    const started = changes.current;
+    api.preferences
+      .cosDailyReport()
+      .then((loaded) => {
+        if (changes.current === started) setSaved(loaded);
+      })
+      .catch(() => setError("設定を読み込めませんでした。"));
+  }, [api, open]);
+  const save = (next: CosDailyReport) => {
+    const change = ++changes.current;
+    const previous = saved;
+    setSaved(next);
+    setError(undefined);
+    api.preferences.setCosDailyReport(next).catch(() => {
+      if (changes.current !== change) return;
+      setSaved(previous);
+      setError("設定を保存できませんでした。");
+    });
+  };
+  return (
+    <section aria-label="CoS の1日1回の報告" className="grid gap-2 text-sm">
+      <h3 className="font-medium">CoS の1日1回の報告</h3>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={saved?.enabled ?? false}
+              disabled={saved === undefined}
+              aria-describedby={helpId}
+              onChange={(event) =>
+                saved && save({ ...saved, enabled: event.target.checked })
+              }
+            />
+            変わったタスクを1日1回まとめて報告
+          </label>
+          <HelpTooltip label="1日1回の報告" descriptionId={helpId}>
+            あなたの画面操作以外で変わった状態・進捗メモ・完了期限と新しいタスクを、各環境の
+            CoS
+            がこの時刻にまとめて報告します。変化がない環境と、CoSを開いたことがない環境では報告しません。時刻を過ぎてから
+            monet
+            が動いたときは、そのときに1回だけ報告します。読み取りと提案だけを行い、タスクの変更や担当への送信はしません。環境ごとのオフは「環境の設定」にあります。
+          </HelpTooltip>
+        </div>
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!saved || !time) return;
+            save({ ...saved, time });
+            setTime(undefined);
+          }}
+        >
+          <label className="flex items-center gap-2">
+            時刻
+            <input
+              type="time"
+              required
+              className="rounded-md border bg-background px-2 py-1"
+              value={time ?? saved?.time ?? ""}
+              disabled={!saved?.enabled}
+              onChange={(event) => setTime(event.target.value)}
+            />
+          </label>
+          {saved?.enabled && time !== undefined && time !== saved.time && (
+            <Button type="submit" variant="outline" size="sm">
+              時刻を保存
+            </Button>
+          )}
+        </form>
       </div>
       {error !== undefined && (
         <p role="alert" className="text-destructive text-xs">
@@ -680,6 +780,7 @@ export const GeneralSettingsDialog = ({
       read="startGoalOnCreate"
       write="setStartGoalOnCreate"
     />
+    <CosDailyReportSettings api={api} open={open} />
     <BooleanSettings
       api={api}
       open={open}

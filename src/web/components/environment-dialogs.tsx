@@ -249,6 +249,7 @@ const INITIAL_COS_SETTINGS: CosSettings = {
   worktree: false,
   start: "confirm",
   events: true,
+  daily: true,
 };
 
 /** 環境を作る・変えるダイアログ。 */
@@ -503,6 +504,26 @@ const EnvironmentFormDialog = ({
               の AI
               が確かめて報告します。続けて起きた分は1回にまとめ、1時間に6回までです。読み取りと提案だけを行い、タスクの変更や担当への送信はしません。オフにすると、AI
               を起動せずに記録だけを残します。
+            </HelpTooltip>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={cosSettings.daily}
+                onChange={(event) =>
+                  setCosSettings({
+                    ...cosSettings,
+                    daily: event.target.checked,
+                  })
+                }
+              />
+              変わったタスクを1日1回まとめて報告
+            </label>
+            <HelpTooltip label="1日1回の報告">
+              「担当の状況が変わったら自動で報告」は、対応が要りそうな出来事をその都度知らせます。こちらは、外部の更新や担当の作業で変わった状態・進捗メモ・完了期限と新しいタスクを、決めた時刻に1回だけまとめて知らせます。あなたが画面で変えたものは含めず、変化がない日は
+              AI
+              を起動しません。時刻と全体のオン・オフは「一般」の設定で変えます。オフの間の変化は記録しません。
             </HelpTooltip>
           </div>
         </fieldset>

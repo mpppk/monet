@@ -289,6 +289,8 @@ export const createTaskRepository = (
      * 例外を投げても保存は取り消さない。
      */
     onProgressSaved?: ProgressSavedListener;
+    /** タスクを作ったあとに呼ぶ（#1261）。例外を投げても作成は取り消さない。 */
+    onTaskCreated?: (task: TaskRow, origin: TaskUpdateOrigin) => void;
     onArchivedChanged?: ((taskId: string) => void) | undefined;
   } = {},
 ) => ({
@@ -404,6 +406,16 @@ export const createTaskRepository = (
             )
           : Result.succeed(row),
       ),
+      Result.inspect((task) => {
+        try {
+          options.onTaskCreated?.(
+            task,
+            input.origin ?? { source: "task_screen" },
+          );
+        } catch (error) {
+          console.warn("タスクの作成を知らせられませんでした:", error);
+        }
+      }),
     ),
 
   /** タスクを別の環境に移す。参照する Wiki も移った環境のものになる。 */

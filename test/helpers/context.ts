@@ -44,6 +44,7 @@ import {
 } from "../../src/task/chat-recommendations.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
 import { startsRequested } from "../../src/task/cos-auto-entries.ts";
+import { recordDailyChange } from "../../src/task/cos-daily.ts";
 import { discardAnswers } from "../../src/task/cos-delegations.ts";
 import {
   type COS_EVENT_TIMING,
@@ -160,6 +161,8 @@ export const createTestContext = (
     onStreamError?: (error: unknown) => void;
     /** 担当の状況で CoS を起動する（#1244）。待ち時間などをここで縮める。 */
     cosEvents?: Partial<typeof COS_EVENT_TIMING>;
+    /** 1 日 1 回の報告（#1261）の時刻を動かす時計。タイムゾーンは Asia/Tokyo にする。 */
+    cosNow?: () => number;
   } = {},
 ) => {
   const opened = openDatabase(options.databasePath ?? ":memory:");
@@ -169,6 +172,8 @@ export const createTestContext = (
   const chats = createChatRepository(opened.value.db);
   const tasks = createTaskRepository(opened.value.db, {
     onProgressSaved: createTaskThreadNoteWriterForDb(opened.value.db),
+    onTaskCreated: (task, origin) =>
+      recordDailyChange(opened.value.db, undefined, task, origin),
   });
   const environments = createEnvironmentRepository(opened.value.db);
   const wiki = createWikiRepository(opened.value.db);
@@ -357,6 +362,9 @@ export const createTestContext = (
       approvals,
       send: chatService.send,
       timing: options.cosEvents,
+      ...(options.cosNow === undefined
+        ? {}
+        : { now: options.cosNow, timeZone: () => "Asia/Tokyo" }),
     });
   queueDispatcher = createQueueDispatcher({
     queue,
