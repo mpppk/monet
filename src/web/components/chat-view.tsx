@@ -161,6 +161,7 @@ import { measureStickyLastQuestion } from "../lib/sticky-question.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
 import { collectEditedRelationGraphLinks } from "../lib/tool-display.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
+import { useOpenAtBottom } from "../lib/use-open-at-bottom.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
 import { cn } from "../lib/utils.ts";
 import {
@@ -2344,6 +2345,8 @@ export const ChatView = ({
   }, [chat.id, pendingNoteRef, branchFrom]);
   const transcript = useRef<HTMLDivElement>(null);
   // 回答の選択範囲は、どの会話でも引用して質問できる（#222）
+  const root = useRef<HTMLDivElement>(null);
+  const transcriptContent = useRef<HTMLDivElement>(null);
   const popupDocument = useColumnDocument();
   const selection = useTextSelection(
     transcript,
@@ -2659,6 +2662,26 @@ export const ChatView = ({
       );
       return shown > 0 || (busy && turn === latestTurn) ? [question.id] : [];
     });
+
+  const focusMessageId = focusMessage?.messageId;
+  const focusIndex = messages.findIndex((m) => m.id === focusMessageId);
+  const focusVisible = focusIndex >= 0 && focusIndex < visibleCount;
+  // 会話を開いたら一番下を表示する。検索結果などから発言を開いたときは、その発言を優先する（#1259）
+  const lastMessage = messages.at(-1);
+  const keepPosition = useOpenAtBottom({
+    root,
+    viewport: transcript,
+    content: transcriptContent,
+    owner: popupDocument ?? document,
+    skip: focusVisible,
+    revision: [
+      messages.length,
+      lastMessage?.id,
+      lastMessage?.parts.length,
+      lastMessage === undefined ? 0 : textOf(lastMessage).length,
+    ].join(":"),
+  });
+
   // コマンドパレットの「すべての回答を展開／折りたたむ」の対象として登録する（#285）
   const answerToggleKey = useId();
   const activateChat = () => {
@@ -2674,7 +2697,10 @@ export const ChatView = ({
     chatId: liveChat.id,
     total: toggleableIds.length,
     openCount: toggleableIds.filter(isOpen).length,
-    setAll: (open) => setMany(toggleableIds, open),
+    setAll: (open) => {
+      keepPosition();
+      setMany(toggleableIds, open);
+    },
   };
   useEffect(
     () =>
@@ -2684,9 +2710,6 @@ export const ChatView = ({
 
   // 検索結果から開いた発言へ移動し、しばらく強調する
   const [highlighted, setHighlighted] = useState<typeof focusMessage>();
-  const focusMessageId = focusMessage?.messageId;
-  const focusIndex = messages.findIndex((m) => m.id === focusMessageId);
-  const focusVisible = focusIndex >= 0 && focusIndex < visibleCount;
   const focusAnswerId = turns.find(
     (turn) =>
       turn.question?.id === focusMessageId ||
@@ -3187,7 +3210,6 @@ export const ChatView = ({
   };
 
   // 引用を添えたら、続けて質問を書けるよう入力欄に移る
-  const root = useRef<HTMLDivElement>(null);
   // 「ここから分岐」で起点を選んだら、最初のメッセージを書けるよう入力欄に移る（#242）
   const composerArea = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -3921,6 +3943,7 @@ export const ChatView = ({
     nonce: number;
   }>();
   const flashQuote = (messageId: string, quote: AnswerQuote) => {
+    keepPosition();
     const turn = turns.find((t) => t.answers.some((m) => m.id === messageId));
     if (turn?.question !== undefined) setOpen(turn.question.id, true);
     setQuoteFlash({ messageId, quote, nonce: Math.random() });
@@ -4469,7 +4492,10 @@ export const ChatView = ({
           {hoveredSideQuote !== undefined && (
             <SideQuotePreview {...hoveredSideQuote} />
           )}
-          <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
+          <div
+            ref={transcriptContent}
+            className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6"
+          >
             {!side && chat.wikiPageId !== null && (
               <WikiSourceNote
                 api={api}
