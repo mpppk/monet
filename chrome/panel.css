@@ -60,6 +60,16 @@ iframe {
   width: 100%;
   min-height: 0;
 }
+#update {
+  padding: 10px 12px;
+  border-bottom: 1px solid #8885;
+}
+#update[hidden] {
+  display: none;
+}
+#update p {
+  margin: 0 0 6px;
+}
 section {
   padding: 10px;
   max-height: 35vh;

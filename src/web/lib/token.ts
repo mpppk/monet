@@ -50,3 +50,27 @@ export const resolveAccess = async (
       ("cookieAuthenticated" in mode && mode.cookieAuthenticated === true));
   return open ? { kind: "open" } : { kind: "missing" };
 };
+
+/**
+ * Chrome 拡張に貼る接続用の URL（起動 URL と同じ形）。この画面が受け取った起動時トークンから作り、
+ * サーバからは取り寄せない。Cookie だけで開いた画面ではトークンを持たないので作れない。
+ * 前回の起動のトークンが残っていることがあるので、Cookie を送らずに今も有効かを確かめる。
+ */
+export const extensionLaunchUrl = async (
+  origin: string,
+  storage: Pick<Storage, "getItem">,
+  request: (url: string, init: RequestInit) => Promise<Response> = fetch,
+): Promise<string | undefined> => {
+  const token = storage.getItem(STORAGE_KEY);
+  if (!token) return undefined;
+  const response = await request(`${origin}/orpc/system/ping`, {
+    method: "POST",
+    credentials: "omit",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: "{}",
+  });
+  return response.ok ? `${origin}/#token=${token}` : undefined;
+};

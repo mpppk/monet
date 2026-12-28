@@ -8,8 +8,9 @@
 <button type="button" id="groups" disabled>タブ</button>
 <button type="button" id="lookup" disabled>関連</button>
 <button type="button" id="settings">接続</button></header>
+<div id="update" hidden><p></p><button type="button">更新を適用</button></div>
 <form><label>monet の起動 URL<input type="password" required autocomplete="off" placeholder="http://127.0.0.1:…/#token=…"></label>
-<p>ターミナルに表示された URL を貼り付けてください。再起動後は新しい URL が必要です。</p>
+<p>monet の設定の「一般」→「Chrome 拡張」で「接続用の URL をコピー」を押し、貼り付けてください。ターミナルから起動した場合は、表示された URL も使えます。monet を再起動すると新しい URL が必要です。</p>
 <button type="submit">接続する</button> <button type="button" id="retry">再試行</button>
 </form>
 <section hidden><label><input type="checkbox" id="auto"> URL を自動照合してバッジに表示</label><div id="hits"></div><button type="button" id="add" disabled>タスクを選択してください</button></section>
