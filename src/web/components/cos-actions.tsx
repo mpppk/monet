@@ -50,6 +50,8 @@ export function CosActions({
   // 送信して「委任した作業」に移った依頼。自動委任や別の画面から送ったものも含む。
   const [moved, setMoved] = useState<string[]>([]);
   const unsent = useRef(new Set<string>());
+  const delegatedRef = useRef<HTMLElement>(null);
+  const follow = useRef(false);
   const save = async (row: Rows[number], note: boolean) => {
     const report = row.report;
     if (!report?.answerId || !row.taskId) return;
@@ -155,7 +157,14 @@ export function CosActions({
   useEffect(() => {
     if (busy) setMoved([]);
   }, [busy]);
+  // この画面で開始したときだけ、移り先が見える位置まで動かす。自動委任では読んでいる位置を保つ。
+  useEffect(() => {
+    if (!moved.length || !follow.current) return;
+    follow.current = false;
+    delegatedRef.current?.scrollIntoView({ block: "nearest" });
+  }, [moved]);
   const act = async (items: Rows, dismiss = false) => {
+    follow.current = !dismiss;
     setRunning(true);
     setError("");
     try {
@@ -184,6 +193,10 @@ export function CosActions({
     } finally {
       await refresh();
       setRunning(false);
+      // 開始できなかったときは、あとの自動委任で画面を動かさない
+      setTimeout(() => {
+        follow.current = false;
+      });
       onActivity?.();
     }
   };
@@ -493,6 +506,7 @@ export function CosActions({
       )}
       {delegated.length > 0 && (
         <section
+          ref={delegatedRef}
           aria-label="委任した作業"
           className={cn(
             "flex flex-col rounded-lg border bg-muted/20 px-3 py-2",

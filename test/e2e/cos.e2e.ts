@@ -218,6 +218,7 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     await expect(delegated.getByRole("status")).toContainText(
       "を送信し、ここに移しました。",
     );
+    await expect(delegated.getByRole("status")).toBeInViewport({ ratio: 1 });
     // 残りの提案は、推奨アクションに残る
     await expect(panel.locator("summary")).toHaveCount(1);
     await delegated.getByRole("button", { name: /^委任した作業 / }).click();
