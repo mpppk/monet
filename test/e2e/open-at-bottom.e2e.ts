@@ -139,13 +139,23 @@ const popOut = async (page: Page, label: string) => {
   ]);
   return popup;
 };
-const forkSelection = async (region: Locator, menuLabel: string) => {
-  await region
+const forkSelection = async (
+  region: Locator,
+  menuLabel: string,
+  paragraph?: string,
+) => {
+  const paragraphs = region
     .locator("[data-assistant-message]")
     .last()
-    .locator("p")
+    .locator("p");
+  await (paragraph === undefined
+    ? paragraphs
+    : paragraphs.getByText(paragraph, { exact: true })
+  )
     .last()
-    .evaluate((paragraph) => {
+    .evaluate(async (paragraph) => {
+      paragraph.scrollIntoView({ block: "center" });
+      await new Promise((resolve) => setTimeout(resolve, 100));
       const range = document.createRange();
       range.selectNodeContents(paragraph);
       const selection = window.getSelection();
@@ -237,6 +247,7 @@ test("検索結果から開くと、一番下ではなくその発言を表示�
   test.setTimeout(60_000);
   const key = crypto.randomUUID().slice(0, 6);
   const { id } = await rpc(page, "chats/create", { taskId: null });
+  await ask(page, id, longText(`はじめ${key}`));
   await ask(page, id, `目印${key}`);
   await ask(page, id, longText(`続き${key}`));
   await page.goto("/#token=e2e-token");
@@ -360,6 +371,7 @@ test("サイドチャットと、さらに分岐した会話も一番下で開�
   await page.setViewportSize({ width: 1550, height: 800 });
   const id = await createLong(page, `分岐${crypto.randomUUID().slice(0, 6)}`);
   await page.goto(`/c/${id}#token=e2e-token`);
+  await expect(main(page).locator("svg.flowchart").last()).toBeVisible();
   await expectBottom(main(page));
   await forkSelection(main(page), "サイドチャットで質問");
   const parent = sides(page).first();
@@ -387,6 +399,59 @@ test("サイドチャットと、さらに分岐した会話も一番下で開�
   }
   await child.locator("[data-message-id] p").last().click();
   await expectNotFollowing(page, child);
+});
+
+test("引用元を表示すると、一番下ではなく引用した箇所を表示し、サイドの切り離しでも位置を保つ（#1259）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1400, height: 800 });
+  const title = `引用${crypto.randomUUID().slice(0, 6)}`;
+  const id = await createLong(page, title);
+  await page.goto(`/c/${id}#token=e2e-token`);
+  await expect(main(page).locator("svg.flowchart").last()).toBeVisible();
+  await expectBottom(main(page));
+  const source = `${title}の2問目の段落 5`;
+  await forkSelection(main(page), "サイドチャットで質問", source);
+  const side = sides(page).first();
+  await submitSide(side, longText("引用の質問"));
+
+  await page.reload();
+  await expect(main(page).locator("svg.flowchart").last()).toBeVisible();
+  await expectBottom(main(page));
+  await main(page).locator('[data-fork-count="1"]').last().press("Enter");
+  await page
+    .getByRole("dialog", { name: "ここから分岐" })
+    .getByRole("button", { name: /をサイドで開く$/ })
+    .click();
+  await expect(side.locator("svg.flowchart").last()).toBeVisible();
+  await expectBottom(side);
+  await side.getByRole("button", { name: "引用元を表示" }).click();
+  const quoted = main(page)
+    .locator("[data-assistant-message]")
+    .last()
+    .getByText(source, { exact: true });
+  await expect(quoted).toBeInViewport();
+  // なめらかなスクロールが終わるまで待つ
+  await page.waitForTimeout(1_000);
+  await expectNotFollowing(page, main(page));
+  await expect(quoted).toBeInViewport();
+
+  // サイドチャットを切り離して戻しても、位置を保つ
+  await side.locator("[data-message-id]").last().hover();
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(500);
+  const { top } = await position(side);
+  const popup = await popOut(page, "サイドチャット");
+  const remote = sides(popup).first();
+  await expect(remote.locator("[data-message-id]").last()).toBeAttached();
+  await expect
+    .poll(async () => Math.abs((await position(remote)).top - top))
+    .toBeLessThan(1);
+  await returnPopupToOpener(popup);
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  await settle(page);
+  expect((await position(side)).top).toBeCloseTo(top, 0);
 });
 
 test("ノートについての会話も一番下で開き、ノートから戻った会話は動かさない（#1259）", async ({
@@ -530,4 +595,25 @@ test("別ウィンドウへの切り離しと戻す操作で、今の位置を�
   await expect(page).toHaveURL(url);
   await settle(page);
   expect((await position(main(page))).top).toBeCloseTo(top, 0);
+
+  // 隠れている間に戻したあと、検索結果などから発言を開くと、控えた位置より発言を優先する
+  const last = await popOut(page, "メインのチャット");
+  await expect(last.locator("[data-message-id]").last()).toBeAttached();
+  await openThread(page, other);
+  await returnPopupToOpener(last);
+  await expect.poll(() => last.isClosed()).toBe(true);
+  await page.getByRole("button", { name: "検索", exact: true }).click();
+  await page
+    .getByRole("searchbox", { name: "検索" })
+    .fill(`${title}の1問目の段落 3`);
+  await page
+    .getByRole("navigation", { name: "検索結果" })
+    .getByRole("button")
+    .filter({ hasText: `${title}の1問目の段落 3` })
+    .last()
+    .click();
+  await expect(page).toHaveURL(url);
+  await expect
+    .poll(async () => Math.abs((await position(main(page))).top - top))
+    .toBeGreaterThan(500);
 });

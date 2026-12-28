@@ -2,6 +2,7 @@ import { ArrowDownLeft, ExternalLink } from "lucide-react";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -237,6 +238,10 @@ export const currentChatPopouts = (): ChatPopoutTarget[] =>
       : [],
   );
 
+const CancelRestoreContext = createContext<() => void>(() => {});
+/** 特定の発言へ移るとき、切り離し・戻す操作で控えた位置の復元を取り消す（#1259）。 */
+export const useCancelPositionRestore = () => useContext(CancelRestoreContext);
+
 const ColumnOpenContext = createContext<(() => void) | undefined>(undefined);
 
 export function NotePopoutButton() {
@@ -288,6 +293,7 @@ export function ColumnWindow({
   const [popped, setPopped] = useState(false);
   const restoreAfterLayout = useRef<(() => void) | undefined>(undefined);
   const cancelRestoreShown = useRef<(() => void) | undefined>(undefined);
+  const cancelRestore = useCallback(() => cancelRestoreShown.current?.(), []);
   const [error, setError] = useState(false);
   useLayoutEffect(() => {
     home.current?.append(host);
@@ -333,6 +339,7 @@ export function ColumnWindow({
           home.current?.append(host),
         );
         restoreAfterLayout.current = position.restore;
+        cancelRestoreShown.current?.();
         // 別の画面を開いていて隠れているなら、この会話へ戻ったときに位置を戻す
         if (home.current !== null)
           cancelRestoreShown.current = onceShown(
@@ -351,10 +358,15 @@ export function ColumnWindow({
       );
       restoreAfterLayout.current = position.restore;
       // CSS を読み込むまではスクロール領域にならないので、読み込んだら位置を戻す
+      const loading = new AbortController();
+      cancelRestoreShown.current = () => loading.abort();
       for (const link of target.document.querySelectorAll(
         'link[rel="stylesheet"]',
       ))
-        link.addEventListener("load", position.restoreLost, { once: true });
+        link.addEventListener("load", position.restoreLost, {
+          once: true,
+          signal: loading.signal,
+        });
       register(scope, columnKey, { focus: () => target.focus() });
       setError(false);
       setPopped(true);
@@ -435,7 +447,9 @@ export function ColumnWindow({
             value={popped ? host.ownerDocument : undefined}
           >
             <ColumnOpenContext.Provider value={popped ? undefined : open}>
-              {children}
+              <CancelRestoreContext.Provider value={cancelRestore}>
+                {children}
+              </CancelRestoreContext.Provider>
             </ColumnOpenContext.Provider>
           </ColumnDocumentContext.Provider>
         </>,

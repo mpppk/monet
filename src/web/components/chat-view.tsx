@@ -183,7 +183,10 @@ import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
 import { BranchSummaryItem } from "./branch-summary-item.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
-import { useColumnDocument } from "./column-window.tsx";
+import {
+  useCancelPositionRestore,
+  useColumnDocument,
+} from "./column-window.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
 import { CosActions } from "./cos-actions.tsx";
 import { CosWorktree } from "./cos-worktree.tsx";
@@ -2343,11 +2346,12 @@ export const ChatView = ({
         : { note: pendingNoteRef, branchFrom },
     );
   }, [chat.id, pendingNoteRef, branchFrom]);
-  const transcript = useRef<HTMLDivElement>(null);
-  // 回答の選択範囲は、どの会話でも引用して質問できる（#222）
   const root = useRef<HTMLDivElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
   const transcriptContent = useRef<HTMLDivElement>(null);
   const popupDocument = useColumnDocument();
+  const cancelPositionRestore = useCancelPositionRestore();
+  // 回答の選択範囲は、どの会話でも引用して質問できる（#222）
   const selection = useTextSelection(
     transcript,
     "data-assistant-message",
@@ -2677,7 +2681,8 @@ export const ChatView = ({
     revision: [
       messages.length,
       lastMessage?.id,
-      lastMessage?.parts.length,
+      // ツールの進行など、本文が伸びない変化も含める
+      lastMessage?.parts.map((part) => ("state" in part ? part.state : "")),
       lastMessage === undefined ? 0 : textOf(lastMessage).length,
     ].join(":"),
   });
@@ -2727,10 +2732,11 @@ export const ChatView = ({
   }, [focusMessage, focusVisible, focusAnswerId, setOpen]);
   useEffect(() => {
     if (highlighted === undefined) return;
+    cancelPositionRestore();
     document
       .querySelector(`[data-message-id="${CSS.escape(highlighted.messageId)}"]`)
       ?.scrollIntoView({ block: "center" });
-  }, [highlighted]);
+  }, [highlighted, cancelPositionRestore]);
 
   const createBranch = async (
     parentMessageId: string,
@@ -3944,6 +3950,7 @@ export const ChatView = ({
   }>();
   const flashQuote = (messageId: string, quote: AnswerQuote) => {
     keepPosition();
+    cancelPositionRestore();
     const turn = turns.find((t) => t.answers.some((m) => m.id === messageId));
     if (turn?.question !== undefined) setOpen(turn.question.id, true);
     setQuoteFlash({ messageId, quote, nonce: Math.random() });
