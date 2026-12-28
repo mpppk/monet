@@ -18,6 +18,10 @@ export function ProposalChanges({
       {row.proposal.revision?.autoReleased && !waiting && (
         <p className="text-amber-700 dark:text-amber-400">
           書き換えにより自動委任を解除しました。内容を確認して登録し直してください。
+          {!row.proposal.chat_id &&
+            !row.proposal.workspace &&
+            row.proposal.selectedWorktree !== undefined &&
+            `worktree は、登録時の選択（${row.proposal.selectedWorktree ? "使う" : "使わない"}）を初期値にしています。`}
         </p>
       )}
       <details>

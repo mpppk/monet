@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
+import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import { router } from "../../src/router.ts";
+import { createCosAuto } from "../../src/task/cos-auto.ts";
+import { createCosDelegations } from "../../src/task/cos-delegations.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { createFakeQuery, loadFixture } from "../provider/fake-query.ts";
 
@@ -429,4 +432,43 @@ test("同じ環境で同時に開いたCoSは1本で、環境の追加指示と�
   await expect(
     client.chats.setTask({ id: first.id, taskId: task.id }),
   ).rejects.toThrow("CoS");
+});
+
+test("CoS の委任の設定を環境ごとに保存し、指定しない更新では変えない（#1228）", async () => {
+  const ctx = createTestContext({ query: createFakeQuery([]).query });
+  const { db, context } = ctx;
+  const client = createRouterClient(router, {
+    context: {
+      ...context,
+      cosAuto: createCosAuto(
+        db,
+        createCosDelegations(db, context.tasks, () => ({ error: "unused" })),
+        context.preferences,
+        createRateLimitRepository(db),
+        repo,
+      ),
+    },
+  });
+  const a = await client.environments.create({
+    name: "a",
+    directories: [repo],
+    cosSettings: { limit: 3, worktree: true },
+  });
+  const b = await client.environments.create({
+    name: "b",
+    directories: [docs],
+  });
+  expect(a.cosSettings).toEqual({ limit: 3, worktree: true });
+  expect(b.cosSettings).toEqual({ limit: 1, worktree: false });
+  await client.environments.update({ id: a.id, name: "改名" });
+  await client.environments.update({
+    id: b.id,
+    cosSettings: { limit: 2, worktree: false },
+  });
+  expect(
+    (await client.environments.list()).map((e) => e.cosSettings).slice(-2),
+  ).toEqual([
+    { limit: 3, worktree: true },
+    { limit: 2, worktree: false },
+  ]);
 });

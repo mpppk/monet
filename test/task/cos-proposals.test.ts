@@ -437,7 +437,13 @@ test("版を持たない以前の提案と自動委任の登録も、これま�
     .run();
   expect(service.list(id)[0]).toMatchObject({ revision: 0, changes: [] });
   expect(auto.status(id)?.waiting).toEqual([
-    { id: legacy, after: null, reason: null },
+    {
+      id: legacy,
+      after: null,
+      worktree: false,
+      creating: false,
+      reason: null,
+    },
   ]);
   auto.poll();
   expect(sent).toHaveLength(1);

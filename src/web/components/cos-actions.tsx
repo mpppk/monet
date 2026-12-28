@@ -25,6 +25,10 @@ import { HelpTooltip } from "./ui/help-tooltip.tsx";
 type Base = NonNullable<Parameters<ApiClient["cos"]["act"]>[0]["base"]>;
 type Rows = Awaited<ReturnType<ApiClient["cos"]["list"]>>;
 
+/** 書き換えで依頼先の種類や解除した登録の選択が変わったら、前に選び直した値は使わない。 */
+const choiceKey = ({ id, proposal }: Rows[number]) =>
+  `${id}:${!!proposal.chat_id}:${proposal.selectedWorktree}`;
+
 export function CosActions({
   api,
   chatId,
@@ -99,28 +103,26 @@ export function CosActions({
     }
   };
   const version = useRef(0);
-  const [bases, setBases] = useState<Record<string, Base | null>>({});
-  const selectWorktree = async (row: Rows[number], selected: boolean) => {
+  // 依頼ごとに選び直した worktree の使用。無ければ、書き換えなどで解除した登録の選択、環境の設定の順に合わせる。
+  const [choices, setChoices] = useState<Record<string, boolean>>({});
+  // 表示中の基点。確認できなかったときは理由を入れる。
+  const [bases, setBases] = useState<Record<string, Base | string>>({});
+  const loadingBases = useRef(new Set<string>());
+  const waiting = (id: string) => auto?.waiting.find((w) => w.id === id);
+  /** これから worktree を作って始める提案か。既存の担当は今の作業場所のまま続ける。 */
+  const usesWorktree = (row: Rows[number]) =>
+    !row.chatId &&
+    !row.proposal.chat_id &&
+    !row.proposal.workspace &&
+    (choices[choiceKey(row)] ??
+      row.proposal.selectedWorktree ??
+      auto?.worktree ??
+      false);
+  const forgetBase = (id: string) => setBases(({ [id]: _, ...rest }) => rest);
+  const selectWorktree = (row: Rows[number], selected: boolean) => {
     setError("");
-    if (!selected) {
-      setBases((current) => {
-        const next = { ...current };
-        delete next[row.id];
-        return next;
-      });
-      return;
-    }
-    setBases((current) => ({ ...current, [row.id]: null }));
-    setRunning(true);
-    try {
-      const result = await api.cos.preview({ id: chatId, requestId: row.id });
-      if ("error" in result) setError(result.error ?? "基点を確認できません。");
-      else setBases((current) => ({ ...current, [row.id]: result.base }));
-    } catch {
-      setError("Git の基点を確認できません。");
-    } finally {
-      setRunning(false);
-    }
+    setChoices((current) => ({ ...current, [choiceKey(row)]: selected }));
+    forgetBase(row.id);
   };
   const refresh = useCallback(async () => {
     const key = ++version.current;
@@ -136,14 +138,29 @@ export function CosActions({
       setLoaded(true);
       setAuto(settings);
       // 登録済みの前提はサーバにある。前の選択が、解除のあとで復活しないようにする
-      const registered = new Set(settings?.waiting.map(({ id }) => id));
-      setAfter((current) =>
+      const registered = new Map(
+        settings?.waiting.map((w) => [w.id, w.worktree]),
+      );
+      const forget = <T,>(current: Record<string, T>) =>
         Object.fromEntries(
           Object.entries(current).filter(
             ([key]) => !registered.has(key.split(":")[0] ?? ""),
           ),
-        ),
-      );
+        );
+      setAfter(forget);
+      // worktree は、解除・全停止のあとも登録時の選択をカードに残し、基点は確認し直す
+      if (registered.size) {
+        setChoices((current) => ({
+          ...forget(current),
+          ...Object.fromEntries(
+            data.flatMap((row) => {
+              const selected = registered.get(row.id);
+              return selected === undefined ? [] : [[choiceKey(row), selected]];
+            }),
+          ),
+        }));
+        setBases(forget);
+      }
       const sent = data.filter(
         (row) => row.chatId && unsent.current.has(row.id),
       );
@@ -166,7 +183,17 @@ export function CosActions({
   // biome-ignore lint/correctness/useExhaustiveDependencies: 生成が終わったらすぐに提案を取得する
   useEffect(() => {
     void refresh();
-    const focus = () => void refresh();
+    const focus = () => {
+      // 別のアプリで Git の状態を直して戻ったときに、確認できなかった基点を取り直す
+      setBases((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([, base]) => typeof base !== "string",
+          ),
+        ),
+      );
+      void refresh();
+    };
     const view = owner.defaultView ?? window;
     const timer = view.setInterval(() => {
       if (!owner.hidden) void refresh();
@@ -215,24 +242,58 @@ export function CosActions({
       for (const name of events) view.removeEventListener(name, stop);
     };
   }, [reveal]);
-  // 書き換えで既存スレッドへの依頼になったら、前に選んだ worktree は使わない
-  const usesWorktree = (row: Rows[number]) =>
-    row.id in bases && !row.proposal.workspace && !row.proposal.chat_id;
+  const unconfirmed = rows
+    .filter(
+      (row) => usesWorktree(row) && !waiting(row.id) && !(row.id in bases),
+    )
+    .map((row) => row.id)
+    .join("\n");
+  useEffect(() => {
+    for (const id of unconfirmed.split("\n").filter(Boolean)) {
+      if (loadingBases.current.has(id)) continue;
+      loadingBases.current.add(id);
+      void api.cos
+        .preview({ id: chatId, requestId: id })
+        .then((result) =>
+          "base" in result && result.base
+            ? result.base
+            : (result.error ?? "Git の基点を確認できません。"),
+        )
+        .catch(() => "Git の基点を確認できません。")
+        .then((base) => {
+          loadingBases.current.delete(id);
+          setBases((current) => ({ ...current, [id]: base }));
+        });
+    }
+  }, [api, chatId, unconfirmed]);
+  /** worktree を使う提案の基点が画面に出ているか。出ていなければ理由を示して始めない。 */
+  const confirmed = (items: Rows) => {
+    const row = items.find(
+      (item) => usesWorktree(item) && typeof bases[item.id] !== "object",
+    );
+    if (!row) return true;
+    setError(
+      row.id in bases
+        ? `「${row.proposal.title}」の worktree の基点を確認できなかったため開始しませんでした。もう一度確認しています。確認できないときは、「別の Git worktree で実装」のチェックを外すと、環境のディレクトリで開始できます。`
+        : "worktree の基点を確認しています。表示されてから、もう一度お試しください。",
+    );
+    // 失敗したままにせず、原因が直っていれば次は始められるようにする
+    if (row.id in bases) forgetBase(row.id);
+    return false;
+  };
   const act = async (items: Rows, dismiss = false) => {
     follow.current = !dismiss;
     setRunning(true);
     setError("");
     try {
-      if (
-        !dismiss &&
-        items.some((row) => usesWorktree(row) && bases[row.id] === null)
-      ) {
-        setError("worktree の基点を確認できないため開始しませんでした。");
-        return;
-      }
+      if (!dismiss && !confirmed(items)) return;
       const errors: string[] = [];
       for (const row of items) {
-        const base = usesWorktree(row) ? bases[row.id] : undefined;
+        const shown = bases[row.id];
+        const base =
+          !dismiss && usesWorktree(row) && typeof shown === "object"
+            ? shown
+            : undefined;
         const result = await api.cos.act({
           id: chatId,
           requestId: row.id,
@@ -241,10 +302,13 @@ export function CosActions({
           revision: row.revision,
           ...(base ? { base } : {}),
         });
-        if (result.error)
+        if (result.error) {
           errors.push(
             `${row.proposal.title}を${dismiss ? "見送りに" : "開始"}できませんでした。${result.error}`,
           );
+          // 基点が進んでいたときは、今の基点を表示し直して確認してもらう
+          if (base) forgetBase(row.id);
+        }
       }
       setError(errors.join("\n"));
     } catch {
@@ -288,7 +352,6 @@ export function CosActions({
       setRunning(false);
     }
   };
-  const waiting = (id: string) => auto?.waiting.find((w) => w.id === id);
   if (!rows.length && !withdrawn.length && !error) return null;
   // 前の依頼で保留した作業を、新しい依頼と一緒に送らない。
   const pending = rows.filter(
@@ -316,7 +379,6 @@ export function CosActions({
     const task = choice(id);
     return task ? task.unmet : "前提タスクが見つかりません。選び直してください";
   };
-  const automatable = (row: Rows[number]) => !row.error && !usesWorktree(row);
   const ready = pending.filter((row) => !unmet(row));
   const { proposals, delegated, latest, active, counts } = splitCosRows(rows);
   const movedRows = delegated.filter((row) => moved.includes(row.id));
@@ -441,7 +503,21 @@ export function CosActions({
         <div className="flex w-full flex-wrap items-center gap-2 text-xs">
           {waiting(row.id) ? (
             <>
-              <span>自動委任 · {waiting(row.id)?.reason ?? "開始待ち"}</span>
+              <span>
+                自動委任 ·{" "}
+                {waiting(row.id)?.creating
+                  ? "worktree を作成中"
+                  : (waiting(row.id)?.reason ?? "開始待ち")}
+              </span>
+              {!row.proposal.chat_id && (
+                <span className="text-muted-foreground">
+                  {row.proposal.workspace
+                    ? "作成済みの Git worktree で実装"
+                    : waiting(row.id)?.worktree
+                      ? "別の Git worktree で実装（始まる時点の基点から作成）"
+                      : "環境のディレクトリで実装"}
+                </span>
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -455,7 +531,7 @@ export function CosActions({
             </>
           ) : (
             <>
-              {(automatable(row) ||
+              {(!row.error ||
                 afterKey(row) in after ||
                 initialAfter(row) ||
                 row.proposal.after_task_id) && (
@@ -484,7 +560,7 @@ export function CosActions({
                   </select>
                 </label>
               )}
-              {automatable(row) && (
+              {!row.error && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -492,14 +568,16 @@ export function CosActions({
                     running ||
                     (!!prerequisite(row) && !choice(prerequisite(row)))
                   }
-                  onClick={() =>
-                    void configure({
-                      kind: "add",
-                      requestId: row.id,
-                      after: prerequisite(row) || null,
-                      revision: row.revision,
-                    })
-                  }
+                  onClick={() => {
+                    if (confirmed([row]))
+                      void configure({
+                        kind: "add",
+                        requestId: row.id,
+                        after: prerequisite(row) || null,
+                        revision: row.revision,
+                        worktree: usesWorktree(row),
+                      });
+                  }}
                 >
                   この提案を自動委任
                 </Button>
@@ -527,7 +605,13 @@ export function CosActions({
       {row.proposal.workspace
         ? !row.chatId && (
             <div className="w-full break-all text-muted-foreground text-xs">
-              {row.proposal.workspace.branch} · {row.proposal.workspace.path}
+              <p>
+                {row.proposal.workspace.branch} · {row.proposal.workspace.path}
+              </p>
+              <p>
+                基点　{row.proposal.workspace.ref.replace("refs/heads/", "")}（
+                {row.proposal.workspace.commit.slice(0, 10)}）
+              </p>
             </div>
           )
         : !row.chatId &&
@@ -538,19 +622,12 @@ export function CosActions({
                 <input
                   type="checkbox"
                   disabled={running}
-                  checked={row.id in bases}
-                  onChange={(e) => void selectWorktree(row, e.target.checked)}
+                  checked={usesWorktree(row)}
+                  onChange={(e) => selectWorktree(row, e.target.checked)}
                 />
                 別の Git worktree で実装
               </label>
-              {bases[row.id] && (
-                <p className="text-muted-foreground">
-                  開始時に {bases[row.id]?.root} の{" "}
-                  {bases[row.id]?.ref.replace("refs/heads/", "")}（
-                  {bases[row.id]?.commit.slice(0, 10)}
-                  ）から専用ブランチを作成します。未コミットの変更は含みません。
-                </p>
-              )}
+              {usesWorktree(row) && <BaseNote base={bases[row.id]} />}
             </div>
           )}
     </div>
@@ -601,25 +678,6 @@ export function CosActions({
           </div>
           {auto && proposals.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <label>
-                この環境の自動委任・同時実行上限{" "}
-                <select
-                  disabled={running}
-                  value={auto.limit}
-                  onChange={(e) =>
-                    void configure({
-                      kind: "limit",
-                      limit: Number(e.target.value),
-                    })
-                  }
-                >
-                  {[1, 2, 3, 4].map((n) => (
-                    <option key={n} value={n}>
-                      {n}件
-                    </option>
-                  ))}
-                </select>
-              </label>
               {auto.waiting.length > 0 && (
                 <Button
                   size="sm"
@@ -709,5 +767,25 @@ export function CosActions({
         </div>
       )}
     </div>
+  );
+}
+
+/** 手動で始めるときに使う基点と、確認できないときの理由。 */
+function BaseNote({ base }: { base: Base | string | undefined }) {
+  if (base === undefined)
+    return <p className="text-muted-foreground">基点を確認しています…</p>;
+  if (typeof base === "string")
+    return (
+      <p className="text-destructive">
+        {base}
+        チェックを外すと、環境のディレクトリで開始できます。
+      </p>
+    );
+  return (
+    <p className="text-muted-foreground">
+      開始時に {base.root} の {base.ref.replace("refs/heads/", "")}（
+      {base.commit.slice(0, 10)}
+      ）から専用ブランチを作成します。未コミットの変更は含みません。自動委任では、始まる時点の最新のコミットを使います。
+    </p>
   );
 }
