@@ -57,7 +57,6 @@ import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 /** E2E のサーバで同時に生成できる会話の数。 */
 const E2E_MAX_CONCURRENT = 3;
 
-import { resolveAgentDefaults } from "../../src/chat/agent-defaults.ts";
 import { createTaskContextBuilder } from "../../src/chat/task-context.ts";
 import {
   createThreadRetitler,
@@ -132,7 +131,6 @@ import {
   LINK_LABEL_MODEL,
   LINK_LABEL_SETTINGS,
 } from "../../src/task/link-labels.ts";
-import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
   createRecommendationRepository,
   createRecommendationService,
@@ -151,14 +149,6 @@ import {
   TASK_DRAFT_MODEL,
   TASK_DRAFT_SETTINGS,
 } from "../../src/task/task-draft.ts";
-import {
-  chatIsManager,
-  createManagerChatDefaults,
-  createTaskEventPublisherForDb,
-  createTaskEventService,
-  createTaskEventSettingsRepository,
-  listManagerChatIds,
-} from "../../src/task/task-events.ts";
 import {
   appendThreadNote,
   createTaskThreadNoteWriterForDb,
@@ -235,16 +225,7 @@ const autoBackup = createAutoBackupService({
   defaultDirectory: defaultBackupDir,
 });
 const chats = createChatRepository(opened.value.db);
-// タスクの更新イベント（#313）
-const taskEventSettings = createTaskEventSettingsRepository(opened.value.db);
-let dispatchTaskEvents: ((chatId: string) => void) | undefined;
 let refreshTaskCompaction: ((taskId: string) => void) | undefined;
-const publishTaskEvent = createTaskEventPublisherForDb(opened.value.db, {
-  settings: taskEventSettings.get,
-  queue: createQueueRepository(opened.value.db),
-  cwd: "/e2e",
-  onQueued: (chatId) => dispatchTaskEvents?.(chatId),
-});
 const writeTaskThreadNote = createTaskThreadNoteWriterForDb(opened.value.db);
 const tasks = createTaskRepository(opened.value.db, {
   onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
@@ -252,7 +233,6 @@ const tasks = createTaskRepository(opened.value.db, {
     if ((before.status === "done") !== (after.status === "done")) {
       refreshTaskCompaction?.(after.id);
     }
-    publishTaskEvent(before, after, origin);
     writeTaskThreadNote(before, after, origin);
   },
 });
@@ -566,10 +546,6 @@ const chatService = createChatService({
     // 「タスク作成時に作業を開始」を、会話のツールで作ったタスクにも適用する（#503）
     requestAutoStart,
   }),
-  chatTools: createTaskManagerToolServers({
-    tasks,
-    isManagerChat: chatIsManager(opened.value.db),
-  }),
   wikiTools: createWikiToolServers({ wiki, tasks, history: wikiHistory }),
   onWikiBatchFinish: (batchId, messageId) =>
     wikiHistory.attachAnswer(batchId, messageId),
@@ -634,24 +610,30 @@ queueDispatcher = createQueueDispatcher({
   queue,
   registry,
   chatService,
-  // タスク管理スレッドは、送る時点の既定の AI とモデルで送る（#554）
-  beforeSend: createManagerChatDefaults({
-    chats,
-    // preferences は下で作る（送るときに読む）
-    defaults: () => preferences.runDefaults(),
-    resolve: (defaults) => resolveAgentDefaults(defaults, agents),
-  }),
 });
-dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
-const taskEvents = createTaskEventService({
-  settings: taskEventSettings,
-  // 有効にしたら、送り終えていない予約を送る
-  onEnabled: () => {
-    const ids = listManagerChatIds(opened.value.db)();
-    if (Result.isSuccess(ids))
-      for (const id of ids.value) dispatchTaskEvents?.(id);
-  },
-});
+/**
+ * 名前に「以前の管理」を含むタスクには、廃止したタスク管理スレッド（#391・#1243）の履歴を用意する。
+ * 今の版では作れないので、以前の版が残したデータを直接書く。
+ */
+const seedLegacyManagerChat = (taskId: string) => {
+  const task = tasks.getTask(taskId);
+  if (Result.isFailure(task) || !task.value.name.includes("以前の管理")) return;
+  const chat = chats.createChat({
+    cwd: "/e2e",
+    taskId,
+    managesTaskId: taskId,
+    title: `タスク管理スレッド（${task.value.name}）`,
+  });
+  if (Result.isFailure(chat)) return;
+  const say = (role: "user" | "assistant", text: string) =>
+    chats.saveMessage(chat.value.id, {
+      id: crypto.randomUUID(),
+      role,
+      parts: [{ type: "text", text }],
+    });
+  say("user", "[monet:task-event] 以前のイベント");
+  say("assistant", "以前のイベントを受け取りました");
+};
 const preferences = createPreferencesRepository(opened.value.db);
 // タグの自動割り当て（#361）。モックの Claude は、タスク名に含まれるタイトルのタグを選ぶ
 const tagRepository = createTagRepository(opened.value.db);
@@ -984,7 +966,10 @@ const started = startServer({
     preferences,
     autoStarts,
     tags: tagRepository,
-    onTaskCreated: (taskId) => void autoTag(taskId),
+    onTaskCreated: (taskId) => {
+      seedLegacyManagerChat(taskId);
+      void autoTag(taskId);
+    },
     onUnlabeledLink: (link) => void labelLink(link),
     draftTask,
     backgroundTaskDraft,
@@ -1019,7 +1004,6 @@ const started = startServer({
       generate: async (prompt) =>
         (await generateText({ model: taskRetitleModel, prompt })).text,
     }),
-    taskEvents,
     presence,
     wikiHistory,
     chatService,

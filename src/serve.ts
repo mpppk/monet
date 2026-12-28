@@ -9,7 +9,6 @@ import {
   probeCodex,
   probeCopilot,
 } from "./agents/status.ts";
-import { resolveAgentDefaults } from "./chat/agent-defaults.ts";
 import {
   ANSWER_SUMMARY_MODEL,
   ANSWER_SUMMARY_SETTINGS,
@@ -168,7 +167,6 @@ import {
   LINK_LABEL_MODEL,
   LINK_LABEL_SETTINGS,
 } from "./task/link-labels.ts";
-import { createTaskManagerToolServers } from "./task/manager-tools.ts";
 import {
   createEnvironmentContext,
   createEnvironmentResolver,
@@ -186,6 +184,7 @@ import {
   resolveRecommendationModelId,
 } from "./task/recommendations.ts";
 import { createReplyInbox } from "./task/reply-inbox.ts";
+import { retireTaskManager } from "./task/retire-task-manager.ts";
 import { startSnoozeExpiry } from "./task/snooze.ts";
 import {
   createSnoozeSuggestionRepository,
@@ -199,16 +198,6 @@ import {
   TASK_DRAFT_MODEL,
   TASK_DRAFT_SETTINGS,
 } from "./task/task-draft.ts";
-import {
-  chatIsManager,
-  createManagerChatDefaults,
-  createTaskEventPublisherForDb,
-  createTaskEventService,
-  createTaskEventSettingsRepository,
-  listManagerChatIds,
-  retireTaskStatusRequests,
-  startTaskEventDelivery,
-} from "./task/task-events.ts";
 import { THREAD_MOVE_SYSTEM_PROMPT } from "./task/thread-move-recommendations.ts";
 import {
   appendThreadNote,
@@ -288,17 +277,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       });
       const chats = createChatRepository(db);
       const queue = createQueueRepository(db);
-      // タスクの更新イベント（#313）。積んだらすぐ送る（送る仕組みは下で作る）
-      const taskEventSettings = createTaskEventSettingsRepository(db);
-      let dispatchTaskEvents: ((chatId: string) => void) | undefined;
       let refreshTaskCompaction: ((taskId: string) => void) | undefined;
-      // タスク管理スレッドはタスクごとに作る（#391）
-      const publishTaskEvent = createTaskEventPublisherForDb(db, {
-        settings: taskEventSettings.get,
-        queue,
-        cwd: process.cwd(),
-        onQueued: (chatId) => dispatchTaskEvents?.(chatId),
-      });
       const writeTaskThreadNote = createTaskThreadNoteWriterForDb(db);
       const tasks = createTaskRepository(db, {
         onArchivedChanged: (taskId) => refreshTaskCompaction?.(taskId),
@@ -306,7 +285,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           if ((before.status === "done") !== (after.status === "done")) {
             refreshTaskCompaction?.(after.id);
           }
-          publishTaskEvent(before, after, origin);
           writeTaskThreadNote(before, after, origin);
         },
       });
@@ -406,8 +384,13 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
       };
       // 前回の終了時に送信中だった予約を復元する（#102）
       queue.recover();
-      // 以前の「進捗の状態の変更を AI に依頼する」（#372）の、結果の出ていない依頼は送らない（#391）
-      retireTaskStatusRequests(db);
+      // 廃止したタスク管理スレッドのイベントと変更の依頼は、残っていても送らない（#1243）
+      const retired = retireTaskManager(db);
+      if (Result.isFailure(retired))
+        console.warn(
+          "送り終えていない以前のイベントを片付けられませんでした:",
+          retired.error,
+        );
       const claudePath = resolveClaudePath({
         env: process.env,
         which: (command) => Bun.which(command),
@@ -756,10 +739,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onTaskCreated: (taskId) => markTaskCreated?.(taskId),
         requestAutoStart,
       });
-      const chatTools = createTaskManagerToolServers({
-        tasks,
-        isManagerChat: chatIsManager(db),
-      });
       const relationGraphs = createRelationGraphService(
         db,
         generateWith(
@@ -834,7 +813,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         // 所属タスクの読み書きと、monet 全体のタスクの一覧・作成（#187・#436）
         taskTools,
         refuseTool: createCosToolGate(db),
-        // Codex・GitHub Copilot のタスク管理スレッドには、monet のツールを `monet mcp` で渡す（#554）
+        // Codex・GitHub Copilot の会話には、monet のツールを `monet mcp` で渡す（#554）
         stdioTools: ({ chatId, questionId }) => {
           const dbPath = resolveDbPath();
           if (dbPath === ":memory:") return undefined;
@@ -843,20 +822,11 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
           if (chat.value.taskId === null && chat.value.wikiPageId !== null)
             return undefined;
           return {
-            ...(chat.value.managesTaskId !== null
-              ? { monet: monetMcpServer(dbPath) }
-              : {}),
-            ...(chat.value.taskId !== null || chat.value.managesTaskId === null
-              ? {
-                  task: monetMcpServer(dbPath, {
-                    taskThreads: { chatId, origin: monetOrigin, questionId },
-                  }),
-                }
-              : {}),
+            task: monetMcpServer(dbPath, {
+              taskThreads: { chatId, origin: monetOrigin, questionId },
+            }),
           };
         },
-        // タスク管理スレッドに、任意のタスクの進捗を読み書きするツールを渡す（#372）
-        chatTools,
         hooksFor: chromeReturnTabs.hooksFor,
         wikiTools,
         onWikiBatchFinish: (batchId, messageId) =>
@@ -1283,16 +1253,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         queue,
         registry,
         chatService,
-        // タスク管理スレッドは、送る時点の既定の AI とモデルで送る（#554）
-        beforeSend: createManagerChatDefaults({
-          chats,
-          defaults: preferences.runDefaults,
-          resolve: (defaults) => resolveAgentDefaults(defaults, agents.get()),
-          onUnavailable: (_chatId, reason) =>
-            console.warn(
-              `タスク管理スレッドは、いまの AI とモデルのまま送ります。${reason}`,
-            ),
-        }),
       });
       const dispatcher = queueDispatcher;
       submitThread = createThreadSubmit({
@@ -1305,24 +1265,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         agents: () => agents.get(),
         dispatch: (id) => dispatcher.dispatch(id),
         cwd: process.cwd(),
-      });
-      dispatchTaskEvents = (chatId) => dispatcher.dispatch(chatId);
-      const managerChatIds = listManagerChatIds(db);
-      const deliverTaskEvents = dispatchTaskEvents;
-      startTaskEventDelivery({
-        settings: taskEventSettings.get,
-        managerChatIds,
-        queue,
-        dispatch: deliverTaskEvents,
-      });
-      const taskEvents = createTaskEventService({
-        settings: taskEventSettings,
-        // 有効にしたら、送り終えていない予約を送る
-        onEnabled: () => {
-          const ids = managerChatIds();
-          if (Result.isSuccess(ids))
-            for (const id of ids.value) deliverTaskEvents(id);
-        },
       });
       const slackIcon = createSlackIconCache({
         cacheDir:
@@ -1397,7 +1339,6 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         chatRecommendations,
         clarificationQuestions,
         snoozeSuggestions,
-        taskEvents,
         presence,
         wikiHistory,
         chatService,
@@ -1453,6 +1394,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         if (Result.isSuccess(started)) {
           startSnoozeExpiry(tasks);
           stopRoutines = routineScheduler.begin();
+          cosAuto.recover();
           autoTimer = setInterval(() => {
             try {
               cosAuto.poll();

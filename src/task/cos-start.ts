@@ -16,16 +16,28 @@ export const MAX_STARTS_PER_ANSWER = 5;
 const MIN_QUOTE = 2;
 
 const normalize = (text: string) => text.normalize("NFKC").replace(/\s+/g, "");
-/** 引用（>）とコードブロックを除いた文章。ほかから貼った文を、利用者の依頼と取り違えないため。 */
-const ownText = (text: string) =>
-  text
-    .replace(
-      /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|(?![\s\S]))/gm,
-      "\n",
-    )
-    .split("\n")
-    .filter((line) => !/^\s*[>＞]/.test(line))
-    .join("\n");
+const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$/;
+/**
+ * 引用（>）とコードブロックを除いた文章。ほかから貼った文を、利用者の依頼と取り違えないため。
+ * 除いた前後をつなげて別の文にしないよう、そこで分ける。
+ */
+const ownTexts = (text: string): string[] => {
+  const blocks: string[][] = [[]];
+  let fence: string | undefined;
+  for (const line of text.split("\n")) {
+    const [, mark = "", rest = ""] = FENCE.exec(line) ?? [];
+    if (fence !== undefined) {
+      if (mark.startsWith(fence) && rest.trim() === "") fence = undefined;
+      continue;
+    }
+    if (mark || /^\s*[>＞]/.test(line)) {
+      // 1 行で閉じた ```…``` は、コードブロックの始まりではない
+      if (mark && !(mark.startsWith("`") && rest.includes("`"))) fence = mark;
+      blocks.push([]);
+    } else blocks.at(-1)?.push(line);
+  }
+  return blocks.map((lines) => lines.join("\n"));
+};
 
 /** 根拠にした発言が、利用者自身の文章にあるか。引用・添付・参照ノートなど、本文以外は見ない。 */
 export const quotedFromUser = (parts: readonly unknown[], quote: string) => {
@@ -33,7 +45,8 @@ export const quotedFromUser = (parts: readonly unknown[], quote: string) => {
   if (wanted.length < MIN_QUOTE) return false;
   const sender = senderOf(parts);
   if (sender?.by !== "user") return false;
-  const found = (text: string) => normalize(ownText(text)).includes(wanted);
+  const found = (text: string) =>
+    ownTexts(text).some((own) => normalize(own).includes(wanted));
   return (
     found(questionTextOf(parts)) &&
     // 確認事項への返信の本文には、AI が書いた質問も入っている

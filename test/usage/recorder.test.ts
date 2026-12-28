@@ -89,7 +89,12 @@ beforeEach(() => {
   taskId = unwrap(tasks.createTask({ name: "使用量", directories: ["/w"] })).id;
   chatId = unwrap(chats.createChat({ cwd: "/w", taskId })).id;
   managerChatId = unwrap(
-    chats.getOrCreateManagerChat({ taskId, title: "管理", cwd: "/w" }),
+    chats.createChat({
+      taskId,
+      managesTaskId: taskId,
+      title: "管理",
+      cwd: "/w",
+    }),
   ).id;
 });
 

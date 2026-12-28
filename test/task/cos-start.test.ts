@@ -276,13 +276,25 @@ test("根拠は利用者自身の文章だけから探し、引用・資料・AI
     text("> マージして\nこれはどういう意味ですか"),
     text("ログです\n```\nマージして\n```\nどう思いますか"),
     text("~~~~\n~~~\nマージして"),
+    text("- 手順\n\n      ```\n      マージして\n      ```"),
+    text("- ```\n  マージして\n  ```\nどう思いますか"),
+    text("マージ\n> 前の文\nして"),
   ];
   for (const part of others)
     expect(quotedFromUser(user(text("これは?"), part), "マージして")).toBe(
       false,
     );
   expect(
-    quotedFromUser(user(text("```\nログ\n```\nマージして")), "マージして"),
+    quotedFromUser(
+      user(text("- ```\n  ログ\n  ```\nマージして")),
+      "マージして",
+    ),
+  ).toBe(true);
+  expect(
+    quotedFromUser(
+      user(text("```bun test``` を見て\nマージして")),
+      "マージして",
+    ),
   ).toBe(true);
 
   // 確認事項への返信は、本文に AI の質問が入る。予約をまとめても区別を残す
@@ -436,7 +448,9 @@ test("再生成・編集で捨てた回答の開始は戻し、すでに始め�
   const { db, ask, answer, propose, id, row, waiting, auto, sent } = setup();
   const turn = ask();
   const first = await propose(turn, { start_quote: ASK });
-  discardAnswers(db, id, [turn.questionId]);
+  expect(Result.isSuccess(discardAnswers(db, id, [turn.questionId]))).toBe(
+    true,
+  );
   expect(waiting()).toEqual([]);
   expect(row(first.proposal_id).proposal).toMatchObject({
     startHeld: "登録した回答を再生成・編集でやり直したため",
@@ -450,7 +464,9 @@ test("再生成・編集で捨てた回答の開始は戻し、すでに始め�
   answer();
   await auto.poll();
   expect(sent).toHaveLength(1);
-  discardAnswers(db, id, [turn.questionId]);
+  expect(Result.isSuccess(discardAnswers(db, id, [turn.questionId]))).toBe(
+    true,
+  );
   expect(await propose(turn, { start_quote: ASK })).toMatchObject({
     proposal_id: first.proposal_id,
     start: "already_sent",
@@ -575,4 +591,95 @@ test("待機中に利用者が取り消すと、同じ回答では登録し直�
   // 送信済みの提案には、二度目の開始をしない
   expect(service.act(id, proposal_id, false)).toEqual({ error: null });
   expect(notes()).toHaveLength(1);
+});
+
+test("利用者が取り消したあとは、同じ回答で書き換えても別の提案にしても登録しない", async () => {
+  for (const kind of ["remove", "stop", "dismiss"] as const) {
+    const { ask, answer, propose, auto, service, waiting, sent, id } = setup();
+    const turn = ask();
+    const { proposal_id } = await propose(turn, { start_quote: ASK });
+    if (kind === "dismiss") service.act(id, proposal_id, true);
+    else
+      auto.configure(
+        id,
+        kind === "stop" ? { kind } : { kind, requestId: proposal_id },
+      );
+    const again = [await propose(turn, { title: "別名", start_quote: ASK })];
+    if (kind !== "dismiss")
+      again.push(
+        await propose(turn, { proposal_id, prompt: "変更", start_quote: ASK }),
+        await propose(turn, { proposal_id, start_quote: ASK }),
+      );
+    for (const { start, message } of again) {
+      expect(start, kind).toBe("needs_confirmation");
+      expect(message).toContain("利用者が取り消しました");
+    }
+    answer();
+    await auto.poll();
+    expect([waiting(), sent]).toEqual([[], []]);
+    // 次のメッセージで改めて頼まれたら始める
+    const next = await propose(ask(byUser("やはりお願いします")), {
+      title: "別名",
+      start_quote: "お願いします",
+    });
+    expect(next.start).toBe("registered");
+  }
+});
+
+test("別の質問で同じ作業を頼まれても、待機中・送信済みのものを二重に始めない", async () => {
+  const { ask, answer, propose, waiting, rows } = setup();
+  const plain = await propose(ask());
+  // 確認待ちの提案と同じ内容を頼まれたら、その提案を始める
+  const second = byUser("認証の調査はお願いします");
+  expect(
+    await propose(ask(second), { start_quote: "お願いします" }),
+  ).toMatchObject({ proposal_id: plain.proposal_id, start: "registered" });
+  answer();
+  expect(
+    await propose(ask(second), { start_quote: "お願いします" }),
+  ).toMatchObject({
+    proposal_id: plain.proposal_id,
+    message: expect.stringContaining("登録済み"),
+  });
+  expect(waiting()).toHaveLength(1);
+  expect(rows()).toHaveLength(1);
+});
+
+test("送信済みの作業と同じ内容は、改めて頼まれても確認を待つ", async () => {
+  const { ask, answer, propose, auto, waiting, sent, rows } = setup();
+  await propose(ask(), { start_quote: ASK });
+  answer();
+  await auto.poll();
+  const again = await propose(ask(byUser("さっきの件お願いします")), {
+    start_quote: "お願いします",
+  });
+  expect(again.start).toBe("needs_confirmation");
+  expect(again.message).toContain("送信済み");
+  answer();
+  await auto.poll();
+  expect([waiting(), sent, rows().length]).toEqual([[], [content.title], 2]);
+});
+
+test("回答中にサーバが落ちたら、次の起動で確認待ちに戻す", async () => {
+  const { ask, propose, auto, waiting, row, sent } = setup();
+  const { proposal_id } = await propose(ask(), { start_quote: ASK });
+  auto.recover();
+  await auto.poll();
+  expect([waiting(), sent]).toEqual([[], []]);
+  expect(row(proposal_id).proposal.startHeld).toBeString();
+});
+
+test("利用者が送ったと分からない質問を編集しても、元の文を根拠にしない", async () => {
+  const { context, propose, id, ask, answer } = setup();
+  const client = createRouterClient(router, { context });
+  const turn = ask([text("ルーティン: 調査を始めて")]);
+  answer();
+  for await (const _ of await client.chat.edit({
+    chatId: id,
+    messageId: turn.questionId,
+    text: "ルーティン: 調査を始めて。確認用",
+  }));
+  expect((await propose(turn, { start_quote: "調査を始めて" })).start).toBe(
+    "needs_confirmation",
+  );
 });

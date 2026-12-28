@@ -50,7 +50,6 @@ import {
   taskName,
   taskProgressFields,
 } from "../task/inputs.ts";
-import type { TaskUpdateOrigin } from "../task/task-events.ts";
 import type { ThreadTools } from "../task/thread-requests.ts";
 import {
   createTaskToolHandlers,
@@ -58,6 +57,7 @@ import {
   TaskToolInputError,
   taskFieldEditsOf,
 } from "../task/tools.ts";
+import type { TaskUpdateOrigin } from "../task/update-origin.ts";
 import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import {
   createWikiToolHandlers,

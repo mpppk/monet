@@ -451,8 +451,8 @@ export const createChatService = (deps: {
     },
   ) => LanguageModelV4;
   /**
-   * Claude Code 以外の AI の会話に渡す、標準入出力の MCP サーバ（#554。タスク管理スレッドの monet のツール）。
-   * in-process の MCP サーバ（taskTools・chatTools など）は Claude Code にしか渡せないので、その代わりに使う。
+   * Claude Code 以外の AI の会話に渡す、標準入出力の MCP サーバ（#554。monet のツール）。
+   * in-process の MCP サーバ（taskTools など）は Claude Code にしか渡せないので、その代わりに使う。
    */
   stdioTools?: (scope: {
     chatId: string;
@@ -507,14 +507,6 @@ export const createChatService = (deps: {
     toolName: string,
     input: Record<string, unknown>,
   ) => string | undefined;
-  /**
-   * タスクに属するかによらず、会話ごとに渡す MCP サーバ（#372。タスク管理スレッドに、
-   * 任意のタスクの進捗を読み書きするツールを渡す）。渡さない会話では undefined を返す。
-   */
-  chatTools?: (scope: {
-    chatId: string;
-    recordChange: RecordTaskChange;
-  }) => Record<string, McpServerConfig> | undefined;
   /** タスクの会話で、質問に関係する Wiki ページを参照資料にする。 */
   wikiContext?: WikiContextBuilder;
   unassignedEnvironmentOf?: (
@@ -525,7 +517,10 @@ export const createChatService = (deps: {
   /** はっきり依頼した作業を、CoS が確認なしで開始する環境か（#1254）。 */
   cosStartsRequested?: (environmentId: string) => boolean;
   /** 再生成・編集で、これらの質問への回答を捨てる直前に呼ぶ（#1254）。 */
-  onQuestionsDiscarded?: (chatId: string, questionIds: string[]) => void;
+  onQuestionsDiscarded?: (
+    chatId: string,
+    questionIds: string[],
+  ) => Result.Result<void, DatabaseError>;
   /**
    * タスクの会話で、タスクと環境の保存情報を参照情報にする（#186）。
    * 生成を始めるたびに、その時点で会話が属するタスクから読み直す。
@@ -690,7 +685,6 @@ export const createChatService = (deps: {
         recordChange,
         turn,
       }),
-      deps.chatTools?.({ chatId: params.chatId, recordChange }),
     ].filter((server) => server !== undefined);
     return servers.length === 0 ? undefined : Object.assign({}, ...servers);
   };
@@ -2181,10 +2175,13 @@ export const createChatService = (deps: {
         }),
       );
     }
-    deps.onQuestionsDiscarded?.(
+    // 戻せないままやり直すと、捨てた回答の登録で作業が始まりうるので、先に確かめる
+    const discarded = deps.onQuestionsDiscarded?.(
       chat.id,
       messages.slice(index).flatMap((m) => (m.role === "user" ? [m.id] : [])),
     );
+    if (discarded !== undefined && Result.isFailure(discarded))
+      return discarded;
     return Result.pipe(
       chats.deleteMessagesFrom(chat.id, target.seq),
       Result.andThen(() =>
@@ -2353,7 +2350,7 @@ export const createChatService = (deps: {
         }
         const original = messages[index]?.parts as ChatUIMessage["parts"];
         const before = senderOf(original);
-        const words = before?.by === "user" ? before.words : undefined;
+        const words = before?.by === "user" ? before.words : [];
         return restartFrom(chat, messages, index, {
           id: input.messageId,
           // 書き換えるのは本文だけ。画像と引用はそのまま
@@ -2362,7 +2359,8 @@ export const createChatService = (deps: {
             ...original.filter(
               (part) => part.type !== "text" && part.type !== SENDER_PART,
             ),
-            // 書き換えても AI が書いた文は残りうるので、利用者が書いた部分の記録は引き継ぐ（#1254）
+            // 書き換えても AI やルーティンが書いた文は残りうるので、利用者が書いた部分の記録を引き継ぐ。
+            // 利用者が送ったと分からない質問では、どの文も利用者が書いたものとみなさない（#1254）
             ...(words !== undefined && isSentByUser(input.parts)
               ? withSender(input.parts, { by: "user", words })
               : input.parts),

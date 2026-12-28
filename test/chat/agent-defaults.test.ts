@@ -9,17 +9,13 @@ import {
 import { createApprovalBroker } from "../../src/chat/approval-broker.ts";
 import type { AgentDefaults } from "../../src/chat/chat-defaults.ts";
 import { createChatService } from "../../src/chat/chat-service.ts";
-import { createQueueDispatcher } from "../../src/chat/queue-dispatcher.ts";
 import { RunnerRegistry } from "../../src/chat/runner-registry.ts";
 import { createChatRepository } from "../../src/db/chat-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { createPreferencesRepository } from "../../src/db/preferences-repository.ts";
-import { createQueueRepository } from "../../src/db/queue-repository.ts";
-import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { monetMcpServer } from "../../src/mcp/command.ts";
 import { router } from "../../src/router.ts";
 import { createRecommendationStarter } from "../../src/task/auto-start.ts";
-import { createManagerChatDefaults } from "../../src/task/task-events.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext, TEST_AGENTS } from "../helpers/context.ts";
 
@@ -254,153 +250,6 @@ describe("推奨アクションの自動実行（#483・#554）", () => {
   });
 });
 
-describe("タスク管理スレッドの AI とモデル（#391・#554）", () => {
-  const setup = () => {
-    const { db } = unwrap(openDatabase(":memory:"));
-    const chats = createChatRepository(db);
-    const tasks = createTaskRepository(db);
-    const preferences = createPreferencesRepository(db);
-    const task = unwrap(tasks.createTask({ name: "リリース" }));
-    const manager = unwrap(
-      chats.getOrCreateManagerChat({
-        taskId: task.id,
-        title: "タスク管理スレッド（リリース）",
-        cwd: "/work",
-      }),
-    );
-    unwrap(chats.updateChat(manager.id, { sessionId: "claude-session" }));
-    let agents = CODEX_READY;
-    const unavailable: string[] = [];
-    const apply = createManagerChatDefaults({
-      chats,
-      defaults: preferences.runDefaults,
-      resolve: (defaults) => resolveAgentDefaults(defaults, agents),
-      onUnavailable: (_chatId, reason) => unavailable.push(reason),
-    });
-    return {
-      db,
-      chats,
-      tasks,
-      preferences,
-      task,
-      manager,
-      apply,
-      unavailable,
-      setAgents: (next: AgentStatuses) => {
-        agents = next;
-      },
-    };
-  };
-
-  test("AI が変わったら新しいセッションで始め、同じ AI ならモデルだけ変える", () => {
-    const { chats, preferences, manager, apply } = setup();
-    unwrap(
-      preferences.saveAgentDefaults({
-        agent: "codex",
-        model: "gpt-6.2-astra",
-        effort: "medium",
-      }),
-    );
-    apply(manager.id);
-    let row = unwrap(chats.getChatRow(manager.id));
-    expect(row).toMatchObject({
-      agent: "codex",
-      model: "gpt-6.2-astra",
-      effort: "medium",
-      sessionId: null,
-      managesTaskId: manager.managesTaskId,
-    });
-    // Codex で回答したあと、同じ AI でモデルを変える（セッションは続ける）
-    unwrap(chats.updateChat(manager.id, { sessionId: "codex-thread" }));
-    unwrap(
-      preferences.saveAgentDefaults({
-        agent: "codex",
-        model: "gpt-6.2-sol",
-        effort: null,
-      }),
-    );
-    apply(manager.id);
-    row = unwrap(chats.getChatRow(manager.id));
-    expect(row).toMatchObject({
-      agent: "codex",
-      model: "gpt-6.2-sol",
-      effort: null,
-      sessionId: "codex-thread",
-    });
-  });
-
-  test("既定の AI が使えなければ、いまの AI とモデルのまま送り、理由を渡す。ふつうの会話は変えない", () => {
-    const { chats, preferences, manager, apply, unavailable, setAgents, task } =
-      setup();
-    unwrap(
-      preferences.saveAgentDefaults({
-        agent: "codex",
-        model: "gpt-6.2-astra",
-        effort: null,
-      }),
-    );
-    setAgents({
-      ...CODEX_READY,
-      codex: {
-        state: "unavailable",
-        reason: "Codex がありません。",
-        setup: [],
-      },
-    });
-    apply(manager.id);
-    expect(unwrap(chats.getChatRow(manager.id))).toMatchObject({
-      agent: "claude-code",
-      sessionId: "claude-session",
-    });
-    expect(unavailable[0]).toContain("Codex がありません。");
-
-    const normal = unwrap(
-      chats.createChat({ cwd: "/work", taskId: task.id, model: "opus" }),
-    );
-    setAgents(CODEX_READY);
-    apply(normal.id);
-    expect(unwrap(chats.getChatRow(normal.id))).toMatchObject({
-      agent: "claude-code",
-      model: "opus",
-    });
-  });
-
-  test("予約を送る直前に当て、送る会話で使う", () => {
-    const { db, chats, preferences, manager, apply } = setup();
-    const queue = createQueueRepository(db);
-    unwrap(
-      preferences.saveAgentDefaults({
-        agent: "codex",
-        model: "gpt-6.2-astra",
-        effort: null,
-      }),
-    );
-    unwrap(
-      queue.add({
-        id: "event-1",
-        chatId: manager.id,
-        parts: [{ type: "text", text: "イベント" }],
-      }),
-    );
-    const sent: { agent: string; model: string }[] = [];
-    const dispatcher = createQueueDispatcher({
-      queue,
-      registry: { get: () => undefined },
-      chatService: {
-        send: (input) => {
-          const row = unwrap(chats.getChatRow(input.chatId));
-          sent.push({ agent: row.agent, model: row.model });
-          return Result.succeed({}) as never;
-        },
-        stop: () => false,
-      },
-      beforeSend: apply,
-    });
-    expect(dispatcher.dispatch(manager.id)).toBe(true);
-    expect(sent).toEqual([{ agent: "codex", model: "gpt-6.2-astra" }]);
-  });
-});
-
 describe("Codex・Copilot に渡す monet mcp（#554）", () => {
   test("開発時はスクリプトを付け、単一の実行ファイルでは mcp だけを渡す", () => {
     expect(
@@ -590,37 +439,6 @@ describe("Codex Fast モードの既定値と会話への保存", () => {
       fastMode: true,
     });
     expect(switchedToCodex.fastMode).toBe(true);
-  });
-
-  test("タスク管理スレッドの既定同期で fastMode の変更を反映する", () => {
-    const { db } = unwrap(openDatabase(":memory:"));
-    const chats = createChatRepository(db);
-    const tasks = createTaskRepository(db);
-    const task = unwrap(tasks.createTask({ name: "T" }));
-    const manager = unwrap(
-      chats.createChat({
-        taskId: task.id,
-        cwd: "/tmp",
-        agent: "codex",
-        model: "gpt-6.2-astra",
-        managesTaskId: task.id,
-      }),
-    );
-    expect(manager.fastMode).toBe(false);
-
-    const apply = createManagerChatDefaults({
-      chats,
-      defaults: () =>
-        Result.succeed({
-          agent: "codex",
-          model: "gpt-6.2-astra",
-          effort: null,
-          fastMode: true,
-        }),
-      resolve: (d) => resolveAgentDefaults(d, CODEX_WITH_FAST),
-    });
-    apply(manager.id);
-    expect(unwrap(chats.getChatRow(manager.id)).fastMode).toBe(true);
   });
 
   test("Codex の会話で送信ごとに fastMode を切り替えると DB に保存され providerOptions に渡る", async () => {

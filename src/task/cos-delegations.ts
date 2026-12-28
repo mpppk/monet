@@ -93,6 +93,8 @@ export type Proposal = ProposalContent & {
   createdTaskId?: string;
   /** CoS が確認なしで開始を登録した根拠（#1254）。書き換え・手動の開始・利用者による登録で外す。 */
   start?: { quote: string; questionId: string };
+  /** CoS が登録した開始を利用者が取り消した質問。その質問への回答では、どの作業も登録し直さない。 */
+  startCancelled?: string;
   /** CoS が登録した開始を、始まる前に確認待ちへ戻した理由。 */
   startHeld?: string;
   /** 送信したあとで、依頼を登録した回答が再生成・編集でやり直された。 */
@@ -108,6 +110,7 @@ const contentOf = ({
   createdTaskId: _createdTaskId,
   start: _start,
   startHeld: _startHeld,
+  startCancelled: _startCancelled,
   superseded: _superseded,
   ...content
 }: Proposal): ProposalContent => content;
@@ -653,6 +656,9 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         ? { selectedWorktree }
         : {}),
       ...(createdTaskId ? { createdTaskId } : {}),
+      ...(row.proposal.startCancelled
+        ? { startCancelled: row.proposal.startCancelled }
+        : {}),
       ...(row.proposal.workspace ? { workspace: row.proposal.workspace } : {}),
       revision: {
         number: revisionOf(row.proposal) + 1,
@@ -686,14 +692,17 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
     if (row.error)
       return "前の開始に失敗しています。利用者が理由を確かめてから再試行します";
     const questionId = turn?.questionId;
-    if (row.proposal.start?.questionId === questionId)
-      return "登録した開始を利用者が取り消しました";
-    const others = db
-      .select()
-      .from(jobs)
-      .where(eq(jobs.sourceId, sourceId))
-      .all()
-      .filter(({ id }) => id !== row.id);
+    const all = db.select().from(jobs).where(eq(jobs.sourceId, sourceId)).all();
+    if (all.some(({ proposal }) => proposal.startCancelled === questionId))
+      return "この回答で登録した開始を、利用者が取り消しました";
+    const others = all.filter(({ id }) => id !== row.id);
+    const same = others.find(
+      (other) =>
+        (other.chatId || !other.dismissed) &&
+        isDeepStrictEqual(contentOf(other.proposal), contentOf(row.proposal)),
+    );
+    if (same)
+      return `同じ内容の提案が${same.chatId ? "送信済みです" : "すでにあります"}（proposal_id: ${same.id}）`;
     // 質問のやり直しで文面が変わると、同じ作業かを内容では見分けられない
     if (
       others.some(
@@ -1051,6 +1060,10 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
             and(eq(jobs.sourceId, sourceId), eq(jobs.questionId, question.id)),
           )
           .all()
+          .concat(
+            // 前の質問で提案して確認を待っている作業を頼まれたら、それを始める（#1254）
+            start_quote === undefined ? [] : openJobs(env),
+          )
           .find((row) => isDeepStrictEqual(contentOf(row.proposal), p));
         if (same?.dismissed && !same.chatId)
           return same.proposal.withdrawn
@@ -1238,6 +1251,10 @@ const recordOutcome = (
     );
 };
 
+/** 利用者が、CoS の登録した開始を取り消した提案。 */
+export const cancelStart = ({ start, ...proposal }: Proposal): Proposal =>
+  start ? { ...proposal, startCancelled: start.questionId } : proposal;
+
 /** CoS が登録した開始を、始まる前に確認待ちへ戻す（#1254）。書き込みのトランザクションの中で呼ぶ。 */
 export const holdStart = (db: Db, id: string, reason: string, note = true) => {
   const row = db.select().from(jobs).where(eq(jobs.id, id)).get();
@@ -1265,8 +1282,7 @@ export const discardAnswers = (
   sourceId: string,
   questionIds: readonly string[],
 ) => {
-  if (!sourceId || !questionIds.length) return;
-  const result = Result.try({
+  return Result.try({
     try: () =>
       db.transaction(
         (tx) => {
@@ -1301,8 +1317,6 @@ export const discardAnswers = (
       ),
     catch: (cause) => new DatabaseError({ cause }),
   });
-  if (Result.isFailure(result))
-    console.warn("やり直す回答の開始の登録を戻せませんでした:", result.error);
 };
 
 const isWithdrawn = and(
@@ -1513,7 +1527,10 @@ export const createCosDelegations = (
           if (dismiss && row.chatId)
             return { error: "すでに送信済みのため、見送りにしませんでした。" };
           if (dismiss) {
-            tx.update(jobs).set({ dismissed: true }).where(where).run();
+            tx.update(jobs)
+              .set({ dismissed: true, proposal: cancelStart(row.proposal) })
+              .where(where)
+              .run();
             recordOutcome(tx, row, row.taskId, { kind: "dismissed" }, false);
             return { error: null };
           }

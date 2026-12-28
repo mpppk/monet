@@ -24,6 +24,7 @@ import {
   saveAuto,
 } from "./cos-auto-entries.ts";
 import {
+  cancelStart,
   type createCosDelegations,
   holdStart,
   revisionOf,
@@ -100,14 +101,30 @@ export function createCosAuto(
       ? "登録した回答が最後まで終わらなかったため"
       : null;
   }
-  function holdCancelled(env: string) {
+  /** 起動したときに呼ぶ。前のサーバが落ちて途中で終わった回答は、もう続かない。 */
+  function recover() {
+    for (const { key } of db
+      .select({ key: appState.key })
+      .from(appState)
+      .where(like(appState.key, `${AUTO_KEY_PREFIX}%`))
+      .all())
+      holdCancelled(key.slice(AUTO_KEY_PREFIX.length), true);
+  }
+  function holdCancelled(env: string, restarted = false) {
     db.transaction(
       (tx) => {
         const { entries, start } = readAuto(tx, env);
         if (!entries.length) return;
         for (const row of pending(env)) {
           if (!entries.some((e) => e.id === row.id)) continue;
-          const reason = cancelled(row, start);
+          const reason =
+            cancelled(row, start) ??
+            (restarted &&
+            row.proposal.start &&
+            answerStateOf(db, row.sourceId, row.proposal.start.questionId) ===
+              "answering"
+              ? "登録した回答が最後まで終わらなかったため"
+              : null);
           if (reason) holdStart(tx, row.id, reason);
         }
       },
@@ -150,6 +167,20 @@ export function createCosAuto(
         value.entries = value.entries.filter((e) =>
           rows.some((j) => j.id === e.id),
         );
+        // CoS が登録した開始を利用者が取り消したら、同じ回答で登録し直させない（#1254）
+        for (const row of rows)
+          if (
+            row.proposal.start &&
+            (change.kind === "stop" ||
+              (change.kind === "remove" &&
+                change.requestId === row.id &&
+                row.sourceId === source)) &&
+            value.entries.some((e) => e.id === row.id)
+          )
+            tx.update(jobs)
+              .set({ proposal: cancelStart(row.proposal) })
+              .where(eq(jobs.id, row.id))
+              .run();
         if (change.kind === "stop") value.entries = [];
         else {
           if (change.kind === "add") {
@@ -438,5 +469,5 @@ export function createCosAuto(
       creating.delete(id);
     }
   }
-  return { configure, settings, saveSettings, status, poll };
+  return { configure, settings, saveSettings, status, poll, recover };
 }

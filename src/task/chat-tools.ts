@@ -903,7 +903,7 @@ export const createTaskToolServers =
   (scope: {
     /** 会話が属するタスク。属さない会話では null（一覧・作成・読むツールと、スレッドを移すツールを渡す）。 */
     taskId: string | null;
-    /** 会話の id（その会話のツールからの更新として、タスクの更新イベントに載せる。#313）。 */
+    /** 会話の id（その会話のツールからの更新として、会話への記録に使う。#1243）。 */
     chatId?: string;
     recordChange?: RecordTaskChange;
     /** この回答を始めた質問（CoS の変更系のツールを使えるかを決める。#1237）。 */
