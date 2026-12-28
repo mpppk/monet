@@ -131,8 +131,13 @@ describe("startServer", () => {
       scope: "/",
       display: "standalone",
     });
-    for (const size of [192, 512]) {
-      const icon = await fetch(new URL(`/pwa/icon-${size}.png`, s.url));
+    for (const [path, size] of [
+      ["/pwa/favicon-32.png", 32],
+      ["/pwa/apple-touch-icon.png", 180],
+      ["/pwa/icon-192.png", 192],
+      ["/pwa/icon-512.png", 512],
+    ] as const) {
+      const icon = await fetch(new URL(path, s.url));
       expect(icon.headers.get("content-type")).toBe("image/png");
       const bytes = new DataView(await icon.arrayBuffer());
       expect(bytes.getUint32(0)).toBe(0x89504e47);

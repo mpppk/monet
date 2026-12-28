@@ -19,6 +19,7 @@
         <key>CFBundleURLSchemes</key><array><string>monet</string></array>
     </dict></array>
     <key>CFBundleName</key><string>monet</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>NSAppTransportSecurity</key>
