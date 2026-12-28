@@ -5084,6 +5084,14 @@ export const router = {
       }),
   },
   usage: {
+    tools: base
+      .input(z.object({ since: z.number().int().nonnegative() }))
+      .handler(({ context, input }) =>
+        unwrapForOrpc(
+          context.usage.toolUsage(new Date(input.since)),
+          ERROR_CODES,
+        ),
+      ),
     /** since 以降の使用量を、処理の種類・モデルごとに集計する（#489）。 */
     summary: base
       .input(z.object({ since: z.number().int().nonnegative() }))

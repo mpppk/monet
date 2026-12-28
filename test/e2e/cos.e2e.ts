@@ -1083,6 +1083,8 @@ test("CoSが書き換えた提案は、古い画面からの開始・まとめ�
   await auth.getByRole("button", { name: "開始", exact: true }).click();
   await expect.poll(sentCount).toBe(2);
   await expect(alert).toHaveCount(0);
+  // 一覧のポーリングが受け取った応答を読み終えてからページを閉じる。
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("自動委任で待機中の提案を書き換え・取り下げると解除し、元に戻しても自動では始めない（#1230）", async ({
