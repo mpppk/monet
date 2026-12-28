@@ -790,3 +790,49 @@ test("前の担当と同じ pid が使われていても、引き継いだとき
   s.approvals.denyAll(s.worker);
   await s.idle(s.worker);
 });
+
+test("担当の後始末に失敗しても報告し、その間に生成中の報告は途切れたとみなさない", async () => {
+  const s = setup();
+  const second = unwrap(
+    s.chats.createChat({ taskId: s.task.id, cwd: "/tmp" }),
+  ).id;
+  s.ask("一つ目");
+  await s.idle(s.worker);
+  s.claude.hold = true;
+  s.cosEvents.poll();
+  const inflight = s.state()?.inflight ?? null;
+  expect(inflight).not.toBeNull();
+  // 二つ目の担当は答え終えたが、終わったことを保存できなかった
+  unwrap(
+    s.chats.saveMessage(second, {
+      id: "二つ目",
+      role: "user",
+      parts: withSender([{ type: "text", text: "調べて" }], {
+        by: "cos",
+        chatId: s.cos,
+      }),
+    }),
+  );
+  unwrap(
+    s.chats.saveMessage(second, {
+      id: "二つ目の回答",
+      role: "assistant",
+      parts: [{ type: "text", text: "済み" }],
+    }),
+  );
+  changeCosEvents(s.db, s.env, (state) => {
+    state.watching[second] = { questionId: "二つ目", approvals: [] };
+  });
+  for (let i = 0; i < 4; i++) s.cosEvents.poll();
+  expect(s.state()).toMatchObject({
+    inflight,
+    watching: {},
+    pending: [{ kind: "finished", chatId: second }],
+  });
+  s.claude.hold = false;
+  await s.idle(s.cos);
+  s.cosEvents.poll();
+  await s.idle(s.cos);
+  s.cosEvents.poll();
+  expect(s.reports()).toHaveLength(2);
+});

@@ -63,11 +63,11 @@ const BEAT_POLLS = 30;
 /** この回数続けて確認しても書き残しが変わらなければ、担当のサーバはもう無いとみなす（pid の使い回し対策）。 */
 const OWNER_LOST_POLLS = 4 * BEAT_POLLS;
 
-/** この回数続けて、答えていないのに報告中のままなら、後始末に失敗したとみなして片付ける。 */
-const STUCK_REPORT_POLLS = 3;
+/** この回数続けて、答えていないのに報告中・見守り中のままなら、後始末に失敗したとみなして片付ける。 */
+const STUCK_POLLS = 3;
 /**
  * 会話の状態だけが生成中のまま残ったとみなす回数（約 10 分）。別の monet が答えていることもあり、
- * ここからは見分けられないので、長めに待つ。
+ * ここからは見分けられないので、長めに待つ。承認待ちは、利用者を待っていることがあるので割り込まない。
  */
 const STUCK_STATUS_POLLS = 600;
 
@@ -525,7 +525,8 @@ export const createCosEvents = (deps: {
       // 同じ DB で動く別の monet が答えているか、強制終了で状態だけが残っている
       const polls = (blocked.get(env) ?? 0) + 1;
       blocked.set(env, polls);
-      if (polls < STUCK_STATUS_POLLS) return;
+      if (cos.status === "awaiting_approval" || polls < STUCK_STATUS_POLLS)
+        return;
       db.update(chats)
         .set({ status: "idle" })
         .where(eq(chats.id, cos.id))
@@ -563,12 +564,17 @@ export const createCosEvents = (deps: {
   const poll = () => {
     if (closing || !guard(owns)) return;
     for (const { env, state } of guard(() => listCosEventStates(db)) ?? []) {
-      if (state.inflight === null || registry.get(cosChatId(env)) !== undefined)
-        unfinished.delete(env);
+      const left =
+        (state.inflight !== null &&
+          registry.get(cosChatId(env)) === undefined) ||
+        Object.keys(state.watching).some(
+          (chatId) => registry.get(chatId) === undefined,
+        );
+      if (!left) unfinished.delete(env);
       else {
         const polls = (unfinished.get(env) ?? 0) + 1;
         unfinished.set(env, polls);
-        if (polls >= STUCK_REPORT_POLLS && guard(() => settle(env)))
+        if (polls >= STUCK_POLLS && guard(() => settle(env)))
           unfinished.delete(env);
       }
       if (state.pending.length > 0) guard(() => deliver(env));
@@ -612,13 +618,18 @@ export const createCosEvents = (deps: {
           ),
         )
         .run();
-    state.inflight = null;
+    // 今このサーバで報告を生成している
+    const reporting =
+      inflight !== null &&
+      registry.get(cosChatId(env)) !== undefined &&
+      lastQuestion(cosChatId(env), tx)?.id === inflight.messageId;
+    if (!reporting) state.inflight = null;
     state.watching = Object.fromEntries(
       Object.entries(watching).filter(
         ([chatId]) => registry.get(chatId) !== undefined,
       ),
     );
-    if (inflight !== null) {
+    if (inflight !== null && !reporting) {
       const outcome = outcomeOf(inflight.messageId);
       if (!outcome.sent || outcome.kind === "interrupted")
         for (const event of inflight.events) {
