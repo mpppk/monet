@@ -23,7 +23,7 @@ jobs:
   package:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.sha }}
       - uses: oven-sh/setup-bun@v2
@@ -65,7 +65,7 @@ jobs:
           curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:41423/auth-mode | grep '"tokenRequired":true'
           test -s "$MONET_DB"
           kill -0 "$app"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app-darwin-arm64
           path: dist/monet-app-darwin-arm64.zip

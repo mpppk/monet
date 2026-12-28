@@ -25,7 +25,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
       - uses: oven-sh/setup-bun@v2
@@ -35,7 +35,7 @@ jobs:
       - run: bun scripts/chrome-package.ts "$TAG"
       - run: bunx playwright install --with-deps chromium
       - run: bun scripts/chrome-smoke.ts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chrome
           path: dist/monet-chrome*.zip
@@ -147,14 +147,14 @@ jobs:
       group: monet-chrome-store
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: chrome
           path: dist
