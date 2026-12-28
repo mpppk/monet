@@ -223,6 +223,35 @@ test("アーカイブ・削除した担当は委任先の一覧から外れる�
   expect(service.list(id)).toEqual([]);
 });
 
+test("送信済みの依頼は見送りにできず、タスクの状態を返して追跡を続ける（#1224）", async () => {
+  const { db, tools, id, task, target, service } = setup();
+  await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
+  await tools.propose({ ...proposal, title: "未送信", new_task: "新規" });
+  const find = (title: string) =>
+    service.list(id).find((row) => row.proposal.title === title);
+  const sent = find("認証調査");
+  const unsent = find("未送信");
+  if (!sent || !unsent) throw Error();
+  expect(unsent.taskStatus).toBeNull();
+  expect(service.act(id, sent.id, false).error).toBeNull();
+  // 送信前の一覧を表示したままの画面から、✕を押した場合
+  expect(service.act(id, sent.id, true).error).toContain("送信済み");
+  expect(service.act(id, unsent.id, true).error).toBeNull();
+  expect(find("未送信")).toBeUndefined();
+  for (const status of ["done", "in_progress"] as const) {
+    db.update(taskTable).set({ status }).where(eq(taskTable.id, task.id)).run();
+    // 完了した依頼も一覧と cos_tasks には残す。欄から外すのは画面側で行う
+    expect(find("認証調査")).toMatchObject({
+      chatId: target.id,
+      taskStatus: status,
+    });
+    const detail = await tools.inspect({ task_id: task.id });
+    expect(
+      JSON.parse(detail.content[0]?.text ?? "{}").delegations,
+    ).toMatchObject([{ title: "認証調査", state: "送信済み" }]);
+  }
+});
+
 async function automatic() {
   const ctx = setup();
   const { db, tools, task, target, id, preferences, service } = ctx;
@@ -518,7 +547,7 @@ test("手動の開始をCoSの会話に一度だけ記録し、未読・生成�
   expect(context[0]).toContain("利用者の画面操作");
   addMessage(db, id, "user", "次は？");
   expect(pendingContext(history(db, id))).toEqual([]);
-  // 開始済みの依頼を一覧から隠しても、見送りとは記録しない
+  // 開始済みの依頼の見送りは断り、見送りとは記録しない
   service.act(id, row.id, true);
   expect(entriesOf(db, id)).toHaveLength(1);
 });
