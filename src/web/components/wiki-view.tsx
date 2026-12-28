@@ -11,7 +11,15 @@ import {
   Star,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { ChatDto, WikiPageDto, WikiVersionDto } from "../../router.ts";
@@ -33,6 +41,7 @@ import type { NoteGraphColumn } from "../lib/note-path-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { MIN_SIDE_PANEL_WIDTH } from "../lib/side-panel-width.ts";
 import { useSideQuoteNavigation } from "../lib/side-quote-navigation.ts";
+import { useReportSideChats } from "../lib/use-report-side-chats.ts";
 import { cn } from "../lib/utils.ts";
 import {
   openedWikiChatId,
@@ -334,6 +343,7 @@ export const WikiView = ({
   onChangeTask,
   liveChatById,
   onConversationChange,
+  onSideChatsChange,
   relatedLinkPatterns,
   onNavigate,
   onOpenChat,
@@ -386,6 +396,8 @@ export const WikiView = ({
   onChangeTask?: ChatViewProps["onChangeTask"];
   liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
   onConversationChange?: ((chat: ChatDto) => void) | undefined;
+  /** サイドチャットで開いている会話が変わったとき（左ペインの印。#1246）。 */
+  onSideChatsChange?: Dispatch<SetStateAction<string[]>> | undefined;
   relatedLinkPatterns?: readonly string[] | undefined;
   onNavigate: (
     pageId: string | undefined,
@@ -789,6 +801,16 @@ export const WikiView = ({
     onChatChange(selectedChatId);
     return () => onChatChange(undefined);
   }, [onChatChange, selectedChatId, activeWorkspace]);
+  useReportSideChats(
+    stack.columns.flatMap((column) => {
+      const id =
+        column.kind === "chat"
+          ? (column.conversationId ?? column.chatId)
+          : undefined;
+      return id === undefined ? [] : [id];
+    }),
+    onSideChatsChange,
+  );
 
   const currentConversationId = openedIdFor(pageId);
   const chatById = (id: string) => wikiConversationFromGroups(graphGroups, id);

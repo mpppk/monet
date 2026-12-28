@@ -13,7 +13,15 @@ import {
   RotateCw,
   SlidersHorizontal,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { NoteRefData, WikiPageQuote } from "../../chat/quote.ts";
 import type { ChatDto, TaskDto } from "../../router.ts";
 import { useColumnData } from "../lib/column-memory.ts";
@@ -36,6 +44,7 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { useSideQuoteNavigation } from "../lib/side-quote-navigation.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { unreadBranchOf } from "../lib/unread.ts";
+import { useReportSideChats } from "../lib/use-report-side-chats.ts";
 import {
   openedWikiChatId,
   wikiChatIdentity,
@@ -98,6 +107,7 @@ export const TaskOverview = ({
   onChangeTask,
   liveChatById,
   onConversationChange,
+  onSideChatsChange,
   onChatActivity,
   onOpenWiki,
   onOpenEnvironmentWiki,
@@ -144,6 +154,8 @@ export const TaskOverview = ({
   onChangeTask?: ChatViewProps["onChangeTask"];
   liveChatById?: ((id: string | undefined) => ChatDto | undefined) | undefined;
   onConversationChange?: ((chat: ChatDto) => void) | undefined;
+  /** サイドチャットで開いている会話が変わったとき（左ペインの印。#1246）。 */
+  onSideChatsChange?: Dispatch<SetStateAction<string[]>> | undefined;
   onChatActivity?: (() => void) | undefined;
   onOpenWiki: () => void;
   /** 両方の Wiki を併用しているときに、環境の Wiki を開く（#550）。 */
@@ -235,6 +247,16 @@ export const TaskOverview = ({
       }
     },
     [stack.open, setPaneSources],
+  );
+  useReportSideChats(
+    stack.columns.flatMap((column) => {
+      const id =
+        column.kind === "chat"
+          ? (column.conversationId ?? column.chatId)
+          : undefined;
+      return id === undefined ? [] : [id];
+    }),
+    onSideChatsChange,
   );
   const askInSideChat = (
     source: SideNoteSource,

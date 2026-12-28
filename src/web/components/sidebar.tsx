@@ -22,6 +22,7 @@ import {
   MessagesSquare,
   Network,
   PackagePlus,
+  PanelRight,
   Pencil,
   Pin,
   PinOff,
@@ -60,6 +61,12 @@ import type {
 import type { SearchFilters } from "../../search/filters.ts";
 import { formatStartTime } from "../lib/date-time.ts";
 import { activeBranchesOf, type ChatGroup, groupChats } from "../lib/groups.ts";
+import {
+  openRowNote,
+  SIDE_CHAT_TASK_NOTE,
+  SIDE_CHAT_THREAD_NOTE,
+  sideChatGroupIds,
+} from "../lib/open-row-mark.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { registerSavedFilterSwitch } from "../lib/saved-filter-switch.ts";
 import { TagsContext } from "../lib/tags.ts";
@@ -168,9 +175,48 @@ const latestPromptCache = (
   return latest;
 };
 
+/** 行の名前のツールチップ。省略した名前と、行の説明（#1246）を 1 つにまとめる。 */
+const RowTooltip = ({
+  label,
+  note,
+}: {
+  label: string | undefined;
+  note: string | undefined;
+}) => (
+  <>
+    {label}
+    {note !== undefined && (
+      <span
+        className={cn(
+          "block",
+          label !== undefined && "mt-1 text-muted-foreground text-xs",
+        )}
+      >
+        {note}
+      </span>
+    )}
+  </>
+);
+
+/**
+ * サイドチャットで開いている印（#1246）。行の名前に混ざらないよう読み上げからは隠し、
+ * 同じ説明を行のボタンの説明（aria-describedby）とツールチップで伝える。
+ */
+const SideChatMark = () => (
+  <span
+    aria-hidden
+    data-side-chat-mark
+    className="flex shrink-0 items-center text-muted-foreground"
+  >
+    <PanelRight className="size-3.5" />
+  </span>
+);
+
 const ChatItem = ({
   chat,
   selected,
+  side = false,
+  note,
   onSelect,
   onRename,
   onDelete,
@@ -192,12 +238,17 @@ const ChatItem = ({
   /** スレッド内の会話の数（2 以上なら表示する）。 */
   branchCount?: number;
   selected: boolean;
+  /** サイドチャットだけで開いているか（#1246）。 */
+  side?: boolean;
+  /** サイドチャットの印と、開いている間だけ表示している理由の説明（#1246）。 */
+  note?: string | undefined;
   onSelect: () => void;
   onRename: (title: string) => Promise<void>;
   onDelete: () => void;
 }) => {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(chat.title);
+  const noteId = useId();
   const labelRef = useRef<HTMLSpanElement>(null);
   const [truncated, setTruncated] = useState(false);
   const label = chat.title === "" ? "新しいスレッド" : chat.title;
@@ -254,8 +305,16 @@ const ChatItem = ({
       className={cn(
         "group relative flex items-center gap-1 rounded-md px-2 py-1.5 text-sm hover:bg-sidebar-accent",
         selected && "bg-sidebar-accent font-medium",
+        side &&
+          "bg-sidebar-accent/60 after:pointer-events-none after:absolute after:inset-y-1 after:left-0 after:w-0.5 after:rounded-full after:bg-sidebar-foreground/40 after:content-['']",
       )}
+      data-side-chat={side || undefined}
     >
+      {note !== undefined && (
+        <span id={noteId} hidden>
+          {note}
+        </span>
+      )}
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center text-left before:absolute before:inset-0 before:rounded-md before:content-['']"
@@ -269,6 +328,7 @@ const ChatItem = ({
           onSelect();
         }}
         aria-current={selected ? "page" : undefined}
+        aria-describedby={note === undefined ? undefined : noteId}
       >
         <span className="relative flex min-w-0 flex-1 items-center gap-2">
           {chat.wikiPageId !== null && (
@@ -281,16 +341,19 @@ const ChatItem = ({
           )}
           <Tooltip
             asChild
-            enabled={truncated}
+            enabled={truncated || note !== undefined}
             describeTrigger={false}
             interactive={false}
             triggerContent={
-              <span ref={labelRef} className="truncate">
-                {label}
+              <span className="flex min-w-0 items-center gap-2">
+                <span ref={labelRef} className="truncate">
+                  {label}
+                </span>
+                {side && <SideChatMark />}
               </span>
             }
           >
-            {label}
+            <RowTooltip label={truncated ? label : undefined} note={note} />
           </Tooltip>
           {branchCount > 1 && (
             <span
@@ -458,6 +521,8 @@ const TreeRow = ({
   badge,
   trailing,
   selected = false,
+  side = false,
+  note,
   actions,
 }: {
   level: number;
@@ -472,8 +537,13 @@ const TreeRow = ({
   badge?: ReactNode;
   trailing?: ReactNode;
   selected?: boolean;
+  /** サイドチャットの印を出すか（隠れたスレッドを開いているとき。#1246）。 */
+  side?: boolean;
+  /** 行の説明（開いている間だけ表示している理由など。#1246）。 */
+  note?: string | undefined;
   actions?: ReactNode;
 }) => {
+  const noteId = useId();
   const labelRef = useRef<HTMLSpanElement>(null);
   const [truncated, setTruncated] = useState(false);
   const checkTruncated = () => {
@@ -497,19 +567,22 @@ const TreeRow = ({
       {prefix}
       <Tooltip
         asChild
-        enabled={truncated}
+        enabled={truncated || note !== undefined}
         describeTrigger={false}
         interactive={false}
         triggerContent={
-          <span
-            ref={labelRef}
-            className={cn("truncate", selected && "font-medium")}
-          >
-            {label}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              ref={labelRef}
+              className={cn("truncate", selected && "font-medium")}
+            >
+              {label}
+            </span>
+            {side && <SideChatMark />}
           </span>
         }
       >
-        {label}
+        <RowTooltip label={truncated ? label : undefined} note={note} />
       </Tooltip>
       {badge}
     </>
@@ -522,6 +595,11 @@ const TreeRow = ({
       )}
       style={{ paddingLeft: `${0.25 + level * 0.75}rem` }}
     >
+      {note !== undefined && (
+        <span id={noteId} hidden>
+          {note}
+        </span>
+      )}
       {onOpen === undefined ? (
         <button
           type="button"
@@ -560,6 +638,7 @@ const TreeRow = ({
             type="button"
             className="flex min-w-0 flex-1 items-center text-left before:absolute before:inset-0 before:rounded-md before:content-['']"
             aria-current={selected ? "page" : undefined}
+            aria-describedby={note === undefined ? undefined : noteId}
             onMouseEnter={checkTruncated}
             onMouseLeave={() => setTruncated(false)}
             onClick={() => {
@@ -618,6 +697,7 @@ export const Sidebar = ({
   taskId,
   selectedId,
   openChatIds,
+  sideChatIds = [],
   openTaskId,
   openWikiTaskId,
   openEnvironmentWikiId,
@@ -696,6 +776,8 @@ export const Sidebar = ({
   selectedId: string | undefined;
   /** いま開いている会話（メインとサイドチャット。絞り込みで離れるまで残すのに使う。#466）。 */
   openChatIds?: readonly string[] | undefined;
+  /** サイドチャットで開いている会話。行に印を付けるだけで、残す行の判定には使わない（#1246）。 */
+  sideChatIds?: readonly string[] | undefined;
   /** メインに概要を出しているタスク。 */
   openTaskId: string | undefined;
   /** メインに Wiki を出しているタスク（その環境の行を強調する）。 */
@@ -1107,6 +1189,7 @@ export const Sidebar = ({
     openGroupIds,
     matchedGroupIds,
   );
+  const sideGroupIds = sideChatGroupIds(groups, sideChatIds, selectedId);
   const openTaskIds = new Set([
     ...(openTaskId === undefined ? [] : [openTaskId]),
     ...groups.flatMap((group) =>
@@ -1405,11 +1488,6 @@ export const Sidebar = ({
           <li
             key={groupId}
             style={{ paddingLeft: threadIndent(level) }}
-            title={
-              retainedGroupIds.has(groupId)
-                ? "現在開いているため表示"
-                : undefined
-            }
             data-filter-selection-exception={
               retainedGroupIds.has(groupId) || undefined
             }
@@ -1421,6 +1499,18 @@ export const Sidebar = ({
               now={now}
               unread={branches.some((chat) => unreadChatIds.has(chat.id))}
               selected={branches.some((chat) => chat.id === selectedId)}
+              side={sideGroupIds.has(groupId)}
+              note={openRowNote({
+                side: sideGroupIds.has(groupId)
+                  ? SIDE_CHAT_THREAD_NOTE
+                  : undefined,
+                // 条件が無くても一覧に出ないのは、アーカイブ済みのスレッドだけ
+                exception: !retainedGroupIds.has(groupId)
+                  ? undefined
+                  : filtering
+                    ? "filter"
+                    : "archived",
+              })}
               onSelect={() => onSelect(primary.id)}
               onRename={(title) => onRename(primary.id, title)}
               onDelete={() => setDeleting(primary)}
@@ -1504,6 +1594,17 @@ export const Sidebar = ({
           (chat) => chat.status === "running",
         ),
       );
+    // 畳んでいて、サイドチャットで開いているスレッドの行が見えない間は、タスクの行に印を出す（#1246）
+    const sideWhileCollapsed =
+      !open && threads.some((group) => sideGroupIds.has(group.groupId));
+    const note = openRowNote({
+      side: sideWhileCollapsed ? SIDE_CHAT_TASK_NOTE : undefined,
+      exception: matchedTaskIds.has(item.id)
+        ? undefined
+        : item.archivedAt !== null
+          ? "archived"
+          : "filter",
+    });
     // まだ見ていない回答のあるスレッドがあれば、タスクの行にも印を出す（絞り込みで隠れたスレッドも数える）
     const unread = groups.some(
       (group) =>
@@ -1606,9 +1707,6 @@ export const Sidebar = ({
       <li
         key={item.id}
         data-task-id={item.id}
-        title={
-          !matchedTaskIds.has(item.id) ? "現在開いているため表示" : undefined
-        }
         data-filter-selection-exception={
           !matchedTaskIds.has(item.id) || undefined
         }
@@ -1640,6 +1738,8 @@ export const Sidebar = ({
           {...(startTime !== undefined ? { prefix: startTime } : {})}
           label={item.name}
           selected={openTaskId === item.id}
+          side={sideWhileCollapsed}
+          note={note}
           {...(badges.length > 0 ? { badge: badges } : {})}
           trailing={
             cache === undefined ? undefined : (
