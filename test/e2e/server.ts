@@ -43,7 +43,10 @@ import {
 import type { TranscriptEntry } from "../../src/claude/sessions.ts";
 import { createCosAuto } from "../../src/task/cos-auto.ts";
 import { createCosDelegations } from "../../src/task/cos-delegations.ts";
-import { createCosToolGate } from "../../src/task/cos-tools.ts";
+import {
+  createCosMessageHold,
+  createCosToolGate,
+} from "../../src/task/cos-tools.ts";
 import { createReplyInbox } from "../../src/task/reply-inbox.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 
@@ -620,6 +623,7 @@ const autoCompaction = createAutoCompactionScheduler({
 });
 refreshTaskCompaction = autoCompaction.refreshTask;
 queueDispatcher = createQueueDispatcher({
+  hold: createCosMessageHold(opened.value.db),
   queue,
   registry,
   chatService,

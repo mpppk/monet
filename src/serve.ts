@@ -157,7 +157,7 @@ import {
 } from "./task/chat-tools.ts";
 import { createCosAuto } from "./task/cos-auto.ts";
 import { createCosDelegations } from "./task/cos-delegations.ts";
-import { createCosToolGate } from "./task/cos-tools.ts";
+import { createCosMessageHold, createCosToolGate } from "./task/cos-tools.ts";
 import {
   createLinkLabeler,
   fetchPageTitle,
@@ -1273,6 +1273,7 @@ export const serve = async (config: RuntimeConfig): Promise<void> => {
         onUnlabeledLink: (link) => void labelLink(link),
       });
       queueDispatcher = createQueueDispatcher({
+        hold: createCosMessageHold(db),
         queue,
         registry,
         chatService,

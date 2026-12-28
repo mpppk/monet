@@ -43,7 +43,10 @@ import {
   createChatRecommendationService,
 } from "../../src/task/chat-recommendations.ts";
 import { createTaskToolServers } from "../../src/task/chat-tools.ts";
-import { createCosToolGate } from "../../src/task/cos-tools.ts";
+import {
+  createCosMessageHold,
+  createCosToolGate,
+} from "../../src/task/cos-tools.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
 import { createTaskManagerToolServers } from "../../src/task/manager-tools.ts";
 import {
@@ -354,7 +357,12 @@ export const createTestContext = (
           },
         }),
   });
-  queueDispatcher = createQueueDispatcher({ queue, registry, chatService });
+  queueDispatcher = createQueueDispatcher({
+    queue,
+    registry,
+    chatService,
+    hold: createCosMessageHold(opened.value.db),
+  });
   dispatchTaskEvents = (chatId) => queueDispatcher?.dispatch(chatId);
   const taskEvents = createTaskEventService({
     settings: taskEventSettings,

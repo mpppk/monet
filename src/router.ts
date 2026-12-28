@@ -30,7 +30,7 @@ import {
   geminiQuestionOf,
   isGeminiConversation,
 } from "./chat/gemini-question.ts";
-import { withSender } from "./chat/message-sender.ts";
+import { isSentByUser, withSender } from "./chat/message-sender.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
 import type { RateLimitSnapshot } from "./chat/rate-limit.ts";
@@ -5341,12 +5341,14 @@ export const router = {
           context.queue.get(input.id),
           ERROR_CODES,
         );
-        const parts = [
+        const kept = [
           ...(item.parts as { type: string }[]).filter(
             (part) => part.type !== "text",
           ),
           { type: "text", text: input.text },
         ];
+        // 書き換えた本文は CoS が送ったものではない（#1237）。利用者の印は足さず、あれば残す
+        const parts = isSentByUser(kept) ? kept : withSender(kept, undefined);
         await unwrapForOrpc(
           context.queue.updateParts(input.id, parts),
           ERROR_CODES,

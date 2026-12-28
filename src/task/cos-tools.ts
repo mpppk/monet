@@ -9,6 +9,7 @@ import { Result } from "@praha/byethrow";
 import { and, eq } from "drizzle-orm";
 import * as z from "zod";
 import type { TurnOrigin } from "../chat/chat-service.ts";
+import { senderOf } from "../chat/message-sender.ts";
 import { isUserTurn } from "../chat/user-turn.ts";
 import type { Db } from "../db/index.ts";
 import { chats, tasks } from "../db/schema.ts";
@@ -111,7 +112,9 @@ const inputSchemas = () => {
     task_id,
     ...updateFields,
     reason: updateFields.reason.describe("状態を変える理由（任意）"),
-    tags: updateTags.describe("タグのタイトル（置き換える）"),
+    tags: updateTags.describe(
+      "付けるタグの全部（置き換える。今のタグは cos_tasks で確かめる）",
+    ),
   });
   const sendSchema = z.strictObject({
     chat_id: z.string().min(1).describe("cos_tasks の担当の chat_id"),
@@ -175,6 +178,19 @@ const workerOf = (db: Db, env: string, chatId: unknown) => {
     ? destination(db, env, row.taskId, chatId)?.chat
     : undefined;
 };
+
+/**
+ * CoS からの予約のうち、送るまでの間に担当のタスクが別の環境へ移ったもの。
+ * 環境をまたいで自動で送らず、利用者が送るかを選ぶ（queue-dispatcher.ts の hold）。
+ */
+export const createCosMessageHold =
+  (db: Db) =>
+  (chatId: string, parts: readonly unknown[]): boolean => {
+    const sender = senderOf(parts);
+    if (sender?.by !== "cos") return false;
+    const env = sourceOf(db, sender.chatId);
+    return env === null || workerOf(db, env, chatId) === undefined;
+  };
 
 /** 承認のカードに添える、送信先の説明。 */
 export const describeCosSend = (
@@ -338,7 +354,7 @@ export const createCosTools = (
     ),
     define(
       "archive_task",
-      "タスクをアーカイブする。archived: false で復元する。",
+      "タスクをアーカイブする。archived: false で復元する（cos_tasks に archived: true を指定して探す）。",
       z.strictObject({ task_id, archived: z.boolean().optional() }),
       WRITE,
       ({ task_id, ...args }) =>

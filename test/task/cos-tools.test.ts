@@ -635,3 +635,90 @@ test("Codex などに渡す monet mcp でも、同じツールと同じ制限を
     rmSync(dir, { recursive: true });
   }
 });
+
+test("cos_tasks は、今のタグ・画面と同じ順のチェック項目・アーカイブ済みのタスクを返す", async () => {
+  const { call, db, tasks, task, other } = setup();
+  const tags = createTagRepository(db);
+  const tag = unwrap(tags.createTag({ title: "採用", description: "" }));
+  unwrap(tags.setTaskTags(task.id, [tag.id]));
+  await call("add_checklist_items", {
+    task_id: task.id,
+    items: ["一", "二", "三"],
+  });
+  const [a, b, c] = unwrap(tasks.listChecklistItems(task.id)).map(
+    (item) => item.id,
+  );
+  unwrap(tasks.reorderChecklistItems(task.id, [c ?? "", a ?? "", b ?? ""]));
+  const read = async (args: Record<string, unknown>) =>
+    JSON.parse((await call("cos_tasks", args)).text);
+  const detail = await read({ task_id: task.id });
+  expect(detail.tags).toEqual(["採用"]);
+  expect(detail.checklist.map((item: { body: string }) => item.body)).toEqual([
+    "三",
+    "一",
+    "二",
+  ]);
+  for (const { id } of [task, other]) unwrap(tasks.setArchived(id, true));
+  expect((await read({ archived: true })).archived_tasks).toMatchObject([
+    { task_id: task.id },
+  ]);
+  await call("archive_task", { task_id: task.id, archived: false });
+  expect((await read({ archived: true })).archived_tasks).toEqual([]);
+});
+
+test("担当が次の回答を生成している間も、前の回答の全文を読める", async () => {
+  const { call, chats, worker } = setup();
+  for (const [role, text] of [
+    ["user", "進めて"],
+    ["assistant", "マージしてよいですか？"],
+    ["user", "お願いします"],
+  ] as const)
+    unwrap(
+      chats.saveMessage(worker.id, {
+        id: crypto.randomUUID(),
+        role,
+        parts: [{ type: "text", text }],
+      }),
+    );
+  expect(
+    JSON.parse((await call("cos_tasks", { chat_id: worker.id })).text),
+  ).toMatchObject({
+    question: "進めて",
+    answer: "マージしてよいですか？",
+    unanswered_question: "お願いします",
+  });
+});
+
+test("予約したあとでタスクが別の環境へ移ったら、利用者が選ぶまで送らない", async () => {
+  const s = setup();
+  const { submit, db, worker, client, queue } = s;
+  submit({
+    thread_id: worker.groupId,
+    chat_id: worker.id,
+    prompt: "CoSの操作テスト []",
+    cos_chat_id: s.id,
+  });
+  unwrap(s.tasks.setEnvironment(s.task.id, s.otherEnv.id));
+  const sent = () =>
+    db.select().from(messages).where(eq(messages.chatId, worker.id)).all();
+  expect(s.context.queueDispatcher.dispatch(worker.id)).toBe(false);
+  expect(unwrap(queue.isPaused(worker.id))).toBe(true);
+  expect(sent()).toEqual([]);
+  await client.queue.resume({ chatId: worker.id });
+  await until(() => sent().length === 2);
+});
+
+test("利用者が予約の本文を書き換えたら、CoS からの印を外す", async () => {
+  const { submit, worker, client, queue, id } = setup();
+  submit({
+    thread_id: worker.groupId,
+    chat_id: worker.id,
+    prompt: "連絡",
+    cos_chat_id: id,
+  });
+  const item = unwrap(queue.list(worker.id))[0];
+  await client.queue.update({ id: item?.id ?? "", text: "書き換え" });
+  expect(unwrap(queue.list(worker.id))[0]?.parts).toEqual([
+    { type: "text", text: "書き換え" },
+  ]);
+});
