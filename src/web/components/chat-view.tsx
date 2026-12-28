@@ -45,6 +45,7 @@ import {
   isBranchSummaryMessage,
   mergeReceiptOf,
   sideReceiptKey,
+  undeliveredThreadNotes,
 } from "../../chat/branch-summary.ts";
 import { withRememberedEffort } from "../../chat/chat-defaults.ts";
 import type { ChatUIMessage, Effort } from "../../chat/chat-service.ts";
@@ -3788,9 +3789,12 @@ export const ChatView = ({
                 // 画像はサーバでもそのまま送られる。表示からも消えないように付け直す
                 const files = imagePartsOf(message);
                 setOpen(messageId, true);
-                void sendMessage({ text, files, messageId }).then(() =>
-                  onActivity?.(),
-                );
+                // サーバに残る記録（#1226）は、書き換えで画面から外れるので読み直す
+                const kept = undeliveredThreadNotes(messages, index).length > 0;
+                void sendMessage({ text, files, messageId }).then(() => {
+                  onActivity?.();
+                  if (kept) void syncFromServer();
+                });
               }}
               onRegenerate={() => {
                 void regenerate().then(() => onActivity?.());

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Result } from "@praha/byethrow";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import * as z from "zod";
@@ -224,6 +225,21 @@ export const cosTools = (db: Db, sourceId: string) => {
           .orderBy(desc(messages.seq))
           .get();
         if (!question) return;
+        const registered = {
+          message: "推奨アクションに登録しました。開始は利用者が選びます。",
+        };
+        // 生成中に worktree を付けて開始すると保存した提案が変わるので、それを除いて重複を確かめる
+        const same = db
+          .select({ proposal: jobs.proposal })
+          .from(jobs)
+          .where(
+            and(eq(jobs.sourceId, sourceId), eq(jobs.questionId, question.id)),
+          )
+          .all()
+          .some(({ proposal: { workspace: _, ...saved } }) =>
+            isDeepStrictEqual(saved, p),
+          );
+        if (same) return registered;
         db.insert(jobs)
           .values({
             id: crypto.randomUUID(),
@@ -236,9 +252,7 @@ export const cosTools = (db: Db, sourceId: string) => {
           })
           .onConflictDoNothing()
           .run();
-        return {
-          message: "推奨アクションに登録しました。開始は利用者が選びます。",
-        };
+        return registered;
       }),
   };
 };

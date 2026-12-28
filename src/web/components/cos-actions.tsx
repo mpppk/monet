@@ -239,7 +239,7 @@ export function CosActions({
           <Button
             size="sm"
             className="ml-auto"
-            disabled={running || busy}
+            disabled={running}
             onClick={() => void act(pending)}
           >
             まとめて開始（{pending.length}件）
@@ -373,7 +373,7 @@ export function CosActions({
             </a>
           ) : (
             <Button
-              disabled={running || busy || !!waiting(row.id)}
+              disabled={running || !!waiting(row.id)}
               size="sm"
               variant="outline"
               onClick={() => void act([row])}
@@ -435,7 +435,7 @@ export function CosActions({
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={running || busy}
+                      disabled={running}
                       onClick={() =>
                         void configure({
                           kind: "add",

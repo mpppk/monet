@@ -165,6 +165,21 @@ export const pendingContext = (
   index: number = messages.length,
 ): string[] => pendingContextEntries(messages, index).map(({ text }) => text);
 
+/** index より後ろにある、まだ AI に渡していない記録（`data-thread-note`）。再生成・編集で消さずに残す（#1226）。 */
+export const undeliveredThreadNotes = <
+  T extends { role: string; parts: readonly unknown[] },
+>(
+  messages: readonly T[],
+  index: number,
+): T[] => {
+  const delivered = messages.findLastIndex(
+    (message) => message.role === "user" && !isSlashCommand(message.parts),
+  );
+  return messages
+    .slice(Math.max(index, delivered) + 1)
+    .filter((message) => threadNoteOf(message.parts) !== undefined);
+};
+
 const stripTags = (text: string): string =>
   text.replace(/<\/?branch-summary[^>]*>/gi, "");
 
