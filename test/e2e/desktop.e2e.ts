@@ -1,0 +1,39 @@
+import { expect, test } from "./fixtures.ts";
+
+test("クイック入力は変換中の確定やEscで送らず、下書きを保持する", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "webkit", {
+      value: { messageHandlers: { monet: { postMessage: () => {} } } },
+    });
+  });
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  const open = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(
+        new CustomEvent("monet-desktop", { detail: { kind: "quick" } }),
+      );
+    });
+  await open();
+  const dialog = page.getByRole("dialog", { name: "クイック入力" });
+  const field = dialog.getByRole("textbox", { name: "内容" });
+  await field.fill("日本語の質問");
+  await field.dispatchEvent("keydown", {
+    key: "Enter",
+    metaKey: true,
+    isComposing: true,
+  });
+  await expect(field).toHaveValue("日本語の質問");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await open();
+  await expect(field).toHaveValue("日本語の質問");
+  const queued = page.waitForResponse((r) =>
+    r.url().endsWith("/orpc/queue/add"),
+  );
+  await dialog.getByRole("button", { name: "送信する" }).click();
+  expect((await queued).ok()).toBe(true);
+  await expect(dialog).toBeHidden();
+});

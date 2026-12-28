@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import WebKit
 import UserNotifications
 
@@ -31,6 +32,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
         app.autoenablesItems = false
         app.addItem(withTitle: "アップデートを確認", action: #selector(checkForUpdates(_:)), keyEquivalent: "").target = self
+        app.addItem(withTitle: "クイック入力", action: #selector(quick), keyEquivalent: "").target = self
+        let shortcuts = NSMenu()
+        app.addItem(withTitle: "クイック入力のショートカット", action: nil, keyEquivalent: "").submenu = shortcuts
+        for (index, name) in ["無効", "⌃⌥M", "⌃⌥J", "⌃⌥K"].enumerated() {
+            let item = shortcuts.addItem(withTitle: name, action: #selector(changeShortcut(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+        }
+        installShortcut(shortcuts)
         app.addItem(.separator())
         app.addItem(withTitle: "monet を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenu(title: "編集")
@@ -178,12 +188,68 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 updateNotices(rows)
                 updateMenu(rows, limits: body["limits"] as? [String] ?? [])
             }
+        case "quickClosed":
+            if restoreHidden { window.orderOut(nil) }
+            previousApp?.activate(options: [.activateIgnoringOtherApps])
+            previousApp = nil
+            restoreHidden = false
         case "copy":
             guard let value = body["url"] as? String, value.hasPrefix("monet://") else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(value, forType: .string)
         default: break
         }
+    }
+
+    private var hotKey: EventHotKeyRef?
+    private var previousApp: NSRunningApplication?
+    private var restoreHidden = false
+
+    @objc func quick() {
+        presentQuick(["kind": "quick"])
+    }
+
+    func presentQuick(_ data: [String: Any]) {
+        if !NSApp.isActive {
+            previousApp = NSWorkspace.shared.frontmostApplication
+            restoreHidden = !window.isVisible
+        }
+        showMainWindow()
+        sendToChat(data)
+    }
+
+    func installShortcut(_ menu: NSMenu) {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var key = EventHotKeyID(signature: 0, id: 0)
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                nil, MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr, key.signature == 0x4D4F4E54
+            else { return OSStatus(eventNotHandledErr) }
+            DispatchQueue.main.async { (NSApp.delegate as? Desktop)?.quick() }
+            return noErr
+        }, 1, &spec, nil, nil)
+        UserDefaults.standard.register(defaults: ["quickKey": 1])
+        if let selected = menu.item(withTag: UserDefaults.standard.integer(forKey: "quickKey")) {
+            changeShortcut(selected)
+        }
+    }
+
+    @objc func changeShortcut(_ item: NSMenuItem) {
+        if let key = hotKey { UnregisterEventHotKey(key); hotKey = nil }
+        let keys = [0, kVK_ANSI_M, kVK_ANSI_J, kVK_ANSI_K]
+        if item.tag != 0 {
+            let result = RegisterEventHotKey(UInt32(keys[item.tag]), UInt32(controlKey | optionKey),
+                EventHotKeyID(signature: 0x4D4F4E54, id: 1), GetApplicationEventTarget(), 0, &hotKey)
+            if result != noErr {
+                let alert = NSAlert()
+                alert.messageText = "ショートカットを登録できません。monet メニューで別のキーを選んでください。"
+                alert.runModal()
+                hotKey = nil
+            }
+        }
+        let selected = hotKey == nil ? 0 : item.tag
+        UserDefaults.standard.set(selected, forKey: "quickKey")
+        item.menu?.items.forEach { $0.state = $0.tag == selected ? .on : .off }
     }
 
     private var visibleChats = Set<String>()

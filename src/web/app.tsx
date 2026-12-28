@@ -76,6 +76,7 @@ import {
 import type { EnvironmentInput } from "./components/environment-dialogs.tsx";
 import { MobileDialog } from "./components/mobile-dialog.tsx";
 import { PaneResizer } from "./components/pane-resizer.tsx";
+import { QuickInput } from "./components/quick-input.tsx";
 import {
   type FeedbackListScope,
   RecommendationFeedbackContext,
@@ -3289,6 +3290,28 @@ export const App = ({ api }: { api: ApiClient }) => {
                 environments={environments}
                 api={api}
               />
+              {desktop && (
+                <QuickInput
+                  api={api}
+                  chats={chats}
+                  tasks={tasks ?? []}
+                  environments={environments}
+                  owner={taskId}
+                  current={selectedId}
+                  defaults={defaultRunOf(
+                    status?.agents,
+                    chatDefaults.defaults,
+                    models,
+                    chatDefaults.agentDefaults,
+                    chatDefaults.modelEfforts,
+                  )}
+                  refresh={() =>
+                    void Promise.all([refreshChats(), refreshTasks()]).catch(
+                      () => {},
+                    )
+                  }
+                />
+              )}
               <TaskStatusDialog
                 open={statusRequestOpen}
                 onClose={() => setStatusRequestOpen(false)}
