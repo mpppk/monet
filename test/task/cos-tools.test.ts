@@ -671,6 +671,8 @@ test("担当が次の回答を生成している間も、前の回答の全文�
   for (const [role, text] of [
     ["user", "進めて"],
     ["assistant", "マージしてよいですか？"],
+    // 本文の無いまま終わった質問があっても、その前まで遡る
+    ["user", "失敗した質問"],
     ["user", "お願いします"],
   ] as const)
     unwrap(
@@ -704,7 +706,14 @@ test("予約したあとでタスクが別の環境へ移ったら、利用者�
   expect(s.context.queueDispatcher.dispatch(worker.id)).toBe(false);
   expect(unwrap(queue.isPaused(worker.id))).toBe(true);
   expect(sent()).toEqual([]);
+  // 「再開」を押したときに生成中でも、選んだことを覚えておき、あとで送る
+  const { registry } = s;
+  const get = registry.get.bind(registry);
+  registry.get = () => ({}) as ReturnType<typeof get>;
   await client.queue.resume({ chatId: worker.id });
+  expect(sent()).toEqual([]);
+  registry.get = get;
+  s.context.queueDispatcher.dispatchAll();
   await until(() => sent().length === 2);
 });
 

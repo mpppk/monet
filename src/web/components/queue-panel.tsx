@@ -314,6 +314,8 @@ export const QueuePanel = ({
       {state.paused && (
         <p className="text-muted-foreground text-xs">
           停止・エラー・サーバの再起動のため、予約の送信を止めています。内容を確かめてから再開してください。
+          {senderOf(state.items[0]?.parts ?? [])?.by === "cos" &&
+            "CoS からの予約は、タスクが別の環境へ移ったとき、またはタスクや送信元の CoS の会話を利用できなくなったときも止まります。"}
         </p>
       )}
       <ol className="flex flex-col gap-1.5">

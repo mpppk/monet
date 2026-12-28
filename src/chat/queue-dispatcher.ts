@@ -36,17 +36,14 @@ export const createQueueDispatcher = (deps: {
    * 止まったら一時停止せずに、この予約を先に送る。
    */
   const urgent = new Map<string, string>();
+  /** 「再開」で、利用者が送ると選んだ予約の id。上限などですぐ送れなくても、送るまで覚えておく（#1237）。 */
+  const confirmed = new Set<string>();
 
   /**
    * 会話の次の予約を送る。送ったら true。
    * itemId を渡すと、一時停止中でもその予約を送る（「すぐに送る」。#444）。
-   * confirmed は、利用者が予約を見て送ることを選んだとき。
    */
-  const dispatch = (
-    chatId: string,
-    itemId?: string,
-    confirmed = itemId !== undefined,
-  ): boolean => {
+  const dispatch = (chatId: string, itemId?: string): boolean => {
     if (registry.get(chatId) !== undefined) return false;
     if (itemId === undefined) {
       const paused = queue.isPaused(chatId);
@@ -67,11 +64,14 @@ export const createQueueDispatcher = (deps: {
     const sent = queue.isSent(chatId, next.id);
     if (Result.isSuccess(sent) && sent.value) {
       queue.remove(next.id);
-      return itemId === undefined
-        ? dispatch(chatId, undefined, confirmed)
-        : false;
+      confirmed.delete(next.id);
+      return itemId === undefined ? dispatch(chatId) : false;
     }
-    if (!confirmed && deps.hold?.(chatId, next.parts as unknown[])) {
+    if (
+      itemId === undefined &&
+      !confirmed.has(next.id) &&
+      deps.hold?.(chatId, next.parts as unknown[])
+    ) {
       queue.setPaused(chatId, true);
       return false;
     }
@@ -86,6 +86,7 @@ export const createQueueDispatcher = (deps: {
       },
     });
     if (Result.isSuccess(result)) {
+      confirmed.delete(next.id);
       queue.remove(next.id);
       return true;
     }
@@ -152,8 +153,13 @@ export const createQueueDispatcher = (deps: {
     },
     /** 一時停止を解いて送り始める。 */
     resume: (chatId: string) => {
+      const items = queue.list(chatId);
+      const next = Result.isSuccess(items)
+        ? items.value.find((item) => item.status === "pending")
+        : undefined;
+      if (next !== undefined) confirmed.add(next.id);
       queue.setPaused(chatId, false);
-      dispatch(chatId, undefined, true);
+      dispatch(chatId);
     },
   };
 };

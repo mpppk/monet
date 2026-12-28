@@ -119,6 +119,7 @@ export const PROPOSE_WORK_DESCRIPTION =
   "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（chat_id・after_task_id・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。利用者の開始操作まで実行しない。";
 /** 一覧で返す件数の上限。 */
 const MAX_LISTED = 50;
+const MAX_ARCHIVED = 200;
 const MAX_WITHDRAWN = 20;
 /** タスクの詳細で返す回答の先頭と、chat_id を指定したときに 1 回で返す回答の長さ。 */
 const ANSWER_EXCERPT = 800;
@@ -308,16 +309,21 @@ const lastTurn = (db: Db, chatId: string) => {
       .join("\n\n");
   const last = questionBefore();
   const text = last ? questionTextOf(last.parts) : "";
-  const answer = answerOf(last?.seq);
-  const previous = answer === "" && last ? questionBefore(last.seq) : undefined;
-  // 生成中などで回答がまだ無ければ、その前のやり取りを読めるようにする
-  return previous
-    ? {
-        question: questionTextOf(previous.parts),
-        answer: answerOf(previous.seq, last?.seq),
-        waiting: text,
-      }
-    : { question: text, answer };
+  // 生成中・失敗などで回答がまだ無ければ、本文のある回答まで遡る
+  for (
+    let question = last, end: number | undefined;
+    question;
+    end = question.seq, question = questionBefore(end)
+  ) {
+    const answer = answerOf(question.seq, end);
+    if (answer !== "")
+      return {
+        question: questionTextOf(question.parts),
+        answer,
+        ...(question === last ? {} : { waiting: text }),
+      };
+  }
+  return { question: text, answer: last ? "" : answerOf() };
 };
 
 type Job = typeof jobs.$inferSelect;
@@ -697,7 +703,19 @@ export const cosTools = (db: Db, sourceId: string) => {
             )
             .orderBy(desc(tasks.updatedAt))
             .all();
-          if (archived) return { archived_tasks: all };
+          if (archived)
+            return {
+              archived_tasks: all
+                .slice(0, MAX_ARCHIVED)
+                .map(({ task_id, name, status }) => ({
+                  task_id,
+                  name,
+                  status,
+                })),
+              ...(all.length > MAX_ARCHIVED
+                ? { omitted: all.length - MAX_ARCHIVED }
+                : {}),
+            };
           return {
             tasks: all,
             // 全文は proposal_id で 1 件ずつ読む
