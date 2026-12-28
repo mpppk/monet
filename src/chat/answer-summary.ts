@@ -1,5 +1,6 @@
 import { Result } from "@praha/byethrow";
 import type { ChatRepository } from "../db/chat-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import { ClaudeCodeExecutionError } from "../provider/errors.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import { toUserErrorMessage } from "./error-messages.ts";
@@ -32,10 +33,7 @@ export const ANSWER_SUMMARY_SYSTEM_PROMPT = [
  */
 export const ANSWER_SUMMARY_SETTINGS = {
   systemPrompt: ANSWER_SUMMARY_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 const truncate = (value: string, max: number): string => {

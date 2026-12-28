@@ -29,8 +29,9 @@ const sideComposer = (region: Locator) =>
   region.getByRole("textbox", { name: "サイドチャットのメッセージ" });
 
 const submit = async (region: Locator, input: Locator, text: string) => {
-  if (!(await input.isVisible()))
-    await region.getByTestId("open-composer").click();
+  const open = region.getByTestId("open-composer");
+  await expect(input.or(open).first()).toBeVisible();
+  if (!(await input.isVisible())) await open.click();
   await input.fill(text);
   await input.press("Enter");
   await expect(region.locator("[data-assistant-message]").last()).toContainText(
@@ -441,5 +442,73 @@ test("macOS 版のメッセージの右クリックはメイン・サイド・�
   await page.getByRole("button", { name: "このノートについて質問" }).click();
   await page.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
   await submit(side, sideComposer(side), url);
+  await check(side);
+});
+
+test("ファイルビュアーをメイン・サイド・別ウィンドウ・ノートで開く（#1163）", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const env = await rpc(page, "environments/create", {
+    name: "ファイル確認",
+    directories: [resolve(".")],
+  });
+  const task = await rpc(page, "tasks/create", {
+    name: "ファイル確認",
+    environmentId: env.id,
+  });
+  const root = await rpc(page, "chats/create", { taskId: task.id });
+  const path = "src/version.ts:3";
+  const check = async (region: Locator) => {
+    const current = region.page();
+    const link = region
+      .locator("[data-file-link]")
+      .filter({ hasText: path })
+      .last();
+    await link.click({ timeout: 8000 });
+    const pane = current.getByRole("complementary", {
+      name: "ファイルビュアー",
+    });
+    await expect(pane.locator('[data-file-line="3"]')).toContainText(
+      "export const name",
+    );
+    await pane.getByRole("button", { name: "ファイルを閉じる" }).click();
+  };
+  await page.goto(`/c/${root.id}#token=e2e-token`);
+  const input = main(page).getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await expect(input).toBeVisible();
+  await submit(main(page), input, path);
+  await check(main(page));
+  await page.reload();
+  await check(main(page));
+  await forkSelection(main(page), "サイドチャットで質問");
+  const side = sides(page).first();
+  await submitBranch(page, side, "`src/version.ts:3`");
+  await check(side);
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox").fill("ポップアウト");
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    palette
+      .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
+      .click(),
+  ]);
+  await check(sides(popup).first());
+  await returnPopupToOpener(popup);
+  const note = await rpc(page, "wiki/create", {
+    taskId: task.id,
+    title: "ファイルの確認",
+    aliases: [],
+    body: "本文",
+  });
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=e2e-token`);
+  await page.getByRole("button", { name: "このノートについて質問" }).click();
+  await page.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+  await expect(sideComposer(side)).toBeVisible();
+  await submit(side, sideComposer(side), path);
   await check(side);
 });

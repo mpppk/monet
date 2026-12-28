@@ -16,6 +16,7 @@ import {
   WikiPageQaNotFoundError,
   type WikiRepository,
 } from "../db/wiki-repository.ts";
+import { backgroundSettings } from "../provider/background-settings.ts";
 import type { UsageScope } from "../usage/kinds.ts";
 import { type WikiPageReader, WikiPageUnavailableError } from "./context.ts";
 import {
@@ -55,10 +56,7 @@ export const PAGE_GENERATION_SYSTEM_PROMPT = [
  */
 export const PAGE_GENERATION_SETTINGS = {
   systemPrompt: PAGE_GENERATION_SYSTEM_PROMPT,
-  tools: [] as string[],
-  settingSources: [] as [],
-  persistSession: false,
-  maxTurns: 1,
+  ...backgroundSettings(),
 };
 
 /** 長い文章は、語句の最初の出現のまわりを切り出す。 */
