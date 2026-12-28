@@ -210,6 +210,21 @@ export function CosActions({
     (row) =>
       !row.chatId && !waiting(row.id) && row.questionId === rows[0]?.questionId,
   );
+  // 利用者が選び直すまでは、提案に付いた前提タスクを表示する。
+  const prerequisite = (row: Rows[number]) => {
+    const registered = waiting(row.id);
+    if (registered) return registered.after ?? "";
+    return after[row.id] ?? row.proposal.after_task_id ?? "";
+  };
+  const choice = (id: string) => auto?.choices.find((t) => t.id === id);
+  const unmet = (row: Rows[number]) => {
+    const id = prerequisite(row);
+    if (!id) return null;
+    const task = choice(id);
+    return task ? task.unmet : "前提タスクが見つかりません。選び直してください";
+  };
+  const automatable = (row: Rows[number]) => !row.error && !(row.id in bases);
+  const ready = pending.filter((row) => !unmet(row));
   // 同じ担当への追加指示では、最新の依頼にだけ現在の結果を表示する。
   const latest = rows.filter(
     (row, index) =>
@@ -236,14 +251,20 @@ export function CosActions({
         推奨アクション
         {headerSlot ? createPortal(counter, headerSlot) : counter}
         {pending.length > 1 && (
-          <Button
-            size="sm"
-            className="ml-auto"
-            disabled={running}
-            onClick={() => void act(pending)}
-          >
-            まとめて開始（{pending.length}件）
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {ready.length < pending.length && (
+              <span className="font-normal text-muted-foreground text-xs">
+                前提が未完了の{pending.length - ready.length}件は含みません
+              </span>
+            )}
+            <Button
+              size="sm"
+              disabled={running || !ready.length}
+              onClick={() => void act(ready)}
+            >
+              まとめて開始（{ready.length}件）
+            </Button>
+          </div>
         )}
       </div>
       {auto && rows.some((row) => !row.chatId) && (
@@ -376,6 +397,11 @@ export function CosActions({
               disabled={running || !!waiting(row.id)}
               size="sm"
               variant="outline"
+              aria-describedby={
+                !waiting(row.id) && unmet(row)
+                  ? `cos-prerequisite-${row.id}`
+                  : undefined
+              }
               onClick={() => void act([row])}
             >
               {row.error ? "再試行" : "開始"}
@@ -410,19 +436,25 @@ export function CosActions({
                   </Button>
                 </>
               ) : (
-                !row.error &&
-                !(row.id in bases) && (
-                  <>
+                <>
+                  {(automatable(row) ||
+                    row.id in after ||
+                    row.proposal.after_task_id) && (
                     <label>
                       前提タスク{" "}
                       <select
                         className="max-w-52"
-                        value={after[row.id] ?? ""}
+                        value={prerequisite(row)}
                         onChange={(e) =>
                           setAfter({ ...after, [row.id]: e.target.value })
                         }
                       >
                         <option value="">なし</option>
+                        {prerequisite(row) && !choice(prerequisite(row)) && (
+                          <option value={prerequisite(row)}>
+                            見つからないタスク
+                          </option>
+                        )}
                         {auto.choices
                           .filter((t) => t.id !== row.taskId)
                           .map((t) => (
@@ -432,23 +464,43 @@ export function CosActions({
                           ))}
                       </select>
                     </label>
+                  )}
+                  {automatable(row) && (
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={running}
+                      disabled={
+                        running ||
+                        (!!prerequisite(row) && !choice(prerequisite(row)))
+                      }
                       onClick={() =>
                         void configure({
                           kind: "add",
                           requestId: row.id,
-                          after: after[row.id] || null,
+                          after: prerequisite(row) || null,
                         })
                       }
                     >
                       この提案を自動委任
                     </Button>
-                  </>
-                )
+                  )}
+                  {unmet(row) && (
+                    <span
+                      id={`cos-prerequisite-${row.id}`}
+                      className="text-amber-700 dark:text-amber-400"
+                    >
+                      {choice(prerequisite(row)) && "前提が未完了 · "}
+                      {unmet(row)}
+                    </span>
+                  )}
+                </>
               )}
+              {row.proposal.after_reason &&
+                prerequisite(row) === row.proposal.after_task_id && (
+                  <p className="w-full break-words text-muted-foreground">
+                    前提の理由　{row.proposal.after_reason}
+                  </p>
+                )}
             </div>
           )}
           {row.proposal.workspace ? (

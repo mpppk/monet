@@ -1573,6 +1573,16 @@ export const createScriptedQuery = (
           yield* textMessage(["削除を中止しました。"], 0);
         }
       } else if (text.includes("CoSの委任テスト")) {
+        // 「前提付き」では、環境にある「設計」のタスクを認証調査の前提にする（#1216）
+        const listed = text.includes("前提付き")
+          ? await callTool("task", "cos_tasks", {})
+          : undefined;
+        const design = (
+          JSON.parse(listed?.content[0]?.text ?? "[]") as {
+            task_id: string;
+            name: string;
+          }[]
+        ).find((task) => task.name === "設計");
         for (const title of ["認証調査", "CI調査"])
           await callTool("task", "propose_work", {
             title,
@@ -1590,6 +1600,12 @@ export const createScriptedQuery = (
             sources: "議事録",
             completion: "結果を報告",
             exclusions: "実装",
+            ...(design && title === "認証調査"
+              ? {
+                  after_task_id: design.task_id,
+                  after_reason: "設計の結論で調べる範囲が変わるため",
+                }
+              : {}),
           });
         if (text.includes("生成を続ける")) {
           // 提案を登録したあとも回答が続き、途中で 1 件増える（#1226）

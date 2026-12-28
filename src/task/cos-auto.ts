@@ -135,12 +135,10 @@ export function createCosAuto(
     if (!env) return null;
     const { limit, entries } = read(env);
     const list = candidates(env);
-    const choices = list.map(({ id, name }) => ({ id, name }));
     const selected = (entries.length ? pending(env) : []).flatMap((row) => {
       const entry = entries.find((e) => e.id === row.id);
       return entry ? [{ row, after: entry.after }] : [];
     });
-    if (!selected.length) return { limit, choices, waiting: [] };
     const root =
       db.select().from(environments).where(eq(environments.id, env)).get()
         ?.directories[0] ?? cwd;
@@ -188,26 +186,30 @@ export function createCosAuto(
         return task.name + " のチェック項目が未完了";
       return null;
     }
+    // 前提タスク id が満たされていない理由。target は、これから始める委任先のタスク。
+    function unmet(
+      id: string,
+      target: string | null,
+      seen = new Set<string>(),
+    ): string | null {
+      if (id === target || seen.has(id))
+        return "前提タスクの依存が循環しています";
+      seen.add(id);
+      for (const next of selected) {
+        if (next.row.taskId !== id) continue;
+        if (next.row.error) return "前提の委任に失敗しました";
+        if (next.after) {
+          const error = unmet(next.after, target, seen);
+          if (error) return error;
+        }
+      }
+      seen.delete(id);
+      return blocked(id, true);
+    }
     function reason({ row, after }: (typeof selected)[number]) {
       if (row.error) return "開始失敗。手動で再試行してください";
-      const seen = new Set<string>();
-      function depends(id: string): string | null {
-        if (id === row.taskId || seen.has(id))
-          return "前提タスクの依存が循環しています";
-        seen.add(id);
-        for (const next of selected) {
-          if (next.row.taskId !== id) continue;
-          if (next.row.error) return "前提の委任に失敗しました";
-          if (next.after) {
-            const error = depends(next.after);
-            if (error) return error;
-          }
-        }
-        seen.delete(id);
-        return blocked(id, true);
-      }
       if (after) {
-        const error = depends(after);
+        const error = unmet(after, row.taskId);
         if (error) return error;
       }
       if (row.taskId) {
@@ -256,6 +258,12 @@ export function createCosAuto(
       id: item.row.id,
       after: item.after,
       reason: reason(item),
+    }));
+    // 手動で開始する提案でも、同じ判定で前提が未完了だと示せるようにする
+    const choices = list.map(({ id, name }) => ({
+      id,
+      name,
+      unmet: unmet(id, null),
     }));
     return { limit, choices, waiting };
   }
