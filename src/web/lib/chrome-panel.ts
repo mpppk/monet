@@ -1,7 +1,12 @@
-// chrome/manifest.json の公開鍵から決まる固定 ID。通常の Web ページからは受け取らない。
-import { extensionOrigin as extension } from "../../chrome-related.ts";
+import { isMonetExtension } from "../../chrome-related.ts";
 export function notifyPanel(data: unknown) {
-  if (window.parent !== window) window.parent.postMessage(data, extension);
+  const parentOrigin = window.location.ancestorOrigins?.[0];
+  if (
+    window.parent !== window &&
+    parentOrigin &&
+    isMonetExtension(parentOrigin)
+  )
+    window.parent.postMessage(data, parentOrigin);
 }
 let source = "";
 const listeners = new Set<() => void>();
@@ -26,7 +31,7 @@ export function listenPanel(handler: (data: Record<string, unknown>) => void) {
   const receive = (event: MessageEvent) => {
     if (
       event.source === window.parent &&
-      event.origin === extension &&
+      isMonetExtension(event.origin) &&
       event.data
     )
       handler(event.data);

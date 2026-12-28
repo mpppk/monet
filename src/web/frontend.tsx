@@ -69,7 +69,7 @@ if (window.parent !== window && access.kind === "token") {
   void createApiClient(access.token)
     .environments.list()
     .then(
-      () => notifyPanel({ type: "monet:ready", ok: true }),
+      () => notifyPanel({ type: "monet:ready", protocol: 1, ok: true }),
       () => notifyPanel({ type: "monet:ready", ok: false }),
     );
 }

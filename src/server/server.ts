@@ -3,7 +3,7 @@ import { RPCHandler } from "@orpc/server/fetch";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
 import { chromeLinkUrl } from "../chrome-link.ts";
-import { extensionOrigin } from "../chrome-related.ts";
+import { isMonetExtension } from "../chrome-related.ts";
 import type { Router, RouterContext } from "../router.ts";
 import {
   accessErrorResponse,
@@ -99,7 +99,7 @@ export const startServer = (
               // 拡張専用の読み取り。通常の RPC の Origin 検証と Cookie の扱いは変更しない。
               if (
                 request.method !== "POST" ||
-                request.headers.get("origin") !== extensionOrigin ||
+                !isMonetExtension(request.headers.get("origin")) ||
                 !options.token ||
                 Result.isFailure(checkHost(request, actualPort)) ||
                 Result.isFailure(checkToken(request, options.token))

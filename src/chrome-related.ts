@@ -1,6 +1,16 @@
 import { chromeLinkUrl } from "./chrome-link.ts";
-export const extensionOrigin =
+import store from "./chrome-store.json";
+export const developmentOrigin =
   "chrome-extension://hgkapcnibfkhbagjhfdlepoogpgkngdj";
+
+// ストア発行の ID は登録後にレビューを経て追加する。任意の拡張は許可しない。
+export function isMonetExtension(origin: string | null | undefined) {
+  return (
+    origin === developmentOrigin ||
+    (/^[a-p]{32}$/.test(store.itemId) &&
+      origin === `chrome-extension://${store.itemId}`)
+  );
+}
 
 export function pageKey(url: URL) {
   return url.origin + url.pathname.replace(/\/$/, "") + url.search;

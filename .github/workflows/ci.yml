@@ -19,6 +19,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/chrome-package.ts
+      - run: bunx playwright install --with-deps chromium
+      - run: bun scripts/chrome-smoke.ts
+
   check:
     runs-on: ubuntu-latest
     steps:

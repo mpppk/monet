@@ -18,6 +18,29 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  chrome:
+    needs: check
+    if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/chrome-package.ts "$TAG"
+      - run: bunx playwright install --with-deps chromium
+      - run: bun scripts/chrome-smoke.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrome
+          path: dist/monet-chrome*.zip
+          if-no-files-found: error
+
   check:
     runs-on: ubuntu-latest
     steps:
@@ -89,7 +112,10 @@ jobs:
       tag: ${{ inputs.tag || github.ref_name }}
 
   release:
-    needs: [build, macos]
+    needs: [build, macos, chrome]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && needs.macos.result == 'success' &&
+          (needs.chrome.result == 'success' || needs.chrome.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -107,3 +133,36 @@ jobs:
             --repo "${{ github.repository }}" \
             --title "${TAG}" \
             --generate-notes
+
+  chrome-store:
+    needs: [release, chrome]
+    if: >-
+      ${{ vars.CWS_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') &&
+          (!inputs.tag || inputs.tag == github.ref_name) }}
+    runs-on: ubuntu-latest
+    environment: chrome-unlisted
+    permissions:
+      contents: read
+    concurrency:
+      group: monet-chrome-store
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: chrome
+          path: dist
+      - name: Submit update for the confirmed unlisted item
+        run: bun scripts/chrome-store.ts
+        env:
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_UNLISTED_ITEM_ID: ${{ vars.CWS_UNLISTED_ITEM_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
