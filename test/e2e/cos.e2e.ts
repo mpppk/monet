@@ -152,9 +152,19 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
       timeout: 10000,
     },
   );
-  await delegated
-    .getByRole("button", { name: "認証調査をサイドチャットで開く" })
-    .click();
+  // 行の右端の「>」から、担当の会話をサイドチャットで開く（#1248）
+  const openSide = delegated.getByRole("button", {
+    name: "認証調査をサイドチャットで開く",
+  });
+  await openSide.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("サイドチャットで開く");
+  const sent = await openSide
+    .locator("..")
+    .getByRole("link", { name: "送信済み" })
+    .boundingBox();
+  const chevron = await openSide.boundingBox();
+  expect(chevron?.x).toBeGreaterThan((sent?.x ?? 0) + (sent?.width ?? 0));
+  await openSide.click();
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   await side.getByRole("button", { name: "メッセージを追加" }).last().click();
   const input = side.getByRole("textbox", {

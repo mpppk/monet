@@ -1,7 +1,6 @@
 import {
   ArrowUpRight,
   ChevronRight,
-  PanelRightOpen,
   Sparkles,
   TriangleAlert,
   X,
@@ -19,6 +18,7 @@ import {
   ProposalChanges,
   WithdrawnProposals,
 } from "./cos-proposal-changes.tsx";
+import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import { Button } from "./ui/button.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
@@ -455,17 +455,6 @@ export function CosActions({
           <p>対象外　{row.proposal.exclusions}</p>
         </div>
       </details>
-      {row.chatId && onOpenSide && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          aria-label={`${row.proposal.title}をサイドチャットで開く`}
-          onClick={() => row.chatId && onOpenSide(row.chatId)}
-        >
-          <PanelRightOpen />
-        </Button>
-      )}
       {row.chatId ? (
         <a
           href={pathForChat(row.chatId)}
@@ -488,6 +477,14 @@ export function CosActions({
         >
           {row.error ? "再試行" : "開始"}
         </Button>
+      )}
+      {row.chatId && onOpenSide && (
+        <OpenSideChatButton
+          label={`${row.proposal.title}をサイドチャットで開く`}
+          // 狭い幅で折り返しても右端に置く
+          className="ml-auto"
+          onClick={() => row.chatId && onOpenSide(row.chatId)}
+        />
       )}
       {!row.chatId && (
         <Button
