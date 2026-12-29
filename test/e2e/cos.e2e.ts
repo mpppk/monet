@@ -1515,12 +1515,13 @@ test("はっきり依頼した作業は確認なしで始まり、根拠を表�
   const dialog = page.getByRole("dialog", { name: "環境の設定" });
   const mode = dialog.getByRole("combobox", { name: "作業の開始" });
   await expect(mode).toHaveValue("confirm");
-  await mode.selectOption("はっきり依頼した作業は確認なしで開始する");
+  await mode.selectOption("自動");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await page.reload();
   await openSettings();
   await expect(mode).toHaveValue("requested");
+  await expect(mode.locator("option:checked")).toHaveText("自動");
   await dialog.getByRole("button", { name: "キャンセル" }).click();
   await page.getByRole("button", { name: "メッセージを追加" }).click();
 
