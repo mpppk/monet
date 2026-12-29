@@ -14,7 +14,8 @@ import {
 } from "./lib/token.ts";
 
 const token = takeToken(window.location, window.sessionStorage, (url) =>
-  window.history.replaceState(null, "", url),
+  // 読み込み直したときに「戻る」「進む」の位置を失わない
+  window.history.replaceState(window.history.state, "", url),
 );
 
 // 開いている PWA に Chrome がフラグメントだけを渡した場合も、新しいトークンで起動し直す。
