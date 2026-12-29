@@ -66,6 +66,8 @@ export const evidenceProblem = (
   sourceId: string,
   turn: TurnOrigin | undefined,
   quote: string,
+  /** 根拠を受け取る項目の名前。 */
+  field = "start_quote",
 ): string | undefined => {
   if (turn === undefined || !isUserTurn(db, sourceId, turn))
     return "この回答は、利用者が画面から送ったメッセージで始まっていません";
@@ -82,7 +84,7 @@ export const evidenceProblem = (
     return "この質問の文面は、利用者が書いたものではありません";
   return quotedFromUser(question.parts, quote)
     ? undefined
-    : "start_quote が、今回の利用者のメッセージの本文に見つかりません（引用・コードブロック・添付・資料の文は根拠にできません）";
+    : `${field} が、今回の利用者のメッセージの本文に見つかりません（引用・コードブロック・添付・資料の文は根拠にできません）`;
 };
 
 /**

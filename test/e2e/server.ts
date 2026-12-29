@@ -53,6 +53,7 @@ import {
   createCosMessageHold,
   createCosToolGate,
 } from "../../src/task/cos-tools.ts";
+import { createQueueResumer } from "../../src/task/queue-resume.ts";
 import { createReplyInbox } from "../../src/task/reply-inbox.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 
@@ -580,7 +581,11 @@ const chatService = createChatService({
   refuseTool: createCosToolGate(opened.value.db),
   taskTools: createTaskToolServers({
     cosDb: opened.value.db,
-    threads: { chats, submit: (request) => submitThread(request) },
+    threads: {
+      chats,
+      submit: (request) => submitThread(request),
+      resumeQueues: (request) => resumeQueues(request),
+    },
     tasks,
     environments,
     chats,
@@ -958,6 +963,12 @@ const routineScheduler = createRoutineScheduler({
           : undefined,
     });
   },
+});
+const resumeQueues = createQueueResumer({
+  db: opened.value.db,
+  queue,
+  dispatcher: queueDispatcher,
+  hold: createCosMessageHold(opened.value.db),
 });
 const submitThread = createThreadSubmit({
   chats,

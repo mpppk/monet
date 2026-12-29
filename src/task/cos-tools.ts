@@ -26,13 +26,16 @@ import { startsRequested } from "./cos-auto-entries.ts";
 import {
   COS_TASKS_DESCRIPTION,
   cosTools,
-  destination,
   PROPOSE_WORK_DESCRIPTION,
   PROPOSE_WORK_START_DESCRIPTION,
   proposeSchema,
+  queueOf,
   scopeSchema,
   sourceOf,
+  workerOf,
 } from "./cos-delegations.ts";
+import { evidenceProblem } from "./cos-start.ts";
+import { queueResumeRequest } from "./queue-resume.ts";
 import type { ThreadTools } from "./thread-requests.ts";
 import { TASK_MCP_SERVER_NAME } from "./tool-names.ts";
 import {
@@ -71,6 +74,7 @@ export type CosTool = {
 
 export type CosToolDeps = Omit<DesktopToolDeps, "wikiToolHint"> & {
   submit: ThreadTools["submit"] | undefined;
+  resumeQueues?: ThreadTools["resumeQueues"];
 };
 
 const READ = { readOnlyHint: true, openWorldHint: false };
@@ -122,7 +126,18 @@ const inputSchemas = () => {
     chat_id: z.string().min(1).describe("cos_tasks の担当の chat_id"),
     prompt: z.string().trim().min(1).max(12_000).describe("送る本文"),
   });
-  return { createSchema, updateSchema, sendSchema };
+  const resumeSchema = z.strictObject({
+    queues: queueResumeRequest.shape.resume_queues,
+    quote: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .describe(
+        "再開を頼んだ、今回の利用者の発言（引用・貼り付けを除く本文から、そのまま抜き出す）",
+      ),
+  });
+  return { createSchema, updateSchema, sendSchema, resumeSchema };
 };
 
 const NOT_USER_TURN =
@@ -149,6 +164,21 @@ export const cosToolRefusal = (
     if (input.chat_id === sourceId) return "自分の会話には送れません。";
     return workerOf(db, env, input.chat_id) ? undefined : NO_CHAT;
   }
+  if (name === "resume_queues") {
+    const problem = evidenceProblem(
+      db,
+      sourceId,
+      turn,
+      typeof input.quote === "string" ? input.quote : "",
+      "quote",
+    );
+    if (problem !== undefined)
+      return `${problem}。予約は再開していません。利用者に、再開してよいかを確かめてください。`;
+    // 一部だけ見つからないときは、実行した結果を会話ごとに返す
+    return chatIdsOf(input).some((id) => workerOf(db, env, id))
+      ? undefined
+      : NO_CHAT;
+  }
   if (name === "create_task" || name === "create_tasks") return undefined;
   const targets = (
     name === "update_tasks" && Array.isArray(input.tasks)
@@ -168,18 +198,6 @@ const inEnvironment = (db: Db, env: string, id: unknown): boolean =>
     // アーカイブから復元できるよう、アーカイブ済みも含める
     .where(and(eq(tasks.id, id.trim()), eq(tasks.environmentId, env)))
     .get() !== undefined;
-
-const workerOf = (db: Db, env: string, chatId: unknown) => {
-  if (typeof chatId !== "string") return undefined;
-  const row = db
-    .select({ taskId: chats.taskId })
-    .from(chats)
-    .where(eq(chats.id, chatId))
-    .get();
-  return row?.taskId
-    ? destination(db, env, row.taskId, chatId)?.chat
-    : undefined;
-};
 
 /**
  * CoS からの予約のうち、送るまでの間に担当のタスクが別の環境へ移ったもの。
@@ -201,14 +219,55 @@ export const describeCosSend = (
   input: Record<string, unknown>,
 ): string => {
   const env = sourceOf(db, sourceId);
-  const chat = env === null ? undefined : workerOf(db, env, input.chat_id);
-  const task =
-    env !== null && chat?.taskId
-      ? destination(db, env, chat.taskId)?.task
-      : undefined;
-  return chat && task
-    ? `送信先: タスク「${task.name}」の担当「${chat.title || "新しいスレッド"}」\n本文: ${input.prompt}`
+  const found = env === null ? undefined : workerOf(db, env, input.chat_id);
+  return found
+    ? `送信先: ${workerLabel(found)}\n本文: ${input.prompt}`
     : "送信先を確認できません。";
+};
+const workerLabel = ({
+  task,
+  chat,
+}: NonNullable<ReturnType<typeof workerOf>>) =>
+  `タスク「${task.name}」の担当「${chat.title || "新しいスレッド"}」`;
+
+const chatIdsOf = (input: Record<string, unknown>): unknown[] => [
+  ...new Set(
+    (Array.isArray(input.queues) ? input.queues : []).map(
+      (item: { chat_id?: unknown } | null) => item?.chat_id,
+    ),
+  ),
+];
+/** 承認のカードに添える、再開する予約の説明。 */
+export const describeCosResume = (
+  db: Db,
+  sourceId: string,
+  input: Record<string, unknown>,
+): string => {
+  const env = sourceOf(db, sourceId);
+  const ids = chatIdsOf(input);
+  const found = ids.flatMap((id) => {
+    const worker = env === null ? undefined : workerOf(db, env, id);
+    return worker ? [worker] : [];
+  });
+  return [
+    "再開する予約:",
+    ...found.map((worker) => {
+      const queue = queueOf(db, worker.chat);
+      if (!queue) return `- ${workerLabel(worker)}: 予約なし`;
+      const { pending, unconfirmed = 0, paused, items } = queue;
+      // 本文の改行で、別の会話の行に見えないようにする
+      const first = items[0]?.text.replace(/\s+/g, " ").trim().slice(0, 80);
+      const blocked = !paused
+        ? "。一時停止していないため、再開しません"
+        : unconfirmed > 0
+          ? "。送信済みか不明な予約があるため、再開できません"
+          : "";
+      return `- ${workerLabel(worker)}: ${pending + unconfirmed} 件（最初: ${first || "本文なし"}）${blocked}`;
+    }),
+    ...(found.length < ids.length
+      ? [`- 確認できない会話: ${ids.length - found.length} 件（再開しません）`]
+      : []),
+  ].join("\n");
 };
 
 export const createCosTools = (
@@ -263,7 +322,8 @@ export const createCosTools = (
   ];
   if (deps === undefined) return readers;
 
-  const { createSchema, updateSchema, sendSchema } = inputSchemas();
+  const { createSchema, updateSchema, sendSchema, resumeSchema } =
+    inputSchemas();
   const origin = { source: "chat", chatId: sourceId } as const;
   const shared = createDesktopToolHandlers(
     { ...deps, wikiToolHint: false },
@@ -276,7 +336,7 @@ export const createCosTools = (
     environment_id: sourceOf(db, sourceId) ?? "",
     start_work: false,
   });
-  const { submit } = deps;
+  const { submit, resumeQueues } = deps;
   return [
     ...readers,
     define(
@@ -296,7 +356,7 @@ export const createCosTools = (
             { ...WRITE, openWorldHint: true },
             async ({ chat_id, prompt }) => {
               const env = sourceOf(db, sourceId);
-              const chat = env ? workerOf(db, env, chat_id) : undefined;
+              const chat = env ? workerOf(db, env, chat_id)?.chat : undefined;
               if (!chat) return fail(NO_CHAT);
               const sent = await Result.try({
                 try: async () =>
@@ -314,7 +374,7 @@ export const createCosTools = (
                 chat.status === "awaiting_approval"
                   ? "担当は利用者の承認か回答を待っています。この送信は、その承認・回答の代わりにはなりません。"
                   : chat.queuePaused
-                    ? "担当の予約は一時停止中です。利用者が担当の会話で再開するまで送られません。"
+                    ? "担当の予約は一時停止中です。再開するまで送られません。利用者が再開を頼んだら resume_queues を使います。"
                     : "";
               return toCallToolResult(
                 Result.succeed(
@@ -324,6 +384,43 @@ export const createCosTools = (
                   }),
                 ),
               );
+            },
+          ),
+        ]),
+    ...(resumeQueues === undefined
+      ? []
+      : [
+          define(
+            "resume_queues",
+            "一時停止中の、担当の予約を再開する。利用者が再開をはっきり頼んだときだけ使う。chat_id と revision は、直前に cos_tasks で確かめたものを渡し、どの会話か決まらなければ先に利用者へ確かめる。会話ごとの結果が返る。",
+            resumeSchema,
+            { ...WRITE, openWorldHint: true },
+            async ({ queues }) => {
+              if (turn === undefined) return fail(NOT_USER_TURN);
+              const done = await Result.try({
+                try: async () =>
+                  resumeQueues({
+                    cos_chat_id: sourceId,
+                    question_id: turn.questionId,
+                    resume_queues: queues,
+                  }),
+                catch: () =>
+                  "再開を依頼できませんでした。cos_tasks で今の状態を確かめてください。",
+              });
+              if (Result.isFailure(done)) return fail(done.error);
+              if ("error" in done.value) return fail(done.value.error);
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: JSON.stringify({ queues: done.value }),
+                  },
+                ],
+                // 1 件も再開できなかったときだけ、失敗として返す
+                ...(done.value.every(({ result }) => result === "failed")
+                  ? { isError: true }
+                  : {}),
+              };
             },
           ),
         ]),
