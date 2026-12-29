@@ -3273,6 +3273,12 @@ export const App = ({ api }: { api: ApiClient }) => {
                     (item) => item.id === cloudThreadsOpen.taskId,
                   )) && (
                   <CloudThreadDialog
+                    // 開いたままパレットで対象を切り替えたとき、前の対象の選択・環境を残さない
+                    key={JSON.stringify([
+                      cloudThreadsOpen.taskId,
+                      cloudThreadsOpen.environmentId,
+                      cloudThreadsOpen.id,
+                    ])}
                     api={api}
                     environments={environments}
                     task={tasks?.find(

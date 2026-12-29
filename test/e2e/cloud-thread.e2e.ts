@@ -326,4 +326,18 @@ test("タスクを開いているとき、パレットからタスクと未所�
   expect(
     await api.cloudThreads.list({ environmentId: env.id, taskId: task.id }),
   ).toEqual([]);
+
+  // ダイアログを開いたまま切り替えても、前の対象の選択・環境を残さない
+  await searchPalette(page, "クラウドスレッド");
+  await options.first().click();
+  await expect(dialog.getByText(`所属タスク: ${task.name}`)).toBeVisible();
+  await expect(dialog.getByLabel("所属環境")).toHaveValue(env.id);
+  await expect(
+    dialog.getByRole("link", { name: "ブラウザで開く" }),
+  ).toHaveCount(0);
+  await searchPalette(page, "クラウドスレッド");
+  await options.nth(1).click();
+  await expect(dialog.getByText(/所属タスク:/)).toHaveCount(0);
+  await expect(dialog.getByLabel("所属環境")).toBeEnabled();
+  await expect(dialog.getByLabel("所属環境")).toHaveValue("");
 });
