@@ -55,6 +55,7 @@ import {
   CLAUDE_WORK_PLAN_TOOLS,
   claudeWorkPlanOf,
 } from "../../chat/claude-work-plan.ts";
+import { isCodexAnswer } from "../../chat/codex-directives.ts";
 import { isCos } from "../../chat/cos.ts";
 import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import { geminiHistory } from "../../chat/gemini-context.ts";
@@ -833,6 +834,11 @@ const MessageView = ({
               {...(wikiLinks === undefined ? {} : { wikiLinks })}
               taskLinks={taskLinks}
               {...(termMatcher === undefined ? {} : { termMatcher })}
+              codexDirectives={
+                isCodexAnswer(message)
+                  ? { streaming: streaming && part.state === "streaming" }
+                  : undefined
+              }
             />
           </div>
         );

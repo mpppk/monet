@@ -1,4 +1,8 @@
 import type { ChatUIMessage } from "../../chat/chat-service.ts";
+import {
+  codexDirectivesToText,
+  isCodexAnswer,
+} from "../../chat/codex-directives.ts";
 import type { ChatDto } from "../../router.ts";
 
 /** 「ここから分岐」の起点になる回答（#242）。 */
@@ -20,8 +24,15 @@ export const canBranchFrom = (message: ChatUIMessage | undefined): boolean =>
 
 /** 回答の本文の書き出し（「…」で括る）。本文が無ければ空。分岐の起点を示すのに使う（#242）。 */
 export const snippetOf = (message: ChatUIMessage, max: number): string => {
+  const codex = isCodexAnswer(message);
   const text = message.parts
-    .map((part) => (part.type === "text" ? part.text : ""))
+    .map((part) =>
+      part.type !== "text"
+        ? ""
+        : codex
+          ? codexDirectivesToText(part.text)
+          : part.text,
+    )
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();

@@ -2,6 +2,7 @@
  * スレッドの会話のプレビュー（#383）。「既存のスレッドを追加」で、スレッド名だけでは何の会話か
  * 分からないとき（最初の質問に貼った URL がそのままスレッド名になったときなど）に出す。
  */
+import { codexDirectivesToText, isCodexAnswer } from "./codex-directives.ts";
 
 /** 本文の中の URL。URL だけの質問は、質問の抜粋として飛ばす。 */
 const URL_PATTERN = /https?:\/\/\S+/g;
@@ -107,7 +108,15 @@ export const threadPreviewOf = (
         : summary !== undefined
           ? { text: excerptOf(summary, PREVIEW_ANSWER_LENGTH), kind: "summary" }
           : {
-              text: excerptOf(textOf(answer.parts), PREVIEW_ANSWER_LENGTH),
+              text: excerptOf(
+                isCodexAnswer(answer)
+                  ? answer.parts
+                      .map((part) => codexDirectivesToText(textOf([part])))
+                      .filter((text) => text.trim() !== "")
+                      .join("\n")
+                  : textOf(answer.parts),
+                PREVIEW_ANSWER_LENGTH,
+              ),
               kind: "excerpt",
             },
   };
