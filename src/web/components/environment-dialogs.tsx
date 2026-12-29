@@ -2,6 +2,7 @@ import { ArrowUp, FolderOpen, Loader2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import type { EnvironmentDto, WikiDto } from "../../router.ts";
 import type { CosSettings } from "../../task/cos-auto-entries.ts";
+import { MAX_COS_LIMIT } from "../../task/cos-limit.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogFooter } from "./ui/dialog.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
@@ -449,16 +450,20 @@ const EnvironmentFormDialog = ({
                   })
                 }
               >
-                {[1, 2, 3, 4].map((n) => (
-                  <option key={n} value={n}>
-                    {n}件
-                  </option>
-                ))}
+                {Array.from({ length: MAX_COS_LIMIT }, (_, i) => i + 1).map(
+                  (n) => (
+                    <option key={n} value={n}>
+                      {n}件
+                    </option>
+                  ),
+                )}
               </select>
             </label>
             <HelpTooltip label="自動委任の同時実行数">
               この環境で動いている会話がこの数に達している間、自動委任は次の提案を始めずに待ちます。手動の「開始」は制限しません。Git
-              worktree を使わない担当は、同じディレクトリでは同時に動きません。
+              worktree
+              を使わない担当は、同じディレクトリでは同時に動きません。monet
+              全体で同時に生成できる会話の数にも上限があり、達している間は、この数より少なくても待ちます。
             </HelpTooltip>
           </div>
           <div className="flex items-center gap-1.5">

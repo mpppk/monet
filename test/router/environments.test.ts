@@ -446,6 +446,7 @@ test("CoS の委任の設定を環境ごとに保存し、指定しない更新�
         context.preferences,
         createRateLimitRepository(db),
         repo,
+        () => true,
       ),
     },
   });
@@ -483,4 +484,21 @@ test("CoS の委任の設定を環境ごとに保存し、指定しない更新�
     { limit: 3, worktree: true, start: "confirm", events: false, daily: true },
     { limit: 2, worktree: false, start: "confirm", events: true, daily: false },
   ]);
+
+  // 同時実行数は 1〜8 件。範囲外は断り、保存済みの値を変えない
+  const save = (limit: number) =>
+    client.environments.update({
+      id: b.id,
+      cosSettings: { limit, worktree: false, events: true },
+    });
+  const saved = async () =>
+    (await client.environments.list()).find((e) => e.id === b.id)?.cosSettings;
+  for (const limit of [5, 8]) {
+    await save(limit);
+    expect(await saved()).toMatchObject({ limit, daily: false });
+  }
+  for (const limit of [0, 9, 1.5, -1]) {
+    await expect(save(limit)).rejects.toThrow();
+    expect(await saved()).toMatchObject({ limit: 8, daily: false });
+  }
 });

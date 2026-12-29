@@ -1308,6 +1308,7 @@ export const serve = async (
         preferences,
         rateLimits,
         process.cwd(),
+        (reserved) => registry.hasCapacity(reserved),
       );
       const routerContext: RouterContext = {
         replyInbox,

@@ -71,6 +71,8 @@ export function createCosAuto(
   preferences: PreferencesRepository,
   limits: RateLimitRepository,
   cwd: string,
+  /** アプリ全体で、新しい会話の生成を始める空きがあるか。reserved は、これから始める数。 */
+  hasCapacity: (reserved: number) => boolean,
 ) {
   // worktree を作っている依頼 ID と環境。同時実行数に数え、二重に作らない。
   const creating = new Map<string, string>();
@@ -388,6 +390,11 @@ export function createCosAuto(
       ).length;
       if (active.filter((c) => c.env === env).length + others >= limit)
         return "同時実行の上限に達しています";
+      // 新しい会話は、全体の上限に当たると始められない。失敗にせず、空くまで待つ。
+      // 既存の担当への依頼は、予約として空きを待つので止めない。
+      const reserved = [...creating.keys()].filter((id) => id !== row.id);
+      if (!target && !hasCapacity(reserved.length))
+        return "monet 全体の同時生成の上限に達しています";
       const path =
         target?.cwd ??
         row.proposal.workspace?.path ??

@@ -937,6 +937,7 @@ const cosAuto = createCosAuto(
   preferences,
   rateLimits,
   "/e2e",
+  (reserved) => registry.hasCapacity(reserved),
 );
 setInterval(cosAuto.poll, 1000).unref();
 // 担当の状況で CoS を起動する（#1244）。ほかのテストの会話に割り込まないよう、使うテストのサーバだけで動かす

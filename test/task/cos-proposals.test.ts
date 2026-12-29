@@ -91,7 +91,14 @@ function setup(directory = "/tmp") {
       rateLimitType: null,
     }),
   );
-  const auto = createCosAuto(db, service, context.preferences, limits, "/tmp");
+  const auto = createCosAuto(
+    db,
+    service,
+    context.preferences,
+    limits,
+    "/tmp",
+    () => true,
+  );
   const tools = cosTools(db, id);
   type Input = Parameters<typeof tools.propose>[0];
   const call = async (input: Input, from = tools) => {
