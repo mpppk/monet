@@ -66,12 +66,19 @@ export function worktreeProblem(cwd: string, branch: string) {
   if (root !== cwd)
     return `担当の作業場所が Git worktree ではなくなっています（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
   let exists = true;
+  let head = "HEAD";
   try {
     execFileSync(
       "git",
       ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
       { cwd, timeout: 3000, stdio: "ignore" },
     );
+    head = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
   } catch {
     // 担当がブランチの名前を変えたときなど。今のコミットから作り直す
     exists = false;
@@ -80,9 +87,10 @@ export function worktreeProblem(cwd: string, branch: string) {
   const place = `作業場所: ${cwd}`;
   if (current !== "HEAD")
     return `担当の Git worktree のブランチが「${current}」に切り替わっています。変更を確かめ、作業場所で${command}を実行すると続けられます${exists ? "（今のブランチのコミットは引き継ぎません）" : ""}。${place}`;
-  // 切り離された状態のコミットは、別のブランチに移るとどこからも辿れなくなる。移る前に残してもらう
+  // 切り離された状態のコミットは、別のブランチに移るとどこからも辿れなくなる。移る前に残してもらう。
+  // 二度目でも名前が重ならないよう、コミットごとに名前を変える
   const keep = exists
-    ? `「git branch keep/${branch}」で今のコミットを残し、`
+    ? `「git branch keep/${branch}-${head}」で今のコミットを残し、`
     : "";
   return `担当の Git worktree がブランチから切り離されています。途中の rebase などがあれば先に終えるか中止し、まだ切り離されていれば、作業場所で${keep}${command}を実行すると続けられます。${place}`;
 }
