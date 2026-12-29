@@ -53,6 +53,22 @@ export type ThreadNoteReply = {
   name: string;
 };
 
+/** 状態の変更の記録を、画面にバッジで出すための値。AI には text だけを渡す。 */
+export type ThreadNoteStatusChange = {
+  /** 記録に書いたとおりのタスク名（長ければ省略したもの）。 */
+  taskName: string;
+  beforeStatus: TaskStatus;
+  afterStatus: TaskStatus;
+};
+
+/** 状態の変更の記録の、text の始まり。 */
+export const statusChangeText = ({
+  taskName,
+  beforeStatus,
+  afterStatus,
+}: ThreadNoteStatusChange): string =>
+  `「${taskName}」 ${TASK_STATUS_LABELS[beforeStatus]} → ${TASK_STATUS_LABELS[afterStatus]}`;
+
 /** 記録 1 件にまとめた出来事（#1214）。同じ key の出来事は最新のものだけを残す。 */
 export type ThreadNoteEntry = {
   key: string;
@@ -64,6 +80,8 @@ export type ThreadNoteEntry = {
   action?: ThreadNoteAction;
   /** 確認事項への回答の記録だけが持つ。 */
   reply?: ThreadNoteReply;
+  /** 状態の変更の記録だけが持つ。v0.74.0 以前の記録には無い。 */
+  statusChange?: ThreadNoteStatusChange;
 };
 
 export type ThreadNoteData = {
@@ -91,8 +109,8 @@ type PartLike = { type?: unknown; data?: unknown };
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isTaskStatus = (value: unknown): value is TaskStatus =>
-  typeof value === "string" && value in TASK_STATUS_LABELS;
+export const isTaskStatus = (value: unknown): value is TaskStatus =>
+  typeof value === "string" && Object.hasOwn(TASK_STATUS_LABELS, value);
 
 const isEntry = (value: unknown): value is ThreadNoteEntry =>
   isRecord(value) &&

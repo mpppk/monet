@@ -1,4 +1,4 @@
-import { ArrowRight, Bell, ExternalLink } from "lucide-react";
+import { Bell, ExternalLink } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
   COS_ACTION_NOTE_TITLE,
@@ -9,9 +9,10 @@ import {
 } from "../../chat/thread-note.ts";
 import { COS_ACTION_PHRASES, cosActionOf } from "../lib/cos-action-note.ts";
 import { cosReplyOf, isLongReply } from "../lib/cos-reply-note.ts";
-import { TASK_STATUS_CLASSES, TASK_STATUS_LABELS } from "../lib/task-status.ts";
+import { cosStatusOf } from "../lib/cos-status-note.ts";
 import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
+import { TaskStatusChange } from "./task-status-change.tsx";
 import { Button } from "./ui/button.tsx";
 import { WorkerLink } from "./worker-link.tsx";
 
@@ -156,9 +157,23 @@ const NoteEntry = ({
         )}
       </li>
     );
+  const status = cosStatusOf(entry);
   return (
     <li className="flex min-h-8 items-center gap-2">
-      <span className="min-w-0 flex-1 break-words">{text}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {status === undefined ? (
+          text
+        ) : (
+          <>
+            「{status.taskName}」{" "}
+            <TaskStatusChange
+              before={status.beforeStatus}
+              after={status.afterStatus}
+            />
+            {status.rest}
+          </>
+        )}
+      </span>
       {chatId !== undefined && onOpenChat !== undefined && (
         <Button
           variant="outline"
@@ -218,27 +233,11 @@ export const ThreadNoteItem = ({
       }
     >
       {change !== undefined && (
-        <div
-          data-thread-note-status
-          className="flex flex-wrap items-center gap-1.5 text-xs"
-        >
-          <span
-            className={cn(
-              "rounded-full px-2 py-0.5 font-medium",
-              TASK_STATUS_CLASSES[change.beforeStatus],
-            )}
-          >
-            {TASK_STATUS_LABELS[change.beforeStatus]}
-          </span>
-          <ArrowRight aria-hidden className="size-3.5 text-muted-foreground" />
-          <span
-            className={cn(
-              "rounded-full px-2 py-0.5 font-medium",
-              TASK_STATUS_CLASSES[change.afterStatus],
-            )}
-          >
-            {TASK_STATUS_LABELS[change.afterStatus]}
-          </span>
+        <div data-thread-note-status className="flex">
+          <TaskStatusChange
+            before={change.beforeStatus}
+            after={change.afterStatus}
+          />
         </div>
       )}
       {change?.progressNote !== undefined &&
