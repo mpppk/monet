@@ -541,6 +541,15 @@ describe("CoS の会話への状態の変更の記録（#1243）", () => {
       "「返信待ちタスク」 要確認 → 完了（会話「担当」）",
       "「返信待ちタスク」 完了 → 進行中（MCP・todo-sync）",
     ]);
+    // 画面に出すための値も残すが、AI には文だけを渡す
+    expect(entries()[2]?.statusChange).toEqual({
+      taskName: "返信待ちタスク",
+      beforeStatus: "on_hold",
+      afterStatus: "needs_review",
+    });
+    const context = pendingContext(cos().messages).join("\n");
+    for (const { text } of entries()) expect(context).toContain(`- ${text} (`);
+    expect(context).not.toMatch(/statusChange|needs_review/);
     expect(entries().map(({ chatId }) => chatId)).toEqual([
       undefined,
       undefined,
