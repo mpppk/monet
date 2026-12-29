@@ -5356,8 +5356,14 @@ export const router = {
           context.queue.isPaused(input.chatId),
           ERROR_CODES,
         );
+        const failure = context.queueDispatcher.failureOf(input.chatId);
         return {
           paused,
+          /** 予約を送れずに一時停止した理由と対処（#1292）。その予約が無くなれば示さない。 */
+          failure:
+            paused && items.some((item) => item.id === failure?.itemId)
+              ? (failure ?? null)
+              : null,
           canSteer: context.chatService.canSteer(chat.id),
           /** サーバで生成中か（予約が送られて始まった生成を画面に映すため）。 */
           active:

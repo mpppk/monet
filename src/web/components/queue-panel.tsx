@@ -200,6 +200,25 @@ const QueueRow = ({
   );
 };
 
+/** 予約を送れずに一時停止した理由と対処（#1292）。再開し直すたびに時刻が変わる。 */
+export const QueueFailureNote = ({
+  failure,
+}: {
+  failure: NonNullable<QueueState["failure"]>;
+}) => (
+  <p
+    key={failure.at}
+    role="alert"
+    className="flex items-start gap-1.5 text-destructive text-xs"
+  >
+    <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+    <span className="min-w-0 [overflow-wrap:anywhere]">
+      {new Date(failure.at).toLocaleTimeString("ja-JP")}{" "}
+      に予約を送れなかったため、一時停止しています。{failure.message}
+    </span>
+  </p>
+);
+
 /** 予約したメッセージ（#102）。今の回答が終わったあとに、上から順に送る。 */
 export const QueuePanel = ({
   state,
@@ -311,7 +330,8 @@ export const QueuePanel = ({
           つのメッセージにまとめる予約を選んでください。本文は送る順に空行を挟んでつなぎ、画像・引用はすべて引き継ぎます。まとめた予約は、選んだうち最初の予約の位置に入ります。
         </p>
       )}
-      {state.paused && (
+      {state.failure && <QueueFailureNote failure={state.failure} />}
+      {state.paused && !state.failure && (
         <p className="text-muted-foreground text-xs">
           停止・エラー・回答の保存の失敗・サーバの再起動のため、予約の送信を止めています。内容を確かめてから再開してください。
           {senderOf(state.items[0]?.parts ?? [])?.by === "cos" &&

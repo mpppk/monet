@@ -39,10 +39,16 @@ export const worktreeBranch = (cwd: string) => {
   return id ? `monet/${id}` : undefined;
 };
 
-// 追加指示でも、消失した worktree や別のブランチでは生成を始めない。
-export function matchesWorktree(cwd: string, branch: string) {
+/**
+ * 担当の worktree で生成を始められない理由と対処。始めてよければ undefined。
+ * 追加指示でも、消失した worktree や別のブランチでは生成を始めない。
+ */
+export function worktreeProblem(cwd: string, branch: string) {
+  if (!existsSync(cwd))
+    return `担当の Git worktree がありません（${cwd}）。作業場所を元に戻すか、依頼の内容を新しい会話で送ってください。`;
+  let output: string;
   try {
-    const output = execFileSync(
+    output = execFileSync(
       "git",
       ["rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"],
       {
@@ -51,12 +57,37 @@ export function matchesWorktree(cwd: string, branch: string) {
         timeout: 3000,
         stdio: ["ignore", "pipe", "ignore"],
       },
-    );
-    return output.trimEnd() === `${cwd}\n${branch}`;
+    ).trimEnd();
   } catch {
-    return false;
+    return `担当の Git worktree の状態を確認できません（${cwd}）。作業場所で git status を実行できるか確かめてから、もう一度送ってください。`;
   }
+  if (output === `${cwd}\n${branch}`) return undefined;
+  const [root, current] = output.split("\n");
+  if (root !== cwd)
+    return `担当の作業場所が Git worktree ではなくなっています（${cwd}）。作業場所を元に戻すか、依頼の内容を新しい会話で送ってください。`;
+  const now =
+    current === "HEAD"
+      ? " がブランチから切り離されています"
+      : ` のブランチが「${current}」に切り替わっています`;
+  let exists = true;
+  try {
+    execFileSync(
+      "git",
+      ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
+      { cwd, timeout: 3000, stdio: "ignore" },
+    );
+  } catch {
+    // 担当がブランチの名前を変えたときなど。今のコミットから作り直す
+    exists = false;
+  }
+  const [command, note] = exists
+    ? [`git switch ${branch}`, "（今のブランチのコミットは引き継ぎません）"]
+    : [`git switch -c ${branch}`, ""];
+  return `担当の Git worktree${now}。変更を確かめ、作業場所で「${command}」を実行してから、もう一度送ってください${note}。作業場所: ${cwd}`;
 }
+
+export const matchesWorktree = (cwd: string, branch: string) =>
+  worktreeProblem(cwd, branch) === undefined;
 
 const pathIn = (root: string, id: string) =>
   join(dirname(root), `.monet-worktree-${id}`);
