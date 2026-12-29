@@ -131,7 +131,11 @@ import {
   threadSendTargets,
 } from "./lib/groups.ts";
 import { lastView, rememberView } from "./lib/last-view.ts";
-import { useNavigationHistory } from "./lib/navigation-history.ts";
+import {
+  pushHistory,
+  replaceHistory,
+  useNavigationHistory,
+} from "./lib/navigation-history.ts";
 import {
   currentNoteGraph,
   NOTE_GRAPH_POPUP_PALETTE,
@@ -792,7 +796,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   };
   const [path, setPath] = useState(() => window.location.pathname);
   const [search, setSearch] = useState(() => window.location.search);
-  const { targets: historyTargets, traverse, push } = useNavigationHistory();
+  const { targets: historyTargets, traverse } = useNavigationHistory();
   const selectedId = chatIdFromPath(path);
   const wikiRoute = wikiFromPath(path);
   const wikiState = window.history.state as {
@@ -973,13 +977,13 @@ export const App = ({ api }: { api: ApiClient }) => {
       setFocus(undefined);
       if (isMobileScreen()) setSidebarOpen(false);
       if (window.location.pathname !== next) {
-        push(next, state);
+        pushHistory(next, state);
       }
       setPath(next);
       setSearch(window.location.search);
       return true;
     },
-    [push],
+    [],
   );
   // 回答の中のタスクへのリンク（#363）。アーカイブしたタスクも開ける
   const taskIds = (tasks ?? []).map((task) => task.id).join(",");
@@ -1233,7 +1237,7 @@ export const App = ({ api }: { api: ApiClient }) => {
     if (navigationVersion.current !== 0 || path !== "/") return;
     const next = lastView(chats, tasks);
     if (!next) return;
-    window.history.replaceState(null, "", next);
+    replaceHistory(next);
     setPath(next);
     if (isMobileScreen()) setSidebarOpen(false);
   }, [chatsLoaded, chats, tasks, path]);
@@ -2756,8 +2760,8 @@ export const App = ({ api }: { api: ApiClient }) => {
                         className="size-8 text-muted-foreground"
                         aria-label="戻る"
                         title="戻る"
-                        disabled={historyTargets?.back === undefined}
-                        onClick={() => traverse(historyTargets?.back)}
+                        disabled={historyTargets.back === undefined}
+                        onClick={() => traverse(historyTargets.back)}
                       >
                         <ArrowLeft aria-hidden />
                       </Button>
@@ -2768,8 +2772,8 @@ export const App = ({ api }: { api: ApiClient }) => {
                         className="size-8 text-muted-foreground"
                         aria-label="進む"
                         title="進む"
-                        disabled={historyTargets?.forward === undefined}
-                        onClick={() => traverse(historyTargets?.forward)}
+                        disabled={historyTargets.forward === undefined}
+                        onClick={() => traverse(historyTargets.forward)}
                       >
                         <ArrowRight aria-hidden />
                       </Button>

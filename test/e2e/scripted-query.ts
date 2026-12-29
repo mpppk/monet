@@ -4,6 +4,9 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryFunction } from "../../src/provider/types.ts";
 
+/** 「長文の選択肢で質問」の 1 問目。折り返しと、区切りの無い長い文字列の確認用。 */
+const LONG_QUESTION = `既存の設定ファイルを読み込んで集計する処理を、今後の保守のしやすさと実行環境の制約も踏まえて、どの言語で書きますか？ https://example.com/${"longpath".repeat(20)}`;
+
 /**
  * E2E 用のモック query()。プロンプトの内容で振る舞いを変える（台本）。
  *
@@ -39,7 +42,8 @@ import type { QueryFunction } from "../../src/provider/types.ts";
  * - URL からのタスクの下書き（<task-draft>。#402）: 本文に「500 エラー」を含めば、それを直すタスクの下書き
  *   （本文中のリンクと、名前に「ログイン基盤」を含む環境）を返し、そうでなければ空の下書き（読めない）を返す
  * - 「選択肢で質問」を含む: AskUserQuestion（#422）で言語（単一選択）と機能（複数選択）を尋ね、
- *   「答え: <質問>=<答え> / …」か、未回答なら「答えはありませんでした（<理由>）」と返す
+ *   「答え: <質問>=<答え> / …」か、未回答なら「答えはありませんでした（<理由>）」と返す。
+ *   「長文」も含むと、1 問目を折り返しの要る長い質問にする
  * - 「Slack の下書き」を含む: Slack の下書きツール（#477）で #dev-team のスレッドに返信の下書きを作り、
  *   「下書きを作りました。」と返す。「下書きエラー」を含むと attached_draft_exists のエラーを返す。
  *   「ゆっくり」を含むと、そのあとの回答をゆっくり流す（生成中の「送る」が予約になることの確認用）
@@ -1826,7 +1830,9 @@ export const createScriptedQuery = (
           {
             questions: [
               {
-                question: "どの言語で書きますか？",
+                question: text.includes("長文")
+                  ? LONG_QUESTION
+                  : "どの言語で書きますか？",
                 header: "言語",
                 options: [
                   { label: "TypeScript", description: "型を付けて書く" },
