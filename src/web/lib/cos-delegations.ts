@@ -19,7 +19,7 @@ const countBy = (rows: readonly CosRow[]): CosCount[] =>
   }));
 
 /**
- * 依頼を、これから判断するもの（未送信）と委任した作業（送信済み）に分ける（#1224）。
+ * 依頼を、これから判断するもの（未送信）と開始済みアクション（送信済み）に分ける（#1224）。
  * 表示だけの絞り込みで、追跡の対象（グラフ・見回り・cos_tasks）には影響しない。
  */
 export const splitCosRows = (rows: readonly CosRow[]) => {

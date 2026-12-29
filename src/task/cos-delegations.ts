@@ -18,6 +18,7 @@ import type { TurnOrigin } from "../chat/chat-service.ts";
 import { isCos } from "../chat/cos.ts";
 import { type MessageSender, SENDER_PART } from "../chat/message-sender.ts";
 import { questionTextOf } from "../chat/quote.ts";
+import { COS_ACTION_NOTE_TITLE } from "../chat/thread-note.ts";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
 import {
@@ -1224,29 +1225,37 @@ const recordOutcome = (
       // まだ作っていないタスクを、既存のタスクと読み違えないようにする
       const kindLabel = name ? "タスク" : "新規タスク";
       const taskName = name ?? row.proposal.new_task;
+      const title = oneLine(row.proposal.title, 100);
+      const task = taskName ? oneLine(taskName, 100) : undefined;
+      const reason =
+        outcome.kind === "failed"
+          ? oneLine(outcome.error, 200)
+          : outcome.kind === "held"
+            ? outcome.reason
+            : undefined;
       return appendThreadNote(
         db,
         row.sourceId,
         {
           kind: "note",
-          title: "推奨アクションの記録",
+          title: COS_ACTION_NOTE_TITLE,
           entries: [
             {
               key: `${row.id}:${outcome.kind}`,
               text: [
-                `${label}: ${oneLine(row.proposal.title, 100)}`,
-                ...(taskName
-                  ? [`${kindLabel}「${oneLine(taskName, 100)}」`]
-                  : []),
-                ...(outcome.kind === "failed"
-                  ? [`理由: ${oneLine(outcome.error, 200)}`]
-                  : outcome.kind === "held"
-                    ? [`理由: ${outcome.reason}`]
-                    : []),
+                `${label}: ${title}`,
+                ...(task ? [`${kindLabel}「${task}」`] : []),
+                ...(reason === undefined ? [] : [`理由: ${reason}`]),
                 ...(start && outcome.kind === "started"
                   ? [`根拠の発言「${oneLine(start.quote, 200)}」`]
                   : []),
               ].join(" / "),
+              action: {
+                kind: outcome.kind,
+                title,
+                ...(task ? { taskName: task } : {}),
+                ...(reason === undefined ? {} : { reason }),
+              },
               ...(taskId ? { taskId } : {}),
               ...(outcome.kind === "started" ? { chatId: outcome.chatId } : {}),
             },

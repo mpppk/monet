@@ -119,7 +119,9 @@ test("変わったタスクを CoS が 1 日 1 回報告し、左ペインの環
       .getByRole("button", { name: "環境「変化あり」のCoSを開く" })
       .click();
     const main = page.getByRole("main");
-    const report = main.getByText(/^1 日 1 回の報告です。/);
+    const report = main
+      .getByRole("region", { name: "タスクイベント" })
+      .getByText(/^1 日 1 回の報告です。/);
     await expect(report).toHaveCount(1);
     // 変わった内容の一覧は AI にだけ渡す
     await expect(main.getByText(/進捗メモに増えた行/)).toHaveCount(0);

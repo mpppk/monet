@@ -82,9 +82,32 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
       .click();
 
     const main = page.getByRole("main");
-    const report = main.getByText("monet からの自動の知らせ");
+    const report = main.getByRole("region", { name: "タスクイベント" });
     await expect(report).toHaveCount(1, { timeout: 20_000 });
-    await expect(main.getByText(/回答が終わりました/).first()).toBeVisible();
+    await expect(report.getByText(/回答が終わりました/)).toBeVisible();
+    // 利用者の質問は最初の 1 件だけ。知らせには編集などの操作を付けず、続く回答の操作は残す（#1274）
+    await expect(main.locator("[data-user-message]")).toHaveCount(1);
+    await expect(report.getByRole("button")).toHaveCount(0);
+    await expect(
+      main.getByRole("button", { name: "回答をコピー" }),
+    ).toHaveCount(2);
+    // 別ウィンドウでも同じカードで出す
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      (async () => {
+        await page.keyboard.press("ControlOrMeta+k");
+        const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+        await palette.getByRole("combobox").fill("ポップアウト");
+        await palette
+          .getByRole("option", { name: /メイン.*別ウィンドウで開く/ })
+          .click();
+      })(),
+    ]);
+    await expect(
+      popup.getByRole("region", { name: "タスクイベント" }),
+    ).toHaveCount(1);
+    await expect(popup.locator("[data-user-message]")).toHaveCount(1);
+    await popup.close();
     // 担当の会話ではなく CoS の会話だけに出る。承認は求めずに答え終える
     await expect(page.getByRole("button", { name: "許可" })).toHaveCount(0);
 
