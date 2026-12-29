@@ -1091,6 +1091,75 @@ test("全体の空きが 1 件なら、並行できる提案も 1 件だけ work
   );
 });
 
+test("全体の上限で待っている間に取り消すと空いても始めず、登録したままなら空いたときに条件を確かめ直す", async () => {
+  await inRepository(async ({ auto, propose, add, row, db, id, ...ctx }) => {
+    const free = occupy(ctx.registry);
+    const requestId = await propose("A");
+    add(requestId, true);
+    await auto.poll();
+    auto.configure(id, { kind: "remove", requestId });
+    await free();
+    await auto.poll();
+    expect(row("A")).toMatchObject({ chatId: null, error: null });
+    expect(ctx.waiting(requestId)).toBeUndefined();
+
+    occupy(ctx.registry);
+    add(requestId, true);
+    await auto.poll();
+    // 待っている間に、委任先のタスクが保留になった
+    const setTask = (status: "on_hold" | "not_started") =>
+      db
+        .update(taskTable)
+        .set({ status })
+        .where(eq(taskTable.id, ctx.task.id))
+        .run();
+    setTask("on_hold");
+    await free();
+    await auto.poll();
+    expect(row("A")).toMatchObject({ chatId: null, error: null });
+    expect(ctx.waiting(requestId)?.reason).toContain("保留中");
+    expect(ctx.worktrees()).toEqual([]);
+    setTask("not_started");
+    await auto.poll();
+    expect(row("A").chatId).not.toBeNull();
+  });
+});
+
+test("空いた枠を同時に取り合っても、枠の数だけ一度ずつ始め、worktree を重複して作らない", async () => {
+  await inRepository(
+    async ({ auto, propose, add, row, db, id, env, registry, ...ctx }) => {
+      auto.saveSettings(env, { limit: 8, worktree: true, events: true });
+      const free = occupy(registry, 2);
+      const titles = ["A", "B"];
+      for (const title of titles) add(await propose(title), true);
+      // 2 件とも作成を始めたあとで枠が 1 件減り、確認も重なって走る
+      const running = [auto.poll(), auto.poll()];
+      occupy(registry, 1);
+      running.push(auto.poll());
+      await Promise.all(running);
+      const started = () => titles.filter((title) => row(title).chatId);
+      expect(started()).toHaveLength(1);
+      expect(titles.map((title) => row(title).error)).toEqual([null, null]);
+
+      await free();
+      await Promise.all([auto.poll(), auto.poll()]);
+      await auto.poll();
+      expect(started()).toHaveLength(2);
+      expect(new Set(titles.map((title) => row(title).chatId)).size).toBe(2);
+      expect(ctx.worktrees()).toHaveLength(2);
+      // 開始の記録も、担当の会話も 1 件ずつ
+      expect(entriesOf(db, id)).toHaveLength(2);
+      const workers = db
+        .select()
+        .from(chats)
+        .where(eq(chats.taskId, ctx.task.id))
+        .all()
+        .filter((chat) => chat.id !== ctx.target.id);
+      expect(workers).toHaveLength(2);
+    },
+  );
+});
+
 test("全体の上限に達していても、既存の担当への依頼は予約し、手動の開始は理由を返す", async () => {
   await inRepository(
     async ({ auto, propose, add, row, id, queue, registry, ...ctx }) => {
