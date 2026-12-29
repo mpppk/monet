@@ -690,7 +690,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     func webView(_ view: WKWebView, createWebViewWith config: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if view is BrowserView && view !== browser { return nil }
-        if let url = action.request.url, url.absoluteString != "about:blank", !isMonet(url) {
+        // window.open("") の URL は、空文字で届く
+        if let url = action.request.url, !["", "about:blank"].contains(url.absoluteString), !isMonet(url) {
             if isWebPage(url) { showPage(url) }
             return nil
         }
