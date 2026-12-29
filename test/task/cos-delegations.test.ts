@@ -455,6 +455,87 @@ test("前提が未完了の理由は、自動委任の待機と同じ判定で�
   expect(unmet()).toBeUndefined();
 });
 
+test("完了待ちの前提タスクは、名前ではなく ID で担当の会話と対応付ける", async () => {
+  const { auto, add, quota, tasks, task, db, id, tools, service, context } =
+    await automatic();
+  const environmentId = task.environmentId ?? "";
+  // 名前が同じタスクがあっても取り違えない
+  const [dep, twin, root] = ["設計", "設計", "調査"].map((name) =>
+    unwrap(tasks.createTask({ name, environmentId })),
+  );
+  if (!dep || !twin || !root) throw Error();
+  const chat = (taskId: string) =>
+    unwrap(context.chats.createChat({ taskId, cwd: "/tmp" }));
+  chat(twin.id);
+  quota();
+  const waiting = () =>
+    auto.status(id)?.waiting.find((w) => w.after === dep.id);
+  const opened = () => waiting()?.prerequisite?.chats.map((c) => c.id);
+
+  add(dep.id);
+  expect(waiting()?.prerequisite).toEqual({
+    taskId: dep.id,
+    name: "設計",
+    chats: [],
+  });
+  const first = chat(dep.id);
+  expect(opened()).toEqual([first.id]);
+  const second = chat(dep.id);
+  expect(opened()?.toSorted()).toEqual([first.id, second.id].toSorted());
+  // 選んでいる間に回答が進んでも、並びを変えない
+  const order = opened();
+  for (const { id: chatId } of [first, second]) {
+    db.update(chats)
+      .set({ updatedAt: new Date(Date.now() + 60_000) })
+      .where(eq(chats.id, chatId))
+      .run();
+    expect(opened()).toEqual(order);
+  }
+
+  // 開けない会話は候補にしない
+  const archive = (chatId: string, archivedAt: Date | null) =>
+    db.update(chats).set({ archivedAt }).where(eq(chats.id, chatId)).run();
+  archive(second.id, new Date());
+  expect(opened()).toEqual([first.id]);
+  archive(second.id, null);
+
+  // CoS から依頼を送った会話があれば、それを担当とする
+  await tools.propose({
+    ...proposal,
+    title: "設計の依頼",
+    task_id: dep.id,
+    chat_id: second.id,
+  });
+  const job = service.list(id).find((j) => j.taskId === dep.id);
+  if (!job) throw Error();
+  expect(opened()).toHaveLength(2);
+  // 前提の前提を待っているときは、実際に待っているタスクの担当を返す
+  const rootChat = chat(root.id);
+  auto.configure(id, {
+    kind: "add",
+    requestId: job.id,
+    after: root.id,
+    worktree: false,
+  });
+  expect(waiting()).toMatchObject({
+    reason: "調査 の完了待ち",
+    prerequisite: { taskId: root.id, chats: [{ id: rootChat.id }] },
+  });
+  auto.configure(id, { kind: "remove", requestId: job.id });
+  expect(service.act(id, job.id, false).error).toBeNull();
+  expect(opened()).toEqual([second.id]);
+
+  // 完了待ちのほかの理由では返さない
+  db.update(taskTable)
+    .set({ status: "on_hold" })
+    .where(eq(taskTable.id, dep.id))
+    .run();
+  expect(waiting()).toMatchObject({
+    reason: "設計 は保留中",
+    prerequisite: null,
+  });
+});
+
 test("循環・保留・失敗・未完了の項目を区別し、前提を勝手に完了させない", async () => {
   const {
     auto,

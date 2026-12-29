@@ -221,6 +221,43 @@ export const workerOf = (db: Db, env: string, chatId: unknown) => {
   return found?.chat ? { task: found.task, chat: found.chat } : undefined;
 };
 
+/**
+ * タスクの担当の会話。CoS から依頼を送った会話があればそれだけ、無ければタスクの会話すべてを、
+ * 作った順（新しいものが先）に返す。選んでいる間に、回答の更新で並びを変えない。
+ * CoS から依頼できない会話（アーカイブ済み・ノートについての会話など）は含めない。
+ */
+export const workersOfTask = (db: Db, env: string, taskId: string) => {
+  const all = db
+    .select({
+      id: chats.id,
+      title: chats.title,
+      parentId: chats.parentId,
+      branchTitle: chats.branchTitle,
+      status: chats.status,
+    })
+    .from(chats)
+    .innerJoin(tasks, eq(tasks.id, chats.taskId))
+    .where(and(worker, activeTask(env), eq(chats.taskId, taskId)))
+    .orderBy(desc(chats.createdAt), asc(chats.id))
+    .all();
+  const sent = new Set(
+    db
+      .select({ chatId: jobs.chatId })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.environmentId, env),
+          eq(jobs.taskId, taskId),
+          isNotNull(jobs.chatId),
+        ),
+      )
+      .all()
+      .map(({ chatId }) => chatId),
+  );
+  const delegated = all.filter(({ id }) => sent.has(id));
+  return delegated.length ? delegated : all;
+};
+
 /** 前提タスクに指定できない理由。AI が直せるように、何が問題かを返す。 */
 const prerequisiteError = (
   db: Db,
