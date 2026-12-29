@@ -287,13 +287,22 @@ export function createCosAuto(
         task: chats.taskId,
         status: chats.status,
         queued: isNotNull(queuedMessages.id),
+        paused: chats.queuePaused,
       })
       .from(chats)
       .leftJoin(tasks, eq(tasks.id, chats.taskId))
       .leftJoin(queuedMessages, eq(queuedMessages.chatId, chats.id))
       .where(or(ne(chats.status, "idle"), isNotNull(queuedMessages.id)))
       .all();
+    // 作業場所を使っている会話。止まった予約も、再開すると同じ場所で動くので含める。
     const active = busy.filter((c) => c.status !== "error" || c.queued);
+    // 同時実行の枠を使っている会話。止まった予約だけの会話は、再開するまで動かないので数えない。
+    const occupying = active.filter(
+      (c) =>
+        c.status === "running" ||
+        c.status === "awaiting_approval" ||
+        (c.queued && !c.paused),
+    );
     const now = Date.now();
     function blocked(id: string, prerequisite: boolean) {
       const task = list.find((t) => t.id === id);
@@ -392,16 +401,10 @@ export function createCosAuto(
         )
       )
         return "利用枠が不足しています";
-      // 委任先の予約が止まっているだけなら、委任先自身を同時実行や作業場所の重複として扱わず、
-      // ほかの会話が止めていないかを先に調べる。
-      const paused =
-        !!target?.queuePaused &&
-        active.some((c) => c.id === target.id && c.status === "idle");
-      const rivals = paused ? active.filter((c) => c.id !== target.id) : active;
       const others = [...creating].filter(
         ([id, e]) => e === env && id !== row.id,
       ).length;
-      if (rivals.filter((c) => c.env === env).length + others >= limit)
+      if (occupying.filter((c) => c.env === env).length + others >= limit)
         return "同時実行の上限に達しています";
       // 新しい会話は、全体の上限に当たると始められない。失敗にせず、空くまで待つ。
       // 既存の担当への依頼は、予約として空きを待つので止めない。
@@ -412,6 +415,14 @@ export function createCosAuto(
         target?.cwd ??
         row.proposal.workspace?.path ??
         (worktree ? plannedWorktree(root, row.id) : root);
+      // 委任先の予約が止まっているだけなら、委任先自身を作業場所の重複として扱わず、
+      // ほかの会話が止めていないかを先に調べる。
+      const paused = active.some(
+        (c) => c.id === target?.id && c.status === "idle" && c.paused,
+      );
+      const rivals = paused
+        ? active.filter((c) => c.id !== target?.id)
+        : active;
       if (rivals.some((c) => overlaps(c.cwd, path)))
         return "作業場所が重なるため待機中";
       return paused ? PAUSED_QUEUE : null;

@@ -39,6 +39,7 @@ import { prepareWorktree } from "../../src/task/git-worktree.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext, TEST_AGENTS } from "../helpers/context.ts";
+import { waitFor } from "../helpers/wait-for.ts";
 
 function unwrap<T>(result: Result.Result<T, unknown>) {
   if (Result.isFailure(result)) throw result.error;
@@ -990,6 +991,10 @@ test("環境のディレクトリで会話が動いていても、worktree を�
   );
 });
 
+/** 台本の生成が終わるのを待つ。あとから終わると、テストで決めた会話の状態が上書きされる。 */
+const finished = (registry: RunnerRegistry) =>
+  waitFor(() => registry.runningChatIds().length === 0, 10_000);
+
 test("同時実行数を 5 件・8 件にすると、その数まで始めて次は待ち、空いたら 1 件だけ始める", async () => {
   await inRepository(
     async ({ auto, restart, propose, add, row, env, waiting, ...ctx }) => {
@@ -1003,6 +1008,7 @@ test("同時実行数を 5 件・8 件にすると、その数まで始めて次
         next = restart();
         expect(next.settings(env).limit).toBe(limit);
         await next.poll();
+        await finished(ctx.registry);
         for (const title of started())
           ctx.setStatus(row(title).chatId ?? "", "running");
         await next.poll();
@@ -1183,6 +1189,41 @@ test("全体の上限に達していても、既存の担当への依頼は予�
       const manual = await propose("手動");
       expect(ctx.service.act(id, manual, false).error).toBeTruthy();
       expect(row("手動").chatId).toBeNull();
+    },
+  );
+});
+
+test("止まった予約だけの会話は枠を使わず、空いた数だけ worktree で始めて、上限で待つ", async () => {
+  await inRepository(
+    async ({ auto, propose, add, row, env, queue, waiting, ...ctx }) => {
+      auto.saveSettings(env, { limit: 4, worktree: true, events: true });
+      const chat = (name: string) =>
+        unwrap(
+          ctx.context.chats.createChat({
+            taskId: ctx.task.id,
+            cwd: join(ctx.tmp, name),
+          }),
+        ).id;
+      for (const name of ["a", "b"]) ctx.setStatus(chat(name), "running");
+      for (const name of ["c", "d"]) {
+        const chatId = chat(name);
+        unwrap(queue.add({ id: name, chatId, parts: [] }));
+        unwrap(queue.setPaused(chatId, true));
+      }
+      const titles = ["A", "B", "C"];
+      for (const title of titles) add(await propose(title), true);
+      await auto.poll();
+      const started = titles.filter((title) => row(title).chatId);
+      expect(started).toHaveLength(2);
+      await finished(ctx.registry);
+      for (const title of started)
+        ctx.setStatus(row(title).chatId ?? "", "running");
+      await auto.poll();
+      const [rest = ""] = titles.filter((title) => !row(title).chatId);
+      expect(waiting(row(rest).id)?.reason).toBe(
+        "同時実行の上限に達しています",
+      );
+      expect(ctx.worktrees()).toHaveLength(2);
     },
   );
 });
