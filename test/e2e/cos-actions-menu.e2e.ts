@@ -1,39 +1,10 @@
-import { expect, type Locator, type Page, test } from "./fixtures.ts";
-
-const call = async <T>(page: Page, path: string, json: object) => {
-  const result = await page.request.post(`/orpc/${path}`, {
-    headers: { Authorization: "Bearer e2e-token" },
-    data: { json },
-  });
-  expect(result.ok(), await result.text()).toBe(true);
-  return (await result.json()).json as T;
-};
-
-/** 前提タスク「設計」がある環境で CoS を開き、2 件の作業を提案させる。 */
-const openProposals = async (page: Page) => {
-  const name = `全停止${crypto.randomUUID().slice(0, 6)}`;
-  const env = await call<{ id: string }>(page, "environments/create", {
-    name,
-    directories: [process.cwd()],
-  });
-  const design = await call<{ id: string }>(page, "tasks/create", {
-    name: "設計",
-    environmentId: env.id,
-  });
-  await page.goto("/#token=e2e-token");
-  await page.getByRole("button", { name, exact: true }).hover();
-  await page
-    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
-    .click();
-  const main = page.getByRole("region", { name: "メインのチャット" });
-  const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
-  await box.fill("CoSの委任テスト 前提付き");
-  await box.press("Enter");
-  await expect(
-    main.getByRole("button", { name: "回答をコピー" }).first(),
-  ).toBeVisible({ timeout: 15000 });
-  return { design, main };
-};
+import {
+  call,
+  openProposals,
+  openSideProposals,
+  popOutSide,
+} from "./cos-start-menu.ts";
+import { expect, type Locator, test } from "./fixtures.ts";
 
 const partsOf = (pane: Locator) => {
   const panel = pane.getByRole("region", { name: "CoSの推奨アクション" });
@@ -57,7 +28,7 @@ const registerAll = async (pane: Locator, designId: string) => {
     await card
       .getByRole("combobox", { name: "前提タスク" })
       .selectOption(designId);
-    await card.getByRole("button", { name: "この提案を自動委任" }).click();
+    await card.getByRole("button", { name: "完了後に開始" }).click();
     await expect(card.getByText(/^自動委任 · 設計/)).toBeVisible();
   }
   await expect(waiting).toHaveCount(2);
@@ -69,7 +40,6 @@ const stopAll = async (pane: Locator) => {
   const view = trigger.page();
   // 個々のカードには増やさず、全体に 1 つだけ置く
   await expect(trigger).toHaveCount(1);
-  await expect(panel.locator('[aria-haspopup="menu"]')).toHaveCount(1);
   await expect(panel.getByText("自動委任を全停止")).toHaveCount(0);
   await trigger.focus();
   await view.keyboard.press("Enter");
@@ -86,7 +56,7 @@ const stopAll = async (pane: Locator) => {
   await view.keyboard.press("Enter");
   await expect(waiting).toHaveCount(0);
   await expect(
-    panel.getByRole("button", { name: "この提案を自動委任" }).first(),
+    panel.getByRole("button", { name: "完了後に開始" }).first(),
   ).toBeVisible();
   await expect(trigger).toBeFocused();
 };
@@ -136,37 +106,12 @@ test("サイドチャットと別ウィンドウのCoSでも、同じメニュ�
 }) => {
   test.setTimeout(60000);
   const { design, main } = await openProposals(page);
-  const answer = main.locator("[data-assistant-message]").last().locator("p");
-  await answer.first().evaluate((paragraph) => {
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    window.getSelection()?.removeAllRanges();
-    window.getSelection()?.addRange(range);
-  });
-  const toolbar = main.getByRole("toolbar", { name: "選択範囲の操作" });
-  await toolbar.getByRole("button", { name: "質問", exact: true }).click();
-  await toolbar.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
-  const side = page.getByRole("complementary", { name: "サイドチャット" });
-  await side
-    .getByRole("textbox", { name: "サイドチャットのメッセージ" })
-    .fill("CoSの委任テスト 前提付き");
-  await side.getByRole("button", { name: "送信", exact: true }).click();
+  const side = await openSideProposals(page, main);
   await expect(partsOf(side).trigger).toBeVisible({ timeout: 15000 });
   await registerAll(side, design.id);
   await stopAll(side);
 
-  const [popup] = await Promise.all([
-    page.waitForEvent("popup"),
-    (async () => {
-      await page.keyboard.press("ControlOrMeta+k");
-      const palette = page.getByRole("dialog", { name: "コマンドパレット" });
-      await palette.getByRole("combobox").fill("ポップアウト");
-      await palette
-        .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
-        .click();
-    })(),
-  ]);
-  const detached = popup.getByRole("complementary", { name: "サイドチャット" });
+  const { pane: detached } = await popOutSide(page);
   await registerAll(detached, design.id);
   await stopAll(detached);
 });

@@ -6,6 +6,7 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
 import type { Locator, Page } from "@playwright/test";
 import type { Router } from "../../src/router.ts";
+import { startWhenReady } from "./cos-start-menu.ts";
 import { expect, test } from "./fixtures.ts";
 
 const message = (text: string) => ({
@@ -108,7 +109,7 @@ for (const place of ["メイン", "サイドチャット", "別ウィンドウ"]
     const pane = await openPane(page, place);
     await send(pane, `CoSの既存担当テスト chat_id: ${chatId}`);
     const panel = pane.getByRole("region", { name: "CoSの推奨アクション" });
-    await panel.getByRole("button", { name: "この提案を自動委任" }).click();
+    await startWhenReady(panel);
     await expect(
       panel.getByText("自動委任 · 委任先の予約が一時停止中"),
     ).toBeVisible();

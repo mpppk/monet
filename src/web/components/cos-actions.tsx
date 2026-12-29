@@ -2,7 +2,9 @@ import { ORPCError } from "@orpc/client";
 import {
   ChevronRight,
   CircleStop,
+  Clock,
   Ellipsis,
+  Play,
   Sparkles,
   TriangleAlert,
   X,
@@ -425,6 +427,66 @@ export function CosActions({
       </span>
     );
   };
+  /** 条件がそろったら始まるように登録する。登録するだけで、始めるのはサーバ。 */
+  const register = (row: Rows[number]) =>
+    void configure(
+      {
+        kind: "add",
+        requestId: row.id,
+        after: prerequisite(row) || null,
+        revision: row.revision,
+        worktree: usesWorktree(row),
+      },
+      [row],
+    );
+  const startButton = (row: Rows[number]) => {
+    const registered = !!waiting(row.id);
+    // 失敗した提案は登録できないので、再試行だけを出す
+    const canRegister = !!auto && !registered && !row.error;
+    const missing = !!prerequisite(row) && !choice(prerequisite(row));
+    const afterPrerequisite = canRegister && !missing && !!unmet(row);
+    return (
+      <CosStartButton
+        disabled={running || registered}
+        startedBy={startedByCos(row)?.quote}
+        describedBy={
+          !registered && unmet(row) ? `cos-prerequisite-${row.id}` : undefined
+        }
+        onClick={() => (afterPrerequisite ? register(row) : void act([row]))}
+        menu={
+          canRegister
+            ? {
+                label: `「${row.proposal.title}」の開始方法`,
+                // 主ボタンと違う始め方だけを出す
+                items: [
+                  afterPrerequisite
+                    ? {
+                        label: "完了を待たずに今すぐ開始",
+                        icon: <Play aria-hidden />,
+                        disabled: running,
+                        onSelect: () => void act([row]),
+                      }
+                    : {
+                        label: "条件がそろったら開始",
+                        icon: <Clock aria-hidden />,
+                        disabled: running || missing,
+                        ...(missing
+                          ? {
+                              title:
+                                "前提タスクが見つかりません。選び直してください",
+                            }
+                          : {}),
+                        onSelect: () => register(row),
+                      },
+                ],
+              }
+            : undefined
+        }
+      >
+        {row.error ? "再試行" : afterPrerequisite ? "完了後に開始" : "開始"}
+      </CosStartButton>
+    );
+  };
   const card = (row: Rows[number]) => (
     <div
       key={row.id}
@@ -469,20 +531,7 @@ export function CosActions({
           <span className="block text-xs text-destructive">{row.error}</span>
         )}
       </div>
-      {!row.chatId && (
-        <CosStartButton
-          disabled={running || !!waiting(row.id)}
-          startedBy={startedByCos(row)?.quote}
-          describedBy={
-            !waiting(row.id) && unmet(row)
-              ? `cos-prerequisite-${row.id}`
-              : undefined
-          }
-          onClick={() => void act([row])}
-        >
-          {row.error ? "再試行" : "開始"}
-        </CosStartButton>
-      )}
+      {!row.chatId && startButton(row)}
       {row.chatId && onOpenSide && (
         <OpenSideChatButton
           label={`${row.proposal.title}をサイドチャットで開く`}
@@ -566,30 +615,6 @@ export function CosActions({
                   </select>
                 </label>
               )}
-              {!row.error && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={
-                    running ||
-                    (!!prerequisite(row) && !choice(prerequisite(row)))
-                  }
-                  onClick={() =>
-                    void configure(
-                      {
-                        kind: "add",
-                        requestId: row.id,
-                        after: prerequisite(row) || null,
-                        revision: row.revision,
-                        worktree: usesWorktree(row),
-                      },
-                      [row],
-                    )
-                  }
-                >
-                  この提案を自動委任
-                </Button>
-              )}
               {unmet(row) && (
                 <span
                   id={`cos-prerequisite-${row.id}`}
@@ -672,6 +697,11 @@ export function CosActions({
           <div className="flex items-center gap-2 font-medium">
             <Sparkles className="size-4" aria-hidden />
             推奨アクション
+            {auto && proposals.length > 0 && (
+              <HelpTooltip label="推奨アクション">
+                「開始」はすぐに始めます。「条件がそろったら開始」と「完了後に開始」は自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。
+              </HelpTooltip>
+            )}
             {/* 狭い幅で折り返しても、メニューは右上に残す */}
             <div className="ml-auto flex items-center gap-2">
               {pending.length > 1 && (
