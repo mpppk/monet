@@ -201,6 +201,20 @@ test("はっきり依頼した作業は、回答が終わってから確認な�
   });
 });
 
+test("CoS が登録した開始でも、完了した委任先は送ったときだけ「進行中」に戻る（#1290）", async () => {
+  const { ask, answer, propose, auto, sent, task, tasks } = setup();
+  const status = () => unwrap(tasks.getTask(task.id)).status;
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  const { start } = await propose(ask(), { start_quote: "調査を始めてほしい" });
+  expect(start).toBe("registered");
+  await auto.poll();
+  expect([status(), sent]).toEqual(["done", []]);
+  answer();
+  await auto.poll();
+  await auto.poll();
+  expect([status(), sent]).toEqual(["in_progress", [content.title]]);
+});
+
 test("start_quote が無い提案と、設定が無効な環境の提案は、確認待ちのまま始めない", async () => {
   const on = setup();
   const plain = await on.propose(on.ask());

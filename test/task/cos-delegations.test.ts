@@ -1798,3 +1798,110 @@ test("自動委任で待機中の依頼が同じタスクに残っている間�
   expect(prompts()[0]).toContain("（done）");
   expect(statusOf(db, task.id)).toBe("in_progress");
 });
+
+test("完了した委任先への追加の依頼は、受け付けたときだけ「進行中」に戻し、提案・登録・待機・取り消しでは戻さない（#1290）", async () => {
+  const { auto, restart, add, quota, reason, tasks, task, queue, target, id } =
+    await automatic();
+  const status = () => unwrap(tasks.getTask(task.id)).status;
+  const count = () => unwrap(queue.list(target.id)).length;
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  const dep = unwrap(
+    tasks.createTask({ name: "前提", environmentId: task.environmentId ?? "" }),
+  );
+  // 前提待ち・利用枠不足でも「完了」のまま待つ
+  expect(add(dep.id)).toBe(true);
+  quota("rejected");
+  await auto.poll();
+  expect(reason()).toBe("前提 の完了待ち");
+  add();
+  await auto.poll();
+  expect(reason()).toContain("不足");
+  expect([status(), count()]).toEqual(["done", 0]);
+  auto.configure(id, { kind: "stop" });
+  quota();
+  await auto.poll();
+  expect([status(), count()]).toEqual(["done", 0]);
+
+  add();
+  expect(status()).toBe("done");
+  await auto.poll();
+  expect([status(), count()]).toEqual(["in_progress", 1]);
+  // 受け付けたあとに利用者が変えた状態は戻さず、重ねて送らない
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  await auto.poll();
+  await restart().poll();
+  expect([status(), count()]).toEqual(["done", 1]);
+});
+
+test("完了した委任先への自動の開始に失敗したら「完了」のまま理由を残し、自動では再試行しない（#1290）", async () => {
+  const { db, id, task, tasks, preferences, add, quota, service } =
+    await automatic();
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  quota();
+  add();
+  let attempts = 0;
+  const failing = createCosDelegations(db, tasks, () => {
+    attempts++;
+    return { error: "busy" };
+  });
+  const auto = createCosAuto(
+    db,
+    failing,
+    preferences,
+    createRateLimitRepository(db),
+    "/tmp",
+    () => true,
+  );
+  await auto.poll();
+  await auto.poll();
+  expect(attempts).toBe(1);
+  expect(service.list(id)[0]).toMatchObject({
+    chatId: null,
+    error: "busy",
+    taskStatus: "done",
+  });
+});
+
+test.each([
+  ["on_hold", "保留中"],
+  ["needs_review", "確認待ち"],
+] as const)(
+  "自動委任は、登録のあとで「%s」に変わった委任先を始めず、状態も変えない（#1290）",
+  async (status, text) => {
+    const { auto, add, quota, reason, tasks, task, queue, target } =
+      await automatic();
+    unwrap(tasks.updateProgress(task.id, { status: "done" }));
+    quota();
+    add();
+    unwrap(tasks.updateProgress(task.id, { status }));
+    await auto.poll();
+    expect(reason()).toContain(text);
+    expect(unwrap(tasks.getTask(task.id)).status).toBe(status);
+    expect(unwrap(queue.list(target.id))).toEqual([]);
+  },
+);
+
+test("worktree の作成中に利用者が保留にしたら送らず保留のまま残し、「完了」に戻すと一度だけ始める（#1290）", async () => {
+  await inRepository(async ({ auto, propose, add, row, tasks, ...ctx }) => {
+    const requestId = await propose("追加");
+    const taskId = row("追加").taskId ?? ctx.task.id;
+    const set = (status: "done" | "on_hold") =>
+      unwrap(tasks.updateProgress(taskId, { status }));
+    const status = () => unwrap(tasks.getTask(taskId)).status;
+    set("done");
+    add(requestId, true);
+    const running = auto.poll();
+    set("on_hold");
+    await running;
+    expect(row("追加")).toMatchObject({ chatId: null, error: null });
+    expect(status()).toBe("on_hold");
+    set("done");
+    await auto.poll();
+    const { chatId } = row("追加");
+    expect(chatId).not.toBeNull();
+    expect(status()).toBe("in_progress");
+    await auto.poll();
+    expect(row("追加").chatId).toBe(chatId);
+    expect(ctx.worktrees()).toHaveLength(1);
+  });
+});
