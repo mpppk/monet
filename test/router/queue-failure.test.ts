@@ -186,21 +186,26 @@ test(
   "切り離された状態のコミットを残す手順を示し、そのとおりにすると失わずに送れる",
   () =>
     withWorker(async ({ git, list, resume, sent, drained }) => {
-      git("switch", "--detach");
-      git(
-        ...["-c", "user.name=T", "-c", "user.email=t@example.com"],
-        ...["commit", "--allow-empty", "-m", "切り離し中の作業"],
-      );
-      const commit = git("rev-parse", "HEAD").toString().trim();
-      await resume();
-      const message = (await list()).failure?.message ?? "";
-      expect(message).toContain("「再開」を押してください");
-      const commands = [...message.matchAll(/「git ([^」]+)」/g)].map((m) =>
-        (m[1] ?? "").split(" "),
-      );
-      expect(commands.map(([name]) => name)).toEqual(["branch", "switch"]);
-      for (const args of commands) git(...args);
-      expect(git("branch", "--contains", commit).toString()).toContain("keep/");
+      // 二度目の切り離しでも、一度目に残したブランチと重ならない
+      for (const round of [1, 2]) {
+        git("switch", "--detach");
+        git(
+          ...["-c", "user.name=T", "-c", "user.email=t@example.com"],
+          ...["commit", "--allow-empty", "-m", `切り離し中の作業${round}`],
+        );
+        const commit = git("rev-parse", "HEAD").toString().trim();
+        await resume();
+        const message = (await list()).failure?.message ?? "";
+        expect(message).toContain("「再開」を押してください");
+        const commands = [...message.matchAll(/「git ([^」]+)」/g)].map((m) =>
+          (m[1] ?? "").split(" "),
+        );
+        expect(commands.map(([name]) => name)).toEqual(["branch", "switch"]);
+        for (const args of commands) git(...args);
+        expect(git("branch", "--contains", commit).toString()).toContain(
+          "keep/",
+        );
+      }
       await resume();
       await drained();
       expect(await sent()).toEqual(["予約1", "予約2"]);
