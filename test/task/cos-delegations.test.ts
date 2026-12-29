@@ -1905,3 +1905,29 @@ test("worktree の作成中に利用者が保留にしたら送らず保留の�
     expect(ctx.worktrees()).toHaveLength(1);
   });
 });
+
+test("完了したタスクが追加の依頼で再開したら、それを前提にする作業は次の完了まで待つ（#1290）", async () => {
+  const { auto, add, quota, db, tools, tasks, service, id, task } =
+    await automatic();
+  quota();
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  const next = unwrap(
+    tasks.createTask({ name: "次", environmentId: task.environmentId ?? "" }),
+  );
+  await tools.propose({ ...proposal, title: "次の作業", task_id: next.id });
+  const row = service.list(id).find((r) => r.taskId === next.id);
+  if (!row) throw Error();
+  add();
+  auto.configure(id, {
+    kind: "add",
+    requestId: row.id,
+    after: task.id,
+    worktree: true,
+  });
+  await auto.poll();
+  expect(statusOf(db, task.id)).toBe("in_progress");
+  expect(auto.status(id)?.waiting).toMatchObject([
+    { id: row.id, reason: "認証 の完了待ち" },
+  ]);
+  expect(statusOf(db, next.id)).toBe("not_started");
+});
