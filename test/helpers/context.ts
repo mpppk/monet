@@ -325,6 +325,7 @@ export const createTestContext = (
     onRunnerStart: (chatId) => cosEvents?.onRunnerStart(chatId),
     onSteer: (chatId, sender) => cosEvents?.onSteer(chatId, sender),
     onRestart: (chatId) => cosEvents?.onRestart(chatId),
+    onAnswerUnsaved: (chatId) => queueDispatcher?.onAnswerUnsaved(chatId),
     onRunnerFinish: (chatId, outcome) => {
       const reported = cosEvents?.onRunnerFinish(chatId, outcome);
       queueDispatcher?.onRunnerFinish(

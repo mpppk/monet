@@ -599,6 +599,7 @@ const chatService = createChatService({
   },
   onRunnerStart: (chatId) => cosEvents.onRunnerStart(chatId),
   onSteer: (chatId, sender) => cosEvents.onSteer(chatId, sender),
+  onAnswerUnsaved: (chatId) => queueDispatcher?.onAnswerUnsaved(chatId),
   onRunnerFinish: (chatId, outcome, automatic) => {
     const reported =
       automatic !== true && cosEvents.onRunnerFinish(chatId, outcome);

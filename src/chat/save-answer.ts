@@ -19,14 +19,20 @@ export type AnswerSaveFailure = {
 /** やり直すまでの待ち時間。1 回ごとに、DB の側でもロックが空くのを待つ（`busy_timeout`）。 */
 export const ANSWER_SAVE_RETRY_DELAYS_MS: readonly number[] = [200, 1000];
 
-/** 回答を保存できなかったことを、記録できるまでやり直す間隔。 */
+/** 回答を保存できなかったことを、記録できるまでやり直す間隔。尽きたら最後の間隔で続ける。 */
 export const UNSAVED_MARK_RETRY_DELAYS_MS: readonly number[] = [
-  1000, 5000, 15_000, 30_000, 60_000, 60_000, 60_000, 60_000,
+  1000, 5000, 15_000, 30_000, 60_000,
 ];
 
 /** 生成の終わりに画面へ出す文。回答の本文は、まだ画面にだけ残っている。 */
 export const ANSWER_UNSAVED_MESSAGE =
   "回答を保存できませんでした。画面を読み直したり予約を再開したりすると回答は消えるので、必要な部分はコピーしてください。予約したメッセージは自動では送りません。";
+
+/** 実行履歴など、あとから読む所に残すエラーの文。画面だけの案内は外す。 */
+export const recordedErrorText = (errorText: string): string =>
+  errorText === ANSWER_UNSAVED_MESSAGE
+    ? "回答を保存できませんでした。"
+    : errorText;
 
 /**
  * 回答を保存する。ロックの競合だけを、`delays` の回数までやり直す。

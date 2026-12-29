@@ -61,12 +61,33 @@ const setup = (
     answer: [20, 20],
     mark: [20, 20, 20, 20, 20],
   },
+  /** 差し込みを使うか。accepted なら、AI が差し込みを読んだところまで進める。 */
+  steering: false | "pending" | "accepted" = false,
 ) => {
   const dir = mkdtempSync(path.join(tmpdir(), "monet-unsaved-"));
   const databasePath = path.join(dir, "db.sqlite");
   const gate = { ...deferred(), fail: false, at: 2 };
-  const query = (() =>
+  const inserted = deferred();
+  const query = ((params: Parameters<QueryFunction>[0]) =>
     (async function* () {
+      if (steering !== false && typeof params.prompt !== "string") {
+        const prompt = params.prompt[Symbol.asyncIterator]();
+        const initial = await prompt.next();
+        // 最初の質問を読み始めた知らせのあとから、差し込めるようになる
+        yield {
+          type: "command_lifecycle",
+          state: "started",
+          command_uuid: initial.value?.uuid,
+        };
+        const message = await prompt.next();
+        if (steering === "accepted")
+          yield {
+            type: "command_lifecycle",
+            state: "started",
+            command_uuid: message.value?.uuid,
+          };
+        inserted.open();
+      }
       for (const [index, line] of lines.entries()) {
         if (index === gate.at) {
           await gate.wait;
@@ -81,6 +102,7 @@ const setup = (
     query,
     databasePath,
     saveRetryDelays: delays,
+    steering: steering !== false,
     onStreamError: () => {},
     onAnswerSaved: ({ messageId }) => finished.push(messageId),
   });
@@ -186,6 +208,7 @@ const setup = (
     ...ctx,
     id,
     gate,
+    inserted: inserted.wait,
     auto,
     started,
     finished,
@@ -400,3 +423,106 @@ test("競合のほかのエラーはやり直さず、コードだけを返す",
   });
   expect(JSON.stringify(failure)).not.toContain("秘密");
 });
+
+test("保存をやり直している間に止めたら、止めた回答として保存し、開始も予約も進めない", async () => {
+  const s = setup({ answer: [20, 200, 200], mark: [] });
+  const { runner } = await s.ask();
+  s.reserve("次の質問");
+  s.lock();
+  s.gate.open();
+  await Bun.sleep(100);
+  expect(s.chatService.stop(s.id)).toBe(true);
+  s.unlock();
+  await runner.done;
+  await until(() => s.paused());
+  await s.auto.poll();
+  expect(s.answers()).toHaveLength(1);
+  expect(s.answers()[0]?.metadata).toMatchObject({ aborted: true });
+  expect(s.finished).toEqual([]);
+  expect(s.started).toEqual([]);
+  expect(s.held()).toBe("登録した回答が最後まで終わらなかったため");
+  expect(s.reserved()).toBe(1);
+});
+
+test("ほかの会話の終わりをきっかけに、保存できなかった会話の予約を送らない", async () => {
+  const s = setup();
+  const { runner } = await s.ask();
+  s.reserve("次の質問");
+  s.lock();
+  s.gate.open();
+  // 生成の終わりと同時に、ほかの会話が終わって全体の予約を送ろうとする
+  runner.onFinish(() => {
+    s.unlock();
+    s.context.queueDispatcher.dispatchAll();
+  });
+  await runner.done;
+  expect(s.reserved()).toBe(1);
+  await until(() => s.paused());
+  await until(() => s.status() === "error");
+  s.context.queueDispatcher.dispatchAll();
+  expect(s.reserved()).toBe(1);
+});
+
+test("予約が無いまま保存に失敗した会話でも、次に送った質問のあとの予約は進む", async () => {
+  const s = setup();
+  const { runner } = await s.ask();
+  s.lock();
+  s.gate.open();
+  await runner.done;
+  s.unlock();
+  await until(() => s.status() === "error");
+  const next = unwrap(
+    s.chatService.send({
+      chatId: s.id,
+      message: {
+        id: crypto.randomUUID(),
+        role: "user",
+        parts: withSender([{ type: "text", text: "次" }], { by: "user" }),
+      },
+    }),
+  );
+  s.reserve("予約");
+  await next.done;
+  await until(() => s.reserved() === 0);
+  expect(s.questions()).toHaveLength(3);
+});
+
+test("記録のやり直しは、間隔が尽きても記録できるまで続ける", async () => {
+  const s = setup({ answer: [], mark: [5] });
+  const { runner } = await s.ask();
+  s.lock();
+  s.gate.open();
+  await runner.done;
+  await Bun.sleep(100);
+  expect(s.status()).toBe("running");
+  s.unlock();
+  await until(() => s.status() === "error");
+  expect(failureOf(s.questions()[0])?.code).toBe("SQLITE_BUSY");
+});
+
+test.each([
+  ["pending", "pending"],
+  ["accepted", "held"],
+] as const)(
+  "差し込んだ予約（%s）は、状態も保存できなければ、ロックが空いてから %s に戻す",
+  async (steering, expected) => {
+    const s = setup({ answer: [], mark: [5] }, steering);
+    const { runner } = await s.ask();
+    const item = s.reserve("差し込み");
+    const statusOf = () => s.db.select().from(queuedMessages).get()?.status;
+    await until(() => s.chatService.canSteer(s.id));
+    expect(unwrap(s.chatService.steer(item.id))).toBe(true);
+    await s.inserted;
+    s.lock();
+    s.gate.open();
+    await runner.done;
+    // ロックが空くまでは、戻せていない
+    expect(statusOf()).toBe("sending");
+    s.unlock();
+    await until(() => s.status() === "error");
+    expect(statusOf()).toBe(expected);
+    await until(() => s.paused());
+    s.context.queueDispatcher.dispatchAll();
+    expect(s.reserved()).toBe(1);
+  },
+);

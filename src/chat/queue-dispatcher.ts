@@ -38,7 +38,7 @@ export const createQueueDispatcher = (deps: {
   const urgent = new Map<string, string>();
   /** 「再開」で、利用者が送ると選んだ予約の id。上限などですぐ送れなくても、送るまで覚えておく（#1237）。 */
   const confirmed = new Set<string>();
-  /** 一時停止を保存できなかった会話。保存できるまで、自動では送らない。 */
+  /** これから一時停止する会話と、一時停止を保存できなかった会話。保存できるまで、自動では送らない。 */
   const unpaused = new Set<string>();
   const pause = (chatId: string) => {
     if (Result.isSuccess(queue.setPaused(chatId, true)))
@@ -125,6 +125,10 @@ export const createQueueDispatcher = (deps: {
   return {
     dispatch,
     dispatchAll,
+    /** 回答を保存できなかった会話を、onRunnerFinish で一時停止するまで送らない。 */
+    onAnswerUnsaved: (chatId: string) => {
+      unpaused.add(chatId);
+    },
     /** 会話の生成が終わったとき。正常に終わったら次を送り、止まったら一時停止する。 */
     onRunnerFinish: (chatId: string, outcome: RunnerOutcome) => {
       const urgentId = urgent.get(chatId);
@@ -133,6 +137,7 @@ export const createQueueDispatcher = (deps: {
         urgent.delete(chatId);
         const items = queue.list(chatId);
         if (Result.isFailure(items) || items.value.length > 0) pause(chatId);
+        else unpaused.delete(chatId);
       } else if (urgentId !== undefined) {
         // 「すぐに送る」で止めたので、一時停止せずに、その予約を先に送る
         urgent.delete(chatId);
