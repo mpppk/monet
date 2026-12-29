@@ -35,6 +35,14 @@ const messageStart = {
   parent_tool_use_id: null,
   event: { type: "message_start", message: {} },
 } as unknown as SDKMessage;
+const toolResult = {
+  type: "user",
+  parent_tool_use_id: null,
+  message: {
+    role: "user",
+    content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }],
+  },
+} as unknown as SDKMessage;
 const progress = (id: string) =>
   ({
     type: "system",
@@ -61,11 +69,14 @@ describe("バックグラウンドの作業を待つ判定（#1272）", () => {
     expect(wait.expectsFollowUp()).toBe(false);
   });
 
-  test("回答中に終わった作業は、次のモデルの呼び出しまでは続きがありうる", () => {
+  test("回答中に終わった作業は、そのあとに始めたモデルの呼び出しまでは続きがありうる", () => {
     const { wait } = setupWait();
     wait.observe(tasksChanged({ id: "a" }));
     wait.observe(tasksChanged());
+    // 終わる前に送った呼び出しの応答
+    wait.observe(messageStart);
     expect(wait.expectsFollowUp()).toBe(true);
+    wait.observe(toolResult);
     wait.observe(messageStart);
     expect(wait.expectsFollowUp()).toBe(false);
   });
@@ -154,7 +165,12 @@ type Cli = {
 /** 実物のように、入力が閉じるまで終わらず、入力が開いている間だけ応答を受け取れる query()。 */
 const setupCli = async (
   script: (cli: Cli) => AsyncGenerator<SDKMessage>,
-  options: { env?: Record<string, string> } = {},
+  options: {
+    env?: Record<string, string>;
+    /** コンテキストの使用量も差し込みも使わない呼び出し（監視ルーティンなど）。 */
+    toolsOnly?: boolean;
+    canUseTool?: CanUseTool;
+  } = {},
 ) => {
   const answer = ((await loadFixture("text-partial")) as SDKMessage[]).filter(
     (message) => message.type !== "system" || message.subtype === "init",
@@ -233,11 +249,15 @@ const setupCli = async (
   const model = createClaudeCode({
     cwd: "/work",
     query,
-    canUseTool,
-    steering,
+    canUseTool: options.canUseTool ?? canUseTool,
     env: options.env ?? {},
-    onContextUsage: (usage: SDKControlGetContextUsageResponse) =>
-      usages.push(usage.totalTokens),
+    ...(options.toolsOnly
+      ? {}
+      : {
+          steering,
+          onContextUsage: (usage: SDKControlGetContextUsageResponse) =>
+            usages.push(usage.totalTokens),
+        }),
   })("haiku");
   const run = async () => {
     const { stream } = await model.doStream({
@@ -252,6 +272,9 @@ const setupCli = async (
     parts.filter((part) => part.type === type).length;
   return { run, count, state, usages, accepted, steering, abort };
 };
+
+const textOf = (parts: LanguageModelV4StreamPart[]) =>
+  parts.map((part) => (part.type === "text-delta" ? part.delta : "")).join("");
 
 describe("バックグラウンドの作業を待って回答が続く流れ（#1272）", () => {
   test("再開した後もツールの承認に応答でき、終わったら入力を閉じる", async () => {
@@ -323,6 +346,102 @@ describe("バックグラウンドの作業を待って回答が続く流れ（#
     expect(cli.count(parts, "finish")).toBe(1);
     expect(cli.count(parts, "error")).toBe(0);
     expect(cli.state.processEnded).toBe(true);
+    expect(textOf(parts)).toContain("待つのをやめて作業を停止しました");
+  });
+
+  test("コンテキストの使用量や差し込みを使わない呼び出しでも、再開後の承認に応答する", async () => {
+    let call = "";
+    const cli = await setupCli(
+      async function* ({ answer, callTool }) {
+        yield tasksChanged({ id: "sleep" });
+        yield* answer;
+        await Bun.sleep(10);
+        yield tasksChanged();
+        yield init;
+        call = await callTool();
+        yield* answer;
+      },
+      { toolsOnly: true },
+    );
+    await cli.run();
+    expect(call).toBe("allow");
+    expect(cli.state).toEqual({ inputOpen: false, processEnded: true });
+  });
+
+  test("待っている間に承認を求められたら、答えるまで打ち切らない", async () => {
+    let call = "";
+    const cli = await setupCli(
+      async function* ({ answer, callTool }) {
+        yield tasksChanged({ id: "agent", type: "local_agent" });
+        yield* answer;
+        call = await callTool();
+        yield tasksChanged();
+        yield init;
+        yield* answer;
+      },
+      {
+        env: { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "40" },
+        canUseTool: async (_name, input) => {
+          await Bun.sleep(120);
+          return { behavior: "allow", updatedInput: input };
+        },
+      },
+    );
+    const parts = await cli.run();
+    expect(call).toBe("allow");
+    expect(textOf(parts)).not.toContain("待つのをやめて");
+  });
+
+  test("差し込みが取り込まれないまま上限になっても、保留した結果で終える", async () => {
+    const cli = await setupCli(
+      async function* ({ answer, initialUuid, untilAborted }) {
+        yield {
+          type: "command_lifecycle",
+          state: "started",
+          command_uuid: initialUuid,
+        } as unknown as SDKMessage;
+        cli.steering.offer({ id: "reservation", text: "続けて" });
+        yield tasksChanged({ id: "server" });
+        yield* answer;
+        await untilAborted();
+      },
+      { env: { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "30" } },
+    );
+    const parts = await cli.run();
+    expect(cli.count(parts, "finish")).toBe(1);
+    expect(cli.steering.pending()).toEqual(["reservation"]);
+  });
+
+  test("差し込みを待つ間に続きの回答が始まったら、途中で入力を閉じない", async () => {
+    let call = "";
+    const cli = await setupCli(async function* ({
+      answer,
+      initialUuid,
+      nextInput,
+      callTool,
+    }) {
+      yield {
+        type: "command_lifecycle",
+        state: "started",
+        command_uuid: initialUuid,
+      } as unknown as SDKMessage;
+      cli.steering.offer({ id: "reservation", text: "続けて" });
+      const input = await nextInput();
+      yield* answer;
+      yield init;
+      await Bun.sleep(2_200);
+      call = await callTool();
+      yield {
+        type: "command_lifecycle",
+        state: "started",
+        command_uuid: input?.uuid,
+      } as unknown as SDKMessage;
+      yield* answer;
+    });
+    const parts = await cli.run();
+    expect(call).toBe("allow");
+    expect(cli.accepted).toEqual(["reservation"]);
+    expect(cli.count(parts, "finish")).toBe(1);
   });
 
   test("待っている間に停止できる", async () => {

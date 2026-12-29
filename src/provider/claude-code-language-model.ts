@@ -16,6 +16,7 @@ import { isSubagentSdkEvent } from "../chat/subagent.ts";
 import {
   backgroundWaitCeilingMs,
   createBackgroundWait,
+  isTurnActivity,
 } from "./background-wait.ts";
 import { collectWarnings, readCallOptions } from "./call-options.ts";
 import { collectStream } from "./collect-stream.ts";
@@ -37,6 +38,13 @@ import {
 
 /** コンテキストの使用量の問い合わせを待つ時間。答えが無ければ取らずに進む。 */
 const CONTEXT_USAGE_TIMEOUT_MS = 5000;
+
+/** 差し込みが取り込まれるのを待つ時間と、取り込まれてから回答が始まるのを待つ時間。 */
+const STEERING_ACCEPT_TIMEOUT_MS = 2_000;
+const STEERING_START_TIMEOUT_MS = 60_000;
+
+const WAIT_EXPIRED_NOTICE =
+  "バックグラウンドの作業が終わらないため、待つのをやめて作業を停止しました。";
 
 /**
  * 回答のあとのコンテキストの使用量（#245）。query() が getContextUsage を持たない（テストの差し替えなど）・
@@ -188,6 +196,18 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
           for (const part of mapper.map(heldResult)) controller.enqueue(part);
           heldResult = undefined;
         };
+        const armInputTimeout = (ms: number) => {
+          clearTimeout(inputTimeout);
+          inputTimeout = setTimeout(() => {
+            inputTimeout = undefined;
+            if (backgroundWait.expectsFollowUp()) backgroundWait.start();
+            else closeInput();
+          }, ms);
+        };
+        const clearInputTimeout = () => {
+          clearTimeout(inputTimeout);
+          inputTimeout = undefined;
+        };
         try {
           const queryPrompt = toQueryPrompt({
             ...prompt.value,
@@ -228,6 +248,7 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
               }
             }
             if (steering !== undefined) {
+              const hadPending = steering.hasPending();
               const started = startedSteeringUuid(message);
               if (started !== undefined) {
                 if (started === steeringPrompt?.initialUuid) steering.enable();
@@ -235,7 +256,15 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
               }
               for (const uuid of echoedSteeringUuids(message))
                 steering.accept(uuid);
-              if (!steering.hasPending()) clearTimeout(inputTimeout);
+              if (isTurnActivity(message)) {
+                clearInputTimeout();
+              } else if (
+                inputTimeout !== undefined &&
+                hadPending &&
+                !steering.hasPending()
+              ) {
+                armInputTimeout(STEERING_START_TIMEOUT_MS);
+              }
               if (message.type === "result") {
                 const abortedBySteering =
                   (message.terminal_reason === "aborted_streaming" ||
@@ -249,18 +278,15 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
                   for (const part of mapper.closeOpenBlocks())
                     controller.enqueue(part);
                   heldResult = message;
-                  clearTimeout(inputTimeout);
-                  inputTimeout = setTimeout(() => {
-                    if (backgroundWait.expectsFollowUp()) {
-                      backgroundWait.start();
-                    } else {
-                      closeInput();
-                    }
-                  }, 2_000);
+                  armInputTimeout(
+                    steering.hasPending()
+                      ? STEERING_ACCEPT_TIMEOUT_MS
+                      : STEERING_START_TIMEOUT_MS,
+                  );
                   continue;
                 }
                 heldResult = undefined;
-                clearTimeout(inputTimeout);
+                clearInputTimeout();
                 if (!backgroundWait.expectsFollowUp()) steering.close();
               }
             }
@@ -294,11 +320,21 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
             });
           }
         } finally {
-          clearTimeout(inputTimeout);
+          clearInputTimeout();
           backgroundWait.stop();
           closeInput();
           // 待つのをやめただけなので、取っておいた結果で回答を終える
-          if (waitExpired) flushHeldResult();
+          if (waitExpired) {
+            const id = "background-wait-expired";
+            controller.enqueue({ type: "text-start", id });
+            controller.enqueue({
+              type: "text-delta",
+              id,
+              delta: WAIT_EXPIRED_NOTICE,
+            });
+            controller.enqueue({ type: "text-end", id });
+            flushHeldResult();
+          }
           options.abortSignal?.removeEventListener("abort", abort);
           if (abortController.signal.aborted) {
             for (const part of mapper.closeOpenBlocks()) {

@@ -2,9 +2,11 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 /**
  * 途中経過がまったく届かないまま、バックグラウンドの作業を待つ上限の既定値。
- * Claude Code の CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS が指定されていればそれに合わせる（0 は無制限）。
+ * Claude Code は、バックグラウンドの Bash を既定では 30 分で止めて回答を続ける。それを先に働かせ、
+ * 長い CI の待機も打ち切らないように、余裕を持たせる。
+ * CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS が指定されていればそれに合わせる（0 は無制限）。
  */
-const DEFAULT_CEILING_MS = 10 * 60_000;
+const DEFAULT_CEILING_MS = 60 * 60_000;
 /** 作業が終わってから、その通知を受けた回答が始まるまで待つ時間。 */
 const FOLLOW_UP_GRACE_MS = 5_000;
 /** setTimeout に渡せる最大値（超えるとすぐに発火する）。 */
@@ -25,10 +27,18 @@ const isMainThread = (message: SDKMessage): boolean =>
   message.parent_tool_use_id === undefined;
 
 /** 回答（メインの流れ）が動いていることを示すメッセージか。 */
-const isTurnActivity = (message: SDKMessage): boolean =>
+export const isTurnActivity = (message: SDKMessage): boolean =>
   (message.type === "system" && message.subtype === "init") ||
   ((message.type === "stream_event" || message.type === "assistant") &&
     isMainThread(message));
+
+/** このあとのモデルの呼び出しに、終わった作業の通知が入りうるか（新しい回答か、ツールの結果のあと）。 */
+const precedesRequest = (message: SDKMessage): boolean =>
+  (message.type === "system" && message.subtype === "init") ||
+  (message.type === "user" &&
+    isMainThread(message) &&
+    Array.isArray(message.message.content) &&
+    message.message.content.some((block) => block.type === "tool_result"));
 
 /**
  * 結果（result）のあとも、バックグラウンドの作業の完了を受けて回答が続くかを見張る（#1272）。
@@ -49,6 +59,8 @@ export const createBackgroundWait = (params: {
   let live = new Map<string, string>();
   /** 終わったことを、まだモデルに伝えていないかもしれない作業がある。 */
   let unreported = false;
+  /** その作業が終わったあとに、次のモデルの呼び出しへ進んだ。 */
+  let requestFollows = false;
   let waiting = false;
   let approvals = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -87,13 +99,19 @@ export const createBackgroundWait = (params: {
             .filter((task) => task.ambient !== true)
             .map((task) => [task.task_id, task.task_type]),
         );
-        if ([...live.keys()].some((id) => !next.has(id))) unreported = true;
+        if ([...live.keys()].some((id) => !next.has(id))) {
+          unreported = true;
+          requestFollows = false;
+        }
         live = next;
         arm();
         return;
       }
+      if (precedesRequest(message)) requestFollows = true;
       if (isTurnActivity(message)) {
+        // 作業が終わる前に送った呼び出しの応答なら、モデルはまだ終わったことを知らない
         if (
+          requestFollows &&
           message.type === "stream_event" &&
           message.event.type === "message_start"
         ) {
