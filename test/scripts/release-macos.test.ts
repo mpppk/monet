@@ -190,6 +190,16 @@ describe("何も変えずに止まる", () => {
       "cd-failed",
       (t) => (t.state.runs = [run({ conclusion: "failure" })]),
     ],
+    [
+      "成功のあとの CD が失敗",
+      "cd-failed",
+      (t) => {
+        t.state.runs = [
+          run(),
+          run({ conclusion: "failure", createdAt: "2026-12-29T03:00:00Z" }),
+        ];
+      },
+    ],
     ["CD が無い", "cd-not-found", (t) => (t.state.runs = [])],
     [
       "CD が終わらない",
@@ -248,6 +258,45 @@ describe("何も変えずに止まる", () => {
     expect(codeOf(await releaseMacos(TAG, t.deps))).toBe("draft-changed");
     expect(t.state.writes).toEqual([]);
   });
+});
+
+test("ビルド中に新しい版が公開されたら公開しない", async () => {
+  const t = setup();
+  t.state.onBuild = () => {
+    t.state.latest = "v0.73.0";
+  };
+  expect(codeOf(await releaseMacos(TAG, t.deps))).toBe("newer-release");
+  expect(t.release.draft).toBe(true);
+});
+
+test("公開の直前に下書きが変わったら公開しない", async () => {
+  const t = setup();
+  const { release } = t.deps.github;
+  let reads = 0;
+  t.deps.github.release = (id) => {
+    // 1: ビルド後、2・3: アップロード中、4: 公開の直前
+    if (++reads === 4) t.add(t.release, "late.zip", bytes("x"));
+    return release(id);
+  };
+  expect(codeOf(await releaseMacos(TAG, t.deps))).toBe("draft-changed");
+  expect(t.release.draft).toBe(true);
+});
+
+test("公開しても最新版にならなければ知らせる", async () => {
+  const t = setup();
+  t.deps.github.latestTag = async () => "v0.71.0";
+  expect(codeOf(await releaseMacos(TAG, t.deps))).toBe("not-latest");
+});
+
+test("アップロードが途中で切れた成果物が残っていても、差し替える", async () => {
+  const t = setup();
+  for (const name of [APP_ASSET, "checksums.next.txt"]) {
+    t.add(t.release, name, bytes("part"));
+    const asset = t.release.assets.at(-1);
+    if (asset) asset.state = "starter";
+  }
+  expect(codeOf(await releaseMacos(TAG, t.deps))).toBe("ok");
+  expectPublished(t);
 });
 
 test("CD が終わるまで待つ", async () => {

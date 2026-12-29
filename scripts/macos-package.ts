@@ -12,7 +12,7 @@
  * - バンドル ID を変えた複製を起動する（同じ ID だと、ショートカットの設定や通知の許可を共有してしまう）
  */
 import { existsSync, statSync } from "node:fs";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { APP_ASSET, appVersion } from "../src/app-update.ts";
@@ -29,6 +29,8 @@ const extracted = path.join(verify, "monet.app");
 
 const step = (name: string) => console.log(`\n== ${name}`);
 
+let running: Bun.Subprocess | undefined;
+
 const run = async (cmd: string[]) => {
   const proc = Bun.spawn(cmd, {
     cwd: source,
@@ -41,6 +43,7 @@ const run = async (cmd: string[]) => {
     stdout: "inherit",
     stderr: "inherit",
   });
+  running = proc;
   if ((await proc.exited) !== 0) throw new Error(`失敗: ${cmd.join(" ")}`);
 };
 
@@ -92,40 +95,86 @@ const makeSmokeApp = async (app: string) => {
   await run(["/usr/bin/codesign", "--force", "--sign", "-", app]);
 };
 
+/** 起動の確認で作ったもの。中断したときも片付けられるよう、関数の外で覚えておく。 */
+const smoke = {
+  temp: undefined as string | undefined,
+  app: undefined as Bun.Subprocess | undefined,
+  // アプリだけが落ちると親が変わって探せなくなるので、見つけたサーバーは覚え続ける
+  servers: new Set<number>(),
+};
+
+const cleanUpSmoke = async () => {
+  if (!smoke.temp) return;
+  const servers = [...smoke.servers];
+  // アプリをシグナルで止めると同梱サーバーが残るので、アプリ、サーバーの順に止める
+  if (smoke.app) {
+    if (smoke.app.exitCode === null && smoke.app.signalCode === null)
+      servers.push(...childrenOf(smoke.app.pid));
+    smoke.app.kill("SIGKILL");
+    await smoke.app.exited;
+  }
+  for (const pid of servers) if (isAlive(pid)) process.kill(pid, "SIGTERM");
+  for (let i = 0; i < 20 && servers.some(isAlive); i++) await Bun.sleep(250);
+  for (const pid of servers) if (isAlive(pid)) process.kill(pid, "SIGKILL");
+  await rm(smoke.temp, { recursive: true, force: true });
+  // 確認用の ID で macOS が作った設定とキャッシュだけを消す
+  Bun.spawnSync(["/usr/bin/defaults", "delete", SMOKE_ID]);
+  const library = path.join(homedir(), "Library");
+  for (const item of [
+    `Preferences/${SMOKE_ID}.plist`,
+    ...["Caches", "HTTPStorages", "WebKit"].map((dir) => `${dir}/${SMOKE_ID}`),
+  ])
+    await rm(path.join(library, item), { recursive: true, force: true });
+};
+
+let interrupted = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.on(signal, async () => {
+    if (interrupted) return;
+    interrupted = true;
+    running?.kill();
+    await cleanUpSmoke();
+    process.exit(130);
+  });
+
 const launch = async () => {
   const temp = await mkdtemp(path.join(tmpdir(), "monet-smoke-"));
+  smoke.temp = temp;
   const app = path.join(temp, "monet.app");
   const db = path.join(temp, "smoke.sqlite");
   const home = path.join(temp, "home");
-  let children: number[] = [];
-  let proc: Bun.Subprocess | undefined;
   try {
     await makeSmokeApp(app);
     await mkdir(home);
+    // サーバーは起動時に AI の CLI を探して動かす。手元に入っているものを使わせない
+    const bin = path.join(temp, "bin");
+    await mkdir(bin);
+    for (const name of ["claude", "codex", "copilot", "gh"])
+      await symlink("/usr/bin/false", path.join(bin, name));
     const port = await freePort();
-    proc = Bun.spawn(
+    const proc = Bun.spawn(
       // 引数で渡した設定が優先されるので、ショートカットは登録されない
       [path.join(app, "Contents/MacOS/monet"), "-quickKey", "0"],
       {
         cwd: temp,
         env: {
-          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+          PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
           TMPDIR: tmpdir(),
           HOME: home,
           XDG_DATA_HOME: path.join(home, "data"),
           MONET_DB: db,
           MONET_PORT: String(port),
           MONET_NO_NOTIFY: "1",
-          MONET_CLAUDE_PATH: "/usr/bin/false",
         },
         stdin: "ignore",
         stdout: "inherit",
         stderr: "inherit",
       },
     );
+    smoke.app = proc;
     const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
     for (;;) {
-      children = childrenOf(proc.pid);
+      for (const pid of childrenOf(proc.pid)) smoke.servers.add(pid);
       if (proc.exitCode !== null || proc.signalCode !== null)
         throw new Error("アプリが起動直後に終了しました。");
       const mode = await fetch(`http://127.0.0.1:${port}/auth-mode`, {
@@ -140,7 +189,8 @@ const launch = async () => {
         throw new Error("アプリのサーバーが応答しません。");
       await Bun.sleep(500);
     }
-    children = childrenOf(proc.pid);
+    const children = childrenOf(proc.pid);
+    for (const pid of children) smoke.servers.add(pid);
     if (!existsSync(db) || statSync(db).size === 0)
       throw new Error("一時的な DB が作られていません。");
     if (children.length === 0 || !children.every(isAlive))
@@ -148,25 +198,7 @@ const launch = async () => {
     if (proc.exitCode !== null || proc.signalCode !== null)
       throw new Error("アプリが終了しました。");
   } finally {
-    // アプリをシグナルで止めると同梱サーバーが残るので、アプリ、サーバーの順に止める
-    if (proc) {
-      proc.kill("SIGKILL");
-      await proc.exited;
-    }
-    for (const pid of children) if (isAlive(pid)) process.kill(pid, "SIGTERM");
-    for (let i = 0; i < 20 && children.some(isAlive); i++) await Bun.sleep(250);
-    for (const pid of children) if (isAlive(pid)) process.kill(pid, "SIGKILL");
-    await rm(temp, { recursive: true, force: true });
-    // 確認用の ID で macOS が作った設定とキャッシュだけを消す
-    Bun.spawnSync(["/usr/bin/defaults", "delete", SMOKE_ID]);
-    await rm(path.join(homedir(), "Library/Preferences", `${SMOKE_ID}.plist`), {
-      force: true,
-    });
-    for (const dir of ["Caches", "HTTPStorages", "WebKit"])
-      await rm(path.join(homedir(), "Library", dir, SMOKE_ID), {
-        recursive: true,
-        force: true,
-      });
+    await cleanUpSmoke();
   }
 };
 

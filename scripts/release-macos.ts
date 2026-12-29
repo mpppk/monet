@@ -6,6 +6,7 @@
  *
  * 公開するまでは下書きのままなので、途中で失敗しても同じコマンドでやり直せる。
  */
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -142,6 +143,18 @@ export const cdRunsFor = (runs: CdRun[], tag: string): CdRun[] =>
 const uploaded = (release: Release, name: string) =>
   release.assets.find((a) => a.name === name && a.state === "uploaded");
 
+/** 古い版を公開して、最新版を前に戻してしまわないか。 */
+const ensureNewest = (
+  tag: string,
+  latest: string | undefined,
+): Result.Result<void, ReleaseBlockedError> =>
+  latest !== undefined && compareVersions(latest, tag) > 0
+    ? blocked(
+        "newer-release",
+        `${tag} より新しい ${latest} が公開されています。`,
+      )
+    : Result.succeed(undefined);
+
 /** 下書きが揃ったかを決める。待てば揃う可能性があるときだけ waiting を返す。 */
 export const inspectDraft = (
   tag: string,
@@ -155,11 +168,8 @@ export const inspectDraft = (
 > => {
   if (releases.some((r) => !r.draft))
     return blocked("already-published", `${tag} はすでに公開されています。`);
-  if (latest !== undefined && compareVersions(latest, tag) > 0)
-    return blocked(
-      "newer-release",
-      `${tag} より新しい ${latest} が公開されています。`,
-    );
+  const newest = ensureNewest(tag, latest);
+  if (Result.isFailure(newest)) return newest;
   if (releases.length > 1)
     return blocked(
       "duplicate-drafts",
@@ -179,7 +189,7 @@ export const inspectDraft = (
   if (!release)
     return blocked(
       "draft-not-found",
-      `CD は成功していますが、${tag} の下書きがありません: ${run.url}`,
+      `CD は成功していますが、${tag} の下書きが見つかりません。gh が書き込み権限のあるアカウントでログインしているかも確認してください: ${run.url}`,
     );
   const missing = cdAssetNames(tag).filter((name) => !uploaded(release, name));
   if (!uploaded(release, CHECKSUMS) && !uploaded(release, NEXT_CHECKSUMS))
@@ -420,6 +430,10 @@ export const releaseMacos = async (
 
   const beforePublish = await ensureUnchanged(github, replaced.value);
   if (Result.isFailure(beforePublish)) return beforePublish;
+  const current = await attempt("最新版の確認", () => github.latestTag());
+  if (Result.isFailure(current)) return current;
+  const newest = ensureNewest(tag, current.value);
+  if (Result.isFailure(newest)) return newest;
   const published = await attempt("公開", () => github.publish(draft));
   if (Result.isFailure(published)) return published;
   const latest = await attempt("公開後の確認", async () => {
@@ -459,12 +473,18 @@ const capture = async (cmd: string[], cwd?: string): Promise<ArrayBuffer> => {
   return stdout;
 };
 
+/** 中断したときに片付けるもの。 */
+const tempDirs = new Set<string>();
+let building: Bun.Subprocess | undefined;
+
 const inTempDir = async <T>(fn: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await mkdtemp(path.join(tmpdir(), "monet-release-"));
+  tempDirs.add(dir);
   try {
     return await fn(dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
+    tempDirs.delete(dir);
   }
 };
 
@@ -668,6 +688,7 @@ export const buildTag = (tag: string): Promise<ArrayBuffer> =>
         stderr: "inherit",
       },
     );
+    building = proc;
     if ((await proc.exited) !== 0)
       throw new Error("上の出力を確認してください。");
     return Bun.file(path.join(source, "dist", APP_ASSET)).arrayBuffer();
@@ -683,6 +704,17 @@ if (import.meta.main) {
     console.error("Apple Silicon 搭載の Mac で実行してください。");
     process.exit(1);
   }
+  let interrupted = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, async () => {
+      if (interrupted) return;
+      interrupted = true;
+      building?.kill("SIGTERM");
+      await building?.exited;
+      for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+      console.error("中断しました。");
+      process.exit(130);
+    });
   const result = await releaseMacos(tag, {
     github: ghCli(),
     build: buildTag,
