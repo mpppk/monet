@@ -191,6 +191,10 @@ import {
   createCodexComputerUseFixture,
 } from "../helpers/codex-computer-use-fixture.ts";
 import {
+  CODEX_DIRECTIVES_FIXTURE_MODEL,
+  spawnCodexDirectivesFixture,
+} from "../helpers/codex-directives-fixture.ts";
+import {
   CODEX_WRITER_FIXTURE_MODEL,
   createCodexWriterFixture,
 } from "../helpers/codex-writer-fixture.ts";
@@ -559,17 +563,20 @@ const chatService = createChatService({
             spawn: computerUseFixture.spawn,
             canUseTool: options.canUseTool,
           })(modelId)
-        : createClaudeCode({
-            cwd: "/e2e",
-            query,
-            onRateLimit:
-              options?.agent === "codex"
-                ? () => {
-                    codexRateLimitStep += 1;
-                  }
-                : onRateLimit,
-            ...options,
-          })(modelId),
+        : modelId === CODEX_DIRECTIVES_FIXTURE_MODEL &&
+            options.agent === "codex"
+          ? createCodex({ spawn: spawnCodexDirectivesFixture })(modelId)
+          : createClaudeCode({
+              cwd: "/e2e",
+              query,
+              onRateLimit:
+                options?.agent === "codex"
+                  ? () => {
+                      codexRateLimitStep += 1;
+                    }
+                  : onRateLimit,
+              ...options,
+            })(modelId),
   refuseTool: createCosToolGate(opened.value.db),
   taskTools: createTaskToolServers({
     cosDb: opened.value.db,
