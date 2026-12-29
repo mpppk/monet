@@ -46,15 +46,18 @@ export const QuestionCard = ({
         className="flex flex-col gap-1 text-muted-foreground text-xs"
       >
         {questions.map((question) => (
-          <p key={question.question} className="flex flex-wrap gap-1">
+          <p key={question.question} className="flex gap-1">
             <MessageCircleQuestion className="size-4 shrink-0 text-sky-600" />
-            <span>{question.question}</span>
-            <span className="font-medium text-foreground">
-              {answers[question.question] === undefined
-                ? approval.unanswered === "replied_in_chat"
-                  ? "→ 答えずにチャットで返信しました"
-                  : "→ 答えませんでした"
-                : `→ ${answers[question.question]}`}
+            {/* 質問と答えは 1 つの文章として流し、長くてもアイコンの行から始める */}
+            <span className="min-w-0 wrap-anywhere">
+              {question.question}{" "}
+              <span className="font-medium text-foreground">
+                {answers[question.question] === undefined
+                  ? approval.unanswered === "replied_in_chat"
+                    ? "→ 答えずにチャットで返信しました"
+                    : "→ 答えませんでした"
+                  : `→ ${answers[question.question]}`}
+              </span>
             </span>
           </p>
         ))}
