@@ -69,7 +69,14 @@ const appended = (from: Position, index: number, path: string): Position => {
 };
 
 const LAST_KEY = "monet.history";
-type Last = Position & { length: number };
+type Last = Position & {
+  /** 離れたときのパスとクエリ。 */
+  url: string;
+  /** 押したリンクの行き先。ここから直接移ったことを、次の文書で確かめる。 */
+  next?: string;
+};
+
+const currentUrl = () => window.location.pathname + window.location.search;
 
 const lastPosition = (): Last | undefined => {
   try {
@@ -98,13 +105,14 @@ const known = (apiIndex: number | undefined): Position | undefined => {
       paths: from.paths.slice(0, end - from.base + 1),
     };
   }
-  // 1 つ前が monet のページだと分かるときだけ、最後にいた位置の続きにする
-  if (last === undefined || apiIndex === undefined || apiIndex < 1) {
+  // 1 つ前が monet のページだと分かるときだけ、最後にいた位置の続きにする。
+  // WKWebView の一覧は、ページ内で戻った後の読み込みで現在の 1 件だけになることがある
+  const url = currentUrl();
+  if (last === undefined || !((apiIndex ?? 0) > 0 || last.next === url)) {
     return undefined;
   }
   // 同じ URL を開くと、履歴を足さずに置き換わる
-  return last.paths[last.index - last.base] === path &&
-    window.history.length <= last.length
+  return last.url === url
     ? { run: last.run, index: last.index, base: last.base, paths: last.paths }
     : appended(last, last.index, path);
 };
@@ -152,6 +160,17 @@ const settle = () => {
   traversing = undefined;
 };
 
+/** 次の文書のために、最後にいた位置を残す。 */
+const remember = (next?: string) => {
+  if (position === undefined) return;
+  try {
+    const last: Last = { ...position, url: currentUrl(), next };
+    sessionStorage.setItem(LAST_KEY, JSON.stringify(last));
+  } catch {
+    // 保存できなくても、同じ文書の中の移動は続けられる
+  }
+};
+
 /** 位置を、現在のエントリの state と、次の文書のための記録に残す。 */
 const store = (next: Position) => {
   position = next;
@@ -159,12 +178,7 @@ const store = (next: Position) => {
     { ...window.history.state, monetHistory: next },
     "",
   );
-  try {
-    const last: Last = { ...next, length: window.history.length };
-    sessionStorage.setItem(LAST_KEY, JSON.stringify(last));
-  } catch {
-    // 保存できなくても、同じ文書の中の移動は続けられる
-  }
+  remember();
 };
 
 /** 位置を残し、画面に知らせる。 */
@@ -222,11 +236,36 @@ const onPageShow = (event: PageTransitionEvent) => {
   if (event.persisted) save(arrived());
 };
 
+/** 回答の中の会話へのリンクなど、同じタブで読み込み直すリンク。 */
+const onClick = (event: MouseEvent) => {
+  const link =
+    event.target instanceof Element ? event.target.closest("a") : null;
+  if (
+    link === null ||
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    (link.target !== "" && link.target !== "_self") ||
+    link.origin !== window.location.origin
+  ) {
+    return;
+  }
+  remember(link.pathname + link.search);
+};
+
+// 画面が replaceState でクエリだけを変えることがあるので、離れるときの URL に直す
+const onPageHide = () => remember(lastPosition()?.next);
+
 const subscribe = (listener: () => void) => {
   if (listeners.size === 0) {
     window.addEventListener("popstate", onMove);
     window.addEventListener("hashchange", onMove);
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("click", onClick);
   }
   listeners.add(listener);
   return () => {
@@ -235,6 +274,8 @@ const subscribe = (listener: () => void) => {
     window.removeEventListener("popstate", onMove);
     window.removeEventListener("hashchange", onMove);
     window.removeEventListener("pageshow", onPageShow);
+    window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("click", onClick);
   };
 };
 

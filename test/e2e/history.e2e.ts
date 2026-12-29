@@ -44,6 +44,10 @@ const setUpNavigation = async (
           .filter(({ key }) => keys.includes(key))
           .map(({ key, url }, index) => ({ key, url, index }));
       };
+      // ページ内で戻る・進むと一覧が空になり、次の文書では現在の 1 件だけになる
+      window.addEventListener("popstate", () => {
+        sessionStorage.setItem(KEY, "[]");
+      });
       const stale = new EventTarget();
       Object.defineProperty(stale, "entries", {
         value: () => {
@@ -69,6 +73,19 @@ const createApi = (baseURL: string | undefined): RouterClient<Router> =>
       headers: { authorization: "Bearer e2e-token" },
     }),
   );
+
+/** 回答の中の会話へのリンクと同じく、同じタブで読み込み直す。 */
+const followLink = async (page: Page, url: string) => {
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.evaluate((href) => {
+      const link = document.createElement("a");
+      link.href = href;
+      document.body.append(link);
+      link.click();
+    }, url),
+  ]);
+};
 
 const buttons = (page: Page) => ({
   back: page.getByRole("button", { name: "戻る", exact: true }),
@@ -238,8 +255,7 @@ for (const apiMode of [
       .click();
     await expect(page).toHaveURL(wikiPath);
 
-    // 回答の中の会話へのリンクと同じく、同じタブで読み込み直す
-    await page.goto(overview);
+    await followLink(page, overview);
     await expect(back).toBeEnabled();
     await expect(forward).toBeDisabled();
     await page.reload();
@@ -256,5 +272,37 @@ for (const apiMode of [
     await expect(page).toHaveURL(overview);
     await expect(forward).toBeDisabled();
     await expect(back).toBeEnabled();
+  });
+
+  test(`[${apiMode}] 戻った後にページを読み込んでも、前の画面に戻れる`, async ({
+    page,
+    baseURL,
+  }) => {
+    await setUpNavigation(page, apiMode);
+    const api = createApi(baseURL);
+    const task = await api.tasks.create({ name: "戻った後の検証" });
+    const chat = await api.chats.create({ taskId: task.id });
+    const overview = `${baseURL}${pathForTask(task.id)}`;
+    const wikiPath = `${baseURL}${pathForWiki(task.id)}`;
+    const { back, forward } = buttons(page);
+    await page.goto(`${overview}#token=e2e-token`);
+    const wiki = page.getByRole("button", { name: "Wiki を開く", exact: true });
+    await wiki.click();
+    await expect(page).toHaveURL(wikiPath);
+    await back.click();
+    await expect(page).toHaveURL(overview);
+
+    await followLink(page, pathForChat(chat.id));
+    await expect(back).toBeEnabled();
+    await expect(forward).toBeDisabled();
+    await back.click();
+    await expect(page).toHaveURL(overview);
+    await expect(back).toBeDisabled();
+    await expect(forward).toBeEnabled();
+
+    // クエリだけが違う URL は、同じ画面だが履歴は増える
+    await followLink(page, `${overview}?q=1`);
+    await expect(back).toBeDisabled();
+    await expect(forward).toBeDisabled();
   });
 }
