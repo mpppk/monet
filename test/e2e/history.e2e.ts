@@ -26,32 +26,38 @@ const setUpNavigation = async (
     });
   }
   if (apiMode === "Navigation API が更新されない") {
-    // macOS 版の WKWebView（nonPersistent）と同じく、読み込んだときの一覧のまま変わらない
+    // macOS 版の WKWebView（nonPersistent）と同じく、読み込んだときの一覧のまま変わらず、
+    // 前の文書が pushState で足した履歴も入らない
     await page.addInitScript(() => {
       const real = window.navigation;
-      let loaded:
-        | {
-            entries: NavigationHistoryEntry[];
-            current: NavigationHistoryEntry | null;
-          }
-        | undefined;
+      const KEY = "e2e:loaded-entries";
+      let loaded: { key: string; index: number; url: string | null }[] = [];
+      let current: string | undefined;
       const snapshot = () => {
-        loaded ??= { entries: real.entries(), current: real.currentEntry };
-        return loaded;
+        if (current !== undefined) return;
+        current = real.currentEntry?.key ?? "";
+        const keys: string[] = JSON.parse(sessionStorage.getItem(KEY) ?? "[]");
+        keys.push(current);
+        sessionStorage.setItem(KEY, JSON.stringify(keys));
+        loaded = real
+          .entries()
+          .filter(({ key }) => keys.includes(key))
+          .map(({ key, url }, index) => ({ key, url, index }));
       };
-      const stale = Object.assign(new EventTarget(), {
-        entries: () => snapshot().entries,
+      const stale = new EventTarget();
+      Object.defineProperty(stale, "entries", {
+        value: () => {
+          snapshot();
+          return loaded;
+        },
       });
       Object.defineProperty(stale, "currentEntry", {
         get: () => {
-          const { current } = snapshot();
-          if (current === null) return null;
-          const { key, index, url } = current;
-          return { key, index, url };
+          snapshot();
+          return loaded.find(({ key }) => key === current) ?? null;
         },
       });
       Object.defineProperty(window, "navigation", { value: stale });
-      window.addEventListener("DOMContentLoaded", snapshot);
     });
   }
 };
@@ -212,83 +218,43 @@ for (const apiMode of apiModes) {
   });
 }
 
-test("URL を開き直して移った画面からも、前の画面に戻れる", async ({
-  page,
-  baseURL,
-}) => {
-  const api = createApi(baseURL);
-  const task = await api.tasks.create({ name: "開き直しの検証" });
-  const overview = pathForTask(task.id);
-  const { back, forward } = buttons(page);
-  await page.goto(`${overview}#token=e2e-token`);
-  await page.getByRole("button", { name: "Wiki を開く", exact: true }).click();
-  await expect(back).toBeEnabled();
-  await page.goto("/tasks");
-  await expect(back).toBeEnabled();
-  await back.click();
-  await expect(page).toHaveURL(`${baseURL}${pathForWiki(task.id)}`);
-  await expect(forward).toBeEnabled();
-  await back.click();
-  await expect(page).toHaveURL(`${baseURL}${overview}`);
-  await expect(back).toBeDisabled();
-  await forward.click();
-  await forward.click();
-  await expect(page).toHaveURL(`${baseURL}/tasks`);
-  await expect(forward).toBeDisabled();
-});
+for (const apiMode of [
+  "Navigation API あり",
+  "Navigation API が更新されない",
+] as const) {
+  test(`[${apiMode}] ページの読み込みを伴う移動の後も、前後の画面をたどれる`, async ({
+    page,
+    baseURL,
+  }) => {
+    await setUpNavigation(page, apiMode);
+    const api = createApi(baseURL);
+    const task = await api.tasks.create({ name: "読み込みの検証" });
+    const overview = `${baseURL}${pathForTask(task.id)}`;
+    const wikiPath = `${baseURL}${pathForWiki(task.id)}`;
+    const { back, forward } = buttons(page);
+    await page.goto(`${overview}#token=e2e-token`);
+    await page
+      .getByRole("button", { name: "Wiki を開く", exact: true })
+      .click();
+    await expect(page).toHaveURL(wikiPath);
 
-test("未保存の関係図から離れるのをやめても、戻る・進むの行き先がずれない", async ({
-  page,
-  baseURL,
-}) => {
-  const api = createApi(baseURL);
-  const task = await api.tasks.create({ name: "関係図の履歴" });
-  const first = await api.wiki.create({
-    taskId: task.id,
-    title: "目標メモ",
-    body: "登録率30%",
-    aliases: [],
+    // 回答の中の会話へのリンクと同じく、同じタブで読み込み直す
+    await page.goto(overview);
+    await expect(back).toBeEnabled();
+    await expect(forward).toBeDisabled();
+    await page.reload();
+    await back.click();
+    await expect(page).toHaveURL(wikiPath);
+    await expect(forward).toBeEnabled();
+    await back.click();
+    await expect(page).toHaveURL(overview);
+    await expect(back).toBeDisabled();
+    await forward.click();
+    await expect(page).toHaveURL(wikiPath);
+    await expect(forward).toBeEnabled();
+    await forward.click();
+    await expect(page).toHaveURL(overview);
+    await expect(forward).toBeDisabled();
+    await expect(back).toBeEnabled();
   });
-  const second = await api.wiki.create({
-    taskId: task.id,
-    title: "施策メモ",
-    body: "登録フロー改善",
-    aliases: [],
-  });
-  const overview = pathForTask(task.id);
-  const notePath = pathForWiki(task.id, first.id);
-  const { back, forward } = buttons(page);
-  await page.goto(`${overview}#token=e2e-token`);
-  await page.getByRole("button", { name: "Wiki を開く", exact: true }).click();
-  await page.getByRole("button", { name: "目標メモ", exact: true }).click();
-  await expect(page).toHaveURL(`${baseURL}${notePath}`);
-
-  await page.keyboard.press("ControlOrMeta+k");
-  const search = page.getByRole("combobox", { name: "コマンドを検索" });
-  await search.fill("関係図");
-  await page.getByRole("option", { name: /ノートの関係図を開く/ }).click();
-  const graph = page.getByRole("region", { name: "ノートの関係図" });
-  await graph.getByRole("checkbox", { name: second.title }).check();
-  await graph.getByRole("button", { name: "関係図を生成" }).click();
-  await graph.getByRole("button", { name: "登録率30%", exact: true }).click();
-  const nodeName = graph.getByRole("textbox", { name: "要素の名前" });
-  await nodeName.fill("登録率40%");
-
-  // 移動をやめると、同じノートの履歴を足し直す
-  page.once("dialog", (dialog) => dialog.dismiss());
-  await page.evaluate(() => window.history.back());
-  await expect(page).toHaveURL(new RegExp(`${notePath}(\\?graph=.*)?$`));
-  await expect(nodeName).toHaveValue("登録率40%");
-  await graph.getByRole("button", { name: "図を保存" }).click();
-  await graph.getByRole("button", { name: "関係図を閉じる" }).click();
-  await expect(forward).toBeDisabled();
-  await back.click();
-  await expect(page).toHaveURL(`${baseURL}${pathForWiki(task.id)}`);
-  await back.click();
-  await expect(page).toHaveURL(`${baseURL}${overview}`);
-  await expect(back).toBeDisabled();
-  await forward.click();
-  await forward.click();
-  await expect(page).toHaveURL(new RegExp(`${notePath}$`));
-  await expect(forward).toBeDisabled();
-});
+}

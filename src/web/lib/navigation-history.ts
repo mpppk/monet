@@ -12,9 +12,12 @@ import {
  *
  * Navigation API の一覧は、macOS 版の WKWebView（nonPersistent のデータストア）では
  * pushState のあとも更新されない。そのため History API だけで追い、位置を各エントリの state に残す。
- * Navigation API は、ほかの文書から移ってきたときに前後の履歴を知るためだけに使う（同じ文書の中の移動や再読み込みには使わない）。
+ * 別の文書へ移っても続けられるよう、最後にいた位置は sessionStorage にも残す。
+ * Navigation API は、別の文書から移ってきたときに、この記録と矛盾しない場合だけ使う。
  */
 type Position = {
+  /** 続いている履歴の印。monet 外のページを挟んだら変わり、番号を比べられない。 */
+  run: number;
   /** 現在のエントリの番号。古いエントリが捨てられても変えない。 */
   index: number;
   /** paths[0] の番号。 */
@@ -33,7 +36,7 @@ const isMonetPath = (path: string): boolean =>
 
 /** 隣の画面までの移動量。同じパスの履歴は飛ばし、monet 外の画面に当たったらそこで止める。 */
 export const historyDelta = (
-  { index, base, paths }: Position,
+  { index, base, paths }: Omit<Position, "run">,
   step: -1 | 1,
 ): number | undefined => {
   const here = index - base;
@@ -52,29 +55,91 @@ const stored = (): Position | undefined => {
     : undefined;
 };
 
-/** ほかの文書（monet 外のページを含む）から移ってきたときの位置。 */
-const arrived = (): Position => {
+/** `index` のエントリの次に、新しいエントリを足した位置。 */
+const appended = (from: Position, index: number, path: string): Position => {
+  const paths = [...from.paths.slice(0, index - from.base + 1), path];
+  // ブラウザは古いエントリを捨てる。残っている数より多くは覚えない
+  const dropped = Math.max(0, paths.length - window.history.length);
+  return {
+    run: from.run,
+    index: index + 1,
+    base: from.base + dropped,
+    paths: paths.slice(dropped),
+  };
+};
+
+const LAST_KEY = "monet.history";
+type Last = Position & { length: number };
+
+const lastPosition = (): Last | undefined => {
+  try {
+    return JSON.parse(sessionStorage.getItem(LAST_KEY) ?? "null") ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** 別の文書から移ってきたときに、記録だけで確かに言える範囲の位置。 */
+const known = (apiIndex: number | undefined): Position | undefined => {
+  const path = window.location.pathname;
   const saved = stored();
+  const last = lastPosition();
+  if (saved !== undefined) {
+    // 最後にいた位置までの履歴は変わらない。その先は、monet 外のページに置き換わったかもしれない
+    const from =
+      last?.run === saved.run && last.paths[saved.index - last.base] === path
+        ? last
+        : saved;
+    const end = Math.max(from.index, saved.index);
+    return {
+      run: saved.run,
+      index: saved.index,
+      base: from.base,
+      paths: from.paths.slice(0, end - from.base + 1),
+    };
+  }
+  // 1 つ前が monet のページだと分かるときだけ、最後にいた位置の続きにする
+  if (last === undefined || apiIndex === undefined || apiIndex < 1) {
+    return undefined;
+  }
+  // 同じ URL を開くと、履歴を足さずに置き換わる
+  return last.paths[last.index - last.base] === path &&
+    window.history.length <= last.length
+    ? { run: last.run, index: last.index, base: last.base, paths: last.paths }
+    : appended(last, last.index, path);
+};
+
+/** 別の文書（monet 外のページを含む）から移ってきたときの位置。 */
+const arrived = (): Position => {
   const entry = window.navigation?.currentEntry;
-  if (entry != null && entry.index >= 0) {
-    // 同じオリジンで連続する履歴だけが入る。読めない URL は monet 外として扱う
-    const paths = window.navigation
-      .entries()
-      .map(({ url }) => (url === null ? "" : new URL(url).pathname));
-    if (paths[entry.index] === window.location.pathname) {
-      // 同じ文書のほかのエントリに残した番号とそろえる
-      const index = saved?.index ?? entry.index;
-      return { index, base: index - entry.index, paths };
+  // 同じオリジンで連続する履歴だけが入る。読めない URL は monet 外として扱う
+  const paths = (entry == null ? [] : window.navigation.entries()).map(
+    ({ url }) => (url === null ? "" : new URL(url).pathname),
+  );
+  const apiIndex =
+    paths[entry?.index ?? -1] === window.location.pathname
+      ? entry?.index
+      : undefined;
+  const from = known(apiIndex);
+  if (apiIndex !== undefined) {
+    const index = from?.index ?? apiIndex;
+    const base = index - apiIndex;
+    // WKWebView の一覧には、前の文書が pushState で足した履歴が入らない
+    if (
+      from === undefined ||
+      from.paths.every((path, at) => paths[from.base + at - base] === path)
+    ) {
+      return { run: from?.run ?? Math.random(), index, base, paths };
     }
   }
-  if (saved === undefined) {
-    return { index: 0, base: 0, paths: [window.location.pathname] };
-  }
-  // 離れている間に、先の履歴が monet 外のページに置き換わったかもしれない
-  return {
-    ...saved,
-    paths: saved.paths.slice(0, saved.index - saved.base + 1),
-  };
+  return (
+    from ?? {
+      run: Math.random(),
+      index: 0,
+      base: 0,
+      paths: [window.location.pathname],
+    }
+  );
 };
 
 let position: Position | undefined;
@@ -87,43 +152,35 @@ const settle = () => {
   traversing = undefined;
 };
 
-const update = (next: Position) => {
-  settle();
+/** 位置を、現在のエントリの state と、次の文書のための記録に残す。 */
+const store = (next: Position) => {
   position = next;
-  for (const listener of listeners) listener();
-};
-
-/** 現在のエントリの state に位置を残し、画面に知らせる。 */
-const save = (next: Position) => {
   window.history.replaceState(
     { ...window.history.state, monetHistory: next },
     "",
   );
-  update(next);
+  try {
+    const last: Last = { ...next, length: window.history.length };
+    sessionStorage.setItem(LAST_KEY, JSON.stringify(last));
+  } catch {
+    // 保存できなくても、同じ文書の中の移動は続けられる
+  }
+};
+
+/** 位置を残し、画面に知らせる。 */
+const save = (next: Position) => {
+  settle();
+  store(next);
+  for (const listener of listeners) listener();
 };
 
 const currentPosition = (): Position => {
   if (position !== undefined) return position;
   const [entry] = performance.getEntriesByType("navigation");
   const reloaded = (entry as PerformanceNavigationTiming | undefined)?.type;
-  position = (reloaded === "reload" ? stored() : undefined) ?? arrived();
-  window.history.replaceState(
-    { ...window.history.state, monetHistory: position },
-    "",
-  );
-  return position;
-};
-
-/** `index` のエントリの次に、新しいエントリを足した位置。 */
-const appended = (from: Position, index: number, path: string): Position => {
-  const paths = [...from.paths.slice(0, index - from.base + 1), path];
-  // ブラウザは古いエントリを捨てる。残っている数より多くは覚えない
-  const dropped = Math.max(0, paths.length - window.history.length);
-  return {
-    index: index + 1,
-    base: from.base + dropped,
-    paths: paths.slice(dropped),
-  };
+  const next = (reloaded === "reload" ? stored() : undefined) ?? arrived();
+  store(next);
+  return next;
 };
 
 /** 新しい画面を履歴に足す。 */
@@ -137,9 +194,10 @@ export const pushHistory = (url: string, state?: object | null) => {
 
 /** 履歴を増やさずに、現在の画面を別の画面に置き換える。 */
 export const replaceHistory = (url: string) => {
-  const { index, base, paths } = currentPosition();
+  const { run, index, base, paths } = currentPosition();
   window.history.replaceState(null, "", url);
   save({
+    run,
     index,
     base,
     paths: paths.with(index - base, window.location.pathname),
@@ -183,7 +241,7 @@ const subscribe = (listener: () => void) => {
 const traverse = (delta: number | undefined) => {
   if (delta === undefined || traversing !== undefined) return;
   // 移動が取り消されると popstate が来ないので、しばらくしたら次の操作を受け付ける
-  traversing = setTimeout(settle, 1_000);
+  traversing = setTimeout(settle, 3_000);
   window.history.go(delta);
 };
 
