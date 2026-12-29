@@ -99,8 +99,13 @@ export function createCosAuto(
   function cancelled(row: typeof jobs.$inferSelect, start: string) {
     if (!row.proposal.start) return null;
     if (start !== "requested") return "毎回確認する設定に変わったため";
-    return answerStateOf(db, row.sourceId, row.proposal.start.questionId) ===
-      "cancelled"
+    const state = answerStateOf(
+      db,
+      row.sourceId,
+      row.proposal.start.questionId,
+    );
+    if (state === "unsaved") return "登録した回答を保存できなかったため";
+    return state === "cancelled"
       ? "登録した回答が最後まで終わらなかったため"
       : null;
   }

@@ -87,6 +87,21 @@ const isBusyOrLocked = (cause: DatabaseCause): boolean =>
   cause.errno === 6 ||
   /database(?: table)? is locked/i.test(cause.message);
 
+/** ほかの接続がロックしている間の、待てば直りうるエラーか。 */
+export const isDatabaseLocked = (error: unknown): boolean => {
+  const cause = extractDatabaseCause(error);
+  return cause !== undefined && isBusyOrLocked(cause);
+};
+
+/** ログや記録に残すエラーコード。SQL の値が入りうる message は返さない。 */
+export const databaseErrorCode = (error: unknown): string => {
+  const cause = extractDatabaseCause(error);
+  return (
+    cause?.code ??
+    (cause?.errno === undefined ? "UNKNOWN" : `SQLITE_ERRNO_${cause.errno}`)
+  );
+};
+
 const isReadOnly = (cause: DatabaseCause): boolean =>
   cause.code?.startsWith("SQLITE_READONLY") === true ||
   cause.errno === 8 ||

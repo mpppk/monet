@@ -157,6 +157,8 @@ export const createTestContext = (
     >[0]["readLegacyCodexTurns"];
     /** macOS でスリープ防止設定がオフのとき true（#848）。 */
     shouldSuggestPreventIdleSleep?: () => boolean;
+    /** 回答の保存と、保存できなかった記録をやり直す間隔。 */
+    saveRetryDelays?: { answer: readonly number[]; mark: readonly number[] };
     /** streamText のエラーログ出力（#848）。 */
     onStreamError?: (error: unknown) => void;
     /** 担当の状況で CoS を起動する（#1244）。待ち時間などをここで縮める。 */
@@ -325,7 +327,10 @@ export const createTestContext = (
     onRestart: (chatId) => cosEvents?.onRestart(chatId),
     onRunnerFinish: (chatId, outcome) => {
       const reported = cosEvents?.onRunnerFinish(chatId, outcome);
-      queueDispatcher?.onRunnerFinish(chatId, reported ? "success" : outcome);
+      queueDispatcher?.onRunnerFinish(
+        chatId,
+        reported && outcome !== "unsaved" ? "success" : outcome,
+      );
     },
     ...(options.onAnswerSaved === undefined
       ? {}
@@ -335,6 +340,9 @@ export const createTestContext = (
       : {
           shouldSuggestPreventIdleSleep: options.shouldSuggestPreventIdleSleep,
         }),
+    ...(options.saveRetryDelays === undefined
+      ? {}
+      : { saveRetryDelays: options.saveRetryDelays }),
     ...(options.onStreamError === undefined
       ? {}
       : { onStreamError: options.onStreamError }),

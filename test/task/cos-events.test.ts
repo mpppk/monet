@@ -10,6 +10,7 @@ import {
 import { senderOf, withSender } from "../../src/chat/message-sender.ts";
 import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { isUserTurn } from "../../src/chat/user-turn.ts";
+import { DatabaseError } from "../../src/db/chat-repository.ts";
 import { messages, queuedMessages, usageRecords } from "../../src/db/schema.ts";
 import type { QueryFunction } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
@@ -835,4 +836,33 @@ test("担当の後始末に失敗しても報告し、その間に生成中の�
   await s.idle(s.cos);
   s.cosEvents.poll();
   expect(s.reports()).toHaveLength(2);
+});
+
+test("自動の報告を保存できなければ、予約を送らずに止め、報告も送り直さない", async () => {
+  const s = setup();
+  const save = s.chats.saveMessage;
+  s.ask("調べて");
+  await s.idle(s.worker);
+  s.chats.saveMessage = (id, message, title) =>
+    id === s.cos && message.role === "assistant"
+      ? Result.fail(new DatabaseError())
+      : save(id, message, title);
+  s.claude.hold = true;
+  s.cosEvents.poll();
+  await until(() => s.registry.get(s.cos) !== undefined);
+  unwrap(
+    s.queue.add({
+      id: crypto.randomUUID(),
+      chatId: s.cos,
+      parts: withSender([{ type: "text", text: "次の質問" }], { by: "user" }),
+    }),
+  );
+  s.claude.hold = false;
+  await s.idle(s.cos);
+  s.context.queueDispatcher.dispatchAll();
+  expect(s.db.select().from(queuedMessages).all()).toHaveLength(1);
+  expect(unwrap(s.queue.isPaused(s.cos))).toBe(true);
+  s.cosEvents.recover();
+  expect(pending(s)).toEqual([]);
+  expect(s.reports()).toHaveLength(1);
 });
