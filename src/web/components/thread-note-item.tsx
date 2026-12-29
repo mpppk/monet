@@ -63,6 +63,7 @@ const NoteEntry = ({
   entry: ThreadNoteEntry;
   /** 推奨アクションの記録として短く出せるときの値。 */
   action: ReturnType<typeof cosActionOf>;
+  /** アクション名は、開始済みアクションと同じ開き方のリンクにするので、開けるかの判定だけに使う。 */
   onOpenChat: ((chatId: string) => void) | undefined;
 }) => {
   const { text, chatId } = entry;

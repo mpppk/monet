@@ -364,6 +364,31 @@ test("サイドチャットと別ウィンドウでも、開始済みアクシ�
     return note.getByRole("link", { name: "認証調査", exact: true });
   };
   await expectActions(side);
+  // 生成中は文字ではなく、左ペインと同じアイコンにする。ほかの状態は文字のまま
+  const showState = async (state: string, queued: boolean) => {
+    await page.unroute("**/orpc/cos/list");
+    await page.route("**/orpc/cos/list", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const row of body.json)
+        if (row.report) Object.assign(row.report, { state, queued });
+      await route.fulfill({ response, json: body });
+    });
+  };
+  const card = side
+    .getByRole("region", { name: "開始済みアクション" })
+    .locator("[data-cos-action]")
+    .first();
+  const icon = card.getByRole("img", { name: "生成中" });
+  await showState("生成中", true);
+  await expect(icon).toBeVisible({ timeout: 10000 });
+  await expect(icon).toHaveAttribute("title", "生成中");
+  await expect(card).toContainText("予約あり");
+  await expect(card).not.toContainText("生成中");
+  await showState("承認待ち", true);
+  await expect(card).toContainText("承認待ち・予約あり", { timeout: 10000 });
+  await expect(icon).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
   const [popup] = await Promise.all([
     page.waitForEvent("popup"),
     (async () => {

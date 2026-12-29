@@ -123,6 +123,38 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
         chatId: `cos-${env.id}`,
       }),
     ).toMatchObject({ items: [], paused: false });
+    // 知らせに続く回答から分岐でき、引き継いだ知らせはグラフのプレビューでも利用者の吹き出しにしない
+    await main
+      .locator("[data-assistant-message]")
+      .last()
+      .locator("p")
+      .first()
+      .evaluate((paragraph) => {
+        const range = document.createRange();
+        range.selectNodeContents(paragraph);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+      });
+    const toolbar = main.getByRole("toolbar", { name: "選択範囲の操作" });
+    await toolbar.getByRole("button", { name: "質問", exact: true }).click();
+    await toolbar
+      .getByRole("menuitem", { name: "サイドチャットで質問" })
+      .click();
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    await side
+      .getByRole("textbox", { name: "サイドチャットのメッセージ" })
+      .fill("届いた背景記録を教えて");
+    await side.getByRole("button", { name: "送信", exact: true }).click();
+    await expect(side.getByText(/^背景記録/)).toBeVisible();
+    await page
+      .getByRole("button", { name: "分岐・経路グラフに切り替え" })
+      .click();
+    await page.locator('[data-graph-kind="side-chat"]').hover();
+    await expect(
+      page
+        .locator('[data-graph-preview-kind="side-chat"]')
+        .getByRole("region", { name: "タスクイベント" }),
+    ).toHaveCount(1);
   } finally {
     await stop(server.child);
     rmSync(dir, { recursive: true, force: true });
