@@ -299,7 +299,11 @@ test("確かめたあとで予約が変わった・再開済み・担当が移�
   const targets = await s.targets(s.a.id);
   unwrap(s.tasks.setEnvironment(s.a.task, s.other.id));
   expect(
-    s.resumeQueues({ cos_chat_id: s.own.cos, resume_queues: targets }),
+    s.resumeQueues({
+      cos_chat_id: s.own.cos,
+      question_id: "q",
+      resume_queues: targets,
+    }),
   ).toMatchObject([{ result: "failed" }]);
   expect((await s.resume(targets)).isError).toBe(true);
   expect(s.paused(s.a.id)).toBe(true);
@@ -438,6 +442,7 @@ test("普段は読み込まず、monet mcp からの依頼でも monet が一度
   s.pause(s.a.id, "予約1");
   const request = {
     cos_chat_id: s.own.cos,
+    question_id: "q",
     resume_queues: await s.targets(s.a.id),
   };
   const pending = requestQueueResume(s.db, request);
@@ -499,4 +504,55 @@ test("承認のカードには、一覧で省く予約も含めた件数を出�
   expect(
     describeCosResume(s.db, s.own.cos, { queues: [{ chat_id: s.a.id }] }),
   ).toContain("12 件（最初: 予約0");
+});
+
+test("同じ依頼では、止め直された会話をもう一度は再開しない", async () => {
+  const s = setup();
+  s.pause(s.a.id, "予約1");
+  expect((await s.resume(await s.targets(s.a.id))).isError).toBe(false);
+  await waitFor(() => s.sent(s.a.id).length === 1 && s.settled());
+  s.pause(s.a.id, "予約2");
+  const again = await s.resume(await s.targets(s.a.id));
+  expect(again).toMatchObject({
+    isError: true,
+    queues: [{ message: expect.stringContaining("すでに一度再開") }],
+  });
+  expect(s.sent(s.a.id)).toEqual(["予約1"]);
+  expect(s.paused(s.a.id)).toBe(true);
+  // 改めて頼まれたら再開する
+  const next = s.using(s.ask("もう一度再開して"));
+  expect(
+    (await s.resume(await s.targets(s.a.id), "再開して", next)).isError,
+  ).toBe(false);
+  await waitFor(() => s.sent(s.a.id).length === 2);
+});
+
+test("途中の会話で例外が出ても、先に再開した会話の記録を巻き戻さず、結果を会話ごとに返す", async () => {
+  const s = setup();
+  s.pause(s.a.id, "予約1");
+  s.pause(s.b.id, "予約A");
+  const resumer = createQueueResumer({
+    db: s.db,
+    queue: s.queue,
+    dispatcher: s.context.queueDispatcher,
+    hold: (chatId) => {
+      if (chatId === s.b.id) throw Error("読めない");
+      return false;
+    },
+  });
+  const pending = requestQueueResume(s.db, {
+    cos_chat_id: s.own.cos,
+    question_id: "q",
+    resume_queues: [...(await s.targets(s.a.id)), ...(await s.targets(s.b.id))],
+  });
+  pollThreadRequests(s.db, () => ({ error: "送信ではない" }), resumer);
+  expect(await pending).toMatchObject([
+    { chat_id: s.a.id, result: "resumed" },
+    { chat_id: s.b.id, result: "failed" },
+  ]);
+  await waitFor(() => s.settled());
+  expect(s.sent(s.a.id)).toEqual(["予約1"]);
+  expect(unwrap(s.queue.list(s.a.id))).toEqual([]);
+  expect(s.sent(s.b.id)).toEqual([]);
+  expect(s.paused(s.b.id)).toBe(true);
 });

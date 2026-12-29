@@ -253,7 +253,16 @@ export const describeCosResume = (
     "再開する予約:",
     ...found.map((worker) => {
       const queue = queueOf(db, worker.chat);
-      return `- ${workerLabel(worker)}: ${queue ? `${queue.pending + (queue.unconfirmed ?? 0)} 件（最初: ${queue.items[0]?.text.slice(0, 80)}）` : "予約なし"}`;
+      if (!queue) return `- ${workerLabel(worker)}: 予約なし`;
+      const { pending, unconfirmed = 0, paused, items } = queue;
+      // 本文の改行で、別の会話の行に見えないようにする
+      const first = items[0]?.text.replace(/\s+/g, " ").trim().slice(0, 80);
+      const blocked = !paused
+        ? "。一時停止していないため、再開しません"
+        : unconfirmed > 0
+          ? "。送信済みか不明な予約があるため、再開できません"
+          : "";
+      return `- ${workerLabel(worker)}: ${pending + unconfirmed} 件（最初: ${first || "本文なし"}）${blocked}`;
     }),
     ...(found.length < ids.length
       ? [`- 確認できない会話: ${ids.length - found.length} 件（再開しません）`]
@@ -387,10 +396,12 @@ export const createCosTools = (
             resumeSchema,
             { ...WRITE, openWorldHint: true },
             async ({ queues }) => {
+              if (turn === undefined) return fail(NOT_USER_TURN);
               const done = await Result.try({
                 try: async () =>
                   resumeQueues({
                     cos_chat_id: sourceId,
+                    question_id: turn.questionId,
                     resume_queues: queues,
                   }),
                 catch: () =>

@@ -60,9 +60,11 @@ export const resumeCheckedQueue = (
   );
 };
 
-/** CoS からの再開の依頼。cos_chat_id はツールの入力には出さず、サーバが付ける。 */
+/** CoS からの再開の依頼。cos_chat_id と question_id はツールの入力には出さず、サーバが付ける。 */
 export const queueResumeRequest = z.strictObject({
   cos_chat_id: z.string().min(1),
+  /** 再開を頼んだ利用者の質問。1 つの質問で同じ会話を再開できるのは一度だけ。 */
+  question_id: z.string().min(1),
   resume_queues: z
     .array(
       z.strictObject({
@@ -117,79 +119,115 @@ const PROBLEMS: Record<
 };
 
 /** 会話ごとに確かめて再開し、結果を会話ごとに返す。1 件の失敗で、ほかの会話の再開を止めない。 */
-export const createQueueResumer =
-  (deps: {
-    db: Db;
-    queue: Pick<QueueRepository, "list" | "isPaused">;
-    dispatcher: Pick<QueueDispatcher, "resume" | "failureOf">;
-    /** 別の環境の CoS からの予約など、利用者が画面で内容を見てから送るもの。 */
-    hold: (chatId: string, parts: readonly unknown[]) => boolean;
-  }): QueueResumer =>
-  ({ cos_chat_id, resume_queues }) =>
-    [
-      ...new Map(resume_queues.map((item) => [item.chat_id, item])).values(),
-    ].map(({ chat_id, revision }): QueueResumeOutcome => {
-      // 依頼を受け付けてから再開するまでの間に、所属が変わっていることがある
-      const env = sourceOf(deps.db, cos_chat_id);
-      const found = env === null ? undefined : workerOf(deps.db, env, chat_id);
-      if (!found)
-        return {
-          chat_id,
-          result: "failed",
-          message: "担当の会話がこの環境に見つかりません。再開していません。",
-        };
-      const target = {
+export const createQueueResumer = (deps: {
+  db: Db;
+  queue: Pick<QueueRepository, "list" | "isPaused">;
+  dispatcher: Pick<QueueDispatcher, "resume" | "failureOf">;
+  /** 別の環境の CoS からの予約など、利用者が画面で内容を見てから送るもの。 */
+  hold: (chatId: string, parts: readonly unknown[]) => boolean;
+}): QueueResumer => {
+  /** CoS の会話ごとの、いちばん新しい質問で再開した会話。止め直したものを同じ依頼でまた動かさない。 */
+  const resumed = new Map<string, { question: string; chats: Set<string> }>();
+  const resumeOne = (
+    { cos_chat_id, question_id }: QueueResumeRequest,
+    { chat_id, revision }: QueueResumeRequest["resume_queues"][number],
+  ): QueueResumeOutcome => {
+    // 依頼を受け付けてから再開するまでの間に、所属が変わっていることがある
+    const env = sourceOf(deps.db, cos_chat_id);
+    const found = env === null ? undefined : workerOf(deps.db, env, chat_id);
+    if (!found)
+      return {
         chat_id,
-        task: found.task.name,
-        title: found.chat.title,
+        result: "failed",
+        message: "担当の会話がこの環境に見つかりません。再開していません。",
       };
-      const items = deps.queue.list(chat_id);
-      if (
-        found.chat.queuePaused &&
-        Result.isSuccess(items) &&
-        items.value.some((item) => deps.hold(chat_id, item.parts))
-      )
-        return {
-          ...target,
-          result: "failed",
-          message:
-            "別の環境の CoS などから届いた予約があるため、再開していません。利用者が担当の会話で内容を確かめて再開する必要があります。",
-        };
-      const outcome = resumeCheckedQueue(
-        deps,
-        chat_id,
-        (current) => queueRevision(current) === revision,
-      );
-      if (Result.isFailure(outcome))
-        return {
-          ...target,
-          result: "failed",
-          message: "予約を読み書きできず、再開を確認できません。",
-        };
-      if ("problem" in outcome.value) {
-        const { problem } = outcome.value;
-        const failure =
-          problem === "still_paused"
-            ? deps.dispatcher.failureOf(chat_id)
-            : undefined;
-        return {
-          ...target,
-          ...PROBLEMS[problem],
-          ...(failure
-            ? {
-                message: `予約を送れず、一時停止のままです。${failure.message}`,
-              }
-            : {}),
-        };
-      }
-      const remaining = outcome.value.remaining.length;
-      const started = Result.isSuccess(items) && remaining < items.value.length;
+    const target = {
+      chat_id,
+      task: found.task.name,
+      title: found.chat.title,
+    };
+    const last = resumed.get(cos_chat_id);
+    const done =
+      last?.question === question_id ? last.chats : new Set<string>();
+    if (found.chat.queuePaused && done.has(chat_id))
       return {
         ...target,
-        result: "resumed",
-        remaining,
-        message: started
-          ? `再開し、最初の予約を送りました。${remaining > 0 ? `残りの ${remaining} 件は、担当の回答が終わるたびに順に送られます。` : ""}`
-          : "再開しました。担当の今の回答が終わるか、同時に生成できる枠が空くと、順に送られます。",
+        result: "failed",
+        message:
+          "この依頼ではすでに一度再開し、そのあとまた一時停止しました。もう一度再開してよいかを利用者に確かめてください。",
       };
+    const items = deps.queue.list(chat_id);
+    if (
+      found.chat.queuePaused &&
+      Result.isSuccess(items) &&
+      items.value.some((item) => deps.hold(chat_id, item.parts))
+    )
+      return {
+        ...target,
+        result: "failed",
+        message:
+          "別の環境の CoS などから届いた予約があるため、再開していません。利用者が担当の会話で内容を確かめて再開する必要があります。",
+      };
+    const outcome = resumeCheckedQueue(
+      deps,
+      chat_id,
+      (current) => queueRevision(current) === revision,
+    );
+    if (Result.isFailure(outcome))
+      return {
+        ...target,
+        result: "failed",
+        message: "予約を読み書きできず、再開を確認できません。",
+      };
+    if ("problem" in outcome.value) {
+      const { problem } = outcome.value;
+      const failure =
+        problem === "still_paused"
+          ? deps.dispatcher.failureOf(chat_id)
+          : undefined;
+      return {
+        ...target,
+        ...PROBLEMS[problem],
+        ...(failure
+          ? {
+              message: `予約を送れず、一時停止のままです。${failure.message}`,
+            }
+          : {}),
+      };
+    }
+    resumed.set(cos_chat_id, {
+      question: question_id,
+      chats: done.add(chat_id),
     });
+    const remaining = outcome.value.remaining.length;
+    const started = Result.isSuccess(items) && remaining < items.value.length;
+    return {
+      ...target,
+      result: "resumed",
+      remaining,
+      message: started
+        ? `再開し、予約を順に送り始めました。${remaining > 0 ? `残りの ${remaining} 件は、担当の回答が終わるたびに順に送られます。` : ""}`
+        : "再開しました。担当の今の回答が終わるか、同時に生成できる枠が空くと、順に送られます。",
+    };
+  };
+  return (request) =>
+    [
+      ...new Map(
+        request.resume_queues.map((item) => [item.chat_id, item]),
+      ).values(),
+    ].map((item) => {
+      // 例外を外に出すと、先に始めた会話の記録まで巻き戻る（pollThreadRequests のトランザクション）
+      const outcome = Result.try({
+        try: () => resumeOne(request, item),
+        catch: () => undefined,
+      });
+      return Result.isSuccess(outcome)
+        ? outcome.value
+        : {
+            chat_id: item.chat_id,
+            result: "failed" as const,
+            message:
+              "再開の途中で失敗しました。cos_tasks で今の状態を確かめてください。",
+          };
+    });
+};

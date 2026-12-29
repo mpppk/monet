@@ -261,7 +261,8 @@ export const requestQueueResume = async (
 ): Promise<Resumed> => {
   const result = await relay(db, request, timeout);
   if (result === undefined) return NOT_RECEIVED;
-  return "queues" in result ? result.queues : { error: NOT_RECEIVED.error };
+  if ("queues" in result) return result.queues;
+  return "error" in result ? { error: result.error } : NOT_RECEIVED;
 };
 const relay = async (
   db: Db,
