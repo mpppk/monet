@@ -335,14 +335,15 @@ export const createApprovalBroker = (
             message: ABORTED_MESSAGE,
           });
         }
+        if (noWait !== undefined)
+          return Promise.resolve({ behavior: "deny", message: noWait });
+        // 利用者がいない自動の回答（noWait）では、許可済みのアプリも操作させない
         const app = computerUseAppOf(toolName, input);
         if (app !== undefined && isAppGranted(chatId, app))
           return Promise.resolve({
             behavior: "allow",
             updatedInput: { answers: {} },
           });
-        if (noWait !== undefined)
-          return Promise.resolve({ behavior: "deny", message: noWait });
         const approvalId = crypto.randomUUID();
         const detail = options.describe?.(toolName, input, chatId);
         const data: ApprovalData = {

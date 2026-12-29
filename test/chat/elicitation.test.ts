@@ -52,6 +52,20 @@ test.each<[string, unknown]>([
   ["ツールが不明", meta({ callId: undefined })],
   ["別の connector", meta({ connector_id: "browser" })],
   ["別種の承認", meta({ codex_approval_kind: "other" })],
+  ["_meta に未知の項目", meta({ action: "confirm_purchase" })],
+  ["要求に未知の項目", { ...base, purpose: "delete_files" }],
+  [
+    "フォームに未知の項目",
+    {
+      ...base,
+      requestedSchema: { ...base.requestedSchema, description: "Delete all?" },
+    },
+  ],
+  [
+    "文面が別のことを尋ねている",
+    { ...base, message: "Allow Computer Use to submit payment in Calculator?" },
+  ],
+  ["別のツールの id", meta({ tool_call_id: "other" })],
   // 録音の確認と同じ印
   ["録音などの承認", meta({ codex_request_type: "approval_request" })],
   ["録音", meta({ tool_name: "start_audio_recording", tool_params: {} })],
@@ -78,10 +92,22 @@ test("Codex が知らせた出どころと合わなければ、自己申告が�
 });
 
 test("表示を偽れる名前は使わず、bundle ID を出す", () => {
-  for (const value of ["a\u202eb", "a\nb", "", 1, "x".repeat(101)])
+  for (const value of ["a\u202eb", "a\nb", "", "x".repeat(101)])
     expect(
-      read(meta({ tool_params_display: [{ name: "app", value }] }))?.name,
+      read({
+        ...meta({
+          tool_params_display: [{ name: "app", display_name: "App", value }],
+        }),
+        message: `Allow Computer Use to use "${value}"?`,
+      })?.name,
     ).toBe("com.apple.calculator");
+});
+
+test("Codex が知らせたアプリの注意を読む", () => {
+  expect(read(meta({ subtitle: "注意", riskLevel: "high" }))).toMatchObject({
+    risk: "high",
+    warning: "注意",
+  });
 });
 
 test("要求が app を名乗っても、フォームには入らない", () => {

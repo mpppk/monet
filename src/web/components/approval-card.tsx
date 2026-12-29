@@ -83,7 +83,10 @@ export const ApprovalCard = ({
         .filter(Boolean);
       return (
         <p className="text-muted-foreground text-xs">
-          {form.message} —{" "}
+          {form.app !== undefined
+            ? `Computer Use の ${form.app.name} へのアクセス`
+            : form.message}{" "}
+          —{" "}
           {!allowed
             ? "拒否しました"
             : approval.grantedApp !== undefined
@@ -144,7 +147,7 @@ export const ApprovalCard = ({
                   approval.toolName
                 } を実行してもよいですか？`}
           </p>
-          {form ? (
+          {form?.app !== undefined ? null : form ? (
             <p className="whitespace-pre-wrap break-words">{form.message}</p>
           ) : deletingRoutine ? (
             <p className="text-destructive text-xs">
@@ -180,6 +183,9 @@ export const ApprovalCard = ({
           <p className="break-all font-mono text-muted-foreground text-xs">
             {form.app.id}
           </p>
+          {form.app.warning !== undefined && (
+            <p className="break-words text-xs">{form.app.warning}</p>
+          )}
           {form.app.risk === "high" && (
             <p className="text-destructive text-xs">
               Codex が、アクセスの危険度が高いアプリとして知らせています。

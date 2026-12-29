@@ -12,6 +12,8 @@ export const computerUseApp = z.object({
   id: z.string(),
   name: z.string(),
   risk: z.enum(["low", "high"]),
+  /** Codex がアプリについて知らせた注意。 */
+  warning: z.string().optional(),
 });
 export type ComputerUseApp = z.infer<typeof computerUseApp>;
 
@@ -88,26 +90,32 @@ const COMPUTER_USE_SERVER = "cua_repl";
 const COMPUTER_USE_PLUGIN = "unified-computer-use@openai-bundled";
 
 /**
- * アプリへのアクセスの確認の `_meta`。録音（codex_request_type がある）や未知の操作など、
- * 形が少しでも違うものは別種の確認とみなす。
+ * アプリへのアクセスの確認の形。知らない項目が 1 つでもあれば、録音や重要操作など
+ * 別種の確認かもしれないので、アプリへのアクセスだけの確認とはみなさない。
  */
-const appAccessRequest = z.object({
-  mode: z.literal("form"),
-  serverName: z.literal(COMPUTER_USE_SERVER),
+const appAccessRequest = z.strictObject({
+  threadId: z.string(),
   turnId: z.string().min(1),
-  requestedSchema: z.object({
+  serverName: z.literal(COMPUTER_USE_SERVER),
+  environmentId: z.string().nullish(),
+  mode: z.literal("form"),
+  message: z.string(),
+  requestedSchema: z.strictObject({
+    $schema: z.string().nullish(),
     type: z.literal("object"),
     properties: z.strictObject({}),
     required: z.array(z.string()).max(0).nullish(),
   }),
-  _meta: z.object({
+  _meta: z.strictObject({
     callId: z.string().min(1),
+    tool_call_id: z.string().optional(),
     codex_approval_kind: z.literal("mcp_tool_call"),
-    codex_request_type: z.undefined().optional(),
     connector_id: z.literal("computer-use"),
+    connector_name: z.literal("Computer Use"),
     // Codex が会話の間の許可を認めている要求だけを対象にする
     persist: z.array(z.string()).refine((scopes) => scopes.includes("session")),
     riskLevel: z.enum(["low", "high"]),
+    subtitle: z.string().nullish(),
     tool_name: z.enum([
       "click",
       "drag",
@@ -127,11 +135,20 @@ const appAccessRequest = z.object({
         .max(255)
         .regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/),
     }),
-    tool_params_display: z
-      .array(z.object({ name: z.string(), value: z.unknown() }))
-      .optional(),
+    tool_params_display: z.tuple([
+      z.strictObject({
+        name: z.literal("app"),
+        display_name: z.string(),
+        value: z.string(),
+      }),
+    ]),
+    "x-codex-turn-metadata": z.unknown().optional(),
   }),
 });
+
+/** 制御文字や書字方向の指定で、表示を偽れない文字列か。 */
+const isPlainText = (text: string, max: number): boolean =>
+  text.trim() !== "" && text.length <= max && !/\p{C}/u.test(text);
 
 /**
  * Codex の Computer Use によるアプリへのアクセスの確認なら、対象のアプリを返す。
@@ -152,19 +169,18 @@ export function readComputerUseApp(
     call.pluginId !== COMPUTER_USE_PLUGIN
   )
     return;
+  if (meta.tool_call_id !== undefined && meta.tool_call_id !== meta.callId)
+    return;
   const id = meta.tool_params.app;
-  const name = meta.tool_params_display?.find((p) => p.name === "app")?.value;
+  const name = meta.tool_params_display[0].value;
+  // 文面は許可の根拠にしない。決まった文面と違えば、別のことを尋ねているとみなして確認する
+  if (parsed.data.message !== `Allow Computer Use to use "${name}"?`) return;
+  const warning = meta.subtitle ?? undefined;
   return {
     id,
-    // 制御文字や書字方向の指定で表示を偽れる名前は使わない
-    name:
-      typeof name === "string" &&
-      name.trim() !== "" &&
-      name.length <= 100 &&
-      !/\p{C}/u.test(name)
-        ? name
-        : id,
+    name: isPlainText(name, 100) ? name : id,
     risk: meta.riskLevel,
+    ...(warning !== undefined && isPlainText(warning, 1000) ? { warning } : {}),
   };
 }
 

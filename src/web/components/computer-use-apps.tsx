@@ -55,8 +55,14 @@ export const ComputerUseApps = ({
     const onChanged = (event: Event) => {
       if ((event as CustomEvent<string>).detail === chatId) void load();
     };
+    // ほかのタブで許可・取り消ししたあとに戻ってきたとき
+    const onFocus = () => void load();
     window.addEventListener(APPS_CHANGED, onChanged);
-    return () => window.removeEventListener(APPS_CHANGED, onChanged);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener(APPS_CHANGED, onChanged);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [chatId, load]);
 
   useEffect(() => {
@@ -73,7 +79,6 @@ export const ComputerUseApps = ({
   }, [open, load, popupDocument]);
 
   const revoke = async (appId: string) => {
-    const request = ++latest.current;
     setRevoking(true);
     setError(undefined);
     try {
@@ -81,7 +86,9 @@ export const ComputerUseApps = ({
         id: chatId,
         appId,
       });
-      if (request === latest.current) setApps(next);
+      // 取り消しの前に始めた読み取りの結果で、一覧を戻さない
+      latest.current++;
+      setApps(next);
       if (next.length === 0) setOpen(false);
       else panelRef.current?.focus();
     } catch {

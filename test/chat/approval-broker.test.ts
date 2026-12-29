@@ -574,6 +574,23 @@ describe("Computer Use のアプリへのアクセス", () => {
     });
   });
 
+  test("利用者がいない自動の回答では、許可済みのアプリも許可しない", async () => {
+    const { broker, ask, answer, count } = open();
+    void ask(form(monet));
+    answer(true);
+    const unattended = broker.createCanUseTool(
+      "c1",
+      () => {},
+      { cwd: "/work", additionalDirectories: [] },
+      () => [],
+      "自動の回答",
+    );
+    expect(
+      await unattended("CodexMcpElicitation", form(monet), context() as never),
+    ).toEqual({ behavior: "deny", message: "自動の回答" });
+    expect(count()).toBe(0);
+  });
+
   test("ノートの承認と許可を共有し、取り消しも両方に効く", async () => {
     const grantedApps = new Map();
     const chat = open({ grantedApps });

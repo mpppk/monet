@@ -439,6 +439,54 @@ test("ノートのツール承認は同じ会話で生成中の回答と混ざ�
   expect(await client.approvals.pendingForNote({ id: chat.id })).toEqual([]);
 });
 
+test("ノートのツール承認でも、Computer Use のアプリを会話の間だけ許可できる", async () => {
+  const { client, chatService } = setup();
+  const { chat } = await taskChat(client);
+  const ask = () =>
+    chatService.noteApprovals.createCanUseTool(chat.id, () => {}, {
+      cwd: "/work",
+      additionalDirectories: [],
+    })(
+      "CodexMcpElicitation",
+      {
+        server: "cua_repl",
+        message: "確認",
+        fields: [],
+        app: { id: "app.monet", name: "monet", risk: "low" },
+      },
+      {
+        signal: new AbortController().signal,
+        suggestions: [],
+        toolUseID: "note",
+      } as never,
+    );
+  const first = ask();
+  const [pending] = await client.approvals.pendingForNote({ id: chat.id });
+  await client.approvals.respond({
+    note: true,
+    chatId: chat.id,
+    approvalId: pending?.approvalId ?? "",
+    answers: {},
+    grantApp: true,
+  });
+  expect(await first).toMatchObject({ behavior: "allow" });
+  expect(await ask()).toMatchObject({ behavior: "allow" });
+  expect(await client.approvals.pendingForNote({ id: chat.id })).toEqual([]);
+  expect(await client.approvals.computerUseApps({ id: chat.id })).toMatchObject(
+    [{ id: "app.monet" }],
+  );
+  expect(
+    await client.approvals.revokeComputerUseApp({
+      id: chat.id,
+      appId: "app.monet",
+    }),
+  ).toEqual([]);
+  void ask();
+  expect(await client.approvals.pendingForNote({ id: chat.id })).toHaveLength(
+    1,
+  );
+});
+
 test("共有ノートからはタスク限定ノートを明示し、タスク限定ノートから共有Wikiに広げない (#1100)", async () => {
   const { client } = setup();
   const task = await client.tasks.create({ name: "作成先" });
