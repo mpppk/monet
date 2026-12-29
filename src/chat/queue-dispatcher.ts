@@ -4,8 +4,19 @@ import type {
   ChatService,
   ChatUIMessage,
   RunnerOutcome,
+  SendError,
 } from "./chat-service.ts";
 import type { RunnerRegistry } from "./runner-registry.ts";
+
+/** 予約を送れずに一時停止した理由と対処（#1292）。 */
+export type QueueFailure = { itemId: string; message: string; at: number };
+
+const failureText = (error: SendError) =>
+  error.name === "WorktreeError"
+    ? `${error.message}（対処したら、入力し直さずに「再開」を押してください）`
+    : error.name === "WikiPageUnavailableError"
+      ? error.message
+      : "会話を読み書きできませんでした。少し待ってから再開してください。";
 
 /**
  * 予約したメッセージ（#102）を、会話ごとに 1 件ずつ送る。
@@ -40,6 +51,8 @@ export const createQueueDispatcher = (deps: {
   const confirmed = new Set<string>();
   /** これから一時停止する会話と、一時停止を保存できなかった会話。保存できるまで、自動では送らない。 */
   const unpaused = new Set<string>();
+  /** 送れずに一時停止した会話の理由。保存はせず、サーバの再起動後は次に再開したときに確かめ直す。 */
+  const failures = new Map<string, QueueFailure>();
   const pause = (chatId: string) => {
     if (Result.isSuccess(queue.setPaused(chatId, true)))
       unpaused.delete(chatId);
@@ -97,6 +110,7 @@ export const createQueueDispatcher = (deps: {
     });
     if (Result.isSuccess(result)) {
       confirmed.delete(next.id);
+      failures.delete(chatId);
       queue.remove(next.id);
       return true;
     }
@@ -105,6 +119,11 @@ export const createQueueDispatcher = (deps: {
     const name = result.error.name;
     if (name !== "TooManyRunnersError" && name !== "ChatAlreadyRunningError") {
       onError(result.error);
+      failures.set(chatId, {
+        itemId: next.id,
+        message: failureText(result.error),
+        at: Date.now(),
+      });
       queue.setPaused(chatId, true);
     }
     return false;
@@ -131,6 +150,8 @@ export const createQueueDispatcher = (deps: {
     },
     /** 会話の生成が終わったとき。正常に終わったら次を送り、止まったら一時停止する。 */
     onRunnerFinish: (chatId: string, outcome: RunnerOutcome) => {
+      // 生成を始められたので、前に送れなかった理由は当てはまらない
+      failures.delete(chatId);
       const urgentId = urgent.get(chatId);
       if (outcome === "unsaved") {
         // 「すぐに送る」で止めた回答でも、欠けたまま続けてよいかを利用者に選んでもらう
@@ -176,9 +197,12 @@ export const createQueueDispatcher = (deps: {
         : undefined;
       if (next !== undefined) confirmed.add(next.id);
       unpaused.delete(chatId);
+      failures.delete(chatId);
       queue.setPaused(chatId, false);
       dispatch(chatId);
     },
+    /** 会話の予約を送れずに一時停止した理由。 */
+    failureOf: (chatId: string) => failures.get(chatId),
   };
 };
 

@@ -55,9 +55,9 @@ import {
 } from "../provider/steering.ts";
 import type { RecordTaskChange, TaskChange } from "../task/changes.ts";
 import {
-  matchesWorktree,
   WorktreeError,
   worktreeBranch,
+  worktreeProblem,
 } from "../task/git-worktree.ts";
 import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
@@ -771,12 +771,8 @@ export const createChatService = (deps: {
   /** ページにひも付く会話は、ページを参照できない場合に生成を始めない。 */
   const contextFor = (chat: ChatRow, parts: ChatUIMessage["parts"]) => {
     const branch = worktreeBranch(chat.cwd);
-    if (branch && !matchesWorktree(chat.cwd, branch))
-      return Result.fail(
-        new WorktreeError({
-          reason: "担当の worktree とブランチを確認できません。",
-        }),
-      );
+    const problem = branch && worktreeProblem(chat.cwd, branch);
+    if (problem) return Result.fail(new WorktreeError({ reason: problem }));
     const { taskId, wikiPageId } = chat;
     const question = textOf(parts);
     // 質問に引用したノート・参照に指定したノートは、ID で特定して参照資料に必ず入れる（#556, #557）
