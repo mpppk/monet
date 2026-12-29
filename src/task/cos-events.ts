@@ -13,7 +13,7 @@ import { Result } from "@praha/byethrow";
 import { and, asc, desc, eq, gt, inArray, like, lt } from "drizzle-orm";
 import type { ApprovalBroker } from "../chat/approval-broker.ts";
 import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
-import type { ChatService } from "../chat/chat-service.ts";
+import type { ChatService, RunnerOutcome } from "../chat/chat-service.ts";
 import { cosChatId } from "../chat/cos.ts";
 import { isWriteToolName } from "../chat/event-turn.ts";
 import {
@@ -94,7 +94,7 @@ const processExists = (pid: number) => {
   }
 };
 
-type Outcome = "success" | "aborted" | "error";
+type Outcome = RunnerOutcome;
 
 const LABELS: Record<CosEvent["kind"], string> = {
   finished: "回答が終わりました",
@@ -337,7 +337,8 @@ export const createCosEvents = (deps: {
       });
       return;
     }
-    const kind = outcome === "error" ? "failed" : "finished";
+    const kind =
+      outcome === "error" || outcome === "unsaved" ? "failed" : "finished";
     changeCosEvents(db, env, (state, tx) => {
       delete state.watching[chatId];
       // 承認や質問は、この回答の終わりで無くなった
@@ -696,6 +697,12 @@ export const createCosEvents = (deps: {
       .where(eq(messages.id, questionId))
       .get();
     if (question === undefined) return { sent: false } as const;
+    // 回答は終わっていて、保存だけができなかった。途切れた報告として送り直さない
+    if (
+      (question.metadata as { answerSaveFailure?: unknown } | null)
+        ?.answerSaveFailure !== undefined
+    )
+      return { sent: true, kind: "failed" } as const;
     const metadata = answersTo(question).at(-1)?.metadata as
       | { aborted?: boolean; failed?: boolean }
       | null

@@ -38,6 +38,7 @@ import {
   questionTextOf,
   quotesOf,
 } from "../chat/quote.ts";
+import type { AnswerSaveFailure } from "../chat/save-answer.ts";
 import { canDeliverSideResult } from "../chat/side-delivery.ts";
 import type { CodexTurnAnchor } from "../provider/codex/turn-anchor.ts";
 import type { PromptCacheObservation } from "../provider/map-stream.ts";
@@ -1340,54 +1341,105 @@ export const createChatRepository = (db: Db) => {
       titleIfEmpty?: string,
     ): Result.Result<MessageRow, DatabaseError> =>
       run(() =>
-        db.transaction((tx) => {
-          const existing = tx
-            .select()
-            .from(messages)
-            .where(
-              and(eq(messages.chatId, chatId), eq(messages.id, message.id)),
-            )
-            .get();
-          const values = {
-            parts: message.parts,
-            metadata: message.metadata ?? null,
-            sdkUuid: message.sdkUuid ?? null,
-          };
-          const saved =
-            existing === undefined
-              ? tx
-                  .insert(messages)
-                  .values({
-                    id: message.id,
-                    chatId,
-                    role: message.role,
-                    seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${chatId})`,
-                    ...values,
-                  })
-                  .returning()
-                  .get()
-              : tx
-                  .update(messages)
-                  .set(values)
-                  .where(eq(messages.id, message.id))
-                  .returning()
-                  .get();
-          tx.update(chats)
-            .set({ updatedAt: new Date() })
-            .where(eq(chats.id, chatId))
-            .run();
-          if (titleIfEmpty !== undefined) {
-            const group = tx
-              .select({ groupId: chats.groupId })
-              .from(chats)
-              .where(eq(chats.id, chatId));
+        db.transaction(
+          (tx) => {
+            const existing = tx
+              .select()
+              .from(messages)
+              .where(
+                and(eq(messages.chatId, chatId), eq(messages.id, message.id)),
+              )
+              .get();
+            const values = {
+              parts: message.parts,
+              metadata: message.metadata ?? null,
+              sdkUuid: message.sdkUuid ?? null,
+            };
+            const saved =
+              existing === undefined
+                ? tx
+                    .insert(messages)
+                    .values({
+                      id: message.id,
+                      chatId,
+                      role: message.role,
+                      seq: sql`(SELECT COALESCE(MAX(${messages.seq}) + 1, 0) FROM ${messages} WHERE ${messages.chatId} = ${chatId})`,
+                      ...values,
+                    })
+                    .returning()
+                    .get()
+                : tx
+                    .update(messages)
+                    .set(values)
+                    .where(eq(messages.id, message.id))
+                    .returning()
+                    .get();
             tx.update(chats)
-              .set({ title: titleIfEmpty })
-              .where(and(inArray(chats.groupId, group), eq(chats.title, "")))
+              .set({ updatedAt: new Date() })
+              .where(eq(chats.id, chatId))
               .run();
-          }
-          return saved;
-        }),
+            if (titleIfEmpty !== undefined) {
+              const group = tx
+                .select({ groupId: chats.groupId })
+                .from(chats)
+                .where(eq(chats.id, chatId));
+              tx.update(chats)
+                .set({ title: titleIfEmpty })
+                .where(and(inArray(chats.groupId, group), eq(chats.title, "")))
+                .run();
+            }
+            return saved;
+          },
+          // 読んでから書く間にほかのプロセスがロックすると、busy_timeout を待たずに失敗する。
+          // 先に書き込みのロックを取る
+          { behavior: "immediate" },
+        ),
+      ),
+
+    /**
+     * 回答を保存できなかったことを質問に記録し、会話をエラーにする（どちらも残るか、どちらも残らない）。
+     * keepStatus は、次の回答を始めたあとで記録するとき（会話の状態は、次の回答のもの）。
+     */
+    markAnswerUnsaved: (
+      chatId: string,
+      questionId: string | undefined,
+      failure: AnswerSaveFailure,
+      keepStatus = false,
+    ): Result.Result<void, DatabaseError> =>
+      run(() =>
+        db.transaction(
+          (tx) => {
+            const question =
+              questionId === undefined
+                ? undefined
+                : tx
+                    .select({ metadata: messages.metadata })
+                    .from(messages)
+                    .where(
+                      and(
+                        eq(messages.chatId, chatId),
+                        eq(messages.id, questionId),
+                      ),
+                    )
+                    .get();
+            if (question !== undefined && questionId !== undefined)
+              tx.update(messages)
+                .set({
+                  metadata: {
+                    ...(question.metadata as Record<string, unknown> | null),
+                    answerSaveFailure: failure,
+                  },
+                })
+                .where(eq(messages.id, questionId))
+                .run();
+            if (!keepStatus)
+              tx.update(chats)
+                .set({ status: "error" })
+                .where(eq(chats.id, chatId))
+                .run();
+          },
+          { behavior: "immediate" },
+        ),
       ),
 
     /** teleport で取得した以前の会話を最初の質問より前へ、重複なくまとめて保存する。 */

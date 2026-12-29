@@ -639,6 +639,17 @@ const LinkifiedText = ({ text }: { text: string }) => (
   </>
 );
 
+/** 回答を保存できなかった質問に、回答が無い理由を出す。 */
+const AnswerUnsavedNotice = ({ message }: { message: ChatUIMessage }) => {
+  const failure = message.metadata?.answerSaveFailure;
+  return failure === undefined ? null : (
+    <p role="alert" className="mt-2 text-destructive text-sm">
+      この質問への回答は、保存できなかったため残っていません（{failure.code}
+      ）。回答中に行った作業は取り消されていません。
+    </p>
+  );
+};
+
 const MessageView = ({
   api,
   chatId,
@@ -725,19 +736,25 @@ const MessageView = ({
   // 利用者の発言ではないので、編集やコピーの付く吹き出しでは出さない（#1274）
   if (message.role === "user" && senderOf(message.parts)?.by === "event") {
     return (
-      <TaskEventItem>
-        <LinkifiedText text={textOf(message)} />
-      </TaskEventItem>
+      <>
+        <TaskEventItem>
+          <LinkifiedText text={textOf(message)} />
+        </TaskEventItem>
+        <AnswerUnsavedNotice message={message} />
+      </>
     );
   }
   if (message.role === "user") {
     return (
-      <UserMessage
-        message={message}
-        canEdit={canAct}
-        onEdit={(text) => onEdit(message.id, text)}
-        locateQuote={locateQuote}
-      />
+      <>
+        <UserMessage
+          message={message}
+          canEdit={canAct}
+          onEdit={(text) => onEdit(message.id, text)}
+          locateQuote={locateQuote}
+        />
+        <AnswerUnsavedNotice message={message} />
+      </>
     );
   }
   const usage = streaming ? undefined : usageOf(message);
@@ -4888,6 +4905,9 @@ export const ChatView = ({
               />
             )}
             {error !== undefined &&
+              // 読み直したあとは、質問の下に同じことを出している
+              messages.findLast(({ role }) => role === "user")?.metadata
+                ?.answerSaveFailure === undefined &&
               !messages
                 .at(-1)
                 ?.parts.some(

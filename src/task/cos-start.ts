@@ -87,19 +87,24 @@ export const evidenceProblem = (
 
 /**
  * 開始を登録した回答の状態。最後まで終わるまでは始めない（止める・やり直す時間を残す）。
- * 途中で終わったか、質問ごと無くなっていれば cancelled。
+ * 途中で終わったか、質問ごと無くなっていれば cancelled。終わった回答を保存できなかったら unsaved。
  */
 export const answerStateOf = (
   db: Db,
   sourceId: string,
   questionId: string,
-): "answering" | "done" | "cancelled" => {
+): "answering" | "done" | "cancelled" | "unsaved" => {
   const question = db
-    .select({ seq: messages.seq })
+    .select({ seq: messages.seq, metadata: messages.metadata })
     .from(messages)
     .where(and(eq(messages.id, questionId), eq(messages.chatId, sourceId)))
     .get();
   if (!question) return "cancelled";
+  if (
+    (question.metadata as { answerSaveFailure?: unknown } | null)
+      ?.answerSaveFailure !== undefined
+  )
+    return "unsaved";
   const after = db
     .select({
       role: messages.role,
