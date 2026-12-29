@@ -1,6 +1,7 @@
 import { Eye, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CitationSource } from "../../chat/citations.ts";
+import { senderOf } from "../../chat/message-sender.ts";
 import {
   type AnswerQuote,
   noteRefsOf,
@@ -15,7 +16,7 @@ import { cn } from "../lib/utils.ts";
 import { NoteRefBlock, QuoteBlock } from "./chat-view.tsx";
 import { Markdown } from "./markdown.tsx";
 import type { PathGraphNodeKind } from "./path-graph.tsx";
-import { ThreadNoteItem } from "./thread-note-item.tsx";
+import { TaskEventItem, ThreadNoteItem } from "./thread-note-item.tsx";
 
 /** ホバー時にメインパネルへプレビュー表示する対象（#863）。 */
 export type GraphPreviewTarget =
@@ -408,6 +409,9 @@ export const GraphPreviewOverlay = ({
                   message.role === "assistant"
                     ? threadNoteOf(message.parts)
                     : undefined;
+                const event =
+                  message.role === "user" &&
+                  senderOf(message.parts)?.by === "event";
                 const typedParts = message.parts as readonly {
                   type: string;
                   data?: unknown;
@@ -433,12 +437,18 @@ export const GraphPreviewOverlay = ({
                     }
                     className={cn(
                       "flex flex-col gap-2",
-                      message.role === "user" ? "items-end" : "items-start",
+                      message.role === "user" && !event
+                        ? "items-end"
+                        : "items-start",
                       isHighlighted &&
                         "rounded-lg bg-amber-50/60 p-3 ring-2 ring-amber-400 dark:bg-amber-950/30",
                     )}
                   >
-                    {message.role === "user" ? (
+                    {event ? (
+                      <div className="w-full">
+                        <TaskEventItem>{text}</TaskEventItem>
+                      </div>
+                    ) : message.role === "user" ? (
                       <div className="flex max-w-[85%] flex-col items-end gap-1.5">
                         {refs.map((ref) => (
                           <NoteRefBlock key={ref.pageId} note={ref} />

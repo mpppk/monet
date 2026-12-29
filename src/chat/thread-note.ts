@@ -21,6 +21,27 @@ export type ThreadNoteTaskStatusChange = {
   progressNote?: string;
 };
 
+/** CoS の会話に、推奨アクションの開始・見送りなどを 1 件にまとめて書く記録の見出し（#1214）。 */
+export const COS_ACTION_NOTE_TITLE = "推奨アクションの記録";
+
+/** 推奨アクションに起きたこと。 */
+export const THREAD_NOTE_ACTION_KINDS = [
+  "started",
+  "failed",
+  "dismissed",
+  "restored",
+  "held",
+] as const;
+/** 推奨アクションの記録を、画面に短く出すための値（#1274）。AI には text だけを渡す。 */
+export type ThreadNoteAction = {
+  kind: (typeof THREAD_NOTE_ACTION_KINDS)[number];
+  /** アクション名。 */
+  title: string;
+  taskName?: string;
+  /** 失敗した・確認待ちに戻した理由。 */
+  reason?: string;
+};
+
 /** 記録 1 件にまとめた出来事（#1214）。同じ key の出来事は最新のものだけを残す。 */
 export type ThreadNoteEntry = {
   key: string;
@@ -28,6 +49,8 @@ export type ThreadNoteEntry = {
   taskId?: string;
   /** 関係する会話。カードから開ける。 */
   chatId?: string;
+  /** 推奨アクションの記録だけが持つ。#1274 より前の記録には無い。 */
+  action?: ThreadNoteAction;
 };
 
 export type ThreadNoteData = {

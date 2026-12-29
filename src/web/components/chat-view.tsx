@@ -2,7 +2,6 @@ import { useChat } from "@ai-sdk/react";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { DynamicToolUIPart } from "ai";
 import {
-  Bell,
   BookOpen,
   Check,
   ChevronRight,
@@ -225,7 +224,7 @@ import { SlackDraftCard } from "./slack-draft-card.tsx";
 import { StepGroup, WorkProcess } from "./step-group.tsx";
 import { SubagentStatusCard } from "./subagent-status.tsx";
 import { ThreadDirectoriesPopover } from "./thread-directories-popover.tsx";
-import { ThreadNoteItem } from "./thread-note-item.tsx";
+import { TaskEventItem, ThreadNoteItem } from "./thread-note-item.tsx";
 import { ThreadRecommendedActions } from "./thread-recommendations.tsx";
 import { isDenied, ToolCard } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
@@ -597,12 +596,6 @@ const UserMessage = ({
             CoS から届いたメッセージ
           </div>
         )}
-        {senderOf(message.parts)?.by === "event" && (
-          <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            <Bell className="size-3 shrink-0" aria-hidden />
-            monet からの自動の知らせ
-          </div>
-        )}
         {text !== "" && (
           // 長い URL も吹き出しの幅で折り返す（#399）
           <div
@@ -729,6 +722,14 @@ const MessageView = ({
             },
     [parentWikiTerms, onOpenWikiPage, chatTaskId, openSource],
   );
+  // 利用者の発言ではないので、編集やコピーの付く吹き出しでは出さない（#1274）
+  if (message.role === "user" && senderOf(message.parts)?.by === "event") {
+    return (
+      <TaskEventItem>
+        <LinkifiedText text={textOf(message)} />
+      </TaskEventItem>
+    );
+  }
   if (message.role === "user") {
     return (
       <UserMessage
