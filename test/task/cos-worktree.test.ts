@@ -87,9 +87,7 @@ test("分岐した会話でも担当の会話と同じ worktree を返し、別�
       });
       const row = service.list(cos.id).find((r) => r.proposal.title === title);
       if (!row) throw Error(title);
-      const preview = await service.preview(cos.id, row.id);
-      if (!("base" in preview) || !preview.base) throw Error(preview.error);
-      expect(await service.prepare(cos.id, row.id, preview.base)).toBeNull();
+      expect(await service.prepare(cos.id, row.id)).toBeNull();
       expect(service.act(cos.id, row.id, false).error).toBeNull();
       const chat = db
         .select()

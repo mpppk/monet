@@ -48,26 +48,23 @@ const expectWorktreeInOneLine = async (region: Locator, name: string) => {
   return { env, chip, timer, y };
 };
 
+const commit = (root: string, message: string) =>
+  execFileSync(
+    "git",
+    [
+      ...["-c", "user.name=Test", "-c", "user.email=test@example.com"],
+      ...["commit", "-q", "--allow-empty", "-m", message],
+    ],
+    { cwd: root },
+  );
+
 /** 一時ディレクトリに、コミットが 1 つある Git のリポジトリを作る。使い終わったら tmp を消す。 */
 const repository = () => {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "monet-cos-")));
   const root = join(tmp, "project");
   mkdirSync(root);
   execFileSync("git", ["init", "-b", "main"], { cwd: root });
-  execFileSync(
-    "git",
-    [
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "init",
-    ],
-    { cwd: root },
-  );
+  commit(root, "init");
   return { tmp, root };
 };
 
@@ -421,6 +418,9 @@ test("CoSの生成を止めて再生成しても開始と記録が残り、生�
   await expect(sent).toHaveCount(2);
 });
 
+/** カードに出さない、基点とブランチの説明（#1270）。 */
+const baseNote = /基点|専用ブランチ|未コミットの変更/;
+
 test("作業場所を確認して CoS から専用 worktree に委任し、再読み込み後も担当で確認する", async ({
   page,
 }) => {
@@ -449,7 +449,8 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
       .getByRole("checkbox", { name: "別の Git worktree で実装" })
       .first()
       .check();
-    await expect(panel.getByText(/開始時に .*project の main/)).toBeVisible();
+    // 基点の説明は出さず、確認できないときだけ理由を出す（#1270）
+    await expect(panel).not.toContainText(baseNote);
     await panel
       .getByRole("button", { name: "開始", exact: true })
       .first()
@@ -482,7 +483,6 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     await panel
       .getByRole("checkbox", { name: "別の Git worktree で実装" })
       .check();
-    await expect(panel.getByText(/開始時に .*project の main/)).toBeVisible();
     await panel.getByRole("button", { name: "開始", exact: true }).click();
     const retry = panel.getByRole("button", { name: "再試行" });
     await expect(retry).toBeVisible();
@@ -660,9 +660,9 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
 
     // 環境の設定に合わせた初期値は、提案ごとに変えられる
     await expect(worktree.first()).toBeChecked();
-    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(2);
+    await expect(worktree.last()).toBeChecked();
+    await expect(panel).not.toContainText(baseNote);
     await worktree.last().uncheck();
-    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(1);
     await panel
       .getByRole("button", { name: "この提案を自動委任" })
       .first()
@@ -722,7 +722,7 @@ test("まとめて開始は、カードごとの worktree の選択を反映す�
     });
     await expect(worktree).toHaveCount(2);
     await worktree.last().uncheck();
-    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(1);
+    await expect(worktree.last()).not.toBeChecked();
     const listed = page.waitForResponse(
       async (r) =>
         r.url().includes("/orpc/cos/list") &&
@@ -785,17 +785,72 @@ test("worktree の基点を確認できなくても、原因を直せば再読�
     await expect(panel.getByText(/基点のブランチを確認できません/)).toHaveCount(
       2,
     );
-    execFileSync("git", ["checkout", "-q", "main"], { cwd: root });
     const start = panel.getByRole("button", { name: "開始", exact: true });
     await start.first().click();
     await expect(page.getByRole("alert")).toContainText(
-      "もう一度確認しています",
+      "worktree の基点を確認できないため開始しませんでした",
     );
-    await expect(panel.getByText(/開始時に .*project の main/)).toHaveCount(1);
+    await expect(start).toHaveCount(2);
+    execFileSync("git", ["checkout", "-q", "main"], { cwd: root });
     await start.first().click();
     await expect(
       page.getByRole("region", { name: "委任した作業" }).getByRole("status"),
     ).toContainText("を送信し、ここに移しました。");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("画面を開いた後に基点が進んでも、手動の開始は止まらず今の基点から始まる（#1270）", async ({
+  page,
+}) => {
+  const { tmp, root } = repository();
+  try {
+    const name = "進んだ基点";
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: {
+        json: {
+          name,
+          directories: [root],
+          cosSettings: { limit: 1, worktree: true, events: true },
+        },
+      },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const previewed = page.waitForResponse(/\/orpc\/cos\/preview$/);
+    const input = page.getByRole("textbox", {
+      name: "メッセージ",
+      exact: true,
+    });
+    await input.fill("CoSの委任テスト");
+    await input.press("Enter");
+    const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
+    const start = panel.getByRole("button", { name: "開始", exact: true });
+    await expect(start).toHaveCount(2);
+    await previewed;
+    await expect(panel).not.toContainText(baseNote);
+    commit(root, "advance");
+    const head = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    await start.first().click();
+    await expect(
+      page.getByRole("region", { name: "委任した作業" }).getByRole("status"),
+    ).toContainText("を送信し、ここに移しました。");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const heads = execFileSync(
+      "git",
+      ["for-each-ref", "--format=%(objectname)", "refs/heads/monet"],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(heads.trim()).toBe(head);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -1255,7 +1310,6 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
       name: "別の Git worktree で実装",
     });
     await worktree.check();
-    await expect(auth.getByText(/開始時に/)).toBeVisible();
     await register.click();
     await expect(waiting).toBeVisible();
     await send("CoSの提案の変更テスト「条件を追加」");
@@ -1271,7 +1325,6 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
     );
     await page.reload();
     await expect(worktree).toBeChecked();
-    await expect(auth.getByText(/開始時に/)).toBeVisible();
     await register.click();
     await expect(waiting).toBeVisible();
     await expect(released).toHaveCount(0);
@@ -1466,7 +1519,51 @@ test("タスクの状態の変更をCoSの会話に1件にまとめて記録し�
   await expect(page.locator("[data-assistant-message]")).toHaveCount(0);
 });
 
-test("はっきり依頼した作業は確認なしで始まり、根拠を表示し、待機中なら取り消せる（#1254）", async ({
+/** CoS が開始を登録した「開始」は押せず、ホバーとフォーカスのときだけ根拠を読める（#1270）。 */
+const expectStartReason = async (page: Page, panel: Locator) => {
+  const start = panel.locator('button[aria-disabled="true"]');
+  const tooltip = page.getByRole("tooltip");
+  const reason = /CoS が開始を登録.*根拠にしたあなたの発言「確認なしで始めて」/;
+  await expect(start).toHaveText("開始");
+  await expect(start).toBeDisabled();
+  await expect(start).toHaveAccessibleDescription(reason);
+  await expect(panel.getByText(/根拠にした/)).toBeHidden();
+  await expect(tooltip).toHaveCount(0);
+  await start.hover();
+  await expect(tooltip).toHaveText(reason);
+  await expect(tooltip).toBeInViewport({ ratio: 1 });
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toHaveCount(0);
+  // 直前のボタンから Tab で移る
+  await start.locator("..").locator("summary").first().focus();
+  await page.keyboard.press("Tab");
+  await expect(start).toBeFocused();
+  await expect(tooltip).toHaveText(reason);
+  const acts: string[] = [];
+  const watch = (request: { url: () => string }) => {
+    if (request.url().includes("/orpc/cos/act")) acts.push(request.url());
+  };
+  page.on("request", watch);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await start.click({ force: true });
+  // 押したあとに始まった読み直しでも、送信済みへ移っていない
+  const reload = await page.waitForRequest(/\/orpc\/cos\/list$/);
+  await reload.response();
+  page.off("request", watch);
+  expect(acts).toEqual([]);
+  await expect(start).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  // ツールチップが重なっていても、すぐ下の「開始を取り消す」を押せる
+  await start.hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveCSS("pointer-events", "none");
+  await page.mouse.move(0, 0);
+};
+
+test("はっきり依頼した作業は確認なしで始まり、根拠を必要なときに読め、待機中なら取り消せる（#1254・#1270）", async ({
   page,
 }) => {
   test.setTimeout(60000);
@@ -1529,9 +1626,13 @@ test("はっきり依頼した作業は確認なしで始まり、根拠を表�
   await ask("CoSの委任テスト。確認なしで始めてください");
   await expect(toggle).toContainText(/1件/, { timeout: 15000 });
   await toggle.click();
-  await expect(delegated).toContainText(
-    "CoS が開始根拠にしたあなたの発言「確認なしで始めて」",
+  // 根拠は、カードを開いた詳細にだけ出す
+  const reason = delegated.getByText(
+    "CoS が開始　根拠にしたあなたの発言「確認なしで始めて」",
   );
+  await expect(reason).toBeHidden();
+  await delegated.locator("summary").click();
+  await expect(reason).toBeVisible();
   await expect(delegated.getByRole("link", { name: "送信済み" })).toHaveCount(
     1,
   );
@@ -1549,10 +1650,13 @@ test("はっきり依頼した作業は確認なしで始まり、根拠を表�
   await expect(panel).toContainText("開始待ち · 設計 の完了待ち", {
     timeout: 10000,
   });
-  await expect(panel).toContainText("CoS が開始を登録");
+  await expectStartReason(page, panel);
   await panel.getByRole("button", { name: "開始を取り消す" }).click();
-  await expect(panel).not.toContainText("CoS が開始を登録");
   await expect(start).toHaveCount(4);
+  // 取り消したら、根拠を出さない普通の「開始」に戻る
+  await expect(panel.locator('button[aria-disabled="true"]')).toHaveCount(0);
+  await expect(panel.getByText(/根拠にした/)).toHaveCount(0);
+  await expect(start.first()).toBeEnabled();
 
   // 回答を止めると、始まる前の開始を確認待ちに戻す
   await ask(

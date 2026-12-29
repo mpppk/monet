@@ -44,7 +44,6 @@ import {
 } from "./cos-auto-entries.ts";
 import { evidenceProblem, MAX_STARTS_PER_ANSWER } from "./cos-start.ts";
 import {
-  type Base,
   inspectWorktree,
   matchesWorktree,
   prepareWorktree,
@@ -1755,12 +1754,13 @@ export const createCosDelegations = (
     prepareLatest: async (sourceId: string, id: string): Promise<Prepared> => {
       const cwd = baseDirectory(sourceId, id);
       if (!cwd) return { error: missing };
-      const made = await prepareWorktree(cwd, id, null, () => unprepared(id));
+      const made = await prepareWorktree(cwd, id, () => unprepared(id));
       return Result.isFailure(made)
         ? { error: made.error.message }
         : { cwd, workspace: made.value };
     },
-    prepare: async (sourceId: string, id: string, base: Base, revision = 0) => {
+    /** 手動の開始のために、始まる時点の基点から worktree を作って依頼に残す。 */
+    prepare: async (sourceId: string, id: string, revision = 0) => {
       const blocked = startBlocker(db, sourceId, id, revision, "開始");
       if (blocked) return blocked;
       // 自動委任や別の画面が先に始めていたら、送信済みとして扱う（act は何もしない）
@@ -1768,7 +1768,7 @@ export const createCosDelegations = (
       if (sent()) return null;
       const cwd = baseDirectory(sourceId, id);
       if (!cwd) return missing;
-      const made = await prepareWorktree(cwd, id, base, () => unprepared(id));
+      const made = await prepareWorktree(cwd, id, () => unprepared(id));
       if (sent()) return null;
       if (Result.isFailure(made)) {
         const error = made.error.message;
