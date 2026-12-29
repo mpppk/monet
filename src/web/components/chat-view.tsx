@@ -55,6 +55,7 @@ import {
   CLAUDE_WORK_PLAN_TOOLS,
   claudeWorkPlanOf,
 } from "../../chat/claude-work-plan.ts";
+import { isCodexAnswer } from "../../chat/codex-directives.ts";
 import { isCos } from "../../chat/cos.ts";
 import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import { geminiHistory } from "../../chat/gemini-context.ts";
@@ -817,14 +818,17 @@ const MessageView = ({
           <div key={i} data-answer-text>
             <Markdown
               files={{ api, chatId }}
-              text={linkTaskMentions(
-                linkCitations(
-                  part.text,
-                  citations,
-                  wikiLinks === undefined ? undefined : knownWikiPages,
-                ),
-                taskLinks?.known ?? NO_TASKS,
-              )}
+              text={part.text}
+              transform={(text) =>
+                linkTaskMentions(
+                  linkCitations(
+                    text,
+                    citations,
+                    wikiLinks === undefined ? undefined : knownWikiPages,
+                  ),
+                  taskLinks?.known ?? NO_TASKS,
+                )
+              }
               {...(citations.sources.length === 0
                 ? {}
                 : { citations: citations.sources })}
@@ -833,6 +837,11 @@ const MessageView = ({
               {...(wikiLinks === undefined ? {} : { wikiLinks })}
               taskLinks={taskLinks}
               {...(termMatcher === undefined ? {} : { termMatcher })}
+              codexDirectives={
+                isCodexAnswer(message)
+                  ? { streaming: streaming && part.state === "streaming" }
+                  : undefined
+              }
             />
           </div>
         );

@@ -1,6 +1,7 @@
 import { Eye, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CitationSource } from "../../chat/citations.ts";
+import { isCodexAnswer } from "../../chat/codex-directives.ts";
 import { senderOf } from "../../chat/message-sender.ts";
 import {
   type AnswerQuote,
@@ -97,7 +98,8 @@ const textPartsOf = (message: MessageDto): string =>
         typeof (part as { text?: unknown }).text === "string",
     )
     .map((part) => part.text)
-    .join("\n")
+    // 回答の本文は、途中のコメントなどのブロックごとに別の段落にする
+    .join(message.role === "assistant" ? "\n\n" : "\n")
     .trim();
 
 /**
@@ -477,6 +479,11 @@ export const GraphPreviewOverlay = ({
                       <div className="w-full min-w-0 text-sm">
                         <Markdown
                           text={text}
+                          codexDirectives={
+                            isCodexAnswer(message)
+                              ? { streaming: false }
+                              : undefined
+                          }
                           citations={
                             (
                               message.metadata as
