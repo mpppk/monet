@@ -4662,6 +4662,18 @@ export const router = {
         );
         return { id: input.id };
       }),
+    /** 未読のまま折りたたまれた回答を、利用者が開いたことを記録する。 */
+    markAnswerRead: base
+      .input(
+        z.object({ id: z.string(), questionId: z.string(), token: z.string() }),
+      )
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.chats.markAnswerRead(input.id, input.questionId, input.token),
+          ERROR_CODES,
+        );
+        return { id: input.id };
+      }),
     /** この会話を開いたことを記録する（スレッドを開き直したときにこの会話を表示する）。 */
     select: base.input(chatId).handler(async ({ context, input }) => {
       await unwrapForOrpc(context.chats.getChat(input.id), ERROR_CODES);

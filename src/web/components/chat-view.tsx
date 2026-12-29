@@ -160,6 +160,7 @@ import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
 import { measureStickyLastQuestion } from "../lib/sticky-question.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
 import { collectEditedRelationGraphLinks } from "../lib/tool-display.ts";
+import { useUnreadAnswers } from "../lib/unread-answers.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
 import { useOpenAtBottom } from "../lib/use-open-at-bottom.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
@@ -182,6 +183,7 @@ import { AnswerWikiUndo, changedWiki } from "./answer-wiki-undo.tsx";
 import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
 import { BranchSummaryItem } from "./branch-summary-item.tsx";
+import { SidebarActivityDot } from "./chat-status-badge.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import {
   useCancelPositionRestore,
@@ -355,10 +357,13 @@ const AnswerDisclosureButton = ({
   open,
   answerId,
   summary,
+  unread,
   onToggle,
 }: {
   open: boolean;
   answerId: string;
+  /** 未読のまま、予約の自動送信で折りたたまれた回答か。 */
+  unread: boolean;
   summary: string | undefined;
   onToggle: () => void;
 }) => {
@@ -428,6 +433,7 @@ const AnswerDisclosureButton = ({
           ) : (
             "回答を開く"
           )}
+          {!open && unread && <SidebarActivityDot />}
         </Button>
       }
     >
@@ -2187,8 +2193,20 @@ export const ChatView = ({
     : turns.findLast((turn) =>
         turn.answers.some((m) => m.role === "assistant"),
       );
-  const { isOpen, setOpen, setMany } = useAnswerDisclosure(
-    latestTurn?.question?.id,
+  const {
+    isOpen,
+    setOpen: setDisclosureOpen,
+    setMany,
+  } = useAnswerDisclosure(latestTurn?.question?.id);
+  const { isUnread: isUnreadAnswer, markRead: markAnswerRead } =
+    useUnreadAnswers(api, chat.id, messages);
+  /** 回答を開閉する。利用者が開いた（開いていたものを閉じた）回答は既読にする。 */
+  const setOpen = useCallback(
+    (id: string, open: boolean) => {
+      setDisclosureOpen(id, open);
+      markAnswerRead(id);
+    },
+    [setDisclosureOpen, markAnswerRead],
   );
 
   /** サーバが予約を送ったら、保存された会話を読み直して生成の続きを受け取る。 */
@@ -2735,6 +2753,9 @@ export const ChatView = ({
     openCount: toggleableIds.filter(isOpen).length,
     setAll: (open) => {
       keepPosition();
+      for (const id of toggleableIds) {
+        if (isOpen(id) !== open) markAnswerRead(id);
+      }
       setMany(toggleableIds, open);
     },
   };
@@ -4613,6 +4634,7 @@ export const ChatView = ({
                           open={open}
                           answerId={answerId}
                           summary={summary}
+                          unread={isUnreadAnswer(question)}
                           onToggle={() => setOpen(question.id, !open)}
                         />
                       )}
