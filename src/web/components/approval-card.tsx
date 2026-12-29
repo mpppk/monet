@@ -135,11 +135,14 @@ export const ApprovalCard = ({
         />
         <div className="min-w-0">
           <p className="font-medium">
-            {wikiToolLabel(approval.toolName) ??
-              taskToolLabel(approval.toolName) ??
-              approval.displayName ??
-              approval.toolName}{" "}
-            を実行してもよいですか？
+            {form?.app !== undefined
+              ? `Computer Use に ${form.app.name} へのアクセスを許可しますか？`
+              : `${
+                  wikiToolLabel(approval.toolName) ??
+                  taskToolLabel(approval.toolName) ??
+                  approval.displayName ??
+                  approval.toolName
+                } を実行してもよいですか？`}
           </p>
           {form ? (
             <p className="whitespace-pre-wrap break-words">{form.message}</p>
