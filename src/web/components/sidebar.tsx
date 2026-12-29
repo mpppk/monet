@@ -2045,15 +2045,6 @@ export const Sidebar = ({
             align="end"
             triggerClassName="size-7"
             items={[
-              ...(onOpenCloudThreads
-                ? [
-                    {
-                      label: "クラウドスレッド",
-                      icon: <MessageSquareText />,
-                      onSelect: () => onOpenCloudThreads(null),
-                    },
-                  ]
-                : []),
               {
                 label: "環境一覧",
                 icon: <Boxes />,
