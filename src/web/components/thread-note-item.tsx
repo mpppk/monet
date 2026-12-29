@@ -95,7 +95,7 @@ const ReplyEntry = ({
         <button
           type="button"
           aria-expanded={full}
-          className="block text-muted-foreground text-xs underline"
+          className="ml-9 block text-muted-foreground text-xs underline"
           onClick={() => setFull((current) => !current)}
         >
           {full ? "短く表示" : "全文を表示"}

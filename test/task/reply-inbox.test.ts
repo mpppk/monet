@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { asc, eq, sql } from "drizzle-orm";
 import type { ApprovalData } from "../../src/chat/approval-broker.ts";
-import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
 import { pendingContext } from "../../src/chat/branch-summary.ts";
+import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
 import {
   COS_REPLY_NOTE_TITLE,
