@@ -1,5 +1,6 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { pushHistory } from "../lib/navigation-history.ts";
 
 const pending = new Map<HTMLElement, () => boolean>();
 /** Called by app navigation before replacing the source note. */
@@ -67,11 +68,9 @@ export function RelationGraphWorkspace({
     const onPopState = (event: PopStateEvent) => {
       if (latest.current()) return;
       event.stopImmediatePropagation();
-      doc.defaultView?.history.pushState(
-        lastLocation.current.state,
-        "",
-        lastLocation.current.url,
-      );
+      const { state, url } = lastLocation.current;
+      if (doc.defaultView === window) pushHistory(url, state);
+      else doc.defaultView?.history.pushState(state, "", url);
     };
     doc.defaultView?.addEventListener("popstate", onPopState, true);
     doc.defaultView?.addEventListener("beforeunload", onUnload);
