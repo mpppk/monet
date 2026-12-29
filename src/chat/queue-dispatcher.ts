@@ -12,9 +12,11 @@ import type { RunnerRegistry } from "./runner-registry.ts";
 export type QueueFailure = { itemId: string; message: string; at: number };
 
 const failureText = (error: SendError) =>
-  error.name === "WorktreeError" || error.name === "WikiPageUnavailableError"
-    ? error.message
-    : "会話を読み書きできませんでした。少し待ってから再開してください。";
+  error.name === "WorktreeError"
+    ? `${error.message}（対処したら、入力し直さずに「再開」を押してください）`
+    : error.name === "WikiPageUnavailableError"
+      ? error.message
+      : "会話を読み書きできませんでした。少し待ってから再開してください。";
 
 /**
  * 予約したメッセージ（#102）を、会話ごとに 1 件ずつ送る。

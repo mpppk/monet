@@ -45,7 +45,7 @@ export const worktreeBranch = (cwd: string) => {
  */
 export function worktreeProblem(cwd: string, branch: string) {
   if (!existsSync(cwd))
-    return `担当の Git worktree がありません（${cwd}）。作業場所を元に戻すか、依頼の内容を新しい会話で送ってください。`;
+    return `担当の Git worktree がありません（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
   let output: string;
   try {
     output = execFileSync(
@@ -59,16 +59,12 @@ export function worktreeProblem(cwd: string, branch: string) {
       },
     ).trimEnd();
   } catch {
-    return `担当の Git worktree の状態を確認できません（${cwd}）。作業場所で git status を実行できるか確かめてから、もう一度送ってください。`;
+    return `担当の Git worktree の状態を確認できません（${cwd}）。作業場所で「git status」の結果を確かめてください。`;
   }
   if (output === `${cwd}\n${branch}`) return undefined;
   const [root, current] = output.split("\n");
   if (root !== cwd)
-    return `担当の作業場所が Git worktree ではなくなっています（${cwd}）。作業場所を元に戻すか、依頼の内容を新しい会話で送ってください。`;
-  const now =
-    current === "HEAD"
-      ? " がブランチから切り離されています"
-      : ` のブランチが「${current}」に切り替わっています`;
+    return `担当の作業場所が Git worktree ではなくなっています（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
   let exists = true;
   try {
     execFileSync(
@@ -80,10 +76,15 @@ export function worktreeProblem(cwd: string, branch: string) {
     // 担当がブランチの名前を変えたときなど。今のコミットから作り直す
     exists = false;
   }
-  const [command, note] = exists
-    ? [`git switch ${branch}`, "（今のブランチのコミットは引き継ぎません）"]
-    : [`git switch -c ${branch}`, ""];
-  return `担当の Git worktree${now}。変更を確かめ、作業場所で「${command}」を実行してから、もう一度送ってください${note}。作業場所: ${cwd}`;
+  const command = `「git switch ${exists ? "" : "-c "}${branch}」`;
+  const place = `作業場所: ${cwd}`;
+  if (current !== "HEAD")
+    return `担当の Git worktree のブランチが「${current}」に切り替わっています。変更を確かめ、作業場所で${command}を実行すると続けられます${exists ? "（今のブランチのコミットは引き継ぎません）" : ""}。${place}`;
+  // 切り離された状態のコミットは、別のブランチに移るとどこからも辿れなくなる。移る前に残してもらう
+  const keep = exists
+    ? `「git branch keep/${branch}」で今のコミットを残し、`
+    : "";
+  return `担当の Git worktree がブランチから切り離されています。途中の rebase などがあれば先に終えるか中止し、まだ切り離されていれば、作業場所で${keep}${command}を実行すると続けられます。${place}`;
 }
 
 export const matchesWorktree = (cwd: string, branch: string) =>

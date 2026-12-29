@@ -213,7 +213,7 @@ export const QueueFailureNote = ({
   >
     <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
     <span className="min-w-0 [overflow-wrap:anywhere]">
-      {new Date(failure.at).toLocaleTimeString("ja-JP")}{" "}
+      {new Date(failure.at).toLocaleString("ja-JP")}{" "}
       に予約を送れなかったため、一時停止しています。{failure.message}
     </span>
   </p>
