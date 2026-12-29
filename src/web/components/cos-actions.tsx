@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/client";
 import { ChevronRight, Sparkles, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -8,12 +9,14 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { cn } from "../lib/utils.ts";
 import { RunningIcon } from "./chat-status-badge.tsx";
 import { useColumnDocument } from "./column-window.tsx";
+import { CosPausedQueue } from "./cos-paused-queue.tsx";
 import {
   ProposalChanges,
   WithdrawnProposals,
 } from "./cos-proposal-changes.tsx";
 import { CosStartButton } from "./cos-start-button.tsx";
 import { OpenSideChatButton } from "./open-side-chat-button.tsx";
+import type { QueueItem } from "./queue-panel.tsx";
 import { Button } from "./ui/button.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 import { WorkerLink } from "./worker-link.tsx";
@@ -313,6 +316,31 @@ export function CosActions({
       setRunning(false);
     }
   };
+  const resumeQueue = async (
+    requestId: string,
+    workerId: string,
+    items: QueueItem[],
+  ) => {
+    setRunning(true);
+    setError("");
+    try {
+      await api.cos.resumeQueue({
+        id: chatId,
+        requestId,
+        workerId,
+        items: items.map(({ id, updatedAt }) => ({ id, updatedAt })),
+      });
+    } catch (error) {
+      setError(
+        error instanceof ORPCError
+          ? error.message
+          : "通信に失敗しました。担当の会話で予約の状態を確認してください。",
+      );
+    } finally {
+      await refresh();
+      setRunning(false);
+    }
+  };
   if (!rows.length && !withdrawn.length && !error) return null;
   // 前の依頼で保留した作業を、新しい依頼と一緒に送らない。
   const pending = rows.filter(
@@ -347,6 +375,23 @@ export function CosActions({
   const startedByCos = (row: Rows[number]) =>
     waiting(row.id) ? row.proposal.start : undefined;
   const cosWaiting = proposals.some(startedByCos);
+  /** 委任先の予約が止まっていて待っている提案に出す、予約の確認と再開。 */
+  const pausedQueue = (row: Rows[number]) => {
+    const workerId = waiting(row.id)?.pausedChatId;
+    return (
+      workerId && (
+        <CosPausedQueue
+          key={workerId}
+          api={api}
+          chatId={workerId}
+          chatName={row.chatName}
+          disabled={running}
+          onOpenSide={onOpenSide}
+          onResume={(items) => resumeQueue(row.id, workerId, items)}
+        />
+      )
+    );
+  };
   const card = (row: Rows[number]) => (
     <div
       key={row.id}
@@ -461,6 +506,7 @@ export function CosActions({
               >
                 {startedByCos(row) ? "開始を取り消す" : "自動委任を解除"}
               </Button>
+              {pausedQueue(row)}
             </>
           ) : (
             <>

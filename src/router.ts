@@ -1808,6 +1808,57 @@ export const router = {
         ({ context, input }) =>
           context.cosAuto?.configure(input.id, input.change) ?? false,
       ),
+    /**
+     * 自動委任を止めている、委任先の一時停止中の予約を再開する。画面で確かめた担当・予約と今の状態が
+     * 違えば再開しない。確認から再開までは同期で行い、連打や別の画面からの再開と重ならないようにする。
+     */
+    resumeQueue: base
+      .input(
+        chatId.extend({
+          requestId: z.string().uuid(),
+          /** 画面で確かめた担当の会話。 */
+          workerId: z.string().min(1),
+          /** 画面で確かめた予約（送る順）。 */
+          items: z
+            .array(z.object({ id: z.string().min(1), updatedAt: z.number() }))
+            .min(1),
+        }),
+      )
+      .handler(async ({ context, input }) => {
+        const conflict = (message: string) =>
+          new ORPCError("CONFLICT", { message });
+        const waiting = context.cosAuto
+          ?.status(input.id)
+          ?.waiting.find((item) => item.id === input.requestId);
+        if (waiting?.pausedChatId !== input.workerId)
+          throw conflict(
+            "待機の状況が変わったため、予約を再開しませんでした。最新の表示を確認してください。",
+          );
+        const queued = context.queue.list(input.workerId);
+        if (Result.isFailure(queued))
+          return await unwrapForOrpc(queued, ERROR_CODES);
+        const seen = input.items.map((item) => `${item.id}:${item.updatedAt}`);
+        const current = queued.value.map(
+          (item) => `${item.id}:${item.updatedAt.getTime()}`,
+        );
+        if (seen.join("\n") !== current.join("\n"))
+          throw conflict(
+            "予約の内容が変わったため、再開しませんでした。最新の予約を確認してください。",
+          );
+        if (queued.value.some((item) => item.status !== "pending"))
+          throw conflict(
+            "送信済みか確認できない予約があります。担当の会話で、送るか取り消してください。",
+          );
+        context.queueDispatcher.resume(input.workerId);
+        const paused = context.queue.isPaused(input.workerId);
+        if (Result.isFailure(paused))
+          return await unwrapForOrpc(paused, ERROR_CODES);
+        if (paused.value)
+          throw conflict(
+            "予約を送れなかったため、一時停止のままです。担当の会話を確認してください。",
+          );
+        return { chatId: input.workerId };
+      }),
     saveProgress: base
       .input(
         chatId.extend({
@@ -5315,6 +5366,8 @@ export const router = {
             id: item.id,
             parts: item.parts,
             status: item.status,
+            /** 予約の版。見ていた内容から変わっていないかを確かめるのに使う。 */
+            updatedAt: item.updatedAt.getTime(),
           })),
         };
       }),
