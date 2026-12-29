@@ -53,6 +53,11 @@ export class RunnerRegistry {
     return Result.succeed();
   }
 
+  /** 新しい会話の生成を始める空きがあるか。reserved は、これから始めることが決まっている数。 */
+  hasCapacity(reserved = 0): boolean {
+    return this.runners.size + reserved < this.maxConcurrent;
+  }
+
   start(
     chatId: string,
     start: (signal: AbortSignal) => ReadableStream<UIMessageChunk>,

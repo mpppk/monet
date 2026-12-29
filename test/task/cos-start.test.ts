@@ -83,7 +83,14 @@ function setup(start: "confirm" | "requested" = "requested") {
       rateLimitType: null,
     }),
   );
-  const auto = createCosAuto(db, service, context.preferences, limits, "/tmp");
+  const auto = createCosAuto(
+    db,
+    service,
+    context.preferences,
+    limits,
+    "/tmp",
+    () => true,
+  );
   auto.saveSettings(env.id, { limit: 4, worktree: false, start, events: true });
   const setStatus = (status: "idle" | "running") =>
     db.update(chatTable).set({ status }).where(eq(chatTable.id, id)).run();

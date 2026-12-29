@@ -2,13 +2,14 @@ import { eq } from "drizzle-orm";
 import * as z from "zod";
 import type { Db } from "../db/index.ts";
 import { appState } from "../db/schema.ts";
+import { MAX_COS_LIMIT } from "./cos-limit.ts";
 
 export const AUTO_KEY_PREFIX = "cos-auto:";
 const keyOf = (env: string) => AUTO_KEY_PREFIX + env;
 /** 環境の設定で変える、CoS の設定。 */
 export const cosSettingsSchema = z.object({
   /** 自動委任の同時実行数。手動の開始には効かない。 */
-  limit: z.number().int().min(1).max(4),
+  limit: z.number().int().min(1).max(MAX_COS_LIMIT),
   /** 新しい担当に委任するとき、Git worktree を既定で使う。 */
   worktree: z.boolean(),
   /** confirm: 毎回確認する。requested: はっきり依頼した作業は、CoS が確認なしで開始する（#1254）。 */

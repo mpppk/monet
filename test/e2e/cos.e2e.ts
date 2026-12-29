@@ -8,7 +8,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createORPCClient } from "@orpc/client";
+import { RPCLink } from "@orpc/client/fetch";
+import type { RouterClient } from "@orpc/server";
 import type { Locator } from "@playwright/test";
+import type { Router } from "../../src/router.ts";
 import { expect, type Page, test } from "./fixtures.ts";
 import { returnPopupToOpener } from "./popup-return.ts";
 
@@ -751,7 +755,10 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
     await expect(limit).toHaveValue("1");
     await expect(events).toBeChecked();
     await expect(daily).toBeChecked();
-    await limit.selectOption("2");
+    await expect(limit.getByRole("option")).toHaveText(
+      Array.from({ length: 8 }, (_, i) => `${i + 1}件`),
+    );
+    await limit.selectOption("8");
     await standard.check();
     await events.uncheck();
     await daily.uncheck();
@@ -759,7 +766,7 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
     await expect(dialog).toHaveCount(0);
     await page.reload();
     await openSettings();
-    await expect(limit).toHaveValue("2");
+    await expect(limit).toHaveValue("8");
     await expect(standard).toBeChecked();
     await expect(events).not.toBeChecked();
     await expect(daily).not.toBeChecked();
@@ -1325,6 +1332,71 @@ test("選んだ提案だけを自動委任し、再読込後も重複しない�
       .getByRole("region", { name: "開始済みアクション" })
       .getByRole("link", { name: /調査$/ }),
   ).toHaveCount(1);
+});
+
+test("全体の同時生成の上限に達している間は、自動委任を失敗にせず待たせ、空いたら始める", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(60000);
+  const { tmp, root } = repository();
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const running: string[] = [];
+  try {
+    const name = "全体の上限";
+    await api.environments.create({
+      name,
+      directories: [root],
+      cosSettings: { limit: 8, worktree: true, events: false },
+    });
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const box = page.getByRole("textbox", { name: "メッセージ", exact: true });
+    await box.fill("CoSの委任テスト");
+    await box.press("Enter");
+    const { panel, toggle, stop } = cosPane(page);
+    const add = panel.getByRole("button", { name: "この提案を自動委任" });
+    await expect(add).toHaveCount(2);
+    await expect(stop).toHaveCount(0);
+
+    // 別の会話で、同時に生成できる 3 件（E2E のサーバの上限）を使い切る
+    const task = await api.tasks.create({ name: "上限まで生成" });
+    for (let i = 0; i < 3; i++) {
+      const { chatId } = await api.chats.start({
+        taskId: task.id,
+        chatId: crypto.randomUUID(),
+        message: {
+          id: crypto.randomUUID(),
+          role: "user",
+          parts: [{ type: "text", text: "じっくり数えて" }],
+        },
+      });
+      running.push(chatId);
+    }
+    await add.first().click();
+    const reason = panel.getByText("monet 全体の同時生成の上限に達しています");
+    await expect(reason).toBeVisible();
+    // 1 秒ごとの確認を何度か挟んでも、失敗にも開始にもならない
+    await page.waitForTimeout(2500);
+    await expect(reason).toBeVisible();
+    await expect(panel).not.toContainText("開始失敗");
+    await expect(toggle).toHaveCount(0);
+
+    await api.chat.stop({ chatId: running[0] ?? "" });
+    await expect(toggle).toContainText("回答終了 1件", { timeout: 15000 });
+    await expect(add).toHaveCount(1);
+  } finally {
+    for (const chatId of running) await api.chat.stop({ chatId });
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("提案に付いた前提タスクを初期値に表示し、未完了ならまとめて開始から除く（#1216）", async ({

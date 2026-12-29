@@ -17,6 +17,7 @@ import { Result } from "@praha/byethrow";
 import { asc, eq } from "drizzle-orm";
 import { pendingContext } from "../../src/chat/branch-summary.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
+import type { RunnerRegistry } from "../../src/chat/runner-registry.ts";
 import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import {
@@ -54,6 +55,7 @@ const proposal = {
 function setup(dir = "/tmp") {
   const ctx = createTestContext({ query: createScriptedQuery() });
   const { db, context, chats, tasks, queue, chatService, environments } = ctx;
+  const { registry } = ctx;
   const [a, b] = ["仕事", "個人"].map((name) =>
     unwrap(environments.createEnvironment({ name, directories: [dir] })),
   );
@@ -99,6 +101,7 @@ function setup(dir = "/tmp") {
     service: createCosDelegations(db, tasks, submit),
     tasks,
     queue,
+    registry,
   };
 }
 
@@ -275,7 +278,10 @@ async function automatic() {
   const ctx = setup();
   const { db, tools, task, target, id, preferences, service } = ctx;
   const limits = createRateLimitRepository(db);
-  const restart = () => createCosAuto(db, service, preferences, limits, "/tmp");
+  const restart = () =>
+    createCosAuto(db, service, preferences, limits, "/tmp", (n) =>
+      ctx.registry.hasCapacity(n),
+    );
   const auto = restart();
   await tools.propose({ ...proposal, task_id: task.id, chat_id: target.id });
   const requestId = service.list(id)[0]?.id;
@@ -825,7 +831,10 @@ async function worktreeContext(tmp: string, initialize: boolean) {
   const env = task.environmentId;
   if (!env) throw Error();
   const limits = createRateLimitRepository(db);
-  const restart = () => createCosAuto(db, service, preferences, limits, root);
+  const restart = () =>
+    createCosAuto(db, service, preferences, limits, root, (n) =>
+      ctx.registry.hasCapacity(n),
+    );
   const auto = restart();
   unwrap(
     limits.save({
@@ -979,6 +988,219 @@ test("環境のディレクトリで会話が動いていても、worktree を�
       expect(worktrees()).toHaveLength(2);
     },
   );
+});
+
+test("同時実行数を 5 件・8 件にすると、その数まで始めて次は待ち、空いたら 1 件だけ始める", async () => {
+  await inRepository(
+    async ({ auto, restart, propose, add, row, env, waiting, ...ctx }) => {
+      const titles = Array.from({ length: 10 }, (_, i) => `提案${i + 1}`);
+      for (const title of titles) add(await propose(title), true);
+      const started = () => titles.filter((title) => row(title).chatId);
+      let next = auto;
+      for (const limit of [5, 8]) {
+        next.saveSettings(env, { limit, worktree: true, events: true });
+        // 再起動しても、保存した値と待機中の登録を使う
+        next = restart();
+        expect(next.settings(env).limit).toBe(limit);
+        await next.poll();
+        for (const title of started())
+          ctx.setStatus(row(title).chatId ?? "", "running");
+        await next.poll();
+        expect(started()).toHaveLength(limit);
+      }
+      const rest = titles.filter((title) => !row(title).chatId);
+      expect(rest).toHaveLength(2);
+      for (const title of rest)
+        expect(waiting(row(title).id)?.reason).toBe(
+          "同時実行の上限に達しています",
+        );
+
+      const [first = ""] = started();
+      ctx.setStatus(row(first).chatId ?? "", "idle");
+      await next.poll();
+      expect(started()).toHaveLength(9);
+    },
+  );
+}, 30_000);
+
+/** 別の会話の生成で、全体の空きを left 件まで減らす。返す関数で 1 件ずつ空ける。 */
+function occupy(registry: RunnerRegistry, left = 0) {
+  const ends: (() => Promise<void>)[] = [];
+  while (registry.hasCapacity(left)) {
+    let end = () => {};
+    const runner = unwrap(
+      registry.start(crypto.randomUUID(), () => {
+        return new ReadableStream({
+          start: (controller) => {
+            end = () => controller.close();
+          },
+        });
+      }),
+    );
+    ends.push(async () => {
+      end();
+      await runner.done;
+    });
+  }
+  return async () => ends.pop()?.();
+}
+
+test("全体の同時生成の上限に達している間は、失敗にせず待ち、空いたら一度だけ始める（worktree あり・なし）", async () => {
+  for (const worktree of [false, true])
+    await inRepository(
+      async ({ auto, restart, propose, add, row, db, id, ...ctx }) => {
+        const free = occupy(ctx.registry);
+        const requestId = await propose("A");
+        add(requestId, worktree);
+        await auto.poll();
+        await restart().poll();
+        expect(row("A")).toMatchObject({ chatId: null, error: null });
+        expect(ctx.waiting(requestId)?.reason).toBe(
+          "monet 全体の同時生成の上限に達しています",
+        );
+        expect(entriesOf(db, id)).toEqual([]);
+        expect(ctx.worktrees()).toEqual([]);
+
+        await free();
+        await auto.poll();
+        const { chatId } = row("A");
+        expect(chatId).not.toBeNull();
+        await auto.poll();
+        expect(row("A")).toMatchObject({ chatId, error: null });
+        expect(entriesOf(db, id)).toHaveLength(1);
+      },
+    );
+});
+
+test("worktree の作成中に全体の上限に達しても失敗にせず、空いたら同じ worktree で始める", async () => {
+  await inRepository(
+    async ({ auto, propose, add, row, registry, worktrees }) => {
+      add(await propose("A"), true);
+      const running = auto.poll();
+      const free = occupy(registry);
+      await running;
+      expect(row("A")).toMatchObject({ chatId: null, error: null });
+      await free();
+      await auto.poll();
+      expect(row("A").chatId).not.toBeNull();
+      expect(worktrees()).toHaveLength(1);
+    },
+  );
+});
+
+test("全体の空きが 1 件なら、並行できる提案も 1 件だけ worktree を作って始める", async () => {
+  await inRepository(
+    async ({ auto, propose, add, row, env, registry, ...ctx }) => {
+      auto.saveSettings(env, { limit: 8, worktree: true, events: true });
+      occupy(registry, 1);
+      for (const title of ["A", "B"]) add(await propose(title), true);
+      await auto.poll();
+      const rows = [row("A"), row("B")];
+      expect(rows.filter((r) => r.chatId)).toHaveLength(1);
+      expect(rows.map((r) => r.error)).toEqual([null, null]);
+      expect(ctx.worktrees()).toHaveLength(1);
+    },
+  );
+});
+
+test("全体の上限で待っている間に取り消すと空いても始めず、登録したままなら空いたときに条件を確かめ直す", async () => {
+  await inRepository(async ({ auto, propose, add, row, db, id, ...ctx }) => {
+    const free = occupy(ctx.registry);
+    const requestId = await propose("A");
+    add(requestId, true);
+    await auto.poll();
+    auto.configure(id, { kind: "remove", requestId });
+    await free();
+    await auto.poll();
+    expect(row("A")).toMatchObject({ chatId: null, error: null });
+    expect(ctx.waiting(requestId)).toBeUndefined();
+
+    occupy(ctx.registry);
+    add(requestId, true);
+    await auto.poll();
+    // 待っている間に、委任先のタスクが保留になった
+    const setTask = (status: "on_hold" | "not_started") =>
+      db
+        .update(taskTable)
+        .set({ status })
+        .where(eq(taskTable.id, ctx.task.id))
+        .run();
+    setTask("on_hold");
+    await free();
+    await auto.poll();
+    expect(row("A")).toMatchObject({ chatId: null, error: null });
+    expect(ctx.waiting(requestId)?.reason).toContain("保留中");
+    expect(ctx.worktrees()).toEqual([]);
+    setTask("not_started");
+    await auto.poll();
+    expect(row("A").chatId).not.toBeNull();
+  });
+});
+
+test("空いた枠を同時に取り合っても、枠の数だけ一度ずつ始め、worktree を重複して作らない", async () => {
+  await inRepository(
+    async ({ auto, propose, add, row, db, id, env, registry, ...ctx }) => {
+      auto.saveSettings(env, { limit: 8, worktree: true, events: true });
+      const free = occupy(registry, 2);
+      const titles = ["A", "B"];
+      for (const title of titles) add(await propose(title), true);
+      // 2 件とも作成を始めたあとで枠が 1 件減り、確認も重なって走る
+      const running = [auto.poll(), auto.poll()];
+      occupy(registry, 1);
+      running.push(auto.poll());
+      await Promise.all(running);
+      const started = () => titles.filter((title) => row(title).chatId);
+      expect(started()).toHaveLength(1);
+      expect(titles.map((title) => row(title).error)).toEqual([null, null]);
+
+      await free();
+      await Promise.all([auto.poll(), auto.poll()]);
+      await auto.poll();
+      expect(started()).toHaveLength(2);
+      expect(new Set(titles.map((title) => row(title).chatId)).size).toBe(2);
+      expect(ctx.worktrees()).toHaveLength(2);
+      // 開始の記録も、担当の会話も 1 件ずつ
+      expect(entriesOf(db, id)).toHaveLength(2);
+      const workers = db
+        .select()
+        .from(chats)
+        .where(eq(chats.taskId, ctx.task.id))
+        .all()
+        .filter((chat) => chat.id !== ctx.target.id);
+      expect(workers).toHaveLength(2);
+    },
+  );
+});
+
+test("全体の上限に達していても、既存の担当への依頼は予約し、手動の開始は理由を返す", async () => {
+  await inRepository(
+    async ({ auto, propose, add, row, id, queue, registry, ...ctx }) => {
+      occupy(registry);
+      add(await propose("追加", ctx.target.id), false);
+      await auto.poll();
+      expect(row("追加")).toMatchObject({ chatId: ctx.target.id, error: null });
+      expect(unwrap(queue.list(ctx.target.id))).toHaveLength(1);
+      const manual = await propose("手動");
+      expect(ctx.service.act(id, manual, false).error).toBeTruthy();
+      expect(row("手動").chatId).toBeNull();
+    },
+  );
+});
+
+test("以前から選べた 1〜4 件の保存値は、待機中の登録と一緒にそのまま使う", async () => {
+  await inRepository(async ({ db, auto, env, propose, waiting }) => {
+    const id = await propose("A");
+    for (const limit of [1, 2, 3, 4]) {
+      const value = { limit, entries: [{ id, after: null }] };
+      const record = { key: `cos-auto:${env}`, value, updatedAt: new Date() };
+      db.insert(appState)
+        .values(record)
+        .onConflictDoUpdate({ target: appState.key, set: record })
+        .run();
+      expect(auto.settings(env).limit).toBe(limit);
+      expect(waiting(id)).toBeDefined();
+    }
+  });
 });
 
 test("worktree を作れなければ理由を残し、元のディレクトリで始めず、自動で再試行しない（#1228）", async () => {
