@@ -186,11 +186,15 @@ const store = (next: Position) => {
   remember();
 };
 
+const notify = () => {
+  for (const listener of listeners) listener();
+};
+
 /** 位置を残し、画面に知らせる。 */
 const save = (next: Position) => {
   settle();
   store(next);
-  for (const listener of listeners) listener();
+  notify();
 };
 
 const currentPosition = (): Position => {
@@ -223,17 +227,24 @@ export const replaceHistory = (url: string) => {
   });
 };
 
-const onMove = () => {
+const moved = (): Position => {
   const from = currentPosition();
   const index: number | undefined = window.history.state?.monetHistory?.index;
   if (index === undefined) {
     // ページ内リンクは、位置を持たないエントリを足す
-    save(appended(from, from.index, window.location.pathname));
-  } else if (from.paths[index - from.base] === window.location.pathname) {
-    save({ ...from, index });
-  } else {
-    save(arrived());
+    return appended(from, from.index, window.location.pathname);
   }
+  return from.paths[index - from.base] === window.location.pathname
+    ? { ...from, index }
+    : arrived();
+};
+
+const onMove = () => {
+  settle();
+  store(moved());
+  // 先に知らせると、画面が古いパスと新しい history.state の組で描かれ、
+  // ノートの裏で保っている会話が作り直される。画面側の popstate の処理が済んでから知らせる
+  setTimeout(notify);
 };
 
 const onPageShow = (event: PageTransitionEvent) => {
