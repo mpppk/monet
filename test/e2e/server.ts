@@ -74,7 +74,10 @@ import {
   createAutoBackupService,
   defaultBackupDirectory,
 } from "../../src/db/backup.ts";
-import { createChatRepository } from "../../src/db/chat-repository.ts";
+import {
+  createChatRepository,
+  DatabaseError,
+} from "../../src/db/chat-repository.ts";
 import { createCloudThreadRepository } from "../../src/db/cloud-thread-repository.ts";
 import { createEnvironmentRepository } from "../../src/db/environment-repository.ts";
 import { openDatabase } from "../../src/db/index.ts";
@@ -228,6 +231,27 @@ const autoBackup = createAutoBackupService({
   defaultDirectory: defaultBackupDir,
 });
 const chats = createChatRepository(opened.value.db);
+// 「保存できない回答」と書いた質問への回答だけ、ロックの競合が続いたように保存を失敗させる
+const failingSaves = new Set<string>();
+const saveMessage = chats.saveMessage;
+chats.saveMessage = (chatId, message, title) => {
+  if (message.role === "user") {
+    if (JSON.stringify(message.parts).includes("保存できない回答"))
+      failingSaves.add(chatId);
+    else failingSaves.delete(chatId);
+  } else if (
+    failingSaves.has(chatId) &&
+    !JSON.stringify(message.parts).includes("data-thread-note")
+  )
+    return Result.fail(
+      new DatabaseError({
+        cause: Object.assign(new Error("database is locked"), {
+          code: "SQLITE_BUSY",
+        }),
+      }),
+    );
+  return saveMessage(chatId, message, title);
+};
 let refreshTaskCompaction: ((taskId: string) => void) | undefined;
 const writeTaskThreadNote = createTaskThreadNoteWriterForDb(opened.value.db);
 const tasks = createTaskRepository(opened.value.db, {
@@ -575,12 +599,14 @@ const chatService = createChatService({
   },
   onRunnerStart: (chatId) => cosEvents.onRunnerStart(chatId),
   onSteer: (chatId, sender) => cosEvents.onSteer(chatId, sender),
+  onAnswerUnsaved: (chatId) => queueDispatcher?.onAnswerUnsaved(chatId),
   onRunnerFinish: (chatId, outcome, automatic) => {
     const reported =
       automatic !== true && cosEvents.onRunnerFinish(chatId, outcome);
     queueDispatcher?.onRunnerFinish(
       chatId,
-      automatic || reported ? "success" : outcome,
+      // 保存できなかったときは、自動の報告でも予約を送らない
+      automatic || (reported && outcome !== "unsaved") ? "success" : outcome,
     );
     if (automatic) return;
     if (outcome === "success") {

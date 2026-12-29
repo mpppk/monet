@@ -137,6 +137,12 @@ import type {
   TooManyRunnersError,
 } from "./runner-registry.ts";
 import {
+  ANSWER_UNSAVED_MESSAGE,
+  type AnswerSaveFailure,
+  saveAnswer,
+  UNSAVED_MARK_RETRY_DELAYS_MS,
+} from "./save-answer.ts";
+import {
   canDeliverSideResult,
   sideDeliveryParentIdOf,
 } from "./side-delivery.ts";
@@ -247,7 +253,12 @@ export type ChatMessageMetadata = {
   summaryError?: string;
   /** 本文の印に番号を付けた出典（#258）。回答を保存するときに付ける。 */
   citations?: AnswerCitations;
+  /** この質問への回答を保存できなかった（質問に付ける）。 */
+  answerSaveFailure?: AnswerSaveFailure;
 };
+
+/** 回答の終わり方。unsaved は、回答を DB に保存できなかったとき（止めた・失敗した回答も含む）。 */
+export type RunnerOutcome = "success" | "aborted" | "error" | "unsaved";
 
 export type ChatDataParts = {
   steer: SteeredMessage;
@@ -285,6 +296,12 @@ export type ChatDataParts = {
 export type ChatUIMessage = UIMessage<ChatMessageMetadata, ChatDataParts>;
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** やり直す質問からは、前の回答を保存できなかった記録を外す。 */
+const withoutSaveFailure = (metadata: unknown) => {
+  const { answerSaveFailure: _, ...rest } = metadata as ChatMessageMetadata;
+  return rest;
+};
 
 export type SendInput = {
   chatId: string;
@@ -585,14 +602,21 @@ export const createChatService = (deps: {
   onSteer?: (chatId: string, sender: MessageSender | undefined) => void;
   /** 利用者が、最後の質問への回答を再生成した・質問を書き換えたとき（#1244）。 */
   onRestart?: (chatId: string) => void;
+  /**
+   * 回答を保存できずに生成が終わったとき。onRunnerFinish は少し遅れて呼ぶので、その間にほかの会話の
+   * 終わりをきっかけに予約が送られないよう、すぐに呼ぶ。
+   */
+  onAnswerUnsaved?: (chatId: string) => void;
   /** 会話の生成が終わったとき（予約したメッセージの送信に使う。#102）。 */
   onRunnerFinish?: (
     chatId: string,
-    outcome: "success" | "aborted" | "error",
+    outcome: RunnerOutcome,
     automaticCompaction?: boolean,
   ) => void;
   /** macOS でスリープ防止設定がオフのとき true（#848）。 */
   shouldSuggestPreventIdleSleep?: () => boolean;
+  /** 回答の保存と、保存できなかった記録をやり直す間隔（テストで縮める）。 */
+  saveRetryDelays?: { answer: readonly number[]; mark: readonly number[] };
   /** streamText のエラーログ出力（テストでは差し替える。#848）。 */
   onStreamError?: (error: unknown) => void;
 }) => {
@@ -1007,6 +1031,38 @@ export const createChatService = (deps: {
     return saved;
   };
 
+  /** 保存できなかった最後の回答。記録できるか、次の生成が始まるまで持つ。 */
+  const unsaved = new Map<
+    string,
+    {
+      questionId: string | undefined;
+      failure: AnswerSaveFailure;
+      /** 差し込んだ予約の状態を戻せなかったとき、もう一度戻す。 */
+      restoreSteered?: (() => boolean) | undefined;
+    }
+  >();
+  const markUnsaved = (chatId: string, retry = 0) => {
+    const entry = unsaved.get(chatId);
+    if (entry === undefined) return;
+    const marked = chats.markAnswerUnsaved(
+      chatId,
+      entry.questionId,
+      entry.failure,
+    );
+    if (Result.isSuccess(marked)) {
+      unsaved.delete(chatId);
+      entry.restoreSteered?.();
+      return;
+    }
+    // 記録できないうちは会話を「生成中」のままにして、自動委任を進めない
+    const delays = deps.saveRetryDelays?.mark ?? UNSAVED_MARK_RETRY_DELAYS_MS;
+    const delay = delays[retry] ?? delays.at(-1);
+    if (delay === undefined) return;
+    setTimeout(() => {
+      if (unsaved.get(chatId) === entry) markUnsaved(chatId, retry + 1);
+    }, delay).unref();
+  };
+
   const startGeneration = (params: {
     cosEnvironmentId?: string | null;
     chatId: string;
@@ -1050,6 +1106,17 @@ export const createChatService = (deps: {
   > =>
     registry.start(params.chatId, (signal) => {
       mixedTurns.delete(params.chatId);
+      const left = unsaved.get(params.chatId);
+      unsaved.delete(params.chatId);
+      left?.restoreSteered?.();
+      // 記録できないまま次の質問が始まった。同じ質問のやり直しなら、もう要らない
+      if (left !== undefined && left.questionId !== params.questionId)
+        chats.markAnswerUnsaved(
+          params.chatId,
+          left.questionId,
+          left.failure,
+          true,
+        );
       const eventTurn = params.sender?.by === "event";
       if (eventTurn) eventTurns.add(params.chatId);
       else eventTurns.delete(params.chatId);
@@ -1073,7 +1140,7 @@ export const createChatService = (deps: {
       let finishMetadata: ClaudeCodeProviderMetadata | undefined;
       let finishUsage: LanguageModelUsage | undefined;
       let boundary: ReturnType<typeof compactionBoundary>;
-      return createUIMessageStream<ChatUIMessage>({
+      const stream = createUIMessageStream<ChatUIMessage>({
         generateId,
         execute: async ({ writer }) => {
           const agent = params.agent ?? "claude-code";
@@ -1611,53 +1678,89 @@ export const createChatService = (deps: {
           }
           // 本文の印に結び付いた出典を、回答と一緒に残す（再読み込み・分岐しても同じ記述に付く。#258）
           const citations = citationsOfMessage(responseMessage, params.taskId);
+          // 保存をやり直している間に止めたときも、止めた回答として扱う
+          const stopped = () => isAborted || signal.aborted;
           const metadata = {
             ...responseMessage.metadata,
             ...(sideContextReceiptKeys !== undefined &&
             (receivedProviderOutput || (providerFinishSucceeded && !isAborted))
               ? { sideContextReceiptKeys }
               : {}),
-            ...(isAborted ? { aborted: true } : {}),
             ...(failed ? { failed: true } : {}),
             ...(citations.sources.length > 0 ? { citations } : {}),
             ...(wikiToolUses.size > 0
               ? { wikiToolUses: [...wikiToolUses.values()] }
               : {}),
           };
-          const saved =
-            responseMessage.parts.length > 0 &&
-            chats.saveMessage(params.chatId, {
-              id: responseMessage.id,
-              role: "assistant",
-              parts: responseMessage.parts,
-              metadata,
-              sdkUuid:
-                metadata.codex?.turnId ??
-                metadata.claudeCode?.lastAssistantUuid ??
-                null,
+          const hasAnswer = responseMessage.parts.length > 0;
+          const failure = hasAnswer
+            ? await saveAnswer(
+                responseMessage.id,
+                () =>
+                  chats.saveMessage(params.chatId, {
+                    id: responseMessage.id,
+                    role: "assistant",
+                    parts: responseMessage.parts,
+                    metadata: {
+                      ...metadata,
+                      ...(stopped() ? { aborted: true } : {}),
+                    },
+                    sdkUuid:
+                      metadata.codex?.turnId ??
+                      metadata.claudeCode?.lastAssistantUuid ??
+                      null,
+                  }),
+                deps.saveRetryDelays?.answer,
+              )
+            : undefined;
+          const saved = hasAnswer && failure === undefined;
+          if (failure !== undefined) {
+            // エラーの本体には SQL の値（回答の本文）が入りうるので、出さない
+            console.warn("回答を保存できませんでした:", {
+              chatId: params.chatId,
+              ...failure,
             });
-          if (steering !== undefined && queue !== undefined) {
-            const recorded =
-              saved !== false && Result.isSuccess(saved)
-                ? new Set(
-                    responseMessage.parts.flatMap((part) =>
-                      part.type === "data-steer" ? [part.data.id] : [],
-                    ),
-                  )
-                : new Set<string>();
-            for (const id of steering.accepted()) {
-              // 回答に残せなかったものは、自動で送り直さずに保留する。
-              const result = recorded.has(id)
-                ? queue.remove(id)
-                : queue.setStatus(id, "held");
-              if (Result.isFailure(result)) console.warn(result.error);
-            }
-            for (const id of steering.pending()) {
-              const result = queue.setStatus(id, "pending");
-              if (Result.isFailure(result)) console.warn(result.error);
-            }
           }
-          if (!isAborted && !failed && responseMessage.parts.length > 0) {
+          // 戻せた予約は、そのあと利用者が操作しうるので、やり直しで上書きしない
+          const restoredIds = new Set<string>();
+          const restoreSteered = () => {
+            if (steering === undefined || queue === undefined) return true;
+            const recorded = saved
+              ? new Set(
+                  responseMessage.parts.flatMap((part) =>
+                    part.type === "data-steer" ? [part.data.id] : [],
+                  ),
+                )
+              : new Set<string>();
+            const accepted = steering.accepted();
+            let restored = true;
+            for (const id of [...accepted, ...steering.pending()]) {
+              if (restoredIds.has(id)) continue;
+              // 回答に残せなかったものは、自動で送り直さずに保留する。
+              const result = !accepted.has(id)
+                ? queue.setStatus(id, "pending")
+                : recorded.has(id)
+                  ? queue.remove(id)
+                  : queue.setStatus(id, "held");
+              if (Result.isSuccess(result)) restoredIds.add(id);
+              else {
+                restored = false;
+                console.warn(result.error);
+              }
+            }
+            return restored;
+          };
+          const restored = restoreSteered();
+          // 保存できなかった回答は、通知・要約・ノートの作成などに使わない
+          if (failure !== undefined) {
+            unsaved.set(params.chatId, {
+              questionId: params.questionId,
+              failure,
+              restoreSteered: restored ? undefined : restoreSteered,
+            });
+            return;
+          }
+          if (!stopped() && !failed && saved) {
             try {
               deps.onAnswerSaved?.({
                 chatId: params.chatId,
@@ -1677,17 +1780,16 @@ export const createChatService = (deps: {
             answer,
           };
           const answerSummary =
-            !isAborted &&
+            !stopped() &&
             !failed &&
             answer.trim() !== "" &&
             deps.summarizeAnswer
               ? deps.summarizeAnswer(event).catch(() => undefined)
               : undefined;
           if (
-            !isAborted &&
+            !stopped() &&
             !failed &&
-            saved !== false &&
-            Result.isSuccess(saved) &&
+            saved &&
             params.questionId !== undefined &&
             answer.trim() !== ""
           ) {
@@ -1699,7 +1801,7 @@ export const createChatService = (deps: {
               answer,
             }).catch((error: unknown) => console.warn(error));
           }
-          if (!isAborted && !failed && answer.trim() !== "") {
+          if (!stopped() && !failed && answer.trim() !== "") {
             try {
               deps.onAnswerFinish?.(event);
             } catch {
@@ -1707,7 +1809,7 @@ export const createChatService = (deps: {
             }
           }
           if (
-            !isAborted &&
+            !stopped() &&
             !failed &&
             params.taskId !== null &&
             answer.trim() !== ""
@@ -1729,6 +1831,18 @@ export const createChatService = (deps: {
           }
         },
       });
+      // 保存は生成元の終わりに待つので、できなかったことは、そのあとに足して画面へ伝える
+      return stream.pipeThrough(
+        new TransformStream<UIMessageChunk, UIMessageChunk>({
+          flush: (controller) => {
+            if (unsaved.has(params.chatId))
+              controller.enqueue({
+                type: "error",
+                errorText: ANSWER_UNSAVED_MESSAGE,
+              });
+          },
+        }),
+      );
     });
 
   const continueChat = (
@@ -2228,7 +2342,9 @@ export const createChatService = (deps: {
           id: userMessage.id,
           role: "user",
           parts: userMessage.parts,
-          ...(target.metadata === null ? {} : { metadata: target.metadata }),
+          ...(target.metadata === null
+            ? {}
+            : { metadata: withoutSaveFailure(target.metadata) }),
         }),
       ),
       // 生成中に足した記録などは、やり直した回答でもまだ AI に渡らないので残す（#1226）
@@ -2406,11 +2522,21 @@ export const createChatService = (deps: {
       const failed = chunks.some(
         (chunk: UIMessageChunk) => chunk.type === "error",
       );
-      const aborted = chunks.some(
-        (chunk: UIMessageChunk) => chunk.type === "abort",
-      );
-      chats.setStatus(runner.chatId, failed ? "error" : "idle");
-      const outcome = failed ? "error" : aborted ? "aborted" : "success";
+      const aborted =
+        runner.aborted ||
+        chunks.some((chunk: UIMessageChunk) => chunk.type === "abort");
+      const lost = unsaved.has(runner.chatId);
+      if (lost) {
+        deps.onAnswerUnsaved?.(runner.chatId);
+        markUnsaved(runner.chatId);
+      } else chats.setStatus(runner.chatId, failed ? "error" : "idle");
+      const outcome = lost
+        ? "unsaved"
+        : failed
+          ? "error"
+          : aborted
+            ? "aborted"
+            : "success";
       // Runner の後始末が終わってから次の予約を送れるよう、少し遅らせる
       setTimeout(() => deps.onRunnerFinish?.(runner.chatId, outcome), 0);
     });

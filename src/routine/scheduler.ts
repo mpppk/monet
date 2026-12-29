@@ -5,6 +5,7 @@ import {
   ChatAlreadyRunningError,
   TooManyRunnersError,
 } from "../chat/runner-registry.ts";
+import { recordedErrorText } from "../chat/save-answer.ts";
 import type { ThreadNoteData } from "../chat/thread-note.ts";
 import type { ChatRepository } from "../db/chat-repository.ts";
 import type { EnvironmentRepository } from "../db/environment-repository.ts";
@@ -333,7 +334,7 @@ export const createRoutineScheduler = ({
       if (runner.aborted || chunks.some((chunk) => chunk.type === "abort")) {
         finish(id, "interrupted", "実行が中断されました。");
       } else if (failure !== undefined) {
-        finish(id, "failed", failure.errorText);
+        finish(id, "failed", recordedErrorText(failure.errorText));
       } else finish(id, "succeeded", null);
     });
   };
@@ -483,7 +484,7 @@ export const createRoutineScheduler = ({
       if (runner.aborted || chunks.some((chunk) => chunk.type === "abort")) {
         finish(id, "interrupted", "実行が中断されました。");
       } else if (failure !== undefined) {
-        finish(id, "failed", failure.errorText);
+        finish(id, "failed", recordedErrorText(failure.errorText));
       } else finish(id, "succeeded", note);
     });
   };

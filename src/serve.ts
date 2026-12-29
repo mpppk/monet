@@ -884,12 +884,16 @@ export const serve = async (
         onRunnerStart: (chatId) => cosEvents.onRunnerStart(chatId),
         onSteer: (chatId, sender) => cosEvents.onSteer(chatId, sender),
         onRestart: (chatId) => cosEvents.onRestart(chatId),
+        onAnswerUnsaved: (chatId) => queueDispatcher?.onAnswerUnsaved(chatId),
         onRunnerFinish: (chatId, outcome, automatic) => {
           const reported =
             automatic !== true && cosEvents.onRunnerFinish(chatId, outcome);
           queueDispatcher?.onRunnerFinish(
             chatId,
-            automatic || reported ? "success" : outcome,
+            // 保存できなかったときは、自動の報告でも予約を送らない
+            automatic || (reported && outcome !== "unsaved")
+              ? "success"
+              : outcome,
           );
           if (automatic) return;
           if (outcome === "success") {
