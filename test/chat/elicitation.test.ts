@@ -65,6 +65,7 @@ test.each<[string, unknown]>([
     "文面が別のことを尋ねている",
     { ...base, message: "Allow Computer Use to submit payment in Calculator?" },
   ],
+  ["表示できない注意がある", meta({ subtitle: "a\nb" })],
   ["別のツールの id", meta({ tool_call_id: "other" })],
   // 録音の確認と同じ印
   ["録音などの承認", meta({ codex_request_type: "approval_request" })],

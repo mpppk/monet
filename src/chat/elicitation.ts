@@ -176,11 +176,13 @@ export function readComputerUseApp(
   // 文面は許可の根拠にしない。決まった文面と違えば、別のことを尋ねているとみなして確認する
   if (parsed.data.message !== `Allow Computer Use to use "${name}"?`) return;
   const warning = meta.subtitle ?? undefined;
+  // 注意を見せられないまま、会話の間の許可を選ばせない
+  if (warning !== undefined && !isPlainText(warning, 1000)) return;
   return {
     id,
     name: isPlainText(name, 100) ? name : id,
     risk: meta.riskLevel,
-    ...(warning !== undefined && isPlainText(warning, 1000) ? { warning } : {}),
+    ...(warning === undefined ? {} : { warning }),
   };
 }
 

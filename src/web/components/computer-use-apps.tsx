@@ -58,12 +58,14 @@ export const ComputerUseApps = ({
     // ほかのタブで許可・取り消ししたあとに戻ってきたとき
     const onFocus = () => void load();
     window.addEventListener(APPS_CHANGED, onChanged);
-    window.addEventListener("focus", onFocus);
+    // 別ウィンドウの会話では、その window がフォーカスを受け取る
+    const view = popupDocument?.defaultView ?? window;
+    view.addEventListener("focus", onFocus);
     return () => {
       window.removeEventListener(APPS_CHANGED, onChanged);
-      window.removeEventListener("focus", onFocus);
+      view.removeEventListener("focus", onFocus);
     };
-  }, [chatId, load]);
+  }, [chatId, load, popupDocument]);
 
   useEffect(() => {
     if (!open) return;
