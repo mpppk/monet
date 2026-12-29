@@ -362,3 +362,117 @@ test("全体の上限に達しているときに再開しても、空いてか�
   await waitFor(async () => unwrap(queue.list(worker.id)).length === 0, 15_000);
   expect(await sent()).toEqual(["予約1", "予約2"]);
 }, 20_000);
+
+test("上限 4 件で、生成中が 2 件・予約の停止だけが 2 件なら、別の作業場所の提案を始める", async () => {
+  const ctx = await setup();
+  const { client, db, cosAuto, env, cos, service, queue } = ctx;
+  cosAuto.saveSettings(env, { limit: 4, worktree: false, events: true });
+  const chat = async (
+    name: string,
+    values: Partial<typeof chats.$inferInsert> = {},
+  ) => {
+    const task = await client.tasks.create({ name, environmentId: env });
+    const { id } = await client.chats.create({ taskId: task.id });
+    const cwd = `/var/empty/${name}`;
+    db.update(chats)
+      .set({ cwd, ...values })
+      .where(eq(chats.id, id))
+      .run();
+    return { id, cwd, taskId: task.id };
+  };
+  const set = (id: string, values: Partial<typeof chats.$inferInsert>) =>
+    db.update(chats).set(values).where(eq(chats.id, id)).run();
+  await chat("生成中", { status: "running" });
+  await chat("承認待ち", { status: "awaiting_approval" });
+  // 予約の停止は、setup の担当と、完了したタスクの担当の 2 件
+  const finished = await chat("完了済み");
+  ctx.pause(finished.id, ["残った予約"]);
+  db.update(tasks)
+    .set({ status: "done" })
+    .where(eq(tasks.id, finished.taskId))
+    .run();
+
+  /** 既存の担当への提案を自動委任に登録し、待機理由を返す関数を返す。 */
+  const register = async (title: string, target: typeof finished) => {
+    await cosTools(db, cos).propose({
+      title,
+      prompt: title,
+      background: "背景",
+      sources: "出典",
+      completion: "完了条件",
+      exclusions: "対象外",
+      task_id: target.taskId,
+      chat_id: target.id,
+    });
+    const row = () =>
+      service.list(cos).find((item) => item.proposal.title === title);
+    const requestId = row()?.id ?? "";
+    cosAuto.configure(cos, {
+      kind: "add",
+      requestId,
+      after: null,
+      worktree: false,
+      revision: 0,
+    });
+    const waiting = () =>
+      cosAuto.status(cos)?.waiting.find((item) => item.id === requestId);
+    return { row, waiting };
+  };
+  const free = await chat("空き");
+  const next = await register("空いた枠", free);
+  expect(next.waiting()?.reason).toBeNull();
+
+  // 枠を使っていなくても、止まった予約がある作業場所は守る
+  set(free.id, { cwd: `${finished.cwd}/src` });
+  expect(next.waiting()?.reason).toBe("作業場所が重なるため待機中");
+  set(free.id, { cwd: free.cwd });
+
+  // 止まっていない予約は、これまでどおり枠を使う
+  const third = await chat("予約中");
+  const fourth = await chat("予約中2");
+  for (const { id } of [third, fourth])
+    unwrap(
+      queue.add({
+        id: crypto.randomUUID(),
+        chatId: id,
+        parts: [{ type: "text", text: "予約" }],
+      }),
+    );
+  expect(next.waiting()?.reason).toBe("同時実行の上限に達しています");
+  // 上限なら、予約が止まった委任先への提案も上限を示し、再開の対象にしない
+  expect(ctx.waiting()).toMatchObject({
+    reason: "同時実行の上限に達しています",
+    pausedChatId: null,
+  });
+  // 一時停止の印があっても、生成中なら枠を使う
+  set(fourth.id, { status: "running", queuePaused: true });
+  await cosAuto.poll();
+  expect(next.row()?.chatId).toBeNull();
+  set(fourth.id, { status: "idle" });
+  expect(next.waiting()?.reason).toBeNull();
+  expect(ctx.waiting()?.reason).toBe(PAUSED);
+
+  await cosAuto.poll();
+  await cosAuto.poll();
+  expect(next.row()).toMatchObject({ chatId: free.id, error: null });
+  // 止まった予約は送らず、そのまま残す
+  await ctx.untouched();
+  expect(unwrap(queue.list(finished.id))).toHaveLength(1);
+
+  // 始めた担当が終わって枠が空けば再開できる。連打しても、予約も後続も一度ずつ送る
+  await waitFor(() => ctx.waiting()?.reason === PAUSED, 15_000);
+  const items = await ctx.seen();
+  const results = await Promise.allSettled([
+    ctx.resume(items),
+    ctx.resume(items),
+  ]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  await waitFor(async () => {
+    await cosAuto.poll();
+    return (await ctx.sent()).length === 3;
+  }, 15_000);
+  await cosAuto.poll();
+  expect(await ctx.sent()).toEqual(["予約1", "予約2", "後続の依頼"]);
+  const received = (await client.chats.get({ id: free.id })).messages;
+  expect(received.filter((m) => m.role === "user")).toHaveLength(1);
+}, 20_000);
