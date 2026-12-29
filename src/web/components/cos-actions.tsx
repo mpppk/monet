@@ -10,6 +10,7 @@ import { cn } from "../lib/utils.ts";
 import { RunningIcon } from "./chat-status-badge.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import { CosPausedQueue } from "./cos-paused-queue.tsx";
+import { CosPrerequisiteReason } from "./cos-prerequisite-reason.tsx";
 import {
   ProposalChanges,
   WithdrawnProposals,
@@ -392,6 +393,30 @@ export function CosActions({
       )
     );
   };
+  /** 登録済みの提案が、まだ始まっていない理由。 */
+  const waitingReason = (row: Rows[number]) => {
+    const item = waiting(row.id);
+    const label = startedByCos(row) ? "開始待ち" : "自動委任";
+    if (item?.prerequisite && !item.creating)
+      return (
+        <CosPrerequisiteReason
+          // 待つタスクが変わったら、開いた一覧を閉じる
+          key={item.prerequisite.taskId}
+          label={label}
+          prerequisite={item.prerequisite}
+          onOpenSide={onOpenSide}
+        />
+      );
+    return (
+      <span>
+        {label} ·{" "}
+        {item?.creating
+          ? "worktree を作成中"
+          : (item?.reason ??
+            (startedByCos(row) ? "まもなく始まります" : "開始待ち"))}
+      </span>
+    );
+  };
   const card = (row: Rows[number]) => (
     <div
       key={row.id}
@@ -480,13 +505,7 @@ export function CosActions({
         <div className="flex w-full flex-wrap items-center gap-2 text-xs">
           {waiting(row.id) ? (
             <>
-              <span>
-                {startedByCos(row) ? "開始待ち" : "自動委任"} ·{" "}
-                {waiting(row.id)?.creating
-                  ? "worktree を作成中"
-                  : (waiting(row.id)?.reason ??
-                    (startedByCos(row) ? "まもなく始まります" : "開始待ち"))}
-              </span>
+              {waitingReason(row)}
               {!row.proposal.chat_id && (
                 <span className="text-muted-foreground">
                   {row.proposal.workspace
