@@ -1,8 +1,10 @@
 import { branchSummaryOf } from "../chat/branch-summary.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import { createCosTools } from "../task/cos-tools.ts";
+import type { QueueResumeRequest } from "../task/queue-resume.ts";
 import {
   findThread,
+  requestQueueResume,
   requestThread,
   type ThreadTools,
   threadSend,
@@ -1377,6 +1379,8 @@ const taskToolDeps = (db: Db, sqlite: Database) => {
       chats: createChatRepository(db),
       submit: (request: Parameters<ThreadTools["submit"]>[0]) =>
         requestThread(db, request),
+      resumeQueues: (request: QueueResumeRequest) =>
+        requestQueueResume(db, request),
     },
     tasks,
     environments: createEnvironmentRepository(db),
@@ -1468,7 +1472,11 @@ const taskThreadsServerFactory = (
       const tools = createCosTools(
         db,
         chatId,
-        { ...deps, submit: deps.threads.submit },
+        {
+          ...deps,
+          submit: deps.threads.submit,
+          resumeQueues: deps.threads.resumeQueues,
+        },
         // 差し込みは Claude Code の会話だけなので、質問の送信元だけを確かめればよい
         questionId === undefined
           ? undefined

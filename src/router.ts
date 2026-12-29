@@ -168,6 +168,7 @@ import {
   taskPriority,
   taskUpdateFields,
 } from "./task/inputs.ts";
+import { resumeCheckedQueue } from "./task/queue-resume.ts";
 import type { RecommendationService } from "./task/recommendations.ts";
 import { relatedLinkPatterns } from "./task/related-link-patterns.ts";
 import { answerReply, replyInput } from "./task/reply-answer.ts";
@@ -1834,28 +1835,25 @@ export const router = {
           throw conflict(
             "待機の状況が変わったため、予約を再開しませんでした。最新の表示を確認してください。",
           );
-        const queued = context.queue.list(input.workerId);
-        if (Result.isFailure(queued))
-          return await unwrapForOrpc(queued, ERROR_CODES);
         const seen = input.items.map((item) => `${item.id}:${item.updatedAt}`);
-        const current = queued.value.map(
-          (item) => `${item.id}:${item.updatedAt.getTime()}`,
+        const outcome = await unwrapForOrpc(
+          resumeCheckedQueue(
+            { queue: context.queue, dispatcher: context.queueDispatcher },
+            input.workerId,
+            (items) =>
+              items
+                .map((item) => `${item.id}:${item.updatedAt.getTime()}`)
+                .join("\n") === seen.join("\n"),
+          ),
+          ERROR_CODES,
         );
-        if (seen.join("\n") !== current.join("\n"))
+        if ("problem" in outcome)
           throw conflict(
-            "予約の内容が変わったため、再開しませんでした。最新の予約を確認してください。",
-          );
-        if (queued.value.some((item) => item.status !== "pending"))
-          throw conflict(
-            "送信済みか確認できない予約があります。担当の会話で、送るか取り消してください。",
-          );
-        context.queueDispatcher.resume(input.workerId);
-        const paused = context.queue.isPaused(input.workerId);
-        if (Result.isFailure(paused))
-          return await unwrapForOrpc(paused, ERROR_CODES);
-        if (paused.value)
-          throw conflict(
-            "予約を送れなかったため、一時停止のままです。担当の会話を確認してください。",
+            outcome.problem === "unconfirmed"
+              ? "送信済みか確認できない予約があります。担当の会話で、送るか取り消してください。"
+              : outcome.problem === "still_paused"
+                ? "予約を送れなかったため、一時停止のままです。担当の会話を確認してください。"
+                : "予約の内容が変わったため、再開しませんでした。最新の予約を確認してください。",
           );
         return { chatId: input.workerId };
       }),

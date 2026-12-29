@@ -14,6 +14,8 @@ export const TASK_TOOL_NAMES = {
   proposeWork: toolName("propose_work"),
   startThread: toolName("start_thread"),
   sendToThread: toolName("send_to_thread"),
+  /** 担当の一時停止中の予約の再開（CoS だけ）。 */
+  resumeQueues: toolName("resume_queues"),
   listSideChats: toolName("list_side_chats"),
   readThread: toolName("read_thread"),
   waitThread: toolName("wait_thread"),
@@ -85,6 +87,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "スレッドを作って質問する";
     case TASK_TOOL_NAMES.sendToThread:
       return "スレッドに質問する";
+    case TASK_TOOL_NAMES.resumeQueues:
+      return "担当の予約を再開する";
     case TASK_TOOL_NAMES.listSideChats:
       return "サイドチャットを探す";
     case TASK_TOOL_NAMES.readThread:

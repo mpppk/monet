@@ -13,6 +13,12 @@ import type { PreferencesRepository } from "../db/preferences-repository.ts";
 import type { QueueRepository } from "../db/queue-repository.ts";
 import { AGENT_IDS, threadRequests } from "../db/schema.ts";
 import type { TaskRepository } from "../db/task-repository.ts";
+import {
+  type QueueResumeOutcome,
+  type QueueResumeRequest,
+  type QueueResumer,
+  queueResumeRequest,
+} from "./queue-resume.ts";
 
 const prompt = z.string().trim().min(1).max(60000);
 export const threadTarget = {
@@ -40,12 +46,16 @@ const requestSchema = z.union([
   threadStart.strict(),
 ]);
 type Request = z.infer<typeof requestSchema>;
-type Answer = NonNullable<typeof threadRequests.$inferSelect.result>;
+type Stored = NonNullable<typeof threadRequests.$inferSelect.result>;
+type Answer = Exclude<Stored, { queues: unknown }>;
+type Resumed = QueueResumeOutcome[] | { error: string };
 /** messageId は、送る質問の id。呼び出し側で回答と対応づけるときに渡す。 */
 type Submit = (input: Request, worktree?: string, messageId?: string) => Answer;
 export type ThreadTools = {
   chats: Pick<ChatRepository, "getChat" | "getChatRow">;
   submit: (input: Request) => Answer | Promise<Answer>;
+  /** 担当の予約の再開（CoS だけ）。 */
+  resumeQueues?: (input: QueueResumeRequest) => Resumed | Promise<Resumed>;
 };
 
 export const findThread = (
@@ -186,7 +196,11 @@ export const createThreadSubmit =
   };
 
 // 起動していない間の依頼を後から実行しない。受付と結果の記録を同じ書き込みロック内で行う。
-export const pollThreadRequests = (db: Db, submit: Submit) => {
+export const pollThreadRequests = (
+  db: Db,
+  submit: Submit,
+  resumeQueues: QueueResumer,
+) => {
   const now = Date.now();
   const pending = and(
     isNull(threadRequests.result),
@@ -213,10 +227,13 @@ export const pollThreadRequests = (db: Db, submit: Submit) => {
           )
           .get();
         if (!row) return;
+        const resume = queueResumeRequest.safeParse(row.request);
         const parsed = requestSchema.safeParse(row.request);
-        const result = parsed.success
-          ? submit(parsed.data)
-          : { error: "実行依頼の形式が正しくありません。" };
+        const result: Stored = resume.success
+          ? { queues: resumeQueues(resume.data) }
+          : parsed.success
+            ? submit(parsed.data)
+            : { error: "実行依頼の形式が正しくありません。" };
         tx.update(threadRequests)
           .set({ result, request: {} })
           .where(eq(threadRequests.id, id))
@@ -225,11 +242,32 @@ export const pollThreadRequests = (db: Db, submit: Submit) => {
       { behavior: "immediate" },
     );
 };
+const NOT_RECEIVED = {
+  error:
+    "monet が実行依頼を受け取りませんでした。monet を起動してからお試しください。",
+};
 export const requestThread = async (
   db: Db,
   request: Request,
   timeout = 5000,
 ): Promise<Answer> => {
+  const result = await relay(db, request, timeout);
+  return result === undefined || "queues" in result ? NOT_RECEIVED : result;
+};
+export const requestQueueResume = async (
+  db: Db,
+  request: QueueResumeRequest,
+  timeout = 5000,
+): Promise<Resumed> => {
+  const result = await relay(db, request, timeout);
+  if (result === undefined) return NOT_RECEIVED;
+  return "queues" in result ? result.queues : { error: NOT_RECEIVED.error };
+};
+const relay = async (
+  db: Db,
+  request: Request | QueueResumeRequest,
+  timeout: number,
+): Promise<Stored | undefined> => {
   const id = crypto.randomUUID();
   const expiresAt = Date.now() + timeout;
   db.delete(threadRequests)
@@ -250,10 +288,5 @@ export const requestThread = async (
     .where(eq(threadRequests.id, id))
     .returning()
     .get();
-  return (
-    final?.result ?? {
-      error:
-        "monet が実行依頼を受け取りませんでした。monet を起動してからお試しください。",
-    }
-  );
+  return final?.result ?? undefined;
 };

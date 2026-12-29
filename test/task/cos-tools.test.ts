@@ -91,6 +91,7 @@ const setup = () => {
     wiki,
     tags: createTagRepository(db),
     submit,
+    resumeQueues: () => [],
     requestAutoStart: (
       _task: unknown,
       options?: { startWork?: boolean | undefined },

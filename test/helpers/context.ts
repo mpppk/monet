@@ -56,6 +56,7 @@ import {
   createCosToolGate,
 } from "../../src/task/cos-tools.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
+import { createQueueResumer } from "../../src/task/queue-resume.ts";
 import {
   createRecommendationRepository,
   createRecommendationService,
@@ -303,6 +304,16 @@ export const createTestContext = (
                   dispatch: (id) => queueDispatcher?.dispatch(id),
                   cwd: "/work",
                 })(request),
+              resumeQueues: (request) => {
+                if (queueDispatcher === undefined)
+                  throw new Error("dispatcher");
+                return createQueueResumer({
+                  db: opened.value.db,
+                  queue,
+                  dispatcher: queueDispatcher,
+                  hold: createCosMessageHold(opened.value.db),
+                })(request);
+              },
             },
           }
         : {}),
