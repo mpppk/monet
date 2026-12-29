@@ -158,15 +158,29 @@ test("前提が未完了でも、⌄ のメニューからは待たずに始め�
   page,
 }) => {
   test.setTimeout(60000);
-  const { main } = await openProposals(page);
+  const { design, main } = await openProposals(page);
   const sent = watchRequests(page);
   const auth = partsOf(main, "認証調査");
   // 狭い幅でもメニューは欄からはみ出さない
   await page.setViewportSize({ width: 640, height: 720 });
-  await auth.more.click();
+  await auth.more.focus();
+  await page.keyboard.press("Enter");
+  await expect(auth.whenReady).toBeFocused();
   await expect(auth.now).toBeInViewport({ ratio: 1 });
-  await expect(auth.whenReady).toHaveCount(0);
-  await auth.now.click();
+
+  // 開いている間に前提が完了しても、選んでいる項目の意味は変わらない
+  await call(page, "tasks/updateProgress", { id: design.id, status: "done" });
+  await expect(auth.now).toHaveCount(0, { timeout: 8000 });
+  await expect(auth.whenReady).toBeFocused();
+  await call(page, "tasks/updateProgress", {
+    id: design.id,
+    status: "in_progress",
+  });
+  await expect(auth.now).toBeVisible({ timeout: 8000 });
+  await expect(auth.whenReady).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(auth.now).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(startedIn(main)).toContainText("1件", { timeout: 15000 });
   expect(sent).toEqual({ act: 1, configure: 0 });
 });

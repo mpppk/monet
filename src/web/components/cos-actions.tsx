@@ -457,27 +457,30 @@ export function CosActions({
           canRegister
             ? {
                 label: `「${row.proposal.title}」の開始方法`,
-                // 主ボタンと違う始め方だけを出す
+                // 開いている間に前提の状態が変わっても、登録が即時開始に入れ替わらないよう先頭に固定する
                 items: [
-                  afterPrerequisite
-                    ? {
-                        label: "完了を待たずに今すぐ開始",
-                        icon: <Play aria-hidden />,
-                        disabled: running,
-                        onSelect: () => void act([row]),
-                      }
-                    : {
-                        label: "条件がそろったら開始",
-                        icon: <Clock aria-hidden />,
-                        disabled: running || missing,
-                        ...(missing
-                          ? {
-                              title:
-                                "前提タスクが見つかりません。選び直してください",
-                            }
-                          : {}),
-                        onSelect: () => register(row),
-                      },
+                  {
+                    label: "条件がそろったら開始",
+                    icon: <Clock aria-hidden />,
+                    disabled: running || missing,
+                    ...(missing
+                      ? {
+                          title:
+                            "前提タスクが見つかりません。選び直してください",
+                        }
+                      : {}),
+                    onSelect: () => register(row),
+                  },
+                  ...(afterPrerequisite
+                    ? [
+                        {
+                          label: "完了を待たずに今すぐ開始",
+                          icon: <Play aria-hidden />,
+                          disabled: running,
+                          onSelect: () => void act([row]),
+                        },
+                      ]
+                    : []),
                 ],
               }
             : undefined

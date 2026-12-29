@@ -595,6 +595,8 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     await panel.getByRole("button", { name: "開始", exact: true }).click();
     const retry = panel.getByRole("button", { name: "再試行" });
     await expect(retry).toBeVisible();
+    // 失敗した提案は自動委任に登録できないので、再試行だけを出す
+    await expect(startMenus(panel)).toHaveCount(0);
     await expect(panel).toContainText(location);
     rmSync(hook);
     const [branch, path] = (

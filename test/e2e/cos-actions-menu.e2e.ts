@@ -40,6 +40,7 @@ const stopAll = async (pane: Locator) => {
   const view = trigger.page();
   // 個々のカードには増やさず、全体に 1 つだけ置く
   await expect(trigger).toHaveCount(1);
+  await expect(panel.locator('[aria-haspopup="menu"]')).toHaveCount(1);
   await expect(panel.getByText("自動委任を全停止")).toHaveCount(0);
   await trigger.focus();
   await view.keyboard.press("Enter");
