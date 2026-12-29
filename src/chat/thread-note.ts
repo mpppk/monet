@@ -21,6 +21,38 @@ export type ThreadNoteTaskStatusChange = {
   progressNote?: string;
 };
 
+/** CoS の会話に、推奨アクションの開始・見送りなどを 1 件にまとめて書く記録の見出し（#1214）。 */
+export const COS_ACTION_NOTE_TITLE = "推奨アクションの記録";
+
+/** 推奨アクションに起きたこと。 */
+export const THREAD_NOTE_ACTION_KINDS = [
+  "started",
+  "failed",
+  "dismissed",
+  "restored",
+  "held",
+] as const;
+/** 推奨アクションの記録を、画面に短く出すための値（#1274）。AI には text だけを渡す。 */
+export type ThreadNoteAction = {
+  kind: (typeof THREAD_NOTE_ACTION_KINDS)[number];
+  /** アクション名。 */
+  title: string;
+  taskName?: string;
+  /** 失敗した・確認待ちに戻した理由。 */
+  reason?: string;
+};
+
+/** CoS の画面から担当の確認事項に答えた内容を、CoS の会話に残す記録の見出し（#1278）。 */
+export const COS_REPLY_NOTE_TITLE = "確認事項への回答";
+
+/** 確認事項への回答の記録を、画面に出すための値（#1278）。省略しない文を持つ。AI には text だけを渡す。 */
+export type ThreadNoteReply = {
+  question: string;
+  answer: string;
+  /** タスク名。タスクに属さない担当なら会話のタイトル。 */
+  name: string;
+};
+
 /** 記録 1 件にまとめた出来事（#1214）。同じ key の出来事は最新のものだけを残す。 */
 export type ThreadNoteEntry = {
   key: string;
@@ -28,6 +60,10 @@ export type ThreadNoteEntry = {
   taskId?: string;
   /** 関係する会話。カードから開ける。 */
   chatId?: string;
+  /** 推奨アクションの記録だけが持つ。#1274 より前の記録には無い。 */
+  action?: ThreadNoteAction;
+  /** 確認事項への回答の記録だけが持つ。 */
+  reply?: ThreadNoteReply;
 };
 
 export type ThreadNoteData = {
@@ -40,6 +76,8 @@ export type ThreadNoteData = {
   taskStatusChange?: ThreadNoteTaskStatusChange;
   /** 続けて起きた出来事の一覧。AI に渡す前に続きが起きたら、同じ記録に足す。 */
   entries?: ThreadNoteEntry[];
+  /** 1 回の操作の印（#1278）。間に別の記録が入っても、同じ操作の出来事を 1 件にまとめる。 */
+  batch?: string;
   /** 更新元の会話 ID（会話・ルーティンから更新されたとき）。 */
   sourceChatId?: string;
   /** 更新元の表示名（更新元の会話が削除されたあとも表示できるように）。 */

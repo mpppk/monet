@@ -25,8 +25,9 @@ import {
   discardAnswers,
 } from "../../src/task/cos-delegations.ts";
 import { quotedFromUser } from "../../src/task/cos-start.ts";
-import { createCosTools } from "../../src/task/cos-tools.ts";
+import { cosToolRefusal, createCosTools } from "../../src/task/cos-tools.ts";
 import { answerReply } from "../../src/task/reply-answer.ts";
+import { recordReplyNote } from "../../src/task/reply-note.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { createFakeQuery, loadFixture } from "../provider/fake-query.ts";
 
@@ -369,6 +370,45 @@ test("確認事項への返信は、利用者の答えだけを根拠にでき�
   });
   expect(quotedFromUser(parts, "マージしてよい")).toBe(false);
   expect(quotedFromUser(parts, "お願いします")).toBe(true);
+});
+
+test("担当の確認事項への回答の記録は、確認なしの開始やタスクの変更の根拠にならない（#1278）", async () => {
+  const { db, id, task, target, ask, answer, propose, waiting, notes } =
+    setup();
+  ask(byUser("状況を教えて"));
+  answer();
+  recordReplyNote(db, id, target.id, [
+    { number: 1, messageId: "m", question: "始めますか", answer: ASK },
+  ]);
+  expect(notes()[0]).toContain(ASK);
+
+  // 記録のあとで送った質問への回答でも、記録の文は利用者の今回の発言ではない
+  const next = await propose(ask(byUser("ほかに何かありますか")), {
+    start_quote: ASK,
+  });
+  expect(next.start).toBe("needs_confirmation");
+
+  // 記録そのものは、利用者が送った質問として扱わない
+  const note = db
+    .select()
+    .from(messages)
+    .where(eq(messages.chatId, id))
+    .all()
+    .find(({ parts }) => threadNoteOf(parts) !== undefined);
+  if (!note) throw Error("記録がありません");
+  expect(quotedFromUser(note.parts, ASK)).toBe(false);
+  const turn = { questionId: note.id, mixed: () => false };
+  expect((await propose(turn, { start_quote: ASK })).start).toBe(
+    "needs_confirmation",
+  );
+  for (const [name, input] of [
+    ["update_task", { task_id: task.id, status: "done" }],
+    ["send_to_thread", { chat_id: target.id, prompt: "進めて" }],
+  ] as const)
+    expect(cosToolRefusal(db, id, turn, name, input)).toContain(
+      "利用者が画面から送ったメッセージで始まっていない",
+    );
+  expect(waiting()).toEqual([]);
 });
 
 test("1 回の回答で確認なしに始める件数を限り、超えた分は確認待ちにする", async () => {

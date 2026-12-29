@@ -573,6 +573,7 @@ test("手動の開始をCoSの会話に一度だけ記録し、未読・生成�
     {
       key: `${row.id}:started`,
       text: "開始（手動・予約）: 認証調査 / タスク「認証」",
+      action: { kind: "started", title: "認証調査", taskName: "認証" },
       taskId: task.id,
       chatId: target.id,
     },
@@ -580,7 +581,12 @@ test("手動の開始をCoSの会話に一度だけ記録し、未読・生成�
   expect(cosRow(db, id)).toMatchObject({ status: "idle", unreadToken: null });
   const context = pendingContext(history(db, id));
   expect(context).toHaveLength(1);
-  expect(context[0]).toContain(`task_id: ${task.id}, chat_id: ${target.id}`);
+  // 画面用の値（#1274）は渡さず、これまでと同じ文面にする
+  expect(context[0]?.split("\n").slice(1, 4)).toEqual([
+    "<thread-note>",
+    "推奨アクションの記録",
+    `- 開始（手動・予約）: 認証調査 / タスク「認証」 (task_id: ${task.id}, chat_id: ${target.id})`,
+  ]);
   expect(context[0]).toContain("利用者の画面操作");
   addMessage(db, id, "user", "次は？");
   expect(pendingContext(history(db, id))).toEqual([]);
@@ -637,6 +643,12 @@ test("開始失敗は理由付きで記録し、同じ失敗を重ねず、再�
   expect(entriesOf(db, id).map((e) => e.text)).toEqual([
     "開始失敗（手動）: 認証調査 / タスク「新規」 / 理由: busy 詳細",
   ]);
+  expect(entriesOf(db, id)[0]?.action).toEqual({
+    kind: "failed",
+    title: "認証調査",
+    taskName: "新規",
+    reason: "busy 詳細",
+  });
   service.act(id, row.id, false);
   expect(entriesOf(db, id).map((e) => e.key)).toEqual([
     `${row.id}:failed`,

@@ -1,18 +1,12 @@
-import {
-  ArrowUpRight,
-  ChevronRight,
-  Sparkles,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { ChevronRight, Sparkles, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { notifyChatUpdated } from "../lib/chat-updates.ts";
 import type { Delegation } from "../lib/conversation-graph.ts";
 import { graphDelegations, splitCosRows } from "../lib/cos-delegations.ts";
 import type { ApiClient } from "../lib/orpc.ts";
-import { pathForChat } from "../lib/route.ts";
 import { cn } from "../lib/utils.ts";
+import { RunningIcon } from "./chat-status-badge.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import {
   ProposalChanges,
@@ -22,6 +16,7 @@ import { CosStartButton } from "./cos-start-button.tsx";
 import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import { Button } from "./ui/button.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
+import { WorkerLink } from "./worker-link.tsx";
 
 type Rows = Awaited<ReturnType<ApiClient["cos"]["list"]>>;
 
@@ -57,51 +52,14 @@ export function CosActions({
   const [after, setAfter] = useState<Record<string, string>>({});
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  const [savedId, setSavedId] = useState("");
-  const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false);
-  // 送信して「委任した作業」に移った依頼。自動委任や別の画面から送ったものも含む。
+  // 送信して「開始済みアクション」に移った依頼。自動委任や別の画面から送ったものも含む。
   const [moved, setMoved] = useState<string[]>([]);
   const unsent = useRef(new Set<string>());
   const delegatedRef = useRef<HTMLElement>(null);
   // この画面で開始している間は true。送信済みになった依頼を受け取ったら、移り先まで動かす。
   const follow = useRef(false);
   const [reveal, setReveal] = useState(0);
-  const save = async (row: Rows[number], note: boolean) => {
-    const report = row.report;
-    if (!report?.answerId || !row.taskId) return;
-    setRunning(true);
-    setSavedId(row.id);
-    setNotice("");
-    try {
-      if (note) {
-        await api.wiki.create({
-          taskId: row.taskId,
-          title: row.proposal.title,
-          body: report.answer,
-          aliases: [],
-        });
-        setNotice("ノートに保存しました");
-      } else if (
-        await api.cos.saveProgress({
-          id: chatId,
-          requestId: row.id,
-          answerId: report.answerId,
-        })
-      ) {
-        setNotice("進捗メモに追加しました");
-      } else setNotice("最新の回答を確認してから、もう一度お試しください。");
-      onActivity?.();
-    } catch {
-      setNotice(
-        note
-          ? "ノートを保存できませんでした。Wiki の設定と同名のノートを確認してください。"
-          : "進捗メモを保存できませんでした。",
-      );
-    } finally {
-      setRunning(false);
-    }
-  };
   const version = useRef(0);
   // 依頼ごとに選び直した worktree の使用。無ければ、書き換えなどで解除した登録の選択、環境の設定の順に合わせる。
   const [choices, setChoices] = useState<Record<string, boolean>>({});
@@ -385,97 +343,55 @@ export function CosActions({
   const ready = pending.filter((row) => !unmet(row));
   const { proposals, delegated, latest, active, counts } = splitCosRows(rows);
   const movedRows = delegated.filter((row) => moved.includes(row.id));
-  // 取り消したあとも根拠は残るので、登録中か送信済みのときだけ CoS が開始したものとして示す
+  // 取り消したあとも根拠は残るので、登録中のときだけ CoS が開始したものとして示す
   const startedByCos = (row: Rows[number]) =>
-    row.chatId || waiting(row.id) ? row.proposal.start : undefined;
+    waiting(row.id) ? row.proposal.start : undefined;
   const cosWaiting = proposals.some(startedByCos);
   const card = (row: Rows[number]) => (
     <div
       key={row.id}
+      data-cos-action={row.id}
       className={cn(
         "flex flex-wrap items-start gap-x-2 gap-y-1 rounded-md border bg-background px-3 py-2",
         row.chatId && moved.includes(row.id) && "border-primary/40",
       )}
     >
-      <details className="min-w-0 flex-1 break-words">
-        <summary className="cursor-pointer">
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {row.chatId ? (
+          <WorkerLink chatId={row.chatId}>{row.proposal.title}</WorkerLink>
+        ) : (
           <span>{row.proposal.title}</span>
-          <span className="block text-muted-foreground text-xs">
-            {row.taskName}
-            {!row.taskId ? "（新規タスク）" : ""} ·{" "}
-            {row.chatName ||
-              (row.proposal.chat_id ? "既存スレッド" : "新規スレッド")}
-          </span>
-          {row.report && latest.includes(row) && (
-            <span className="mt-1 block text-xs">
-              <span className="font-medium text-primary">
-                {row.report.state}
-                {row.report.queued && row.report.state !== "予約中"
-                  ? "・予約あり"
-                  : ""}
-              </span>
-              {row.report.state === "回答終了" && (
-                <span className="ml-2">
-                  {row.report.summary || "担当の会話で回答を確認してください"}
-                </span>
+        )}
+        <span className="block text-muted-foreground text-xs">
+          {row.taskName}
+          {!row.taskId ? "（新規タスク）" : ""} ·{" "}
+          {row.chatName ||
+            (row.proposal.chat_id ? "既存スレッド" : "新規スレッド")}
+        </span>
+        {row.report && latest.includes(row) && (
+          <div className="mt-1 text-xs">
+            <span className="inline-flex items-center gap-1 font-medium text-primary">
+              {row.report.state === "生成中" ? (
+                <>
+                  <RunningIcon />
+                  {row.report.queued && "予約あり"}
+                </>
+              ) : (
+                `${row.report.state}${row.report.queued && row.report.state !== "予約中" ? "・予約あり" : ""}`
               )}
             </span>
-          )}
-          {row.error && (
-            <span className="block text-xs text-destructive">{row.error}</span>
-          )}
-        </summary>
-        <div className="mt-2 space-y-1 whitespace-pre-wrap">
-          {row.report && latest.includes(row) && row.report.answer && (
-            <div className="mb-3 border-b pb-2">
-              <p className="mb-1 font-medium">担当の回答</p>
-              <p>{row.report.answer}</p>
-              {row.report.state === "回答終了" && (
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={running}
-                    onClick={() => void save(row, false)}
-                  >
-                    進捗メモに追加
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={running}
-                    onClick={() => void save(row, true)}
-                  >
-                    ノートに保存
-                  </Button>
-                </div>
-              )}
-              {savedId === row.id && notice && (
-                <div role="status">{notice}</div>
-              )}
-            </div>
-          )}
-          <p>{row.proposal.prompt}</p>
-          <p>背景　{row.proposal.background}</p>
-          <p>出典　{row.proposal.sources}</p>
-          <p>完了条件　{row.proposal.completion}</p>
-          <p>対象外　{row.proposal.exclusions}</p>
-          {row.chatId && row.proposal.start && (
-            <p>
-              CoS が開始　根拠にしたあなたの発言「{row.proposal.start.quote}」
-            </p>
-          )}
-        </div>
-      </details>
-      {row.chatId ? (
-        <a
-          href={pathForChat(row.chatId)}
-          className="inline-flex items-center gap-1 text-xs hover:underline"
-        >
-          {row.report?.queued && row.queued ? "予約済み" : "送信済み"}
-          <ArrowUpRight className="size-4" aria-hidden />
-        </a>
-      ) : (
+            {row.report.state === "回答終了" && (
+              <span className="ml-2">
+                {row.report.summary || "担当の会話で回答を確認してください"}
+              </span>
+            )}
+          </div>
+        )}
+        {row.error && (
+          <span className="block text-xs text-destructive">{row.error}</span>
+        )}
+      </div>
+      {!row.chatId && (
         <CosStartButton
           disabled={running || !!waiting(row.id)}
           startedBy={startedByCos(row)?.quote}
@@ -676,7 +592,7 @@ export function CosActions({
           aria-label="CoSの推奨アクション"
           className={cn(
             "flex flex-col gap-2 overflow-auto rounded-lg border bg-muted/20 p-3",
-            // 委任した作業が多くても、判断待ちの欄がつぶれないようにする
+            // 開始済みアクションが多くても、判断待ちの欄がつぶれないようにする
             open && delegated.length > 0 ? "max-h-[20vh] shrink-0" : "min-h-0",
           )}
         >
@@ -731,7 +647,7 @@ export function CosActions({
       {delegated.length > 0 && (
         <section
           ref={delegatedRef}
-          aria-label="委任した作業"
+          aria-label="開始済みアクション"
           className={cn(
             "flex flex-col rounded-lg border bg-muted/20 px-3 py-2",
             open ? "min-h-0" : "shrink-0",
@@ -751,7 +667,7 @@ export function CosActions({
                 className={cn("size-4 shrink-0", open && "rotate-90")}
                 aria-hidden
               />
-              <span className="font-medium">委任した作業</span>
+              <span className="font-medium">開始済みアクション</span>
               {counts.map(({ label, count }) => (
                 <span
                   key={label}
@@ -769,8 +685,8 @@ export function CosActions({
                 </span>
               ))}
             </button>
-            <HelpTooltip label="委任した作業">
-              担当に送信した依頼です。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。回答が終わっても残り、タスクを完了にすると外れます。
+            <HelpTooltip label="開始済みアクション">
+              担当に送信して始めたアクションです。名前を押すと、担当の会話を開きます。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。回答が終わっても残り、タスクを完了にすると外れます。
             </HelpTooltip>
           </div>
           <div role="status" className="pl-6 text-primary text-xs">
@@ -778,8 +694,8 @@ export function CosActions({
               `${
                 movedRows.length === 1
                   ? `「${movedRows[0]?.proposal.title}」`
-                  : `${movedRows.length}件の依頼`
-              }を送信し、ここに移しました。`}
+                  : `${movedRows.length}件のアクション`
+              }を開始し、ここに移しました。`}
           </div>
           {open && (
             <div className="mt-2 flex min-h-0 flex-col gap-2 overflow-auto">
