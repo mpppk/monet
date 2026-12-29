@@ -1,5 +1,12 @@
 import { ORPCError } from "@orpc/client";
-import { ChevronRight, Sparkles, TriangleAlert, X } from "lucide-react";
+import {
+  ChevronRight,
+  CircleStop,
+  Ellipsis,
+  Sparkles,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { notifyChatUpdated } from "../lib/chat-updates.ts";
@@ -19,6 +26,7 @@ import { CosStartButton } from "./cos-start-button.tsx";
 import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import type { QueueItem } from "./queue-panel.tsx";
 import { Button } from "./ui/button.tsx";
+import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 import { WorkerLink } from "./worker-link.tsx";
 
@@ -664,42 +672,54 @@ export function CosActions({
           <div className="flex items-center gap-2 font-medium">
             <Sparkles className="size-4" aria-hidden />
             推奨アクション
-            {pending.length > 1 && (
-              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                {ready.length < pending.length && (
-                  <span className="font-normal text-muted-foreground text-xs">
-                    前提が未完了の{pending.length - ready.length}件は含みません
-                  </span>
-                )}
-                <Button
-                  size="sm"
-                  disabled={running || !ready.length}
-                  onClick={() => void act(ready)}
-                >
-                  まとめて開始（{ready.length}件）
-                </Button>
-              </div>
-            )}
+            {/* 狭い幅で折り返しても、メニューは右上に残す */}
+            <div className="ml-auto flex items-center gap-2">
+              {pending.length > 1 && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {ready.length < pending.length && (
+                    <span className="font-normal text-muted-foreground text-xs">
+                      前提が未完了の{pending.length - ready.length}
+                      件は含みません
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={running || !ready.length}
+                    onClick={() => void act(ready)}
+                  >
+                    まとめて開始（{ready.length}件）
+                  </Button>
+                </div>
+              )}
+              {auto && proposals.length > 0 && (
+                <DropdownMenu
+                  label="推奨アクション全体の操作"
+                  icon={<Ellipsis aria-hidden />}
+                  triggerClassName="size-7"
+                  items={[
+                    {
+                      label: "自動委任を全停止",
+                      icon: <CircleStop aria-hidden />,
+                      disabled: running || !auto.waiting.length,
+                      ...(auto.waiting.length
+                        ? running
+                          ? { title: "ほかの操作が終わるまでお待ちください" }
+                          : {}
+                        : { title: "自動で開始する予定の提案はありません" }),
+                      onSelect: () => void configure({ kind: "stop" }),
+                    },
+                  ]}
+                />
+              )}
+            </div>
           </div>
           {auto && proposals.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {auto.waiting.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={running}
-                  onClick={() => void configure({ kind: "stop" })}
-                >
-                  自動委任を全停止
-                </Button>
-              )}
-              <span className="text-muted-foreground">
-                {cosWaiting
-                  ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
-                  : "選んだ提案のみ自動で開始します。"}
-                停止しても開始済みの作業は続きます。
-              </span>
-            </div>
+            <p className="text-muted-foreground text-xs">
+              {cosWaiting
+                ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
+                : "選んだ提案のみ自動で開始します。"}
+              停止しても開始済みの作業は続きます。
+            </p>
           )}
           {proposals.map(card)}
           <WithdrawnProposals
