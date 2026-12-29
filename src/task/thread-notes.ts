@@ -10,7 +10,7 @@
  * - 書き込みに失敗しても、タスクの保存には影響させない
  */
 import { Result } from "@praha/byethrow";
-import { and, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { cosChatId } from "../chat/cos.ts";
 import {
   THREAD_NOTE_PART,
@@ -65,6 +65,7 @@ const sourceLabelOf = (db: Db, chat: ChatRow): string => {
 /**
  * 会話の末尾に `data-thread-note` を 1 件追記し、未読（`unreadToken`）にする。
  * 会話の末尾が、まだ AI に渡していない同じ見出しの一覧（`entries`）なら、新しく足さずにまとめる（#1214）。
+ * `batch` があれば、間に別の記録が入っていても、同じ操作の一覧にまとめる（#1278）。
  * 利用者自身の操作の記録など、知らせる必要がなければ `unread: false` で未読にしない。
  * AI は起動しない。対象が存在しない・アーカイブ済み・タスク管理スレッドなら何もせず `written: false` を返す。
  */
@@ -106,7 +107,7 @@ export const appendThreadNote = (
             return { written: false as const };
           }
           const at = now();
-          const tail = data.entries
+          let tail = data.entries
             ? tx
                 .select()
                 .from(messages)
@@ -114,6 +115,35 @@ export const appendThreadNote = (
                 .orderBy(desc(messages.seq))
                 .get()
             : undefined;
+          if (data.batch !== undefined && tail !== undefined) {
+            const lastUser = tx
+              .select({ seq: messages.seq })
+              .from(messages)
+              .where(
+                and(eq(messages.chatId, target.id), eq(messages.role, "user")),
+              )
+              .orderBy(desc(messages.seq))
+              .get();
+            // 質問より前の記録は AI に渡したあとなので、足さない
+            tail =
+              tx
+                .select()
+                .from(messages)
+                .where(
+                  and(
+                    eq(messages.chatId, target.id),
+                    gt(messages.seq, lastUser?.seq ?? -1),
+                  ),
+                )
+                .orderBy(desc(messages.seq))
+                .all()
+                .find(({ parts }) => {
+                  const note = threadNoteOf(parts);
+                  return (
+                    note?.batch === data.batch && note?.title === data.title
+                  );
+                }) ?? tail;
+          }
           const previous =
             tail?.role === "assistant" && tail.seq >= target.inheritedCount
               ? threadNoteOf(tail.parts)

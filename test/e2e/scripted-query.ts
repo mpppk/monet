@@ -1167,15 +1167,13 @@ export const createScriptedQuery = (
         });
         yield* textMessage(["公開手順の確認を始めました。"], 0);
       } else if (text.includes("届いた背景記録を教えて")) {
-        const noteBody = /<thread-note>\n([\s\S]*?)\n<\/thread-note>/.exec(
-          text,
-        )?.[1];
+        const noteBody = [
+          ...text.matchAll(/<thread-note>\n([\s\S]*?)\n<\/thread-note>/g),
+        ]
+          .map(([, body]) => body)
+          .join("\n\n");
         yield* textMessage(
-          [
-            noteBody === undefined
-              ? "背景記録なし"
-              : `背景記録あり:\n${noteBody}`,
-          ],
+          [noteBody === "" ? "背景記録なし" : `背景記録あり:\n${noteBody}`],
           0,
         );
       } else if (text.includes("Slack返信まで保留にして")) {

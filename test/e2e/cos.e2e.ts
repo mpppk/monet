@@ -1105,6 +1105,10 @@ test("CoSの確認事項ダイアログで複数担当にまとめて回答し�
   });
   expect(direct.ok()).toBe(true);
 
+  // 担当が複数でも、直接送ることが送信前に分かる（#1278）
+  await expect(dialog).toContainText(
+    "2件の担当の会話へ、回答済みの 2件を担当ごとにまとめて直接送信します。",
+  );
   await dialog.getByRole("button", { name: "回答を送信" }).click();
   await expect(dialog.getByRole("alert")).toContainText("CI調査:", {
     timeout: 10000,
@@ -1117,7 +1121,133 @@ test("CoSの確認事項ダイアログで複数担当にまとめて回答し�
   await expect(delegated).toContainText("判断を反映しました。", {
     timeout: 12000,
   });
+  // 送れた回答だけを記録する（#1278）
+  const note = page.getByRole("region", { name: "確認事項への回答" });
+  await expect(note.getByRole("listitem")).toHaveCount(1);
+  await expect(note).toContainText("段階移行");
+  await expect(note).not.toContainText("見送り");
 });
+
+for (const place of ["メイン", "サイドチャット"] as const)
+  test(`CoSで担当の確認事項に答えると、${place}の会話に1件の記録が残り、次の送信でAIへ渡す（#1278）`, async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const name = `回答の記録${crypto.randomUUID().slice(0, 6)}`;
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json: { name, directories: [process.cwd()] } },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const main = page.getByRole("region", { name: "メインのチャット" });
+    const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
+    const send = async (pane: Locator, text: string) => {
+      const add = pane.getByRole("button", { name: "メッセージを追加" });
+      const box = pane.getByRole("textbox", { name: /メッセージ$/ });
+      // サイドチャットでは、入力欄とボタンが両方出ることがある
+      await expect(add.or(box).first()).toBeVisible();
+      if (!(await box.isVisible())) await add.click();
+      await box.fill(text);
+      await pane.getByRole("button", { name: "送信", exact: true }).click();
+    };
+    const long = `見送ります。\n${"夜間の負荷が下がってから再実行する。".repeat(12)}`;
+
+    let pane = main;
+    if (place === "サイドチャット") {
+      await send(main, "届いた背景記録を教えて");
+      await expect(
+        main.getByRole("button", { name: "回答をコピー" }),
+      ).toBeVisible();
+      await main
+        .locator("[data-assistant-message]")
+        .last()
+        .locator("p")
+        .first()
+        .evaluate((paragraph) => {
+          const range = document.createRange();
+          range.selectNodeContents(paragraph);
+          window.getSelection()?.removeAllRanges();
+          window.getSelection()?.addRange(range);
+        });
+      const toolbar = main.getByRole("toolbar", { name: "選択範囲の操作" });
+      await toolbar.getByRole("button", { name: "質問", exact: true }).click();
+      await toolbar
+        .getByRole("menuitem", { name: "サイドチャットで質問" })
+        .click();
+      pane = page.getByRole("complementary", { name: "サイドチャット" });
+    }
+
+    await send(pane, "CoSの委任テスト 一括返信");
+    await pane
+      .getByRole("button", { name: "まとめて開始（2件）" })
+      .click({ timeout: 15000 });
+    const inbox = pane.getByRole("region", { name: "AIからの確認事項" });
+    await expect(inbox).toContainText("AIからの確認事項（2件）", {
+      timeout: 20000,
+    });
+    await inbox.getByRole("button", { name: "確認事項に回答する" }).click();
+    // 担当の答え終わる順で、質問の順は変わる
+    for (const step of [0, 1]) {
+      const radio = dialog.getByRole("radio", { name: "段階移行" });
+      await expect(dialog.getByText(`${step + 1} / 2`)).toBeVisible();
+      const first = (await radio.count()) > 0;
+      if (first) await radio.check();
+      else await dialog.getByRole("textbox").fill(long);
+      if (step === 0) {
+        // 担当が 1 件でも、直接送ることが分かる
+        await expect(dialog).toContainText(
+          `担当「${first ? "認証調査" : "CI調査"}」の会話へ、回答済みの 1件を直接送信します。未回答の 1件はそのまま残ります。`,
+        );
+        await dialog.getByRole("button", { name: "次の質問" }).click();
+      }
+    }
+    await dialog.getByRole("button", { name: "回答を送信" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const note = pane.getByRole("region", { name: "確認事項への回答" });
+    await expect(note).toHaveCount(1);
+    await expect(note.getByRole("listitem")).toHaveCount(2);
+    const auth = note.getByRole("listitem").filter({ hasText: "段階移行と" });
+    await expect(auth).toHaveText(
+      "質問認証は段階移行と一括移行のどちらにしますか？回答段階移行認証調査",
+    );
+    const ci = note.getByRole("listitem").filter({ hasText: "再実行しますか" });
+    const answer = ci.locator("dd").last();
+    const clipped = () =>
+      answer.evaluate((el) => el.scrollHeight > el.clientHeight);
+    expect(await clipped()).toBe(true);
+    await ci.getByRole("button", { name: "全文を表示" }).click();
+    expect(await clipped()).toBe(false);
+    await expect(ci.getByRole("button", { name: "短く表示" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const link = auth.getByRole("link", { name: "認証調査", exact: true });
+    await expect(link).toHaveAttribute("href", /^\/c\/[0-9a-f-]{36}$/);
+
+    await send(pane, "届いた背景記録を教えて");
+    await expect(
+      pane.getByText(
+        /利用者が担当へ直接回答（送信済み） \/ タスク「認証調査」 \/ 質問「認証は.*回答「段階移行」 \(task_id: .+, chat_id: .+\)/s,
+      ),
+    ).toBeVisible({ timeout: 15000 });
+    // 答えた会話にだけ残る
+    if (pane !== main)
+      await expect(
+        main.getByRole("region", { name: "確認事項への回答" }),
+      ).toHaveCount(0);
+
+    const href = (await link.getAttribute("href")) ?? "";
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`${href}$`));
+    await expect(main.getByText(/回答：段階移行/)).toBeVisible();
+    await expect(main.locator("[data-thread-note]")).toHaveCount(0);
+  });
 
 test("ルーティンの実行先を環境のCoSに固定し、見回り・停止・変更を行う（#1139）", async ({
   page,

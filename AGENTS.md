@@ -77,6 +77,7 @@ DB・API の名前（`chats`, `groupId`, `branchTitle` など）は、用語を�
 | 自動の報告 | 担当の回答の終了・質問・承認待ち・エラーや、利用者以外による「要確認」への変更をきっかけに、CoS の AI が利用者の質問なしで始める回答。読み取りと提案だけができる。環境の設定でオフにできる | `createCosEvents`, `MessageSender` の `by: "event"` |
 | タスクイベント | 自動の報告や 1 日 1 回の報告を始めるために monet が CoS の会話に送ったメッセージの見出し。利用者の発言ではないので、記録と同じカードで出す | `TaskEventItem`, `MessageSender` の `by: "event"` |
 | 推奨アクションの記録 | CoS の会話に、AI を起動せずに残す、推奨アクションの開始・見送り・失敗などの一覧。画面には短く出し、AI には開始の区別や根拠も渡す | `COS_ACTION_NOTE_TITLE`, `data-thread-note` |
+| 確認事項への回答 | CoS の画面から担当の確認事項に答えた内容（質問・回答・タスク名）を、AI を起動せずに CoS の会話に残す記録。回答そのものは担当の会話へ直接送る | `COS_REPLY_NOTE_TITLE`, `data-thread-note` |
 | タスクと担当の記録 | CoS の会話に、AI を起動せずに残す、状態の変更と担当の状況の一覧 | `COS_NOTE_TITLE`, `data-thread-note` |
 | 引用 | 回答の選択範囲を質問に添えたもの | `data-quote`, `QuoteData` |
 
