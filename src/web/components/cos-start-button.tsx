@@ -25,6 +25,8 @@ export const CosStartButton = ({
     <Tooltip
       asChild
       enabled={registered}
+      // すぐ下の「開始を取り消す」に重なっても押せるようにする
+      interactive={false}
       triggerContent={
         <Button
           size="sm"
@@ -35,12 +37,7 @@ export const CosStartButton = ({
                 className:
                   "cursor-default opacity-50 hover:bg-background hover:text-inherit",
               }
-            : {
-                disabled,
-                onClick,
-                // undefined を渡すと、Tooltip が付ける説明を消してしまう
-                ...(describedBy ? { "aria-describedby": describedBy } : {}),
-              })}
+            : { disabled, onClick, "aria-describedby": describedBy })}
         >
           {children}
         </Button>

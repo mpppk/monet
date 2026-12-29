@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { asc, eq } from "drizzle-orm";
 import { pendingContext } from "../../src/chat/branch-summary.ts";
@@ -27,6 +28,7 @@ import {
   taskChecklistItems,
   tasks as taskTable,
 } from "../../src/db/schema.ts";
+import { router } from "../../src/router.ts";
 import { createCosAuto } from "../../src/task/cos-auto.ts";
 import {
   cosTools,
@@ -86,6 +88,7 @@ function setup(dir = "/tmp") {
     dispatch: () => {},
   });
   return {
+    context,
     db,
     id,
     task,
@@ -1076,6 +1079,31 @@ test("手動の開始は、画面を開いたあとに基点が進んでも、�
     expect(await service.prepare(id, requestId)).toBeNull();
     expect(row("A").proposal.workspace?.commit).toBe(latest.base.commit);
   });
+});
+
+test("開始の API は、worktree の指定でも、更新前の画面が送る基点でも worktree を使う（#1270）", async () => {
+  await inRepository(
+    async ({ context, service, propose, id, commit, row, cwdOf }) => {
+      const client = createRouterClient(router, {
+        context: { ...context, cosDelegations: service },
+      });
+      const requests = {
+        A: { worktree: true },
+        B: { base: { root: "/old", ref: "refs/heads/main", commit: "old" } },
+        C: {},
+      };
+      for (const [title, input] of Object.entries(requests)) {
+        const requestId = await propose(title);
+        const head = commit();
+        expect(await client.cos.act({ id, requestId, ...input })).toMatchObject(
+          { error: null },
+        );
+        const { workspace } = row(title).proposal;
+        expect(workspace?.commit).toBe(title === "C" ? undefined : head);
+        if (workspace) expect(cwdOf(title)).toBe(workspace.path);
+      }
+    },
+  );
 });
 
 test("前提付きの提案は自動委任で待ち、前提が完了したら一度だけ始めて自動委任として記録する（#1214・#1216）", async () => {

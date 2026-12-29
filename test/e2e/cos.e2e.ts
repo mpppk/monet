@@ -1547,13 +1547,19 @@ const expectStartReason = async (page: Page, panel: Locator) => {
   await page.keyboard.press("Enter");
   await page.keyboard.press("Space");
   await start.click({ force: true });
-  // 開始していれば、次の読み直しまでに送信済みへ移る
-  await page.waitForResponse(/\/orpc\/cos\/list$/);
+  // 押したあとに始まった読み直しでも、送信済みへ移っていない
+  const reload = await page.waitForRequest(/\/orpc\/cos\/list$/);
+  await reload.response();
   page.off("request", watch);
   expect(acts).toEqual([]);
   await expect(start).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(tooltip).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  // ツールチップが重なっていても、すぐ下の「開始を取り消す」を押せる
+  await start.hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveCSS("pointer-events", "none");
   await page.mouse.move(0, 0);
 };
 
