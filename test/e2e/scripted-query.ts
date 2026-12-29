@@ -1603,6 +1603,26 @@ export const createScriptedQuery = (
         yield* text.includes("生成を続ける")
           ? textMessage([done, "最後まで答えました。"], 8000)
           : textMessage([done], 0);
+      } else if (text.includes("CoSの既存担当テスト")) {
+        // 環境にある「認証」のタスクの担当に、続きの作業を提案する
+        const listed = await callTool("task", "cos_tasks", {});
+        const task = (
+          JSON.parse(listed?.content[0]?.text ?? '{"tasks":[]}') as {
+            tasks: { task_id: string; name: string }[];
+          }
+        ).tasks.find((item) => item.name === "認証");
+        const chat_id = /chat_id: (\S+)/.exec(text)?.[1];
+        await callTool("task", "propose_work", {
+          title: "後続の実装",
+          task_id: task?.task_id,
+          chat_id,
+          prompt: "後続の作業をする",
+          background: "調査の続き",
+          sources: "議事録",
+          completion: "結果を報告",
+          exclusions: "リリース",
+        });
+        yield* textMessage(["1件の作業を提案しました。"], 0);
       } else if (text.includes("CoSの委任テスト")) {
         // 「前提付き」では、環境にある「設計」のタスクを認証調査の前提にする（#1216）
         const listed = text.includes("前提付き")
