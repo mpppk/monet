@@ -65,6 +65,16 @@ result(success)                      ← usage, total_cost_usd, modelUsage, stop
 - Provider は abort 後に自分で出力を止め（`signal.aborted` を見て以降のメッセージを捨てる）、例外は中断として扱う必要がある。
 - 中断したターンの途中の応答がセッションにどう残るか（resume 時に見えるか）は #13 で確認する。
 
+### バックグラウンドの作業と入力（#1272）
+
+Claude Code 2.1.354 で確認した。
+
+- バックグラウンドの Bash が残っていると、`result` のあとに `task_notification` → `background_tasks_changed` → `init` が届き、同じ `query()` の中で回答が続く（`result` も再び届く）。
+- in-process の MCP サーバ・`canUseTool`・フックの応答は入力（stdin）で返す。最初の `result` で入力を閉じると、続きの回答のツールは `Stream closed` で失敗する。
+- バックグラウンドのサブエージェントでは、SDK がセッションの idle まで入力を閉じるのを待つので起きなかった。Bash では、作業が残っていても idle になる。
+- 入力を閉じても、Bash が残っている間 Claude Code は終了しない。待つのをやめるときは中断（abort）してプロセスごと終える。
+- 残っている作業は `background_tasks_changed` の `tasks`（毎回、全体が届く）で分かる。`ambient: true` は待つ対象にしない。
+
 ### 承認（canUseTool）
 
 - `echo hi` のような読み取り専用のコマンドは Claude Code が自動で許可し、`canUseTool` は呼ばれなかった。`touch` のような変更系では呼ばれた。

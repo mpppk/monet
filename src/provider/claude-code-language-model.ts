@@ -13,6 +13,10 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import { isSubagentSdkEvent } from "../chat/subagent.ts";
+import {
+  backgroundWaitCeilingMs,
+  createBackgroundWait,
+} from "./background-wait.ts";
 import { collectWarnings, readCallOptions } from "./call-options.ts";
 import { collectStream } from "./collect-stream.ts";
 import {
@@ -119,9 +123,28 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
       options.abortSignal?.addEventListener("abort", abort, { once: true });
     }
 
+    // バックグラウンドの作業を待って回答が続く間は、入力を開けておく（#1272）
+    let waitExpired = false;
+    const backgroundWait = createBackgroundWait({
+      ceilingMs: backgroundWaitCeilingMs(this.settings.env ?? process.env),
+      onSettled: () => closeInput(),
+      onExpired: () => {
+        // 入力を閉じるだけでは Claude Code が作業の終わりを待ち続けるので、プロセスごと終える
+        waitExpired = true;
+        abortController.abort();
+      },
+    });
+    const { canUseTool } = this.settings;
     const queryOptions = buildQueryOptions({
       modelId: this.modelId,
-      settings: this.settings,
+      settings:
+        canUseTool === undefined
+          ? this.settings
+          : {
+              ...this.settings,
+              canUseTool: (...args) =>
+                backgroundWait.duringApproval(() => canUseTool(...args)),
+            },
       callOptions: options,
       abortController,
     });
@@ -136,6 +159,13 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
       steering === undefined
         ? undefined
         : { messages: steering.messages, initialUuid: crypto.randomUUID() };
+    // MCP サーバ・承認・フックの応答も入力で返すので、使うなら回答が終わるまで開けておく（#1272）
+    const holdsInput =
+      onContextUsage !== undefined ||
+      steering !== undefined ||
+      canUseTool !== undefined ||
+      this.settings.mcpServers !== undefined ||
+      this.settings.hooks !== undefined;
     let releaseInput = () => {};
     const inputDone = new Promise<void>((resolve) => {
       releaseInput = resolve;
@@ -153,16 +183,20 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
         controller.enqueue({ type: "stream-start", warnings });
         let heldResult: SDKResultMessage | undefined;
         let inputTimeout: ReturnType<typeof setTimeout> | undefined;
+        const flushHeldResult = () => {
+          if (heldResult === undefined) return;
+          for (const part of mapper.map(heldResult)) controller.enqueue(part);
+          heldResult = undefined;
+        };
         try {
           const queryPrompt = toQueryPrompt({
             ...prompt.value,
             context: readCallOptions(options).context,
           });
           const messages = this.query({
-            prompt:
-              onContextUsage === undefined && steering === undefined
-                ? queryPrompt
-                : holdOpen(queryPrompt, inputDone, steeringPrompt),
+            prompt: holdsInput
+              ? holdOpen(queryPrompt, inputDone, steeringPrompt)
+              : queryPrompt,
             options:
               steering === undefined
                 ? queryOptions
@@ -179,6 +213,7 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
             if (abortController.signal.aborted) {
               break;
             }
+            backgroundWait.observe(message);
             if (includeRaw) {
               controller.enqueue({ type: "raw", rawValue: message });
             }
@@ -215,12 +250,18 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
                     controller.enqueue(part);
                   heldResult = message;
                   clearTimeout(inputTimeout);
-                  inputTimeout = setTimeout(closeInput, 2_000);
+                  inputTimeout = setTimeout(() => {
+                    if (backgroundWait.expectsFollowUp()) {
+                      backgroundWait.start();
+                    } else {
+                      closeInput();
+                    }
+                  }, 2_000);
                   continue;
                 }
                 heldResult = undefined;
                 clearTimeout(inputTimeout);
-                steering.close();
+                if (!backgroundWait.expectsFollowUp()) steering.close();
               }
             }
             for (const part of mapper.map(message)) {
@@ -237,12 +278,11 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
                   }
                 }
               }
-              releaseInput();
+              if (backgroundWait.expectsFollowUp()) backgroundWait.start();
+              else closeInput();
             }
           }
-          if (heldResult !== undefined && !abortController.signal.aborted) {
-            for (const part of mapper.map(heldResult)) controller.enqueue(part);
-          }
+          if (!abortController.signal.aborted) flushHeldResult();
         } catch (error) {
           if (!abortController.signal.aborted) {
             controller.enqueue({
@@ -255,7 +295,10 @@ export class ClaudeCodeLanguageModel implements LanguageModelV4 {
           }
         } finally {
           clearTimeout(inputTimeout);
+          backgroundWait.stop();
           closeInput();
+          // 待つのをやめただけなので、取っておいた結果で回答を終える
+          if (waitExpired) flushHeldResult();
           options.abortSignal?.removeEventListener("abort", abort);
           if (abortController.signal.aborted) {
             for (const part of mapper.closeOpenBlocks()) {
