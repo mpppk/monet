@@ -23,6 +23,7 @@ import {
   queuedMessages,
   tasks,
 } from "../db/index.ts";
+import { type AnsweredItem, recordReplyNote } from "./reply-note.ts";
 
 export type ReplyInboxItem = {
   number: number;
@@ -373,6 +374,9 @@ export const createReplyInbox = (
     register,
     sync,
     list,
+    /** 担当へ送れた回答を、答えた画面の CoS の会話に残す（#1278）。 */
+    record: (id: string, chatId: string, items: readonly AnsweredItem[]) =>
+      recordReplyNote(db, id, chatId, items),
     waiting: (env: string) =>
       new Set(active(env, undefined, true).map((item) => item.chatId)),
     counts: () =>

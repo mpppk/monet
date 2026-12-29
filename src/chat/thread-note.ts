@@ -42,6 +42,17 @@ export type ThreadNoteAction = {
   reason?: string;
 };
 
+/** CoS の画面から担当の確認事項に答えた内容を、CoS の会話に残す記録の見出し（#1278）。 */
+export const COS_REPLY_NOTE_TITLE = "確認事項への回答";
+
+/** 確認事項への回答の記録を、画面に出すための値（#1278）。省略しない文を持つ。AI には text だけを渡す。 */
+export type ThreadNoteReply = {
+  question: string;
+  answer: string;
+  /** タスク名。タスクに属さない担当なら会話のタイトル。 */
+  name: string;
+};
+
 /** 記録 1 件にまとめた出来事（#1214）。同じ key の出来事は最新のものだけを残す。 */
 export type ThreadNoteEntry = {
   key: string;
@@ -51,6 +62,8 @@ export type ThreadNoteEntry = {
   chatId?: string;
   /** 推奨アクションの記録だけが持つ。#1274 より前の記録には無い。 */
   action?: ThreadNoteAction;
+  /** 確認事項への回答の記録だけが持つ。 */
+  reply?: ThreadNoteReply;
 };
 
 export type ThreadNoteData = {

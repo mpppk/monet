@@ -112,5 +112,8 @@ export function answerReply(
     matched.map(({ number, messageId }) => ({ number, messageId })),
   );
   context.queueDispatcher.dispatch(input.chatId);
+  // CoS への回答は、そのまま CoS の会話に残る
+  if (input.id !== input.chatId && !isCos(found.value.chat))
+    context.replyInbox?.record(input.id, input.chatId, matched);
   return { error: null, queuedId: added.value.id };
 }

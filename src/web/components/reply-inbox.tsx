@@ -21,6 +21,7 @@ import {
   normalizeInlineMarkdown,
 } from "../../chat/clarification-questions.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { replyGuide } from "../lib/reply-guide.ts";
 import { useColumnDocument } from "./column-window.tsx";
 import { answerOf } from "./question-card.tsx";
 import { Button } from "./ui/button.tsx";
@@ -284,8 +285,6 @@ export function ReplyInbox({
     const answer = answerFor(item);
     return answer === undefined ? [] : [{ item, answer }];
   });
-  const targetChatCount = new Set(answeredEntries.map((e) => e.item.chatId))
-    .size;
   const unansweredCount = activeItems.length - answeredEntries.length;
 
   const toggleOption = (item: DialogItem, value: string, checked: boolean) => {
@@ -678,15 +677,11 @@ export function ReplyInbox({
 
           {answeredEntries.length > 0 && (
             <p className="text-muted-foreground text-xs">
-              {targetChatCount > 1
-                ? `${targetChatCount}件の担当へ、回答済みの ${answeredEntries.length}件を担当ごとにまとめて送信します。${
-                    unansweredCount > 0
-                      ? `未回答の ${unansweredCount}件はそのまま残ります。`
-                      : ""
-                  }`
-                : unansweredCount > 0
-                  ? `回答済みの ${answeredEntries.length}件をまとめて送信します。未回答の ${unansweredCount}件はそのまま残ります。`
-                  : "すべての回答をまとめて、1件のメッセージとして送信します。"}
+              {replyGuide({
+                chatId: id,
+                targets: answeredEntries.map(({ item }) => item),
+                unanswered: unansweredCount,
+              })}
             </p>
           )}
 

@@ -1,11 +1,14 @@
 import { ArrowRight, Bell, ExternalLink } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import {
   COS_ACTION_NOTE_TITLE,
+  COS_REPLY_NOTE_TITLE,
   type ThreadNoteData,
   type ThreadNoteEntry,
+  type ThreadNoteReply,
 } from "../../chat/thread-note.ts";
 import { COS_ACTION_PHRASES, cosActionOf } from "../lib/cos-action-note.ts";
+import { cosReplyOf, isLongReply } from "../lib/cos-reply-note.ts";
 import { TASK_STATUS_CLASSES, TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
@@ -55,18 +58,82 @@ export const TaskEventItem = ({ children }: { children: ReactNode }) => (
   </NoteCard>
 );
 
+/** 確認事項への回答 1 問分。長い文は 3 行までにし、押すと全文を出す（#1278）。 */
+const ReplyEntry = ({
+  reply,
+  chatId,
+}: {
+  reply: ThreadNoteReply;
+  /** 担当の会話。開けなければ undefined。 */
+  chatId: string | undefined;
+}) => {
+  const [full, setFull] = useState(false);
+  const long = isLongReply(reply.question) || isLongReply(reply.answer);
+  return (
+    <li className="py-0.5 [overflow-wrap:anywhere]">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2">
+        {(
+          [
+            ["質問", reply.question],
+            ["回答", reply.answer],
+          ] as const
+        ).map(([label, text]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd
+              className={cn(
+                "whitespace-pre-wrap",
+                !full && isLongReply(text) && "line-clamp-3",
+              )}
+            >
+              {text}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={full}
+          className="block text-muted-foreground text-xs underline"
+          onClick={() => setFull((current) => !current)}
+        >
+          {full ? "短く表示" : "全文を表示"}
+        </button>
+      )}
+      <span className="block text-muted-foreground text-xs">
+        {chatId !== undefined ? (
+          <WorkerLink chatId={chatId}>{reply.name}</WorkerLink>
+        ) : (
+          reply.name
+        )}
+      </span>
+    </li>
+  );
+};
+
 const NoteEntry = ({
   entry,
   action,
+  reply,
   onOpenChat,
 }: {
   entry: ThreadNoteEntry;
   /** 推奨アクションの記録として短く出せるときの値。 */
   action: ReturnType<typeof cosActionOf>;
+  /** 確認事項への回答の記録として出せるときの値。 */
+  reply: ReturnType<typeof cosReplyOf>;
   /** アクション名は、開始済みアクションと同じ開き方のリンクにするので、開けるかの判定だけに使う。 */
   onOpenChat: ((chatId: string) => void) | undefined;
 }) => {
   const { text, chatId } = entry;
+  if (reply !== undefined)
+    return (
+      <ReplyEntry
+        reply={reply}
+        chatId={onOpenChat === undefined ? undefined : chatId}
+      />
+    );
   if (action !== undefined)
     return (
       <li className="py-0.5 [overflow-wrap:anywhere]">
@@ -135,6 +202,7 @@ export const ThreadNoteItem = ({
         : "スレッドへの記録");
 
   const actions = data.title === COS_ACTION_NOTE_TITLE;
+  const replies = data.title === COS_REPLY_NOTE_TITLE;
 
   return (
     <NoteCard
@@ -186,6 +254,7 @@ export const ThreadNoteItem = ({
               key={entry.key}
               entry={entry}
               action={actions ? cosActionOf(entry) : undefined}
+              reply={replies ? cosReplyOf(entry) : undefined}
               onOpenChat={onOpenChat}
             />
           ))}
@@ -196,7 +265,7 @@ export const ThreadNoteItem = ({
           <Markdown text={data.body} />
         </div>
       )}
-      {!actions && (
+      {!actions && !replies && (
         <div className="flex flex-wrap items-center gap-2">
           {data.sourceChatId !== undefined && onOpenSource !== undefined ? (
             <Button variant="outline" size="sm" onClick={onOpenSource}>
