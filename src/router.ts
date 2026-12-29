@@ -5893,6 +5893,17 @@ export const router = {
       })),
   },
   approvals: {
+    /** この会話で許可している Computer Use のアプリ。 */
+    computerUseApps: base
+      .input(chatId)
+      .handler(({ context, input }) => context.approvals.grantedApps(input.id)),
+    /** Computer Use のアプリの許可を取り消し、残りの許可を返す。 */
+    revokeComputerUseApp: base
+      .input(z.object({ id: z.string().min(1), appId: z.string().min(1) }))
+      .handler(({ context, input }) => {
+        context.approvals.revokeApp(input.id, input.appId);
+        return context.approvals.grantedApps(input.id);
+      }),
     pendingForNote: base
       .input(chatId)
       .handler(({ context, input }) =>
@@ -5919,6 +5930,8 @@ export const router = {
             approvalId: z.string().min(1),
             note: z.boolean().optional(),
             answers: z.record(z.string().max(4000), z.string().max(4000)),
+            /** Computer Use のアプリを、この会話の間は確認なしで許可する。 */
+            grantApp: z.boolean().optional(),
           }),
           z.object({
             chatId: z.string().min(1),

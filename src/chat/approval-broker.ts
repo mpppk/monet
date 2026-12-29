@@ -10,6 +10,7 @@ import { WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from "../wiki/tool-names.ts";
 import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
 import { CLAUDE_WORK_PLAN_TOOLS } from "./claude-work-plan.ts";
 import {
+  type ComputerUseApp,
   ELICITATION_TOOL,
   elicitationContent,
   elicitationForm,
@@ -78,6 +79,8 @@ export type ApprovalData = {
   grantableDirectories?: string[];
   /** 「このフォルダへのアクセスを許可」で許可したときに足したディレクトリ（#513）。 */
   grantedDirectories?: string[];
+  /** 「この会話では許可」で許可した Computer Use のアプリ。 */
+  grantedApp?: ComputerUseApp;
 };
 
 /** 承認要求への回答。AskUserQuestion には answers か unanswered で答える（#422）。 */
@@ -90,8 +93,15 @@ export type ApprovalResponse =
        */
       grantDirectories?: boolean | undefined;
     }
-  | { answers: Record<string, string> }
+  | {
+      answers: Record<string, string>;
+      /** Computer Use のアプリを、この会話の間は確認なしで許可する（「この会話では許可」）。 */
+      grantApp?: boolean | undefined;
+    }
   | { unanswered: QuestionUnanswered };
+
+/** 会話 → bundle ID → 許可したアプリ。 */
+export type GrantedApps = Map<string, Map<string, ComputerUseApp>>;
 
 export type ApprovalChunk = {
   type: "data-approval";
@@ -126,6 +136,19 @@ type Pending = {
   supportsUnanswered: () => boolean;
 };
 
+/** 確認の対象の Computer Use のアプリ。Provider が照合できた要求にだけある。 */
+const computerUseAppOf = (
+  toolName: string,
+  input: Record<string, unknown>,
+): ComputerUseApp | undefined => {
+  if (toolName !== ELICITATION_TOOL) return;
+  const form = elicitationForm.safeParse(input);
+  // 選択肢がある確認は、アプリへのアクセスだけの確認ではない
+  return form.success && form.data.fields.length === 0
+    ? form.data.app
+    : undefined;
+};
+
 /** AskUserQuestion の入力の質問文。 */
 const questionsOf = (input: Record<string, unknown>): string[] =>
   Array.isArray(input.questions)
@@ -148,6 +171,7 @@ const questionsOf = (input: Record<string, unknown>): string[] =>
 export const createApprovalBroker = (
   options: {
     grantedDirectories?: Map<string, Set<string>>;
+    grantedApps?: GrantedApps;
     onPendingChange?: (chatId: string, pendingCount: number) => void;
     /**
      * 会話ごとに、承認を求めずに許可するツールの呼び出し（#565。Chrome の「monet に戻る」タブなど）。
@@ -175,6 +199,17 @@ export const createApprovalBroker = (
     ...(granted.get(chatId) ?? []),
   ];
 
+  /**
+   * 「この会話では許可」で許可した Computer Use のアプリ（会話 → bundle ID → アプリ）。フォルダ（#513）と同じく、
+   * monet を起動している間だけ覚え、別の会話（分岐した会話も）には引き継がない。
+   */
+  const grantedApps: GrantedApps = options.grantedApps ?? new Map();
+  /** 許可したときより危険度が上がったアプリは、もう一度確認する。 */
+  const isAppGranted = (chatId: string, app: ComputerUseApp): boolean => {
+    const grant = grantedApps.get(chatId)?.get(app.id);
+    return grant !== undefined && (grant.risk === "high" || app.risk === "low");
+  };
+
   const countFor = (chatId: string) =>
     [...pending.values()].filter((p) => p.chatId === chatId).length;
 
@@ -184,7 +219,7 @@ export const createApprovalBroker = (
     message?: string,
     extra: Pick<
       ApprovalData,
-      "answers" | "unanswered" | "grantedDirectories"
+      "answers" | "unanswered" | "grantedDirectories" | "grantedApp"
     > = {},
   ) => {
     const entry = pending.get(approvalId);
@@ -302,6 +337,13 @@ export const createApprovalBroker = (
         }
         if (noWait !== undefined)
           return Promise.resolve({ behavior: "deny", message: noWait });
+        // 利用者がいない自動の回答（noWait）では、許可済みのアプリも操作させない
+        const app = computerUseAppOf(toolName, input);
+        if (app !== undefined && isAppGranted(chatId, app))
+          return Promise.resolve({
+            behavior: "allow",
+            updatedInput: { answers: {} },
+          });
         const approvalId = crypto.randomUUID();
         const detail = options.describe?.(toolName, input, chatId);
         const data: ApprovalData = {
@@ -369,12 +411,48 @@ export const createApprovalBroker = (
             new ApprovalNotFoundError({ approvalId: input.approvalId }),
           );
         }
+        const app = computerUseAppOf(entry.data.toolName, entry.data.input);
+        if (input.grantApp === true) {
+          // 識別できない要求は、会話の間の許可にも、今回だけの許可にも読み替えない
+          if (app === undefined)
+            return Result.fail(
+              new ApprovalNotFoundError({ approvalId: input.approvalId }),
+            );
+          const apps = grantedApps.get(entry.chatId) ?? new Map();
+          apps.set(app.id, app);
+          grantedApps.set(entry.chatId, apps);
+        }
         settle(
           input.approvalId,
           { behavior: "allow", updatedInput: { answers: input.answers } },
           undefined,
-          { answers: input.answers },
+          {
+            answers: input.answers,
+            ...(input.grantApp === true && app !== undefined
+              ? { grantedApp: app }
+              : {}),
+          },
         );
+        // 同じアプリへの確認がほかにも待っていれば、続けて許可する
+        if (input.grantApp === true) {
+          for (const [approvalId, other] of pending) {
+            const target = computerUseAppOf(
+              other.data.toolName,
+              other.data.input,
+            );
+            if (
+              other.chatId === entry.chatId &&
+              target !== undefined &&
+              isAppGranted(other.chatId, target)
+            )
+              settle(
+                approvalId,
+                { behavior: "allow", updatedInput: { answers: {} } },
+                undefined,
+                { answers: {}, grantedApp: target },
+              );
+          }
+        }
         return Result.succeed();
       }
       if (entry.data.toolName === ASK_USER_QUESTION_TOOL) {
@@ -472,6 +550,16 @@ export const createApprovalBroker = (
 
     /** 「このフォルダへのアクセスを許可」で会話に足したディレクトリ（#513）。 */
     grantedDirectories: grantedFor,
+
+    /** 「この会話では許可」で許可している Computer Use のアプリ。 */
+    grantedApps: (chatId: string): ComputerUseApp[] => [
+      ...(grantedApps.get(chatId)?.values() ?? []),
+    ],
+
+    /** アプリの許可を取り消す。次のアクセスから、もう一度確認する。 */
+    revokeApp: (chatId: string, appId: string): void => {
+      grantedApps.get(chatId)?.delete(appId);
+    },
 
     pendingFor: (chatId: string): ApprovalData[] =>
       [...pending.values()]

@@ -187,6 +187,10 @@ import {
   useColumnDocument,
 } from "./column-window.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
+import {
+  ComputerUseApps,
+  notifyComputerUseAppsChanged,
+} from "./computer-use-apps.tsx";
 import { CosActions } from "./cos-actions.tsx";
 import { CosWorktree } from "./cos-worktree.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
@@ -3260,6 +3264,8 @@ export const ChatView = ({
 
   const respond = async (approvalId: string, response: ApprovalResponse) => {
     await api.approvals.respond({ chatId: chat.id, approvalId, ...response });
+    if ("grantApp" in response && response.grantApp === true)
+      notifyComputerUseAppsChanged(chat.id);
     onActivity?.();
   };
 
@@ -4682,8 +4688,8 @@ export const ChatView = ({
                         <ApprovalCard
                           key={data.approvalId}
                           approval={data}
-                          onForm={(answers) =>
-                            respond(data.approvalId, { answers })
+                          onForm={(answers, grantApp) =>
+                            respond(data.approvalId, { answers, grantApp })
                           }
                           onRespond={(behavior, reason, grantDirectories) =>
                             respond(data.approvalId, {
@@ -5294,6 +5300,12 @@ export const ChatView = ({
               )}
             </div>
             <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+              <ComputerUseApps
+                key={`computer-use-${chat.id}`}
+                api={api}
+                chatId={chat.id}
+                activity={`${messages.length}:${status}`}
+              />
               {showRateLimit && !gemini && (
                 <RateLimitBadge
                   api={api}

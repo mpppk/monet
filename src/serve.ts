@@ -485,6 +485,7 @@ export const serve = async (
         Parameters<typeof createApprovalBroker>[0]
       > = {
         grantedDirectories,
+        grantedApps: new Map(),
         onPendingChange: (chatId, count) => {
           chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
           presence.onApprovalCount(chatId, count);
