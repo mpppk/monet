@@ -304,5 +304,17 @@ for (const apiMode of [
     await followLink(page, `${overview}?q=1`);
     await expect(back).toBeDisabled();
     await expect(forward).toBeDisabled();
+
+    // ハッシュ付きの画面から同じ画面を読み込んでも、履歴は増える
+    await page
+      .getByRole("button", { name: "Wiki を開く", exact: true })
+      .click();
+    await expect(page).toHaveURL(wikiPath);
+    await page.evaluate(() => {
+      window.location.hash = "section";
+    });
+    await followLink(page, wikiPath);
+    await back.click();
+    await expect(page).toHaveURL(`${overview}?q=1`);
   });
 }

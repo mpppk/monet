@@ -70,13 +70,18 @@ const appended = (from: Position, index: number, path: string): Position => {
 
 const LAST_KEY = "monet.history";
 type Last = Position & {
-  /** 離れたときのパスとクエリ。 */
+  /** 離れたときの、オリジンを除いた URL。 */
   url: string;
   /** 押したリンクの行き先。ここから直接移ったことを、次の文書で確かめる。 */
   next?: string;
 };
 
-const currentUrl = () => window.location.pathname + window.location.search;
+const relativeUrl = ({
+  pathname,
+  search,
+  hash,
+}: Pick<Location, "pathname" | "search" | "hash">) => pathname + search + hash;
+const currentUrl = () => relativeUrl(window.location);
 
 const lastPosition = (): Last | undefined => {
   try {
@@ -117,8 +122,8 @@ const known = (apiIndex: number | undefined): Position | undefined => {
     : appended(last, last.index, path);
 };
 
-/** 別の文書（monet 外のページを含む）から移ってきたときの位置。 */
-const arrived = (): Position => {
+/** 別の文書（monet 外のページを含む）から移ってきたときの位置。`proven` は確かめ済みの範囲。 */
+const arrived = (proven?: Position): Position => {
   const entry = window.navigation?.currentEntry;
   // 同じオリジンで連続する履歴だけが入る。読めない URL は monet 外として扱う
   const paths = (entry == null ? [] : window.navigation.entries()).map(
@@ -128,7 +133,7 @@ const arrived = (): Position => {
     paths[entry?.index ?? -1] === window.location.pathname
       ? entry?.index
       : undefined;
-  const from = known(apiIndex);
+  const from = proven ?? known(apiIndex);
   if (apiIndex !== undefined) {
     const index = from?.index ?? apiIndex;
     const base = index - apiIndex;
@@ -232,8 +237,14 @@ const onMove = () => {
 };
 
 const onPageShow = (event: PageTransitionEvent) => {
-  // 別のページから、保存されていた画面のまま戻ってきた
-  if (event.persisted) save(arrived());
+  if (!event.persisted) return;
+  // 別のページから、保存されていた画面のまま戻ってきた。WKWebView の一覧はまだ古く、
+  // monet 外に置き換わった先の履歴を含むことがあるので、少し待ってから読む
+  const safe = known(undefined) ?? arrived();
+  save(safe);
+  setTimeout(() => {
+    if (position === safe) save(arrived(safe));
+  }, 500);
 };
 
 /** 回答の中の会話へのリンクなど、同じタブで読み込み直すリンク。 */
@@ -253,7 +264,7 @@ const onClick = (event: MouseEvent) => {
   ) {
     return;
   }
-  remember(link.pathname + link.search);
+  remember(relativeUrl(link));
 };
 
 // 画面が replaceState でクエリだけを変えることがあるので、離れるときの URL に直す
