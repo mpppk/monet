@@ -425,17 +425,15 @@ const EnvironmentFormDialog = ({
                 }
               >
                 <option value="confirm">毎回確認する</option>
-                <option value="requested">
-                  はっきり依頼した作業は確認なしで開始する
-                </option>
+                <option value="requested">自動</option>
               </select>
             </label>
             <HelpTooltip label="作業の開始">
-              「確認なしで開始する」を選ぶと、あなたが CoS
-              に実行をはっきり頼んだ作業は、推奨アクションで「開始」を押さなくても始まります。CoS
-              の回答が終わったあと、自動委任と同じ条件（前提タスク・同時実行数・利用枠・作業場所）がそろうと始まり、それまでは取り消せます。質問や相談、CoS
-              が提案した追加の作業は、これまでどおり確認を待ちます。依頼かどうかは
-              AI が判断します。
+              「自動」にすると、あなたが CoS
+              にはっきり頼んだ作業だけが、推奨アクションで「開始」を押さなくても始まります。質問や相談、CoS
+              が足した作業は、これまでどおり確認を待ちます。依頼かどうかは AI
+              が判断します。始まるのは、CoS
+              の回答が終わり、自動委任と同じ条件（前提タスク・同時実行数・利用枠・作業場所）がそろったときで、それまでは取り消せます。
             </HelpTooltip>
           </div>
           <div className="flex items-center gap-1.5">
