@@ -28,6 +28,8 @@ export const recordReplyNote = (
   cosId: string,
   chatId: string,
   items: readonly AnsweredItem[],
+  /** 1 回の送信の印。担当ごとに分かれた回答を 1 件にまとめる。 */
+  batch?: string,
 ): void => {
   const result = Result.pipe(
     Result.try({
@@ -55,6 +57,7 @@ export const recordReplyNote = (
           {
             kind: "note",
             title: COS_REPLY_NOTE_TITLE,
+            ...(batch === undefined ? {} : { batch }),
             entries: items.map(({ number, messageId, question, answer }) => ({
               key: `${chatId}:${messageId}:${number}`,
               text: [

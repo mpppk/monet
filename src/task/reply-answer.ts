@@ -7,6 +7,8 @@ import type { RouterContext } from "../router.ts";
 export const replyInput = z.object({
   id: z.string().min(1),
   chatId: z.string().min(1),
+  /** 複数の担当へまとめて送るとき、1 回の送信で共通の値。記録を 1 件にまとめるために使う（#1278）。 */
+  batch: z.string().min(1).max(100).optional(),
   items: z
     .array(
       z.object({
@@ -114,6 +116,6 @@ export function answerReply(
   context.queueDispatcher.dispatch(input.chatId);
   // CoS への回答は、そのまま CoS の会話に残る
   if (input.id !== input.chatId && !isCos(found.value.chat))
-    context.replyInbox?.record(input.id, input.chatId, matched);
+    context.replyInbox?.record(input.id, input.chatId, matched, input.batch);
   return { error: null, queuedId: added.value.id };
 }

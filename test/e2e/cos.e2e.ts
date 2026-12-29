@@ -1128,36 +1128,60 @@ test("CoSの確認事項ダイアログで複数担当にまとめて回答し�
   await expect(note).not.toContainText("見送り");
 });
 
-test("CoSで担当の確認事項に答えると、メインとサイドチャットのどちらでも1件の記録に残り、次の送信でAIへ渡す（#1278）", async ({
-  page,
-}) => {
-  test.setTimeout(120_000);
-  const name = `回答の記録${crypto.randomUUID().slice(0, 6)}`;
-  const env = await page.request.post("/orpc/environments/create", {
-    headers: { Authorization: "Bearer e2e-token" },
-    data: { json: { name, directories: [process.cwd()] } },
-  });
-  expect(env.ok()).toBe(true);
-  await page.goto("/#token=e2e-token");
-  await page.getByRole("button", { name, exact: true }).hover();
-  await page
-    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
-    .click();
-  const main = page.getByRole("region", { name: "メインのチャット" });
-  const side = page.getByRole("complementary", { name: "サイドチャット" });
-  const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
-  const send = async (pane: Locator, text: string) => {
-    const add = pane.getByRole("button", { name: "メッセージを追加" });
-    const box = pane.getByRole("textbox", { name: /メッセージ$/ });
-    await expect(add.or(box)).toBeVisible();
-    if (await add.isVisible()) await add.click();
-    await box.fill(text);
-    await box.press("Enter");
-  };
-  const long = `見送ります。\n${"夜間の負荷が下がってから再実行する。".repeat(12)}`;
+for (const place of ["メイン", "サイドチャット"] as const)
+  test(`CoSで担当の確認事項に答えると、${place}の会話に1件の記録が残り、次の送信でAIへ渡す（#1278）`, async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const name = `回答の記録${crypto.randomUUID().slice(0, 6)}`;
+    const env = await page.request.post("/orpc/environments/create", {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json: { name, directories: [process.cwd()] } },
+    });
+    expect(env.ok()).toBe(true);
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const main = page.getByRole("region", { name: "メインのチャット" });
+    const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
+    const send = async (pane: Locator, text: string) => {
+      const add = pane.getByRole("button", { name: "メッセージを追加" });
+      const box = pane.getByRole("textbox", { name: /メッセージ$/ });
+      // サイドチャットでは、入力欄とボタンが両方出ることがある
+      await expect(add.or(box).first()).toBeVisible();
+      if (!(await box.isVisible())) await add.click();
+      await box.fill(text);
+      await pane.getByRole("button", { name: "送信", exact: true }).click();
+    };
+    const long = `見送ります。\n${"夜間の負荷が下がってから再実行する。".repeat(12)}`;
 
-  /** 提案を始め、2 つの担当の質問に答えて、記録と AI への受け渡しを確かめる。 */
-  const check = async (pane: Locator) => {
+    let pane = main;
+    if (place === "サイドチャット") {
+      await send(main, "届いた背景記録を教えて");
+      await expect(
+        main.getByRole("button", { name: "回答をコピー" }),
+      ).toBeVisible();
+      await main
+        .locator("[data-assistant-message]")
+        .last()
+        .locator("p")
+        .first()
+        .evaluate((paragraph) => {
+          const range = document.createRange();
+          range.selectNodeContents(paragraph);
+          window.getSelection()?.removeAllRanges();
+          window.getSelection()?.addRange(range);
+        });
+      const toolbar = main.getByRole("toolbar", { name: "選択範囲の操作" });
+      await toolbar.getByRole("button", { name: "質問", exact: true }).click();
+      await toolbar
+        .getByRole("menuitem", { name: "サイドチャットで質問" })
+        .click();
+      pane = page.getByRole("complementary", { name: "サイドチャット" });
+    }
+
     await send(pane, "CoSの委任テスト 一括返信");
     await pane
       .getByRole("button", { name: "まとめて開始（2件）" })
@@ -1185,8 +1209,8 @@ test("CoSで担当の確認事項に答えると、メインとサイドチャ�
     await dialog.getByRole("button", { name: "回答を送信" }).click();
     await expect(dialog).toHaveCount(0);
 
-    // サイドチャットには、分岐元から引き継いだ記録もある
-    const note = pane.getByRole("region", { name: "確認事項への回答" }).last();
+    const note = pane.getByRole("region", { name: "確認事項への回答" });
+    await expect(note).toHaveCount(1);
     await expect(note.getByRole("listitem")).toHaveCount(2);
     const auth = note.getByRole("listitem").filter({ hasText: "段階移行と" });
     await expect(auth).toHaveText(
@@ -1212,39 +1236,18 @@ test("CoSで担当の確認事項に答えると、メインとサイドチャ�
         /利用者が担当へ直接回答（送信済み） \/ タスク「認証調査」 \/ 質問「認証は.*回答「段階移行」 \(task_id: .+, chat_id: .+\)/s,
       ),
     ).toBeVisible({ timeout: 15000 });
-    return link;
-  };
+    // 答えた会話にだけ残る
+    if (pane !== main)
+      await expect(
+        main.getByRole("region", { name: "確認事項への回答" }),
+      ).toHaveCount(0);
 
-  const link = await check(main);
-  const cosUrl = page.url();
-  const href = (await link.getAttribute("href")) ?? "";
-  await link.click();
-  await expect(page).toHaveURL(new RegExp(`${href}$`));
-  await expect(main.getByText(/回答：段階移行/)).toBeVisible();
-  await expect(main.locator("[data-thread-note]")).toHaveCount(0);
-  await page.goto(cosUrl);
-
-  // 分岐した CoS（サイドチャット）でも同じ
-  await main
-    .locator("[data-assistant-message]")
-    .last()
-    .locator("p")
-    .first()
-    .evaluate((paragraph) => {
-      const range = document.createRange();
-      range.selectNodeContents(paragraph);
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-    });
-  const toolbar = main.getByRole("toolbar", { name: "選択範囲の操作" });
-  await toolbar.getByRole("button", { name: "質問", exact: true }).click();
-  await toolbar.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
-  await check(side);
-  // 答えた会話にだけ残る
-  await expect(
-    main.getByRole("region", { name: "確認事項への回答" }),
-  ).toHaveCount(1);
-});
+    const href = (await link.getAttribute("href")) ?? "";
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`${href}$`));
+    await expect(main.getByText(/回答：段階移行/)).toBeVisible();
+    await expect(main.locator("[data-thread-note]")).toHaveCount(0);
+  });
 
 test("ルーティンの実行先を環境のCoSに固定し、見回り・停止・変更を行う（#1139）", async ({
   page,

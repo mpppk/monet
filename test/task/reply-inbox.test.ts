@@ -5,10 +5,17 @@ import type { ApprovalData } from "../../src/chat/approval-broker.ts";
 import { createClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
 import { pendingContext } from "../../src/chat/branch-summary.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
-import { threadNoteOf } from "../../src/chat/thread-note.ts";
+import {
+  COS_REPLY_NOTE_TITLE,
+  threadNoteOf,
+} from "../../src/chat/thread-note.ts";
 import { chats, messages, tasks } from "../../src/db/schema.ts";
 import { answerReply } from "../../src/task/reply-answer.ts";
 import { createReplyInbox } from "../../src/task/reply-inbox.ts";
+import {
+  appendThreadNote,
+  COS_NOTE_TITLE,
+} from "../../src/task/thread-notes.ts";
 import { createTestContext } from "../helpers/context.ts";
 
 function ok<T>(r: Result.Result<T, unknown>) {
@@ -465,6 +472,45 @@ test("担当の側・CoS自身の質問への回答は記録せず、分岐し�
   expect([id, a, side].map(notes)).toEqual([0, 0, 0]);
   send(side, id, 2);
   expect([id, a, side].map(notes)).toEqual([0, 0, 1]);
+});
+
+test("まとめて送った回答は、間に別の記録が入っても1件にまとめ、AIに渡したあとは足さない（#1278）", () => {
+  const s = setup();
+  const { ctx, id, create, a, add } = s;
+  const inbox = create();
+  const record = (number: number, batch: string) =>
+    inbox.record(
+      a,
+      id,
+      [{ number, messageId: "1", question: `質問${number}`, answer: "はい" }],
+      batch,
+    );
+  const other = () =>
+    ok(
+      appendThreadNote(ctx.db, a, {
+        kind: "note",
+        title: COS_NOTE_TITLE,
+        entries: [{ key: crypto.randomUUID(), text: "回答が終わりました" }],
+        createdAt: new Date().toISOString(),
+      }),
+    );
+  const notes = () =>
+    messagesOf(s, a).flatMap(({ parts }) => {
+      const note = threadNoteOf(parts);
+      return note?.title === COS_REPLY_NOTE_TITLE
+        ? [note.entries?.map(({ reply }) => reply?.question)]
+        : [];
+    });
+  record(1, "x");
+  other();
+  record(2, "x");
+  expect(notes()).toEqual([["質問1", "質問2"]]);
+  // 別の送信は、新しい記録にして下に残す
+  record(3, "y");
+  expect(notes()).toEqual([["質問1", "質問2"], ["質問3"]]);
+  add(9, "user", "q", a);
+  record(4, "y");
+  expect(notes()).toEqual([["質問1", "質問2"], ["質問3"], ["質問4"]]);
 });
 
 test("CoSの会話に記録できなくても、担当への送信は成功のままにする（#1278）", () => {

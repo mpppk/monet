@@ -386,6 +386,7 @@ export function ReplyInbox({
       }
     }
 
+    const batch = crypto.randomUUID();
     const sent: { chatId: string; queuedId: string }[] = [];
     const succeededKeys = new Set<string>();
     const failures: string[] = [];
@@ -397,6 +398,7 @@ export function ReplyInbox({
             const result = await api.replies.answer({
               id,
               chatId,
+              batch,
               items: group.entries.map(({ item, answer }) => ({
                 number: item.number,
                 messageId: item.messageId,

@@ -375,8 +375,12 @@ export const createReplyInbox = (
     sync,
     list,
     /** 担当へ送れた回答を、答えた画面の CoS の会話に残す（#1278）。 */
-    record: (id: string, chatId: string, items: readonly AnsweredItem[]) =>
-      recordReplyNote(db, id, chatId, items),
+    record: (
+      id: string,
+      chatId: string,
+      items: readonly AnsweredItem[],
+      batch?: string,
+    ) => recordReplyNote(db, id, chatId, items, batch),
     waiting: (env: string) =>
       new Set(active(env, undefined, true).map((item) => item.chatId)),
     counts: () =>

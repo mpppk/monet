@@ -76,6 +76,8 @@ export type ThreadNoteData = {
   taskStatusChange?: ThreadNoteTaskStatusChange;
   /** 続けて起きた出来事の一覧。AI に渡す前に続きが起きたら、同じ記録に足す。 */
   entries?: ThreadNoteEntry[];
+  /** 1 回の操作の印（#1278）。間に別の記録が入っても、同じ操作の出来事を 1 件にまとめる。 */
+  batch?: string;
   /** 更新元の会話 ID（会話・ルーティンから更新されたとき）。 */
   sourceChatId?: string;
   /** 更新元の表示名（更新元の会話が削除されたあとも表示できるように）。 */
