@@ -9,7 +9,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
+import {
+  type CanUseTool,
+  createSdkMcpServer,
+  tool,
+} from "@anthropic-ai/claude-agent-sdk";
 import { generateText, readUIMessageStream, streamText } from "ai";
 import {
   type CitableMessage,
@@ -88,6 +92,48 @@ describe.skipIf(!LIVE)("live: Claude Code provider", () => {
         metadata?.lastAssistantUuid ?? "",
       );
       expect(transcript.filter(isPrompt)).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "バックグラウンドのコマンドを待って再開した後も、monet のツールと承認が使える（#1272）",
+    async () => {
+      const handled: number[] = [];
+      const approved: string[] = [];
+      const started = Date.now();
+      const result = await generateText({
+        model: createClaudeCode({
+          cwd,
+          pathToClaudeCodeExecutable: claudePath,
+          settingSources: [],
+          onContextUsage: () => {},
+          mcpServers: {
+            probe: createSdkMcpServer({
+              name: "probe",
+              version: "1.0.0",
+              tools: [
+                tool("get_task", "タスクを読む", {}, async () => {
+                  handled.push(Date.now() - started);
+                  return {
+                    content: [{ type: "text", text: "状態: 進行中" }],
+                  };
+                }),
+              ],
+            }),
+          },
+          canUseTool: async (name, input) => {
+            approved.push(name);
+            return { behavior: "allow", updatedInput: input };
+          },
+        })("haiku"),
+        prompt:
+          "次の順に行ってください。1) Bash を run_in_background: true で `sleep 6` を実行する。2) 「待ちます」とだけ書いて、いったん回答を終える（待つためのツールは使わない）。3) 完了の通知が届いたら mcp__probe__get_task を呼び、結果を書いて終わる。",
+      });
+      expect(approved).toContain("mcp__probe__get_task");
+      expect(handled).toHaveLength(1);
+      expect(handled[0]).toBeGreaterThan(6_000);
+      expect(result.text).toContain("進行中");
     },
     TIMEOUT,
   );

@@ -6,6 +6,7 @@ import { router } from "../../src/router.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { waitFor } from "../helpers/wait-for.ts";
+import { plainPrompt } from "../provider/fake-query.ts";
 
 const setup = () => {
   const scripted = createScriptedQuery();
@@ -334,7 +335,9 @@ describe("選択範囲を引用して質問（#91）", () => {
     const scripted = createScriptedQuery();
     const prompts: string[] = [];
     const query: QueryFunction = (params) => {
-      if (typeof params.prompt === "string") prompts.push(params.prompt);
+      void plainPrompt(params.prompt).then((prompt) => {
+        if (typeof prompt === "string") prompts.push(prompt);
+      });
       return scripted(params);
     };
     const ctx = createTestContext({ query });
