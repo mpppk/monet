@@ -818,14 +818,17 @@ const MessageView = ({
           <div key={i} data-answer-text>
             <Markdown
               files={{ api, chatId }}
-              text={linkTaskMentions(
-                linkCitations(
-                  part.text,
-                  citations,
-                  wikiLinks === undefined ? undefined : knownWikiPages,
-                ),
-                taskLinks?.known ?? NO_TASKS,
-              )}
+              text={part.text}
+              transform={(text) =>
+                linkTaskMentions(
+                  linkCitations(
+                    text,
+                    citations,
+                    wikiLinks === undefined ? undefined : knownWikiPages,
+                  ),
+                  taskLinks?.known ?? NO_TASKS,
+                )
+              }
               {...(citations.sources.length === 0
                 ? {}
                 : { citations: citations.sources })}

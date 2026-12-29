@@ -110,6 +110,12 @@ describe("Codex の制御用記法の表示", () => {
       "<div>",
       "<details>\n",
       "- **b",
+      "<title> を変更",
+      "# 結果\n\n<title> を変更",
+      "<select>",
+      "<iframe>",
+      "<plaintext>",
+      "a\r",
     ];
     for (const start of before)
       for (const gap of ["\n", "\n\n"])
@@ -121,6 +127,28 @@ describe("Codex の制御用記法の表示", () => {
               expect.not.stringContaining("codexdirective"),
             ]);
           }
+  });
+
+  test("段落にならない HTML のあとでは、元の記法の文字列を残す", () => {
+    for (const streaming of [false, true])
+      expect(
+        plain(html(`<title> を変更\n\n${line}\n\n以上`, streaming)),
+      ).toContain(line);
+    // 本文に書かれていた、目印に似た文字列は変えない
+    expect(plain(html(`codexdirectiveabcn0 です\n\n${line}`))).toContain(
+      "codexdirectiveabcn0 です",
+    );
+  });
+
+  test("本文の変換は、記法の属性には行わない", () => {
+    const result = renderToString(
+      <Markdown
+        text={`old\n\n::browser-complete{title="old"}`}
+        transform={(text) => text.replaceAll("old", "new")}
+        codexDirectives={{ streaming: false }}
+      />,
+    );
+    expect(plain(result)).toBe("newold");
   });
 
   test("生成中は書きかけの記法を出さず、本文は出す", () => {

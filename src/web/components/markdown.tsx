@@ -264,16 +264,27 @@ const MarkdownGitHubStatusIcon = ({ url }: { url: string }) => {
 
 /** 本文に置いた目印と、そこに表示する Codex の記法。streaming は続きがまだ届くか。 */
 const CodexDirectiveContext = createContext<{
+  nonce: string;
   blocks: ReadonlyMap<string, CodexDirectiveBlock>;
   streaming: boolean;
-}>({ blocks: new Map(), streaming: false });
+}>({ nonce: "", blocks: new Map(), streaming: false });
 
-const CodexDirectiveElement = ({ marker = "" }: { marker?: string }) => {
-  const { blocks, streaming } = useContext(CodexDirectiveContext);
+const CodexDirectiveElement = ({
+  marker = "",
+  inline = false,
+}: {
+  marker?: string;
+  inline?: boolean;
+}) => {
+  const { nonce, blocks, streaming } = useContext(CodexDirectiveContext);
   const block = blocks.get(marker);
-  if (block === undefined) return <p>{marker}</p>;
+  // 本文の更新に描画が追いつく前の目印は出さない。ほかは、本文に書かれていた文字列
+  if (block === undefined)
+    return marker.startsWith(`codexdirective${nonce}n`) ? null : marker;
   // 書きかけの記法は続きが届くまで出さない。届かずに終わったら、元の文字列を見せる
-  if (block.kind === "pending") return streaming ? null : <p>{block.source}</p>;
+  if (block.kind === "pending" && streaming) return null;
+  if (inline) return block.source;
+  if (block.kind === "pending") return <p>{block.source}</p>;
   return (
     <CodexDirectiveItem
       directive={block.directive}
@@ -301,6 +312,7 @@ const NoSource = () => null;
  */
 export const Markdown = ({
   text,
+  transform,
   streaming = false,
   files,
   cosenseLinks = false,
@@ -311,6 +323,8 @@ export const Markdown = ({
   codexDirectives,
 }: {
   text: string;
+  /** 表示の前に本文へ行う変換（出典・タスクのリンク化など）。Codex の記法の属性には行わない。 */
+  transform?: ((text: string) => string) | undefined;
   streaming?: boolean;
   files?: FileScope;
   cosenseLinks?: boolean;
@@ -343,8 +357,8 @@ export const Markdown = ({
     [text, nonce, hasCodexDirectives],
   );
   const directiveContext = useMemo(
-    () => ({ blocks: marked.blocks, streaming: directivesStreaming }),
-    [marked, directivesStreaming],
+    () => ({ nonce, blocks: marked.blocks, streaming: directivesStreaming }),
+    [nonce, marked, directivesStreaming],
   );
   const components = useMemo<Components>(() => {
     return {
@@ -548,7 +562,7 @@ export const Markdown = ({
                 : defaultUrlTransform(url, key, node)
             }
           >
-            {marked.text}
+            {transform === undefined ? marked.text : transform(marked.text)}
           </Streamdown>
         </CodexDirectiveContext>
       </MarkdownStreamingContext>

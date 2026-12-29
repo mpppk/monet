@@ -126,7 +126,7 @@ export const isPartialCodexDirective = (line: string): boolean => {
 };
 
 export type CodexDirectiveBlock =
-  | { kind: "directive"; directive: CodexDirective }
+  | { kind: "directive"; directive: CodexDirective; source: string }
   | { kind: "pending"; source: string };
 
 /** 本文の表示（@streamdown/math）と同じ数式の構文で読む。`$` 1 つは数式にしない。 */
@@ -167,7 +167,7 @@ export const replaceCodexDirectives = (
       const directive = parseCodexDirective(raw);
       const block: CodexDirectiveBlock | undefined =
         directive !== undefined
-          ? { kind: "directive", directive }
+          ? { kind: "directive", directive, source: raw.trim() }
           : n === lines.length && isPartialCodexDirective(raw)
             ? { kind: "pending", source: raw.trim() }
             : undefined;
