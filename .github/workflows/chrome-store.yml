@@ -1,0 +1,44 @@
+name: Chrome Web Store
+
+# Release を公開したときに、限定公開の拡張の更新を申請する。
+# CD が作るのは下書きなので、CD からは申請しない（本体より先にストアへ出さないため）。
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  chrome-store:
+    if: ${{ vars.CWS_ENABLED == 'true' && !contains(github.event.release.tag_name, '-') }}
+    runs-on: ubuntu-latest
+    environment: chrome-unlisted
+    concurrency:
+      group: monet-chrome-store
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Download the published ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" --dir dist --pattern monet-chrome-store.zip --pattern checksums.txt
+          cd dist
+          grep '  monet-chrome-store.zip$' checksums.txt | sha256sum --check --strict
+      - name: Submit update for the confirmed unlisted item
+        run: bun scripts/chrome-store.ts
+        env:
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_UNLISTED_ITEM_ID: ${{ vars.CWS_UNLISTED_ITEM_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}

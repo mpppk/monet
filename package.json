@@ -19,6 +19,7 @@
     "test:live": "MONET_LIVE=1 bun test test/live",
     "test:e2e": "playwright test",
     "build:macos": "bash macos/build.sh",
+    "release:macos": "bun scripts/release-macos.ts",
     "build:binary": "bun run build-binary.ts"
   },
   "patchedDependencies": {
