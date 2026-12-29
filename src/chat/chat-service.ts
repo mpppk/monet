@@ -212,6 +212,11 @@ const findCodexForkPoint = (
 
 /** UIMessage の metadata に入れる値。 */
 export type ChatMessageMetadata = {
+  /**
+   * 質問に付ける。この質問への回答が、未読のまま予約の自動送信で折りたたまれた印。
+   * 値はそのときの会話の unreadToken で、利用者が回答を開くと消す。
+   */
+  unreadAnswerToken?: string;
   /** この分岐で最初に実行した推奨アクション。 */
   sideRecommendationActionId?: string;
   /** サイドチャットとして明示的に送信した最初の質問。 */

@@ -1,6 +1,6 @@
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { mergeQueuedParts, QueueMergeError } from "../chat/queue-merge.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
@@ -320,6 +320,41 @@ export const createQueueRepository = (db: Db) => ({
           .where(and(eq(messages.chatId, chatId), eq(messages.id, id)))
           .get() !== undefined,
     ),
+
+  /** 会話が未読なら、最後の回答の質問と未読のトークン。 */
+  unreadAnswer: (
+    chatId: string,
+  ): Result.Result<
+    { questionId: string; token: string } | undefined,
+    DatabaseError
+  > =>
+    run(() => {
+      const row = db
+        .select({ questionId: messages.id, token: chats.unreadToken })
+        .from(messages)
+        .innerJoin(chats, eq(chats.id, messages.chatId))
+        .where(and(eq(messages.chatId, chatId), eq(messages.role, "user")))
+        .orderBy(desc(messages.seq))
+        .limit(1)
+        .get();
+      return row === undefined || row.token === null
+        ? undefined
+        : { questionId: row.questionId, token: row.token };
+    }),
+
+  /** 未読のまま折りたたまれる回答の質問に、印を付ける（会話が既読になっても残る）。 */
+  markAnswerUnread: (answer: {
+    questionId: string;
+    token: string;
+  }): Result.Result<void, DatabaseError> =>
+    run(() => {
+      db.update(messages)
+        .set({
+          metadata: sql`json_set(coalesce(${messages.metadata}, '{}'), '$.unreadAnswerToken', ${answer.token})`,
+        })
+        .where(eq(messages.id, answer.questionId))
+        .run();
+    }),
 
   /**
    * サーバ起動時の復元。送信中だった予約は、発話が保存されていれば送信済みとして消し、

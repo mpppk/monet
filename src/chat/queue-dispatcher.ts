@@ -62,8 +62,12 @@ export const createQueueDispatcher = (deps: {
   /**
    * 会話の次の予約を送る。送ったら true。
    * itemId を渡すと、一時停止中でもその予約を送る（「すぐに送る」。#444）。
+   * automatic は利用者の操作によらない送信。直前の回答が未読なら、その回答に未読の印を残す。
    */
-  const dispatch = (chatId: string, itemId?: string): boolean => {
+  const dispatchNext = (
+    chatId: string,
+    { itemId, automatic = false }: { itemId?: string; automatic?: boolean },
+  ): boolean => {
     if (registry.get(chatId) !== undefined) return false;
     if (itemId === undefined) {
       if (unpaused.has(chatId)) {
@@ -89,7 +93,7 @@ export const createQueueDispatcher = (deps: {
     if (Result.isSuccess(sent) && sent.value) {
       queue.remove(next.id);
       confirmed.delete(next.id);
-      return itemId === undefined ? dispatch(chatId) : false;
+      return itemId === undefined ? dispatchNext(chatId, { automatic }) : false;
     }
     if (
       itemId === undefined &&
@@ -99,6 +103,11 @@ export const createQueueDispatcher = (deps: {
       queue.setPaused(chatId, true);
       return false;
     }
+    // 「再開」した予約は、上限で待ってから送っても利用者の操作による送信とみなす
+    const unread =
+      automatic && !confirmed.has(next.id)
+        ? queue.unreadAnswer(chatId)
+        : undefined;
     queue.setStatus(next.id, "sending");
     const result = deps.chatService.send({
       chatId,
@@ -112,6 +121,18 @@ export const createQueueDispatcher = (deps: {
       confirmed.delete(next.id);
       failures.delete(chatId);
       queue.remove(next.id);
+      if (unread !== undefined) {
+        const marked = Result.pipe(
+          unread,
+          Result.andThen((answer) =>
+            answer === undefined
+              ? Result.succeed(undefined)
+              : queue.markAnswerUnread(answer),
+          ),
+        );
+        // 印を残せなくても、予約は送れている
+        if (Result.isFailure(marked)) onError(marked.error);
+      }
       return true;
     }
     // 上限や生成中なら、あとで送り直す
@@ -129,6 +150,10 @@ export const createQueueDispatcher = (deps: {
     return false;
   };
 
+  /** 利用者の操作で、会話の次の予約（itemId があればその予約）を送る。 */
+  const dispatch = (chatId: string, itemId?: string): boolean =>
+    dispatchNext(chatId, itemId === undefined ? {} : { itemId });
+
   /** 送信待ちのある会話をすべて送れるだけ送る（上限で待っていた会話のため）。 */
   const dispatchAll = () => {
     const chatIds = queue.chatsWithPending();
@@ -137,7 +162,7 @@ export const createQueueDispatcher = (deps: {
       return;
     }
     for (const chatId of chatIds.value) {
-      dispatch(chatId);
+      dispatchNext(chatId, { automatic: true });
     }
   };
 
@@ -169,7 +194,7 @@ export const createQueueDispatcher = (deps: {
           queue.setPaused(chatId, true);
         }
       } else {
-        dispatch(chatId);
+        dispatchNext(chatId, { automatic: true });
       }
       dispatchAll();
     },
