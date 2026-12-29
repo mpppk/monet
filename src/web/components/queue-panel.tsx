@@ -20,12 +20,12 @@ import { Button } from "./ui/button.tsx";
 export type QueueState = Awaited<ReturnType<ApiClient["queue"]["list"]>>;
 export type QueueItem = QueueState["items"][number];
 
-const textOf = (parts: unknown[]): string =>
+export const textOf = (parts: unknown[]): string =>
   (parts as ChatUIMessage["parts"])
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n\n");
 
-const extrasOf = (parts: unknown[]): string => {
+export const extrasOf = (parts: unknown[]): string => {
   const typed = parts as ChatUIMessage["parts"];
   const images = typed.filter((part) => part.type === "file").length;
   const quotes = quotesOf(typed).length;

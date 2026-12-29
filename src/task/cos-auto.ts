@@ -46,6 +46,8 @@ export const autoChange = z.discriminatedUnion("kind", [
     revision: z.number().int().nonnegative().default(0),
   }),
 ]);
+/** 既存の担当への依頼を、その担当自身の一時停止中の予約が止めているときの待機理由。 */
+const PAUSED_QUEUE = "委任先の予約が一時停止中";
 function directory(path: string) {
   try {
     return realpathSync(path);
@@ -390,10 +392,16 @@ export function createCosAuto(
         )
       )
         return "利用枠が不足しています";
+      // 委任先の予約が止まっているだけなら、委任先自身を同時実行や作業場所の重複として扱わず、
+      // ほかの会話が止めていないかを先に調べる。
+      const paused =
+        !!target?.queuePaused &&
+        active.some((c) => c.id === target.id && c.status === "idle");
+      const rivals = paused ? active.filter((c) => c.id !== target.id) : active;
       const others = [...creating].filter(
         ([id, e]) => e === env && id !== row.id,
       ).length;
-      if (active.filter((c) => c.env === env).length + others >= limit)
+      if (rivals.filter((c) => c.env === env).length + others >= limit)
         return "同時実行の上限に達しています";
       // 新しい会話は、全体の上限に当たると始められない。失敗にせず、空くまで待つ。
       // 既存の担当への依頼は、予約として空きを待つので止めない。
@@ -404,17 +412,23 @@ export function createCosAuto(
         target?.cwd ??
         row.proposal.workspace?.path ??
         (worktree ? plannedWorktree(root, row.id) : root);
-      if (active.some((c) => overlaps(c.cwd, path)))
+      if (rivals.some((c) => overlaps(c.cwd, path)))
         return "作業場所が重なるため待機中";
-      return null;
+      return paused ? PAUSED_QUEUE : null;
     }
-    const waiting = selected.map((item) => ({
-      id: item.row.id,
-      after: item.after,
-      worktree: item.worktree,
-      creating: creating.has(item.row.id),
-      reason: reason(item),
-    }));
+    const waiting = selected.map((item) => {
+      const why = reason(item);
+      return {
+        id: item.row.id,
+        after: item.after,
+        worktree: item.worktree,
+        creating: creating.has(item.row.id),
+        reason: why,
+        /** 予約を再開すれば待機が進む担当の会話。ほかの理由で待っているときは null。 */
+        pausedChatId:
+          why === PAUSED_QUEUE ? (item.row.proposal.chat_id ?? null) : null,
+      };
+    });
     // 手動で開始する提案でも、同じ判定で前提が未完了だと示せるようにする
     const choices = list.map(({ id, name }) => ({
       id,
